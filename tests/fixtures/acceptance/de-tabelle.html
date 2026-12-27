@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><title>Bewerbungsformular | Nordwerk Automation</title>
+<style>body{font:14px Verdana}table{border-collapse:collapse}td{padding:6px 10px;vertical-align:top;border-bottom:1px solid #ddd}td:first-child{width:320px;background:#eef}input[type=text]{width:300px}</style></head>
+<body><h2>Nordwerk Automation GmbH</h2><h3>Online-Bewerbung: Entwicklungsingenieur (m/w/d) Robotik</h3>
+<form method="post" action="/applications" enctype="multipart/form-data"><table>
+<tr><td>Anrede*</td><td><select name="anrede" required aria-label="Anrede"><option value="0">Bitte wählen</option><option value="1">Frau</option><option value="2">Herr</option><option value="3">Divers</option></select></td></tr>
+<tr><td><label for="vn">Vorname*</label></td><td><input type="text" id="vn" name="vorname" required></td></tr>
+<tr><td><label for="nn">Nachname*</label></td><td><input type="text" id="nn" name="nachname" required></td></tr>
+<tr><td><label for="em">E-Mail-Adresse*</label></td><td><input type="text" id="em" name="email" required></td></tr>
+<tr><td><label for="ort">Wohnort</label></td><td><input type="text" id="ort" name="wohnort"></td></tr>
+<tr><td id="q7">Besitzen Sie eine gültige Arbeitserlaubnis für die EU?*</td><td role="radiogroup" aria-labelledby="q7"><label><input type="radio" name="q7" value="ja" required>Ja</label> <label><input type="radio" name="q7" value="nein">Nein</label></td></tr>
+<tr><td id="q8">Benötigen Sie ein Visum, um in Deutschland zu arbeiten?*</td><td role="radiogroup" aria-labelledby="q8"><label><input type="radio" name="q8" value="ja" required>Ja</label> <label><input type="radio" name="q8" value="nein">Nein</label></td></tr>
+<tr><td><label for="geh">Gehaltswunsch (EUR brutto pro Jahr)*</label></td><td><input type="number" id="geh" name="gehalt" min="0" step="500" required></td></tr>
+<tr><td><label for="kf">Kündigungsfrist*</label></td><td><select id="kf" name="frist" required><option value="">Bitte wählen</option><option value="A">sofort verfügbar</option><option value="B">1 Monat</option><option value="C">3 Monate</option><option value="D">6 Monate</option></select></td></tr>
+<tr><td><label for="lb">Lebenslauf (PDF)*</label></td><td><input type="file" id="lb" name="lebenslauf" required></td></tr>
+<tr><td>Datenschutz*</td><td><label><input type="checkbox" name="datenschutz" value="ja" required> Ich habe die Datenschutzhinweise gelesen und willige in die Verarbeitung meiner Bewerbungsdaten ein.</label></td></tr>
+</table><p><button>Bewerbung absenden</button> <button type="reset">Zurücksetzen</button></p></form></body></html>

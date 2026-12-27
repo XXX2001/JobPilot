@@ -1,0 +1,8 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><title>Karriereportal Hansewerft</title>
+<style>body{font:15px Arial;max-width:640px;margin:20px auto}.steps{display:flex;gap:4px}.steps span{flex:1;padding:8px;background:#ddd;font-size:13px}.steps span[aria-current]{background:#b30;color:#fff}.z{margin:14px 0}.z label{display:block}.z input,.z select{padding:7px;width:340px}</style></head>
+<body><h1>Projektingenieur Schiffsautomation</h1><p>Schritt 1 von 4</p><div class="steps"><span>Stelle</span><span>Unterlagen</span><span>Angaben</span><span aria-current="step">Abschluss</span></div>
+<form action="/applications" method="post" enctype="multipart/form-data">
+<div class="z"><label for="v">Vorname *</label><input id="v" name="vorname" required></div><div class="z"><label for="n">Familienname *</label><input id="n" name="familienname" required></div><div class="z"><label for="e">E-Mail *</label><input id="e" name="email" type="email" required></div>
+<div class="z"><label for="l">Land *</label><select id="l" name="land" required><option value="">---</option><option>Belgien</option><option>Dänemark</option><option>Deutschland</option><option>Frankreich</option><option>Niederlande</option><option>Österreich</option><option>Polen</option></select></div>
+<div class="z"><label for="d">Lebenslauf *</label><input id="d" name="lebenslauf" type="file" required></div><button type="submit">Weiter</button></form></body></html>

@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Quick apply | Tamsin &amp; Rowe</title>
+<style>body{font-family:Tahoma;margin:40px}dl{display:grid;grid-template-columns:240px 360px;gap:14px}dd{margin:0}dd input,dd select,dd textarea{width:100%;padding:6px;box-sizing:border-box}.btn{display:inline-block;background:#333;color:#fff;padding:10px 22px;cursor:pointer}</style></head>
+<body><h1>Quick apply: Simulation Engineer</h1><form id="qa">
+<dl><dt><label for="i1">Given name*</label></dt><dd><input id="i1" name="given" required></dd>
+<dt><label for="i2">Family name*</label></dt><dd><input id="i2" name="family" required></dd>
+<dt><label for="i3">E-mail*</label></dt><dd><input id="i3" name="mail" required></dd>
+<dt><label for="i4">Current city*</label></dt><dd><input id="i4" name="city" required></dd>
+<dt><label for="i5">Notice period*</label></dt><dd><select id="i5" name="notice" required><option value="">Select...</option><option value="n0">Immediately available</option><option value="n4">1 month</option><option value="n12">3 months</option></select></dd>
+<dt><label for="i6">CV*</label></dt><dd><input id="i6" name="cv" type="file" required></dd>
+<dt><label for="i7">Why do you want to join Tamsin &amp; Rowe?*</label></dt><dd><textarea id="i7" name="why" rows="5" maxlength="1200" required></textarea></dd></dl>
+<div class="btn" role="button" tabindex="0" id="review">Review</div></form>
+<script>document.getElementById('review').onclick=async()=>{const f=document.getElementById('qa');if(!f.reportValidity())return;await fetch('/applications',{method:'POST',body:new FormData(f)});f.innerHTML='<h2>Application complete</h2><p>We are reviewing your application.</p>'}</script></body></html>

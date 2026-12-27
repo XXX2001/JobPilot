@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Form</title><style>body{font:15px Arial}.row{margin:16px 0}.row label,.row p{display:block;margin:0 0 5px}.row input:not([type=radio]){width:95%;padding:8px}.row span{margin-right:18px}</style></head>
+<body><form method="post" action="/applications" enctype="multipart/form-data">
+<div class="row"><label for="u_name">Name ✱</label><input id="u_name" name="name" required></div>
+<div class="row"><label for="u_email">Email ✱</label><input id="u_email" name="email" type="email" required></div>
+<div class="row"><label for="u_phone">Phone ✱</label><input id="u_phone" name="phone" required></div>
+<div class="row"><label for="u_li">LinkedIn URL</label><input id="u_li" name="urls[LinkedIn]"></div>
+<div class="row"><label for="u_cv">Resume/CV ✱</label><input id="u_cv" name="resume" type="file" required></div>
+<div class="row" role="radiogroup" aria-labelledby="uk"><p id="uk">Do you currently have the right to work in the United Kingdom? ✱</p><span><input type="radio" id="uk1" name="cards[uk]" value="Yes" required><label for="uk1" style="display:inline">Yes</label></span><span><input type="radio" id="uk2" name="cards[uk]" value="No"><label for="uk2" style="display:inline">No</label></span></div>
+<div class="row"><label for="cl">Additional information</label><textarea id="cl" name="comments" rows="4" cols="60" placeholder="Add a cover letter or anything else you want to share."></textarea></div>
+<button type="submit">Submit application</button></form></body></html>

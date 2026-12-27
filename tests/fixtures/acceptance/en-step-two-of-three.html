@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Apply - Brightmoor</title>
+<style>body{font:16px/1.4 Helvetica,Arial;max-width:600px;margin:30px auto}.f{margin:14px 0}.f label{display:block}.f input{width:100%;padding:8px;box-sizing:border-box}.o label{display:inline-block;margin-right:20px}.o input{width:auto}[hidden]{display:none}nav{color:#666}.nav{display:flex;gap:12px;margin-top:24px}</style></head>
+<body><h1>Mechatronics Engineer</h1><nav id="count">Step 1 of 3</nav>
+<form id="f" onsubmit="return false">
+<section id="s1"><h2>Contact details</h2>
+<div class="f"><label for="fn">First name *</label><input id="fn" name="fn" required></div>
+<div class="f"><label for="ln">Last name *</label><input id="ln" name="ln" required></div>
+<div class="f"><label for="em">Email *</label><input id="em" name="em" type="email" required></div>
+<div class="f"><label for="cv">CV *</label><input id="cv" name="cv" type="file" required></div></section>
+<section id="s2" hidden><h2>Eligibility</h2>
+<fieldset class="f o"><legend>Do you need a work permit or visa sponsored by us? *</legend><label><input type="radio" name="sponsor" value="Y" required> Yes</label><label><input type="radio" name="sponsor" value="N"> No</label></fieldset>
+<fieldset class="f o"><legend>Do you have the right to work in the European Union? *</legend><label><input type="radio" name="right" value="Y" required> Yes</label><label><input type="radio" name="right" value="N"> No</label></fieldset>
+<div class="f"><label for="yr">Years of professional experience *</label><input id="yr" name="yr" type="number" min="0" max="60" required></div></section>
+<section id="s3" hidden><h2>Thank you, we have received your application</h2></section>
+<div class="nav" id="nav"><button type="button" id="back" hidden>Back</button><button type="button" id="next">Next</button></div></form>
+<script>
+let n=1;const $=i=>document.getElementById(i);
+function show(k){n=k;for(const i of[1,2,3])$('s'+i).hidden=i!==k;$('count').textContent='Step '+k+' of 3';$('back').hidden=k!==2;$('nav').hidden=k===3;scrollTo(0,0)}
+$('back').onclick=()=>show(1);
+$('next').onclick=async()=>{for(const e of $('s'+n).querySelectorAll('input'))if(!e.reportValidity())return;
+ if(n===1){fetch('/draft?screen=eligibility',{method:'POST'});show(2)}else{await fetch('/applications',{method:'POST',body:new FormData($('f'))});show(3)}};
+</script></body></html>

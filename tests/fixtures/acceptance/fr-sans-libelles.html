@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Candidature</title>
+<style>body{font:16px Roboto,Arial;color:#333}.w{width:640px;margin:30px auto}.b{margin:22px 0}.t{margin-bottom:6px}.b input[type=text]{width:100%;border:0;border-bottom:2px solid #888;padding:8px;box-sizing:border-box}.p{display:inline-block;position:relative;margin-right:10px;border:1px solid #777;border-radius:20px;padding:8px 24px}.p input{position:absolute;inset:0;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}.p:has(input:checked){background:#246;color:#fff}.envoi{background:#246;color:#fff;padding:14px 30px;display:inline-block;cursor:pointer}</style></head>
+<body><div class="w"><h1>Rejoindre Sémaphore Robotique</h1><div id="z">
+<div class="b"><div class="t">Votre prénom <i>*</i></div><input type="text" id="x9f1"></div>
+<div class="b"><div class="t">Votre nom <i>*</i></div><input type="text" id="x9f2"></div>
+<div class="b"><div class="t">Où peut-on vous écrire ? (e-mail) <i>*</i></div><input type="text" id="x9f3"></div>
+<div class="b"><div class="t">Et vous appeler ? <i>*</i></div><input type="text" id="x9f4"></div>
+<div class="b"><div class="t">Avez-vous le droit de travailler en France ? <i>*</i></div><div><span class="p">Oui<input type="radio" name="k1" value="u"></span><span class="p">Non<input type="radio" name="k1" value="v"></span></div></div>
+<div class="b"><div class="t">Faut-il que nous demandions un titre de séjour ou un visa pour vous ? <i>*</i></div><div><span class="p">Oui<input type="radio" name="k2" value="u"></span><span class="p">Non<input type="radio" name="k2" value="v"></span></div></div>
+<div class="b"><div class="t">Vos prétentions salariales annuelles brutes (en euros) <i>*</i></div><input type="text" id="x9f5"></div>
+<div class="b"><div class="t">Votre CV <i>*</i></div><input type="file" id="x9f6"></div>
+<div class="envoi" onclick="envoyer()">Envoyer</div></div></div>
+<script>async function envoyer(){const d=new FormData();for(const i of document.querySelectorAll('#z input'))if(i.type!=='radio'||i.checked)d.append(i.id||i.name,i.type==='file'?i.files[0]||'':i.value);await fetch('/applications',{method:'POST',body:d});document.getElementById('z').textContent='Merci, votre candidature a bien été envoyée.'}</script></body></html>

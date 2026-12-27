@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Candidate form - Quillan Instruments</title>
+<style>body{font:15px Arial;margin:32px;max-width:640px}.q{padding:12px 0;border-top:1px solid #eee}.q>label:first-child,.q>b{display:block;margin-bottom:5px}</style></head>
+<body><h1>Senior Robotics Engineer</h1><p>Some answers are filled in for you. Please check them.</p>
+<form action="/applications" method="post" enctype="multipart/form-data">
+<div class="q"><label for="a">First name *</label><input id="a" name="first" required></div>
+<div class="q"><label for="b">Surname *</label><input id="b" name="last" required></div>
+<div class="q"><label for="c">Email *</label><input id="c" name="email" type="email" required></div>
+<div class="q"><label for="d">Country *</label><select id="d" name="country" required><option value="BE">Belgium</option><option value="FR">France</option><option value="DE">Germany</option><option value="GB">United Kingdom</option><option value="US" selected>United States</option></select></div>
+<div class="q" role="radiogroup" aria-labelledby="w1"><b id="w1">Are you entitled to work in the EU? *</b><label><input type="radio" name="eu_work" value="yes"> Yes</label> <label><input type="radio" name="eu_work" value="no" checked> No</label></div>
+<div class="q" role="radiogroup" aria-labelledby="w2"><b id="w2">Would you need us to sponsor a visa? *</b><label><input type="radio" name="visa" value="yes" checked> Yes</label> <label><input type="radio" name="visa" value="no"> No</label></div>
+<div class="q"><label for="e">CV *</label><input id="e" name="cv" type="file" required></div>
+<div class="q"><label><input type="checkbox" name="talent_news" value="1" checked> Send me news about products, events and partner offers</label></div>
+<button>Send application</button></form></body></html>

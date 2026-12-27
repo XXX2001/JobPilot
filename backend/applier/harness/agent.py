@@ -16,6 +16,7 @@ from playwright.async_api import Page
 
 from backend.applier import verification
 from backend.applier.captcha_handler import check_and_handle_captcha
+from backend.browser.chrome import owner_answers
 
 from .account_flow import (
     OPT_IN_WORDS,
@@ -353,7 +354,8 @@ class _Run:
         if self.timeout is not None:
             self.timeout.reschedule(None)
         try:
-            yield
+            with owner_answers(self.page):  # dialogs such as "Send?" are the owner's
+                yield
         finally:
             if self.timeout is not None:
                 self.timeout.reschedule(loop.time() + remaining if remaining is not None else None)

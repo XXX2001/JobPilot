@@ -4,6 +4,34 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## Form model, first part: safety, page reading, sources, mail — 2026-12-27
+
+Specification: [`docs/superpowers/specs/2026-12-27-form-model-design.md`](docs/superpowers/specs/2026-12-27-form-model-design.md).
+The new form model is built and tested, but not yet used to fill forms.
+
+- **A "Next" button no longer sends an application.** JobPilot presses Next, Continue or Review
+  only when the form's own step bar shows that another part of the form follows. Otherwise it asks
+  you to press it and continues afterwards. It never presses twice on a slow page. A button that
+  submits the form is not pressed because of a label such as "Save resume" or "Accept", and
+  "Accept" is pressed only on a cookie banner.
+- **Pages are read better.** Styled radio buttons and checkboxes, dropdowns built from buttons,
+  group questions and long country lists are found. Fields hidden behind a banner are not offered.
+  Passwords shown as text and verification codes are kept out of the element list.
+- **Consent and private questions stay with you** (health, disability, origin, criminal record,
+  declarations, terms). A checkbox standing alone is treated as a declaration unless its meaning
+  is known and harmless.
+- **JobPilot Chrome.** Attaching no longer answers your dialog boxes or moves your downloads. The
+  flags and packages that hid automation are removed. A site that refuses the plain request is
+  reported as blocked and is not tried again with another browser. LinkedIn sign-in is offered
+  only when `SIGNED_IN_SITES` contains `linkedin`; it is empty by default.
+- **Lever** job boards can be added as a source, global and EU.
+- **Confirmations** in French and German are recognised, except when the page still asks for
+  something ("confirm your address", "step 3 of 4", a visible send button).
+- **Mail.** French invitations and offers are recognised. One alert per check, without any private
+  detail, is sent when a mail about an application brings an invitation or an offer.
+- New database tables and settings (`.env.example`). An interrupted database upgrade can be run
+  again. Private addresses were removed from the documentation.
+
 ## Bug fixes: job content, applying, mail — 2026-12-27
 
 Plan: [`docs/superpowers/plans/2026-11-28-bug-fixes.md`](docs/superpowers/plans/2026-11-28-bug-fixes.md).

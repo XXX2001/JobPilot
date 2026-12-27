@@ -284,7 +284,7 @@ async def test_assisted_leaves_tab_open_and_lists_generated_and_missing_fields(
         assert retained == [(tab.pw, tab.context, tab.page)]
     profile, args = tab.launches[0]
     assert profile.parent.name == "browser_profiles"
-    assert "--no-first-run" in args and "--disable-infobars" in args
+    assert "--no-first-run" in args and "--disable-infobars" not in args
 
 
 async def test_auto_review_approval_clicks_submit_once_and_verifies(monkeypatch, tab):
@@ -1139,7 +1139,8 @@ async def test_submit_failure_only_retries_after_a_new_review(tab, monkeypatch, 
     await asyncio.gather(*approvals)
     retry = failure in {"covered", "hidden", "always_covered"}
     assert len(reviews) == (2 if retry else 1)
-    assert attempts == len(reviews)
+    # A button that is still covered is no longer listed, so the second approval clicks nothing.
+    assert attempts == (1 if failure == "always_covered" else len(reviews))
     assert await page.evaluate("window.sent") == (failure not in {"always_covered", "mouse"})
     expected = "awaiting_user_submission" if failure == "always_covered" else "needs_verification"
     assert status == expected
@@ -1200,3 +1201,40 @@ async def test_form_sent_by_someone_else_before_the_click_is_not_called_unsent(
     )
     assert status == {"confirmed": runner.RESULT_CONFIRMED}.get(expected, expected)
     assert len(reviews) == 1
+
+
+@pytest.mark.parametrize("strategy_cls", [AssistedApplyStrategy, AutoApplyStrategy])
+@pytest.mark.parametrize("failure", ["during_wait", "after_change"])
+async def test_owner_advance_error_never_falls_back(monkeypatch, tab, strategy_cls, failure):
+    await tab.page.context.route(
+        URL,
+        lambda route: route.fulfill(
+            content_type="text/html",
+            body='''<label>Email<input></label><button type=button onclick="
+                document.body.innerHTML='<label>Phone<input></label>'">Next</button>''',
+        ),
+    )
+    script(monkeypatch, [("CLICK", "Next"), ("ERROR", None)])
+    real_run = runner.run_harness
+    messages = []
+
+    async def owner(kind, message):
+        messages.append((kind, message))
+        await tab.page.locator("button").click()
+        if failure == "during_wait":
+            raise RuntimeError("Owner page became unreadable")
+
+    async def run(page, **kwargs):
+        return await real_run(page, **{**kwargs, "notify": owner})
+
+    monkeypatch.setattr(runner, "run_harness", run)
+    monkeypatch.setattr(agent, "_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 0.5)
+    strategy = strategy_cls()
+    strategy._form_filler = SimpleNamespace(fill_only=AsyncMock(), fill_and_submit=AsyncMock())
+    result = await strategy.apply(apply_url=URL, job_id=None, email="ada@example.com")
+    assert result.status == "needs_verification"
+    assert messages == [("advance", 'Press "Next" on jobs.example.com in the open tab; '
+                         'JobPilot continues after it')]
+    strategy._form_filler.fill_only.assert_not_awaited()
+    strategy._form_filler.fill_and_submit.assert_not_awaited()

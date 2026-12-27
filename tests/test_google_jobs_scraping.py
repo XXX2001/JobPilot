@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
-from backend.scraping.scrapling_fetcher import ScraplingFetcher, _STEALTHY_SITES
+import inspect
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from backend.scraping import scrapling_fetcher
+from backend.scraping.scrapling_fetcher import ScraplingFetcher
 from backend.scraping.site_prompts import (
+    EXTRACTION_PROMPTS,
     SITE_CONTENT_SELECTORS,
     SITE_PROMPTS,
-    EXTRACTION_PROMPTS,
     format_prompt,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -346,17 +352,76 @@ class TestCleanHtmlGoogleJobs:
         assert "example.com/job/1" in result
 
 
-# ---------------------------------------------------------------------------
-# StealthyFetcher — Google Jobs requires it
-# ---------------------------------------------------------------------------
+def test_no_stealth_fetcher():
+    source = inspect.getsource(scrapling_fetcher)
+    assert "StealthyFetcher" not in source
+    assert "_STEALTHY_SITES" not in source
+    assert "storage_state" not in inspect.signature(ScraplingFetcher.fetch_page).parameters
 
 
-class TestGoogleJobsUsesStealthyFetcher:
-    """Google blocks plain Fetcher; google_jobs must be in _STEALTHY_SITES."""
+_REFUSALS = (
+    [(status, "https://example.com/search", "<title>Jobs</title>")
+     for status in (401, 403, 429, 999)]
+    + [(200, "https://example.com" + path, "<title>Jobs</title>")
+       for path in ("/sorry/index", "/authwall", "/authwall/login", "/checkpoint/challenge")]
+    + [(200, "https://example.com/search", f"<TITLE>\n{title}</TITLE>")
+       for title in ("Just a moment...", "Attention Required! | Cloudflare", "ACCESS DENIED",
+                     "Security Check - Example", "Unusual traffic", "Are you a robot?")]
+    + [(200, "https://www.google.com/search",
+        '<a href="/httpservice/retry/enablejs">Enable JS</a>')]
+)
 
-    def test_google_jobs_in_stealthy_sites(self):
-        assert "google_jobs" in _STEALTHY_SITES
 
-    def test_other_stealthy_sites_still_present(self):
-        for site in ("linkedin", "indeed", "glassdoor"):
-            assert site in _STEALTHY_SITES
+@pytest.mark.parametrize("status, url, html", _REFUSALS)
+async def test_plain_request_refusals(monkeypatch, status, url, html):
+    from scrapling.fetchers import Fetcher
+
+    get = MagicMock(return_value=SimpleNamespace(status=status, url=url, html_content=html))
+    monkeypatch.setattr(Fetcher, "get", get)
+    llm = MagicMock(generate_text=AsyncMock())
+    fetcher = ScraplingFetcher(llm)
+    with pytest.raises(scrapling_fetcher.SiteBlocked) as caught:
+        await fetcher.scrape_job_listings("https://example.com/jobs?private=query", ["engineer"])
+    host = "www.google.com" if "google.com" in url else "example.com"
+    assert str(caught.value) == f"{host} refused the plain request (HTTP {status})"
+    get.assert_called_once_with("https://example.com/jobs?private=query", stealthy_headers=False, retries=1)
+    llm.generate_text.assert_not_awaited()
+
+
+@pytest.mark.parametrize("status, html", [
+    (200, "<title>Jobs</title><p>The role includes a security check.</p>"),
+    (404, "<title>Not found</title>"),
+    (500, "<title>Server error</title>"),
+    (200, '<a href="/httpservice/retry/enablejs">JS</a><div id="search">Jobs</div>'),
+    (200, '<a href="/httpservice/retry/enablejs">JS</a><div id="rso">Jobs</div>'),
+    (200, "<a href='/httpservice/retry/enablejs'>JS</a><div id='rso'>Jobs</div>"),
+])
+async def test_plain_request_accepts_other_pages(monkeypatch, status, html):
+    from scrapling.fetchers import Fetcher
+
+    get = MagicMock(return_value=SimpleNamespace(
+        status=status, url="https://www.google.com/search", html_content=html,
+    ))
+    monkeypatch.setattr(Fetcher, "get", get)
+    page = await _make_fetcher().fetch_page("https://www.google.com/search", site="google_jobs")
+    assert page == html
+    get.assert_called_once_with("https://www.google.com/search", stealthy_headers=False, retries=1)
+
+
+@pytest.mark.parametrize("url, title", [
+    ("https://example.com/jobs/1", "Security Check Officer | Careers"),
+    ("https://example.com/checkpoint-engineer", "Checkpoint Engineer"),
+])
+def test_an_ordinary_vacancy_is_not_a_refusal(url, title):
+    assert not scrapling_fetcher._is_refusal(200, url, f"<title>{title}</title>")
+
+
+async def test_other_fetch_errors_still_return_no_jobs(monkeypatch):
+    from scrapling.fetchers import Fetcher
+
+    get = MagicMock(side_effect=OSError("connection failed"))
+    monkeypatch.setattr(Fetcher, "get", get)
+    llm = MagicMock(generate_text=AsyncMock())
+    assert await ScraplingFetcher(llm).scrape_job_listings("https://example.com/jobs", []) == []
+    get.assert_called_once_with("https://example.com/jobs", stealthy_headers=False, retries=1)
+    llm.generate_text.assert_not_awaited()

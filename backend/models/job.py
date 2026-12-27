@@ -121,6 +121,14 @@ class JobMatch(Base):
             "'rejected', 'selected')",
             name="ck_job_matches_status",
         ),
+        CheckConstraint(
+            "triage IS NULL OR triage IN ('apply', 'maybe', 'skip', 'title_only', 'closed')",
+            name="ck_job_matches_triage",
+        ),
+        CheckConstraint(
+            "owner_label IS NULL OR owner_label IN ('want', 'reject')",
+            name="ck_job_matches_owner_label",
+        ),
         # Queue listing filters by ``status`` and orders by ``batch_date`` /
         # ``score`` (``backend/api/queue.py``); this covering index serves that
         # hot path without scanning the table.
@@ -155,3 +163,11 @@ class JobMatch(Base):
     gap_severity: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     ats_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     fit_assessment_json: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    triage: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    triage_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    triage_quote: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    triage_missing: Mapped[Optional[list]] = mapped_column(JSON(none_as_null=True), nullable=True)
+    triage_model: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    triaged_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    criteria_hash: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    owner_label: Mapped[Optional[str]] = mapped_column(String, nullable=True)

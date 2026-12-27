@@ -22,6 +22,7 @@ from backend.applier.form_filler import (
 )
 from backend.applier.manual_apply import ApplicationResult, ResultMethod
 from backend.applier.verification import verify_page
+from backend.browser.chrome import owner_answers
 from backend.config import settings
 from backend.latex.artifacts import resolve_base_source, sha256_file
 from backend.llm.factory import make_llm_client
@@ -383,7 +384,9 @@ async def _review(
             on_review=on_review,
         )
         try:
-            if not await _wait_decision(confirm_event, cancel_event):
+            with owner_answers(page):
+                decided = await _wait_decision(confirm_event, cancel_event)
+            if not decided:
                 return RESULT_CANCELLED, "Cancelled by user."
         except RuntimeError as exc:
             return RESULT_CANCELLED, str(exc)
@@ -430,9 +433,17 @@ async def _review(
             None,
         )
         if action is None:
-            return (
-                RESULT_AWAITING_USER,
-                "The submit control changed; review and submit in the open tab.",
+            try:
+                unsent = submit_identity == _identity(snap, submit) and await _still_unsent(
+                    page, snap, submit, bindings, current
+                )
+            except Exception:
+                unsent = False
+            return RESULT_AWAITING_USER, (
+                # Still there, so something covers it: a covered control is not listed.
+                "The submit button is covered and could not be clicked; nothing was sent. "
+                "Review and submit in the open tab."
+                if unsent else "The submit control changed; review and submit in the open tab."
             )
         unreadable = []
         invalid = await _invalid_fields(snap, unreadable=unreadable)
@@ -486,7 +497,13 @@ async def harness_apply(
     from playwright.async_api import async_playwright
 
     from backend.applier.captcha_handler import site_profile_key
-    from backend.browser.chrome import open_context
+    from backend.browser.chrome import (
+        AttachBlocked,
+        dialog_note,
+        hand_over,
+        new_tab,
+        open_context,
+    )
 
     pw = context = page = client = None
     attached = keep_open = started = False
@@ -564,23 +581,14 @@ async def harness_apply(
         )
         profile_dir.mkdir(parents=True, exist_ok=True)
         args = [
-            "--disable-blink-features=AutomationControlled",
             "--no-first-run",
-            "--disable-infobars",
         ]
         args.append(
             "--disable-gpu" if platform.system() == "Windows" else "--disable-dev-shm-usage"
         )
         pw = await async_playwright().start()
         context, attached = await open_context(pw, profile_dir, args)
-        page = await context.new_page()
-        if not attached:
-            try:
-                from playwright_stealth import stealth_async
-
-                await stealth_async(page)
-            except ImportError:
-                pass
+        page = await new_tab(context)
         await page.goto(apply_url, wait_until="domcontentloaded", timeout=20_000)
         await _follow_offsite_apply(page)
 
@@ -607,7 +615,8 @@ async def harness_apply(
                     "Could not broadcast harness hand-off: %s", account_flow.clean(str(exc))
                 )
             if settings.NTFY_URL:
-                await notify_text("Login needed" if kind == "login" else "Captcha", message)
+                titles = {"login": "Login needed", "advance": "Your click is needed"}
+                await notify_text(titles.get(kind, "Captcha"), message)
 
         documents = {
             kind: path
@@ -634,7 +643,9 @@ async def harness_apply(
             return signin_result(result.login_host, result.login_note)
         if result.stop == "already_received":
             evidence = (
-                "page already shows a confirmation"
+                "page shows a confirmation after your click"
+                if not result.clicked and result.clicked_submit
+                else "page already shows a confirmation"
                 if not result.clicked
                 else "page shows a confirmation after a preparation click"
             )
@@ -658,7 +669,10 @@ async def harness_apply(
                 status=RESULT_AWAITING_USER,
                 method=mode,
                 next_action_url=account_flow.clean(page.url),
-                message=f"Review the open tab and submit manually when ready. {_summary(result)}",
+                message=account_flow.clean(
+                    "Review the open tab and submit manually when ready. "
+                    f"{_summary(result)} {dialog_note(page)}".rstrip()
+                ),
             )
         status, evidence = await _review(
             page,
@@ -671,6 +685,7 @@ async def harness_apply(
             on_get_patches=on_get_patches,
             clean=account_flow.clean,
         )
+        evidence = f"{evidence} {dialog_note(page)}".rstrip()
         keep_open = status == RESULT_AWAITING_USER
         return ApplicationResult(
             status=status,
@@ -679,6 +694,9 @@ async def harness_apply(
             message=account_flow.clean(evidence),
             next_action_url=account_flow.clean(page.url) if keep_open else "",
         )
+    except AttachBlocked as exc:
+        # The other tiers would use the same Chrome; only the owner can close the dialog.
+        return ApplicationResult(status=RESULT_FAILED, method=mode, message=str(exc))
     except Exception as exc:
         partial = getattr(exc, "result", None) or result
         if (partial is not None and partial.clicked_submit) or (started and partial is None):
@@ -712,6 +730,8 @@ async def harness_apply(
                 await client.aclose()
             except Exception:
                 pass
+        if keep_open and page is not None:
+            hand_over(page)
         if context is not None and not keep_open:
             try:
                 if not attached:

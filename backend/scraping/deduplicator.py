@@ -47,7 +47,7 @@ def better_link(current: str | None, new: str | None, new_source: str = "") -> b
         return False
     if not host or parsed.scheme not in {"http", "https"}:
         return False
-    return new_source in {"greenhouse", "ashby", "smartrecruiters"} or any(
+    return new_source in {"greenhouse", "ashby", "smartrecruiters", "lever"} or any(
         host == domain or host.endswith("." + domain) for domain in _ATS_HOSTS
     )
 

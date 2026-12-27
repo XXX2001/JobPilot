@@ -66,7 +66,7 @@ def test_container_build_attaches_without_launch_flags(monkeypatch):
 @pytest.mark.parametrize("connection_fails", [False, True])
 async def test_container_context_only_attaches(monkeypatch, tmp_path, connection_fails):
     monkeypatch.setattr(chrome, "running_endpoint", lambda: {"port": 9222})
-    session = object()
+    session = MagicMock()
     pw = MagicMock()
     pw.chromium.connect_over_cdp = AsyncMock(
         return_value=MagicMock(contexts=[session]),
@@ -78,7 +78,9 @@ async def test_container_context_only_attaches(monkeypatch, tmp_path, connection
             await chrome.open_context(pw, tmp_path, [])
     else:
         assert await chrome.open_context(pw, tmp_path, []) == (session, True)
-    pw.chromium.connect_over_cdp.assert_awaited_once_with("http://127.0.0.1:9222")
+    pw.chromium.connect_over_cdp.assert_awaited_once_with(
+        "http://127.0.0.1:9222", timeout=10_000, no_defaults=True
+    )
     pw.chromium.launch_persistent_context.assert_not_called()
 
 

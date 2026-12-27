@@ -234,8 +234,8 @@ async def test_wait_returns_newest_matching_code_and_closes_only_its_page(mailbo
 async def test_wait_times_out_and_polls_again(mailbox):
     mailbox[2][FEED] = ("application/atom+xml", (FIXTURES / "mailbox_empty.xml").read_text())
     start = monotonic()
-    assert await poll(mailbox, timeout_s=0.5, poll_s=0.1) is None
-    assert 0.45 <= monotonic() - start < 2
+    assert await poll(mailbox, timeout_s=1, poll_s=0.2) is None
+    assert 0.95 <= monotonic() - start < 2.5
     assert 2 <= mailbox[3].count(FEED) <= 5
     assert set(mailbox[3]) == set(FEEDS)
 

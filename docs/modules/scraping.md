@@ -8,8 +8,8 @@ REST APIs, major job boards, and arbitrary research-lab career pages — and
 deliver a deduplicated list of `RawJob` records ready for LLM scoring and DB
 persistence. The module implements a **two-tier scraping system** to balance
 cost, speed, and coverage. **Tier 1** uses the Scrapling HTTP fetcher
-(`ScraplingFetcher`): it fetches the page's HTML over a regular (or stealthy
-Patchright-based) HTTP request, cleans the HTML down to ~5–15 KB of
+(`ScraplingFetcher`): it fetches the page's HTML over one plain
+HTTP request, cleans the HTML down to ~5–15 KB of
 LLM-friendly markdown, and calls the LLM once for structured extraction — total
 cost is roughly 1 LLM API call and 10–30 seconds per site/keyword pair.
 **Tier 2** uses the `browser-use` LLM agent (`AdaptiveScraper`): it opens a
@@ -57,9 +57,8 @@ description. JSON parsing is delegated to `json_utils`.
 
 Tier 1 implementation. `ScraplingFetcher` wraps the synchronous Scrapling
 library in `asyncio.get_event_loop().run_in_executor()` to avoid blocking.
-It builds a keyword-aware search URL per site, fetches HTML via
-`StealthyFetcher` (Patchright, for LinkedIn/Indeed/Glassdoor) or plain
-`Fetcher`, cleans the HTML into markdown using lxml + markdownify + cssselect,
+It builds a keyword-aware search URL per site, fetches HTML with
+one plain `Fetcher` request (a refusal raises `SiteBlocked`), cleans the HTML into markdown using lxml + markdownify + cssselect,
 and calls the LLM client's `generate_text()` once with a compact extraction prompt.
 Cleaned content is capped at 30,000 characters before being sent to the LLM.
 
@@ -148,9 +147,9 @@ async def scrape_job_listings(
 ```
 
 Fetches and extracts job listings for a known job board. Builds a
-keyword-aware search URL, fetches HTML (stealthy or plain), cleans to
-markdown, calls the LLM once. Returns `[]` on any failure so the caller can
-fall back to Tier 2.
+keyword-aware search URL, fetches HTML, cleans to markdown, calls the LLM once.
+Returns `[]` on a failure so the caller can fall back to Tier 2, but raises `SiteBlocked`
+when the site refuses: no other tier is tried then.
 
 **`fetch_page`**
 
@@ -159,15 +158,11 @@ async def fetch_page(
     self,
     url: str,
     site: str = "",
-    storage_state: str | None = None,
 ) -> str
 ```
 
-Raw page fetch. Resolves a Playwright storage-state path from
-`data/browser_profiles/{site}/state.json` if present. Loads cookies from that
-file and passes them to `StealthyFetcher` (anti-bot sites) or `Fetcher`
-(others). Runs synchronous Scrapling in a thread executor. Returns raw HTML
-string.
+One plain request without the saved sign-in, run in a thread executor. Returns raw HTML.
+Raises `SiteBlocked` when the site answers 403 or 429, or shows a challenge or a sign-in page.
 
 ---
 
@@ -491,7 +486,7 @@ Free tier: 250 API calls/day. Country must be a 2-letter ISO code.
 
 | Setting | Source | Default | Description |
 |---|---|---|---|
-| `JOBPILOT_SCRAPER_HEADLESS` | env / settings | `True` | Headless mode for Scrapling StealthyFetcher and browser-use Agent |
+| `JOBPILOT_SCRAPER_HEADLESS` | env / settings | `True` | Headless mode for the browser-use Agent |
 | `LLM_API_KEY` | env / settings | — | LLM provider API key used by both AdaptiveScraper and ScraplingFetcher (provider-specific `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` also honoured) |
 | `LLM_MODEL` | env / settings | _(provider default)_ | Model identifier for the browser-use agent and Tier 1 extraction |
 | `jobpilot_data_dir` | env / settings | — | Base directory for browser profiles and session files |
@@ -611,7 +606,7 @@ default fallback is `"fr"` (France).
 
 ### Scrapling / Dependency Constraints
 
-- `StealthyFetcher` is a Patchright-based synchronous fetcher, run in a thread
+- `Fetcher` is a synchronous fetcher, run in a thread
   executor. Long-running pages can tie up the executor thread for the full
   duration of the fetch.
 - `lxml`, `markdownify`, and `cssselect` are required by `ScraplingFetcher._clean_html()`.

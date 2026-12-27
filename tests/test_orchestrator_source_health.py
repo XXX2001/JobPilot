@@ -328,3 +328,37 @@ async def test_browser_pagination_stops_early_on_short_page():
         max_results_per_source=5,
     )
     assert scrapling.calls == [1]  # bailed after the first short page
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_stops_the_source_without_another_browser():
+    from backend.scraping.scrapling_fetcher import SiteBlocked
+
+    tracker = SourceHealthTracker()
+    tier1 = _DummyScrapling(raise_exc=SiteBlocked("Glassdoor returned HTTP 403"))
+    tier2 = MagicMock()
+    orch = ScrapingOrchestrator(
+        scrapling_fetcher=tier1, adaptive_scraper=tier2,
+        deduplicator=_DummyDedup(), source_health=tracker,
+    )
+    await orch.scrape_batch(
+        keywords=["python", "rust"], filters=_filters(),
+        sources=[_mock_browser_source("glassdoor")],
+    )
+    assert tier1.calls == [1]  # no second keyword either
+    assert tier2.method_calls == []
+    rec = tracker.get("glassdoor")
+    assert rec.last_outcome == "error" and "HTTP 403" in rec.last_error
+
+
+@pytest.mark.parametrize("site,enabled,allowed", [
+    ("linkedin", (), False), ("indeed", (), False), ("linkedin", ("linkedin",), True),
+    ("glassdoor", (), True),
+])
+def test_saved_sign_in_needs_the_owners_switch(monkeypatch, site, enabled, allowed):
+    from types import SimpleNamespace
+
+    from backend.scraping.adaptive_scraper import session_allowed
+
+    monkeypatch.setattr("backend.config.settings", SimpleNamespace(SIGNED_IN_SITES=enabled))
+    assert session_allowed(site) is allowed

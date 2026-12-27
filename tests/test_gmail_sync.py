@@ -434,3 +434,161 @@ async def test_transient_error_is_retried_in_the_same_sync():
     fake.messages_get = flaky
     assert await _run_fake(fake) == 1
     assert (await _credential()).history_id == "12345"
+
+
+@pytest.fixture
+def alerts(monkeypatch):
+    notify = AsyncMock()
+    monkeypatch.setattr("backend.gmail.sync.notify_text", notify)
+    return notify
+
+
+def _answer(mid="answer", subject="Invitation à un entretien", internal_date="1767225600000"):
+    payload = _msg_payload(mid, "invented-thread", "recruiter@example.test", subject,
+                           "Fictional Robotics would like to meet invented candidate Liora.")
+    payload["internalDate"] = internal_date
+    return payload
+
+
+def _answers_client(payloads, *, expired=False, first=False):
+    ids = list(payloads)
+    return _FakeClient(
+        list_pages=[{"messages": [{"id": mid} for mid in ids]}] if expired or first else [],
+        history_pages=[] if first else [_http_error(404)] if expired else [
+            {"historyId": "150", "history": [{"messagesAdded": [
+                {"message": {"id": mid}} for mid in ids
+            ]}]}
+        ],
+        get_messages=payloads,
+    )
+
+
+async def test_new_interview_alerts_once(alerts):
+    await _seed_credential()
+    await _set_cursor()
+    payloads = {"one": _answer("one"), "two": _answer("two", "Votre promesse d'embauche")}
+    assert await _run_fake(_answers_client(payloads)) == 2
+    alerts.assert_awaited_once_with("JobPilot", "An employer answered. Open your mail.")
+    alerts.reset_mock()
+    assert await _run_fake(_answers_client(payloads)) == 0
+    alerts.assert_not_awaited()
+
+
+async def test_first_sync_sends_no_alert(alerts):
+    await _seed_credential()
+    await _set_cursor(None)
+    assert await _run_fake(_answers_client({"answer": _answer()}, first=True)) == 1
+    alerts.assert_not_awaited()
+
+
+@pytest.mark.parametrize("expired", [False, True])
+@pytest.mark.parametrize("received, expected", [
+    ("1767225600000", 1),  # At the previous sync; independent of today's date.
+    ("1767222000000", 1),  # The one-hour margin is inclusive.
+    ("1767221999999", 0),
+    ("1767830400000", 1),  # A week offline still alerts.
+    (None, 0), ("", 0), ("invalid", 0), (True, 0), (1.5, 0),
+    ("99999999999999999999999999999", 0),
+])
+async def test_alert_uses_internal_date_on_delta_and_expired_cursor(alerts, expired, received, expected):
+    await _seed_credential()
+    await _set_cursor()
+    payload = _answer(internal_date=received)
+    assert await _run_fake(_answers_client({"answer": payload}, expired=expired)) == 1
+    assert alerts.await_count == expected
+
+
+async def test_no_previous_sync_time_sends_no_alert(alerts):
+    await _seed_credential()
+    await _set_cursor()
+    async with AsyncSessionLocal() as db:
+        cred = (await db.execute(select(GmailCredential))).scalar_one()
+        cred.last_synced_at = None
+        await db.commit()
+    assert await _run_fake(_answers_client({"answer": _answer()})) == 1
+    alerts.assert_not_awaited()
+
+
+async def test_alert_ignores_sender_date_header(alerts):
+    await _seed_credential()
+    await _set_cursor()
+    payload = _answer()
+    for header in payload["payload"]["headers"]:
+        if header["name"] == "Date":
+            header["value"] = "Mon, 01 Jan 2001 00:00:00 +0000"
+    assert await _run_fake(_answers_client({"answer": payload})) == 1
+    alerts.assert_awaited_once()
+
+
+async def test_alert_failure_does_not_fail_sync(alerts, caplog):
+    await _seed_credential()
+    await _set_cursor()
+    alerts.side_effect = RuntimeError("Private Fictional Robotics subject")
+    payloads = {"one": _answer("one"), "two": _answer("two")}
+    assert await _run_fake(_answers_client(payloads)) == 2
+    assert alerts.await_count == 1
+    assert (await _credential()).history_id == "150"
+    assert "RuntimeError" in caplog.text
+    assert "Private Fictional Robotics subject" not in caplog.text
+
+
+async def test_alert_contains_no_private_text(alerts):
+    await _seed_credential()
+    await _set_cursor()
+    assert await _run_fake(_answers_client({"answer": _answer(subject="Offre d'embauche — Liora, Fictional Robotics")})) == 1
+    alerts.assert_awaited_once_with("JobPilot", "An employer answered. Open your mail.")
+
+
+@pytest.mark.parametrize("subject", ["Votre candidature n'a pas été retenue", "Application received", "Lunch?"])
+async def test_other_categories_do_not_alert(alerts, subject):
+    await _seed_credential()
+    await _set_cursor()
+    assert await _run_fake(_answers_client({"answer": _answer(subject=subject)})) == 1
+    alerts.assert_not_awaited()
+
+
+async def test_alert_is_sent_after_commit_before_later_failure(alerts, monkeypatch):
+    await _seed_credential()
+    await _set_cursor()
+
+    async def notified(*args):
+        async with AsyncSessionLocal() as db:
+            assert (await db.execute(select(GmailMessage.gmail_message_id))).scalars().all() == ["one"]
+
+    alerts.side_effect = notified
+    broadcast = AsyncMock(side_effect=RuntimeError("invented broadcast failure"))
+    monkeypatch.setattr("backend.gmail.sync.broadcast_gmail_message_received", broadcast)
+    with pytest.raises(RuntimeError, match="invented broadcast failure"):
+        await _run_fake(_answers_client({"one": _answer("one"), "two": _answer("two")}))
+    alerts.assert_awaited_once()
+    assert (await _credential()).history_id == "100"
+
+
+async def test_expired_cursor_old_mail_does_not_consume_alert(alerts):
+    await _seed_credential()
+    await _set_cursor()
+    payloads = {"old": _answer("old", internal_date="1767221999999"), "new": _answer("new")}
+    assert await _run_fake(_answers_client(payloads, expired=True)) == 2
+    alerts.assert_awaited_once()
+
+
+@pytest.mark.parametrize("subject", [
+    "Are you available tonight for dinner?", "Book your class on calendly.com/studio",
+    "Welcome aboard! Your membership is active.",
+])
+async def test_private_mail_with_a_matching_word_does_not_alert(alerts, subject):
+    await _seed_credential()
+    await _set_cursor()
+    payload = _answer(subject=subject)
+    payload["snippet"] = "See you soon."
+    assert await _run_fake(_answers_client({"answer": payload})) == 1
+    alerts.assert_not_awaited()
+
+
+async def test_answer_in_the_thread_of_an_application_alerts(alerts):
+    await _seed_credential()
+    await _set_cursor()
+    first, second = _answer("one", "Your application"), _answer("two", "Are you available on Tuesday?")
+    first["snippet"] = second["snippet"] = "Hello."
+    assert await _run_fake(_answers_client({"one": first, "two": second})) == 2
+    alerts.assert_awaited_once()

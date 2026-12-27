@@ -3,6 +3,8 @@
 (limits => {
   if (!document.body) return null;
   const cache = window.__jobpilotHarness ||= {ids:new WeakMap(), nodes:new Map(), next:1};
+  cache.touched ||= new WeakSet();
+  cache.refused ||= new WeakSet();
   const identity = e => {
     if (!cache.ids.has(e)) cache.ids.set(e,cache.next++);
     const id=cache.ids.get(e); cache.nodes.set(id,e); return id;
@@ -27,6 +29,30 @@
   const safe = e => !['password','file','hidden'].includes(e.type);
   const visible = e => !closest(e,'[aria-hidden="true"],[inert]') &&
     e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
+  // Styled forms often hide the native control by clipping it. Text keeps the wider `visible`.
+  const shown = e => {
+    if (!visible(e)) return false;
+    const r=e.getBoundingClientRect(), style=getComputedStyle(e);
+    if (!r.width || !r.height) return false;
+    const clipped=style.clip.match(/^rect\((.*)\)$/)?.[1].split(/[,\s]+/).map(Number.parseFloat);
+    if (clipped && (clipped[2]<=clipped[0] || clipped[1]<=clipped[3])) return false;
+    const inset=style.clipPath.match(/^inset\(([^)]+)\)$/)?.[1].split(' round ')[0].split(/\s+/);
+    if (inset) {
+      const [top,right=top,bottom=top,left=right]=inset;
+      const size=(v,n)=>parseFloat(v)*(v.endsWith('%') ? n/100 : 1);
+      if (size(top,r.height)+size(bottom,r.height)>=r.height ||
+          size(left,r.width)+size(right,r.width)>=r.width) return false;
+    }
+    return true;
+  };
+  const nonempty = r => r.width>0 && r.height>0;
+  const ownLabels = e => [...(e.labels||[])].filter(shown);
+  const labelAnchor = e => e.tagName==='INPUT' && ['radio','checkbox'].includes(e.type) &&
+    !closest(e,'[aria-hidden="true"],[inert]') && ownLabels(e).find(l=>
+      !query(l,'[role="radio"],[role="checkbox"],[role="switch"]').some(c=>shown(c) &&
+        getComputedStyle(c).pointerEvents!=='none'));
+  const usable = e => shown(e) || !!labelAnchor(e);
+  const anchor = e => shown(e) ? e : labelAnchor(e)||e;
   const children = e => e.tagName==='SLOT' ? e.assignedNodes({flatten:true}) :
     (e.shadowRoot||e).childNodes;
   const name = (e,seen=new Set()) => {
@@ -104,8 +130,8 @@
   const scrollContents = () => {
     const found=new Map();
     for (const e of query(document,selector+',iframe')) {
-      if ((!safe(e) && e.type!=='file') || !visible(e)) continue;
-      for (const p of scrollingAncestors(e)) {
+      if ((!safe(e) && e.type!=='file') || !(visible(e)||usable(e))) continue;
+      for (const p of scrollingAncestors(anchor(e))) {
         if (!found.has(p)) found.set(p,[]);
         found.get(p).push(e);
       }
@@ -131,8 +157,12 @@
     return null;
   };
   const submitPattern=new RegExp(limits.submit_pattern,'i');
-  const selectSubmits = e => e.tagName==='SELECT' && [e.onchange,e.oninput]
+  // Only inline handlers can be read; addEventListener leaves no trace.
+  const sends = handlers => handlers
     .some(handler=>/\b(?:requestSubmit|submit)\s*\(/.test(String(handler||'')));
+  const selectSubmits = e => e.tagName==='SELECT' && sends([e.onchange,e.oninput]) ||
+    e.tagName==='INPUT' && ['radio','checkbox'].includes(e.type) &&
+      sends([e.onchange,e.oninput,e.onclick,e.form?.onchange,e.form?.oninput,e.form?.onclick]);
   const submits = e => (e.tagName==='INPUT' && ['submit','image'].includes(e.type)) ||
     (e.tagName==='BUTTON' && e.type==='submit' && !!e.form) ||
     selectSubmits(e) ||
@@ -147,7 +177,7 @@
       .map(e=>[identity(e),e.value,e.checked,e.selectedIndex,e.disabled,e.readOnly,files(e)]),
     scrollState()];
   cache.guard=(e,upload=false)=>{
-    if (!e?.isConnected || (upload ? e.type!=='file' : !safe(e)||!visible(e))) return null;
+    if (!e?.isConnected || (upload ? e.type!=='file' : !safe(e)||!usable(e))) return null;
     const scope=closest(e,'form,dialog,[role="dialog"],article,li,tr,[role="row"]') ||
       e.parentElement || e.getRootNode().host;
     return [identity(e),role(e),name(e),e.value??null,e.checked??null,e.selectedIndex??null,
@@ -155,9 +185,12 @@
       e.getAttribute('aria-expanded'),e.getAttribute('aria-checked'),e.getAttribute('aria-selected'),
       e.getAttribute('href'),scope?.innerText?.slice(0,6000)||'',submits(e),files(e),
       e.tagName==='SELECT' ? [...e.options].map(o=>[o.value,o.label,o.disabled,
-        !!o.closest('optgroup[disabled]')]) : null, e.innerText||''];
+        !!o.closest('optgroup[disabled]')]) : null, e.innerText||'',
+      field(e)||yesNo(e) ? context(e).text : ''];
   };
   cache.visible=visible;
+  cache.usable=usable;
+  cache.anchor=anchor;
   cache.closest=closest;
   cache.ancestorClip=ancestorClip;
   const deepestHit = (x,y) => {
@@ -177,54 +210,323 @@
     }
     return false;
   };
+  const choice = e => ['radio','checkbox','switch'].includes(role(e));
+  const centre = r => ({x:r.left+r.width/2,y:r.top+r.height/2});
+  cache.clickPoint=e=>{
+    const labels=ownLabels(e), isChoice=choice(e);
+    const accepts = ({x,y}, target) => {
+      if (!inside(windowClip(),x,y) || !inside(ancestorClip(target),x,y)) return false;
+      for (let hit=deepestHit(x,y); hit; hit=parent(hit)) {
+        if (hit===e) return true;
+        if (labels.includes(hit)) return true;
+        if (hit.matches(selector) && (isChoice || !e.contains(hit))) return false;
+      }
+      return false;
+    };
+    const rect=e.getBoundingClientRect();
+    if (nonempty(rect)) {
+      const candidates=[centre(rect),...[...e.getClientRects()].filter(nonempty).map(centre)];
+      const found=candidates.find(p=>accepts(p,e));
+      if (found) return found;
+    }
+    if (!isChoice) return null;
+    if (e.tagName!=='INPUT' && query(e,selector).length) {
+      const found=points(rect).find(p=>accepts(p,e));
+      if (found) return found;
+    }
+    for (const label of labels) {
+      const candidates=[...label.getClientRects()].flatMap(points);
+      const walk = node => {
+        for (const child of children(node)) {
+          if (child.nodeType===1 && !child.matches(selector)) walk(child);
+          else if (child.nodeType===3 && child.textContent.trim()) {
+            const range=document.createRange(); range.selectNodeContents(child);
+            candidates.push(...[...range.getClientRects()].filter(nonempty).map(centre));
+          }
+        }
+      };
+      walk(label);
+      const found=candidates.find(p=>accepts(p,label));
+      if (found) return found;
+    }
+    return null;
+  };
   cache.scrollPoints=e=>points(e ? scrollClip(e) : windowClip()).filter(({x,y})=>{
     let hit=deepestHit(x,y);
     if (!hit) return false;
     while (hit && !(scroller(hit) && hit.scrollHeight>hit.clientHeight+2)) hit=parent(hit);
     return (hit||null)===(e||null);
   });
-  const actions=[], uploads=[];
+  const allControls=query(document,selector);
+  // A password shown as text, or a code, stays private; a field that was one is remembered.
+  cache.secret ||= new WeakSet();
+  const secretName=/passw|pwd|passcode|kennwort|mot[\s_-]*de[\s_-]*passe|\bmdp\b|\botp\b|one[\s_-]?time|(?:verification|security|confirmation|sms|2fa)[\s_-]?code|code[\s_-]de[\s_-](?:v[ée]rification|s[ée]curit[ée]|confirmation)|(?:best[äa]tigungs|sicherheits)code/i;
+  const secret = e => {
+    if (e.tagName!=='INPUT' || ['checkbox','radio','button','submit','reset','image','file','hidden']
+        .includes(e.type)) return false;
+    if (e.type==='password') cache.secret.add(e);
+    return cache.secret.has(e) ||
+      /\b(?:current-password|new-password|one-time-code)\b/.test(e.autocomplete||'') ||
+      secretName.test([e.name,e.id,name(e)].join(' '));
+  };
+  const field = e => ['TEXTAREA','SELECT'].includes(e.tagName) ||
+    e.tagName==='INPUT' && !['button','submit','reset','image'].includes(e.type) || choice(e) ||
+    ['combobox','textbox','searchbox','spinbutton','option'].includes(role(e)) ||
+    e.hasAttribute('aria-pressed') || e.getAttribute('aria-haspopup')==='listbox';
+  const fields=allControls.filter(e=>safe(e) && field(e));
+  const radioSet = e => e.tagName==='INPUT' && e.type==='radio' && e.name ?
+    fields.filter(c=>c.tagName==='INPUT' && c.type==='radio' && c.name===e.name &&
+      c.form===e.form && c.getRootNode()===e.getRootNode()) : [e];
+  const fieldKey = e => radioSet(e)[0];
+  const within = (root,e) => closest(e,'label')?.contains(e) && root.contains(closest(e,'label')) ?
+    closest(e,'label') : e;
+  const clean = text => text.replace(/\s+/g,' ').trim();
+  const pseudo = (e,kind) => {
+    const text=getComputedStyle(e,kind).content;
+    return text==='none' || text==='normal' ? '' : text.replace(/^['"]|['"]$/g,'');
+  };
+  // The option text after an earlier control is not a question for the next one.
+  const otherLabel = n => n.tagName==='LABEL' && n.control &&
+    !!(n.control.compareDocumentPosition(n)&Node.DOCUMENT_POSITION_FOLLOWING) &&
+    !n.contains(n.control);
+  const requiredNote=/^\s*\*.*(?:required|mandatory|obligatoire|pflicht|erforderlich)/i;
+  const rendered = n => getComputedStyle(n).display==='contents' ||
+    n.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
+  const textWithoutControls = (root,range=null,raw=false) => {
+    const parts=[];
+    const walk = e => {
+      if (raw && (!range || range.intersectsNode(e))) parts.push(pseudo(e,'::before'));
+      for (const n of children(e)) {
+        if (n.nodeType===3 && (!range || range.intersectsNode(n))) parts.push(n.textContent);
+        else if (n.nodeType===1 && !n.matches(selector+',script,style') && !(range && otherLabel(n)) &&
+            !requiredNote.test(n.textContent) &&
+            (raw || n.getAttribute('aria-hidden')!=='true') && rendered(n)) walk(n);
+      }
+      if (raw && (!range || range.intersectsNode(e))) parts.push(pseudo(e,'::after'));
+    };
+    walk(root); return clean(parts.join(' '));
+  };
+  const before = (root,e,raw=false) => {
+    const end=within(root,e), range=document.createRange();
+    range.selectNodeContents(root);
+    const previous=allControls.filter(c=>root.contains(c) && c!==e &&
+      !end.contains(c) && (c.compareDocumentPosition(end)&Node.DOCUMENT_POSITION_FOLLOWING)).at(-1);
+    if (previous) range.setStartAfter(within(root,previous));
+    range.setEndBefore(end);
+    return textWithoutControls(root,range,raw);
+  };
+  const yesNo = e => e.tagName==='BUTTON' && /^(?:yes|no|oui|non|ja|nein)$/i.test(clean(name(e)));
+  // First control of a run of similar choices with no text between them.
+  const heads=new Map();
+  const runHead = e => {
+    if (!heads.has(e)) heads.set(e,findHead(e));
+    return heads.get(e);
+  };
+  const findHead = e => {
+    const kind = c => yesNo(c) ? 'yesno' : role(c);
+    let first=radioSet(e)[0];
+    for (let i=allControls.indexOf(first)-1; i>=0; i--) {
+      const previous=allControls[i];
+      if (kind(previous)!==kind(e) || e.type==='radio' && e.name && previous.name!==e.name) break;
+      let root=parent(within(first.getRootNode(),first));
+      while (root && !root.contains(previous)) root=parent(root);
+      if (!root || before(root,first)) break;
+      first=previous;
+    }
+    return first;
+  };
+  const references = (e,attr) => (e.getAttribute(attr)||'').split(/\s+/).filter(Boolean)
+    .map(id=>e.getRootNode().getElementById?.(id)||document.getElementById(id)).filter(Boolean);
+  const groupName = e => {
+    const refs=references(e,'aria-labelledby');
+    if (refs.length) return {text:refs.map(n=>name(n)).join(' '),sources:refs};
+    if (e.getAttribute('aria-label')) return {text:e.getAttribute('aria-label'),sources:[e]};
+    const legend=[...e.children].find(c=>c.tagName==='LEGEND');
+    if (legend) return {text:name(legend),sources:[legend]};
+    const first=allControls.find(c=>e.contains(c));
+    return {text:e.matches('[role="group"],[role="radiogroup"]') && first ? before(e,first) : '',
+      mark:first ? before(e,first,true) : '',sources:[]};
+  };
+  const rowName = row => {
+    const header=row.querySelector('th[scope="row"],[role="rowheader"]') ||
+      [...row.children].find(c=>c.matches('td,th,[role="cell"],[role="gridcell"]') &&
+        !allControls.some(e=>c.contains(e)));
+    return {text:header ? name(header) : '',sources:header ? [header] : []};
+  };
+  const context = e => {
+    const skipped=[], isChoice=choice(e)||e.hasAttribute('aria-pressed')||yesNo(e);
+    if (['option','menuitem','menuitemradio'].includes(role(e))) {
+      const list=closest(e,role(e)==='option' ? '[role="listbox"]' : '[role="menu"]');
+      const owner=list && allControls.find(c=>['aria-controls','aria-owns'].some(attr=>
+        references(c,attr).includes(list)));
+      const text=list && (references(list,'aria-labelledby').map(n=>name(n)).join(' ') ||
+        list.getAttribute('aria-label') || list.getAttribute('title')) || (owner ? name(owner) : '');
+      return {text,sources:[],skipped};
+    }
+    for (let p=parent(e); p; p=parent(p)) {
+      let candidate;
+      if (p.matches('fieldset,[role="group"],[role="radiogroup"]')) {
+        candidate=groupName(p);
+        const members=fields.filter(c=>p.contains(c)), count=new Set(members.map(fieldKey)).size;
+        const mixed=members.some(c=>fieldKey(c)!==fieldKey(e) &&
+          (!choice(c) || !choice(e) || c.type==='radio' && !radioSet(e).includes(c)));
+        // Two radio sets or two Yes/No pairs under one legend are two questions.
+        const several=!p.matches('[role="radiogroup"]') && (yesNo(e) ?
+          allControls.some(c=>p.contains(c) && yesNo(c) && runHead(c)!==runHead(e)) :
+          e.type==='radio' && members.some(c=>c.type==='radio' && runHead(c)!==runHead(e)));
+        if (several || count>3 && (!isChoice || mixed)) { skipped.push(candidate); continue; }
+      } else if (p.matches('tr,[role="row"]') && (isChoice || !name(e))) candidate=rowName(p);
+      if (candidate?.text) return {...candidate,skipped};
+    }
+    if (role(e)==='radio' || yesNo(e)) {
+      const first=runHead(e);
+      let root=parent(within(first.getRootNode(),first));
+      while (root && !before(root,first)) root=parent(root);
+      return {text:root ? before(root,first) : '',mark:root ? before(root,first,true) : '',
+        sources:[],skipped};
+    }
+    return {text:'',sources:[],skipped};
+  };
+  const columnName = e => {
+    const cell=closest(e,'td,th'), table=cell && closest(cell,'table');
+    const row=table && (table.tHead?.rows[0] || table.rows[0]);
+    return row?.cells[cell.cellIndex] ? name(row.cells[cell.cellIndex]) : '';
+  };
+  const nearby = (e,ctx) => {
+    let container=parent(e);
+    while (container && (container.matches('label') || !textWithoutControls(container)))
+      container=parent(container);
+    const members=container ? fields.filter(c=>container.contains(c)) : [];
+    let text='';
+    if (container && choice(e)) {
+      const first=runHead(e);
+      while (container && !(container.contains(first) && before(container,first)))
+        container=parent(container);
+      text=container ? before(container,first) : '';
+    } else if (container)
+      text=members.length>1 ? before(container,e) : textWithoutControls(container);
+    return clean([...references(e,'aria-describedby').filter(rendered).map(n=>n.textContent),
+      ...ctx.skipped.map(c=>c.text),text].filter(Boolean).join(' ')).slice(0,2000);
+  };
+  // What a button belongs to: "Accept" on a cookie banner is not "Accept" on a notice.
+  const surround = e => {
+    let box=closest(e,'dialog,[role="dialog"],[role="alertdialog"],[aria-modal="true"]') || parent(e);
+    while (box && box!==document.documentElement && !textWithoutControls(box)) box=parent(box);
+    if (!box || box===document.documentElement) return {};
+    return {surround:textWithoutControls(box).slice(0,2000),
+      surround_fields:allControls.some(c=>box.contains(c) && c.type!=='hidden' &&
+        ['textbox','searchbox','spinbutton','combobox'].includes(role(c)) || c.type==='file' && box.contains(c))};
+  };
+  const decorated = e => {
+    return pseudo(e,'::before')+[...children(e)].map(n=>n.nodeType===3 ? n.textContent :
+      n.nodeType===1 && !n.matches(selector) ? decorated(n) : '').join(' ')+pseudo(e,'::after');
+  };
+  const starred = text => /^\s*\*|\*\s*(?:\([^)]*\)\s*)?:?\s*$/.test(text);
+  const required = (e,ctx,label) => !!e.required || e.getAttribute('aria-required')==='true' ||
+    closest(e,'[role="radiogroup"]')?.getAttribute('aria-required')==='true' ||
+    radioSet(e).some(c=>c.required) || [label,ctx.text,ctx.mark||'',
+      ...[...(e.labels||[]),...references(e,'aria-labelledby'),...ctx.sources]
+        .map(decorated)].some(starred);
+  const userInvalid=CSS.supports('selector(:user-invalid)');
+  const invalid = e => e.getAttribute('aria-invalid')==='true' || userInvalid && e.matches(':user-invalid') ||
+    !!(e.validity && !e.validity.valid && Object.keys(ValidityState.prototype)
+      .some(key=>key!=='valid' && key!=='valueMissing' && e.validity[key]));
+  const visibleText = e => (e.innerText??e.textContent).trim();
+  const placeholder=new RegExp('^(?:(?:please )?(?:select|choose)|(?:veuillez )?(?:s[ée]lectionne|choisi)|'+
+    '(?:bitte )?(?:aus)?w[äa]hlen)|^[-–—]+$|(?:\\.\\.\\.|…)$','i');
+  const prefilled = e => field(e) && !radioSet(e).some(c=>cache.touched.has(c)) &&
+    (e.tagName==='SELECT' ? !!e.value && (e.selectedIndex>0 ||
+      e.options[0].defaultSelected && !placeholder.test(clean(e.options[0].label))) :
+      choice(e) ? (e.checked===true || e.getAttribute('aria-checked')==='true') :
+      e.hasAttribute('aria-pressed') ? e.getAttribute('aria-pressed')==='true' :
+      !!(e.value || (e.isContentEditable || role(e)==='combobox' ||
+        e.getAttribute('aria-haspopup')==='listbox') && visibleText(e) &&
+        !placeholder.test(visibleText(e))));
+  const rectOf = e => {
+    const r=e.getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height};
+  };
+  // `covered` holds on-screen fields JobPilot cannot operate: hidden by something, or a choice
+  // that did not react to a click. `observed` also holds covered controls: a moving cover alone does not make a decision stale,
+  // because act() tests the point again just before input.
+  const observed=[], uploads=[], covered=[], more_options={}, privateRects=[];
+  for (const e of query(document,'input')) {
+    if (!secret(e) || !visible(e) || !nonempty(e.getBoundingClientRect())) continue;
+    const r=intersect(e.getBoundingClientRect(),ancestorClip(e));
+    if (r.right>r.left && r.bottom>r.top)
+      privateRects.push({x:r.left,y:r.top,w:r.right-r.left,h:r.bottom-r.top});
+  }
   for (const e of query(document,selector)) {
     if (e.type==='file') {
       uploads.push({node:identity(e),label:clip(name(e)||e.parentElement?.innerText||e.name||e.id||'File'),
         name:e.name||'',input_id:e.id||'',accept:e.accept||'',filled:!!e.files?.length});
       continue;
     }
-    if (!safe(e) || !visible(e) || e.matches(':disabled') || closest(e,'[aria-disabled="true"]')) continue;
-    const r=e.getBoundingClientRect(), x=r.x+r.width/2, y=r.y+r.height/2, rname=role(e);
-    if (!rname || r.width<=0 || r.height<=0 || x<0 || y<0 || x>=innerWidth || y>=innerHeight) continue;
-    if (!inside(ancestorClip(e),x,y)) continue;
+    if (!safe(e) || !usable(e) || e.matches(':disabled') || closest(e,'[aria-disabled="true"]')) continue;
+    const target=anchor(e), r=target.getBoundingClientRect(), rname=role(e);
+    if (!rname || !nonempty(r)) continue;
     if (rname==='gridcell' && e.querySelector('button,[role="button"]')) continue;
-    const base={node:identity(e),role:rname,label:clip(name(e)||rname),submits:submits(e),
-      rect:{x:r.x,y:r.y,w:r.width,h:r.height}};
+    const point=cache.refused.has(e) ? null : cache.clickPoint(e), full_label=clean(name(e));
+    const label=full_label || (choice(e) ? columnName(e) : '') || rname;
+    const isChoice=choice(e) || yesNo(e);
+    const ctx=field(e) || yesNo(e) || rname.startsWith('menuitem') ? context(e) : {text:'',sources:[],skipped:[]};
+    const needed=required(e,ctx,label), c=ancestorClip(target);
+    if (!point) {
+      const {x,y}=centre(r);
+      if (!inside(windowClip(),x,y) || !inside(c,x,y)) continue;
+      if (field(e)) covered.push({node:identity(e),label:clip(label),required:needed});
+    }
+    const base={node:identity(e),role:rname,label:clip(label),full_label,submits:submits(e),
+      rect:rectOf(target),point,clip:c,required:needed,invalid:invalid(e),prefilled:prefilled(e),
+      ...(ctx.text ? {question:clip(ctx.text),full_question:clean(ctx.text)} : {}),
+      ...(e.tagName==='TEXTAREA' || e.isContentEditable ? {multiline:true} : {}),
+      ...(rname==='button' ? surround(e) : {})};
+    if (isChoice) {
+      // Every answer to one question shares the group, with or without a question text.
+      const head=runHead(e);
+      base.group=identity(head);
+      base.group_size=allControls.filter(c=>(choice(c) || yesNo(c)) && runHead(c)===head).length;
+    }
+    if (field(e)) {
+      base.full_nearby=nearby(e,ctx);
+      base.nearby=base.full_nearby.slice(0,limits.nearby_chars);
+    }
     for (const key of ['checked','selected','expanded']) {
       const value=e.getAttribute('aria-'+key);
       if (value!==null) base[key]=value;
     }
     if (['checkbox','radio'].includes(e.type)) base.checked=String(e.checked);
+    if (e.hasAttribute('aria-haspopup') && !['false',''].includes(e.getAttribute('aria-haspopup')))
+      base.expanded ??= 'false';
     if (e.tagName==='SELECT') {
       delete base.selected;
-      const options=[...e.options].filter(o=>!o.selected && !o.disabled && !o.closest('optgroup[disabled]'))
-        .slice(0,limits.max_select_options);
-      for (const o of options) {
+      base.options_total=e.options.length;
+      const options=[...e.options].filter(o=>!o.selected && !o.disabled && !o.closest('optgroup[disabled]'));
+      const offered=options.map(o=>{
         const optLabel=clip(o.label).slice(0,limits.label_chars-3);
-        actions.push({...base,kind:'select',value:o.value,
+        return {...base,kind:'select',value:o.value,option_label:o.label,
           current_value:[...e.selectedOptions].map(o=>o.label).join(', '),
-          label:base.label.slice(0,limits.label_chars-3-optLabel.length)+' → '+optLabel});
-      }
+          label:base.label.slice(0,limits.label_chars-3-optLabel.length)+' → '+optLabel};
+      });
+      observed.push(...offered.slice(0,limits.max_select_options));
+      if (point && offered.length>limits.max_select_options)
+        more_options[base.node]={offered:offered.slice(limits.max_select_options),
+          others:[...e.options].filter(o=>!options.includes(o)).map(o=>o.label)};
     } else {
       const editable=!e.readOnly && e.getAttribute('aria-readonly')!=='true' &&
         (['textbox','searchbox','spinbutton'].includes(rname) ||
           (rname==='combobox' && ['INPUT','TEXTAREA'].includes(e.tagName)));
-      const value='value' in e ? String(e.value) :
-        e.isContentEditable || rname==='combobox' ? e.innerText.trim() : '';
+      const dropdown=!['INPUT','TEXTAREA','SELECT'].includes(e.tagName) &&
+        (rname==='combobox' || e.getAttribute('aria-haspopup')==='listbox');
+      const value=secret(e) ? '' : dropdown ? visibleText(e) : 'value' in e ? String(e.value) :
+        e.isContentEditable ? visibleText(e) : '';
       // Guards need the entire accessible name, including an actually empty name.
       // These unclipped guard fields stay local: decide.build_request uses a whitelist.
-      const full_label=name(e).replace(/\s+/g,' ').trim();
-      const full_text=e.innerText||'';
-      actions.push({...base,kind:editable?'fill':'click',value,
+      const full_text=e.innerText ||
+        (e.tagName==='INPUT' && ['button','submit','reset','image'].includes(e.type) ?
+          e.value||e.alt||'' : '');
+      observed.push({...base,kind:editable?'fill':'click',value,
         ...(!editable ? {full_label,full_text} : {})});
-      if (editable) actions.push({...base,kind:'click',value,full_label,full_text,
+      if (editable) observed.push({...base,kind:'click',value,full_label,full_text,
         label:clip('Open '+base.label)});
     }
   }
@@ -249,11 +551,12 @@
   };
   walk(document.body);
   const text=words.join('\n').slice(0,6000), height=document.documentElement.scrollHeight;
+  const actions=observed.filter(a=>a.point);
   const page_key=cache.pageKey(), guards={};
   for (const a of actions) if (!(a.node in guards)) guards[a.node]=cache.guard(cache.nodes.get(a.node));
   for (const u of uploads) guards[u.node]=cache.guard(cache.nodes.get(u.node),true);
   // Compare meaning and identity. Geometry is resolved and hit-tested just before input.
-  const semantics=actions.map(({rect,...action})=>action);
+  const semantics=observed.map(({rect,point,clip,...action})=>action);
   const marker=[performance.timeOrigin,location.href,scrollX,scrollY,innerWidth,innerHeight,
     document.title,text,semantics,page_key[6],uploads,page_key[7]];
   const omitted_actions=Math.max(0,actions.length-limits.max_actions);
@@ -269,11 +572,11 @@
     // Link lists outside a form must not use up the completion scrolls.
     const wanted=controls.filter(c=>role(c)!=='link' || closest(c,'form,dialog,[role="dialog"]'));
     const below=wanted.filter(c=>{
-      const r=c.getBoundingClientRect();
+      const r=anchor(c).getBoundingClientRect();
       return (c.tagName==='IFRAME' ? r.bottom : r.y+r.height/2)>=rect.bottom;
     });
     const above=wanted.filter(c=>{
-      const r=c.getBoundingClientRect();
+      const r=anchor(c).getBoundingClientRect();
       return (c.tagName==='IFRAME' ? r.top : r.y+r.height/2)<rect.top;
     });
     // Form panels come before the document (rank 1); other button lists come after it.
@@ -291,5 +594,6 @@
   }
   actions.push({id:'wait',kind:'wait',label:'Wait for the page to update'});
   return {url:location.href,title:document.title,w:innerWidth,h:innerHeight,text,
-    scroll:{y:scrollY,height,nested:page_key[7]},actions,uploads,marker,page_key,guards,omitted_actions};
+    scroll:{y:scrollY,height,nested:page_key[7]},actions,uploads,covered,more_options,
+    private:privateRects,marker,page_key,guards,omitted_actions};
 })

@@ -46,6 +46,7 @@ DEFAULT_INTERVAL_S = {
     "greenhouse": 60,
     "smartrecruiters": 60,
     "ashby": 60,
+    "lever": 60,
     "indeed": 420,
     "linkedin_guest": 300,
 }

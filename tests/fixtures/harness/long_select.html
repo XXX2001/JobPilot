@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8">
+<label>Country<select><option value="">Choose</option></select></label>
+<script>
+const select=document.querySelector('select');
+for(let i=0;i<80;i++) select.add(new Option('Country '+i,'c'+i));
+select.add(new Option('Côte d’Ivoire','ci'));
+</script>

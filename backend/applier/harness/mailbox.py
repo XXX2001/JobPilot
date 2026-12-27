@@ -14,6 +14,8 @@ from playwright.async_api import BrowserContext, Page, Response
 from playwright.async_api import Error as PlaywrightError
 from tld import get_fld
 
+from backend.browser.chrome import new_tab
+
 FEED_URL = "https://mail.google.com/mail/feed/atom"
 FEED_URLS = (
     FEED_URL,
@@ -354,7 +356,7 @@ async def wait_for_verification(
         async with asyncio.timeout(min(timeout_s, 300)):
             # Page creation can finish in Chrome after the caller is cancelled. Keep its
             # task alive so finally can acquire and close exactly the page we created.
-            page_task = asyncio.create_task(context.new_page())
+            page_task = asyncio.create_task(new_tab(context))
             owned_page: Page = await asyncio.shield(page_task)
             page = owned_page
             # Playwright routes only intercept the first request of an HTTP redirect

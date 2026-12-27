@@ -4,6 +4,7 @@ from backend.scraping.sources import (  # noqa: F401  (each registers itself)
     ashby,
     greenhouse,
     indeed,
+    lever,
     linkedin_guest,
     smartrecruiters,
 )

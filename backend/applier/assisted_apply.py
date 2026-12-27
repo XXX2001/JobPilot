@@ -16,6 +16,7 @@ from backend.applier._strategy_common import (
     site_profile_key,
 )
 from backend.applier.manual_apply import ApplicationResult
+from backend.browser.chrome import AttachBlocked
 from backend.config import settings
 from backend.security.sanitizer import sanitize_url
 
@@ -124,7 +125,7 @@ class AssistedApplyStrategy:
 
         if use_tier1 and form_filler is not None:
             try:
-                await form_filler.fill_only(
+                filled = await form_filler.fill_only(
                     apply_url=apply_url,
                     full_name=full_name,
                     email=email,
@@ -140,7 +141,13 @@ class AssistedApplyStrategy:
                     message=(
                         "Form pre-filled. Please review the open browser window "
                         "and submit manually when ready."
+                        + (f" {note}" if (note := (filled or {}).get("note")) else "")
                     ),
+                )
+            except AttachBlocked as exc:
+                # Another tier would use the same Chrome; only the owner can close the dialog.
+                return ApplicationResult(
+                    status=RESULT_FAILED, method="assisted", message=str(exc)
                 )
             except Exception as exc:
                 logger.warning(

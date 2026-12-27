@@ -154,12 +154,11 @@ class PlaywrightFormFiller:
         """
         from playwright.async_api import async_playwright
 
-        from backend.browser.chrome import open_context
-
         from backend.applier.captcha_handler import (
             check_and_handle_captcha,
             site_profile_key,
         )
+        from backend.browser.chrome import new_tab, open_context
 
         site_key = site_profile_key(apply_url)
         profile_dir = Path(settings.jobpilot_data_dir) / "browser_profiles" / site_key
@@ -167,9 +166,7 @@ class PlaywrightFormFiller:
 
         import platform as _platform
         launch_args = [
-            "--disable-blink-features=AutomationControlled",
             "--no-first-run",
-            "--disable-infobars",
         ]
         if _platform.system() == "Windows":
             launch_args.append("--disable-gpu")
@@ -182,15 +179,7 @@ class PlaywrightFormFiller:
         attached = False
         try:
             context, attached = await open_context(pw, profile_dir, launch_args)
-            page = await context.new_page()
-            if not attached:  # a genuine Chrome needs no patching, and patches show
-                try:
-                    from playwright_stealth import stealth_async  # type: ignore
-
-                    await stealth_async(page)
-                except ImportError:
-                    pass
-
+            page = await new_tab(context)
             await page.goto(apply_url, wait_until="domcontentloaded", timeout=20_000)
 
             # Phase 1: inline CAPTCHA check within this browser (no separate window).
@@ -302,6 +291,7 @@ class PlaywrightFormFiller:
         after the click either (no retry on another tier).
         """
         from backend.applier.verification import page_text, verify_page
+        from backend.browser.chrome import dialog_note
 
         submit_sel = mapping.get("submit_selector", "button[type=submit]")
         before_url = page.url
@@ -318,8 +308,9 @@ class PlaywrightFormFiller:
             pass
         check = await verify_page(page, before_url=before_url, before_text=before_text)
         status = "confirmed" if check.outcome == "confirmed" else "needs_verification"
-        logger.info("[Tier 1] job_id=%d submission %s: %s", job_id, status, check.evidence)
-        return {"status": status, "evidence": check.evidence}
+        evidence = " ".join(filter(None, [check.evidence, dialog_note(page)]))
+        logger.info("[Tier 1] job_id=%d submission %s: %s", job_id, status, evidence)
+        return {"status": status, "evidence": evidence}
 
     async def _review_and_submit(
         self,
@@ -343,6 +334,7 @@ class PlaywrightFormFiller:
         from urllib.parse import urlsplit
 
         from backend.applier.verification import PROBE_JS
+        from backend.browser.chrome import owner_answers
         from backend.latex.artifacts import sha256_file
 
         confirm_event = confirm_event or asyncio.Event()
@@ -355,7 +347,9 @@ class PlaywrightFormFiller:
             screenshot_b64 = await self._screenshot(page)
             confirm_event.clear()  # before publishing: an instant approval must not be erased
             await self._publish_review(job_id, fields, screenshot_b64, note)
-            if not await self._wait_decision(confirm_event, cancel_event):
+            with owner_answers(page):
+                decided = await self._wait_decision(confirm_event, cancel_event)
+            if not decided:
                 return {"status": "cancelled", "filled_fields": fields, "screenshot_b64": screenshot_b64}
 
             patches = (self._on_get_patches(job_id) if self._on_get_patches else None) or {}
@@ -446,16 +440,14 @@ class PlaywrightFormFiller:
         """
         from playwright.async_api import async_playwright
 
-        from backend.browser.chrome import open_context
-
         from backend.applier.captcha_handler import site_profile_key
+        from backend.browser.chrome import dialog_note, hand_over, new_tab, open_context
 
         site_key = site_profile_key(apply_url)
         profile_dir = Path(settings.jobpilot_data_dir) / "browser_profiles" / site_key
         profile_dir.mkdir(parents=True, exist_ok=True)
 
         launch_args = [
-            "--disable-blink-features=AutomationControlled",
             "--disable-dev-shm-usage",
         ]
 
@@ -465,15 +457,7 @@ class PlaywrightFormFiller:
         attached = False
         try:
             context, attached = await open_context(pw, profile_dir, launch_args)
-            page = await context.new_page()
-            if not attached:  # a genuine Chrome needs no patching, and patches show
-                try:
-                    from playwright_stealth import stealth_async  # type: ignore
-
-                    await stealth_async(page)
-                except ImportError:
-                    pass
-
+            page = await new_tab(context)
             await page.goto(apply_url, wait_until="domcontentloaded", timeout=20_000)
 
             form_content = await self._form_content(page)
@@ -522,7 +506,10 @@ class PlaywrightFormFiller:
             logger.info("[Tier 1 assisted] Form pre-filled for %s", apply_url)
             # Keep browser open — user completes submission manually
             context = None  # prevent finally from closing it
-            return {"status": "assisted", "filled_fields": filled_fields}
+            hand_over(page)
+            return {
+                "status": "assisted", "filled_fields": filled_fields, "note": dialog_note(page),
+            }
 
         finally:
             if context:
@@ -556,8 +543,8 @@ class PlaywrightFormFiller:
         Same pipeline as ScraplingFetcher._clean_html but scoped to forms.
         """
         try:
-            from lxml.html import fromstring  # type: ignore
             from lxml import etree  # type: ignore
+            from lxml.html import fromstring  # type: ignore
             from markdownify import markdownify  # type: ignore
         except ImportError:
             logger.warning("[Tier 1] lxml/markdownify not installed — using raw truncation")

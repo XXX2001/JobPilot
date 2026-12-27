@@ -16,7 +16,12 @@
 			apiFetch<{ enabled: boolean; sources: unknown[] }>('/api/monitor/status'),
 			apiFetch<SetupStatus>('/api/settings/status')
 		]);
-		signedIn = browser.running && !!browser.logged_in.google && !!browser.logged_in.linkedin;
+		// LinkedIn is listed by the server only when the owner switched it on.
+		const linkedin = 'linkedin' in browser.logged_in;
+		signedIn =
+			browser.running &&
+			!!browser.logged_in.google &&
+			(!linkedin || !!browser.logged_in.linkedin);
 		items = [
 			...(browser.running
 				? [
@@ -25,11 +30,15 @@
 							ok: !!browser.logged_in.google,
 							hint: 'Google (Gmail): not signed in'
 						},
-						{
-							label: 'LinkedIn',
-							ok: !!browser.logged_in.linkedin,
-							hint: 'LinkedIn: not signed in'
-						}
+						...(linkedin
+							? [
+									{
+										label: 'LinkedIn',
+										ok: !!browser.logged_in.linkedin,
+										hint: 'LinkedIn: not signed in'
+									}
+								]
+							: [])
 					]
 				: [{ label: 'JobPilot Chrome', ok: false, hint: "JobPilot's Chrome is not running" }]),
 			{

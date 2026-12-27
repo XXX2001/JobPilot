@@ -61,10 +61,10 @@ and returns its last-message file. `LLM_CLI_MODEL` is separate from API model na
 | `DECISION_MODEL_NAME` | `jev-latest` | Model name sent with each decision request |
 | `HARNESS_MAX_ACTIONS` | `60` | Maximum actions per harness run |
 
-For OpenJev on mouad-ba over Tailscale:
+For OpenJev on your local server:
 
 ```env
-DECISION_MODEL_URL=http://100.100.9.110:8009/v1/systemone
+DECISION_MODEL_URL=http://127.0.0.1:8009/v1/systemone
 DECISION_MODEL_NAME=jev-latest
 LLM_PROVIDER=auto
 ```
@@ -72,7 +72,7 @@ LLM_PROVIDER=auto
 For hosted Jev, use `DECISION_MODEL_URL=https://api.typesafe.ai/v1/systemone` and set
 `DECISION_MODEL_API_KEY` to its bearer key. Decision requests include the owner's
 profile values, job title/company, page text and recent actions. The local endpoint
-receives them on mouad-ba; the hosted endpoint sends them to TypeSafe. The separate
+receives them on your local server; the hosted endpoint sends them to TypeSafe. The separate
 writing provider (`LLM_PROVIDER`, including Claude/Codex CLI) receives the base CV
 source, profile, question, nearby page text and job context for free-text answers.
 It is instructed to use only stored facts, answer in the question's language and

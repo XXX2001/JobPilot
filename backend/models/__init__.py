@@ -1,4 +1,11 @@
 from backend.models.application import Application, ApplicationEvent
+from backend.models.assist import (
+    AnswerWording,
+    FormModelSetting,
+    OpenQuestion,
+    PrepareRequest,
+    StoredAnswer,
+)
 from backend.models.base import Base
 from backend.models.document import TailoredDocument
 from backend.models.job import Job, JobMatch, JobSource
@@ -13,6 +20,11 @@ from backend.models.gmail import (
 
 __all__ = [
     "Base",
+    "StoredAnswer",
+    "AnswerWording",
+    "OpenQuestion",
+    "PrepareRequest",
+    "FormModelSetting",
     "UserProfile",
     "SearchSettings",
     "JobSource",

@@ -168,3 +168,200 @@ def test_real_rejection_after_conditional_sentence(separator):
     subject, snippet = (conditional, rejection) if separator is None else (
         "Votre candidature", conditional + separator + " " + rejection)
     assert classify("no-reply@greenhouse.io", subject, snippet)[0] == "rejection"
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Nous souhaitons vous inviter à un entretien mardi.", "interview_invite"),
+    ("Nous souhaitons vous rencontrer jeudi.", "interview_invite"),
+    ("Nous souhaiterions vous rencontrer.", "interview_invite"),
+    ("Nous aimerions vous rencontrer.", "interview_invite"),
+    ("Nous voulons vous proposer un entretien.", "interview_invite"),
+    ("Nous souhaitons vous convier à un entretien.", "interview_invite"),
+    ("Convocation à un entretien.", "interview_invite"),
+    ("Invitation à l’entretien.", "interview_invite"),
+    ("Invitation à votre entretien.", "interview_invite"),
+    ("Nous souhaitons planifier un entretien téléphonique.", "interview_invite"),
+    ("Nous souhaitons fixer un rendez-vous.", "interview_invite"),
+    ("Nous souhaitons convenir d'un échange téléphonique.", "interview_invite"),
+    ("Quelles sont vos disponibilités pour un entretien ?", "interview_invite"),
+    ("Êtes-vous disponible pour un appel ?", "interview_invite"),
+    ("Seriez-vous disponible pour une visio ?", "interview_invite"),
+    ("Merci de nous indiquer vos disponibilités pour un échange.", "interview_invite"),
+    ("Votre entretien téléphonique est confirmé.", "interview_invite"),
+    ("Votre entretien en visioconférence est prévu le mardi.", "interview_invite"),
+    ("Si vous êtes toujours intéressé, nous vous proposons un entretien mardi.", "interview_invite"),
+    ("Votre candidature a été retenue pour un entretien.", "interview_invite"),
+    ("Nous ne pourrons pas vous proposer d'entretien.", "rejection"),
+    ("Si votre profil correspond, nous vous contacterons pour un entretien.", "ats_ack"),
+    ("Si votre candidature est retenue, nous souhaitons vous inviter à un entretien.", "ats_ack"),
+    ("En cas de sélection, nous souhaitons vous rencontrer.", "ats_ack"),
+    ("Le cas échéant, nous pourrons vous proposer un entretien.", "ats_ack"),
+    ("Nous souhaitons vous inviter à un éventuel entretien.", "ats_ack"),
+    ("10 conseils pour réussir votre entretien d'embauche.", "ats_ack"),
+    ("Technicien d'entretien : votre candidature a été reçue.", "ats_ack"),
+    ("Entretien des locaux : votre candidature a été reçue.", "ats_ack"),
+    ("Suite à notre entretien, merci pour votre temps.", "ats_ack"),
+    ("Nous avons bien reçu votre candidature. Le processus comprend un entretien.", "ats_ack"),
+    ("Nous ne souhaitons pas vous rencontrer.", "ats_ack"),
+    ("Conseils pour planifier un entretien : préparez vos questions.", "ats_ack"),
+])
+def test_french_interview_invitations(text, expected):
+    assert classify("no-reply@greenhouse.io", "Fictional Robotics", text)[0] == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Voici votre promesse d'embauche.", "offer"),
+    ("Veuillez trouver notre proposition d’embauche.", "offer"),
+    ("Votre lettre d'engagement est jointe.", "offer"),
+    ("Nous avons le plaisir de vous proposer le poste de roboticien.", "offer"),
+    ("Nous sommes heureux de vous proposer le poste.", "offer"),
+    ("Nous sommes ravis de vous proposer le poste.", "offer"),
+    ("Voici notre offre d'embauche.", "offer"),
+    ("Votre candidature est acceptée pour le poste.", "offer"),
+    ("Votre candidature a été retenue pour le poste.", "offer"),
+    ("5 nouvelles offres d'emploi.", "ats_ack"),
+    ("Une offre d'emploi qui correspond à votre profil.", "ats_ack"),
+    ("Nous souhaitons vous proposer un entretien pour le poste.", "interview_invite"),
+    ("Votre candidature a été retenue pour un entretien.", "interview_invite"),
+    ("Si votre candidature est acceptée pour le poste, nous vous écrirons.", "ats_ack"),
+    ("En cas de sélection, vous recevrez une promesse d'embauche.", "ats_ack"),
+    ("Il ne s'agit pas d'une offre d'embauche.", "ats_ack"),
+    ("Nous ne sommes pas heureux de vous proposer le poste.", "ats_ack"),
+    ("Aucune promesse d'embauche ne vous est faite.", "ats_ack"),
+    ("Nous ne pouvons pas vous proposer le poste.", "ats_ack"),
+    ("Une promesse d'embauche pourrait suivre si votre profil est retenu.", "ats_ack"),
+])
+def test_french_offer(text, expected):
+    assert classify("no-reply@greenhouse.io", "Fictional Robotics", text)[0] == expected
+
+
+def test_rejection_beats_french_interview_and_offer():
+    assert classify("sender@example.test", "Invitation à un entretien",
+                    "Nous ne pourrons pas vous proposer d'entretien.")[0] == "rejection"
+    assert classify("sender@example.test", "Votre promesse d'embauche",
+                    "Votre candidature n'a pas été retenue.")[0] == "rejection"
+
+
+def test_french_offer_beats_english_interview():
+    assert classify("sender@example.test", "Interview invitation",
+                    "Voici votre promesse d'embauche.")[0] == "offer"
+
+
+@pytest.mark.parametrize("space", [" ", "\u00a0"])
+@pytest.mark.parametrize("apostrophe", ["'", "’"])
+def test_french_mail_normalization(space, apostrophe):
+    text = "Nous souhaitons convenir d'un entretien.".replace(" ", space).replace("'", apostrophe)
+    assert classify("sender@example.test", None, text)[0] == "interview_invite"
+
+
+def test_french_positive_is_checked_per_sentence():
+    assert classify("sender@example.test", "Si votre profil correspond, nous vous contacterons.",
+                    "Nous souhaitons vous inviter à un entretien.")[0] == "interview_invite"
+    assert classify("sender@example.test", "Aucune offre n'était disponible auparavant.",
+                    "Voici votre promesse d'embauche.")[0] == "offer"
+
+
+@pytest.mark.parametrize("text", [
+    "Si tout se passe bien, voici votre promesse d'embauche.",
+    "Nous serions heureux de vous proposer le poste si vous acceptez ces conditions.",
+    "Lorsque votre candidature sera sélectionnée, nous souhaitons vous inviter à un entretien.",
+    "Une fois votre dossier retenu, nous souhaitons vous rencontrer.",
+    "Votre candidature est reçue, notre processus prévoit de vous inviter à un entretien après sélection.",
+    "La prochaine étape du processus consiste à planifier un entretien.",
+    "Comment planifier un entretien : notre guide pratique.",
+])
+def test_french_process_and_conditional_promises_are_acknowledgements(text):
+    assert classify("no-reply@greenhouse.io", "Fictional Robotics", text)[0] == "ats_ack"
+
+
+@pytest.mark.parametrize("text", [
+    "Pour un entretien, quelles sont vos disponibilités ?",
+    "Pour un échange téléphonique sur votre candidature, seriez-vous disponible mardi ?",
+    "Votre entretien en visio est confirmé.",
+    "Votre entretien de recrutement est prévu le mardi.",
+])
+def test_french_interview_schedule_word_order(text):
+    assert classify("sender@example.test", "Fictional Robotics", text)[0] == "interview_invite"
+
+
+@pytest.mark.parametrize("text", [
+    "N'hésitez pas à nous indiquer vos disponibilités pour un entretien.",
+    "Quand seriez-vous disponible pour un entretien ?",
+    "Pourrions-nous planifier un premier entretien la semaine prochaine ?",
+    "Nous n'avons pas réussi à vous joindre, nous vous proposons un entretien jeudi.",
+    "Si vous êtes disponible, je vous propose un entretien pour parler de votre profil.",
+    "Votre candidature a retenu notre attention, nous serions ravis de vous rencontrer.",
+    "Suite à votre candidature, pouvons-nous convenir d'un premier échange ?",
+    "Votre entretien technique aura lieu mardi. En cas d'empêchement, prévenez-nous.",
+    "Convocation entretien - poste de roboticien.",
+    "Merci de confirmer votre présence à l’entretien du 5 janvier.",
+    "Nous vous proposons un entretien mardi avec les candidats finalistes.",
+])
+def test_french_interviews_in_ordinary_wording(text):
+    assert classify("sender@example.test", "Fictional Robotics", text)[0] == "interview_invite"
+
+
+@pytest.mark.parametrize("text", [
+    "Votre conseiller bancaire souhaite fixer un rendez-vous.",
+    "Quelles sont vos disponibilités pour un appel ce week-end ?",
+    "Pensez à planifier l'entretien de votre véhicule.",
+    "La convocation à un entretien n'est pas automatique.",
+    "Les candidats retenus seront contactés afin de convenir d'un entretien.",
+    "Vous recevrez une invitation à un entretien après étude de votre candidature.",
+])
+def test_unrelated_or_general_french_mail_is_not_an_interview(text):
+    assert classify("sender@example.test", "Bonjour", text)[0] == "unknown"
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Nous avons retenu un autre candidat. Votre invitation à un entretien est donc annulée.", "rejection"),
+    ("Votre candidature est refusée. Nous vous souhaitons une offre d’embauche ailleurs.", "rejection"),
+    ("Votre invitation à un entretien est annulée.", "ats_ack"),
+    ("Les profils sélectionnés recevront une invitation à un entretien.", "ats_ack"),
+    ("Missions : planifier un entretien avec chaque candidat.", "ats_ack"),
+    ("Voici notre offre d’embauche, sous réserve de votre acceptation avant vendredi.", "offer"),
+    ("Nous avons le plaisir de vous proposer un poste de développeur en CDI.", "offer"),
+])
+def test_french_outcomes_with_mixed_wording(text, expected):
+    assert classify("notifications@hire.lever.co", "Fictional Robotics", text)[0] == expected
+
+
+@pytest.mark.parametrize("subject, text", [
+    ("Bonjour", "Après étude de votre dossier, nous vous invitons à un entretien le 5 janvier."),
+    ("Bonjour", "Après analyse de votre candidature, nous souhaitons vous rencontrer."),
+    ("Bonjour", "Notre processus comprend 3 étapes et nous vous proposons un premier entretien mardi."),
+    ("Bonjour", "Nous serions ravis de vous recevoir dans nos locaux pour un entretien."),
+    ("Candidature ingénieur", "Je souhaiterais échanger avec vous. Quelles sont vos disponibilités ?"),
+    ("Bonjour", "Nous ne pouvons pas vous proposer un entretien avant le 5, "
+                "seriez-vous disponible le 6 pour un entretien ?"),
+])
+def test_ordinary_openings_of_real_invitations(subject, text):
+    assert classify("sender@example.test", subject, text)[0] == "interview_invite"
+
+
+@pytest.mark.parametrize("text", [
+    "Après étude de votre dossier, vous serez peut-être invité à un entretien.",
+    "Après analyse des candidatures, une invitation à un entretien sera envoyée.",
+    "Votre entretien est prévu lundi à 9h au garage",
+    "Nous vous proposons un entretien complet de votre moto",
+    "L'entretien est prévu le 12 janvier pour la chaudière",
+    "Je souhaiterais échanger avec vous. Quelles sont vos disponibilités ?",
+])
+def test_later_decisions_and_maintenance_are_not_invitations(text):
+    assert classify("sender@example.test", "Bonjour", text)[0] == "unknown"
+
+
+@pytest.mark.parametrize("sender, subject, text, expected", [
+    ("friend@example.test", "Tonight", "Hi, are you available tonight for dinner?", False),
+    ("studio@example.test", "Yoga", "Book your yoga class on calendly.com/studio", False),
+    ("gym@example.test", "Welcome aboard!", "Your gym membership is active.", False),
+    ("site@example.test", "Nouvelle offre d'embauche : ingénieur", "", False),
+    ("hr@example.test", "Your application", "Are you available on Tuesday?", True),
+    ("no-reply@greenhouse.io", "Next step", "Are you available on Tuesday?", True),
+    ("hr@example.test", "Bonjour", "Nous vous invitons à un entretien.", True),
+    ("hr@example.test", "Bonjour", "Votre entretien technique est confirmé.", True),
+])
+def test_evidence_of_an_application(sender, subject, text, expected):
+    from backend.gmail.classifier_heuristics import about_an_application
+
+    assert about_an_application(sender, subject, text) is expected

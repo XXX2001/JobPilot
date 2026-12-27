@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** JobPilot fills job applications by driving the JobPilot Chrome with a System One decision model (OpenJev-4B on mouad-ba), and runs with no LLM API key by using the Claude Code / Codex CLIs for text.
+**Goal:** JobPilot fills job applications by driving the JobPilot Chrome with a System One decision model (OpenJev-4B on your local server), and runs with no LLM API key by using the Claude Code / Codex CLIs for text.
 
 **Architecture:** A new package `backend/applier/harness/` ports jev-ultrafast's observe → one typed request → validated code-owned action loop (MIT) onto async Playwright, adds frames, shadow roots, uploads, a code-owned submit guard and owner hand-offs, and runs first in the ASSISTED/AUTO strategies with the existing tiers as fallback. New `LLMClient` providers shell out to `claude -p` / `codex exec` like `~/brain/hub/runner.py`.
 
@@ -10,11 +10,11 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-14-openjev-harness-design.md` — read the whole file; the section "Decisions after the builder check" overrides anything above it.
 
-**Reference code (read, port, do not import):** `/tmp/claude-1000/-home-mouad/5b63171c-96ad-47ed-a284-3b3b9aa98bec/scratchpad/jev-ultrafast/` (`jev_ultrafast/snapshot.js`, `model.py`, `browser.py`, `agent.py`, `questions.py`, `docs/design.md`). OpenJev's copy of the instruction text: `/tmp/claude-1000/-home-mouad/5b63171c-96ad-47ed-a284-3b3b9aa98bec/scratchpad/openjev/.venv/lib/python3.12/site-packages/wev/prompts.py` and `mind2web.py` (`build_questions`, `LABEL_CHARS = 100`, `MAX_SELECT_OPTIONS = 60`).
+**Reference code (read, port, do not import):** `<scratchpad>/jev-ultrafast/` (`jev_ultrafast/snapshot.js`, `model.py`, `browser.py`, `agent.py`, `questions.py`, `docs/design.md`). OpenJev's copy of the instruction text: `<scratchpad>/openjev/.venv/lib/python3.12/site-packages/wev/prompts.py` and `mind2web.py` (`build_questions`, `LABEL_CHARS = 100`, `MAX_SELECT_OPTIONS = 60`).
 
 ## Global Constraints
 
-- Run tests with `env -u PYTHONPATH .venv/bin/python -m pytest -q -n auto` from the worktree root `/home/mouad/JobPilot-harness`. The full suite must stay green (baseline: 1264 passed, 9 skipped).
+- Run tests with `env -u PYTHONPATH .venv/bin/python -m pytest -q -n auto` from the worktree root `<home>/JobPilot-harness`. The full suite must stay green (baseline: 1264 passed, 9 skipped).
 - No new runtime dependencies. httpx and playwright are already installed.
 - Instruction strings `NEXT_ACTION`, `TARGET`, the operation labels, `DONE`/`BLOCKED` labels and `TEXT_VALUE` are copied **verbatim** from jev-ultrafast `questions.py` / `model.py`. Changing them breaks the model's accuracy.
 - Model output never becomes a selector, coordinate, script or shell command. Every executed target is a code-owned node from the latest snapshot.
@@ -146,10 +146,10 @@
 - The strategies call `harness_apply` first when `settings.DECISION_MODEL_URL` is non-empty, for every site including `is_multi_step_site` ones.
 
 - [ ] **Step 1: Write failing tests:** `test_assisted_runs_harness_first_and_returns_awaiting_user`, `test_harness_error_before_submit_falls_back_to_tier1`, `test_harness_disabled_without_url_keeps_old_path`, `test_auto_review_approval_clicks_submit_once_and_verifies` (fixture `greenhouse.html` posts to `received.html`), `test_auto_cancel_never_clicks`, `test_auto_correction_refills_by_harness_key`, `test_job_and_linkedin_reach_the_goal`.
-- [ ] **Step 2–4:** run (fail), implement, run new + full suite. Update the docs listed above (configuration keys, how to point at mouad-ba or hosted Jev and what each sends where).
+- [ ] **Step 2–4:** run (fail), implement, run new + full suite. Update the docs listed above (configuration keys, how to point at your local server or hosted Jev and what each sends where).
 
 ### Task 6: Live verification (coordinator runs this, not the implementer)
 
-- [ ] `HARNESS_LIVE_URL=http://100.100.9.110:8009/v1/systemone` live tests over every fixture with the real OpenJev-4B; record success, steps, seconds per fixture.
+- [ ] `HARNESS_LIVE_URL=http://127.0.0.1:8009/v1/systemone` live tests over every fixture with the real OpenJev-4B; record success, steps, seconds per fixture.
 - [ ] Fill-only (ASSISTED) on 3+ real public postings from `data/jobpilot.db` (Greenhouse, Ashby, SmartRecruiters) in a separate headless Chromium; stop at the submit point; never submit; screenshots to the scratchpad.
 - [ ] Full suite, frontend check, push branch, open a PR into `feat/monitor-discovery`.

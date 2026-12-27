@@ -14,6 +14,8 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from backend.models.schemas import RawJob
+from backend.scraping.adaptive_scraper import session_allowed
+from backend.scraping.scrapling_fetcher import SiteBlocked
 from backend.scraping.site_prompts import SITE_CONFIGS, SITE_PROMPTS
 from backend.scraping.source_health import SourceHealthTracker
 from backend.utils.time import naive_utc_now
@@ -213,7 +215,11 @@ class ScrapingOrchestrator:
                     # Get or create persistent login session if available
                     # Only request login for sites that actually need it
                     site_cfg = SITE_CONFIGS.get(source.name, {})
-                    if self.session_mgr and site_cfg.get("requires_login", False):
+                    if (
+                        self.session_mgr
+                        and site_cfg.get("requires_login", False)
+                        and session_allowed(source.name)
+                    ):
                         try:
                             await self.session_mgr.get_or_create_session(source.name)
                         except Exception as exc:
@@ -234,6 +240,7 @@ class ScrapingOrchestrator:
                     # max_jobs across keywords so each search stays small.
                     source_jobs: list[RawJob] = []
                     source_errors: list[str] = []
+                    refusal: str | None = None
                     search_keywords = keywords if keywords else [""]
                     per_kw_max = max(5, max_results_per_source // len(search_keywords)) if search_keywords else max_results_per_source
 
@@ -252,8 +259,8 @@ class ScrapingOrchestrator:
                         tier1_attempted = False
                         if self.scrapling_fetcher and source.name in self.TIER1_SITES:
                             tier1_attempted = True
+                            page_jobs_total: list[RawJob] = []
                             try:
-                                page_jobs_total: list[RawJob] = []
                                 for page in range(1, max_pages + 1):
                                     page_jobs = await self.scrapling_fetcher.scrape_job_listings(
                                         url=source.url or "",
@@ -281,6 +288,11 @@ class ScrapingOrchestrator:
                                         "Phase 2 [Tier 1]: 0 jobs from %s kw=%r — falling back to Tier 2",
                                         source.name, kw,
                                     )
+                            except SiteBlocked as exc:
+                                # No other browser after a refusal, and no further keyword.
+                                logger.warning("Phase 2: %s blocked: %s", source.name, exc)
+                                refusal = f"Blocked: {exc}"
+                                jobs = page_jobs_total
                             except Exception as exc:
                                 logger.warning(
                                     "Phase 2 [Tier 1] failed for %s kw=%r: %s — falling back to Tier 2",
@@ -291,7 +303,7 @@ class ScrapingOrchestrator:
 
                         # Tier 2: AdaptiveScraper (full browser-use agent) — used as fallback
                         # or when Tier 1 is not applicable
-                        if not jobs and self.adaptive_scraper:
+                        if not jobs and refusal is None and self.adaptive_scraper:
                             try:
                                 jobs = await self.adaptive_scraper.scrape_job_listings(
                                     url=source.url or "",
@@ -328,6 +340,9 @@ class ScrapingOrchestrator:
                             kw_failed = True
                             source_errors.append(f"normalize kw={kw!r}: {exc}")
 
+                        if refusal is not None:
+                            break
+
                         # Brief delay between keyword searches on the same site
                         if kw != search_keywords[-1]:
                             await asyncio.sleep(random.uniform(1, 2))
@@ -337,7 +352,12 @@ class ScrapingOrchestrator:
                     # site is "ok" only when it returned >=1 job; an
                     # error-free 0-job pass is "empty" so the UI can
                     # show "degraded".
-                    if source_jobs:
+                    if refusal is not None:
+                        # Also with jobs from an earlier keyword: the owner must see the refusal.
+                        self.source_health.record(
+                            source.name, outcome="error", job_count=len(source_jobs), error=refusal,
+                        )
+                    elif source_jobs:
                         self.source_health.record(
                             source.name, outcome="ok", job_count=len(source_jobs),
                         )

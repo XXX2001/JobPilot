@@ -14,6 +14,7 @@ from urllib.parse import unquote_plus, urlsplit
 from playwright.async_api import ElementHandle, Frame, Page
 from playwright.async_api import Error as PlaywrightError
 
+from backend.browser.chrome import new_tab
 from backend.scraping.site_prompts import SITE_CONFIGS
 
 from . import accounts, mailbox
@@ -1034,7 +1035,7 @@ class AccountFlow:
                                 self.verified = True
                                 return acct, [], True
                 elif verification.link:
-                    verification_page = await page.context.new_page()
+                    verification_page = await new_tab(page.context)
                     try:
                         await verification_page.goto(
                             verification.link, wait_until="domcontentloaded"

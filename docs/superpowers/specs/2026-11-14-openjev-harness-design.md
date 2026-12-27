@@ -10,7 +10,7 @@ decision model** instead of a large LLM agent or per-site scripts. The owner cho
 cheap (free on their own GPU), fast (0.1–0.7 s per step) and generic (one policy for every site).
 
 The decision model is **OpenJev-4B v0.2**, served by `wev serve` on the owner's second machine
-`mouad-ba` (RTX 5060, 8-bit) at `http://100.100.9.110:8009/v1/systemone` over Tailscale. It speaks
+A local server (RTX 5060, 8-bit) at `http://127.0.0.1:8009/v1/systemone`. It speaks
 TypeSafe's System One wire format, so hosted Jev (`https://api.typesafe.ai/v1/systemone`, bearer key)
 is a drop-in replacement by URL.
 
@@ -52,7 +52,7 @@ accessibility-tree ids and has no System One model slot.
    same-origin and cross-origin iframes (embedded Greenhouse), open shadow roots (Workday-style).
 7. Claude Code and Codex CLI providers for `LLMClient`; startup and the UI no longer require an API key.
 8. Tested offline (fake decision server, real headless Chromium on local fixture pages) and live
-   (OpenJev on mouad-ba against the same fixtures, then fill-only on real public ATS postings).
+   (OpenJev on your local server against the same fixtures, then fill-only on real public ATS postings).
 
 ## Non-goals
 
@@ -154,7 +154,7 @@ accessibility-tree ids and has no System One model slot.
   fall through to the existing Tier 1 / Tier 2 path unchanged. After a submit click the result is final.
 - Settings (`backend/config.py`): `DECISION_MODEL_URL: str = ""`, `DECISION_MODEL_API_KEY: SecretStr`,
   `DECISION_MODEL_NAME: str = "jev-latest"`, `HARNESS_MAX_ACTIONS: int = 60`. `.env.example` documents
-  the mouad-ba URL and the hosted Jev URL.
+  the local server URL and the hosted Jev URL.
 
 ### CLI LLM providers
 
@@ -182,14 +182,14 @@ accessibility-tree ids and has no System One model slot.
   login wall; cookie banner. With a **scripted fake System One** they must reach the review point with
   the right values and never click submit before approval.
 - Live (marked `live`, skipped unless `DECISION_MODEL_URL` answers): the same fixtures with OpenJev on
-  mouad-ba; report per-fixture success, steps and time.
+  your local server; report per-fixture success, steps and time.
 - Live fill-only on 3+ real public ATS postings from the monitor database (Greenhouse/Ashby/
   SmartRecruiters), ASSISTED mode, stopping at the submit point. **Never submit.** Screenshots kept in
   the scratchpad, not the repo.
 
 ## Decisions after the builder check (assistant's calls, owner asleep; they override the sections above)
 
-Raw 4B results: scratchpad `openjev_test/results-4b-8bit.json` (copied from mouad-ba `~/openjev/`).
+Raw 4B results: scratchpad `openjev_test/results-4b-8bit.json` (copied from your local server `~/openjev/`).
 
 1. **Goal string carries the owner's values.** The copied rules ("do not choose a field that already
    contains the requested value", "fill required fields before submitting") only work when the goal
@@ -307,7 +307,7 @@ buttons ("Je postule", "Bewerbung einreichen", "Confirm", icon-only) through the
 Built on branch `feat/openjev-harness`. Implementation by Codex (GPT-6 Astra) task by task; every
 task reviewed by an Opus critic, findings fixed test-first; the click guard got three review passes.
 
-Live runs, OpenJev-4B (8-bit, RTX 5060 on mouad-ba), headless Chromium, test identity
+Live runs, OpenJev-4B (8-bit, RTX 5060 on your local server), headless Chromium, test identity
 (`Test Candidate`, `test.candidate@example.com`), nothing submitted. On real sites every
 non-read request was aborted unless it was page loading or telemetry (scratchpad `live/live_real.py`).
 

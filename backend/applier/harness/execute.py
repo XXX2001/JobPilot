@@ -23,6 +23,10 @@ _NUMBER_FOCUSED = """() => {
 }"""
 
 
+class ChoiceRefused(StalePage):
+    """A choice was clicked once and did not change in time; it may still change later."""
+
+
 async def _element(snap, target):
     frame = snap["_frame_refs"][target["frame"]]
     handle = await frame.evaluate_handle(
@@ -36,44 +40,69 @@ async def _element(snap, target):
 
 
 async def _point(element, action):
-    valid = await element.evaluate(
+    point = await element.evaluate(
         """(e, action) => {
           const c=window.__jobpilotHarness;
           if (!e.isConnected || ['password','hidden','file'].includes(e.type) ||
-              e.matches(':disabled') || !c?.visible(e) ||
-              c.closest(e,'[aria-disabled="true"],[inert]')) return false;
+              e.matches(':disabled') || !c?.usable(e) ||
+              c.closest(e,'[aria-disabled="true"],[inert]')) return null;
           if (action.kind==='fill' && (e.readOnly || e.getAttribute('aria-readonly')==='true'))
-            return false;
+            return null;
           if (action.kind==='select' && (e.tagName!=='SELECT' || ![...e.options].some(o=>
               o.value===action.value && !o.disabled && !o.closest('optgroup[disabled]'))))
-            return false;
-          const r=e.getBoundingClientRect(), x=r.x+r.width/2, y=r.y+r.height/2;
-          return r.width>0 && r.height>0 && x>=0 && y>=0 && x<innerWidth && y<innerHeight &&
-            c.hitTest(e,x,y);
+            return null;
+          const point=c.clickPoint(e), r=c.anchor(e).getBoundingClientRect();
+          return point && {...point,cx:r.x+r.width/2,cy:r.y+r.height/2};
         }""",
         action,
     )
-    box = await element.bounding_box() if valid else None
+    if not point:
+        raise StalePage("Target changed or is covered. Observe again.")
+    frame = await element.owner_frame()
+    if frame.parent_frame is None:
+        return point["x"], point["y"]
+    # Offsets and scale describe a plain frame. A rotated or mirrored one moves points elsewhere:
+    # Playwright's own box still gives the true centre, other points cannot be trusted.
+    anchor = await element.evaluate_handle("e => window.__jobpilotHarness.anchor(e)")
+    try:
+        box = await anchor.as_element().bounding_box()
+    finally:
+        await anchor.dispose()
     if not box:
         raise StalePage("Target changed or is covered. Observe again.")
-    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-    return await _page_point(await element.owner_frame(), x, y)
+    true_x, true_y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    if abs(point["x"] - point["cx"]) < 1 and abs(point["y"] - point["cy"]) < 1:
+        return await _page_point(frame, true_x, true_y)
+    x0, y0 = await _to_page(frame, point["cx"], point["cy"])
+    if abs(x0 - true_x) > 2 or abs(y0 - true_y) > 2:
+        raise StalePage("The frame is transformed. Observe again.")
+    return await _page_point(frame, point["x"], point["y"], local=True)
+
+
+async def _to_page(frame, x, y):
+    if frame.parent_frame is None:
+        return x, y
+    host = await frame.frame_element()
+    try:
+        box = await host.bounding_box()
+        metrics = await host.evaluate(
+            """e => [e.clientLeft+parseFloat(getComputedStyle(e).paddingLeft),
+                e.clientTop+parseFloat(getComputedStyle(e).paddingTop),
+                e.offsetWidth,e.offsetHeight]"""
+        )
+    finally:
+        await host.dispose()
+    if not box or not metrics[2] or not metrics[3]:
+        raise StalePage("Frame no longer exists. Observe again.")
+    return (
+        box["x"] + (metrics[0] + x) * box["width"] / metrics[2],
+        box["y"] + (metrics[1] + y) * box["height"] / metrics[3],
+    )
 
 
 async def _page_point(frame, x, y, *, local=False):
-    if local and frame.parent_frame is not None:
-        host = await frame.frame_element()
-        try:
-            box = await host.bounding_box()
-            metrics = await host.evaluate(
-                "e => [e.clientLeft,e.clientTop,e.offsetWidth,e.offsetHeight]"
-            )
-            if not box or not metrics[2] or not metrics[3]:
-                raise StalePage("Frame no longer exists. Observe again.")
-            x = box["x"] + (metrics[0] + x) * box["width"] / metrics[2]
-            y = box["y"] + (metrics[1] + y) * box["height"] / metrics[3]
-        finally:
-            await host.dispose()
+    if local:
+        x, y = await _to_page(frame, x, y)
     # bounding_box uses main-frame coordinates. Check every enclosing iframe too.
     while frame.parent_frame is not None:
         host = await frame.frame_element()
@@ -228,6 +257,10 @@ async def act(page, snap: dict, action: dict, text: str | None = None) -> bool |
         element = await _element(snap, action)
         try:
             x, y = await _point(element, action)
+            before = await element.evaluate("""e => {
+                window.__jobpilotHarness.touched.add(e);
+                return {type:e.tagName==='INPUT' ? e.type : '',checked:e.checked};
+            }""")
             if kind == "select":
                 await element.select_option(value=action["value"], timeout=1000)
             else:
@@ -239,8 +272,29 @@ async def act(page, snap: dict, action: dict, text: str | None = None) -> bool |
                     if not await element.evaluate(_FOCUSED):
                         raise StalePage("Field changed during selection. Observe again.")
                     await page.keyboard.insert_text(text)
+            await _settle(page, frame, action, old_url, old_frame_url)
+            if kind == "click" and before["type"] in {"radio", "checkbox"}:
+                try:
+                    # A page script may set the state a little later than the click.
+                    unchanged = await element.evaluate(
+                        """async (e, before) => {
+                            const same=()=>e.isConnected && e.ownerDocument===document &&
+                              (before.type==='radio' ? !e.checked : e.checked===before.checked);
+                            for (const end=performance.now()+500; same() && performance.now()<end;)
+                              await new Promise(resolve=>setTimeout(resolve,20));
+                            return same();
+                        }""",
+                        before,
+                    )
+                except PlaywrightError:
+                    unchanged = False  # The click navigated: the old document is gone.
+                if unchanged:
+                    # One click only: the next observation leaves this choice to the owner.
+                    await element.evaluate("e => window.__jobpilotHarness.refused.add(e)")
+                    raise ChoiceRefused("The choice did not change. Observe again.")
         finally:
             await element.dispose()
+        return None
     await _settle(page, frame, action, old_url, old_frame_url)
 
 

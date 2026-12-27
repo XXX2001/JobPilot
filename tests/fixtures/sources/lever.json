@@ -1,0 +1,14 @@
+[
+  {
+    "id": "invented-posting-1",
+    "text": "Robotics Engineer",
+    "categories": {"location": "Paris", "commitment": "Full-time", "team": "Robotics", "department": "Engineering", "allLocations": ["Paris"]},
+    "country": "FR",
+    "createdAt": 1794655505123,
+    "descriptionPlain": "Build helpful robots.",
+    "lists": [{"text": "Responsibilities", "content": "<li>Design controls</li><li>Test robots</li>"}],
+    "additionalPlain": "Invented team, open to new ideas.",
+    "hostedUrl": "https://jobs.lever.co/fictional-robotics/invented-posting-1",
+    "applyUrl": "https://jobs.lever.co/fictional-robotics/invented-posting-1/apply"
+  }
+]

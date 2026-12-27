@@ -8,6 +8,7 @@ import pytest
 from backend.scraping.sources import ADAPTERS
 
 CFGS = {
+    "lever": {"adapter": "lever", "slug": "fictional-robotics"},
     "greenhouse": {"adapter": "greenhouse", "slug": "acme"},
     "smartrecruiters": {"adapter": "smartrecruiters", "slug": "acme"},
     "ashby": {"adapter": "ashby", "slug": "acme"},
@@ -45,6 +46,8 @@ def respond(adapter: str, items: list[dict], headers: dict | None = None) -> htt
         body: dict = {"data": {"jobSearch": {"results": results}}}
     elif adapter == "smartrecruiters":
         body = {"content": [{"id": f"k{i}", "name": "t"} | o for i, o in enumerate(items)]}
+    elif adapter == "lever":
+        body = [{"id": f"k{i}", "text": "t"} | o for i, o in enumerate(items)]
     else:  # greenhouse, ashby
         body = {"jobs": [{"id": f"k{i}", "title": "t"} | o for i, o in enumerate(items)]}
     return httpx.Response(200, json=body, headers=headers)
@@ -90,6 +93,10 @@ async def test_request_carries_no_cookie_or_auth_header(adapter):
         ("greenhouse", {"absolute_url": BAD_URL}),
         ("smartrecruiters", {"company": "Acme"}),
         ("smartrecruiters", {"location": "Paris"}),
+        ("lever", {"categories": "Paris"}),
+        ("lever", {"hostedUrl": BAD_URL}),
+        ("lever", {"applyUrl": BAD_URL}),
+        ("lever", {"lists": ["malformed"]}),
         ("ashby", {"jobUrl": BAD_URL}),
         ("ashby", {"applyUrl": BAD_URL}),
         ("indeed", {"recruit": "x"}),
@@ -133,11 +140,20 @@ async def test_indeed_out_of_range_timestamp_keeps_the_job_without_a_date(ms):
     [
         ("greenhouse", lambda text: {"content": f"<p>{text}</p>"}),
         ("ashby", lambda text: {"descriptionPlain": text}),
+        ("lever", lambda text: {"descriptionPlain": text}),
         ("indeed", lambda text: {"description": {"html": f"<p>{text}</p>"}}),
     ],
-    ids=["greenhouse", "ashby", "indeed"],
+    ids=["greenhouse", "ashby", "lever", "indeed"],
 )
 async def test_long_description_is_capped_at_the_rawjob_limit(adapter, field):
     res = await poll(adapter, [field("word " * 10000)])  # 50,000 chars
     assert len(res.jobs) == 1
     assert 19000 < len(res.jobs[0].description) <= 20000
+
+
+@pytest.mark.parametrize("ms", [10**30, -(10**30)])
+async def test_lever_out_of_range_timestamp_keeps_the_job_without_a_date(ms):
+    res = await poll("lever", [{"createdAt": ms}, {"createdAt": 1794655505123}])
+    assert [j.external_id for j in res.jobs] == ["k0", "k1"]
+    assert res.jobs[0].posted_at is None
+    assert res.jobs[1].posted_at is not None

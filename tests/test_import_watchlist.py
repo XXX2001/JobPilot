@@ -172,3 +172,42 @@ async def test_refuses_to_run_without_a_location_preference(polled):
 
     assert polled == []
     assert await monitor_sources() == []
+
+
+@pytest.mark.parametrize("host, expected", [
+    ("jobs.lever.co", "fictional-robotics"), ("jobs.eu.lever.co", "fictional-robotics"),
+    ("api.lever.co", None), ("api.eu.lever.co", None),
+    ("other.lever.co", None), ("jobs.lever.co.example.test", None),
+])
+def test_lever_slug_only_from_job_sites(host, expected):
+    assert script.slug_from_url(f"https://{host}/fictional-robotics/posting") == expected
+
+
+async def test_lever_global_and_eu_are_distinct(tmp_path, monkeypatch):
+    csv_path = tmp_path / "watchlist.csv"
+    csv_path.write_text(
+        "company,sample_url\n"
+        "Fictional Robotics,https://jobs.lever.co/fictional-robotics/one\n"
+        "Fictional Robotics,https://jobs.eu.lever.co/fictional-robotics/two\n"
+        "Fictional Robotics,https://api.lever.co/v0/postings/fictional-robotics\n"
+    )
+    calls = []
+
+    async def poll(client, cfg, etag, last_scraped_at):
+        calls.append(cfg)
+        assert etag is None and last_scraped_at is None
+        return PollResult(jobs=[raw("Robotics Engineer", "Paris")])
+
+    monkeypatch.setitem(ADAPTERS, "lever", poll)
+    async with AsyncSessionLocal() as db:
+        db.add(SearchSettings(id=1, keywords=[], locations={"items": ["Paris"]}))
+        await db.commit()
+        async with httpx.AsyncClient(transport=httpx.MockTransport(no_network)) as client:
+            assert await script.import_watchlist(db, client, "lever", csv_path, sleep=no_sleep) == (2, 1)
+            assert await script.import_watchlist(db, client, "lever", csv_path, sleep=no_sleep) == (0, 3)
+    assert calls == [{"slug": "fictional-robotics", "region": r} for r in ("global", "eu")]
+    sources = await monitor_sources()
+    assert {s.name: s.config for s in sources} == {
+        "lever:fictional-robotics": {"adapter": "lever", "slug": "fictional-robotics", "region": "global"},
+        "lever:eu:fictional-robotics": {"adapter": "lever", "slug": "fictional-robotics", "region": "eu"},
+    }

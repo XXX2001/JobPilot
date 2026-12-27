@@ -46,6 +46,7 @@ from backend.scraping.sources import ADAPTERS, SourceError  # noqa: E402
 
 # Hosted board domains whose first path segment is the board slug.
 BOARD_DOMAINS = ("greenhouse.io", "ashbyhq.com", "smartrecruiters.com")
+LEVER_HOSTS = {"jobs.lever.co", "jobs.eu.lever.co"}
 REQUEST_GAP_S = 1
 
 
@@ -53,7 +54,9 @@ def slug_from_url(url: str) -> str | None:
     """The board slug of a hosted job URL; None for a board on the company's own site."""
     parts = urlsplit(url.strip())
     host = (parts.hostname or "").lower()
-    if not any(host == d or host.endswith("." + d) for d in BOARD_DOMAINS):
+    if host not in LEVER_HOSTS and not any(
+        host == d or host.endswith("." + d) for d in BOARD_DOMAINS
+    ):
         return None
     return next((seg for seg in parts.path.split("/") if seg), None)
 
@@ -100,8 +103,18 @@ async def import_watchlist(
 
     kept = skipped = requests = 0
     for entry in rows:
-        slug = slug_from_url(entry.get("sample_url") or "")
+        sample_url = entry.get("sample_url") or ""
+        slug = slug_from_url(sample_url)
+        cfg = {"slug": slug}
         name = f"{ats}:{slug}"
+        if ats == "lever":
+            host = urlsplit(sample_url.strip()).hostname
+            if host not in LEVER_HOSTS:
+                slug = None
+            region = "eu" if host == "jobs.eu.lever.co" else "global"
+            cfg["region"] = region
+            if region == "eu":
+                name = f"lever:eu:{slug}"
         if slug is None or name in existing:
             skipped += 1
             continue
@@ -109,7 +122,7 @@ async def import_watchlist(
             await sleep(REQUEST_GAP_S)
         requests += 1
         try:
-            result = await poll(client, {"slug": slug}, None, None)
+            result = await poll(client, cfg, None, None)
         except SourceError as exc:
             print(f"skip {name}: {exc}")
             skipped += 1
@@ -120,7 +133,7 @@ async def import_watchlist(
         ):
             skipped += 1
             continue
-        db.add(JobSource(name=name, type="monitor", config={"adapter": ats, "slug": slug}))
+        db.add(JobSource(name=name, type="monitor", config={"adapter": ats, **cfg}))
         await db.commit()  # per board: an interrupted run keeps what it found
         existing.add(name)
         kept += 1

@@ -8,7 +8,7 @@ GMAIL_BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 
 
 class GmailRestClient:
-    """Tiny async wrapper around the three Gmail REST endpoints Phase 1 needs."""
+    """Tiny async wrapper around the Gmail REST endpoints Phase 1 needs."""
 
     def __init__(self, access_token: str) -> None:
         self._headers = {"Authorization": f"Bearer {access_token}"}
@@ -21,6 +21,12 @@ class GmailRestClient:
     async def __aexit__(self, *exc) -> None:
         if self._client is not None:
             await self._client.aclose()
+
+    async def get_profile(self) -> dict[str, Any]:
+        assert self._client is not None
+        resp = await self._client.get(f"{GMAIL_BASE}/profile")
+        resp.raise_for_status()
+        return resp.json()
 
     async def messages_list(
         self, q: Optional[str] = None, page_token: Optional[str] = None,

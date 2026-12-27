@@ -6,9 +6,9 @@ import html
 from datetime import datetime
 
 import httpx
-from markdownify import markdownify
 
 from backend.models.schemas import RawJob
+from backend.scraping.html_text import html_to_markdown
 from backend.scraping.json_utils import _parse_posted_date
 from backend.scraping.sources.base import (
     ADAPTERS,
@@ -52,9 +52,7 @@ async def poll(
             continue
         try:
             url = sanitize_url(str(item.get("absolute_url") or ""))
-            description = markdownify(
-                html.unescape(str(item.get("content") or "")), heading_style="ATX", strip=["img"]
-            ).strip()
+            description = html_to_markdown(html.unescape(str(item.get("content") or "")))
             jobs.append(
                 RawJob(
                     external_id=str(item["id"]),

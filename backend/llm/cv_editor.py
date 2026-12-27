@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import logging
-import re
 from typing import Optional
 
-from backend.latex.injector import _escape_latex
+from backend.latex.escaping import fit_latex_edit
 from backend.latex.parser import LaTeXSections
 from backend.llm.base import LLMClient, LLMJSONError
 from backend.llm.prompts import MOTIVATION_LETTER_PROMPT
@@ -15,17 +14,6 @@ from backend.models.schemas import JobDetails
 from backend.security.sanitizer import sanitize_for_prompt
 
 logger = logging.getLogger(__name__)
-
-# LaTeX command pattern — used to reject edits that sneak in LaTeX markup
-_LATEX_CMD_RE = re.compile(r"\\[a-zA-Z]+")
-
-
-def _has_new_latex_commands(original: str, edited: str) -> bool:
-    """Return True if edited introduces LaTeX commands not present in original."""
-    orig_cmds = set(_LATEX_CMD_RE.findall(original))
-    edit_cmds = set(_LATEX_CMD_RE.findall(edited))
-    new_cmds = edit_cmds - orig_cmds
-    return bool(new_cmds)
 
 
 class CVEditor:
@@ -77,19 +65,14 @@ class CVEditor:
             logger.warning("LLM JSON error for letter edit: %s", exc)
             raise
 
-        # Validate: letter paragraph must not introduce new LaTeX commands
-        if _has_new_latex_commands(sections.letter_paragraph, edit.edited_paragraph):
-            logger.warning("Letter edit introduces LaTeX commands — using original.")
-            # sections.letter_paragraph is raw content lifted verbatim from the
-            # user's own template, so it's already LaTeX-safe — do not escape it.
-            return LetterEdit(
-                edited_paragraph=sections.letter_paragraph,
-                company_name=job.company,
-            )
-
-        # Fresh LLM prose is plain text, not LaTeX — escape special characters
-        # (%, &, $, #, _, {, }) before it's spliced into the .tex source.
-        return LetterEdit(
-            edited_paragraph=_escape_latex(edit.edited_paragraph),
-            company_name=edit.company_name,
+        # The model was shown LaTeX, so keep escapes and commands already in the
+        # paragraph and escape only new prose. {company_name} is filled in later.
+        paragraph = fit_latex_edit(
+            edit.edited_paragraph, sections.letter_paragraph, placeholders=("{company_name}",)
         )
+        if paragraph is None:
+            logger.warning("Letter edit does not fit the LaTeX paragraph — using original.")
+            return LetterEdit(
+                edited_paragraph=sections.letter_paragraph, company_name=job.company
+            )
+        return LetterEdit(edited_paragraph=paragraph, company_name=edit.company_name)

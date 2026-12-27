@@ -1390,3 +1390,106 @@ async def test_chosen_options_are_listed_with_their_question(page):
 )
 def test_search_fields_are_recognised(label, is_search):
     assert bool(agent._SEARCH_FIELD.search(label)) is is_search
+
+
+@pytest.mark.parametrize(
+    "layout", ["full", "short", "corner", "centred", "shadow", "slot", "frame", "frame_host"]
+)
+async def test_done_finds_required_field_in_scrolling_panel(page, layout):
+    height = 760 if layout == "full" else 200
+    position = {
+        "corner": "position:fixed;right:12px;bottom:12px;",
+        "centred": "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);",
+    }.get(layout, "")
+    form = (
+        '<form><label>Email<input name="email"></label><div style="height:900px"></div>'
+        '<label>LinkedIn<input name="linkedin" required></label>'
+        '<button type="submit">Submit application</button></form>'
+    )
+    panel = (
+        f'<div id="panel" style="{position}height:{height}px;width:440px;overflow-y:auto">'
+        f'{form}</div>'
+    )
+    await page.set_content('<style>body{margin:0;overflow:hidden}</style><div id="host"></div>')
+    frame = page.main_frame
+    if layout in {"shadow", "slot"}:
+        await page.locator("#host").evaluate(
+            "(e, html) => e.attachShadow({mode:'open'}).innerHTML=html",
+            panel.replace(form, "<slot></slot>") if layout == "slot" else panel,
+        )
+        if layout == "slot":
+            await page.locator("#host").evaluate("(e, html) => e.innerHTML=html", form)
+    elif layout == "frame":
+        await page.locator("#host").evaluate(
+            "e => e.innerHTML='<iframe style=\"width:500px;height:400px\"></iframe>'"
+        )
+        frame = page.frames[1]
+        await frame.set_content(panel)
+    elif layout == "frame_host":
+        await page.locator("#host").evaluate("""e => e.innerHTML=
+            '<div id="panel" style="height:200px;width:500px;overflow:auto">' +
+            '<iframe style="width:450px;height:1100px"></iframe></div>'""")
+        frame = page.frames[1]
+        await frame.set_content(form)
+    else:
+        await page.locator("#host").evaluate("(e, html) => e.innerHTML=html", panel)
+    initial = await observe(page)
+    assert not any(a["label"] in {"LinkedIn", "Submit application"} for a in initial["actions"])
+
+    # Pick a field as soon as it is offered; otherwise request completion.
+    client = ScriptedClient([], slots={"Email": ("email", 0.9), "LinkedIn": ("linkedin_url", 0.9)})
+    post = client.post
+
+    async def respond(body):
+        if "operation" in body["questions"]:
+            labels = fill_labels(body)
+            client.steps = iter([step("TYPE_TEXT", labels[0]) if labels else step("DONE")])
+        return await post(body)
+
+    client.post = respond
+    result = await run(page, client)
+    assert result.stop == "ready"
+    assert await frame.locator("input[name=linkedin]").input_value() == PROFILE[-1]
+    assert len(result.typed) == 2
+
+
+async def test_completion_stops_when_scroll_does_not_move(page, monkeypatch):
+    await page.set_content(
+        '<form>Email<input aria-label="Email"></form><div style="height:2000px"></div>'
+    )
+    real_act = agent.act
+
+    async def act(page, snap, action, text=None):
+        if action["kind"] == "scroll":
+            return False
+        return await real_act(page, snap, action, text)
+
+    monkeypatch.setattr(agent, "act", act)
+    client = ScriptedClient([step("TYPE_TEXT", "Email"), step("DONE")])
+    assert (await run(page, client)).stop == "ready"
+    assert len(client.decisions) == 2
+
+
+@pytest.mark.parametrize("count", [100, 200])
+async def test_side_panel_of_buttons_does_not_use_up_the_scrolls(page, count):
+    await page.set_content(
+        '<div style="position:fixed;right:0;top:0;width:300px;height:100%;overflow:auto">'
+        + "<button style=\"height:100px\">Similar job</button><br>" * count
+        + '</div><form style="width:500px"><label>Email<input name="email"></label>'
+        '<div style="height:1500px"></div><label>LinkedIn<input name="linkedin" required></label>'
+        '<button type="submit">Submit application</button></form>'
+    )
+    client = ScriptedClient([], slots={"Email": ("email", 0.9), "LinkedIn": ("linkedin_url", 0.9)})
+    post = client.post
+
+    async def respond(body):
+        if "operation" in body["questions"]:
+            labels = fill_labels(body)
+            client.steps = iter([step("TYPE_TEXT", labels[0]) if labels else step("DONE")])
+        return await post(body)
+
+    client.post = respond
+    result = await run(page, client)
+    assert result.stop == "ready" and result.submit_action is not None
+    assert await page.locator("input[name=linkedin]").input_value() == PROFILE[-1]
+    assert len(client.requests) < 20

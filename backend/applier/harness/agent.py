@@ -395,11 +395,18 @@ class _Run:
         if self.completion_scrolls >= MAX_COMPLETION_SCROLLS:
             return False
         scroll = next(
-            (a for a in snap["actions"] if a["kind"] == "scroll" and a.get("delta", 0) > 0), None
+            (
+                a
+                for a in snap["actions"]
+                # Rank 2 is a list of buttons outside any form: it cannot hide a missing field.
+                if a["kind"] == "scroll" and a.get("delta", 0) > 0 and a.get("rank", 0) < 2
+            ),
+            None,
         )
         if scroll is None:
             return False
-        await act(self.page, snap, scroll)
+        if await act(self.page, snap, scroll) is False:
+            return False
         self.completion_scrolls += 1
         return True
 

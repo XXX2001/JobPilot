@@ -9,6 +9,7 @@ from time import monotonic
 from backend.latex.compiler import LaTeXCompiler
 from backend.latex.injector import LaTeXInjector
 from backend.latex.parser import LaTeXParser
+from backend.latex.support_files import copy_support_files
 from backend.llm.base import LLMJSONError, LLMRateLimitError
 from backend.models.schemas import JobDetails
 
@@ -83,9 +84,7 @@ class CVPipeline:
         output_dir.mkdir(parents=True, exist_ok=True)
         dest_tex = output_dir / "cv.tex"
         shutil.copy2(base_cv_path, dest_tex)
-        for support_file in base_cv_path.parent.iterdir():
-            if support_file.suffix.lower() in {".cls", ".sty", ".jpg", ".jpeg", ".png", ".pdf", ".eps"}:
-                shutil.copy2(support_file, output_dir / support_file.name)
+        copy_support_files(base_cv_path.parent, output_dir)
         return await self._compiler.compile(dest_tex, output_dir)
 
     async def generate_tailored_cv(
@@ -101,9 +100,7 @@ class CVPipeline:
 
         # 1. Copy — never mutate the base file.
         shutil.copy2(base_cv_path, dest_tex)
-        for support_file in base_cv_path.parent.iterdir():
-            if support_file.suffix.lower() in {".cls", ".sty", ".jpg", ".jpeg", ".png", ".pdf", ".eps"}:
-                shutil.copy2(support_file, output_dir / support_file.name)
+        copy_support_files(base_cv_path.parent, output_dir)
         cv_tex = dest_tex.read_text(encoding="utf-8")
 
         diff: list[DiffEntry] = []
@@ -206,9 +203,7 @@ class LetterPipeline:
         dest_tex = output_dir / "letter.tex"
 
         shutil.copy2(base_letter_path, dest_tex)
-        for support_file in base_letter_path.parent.iterdir():
-            if support_file.suffix.lower() in {".cls", ".sty", ".jpg", ".jpeg", ".png", ".pdf", ".eps"}:
-                shutil.copy2(support_file, output_dir / support_file.name)
+        copy_support_files(base_letter_path.parent, output_dir)
         tex_content = dest_tex.read_text(encoding="utf-8")
         sections = self._parser.extract_sections(tex_content)
 
@@ -219,10 +214,10 @@ class LetterPipeline:
         # LLM failure left the literal, uncompilable "{company_name}" in the
         # output (the compile error then misleadingly looked like a template
         # bug rather than an LLM/auth failure).
-        final_paragraph = sections.letter_paragraph or ""
+        final_paragraph = sections.letter_paragraph
         final_company = job.company
 
-        if sections.has_markers and self._cv_editor is not None:
+        if sections.letter_paragraph is not None and self._cv_editor is not None:
             try:
                 letter_edit = await self._cv_editor.edit_letter(job, sections)
                 if letter_edit:
@@ -238,10 +233,9 @@ class LetterPipeline:
                     type(exc).__name__, exc, exc_info=True,
                 )
 
-        if sections.has_markers:
-            tex_content = self._injector.inject_letter_edit(
-                tex_content, final_paragraph, final_company
-            )
+        tex_content = self._injector.inject_letter_edit(
+            tex_content, final_paragraph, final_company
+        )
 
         dest_tex.write_text(tex_content, encoding="utf-8")
         pdf_path = await self._compiler.compile(dest_tex, output_dir)

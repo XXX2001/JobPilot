@@ -1060,3 +1060,143 @@ async def test_signup_valider_stops_for_owner_even_in_auto_mode(monkeypatch, tab
     assert "Sign-in needed on jobs.example.com" in outcome.message
     assert tab.page.url == URL and not tab.page.is_closed()
     accounts.record_account.assert_not_awaited()
+
+
+@pytest.mark.parametrize("failure", ["covered", "hidden", "always_covered", "observe", "mouse"])
+async def test_submit_failure_only_retries_after_a_new_review(tab, monkeypatch, failure):
+    from playwright.async_api import Error as PlaywrightError
+
+    from backend.api.ws import manager
+    from backend.applier.harness.snapshot import StalePage
+
+    page = tab.page
+    await page.set_viewport_size({"width": 1120, "height": 780})
+    await page.set_content('''<form onsubmit="event.preventDefault();window.sent++">
+        <label>Email<input value="candidate@example.com"></label>
+        <button>Submit application</button></form>
+        <div id="cover" hidden style="position:fixed;inset:0;background:white;z-index:10"></div>
+        <script>window.sent=0</script>''')
+    snap = await runner.observe(page)
+    result = ready()
+    result.submit_action = next(a for a in snap["actions"] if a["label"] == "Submit application")
+    confirm = asyncio.Event()
+    reviews, approvals = [], []
+
+    async def approve():
+        if failure == "covered" and len(reviews) == 2:
+            assert await page.evaluate("window.sent") == 0
+            await page.locator("#cover").evaluate("e => e.hidden=true")
+        confirm.set()
+
+    def on_review(job_id, *, filled_fields, screenshot_b64):
+        assert not confirm.is_set()
+        reviews.append(dict(filled_fields))
+        approvals.append(asyncio.create_task(approve()))
+        return {"review_id": "review", "revision": len(reviews)}
+
+    real_act, real_observe = runner.act, runner.observe
+    attempts = 0
+
+    async def click(page, snap, action):
+        nonlocal attempts
+        attempts += 1
+        assert len(reviews) == attempts
+        if failure == "always_covered" or (attempts == 1 and failure in {"covered", "hidden"}):
+            await page.evaluate("""hidden => {
+                if (hidden) document.querySelector('button').hidden=true;
+                else document.querySelector('#cover').hidden=false;
+            }""", failure == "hidden")
+        try:
+            return await real_act(page, snap, action)
+        finally:
+            if failure == "hidden":
+                assert await page.evaluate("window.sent") == (attempts > 1)
+                await page.evaluate("""() => {
+                    document.querySelector('button').hidden=false;
+                    document.querySelector('#cover').hidden=true;
+                }""")
+
+    async def observe(page):
+        if failure == "observe" and await page.evaluate("window.sent"):
+            raise StalePage("Observation failed after the click")
+        return await real_observe(page)
+
+    mouse = AsyncMock(side_effect=PlaywrightError("Mouse dispatch failed"))
+    if failure == "mouse":
+        monkeypatch.setattr(page.mouse, "click", mouse)
+    monkeypatch.setattr(runner, "act", click)
+    monkeypatch.setattr(runner, "observe", observe)
+    monkeypatch.setattr(runner, "_MAX_REVIEW_ROUNDS", 2)
+    monkeypatch.setattr(page, "wait_for_load_state", AsyncMock())
+    monkeypatch.setattr(runner, "verify_page", AsyncMock(return_value=SimpleNamespace(
+        outcome="unknown", evidence="No receipt"
+    )))
+    monkeypatch.setattr(runner, "classify_page", AsyncMock(return_value=("other", 0.9)))
+    status, message = await runner._review(
+        page, result, job_id=42, documents=[], confirm_event=confirm, cancel_event=None,
+        on_review=on_review, on_get_patches=None,
+    )
+    await asyncio.gather(*approvals)
+    retry = failure in {"covered", "hidden", "always_covered"}
+    assert len(reviews) == (2 if retry else 1)
+    assert attempts == len(reviews)
+    assert await page.evaluate("window.sent") == (failure not in {"always_covered", "mouse"})
+    expected = "awaiting_user_submission" if failure == "always_covered" else "needs_verification"
+    assert status == expected
+    if retry:
+        assert "nothing was sent" in manager.broadcast.await_args.args[0].note
+    if failure == "always_covered":
+        assert "nothing was sent" in message and not page.is_closed()
+    if failure == "mouse":
+        mouse.assert_awaited_once()
+
+
+@pytest.mark.parametrize("change,expected", [
+    ("receipt", "confirmed"), ("removed", "needs_verification"),
+    ("reset", "needs_verification"), ("sending", "needs_verification"),
+    ("disabled", "needs_verification"), ("url", "needs_verification"),
+])
+async def test_form_sent_by_someone_else_before_the_click_is_not_called_unsent(
+    tab, monkeypatch, change, expected
+):
+    """The owner clicks submit in the visible tab between the approval and JobPilot's click."""
+    page = tab.page
+    await page.route("https://example.com/form", lambda route: route.fulfill(
+        content_type="text/html", body='''<form onsubmit="event.preventDefault()">
+        <label>Email<input value="candidate@example.com"></label>
+        <button>Submit application</button></form>'''))
+    await page.goto("https://example.com/form")
+    snap = await runner.observe(page)
+    result = ready()
+    result.submit_action = next(a for a in snap["actions"] if a["label"] == "Submit application")
+    confirm = asyncio.Event()
+    reviews = []
+    real_act = runner.act
+
+    def on_review(job_id, *, filled_fields, screenshot_b64):
+        reviews.append(filled_fields)
+        asyncio.get_running_loop().call_soon(confirm.set)
+        return {"review_id": "review", "revision": len(reviews)}
+
+    async def click(page, snap, action):
+        await page.evaluate("""change => {
+            const form=document.querySelector('form'), button=document.querySelector('button');
+            const note=document.createElement('p');
+            note.textContent='Please wait';
+            document.body.append(note);
+            if (change==='receipt') form.outerHTML='Thank you for applying';
+            if (change==='removed') form.remove();
+            if (change==='reset') document.querySelector('input').value='';
+            if (change==='sending') button.textContent='Sending...';
+            if (change==='disabled') button.disabled=true;
+            if (change==='url') history.pushState(null,'','/done');
+        }""", change)
+        return await real_act(page, snap, action)
+
+    monkeypatch.setattr(runner, "act", click)
+    status, _ = await runner._review(
+        page, result, job_id=42, documents=[], confirm_event=confirm, cancel_event=None,
+        on_review=on_review, on_get_patches=None,
+    )
+    assert status == {"confirmed": runner.RESULT_CONFIRMED}.get(expected, expected)
+    assert len(reviews) == 1

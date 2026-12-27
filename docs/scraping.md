@@ -65,6 +65,7 @@ Each board is polled once. It is kept, as `JobSource(name="<ats>:<slug>", type="
 |---|---|
 | `GET /api/monitor/status` | `{"enabled": bool, "sources": [...]}`; per source `id`, `name`, `adapter`, `enabled`, `interval_s`, `last_scraped_at`, `next_poll_at`, `fail_count`, `last_error`, `jobs_seen`, `median_lag_s` |
 | `POST /api/monitor/sources` | Add a source: `{"adapter", "name", "config", "interval_s"?}`. `422` for an unknown adapter, `409` for a taken name |
+| `POST /api/monitor/refetch` | Forget every stored `ETag` and poll the enabled sources at the next tick, so incomplete stored descriptions are replaced and rescored. Also a button in Settings → Monitor |
 | `POST /api/monitor/sources/{id}/pause` | Stop polling the source |
 | `POST /api/monitor/sources/{id}/resume` | Resume; clears the backoff, so it is polled at the next tick |
 

@@ -155,3 +155,14 @@ def test_classify_response_passes_json_200():
 
 def test_greenhouse_is_registered():
     assert ADAPTERS["greenhouse"] is poll
+
+
+async def test_greenhouse_omits_hidden_description_text():
+    import html
+
+    body = {"jobs": [{"id": 1, "title": "Engineer", "content": html.escape(
+        '<p>Visible requirements</p><div hidden>Hidden words<span hidden>Child</span></div>'
+        '<p style="DISPLAY: none !important">Hidden more</p>')}]}
+    async with client_for(lambda request: httpx.Response(200, json=body)) as client:
+        result = await poll(client, {"slug": "invented"}, None, None)
+    assert result.jobs[0].description == "Visible requirements"

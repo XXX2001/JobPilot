@@ -561,3 +561,74 @@ def test_batch_runner_uses_the_shared_conversion():
         "ACME",
         "d",
     )
+
+
+@pytest.mark.parametrize("employer_first", [False, True])
+@pytest.mark.parametrize("employer_url", ["https://boards.greenhouse.io/acme/1", "https://careers.example.test/1"])
+async def test_employer_link_and_method_survive_both_source_orders(employer_first, employer_url):
+    async with AsyncSessionLocal() as db:
+        li = await source(db, "li", "linkedin_guest")
+        gh = await source(db, "gh", "greenhouse")
+        sightings = [
+            (li, raw(url="https://linkedin.com/jobs/1", apply_url="https://linkedin.com/jobs/1",
+                     apply_method="easy_apply", source_name="linkedin_guest")),
+            (gh, raw(url=employer_url, apply_url=employer_url, source_name="greenhouse")),
+        ]
+        if employer_first:
+            sightings.reverse()
+        for src, posting in sightings:
+            await upsert_discovered(db, src, [posting])
+        job = (await db.execute(select(Job))).scalar_one()
+        assert job.apply_url == employer_url
+        assert job.apply_method == ("" if employer_first else "external")
+        assert job.url == sightings[0][1].url
+
+
+@pytest.mark.parametrize("method", ["", "external"])
+async def test_fill_empty_link_preserves_or_uses_method(method):
+    async with AsyncSessionLocal() as db:
+        src = await source(db)
+        (job,) = await upsert_discovered(db, src, [raw(apply_method="unknown")])
+        job.apply_url = ""
+        await upsert_discovered(db, src, [raw(apply_url="https://employer.test/1", apply_method=method)])
+        assert job.apply_method == (method or "unknown")
+
+
+async def test_changed_reports_existing_scoring_changes_once_but_not_inserted_rows():
+    async with AsyncSessionLocal() as db:
+        src = await source(db)
+        (old,) = await upsert_discovered(db, src, [raw(external_id="old", description="stub")])
+        changed = []
+        inserted = await upsert_discovered(db, src, [
+            raw(external_id="old", description="longer description"),
+            raw(external_id="old", title="Retitled", location="Lyon", description="even longer description"),
+            raw(external_id="new", title="New"),
+            raw(external_id="new", title="New retitled", description="long description"),
+        ], changed=changed)
+        assert changed == [old]
+        assert len(inserted) == 1 and inserted[0] not in changed
+        changed = []
+        await upsert_discovered(db, src, [raw(external_id="old", title="Retitled", location="Lyon")], changed=changed)
+        assert changed == []
+        await upsert_discovered(db, src, [raw(external_id="old", title="Retitled again", location="Lyon")], changed=changed)
+        assert changed == [old]
+
+
+async def test_rescore_all_limits_ids_and_preserves_other_statuses():
+    from unittest.mock import Mock
+
+    async with AsyncSessionLocal() as db:
+        src = await source(db)
+        jobs = await upsert_discovered(db, src, [raw(title=str(i)) for i in range(3)])
+        matcher = JobMatcher()
+        matches = await match_new(db, jobs, JobFilters(), 0, matcher)
+        for match in matches:
+            match.score = 7
+        matches[1].status = "skipped"
+        spy = Mock(wraps=matcher)
+        spy.score_basis = matcher.score_basis
+        assert await store.rescore_all(db, spy, JobFilters(), force=True, job_ids=set()) == 0
+        assert spy.explain.call_count == 0
+        assert await store.rescore_all(db, spy, JobFilters(), force=True, job_ids={jobs[0].id, jobs[1].id}) == 1
+        assert spy.explain.call_count == 1
+        assert matches[1].score == matches[2].score == 7

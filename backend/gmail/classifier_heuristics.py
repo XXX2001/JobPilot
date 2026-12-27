@@ -6,7 +6,9 @@ Confidence is capped below 1.0 so the Phase 2 LLM tier can override.
 
 from __future__ import annotations
 
+import html
 import re
+import unicodedata
 from typing import Optional
 
 # Sender domain (or fragment) → ATS vendor name. Matches use a *contains* test
@@ -44,6 +46,55 @@ REJECTION_PATTERNS = [
         r"\bwon't be moving forward\b",
     ]
 ]
+# An optional adverb follows the auxiliary, never "pas": "pas encore" is pending.
+_ADVERB = r"(?:\w+\s+)?"
+# "ne pouvons donner suite qu'aux ..." and "... à toutes les candidatures" are general notices.
+_SUITE = (
+    r"(?:donner|réserver) (?:(?:une|de) )?suite\b"
+    r"(?!(?: favorable)? (?:qu['e]|à tou(?:te)?s les))"
+)
+_FRENCH_REJECTION_PATTERNS = [
+    re.compile(p, re.IGNORECASE) for p in [
+        rf"\bn'(?:a|ont)\s+{_ADVERB}pas (?:été|pu être) (?:retenue?s?|sélectionnée?s?)\b",
+        rf"\bn'(?:a|ont)\s+{_ADVERB}pas retenu (?:toute )?notre attention\b",
+        rf"\bn'est\s+{_ADVERB}pas retenue?\b",
+        rf"\bn'avons\s+{_ADVERB}pas (?:pu )?(?:retenue?|retenir)\b",
+        rf"\bne (?:pouvons|pourrons|souhaitons)\s+{_ADVERB}(?:pas )?(?:y )?{_SUITE}",
+        rf"\bne donnerons\s+{_ADVERB}pas (?:(?:une|de) )?suite\b",
+        rf"\bne (?:pas (?:pouvoir )?|pouvoir )(?:y )?{_SUITE}",
+        r"\bne pas (?:pouvoir )?retenir (?:votre|ta)\b",
+        r"\b(?:avons le|sommes au|ai le|suis au) regret (?:de\b|d')",
+    ]
+]
+_FRENCH_CONDITION = re.compile(
+    r"\b(?:sans (?:aucune? )?(?:réponse|retour|nouvelles?)|"
+    r"(?:en l'absence|à défaut|faute) de (?:réponse|retour|nouvelles?)|"
+    r"si vous n'avez (?:pas|reçu)|si vous ne recevez|(?:passé|au-delà de) ce délai|"
+    r"considérer que)\b",
+    re.IGNORECASE,
+)
+# The rejection wording sits in a conditional clause: "Si votre candidature n'est pas
+# retenue, ...". Only that clause counts: "Même si votre profil est intéressant, nous
+# n'avons pas retenu votre candidature" is a rejection. A short aside such as
+# "si, après étude, votre candidature ..." does not end the clause.
+_FRENCH_CONDITIONAL_CLAUSE = re.compile(
+    r"\b(?:si|s'ils?|(?:cas|hypothèse|éventualité) où|lorsqu(?:e|'\w+)|quand|"
+    r"dont (?:la candidature|le profil))\b"
+    r"(?:(?:\s+[\w'-]+){0,2}\s*,[^,]*,)?(?:(?!\bmais\b)[^,])*$",
+    re.IGNORECASE,
+)
+
+
+def _french_rejection(sentence: str) -> bool:
+    if _FRENCH_CONDITION.search(sentence):
+        return False
+    return any(
+        not _FRENCH_CONDITIONAL_CLAUSE.search(sentence[: match.start()])
+        for pattern in _FRENCH_REJECTION_PATTERNS
+        for match in pattern.finditer(sentence)
+    )
+
+
 INTERVIEW_PATTERNS = [
     re.compile(p, re.IGNORECASE) for p in [
         r"\binterview\b.*\b(invitation|invite|scheduling)\b",
@@ -82,6 +133,11 @@ def classify(
     from_address: str, subject: Optional[str], snippet: Optional[str]
 ) -> tuple[str, float, Optional[str]]:
     """Return (category, confidence, ats_vendor). Confidence in (0, 0.85]."""
+    subject, snippet = (
+        re.sub(r"\s+", " ", unicodedata.normalize("NFC", html.unescape(text or ""))
+               .replace("\u2019", "'").replace("\u02bc", "'")).strip()
+        for text in (subject, snippet)
+    )
     blob = " ".join(filter(None, [subject, snippet])).strip()
     lower_addr = from_address.lower()
 
@@ -93,6 +149,9 @@ def classify(
     # Subject/body patterns trump default ATS-ack
     for pat in REJECTION_PATTERNS:
         if pat.search(blob):
+            return "rejection", _MAX_HEURISTIC_CONFIDENCE, vendor
+    for sentence in re.split(r"[.!?;]", subject + ";" + snippet):
+        if _french_rejection(sentence):
             return "rejection", _MAX_HEURISTIC_CONFIDENCE, vendor
     for pat in OFFER_PATTERNS:
         if pat.search(blob):

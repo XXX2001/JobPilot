@@ -536,3 +536,276 @@ async def test_act_scrolls_embedded_form(page, fixture_url):
     assert scroll["frame"] == 1
     await act(page, snap, scroll)
     assert await page.frames[1].evaluate("scrollY") > 0
+
+
+async def test_nested_scroll_clips_controls_and_changes_freshness(page):
+    await page.set_content('''<style>body{overflow:hidden}</style>
+        <div id="panel" style="height:200px;width:400px;overflow:auto;border:10px solid">
+        <input aria-label="Email"><div style="height:300px"></div>
+        <input aria-label="LinkedIn" required><button>Submit</button></div>''')
+    snap = await observe(page)
+    assert not any(a["label"] in {"LinkedIn", "Submit"} for a in snap["actions"])
+    scroll = action(snap, "scroll", "Scroll down")
+    assert scroll["delta"] == 140 and scroll["node"] and scroll["points"]
+    await page.locator("#panel").evaluate("e => e.scrollTop=10")
+    assert not await fresh(page, snap)
+    assert not await fresh(page, snap, action(snap, "click", "Open Email"))
+    assert snap["fingerprint"] != (await observe(page))["fingerprint"]
+    snap = await observe(page)
+    assert await act(page, snap, action(snap, "scroll", "Scroll down")) is True
+    assert await page.locator("#panel").evaluate("e => e.scrollTop") > 10
+    snap = await observe(page)
+    assert await act(page, snap, action(snap, "scroll", "Scroll up")) is True
+
+
+@pytest.mark.parametrize("nested", [False, True])
+async def test_scroll_avoids_text_only_scroller_at_centre(page, nested):
+    content = '''<div id="inner" style="position:absolute;top:50px;left:100px;
+        width:200px;height:120px;overflow:auto"><div style="height:1500px">Text</div></div>
+        <div style="height:1200px"></div><input aria-label="Email">'''
+    if nested:
+        markup = (
+            '<style>body{overflow:hidden}</style><div id="panel" '
+            'style="position:relative;width:400px;height:200px;overflow:auto">' + content + '</div>'
+        )
+    else:
+        markup = content.replace("top:50px;left:100px", "top:300px;left:460px")
+    await page.set_content(markup)
+    snap = await observe(page)
+    scroll = action(snap, "scroll", "Scroll down")
+    assert bool(scroll.get("node")) is nested
+    assert await act(page, snap, scroll) is True
+    assert await page.locator("#inner").evaluate("e => e.scrollTop") == 0
+    assert await page.evaluate("document.querySelector('#panel')?.scrollTop ?? scrollY") > 0
+
+
+async def test_covered_panel_is_not_offered(page):
+    await page.set_content('''<style>body{overflow:hidden}</style>
+        <div style="height:200px;overflow:auto"><div style="height:1000px"></div><input></div>
+        <div role="dialog" style="position:fixed;inset:0;background:white;z-index:10">
+        Review</div>''')
+    assert not any(a["kind"] == "scroll" for a in (await observe(page))["actions"])
+
+
+@pytest.mark.parametrize("lock", ["body{overflow:hidden}", "html{overflow:clip}"])
+async def test_locked_viewport_without_panel_has_no_scroll(page, lock):
+    await page.set_content(f'<style>{lock}</style><div style="height:2000px"></div><input>')
+    assert not any(a["kind"] == "scroll" for a in (await observe(page))["actions"])
+
+
+async def test_text_only_and_horizontal_scrolling_do_not_stale_clicks(page):
+    await page.set_content('''<button>Check</button>
+        <div id="carousel" style="width:200px;height:100px;overflow:auto">
+        <div style="width:1000px;height:1000px">Text</div></div>
+        <div id="panel" style="width:200px;height:100px;overflow:auto">
+        <input style="width:1000px"></div>''')
+    snap = await observe(page)
+    await page.evaluate("""() => {
+        document.querySelector('#carousel').scrollTop=10;
+        document.querySelector('#panel').scrollLeft=10;
+    }""")
+    assert await fresh(page, snap, action(snap, "click", "Check"))
+    assert snap["frames"][0]["page_key"] == (await observe(page))["frames"][0]["page_key"]
+
+
+@pytest.mark.parametrize("position,container,offered", [
+    ("fixed", "", True), ("absolute", "", True),
+    ("absolute", "position:relative;", False),
+    ("fixed", "transform:translateX(0);", False),
+    ("fixed", "perspective:500px;", False), ("fixed", "filter:blur(0);", False),
+])
+async def test_scroll_clipping_respects_containing_blocks(page, position, container, offered):
+    await page.set_content(f'''<div style="height:100px;overflow:auto;{container}">
+        <input aria-label="Email" style="position:{position};top:300px;left:20px">
+        <div style="height:1000px"></div></div>''')
+    snap = await observe(page)
+    assert any(a["label"] == "Email" for a in snap["actions"]) is offered
+    if offered:
+        await act(page, snap, action(snap, "fill", "Email"), "candidate@example.com")
+        assert await page.locator("input").input_value() == "candidate@example.com"
+
+
+async def test_deepest_panel_precedes_outer_and_document_scroll(page):
+    await page.set_content('''<div id="outer" style="height:500px;overflow:auto">
+        <div id="inner" style="height:150px;overflow:auto">
+        <div style="height:1000px"></div><input></div>
+        <div style="height:1000px"></div><input></div><div style="height:1000px"></div>''')
+    snap = await observe(page)
+    scroll = action(snap, "scroll", "Scroll down")
+    assert await page.evaluate(
+        "node => window.__jobpilotHarness.nodes.get(node).id", scroll["node"]
+    ) == "inner"
+    assert await act(page, snap, scroll) is True
+    assert await page.locator("#outer").evaluate("e => e.scrollTop") == 0
+    assert await page.evaluate("scrollY") == 0
+
+
+async def test_nested_scroll_points_can_reach_partly_clipped_iframe(page):
+    await page.set_content('''<style>body{overflow:hidden}</style>
+        <div id="outer" style="height:100px;width:500px;overflow:auto">
+        <iframe style="width:450px;height:500px"></iframe></div>''')
+    frame = page.frames[1]
+    await frame.set_content('''<div id="panel" style="height:480px;width:400px;overflow:auto">
+        <div style="height:1200px"></div><input aria-label="Email"></div>''')
+    await page.locator("#outer").evaluate("e => e.scrollTop=e.scrollHeight")
+    snap = await observe(page)
+    box = await page.locator("iframe").bounding_box()
+    assert box["y"] + box["height"] / 2 < 0
+    scroll = action(snap, "scroll", "Scroll down")
+    assert scroll["frame"] == 1 and scroll["node"] and scroll["points"]
+    assert await act(page, snap, scroll) is True
+    assert await frame.locator("#panel").evaluate("e => e.scrollTop") > 0
+
+
+@pytest.mark.parametrize("cancel_wheel", [False, True])
+async def test_scroll_fallback_and_no_movement_result(page, monkeypatch, cancel_wheel):
+    await page.set_content('''<style>body{overflow:hidden}</style>
+        <div id="panel" style="height:200px;width:400px;overflow:auto">
+        <div style="height:800px"></div><input></div>''')
+    if cancel_wheel:
+        await page.evaluate(
+            "document.addEventListener('wheel', e => e.preventDefault(), {passive:false})"
+        )
+    else:
+        monkeypatch.setattr(page.mouse, "wheel", AsyncMock())
+    snap = await observe(page)
+    assert await act(page, snap, action(snap, "scroll", "Scroll down")) is True
+    await page.locator("#panel").evaluate("e => e.scrollBy=()=>{}")
+    monkeypatch.setattr(page.mouse, "wheel", AsyncMock())
+    snap = await observe(page)
+    assert await act(page, snap, action(snap, "scroll", "Scroll down")) is False
+
+
+@pytest.mark.parametrize(
+    "control", ["<input disabled>", '<input type="file">', "<iframe></iframe>"]
+)
+async def test_nested_scroll_includes_disabled_upload_and_frame_controls(page, control):
+    await page.set_content(
+        '<style>body{overflow:hidden}</style><div style="height:200px;overflow:auto">'
+        '<div style="height:300px"></div>' + control + '</div>'
+    )
+    assert action(await observe(page), "scroll", "Scroll down")["node"]
+
+
+@pytest.mark.parametrize(("tag", "offered"), [("div", False), ("form", True)])
+async def test_link_list_scrolls_only_inside_a_form(page, tag, offered):
+    """A list of similar jobs must not use up the scrolls that finish the form."""
+    await page.set_content(
+        f'<style>body{{overflow:hidden}}</style><{tag} style="height:200px;overflow:auto">'
+        f'<div style="height:300px"></div><a href="#next">Next</a></{tag}>'
+    )
+    scrolls = [a for a in (await observe(page))["actions"] if a["kind"] == "scroll"]
+    assert bool(scrolls) is offered
+
+
+async def test_scroll_falls_back_when_inner_scroller_covers_every_point(page, monkeypatch):
+    await page.set_content('''<style>body{overflow:hidden;margin:0}</style>
+        <div id="panel" style="height:200px;width:400px;overflow:auto">
+        <div id="inner" style="height:200px;overflow:auto">
+        <div style="height:1000px">Text</div></div>
+        <div style="height:600px"></div><input></div>''')
+    wheel = AsyncMock()
+    monkeypatch.setattr(page.mouse, "wheel", wheel)
+    snap = await observe(page)
+    assert await act(page, snap, action(snap, "scroll", "Scroll down")) is True
+    wheel.assert_not_awaited()
+    assert await page.locator("#inner").evaluate("e => e.scrollTop") == 0
+    assert await page.locator("#panel").evaluate("e => e.scrollTop") == 140
+
+
+async def test_iframe_controls_are_clipped_by_host_scroller(page):
+    await page.set_content('''<style>body{overflow:hidden}</style>
+        <div id="panel" style="height:100px;overflow:auto">
+        <iframe style="height:500px;width:400px"></iframe></div>''')
+    await page.frames[1].set_content(
+        '<div style="height:300px"></div><input aria-label="Email">'
+    )
+    snap = await observe(page)
+    assert not any(a["label"] == "Email" for a in snap["actions"])
+    await page.locator("#panel").evaluate("e => e.scrollTop=280")
+    snap = await observe(page)
+    await act(page, snap, action(snap, "fill", "Email"), "candidate@example.com")
+    assert await page.frames[1].locator("input").input_value() == "candidate@example.com"
+
+
+async def test_removed_scroll_target_is_stale(page):
+    await page.set_content('''<div id="panel" style="height:200px;overflow:auto">
+        <div style="height:1000px"></div><input></div>''')
+    snap = await observe(page)
+    await page.locator("#panel").evaluate("e => e.remove()")
+    with pytest.raises(StalePage):
+        await act(page, snap, action(snap, "scroll", "Scroll down"))
+
+
+@pytest.mark.parametrize("markup", [
+    '<my-app style="overflow:auto">{form}</my-app>',
+    '<div style="display:contents;overflow:auto">{form}</div>',
+    '<table><tbody style="overflow:auto"><tr><td>{form}</td></tr></tbody></table>',
+])
+async def test_overflow_without_a_scrollable_box_hides_nothing(page, markup):
+    form = '<form><input aria-label="Email"><button>Submit</button></form>'
+    await page.set_content(markup.replace("{form}", form))
+    labels = {a["label"] for a in (await observe(page))["actions"]}
+    assert {"Email", "Submit"} <= labels
+
+
+@pytest.mark.parametrize("kind", ["dialog", "popover"])
+@pytest.mark.parametrize("own_scroll", [False, True])
+async def test_top_layer_is_not_clipped_by_its_ancestors(page, kind, own_scroll):
+    tag = "<dialog id=top" if kind == "dialog" else "<div id=top popover"
+    end = "</dialog>" if kind == "dialog" else "</div>"
+    style = ' style="height:200px;width:400px;overflow:auto"' if own_scroll else ""
+    await page.set_content(
+        '<style>body{overflow:hidden}</style>'
+        '<main style="transform:translateX(0);overflow:auto;height:60px">'
+        f'<div style="height:900px"></div>{tag}{style}><form><input aria-label="Email">'
+        f'<div style="height:{500 if own_scroll else 5}px"></div>'
+        f'<button>Submit</button></form>{end}</main>'
+    )
+    show = "showModal" if kind == "dialog" else "showPopover"
+    await page.evaluate(f"document.querySelector('#top').{show}()")
+    snap = await observe(page)
+    labels = {a["label"] for a in snap["actions"]}
+    assert "Email" in labels
+    assert ("Submit" in labels) is not own_scroll
+    if own_scroll:
+        scroll = action(snap, "scroll", "Scroll down")
+        assert await act(page, snap, scroll) is True
+        assert await page.locator("#top").evaluate("e => e.scrollTop") > 0
+        assert await page.locator("main").evaluate("e => e.scrollTop") == 0
+
+
+@pytest.mark.parametrize("layout", ["panel", "document", "frame"])
+async def test_scroll_keeps_a_focused_number(page, layout):
+    field = '<input type="number" aria-label="Years" style="width:100%;height:190px">'
+    rest = '<div style="height:1500px"></div><input aria-label="Email">'
+    frame = page.main_frame
+    if layout == "panel":
+        await page.set_content(
+            '<style>body{overflow:hidden}</style>'
+            f'<div id="panel" style="height:200px;overflow:auto">{field}{rest}</div>'
+        )
+    elif layout == "document":
+        await page.set_content(field.replace("190px", "700px") + rest)
+    else:
+        await page.set_content(
+            f'<iframe style="width:100%;height:700px"></iframe>{rest}'
+        )
+        frame = page.frames[1]
+        await frame.set_content(field.replace("190px", "600px"))
+    # Recent Chrome always steps the number; older builds only do so with a wheel listener.
+    await frame.locator("input[type=number]").evaluate("e => e.addEventListener('wheel', () => {})")
+    snap = await observe(page)
+    await act(page, snap, action(snap, "fill", "Years"), "5")
+    snap = await observe(page)
+    assert await act(page, snap, action(snap, "scroll", "Scroll down")) is True
+    assert await frame.locator("input[type=number]").input_value() == "5"
+
+
+async def test_form_panel_in_a_frame_precedes_a_button_panel(page):
+    await page.set_content('<style>body{overflow:hidden}</style>'
+        '<div style="height:100px;overflow:auto">' + "<button>Similar job</button><br>" * 60 +
+        '</div><iframe style="width:500px;height:400px"></iframe>')
+    await page.frames[1].set_content('''<div style="height:200px;overflow:auto">
+        <div style="height:900px"></div><input aria-label="Email"></div>''')
+    assert action(await observe(page), "scroll", "Scroll down")["frame"] == 1

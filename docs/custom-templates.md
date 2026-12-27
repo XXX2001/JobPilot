@@ -12,7 +12,7 @@ This guide explains how to use your own LaTeX CV template with JobPilot and what
 
 When AI tailoring is enabled, JobPilot:
 
-1. **Copies** your template + support files (`.cls`, `.sty`, images) to an output directory
+1. **Copies** your template + support files (`.cls`, `.sty`, fonts, images) to an output directory
 2. **Reads** the full LaTeX source as plain text
 3. **Sends** the text to the AI along with the job posting
 4. **Receives** up to 3 targeted text replacements (find-and-replace in the source)
@@ -100,6 +100,14 @@ The pipeline copies these file types alongside your `.tex`:
 | `.sty` | LaTeX package |
 | `.jpg`, `.jpeg`, `.png` | Images (e.g., profile photo) |
 | `.pdf`, `.eps` | Vector graphics / embedded PDFs |
+| `.ttf`, `.otf` | Fonts |
+
+Support files must be next to the `.tex` file. Subfolders such as `fonts/` are not copied.
+For a bundled font, load it by file name with `fontspec`:
+
+```latex
+\usepackage{fontspec}\setmainfont{ExampleFont.ttf}
+```
 
 ## Troubleshooting
 
@@ -108,4 +116,4 @@ The pipeline copies these file types alongside your `.tex`:
 | PDF not generated | Run `tectonic your_cv.tex` locally to check for compilation errors |
 | AI changes not applied | Check the diff view — changes may have been rejected by validation (low confidence or text not found) |
 | "No base CV path configured" | Place a `.tex` file in `data/templates/` or set the path in Settings > Profile |
-| Custom fonts not found | Bundle font files in the template directory or use standard LaTeX fonts |
+| Custom fonts not found | Place `.ttf` / `.otf` files next to the `.tex`, load them by file name with `fontspec`, and avoid `fonts/` paths; or use standard LaTeX fonts |

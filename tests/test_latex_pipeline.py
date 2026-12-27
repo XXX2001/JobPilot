@@ -57,7 +57,7 @@ def test_cv_pipeline_no_modifiers_compiles(tmp_path: Path):
         pytest.skip("Tectonic not installed")
 
     pipeline = CVPipeline()
-    result = asyncio.get_event_loop().run_until_complete(
+    result = asyncio.run(
         pipeline.generate_tailored_cv(SAMPLE_CV, _make_job(), tmp_path / "out")
     )
     assert result.pdf_path.exists()
@@ -72,7 +72,7 @@ def test_cv_pipeline_does_not_modify_original(tmp_path: Path):
 
     original_content = SAMPLE_CV.read_text()
     pipeline = CVPipeline()
-    asyncio.get_event_loop().run_until_complete(
+    asyncio.run(
         pipeline.generate_tailored_cv(SAMPLE_CV, _make_job(2), tmp_path / "out2")
     )
     assert SAMPLE_CV.read_text() == original_content
@@ -105,7 +105,7 @@ def test_cv_pipeline_with_modifiers_applies_replacement(tmp_path: Path):
         cv_modifier=mock_modifier,
         cv_applicator=CVApplicator(),
     )
-    result = asyncio.get_event_loop().run_until_complete(
+    result = asyncio.run(
         pipeline.generate_tailored_cv(SAMPLE_CV, _make_job(), tmp_path / "out3")
     )
 
@@ -133,7 +133,7 @@ def test_cv_pipeline_caches_job_context(tmp_path: Path):
     )
     job = _make_job(job_id=99)
     for i in range(3):
-        asyncio.get_event_loop().run_until_complete(
+        asyncio.run(
             pipeline.generate_tailored_cv(SAMPLE_CV, job, tmp_path / f"out{i}")
         )
 
@@ -157,7 +157,7 @@ def test_cv_pipeline_modifier_failure_falls_back(tmp_path: Path):
         cv_modifier=mock_modifier,
         cv_applicator=CVApplicator(),
     )
-    result = asyncio.get_event_loop().run_until_complete(
+    result = asyncio.run(
         pipeline.generate_tailored_cv(SAMPLE_CV, _make_job(), tmp_path / "fallback")
     )
 

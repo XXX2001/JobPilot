@@ -455,7 +455,7 @@ class BatchRunner:
         repeated batch runs do not create duplicate Job rows.  If a job
         already exists the existing row is reused for the new JobMatch.
         """
-        from backend.scraping.deduplicator import dedup_key
+        from backend.scraping.deduplicator import better_link, dedup_key
 
         matcher = matcher or self._matcher
         today = date.today()
@@ -476,8 +476,12 @@ class BatchRunner:
                 # Update fields that may have improved (e.g. description, apply_url)
                 if jd.description and len(jd.description) > len(existing.description or ""):
                     existing.description = jd.description
-                if jd.apply_url and not existing.apply_url:
-                    existing.apply_url = jd.apply_url
+                new_link = jd.apply_url or jd.url
+                if better_link(existing.apply_url, new_link):
+                    existing.apply_method = jd.apply_method or (
+                        "external" if existing.apply_url else existing.apply_method
+                    )
+                    existing.apply_url = new_link
             else:
                 job_row = Job(
                     title=jd.title,

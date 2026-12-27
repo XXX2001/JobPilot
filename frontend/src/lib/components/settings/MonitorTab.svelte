@@ -28,6 +28,8 @@
 	let status = $state<MonitorStatus | null>(null);
 	let loading = $state(true);
 	let busy = $state<Record<number, boolean>>({});
+	let refetching = $state(false);
+	let refetchNote = $state('');
 
 	async function load() {
 		try {
@@ -54,6 +56,24 @@
 			error = e instanceof Error ? e.message : 'Failed to update the source';
 		} finally {
 			busy[source.id] = false;
+		}
+	}
+
+	async function refetch() {
+		refetching = true;
+		refetchNote = '';
+		try {
+			const { sources } = await apiFetch<{ sources: number }>('/api/monitor/refetch', {
+				method: 'POST'
+			});
+			refetchNote = status?.enabled
+				? `${sources} sources will be downloaded again within a minute.`
+				: `${sources} sources will be downloaded again once polling is on.`;
+			await load();
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Failed to request the download';
+		} finally {
+			refetching = false;
 		}
 	}
 
@@ -110,6 +130,22 @@
 				<RefreshCw size={16} />
 			</button>
 		</div>
+
+		{#if status.sources.length > 0}
+			<div class="flex items-center gap-3 text-xs text-muted-foreground">
+				<button
+					type="button"
+					onclick={refetch}
+					disabled={refetching}
+					class="px-3 py-1.5 rounded-lg border border-border/50 hover:text-foreground hover:bg-muted/20 transition-colors disabled:opacity-50"
+				>
+					Refetch job descriptions
+				</button>
+				<span role="status">
+					{refetchNote || 'Downloads every posting again and updates the scores of incomplete ones.'}
+				</span>
+			</div>
+		{/if}
 
 		{#if status.sources.length === 0}
 			<p class="text-sm text-muted-foreground p-5 bg-card/30 border border-border/50 rounded-2xl">

@@ -224,7 +224,7 @@ All filtering parameters are read from the `search_settings` database table (`Se
 | Keywords | `keywords` | JSON | `["python", "machine learning"]` | Include-list for scraping and scoring. Stored as `{"include": [...]}` or bare list. |
 | Locations | `locations` | JSON | `null` | Target locations. First entry is also passed as the primary `location` string to the scraper. |
 | Countries | `countries` | JSON | `null` | Country filter passed to the scraper. |
-| Salary min | `salary_min` | `int` | `null` | Minimum salary filter applied during matching. |
+| Salary min | `salary_min` | `int` | `null` | Sent to the Adzuna API only; the scorer ignores it. |
 | Remote only | `remote_only` | `bool` | `False` | When true, only remote positions pass the filter. |
 | Excluded keywords | `excluded_keywords` | JSON | `null` | Keywords whose presence disqualifies a job. |
 | Excluded companies | `excluded_companies` | JSON | `null` | Company names to skip entirely. |

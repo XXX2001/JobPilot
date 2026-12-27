@@ -82,8 +82,9 @@ The three-leg flow is read-only (`PHASE_1_SCOPES = ["https://www.googleapis.com/
 
 ## Gmail REST client
 
-`GmailRestClient` (`backend/gmail/client.py:10`) is an async context manager wrapping the three endpoints the sync needs against `https://gmail.googleapis.com/gmail/v1/users/me`:
+`GmailRestClient` (`backend/gmail/client.py:10`) is an async context manager wrapping the four endpoints the sync needs against `https://gmail.googleapis.com/gmail/v1/users/me`:
 
+- `get_profile()` — the mailbox's current `historyId`.
 - `messages_list(q, page_token)` — `maxResults=100`, optional Gmail search query.
 - `history_list(start_history_id, page_token)` — `historyTypes=["messageAdded"]` for delta sync.
 - `messages_get(message_id)` — uses `format=metadata` with `metadataHeaders=[From, To, Subject, Date]` (cheap, 5 quota units; body never fetched).
@@ -96,11 +97,11 @@ The three-leg flow is read-only (`PHASE_1_SCOPES = ["https://www.googleapis.com/
 
 1. Load the credential; **bail (return 0) if missing or `enabled == False`**.
 2. Read `cred.history_id` to decide mode:
-   - **First run / backfill** (`history_id is None`): `_first_run_ids` (`sync.py:128`) pages `messages.list` with query `newer_than:{GMAIL_BACKFILL_DAYS}d category:primary`, collecting message IDs and the latest `historyId`.
-   - **Delta poll** (cursor present): `_delta_ids` (`sync.py:144`) pages `history.list` from the stored cursor and collects IDs from `messagesAdded` entries.
-3. If no IDs, update the cursor, broadcast a `progress=1.0` status, and return 0.
-4. Fetch each message via `_safe_get` (logs and skips on per-message failure), then `_persist_one` for each.
-5. `_update_cursor` (`sync.py:215`) writes the new `history_id` and `last_synced_at`.
+   - **First run / backfill** (`history_id is None`): `_first_run_ids` reads `historyId` from the profile, then pages `messages.list` with query `newer_than:{GMAIL_BACKFILL_DAYS}d category:primary`. Reading the position first means mail that arrives during the backfill is not skipped.
+   - **Delta poll** (cursor present): `_delta_ids` pages `history.list` from the stored cursor and collects IDs from `messagesAdded` entries. If Gmail answers 404 the cursor has expired, and the same sync does a backfill instead.
+3. Drop IDs that are already stored. If none remain, update the cursor, broadcast a `progress=1.0` status, and return 0.
+4. Fetch each message via `_safe_get`, then `_persist_one` for each. Rate limits, server errors and lost connections are retried twice. A message that Gmail refuses for good (404 or another 4xx, except 401, 403, 408 and 429) is logged and skipped. Sent mail, drafts, spam, trash and the non-primary categories are not stored.
+5. `_update_cursor` writes the new `history_id` and `last_synced_at`, unless a download still failed: then the cursor stays, and the next sync fetches only the missing messages.
 
 `_persist_one` (`sync.py:171`) extracts headers (`From`/`To`/`Subject`/`Date`), parses the received time (`_parse_date` handles RFC-2822 dates and falls back to `internalDate` ms, then to now), runs the classifier, and inserts a `GmailMessage` with `classified_by="heuristic"`. Dedup is enforced by the DB unique constraint on `gmail_message_id`: on `IntegrityError`, `_is_gmail_dedup_violation` (`sync.py:34`) distinguishes the dedup UNIQUE violation (return `False`, no crash) from a real FK/integrity bug (re-raise). On a genuinely new row it broadcasts `broadcast_gmail_message_received` over the websocket.
 
@@ -114,7 +115,7 @@ Order of precedence:
 
 1. **Noise** — if the sender matches `NOISE_DOMAINS` (`newsletter@indeed.com`, `linkedin-jobs@linkedin.com`, `alerts@glassdoor.com`), return `noise` and never escalate.
 2. Compute the ATS vendor via `_vendor_for`.
-3. Subject/snippet regex blob is matched against `REJECTION_PATTERNS` → `OFFER_PATTERNS` → `INTERVIEW_PATTERNS` (in that order); the first hit wins at confidence `0.85`, carrying any detected vendor. These patterns **trump** the default ATS-ack.
+3. Subject and snippet are normalised (HTML entities, accents, spaces, apostrophes) and matched against `REJECTION_PATTERNS` → `_FRENCH_REJECTION_PATTERNS` → `OFFER_PATTERNS` → `INTERVIEW_PATTERNS` (in that order); the first hit wins at confidence `0.85`, carrying any detected vendor. These patterns **trump** the default ATS-ack. French wording is matched sentence by sentence and ignored inside a condition ("Si votre candidature n'est pas retenue, ...", "Sans réponse sous 3 semaines, ..."), which is common in acknowledgements.
 4. If no pattern hit but a vendor was detected → `ats_ack` at confidence `0.7`.
 5. Otherwise → `unknown` at confidence `0.0`.
 

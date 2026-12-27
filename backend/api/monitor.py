@@ -113,6 +113,27 @@ async def status(db: DBSession) -> dict:
     }
 
 
+@router.post("/refetch")
+async def refetch(db: DBSession) -> dict:
+    """Download full boards again to repair descriptions on the next monitor tick.
+
+    A posting that left its board, or an Indeed posting older than its time
+    window (72 h at most), cannot be repaired. Neither can a description that is
+    longer than the new one: another source may have supplied the longer text.
+    """
+    sources = (await db.execute(select(JobSource))).scalars().all()
+    count = 0
+    for source in sources:
+        if not _adapter(source):
+            continue
+        source.etag = None
+        if source.enabled:
+            source.next_poll_at = None
+        count += 1
+    await db.commit()
+    return {"sources": count}
+
+
 async def _set_enabled(db: DBSession, source_id: int, enabled: bool) -> dict:
     source = await _monitor_source(db, source_id)
     source.enabled = enabled

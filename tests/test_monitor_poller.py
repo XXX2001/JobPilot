@@ -465,10 +465,10 @@ async def test_tick_polls_fetch_together_but_write_one_at_a_time(monkeypatch):
         await both_fetched.wait()
         return PollResult(jobs=[raw_job(cfg["slug"], f"Job {cfg['slug']}")])
 
-    async def upsert(db, source, jobs):
+    async def upsert(db, source, jobs, **kwargs):
         events.append(f"write {source.name}")
         await asyncio.sleep(0.01)  # room for the other poll to start writing
-        return await real_upsert(db, source, jobs)
+        return await real_upsert(db, source, jobs, **kwargs)
 
     async def commit(self):
         await real_commit(self)
@@ -574,3 +574,68 @@ async def test_db_error_mid_poll_rolls_back_then_recovers(monkeypatch):
         assert notify.await_args.args[1].title == "Robotics Software Engineer"
         assert await count(db, Job) == 4 and await count(db, JobMatch) == 4
         assert stored.fail_count == 0
+
+
+async def test_refetch_repairs_descriptions_rescores_and_silently_matches(monkeypatch):
+    from unittest.mock import Mock
+
+    from backend.api import monitor as monitor_api
+    from backend.matching.matcher import JobMatcher
+
+    matcher = Mock(wraps=JobMatcher(extra_terms=["python", "ros"]))
+    matcher.score_basis = "repair-test"
+    load = AsyncMock(return_value=matcher)
+    monkeypatch.setattr(poller, "load_matcher", load)
+    monkeypatch.setattr(store, "load_matcher", load)
+    notify, alert = hooks()
+    requests = []
+    full = False
+
+    def handler(request):
+        requests.append(request)
+        if request.headers.get("If-None-Match"):
+            return httpx.Response(304)
+        jobs = []
+        for i, title in enumerate(["Python Engineer", "Engineer", "Python Developer"]):
+            content = "stub"
+            if full:
+                content = "<h2>Requirements</h2><p>Python and ROS.</p><p>" + "Build useful robots. " * 10 + "</p>"
+            jobs.append(dict(id=i, title=title, company_name="Invented Robots",
+                             location={"name": "Paris"}, content=content,
+                             absolute_url=f"https://careers.example.test/{i}"))
+        return httpx.Response(200, json={"jobs": jobs}, headers={"etag": "v1"})
+
+    async with AsyncSessionLocal() as db, client_for(handler) as client:
+        db.add(SearchSettings(id=1, keywords={"include": ["python", "ros"]}, min_match_score=20))
+        src = await add_source(db, config={"adapter": "greenhouse", "slug": "invented"})
+        assert await poll_source(db, src, client, notify, alert) == 2
+        jobs = (await db.execute(select(Job).order_by(Job.external_id))).scalars().all()
+        matches = (await db.execute(select(JobMatch).order_by(JobMatch.job_id))).scalars().all()
+        assert len(matches) == 2
+        old_score = matches[0].score
+        assert matches[0].provisional
+        matches[1].status = "skipped"
+        skipped = (matches[1].score, matches[1].provisional)
+        await db.commit()
+        matcher.explain.reset_mock()
+        load.reset_mock()
+        assert await poll_source(db, src, client, notify, alert) == 0
+        assert requests[-1].headers["If-None-Match"] == "v1"
+        assert matcher.explain.call_count == load.await_count == 0
+        assert jobs[0].description == "stub"
+        assert await monitor_api.refetch(db) == {"sources": 1}
+        full = True
+        assert await poll_source(db, src, client, notify, alert) == 1
+        assert "If-None-Match" not in requests[-1].headers
+        assert load.await_count == 1
+        assert matches[0].score != old_score and not matches[0].provisional
+        assert (matches[1].score, matches[1].provisional) == skipped
+        assert "Build useful robots." in jobs[0].description
+        assert await count(db, JobMatch) == 3
+        notify.assert_not_awaited()
+        alert.assert_not_awaited()
+        matcher.explain.reset_mock()
+        # Even a full unchanged response must not rescore.
+        src.etag = None
+        assert await poll_source(db, src, client, notify, alert) == 0
+        assert matcher.explain.call_count == 0

@@ -4,48 +4,55 @@ from __future__ import annotations
 import logging
 import re
 
+from backend.latex.escaping import fit_latex_edit
 from backend.llm.validators import CVReplacement
 
 logger = logging.getLogger(__name__)
 
-_LATEX_CMD_RE = re.compile(r"\\[a-zA-Z]+")
+_COMMENT_TOKEN_RE = re.compile(r"\\.|%", re.DOTALL)
 
 
-def _has_new_latex_commands(original: str, edited: str) -> bool:
-    orig_cmds = set(_LATEX_CMD_RE.findall(original))
-    edit_cmds = set(_LATEX_CMD_RE.findall(edited))
-    return bool(edit_cmds - orig_cmds)
+def _in_comment(text: str, position: int) -> bool:
+    line_start = text.rfind("\n", 0, position) + 1
+    # Consuming control symbols together handles odd/even backslash parity.
+    return any(m.group() == "%" for m in _COMMENT_TOKEN_RE.finditer(text, line_start, position))
 
 
-def _locate(haystack: str, needle: str) -> str | None:
-    """Return the substring of *haystack* that matches *needle*, or None.
+def _locate(haystack: str, needle: str) -> tuple[int, int] | None:
+    """Find a visible span, preferring exact to whitespace-tolerant matches.
 
-    Tries an exact match first, then a whitespace-tolerant match: LLMs routinely
-    return ``original_text`` with the right words but different run-of-spaces or
-    line-wrapping than the source (e.g. a wrapped LaTeX table cell). Collapsing
-    every whitespace run in the needle to ``\\s+`` lets those near-misses still
-    anchor — returning the *actual* source span so the caller replaces and
-    LaTeX-validates against what's really in the document, not the LLM's guess.
+    Search the body first, then the preamble, where some templates define their
+    text in macros. Ignore comments and text after the document's end. Returning
+    positions lets callers replace the actual source span without changing an
+    identical phrase elsewhere.
     """
-    if needle in haystack:
-        return needle
-    collapsed = needle.strip()
-    if not collapsed:
+    if not needle.strip():
         return None
-    pattern = re.compile(r"\s+".join(re.escape(tok) for tok in collapsed.split()))
-    m = pattern.search(haystack)
-    return m.group(0) if m else None
+    start, end = 0, len(haystack)
+    for match in re.finditer(re.escape(r"\begin{document}"), haystack):
+        if not _in_comment(haystack, match.start()):
+            start = match.end()
+            break
+    for match in re.compile(re.escape(r"\end{document}")).finditer(haystack, start):
+        if not _in_comment(haystack, match.start()):
+            end = match.start()
+            break
+    patterns = [re.escape(needle), r"\s+".join(re.escape(tok) for tok in needle.split())]
+    for first, last in ((start, end), (0, start)):
+        for pattern in patterns:
+            for match in re.compile(pattern).finditer(haystack, first, last):
+                if not _in_comment(haystack, match.start()):
+                    return match.span()
+    return None
 
 
 class CVApplicator:
-    """Applies a list of CVReplacement items to a LaTeX string with per-item validation.
+    """Apply confident edits to visible document spans while preserving LaTeX.
 
-    Validation order per replacement:
-    1. confidence >= 0.7
-    2. original_text exists verbatim in current tex
-    3. replacement_text introduces no new LaTeX commands
-
-    Enforced cap: at most MAX_REPLACEMENTS applied, taken by highest confidence first.
+    Try at most three candidates in descending confidence order. Locate each
+    source span exactly or with flexible whitespace, then escape new prose
+    punctuation and reject incompatible structure. Applied copies record the
+    actual source and inserted text so downstream diffs match the file.
     """
 
     MAX_REPLACEMENTS = 3
@@ -75,22 +82,27 @@ class CVApplicator:
                 )
                 continue
 
-            span = _locate(result, r.original_text)
-            if span is None:
+            location = _locate(result, r.original_text)
+            if location is None:
                 logger.warning(
                     "original_text not found in CV — skipping: %r", r.original_text[:80]
                 )
                 continue
 
-            if _has_new_latex_commands(span, r.replacement_text):
+            start, end = location
+            span = result[start:end]
+            replacement = fit_latex_edit(r.replacement_text, span)
+            if replacement is None:
                 logger.warning(
-                    "Replacement introduces new LaTeX commands — skipping: %r",
+                    "Replacement cannot safely fit the LaTeX source span — skipping: %r",
                     r.replacement_text[:80],
                 )
                 continue
 
-            result = result.replace(span, r.replacement_text, 1)
-            applied.append(r)
+            result = result[:start] + replacement + result[end:]
+            applied.append(r.model_copy(update={
+                "original_text": span, "replacement_text": replacement,
+            }))
             logger.info(
                 "Applied replacement section=%s confidence=%.2f: %s",
                 r.section, r.confidence, r.reason,

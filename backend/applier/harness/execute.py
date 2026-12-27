@@ -16,6 +16,13 @@ _FOCUSED = """e => e.isConnected && !['password','hidden','file'].includes(e.typ
     !e.readOnly && !e.disabled && e.getRootNode().activeElement===e"""
 
 
+_NUMBER_FOCUSED = """() => {
+    let e=document.activeElement;
+    while (e?.shadowRoot?.activeElement) e=e.shadowRoot.activeElement;
+    return e?.tagName==='INPUT' && e.type==='number';
+}"""
+
+
 async def _element(snap, target):
     frame = snap["_frame_refs"][target["frame"]]
     handle = await frame.evaluate_handle(
@@ -50,8 +57,24 @@ async def _point(element, action):
     if not box:
         raise StalePage("Target changed or is covered. Observe again.")
     x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    return await _page_point(await element.owner_frame(), x, y)
+
+
+async def _page_point(frame, x, y, *, local=False):
+    if local and frame.parent_frame is not None:
+        host = await frame.frame_element()
+        try:
+            box = await host.bounding_box()
+            metrics = await host.evaluate(
+                "e => [e.clientLeft,e.clientTop,e.offsetWidth,e.offsetHeight]"
+            )
+            if not box or not metrics[2] or not metrics[3]:
+                raise StalePage("Frame no longer exists. Observe again.")
+            x = box["x"] + (metrics[0] + x) * box["width"] / metrics[2]
+            y = box["y"] + (metrics[1] + y) * box["height"] / metrics[3]
+        finally:
+            await host.dispose()
     # bounding_box uses main-frame coordinates. Check every enclosing iframe too.
-    frame = await element.owner_frame()
     while frame.parent_frame is not None:
         host = await frame.frame_element()
         try:
@@ -61,7 +84,9 @@ async def _point(element, action):
                   const r=e.getBoundingClientRect(), c=window.__jobpilotHarness;
                   const x=r.x+(point.x-point.box.x)*r.width/point.box.width;
                   const y=r.y+(point.y-point.box.y)*r.height/point.box.height;
-                  return c?.visible(e) && c.hitTest(e,x,y);
+                  const clip=c?.ancestorClip(e);
+                  return c?.visible(e) && x>=clip.left && x<clip.right &&
+                    y>=clip.top && y<clip.bottom && c.hitTest(e,x,y);
                 }""",
                 {"x": x, "y": y, "box": host_box},
             ):
@@ -70,6 +95,84 @@ async def _point(element, action):
             await host.dispose()
         frame = frame.parent_frame
     return x, y
+
+
+async def _scroll(page, frame, action):
+    node = action.get("node")
+    state = await frame.evaluate(
+        """node => {
+          const c=window.__jobpilotHarness;
+          const e=node==null ? document.scrollingElement : c?.nodes.get(node);
+          if (!e?.isConnected) return null;
+          return {top:e.scrollTop,points:c.scrollPoints(node==null ? null : e)};
+        }""", node,
+    )
+    if state is None:
+        raise StalePage("Scroll target no longer exists. Observe again.")
+    deadline = asyncio.get_running_loop().time() + 1
+
+    async def settled():
+        position = await frame.evaluate(
+            """({node,top,timeout}) => new Promise(resolve => {
+              const e=node==null ? document.scrollingElement :
+                window.__jobpilotHarness?.nodes.get(node);
+              let last=top, stable=0, moved=false, stopped=false;
+              const finish=()=>{
+                if (stopped) return;
+                stopped=true; clearTimeout(timer);
+                resolve(e?.isConnected ? e.scrollTop : null);
+              };
+              const timer=setTimeout(finish,timeout), start=performance.now();
+              const poll=()=>{
+                if (stopped) return;
+                if (!e?.isConnected) return finish();
+                const current=e.scrollTop;
+                moved ||= current!==top;
+                stable=current===last ? stable+1 : 0;
+                last=current;
+                if ((moved && stable>=3) || (!moved && performance.now()-start>=500)) finish();
+                else requestAnimationFrame(poll);
+              };
+              requestAnimationFrame(poll);
+            })""",
+            {"node": node, "top": state["top"],
+             "timeout": max(0, (deadline - asyncio.get_running_loop().time()) * 1000)},
+        )
+        if position is None:
+            raise StalePage("Scroll target no longer exists. Observe again.")
+        return position != state["top"]
+
+    # Chrome changes a focused number field when the wheel turns over it.
+    points = state["points"]
+    for candidate in page.frames:
+        try:
+            if await candidate.evaluate(_NUMBER_FOCUSED):
+                points = []
+                break
+        except PlaywrightError:
+            continue  # A frame that is loading holds no answer yet.
+    for point in points:
+        try:
+            x, y = await _page_point(frame, point["x"], point["y"], local=True)
+        except StalePage:
+            continue
+        await page.mouse.move(x, y)
+        await page.mouse.wheel(0, action["delta"])
+        if await settled():
+            return True
+        break
+    exists = await frame.evaluate(
+        """({node,delta}) => {
+          const e=node==null ? document.scrollingElement :
+            window.__jobpilotHarness?.nodes.get(node);
+          if (!e?.isConnected) return false;
+          e.scrollBy({top:delta,behavior:'instant'});
+          return true;
+        }""", {"node": node, "delta": action["delta"]},
+    )
+    if not exists:
+        raise StalePage("Scroll target no longer exists. Observe again.")
+    return await settled()
 
 
 async def _settle(page, frame, action, old_url, old_frame_url):
@@ -109,7 +212,7 @@ async def _settle(page, frame, action, old_url, old_frame_url):
         await frame.wait_for_load_state("domcontentloaded")
 
 
-async def act(page, snap: dict, action: dict, text: str | None = None) -> None:
+async def act(page, snap: dict, action: dict, text: str | None = None) -> bool | None:
     if action not in snap["actions"] or not await fresh(page, snap, action):
         raise StalePage("Page changed since this decision. Observe again.")
     kind = action["kind"]
@@ -120,17 +223,7 @@ async def act(page, snap: dict, action: dict, text: str | None = None) -> None:
     if kind == "wait":
         await asyncio.sleep(0.1)
     elif kind == "scroll":
-        if frame.parent_frame is None:
-            viewport = await page.evaluate("({width:innerWidth,height:innerHeight})")
-            x, y = viewport["width"] / 2, viewport["height"] / 2
-        else:
-            host = await frame.frame_element()
-            try:
-                x, y = await _point(host, action)
-            finally:
-                await host.dispose()
-        await page.mouse.move(x, y)
-        await page.mouse.wheel(0, action["delta"])
+        return await _scroll(page, frame, action)
     else:
         element = await _element(snap, action)
         try:

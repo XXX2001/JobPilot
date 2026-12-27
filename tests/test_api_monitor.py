@@ -248,3 +248,29 @@ def test_create_source_rejects_a_non_positive_interval(test_app: TestClient, int
         json={"adapter": "greenhouse", "name": "g", "config": {}, "interval_s": interval_s},
     )
     assert resp.status_code == 422
+
+
+def test_refetch_resets_etags_and_only_enabled_due_dates(test_app):
+    due = naive_utc_now() + timedelta(hours=4)
+    enabled, paused, batch = seed(
+        source("enabled", etag="v1", next_poll_at=due, fail_count=3),
+        source("paused", etag="v2", enabled=False, next_poll_at=due, fail_count=4),
+        JobSource(name="batch", type="api", etag="v3", next_poll_at=due, fail_count=5),
+    )
+    response = test_app.post("/api/monitor/refetch")
+    assert response.status_code == 200
+    assert response.json() == {"sources": 2}
+    a, b, c = map(get_source, (enabled, paused, batch))
+    assert (a.etag, a.next_poll_at, a.fail_count, a.enabled) == (None, None, 3, True)
+    assert (b.etag, b.next_poll_at, b.fail_count, b.enabled) == (None, due, 4, False)
+    assert (c.etag, c.next_poll_at, c.fail_count) == ("v3", due, 5)
+
+
+def test_refetch_requires_local_session(test_app):
+    from backend.main import app
+
+    (sid,) = seed(source(etag="v1"))
+    anon = TestClient(app, raise_server_exceptions=False)
+    assert anon.post("/api/monitor/refetch").status_code == 401
+    assert test_app.post("/api/monitor/refetch", headers={"Origin": "https://evil.test"}).status_code == 403
+    assert get_source(sid).etag == "v1"

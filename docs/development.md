@@ -105,7 +105,7 @@ uv run pytest --cov
 
 ## Quality gates
 
-Every change must pass these before merge. CI (`.github/workflows/ci.yml`) runs the same commands in two parallel jobs (backend + frontend).
+Every change must pass these before merge. CI (`.github/workflows/ci.yml`) runs the same commands in two parallel jobs (backend + frontend). The backend job also builds the frontend, because `tests/test_queue_hotkeys.py` drives the built pages; without `frontend/build` that file is skipped locally.
 
 | Gate | Command | Requirement |
 | --- | --- | --- |

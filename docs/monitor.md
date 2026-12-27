@@ -76,7 +76,7 @@ Indeed window halving (`poller.py:191`): a truncated Indeed result sets `source.
 3. If there is no ID hit, fall back to the row holding that hash. This is how the same posting from a second source refreshes the first row instead of creating another one.
 4. If the ID hit carries an old hash and no other row owns the new one, the posting was retitled: title, company, location and hash follow it.
 5. Insert with `ON CONFLICT (dedup_hash) DO NOTHING ... RETURNING`. If two sessions insert the same new hash in one tick, the loser re-reads the winner's row. A SAVEPOINT is not used: pysqlite opens no transaction before one, so its RELEASE would commit the job ahead of its match (`store.py:57`).
-6. An existing row gets `last_seen_at`, a longer description and a missing `apply_url`.
+6. An existing row gets `last_seen_at`, a longer description and a better `apply_url`: a missing link is filled, and a LinkedIn, Indeed, Glassdoor, Adzuna or Google link gives way to an ATS link, never the reverse (`better_link`, `backend/scraping/deduplicator.py`). When the text or title changed, its `new` match is rescored without a notification.
 
 Known miss (documented in the docstring): `dedup_hash` is globally unique, so two postings of one source with different IDs but the same company, title and city merge into one row. The merge is logged.
 

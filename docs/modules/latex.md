@@ -104,7 +104,7 @@ async def generate_tailored_cv(
 ) -> TailoredCV
 ```
 
-- Copies `base_cv_path` (and any `.cls`, `.sty`, `.jpg`, `.jpeg`, `.png`, `.pdf`, `.eps` sibling files) into `output_dir`.
+- Copies `base_cv_path` (and any `.cls`, `.sty`, `.jpg`, `.jpeg`, `.png`, `.pdf`, `.eps`, `.ttf`, `.otf` sibling files) into `output_dir`.
 - Runs `job_analyzer.analyze(job)` (result cached per `job.id` with a 1-hour TTL, max 100 entries).
 - Runs `cv_modifier.modify(job, cv_tex, context)` to get a `CVModifierOutput`.
 - Runs `cv_applicator.apply(cv_tex, replacements)` to apply validated replacements.
@@ -175,9 +175,9 @@ def apply(
 - Sorts `replacements` by `confidence` descending, keeps the top `MAX_REPLACEMENTS`.
 - For each candidate, skips if:
   - `r.confidence < 0.7` (i.e. `r.is_applicable()` is `False`)
-  - `r.original_text` is not a verbatim substring of the current working text
-  - `r.replacement_text` introduces LaTeX commands not present in `r.original_text`
-- Applies surviving replacements with `str.replace(..., 1)` (first occurrence only).
+  - `r.original_text` is not found outside comments, first in the body, then in the preamble (line breaks may differ)
+  - `fit_latex_edit` (`backend/latex/escaping.py`) rejects `r.replacement_text`: new LaTeX commands, or changed table cells, comments or environments
+- Escapes new special characters and replaces exactly the text that was found.
 - Returns `(modified_tex, applied_replacements)`. If nothing is applied, `modified_tex` equals the input unchanged.
 
 #### `CVReplacement` (from `backend.llm.validators`)
@@ -354,8 +354,8 @@ base_cv.tex  ──copy──►  output_dir/cv.tex
                     ┌───────────▼───────────┐
                     │  CVApplicator.apply   │  Validates each CVReplacement:
                     │                       │  1. confidence ≥ 0.7
-                    │                       │  2. original_text verbatim in tex
-                    │                       │  3. no new LaTeX commands
+                    │                       │  2. original_text found in tex
+                    │                       │  3. LaTeX structure unchanged
                     │                       │  4. cap at 3 replacements (highest confidence)
                     └───────────┬───────────┘
                                 │ (modified tex string)

@@ -11,6 +11,7 @@ from sqlalchemy import select
 from backend.api.deps import DBSession
 from backend.api.ws_models import Status
 from backend.models.job import Job, JobMatch
+from backend.scraping.scrapling_fetcher import SiteBlocked
 
 logger = logging.getLogger(__name__)
 
@@ -330,6 +331,8 @@ async def enrich_job_description(
 
     except HTTPException:
         raise
+    except SiteBlocked as exc:
+        raise HTTPException(status_code=502, detail=f"{exc}. Open the posting yourself.")
     except Exception:
         logger.warning("Failed to enrich description for match_id=%d", match_id, exc_info=True)
         raise HTTPException(status_code=502, detail="Enrichment failed")

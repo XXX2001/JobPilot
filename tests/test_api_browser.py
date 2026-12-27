@@ -5,6 +5,7 @@ from __future__ import annotations
 from starlette.testclient import TestClient
 
 from backend.api import browser
+from backend.config import settings
 
 
 def test_status_never_starts_chrome(test_app: TestClient, monkeypatch):
@@ -14,6 +15,7 @@ def test_status_never_starts_chrome(test_app: TestClient, monkeypatch):
 
 
 def test_open_starts_chrome_and_shows_missing_logins(test_app: TestClient, monkeypatch):
+    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", ("linkedin",))
     opened: list[str] = []
 
     async def logged_in(port: int) -> dict[str, bool]:

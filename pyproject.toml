@@ -25,6 +25,8 @@ dependencies = [
     "pypdf>=5.0",
     "python-docx>=1.1",
     "tld>=0.13.2",
+    "playwright>=1.60,<1.62",
+    "pillow>=12.0",
 ]
 
 [project.scripts]
@@ -40,6 +42,13 @@ dev = [
     "ruff>=0.6",
     "pyright>=1.1",
 ]
+
+[tool.uv]
+# scrapling's "fetchers" extra pins playwright==1.58.0. JobPilot needs 1.60 or later:
+# connect_over_cdp(no_defaults=True) leaves the owner's dialogs and downloads alone.
+# Below 1.62: with 1.62 and 1.63, page.close() can hang in the headless shell after a
+# submit whose navigation was aborted (test_auto_waits_for_networkidle_before_verification).
+override-dependencies = ["playwright>=1.60,<1.62"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

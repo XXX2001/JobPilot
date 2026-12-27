@@ -66,10 +66,12 @@
 	let browser = $state<BrowserViewStatus | null>(null);
 	let browserBusy = $state(true);
 	let browserError = $state('');
-	const signIns = [
-		{ key: 'google', label: 'Google (Gmail)' },
-		{ key: 'linkedin', label: 'LinkedIn' }
-	] as const;
+	// LinkedIn is listed by the server only when the owner switched it on.
+	const linkedin = $derived(!!browser && 'linkedin' in browser.logged_in);
+	const signIns = $derived([
+		{ key: 'google' as const, label: 'Google (Gmail)' },
+		...(linkedin ? [{ key: 'linkedin' as const, label: 'LinkedIn' }] : [])
+	]);
 
 	// Step 2 — CV upload
 	let cvUploading = $state(false);
@@ -569,8 +571,9 @@ ADZUNA_APP_KEY=your_adzuna_app_key`;
 							>
 						</h3>
 						<p class="text-muted-foreground text-sm">
-							JobPilot's Chrome is your applications browser: sign in to Google and LinkedIn there
-							once.
+							JobPilot's Chrome is your applications browser: sign in to Google{linkedin
+								? ' and LinkedIn'
+								: ''} there once.
 						</p>
 						<p class="text-muted-foreground text-xs">
 							Enter your Google password and any two-factor code in Chrome, then refresh here.

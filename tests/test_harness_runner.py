@@ -284,7 +284,7 @@ async def test_assisted_leaves_tab_open_and_lists_generated_and_missing_fields(
         assert retained == [(tab.pw, tab.context, tab.page)]
     profile, args = tab.launches[0]
     assert profile.parent.name == "browser_profiles"
-    assert "--no-first-run" in args and "--disable-infobars" in args
+    assert "--no-first-run" in args and "--disable-infobars" not in args
 
 
 async def test_auto_review_approval_clicks_submit_once_and_verifies(monkeypatch, tab):

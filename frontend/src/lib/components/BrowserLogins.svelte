@@ -32,10 +32,14 @@
 <div class="space-y-4">
 	<p class="text-sm text-muted-foreground">
 		JobPilot uses its own Chrome window, separate from your everyday browser: your applications
-		browser. Open it and sign in to Google (Gmail) and LinkedIn there, plus any job site you use.
+		browser. Open it and sign in to Google (Gmail) there, plus an employer's application site
+		when a form asks for it.
 		You do this once; the logins are kept. JobPilot uses the Google login for "Sign in with Google"
 		on job sites and to read their verification emails.
 	</p>
+	{#if browser && 'linkedin' in browser.logged_in}
+		<p class="text-sm text-muted-foreground">LinkedIn is enabled; sign in to LinkedIn there too.</p>
+	{/if}
 	<div class="flex items-center gap-2">
 		{#if browser?.view_url}
 			<a

@@ -17,6 +17,7 @@ from backend.applier._strategy_common import (
     site_profile_key,
 )
 from backend.applier.manual_apply import ApplicationResult
+from backend.browser.chrome import AttachBlocked
 from backend.config import settings
 from backend.defaults import (
     MAX_LEN_ADDITIONAL_ANSWERS,
@@ -158,6 +159,9 @@ class AutoApplyStrategy:
                     cancel_event=cancel_event,
                 )
                 return _tier1_result(result)
+            except AttachBlocked as exc:
+                # Another tier would use the same Chrome; only the owner can close the dialog.
+                return ApplicationResult(status="failed", method="auto", message=str(exc))
             except Exception as exc:
                 # Only raised BEFORE the submit click (see _submit_and_verify),
                 # so retrying on Tier 2 cannot duplicate a submission.

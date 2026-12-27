@@ -1,4 +1,4 @@
-"""Google and LinkedIn sessions in the owner's JobPilot Chrome."""
+"""Google and optional LinkedIn sessions in the owner's JobPilot Chrome."""
 
 from unittest.mock import AsyncMock, MagicMock, call
 
@@ -11,6 +11,7 @@ from backend.config import settings
 @pytest.fixture(autouse=True)
 def native_browser_mode(monkeypatch):
     monkeypatch.setattr(settings, "JOBPILOT_CHROME_VIEW_URL", "")
+    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", ())
 
 
 @pytest.fixture
@@ -39,15 +40,17 @@ def test_status_reports_google_login(test_app, chrome_session):
     assert response.status_code == 200
     assert response.json() == {
         "running": True,
-        "logged_in": {"linkedin": False, "google": True},
+        "logged_in": {"google": True},
     }
-    chrome_session.cookies.assert_has_awaits([
-        call("https://www.linkedin.com"), call("https://mail.google.com")
-    ])
+    chrome_session.cookies.assert_awaited_once_with("https://mail.google.com")
 
 
 @pytest.mark.parametrize("linkedin, google", [(False, False), (True, False), (True, True)])
-def test_status_reports_each_session_independently(test_app, chrome_session, linkedin, google):
+def test_status_reports_each_session_independently(
+    test_app, chrome_session, monkeypatch, linkedin, google
+):
+    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", ("linkedin",))
+
     async def cookies(url):
         if url == "https://mail.google.com" and google:
             return [{"name": "SID", "value": "test-session"}]
@@ -66,6 +69,7 @@ def test_status_reports_each_session_independently(test_app, chrome_session, lin
     "linkedin, google", [(False, False), (True, False), (False, True), (True, True)]
 )
 def test_open_only_opens_missing_sign_ins(test_app, monkeypatch, linkedin, google):
+    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", ("linkedin",))
     logged_in = {"linkedin": linkedin, "google": google}
     monkeypatch.setattr(browser, "ensure_chrome_running", lambda _: {"port": 4242})
     monkeypatch.setattr(browser, "_logged_in", AsyncMock(return_value=logged_in))
@@ -110,7 +114,7 @@ def test_docker_status_includes_view_and_password_location(
     assert response.status_code == 200
     assert response.json() == {
         "running": running,
-        "logged_in": {"linkedin": False, "google": False} if running else {},
+        "logged_in": {"google": False} if running else {},
         "view_url": VIEW_URL,
         "view_password_hint": "data/chrome-view.password",
     }
@@ -121,6 +125,7 @@ def test_docker_status_includes_view_and_password_location(
 def test_docker_open_uses_supervised_chrome_and_opens_only_missing_logins(
     test_app, monkeypatch, google
 ):
+    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", ("linkedin",))
     monkeypatch.setattr(settings, "JOBPILOT_CHROME_VIEW_URL", VIEW_URL)
     monkeypatch.setattr(browser, "running_endpoint", lambda: {"port": 9222})
     start = MagicMock()
@@ -169,3 +174,75 @@ def test_docker_show_app_cannot_start_a_second_chrome(test_app, monkeypatch):
 
     assert test_app.post("/api/browser/show-app").status_code == 503
     launch.assert_not_called()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_linkedin_is_not_a_login_page(test_app, monkeypatch, chrome_session, enabled):
+    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", ("linkedin",) if enabled else ())
+    monkeypatch.setattr(browser, "ensure_chrome_running", lambda _: {"port": 4242})
+    open_tab = MagicMock()
+    monkeypatch.setattr(browser, "_open_tab", open_tab)
+    expected = {"linkedin": False, "google": False} if enabled else {"google": False}
+    for method, path in (("get", "/status"), ("post", "/open")):
+        chrome_session.cookies.reset_mock()
+        response = getattr(test_app, method)("/api/browser" + path)
+        assert response.status_code == 200
+        assert response.json()["logged_in"] == expected
+        assert chrome_session.cookies.await_args_list == [
+            call(browser.SESSION_COOKIES[site][0]) for site in expected
+        ]
+    assert open_tab.call_args_list == [call(4242, browser.LOGIN_PAGES[site]) for site in expected]
+
+
+@pytest.mark.parametrize("method, path", [("get", "/status"), ("post", "/open")])
+def test_attach_blocked_returns_503(test_app, monkeypatch, chrome_session, method, path):
+    from backend.browser.chrome import AttachBlocked
+
+    monkeypatch.setattr(browser, "ensure_chrome_running", lambda _: {"port": 4242})
+    monkeypatch.setattr(browser, "attach", AsyncMock(side_effect=AttachBlocked()))
+    open_tab = MagicMock()
+    monkeypatch.setattr(browser, "_open_tab", open_tab)
+    response = getattr(test_app, method)("/api/browser" + path)
+    assert response.status_code == 503
+    assert response.json()["detail"] == str(AttachBlocked())
+    chrome_session.cookies.assert_not_awaited()
+    open_tab.assert_not_called()
+
+
+def test_docker_attach_blocked_says_where_to_close_the_dialog(
+    test_app, monkeypatch, chrome_session
+):
+    from backend.browser.chrome import AttachBlocked
+
+    monkeypatch.setattr(settings, "JOBPILOT_CHROME_VIEW_URL", VIEW_URL)
+    monkeypatch.setattr(browser, "attach", AsyncMock(side_effect=AttachBlocked()))
+    response = test_app.get("/api/browser/status")
+    assert response.status_code == 503
+    assert response.json()["detail"].endswith(VIEW_URL)
+
+
+async def test_read_jobs_opens_and_attaches_nothing_by_default(monkeypatch):
+    from backend.monitor import linkedin_detail
+
+    endpoint = MagicMock(return_value={"port": 4242})
+    playwright = MagicMock()
+    monkeypatch.setattr(linkedin_detail, "running_endpoint", endpoint)
+    monkeypatch.setattr("playwright.async_api.async_playwright", playwright)
+    assert await linkedin_detail.read_jobs(["https://www.linkedin.com/jobs/view/1/"]) == {}
+    endpoint.assert_not_called()
+    playwright.assert_not_called()
+
+
+async def test_read_jobs_reports_a_blocked_attach(monkeypatch, chrome_session, caplog):
+    from backend.browser.chrome import AttachBlocked
+    from backend.monitor import linkedin_detail
+
+    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", ("linkedin",))
+    monkeypatch.setattr(linkedin_detail, "running_endpoint", lambda: {"port": 4242})
+    attach = AsyncMock(side_effect=AttachBlocked())
+    monkeypatch.setattr(linkedin_detail, "attach", attach)
+    assert await linkedin_detail.read_jobs(["https://www.linkedin.com/jobs/view/1/"]) == {}
+    attach.assert_awaited_once()
+    assert "Close the open dialog box" in caplog.text
+    chrome_session.cookies.assert_not_awaited()
+    chrome_session.new_page.assert_not_called()

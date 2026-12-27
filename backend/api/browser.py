@@ -13,10 +13,13 @@ import urllib.request
 from fastapi import APIRouter, HTTPException, Request
 
 from backend.browser.chrome import (
+    AttachBlocked,
+    attach,
     chrome_dir,
     ensure_chrome_running,
     running_endpoint,
     show_app,
+    signed_in_site_enabled,
 )
 from backend.config import settings
 
@@ -44,6 +47,13 @@ def _view_details() -> dict[str, str]:
     return {}
 
 
+def _attach_blocked(exc: AttachBlocked) -> HTTPException:
+    detail = str(exc)
+    if settings.JOBPILOT_CHROME_VIEW_URL:  # in Docker the dialog can only be closed there
+        detail += f" The Chrome view is at {settings.JOBPILOT_CHROME_VIEW_URL}"
+    return HTTPException(status_code=503, detail=detail)
+
+
 def _open_tab(port: int, url: str) -> None:
     request = urllib.request.Request(f"http://127.0.0.1:{port}/json/new?{url}", method="PUT")
     json.load(urllib.request.urlopen(request, timeout=5))
@@ -53,11 +63,12 @@ async def _logged_in(port: int) -> dict[str, bool]:
     from playwright.async_api import async_playwright  # noqa: PLC0415 - heavy, rarely needed
 
     async with async_playwright() as p:
-        browser = await p.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+        browser = await attach(p, f"http://127.0.0.1:{port}")
         context = browser.contexts[0]
         return {
             site: any(c["name"] == name for c in await context.cookies(url))
             for site, (url, name) in SESSION_COOKIES.items()
+            if site != "linkedin" or signed_in_site_enabled("linkedin")
         }
 
 
@@ -75,7 +86,11 @@ async def browser_status():
     endpoint = await asyncio.to_thread(running_endpoint)
     if endpoint is None:
         return {"running": False, "logged_in": {}, **_view_details()}
-    return {"running": True, "logged_in": await _logged_in(endpoint["port"]), **_view_details()}
+    try:
+        logged_in = await _logged_in(endpoint["port"])
+    except AttachBlocked as exc:
+        raise _attach_blocked(exc) from exc
+    return {"running": True, "logged_in": logged_in, **_view_details()}
 
 
 @router.post("/open")
@@ -94,8 +109,13 @@ async def open_browser():
             endpoint = await asyncio.to_thread(ensure_chrome_running, chrome_dir())
         except (RuntimeError, TimeoutError, OSError) as exc:
             raise HTTPException(status_code=503, detail=f"Chrome did not start: {exc}") from exc
-    logged_in = await _logged_in(endpoint["port"])
+    try:
+        logged_in = await _logged_in(endpoint["port"])
+    except AttachBlocked as exc:
+        raise _attach_blocked(exc) from exc
     for site, url in LOGIN_PAGES.items():
+        if site == "linkedin" and not signed_in_site_enabled("linkedin"):
+            continue
         if not logged_in.get(site):
             await asyncio.to_thread(_open_tab, endpoint["port"], url)
     return {"running": True, "logged_in": logged_in, **_view_details()}

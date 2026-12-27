@@ -43,13 +43,13 @@ With `docker compose up -d`, the container supervisor starts Xvfb, Chrome, x11vn
 noVNC and the backend in order, waiting for each dependency. You control this Chrome
 through [the noVNC view](http://127.0.0.1:6080/vnc.html?autoconnect=true), or **Open
 the Chrome view** in the app at `http://127.0.0.1:8000`. Read its password from
-`data/chrome-view.password` on the Docker host and sign in to Google and LinkedIn
+`data/chrome-view.password` on the Docker host and sign in to Google
 there. The profile persists in `/app/data/jobpilot-chrome` (host `data/jobpilot-chrome`).
 
 Compose sets `JOBPILOT_CHROME_VIEW_URL`; only the supervisor owns Chrome's lifecycle
 in this mode. Chrome uses a sandbox and the supplied seccomp profile, with CDP on
 container loopback port 9222. The supervisor records `DevToolsActivePort` for the
-backend's attach helpers. It omits the native `AutomationControlled` flag below.
+backend's attach helpers.
 Neither CDP nor raw VNC (5900) is published; the app and Chrome view are published
 on host loopback only.
 
@@ -77,9 +77,16 @@ for setup, private remote access and sandbox troubleshooting.
 |---|---|
 | `--remote-debugging-port=0` | Chrome picks a free loopback port and writes it to `DevToolsActivePort` |
 | `--no-first-run`, `--no-default-browser-check` | No first-run dialogs |
-| `--disable-blink-features=AutomationControlled` | Without it, genuine Chrome reports `navigator.webdriver = true` whenever a debug port is open (measured, `proofs/chrome/t1_launcher.py`). Cost: a dismissible "unsupported command-line flag" infobar that pages cannot see |
 
 Never pass to the dedicated JobPilot Chrome (D12): `--enable-automation`, `--no-sandbox`, `--remote-allow-origins=*`, `--headless`, or browser-use's `disable_security=True`. browser-use attaches with `permissions=[]` and opens its own tab. Tasks close their page, never the context, because the context is the owner's session. `ensure_chrome_running` does not check `extra_args` against this list. Native callers (`show_app` and `POST /api/browser/open`) pass none.
+
+Attaching (`attach()`) uses `no_defaults=True`, so your own tabs keep their dialogs and
+downloads. An open dialog box can keep Chrome from answering: JobPilot then stops after 10 s
+and asks you to close it. JobPilot's own tab comes from `new_tab()`; dialogs there are refused
+and reported while JobPilot drives, and left to you with `owner_answers()` or `hand_over()`.
+
+LinkedIn and Indeed are opened with your sign-in only when `SIGNED_IN_SITES` names them.
+It is empty by default, because both sites prohibit automation.
 
 Other helpers:
 
@@ -146,8 +153,8 @@ Set `DECISION_MODEL_URL` to enable the OpenJev/System One harness before Tier 1 
 Tier 2 on every site, including multi-step applications. It opens its own tab through
 `open_context`, using the dedicated JobPilot Chrome when running. Only native
 installs can fall back to the existing per-site profile; Docker fails if its
-supervised Chrome is unavailable. Stealth patches apply only to a native per-site
-browser. It never closes an attached context. ASSISTED leaves the filled tab open
+supervised Chrome is unavailable. No flag or patch hides that the browser is
+automated. It never closes an attached context. ASSISTED leaves the filled tab open
 for the owner, with lists of
 filled fields, generated answers and fields left empty. With a launched per-site
 browser, the harness keeps Playwright, the context and the page referenced in memory

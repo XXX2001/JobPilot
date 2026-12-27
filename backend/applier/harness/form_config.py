@@ -2,6 +2,7 @@
 
 import ipaddress
 import logging
+import re
 import unicodedata
 from dataclasses import dataclass
 from typing import Literal, cast
@@ -28,6 +29,9 @@ class FormModelConfig:
     url: str
     model: str
     plain_http_ok: bool
+
+
+PLAIN_HTTP = "Plain HTTP outside loopback or a private encrypted network needs confirmation"
 
 
 async def load_form_config() -> FormModelConfig:
@@ -66,6 +70,8 @@ def address_problem(url: str, plain_http_ok: bool) -> str | None:
             or parsed.netloc.endswith(":")
         ):
             return "Use an HTTP or HTTPS address with a host and no user information"
+        if re.fullmatch(r"[\d.]+", host):
+            ipaddress.IPv4Address(host)  # A mistyped number is no host name to confirm.
     except ValueError:
         return "The model address or port is invalid"
     if parsed.scheme == "https" or plain_http_ok or host == "localhost":
@@ -82,7 +88,7 @@ def address_problem(url: str, plain_http_ok: bool) -> str | None:
             return None
     except ValueError:
         pass
-    return "Plain HTTP outside loopback or a private encrypted network needs confirmation"
+    return PLAIN_HTTP
 
 
 def form_models(config: FormModelConfig) -> list:

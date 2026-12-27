@@ -1494,3 +1494,17 @@ async def test_side_panel_of_buttons_does_not_use_up_the_scrolls(page, count):
     assert result.stop == "ready" and result.submit_action is not None
     assert await page.locator("input[name=linkedin]").input_value() == PROFILE[-1]
     assert len(client.requests) < 20
+
+
+async def test_cookie_refusal_is_used_in_legacy_path(page):
+    await load(page, 'cookie.html')
+    result = await run(page, ScriptedClient([step('CLICK', 'Accept cookies'), step('DONE')]))
+    assert await page.evaluate('window.cookieChoice') == 'refused'
+    assert not result.report.ready and result.report.filled == 0
+
+
+async def test_legacy_accepts_only_when_banner_has_no_refusal(page):
+    await page.set_content('''<div role=dialog>Cookies<button type=button
+        onclick="window.accepted=true;this.parentElement.remove()">Accept</button></div>''')
+    result = await run(page, ScriptedClient([step('CLICK', 'Accept'), step('DONE')]))
+    assert await page.evaluate('window.accepted') and not result.report.ready

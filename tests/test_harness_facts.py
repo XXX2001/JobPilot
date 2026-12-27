@@ -11,14 +11,15 @@ from playwright.async_api import async_playwright
 
 from backend.applier.harness import agent
 from backend.applier.harness.account_flow import AccountFlow
-from backend.applier.harness.form_model import Fact, ModelChain, Step, numbered
+from backend.applier.harness.form_model import Fact, ModelChain, Step, numbered, owner_only
 from backend.applier.harness.snapshot import observe
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 FACTS = [Fact("work", "Authorised to work", "Yes"), Fact("visa", "Need a visa", "No"),
          Fact("known", "Known", "Yes"), Fact("available", "Available", "Yes"),
          Fact("later", "Available at weekends", "No"),
-         Fact("abroad", "Authorised to work abroad", "No")]
+         Fact("abroad", "Authorised to work abroad", "No"),
+         Fact("skills", "Skills", "Python, SQL")]
 SEND = '<button>Send application</button>'
 
 
@@ -748,7 +749,7 @@ async def test_replaced_answers_are_not_recorded(page):
 async def test_each_ticked_box_is_recorded_once(page):
     boxes = "".join(f'<label><input type="checkbox">{n}</label>' for n in ("Python", "SQL"))
     await content(page, f"<fieldset><legend>Skills</legend>{boxes}</fieldset>" + SEND)
-    result = await run(page, [("CLICK", n, "work", "Skills") for n in ("Python", "SQL", "SQL")])
+    result = await run(page, [("CLICK", n, "skills", "Skills") for n in ("Python", "SQL", "SQL")])
     assert await page.locator("input:checked").count() == 2
     assert [a["value"] for a in result.answers_used] == ["Python", "SQL"]
     assert result.open_questions == []
@@ -876,13 +877,15 @@ async def test_confirmation_after_typing_ends_the_run(page):
 
 @pytest.mark.parametrize("form_follows", [True, False])
 async def test_new_page_after_a_choice_marks_the_run(page, form_follows):
-    following = "<form><input></form>" if form_follows else "<p>Welcome back</p>"
+    following = "<form><label>Available<input></label></form>" if form_follows else "<p>Welcome back</p>"
     await page.route("https://next.invalid/**", lambda route: route.fulfill(
         content_type="text/html", body="<script>window.sent=0</script>" + following))
     await content(page, """<label>Known<select onchange="location.href='https://next.invalid/'">
         <option></option><option>Yes</option></select></label>""")
-    result = await run(page, [("SELECT", "Known", "known", None, "Yes")])
+    result = await run(page, [("SELECT", "Known", "known", None, "Yes")] + [
+        ("TYPE_TEXT", "Available", "available")] * form_follows)
     assert result.maybe_sent and result.form_gone is not form_follows
+    assert not result.report.ready  # Nobody knows what the script of the list did.
 
 
 @pytest.mark.parametrize("box", [
@@ -1107,3 +1110,13 @@ async def test_owner_press_without_a_reaction_is_remembered(page, monkeypatch, p
     result = await run(page, [("TYPE_TEXT", "Known", "known"), ("CLICK", "Continue", "none")],
                        notify=notify)
     assert result.stop == "submit_point" and result.owner_pressed is pressed
+
+
+@pytest.mark.parametrize("question,consent", [
+    ("Où peut-on vous écrire ? (e-mail)", False), ("Comment pouvons-nous vous joindre ?", False),
+    ("How can we reach you?", False), ("Wie können wir Sie erreichen?", False),
+    ("Peut-on vous écrire ?", True), ("May we check your right to work?", True),
+    ("Dürfen wir Ihre Arbeitserlaubnis prüfen?", True),
+])
+def test_asking_where_to_write_is_no_request_for_permission(question, consent):
+    assert (owner_only(question) == "consent") is consent

@@ -4,10 +4,71 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## Form model, third part: ready check, settings, acceptance — 2026-12-27
+
+Specification: [`docs/superpowers/specs/2026-12-27-form-model-design.md`](docs/superpowers/specs/2026-12-27-form-model-design.md).
+"Apply" now uses the form model chosen in Settings. The queue that prepares several forms is not
+built yet.
+
+- **"Ready" is decided by code.** JobPilot scrolls through the form and calls it ready only when no
+  required field is empty, no field is refused, every value is still there, the CV is attached and
+  no question is open. Required dates, months and sliders count too, also when only an asterisk
+  marks them. An error message, a closed section with fields, or a part that is still loading stops
+  it. Otherwise you get the list of what is missing.
+- **More required fields are recognised:** other star signs, a star beside the label, "(required)",
+  "(obligatoire)", "(Pflichtfeld)", an icon or a word for screen readers in the label, a note that all fields are required, and lists drawn by the page
+  that JobPilot cannot read. A required list still on its first entry is asked, unless one of your
+  answers says the same. Fields left out of a very long page, and a send button that is still
+  disabled, stop "ready" too.
+- **Refusals written as plain text count.** An error that appears beside a field, or beside the CV
+  ("Only PDF files are accepted"), is reported with its words.
+- **An early step is never called ready.** The step counter and the step bar are read first, whatever
+  the button is called, also "Part 1 of 3", a bare "2/4", and a step list or progress bar without markup for screen
+  readers. A page whose only button is unknown is not called ready
+  either. JobPilot goes on to the next step when the step bar proves that one follows,
+  and otherwise names the button for you to press. "Save and next", "Next: Experience", "Nächster
+  Schritt" and "Passer à la suite" are recognised. A counter of the recruitment ("application, call,
+  meeting") is not taken for one of the form.
+- **When a press may have sent the application, nothing is called ready.** A language list or a
+  newsletter box left on the page no longer counts as the form. The doubt ends only when the page
+  shows the next part of the form: a survey on a thank-you page is not one.
+  A page that thanks you, or drops the form, right after the CV went in counts as such a press.
+- **On a page without a form, JobPilot follows links only.** Any other button, such as "Candidature
+  express" or "Postuler", may send a stored profile: JobPilot tells you which one to press and goes on
+  after it. "Read more" is passed over.
+- **Optional fields left empty, and values the site filled in itself, are listed for you.**
+- **Your work stays in the tab.** When a model stops, or a limit is reached, the tab stays open and
+  the message says why, what was filled and what is missing. A "Next" that the step bar proved
+  harmless no longer makes JobPilot say that the application may have been sent.
+- **Step bars.** A step bar beside the form, in a navigation element or with a marked current step,
+  is accepted as proof. A bar that is at its end contradicts "step 1 of 4".
+- **Cookie notices are refused when they offer it,** also those that speak only of partners and
+  personalised advertising. A box that ticks all others is never ticked, and every declaration in
+  a list is shown to you separately.
+- **Pages are read better.** Transparent radio buttons without labels, file inputs without a name,
+  German names for CV and cover letter, and two lists that share one identifier.
+- **A title is never guessed.** "Madame" or "Mr" is chosen only from an answer that states it, not
+  from your first name. Otherwise the question goes to you.
+- **A press that shows no reaction is never repeated.** When a step looks the same after "Next",
+  JobPilot asks you to look at the tab first and does not press again by itself. A running clock or an
+  error text in the step line is not progress.
+- **A box in a list is ticked only when one of your answers proves its own words.** Other boxes,
+  signature fields, permissions such as "Do you authorise us to contact..." and a "Next" that means "I
+  agree", however it is worded, are yours. A visa question, or whether you need a work permit, is answered only
+  from a visa answer; "May we..." is always yours.
+- **A value the page changed is noticed:** 3.5 turned into 35, or another country code before your
+  phone number. The same number in another format is accepted.
+- **CAPTCHA** goes to you even when the page also has text fields. Your waiting time does not count
+  as working time. Personal data is not typed on an unknown host: the message says what you can do.
+- **Settings** have new tabs: form model (with what is sent, before you confirm), criteria, and
+  answers. The setup wizard asks for the first two. LinkedIn and Indeed show whether they are on.
+  A mistyped server address is reported as such.
+- **Acceptance test.** `scripts/diagnostics/form_acceptance.py` runs the driver on 25 invented forms
+  in English, French and German and judges it by what a local server received.
+
 ## Form model, second part: form filling, shortlist, service — 2026-12-27
 
 Specification: [`docs/superpowers/specs/2026-12-27-form-model-design.md`](docs/superpowers/specs/2026-12-27-form-model-design.md).
-The apply button does not use the new form model yet; the check before the review comes with it.
 
 - **The form model chooses from closed lists.** At each step it selects a field, one of your facts
   and an option that exist. Code types the value. When the first model does not answer, the second

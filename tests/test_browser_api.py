@@ -28,6 +28,14 @@ def chrome_session(monkeypatch):
     return context
 
 
+@pytest.mark.parametrize("enabled", [(), ("indeed",), ("linkedin", "indeed")])
+def test_signed_in_sites_are_reported_without_chrome(test_app, monkeypatch, enabled):
+    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", enabled)
+    monkeypatch.setattr(browser, "running_endpoint", lambda: pytest.fail("Chrome was asked"))
+    assert test_app.get("/api/browser/signed-in-sites").json() == {
+        "linkedin": "linkedin" in enabled, "indeed": "indeed" in enabled}
+
+
 def test_status_reports_google_login(test_app, chrome_session):
     async def cookies(url):
         if url == "https://mail.google.com":

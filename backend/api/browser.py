@@ -80,6 +80,12 @@ async def show_app_here(request: Request):
     return {"running": True}
 
 
+@router.get("/signed-in-sites")
+async def signed_in_sites() -> dict[str, bool]:
+    """Which sites JobPilot may open in the owner's session. SIGNED_IN_SITES sets it."""
+    return {site: signed_in_site_enabled(site) for site in ("linkedin", "indeed")}
+
+
 @router.get("/status")
 async def browser_status():
     """Whether the JobPilot Chrome is running and which sites hold a session in it."""

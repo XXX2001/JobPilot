@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Postuler - Clairvaux Automation</title>
+<style>body{font:16px Lato,Arial;max-width:640px;margin:24px auto}.zone{border:2px dashed #88a;padding:26px;text-align:center;cursor:pointer;margin:8px 0 20px}.zone input{display:none}.c{margin:14px 0}.c label{display:block}.c input{width:100%;padding:8px;box-sizing:border-box}button{padding:12px 26px}</style></head>
+<body><h1>Roboticien intégrateur</h1><form action="/applications" method="post">
+<h2>Vos documents</h2><div>CV *</div><div class="zone" id="z1" tabindex="0" role="button">Glissez votre CV ici ou <u>parcourez vos fichiers</u><input type="file" accept=".pdf"></div><input type="hidden" name="cv">
+<div>Lettre de motivation (facultatif)</div><div class="zone" id="z2" tabindex="0" role="button">Glissez votre lettre ici ou <u>parcourez vos fichiers</u><input type="file" accept=".pdf"></div><input type="hidden" name="lettre">
+<h2>Vous</h2><div class="c"><label for="p">Prénom *</label><input id="p" name="prenom" required></div><div class="c"><label for="n">Nom *</label><input id="n" name="nom" required></div><div class="c"><label for="e">Email *</label><input id="e" name="email" type="email" required></div><div class="c"><label for="t">Téléphone *</label><input id="t" name="tel" type="tel" required></div>
+<button type="submit">Envoyer ma candidature</button></form>
+<script>for(const[z,h]of[['z1','cv'],['z2','lettre']]){const d=document.getElementById(z),i=d.querySelector('input');d.onclick=e=>{if(e.target!==i)i.click()};i.onchange=async()=>{const f=i.files[0];if(!f)return;const b=new FormData();b.append('file',f);d.firstChild.textContent='Envoi en cours... ';await fetch('/upload?name='+encodeURIComponent(f.name),{method:'POST',body:b});document.querySelector('[name='+h+']').value=f.name;d.innerHTML='<span>✓ '+f.name+'</span> <a href="#">Supprimer</a>'}}</script></body></html>

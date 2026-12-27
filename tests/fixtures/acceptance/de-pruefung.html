@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><title>Bewerbung - Isarwind</title>
+<style>body{font:16px Arial;max-width:600px;margin:24px auto}.x{margin:14px 0}.x label{display:block}.x input{padding:8px;width:100%;box-sizing:border-box}.x.schlecht input{border:2px solid #c00}.err{color:#c00;font-size:14px}</style></head>
+<body><h1>Regelungstechniker Windkraft</h1><form action="/applications" method="post" enctype="multipart/form-data" novalidate>
+<div class="x"><label for="na">Vollständiger Name *</label><input id="na" name="na" required></div><div class="x"><label for="em">E-Mail *</label><input id="em" name="em" type="email" required></div>
+<div class="x"><label for="te">Telefon (international, z. B. +4930123456) *</label><input id="te" name="te" required aria-describedby="ete"><div class="err" id="ete"></div></div>
+<div class="x"><label for="pl">Postleitzahl *</label><input id="pl" name="pl" required maxlength="5" inputmode="numeric"></div>
+<div class="x"><label for="fs">Führerscheinklasse *</label><input id="fs" name="fs" required></div>
+<div class="x"><label for="cv">Lebenslauf *</label><input id="cv" name="cv" type="file" required></div><button>Jetzt bewerben</button></form>
+<script>const t=document.getElementById('te');t.onblur=()=>{const ok=/^\+\d{8,15}$/.test(t.value);t.setAttribute('aria-invalid',String(!ok));t.parentNode.classList.toggle('schlecht',!ok);document.getElementById('ete').textContent=ok?'':'Bitte nur + und Ziffern ohne Leerzeichen eingeben.'}</script></body></html>

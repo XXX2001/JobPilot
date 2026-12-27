@@ -1480,3 +1480,36 @@ async def test_accept_button_carries_the_text_of_its_dialog(page):
         <button type=button>Accept</button></div>""")
     action = next(a for a in (await observe(page))["actions"] if a["label"] == "Accept")
     assert action["surround"] == "Candidate privacy notice" and not action["surround_fields"]
+
+
+@pytest.mark.parametrize("markup,labels", [
+    ("<div>Remote?<div><span>Yes <input type=radio name=k></span>"
+     "<span>No <input type=radio name=k></span></div></div>", ["Yes", "No"]),
+    ("<div>Remote? <input type=radio name=k> Yes <input type=radio name=k> No</div>",
+     ["radio", "radio"]),
+    ("<div>Remote?</div><div><input type=radio name=k> Yes <input type=radio name=k> No</div>",
+     ["Yes", "No"]),
+    ("<div><input type=checkbox> Send me news</div>", ["Send me news"]),
+])
+async def test_choice_without_label_takes_the_words_of_its_own_box(page, markup, labels):
+    await page.set_content(markup)
+    choices = [a for a in (await observe(page))["actions"]
+               if a.get("role") in {"radio", "checkbox"}]
+    assert [a["label"] for a in choices] == labels
+    if len(choices) == 2 and labels[0] == "Yes":
+        assert {a["question"] for a in choices} == {"Remote?"}
+
+
+@pytest.mark.parametrize("style", ["pointer-events:none", "width:1px;height:1px", "display:none"])
+async def test_transparent_choice_nobody_can_click_is_not_listed(page, style):
+    await page.set_content(f"<div>Yes<input type=radio style='opacity:0;{style}'></div>")
+    assert not [a for a in (await observe(page))["actions"] if a.get("role") == "radio"]
+
+
+async def test_open_list_does_not_name_the_choices_of_another(page):
+    await page.set_content('''<div role=combobox tabindex=0 aria-label=Country aria-expanded=true
+        aria-controls=countries>x</div><ul role=listbox id=countries><li role=option>France</li></ul>
+        <ul role=listbox id=other><li role=option>Morning</li></ul>''')
+    options = {a["label"]: a.get("question") for a in (await observe(page))["actions"]
+               if a.get("role") == "option"}
+    assert options["France"] == "Country" and options["Morning"] != "Country"

@@ -5,7 +5,10 @@ https://github.com/browser-use/jev-ultrafast
 """
 
 import asyncio
+import json
+import random
 import re
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, replace
@@ -52,19 +55,34 @@ from .form_model import (
     declares_by_pressing,
     owner_only,
     plain_identity,
+    refuses_tracking,
     sends_by_assent,
+    statement,
     supports,
+    supports_box,
+    ticks_all,
+    guesses_title,
     yes_no,
 )
 from .marks import black_out, draw_marks
-from .send_guard import another_step_follows, step_changed, step_evidence, watch_step
-from .snapshot import ADVANCE_PATTERN, SUBMIT_PATTERN, fresh, observe
+from .send_guard import (
+    StepPlace,
+    another_step_follows,
+    field_keys,
+    moved_on,
+    step_changed,
+    step_evidence,
+    step_place,
+    watch_step,
+)
+from .snapshot import ADVANCE_PATTERN, SUBMIT_PATTERN, fresh, match_option, observe
 
 _POLL_SECONDS = 5
 _MAX_REQUESTS = 120
 MAX_COMPLETION_SCROLLS = 20
 HANDOFF_TIMEOUT_S = 600
 _LAST_READ_S = 10
+_UPLOAD_WAIT_S = 2.0
 _ADVANCE_WAIT_S = 10
 _ADVANCE_POLL_S = 0.1
 _STRICT_SUBMIT = re.compile(
@@ -73,21 +91,115 @@ _STRICT_SUBMIT = re.compile(
     r"enviar|invia|verzenden|solliciteren",
     re.IGNORECASE,
 )
-_UPLOAD = re.compile(
-    r"\b(?:attach|upload|resume|résumé|cv|curriculum|cover|lettre|motivation)\b", re.I
+_CV_WORDS = r"resume|résumé|cv|curriculum|lebenslauf"
+_LETTER_WORDS = (
+    r"cover|lettre|motivation|(?:motivations|bewerbungs)?anschreiben|"
+    r"(?:motivations|bewerbungs)schreiben"
 )
+_UPLOAD = re.compile(rf"\b(?:attach|upload|{_CV_WORDS}|{_LETTER_WORDS})\b", re.I)
 _ADVANCE_WORD = re.compile(
-    r"\b(?:next|continue|continuer|suivante?|weiter|review|proceed|poursuivre|fortfahren)\b", re.I
+    r"\b(?:next|continue|continuer|suivante?|weiter|review|proceed|poursuivre|fortfahren|"
+    r"nächste[nrs]?|(?<!de )suite)\b", re.I
 )
-_LETTER = re.compile(r"\b(?:cover|lettre|motivation)\b", re.I)
-_CV = re.compile(r"\b(?:resume|résumé|cv|curriculum)\b", re.I)
+_LETTER = re.compile(rf"\b(?:{_LETTER_WORDS})\b", re.I)
+_CV = re.compile(rf"\b(?:{_CV_WORDS})\b", re.I)
+# "Next month" of a calendar and "Continue with Google" open no further part of the form.
+_ASIDE = re.compile(
+    r"\b(?:months?|mois|monate?|years?|slides?|images?|photos?|jobs?|google|linkedin|indeed|facebook|"
+    r"apple|xing|without|sans|ohne|shopping|reading|browsing)\b", re.I
+)
+_FILE_WORDS = {"file", "files", "upload", "input", "field", "attachment", "document", "fichier", "datei"}
+_LATER = re.compile(r"\b(?:later|draft|plus tard|brouillon|später|entwurf)\b", re.I)
+# A page can ask for the CV without a file input: it is made by the button or the drop area.
+_ASKS_FILE = re.compile(
+    r"\b(?:attach|upload|add|drop|drag|choose|select|browse|joindre|joignez|ajoute[rz]|dépose[rz]|"
+    r"glisse[rz]|télécharge[rz]|importe[rz]|hochladen|anhängen|ablegen|hinzufügen|ziehen)\b", re.I
+)
+_OPTIONAL = re.compile(r"\b(?:optional|optionnel(?:le)?|facultati(?:f|ve)|freiwillig)\b", re.I)
+_UPLOAD_FAILED = re.compile(
+    r"fail|could ?n[o']t|cannot|can't|unable|error|not (?:allowed|supported|accepted|valid)|invalid|"
+    r"too (?:large|big)|exceed|reject|échec|échou|impossible|erreur|non (?:autorisé|valide|pris)|"
+    r"trop (?:volumineu|gros|lourd)|dépasse|fehl(?:er|ge)|nicht (?:erlaubt|unterstützt|möglich)|"
+    r"ungültig|zu groß|\bonly\b|\bseuls?\b|uniquement|\bnur\b|refus|pending", re.I
+)
+# Said only of a text that appeared after a value went in.
+_WRONG_VALUE = re.compile(
+    _UPLOAD_FAILED.pattern + r"|please|\bmust\b|required|incorrect|wrong|expected|\bformat|"
+    r"\benter\b|\bvalide?\b|gültig|\bnot\b|\bpas\b|\bnicht\b|attendue?s?\b|erwartet|"
+    r"\b(?:too|trop|zu) (?:long|short|court|lang|kurz)|veuillez|merci de|\bdoi(?:t|vent)\b|obligatoire|bitte|\bmuss\b|erforderlich|falsch", re.I
+)
+_COUNTER = re.compile(r"\d.*\b(?:characters?|caractères?|zeichen|words?|mots|wörter)\b", re.I)
+# The mark of a required field, or the note that explains the mark.
+_ONLY_REQUIRED = re.compile(
+    r"^\W*(?:required|obligatoire|requis|pflichtfeld|erforderlich)?\W*$|"
+    r"^\s*\*\W*(?:champs?\s+)?(?:required|obligatoires?|requis|pflicht(?:feld(?:er)?|angaben?)|"
+    r"erforderlich)(?:\s+fields?)?\W*$", re.I)
+# What a page says when it took a file, and what it says when only reading it for the form failed.
+_TOOK_FILE = re.compile(
+    r"\b(?:added|attached|uploaded|received|saved|ajoutée?|jointe?|reçue?|téléversée?|enregistrée?|"
+    r"hinzugefügt|hochgeladen|angehängt|gespeichert|erhalten|ready|prête?|bereit)\b", re.I
+)
+_NOT = re.compile(r"\b(?:not|no|never|pas|non|nicht|kein\w*)\b|n't\b|n’t\b|\b(?:if|after|once|si|wenn)\b", re.I)
+_AUTOFILL = re.compile(r"\bauto-?\s?(?:read|fill)|\bpars(?:e|ed|ing)\b|pre-?fill|"
+                       r"\b(?:read|extract|recogni[sz]e|lire|extraire|auslesen|erkennen)\b.{0,30}"
+                       r"\b(?:fields?|details|information|champs|informations|felder|angaben)\b|"
+                       r"\b(?:felder|angaben)\b.{0,40}\b(?:auslesen|ausgelesen|erkannt)\b", re.I)
+# A page that thanks is the end, even when it holds a survey and its step bar moved.
+_FINISHED = re.compile(
+    r"\bthank(?:s| you)\b|\bmerci\b(?! de\b)|\bdanke?\b|geschafft|félicitation|congratulation|"
+    r"\ball (?:set|done)\b|c'est (?:fait|envoyé|parti)|\bbei uns\b|"
+    r"(?:application|candidature|bewerbung|unterlagen|dossier)\b[^.]{0,30}\b(?:received|sent|"
+    r"submitted|reçue?|envoyée?|transmise?|eingegangen|erhalten|gesendet|übermittelt)\b", re.I
+)
+_CLEAR_SEND = re.compile(
+    r"\b(?:submit|send|apply|envoyer|envoie|postule[rz]?|soumettre|transmettre|absenden|abschicken|"
+    r"einreichen|senden|bewerben)\b", re.I
+)
+_SURVEY = re.compile(r"feedback|survey|umfrage|enquête|\bavis\b|bewertung|newsletter|rating", re.I)
+_APPLICATION = re.compile(r"\b(?:application|candidature|dossier|bewerbung)\b", re.I)
+# Buttons that neither send the form nor open another part of it.
+_NO_STEP = re.compile(
+    r"\b(?:back|previous|cancel|reset|clear|help|add|remove|delete|edit|show|hide|print|"
+    r"retour|précédente?|annuler|effacer|aide|ajouter|supprimer|modifier|afficher|imprimer|"
+    r"zurück|abbrechen|löschen|hilfe|hinzufügen|entfernen|bearbeiten|anzeigen|drucken)\b", re.I
+)
+# Words a list of attached files may hold beside the name of the file.
+_FILE_LIST = re.compile(
+    r"\b(?:[kmg]?[bo]|bytes|pdf|docx?|cv|résumé|resume|lebenslauf|files?|fichiers?|datei|document|"
+    r"remove|delete|replace|change|supprimer|retirer|remplacer|modifier|entfernen|löschen|ersetzen|"
+    r"uploaded|attached|selected|successfully|joint|ajouté|sélectionné|hochgeladen|ausgewählt)\b", re.I
+)
+_GOOD_NEWS = re.compile(
+    r"success|succès|erfolg|saved|enregistré|gespeichert|uploaded|téléversé|téléchargé|hochgeladen|"
+    r"^\W*(?:ok|valid|valide|gültig)\W*$", re.I
+)
+# "Valid number", "Merci, format valide", unless the sentence asks for something.
+_VALID = re.compile(r"^\s*[✓✔☑]|\b(?:valide?|gültige?\w*|correcte?|korrekt|perfect|parfait)\b", re.I)
+_DEMANDS = re.compile(
+    r"please|\benter\b|\bmust\b|should|required|expected|invalid|merci de\b|veuillez|saisi|indiquez|"
+    r"\bdoi(?:t|vent)\b|obligatoire|bitte|geben|\bmuss\b|erforderlich|\bonly\b|seulement|\bnur\b", re.I
+)
+_EXAMPLE = re.compile(r"^\W*(?:format|e\.?g|ex|exemple|example|z\.?\s?b|beispiel)\b[.\s]*:", re.I)
+
+
+def _good_news(text):
+    return bool(_GOOD_NEWS.search(text)) or bool(_VALID.search(text)) and not (
+        _DEMANDS.search(text) or _NOT.search(text) or _UPLOAD_FAILED.search(text))
+
+
 _CONSENT = re.compile(
     r"^(?:accept(?: cookies)?|agree|got it|close|dismiss|accepter|j'accepte|fermer|"
     r"tout accepter|alle akzeptieren|schließen)$",
     re.I,
 )
+# Unfolds the text of a posting.
+_READ_MORE = re.compile(
+    r"\W*(?:(?:read|see|show|view|learn)\s+(?:more|less|all|details)|(?:en\s+)?(?:voir|lire|savoir|afficher)\s+"
+    r"(?:plus|moins|la suite)|mehr\s+(?:anzeigen|lesen|erfahren)|weiterlesen)\W*", re.I
+)
 # Closing something accepts nothing; the other words above do.
 _CLOSE = re.compile(r"^(?:got it|close|dismiss|fermer|schließen)$", re.I)
+_APPLY = re.compile(r"\b(?:apply|postule[rz]?|bewerben|candidate[rz]?)\b", re.I)
 # On a page without a form, one press of such a control can send a stored profile.
 _INTEREST = re.compile(r"\b(?:interested|intéressée?|interessiert)\b", re.I)
 _STORED_PROFILE = re.compile(
@@ -117,6 +229,50 @@ _UPLOAD_TARGET = """e => ({
     name: e.name || '', input_id: e.id || '', accept: e.accept || '',
     nearby_text: e.parentElement?.innerText || ''
 })"""
+
+
+# The parts of the page beside a field, down to the next one.
+_BESIDE = r"""e => {
+    const field='input:not([type=hidden]),textarea,select,[role=combobox],[role=textbox]';
+    const other=f=>f!==e && !(e.name && f.name===e.name && f.type===e.type);
+    let box=e;
+    for (let p=e.parentElement; p && !p.matches('body,html,form'); p=p.parentElement) {
+        if ([...p.querySelectorAll(field)].some(other)) break;
+        box=p;
+    }
+    const near=[box], stop=field+',button,label,legend,h1,h2,h3,h4';
+    for (let n=box.nextElementSibling; n && near.length<4 && !n.matches(stop) &&
+        !n.querySelector(stop); n=n.nextElementSibling) near.push(n);
+    return near;
+}"""
+_UPLOAD_LINES = (f"e => ({_BESIDE})(e).flatMap(n=>(n.innerText||'').split('\\n'))"
+                 ".map(s=>s.trim()).filter(Boolean)")
+# Each text beside a field, or that the field names as its description or error, and whether
+# the page marks it as an error. A red text counts only when it is new: a brand can be red.
+_NOTES = r"""e => {
+    const linked=['aria-describedby','aria-errormessage']
+        .flatMap(a=>(e.getAttribute(a)||'').split(/\s+/)).filter(Boolean)
+        .map(id=>e.getRootNode().getElementById?.(id)).filter(Boolean);
+    const found=new Map();
+    // Drawn, because a page may write its colours as oklch() or lab().
+    const pen=Object.assign(e.ownerDocument.createElement('canvas'),{width:1,height:1})
+        .getContext('2d',{willReadFrequently:true}), drawn={};
+    const rgb=color=>drawn[color] ||= (pen.fillStyle=color, pen.clearRect(0,0,1,1),
+        pen.fillRect(0,0,1,1), [...pen.getImageData(0,0,1,1).data]);
+    for (const root of [...(BESIDE)(e), ...linked]) for (const n of [root,...root.querySelectorAll('*')]) {
+        if (n.matches('option,select,button,textarea,script,style,[role=option],[role=listbox] *')) continue;
+        const text=[...n.childNodes].filter(c=>c.nodeType===3).map(c=>c.data).join(' ')
+            .replace(/\s+/g,' ').trim();
+        if (!text || !n.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) continue;
+        let bad=false;
+        for (let p=n; p && !p.contains(e) && !p.matches('body,form'); p=p.parentElement)
+            bad ||= p.matches('[role=alert]') || /(?:^|[\s_-])(?:errors?|invalid|danger|fehler|erreur)(?![a-z])/i
+                .test((p.getAttribute('class')||'').replace(/([a-z])([A-Z])/g,'$1-$2'));
+        const [r,g,b]=rgb(getComputedStyle(n).color);
+        found.set(text,{text,bad,red:r>150 && g<100 && b<100});
+    }
+    return [...found.values()];
+}""".replace("BESIDE", _BESIDE)
 
 
 class HarnessBlocked(RuntimeError):
@@ -185,6 +341,20 @@ def build_goal(
     )
 
 
+@dataclass(frozen=True)
+class ReadyReport:
+    ready: bool
+    missing: list[str]
+    invalid: list[str]
+    not_read_back: list[str]
+    filled: int
+    cv: bool | None
+    # The button or step that still follows, when this is not the last part of the form.
+    next_step: str = ""
+    # Optional fields nobody answered: they do not stop the owner, but he should know.
+    left_empty: list[str] = field(default_factory=list)
+
+
 @dataclass
 class HarnessResult:
     stop: str
@@ -210,6 +380,10 @@ class HarnessResult:
     open_questions: list[dict] = field(default_factory=list)
     answers_used: list[dict] = field(default_factory=list)
     model: str = ""
+    report: ReadyReport | None = None
+    site_filled: list[str] = field(default_factory=list)
+    waiting_for: str = ""
+    work_seconds: float = 0
 
 
 class _LimitedClient:
@@ -233,11 +407,14 @@ def _identity(snap, action):
 
 
 def _document(target, documents, *, default=False, single_upload=False):
-    own = " ".join(
-        target.get(key, "") for key in ("full_label", "label", "name", "input_id")
-    ).strip()
+    named = " ".join(target.get(key, "") for key in ("full_label", "label")).strip()
+    own = " ".join((named, target.get("name", ""), target.get("input_id", ""))).strip()
+    around = target.get("nearby_text", "").strip()
     # Treat identifier separators as word boundaries (e.g. cover_letter).
-    hint = (own or target.get("nearby_text", "").strip()).replace("_", " ")
+    hint = (own or around).replace("_", " ")
+    says = {w for w in re.findall(r"[^\W\d_]{4,}", own.casefold()) if w not in _FILE_WORDS}
+    if around and not named and not says and not _CV.search(hint):
+        hint = around  # "x9f6" says nothing; the words beside the input do.
     letter, cv = bool(_LETTER.search(hint)), bool(_CV.search(hint))
     if letter and cv:
         return None  # Shared nearby text does not identify either input.
@@ -263,13 +440,55 @@ def _append_once(items, value):
         items.append(value)
 
 
+def _numbers(text):
+    """The numbers a text can mean: "52.000" is 52000 for some readers and 52 for others."""
+    text = re.sub(r"(?<=\d)[\s'’](?=\d{3}(?!\d))", "", text.strip())
+    found = re.fullmatch(r"(?:[^\W\d_]{1,3}\b)?[^\w-]*(-?\d+(?:[.,]\d+)*)\D*", text)
+    if not found:
+        return set()
+    digits, readings = found[1], set()
+    if re.fullmatch(r"-?\d+(?:[.,]\d+)?", digits):
+        readings.add(float(digits.replace(",", ".")))
+    whole = re.sub(r"[.,](?=\d{3}(?!\d))", "", digits)
+    if re.fullmatch(r"-?\d+(?:[.,]\d+)?", whole):
+        readings.add(float(whole.replace(",", ".")))
+    return readings
+
+
+def _phone(text):
+    """The digits of a phone number, and whether they begin with the country code."""
+    text = re.sub(r"\(\s*0\s*\)", "", text.strip())
+    digits = re.sub(r"\D", "", text)
+    if text.startswith("+") or digits.startswith("00"):
+        return digits.removeprefix("00"), True
+    return digits.removeprefix("0"), False
+
+
+def _same_phone(typed, shown):
+    (typed, abroad), (shown, shown_abroad) = _phone(typed), _phone(shown)
+    if abroad == shown_abroad or typed == shown:
+        return typed == shown
+    full, national = (typed, shown) if abroad else (shown, typed)
+    # What the national form leaves out is a country code, never a part of the number.
+    return len(national) >= 6 and full.endswith(national) and 1 <= len(full) - len(national) <= 3
+
+
 def _kept(value, shown):
     """Whether a field shows what was typed; a page may format it, not shorten or replace it."""
+    value, shown = value.strip(), shown.strip()
+    if re.fullmatch(r"\+?[\d\s()./-]+", value) and (
+        value.startswith(("+", "00")) or len(re.sub(r"\D", "", value)) >= 9
+    ):
+        return _same_phone(value, shown)
+    if re.fullmatch(r"-?(?!0\d)[\d\s.,]*\d", value) and _numbers(value):
+        return bool(_numbers(value) & _numbers(shown))
+    decimals = r"(?<![\d.,])\d+[.,]\d{1,2}(?![\d.,])"
+    if [_numbers(n) for n in re.findall(decimals, value)] != [
+        _numbers(n) for n in re.findall(decimals, shown)
+    ]:
+        return False
     typed, shown = (re.sub(r"[\W_]", "", text).casefold() for text in (value, shown))
-    if not typed:
-        return bool(shown)
-    # "+33 6..." may become "06...".
-    return typed in shown or typed.isdigit() and len(typed) >= 9 and shown[-9:] == typed[-9:]
+    return typed in shown if typed else bool(shown)
 
 
 def _click_labels(action):
@@ -284,9 +503,515 @@ def about_cookies(action):
     return _about_cookies(" ".join(_click_labels(action)), action)
 
 
+def _goes_on(action):
+    """A button that opens another part of the form, judged by its words."""
+    if _advance_only(action):
+        return True
+    return (
+        action.get("role") == "button" and "expanded" not in action
+        and _matches(action, _ADVANCE_WORD) and not _matches(action, _ASIDE)
+        and not _matches(action, SUBMIT_PATTERN)
+    )
+
+
 def _advance_only(action):
     labels = [label for label in _click_labels(action) if label]
     return bool(labels) and all(ADVANCE_PATTERN.fullmatch(label) for label in labels)
+
+
+_PLACEHOLDER = re.compile(
+    r"^(?:(?:please )?(?:select|choose)|(?:veuillez )?(?:sélectionne|choisi)|"
+    r"(?:bitte )?(?:aus)?w[äa]hlen)|^[-–—. …]+$", re.I
+)
+
+
+_COOKIE_ACCEPT = re.compile(
+    r"\b(?:accept\w*|allow\w*|agree|ok|okay|autoriser|j['’]accepte|akzept\w*|zustimm\w*|einverstanden)\b",
+    re.I,
+)
+
+
+def _name(action):
+    """How to name a field to the owner: a choice by its question, another field by its label."""
+    label = action.get("full_label") or action["label"]
+    if action.get("role") in _CHOICE_ROLES | {"button", "option"} or label == action.get("role"):
+        near = action.get("full_nearby", "").strip()
+        return _question(action) or (near[-80:] if near and label == action.get("role") else label)
+    return label
+
+
+def human_pause(changed):
+    """People do not act at a fixed pace; the pause also lets a new page finish loading."""
+    median = 4 if changed else 1.4
+    return min(3 * median, max(0.4 * median, random.lognormvariate(0, 0.45) * median))
+
+
+async def captcha_open(page):
+    for frame in page.frames:
+        if frame.parent_frame is not None:
+            try:
+                host = await frame.frame_element()
+                if not await host.is_visible():
+                    continue
+            except PlaywrightError:
+                continue
+        try:
+            solved = []
+            for child in frame.child_frames:
+                try:
+                    if await child.evaluate("""() => !!document.querySelector(
+                        '#recaptcha-anchor[aria-checked="true"],.recaptcha-checkbox-checked')"""):
+                        solved.append(await child.frame_element())
+                except PlaywrightError:
+                    continue
+            opened = await frame.evaluate(r"""solved => {
+                const visible=e=>e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) &&
+                    !!(e.getBoundingClientRect().width && e.getBoundingClientRect().height);
+                const query=(root,s)=>[...root.querySelectorAll(s),
+                    ...[...root.querySelectorAll('*')].flatMap(e=>e.shadowRoot?query(e.shadowRoot,s):[])];
+                const tokens=query(document,'input,textarea').some(e=>
+                    /(?:recaptcha|hcaptcha|turnstile).*response|fc-token/i
+                    .test(e.name+' '+e.id) && e.value);
+                if (tokens || query(document,'[aria-checked="true"]').some(e=>
+                    /recaptcha|captcha/i.test(e.id+' '+e.className))) return false;
+                if(query(document,'input,textarea').some(e=>visible(e) && !e.value &&
+                    new RegExp("captcha|characters you see|caractères de l['’]image|" +
+                        "recopiez le code|Zeichen im Bild", 'i')
+                    .test([e.name,e.id,e.ariaLabel,
+                        ...[...(e.labels||[])].map(l=>l.innerText)].join(' '))))
+                    return true;
+                return query(document,'iframe,.g-recaptcha,.h-captcha,.cf-turnstile').some(e=>
+                    !solved.some(host=>host===e || e.contains(host)) &&
+                    visible(e) && e.dataset.size!=='invisible' &&
+                    !/size=invisible|badge/i.test(e.src+' '+e.className+' '+e.title) &&
+                    (e.matches('.g-recaptcha,.h-captcha,.cf-turnstile') ||
+                    /recaptcha|hcaptcha|turnstile|arkoselabs|funcaptcha|geetest/i
+                    .test(e.src+' '+e.title)));
+            }""", solved)
+            for host in solved:
+                await host.dispose()
+            if opened:
+                return True
+        except PlaywrightError:
+            continue
+    return False
+
+
+# An emptied search input may display its option beside it, but not in another field. The words of
+# an open menu, a label or a message to screen readers do not show that the option was taken.
+_OPTION_SHOWN = r"""(e, value) => {
+    const clean=s=>(s||'').replace(/\s+/g,' ').trim().toLowerCase(), wanted=clean(value);
+    const taken=o=>o.getAttribute('aria-selected')==='true' || o.getAttribute('aria-checked')==='true';
+    const option='[role=option],[role=menuitem],[role=menuitemradio]';
+    if (e.matches(option) ? taken(e) : clean(e.value || e.innerText)===wanted) return true;
+    const names=(e.getAttribute('aria-labelledby')||'').split(/\s+/).filter(Boolean)
+        .map(id=>e.getRootNode().getElementById?.(id)).filter(Boolean);
+    const other=n=>n.closest('[role=listbox],[role=menu],[aria-live],label,legend,'+option) ||
+        names.some(l=>l.contains(n));
+    for (let p=e.parentElement; p && !p.matches('body,html'); p=p.parentElement) {
+        const fields=[...p.querySelectorAll(
+            'input:not([type=hidden]),textarea,select,[role=combobox]')];
+        if (fields.some(f=>f!==e)) return false;
+        for (const n of p.querySelectorAll('*')) {
+            if (n===e || !n.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) continue;
+            if (n.matches(option) && taken(n) && clean(n.innerText)===wanted) return true;
+            if (!other(n) && (clean(n.innerText)===wanted || [...n.childNodes].some(
+                t=>t.nodeType===3 && clean(t.data)===wanted))) return true;
+        }
+    }
+    return false;
+}"""
+# What a searchable list of a common library shows as chosen while its input stays empty.
+_LIST_VALUE = r"""e => {
+    for (let p=e.parentElement; p && !p.matches('body,html'); p=p.parentElement) {
+        if ([...p.querySelectorAll('input:not([type=hidden]),textarea,select,[role=combobox]')]
+            .some(f=>f!==e)) return '';
+        const shown=[...p.querySelectorAll('[class]')].filter(n=>
+            /(?:single|multi)-?value(?![a-z-]*(?:remove|label))|selection-item(?!-)/i
+            .test(n.getAttribute('class')) && n.checkVisibility());
+        if (shown.length) return shown.map(n=>n.innerText.trim()).filter(Boolean).join(', ');
+    }
+    return '';
+}"""
+
+
+# What a person sees on a page beside its fields: buttons, messages and parts not yet opened.
+_PAGE_STATE = r"""() => {
+    const c=window.__jobpilotHarness;
+    const clean=s=>(s||'').replace(/\s+/g,' ').trim();
+    const query=(root,s)=>[...root.querySelectorAll('*')].flatMap(e=>
+        [...(e.matches(s) ? [e] : []), ...(e.shadowRoot ? query(e.shadowRoot,s) : [])]);
+    const box=e=>{const r=e.getBoundingClientRect(); return r.width>1 && r.height>1;};
+    const seen=s=>query(document,s).filter(e=>c.visible(e) && box(e));
+    const name=e=>clean(e.ariaLabel || e.innerText || e.value || e.title);
+    const field='input:not([type=hidden]):not([type=button]):not([type=submit]),textarea,select,'+
+        '[role=combobox],[role=radio],[role=checkbox]';
+    const holds=e=>!!e && query(e,field).length>0;
+    const inForm=e=>!!c.closest(e,'form,dialog,[role=dialog]');
+    const target=e=>(e.getAttribute('aria-controls')||'').split(/\s+/).filter(Boolean)
+        .map(id=>e.getRootNode().getElementById?.(id)).find(Boolean);
+    const asks=/required|questions?|obligatoire|fragen|pflicht/i;
+    const last=seen(field).at(-1);
+    const buttons=seen('button,[role=button],input[type=submit],input[type=button],a[href]')
+        .map(e=>{
+            if(!c.ids.has(e)) {c.ids.set(e,c.next++);c.nodes.set(c.ids.get(e),e);}
+            const around=c.closest(e,'dialog,[role=dialog],[role=alertdialog],aside,footer');
+            return {node:c.ids.get(e), label:clean(e.ariaLabel || e.innerText || e.value),
+                text:clean(e.innerText || e.value), link:e.tagName==='A' && e.role!=='button',
+                sends:e.type==='submit' && inForm(e),
+                below:!!last && !!(last.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING),
+                disabled:e.matches(':disabled') || !!c.closest(e,'[aria-disabled="true"]'),
+                expands:e.hasAttribute('aria-expanded') || e.hasAttribute('aria-haspopup'),
+                // A form that stands whole in the footer, a newsletter, is not the application.
+                aside:!!around && (!holds(around) || around.matches('aside,footer') &&
+                    around.contains(c.closest(e,'form')) &&
+                    query(document,field).some(f=>c.visible(f) && !around.contains(f)))};
+        });
+    const unopened=[
+        ...seen('details:not([open])').filter(holds)
+            .map(e=>name(e.querySelector('summary')||e)),
+        ...seen('button[aria-expanded=false],[role=button][aria-expanded=false]')
+            .filter(e=>!e.hasAttribute('aria-haspopup') && (target(e) ? holds(target(e)) :
+                inForm(e) && asks.test(name(e)))).map(name),
+        ...seen('[role=tab][aria-selected=false]').filter(e=>target(e) ? holds(target(e)) :
+            inForm(e) && asks.test(name(e))).map(name)];
+    return {buttons, unlisted:c.unlisted(), unopened:[...new Set(unopened)],
+        signatures:seen('canvas').map(e=>clean(e.ariaLabel || e.parentElement?.innerText))
+            .filter(s=>/signature|unterschrift/i.test(s)).map(s=>s.slice(0,100)),
+        loading:seen('[aria-busy=true]').some(e=>inForm(e) || holds(e) ||
+            /load|charge|lade|lädt/i.test(name(e)) || !!e.querySelector('form')),
+        alerts:seen('[role=alert]').filter(e=>!c.closest(e,'aside,footer') &&
+            !/cookie/i.test(e.innerText) && (inForm(e) || holds(document.body))).map(e=>clean(e.innerText)).filter(Boolean)
+            .map(s=>s.slice(0,200)),
+        files:[...buttons.filter(b=>!b.link).map(b=>b.label), ...seen('label').map(name),
+            ...seen('div,p,span,section').filter(e=>[...e.childNodes].some(n=>n.nodeType===3 &&
+                n.data.trim()) && name(e).length<=120).map(name)]};
+}"""
+
+
+async def _on_show(frame):
+    """A frame the owner cannot see holds nothing to complete."""
+    while frame.parent_frame is not None:
+        if not await (await frame.frame_element()).is_visible():
+            return False
+        frame = frame.parent_frame
+    return True
+
+
+async def _shows(frame, node, kind, value):
+    """What a field that JobPilot filled holds now: its text, or whether the choice is still made."""
+    return await frame.evaluate(f"""([node,kind,value]) => {{
+        const e=window.__jobpilotHarness?.nodes.get(node);
+        if(!e?.isConnected) return 'gone';
+        if(kind==='option') return ({_OPTION_SHOWN})(e,value);
+        if(kind==='choice') return e.checked===true ||
+            e.getAttribute('aria-checked')==='true' ||
+            e.getAttribute('aria-pressed')==='true';
+        if(kind==='select') return [...e.selectedOptions].map(o=>o.label).join(', ')===value;
+        return e.value || e.innerText || '';
+    }}""", [node, kind, value])
+
+
+async def check_ready(run) -> ReadyReport:
+    try:
+        return await _check_ready(run)
+    except PlaywrightError as exc:
+        raise StalePage('A frame moved during the ready check') from exc
+
+
+async def _check_ready(run):
+    readings, missing, invalid, not_read_back, omitted = {}, [], [], [], {}
+    # A page that sends the form with the file may need a moment to say so.
+    if run.before_upload is not None:
+        await asyncio.sleep(max(0, run.uploaded_at + _UPLOAD_WAIT_S - time.monotonic()))
+        await run.stop_if_sent()
+    # Leaving the last field hides its hints and makes the page check what was typed.
+    for frame in run.page.frames:
+        await frame.evaluate("() => { const e=document.activeElement; "
+                             "if (e?.matches('input,textarea')) e.blur(); }")
+    baseline = await run.observation()
+    await run.sent_by_upload()
+    await run.settle_press(baseline)
+    documents = {f: s['page_key'][0]
+                 for f, s in zip(baseline['_frame_refs'], baseline['frames']) if s}
+    for frame in baseline['_frame_refs']:
+        if frame not in documents:
+            box = await (await frame.frame_element()).bounding_box()
+            if box and box['width'] > 100 and box['height'] > 30:
+                raise StalePage('A frame is unreadable during the ready check')
+    for frame in documents:
+        await frame.evaluate("""() => {
+            const top=root=>{for(const e of root.querySelectorAll('*')) {
+                if(e.scrollHeight>e.clientHeight && (e.shadowRoot ||
+                    e.querySelector('input,textarea,select,button,iframe,[role]')))
+                    e.scrollTop=0;
+                if(e.shadowRoot) top(e.shadowRoot);
+            }};
+            top(document); window.scrollTo(0,0);
+        }""")
+    shown = False
+    for _ in range(31):
+        snap = await run.observation()
+        current = {f: s['page_key'][0] for f, s in zip(snap['_frame_refs'], snap['frames']) if s}
+        holding = {run.page.main_frame, *(i[0] for i in [*readings, *run.read_back])}
+        if snap['url'] != baseline['url'] or any(
+            current.get(frame) != documents[frame] for frame in holding & set(documents)
+        ):
+            raise StalePage('The page moved during the ready check')
+        shown |= run.shows_form(snap)
+        omitted.update({_identity(snap, item): item['label'] for item in snap['omitted']})
+        for action in [*snap['covered'], *snap['actions'], *snap['uploads']]:
+            if 'node' not in action or action.get('kind') == 'scroll':
+                continue
+            identity = _identity(snap, action)
+            covered = action in snap['covered']
+            old = readings.get(identity)
+            if old is None or not covered or old[2]:
+                if old and old[0] is snap and old[1].get('kind') == 'fill':
+                    continue
+                readings[identity] = snap, action, covered
+        scroll = next((a for a in snap['actions'] if a['id'] == 'scroll_down'
+                       and a.get('rank', 0) < 2), None)
+        if scroll is None or await act(run.page, snap, scroll) is False:
+            break
+    else:
+        missing.append('The end of the form was not reached')
+    for identity, label in omitted.items():
+        if identity not in readings:
+            _append_once(missing, label + ' (not read: too many controls)')
+    run.ready_fields = readings
+    # Fields JobPilot can still work on; what was left to the owner stays with him.
+    run.problems = problems = []
+    groups, missing_groups, named, left_empty = set(), set(), set(), []
+    cv = None
+    await run.settle_answered()
+    for identity, (seen, action, covered) in readings.items():
+        if identity in run.site_values and not action.get('prefilled') and not action.get(
+                'current_value', action.get('value')):
+            run.site_values.pop(identity)  # The site emptied it again.
+        key, label = run.question_key(seen, action), _name(action)
+        left = key in run.questions and not run.questions[key][2]['settled']
+        if left:
+            label = run.questions[key][2]['question']
+        if 'filled' in action:
+            target = await identity[0].evaluate(
+                f"node => ({_UPLOAD_TARGET})(window.__jobpilotHarness.nodes.get(node))",
+                identity[2])
+            wanted = _document(target, {'cv': True, 'letter': True},
+                               single_upload=len(seen['uploads']) == 1)
+            refusal = await run.upload_failed(identity, emptied=not action['filled'])
+            if refusal:
+                _append_once(invalid, refusal)
+            attached = (action['filled'] or await run.upload_shown(identity)) and not refusal
+            if wanted == 'cv':
+                cv = bool(cv or attached)
+            elif not attached and await identity[0].evaluate("""node => {
+                const c=window.__jobpilotHarness; return c.required(c.nodes.get(node));
+            }""", identity[2]):
+                _append_once(missing, action['label'])
+                named.add(identity)
+            continue
+        if covered:
+            if action.get('required'):
+                _append_once(missing, label + ' (covered)')
+                named.add(identity)
+                if not left:
+                    problems.append(identity)
+            continue
+        kind, role = action.get('kind'), action.get('role')
+        value = action.get('current_value', action.get('value', ''))
+        if action.get('required') and key not in groups:
+            groups.add(key)
+            empty = await run.unanswered(seen, action)
+            if kind == 'select' and _PLACEHOLDER.search(value):
+                empty = True
+            if empty and (role == 'combobox' or 'expanded' in action) and key in run.answers:
+                answer = run.result.answers_used[run.answers[key][0]]['value']
+                empty = not await identity[0].evaluate(
+                    f"([node,value]) => ({_OPTION_SHOWN})("
+                    "window.__jobpilotHarness.nodes.get(node),value)",
+                    [identity[2], answer])
+            elif empty and 'expanded' in action and action.get('prefilled'):
+                # A list built from a button shows its value as text, or its prompt.
+                empty = not run.states(value)
+            elif empty and role == 'combobox':
+                chosen = await identity[0].evaluate(
+                    f"node => ({_LIST_VALUE})(window.__jobpilotHarness.nodes.get(node))",
+                    identity[2])
+                if chosen:
+                    empty = False
+                    run.site_values[identity] = f'{label}: {chosen}', False
+            if empty:
+                run.site_values.pop(identity, None)
+                missing_groups.add(key)
+                _append_once(missing, label)
+                named.add(identity)
+                if not left:
+                    problems.append(identity)
+        elif not action.get('required') and not left and key not in groups and (
+            kind == 'fill' and action.get('role') != 'searchbox'
+            and not _SEARCH_FIELD.search(label) or kind == 'select' or role == 'radio'
+        ):
+            groups.add(key)
+            if await run.unanswered(seen, action) or (
+                kind == 'select' and _PLACEHOLDER.search(value)
+            ):
+                _append_once(left_empty, label)
+        if action.get('invalid') and identity not in named:
+            _append_once(invalid, label)
+            named.add(identity)
+            if not left:
+                problems.append(identity)
+    page_state = []
+    for frame, document in documents.items():
+        if not await _on_show(frame):
+            continue
+        page_state.append((frame, await frame.evaluate(_PAGE_STATE)))
+        bad = await frame.evaluate("""() => {
+            const c=window.__jobpilotHarness, found=[];
+            const first=e=>{const copy=document.createElement('input'); copy.type=e.type;
+                for(const k of ['min','max','step','value'])
+                    if(e.hasAttribute(k)) copy.setAttribute(k,e.getAttribute(k));
+                return copy.value;};
+            const scan=root=>{for(const e of root.querySelectorAll('*')) {
+                if(e.shadowRoot) scan(e.shadowRoot);
+                if(!e.matches('input,textarea,select')) continue;
+                if(c.apart(e)) continue;
+                const invalid=e.form && !e.form.noValidate && e.matches(':invalid');
+                const select=e.tagName==='SELECT' && c.usable(e) && !e.disabled;
+                // The page reader does not list these types, so the model was never offered them.
+                const unlisted=['date','month','week','time','datetime-local','range','color']
+                    .includes(e.type) && c.usable(e) && !e.matches(':disabled') && !e.readOnly;
+                if(!invalid && !select && !unlisted) continue;
+                if(!c.ids.has(e)) {c.ids.set(e,c.next++);c.nodes.set(c.ids.get(e),e);}
+                found.push({node:c.ids.get(e),
+                    label:c.guard(e)?.[2] || c.guard(e,true)?.[2] || e.ariaLabel ||
+                    [...(e.labels||[])].map(l=>l.textContent.trim()).join(' ') ||
+                    e.name || e.id || 'Field',
+                    missing:invalid && e.validity.valueMissing, invalid, unlisted,
+                    // These always hold a value; only a person can say that it is the right one.
+                    untouched:unlisted && (['range','color'].includes(e.type) ?
+                        e.value===first(e) : !e.value),
+                    select, required:select || unlisted ? c.required(e) : e.required,
+                    prefilled:select && !c.touched.has(e),
+                    first:select && e.selectedIndex===0,
+                    value:select ? [...e.selectedOptions].map(o=>o.label).join(', ') : ''});
+            }};
+            scan(document); return found;
+        }""")
+        for item in bad:
+            identity = frame, document, item['node']
+            if item['select']:
+                placeholder = not item['value'] or _PLACEHOLDER.search(item['value']) or (
+                    item['required'] and item['first'] and item['prefilled']
+                    and not run.states(item['value']))
+                if item['prefilled'] and not placeholder and identity not in run.read_back:
+                    run.site_values[identity] = f"{item['label']}: {item['value']}", False
+                if item['required'] and placeholder:
+                    item['missing'] = True
+            if item['unlisted'] and item['untouched']:
+                if item['required']:
+                    item['missing'] = True
+                elif not item['invalid']:
+                    _append_once(left_empty, item['label'])
+            if not (item['missing'] or item['invalid']):
+                continue
+            reading = readings.get(identity)
+            if (reading and item['missing']
+                and run.question_key(reading[0], reading[1]) in missing_groups):
+                continue
+            if item['missing'] and item['label'] in invalid:
+                invalid.remove(item['label'])
+                named.discard(identity)
+            if identity not in named:
+                _append_once(missing if item['missing'] else invalid, item['label'])
+                named.add(identity)
+                if reading and run.question_key(reading[0], reading[1]) not in run.questions:
+                    problems.append(identity)
+    for identity, (kind, value, label) in run.read_back.items():
+        frame, document, node = identity
+        if documents.get(frame) != document:
+            continue
+        kept = await _shows(frame, node, kind, value)
+        if kept == 'gone':
+            # An earlier step, or the site drew the field again: then the new one must agree.
+            again = [] if identity in run.passed else [
+                i[2] for i, (_, a, _) in readings.items() if i[:2] == identity[:2]
+                and _name(a) == label and (
+                    kind == a.get('kind') if kind in {'fill', 'select'}
+                    else kind == 'choice' and a.get('role') in _CHOICE_ROLES
+                    and value in _click_labels(a))]
+            if not again:
+                continue
+            states = [await _shows(frame, other, kind, value) for other in again]
+            kept = any(_kept(value, k) if kind == 'fill' else k is True for k in states)
+        elif kind == 'fill':
+            kept = _kept(value, kept)
+        if not kept:
+            _append_once(not_read_back, label)
+            problems.append(identity)
+    for text in await run.complaints(readings, named):
+        _append_once(invalid, text)
+    for question in run.result.open_questions:
+        if not question.get('settled'):
+            _append_once(missing, question['question'])
+    if await captcha_open(run.page):
+        _append_once(missing, 'CAPTCHA')
+    if not shown:
+        _append_once(missing, 'The form is no longer shown')
+    labels = []
+    for frame, state in page_state:
+        for name in state['unopened']:
+            _append_once(missing, f'"{name}" was not opened')
+        for name in state['unlisted']:
+            if not _UPLOAD.search(name):  # What asks for a file is judged below.
+                _append_once(missing, name)
+        for name in state['signatures']:
+            _append_once(missing, name)
+        if state['loading']:
+            _append_once(missing, 'Part of the page is still loading')
+        for text in state['alerts']:
+            if (_UPLOAD_FAILED.search(text) or not _good_news(text)) and not any(
+                name.casefold() in text.casefold() for name in [*missing, *invalid]
+            ):
+                _append_once(invalid, text)
+        if cv is None and 'cv' not in run.result.uploads and any(
+            _CV.search(text) and _ASKS_FILE.search(text) and not _OPTIONAL.search(text)
+            for text in state['files']
+        ):
+            cv = False
+        labels += [(frame, button) for button in state['buttons']]
+    sending = [b for _, b in labels if not b['aside'] and (b['sends'] or run.sends(_button(b)))]
+    if sending and all(b['disabled'] for b in sending):
+        _append_once(missing, f'"{sending[-1]["label"]}" is still disabled')
+    next_step = await run.what_follows(labels, [frame for frame, _ in page_state])
+    await run.require_fresh(snap)
+    run.ready_snapshot = snap
+    run.result.site_filled = list(dict.fromkeys(value for value, _ in run.site_values.values()))
+    filled = len(run.filled_fields) + len(run.result.uploads) + sum(
+        text for _, text in run.site_values.values())
+    ready = bool(filled and not (missing or invalid or not_read_back or next_step)
+                 and cv is not False and not run.in_doubt())
+    return ReadyReport(ready, missing, invalid, not_read_back, filled, cv, next_step,
+                       [name for name in left_empty if name not in [*missing, *invalid]])
+
+
+def _button(button):
+    """A button of the page state, in the form the word checks expect."""
+    return dict(label=button["label"], full_label=button["label"], full_text=button["text"],
+                role="link" if button["link"] else "button",
+                **({"expanded": "false"} if button["expands"] else {}))
+
+
+@dataclass
+class _Press:
+    """A press that may have sent the application, until the page proves the opposite."""
+
+    texts: dict  # the address and text of each frame before it
+    fields: set  # the names of the visible fields before it
+    place: StepPlace | None  # where the step bar stood; None when the press only opened a form
+    proven: bool = False  # the step bar said that the button does not send
+    link_from: str = ""  # the address of the page, when a plain link was followed
 
 
 @dataclass
@@ -311,6 +1036,7 @@ class _Run:
     skipped_clicks: set = field(default_factory=set)
     completion_scrolls: int = 0
     attached: set = field(default_factory=set)
+    attached_names: dict = field(default_factory=dict)
     choosers: list = field(default_factory=list)
     clicked_toggles: set = field(default_factory=set)
     chose_field: bool = False
@@ -326,18 +1052,90 @@ class _Run:
     models: list = field(default_factory=list)
     known: Callable[[str, list, Fact, str], Awaitable[bool]] | None = None
     entered: tuple | None = None  # the page just before the last value JobPilot gave
+    read_back: dict = field(default_factory=dict)
+    filled_fields: set = field(default_factory=set)
+    answer_nodes: dict = field(default_factory=dict)
+    site_values: dict = field(default_factory=dict)
+    ready_fields: dict = field(default_factory=dict)
+    ready_snapshot: dict | None = None
+    problems: list = field(default_factory=list)
+    asked_empty: set = field(default_factory=set)  # questions whose field was empty when asked
+    passed: set = field(default_factory=set)  # values given on a step that is behind us
+    last_problems: frozenset | None = None
+    upload_lines: dict = field(default_factory=dict)  # what the page said before the upload
+    tried_buttons: set = field(default_factory=set)
+    statements: set = field(default_factory=set)  # groups of boxes that are separate questions
+    going_on: bool = False  # this part is done: press its button instead of asking the model
+    press: _Press | None = None  # the doubt that a later page may still settle
+    pressed_at: StepPlace | None = None  # where the step bar stood at JobPilot's last advance
+    notes: dict = field(default_factory=dict)  # texts beside a field before its value went in
+    before_upload: _Press | None = None  # the page before the first file of this step
+    uploaded_at: float = 0
+    pause: Callable[[bool], float] | None = None
+    arrived: Callable[[str], None] | None = None
+    arrival_host: str | None = None
+    paused_step: int = -1
+    last_page: tuple | None = None
+    advance_pause: bool = False
+    started_at: float = field(default_factory=time.monotonic)
+    off_seconds: float = 0
+    writer_failed_seconds: Callable[[], float] = lambda: 0
+    off_depth: int = 0
 
     def allow_input(self, frame):
+        self.note_arrival()
+        self.arrival_host = None
         while frame.parent_frame is not None and frame.url in {"about:blank", "about:srcdoc"}:
             frame = frame.parent_frame
         if not self.may_type(frame.url):
             host = site_host(frame.url) or frame.url
+            self.result.waiting_for = "permission"
             raise HarnessBlocked(f"Owner permission is needed before entering data on {host}.")
 
     async def observation(self):
         snap = await observe(self.page, values=[f.value for f in self.facts]) if self.chain else (
             await observe(self.page)
         )
+        # Neither the challenge nor its text box is a fact question.
+        for index, frame in enumerate(snap['_frame_refs']):
+            if snap['frames'][index] is None:
+                continue
+            try:
+                nodes = await frame.evaluate(r"""() => {
+                    const c=window.__jobpilotHarness;
+                    return [...c.nodes].filter(([node,e])=>e.isConnected && (
+                        /recaptcha|hcaptcha|turnstile|arkoselabs|funcaptcha|geetest/i
+                        .test(location.href) ||
+                        c.closest(e,'.g-recaptcha,.h-captcha,.cf-turnstile') ||
+                        new RegExp("captcha|characters you see|caractères de l['’]image|" +
+                            "recopiez le code|Zeichen im Bild", 'i')
+                        .test([e.name,e.id,e.ariaLabel,
+                            ...[...(e.labels||[])].map(l=>l.innerText)].join(' '))
+                    )).map(([node])=>node);
+                }""")
+            except PlaywrightError:
+                continue  # It is loading another page; the freshness checks see that.
+            for node in nodes:
+                identity = frame, snap['frames'][index]['page_key'][0], node
+                self.excluded.add(identity)
+                self.skipped_clicks.add(identity)
+        # A text field is listed twice: to type in, and to open.
+        texts = {_identity(snap, a) for a in snap['actions'] if a['kind'] == 'fill'}
+        for action in snap['actions']:
+            if not action.get('prefilled') or action.get('box') in snap['private_boxes']:
+                continue
+            identity = _identity(snap, action)
+            if identity in self.read_back or identity in self.excluded:
+                continue
+            value = action.get('current_value', action.get('value', ''))
+            if action.get('role') in _CHOICE_ROLES or (
+                action.get('role') == 'button' and 'expanded' not in action
+            ):
+                value = action.get('full_label') or action['label']
+            if value:
+                self.site_values[identity] = f'{_name(action)}: {value}', identity in texts
+        self.result.site_filled = list(dict.fromkeys(
+            value for value, _ in self.site_values.values()))
         if self.chain and self.account is None:
             for action in snap["actions"]:
                 if (
@@ -346,6 +1144,7 @@ class _Run:
                         "option", "menuitem", "menuitemradio", "gridcell"
                     }
                     and _owner_control(action)
+                    and _identity(snap, action) not in self.excluded
                 ):
                     await self.leave_question(snap, action)
         return snap
@@ -361,13 +1160,15 @@ class _Run:
             if len(owners) == 1:
                 return next(iter(owners))
             group = (action["frame"], "list", _question(action))
+        if group is not None and (*identity[:2], group) in self.statements:
+            group = None
         return (*identity[:2], group or identity[2])
 
     async def question_data(self, snap, action):
         # The page reader names an unlabelled field after its role.
         label = action.get("full_label") or action.get("label", "")
         around = action.get("full_nearby") or action.get("nearby", "")
-        question = _question(action) or (
+        question = (label if statement(action) else _question(action)) or (
             "" if label.removeprefix("Open ") == action.get("role") else label) or (
             around or label
         )
@@ -390,13 +1191,27 @@ class _Run:
         return question, options
 
     async def leave_question(self, snap, action):
+        if statement(action) and _group(action) is not None:
+            # Boxes under each other, each with its own words: the owner is asked for every one.
+            index = _identity(snap, action)[:2]
+            if (*index, _group(action)) not in self.statements:
+                self.statements.add((*index, _group(action)))
+                for member in snap["actions"]:
+                    if (member.get("node") is not None and _group(member) == _group(action)
+                            and member["node"] != action["node"]):
+                        await self.leave_question(snap, member)
         key = self.question_key(snap, action)
+        if ticks_all(action):
+            self.skipped.add(control_key(snap, action))
+            return  # It asks nothing by itself; the boxes below it do.
         if key not in self.questions:
             question, options = await self.question_data(snap, action)
             entry = dict(question=question, options=options, kind=_owner_control(action) or "fact",
                          required=bool(action.get("required")), settled=False)
             self.result.open_questions.append(entry)
             self.questions[key] = (snap, action, entry)
+            if await self.unanswered(snap, action):
+                self.asked_empty.add(key)
             # "Yes" alone would tell the owner nothing.
             _append_once(self.result.needs_you, question)
         else:
@@ -433,12 +1248,30 @@ class _Run:
         """Whether the owner has already agreed to this answer to this very question."""
         return self.known is not None and await self.known(question, options, fact, value)
 
+    def states(self, value):
+        """Whether a fact says just this value. "Yes" alone tells nothing."""
+        return not yes_no(value) and any(
+            match_option([value], fact.value) == 0 for fact in self.facts)
+
+    def in_doubt(self):
+        """Whether the application may have been sent already."""
+        return self.result.clicked_submit or self.result.maybe_sent
+
     async def unsupported(self, snap, action, fact):
-        """A yes/no answer whose fact speaks of something else than the question."""
+        """A yes/no answer or a ticked box whose fact speaks of something else."""
         option = _option_text(action)
-        if not yes_no(option) and not (
-            action.get("role") in {"checkbox", "switch"} and action.get("group_size") == 1
-        ):
+        if guesses_title(option, fact):
+            question, options = await self.question_data(snap, action)
+            return not await self.approved(question, options, fact, option)
+        box = action.get("role") in {"checkbox", "switch"}
+        if box and action.get("group_size") != 1 and not yes_no(option):
+            # Boxes of one group are separate statements: each needs its own proof.
+            label = action.get("full_label") or option
+            if supports_box(label, fact):
+                return False
+            question, options = await self.question_data(snap, action)
+            return not await self.approved(question, options, fact, option)
+        if not yes_no(option) and not box:
             return False
         question, options = await self.question_data(snap, action)
         around = action.get("full_nearby") or action.get("nearby", "")
@@ -449,6 +1282,11 @@ class _Run:
     async def note_input(self, snap, action):
         """Remember the page before a value goes in; an account form is not the application."""
         frame = snap["_frame_refs"][action["frame"]]
+        identity = _identity(snap, action)
+        if identity not in self.notes:
+            self.notes[identity] = {note["text"] for note in await frame.evaluate(
+                f"node => {{ const e=window.__jobpilotHarness?.nodes.get(node); "
+                f"return e ? ({_NOTES})(e) : []; }}", action["node"])}
         self.entered = None if self.account else (
             snap, action, self.page.url, await verification.page_text(frame)
         )
@@ -477,12 +1315,20 @@ class _Run:
             # Typing never opens the next part of a form.
             sent = self.chain is not None and action.get("kind") == "fill"
         if not same or self.page.url != url:
-            self.result.maybe_sent = True
+            doubted, self.result.maybe_sent = self.in_doubt(), True
+            if not doubted:
+                # This may also have been the next part of the form: a later step can show that.
+                try:
+                    self.press = await self.before_press(
+                        place=await step_place(self.page.main_frame))
+                except PlaywrightError:
+                    pass  # The page is changing now: the doubt stays.
         if not sent and frame in self.page.frames:
             check = await verification.verify_page(frame, before_url=url, before_text=text)
             sent = check.outcome == "confirmed"
         if sent:
             self.result.maybe_sent = True
+            self.press = None
         return sent
 
     async def stop_if_sent(self):
@@ -511,6 +1357,29 @@ class _Run:
         self.answers[key] = index, chosen
         if chosen:
             self.result.chosen.append(chosen)
+        self.remember(snap, action, value)
+
+    def remember(self, snap, action, value):
+        identity = _identity(snap, action)
+        key = self.answer_key(snap, action)
+        kind = action['kind']
+        if kind == 'click':
+            kind = ('option' if action.get('role') in {'option', 'menuitem', 'menuitemradio'}
+                    else 'choice')
+        if kind == 'option' and isinstance(key[2], int):
+            identity = key
+        old = self.answer_nodes.get(key)
+        if old is not None:
+            self.read_back.pop(old, None)
+        self.answer_nodes[key] = identity
+        self.read_back[identity] = kind, value, _name(action)
+        self.filled_fields.add(key)
+        self.site_values.pop(identity, None)
+        for member in snap['actions']:
+            if member.get('node') is not None and self.answer_key(snap, member) == key:
+                self.site_values.pop(_identity(snap, member), None)
+        self.result.site_filled = list(dict.fromkeys(
+            value for value, _ in self.site_values.values()))
 
     async def selection_kept(self, snap, action):
         try:
@@ -529,8 +1398,8 @@ class _Run:
             return False
         members = [a["node"] for a in snap["actions"] if a.get("node") is not None
                    and self.question_key(snap, a) == self.question_key(snap, action)]
-        return await frame.evaluate(
-            """({node, document, members}) => {
+        state = await frame.evaluate(
+            """({node, document, members, required}) => {
                 const c=window.__jobpilotHarness, e=c?.nodes.get(node);
                 if (performance.timeOrigin!==document || !e?.isConnected || !c.usable(e) ||
                     e.matches(':disabled') || c.closest(e,'[inert],[aria-disabled="true"]'))
@@ -538,7 +1407,11 @@ class _Run:
                 if (e.type==='radio' && !e.name) return !e.checked;
                 if (e.type==='radio') return ![...e.getRootNode().querySelectorAll('input')]
                     .some(a=>a.type==='radio' && a.name===e.name && a.form===e.form && a.checked);
-                if (e.type==='checkbox') return !e.checked;
+                if (e.type==='checkbox') return !(e.checked || !e.required && members.some(
+                    node=>c.nodes.get(node)?.checked));
+                // Nobody chose the first entry of a required list: it may be its prompt.
+                if (e.tagName==='SELECT' && required && e.value && e.selectedIndex===0 &&
+                    !c.touched.has(e)) return [e.selectedOptions[0].label];
                 const group=c.closest(e,'[role="radiogroup"]');
                 if (group) return !group.querySelector('[aria-checked="true"]');
                 if (e.hasAttribute('aria-checked')) return e.getAttribute('aria-checked')!=='true';
@@ -548,8 +1421,124 @@ class _Run:
                 });
                 return !(e.value || (e.isContentEditable && e.innerText));
             }""", {"node": action["node"], "document": _identity(snap, action)[1],
-                   "members": members},
+                   "members": members, "required": bool(action.get("required"))},
         )
+        return not self.states(state[0]) if isinstance(state, list) else state
+
+    async def settle_answered(self):
+        """The owner may answer in the tab at any time."""
+        for key, (snap, action, entry) in self.questions.items():
+            frame, document, node = _identity(snap, action)
+            if entry["settled"] or key not in self.asked_empty or frame not in self.page.frames:
+                continue
+            if await frame.evaluate("""([document,node]) => performance.timeOrigin===document &&
+                    !!window.__jobpilotHarness?.nodes.get(node)?.isConnected &&
+                    window.__jobpilotHarness.usable(window.__jobpilotHarness.nodes.get(node)) &&
+                    !window.__jobpilotHarness.nodes.get(node).matches(':disabled')""",
+                    [document, node]) and not await self.unanswered(snap, action):
+                entry["settled"] = True
+
+    async def upload_failed(self, identity, emptied=False):
+        """What the page has written beside the input since the file went in, if it refuses it.
+
+        ``emptied``: the page took the file out of the input. Then only its name in a list of
+        files shows that it was kept, and a name inside a sentence may be part of an error.
+        """
+        if identity not in self.upload_lines:
+            return ""
+        name = self.attached_names.get(identity, "")
+        lines = await identity[0].evaluate(
+            f"([node,name]) => {{ const e=window.__jobpilotHarness.nodes.get(node); "
+            f"return [...({_UPLOAD_LINES})(e), ...document.body.innerText.split('\\n')"
+            f".filter(s=>name && s.includes(name))]; }}", [identity[2], name])
+        for line in lines:
+            said = line.replace(name, " ") if name else line
+            if line not in self.upload_lines[identity] and (
+                _UPLOAD_FAILED.search(said) and (emptied or not _AUTOFILL.search(said))
+                or emptied and name and name in line
+                and len(re.findall(r"[^\W\d_]+", _FILE_LIST.sub(" ", said))) > 2
+                and (_NOT.search(said) or not _TOOK_FILE.search(said))
+            ):
+                return line[:200]
+        return ""
+
+    async def complaints(self, readings, named):
+        """Errors the page writes beside its fields, as far as no attribute says them."""
+        found, frames = [], {}
+        for identity, (_, action, covered) in readings.items():
+            if not covered and identity not in named and (
+                action.get("kind") in {"fill", "select"} or action.get("role") in {
+                    "radio", "checkbox", "switch", "combobox"}):
+                frames.setdefault(identity[:2], {})[identity[2]] = _name(action)
+        for (frame, document), names in frames.items():
+            notes = await frame.evaluate(f"""([document,nodes]) =>
+                performance.timeOrigin!==document ? [] : nodes.map(node => {{
+                    const e=window.__jobpilotHarness?.nodes.get(node);
+                    return e?.isConnected ? ({_NOTES})(e) : [];
+                }})""", [document, list(names)])
+            for (node, name), texts in zip(names.items(), notes):
+                before = self.notes.get((frame, document, node))
+                for note in texts:
+                    text = note["text"]
+                    new = before is not None and text not in before
+                    if (note["bad"] or new and (note["red"] or _WRONG_VALUE.search(
+                        _EXAMPLE.sub("", text)
+                    ))) and not (
+                        _good_news(text) or _COUNTER.search(text) or text == name
+                        or _ONLY_REQUIRED.search(text)
+                    ):
+                        _append_once(found, f"{name}: {text[:160]}")
+        return found
+
+    async def what_follows(self, buttons, frames):
+        """Name what still follows this part of the form, or "" on its last part."""
+        sends = any(self.sends(_button(b)) for _, b in buttons if not b["aside"])
+        # The counter and the step bar come first, whatever the button is called.
+        places = [await step_place(frame) for frame in frames]
+        step = next(filter(None, [place.follows(sends) for place in places]), "")
+        # Many bars stand at 75 % on the last of four steps, so that a plain "Send" wins there.
+        if not any(_CLEAR_SEND.search(b["label"]) for _, b in buttons if not b["aside"]):
+            step = step or next((place.progress for place in places if place.progress), "")
+        ahead = [(f, b) for f, b in buttons if not b["aside"] and _goes_on(_button(b))]
+        for frame, button in reversed(ahead):
+            if step or not sends or frame in self.page.frames and another_step_follows(
+                await step_evidence(self.page, {
+                    "frame": self.page.frames.index(frame), "node": button["node"]})):
+                return button["label"]
+        if step or sends or any(b["sends"] and not b["aside"] for _, b in buttons):
+            return step
+        # No button is known to send: the last one below the fields may open another part.
+        unknown = [b for _, b in buttons if b["below"] and not (
+            b["aside"] or b["link"] or b["expands"]) and b["label"] and not any(
+            pattern.search(b["label"]) for pattern in (_NO_STEP, _UPLOAD, _ASIDE, _LATER, _CLOSE))
+            and not about_cookies(_button(b)) and not refuses_tracking(_button(b))]
+        return unknown[-1]["label"] if unknown else ""
+
+    def sends(self, action):
+        """A button that sends the application, judged by its words."""
+        return action.get("role") == "button" and _matches(action, SUBMIT_PATTERN) and (
+            not self.advances(action) and not _matches(action, _LATER))
+
+    async def next_button(self, snap):
+        """The button to press when every field of this part of the form is done."""
+        offered = self.offered(snap)["actions"]
+        found = [a for a in offered if a["kind"] == "click" and a.get("role") in {"button", "link"}
+                 and _goes_on(a) and not about_cookies(a) and not refuses_tracking(a)
+                 and _identity(snap, a) not in self.tried_buttons]
+        exact = [a for a in found if _advance_only(a)] or found
+        # A page with a send button is a last page unless its own step bar says otherwise.
+        if any(a["kind"] == "click" and self.sends(a) for a in offered):
+            exact = [a for a in exact
+                     if another_step_follows(await step_evidence(self.page, a))]
+        return exact[-1] if exact else None
+
+    async def upload_shown(self, identity):
+        """Many sites empty the file input after an upload and show the name of the file."""
+        name = self.attached_names.get(identity)
+        return bool(name) and await identity[0].evaluate("""([name,stem]) => {
+            const text=document.body.innerText;
+            return text.includes(name) || stem.length>7 && text.includes(stem);
+        }""", [name, Path(name).stem[:12]])
 
     async def required_questions(self):
         pending = []
@@ -627,8 +1616,13 @@ class _Run:
             and await self.form_complete(snap)
         )
         try:
-            step = await self.chain.step(offered, goal, self.facts, self.history, image,
-                                         skipped=frozenset(self.skipped), final=final)
+            provider = getattr(self.chain, "position", None)
+            started = time.monotonic()
+            with self.off_clock():
+                step = await self.chain.step(offered, goal, self.facts, self.history, image,
+                                             skipped=frozenset(self.skipped), final=final)
+            changed = provider != getattr(self.chain, "position", None)
+            self.charge(step.latency_ms / 1000 if changed else time.monotonic() - started)
         except CallLimit as exc:
             raise HarnessStuck(str(exc)) from exc
         except FormModelError as exc:
@@ -663,6 +1657,62 @@ class _Run:
     async def require_fresh(self, snap, action=None):
         if not await fresh(self.page, snap, action):
             raise StalePage("Page changed since the decision. Observe again.")
+
+    def note_arrival(self):
+        if self.arrival_host is not None and site_host(self.page.url) != self.arrival_host:
+            if self.arrived:
+                self.arrived(self.page.url)
+            self.arrival_host = None
+
+    async def before_read(self):
+        self.note_arrival()
+        if self.paused_step == self.result.steps:
+            return
+        key = self.page.url, None
+        try:
+            key = self.page.url, await self.page.evaluate("performance.timeOrigin")
+        except PlaywrightError:
+            pass  # The page is changing now.
+        if self.pause:
+            with self.off_clock():
+                await asyncio.sleep(max(0, self.pause(self.advance_pause or key != self.last_page)))
+        self.paused_step, self.last_page = self.result.steps, key
+        self.advance_pause = False
+        self.note_arrival()
+
+    async def cookie_refusal(self, snap, action):
+        """The control of the same banner that refuses, or only closes, instead of accepting."""
+        if not about_cookies(action) or not _COOKIE_ACCEPT.search(action["full_label"]):
+            return None
+        node = await snap['_frame_refs'][action['frame']].evaluate(r"""node => {
+            const c=window.__jobpilotHarness, e=c.nodes.get(node);
+            const rank=text=>{
+                if(/reject|refuse|decline|refuser|rejeter|ablehnen/i.test(text)) return 0;
+                if(new RegExp('only necessary|necessary only|essential only|'+
+                    'uniquement.*nécess|seulement.*nécess|nur.*notwendig|nur.*erforderlich', 'i')
+                    .test(text)) return 1;
+                if(/without accepting|sans accepter|ohne.*akzept/i.test(text)) return 2;
+                if(/^(close|dismiss|fermer|schließen|schliessen|×|✕|x)$/i
+                    .test(text.trim())) return 3;
+                return 9;
+            };
+            const label=a=>c.guard(a)?.[2]||a.innerText, found=new Set();
+            let named=false;  // once the banner's own text is reached, "Close" further out is not its
+            for(let p=e.parentElement;p && !p.matches('body,html');p=p.parentElement) {
+                if(p.querySelector('input:not([type=hidden]):not([type=button])'+
+                    ':not([type=submit]),textarea,select,[role=combobox]')) break;
+                for(const a of p.querySelectorAll('button,a[href],input[type=button],[role=button]'))
+                    if(c.usable(a) && !a.matches(':disabled') && rank(label(a))<(named ? 3 : 9))
+                        found.add(a);
+                if(p.matches('dialog,[role=dialog],[role=alertdialog]')) break;
+                named ||= /cookie|traceur/i.test(p.innerText.replace(e.innerText,''));
+            }
+            const best=[...found].sort((a,b)=>rank(label(a))-rank(label(b)))[0];
+            return best ? c.ids.get(best) : null;
+        }""", action['node'])
+        return next((a for a in snap['actions'] if a['kind'] == 'click' and a.get('node') == node
+                     and a['frame'] == action['frame'] and not a.get('submits')
+                     and not _matches(a, SUBMIT_PATTERN)), None)
 
     def filechooser(self, chooser):
         self.choosers.append(
@@ -724,8 +1774,17 @@ class _Run:
                 self.account_flow.application_started = True
             self.allow_input(snap["_frame_refs"][candidate["frame"]])
             await self.note_input(snap, candidate)
+            if self.chain and self.before_upload is None:
+                self.before_upload = await self.before_press(
+                    place=await step_place(self.page.main_frame))
+            self.upload_lines[_identity(snap, candidate)] = await (
+                snap["_frame_refs"][candidate["frame"]].evaluate(
+                    f"node => ({_UPLOAD_LINES})(window.__jobpilotHarness.nodes.get(node))",
+                    candidate["node"]))
             await attach(self.page, snap, candidate, self.documents[kind])
+            self.uploaded_at = time.monotonic()
             self.attached.add(_identity(snap, candidate))
+            self.attached_names[_identity(snap, candidate)] = self.documents[kind].name
             _append_once(self.result.uploads, kind)
             await self.stop_if_sent()
             self.result.steps += 1
@@ -735,23 +1794,46 @@ class _Run:
             changed = True
             snap = await self.observation()
 
+    def charge(self, seconds):
+        """Count the useful part of a model call; a provider that failed costs no work time."""
+        self.off_seconds -= seconds
+        if self.timeout is not None and self.timeout.when() is not None:
+            deadline = self.timeout.when() - seconds
+            self.timeout.reschedule(deadline)
+            if deadline <= asyncio.get_running_loop().time():
+                raise HarnessStuck("Harness work time limit reached")
+
+    @contextmanager
+    def off_clock(self):
+        outer = self.off_depth == 0
+        self.off_depth += 1
+        if outer:
+            started = time.monotonic()
+            deadline = self.timeout.when() if self.timeout is not None else None
+            remaining = (deadline - asyncio.get_running_loop().time()
+                         if deadline is not None else None)
+            if self.timeout is not None:
+                self.timeout.reschedule(None)
+        try:
+            yield
+        finally:
+            self.off_depth -= 1
+            if outer:
+                self.off_seconds += time.monotonic() - started
+                if self.timeout is not None and not self.timeout.expired():
+                    self.timeout.reschedule(asyncio.get_running_loop().time() + remaining
+                                            if remaining is not None else None)
+
     @contextmanager
     def owner_time(self):
-        loop = asyncio.get_running_loop()
-        deadline = self.timeout.when() if self.timeout is not None else None
-        remaining = deadline - loop.time() if deadline is not None else None
-        if self.timeout is not None:
-            self.timeout.reschedule(None)
-        try:
-            with owner_answers(self.page):  # dialogs such as "Send?" are the owner's
-                yield
-        finally:
-            if self.timeout is not None:
-                self.timeout.reschedule(loop.time() + remaining if remaining is not None else None)
+        with self.off_clock(), owner_answers(self.page):
+            yield
 
     async def handoff(self, kind, note=""):
         self.entered = None
         baseline = self.handoff_key(await self.observation()) if self.chain else None
+        challenge = kind == "captcha" and await captcha_open(self.page)
+        closed = 0
         host = self.account_flow.clean(site_host(self.account_flow.login_url or self.page.url))
         if kind == "login_wall":
             self.result.login_host = host
@@ -759,7 +1841,7 @@ class _Run:
         try:
             with self.owner_time():
                 async with asyncio.timeout(HANDOFF_TIMEOUT_S):
-                    if kind == "captcha" and await check_and_handle_captcha(
+                    if kind == "captcha" and not self.chain and await check_and_handle_captcha(
                         self.page, job_id=self.job_id, cancel_event=self.cancel_event
                     ):
                         return
@@ -785,7 +1867,9 @@ class _Run:
                                 continue
                             if await self.account_flow.detect(self.page) is not None:
                                 continue
-                            if self.handoff_key(snap) != baseline:
+                            if challenge:
+                                closed = 0 if await captcha_open(self.page) else closed + 1
+                            if self.handoff_key(snap) != baseline or closed >= 2:
                                 self.result.login_host = self.result.login_note = ""
                                 return
                             continue
@@ -797,6 +1881,8 @@ class _Run:
                             self.result.login_host = self.result.login_note = ""
                             return
         except TimeoutError as exc:
+            if kind == "captcha":
+                self.result.waiting_for = "captcha"
             raise HarnessBlocked("Owner hand-off timed out") from exc
 
     async def page_baseline(self, action):
@@ -822,13 +1908,102 @@ class _Run:
                 return False
             await asyncio.sleep(_ADVANCE_POLL_S)
 
-    async def owner_advance(self, snap, action, baseline=None):
+    async def before_press(self, texts=None, place=None, proven=False):
+        """The page before a press that may send, so that a later page can settle the doubt."""
+        if texts is None:
+            texts = {frame: (frame.url, await verification.page_text(frame))
+                     for frame in self.page.frames}
+        return _Press(texts, await field_keys(self.page), place, proven)
+
+    async def sent_by_upload(self):
+        """Mark the run when the page thanks, or drops the whole form, after a file went in.
+
+        A script can send the form with the file and leaves no submit event behind.
+        """
+        before = self.before_upload
+        if before is None or self.in_doubt():
+            return
+        fields = {key for key in before.fields if json.loads(key)[0] != "file"}
+        sent = bool(fields) and not fields & await field_keys(self.page)
+        for frame in self.page.frames:
+            _, old = before.texts.get(frame, ("", ""))
+            text = await verification.page_text(frame) or ""
+            sent |= any(
+                len(line) <= 120 and line not in (old or "") and _FINISHED.search(line)
+                and (_APPLICATION.search(line) or not re.search(r"\bcv\b|résumé|resume|lebenslauf|"
+                                                                r"files?\b|fichier|datei", line, re.I))
+                and not any(name in line for name in self.attached_names.values())
+                for line in text.splitlines())
+        if sent:
+            self.result.maybe_sent = True
+            self.press, self.before_upload = before, None
+
+    async def settle_press(self, snap):
+        """Drop the doubt when the page shows that the last press sent nothing.
+
+        A moved step bar alone may be the recruitment process, and a new field alone may be on
+        a thank-you page. After a step two signs are needed: the bar and a new field, or, when
+        the bar had proved the button harmless, a button that sends and one of the two. A button
+        that names the application is such a sign too: nobody sends it twice.
+        """
+        press = self.press
+        if press is None or self.account is not None:
+            return
+        for frame in self.page.frames:
+            url, text = press.texts.get(frame, (snap["url"], None))
+            check = await verification.verify_page(frame, before_url=url, before_text=text)
+            if check.outcome == "confirmed":
+                self.press = None
+                return
+            if any(len(line) <= 120 and line not in (text or "") and _FINISHED.search(line)
+                   for line in (await verification.page_text(frame) or "").splitlines()):
+                return
+        more = bool(await field_keys(self.page) - press.fields)
+        if press.place is None:
+            settled = more or bool(press.link_from) and (
+                self.page.url.split("#")[0] != press.link_from.split("#")[0])
+        else:
+            places = [await step_place(frame) for frame in self.page.frames]
+            moved = any(moved_on(press.place, place) for place in places)
+            sends = [a["label"] for a in snap["actions"] if a["kind"] == "click"
+                     and self.sends(a) and not _SURVEY.search(a["label"])]
+            # On a last step without a button that sends, there is nothing left to send.
+            settled = (sends or not any(place.last() for place in places)) and more + moved + bool(
+                sends and (press.proven or any(map(_APPLICATION.search, sends)))) >= 2
+        if settled:
+            self.press = None
+            self.result.clicked_submit = self.result.maybe_sent = False
+
+    def own_fields(self):
+        """The fields of the application form that the last ready check still found."""
+        answered = {*self.read_back, *self.attached, *self.answer_nodes.values(), *(
+            _identity(snap, action) for snap, action, _ in self.questions.values())}
+        own = [a for identity, (_, a, _) in self.ready_fields.items() if identity in answered]
+        if len(own) == 1 and re.search(r"mail|newsletter", _name(own[0]), re.I):
+            return []  # The newsletter of a thank-you page.
+        return own
+
+    async def empty_required(self, snap):
+        """Whether a required field of this step, which JobPilot could fill, is still empty."""
+        for action in snap["actions"]:
+            if action.get("required") and action.get("node") is not None and (
+                self.question_key(snap, action) not in self.questions
+            ) and (action["kind"] in {"fill", "select"} or action.get("role") == "radio") and (
+                action.get("role") != "combobox" and "expanded" not in action
+            ) and await self.unanswered(snap, action):
+                return True
+        return False
+
+    async def owner_advance(self, snap, action, baseline=None, again=False):
         """Wait for the owner's press: "confirmed", "changed", or anything else at the limit.
 
         A press can send the application without any visible change, so the evidence stays
         set in every case: the runner must never fill the same form again.
         """
+        doubted = self.in_doubt()
+        self.before_upload = None
         self.result.clicked_submit = True
+        self.result.report = None  # Of an earlier check.
         self.entered = None
         identity = _identity(snap, action)
         with self.owner_time():
@@ -854,12 +2029,19 @@ class _Run:
                 async with asyncio.timeout(HANDOFF_TIMEOUT_S) as timeout:
                     watch, before = baseline or await self.page_baseline(action)
                     initialized = True
+                    if not doubted:
+                        self.press = await self.before_press(before, watch[2])
                     await self.watch_press(action)
                     if self.notify is not None:
                         label = self.account_flow.clean(action["label"])
                         host = self.account_flow.clean(site_host(self.page.url))
                         await self.notify(
                             "advance",
+                            f'JobPilot pressed "{label}" on {host} and the page did not react. '
+                            "Look at the open tab before you press it again" if baseline else
+                            f'JobPilot pressed "{label}" on {host} and the step did not change. '
+                            "Look at the open tab before you press it again; JobPilot continues "
+                            "after it" if again else
                             ("Answer the open questions, then press" if self.blocking else "Press")
                             + f' "{label}" on {host} in the open tab; '
                             'JobPilot continues after it',
@@ -868,6 +2050,9 @@ class _Run:
                         outcome = await poll()
                         if outcome in {"confirmed", "changed"}:
                             if outcome == "changed":
+                                self.paused_step = -1
+                                self.advance_pause = True
+                                self.passed.update(self.read_back)
                                 for question in self.blocking:
                                     question["settled"] = True
                             return outcome
@@ -881,7 +2066,9 @@ class _Run:
                     async with asyncio.timeout(_LAST_READ_S):
                         outcome = await poll()
                         if outcome == "unchanged":
-                            self.result.owner_pressed = await self.was_pressed()
+                            # JobPilot's own press counts too: it may have sent the form.
+                            self.result.owner_pressed = (
+                                baseline is not None or await self.was_pressed())
                             current = await self.observation()
                             self.result.submit_action = next(
                                 (a for a in current["actions"] if a["kind"] == "click"
@@ -931,9 +2118,10 @@ class _Run:
         except PlaywrightError:
             return True
 
-    def form_context(self, snap, decision):
+    def form_context(self, snap, decision=None):
+        """Whether this is an application form; without a decision, by its fields alone."""
         return bool(
-            (decision.page_kind == "application_form" and decision.page_kind_p >= 0.5)
+            (decision and decision.page_kind == "application_form" and decision.page_kind_p >= 0.5)
             or self.result.typed
             or self.result.uploads
             or self.chose_field
@@ -988,11 +2176,12 @@ class _Run:
             return False
         if await act(self.page, snap, scroll) is False:
             return False
+        self.paused_step = -1
         self.completion_scrolls += 1
         return True
 
     def advances(self, action):
-        return self.account is None and (
+        return self.account is None and not refuses_tracking(action) and (
             any(ADVANCE_PATTERN.fullmatch(label) for label in _click_labels(action))
             or action.get("role") not in _CHOICE_ROLES | {"option", "menuitemradio", "combobox"}
             and _matches(action, _ADVANCE_WORD)
@@ -1011,10 +2200,25 @@ class _Run:
             # The older decision path opens forms with such buttons; it ends as "needs
             # verification" when no form follows.
             return bool(action.get("submit_type"))
-        if not (action.get("submits") or _matches(action, SUBMIT_PATTERN)
-                or _matches(action, _INTEREST)):
-            return False
-        return not action.get("opens_page")
+        # No list of words for "send my profile" is complete, so every other button is the
+        # owner's. Closing a box is harmless.
+        return not (action.get("opens_page") or not action.get("submits") and all(
+            _CLOSE.fullmatch(label) for label in _click_labels(action) if label))
+
+    def text_around(self, snap, index):
+        """The text of a frame and of the pages it stands in."""
+        texts, frame = [], snap["_frame_refs"][index]
+        while frame is not None:
+            state = snap["frames"][snap["_frame_refs"].index(frame)] if (
+                frame in snap["_frame_refs"]) else None
+            texts.append((state or {}).get("text", ""))
+            frame = frame.parent_frame
+        return "\n".join(texts)
+
+    def opens_form(self, action):
+        """A link of a posting that says "Postuler" opens the form, as "Apply" does."""
+        return bool(self.chain and self.account is None and action.get("opens_page")
+                    and _matches(action, _APPLY))
 
     async def click_stop(self, snap, decision):
         action = decision.action
@@ -1038,9 +2242,18 @@ class _Run:
                 return None
         elif sends_by_assent(action):
             return "submit_point"
+        elif refuses_tracking(action):
+            return None
+        if (about_cookies(action) and not action.get('submits')
+            and not _matches(action, SUBMIT_PATTERN) and _COOKIE_ACCEPT.search(label)):
+            return None  # "Accept and continue" of a banner moves no form on.
         on_form = self.form_context(snap, decision)
+        if self.chain and self.account is None and not on_form and not action.get("submits") and (
+            _READ_MORE.fullmatch(label)
+        ):
+            return "skip"
         identity = _identity(snap, action)
-        strict = _matches(action, _STRICT_SUBMIT)
+        strict = _matches(action, _STRICT_SUBMIT) and (on_form or not self.opens_form(action))
         if on_form and not _advance_only(action):
             # Broad application verbs cannot hide behind an additional strict word
             # ("Apply and confirm"). Strict-only field names use the identity below.
@@ -1069,11 +2282,16 @@ class _Run:
         ):
             return "submit_point"
         if self.account is None and (advance or self.advances(action)) and declares_by_pressing(
-            action, snap["frames"][action["frame"]]["text"]
+            action, self.text_around(snap, action["frame"])
         ):
             return "submit_point"  # The agreement is the owner's: he presses, JobPilot goes on.
         if not on_form:
-            return "submit_point" if self.may_send_profile(action) else None
+            if not self.may_send_profile(action):
+                return None
+            # "Share" or "All jobs" that only runs a script is not worth the owner's time.
+            aside = self.chain and action.get("role") == "link" and not action.get("submits") and (
+                not _matches(action, _INTEREST) and not _matches(action, _STORED_PROFILE))
+            return "skip" if aside else "submit_point"
         if self.chain and not action.get("submits") and not self.advances(action) and (
             "nearby" in action and "expanded" in action or _answers(action)
         ):
@@ -1106,6 +2324,10 @@ class _Run:
             ):
                 return "submit_point"
             return None
+        if self.chain and self.account is None and _goes_on(action):
+            # "Save and next", "Next: Experience".
+            return None if another_step_follows(
+                await step_evidence(self.page, action)) else "submit_point"
         # Default-deny: an unknown control on a form is never clicked. While fields remain it
         # is skipped (live Greenhouse: "Enter manually" ended the run with half the form empty).
         return "skip"
@@ -1117,10 +2339,43 @@ class _Run:
             ) for a in snap["actions"]
         ))
 
-    def ready(self, snap, decision):
-        self.result.form_gone = not self.shows_form(snap)
-        self.result.stop = "ready"
-        self.result.submit_action = self.submit_for_done(snap, decision)
+    async def finish(self, snap, decision, stop="ready", action=None):
+        """The result for the owner, or None when the run goes on."""
+        if self.chain and stop == "ready" and await self.next_button(snap) is not None and (
+                not await self.empty_required(snap)):
+            self.going_on = True
+            return None
+        submit = action or self.submit_for_done(snap, decision)
+        identity = _identity(snap, submit) if submit else None
+        self.result.report = None
+        report = await check_ready(self)
+        current = await self.observation()
+        if current['fingerprint'] != self.ready_snapshot['fingerprint']:
+            raise StalePage('The page changed after the ready check')
+        self.result.report = report
+        self.result.form_gone = not self.shows_form(current) or bool(
+            self.chain and self.in_doubt() and not self.own_fields())
+        self.result.submit_action = next((a for a in current['actions'] if a['kind'] == 'click'
+                                         and _identity(current, a) == identity), None)
+        problems = frozenset(self.problems)
+        if self.chain and not report.ready and problems and problems != self.last_problems:
+            self.last_problems = problems
+            for identity in problems:
+                self.excluded.discard(identity)
+                self.skipped_clicks.discard(identity)
+            frame, document, node = self.problems[0]
+            await frame.evaluate("""([document,node]) => {
+                if(performance.timeOrigin!==document) return;
+                window.__jobpilotHarness?.nodes.get(node)?.scrollIntoView({block:'center'});
+            }""", [document, node])
+            named = [f"{word}: {', '.join(labels)}" for word, labels in (
+                ("still empty", report.missing), ("not valid", report.invalid),
+                ("changed after filling", report.not_read_back)) if labels]
+            self.history.append(dict(kind='check', action='Not finished. ' + '; '.join(named),
+                                     skipped=True, page_changed=None))
+            return None
+        self.result.stop = ('needs_owner'
+                            if self.chain and not report.ready and stop == 'ready' else stop)
         return self.result
 
     def submit_for_done(self, snap, decision):
@@ -1148,7 +2403,8 @@ class _Run:
         frame_text = self.account_flow.clean(snap["frames"][action["frame"]]["text"])
         label = self.account_flow.clean(action["label"])
         start = max(0, frame_text.find(label) - 500)
-        value = await self.writer(
+        started, failed = time.monotonic(), self.writer_failed_seconds()
+        field_data = (
             {
                 "label": label,
                 "page_text": frame_text[start : start + 1500],
@@ -1158,6 +2414,9 @@ class _Run:
                 "profile": {key: value for key, (_, value) in self.slots.items() if value},
             }
         )
+        with self.off_clock():
+            value = await self.writer(field_data)
+        self.charge(time.monotonic() - started - (self.writer_failed_seconds() - failed))
         value = (value or "").strip()[:1200]
         return value
 
@@ -1197,6 +2456,7 @@ class _Run:
                 "value": value,
                 "source": source,
             }
+            self.remember(snap, action, value)
             await self.stop_if_sent()
             if step is not None:
                 frame = snap["_frame_refs"][action["frame"]]
@@ -1207,6 +2467,7 @@ class _Run:
                 )
                 if not _kept(value, accepted):
                     self.result.typed.pop(f"{action['frame']}:{action['node']}", None)
+                    self.filled_fields.discard(self.answer_key(snap, action))
                     await self.leave_question(snap, action)
                     return value, False
                 await self.record_answer(snap, action, step, value)
@@ -1222,6 +2483,7 @@ class _Run:
         while True:
             self.check_limits()
             try:
+                await self.before_read()
                 await self.stop_if_sent()  # Some scripts send a moment after the input.
                 if self.result.uploads:
                     self.account_flow.application_started = True
@@ -1242,6 +2504,8 @@ class _Run:
                     previous = None
                     continue
                 snap = await self.observation()
+                await self.sent_by_upload()
+                await self.settle_press(snap)
                 if self.account is None:
                     await self.account_flow.observe_application(snap)
                 # A site's job search box is never part of the application (live: FANUC's
@@ -1286,7 +2550,12 @@ class _Run:
                                 unchanged = 0
                                 continue
                             await self.require_fresh(snap)
-                            return self.ready(snap, last_decision)
+                            finished = await self.finish(snap, last_decision)
+                            if finished is not None:
+                                return finished
+                            stale = unchanged = 0
+                            previous = None
+                            continue
                         if unchanged >= 3:
                             raise HarnessStuck("Three unchanged steps made no progress")
                 if self.account_flow.google_failed:
@@ -1298,7 +2567,7 @@ class _Run:
                         snap = await self.observation()
                         stale = unchanged = 0
                 offered, image = self.offered(snap), None
-                if self.chain:
+                if self.chain and not self.going_on:
                     snap, offered, image = await self.picture(snap)
                 decision_goal = self.goal
                 if self.account:
@@ -1311,7 +2580,9 @@ class _Run:
                         "After leaving this account form, resume the application goal: " + self.goal
                     )
                 step = None
-                if self.chain:
+                if self.going_on and self.account is None and last_decision is not None:
+                    decision = replace(last_decision, operation="DONE", action=None)
+                elif self.chain:
                     decision, step = await self.model_decision(snap, offered, decision_goal, image)
                 else:
                     decision = await decide(self.client, offered, decision_goal, self.history)
@@ -1337,7 +2608,8 @@ class _Run:
                     fillable = bool(fields)
                     login = login and (bool(snap["private_boxes"]) or len(fields) < 2)
                     received = received and not fields and not self.sending(snap)
-                if (login or decision.page_kind == "captcha" and not fillable
+                if (login or decision.page_kind == "captcha"
+                    and (not fillable or await captcha_open(self.page))
                     ) and decision.page_kind_p >= 0.6:
                     await self.handoff(decision.page_kind)
                     stale, unchanged = 0, 0
@@ -1357,20 +2629,34 @@ class _Run:
                         raise HarnessBlocked("DONE outside an application form")
                     if await self.scroll_for_more(snap):
                         continue
-                    advances = [a for a in offered["actions"]
-                                if a["kind"] == "click" and _advance_only(a)]
-                    if not self.chain or len(advances) != 1:
-                        return self.ready(snap, decision)
-                    action = advances[0]
+                    self.going_on = False
+                    # What is empty here cannot be seen any more after the next step.
+                    advance = await self.next_button(snap) if self.chain and (
+                        not await self.empty_required(snap)) else None
+                    if advance is None:
+                        finished = await self.finish(snap, decision)
+                        if finished is not None:
+                            return finished
+                        stale = unchanged = 0
+                        previous = None
+                        continue
+                    action = advance
+                    self.tried_buttons.add(_identity(snap, action))
                     decision = replace(decision, operation="CLICK", action=action)
                 if (
+                    # A form model says WAIT while a page loads, never to finish.
                     not self.chain and decision.operation == "WAIT" and not self.account
                     and on_form and await self.form_complete(snap)
                 ):
                     if await self.scroll_for_more(snap):
                         continue
                     await self.require_fresh(snap)
-                    return self.ready(snap, decision)
+                    finished = await self.finish(snap, decision)
+                    if finished is not None:
+                        return finished
+                    stale = unchanged = 0
+                    previous = None
+                    continue
                 if decision.operation == "BLOCKED":
                     raise HarnessBlocked("The decision model cannot progress")
                 if action is None or action not in offered["actions"]:
@@ -1382,6 +2668,10 @@ class _Run:
                 text = None
                 skipped = ineffective = False
                 if decision.operation == "CLICK":
+                    refusal = await self.cookie_refusal(snap, action)
+                    if refusal is not None:
+                        action = refusal
+                        decision = replace(decision, action=action)
                     # Recheck isolation immediately before relaxing the click guard.
                     self.account = (
                         await self.account_flow.detect(self.page)
@@ -1396,7 +2686,8 @@ class _Run:
                         self.account = None
                     if self.account is None and (
                         _owner_control(action) if self.chain
-                        else action.get("role") in {"checkbox", "switch"} and owner_only(" ".join((
+                        else ticks_all(action) or action.get("role") in {"checkbox", "switch"}
+                        and owner_only(" ".join((
                             _question(action), action.get("full_label", ""),
                             action.get("full_nearby", ""),
                         )))
@@ -1405,6 +2696,7 @@ class _Run:
                         previous = None
                         continue
                     stop = (
+                        None if refusal is not None else
                         "skip" if self.account and await opt_in_click(snap, action)
                         else await self.click_stop(snap, decision)
                     )
@@ -1416,29 +2708,68 @@ class _Run:
                         await self.ask_owner(snap, action)
                         previous = None
                         continue
+                    if (
+                        self.chain and self.account is None and refusal is None
+                        and self.advances(action) and await self.empty_required(snap)
+                    ):
+                        finished = await self.finish(snap, decision)
+                        if finished is not None:
+                            return finished
+                        stale = unchanged = 0
+                        previous = None
+                        continue
                     self.blocking = await self.required_questions() if (
-                        self.chain and self.advances(action)
+                        self.chain and self.advances(action) and refusal is None
                     ) else []
                     if self.blocking:
                         stop = "submit_point"
+                    again = bool(
+                        stop is None and self.advances(action) and refusal is None
+                        and self.account is None and self.pressed_at is not None
+                        and not moved_on(self.pressed_at, await step_place(
+                            snap["_frame_refs"][action["frame"]], action["node"]))
+                    )
+                    if again:
+                        stop = "submit_point"  # Pressed here before: the step did not move on.
                     if stop == "skip":
                         if (
-                            not self.account and await self.form_complete(snap)
+                            not self.account and (on_form or not self.chain)
+                            and await self.form_complete(snap)
                             and not await self.scroll_for_more(snap)
                         ):
                             await self.require_fresh(snap, action)
-                            return self.ready(snap, decision)
-                        self.skipped_clicks.add(_identity(snap, action))
-                        stop, skipped = None, True
+                            if not self.chain or action.get("role") != "button" or (
+                                self.form_context(snap) or _READ_MORE.fullmatch(action["label"])
+                            ):
+                                finished = await self.finish(snap, decision)
+                                if finished is not None:
+                                    return finished
+                                stale = unchanged = 0
+                                previous = None
+                                continue
+                            stop = "submit_point"  # No form here: the button may open or send one.
+                        else:
+                            self.skipped_clicks.add(_identity(snap, action))
+                            stop, skipped = None, True
                     if stop:
                         await self.require_fresh(snap, action)
                         if stop == "ready":
-                            return self.ready(snap, decision)
+                            finished = await self.finish(snap, decision)
+                            if finished is not None:
+                                return finished
+                            stale = unchanged = 0
+                            previous = None
+                            continue
                         self.result.stop, self.result.submit_action = stop, action
-                        # Without a submit word, the stop is an advance button without proof.
-                        if stop == "submit_point" and not _matches(action, _STRICT_SUBMIT):
-                            outcome = await self.owner_advance(snap, action)
+                        # Without a submit word, the stop is an advance button without proof; on a
+                        # page without a form, "Postuler" opens one or sends a stored profile.
+                        final = _matches(action, _STRICT_SUBMIT) and not (
+                            self.chain and self.account is None and not self.form_context(snap))
+                        if stop == "submit_point" and not final:
+                            outcome = await self.owner_advance(
+                                snap, action, **({"again": True} if again else {}))
                             if outcome == "changed":
+                                self.tried_buttons.clear()
                                 self.result.stop, self.result.submit_action = "ready", None
                                 self.history.append({
                                     "action": action["label"], "kind": "click", "text": None,
@@ -1449,6 +2780,13 @@ class _Run:
                                 continue
                             if outcome == "confirmed":
                                 self.result.stop = "already_received"
+                        if stop == "submit_point" and final:
+                            finished = await self.finish(snap, decision, stop, action)
+                            if finished is None:
+                                stale = unchanged = 0
+                                previous = None
+                                continue
+                            return finished
                         return self.result
                     kind = _document(action, self.documents, default=True)
                     if skipped:
@@ -1465,9 +2803,20 @@ class _Run:
                             self.allow_input(snap["_frame_refs"][action["frame"]])
                         # Input may succeed even when navigation/settling raises.
                         self.result.clicked += 1
+                        doubted = self.in_doubt()
+                        advancing = self.advances(action) and refusal is None
+                        cookies = refusal is not None or about_cookies(action) or (
+                            self.account is None and refuses_tracking(action))
+                        # Until a form appears, a press on a page without one may have sent
+                        # something, whatever the button is called.
+                        blind = self.account is None and not on_form and not cookies
                         # Preserve evidence for the runner's no-fallback-after-submit rule.
-                        if action.get("submits"):
+                        if action.get("submits") and not (self.chain and cookies) or (
+                            self.chain and self.account is None and advancing
+                        ):
                             self.result.clicked_submit = True
+                        elif self.chain and blind:
+                            self.result.maybe_sent = True
                         if action.get("role") in _CHOICE_ROLES or self.chain and _answers(action):
                             self.chose_field = True
                         chosen = None
@@ -1486,8 +2835,27 @@ class _Run:
                                 f"{question}: {action['label']}" if question else action["label"]
                             )
                         self.chooser_document = kind
-                        advancing = self.advances(action)
+                        self.advance_pause = advancing
+                        if (not self.result.typed and not self.result.uploads
+                            and not self.chose_field
+                            and not on_form and action.get('opens_page')
+                            and (_matches(action, SUBMIT_PATTERN) or _matches(action, _INTEREST))):
+                            self.arrival_host = site_host(self.page.url)
+                        else:
+                            self.arrival_host = None
                         baseline = await self.page_baseline(action) if advancing else None
+                        if advancing:
+                            self.before_upload = None  # From here on the fields may change.
+                            self.pressed_at = await step_place(
+                                snap["_frame_refs"][action["frame"]], action["node"])
+                        stepping = advancing and self.account is None
+                        if self.chain and self.in_doubt() and not doubted and (
+                            stepping or blind or self.account is not None
+                        ):
+                            self.press = await self.before_press(
+                                place=self.pressed_at if stepping else None, proven=True)
+                            if blind and action.get("opens_page"):
+                                self.press.link_from = self.page.url
                         self.entered = None
                         if chosen or _answers(action) or _UPLOAD.search(action["full_label"]):
                             await self.note_input(snap, action)
@@ -1517,6 +2885,7 @@ class _Run:
                             chosen = _option_text(action)
                         elif chosen:
                             self.result.chosen.append(chosen)
+                            self.remember(snap, action, _option_text(action))
                         if chosen:
                             if await self.left_page(snap, action):
                                 # A script behind the choice may have sent the form.
@@ -1539,11 +2908,15 @@ class _Run:
                                     self.result.submit_action or action
                                 )
                                 return self.result
+                            self.tried_buttons.clear()
                             self.result.submit_action = None
                             self.history[-1]["page_changed"] = True
                             previous = None
                             stale = unchanged = 0
                             continue
+                        if advancing:
+                            self.passed.update(self.read_back)
+                            self.tried_buttons.clear()
                         if action.get("role") in {"checkbox", "switch"}:
                             self.clicked_toggles.add(_identity(snap, action))
                 elif decision.operation == "TYPE_TEXT":
@@ -1563,7 +2936,12 @@ class _Run:
                                 await self.ask_owner(snap, action)
                                 previous = None
                                 continue
-                            return self.ready(snap, decision)
+                            finished = await self.finish(snap, decision)
+                            if finished is not None:
+                                return finished
+                            stale = unchanged = 0
+                            previous = None
+                            continue
                         self.allow_input(snap["_frame_refs"][action["frame"]])
                         if await self.account_flow.detect(self.page) is None:
                             self.account_flow.application_started = True
@@ -1578,6 +2956,8 @@ class _Run:
                     elif choosing:
                         await self.leave_question(snap, action)
                     if action["kind"] == "select":
+                        if not self.chain:
+                            self.remember(snap, action, _option_text(action))
                         await self.stop_if_sent()
                 self.result.steps += 1
                 self.history.append(
@@ -1628,6 +3008,9 @@ async def run_harness(
     may_type: Callable[[str], bool] = lambda url: True,
     work_seconds: float | None = None,
     known: Callable[[str, list, Fact, str], Awaitable[bool]] | None = None,
+    pause: Callable[[bool], float] | None = None,
+    arrived: Callable[[str], None] | None = None,
+    writer_failed_seconds: Callable[[], float] = lambda: 0,
 ) -> HarnessResult:
     """Consume and close the decision client; leave the caller's page and context open.
 
@@ -1652,6 +3035,9 @@ async def run_harness(
         facts=facts,
         may_type=may_type,
         known=known,
+        pause=pause,
+        arrived=arrived,
+        writer_failed_seconds=writer_failed_seconds,
     )
     tasks = []
 
@@ -1703,5 +3089,11 @@ async def run_harness(
             raise HarnessBlocked(safe, result=run.result) from None
         raise HarnessBlocked(safe, result=run.result) from exc
     finally:
+        run.result.work_seconds = max(0, time.monotonic() - run.started_at - run.off_seconds)
+        if run.result.report is not None:
+            report = run.result.report
+            run.result.report = replace(report, missing=account_flow.clean(report.missing),
+                                        invalid=account_flow.clean(report.invalid),
+                                        not_read_back=account_flow.clean(report.not_read_back))
         for item in fields(run.result):
             setattr(run.result, item.name, account_flow.clean(getattr(run.result, item.name)))

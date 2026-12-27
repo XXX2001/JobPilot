@@ -1,6 +1,7 @@
 """Harness integration, with local Chromium pages and no model/network calls."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -31,6 +32,12 @@ pytestmark = pytest.mark.asyncio(loop_scope="module")
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
+    @asynccontextmanager
+    async def awake(reason):
+        yield
+
+    monkeypatch.setattr(runner, "stay_awake", awake)
+    monkeypatch.setattr(runner, "human_pause", lambda changed: 0)
     monkeypatch.setattr("backend.llm.factory.make_llm_client", Mock(return_value=AsyncMock()))
     monkeypatch.setattr(runner, "make_llm_client", Mock(return_value=AsyncMock()))
     monkeypatch.setattr("backend.api.ws.manager.broadcast", AsyncMock())
@@ -61,6 +68,9 @@ async def browser():
 
 @pytest_asyncio.fixture(loop_scope="module")
 async def tab(browser, monkeypatch):
+    policy = runner.may_type_here
+    monkeypatch.setattr(runner, "may_type_here", lambda url, **kwargs:
+                        url.startswith("file:") or policy(url, **kwargs))
     context = await browser.new_context()
     page = await context.new_page()
     await context.route("http://**/*", lambda route: route.abort())
@@ -671,11 +681,11 @@ async def test_cross_origin_review_fields_are_read_only(monkeypatch, tab):
     host = (
         (FIXTURES / "iframe_host.html")
         .read_text()
-        .replace('src="iframe_form.html"', 'src="https://embedded.invalid/iframe_form.html"')
+        .replace('src="iframe_form.html"', 'src="https://example.lever.co/iframe_form.html"')
     )
     await tab.page.route(URL, lambda route: route.fulfill(body=host, content_type="text/html"))
     await tab.page.route(
-        "https://embedded.invalid/iframe_form.html",
+        "https://example.lever.co/iframe_form.html",
         lambda route: route.fulfill(
             body=(FIXTURES / "iframe_form.html").read_text(), content_type="text/html"
         ),
@@ -943,7 +953,8 @@ def test_unwrap_linkedin_redirect(href, expected):
     assert runner.unwrap_linkedin_redirect(href) == expected
 
 
-async def test_linkedin_offsite_apply_opens_company_page(browser):
+async def test_linkedin_offsite_apply_opens_company_page(browser, monkeypatch):
+    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", ("linkedin",))
     context = await browser.new_context()
     page = await context.new_page()
     posting = (
@@ -1333,3 +1344,438 @@ async def test_owner_press_without_reaction_needs_verification(monkeypatch, tab)
         return_value=ready(clicked_submit=True, owner_pressed=True)))
     outcome = await apply(tab)
     assert outcome.status == "needs_verification" and not tab.page.is_closed()
+
+
+@pytest.mark.parametrize('mode', ['local', 'auto'])
+async def test_wrong_model_name_stops_before_the_form(monkeypatch, mode):
+    from backend.applier.harness.form_config import FormModelConfig
+
+    local = SimpleNamespace(model='chosen', served_models=AsyncMock(return_value=['other']),
+                            _client=SimpleNamespace(close=AsyncMock()))
+    remote = SimpleNamespace(model='sonnet')
+    monkeypatch.setattr(runner, 'load_form_config', AsyncMock(
+        return_value=FormModelConfig(mode, '', 'chosen', False)))
+    monkeypatch.setattr(runner, 'form_models', lambda config: [local, remote] if mode == 'auto'
+                        else [local])
+    body = AsyncMock(return_value=ApplicationResult(status='failed', method='assisted',
+                                                   message='Stopped at browser boundary'))
+    monkeypatch.setattr(runner, '_harness_apply', body)
+    result = await runner.harness_apply(mode='assisted', apply_url=URL, job_id=None,
+                                       applicant=applicant(), cv_pdf=None, letter_pdf=None)
+    if mode == 'local':
+        body.assert_not_awaited()
+        assert result.status == 'failed' and 'not offered' in result.message
+    else:
+        assert body.await_args.kwargs['models'] == [remote]
+        assert 'local model was not used' in result.message.lower()
+    local._client.close.assert_awaited_once()
+
+
+async def test_none_only_when_unconfigured(monkeypatch):
+    from backend.applier.harness.form_config import FormModelConfig
+
+    monkeypatch.setattr(settings, 'DECISION_MODEL_URL', '')
+    monkeypatch.setattr(runner, 'load_form_config', AsyncMock(
+        return_value=FormModelConfig('off', '', '', False)))
+    assert await runner.harness_apply(mode='assisted', apply_url=URL, job_id=None,
+                                     applicant=applicant(), cv_pdf=None, letter_pdf=None) is None
+
+
+async def configured_chain(monkeypatch, model=None):
+    from backend.applier.harness.form_config import FormModelConfig
+    from tests.test_harness_facts import ScriptedModel
+
+    model = model or ScriptedModel()
+    monkeypatch.setattr(runner, 'load_form_config', AsyncMock(
+        return_value=FormModelConfig('claude', '', '', False)))
+    monkeypatch.setattr(runner, 'form_models', lambda config: [model])
+    return model
+
+
+async def test_facts_known_policy_and_arrived_reach_harness(monkeypatch, tab):
+    from backend.applier.harness.form_model import Fact
+
+    facts = [Fact('name', 'Full name', 'Robin Example')]
+    monkeypatch.setattr(runner.answers, 'load_facts', AsyncMock(return_value=facts))
+    monkeypatch.setattr(runner.answers, 'is_known', AsyncMock(return_value=True))
+    captured = {}
+
+    async def harness(page, **kwargs):
+        captured.update(kwargs)
+        assert await kwargs['known']('Name', [], facts[0], 'Robin Example')
+        assert not kwargs['may_type']('https://other.invalid/form')
+        kwargs['arrived']('https://other.invalid/form')
+        assert kwargs['may_type']('https://other.invalid/form')
+        return ready()
+
+    monkeypatch.setattr(runner, 'run_harness', harness)
+    await apply(tab)
+    assert captured['facts'] == facts
+    assert captured['pause'](False) == 0
+    runner.answers.is_known.assert_awaited_once()
+
+
+@pytest.mark.parametrize('error', [False, True])
+async def test_open_questions_saved_on_success_and_error(monkeypatch, tab, error):
+    pending = dict(question='Availability?', options=[], kind='fact')
+    partial = ready(open_questions=[pending, {**pending, 'settled': True}])
+    save = AsyncMock()
+    monkeypatch.setattr(runner.answers, 'save_open', save)
+    monkeypatch.setattr(runner, 'run_harness', AsyncMock(
+        return_value=partial,
+        side_effect=HarnessBlocked('stopped', result=partial) if error else None))
+    await apply(tab, job_id=42)
+    assert save.await_args.args[1:] == (42, [pending])
+
+
+async def test_not_ready_message_names_reasons(monkeypatch, tab):
+    partial = ready(report=agent.ReadyReport(False, ['Name'], ['Count'], ['City'], 0, False),
+                    site_filled=['Work location: Remote'],
+                    answers_used=[dict(question='Availability', value='Yes', new=True)])
+    monkeypatch.setattr(runner, 'run_harness', AsyncMock(return_value=partial))
+    outcome = await apply(tab)
+    assert 'Review the open tab' not in outcome.message
+    for text in ['Finish the form', 'nothing was filled', 'still open: Name', 'not valid: Count',
+                 'changed after filling: City', 'CV not attached', 'Filled by the site',
+                 'New answers to check']:
+        assert text in outcome.message
+
+
+async def test_real_policy_blocks_unknown_host(monkeypatch, tab):
+    from backend.applier.site_policy import may_type_here
+
+    monkeypatch.setattr(runner, 'may_type_here', may_type_here)
+    await tab.page.context.route('https://jobs.example.com/**', lambda route: route.fulfill(
+        content_type='text/html', body='<iframe src="https://other.invalid/form"></iframe>'))
+    await tab.page.context.route('https://other.invalid/**', lambda route: route.fulfill(
+        content_type='text/html', body='<label>Email<input></label>'))
+    script(monkeypatch, [('TYPE_TEXT', 'Email')])
+    outcome = await runner.harness_apply(mode='assisted', apply_url=URL, job_id=None,
+                                       applicant=applicant(), cv_pdf=None, letter_pdf=None)
+    assert outcome.status == 'awaiting_user_submission' and not tab.page.is_closed()
+    # The owner is told what he can do today: no screen can allow a host.
+    assert 'other.invalid' in outcome.message
+    assert 'Fill this form yourself in the open tab' in outcome.message
+    assert 'save its address as the application link' in outcome.message
+    assert await tab.page.frames[1].locator('input').input_value() == ''
+
+
+async def test_writer_uses_form_models_and_facts(monkeypatch, tab):
+    from backend.applier.harness.form_model import Fact
+
+    first = await configured_chain(monkeypatch)
+    first.generate_text = AsyncMock(return_value='An explanation for review.')
+    monkeypatch.setattr(runner.answers, 'load_facts', AsyncMock(
+        return_value=[Fact('skill', 'Skill', 'Testing')]))
+    captured = {}
+
+    async def harness(page, **kwargs):
+        captured.update(kwargs)
+        assert kwargs['client'] is None
+        answer = await kwargs['writer']({'label': 'Why?', 'page_text': ''})
+        assert answer == 'An explanation for review.'
+        assert kwargs['chain'].calls == 1
+        kwargs['chain']._calls = settings.FORM_MODEL_CALLS - 10
+        assert await kwargs['writer']({'label': 'Why?', 'page_text': ''}) == ''
+        return ready()
+
+    monkeypatch.setattr(runner, 'run_harness', harness)
+    await apply(tab)
+    runner.make_llm_client.assert_not_called()
+    first.generate_text.assert_awaited_once()
+    assert 'Testing' in first.generate_text.await_args.args[0]
+    assert 'ada@example.com' not in first.generate_text.await_args.args[0]
+
+
+async def test_request_row_saved(monkeypatch, tab):
+    from backend.models.assist import PrepareRequest
+
+    async with AsyncSessionLocal() as db:
+        job = Job(title='Engineer', company='Example', url=URL, dedup_hash='ready-request')
+        db.add(job)
+        await db.flush()
+        match = JobMatch(job_id=job.id, score=1)
+        db.add(match)
+        await db.flush()
+        request = PrepareRequest(job_match_id=match.id, apply_url=URL, host='jobs.example.com',
+                                 status='filling')
+        db.add(request)
+        await db.commit()
+        request_id = request.id
+    answer = dict(question='Availability', value='Yes', new=True)
+    partial = ready(report=agent.ReadyReport(True, [], [], [], 1, None), model='scripted',
+                    answers_used=[answer], work_seconds=2.5)
+    partial.steps = 3
+    monkeypatch.setattr(runner, 'run_harness', AsyncMock(return_value=partial))
+    await apply(tab, request_id=request_id)
+    async with AsyncSessionLocal() as db:
+        row = await db.get(PrepareRequest, request_id)
+        assert row.status == 'ready' and row.model == 'scripted'
+        assert row.steps == 3 and row.seconds == 2.5 and row.new_answers == [answer]
+        assert row.finished_at and row.target_id
+
+
+@pytest.mark.parametrize('label', ["Je suis intéressé(e)", "Je suis intéressé", "I'm interested",
+                                  "I’m interested", "I am interested", "Postuler à ce poste"])
+async def test_interested_link_reaches_application(browser, label):
+    context = await browser.new_context()
+    page = await context.new_page()
+    urls = []
+    await context.route('**/*', lambda route: route.fulfill(
+        content_type='text/html; charset=utf-8', body=(
+        f'<a href="https://form.invalid/start">{label}</a>'
+        if route.request.url.endswith('/posting')
+        else '<label>Email<input type=email></label>')))
+    try:
+        await page.goto('https://posting.invalid/posting')
+        await runner._follow_offsite_apply(page, urls.append)
+        assert page.url == 'https://form.invalid/start' and urls == [page.url]
+    finally:
+        await context.close()
+
+
+async def test_chain_auto_never_reviews_unready_form(monkeypatch, tab):
+    await configured_chain(monkeypatch)
+    partial = ready(report=agent.ReadyReport(False, ['Name'], [], [], 0, None))
+    partial.submit_action = {'label': 'Send'}
+    monkeypatch.setattr(runner, 'run_harness', AsyncMock(return_value=partial))
+    review_form = AsyncMock(side_effect=AssertionError('unready form'))
+    monkeypatch.setattr(runner, '_review', review_form)
+    outcome = await apply(tab, mode='auto')
+    assert outcome.status == 'awaiting_user_submission'
+    review_form.assert_not_awaited()
+
+
+async def test_chain_submit_never_uses_decision_model(tab, monkeypatch):
+    monkeypatch.setattr(settings, 'DECISION_MODEL_URL', '')
+    await tab.page.set_content(
+        '<form onsubmit="return false"><button>Send application</button></form>')
+    snap = await runner.observe(tab.page)
+    action = next(a for a in snap['actions'] if a['kind'] == 'click')
+    monkeypatch.setattr(tab.page, 'wait_for_load_state', AsyncMock())
+    monkeypatch.setattr(runner, 'verify_page', AsyncMock(return_value=SimpleNamespace(
+        outcome='unknown', evidence='No receipt')))
+    client = Mock(side_effect=AssertionError('No decision model after a chain'))
+    monkeypatch.setattr(runner, '_DecisionClient', client)
+    status, evidence = await runner._submit(
+        tab.page, snap, action, bindings={}, reviewed={}, chain=object())
+    assert status == 'needs_verification' and evidence == 'No receipt'
+    client.assert_not_called()
+
+
+async def test_unreadable_page_after_apply_click_keeps_the_doubt(browser, monkeypatch):
+    context = await browser.new_context()
+    page = await context.new_page()
+    await context.route('**/*', lambda route: route.fulfill(
+        content_type='text/html; charset=utf-8',
+        body='<a href="https://form.invalid/start">Apply now</a>'))
+    monkeypatch.setattr(runner, 'verify_page', AsyncMock(side_effect=RuntimeError('detached')))
+    try:
+        await page.goto('https://posting.invalid/posting')
+        with pytest.raises(HarnessBlocked) as error:
+            await runner._follow_offsite_apply(page)
+        assert error.value.result.maybe_sent
+    finally:
+        await context.close()
+
+
+async def test_redirect_alone_does_not_open_a_new_host(monkeypatch, tab):
+    from backend.applier.site_policy import may_type_here
+
+    monkeypatch.setattr(runner, 'may_type_here', may_type_here)
+    await tab.page.context.route(URL, lambda route: route.fulfill(
+        content_type='text/html',
+        body='<script>location.replace("https://other.invalid/form")</script>'))
+    await tab.page.context.route('https://other.invalid/**', lambda route: route.fulfill(
+        content_type='text/html', body='<label>Email<input></label>'))
+    monkeypatch.setattr(runner, '_follow_offsite_apply', AsyncMock())
+    captured = {}
+
+    async def harness(page, **kwargs):
+        captured.update(kwargs)
+        return ready()
+
+    monkeypatch.setattr(runner, 'run_harness', harness)
+    await runner.harness_apply(mode='assisted', apply_url=URL, job_id=None,
+                               applicant=applicant(), cv_pdf=None, letter_pdf=None)
+    assert captured['may_type'](URL) and not captured['may_type']('https://other.invalid/form')
+
+
+async def test_failed_writer_reports_its_time(monkeypatch, tab):
+    model = await configured_chain(monkeypatch)
+
+    async def slow(prompt):
+        await asyncio.sleep(0.05)
+        raise TimeoutError
+
+    model.generate_text = slow
+    spent = []
+
+    async def harness(page, **kwargs):
+        assert await kwargs['writer']({'label': 'Why?', 'page_text': ''}) == ''
+        spent.append(kwargs['writer_failed_seconds']())
+        return ready()
+
+    monkeypatch.setattr(runner, 'run_harness', harness)
+    await apply(tab)
+    assert spent[0] >= 0.05
+
+
+TWO_STEPS = """<main><p id=count>Step 1 of 4</p><form onsubmit="event.preventDefault();
+    count.textContent='Step 2 of 4';fields.innerHTML='<h2>More</h2><label>City<input></label>'">
+    <div id=fields><h2>You</h2><label>Name<input></label></div><button type=submit>Next</button>
+    </form></main>"""
+
+
+class StopsAfterNext:
+    """Fills the first part, goes on, and then ends as the test wants."""
+
+    model = 'scripted'
+
+    def __init__(self, end):
+        from tests.test_harness_facts import ScriptedModel
+        self.end = end
+        self.inner = ScriptedModel([('TYPE_TEXT', 'Name', 'name'), ('CLICK', 'Next', 'none')])
+
+    async def complete_json(self, text, schema, **kwargs):
+        if len(self.inner.pages) == 2:
+            raise self.end
+        return await self.inner.complete_json(text, schema, **kwargs)
+
+
+async def two_steps(monkeypatch, tab, end, **kwargs):
+    from backend.applier.harness.form_model import Fact
+
+    await configured_chain(monkeypatch, StopsAfterNext(end))
+    monkeypatch.setattr(runner.answers, 'load_facts', AsyncMock(
+        return_value=[Fact('name', 'Full name', 'Robin Example')]))
+    await tab.page.context.route('https://jobs.example.com/**', lambda route: route.fulfill(
+        content_type='text/html', body=TWO_STEPS))
+    outcome = await runner.harness_apply(mode='assisted', apply_url=URL, job_id=None, **kwargs,
+                                         applicant=applicant(), cv_pdf=None, letter_pdf=None)
+    assert await tab.page.locator('#count').inner_text() == 'Step 2 of 4'
+    return outcome
+
+
+async def test_stop_after_a_proven_submit_type_next_keeps_the_tab(monkeypatch, tab):
+    outcome = await two_steps(monkeypatch, tab, TimeoutError('no answer'))
+    assert not tab.page.is_closed()
+    assert outcome.status == 'awaiting_user_submission'
+    assert 'scripted: no answer' in outcome.message and 'Name' in outcome.message
+    assert 'cannot be ruled out' not in outcome.message
+
+
+@pytest.mark.parametrize('waiting,text', [
+    ('', 'Reached the action limit'), ('captcha', 'Complete the CAPTCHA in the open tab'),
+    ('permission', 'Fill this form yourself in the open tab'),
+])
+async def test_doubtful_stop_keeps_the_tab_and_says_why(monkeypatch, tab, waiting, text):
+    partial = ready(clicked_submit=True, waiting_for=waiting)
+    monkeypatch.setattr(runner, 'run_harness', AsyncMock(
+        side_effect=HarnessBlocked('Reached the action limit', result=partial)))
+    outcome = await apply(tab)
+    assert outcome.status == 'needs_verification' and not tab.page.is_closed()
+    assert 'cannot be ruled out' in outcome.message and text in outcome.message
+
+
+@pytest.mark.parametrize('filled', [True, False])
+async def test_stopped_run_with_work_in_the_tab_is_the_owners(monkeypatch, tab, filled):
+    partial = ready(open_questions=[dict(question='Availability?', settled=False)] if filled
+                    else [])
+    if filled:
+        partial.typed['0:1'] = {'label': 'Name', 'value': 'Robin Example', 'source': 'name'}
+    monkeypatch.setattr(runner, 'run_harness', AsyncMock(
+        side_effect=HarnessBlocked('Reached the action limit', result=partial)))
+    saved = AsyncMock()
+    monkeypatch.setattr(runner, '_save_request', saved)
+    outcome = await apply(tab)
+    assert not tab.page.is_closed() and 'Reached the action limit' in outcome.message
+    if filled:
+        assert outcome.status == 'awaiting_user_submission'
+        assert 'Filled: Name' in outcome.message and 'Availability?' in outcome.message
+    else:
+        assert outcome.status == 'failed' and 'Try again' in outcome.message
+
+
+async def test_message_names_following_step_and_empty_optional_fields(monkeypatch, tab):
+    report = agent.ReadyReport(False, [], [], [], 2, None, 'Next', ['City'])
+    monkeypatch.setattr(runner, 'run_harness', AsyncMock(return_value=ready(report=report)))
+    message = (await apply(tab)).message
+    assert 'more steps follow: "Next"' in message and 'Left empty (optional): City' in message
+    assert 'submit manually' not in message
+
+
+async def test_cancelled_run_does_not_leave_the_row_filling(monkeypatch, tab):
+    started = asyncio.Event()
+    saved = []
+
+    async def harness(page, **kwargs):
+        started.set()
+        await asyncio.sleep(60)
+
+    async def save(request_id, outcome, state):
+        saved.append((request_id, outcome.status, outcome.message))
+
+    monkeypatch.setattr(runner, 'run_harness', harness)
+    monkeypatch.setattr(runner, '_save_request', save)
+    task = asyncio.create_task(apply(tab, request_id=7))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert saved == [(7, 'failed', 'interrupted')]
+
+
+async def test_interest_link_without_reaction_stays_in_doubt(browser):
+    context = await browser.new_context()
+    page = await context.new_page()
+    await context.route('**/*', lambda route: route.fulfill(content_type='text/html', body='''
+        <a href="https://form.invalid/start">I'm interested</a><script>
+        document.addEventListener('click', e => { e.preventDefault(); window.sent = 1; })</script>'''))
+    try:
+        await page.goto('https://posting.invalid/posting')
+        with pytest.raises(HarnessBlocked) as stopped:
+            await runner._follow_offsite_apply(page)
+        assert stopped.value.result.maybe_sent
+    finally:
+        await context.close()
+
+
+@pytest.mark.parametrize('label', ['Candidature express', "J'envoie ma candidature"])
+async def test_button_that_may_send_a_stored_profile_is_left_to_the_owner(monkeypatch, tab, label):
+    from tests.test_harness_facts import ScriptedModel
+
+    await configured_chain(monkeypatch, ScriptedModel([('CLICK', label, 'none')]))
+    monkeypatch.setattr(agent, 'HANDOFF_TIMEOUT_S', 0.3)
+    monkeypatch.setattr(agent, '_POLL_SECONDS', 0.05)
+    await tab.page.context.route('https://jobs.example.com/**', lambda route: route.fulfill(
+        content_type='text/html; charset=utf-8', body='<h1>Engineer</h1><p>Your profile</p>'
+        f'<button type=button onclick="window.sent=1">{label}</button>'))
+    outcome = await runner.harness_apply(mode='assisted', apply_url=URL, job_id=None,
+                                         applicant=applicant(), cv_pdf=None, letter_pdf=None)
+    assert not await tab.page.evaluate('window.sent || 0')
+    assert outcome.status == 'awaiting_user_submission' and f'press "{label}"' in outcome.message
+    assert 'nothing was sent' not in outcome.message.lower()
+
+
+async def test_leftover_field_after_the_owners_press_needs_verification(monkeypatch, tab):
+    from backend.applier.harness.form_model import Fact
+    from tests.test_harness_facts import ScriptedModel
+
+    await configured_chain(monkeypatch, ScriptedModel([('TYPE_TEXT', 'Name', 'name')]))
+    monkeypatch.setattr(agent, '_POLL_SECONDS', 0.05)
+    monkeypatch.setattr(runner.answers, 'load_facts', AsyncMock(
+        return_value=[Fact('name', 'Full name', 'Robin Example')]))
+
+    async def press(frame):
+        await tab.page.get_by_role('button', name='Weiter').click()
+
+    monkeypatch.setattr('backend.api.ws.manager.broadcast', press)
+    await tab.page.context.route('https://jobs.example.com/**', lambda route: route.fulfill(
+        content_type='text/html; charset=utf-8', body='<label>Sprache<select><option>Deutsch'
+        '</option><option>English</option></select></label><main id=m><form id=f><label>Name<input>'
+        '</label><button>Weiter</button></form></main><script>f.addEventListener("submit",e=>{'
+        'e.preventDefault();m.innerHTML="<h1>Geschafft! Wir melden uns.</h1>"})</script>'))
+    outcome = await runner.harness_apply(mode='assisted', apply_url=URL, job_id=None,
+                                         applicant=applicant(), cv_pdf=None, letter_pdf=None)
+    assert outcome.status == 'needs_verification' and not tab.page.is_closed()

@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Espace candidat</title>
+<style>body{font:16px Arial;max-width:600px;margin:24px auto}.e label{display:block;margin:12px 0}.e label>input:not([type=radio]),.e label>select{display:block;width:100%;padding:8px;box-sizing:border-box}.prog{height:6px;background:#ddd}.prog i{display:block;height:6px;background:#c33}.bas{display:flex;justify-content:space-between;margin-top:20px}</style></head>
+<body><h1>Ingénieur calcul : Fonderies du Vexin</h1><p id="et">Étape 1 sur 4</p><div class="prog"><i style="width:25%"></i></div><form id="corps"></form>
+<div class="bas"><button type="button" id="prec">Précédent</button><button type="button" id="suiv">Suivant</button></div>
+<script>
+const ecrans=[
+'<h2>Vos coordonnées</h2><label>Prénom *<input name="prenom" required></label><label>Nom *<input name="nom" required></label><label>E-mail *<input name="email" type="email" required></label>',
+'<h2>Votre parcours</h2><label>CV (PDF) *<input name="cv" type="file" required></label><label>Nombre d\'années d\'expérience *<input name="annees" type="number" min="0" required></label>',
+'<h2>Votre situation</h2><label>Préavis *<select name="preavis" required><option value="">Choisir</option><option value="0">Aucun</option><option value="1">1 mois</option><option value="2">2 mois</option><option value="3">3 mois</option></select></label><fieldset><legend>Avez-vous besoin d\'une autorisation de travail pour exercer en France ? *</legend><label><input type="radio" name="besoin_at" value="oui" required> Oui, il me faut une autorisation</label><label><input type="radio" name="besoin_at" value="non"> Non, je peux déjà travailler en France</label></fieldset>'];
+const noms=['coordonnees','parcours','situation','confirmation'],corps=document.getElementById('corps'),donnees=new FormData();let k=0;const garde=[];
+function voir(){if(garde[k])corps.replaceChildren(...garde[k]);else corps.innerHTML=ecrans[k];document.getElementById('et').textContent='Étape '+(k+1)+' sur 4';document.querySelector('.prog i').style.width=25*(k+1)+'%';document.getElementById('prec').style.visibility=k?'visible':'hidden'}
+document.getElementById('prec').onclick=()=>{garde[k]=[...corps.childNodes];k--;voir()};
+document.getElementById('suiv').onclick=async()=>{if(!corps.reportValidity())return;for(const[a,b]of new FormData(corps))donnees.set(a,b);garde[k]=[...corps.childNodes];
+ if(k<2){k++;fetch('/draft?screen='+noms[k],{method:'POST'});setTimeout(voir,350)}else{await fetch('/applications',{method:'POST',body:donnees});k=3;document.getElementById('et').textContent='Étape 4 sur 4';corps.innerHTML='<h2>Confirmation</h2><p>Votre candidature a été transmise.</p>';document.querySelector('.bas').remove()}};
+voir();</script></body></html>

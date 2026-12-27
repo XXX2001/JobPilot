@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 from playwright.async_api import Error as PlaywrightError
 
-from backend.applier.harness import agent
+from backend.applier.harness import agent, send_guard
 from backend.applier.harness.snapshot import observe
 from tests import test_harness_agent
 from tests.test_harness_agent import ScriptedClient, run, step
@@ -570,6 +570,24 @@ async def test_steps_that_are_not_the_forms_own_prove_nothing(page, wrapper, bef
     ("<p>Step 1 of 4</p><form><button>Next</button></form>", False),
     ("<p>Step 3 of 3</p><form><p>Step 1 of 4</p><button>Next</button></form>", False),
     ("<article><form><p>Step 1 of 4</p><button>Next</button></form></article>", True),
+    # A navigation element or a marked step in the page body says itself that it shows progress.
+    ("<nav>Step 1 of 3</nav><form><input><button>Next</button></form>", True),
+    ("<nav><ol><li aria-current=step>Personal details</li><li>Experience</li></ol></nav>"
+     "<form><input><button>Next</button></form>", True),
+    ("<nav>Step 2 of 3</nav><form><input><button>Next</button></form>", False),
+    ("<nav>Step 1 of 3</nav><p>Step 3 of 3</p><form><button>Next</button></form>", False),
+    ("<nav>Step 1 of 3</nav><form><input></form><form><input><button>Next</button></form>", False),
+    ("<nav>Step 1 of 3</nav><p>" + "A long posting text. " * 30
+     + "</p><form><button>Next</button></form>", False),
+    ("<aside><nav>Step 1 of 3</nav></aside><form><button>Next</button></form>", False),
+    ("<ol><li aria-current=step>1. Application</li><li>2. Phone call</li></ol>"
+     "<form><input><button>Next</button></form>", False),
+    # A bar at its end contradicts "step 1 of 4", with or without list items.
+    ("<div><p>Schritt 1 von 4</p><div><span>Stelle</span><span>Angaben</span>"
+     "<span aria-current=step>Abschluss</span></div><form><button>Next</button></form></div>",
+     False),
+    ("<div><p>Step 1 of 3</p><ol><li>You</li><li aria-current=step>Documents</li>"
+     "<li>Questions</li></ol><form><button>Next</button></form></div>", False),
 ])
 async def test_step_indicator_is_tied_to_the_form(page, markup, expected):
     from backend.applier.harness.send_guard import another_step_follows, step_evidence
@@ -693,3 +711,54 @@ async def test_late_choice_is_always_reported(page, delay, chosen, left):
     result = await attempt(page, step("CLICK", "Willing to relocate"))
     assert result.clicked == 1
     assert (len(result.chosen), len(result.needs_you)) == (chosen, left)
+
+
+@pytest.mark.parametrize("text,place,expected", [
+    ("Step 1 of 4", (1, 4), True), ("Step 1 of 4", (2, 3), False), ("Step 1 of 4", (4, 4), False),
+    ("Step 1 of 4", (3, 4), False),
+])
+def test_bar_and_number_must_agree(text, place, expected):
+    evidence = send_guard.StepEvidence((text,), (), place=place)
+    assert send_guard.another_step_follows(evidence) is expected
+
+
+async def test_bar_about_the_profile_proves_nothing_for_the_form(page):
+    await page.set_content('''<nav aria-label="Profile setup">Step 1 of 4</nav>
+        <form><label>Name<input></label><button type=button>Next</button></form>''')
+    action = next(a for a in (await observe(page))["actions"] if a["label"] == "Next")
+    assert not send_guard.another_step_follows(await send_guard.step_evidence(page, action))
+
+
+@pytest.mark.parametrize("texts,follows", [
+    (("Step 1 of 3", "Contact", "Name"), True),
+    (("Étape 1 sur 3", "Dépôt du dossier", "Puis échange téléphonique et rencontre"), False),
+    (("Step 1 of 3", "Send your profile, then meet us, then sign."), False),
+])
+async def test_counter_of_the_recruitment_is_no_proof(texts, follows):
+    evidence = send_guard.StepEvidence(texts, ())
+    assert send_guard.another_step_follows(evidence) is follows
+
+
+@pytest.mark.parametrize("before,after,moved", [
+    ("<p>Step 1 of 4 - 14:59 left</p>", "<p>Step 1 of 4 - 14:58 left</p>", False),
+    ("<p>Step 1 of 4</p>", "<p>Step 2 of 4</p>", True),
+    ("<p>Step 2 of 4</p>", "<p>Step 1 of 4</p>", False),
+    ("<ol><li aria-current=step>A</li><li>B</li></ol>", "<ol><li>A</li><li aria-current=step>B</li></ol>",
+     True),
+    ("<ol><li aria-current=step>A</li><li>B</li></ol>",
+     "<ol><li aria-current=step>A: please correct</li><li>B</li></ol>", False),
+    ("<p>Step 1 of 4</p>", "<p>Thank you</p>", False),
+])
+async def test_only_a_later_step_counts_as_progress(page, before, after, moved):
+    await page.set_content(before)
+    first = await send_guard.step_place(page.main_frame)
+    await page.set_content(after)
+    assert send_guard.moved_on(first, await send_guard.step_place(page.main_frame)) is moved
+
+
+def test_recruitment_named_a_few_lines_after_the_counter_is_no_proof():
+    texts = ("Step 1 of 3", "Your details", "We review", "Send", "Meet the team", "Contract")
+    assert not send_guard.another_step_follows(send_guard.StepEvidence(texts, ()))
+    long = "We are a company with many people who like to meet and to talk with each other."
+    assert send_guard.another_step_follows(
+        send_guard.StepEvidence(("Step 1 of 3", "Your details", "Name", long), ()))

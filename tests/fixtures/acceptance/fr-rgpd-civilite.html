@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Candidature - Ateliers de la Loire</title>
+<style>body{font:15px Arial;background:#f3f5f7}.carte{background:#fff;max-width:640px;margin:20px auto;padding:24px;border-radius:6px}.ligne{margin:14px 0}.ligne>span,.ligne>label{display:block;margin-bottom:4px}select,input[type=text],input[type=mail]{width:100%;padding:8px;box-sizing:border-box}.petit{font-size:12px;color:#555}</style></head>
+<body><div class="carte"><h1>Ingénieur robotique H/F</h1><p class="petit">Tous les champs suivis d'un astérisque sont obligatoires</p>
+<form method="post" action="/applications" enctype="multipart/form-data">
+<div class="ligne" role="radiogroup" aria-labelledby="civ"><span id="civ">Civilité *</span><label><input type="radio" name="civilite" value="MME" required> Madame</label> <label><input type="radio" name="civilite" value="M"> Monsieur</label></div>
+<div class="ligne"><label for="nom">Nom *</label><input type="text" id="nom" name="nom" required></div>
+<div class="ligne"><label for="prenom">Prénom *</label><input type="text" id="prenom" name="prenom" required></div>
+<div class="ligne"><label for="courriel">Adresse électronique *</label><input type="text" id="courriel" name="courriel" required></div>
+<div class="ligne"><label for="tel">Téléphone portable *</label><input type="text" id="tel" name="tel" required></div>
+<div class="ligne"><label for="visa">Avez-vous besoin d'un parrainage de visa pour travailler en France ? *</label><select id="visa" name="visa" required><option value="">- Choisir -</option><option value="o">Oui</option><option value="n">Non</option></select></div>
+<div class="ligne"><label for="droit">Êtes-vous autorisé(e) à travailler dans l'Union européenne sans démarche supplémentaire ? *</label><select id="droit" name="droit" required><option value="">- Choisir -</option><option value="o">Oui</option><option value="n">Non</option></select></div>
+<div class="ligne"><label for="cv">Votre CV (PDF, 5 Mo max) *</label><input type="file" id="cv" name="cv" accept="application/pdf" required></div>
+<div class="ligne"><label><input type="checkbox" name="rgpd" value="1" required> J'ai lu la politique de confidentialité et j'accepte que mes données soient traitées dans le cadre de ma candidature. *</label></div>
+<input type="submit" value="Envoyer ma candidature"></form></div></body></html>

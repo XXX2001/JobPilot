@@ -1,4 +1,6 @@
 <script lang="ts">
+	import CriteriaTab from '$lib/components/settings/CriteriaTab.svelte';
+	import FormModelTab from '$lib/components/settings/FormModelTab.svelte';
 	import BrowserLogins from '$lib/components/BrowserLogins.svelte';
 	import { createEventDispatcher } from 'svelte';
 	import { apiFetch } from '$lib/api';
@@ -26,6 +28,14 @@
 	}
 
 	let step = $state(1);
+	let criteriaVisited = $state(false);
+	let formModelVisited = $state(false);
+	let criteriaDirty = $state(false);
+	let formModelDirty = $state(false);
+	$effect(() => {
+		if (step === 4) criteriaVisited = true;
+		if (step === 5) formModelVisited = true;
+	});
 	let keywords = $state<string[]>([]);
 	let keywordInput = $state('');
 	let cvUploading = $state(false);
@@ -33,8 +43,8 @@
 	let error = $state('');
 
 	const envSnippet = `# .env file (project root). No AI key needed when Claude Code or Codex is installed.
-# Optional: a local decision model for applying (see docs/browser.md)
-DECISION_MODEL_URL=http://<your-gpu-box>:8009/v1/systemone
+# Optional: key of your own form-model server (its address is set in the app)
+FORM_MODEL_API_KEY=
 ADZUNA_APP_ID=your_adzuna_app_id
 ADZUNA_APP_KEY=your_adzuna_app_key`;
 
@@ -87,7 +97,9 @@ ADZUNA_APP_KEY=your_adzuna_app_key`;
 		{ n: 1, label: 'AI & keys' },
 		{ n: 2, label: 'CV Template' },
 		{ n: 3, label: 'Keywords' },
-		{ n: 4, label: 'Accounts' }
+		{ n: 4, label: 'Criteria' },
+		{ n: 5, label: 'Form model' },
+		{ n: 6, label: 'Accounts' }
 	];
 </script>
 
@@ -101,7 +113,7 @@ ADZUNA_APP_KEY=your_adzuna_app_key`;
 	onclick={onBackdropClick}
 >
 	<div
-		class="bg-card border border-border rounded-xl shadow-2xl w-full max-w-md overflow-hidden"
+		class="bg-card border border-border rounded-xl shadow-2xl w-full max-w-2xl max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden"
 		role="dialog"
 		tabindex="-1"
 		aria-modal="true"
@@ -109,7 +121,7 @@ ADZUNA_APP_KEY=your_adzuna_app_key`;
 		use:focusTrap
 	>
 		<!-- Header -->
-		<div class="p-5 border-b border-border flex items-center gap-3">
+		<div class="shrink-0 p-5 border-b border-border flex items-center gap-3">
 			<div class="flex-1">
 				<h2 id="setup-wizard-title" class="font-semibold">Welcome to JobPilot</h2>
 				<p class="text-xs text-muted-foreground mt-0.5">Complete setup to start applying</p>
@@ -124,12 +136,12 @@ ADZUNA_APP_KEY=your_adzuna_app_key`;
 		</div>
 
 		<!-- Progress -->
-		<div class="px-5 pt-4 pb-2">
+		<div class="shrink-0 px-4 sm:px-5 pt-4 pb-2">
 			<div class="flex items-center gap-2">
 				{#each steps as s, i}
-					<div class="flex items-center gap-2 flex-1">
-						<div class="flex items-center gap-1.5">
-							<div class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-medium {step === s.n
+					<div class="flex min-w-0 items-center gap-1 flex-1">
+						<div class="flex items-center gap-1 min-w-0">
+							<div class="w-6 h-6 shrink-0 rounded-full flex items-center justify-center text-xs font-medium {step === s.n
 								? 'bg-primary text-primary-foreground'
 								: step > s.n
 								? 'bg-green-500/20 text-green-400'
@@ -140,7 +152,7 @@ ADZUNA_APP_KEY=your_adzuna_app_key`;
 									{s.n}
 								{/if}
 							</div>
-							<span class="text-xs {step === s.n ? 'text-foreground font-medium' : 'text-muted-foreground'}">{s.label}</span>
+							<span class="hidden sm:inline text-xs {step === s.n ? 'text-foreground font-medium' : 'text-muted-foreground'}">{s.label}</span>
 						</div>
 						{#if i < steps.length - 1}
 							<div class="flex-1 h-px bg-border mx-1"></div>
@@ -148,12 +160,13 @@ ADZUNA_APP_KEY=your_adzuna_app_key`;
 					</div>
 				{/each}
 			</div>
+			<p class="mt-2 text-xs font-medium sm:hidden">{steps[step - 1].label}</p>
 		</div>
 
 		<!-- Step content -->
-		<div class="p-5">
+		<div class="min-h-0 overflow-y-auto p-4 sm:p-5">
 			{#if error}
-				<div class="flex items-center gap-2 text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-md px-3 py-2 mb-4">
+				<div role="alert" class="flex items-center gap-2 text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-md px-3 py-2 mb-4">
 					<AlertCircle size={12} />{error}
 				</div>
 			{/if}
@@ -202,7 +215,7 @@ ADZUNA_APP_KEY=your_adzuna_app_key`;
 					</p>
 
 					{#if cvDone}
-						<div class="flex items-center gap-2 p-3 bg-green-500/10 border border-green-500/20 rounded-lg text-xs text-green-400">
+						<div role="status" class="flex items-center gap-2 p-3 bg-green-500/10 border border-green-500/20 rounded-lg text-xs text-green-400">
 							<CheckCircle2 size={13} />
 							CV template uploaded.
 						</div>
@@ -229,14 +242,16 @@ ADZUNA_APP_KEY=your_adzuna_app_key`;
 						Enter your target job titles or keywords. You can change these anytime in Settings.
 					</p>
 					<div class="space-y-2">
+						<label for="setup-keywords" class="text-sm font-medium">Keywords</label>
 						<div class="flex flex-wrap gap-1.5 p-2 bg-background border border-border rounded-md min-h-[38px]">
 							{#each keywords as kw}
 								<span class="flex items-center gap-1 text-xs bg-primary/10 text-primary px-2 py-0.5 rounded-full">
 									{kw}
-									<button onclick={() => (keywords = keywords.filter((k) => k !== kw))} class="hover:text-red-400">×</button>
+									<button aria-label={`Remove ${kw}`} onclick={() => (keywords = keywords.filter((k) => k !== kw))} class="hover:text-red-400">×</button>
 								</span>
 							{/each}
 							<input
+								id="setup-keywords"
 								type="text"
 								placeholder="ex. Ingénieur logiciel, Python…"
 								bind:value={keywordInput}
@@ -247,13 +262,19 @@ ADZUNA_APP_KEY=your_adzuna_app_key`;
 						<p class="text-xs text-muted-foreground">Press Enter to add each keyword.</p>
 					</div>
 				</div>
-			{:else if step === 4}
+			{:else if step === 6}
 				<BrowserLogins />
 			{/if}
+			{#if criteriaVisited}<div hidden={step !== 4}><CriteriaTab bind:dirty={criteriaDirty} /></div>{/if}
+			{#if formModelVisited}<div hidden={step !== 5}><FormModelTab bind:dirty={formModelDirty} /></div>{/if}
 		</div>
 
 		<!-- Footer -->
-		<div class="flex items-center justify-between px-5 pb-5">
+		<div class="shrink-0 px-5 pb-2 text-xs text-muted-foreground" role="status">
+			{#if criteriaDirty}<p>Criteria not saved yet.</p>{/if}
+			{#if formModelDirty}<p>Form model not confirmed yet.</p>{/if}
+		</div>
+		<div class="shrink-0 flex items-center justify-between px-5 pb-5">
 			<button
 				onclick={close}
 				class="text-xs text-muted-foreground hover:text-foreground transition-colors"
@@ -269,7 +290,7 @@ ADZUNA_APP_KEY=your_adzuna_app_key`;
 						Back
 					</button>
 				{/if}
-				{#if step < 4}
+				{#if step < 6}
 					<button
 						onclick={() => (step += 1)}
 						class="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"

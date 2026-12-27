@@ -15,6 +15,7 @@ from backend import database
 from backend.api.answers import PrivateValidationRoute
 from backend.api.deps import DBSession
 from backend.applier.harness.form_config import (
+    PLAIN_HTTP,
     FormModelConfig,
     Mode,
     address_problem,
@@ -50,7 +51,9 @@ _DATA_SENT = [
 ]
 WHAT_IS_SENT = {
     "off": [
-        "No form data is sent.",
+        "The form model receives nothing.",
+        "If you start an application, the older form filler sends the form and your details to your "
+        "writing model, or to the decision model if DECISION_MODEL_URL is set.",
         "The shortlist uses your writing model: it receives new postings, your criteria and the "
         "text of your CV, with contact details removed as far as they can be recognised.",
     ],
@@ -185,6 +188,8 @@ async def get_form_model(request: Request):
         "what_is_sent": WHAT_IS_SENT,
         "url": config.url if visible else None,
         "url_hidden": bool(config.url and not visible),
+        # Says how the hidden address is reached, not where it is.
+        "url_plain_http": address_problem(config.url, False) == PLAIN_HTTP,
     }
 
 

@@ -71,7 +71,9 @@ _CONSENT = re.compile(
     r"(?:agree|accept|acknowledge)\s+(?:to|with|the|our|these|all)|accepter\s+(?:les|la|nos)|"
     r"terms|cgu|privacy|confidentialite|donnees\s+personnelles|conditions\s+d'utilisation|"
     r"personenbezogen\w*|offers\s+by\s+e-?mail|job\s+alerts?|recevoir\s+(?:des|les|vos|nos)|"
-    r"confirm\s+that|attest\w*|hereby|signature|gdpr|rgpd|dsgvo|"
+    r"confirm\s+that|attest\w*|hereby|signature|unterschrift|unterschreib\w*|signe[rz]|"
+    r"(?:to|and|please|e-?)\s*sign|gdpr|rgpd|dsgvo|"
+    r"(?:d'|mon\s+)accord|willige|autorisez-vous|you\s+authori[sz]e|"
     r"(?:processing|storage)\s+of\s+(?:my|your|personal)\s+data|talent\s+pool|vivier|"
     r"newsletter\w*|marketing\s+(?:messages|communications|e-?mails?)|"
     r"j'\s*(?:accepte|atteste|autorise)|je\s+(?:consens|certifie|declare|confirme|reconnais|"
@@ -86,7 +88,8 @@ _CONSENT = re.compile(
     r"angaben\b.*\b(?:richtig|wahr\w*|vollstandig|korrekt)|"
     r"j'\s*ai\s+(?:lu|pris\s+connaissance|compris)|pris\s+connaissance|lu\s+et\s+(?:approuve|compris|accepte)|"
     r"ich\s+habe\b.*\b(?:gelesen|verstanden|zur\s+kenntnis)|gelesen\s+und|zur\s+kenntnis|"
-    r"keep\s+me\s+(?:informed|updated|posted)|contact\s+me|(?:un)?subscri\w*|opt[\s-]?(?:in|out)|"
+    r"keep\s+me\s+(?:informed|updated|posted)|(?:contact|text|call|sms|e-?mail|notify|whatsapp)\s+me|"
+    r"(?:share|pass\s+on|forward|sell|transfer|partage[rz]?|transmett\w*|communique[rz])\s+m(?:y|on|a|es)|(?:un)?subscri\w*|opt[\s-]?(?:in|out)|"
     r"tenez-moi|me\s+(?:tenir\s+informe\w*|contacter|recontacter)|s'abonner|abonn\w*|"
     r"(?:halten|informieren)\s+sie\s+mich|(?:kontaktieren|benachrichtigen)\s+sie\s+mich|"
     r"future\s+(?:opportunities|openings|vacancies|positions)|futures?\s+(?:opportunites|offres)|"
@@ -102,7 +105,11 @@ _CONSENT = re.compile(
     r"(?:conserv\w*|gardions|nous\s+(?:\w+\s+)?(?:garder|gardons|partag\w*|transmett\w*|communiqu\w*))\s+"
     r"(?:\w+\s+){0,3}(?:cv|candidature|dossier|profil|donnees|coordonnees|informations)|"
     r"(?:etre|soyez|sois)\s+(?:re)?contacte\w*|recontact\w*|kontaktiert\s+werden|"
-    r"(?:may|can|could|shall)\s+we\s+(?:\w+\s+)?(?:contact|call|e-?mail|text)|"
+    r"(?<!how\s)(?<!where\s)(?<!when\s)(?:may|can|could|shall)\s+we|(?<!comment\s)(?<!ou\s)(?<!quand\s)"
+    r"(?<!adresse\s)(?<!numero\s)(?:peut-on|pouvons-nous)|"
+    r"(?<!wie\s)(?<!wo\s)(?<!wann\s)(?:durfen|konnen)\s+wir|"
+    r"(?:happy|ok|okay|comfortable|fine|willing)\s+(?:for|with|if|to\s+let)\s+(?:us|we)|"
+    r"(?:prevenez|informez|avertissez)-moi|receive\s+(?:\w+\s+)?(?:offers|news|updates|e-?mails)|"
     r"acceptez-vous\s+que|do\s+you\s+(?:agree|consent|accept(?=\W*$)))\b"
 )
 # Pressing or typing here is itself the declaration, whatever the control is called. What is
@@ -118,10 +125,25 @@ _BY_WRITING = re.compile(
 )
 _BY_PRESSING = re.compile(
     r"\b(?:by\s+(?:clicking|pressing|continuing|proceeding|selecting|tapping)|"
-    r"en\s+(?:cliquant|continuant|poursuivant|appuyant|passant)|"
-    r"(?:mit|durch)\s+(?:\w+\s+){0,2}(?:klick\w*|anklicken|fortfahren))\b"
-    r"(?!\W*(?:on|sur|auf)?\W*(?:submit|send|apply|envoyer|postuler|soumettre|absenden|bewerben))"
-    r"[^.!?]{0,200}?\b\w*" + _AGREES
+    r"en\s+(?:cliquant|continuant|poursuivant|appuyant|passant|validant)|"
+    r"(?:mit|durch)\s+(?:\w+\s+){0,2}(?:klick\w*|anklicken|fortfahren))\b[^.!?]{0,200}?\b\w*"
+    + _AGREES
+)
+# However it is worded: a sentence about going on that also says that somebody agrees.
+_GOES_ON = re.compile(
+    r"\b(?:clic|press|tap|continu|proceed|cliqu|poursui|appuy|valid(?:ant|er|ez)|klick|druck|"
+    r"fortfahr|fortsetz|passage)\w*"
+)
+_NEXT_STEP = re.compile(r"\b(?:next\s+step|etape\s+suivante|nachste\w*\s+schritt)\b")
+_SOMEBODY_AGREES = re.compile(
+    r"(?:\b(?:you|i|we|vous|je|sie|ich)\s+|\bj'\s*)(?:\w+\s+){0,2}\w*" + _AGREES
+    + r"|\b\w*" + _AGREES + r"\w*\s+(?:sie|ich)\b"
+    # "Clicking Next constitutes acceptance", "Le clic vaut acceptation".
+    + r"|\b(?:constitut\w*|means?|impl(?:y|ies|ique\w*)|signif\w*|equals?|counts?\s+as|vaut|valent|"
+    r"gilt|gelten|bedeutet)\b.*\b\w*" + _AGREES
+)
+_ABOUT_SENDING = re.compile(
+    r"\b(?:on|sur|auf)?\W*\b(?:submit|send|apply|envoyer|postuler|soumettre|absenden|bewerben)\b"
 )
 # "Yes" under one of these sends the application.
 _SEND_VERB = (
@@ -158,7 +180,7 @@ _ACCEPT = re.compile(
 )
 _LEGAL = re.compile(
     r"\b(?:terms|conditions|privacy|policy|consent|data|gdpr|rgpd|dsgvo|confidentialite|"
-    r"donnees|datenschutz\w*|agb|nutzungsbedingungen|einwilligung)\b"
+    r"donnees|datenschutz\w*|agb|cgu|cgv|nutzungsbedingungen|einwilligung)\b"
 )
 _COOKIE = re.compile(r"\b(?:cookies?|biscuits?|traceurs?)\b")
 _APPLICANT = re.compile(r"candidat|applicant|application|recruit|recrut|bewerb|embauche")
@@ -282,6 +304,8 @@ def _owner_control(action: dict) -> str | None:
     vague = action["kind"] == "fill" and _VAGUE.fullmatch(_normal(question or label).strip(" .!?:*"))
     if choice or vague or unnamed and not question:
         text += " " + around
+    if ticks_all(action):
+        return "consent"
     if action.get("group_size") == 1 and role in {"checkbox", "switch"}:
         # No list of declarations is complete, so a lone box needs a known harmless meaning.
         return owner_only(text) or (None if _PLAIN_BOX.search(named) else "consent")
@@ -313,15 +337,53 @@ def _about_cookies(text: str, action: dict) -> bool:
     )
 
 
+_TRACKERS = re.compile(r"\b(?:partenaires?|partners?|partnern?|fournisseurs|vendors|anbieter\w*)\b")
+_TRACKED_FOR = re.compile(
+    r"\b(?:publicit\w*|advertis\w*|\bads\b|audience|werb\w*|personnalis\w*|personali[sz]\w*)\b"
+)
+_REFUSAL = re.compile(
+    r"\b(?:(?:continue[rz]?\s+)?(?:sans\s+accepter|without\s+(?:accepting|consent\w*))|"
+    r"(?:tout|toutes)\s+refuser|(?:refuser|reject|decline|refuse)(?:\s+(?:tout|all|optional))?|"
+    r"(?:alle[s]?\s+)?ablehnen|ohne\s+(?:zustimmung|einwilligung)\s+fortfahren)\W*"
+)
+
+
+def refuses_tracking(action: dict) -> bool:
+    """The refusal on a tracking notice that never says "cookie". Pressing it accepts nothing."""
+    around = _normal(action.get("surround", ""))
+    return (
+        action.get("role") in {"button", "link"}
+        and not action.get("submits") and not action.get("surround_fields")
+        # The accessible name and the visible words must both refuse.
+        and all(_REFUSAL.fullmatch(_normal(text)) for text in (
+            action.get("full_label") or action.get("label", ""), action.get("full_text", ""))
+            if _normal(text).strip())
+        and bool(_TRACKERS.search(around) and _TRACKED_FOR.search(around))
+        and not _APPLICANT.search(around)
+    )
+
+
 def declares_by_pressing(action: dict, page_text: str = "") -> bool:
     """Whether the page says that pressing this advance button gives an agreement."""
     label = _normal(action.get("full_label") or action.get("label", "")).strip(" .!?:>")
     around = _normal(action.get("surround", ""))
-    for text in (around, _normal(page_text)):
-        for match in _BY_PRESSING.finditer(text):
-            sentence = re.split(r"[.!?]", text[match.start():], maxsplit=1)[0]
+    joined = _normal(page_text)
+    # Each piece of page text by itself, so that the label of a box is not read with a button.
+    pieces = [_normal(line) for line in page_text.splitlines()]
+    for text in (around, joined, *pieces):
+        for sentence in re.split(r"[.!?]", text):
+            named = bool(_NEXT_STEP.search(sentence)) or bool(label) and bool(
+                re.search(rf"\b{re.escape(label)}\b", sentence))
+            if not _BY_PRESSING.search(sentence) and (text is joined or not (
+                _GOES_ON.search(sentence) and _SOMEBODY_AGREES.search(sentence)
+                or (named or _GOES_ON.search(sentence)) and _LEGAL.search(sentence)
+                and re.search(_AGREES, sentence)
+            )):
+                continue
+            if not named and _ABOUT_SENDING.search(sentence):
+                continue  # Said about the button that sends: the owner presses that one.
             if (not _COOKIE.search(sentence) or _MORE_THAN_COOKIES.search(sentence)) and (
-                text is around or label and re.search(rf"\W{re.escape(label)}\b", sentence)
+                text is around or named
             ):
                 return True
     return False
@@ -332,7 +394,10 @@ def declares_by_pressing(action: dict, page_text: str = "") -> bool:
 _TOPICS = {
     name: re.compile(rf"\b(?:{words})")
     for name, words in {
-        "work permission": r"(?:authori[sz]|autoris|eligib|allowed|legally|entitled)\w*|"
+        # "Do you authorise us to contact..." is a permission the applicant gives.
+        "work permission": r"(?:authori[sz](?:ed|ation)|autoris(?!ez|er\b)|eligib|allowed|legally|"
+        r"entitled|permitted)\w*\W.{0,60}\b(?:work|trava|arbeit|employment|employed)|"
+        r"(?:work|employment)\s+(?:authori[sz]ation|eligibility)|"
         r"right\s+to\s+work|droit\s+(?:de|au)\s+trava|work\s+permit|permis\s+de\s+trava|"
         r"arbeitserlaubnis|arbeitsberechtig|arbeiten\s+durfen|durfen\b.*\barbeiten",
         "visa": r"visa\b|visum|sponsor|parrain|titre\s+de\s+sejour|aufenthalt|"
@@ -370,6 +435,13 @@ _EMPTY_WORDS = {
 }
 
 
+# "Do you need a work permit?" is the opposite of "May you work here?".
+_LACKS = re.compile(
+    r"\b(?:needs?|requires?|requiring|besoin|necessit\w*|benotig\w*|brauch\w*|restrict\w*|limit\w*|"
+    r"einschrank\w*|beschrank\w*)\b"
+)
+
+
 def topics(text: str) -> frozenset[str]:
     """The subjects a question or a fact speaks of; empty when none is known."""
     text = _normal(text)
@@ -383,18 +455,53 @@ def supports(question: str, fact: Fact) -> bool:
     depend on one: "May we keep your file?" is not answered by "Authorised to work: Yes".
     """
     said = fact.meaning if yes_no(fact.value) else f"{fact.meaning} {fact.value}"
-    if topics(question) & topics(said):
+    asked, known = topics(question), topics(said)
+    if "visa" in asked or "work permission" in asked and _LACKS.search(_normal(question)):
+        return "visa" in known  # "Need sponsorship to be authorised?" has the opposite answer.
+    return bool(asked & known or _stems(question) & _stems(said))
+
+
+def _stems(text: str) -> set[str]:
+    return {w[:5] for w in re.findall(r"[^\W\d_]{3,}", _normal(text)) if (
+        len(w) > 3 or w in {"cad", "sql", "ros", "plc", "aws", "sap"})
+        and w not in _EMPTY_WORDS and not re.match(r"authori[sz]|autoris", w)}
+
+
+def supports_box(label: str, fact: Fact) -> bool:
+    """Whether a fact proves the very words of a box that is ticked.
+
+    A box states its whole label. One shared word is enough for a short one ("Permis B"); of a
+    longer sentence, which may promise or permit something as well, the fact must hold most.
+    """
+    words, meaning = _normal(label).strip(), _normal(fact.meaning)
+    if words and re.search(rf"(?<!\w){re.escape(words)}(?!\w)", _normal(fact.value)):
         return True
-
-    def stems(text):
-        return {w[:5] for w in re.findall(r"[^\W\d_]{3,}", _normal(text)) if (
-            len(w) > 3 or w in {"cad", "sql", "ros", "plc", "aws", "sap"}) and w not in _EMPTY_WORDS}
-
-    return bool(stems(question) & stems(said))
+    if any(re.fullmatch(pattern, meaning) for pattern in _IDENTITY.values()):
+        return False  # A phone number does not allow anybody to call it.
+    said, stems = f"{fact.meaning} {fact.value}", _stems(label)
+    return supports(label, fact) and (
+        len(label.split()) <= 6 or 2 * len(stems & _stems(said)) >= len(stems)
+    )
 
 
 def yes_no(option: str) -> bool:
     return bool(re.match(r"\W*(?:yes|no|oui|non|ja|nein)\b", _normal(option)))
+
+
+_TITLE = r"(?:mr|mrs|ms|miss|mx|madame|mme|mlle|mademoiselle|monsieur|m|frau|herr|" \
+    r"female|male|woman|man|femme|homme|weiblich|mannlich|divers)"
+_TITLES = re.compile(rf"\W*{_TITLE}\.?(?:\s*(?:/|or|ou|oder)\s*{_TITLE}\.?)*\W*")
+_ASKS_TITLE = re.compile(
+    r"\b(?:civilites?|anrede|salutation|honorific|gender|sexe?|geschlecht|genre|"
+    r"(?:form\s+of\s+address|courtesy\s+title))\b|^\W*(?:title|titre|titel)\W*$"
+)
+
+
+def guesses_title(option: str, fact: Fact) -> bool:
+    """A title or a gender may come only from a fact that states it, never from a first name."""
+    return bool(_TITLES.fullmatch(_normal(option))) and not (
+        _ASKS_TITLE.search(_normal(fact.meaning)) or _TITLES.fullmatch(_normal(fact.value))
+    )
 
 
 _IDENTITY = {
@@ -424,6 +531,29 @@ def plain_identity(question: str, fact: Fact) -> bool:
 def _question(action: dict) -> str:
     """The question as the page asks it; ``question`` is cut for the model's list."""
     return action.get("full_question") or action.get("question", "")
+
+
+# A box that ticks the others agrees to all of them.
+_ALL_BOXES = re.compile(
+    r"\W*(?:(?:tout|toutes)\s+(?:cocher|selectionner|accepter)|"
+    r"(?:select|check|tick|choose|accept|agree\s+to)\s+(?:them\s+)?all|"
+    r"alle[sn]?\s+(?:auswahlen|akzeptieren|ankreuzen|markieren))\b"
+)
+
+
+def ticks_all(action: dict) -> bool:
+    return action.get("role") in {"checkbox", "switch"} and bool(
+        _ALL_BOXES.match(_normal(action.get("full_label") or action.get("label", "")))
+    )
+
+
+def statement(action: dict) -> bool:
+    """A box that is a declaration of its own, whatever stands above or below it."""
+    # Under a legend such as "Declarations" too, when the box itself declares something.
+    return action.get("role") in {"checkbox", "switch"} and bool(
+        action.get("required") and not _question(action)
+        or owner_only(action.get("full_label") or action.get("label", ""))
+    )
 
 
 def _group(action: dict):
@@ -715,6 +845,18 @@ class ModelChain:
     @property
     def remaining(self):
         return max(0, self._max_calls - self._calls)
+
+    @property
+    def position(self):
+        """The place of the model in use; it only grows, because a failed one is not asked again."""
+        return min(self._index, len(self._models) - 1)
+
+    def count_call(self):
+        """Count a call made beside the steps, such as a written text; False when none is left."""
+        if self.remaining <= self._reserve:
+            return False
+        self._calls += 1
+        return True
 
     @property
     def model(self):

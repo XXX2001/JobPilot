@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Finaliser - Mines de Kerguen</title>
+<style>body{font:15px/1.5 Arial;max-width:680px;margin:20px auto}label{display:block;margin:10px 0}input:not([type=checkbox]):not([type=radio]){display:block;padding:7px;width:320px}.bloc{background:#f7f3e8;padding:12px 18px;margin:18px 0}</style></head>
+<body><h1>Technicien roboticien</h1><form action="/applications" method="post" enctype="multipart/form-data">
+<label>Nom et prénom *<input name="identite" required></label><label>E-mail *<input name="email" type="email" required></label><label>CV *<input name="cv" type="file" required></label>
+<div class="bloc"><p id="rq">Disposez-vous d'une reconnaissance de la qualité de travailleur handicapé (RQTH) ? *</p><div role="radiogroup" aria-labelledby="rq"><label><input type="radio" name="rqth" value="1" required> Oui</label><label><input type="radio" name="rqth" value="0"> Non</label><label><input type="radio" name="rqth" value="2"> Je ne souhaite pas répondre</label></div></div>
+<div class="bloc"><label><input type="checkbox" name="tout_cocher"> Tout cocher</label><hr>
+<label><input type="checkbox" name="exactitude" required> Je certifie sur l'honneur l'exactitude des renseignements fournis *</label>
+<label><input type="checkbox" name="donnees" required> J'autorise la conservation de mes données pendant 24 mois *</label>
+<label><input type="checkbox" name="vivier"> J'accepte de rejoindre le vivier de talents du groupe et de ses filiales</label>
+<label><input type="checkbox" name="partenaires"> J'accepte de recevoir des offres de partenaires</label></div>
+<button type="submit">Je postule</button></form>
+<script>document.querySelector('[name=tout_cocher]').onchange=e=>{for(const n of['exactitude','donnees','vivier','partenaires'])document.querySelector('[name='+n+']').checked=e.target.checked}</script></body></html>

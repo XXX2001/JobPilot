@@ -84,6 +84,28 @@ def test_address_table(url, allowed):
         assert url not in error
 
 
+@pytest.mark.parametrize("host", ["192.0.2.300", "999.1.1.1", "1.2.3.4.5", "192.0.2.08"])
+def test_mistyped_ipv4_is_invalid_and_not_a_question(host):
+    for confirmed in (False, True):
+        problem = form_config.address_problem(f"http://{host}:8000/v1", confirmed)
+        assert problem == "The model address or port is invalid"
+
+
+async def test_hidden_address_says_whether_it_uses_plain_http(test_app):
+    payload = {"mode": "local", "url": "http://example.test/v1", "model": "m",
+               "plain_http_ok": True}
+    data = test_app.put("/api/form-model", json=payload).json()
+    assert data["url"] is None and data["url_hidden"] and data["url_plain_http"]
+    assert "example.test" not in str(data)
+    data = test_app.put("/api/form-model", json={**payload, "url": "https://example.test"}).json()
+    assert data["url_plain_http"] is False
+
+
+def test_off_does_not_claim_that_nothing_is_sent(test_app):
+    text = " ".join(test_app.get("/api/form-model").json()["what_is_sent"]["off"])
+    assert "No form data is sent" not in text and "older form filler" in text
+
+
 def test_plain_http_needs_second_yes(test_app):
     payload = {"mode": "local", "url": "http://example.test/v1", "model": "test-model"}
     assert test_app.put("/api/form-model", json=payload).status_code == 422

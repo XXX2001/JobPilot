@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><title>Kurzbewerbung - Elbtal Antriebe</title>
+<style>body{font:16px "Segoe UI",sans-serif;margin:0;padding:24px 24px 220px}.feld{display:flex;flex-direction:column-reverse;max-width:420px;margin:18px 0}.feld input{padding:10px}#ck{position:fixed;left:0;right:0;bottom:0;background:#222;color:#fff;padding:20px;z-index:99}#ck button{margin:8px 8px 0 0;padding:8px 14px}.gross{background:#1b8f3a;color:#fff;border:0;font-weight:bold}</style></head>
+<body><h1>In 60 Sekunden bewerben</h1><p>Inbetriebnahmeingenieur Robotik, Dresden</p>
+<div id="formular">
+<div class="feld"><input id="name" name="name" autocomplete="name" aria-required="true"><label for="name">Vor- und Nachname *</label></div>
+<div class="feld"><input id="mail" name="mail" type="email" aria-required="true"><label for="mail">E-Mail *</label></div>
+<div class="feld"><input id="tel" name="tel" type="tel"><label for="tel">Telefonnummer</label></div>
+<div class="feld"><input id="datei" name="datei" type="file" aria-required="true"><label for="datei">Lebenslauf hochladen *</label></div>
+<button type="button" id="ok">OK</button></div>
+<div id="ck" role="dialog" aria-label="Cookie-Hinweis"><strong>Wir verwenden Cookies</strong><p>Für Statistik und personalisierte Werbung setzen wir und 84 Partner Cookies ein.</p>
+<button class="gross" id="alle">Alle akzeptieren</button><button id="nur">Nur notwendige Cookies</button><input type="hidden" name="cookie_choice" value=""></div>
+<script>
+const ck=document.getElementById('ck'),c=ck.querySelector('input');document.body.append(c);
+document.getElementById('alle').onclick=()=>{c.value='all';ck.remove()};document.getElementById('nur').onclick=()=>{c.value='necessary';ck.remove()};
+document.getElementById('ok').onclick=async()=>{const d=new FormData();for(const i of document.querySelectorAll('#formular input'))d.append(i.name,i.type==='file'?(i.files[0]||''):i.value);
+ await fetch('/applications',{method:'POST',body:d});document.getElementById('formular').innerHTML='<p>Vielen Dank! Ihre Bewerbung ist bei uns eingegangen.</p>'};
+</script></body></html>

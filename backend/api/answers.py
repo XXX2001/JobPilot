@@ -141,7 +141,9 @@ async def starter(db: DBSession):
     meanings = {
         _normal(row.meaning)
         for row in await db.scalars(select(StoredAnswer))
+        # An answer for one company or one language leaves the question open for the others.
         if not answers.is_mirror(row) and not answers.expired(row)
+        and not row.company and not row.language
     }
     return [
         {**entry, "answered": _normal(entry["meaning"]) in meanings} for entry in answers.STARTER

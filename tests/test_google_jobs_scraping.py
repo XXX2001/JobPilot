@@ -361,12 +361,16 @@ def test_no_stealth_fetcher():
 
 _REFUSALS = (
     [(status, "https://example.com/search", "<title>Jobs</title>")
-     for status in (401, 403, 429, 999)]
+     for status in (400, 401, 403, 406, 429, 451, 500, 503, 999)]
     + [(200, "https://example.com" + path, "<title>Jobs</title>")
-       for path in ("/sorry/index", "/authwall", "/authwall/login", "/checkpoint/challenge")]
+       for path in ("/sorry/index", "/authwall", "/authwall/login", "/checkpoint/challenge",
+                    "/login", "/uas/login", "/signin")]
     + [(200, "https://example.com/search", f"<TITLE>\n{title}</TITLE>")
        for title in ("Just a moment...", "Attention Required! | Cloudflare", "ACCESS DENIED",
-                     "Security Check - Example", "Unusual traffic", "Are you a robot?")]
+                     "Security Check - Example", "Unusual traffic", "Are you a robot?",
+                     "Un instant…", "Un instant&hellip;", "Vérification de sécurité",
+                     "Verify you are human", "Human Verification", "Pardon Our Interruption",
+                     "Blocked - Example", "Einen Moment…")]
     + [(200, "https://www.google.com/search",
         '<a href="/httpservice/retry/enablejs">Enable JS</a>')]
 )
@@ -391,7 +395,7 @@ async def test_plain_request_refusals(monkeypatch, status, url, html):
 @pytest.mark.parametrize("status, html", [
     (200, "<title>Jobs</title><p>The role includes a security check.</p>"),
     (404, "<title>Not found</title>"),
-    (500, "<title>Server error</title>"),
+    (410, "<title>Gone</title>"),
     (200, '<a href="/httpservice/retry/enablejs">JS</a><div id="search">Jobs</div>'),
     (200, '<a href="/httpservice/retry/enablejs">JS</a><div id="rso">Jobs</div>'),
     (200, "<a href='/httpservice/retry/enablejs'>JS</a><div id='rso'>Jobs</div>"),
@@ -411,6 +415,7 @@ async def test_plain_request_accepts_other_pages(monkeypatch, status, html):
 @pytest.mark.parametrize("url, title", [
     ("https://example.com/jobs/1", "Security Check Officer | Careers"),
     ("https://example.com/checkpoint-engineer", "Checkpoint Engineer"),
+    ("https://example.com/login-specialist", "Human Verification Engineer | Careers"),
 ])
 def test_an_ordinary_vacancy_is_not_a_refusal(url, title):
     assert not scrapling_fetcher._is_refusal(200, url, f"<title>{title}</title>")

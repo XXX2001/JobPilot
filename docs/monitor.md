@@ -104,7 +104,7 @@ Filters come from `SearchSettings` through `_load_filters` (`poller.py:96`), the
 `notify_new_match(match, job, source_name)` (`notify.py:50`):
 
 - a `new_match` WebSocket frame (`broadcast_new_match`, `NewMatch` in `backend/api/ws_models.py`). The Today page prepends it (`frontend/src/lib/utils/newMatch.ts`);
-- one ntfy POST when `NTFY_URL` is set. Title `New match <score>`, plus `(title only, location unverified, Easy Apply)` when those apply. Body `<title> — <company> (<location>)`. `Click` is the posting URL.
+- one ntfy POST when `NTFY_URL` is set: "A new job looks suitable. Open JobPilot to read it." It names neither the job nor the employer and has no link, because anyone who knows the topic can read it.
 
 `_post_ntfy` (`notify.py:23`) starts a task and returns: a slow ntfy never holds up the poll. `_send_ntfy` gives up after 5 s and never raises. The poller wraps every notify in `_safely` (`poller.py:278`), so a failed notification never undoes a committed poll.
 

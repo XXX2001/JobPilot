@@ -47,6 +47,12 @@ class QueueMatchOut(BaseModel):
     status: str
     batch_date: Optional[date] = None
     matched_at: datetime
+    triage: str | None = None
+    triage_reason: str | None = None
+    triage_quote: str | None = None
+    triage_missing: list[str] | None = None
+    triage_model: str | None = None
+    owner_label: str | None = None
     job: QueueJobOut  # nested — matches frontend's match.job.title etc.
 
 
@@ -106,34 +112,7 @@ async def get_queue(db: DBSession):
     result = await db.execute(stmt)
     rows = result.all()
 
-    matches: list[QueueMatchOut] = []
-    for match, job in rows:
-        matches.append(
-            QueueMatchOut(
-                id=match.id,
-                job_id=job.id,
-                score=match.score,
-                provisional=match.provisional,
-                location_unverified=match.location_unverified,
-                status=match.status,
-                batch_date=match.batch_date,
-                matched_at=match.matched_at,
-                job=QueueJobOut(
-                    id=job.id,
-                    title=job.title,
-                    company=job.company,
-                    location=job.location,
-                    country=job.country,
-                    salary_min=job.salary_min,
-                    salary_max=job.salary_max,
-                    description=job.description,
-                    url=job.url,
-                    apply_url=job.apply_url or job.url or "",
-                    apply_method=job.apply_method or "",
-                    posted_at=job.posted_at,
-                ),
-            )
-        )
+    matches = [_match_out(match, job) for match, job in rows]
 
     return QueueOut(matches=matches, total=len(matches))
 
@@ -218,6 +197,10 @@ async def get_match(match_id: int, db: DBSession):
     if row is None:
         raise HTTPException(status_code=404, detail=f"Match {match_id} not found")
     match, job = row
+    return _match_out(match, job)
+
+
+def _match_out(match: JobMatch, job: Job) -> QueueMatchOut:
     return QueueMatchOut(
         id=match.id,
         job_id=job.id,
@@ -227,6 +210,12 @@ async def get_match(match_id: int, db: DBSession):
         status=match.status,
         batch_date=match.batch_date,
         matched_at=match.matched_at,
+        triage=match.triage,
+        triage_reason=match.triage_reason,
+        triage_quote=match.triage_quote,
+        triage_missing=match.triage_missing,
+        triage_model=match.triage_model,
+        owner_label=match.owner_label,
         job=QueueJobOut(
             id=job.id,
             title=job.title,

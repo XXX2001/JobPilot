@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -12,7 +14,7 @@ import pytest
 from backend.api.ws import manager
 from backend.config import settings
 from backend.models.job import Job, JobMatch
-from backend.monitor import notify, poller
+from backend.monitor import notify, poller, shortlist
 from backend.monitor.notify import notify_new_match, notify_text
 
 NTFY_URL = "https://ntfy.test/jobpilot"
@@ -84,7 +86,7 @@ def a_match(**job_kw) -> tuple[JobMatch, Job]:
     return JobMatch(id=3, job_id=7, score=87.4, status="new"), job
 
 
-async def test_ntfy_post_has_title_and_click_headers(ntfy, ws):
+async def test_ntfy_post_names_no_job_employer_or_link(ntfy, ws):
     match, job = a_match()
     await notify_new_match(match, job, "greenhouse:mirakl")
     await drain()
@@ -92,9 +94,10 @@ async def test_ntfy_post_has_title_and_click_headers(ntfy, ws):
     assert len(ntfy) == 1
     request = ntfy[0]
     assert request.method == "POST" and str(request.url) == NTFY_URL
-    assert request.headers["Title"] == "New match 87"
-    assert request.headers["Click"] == job.url
-    assert request.content.decode() == "Ingénieur Robotique — Mirakl (Paris, France)"
+    assert request.headers["Title"] == "New match" and "Click" not in request.headers
+    sent = str(request.headers) + request.content.decode()
+    assert not any(private in sent for private in ("Ingénieur", "Mirakl", "Paris", "greenhouse"))
+    assert "Open JobPilot" in sent
     assert ntfy.state["timeouts"] == [5]
 
 
@@ -126,7 +129,6 @@ async def test_notification_says_what_the_score_rests_on(ntfy, ws):
     match.provisional, match.location_unverified = True, True
     await notify_new_match(match, job, "greenhouse:mirakl")
     await drain()
-    assert ntfy[0].headers["Title"] == "New match 87 (title only, location unverified)"
     assert (ws.sent[0]["provisional"], ws.sent[0]["location_unverified"]) == (True, True)
 
 
@@ -135,7 +137,7 @@ async def test_job_without_location_or_date(ntfy, ws):
     await notify_new_match(match, job, "indeed:robotics")
     await drain()
 
-    assert ntfy[0].content.decode() == "Ingénieur Robotique — Mirakl"
+    assert len(ntfy) == 1
     assert ws.sent[0]["location"] == "" and ws.sent[0]["posted_at"] is None
 
 
@@ -174,6 +176,12 @@ async def test_no_ntfy_url_sends_nothing(ntfy, ws, monkeypatch):
     assert len(ws.sent) == 1  # the page is still told
 
 
+async def test_waiting_alert_says_whether_it_was_sent(ntfy, ws):
+    assert await notify_text("JobPilot", "Waiting", wait=True) is True
+    ntfy.state["status"] = 500
+    assert await notify_text("JobPilot", "Waiting", wait=True) is False
+
+
 async def test_notify_text_posts_a_plain_alert(ntfy, ws):
     await notify_text("Source disabled", "greenhouse:mirakl: key revoked")
     await drain()
@@ -191,8 +199,8 @@ async def test_tick_uses_the_real_notifiers(monkeypatch):
 
     seen: list[tuple] = []
 
-    async def fake_poll_source(db, source, client, notify_fn, alert_fn) -> int:
-        seen.append((notify_fn, alert_fn))
+    async def fake_poll_source(db, source, client, alert_fn) -> int:
+        seen.append(alert_fn)
         return 0
 
     monkeypatch.setattr(poller, "poll_source", fake_poll_source)
@@ -202,11 +210,12 @@ async def test_tick_uses_the_real_notifiers(monkeypatch):
 
     await poller.monitor_tick()
 
-    assert seen == [(notify_new_match, notify_text)]
+    assert seen == [notify_text]
+    assert shortlist.notify_new_match is notify_new_match
 
 
 async def test_hanging_ntfy_does_not_hold_up_the_tick(ws, monkeypatch):
-    """A black-holed ntfy must cost the tick nothing: pushes go out in the background."""
+    """A black-holed ntfy must cost the ticks nothing: pushes go out in the background."""
     from sqlalchemy import select
 
     from backend.database import AsyncSessionLocal
@@ -235,7 +244,8 @@ async def test_hanging_ntfy_does_not_hold_up_the_tick(ws, monkeypatch):
     async def poll(client, cfg, etag, last_scraped_at) -> PollResult:
         return PollResult(
             jobs=[
-                RawJob(external_id=str(i), title=f"Engineer {i}", company="ACME", url="https://x")
+                RawJob(external_id=str(i), title=f"Engineer {i}", company="ACME", url="https://x",
+                       description=f"Posting {i}. " + "Build robots with our team. " * 5)
                 for i in range(5)
             ]
         )
@@ -253,7 +263,17 @@ async def test_hanging_ntfy_does_not_hold_up_the_tick(ws, monkeypatch):
         )
         await db.commit()
 
-    await asyncio.wait_for(poller.monitor_tick(), timeout=5)  # far below 5 x the push deadline
+    answer = {"quote": "Build robots with our team.", "missing": [], "reason": "It fits.",
+              "skip_because": "none", "decision": "apply"}
+    model = SimpleNamespace(model="reader", complete_json=AsyncMock(return_value=answer))
+    monkeypatch.setattr(shortlist, "_models", AsyncMock(return_value=[model]))
+
+    async def ticks() -> None:
+        await poller.monitor_tick()
+        assert ws.sent == []  # nothing is announced before the shortlist has read it
+        await shortlist.shortlist_tick()
+
+    await asyncio.wait_for(ticks(), timeout=5)  # far below 5 x the push deadline
 
     async with AsyncSessionLocal() as db:
         source = (await db.execute(select(JobSource))).scalar_one()

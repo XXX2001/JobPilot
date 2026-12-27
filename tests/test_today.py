@@ -101,3 +101,32 @@ def test_today_week_stats_shape(test_app: TestClient) -> None:
     assert isinstance(ws["daily_limit_used"], int)
     assert isinstance(ws["daily_limit_total"], int)
     assert "Gmail" in ws["response_rate"]
+
+
+@pytest.mark.parametrize("triage,provisional,score,bucket", [
+    ("title_only", False, 10, "worth_reviewing"),
+    (None, True, 10, "worth_reviewing"),
+    ("title_only", False, 99, "worth_reviewing"),
+    ("closed", False, 99, None),
+    ("skip", False, 99, "skipped"),
+    ("apply", False, 10, "high_confidence"),
+    ("maybe", False, 99, "worth_reviewing"),
+])
+def test_today_shortlist_buckets(test_app, triage, provisional, score, bucket):
+    from backend.database import AsyncSessionLocal
+    from backend.models.job import Job, JobMatch
+
+    async def seed():
+        async with AsyncSessionLocal() as db:
+            job = Job(title="Engineer", company="Luma Robotics", url="https://example.test/1",
+                      dedup_hash="invented-today-job")
+            db.add(job)
+            await db.flush()
+            db.add(JobMatch(job_id=job.id, score=score, triage=triage, provisional=provisional))
+            await db.commit()
+
+    asyncio.run(seed())
+    result = test_app.get("/api/today").json()["new_matches"]
+    assert result["total"] == (0 if bucket is None else 1)
+    for name in ("high_confidence", "worth_reviewing", "skipped"):
+        assert len(result[name]) == int(name == bucket)

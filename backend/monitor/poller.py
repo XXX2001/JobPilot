@@ -1,8 +1,8 @@
 """Monitor poller: one scheduler tick polls the sources that are due.
 
-No LLM, no browser, no cookies (spec D1, D7). Poll state lives on the
-``job_sources`` row; each source gets its own DB session and transaction, so a
-failed poll rolls back as a whole and never touches stored jobs.
+No LLM or cookies in discovery; signed-in page reading needs explicit opt-in.
+Poll state lives on the ``job_sources`` row; each source gets its own DB session
+and transaction, so a failed poll rolls back as a whole and never touches stored jobs.
 """
 
 from __future__ import annotations
@@ -21,12 +21,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.matching.filters import JobFilters
-from backend.matching.matcher import load_matcher
+from backend.matching.matcher import JobMatcher, load_matcher
+from backend.matching.scorer import ScoreResult
 from backend.models.job import Job, JobMatch, JobSource
 from backend.models.user import SearchSettings
 from backend.monitor.linkedin_detail import read_jobs
-from backend.monitor.notify import notify_new_match, notify_text
-from backend.monitor.store import match_new, raw_to_details, rescore_all, upsert_discovered
+from backend.monitor.notify import notify_text
+from backend.monitor.store import (
+    ALERT_PENDING,
+    match_new,
+    raw_to_details,
+    rescore_all,
+    upsert_discovered,
+)
 from backend.scheduler.batch_runner import _extract_json_list
 from backend.scraping.deduplicator import is_aggregator
 from backend.scraping.sources import ADAPTERS, SourceError
@@ -38,8 +45,8 @@ logger = logging.getLogger(__name__)
 # was stored within this many days; an older posting is most likely filled.
 RESCORE_UNMATCHED_DAYS = 30
 
-Notify = Callable[[JobMatch, Job, str], Awaitable[None]]  # (match, job, source_name)
-Alert = Callable[[str, str], Awaitable[None]]  # (title, body)
+CLOSED_REASON = "The employer has closed this posting."
+Alert = Callable[[str, str], Awaitable[object]]  # (title, body)
 
 # Seconds between polls when ``poll_interval_s`` is NULL, by adapter.
 DEFAULT_INTERVAL_S = {
@@ -153,10 +160,9 @@ async def poll_source(
     db: AsyncSession,
     source: JobSource,
     client: httpx.AsyncClient,
-    notify: Notify,
     alert: Alert,
 ) -> int:
-    """Poll one source and record the outcome on its row. Returns the new matches.
+    """Poll one source and mark new matches eligible for a later shortlist alert.
 
     Commits on ``db``. Never raises for a failed poll: the failure is stored as
     ``fail_count`` / ``last_error`` and the next poll is pushed back.
@@ -197,6 +203,9 @@ async def poll_source(
                     late = await match_new(db, changed, filters, filters.min_score, matcher)
                 by_id = {job.id: job for job in jobs}
                 created = [(match, by_id[match.job_id]) for match in matches]
+                for match, job in created:
+                    if not seeding and not _predates(job.posted_at, seeded_at):
+                        match.criteria_hash = ALERT_PENDING
                 source.etag = result.etag
                 if result.truncated and adapter == "indeed":
                     # The window overflowed the page: ask for half as much next time.
@@ -238,31 +247,31 @@ async def poll_source(
     stored = len(created) + len(late)
     if not seeding:
         created = [(m, j) for m, j in created if not _predates(j.posted_at, seeded_at)]
-        if adapter == "linkedin_guest":
-            created = await _read_linkedin_pages(db, created, name)
-        for match, job in created:
-            await _safely(notify(match, job, name), "notify", name)
+        if (adapter == "linkedin_guest" and settings.LINKEDIN_READER_ENABLED
+                and "linkedin" in settings.SIGNED_IN_SITES):
+            await _read_linkedin_pages(db, created, name)
     return stored
 
 
 async def _read_linkedin_pages(
     db: AsyncSession, created: list[tuple[JobMatch, Job]], source_name: str
-) -> list[tuple[JobMatch, Job]]:
+) -> None:
     """Read the matched LinkedIn cards in the owner's logged-in Chrome and rescore them.
 
-    Returns the matches still worth a notification: a posting that is closed, or that
-    its description puts under the minimum score, is kept in the queue but not pushed.
+    Clear alert eligibility when a page is closed or scores below the minimum.
+    The shortlist sends alerts only after judging a full description.
     Without the Chrome (not running, logged out) the cards stay as they are.
     """
+    if not settings.LINKEDIN_READER_ENABLED or "linkedin" not in settings.SIGNED_IN_SITES:
+        return
     cards = [(m, j) for m, j in created if not (j.description or "").strip()]
     try:
         details = await read_jobs([j.url for _, j in cards])
     except Exception:  # noqa: BLE001 - the poll is committed; the cards stay title-only
         logger.exception("monitor: reading LinkedIn pages failed for source %s", source_name)
-        return created
+        return
     if not details:
-        return created
-    drop: set[int] = set()
+        return
     async with _write_lock():
         matcher = await load_matcher(db)
         filters = await _load_filters(db)
@@ -277,20 +286,30 @@ async def _read_linkedin_pages(
             if len(detail.description or "") > len(job.description or ""):
                 job.description = detail.description
             if job.description:
-                result = matcher.explain(raw_to_details(job), filters)
-                match.score = result.score
-                match.keyword_hits = dict.fromkeys(result.covered + result.partial, True)
-                match.score_basis = matcher.score_basis
-                match.provisional = result.provisional
-                match.location_unverified = result.location_unverified
+                rescore_match(match, job, matcher, filters)
+            if detail.apply_method == "closed":
+                match.triage = "closed"
+                match.triage_reason = CLOSED_REASON
             if detail.apply_method == "closed" or match.score < filters.min_score:
-                drop.add(match.id)
+                match.criteria_hash = None
         await db.commit()
-    return [(m, j) for m, j in created if m.id not in drop]
 
 
-async def _safely(call: Awaitable[None], what: str, source_name: str) -> None:
-    """A notification that fails must not undo or fail a poll that was committed."""
+def rescore_match(
+    match: JobMatch, job: Job, matcher: JobMatcher, filters: JobFilters
+) -> ScoreResult:
+    """Keep page enrichment and shortlist scoring on the same evidence."""
+    result = matcher.explain(raw_to_details(job), filters)
+    match.score = result.score
+    match.keyword_hits = dict.fromkeys(result.covered + result.partial, True)
+    match.score_basis = matcher.score_basis
+    match.provisional = result.provisional
+    match.location_unverified = result.location_unverified
+    return result
+
+
+async def _safely(call: Awaitable[object], what: str, source_name: str) -> None:
+    """A source alert that fails must not undo a committed poll."""
     try:
         await call
     except Exception:  # noqa: BLE001
@@ -322,7 +341,7 @@ async def monitor_tick() -> None:
                 async with AsyncSessionLocal() as db:
                     source = await db.get(JobSource, source_id)
                     if source is not None:
-                        await poll_source(db, source, client, notify_new_match, notify_text)
+                        await poll_source(db, source, client, notify_text)
             except Exception:  # noqa: BLE001 - e.g. the failure itself could not be stored
                 logger.exception("monitor: tick failed for source %d", source_id)
 

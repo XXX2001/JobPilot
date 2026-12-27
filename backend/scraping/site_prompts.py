@@ -108,11 +108,11 @@ SITE_PROMPTS: dict[str, str] = {
 
            - Step 3+ (Screening questions): Answer each question using the answers dict:
 
-             {additional_answers}. For yes/no questions: answer "Yes" unless the answer
+             {additional_answers}. Answer only questions whose answer is in the dict.
 
-             dict says otherwise. For numeric fields: enter the most appropriate number
+             For dropdowns, choose only an option that matches it exactly in meaning.
 
-             from the answers dict. For dropdowns: choose the closest matching option.
+             Leave every other question blank and return status=needs_human.
 
            - Final step: Review page — check that name/email look correct.
 

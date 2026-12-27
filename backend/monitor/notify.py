@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 NTFY_TIMEOUT_S = 5  # per HTTP phase, and for one push as a whole
 
 # Pushes still going out. The loop holds tasks weakly: this keeps them alive.
-_pending: set[asyncio.Task[None]] = set()
+_pending: set[asyncio.Task[bool]] = set()
 
 
 def _post_ntfy(body: str, headers: dict[str, str]) -> None:
@@ -36,19 +36,25 @@ def _post_ntfy(body: str, headers: dict[str, str]) -> None:
     task.add_done_callback(_pending.discard)
 
 
-async def _send_ntfy(url: str, body: str, headers: dict[str, str]) -> None:
+async def _send_ntfy(url: str, body: str, headers: dict[str, str]) -> bool:
     """POST one message; give up after ``NTFY_TIMEOUT_S`` overall. Never raises."""
     try:
         async with asyncio.timeout(NTFY_TIMEOUT_S):
             async with httpx.AsyncClient(timeout=NTFY_TIMEOUT_S) as client:
                 response = await client.post(url, content=body.encode(), headers=headers)
                 response.raise_for_status()
+        return True
     except Exception as exc:  # noqa: BLE001 - a lost push must not fail anything
         logger.warning("monitor: ntfy post failed: %s: %s", type(exc).__name__, exc)
+        return False
 
 
 async def notify_new_match(match: JobMatch, job: Job, source_name: str) -> None:
-    """Tell the open pages and the owner's phone about one new match."""
+    """Tell the open pages and the owner's phone about one new match.
+
+    The phone text names neither the job nor the employer and has no link: anyone who knows
+    the ntfy topic can read it.
+    """
     await broadcast_new_match(
         NewMatch(
             match_id=match.id,
@@ -64,23 +70,15 @@ async def notify_new_match(match: JobMatch, job: Job, source_name: str) -> None:
             location_unverified=bool(match.location_unverified),
         )
     )
-    where = f" ({job.location})" if job.location else ""
-    notes = [
-        note
-        for flag, note in (
-            (match.provisional, "title only"),
-            (match.location_unverified, "location unverified"),
-            (job.apply_method == "easy_apply", "Easy Apply"),
-        )
-        if flag
-    ]
-    caveat = f" ({', '.join(notes)})" if notes else ""
-    _post_ntfy(
-        f"{job.title} — {job.company}{where}",
-        {"Title": f"New match {match.score:.0f}{caveat}", "Click": job.url},
-    )
+    _post_ntfy("A new job looks suitable. Open JobPilot to read it.", {"Title": "New match"})
 
 
-async def notify_text(title: str, body: str) -> None:
-    """A plain ntfy alert (e.g. a source was disabled)."""
+async def notify_text(title: str, body: str, *, wait: bool = False) -> bool:
+    """A plain ntfy alert (e.g. a source was disabled).
+
+    ``wait``: False when the alert could not be sent, for an alert that must be tried again.
+    """
+    if wait and settings.NTFY_URL:
+        return await _send_ntfy(settings.NTFY_URL, body, {"Title": title})
     _post_ntfy(body, {"Title": title})
+    return True

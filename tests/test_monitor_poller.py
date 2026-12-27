@@ -1,4 +1,4 @@
-"""Monitor poller: seed silently, notify new IDs, back off, never raise. No network."""
+"""Monitor poller: seed silently, mark new IDs for alerts, back off, never raise. No network."""
 
 from __future__ import annotations
 
@@ -74,8 +74,13 @@ def freeze(monkeypatch, now: datetime = NOW) -> None:
     monkeypatch.setattr(store, "naive_utc_now", lambda: now)
 
 
-def hooks() -> tuple[AsyncMock, AsyncMock]:
-    return AsyncMock(), AsyncMock()
+async def pending() -> list[tuple[JobMatch, Job, str]]:
+    async with AsyncSessionLocal() as db:
+        return (await db.execute(
+            select(JobMatch, Job, JobSource.name).join(Job, Job.id == JobMatch.job_id)
+            .join(JobSource, JobSource.id == Job.source_id)
+            .where(JobMatch.criteria_hash == poller.ALERT_PENDING)
+        )).all()
 
 
 # ── poll_source ──────────────────────────────────────────────────────────────
@@ -83,13 +88,13 @@ def hooks() -> tuple[AsyncMock, AsyncMock]:
 
 async def test_first_poll_seeds_without_notifying(monkeypatch):  # Review Focus 1
     freeze(monkeypatch)
-    notify, alert = hooks()
+    alert = AsyncMock()
     async with AsyncSessionLocal() as db:
         src = await add_source(db)
-        n = await poll_source(db, src, board_client(), notify, alert)
+        n = await poll_source(db, src, board_client(), alert)
     async with AsyncSessionLocal() as db:  # a fresh session: it was committed
         assert n == 3
-        assert notify.await_count == 0 and alert.await_count == 0
+        assert len(await pending()) == 0 and alert.await_count == 0
         assert await count(db, Job) == 3 and await count(db, JobMatch) == 3
         stored = await db.get(JobSource, src.id)
         assert stored.last_scraped_at == NOW and stored.first_polled_at == NOW
@@ -101,15 +106,15 @@ async def test_first_poll_seeds_without_notifying(monkeypatch):  # Review Focus 
 
 async def test_second_poll_notifies_only_new_ids(monkeypatch):
     freeze(monkeypatch)
-    notify, alert = hooks()
+    alert = AsyncMock()
     async with AsyncSessionLocal() as db:
         src = await add_source(db)
-        await poll_source(db, src, board_client(), notify, alert)
+        await poll_source(db, src, board_client(), alert)
         n = await poll_source(
-            db, src, board_client(board_with_extra_job(), 'W/"v2"'), notify, alert
+            db, src, board_client(board_with_extra_job(), 'W/"v2"'), alert
         )
-        assert n == 1 and notify.await_count == 1
-        match, job, source_name = notify.await_args.args
+        assert n == 1 and len(await pending()) == 1
+        (match, job, source_name), = await pending()
         assert (job.external_id, job.title) == ("999001", "Robotics Software Engineer")
         assert match.job_id == job.id and source_name == "gh-mirakl"
         assert await count(db, Job) == 4 and await count(db, JobMatch) == 4
@@ -118,7 +123,7 @@ async def test_second_poll_notifies_only_new_ids(monkeypatch):
 
 async def test_windowed_source_does_not_notify_jobs_older_than_its_seed(monkeypatch):
     """Review Focus 1: a later window returns postings the seed's page did not hold."""
-    notify, alert = hooks()
+    alert = AsyncMock()
     later = NOW + timedelta(minutes=5)
     polls = [
         [raw_job("li-1", "Seeded", posted_at=NOW - timedelta(hours=1))],
@@ -140,15 +145,15 @@ async def test_windowed_source_does_not_notify_jobs_older_than_its_seed(monkeypa
             db, name="li", type="linkedin_guest", config={"adapter": "linkedin_guest"}
         )
         freeze(monkeypatch)
-        assert await poll_source(db, src, board_client(), notify, alert) == 1
+        assert await poll_source(db, src, board_client(), alert) == 1
         freeze(monkeypatch, later)
         # all five are stored and matched ...
-        assert await poll_source(db, src, board_client(), notify, alert) == 5
+        assert await poll_source(db, src, board_client(), alert) == 5
         assert await count(db, Job) == 6 and await count(db, JobMatch) == 6
         # ... the seed instant does not move ...
         assert (src.first_polled_at, src.last_scraped_at) == (NOW, later)
     # ... and only those that can be newer than the seed are pushed
-    assert sorted(call.args[1].title for call in notify.await_args_list) == [
+    assert sorted(job.title for _, job, _ in await pending()) == [
         "After the seed",
         "No date",
         "Seed day, no time",
@@ -158,30 +163,19 @@ async def test_windowed_source_does_not_notify_jobs_older_than_its_seed(monkeypa
 async def test_failed_first_poll_still_seeds_silently_afterwards(monkeypatch):
     """A failure does not count as the first poll: the next success must not flood."""
     freeze(monkeypatch)
-    notify, alert = hooks()
+    alert = AsyncMock()
     async with AsyncSessionLocal() as db:
         src = await add_source(db)
-        assert await poll_source(db, src, blocked_client(), notify, alert) == 0
+        assert await poll_source(db, src, blocked_client(), alert) == 0
         assert src.last_scraped_at is None
-        assert await poll_source(db, src, board_client(), notify, alert) == 3
-        assert notify.await_count == 0
+        assert await poll_source(db, src, board_client(), alert) == 3
+        assert len(await pending()) == 0
         assert (src.fail_count, src.last_error) == (0, None)
-
-
-async def test_notify_failure_does_not_fail_the_poll(monkeypatch):
-    freeze(monkeypatch)
-    notify, alert = AsyncMock(side_effect=RuntimeError("ntfy down")), AsyncMock()
-    async with AsyncSessionLocal() as db:
-        src = await add_source(db)
-        await poll_source(db, src, board_client(), notify, alert)
-        n = await poll_source(db, src, board_client(board_with_extra_job()), notify, alert)
-        assert n == 1 and src.fail_count == 0
-        assert await count(db, JobMatch) == 4
 
 
 async def test_not_modified_touches_only_schedule(monkeypatch):
     freeze(monkeypatch)
-    notify, alert = hooks()
+    alert = AsyncMock()
     seen: list[str | None] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -190,12 +184,12 @@ async def test_not_modified_touches_only_schedule(monkeypatch):
 
     async with AsyncSessionLocal() as db:
         src = await add_source(db)
-        await poll_source(db, src, board_client(), notify, alert)
+        await poll_source(db, src, board_client(), alert)
         later = NOW + timedelta(minutes=5)
         freeze(monkeypatch, later)
-        n = await poll_source(db, src, client_for(handler), notify, alert)
+        n = await poll_source(db, src, client_for(handler), alert)
         assert n == 0 and seen == ['W/"v1"']
-        assert notify.await_count == 0
+        assert len(await pending()) == 0
         assert await count(db, Job) == 3 and await count(db, JobMatch) == 3
         assert src.etag == 'W/"v1"'
         assert src.last_scraped_at == later and src.next_poll_at > later
@@ -205,15 +199,15 @@ async def test_not_modified_touches_only_schedule(monkeypatch):
 
 async def test_blocked_backs_off_and_keeps_jobs(monkeypatch):  # Review Focus 2
     freeze(monkeypatch)
-    notify, alert = hooks()
+    alert = AsyncMock()
     async with AsyncSessionLocal() as db:
         src = await add_source(db)
-        await poll_source(db, src, board_client(), notify, alert)
+        await poll_source(db, src, board_client(), alert)
         before = await count(db, Job)
         seeded_at = src.last_scraped_at
         later = NOW + timedelta(minutes=5)
         freeze(monkeypatch, later)
-        n = await poll_source(db, src, blocked_client(), notify, alert)
+        n = await poll_source(db, src, blocked_client(), alert)
     async with AsyncSessionLocal() as db:
         stored = await db.get(JobSource, src.id)
         assert n == 0 and stored.fail_count == 1
@@ -224,56 +218,56 @@ async def test_blocked_backs_off_and_keeps_jobs(monkeypatch):  # Review Focus 2
         assert await count(db, Job) == before and await count(db, JobMatch) == before
         jobs = (await db.execute(select(Job))).scalars().all()
         assert {j.last_seen_at for j in jobs} == {NOW}
-        assert notify.await_count == 0 and alert.await_count == 0
+        assert len(await pending()) == 0 and alert.await_count == 0
 
 
 async def test_repeated_failures_back_off_exponentially(monkeypatch):
     freeze(monkeypatch)
-    notify, alert = hooks()
+    alert = AsyncMock()
     async with AsyncSessionLocal() as db:
         src = await add_source(db, poll_interval_s=100)
         for expected in (200, 400, 800):
-            await poll_source(db, src, blocked_client(), notify, alert)
+            await poll_source(db, src, blocked_client(), alert)
             assert src.next_poll_at == NOW + timedelta(seconds=expected)
         assert src.fail_count == 3
 
 
 async def test_network_error_backs_off_and_never_raises(monkeypatch):
     freeze(monkeypatch)
-    notify, alert = hooks()
+    alert = AsyncMock()
 
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("no route")
 
     async with AsyncSessionLocal() as db:
         src = await add_source(db)
-        assert await poll_source(db, src, client_for(handler), notify, alert) == 0
+        assert await poll_source(db, src, client_for(handler), alert) == 0
         assert src.fail_count == 1 and "ConnectError" in src.last_error
         assert src.next_poll_at > NOW + timedelta(seconds=60)
 
 
 async def test_unknown_adapter_backs_off_and_never_raises(monkeypatch):
     freeze(monkeypatch)
-    notify, alert = hooks()
+    alert = AsyncMock()
     async with AsyncSessionLocal() as db:
         src = await add_source(db, config={"adapter": "nope"})
-        assert await poll_source(db, src, board_client(), notify, alert) == 0
+        assert await poll_source(db, src, board_client(), alert) == 0
         assert src.fail_count == 1 and "nope" in src.last_error
 
 
 async def test_auth_error_disables_source(monkeypatch):
     freeze(monkeypatch)
-    notify, alert = hooks()
+    alert = AsyncMock()
     async with AsyncSessionLocal() as db:
         src = await add_source(db)
         client = client_for(lambda request: httpx.Response(401, json={}, headers=JSON_HEADERS))
-        n = await poll_source(db, src, client, notify, alert)
+        n = await poll_source(db, src, client, alert)
     async with AsyncSessionLocal() as db:
         stored = await db.get(JobSource, src.id)
         assert n == 0 and stored.enabled is False
         assert "401" in stored.last_error
         alert.assert_awaited_once_with("Source disabled", "gh-mirakl: HTTP 401")
-        assert notify.await_count == 0
+        assert len(await pending()) == 0
 
 
 async def add_indeed(db, **kw) -> JobSource:
@@ -293,18 +287,18 @@ async def test_truncated_indeed_halves_window(monkeypatch):  # Review Focus 5
     freeze(monkeypatch)
     monkeypatch.setattr(indeed_adapter, "naive_utc_now", lambda: NOW)
     monkeypatch.setattr(indeed_adapter, "LIMIT", 3)  # the fixture's 3 results fill the page
-    notify, alert = hooks()
+    alert = AsyncMock()
     queries: list[str] = []
     async with AsyncSessionLocal() as db:
         src = await add_indeed(db, window_hours=8)
-        await poll_source(db, src, indeed_client(queries), notify, alert)
+        await poll_source(db, src, indeed_client(queries), alert)
         assert 'start: "8h"' in queries[0]
         assert src.window_hours == 4 and src.fail_count == 0
-        await poll_source(db, src, indeed_client(queries), notify, alert)
+        await poll_source(db, src, indeed_client(queries), alert)
         assert 'start: "4h"' in queries[1]  # the column, not just the row, drives the adapter
         assert src.window_hours == 2
         src.window_hours = 1
-        await poll_source(db, src, indeed_client(queries), notify, alert)
+        await poll_source(db, src, indeed_client(queries), alert)
         assert src.window_hours == 1  # minimum
 
 
@@ -312,20 +306,20 @@ async def test_truncated_indeed_halves_the_default_window(monkeypatch):
     freeze(monkeypatch)
     monkeypatch.setattr(indeed_adapter, "naive_utc_now", lambda: NOW)
     monkeypatch.setattr(indeed_adapter, "LIMIT", 3)
-    notify, alert = hooks()
+    alert = AsyncMock()
     async with AsyncSessionLocal() as db:
         src = await add_indeed(db)  # window_hours NULL -> the adapter's 2 h
-        await poll_source(db, src, indeed_client([]), notify, alert)
+        await poll_source(db, src, indeed_client([]), alert)
         assert src.window_hours == 1
 
 
 async def test_indeed_window_untouched_when_not_truncated(monkeypatch):
     freeze(monkeypatch)
     monkeypatch.setattr(indeed_adapter, "naive_utc_now", lambda: NOW)
-    notify, alert = hooks()
+    alert = AsyncMock()
     async with AsyncSessionLocal() as db:
         src = await add_indeed(db, window_hours=8)
-        await poll_source(db, src, indeed_client([]), notify, alert)
+        await poll_source(db, src, indeed_client([]), alert)
         assert src.window_hours == 8
         # default indeed interval is 420 s
         assert NOW + timedelta(seconds=336) <= src.next_poll_at <= NOW + timedelta(seconds=504)
@@ -501,8 +495,6 @@ async def test_tick_same_job_from_two_sources_fails_neither(monkeypatch):  # Rev
     import asyncio
 
     freeze(monkeypatch)
-    notify = AsyncMock()
-    monkeypatch.setattr(poller, "notify_new_match", notify)
     both_fetched = asyncio.Barrier(2)  # neither stores before the other has its jobs
     jobs = {
         "board": [raw_job("gh-1", "Backend Engineer")],
@@ -534,7 +526,7 @@ async def test_tick_same_job_from_two_sources_fails_neither(monkeypatch):  # Rev
         }
         assert rows["board"].last_scraped_at == NOW and rows["linkedin"].last_scraped_at == NOW
         assert await count(db, Job) == 3 and await count(db, JobMatch) == 3
-    notified = sorted(call.args[1].title.replace("  ", " ") for call in notify.await_args_list)
+    notified = sorted(job.title.replace("  ", " ") for _, job, _ in await pending())
     assert notified == ["Backend Engineer", "Data Engineer", "Site Reliability Engineer"]
 
 
@@ -543,7 +535,7 @@ async def test_db_error_mid_poll_rolls_back_then_recovers(monkeypatch):
     from sqlalchemy.exc import OperationalError
 
     freeze(monkeypatch)
-    notify, alert = hooks()
+    alert = AsyncMock()
     real_match_new = poller.match_new
 
     async def locked(*args, **kw):
@@ -551,13 +543,13 @@ async def test_db_error_mid_poll_rolls_back_then_recovers(monkeypatch):
 
     async with AsyncSessionLocal() as db:
         src = await add_source(db)
-        await poll_source(db, src, board_client(), notify, alert)  # seed
+        await poll_source(db, src, board_client(), alert)  # seed
         etag = src.etag
 
         monkeypatch.setattr(poller, "match_new", locked)
         changed = board_client(board_with_extra_job(), 'W/"v2"')
-        n = await poll_source(db, src, changed, notify, alert)
-        assert n == 0 and notify.await_count == 0
+        n = await poll_source(db, src, changed, alert)
+        assert n == 0 and len(await pending()) == 0
         assert src.fail_count == 1 and "database is locked" in src.last_error
         assert src.etag == etag  # or the next poll would be answered 304 and skip the job
 
@@ -568,10 +560,10 @@ async def test_db_error_mid_poll_rolls_back_then_recovers(monkeypatch):
 
         monkeypatch.setattr(poller, "match_new", real_match_new)
         n = await poll_source(
-            db, stored, board_client(board_with_extra_job(), 'W/"v2"'), notify, alert
+            db, stored, board_client(board_with_extra_job(), 'W/"v2"'), alert
         )
-        assert n == 1 and notify.await_count == 1
-        assert notify.await_args.args[1].title == "Robotics Software Engineer"
+        assert n == 1 and len(await pending()) == 1
+        assert (await pending())[0][1].title == "Robotics Software Engineer"
         assert await count(db, Job) == 4 and await count(db, JobMatch) == 4
         assert stored.fail_count == 0
 
@@ -587,7 +579,7 @@ async def test_refetch_repairs_descriptions_rescores_and_silently_matches(monkey
     load = AsyncMock(return_value=matcher)
     monkeypatch.setattr(poller, "load_matcher", load)
     monkeypatch.setattr(store, "load_matcher", load)
-    notify, alert = hooks()
+    alert = AsyncMock()
     requests = []
     full = False
 
@@ -599,7 +591,8 @@ async def test_refetch_repairs_descriptions_rescores_and_silently_matches(monkey
         for i, title in enumerate(["Python Engineer", "Engineer", "Python Developer"]):
             content = "stub"
             if full:
-                content = "<h2>Requirements</h2><p>Python and ROS.</p><p>" + "Build useful robots. " * 10 + "</p>"
+                content = ("<h2>Requirements</h2><p>Python and ROS.</p><p>"
+                           + "Build useful robots. " * 10 + "</p>")
             jobs.append(dict(id=i, title=title, company_name="Invented Robots",
                              location={"name": "Paris"}, content=content,
                              absolute_url=f"https://careers.example.test/{i}"))
@@ -608,7 +601,7 @@ async def test_refetch_repairs_descriptions_rescores_and_silently_matches(monkey
     async with AsyncSessionLocal() as db, client_for(handler) as client:
         db.add(SearchSettings(id=1, keywords={"include": ["python", "ros"]}, min_match_score=20))
         src = await add_source(db, config={"adapter": "greenhouse", "slug": "invented"})
-        assert await poll_source(db, src, client, notify, alert) == 2
+        assert await poll_source(db, src, client, alert) == 2
         jobs = (await db.execute(select(Job).order_by(Job.external_id))).scalars().all()
         matches = (await db.execute(select(JobMatch).order_by(JobMatch.job_id))).scalars().all()
         assert len(matches) == 2
@@ -619,23 +612,42 @@ async def test_refetch_repairs_descriptions_rescores_and_silently_matches(monkey
         await db.commit()
         matcher.explain.reset_mock()
         load.reset_mock()
-        assert await poll_source(db, src, client, notify, alert) == 0
+        assert await poll_source(db, src, client, alert) == 0
         assert requests[-1].headers["If-None-Match"] == "v1"
         assert matcher.explain.call_count == load.await_count == 0
         assert jobs[0].description == "stub"
         assert await monitor_api.refetch(db) == {"sources": 1}
         full = True
-        assert await poll_source(db, src, client, notify, alert) == 1
+        assert await poll_source(db, src, client, alert) == 1
         assert "If-None-Match" not in requests[-1].headers
         assert load.await_count == 1
         assert matches[0].score != old_score and not matches[0].provisional
         assert (matches[1].score, matches[1].provisional) == skipped
         assert "Build useful robots." in jobs[0].description
         assert await count(db, JobMatch) == 3
-        notify.assert_not_awaited()
+        assert await pending() == []
         alert.assert_not_awaited()
         matcher.explain.reset_mock()
         # Even a full unchanged response must not rescore.
         src.etag = None
-        assert await poll_source(db, src, client, notify, alert) == 0
+        assert await poll_source(db, src, client, alert) == 0
         assert matcher.explain.call_count == 0
+
+
+async def test_linkedin_reader_is_off_by_default(monkeypatch):
+    reader = AsyncMock()
+    monkeypatch.setattr(poller, "read_jobs", reader)
+    monkeypatch.setitem(ADAPTERS, "linkedin_guest", AsyncMock(return_value=PollResult(
+        jobs=[raw_job("li-new", "Robotics Engineer")]
+    )))
+    async with AsyncSessionLocal() as db:
+        src = await add_source(db, config={"adapter": "linkedin_guest"}, last_scraped_at=NOW)
+        await poll_source(db, src, board_client(), AsyncMock())
+    reader.assert_not_awaited()
+    assert len(await pending()) == 1
+
+
+async def test_linkedin_reader_also_needs_site_opt_in(monkeypatch):
+    monkeypatch.setattr(poller.settings, "LINKEDIN_READER_ENABLED", True)
+    monkeypatch.setattr(poller.settings, "SIGNED_IN_SITES", ())
+    await test_linkedin_reader_is_off_by_default(monkeypatch)

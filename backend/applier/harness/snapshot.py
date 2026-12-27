@@ -194,6 +194,7 @@ async def observe(page, values=()) -> dict:
     ``box`` and ``private_boxes`` (password and code inputs) are in CSS pixels of a
     viewport screenshot. ``covered`` lists on-screen fields that
     something hides or that did not react to a click; they are not in ``actions``.
+    ``omitted`` lists the fields left out because the page has too many controls.
     """
     for attempt in range(10):
         frame_refs = list(page.frames)
@@ -208,7 +209,7 @@ async def observe(page, values=()) -> dict:
         await asyncio.sleep(0.02)
 
     frames, actions, uploads, controls = [], [], [], {}
-    covered, private_boxes, candidates = [], [], []
+    covered, private_boxes, candidates, omitted = [], [], [], []
     values = tuple(values)
     viewports = {}
     for index, frame in enumerate(frame_refs):
@@ -228,6 +229,7 @@ async def observe(page, values=()) -> dict:
                 viewport = None
         viewports[frame] = viewport
         covered.extend({**item, "frame": index} for item in state["covered"])
+        omitted.extend({**item, "frame": index} for item in state["omitted"])
         for rect in state["private"]:
             box = _box(viewport, rect)
             if box:
@@ -250,11 +252,12 @@ async def observe(page, values=()) -> dict:
             uploads.append({**item, "id": f"u{len(uploads) + 1}", "frame": index})
     allowed = await _uncovered(frame_refs, viewports, candidates)
     covered_nodes = {(item["frame"], item["node"]) for item in covered}
+    listed = set()
     for (item, index), hit in zip(candidates, allowed):
+        is_field = item["kind"] in {"fill", "select"} or item["role"] in {
+            "radio", "checkbox", "switch", "combobox", "textbox", "searchbox", "spinbutton",
+        }
         if not hit:
-            is_field = item["kind"] in {"fill", "select"} or item["role"] in {
-                "radio", "checkbox", "switch", "combobox", "textbox", "searchbox", "spinbutton",
-            }
             if is_field and (index, item["node"]) not in covered_nodes:
                 covered.append({"node": item["node"], "frame": index,
                                 "label": (item["full_label"] or item["label"])[:LABEL_CHARS],
@@ -266,6 +269,11 @@ async def observe(page, values=()) -> dict:
             final.update(id=f"e{len(actions) + 1}", frame=index,
                          box=_box(viewports[frame_refs[index]], item["rect"], item["clip"]))
             actions.append(final)
+            listed.add((index, item["node"]))
+        elif is_field and (index, item["node"]) not in listed:
+            omitted.append({"node": item["node"], "frame": index,
+                            "label": item["full_label"] or item["label"]})
+            listed.add((index, item["node"]))
     # Retain operation IDs, choosing the best-ranked target that can scroll each way.
     actions.extend(item for item in controls.values() if item["kind"] == "scroll")
     if "wait" in controls:
@@ -283,6 +291,7 @@ async def observe(page, values=()) -> dict:
         "actions": actions,
         "uploads": uploads,
         "covered": covered,
+        "omitted": omitted,
         "private_boxes": private_boxes,
         "fingerprint": hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest(),
         "frames": frames,

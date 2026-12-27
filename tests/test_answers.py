@@ -280,6 +280,17 @@ def test_starter(test_app):
     assert test_app.get("/api/answers/starter").json()[0]["answered"] is True
 
 
+@pytest.mark.parametrize("scope", [
+    {"answer_class": "company", "company": "Fable Labs"},
+    {"answer_class": "written", "language": "French"},
+])
+def test_answer_for_one_company_or_language_leaves_the_question_open(test_app, scope):
+    entry = test_app.get("/api/answers/starter").json()[0]
+    body = {"meaning": entry["meaning"], "value": "Yes", **scope}
+    assert test_app.post("/api/answers", json=body).status_code == 201
+    assert test_app.get("/api/answers/starter").json()[0]["answered"] is False
+
+
 async def test_option_text_is_canonical_and_duplicate_options_are_new(db):
     row = await opened(db, options=["  Yes  ", "No"])
     await answers.answer_open(db, row.id, "yes", remember=True, meaning=None)

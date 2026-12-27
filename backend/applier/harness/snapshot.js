@@ -58,12 +58,22 @@
     return true;
   };
   const nonempty = r => r.width>0 && r.height>0;
+  const parent = e => e.assignedSlot || e.parentElement || e.getRootNode().host;
   const ownLabels = e => [...(e.labels||[])].filter(shown);
   const labelAnchor = e => e.tagName==='INPUT' && ['radio','checkbox'].includes(e.type) &&
     !closest(e,'[aria-hidden="true"],[inert]') && ownLabels(e).find(l=>
       !query(l,'[role="radio"],[role="checkbox"],[role="switch"]').some(c=>shown(c) &&
         getComputedStyle(c).pointerEvents!=='none'));
-  const usable = e => shown(e) || !!labelAnchor(e);
+  // A transparent native choice laid over its drawn text is what a click really reaches.
+  const overlay = e => {
+    if (e.tagName!=='INPUT' || !['radio','checkbox'].includes(e.type) || e.labels?.length ||
+        closest(e,'[aria-hidden="true"],[inert]') || !parent(e) || !visible(parent(e)) ||
+        !e.checkVisibility({checkVisibilityCSS:true})) return false;
+    const r=e.getBoundingClientRect(), style=getComputedStyle(e);
+    return r.width>4 && r.height>4 && style.pointerEvents!=='none' && style.clip==='auto' &&
+      style.clipPath==='none';
+  };
+  const usable = e => shown(e) || !!labelAnchor(e) || overlay(e);
   const anchor = e => shown(e) ? e : labelAnchor(e)||e;
   const children = e => e.tagName==='SLOT' ? e.assignedNodes({flatten:true}) :
     (e.shadowRoot||e).childNodes;
@@ -86,7 +96,6 @@
     'option','gridcell','combobox','textbox','searchbox','spinbutton'];
   const selector='a[href],button,input,textarea,select,summary,[contenteditable="true"],'+
     roles.map(role=>'[role="'+role+'"]').join(',');
-  const parent = e => e.assignedSlot || e.parentElement || e.getRootNode().host;
   const viewportOverflow = () => {
     const overflow=getComputedStyle(document.documentElement).overflowY;
     return overflow==='visible' ? getComputedStyle(document.body).overflowY : overflow;
@@ -305,11 +314,38 @@
     fields.filter(c=>c.tagName==='INPUT' && c.type==='radio' && c.name===e.name &&
       c.form===e.form && c.getRootNode()===e.getRootNode()) : [e];
   const fieldKey = e => radioSet(e)[0];
-  const within = (root,e) => closest(e,'label')?.contains(e) && root.contains(closest(e,'label')) ?
-    closest(e,'label') : e;
+  // The words of a radio button or checkbox that has no label: those in the smallest box that
+  // holds nothing else to operate, or right after it in a row of choices.
+  const options=new Map();
+  const option = e => {
+    if (!options.has(e)) options.set(e,findOption(e));
+    return options.get(e);
+  };
+  const findOption = e => {
+    if (e.tagName!=='INPUT' || !['radio','checkbox'].includes(e.type) || clean(name(e))) return null;
+    for (let p=parent(e); p && !p.matches('td,th,tr,fieldset,form,body,[role="group"],[role="radiogroup"]');
+        p=parent(p)) {
+      if (allControls.some(c=>c!==e && p.contains(c))) break;
+      const text=textWithoutControls(p);
+      if (text) return text.length<=200 ? {text,box:p} : null;
+    }
+    const first=[...children(parent(e))].find(n=>n.nodeType===1 || clean(n.textContent||''));
+    if (first?.nodeType!==1 || !first.matches(selector)) return null;
+    let text='';
+    for (let n=e.nextSibling; n && !(n.nodeType===1 &&
+        (n.matches(selector) || query(n,selector).length)); n=n.nextSibling)
+      if (n.nodeType===3 || n.nodeType===1 && rendered(n)) text+=' '+n.textContent;
+    text=clean(text);
+    return text && text.length<=200 ? {text,box:null} : null;
+  };
+  const within = (root,e) => {
+    const box=closest(e,'label')?.contains(e) ? closest(e,'label') : option(e)?.box;
+    return box && root.contains(box) ? box : e;
+  };
   const clean = text => text.replace(/\s+/g,' ').trim();
   const pseudo = (e,kind) => {
-    const text=getComputedStyle(e,kind).content;
+    // The text after a slash is the alternative one: "*" / "".
+    const text=getComputedStyle(e,kind).content.replace(/\s+\/\s+(["']).*\1$/,'');
     return text==='none' || text==='normal' ? '' : text.replace(/^['"]|['"]$/g,'');
   };
   // The option text after an earlier control is not a question for the next one.
@@ -384,8 +420,17 @@
     const skipped=[], isChoice=choice(e)||e.hasAttribute('aria-pressed')||yesNo(e);
     if (['option','menuitem','menuitemradio'].includes(role(e))) {
       const list=closest(e,role(e)==='option' ? '[role="listbox"]' : '[role="menu"]');
-      const owner=list && allControls.find(c=>['aria-controls','aria-owns'].some(attr=>
-        references(c,attr).includes(list)));
+      // Lists drawn one after the other can share an id: the control that is open owns the list.
+      const named=list ? allControls.filter(c=>['aria-controls','aria-owns'].some(attr=>
+        references(c,attr).includes(list))) : [];
+      const isOpen=c=>c.getAttribute('aria-expanded')==='true';
+      const open=allControls.filter(c=>isOpen(c) && !list?.contains(c) &&
+        (role(c)==='combobox' || c.hasAttribute('aria-haspopup')) &&
+        // One that names another list does not own this one.
+        !['aria-controls','aria-owns'].some(attr=>references(c,attr).some(l=>
+          l!==list && l.id!==list?.id)));
+      const owner=named.find(isOpen) || (open.length===1 && named.every(c=>
+        c.getAttribute('aria-expanded')==='false') ? open[0] : named[0]);
       const text=list && (references(list,'aria-labelledby').map(n=>name(n)).join(' ') ||
         list.getAttribute('aria-label') || list.getAttribute('title')) || (owner ? name(owner) : '');
       return {text,sources:[],skipped};
@@ -451,12 +496,121 @@
     return pseudo(e,'::before')+[...children(e)].map(n=>n.nodeType===3 ? n.textContent :
       n.nodeType===1 && !n.matches(selector) ? decorated(n) : '').join(' ')+pseudo(e,'::after');
   };
-  const starred = text => /^\s*\*|\*\s*(?:\([^)]*\)\s*)?:?\s*$/.test(text);
-  const required = (e,ctx,label) => !!e.required || e.getAttribute('aria-required')==='true' ||
+  const star='[*＊✱∗\uf069]';  // The last one is the asterisk of icon fonts.
+  const must='(?:this field is |champ |ce champ est |angabe |(?:à )?(?:renseigner|remplir|compléter) )?'+
+    '(?:obligatoirement|required|mandatory|obligatoire|requise?|'+
+    'pflicht(?:feld|angaben?)?|erforderlich)(?: field)?';
+  // A star at either end, "(required)" at the end, or nothing but such a word.
+  const marked=new RegExp('^\\s*'+star+'|'+star+'\\s*(?:\\([^)]*\\)\\s*)?:?\\s*$|(?:[(\\[]|\\s[–—:-])\\s*'+
+    must+'\\s*[)\\]]?\\s*:?\\s*$|^\\W*'+must+'\\W*$','i');
+  const markOnly=new RegExp('^\\s*(?:'+star+'|\\W*'+must+'\\W*)\\s*$','i');
+  const starred = text => marked.test(text);
+  // A mark that is a part of its own in the label: a word for screen readers, a picture, an icon.
+  const markInside = n => query(n,'span,small,em,i,b,strong,abbr,sup,img,svg').some(p=>p!==n &&
+    (markOnly.test(p.getAttribute('alt') || p.getAttribute('aria-label') || p.getAttribute('title') ||
+      clean(p.textContent)) || !clean(p.textContent) && /asterisk/i.test(p.getAttribute('class')||'')));
+  const saidLast=new RegExp('(?<!(?:not|non|pas|nicht) )\\b'+must+'\\s*$','i');
+  // A note about the marks, or the title of a group of fields; neither is a field.
+  const aboutFields=new RegExp('(?=.*(?:fields?|questions?|champs?|felder|angaben|fragen)\\b)'+
+    '.*(?:required|mandatory|obligatoire|pflicht|erforderlich|requis)','i');
+  const optional=/(?:^|[^\p{L}])(?:optional|optionnel(?:le)?|facultati(?:f|ve)|freiwillig)(?!\p{L})/iu;
+  const sibling = (n,side) => {
+    do n=n[side]; while (n && !(n.nodeType===1 && rendered(n)) && !(n.nodeType===3 && clean(n.data)));
+    return n;
+  };
+  // A star drawn next to a label or a field instead of inside the label.
+  const starBeside = n => {
+    while (n && parent(n) && !sibling(n,'nextSibling') && !sibling(n,'previousSibling') &&
+      parent(n)!==document.body) n=parent(n);
+    const next=n && sibling(n,'nextSibling'), previous=n && sibling(n,'previousSibling');
+    const near=n=>n && [...children(parent(n))].find(c=>c.nodeType===1 && rendered(c) &&
+      (markOnly.test(c.textContent) || c.matches('label,'+selector)));
+    // Where the row begins with a star, each star belongs to the label after it.
+    const leads=n && near(n);
+    if (leads && markOnly.test(leads.textContent)) return !!previous && markOnly.test(previous.textContent);
+    return !!next && markOnly.test(next.textContent) ||
+      !!previous && markOnly.test(previous.textContent) && !sibling(previous,'previousSibling');
+  };
+  // "All fields are required" holds for its form, or outside any form for the page.
+  const everyField=new RegExp('(?<!(?:not|nicht|pas) )(?:all|tous les|toutes les|alle)\\s+(?:\\p{L}+\\s+)?'+
+    '(?:fields|questions|information|champs|rubriques|informations|felder|angaben|fragen)\\s+(?:(?!with\\b|mark|mit\\b|avec\\b|marqu|suivi|indiqu|gekenn)\\p{L}+\\s+){0,3}(?:is|are|sont|sind)\\s+'+
+    '(?!not\\b|pas\\b|nicht\\b)(?:\\p{L}+\\s+)?(?:required|mandatory|compulsory|obligatoires|requis(?:es)?|'+
+    'pflicht|erforderlich|notwendig|auszufüllen|à remplir)|'+
+    // "Please complete every field", but not "every field marked with *".
+    '\\b(?:complete|answer|fill (?:in|out)|complétez|compléter|remplissez|remplir|renseignez|renseigner|'+
+    'répondez à|füllen sie(?: bitte)?|beantworten sie(?: bitte)?)\\s+(?:every|all(?: the| of the)?|tous les|'+
+    'toutes les|chaque|alle)\\s+(?:fields?|questions?|champs?|rubriques?|informations?|felder|angaben|fragen)'+
+    '(?![^.!?]{0,60}(?:\\*|mark|star|asterisk|required|relevant|appl|marqu|astérisque|obligatoire|stern|gekenn|pflicht))','iu');
+  const everyScopes = (() => {
+    if (!everyField.test(clean(document.body.textContent||'')) &&
+        !query(document,'*').some(e=>e.shadowRoot && everyField.test(clean(e.shadowRoot.textContent||''))))
+      return [];
+    const notes=query(document,'*').filter(e=>!e.matches('script,style,template,noscript') &&
+      everyField.test(clean(e.textContent)) && rendered(e));
+    return notes.filter(e=>!notes.some(other=>other!==e && e.contains(other)))
+      .map(e=>closest(e,'form,dialog,[role="dialog"]'));
+  })();
+  // The page around the frame may say it for the form inside, as far as it can be read from here.
+  try {
+    for (let w=window; w!==w.parent; w=w.parent) if ([...w.parent.document.body.querySelectorAll('*')]
+      .some(e=>!e.matches('script,style,template') && !e.closest('form,aside,footer,header,nav') &&
+        everyField.test(clean([...e.childNodes].filter(n=>n.nodeType===3).map(n=>n.data).join(' '))) &&
+        e.checkVisibility())) everyScopes.push(null);
+  } catch {}
+  // A newsletter in the footer is not a part of the application, when that stands elsewhere.
+  cache.apart=e=>{
+    const area=closest(e,'footer,aside,[role="contentinfo"],[role="complementary"]'), form=closest(e,'form');
+    return !!area && !!form && area.contains(form) && fields.some(c=>!area.contains(c) && rendered(c));
+  };
+  const underNote = (e,ctx,label) => everyScopes.length>0 && !['checkbox','switch','searchbox'].includes(role(e)) &&
+    !optional.test([label,ctx.text,nearby(e,ctx),e.placeholder||''].join(' ')) &&
+    everyScopes.some(scope=>scope ? scope.contains(e) :
+      !closest(e,'aside,footer,header,nav,[role="search"]'));
+  const required = (e,ctx,label) => !cache.apart(e) && isRequired(e,ctx,label);
+  const isRequired = (e,ctx,label) => !!e.required || e.getAttribute('aria-required')==='true' ||
     closest(e,'[role="radiogroup"]')?.getAttribute('aria-required')==='true' ||
-    radioSet(e).some(c=>c.required) || [label,ctx.text,ctx.mark||'',
+    radioSet(e).some(c=>c.required) || [label,ctx.text,ctx.mark||'',e.placeholder||'',
+      clean(name(e)) || !field(e) ? '' : nearby(e,ctx),
+      ...references(e,'aria-describedby').filter(rendered).map(n=>n.textContent),
       ...[...(e.labels||[]),...references(e,'aria-labelledby'),...ctx.sources]
-        .map(decorated)].some(starred);
+        .map(decorated)].some(starred) || saidLast.test(e.getAttribute('aria-label')||'') ||
+    [...(e.labels||[]),...references(e,'aria-labelledby'),...ctx.sources].some(markInside) ||
+    field(e) && [...(e.labels||[]),...references(e,'aria-labelledby'),...ctx.sources,anchor(e)]
+      .some(starBeside) || field(e) && underNote(e,ctx,label);
+  cache.required=e=>required(e,context(e),clean(name(e)));
+  // "Reference *: ROB-123" shows one value and offers nothing to press.
+  const shownValue = (box,n) => {
+    const rest=[...children(box)].filter(c=>!c.contains(n) && (c.nodeType===1 ? rendered(c) : c.nodeType===3) &&
+      clean(c.textContent));
+    return rest.length===1 && !placeholder.test(clean(rest[0].textContent).replace(/^:\s*/,'')) &&
+      !/^(?:pick|yes|no|oui|non|ja|nein)\b/i.test(clean(rest[0].textContent)) &&
+      (rest[0].nodeType===3 || [rest[0],...query(rest[0],'*')].every(c=>!c.onclick && !c.isContentEditable &&
+        getComputedStyle(c).cursor!=='pointer' &&
+        ![...c.attributes].some(a=>/^(?:tabindex|role|aria-|on)/.test(a.name))));
+  };
+  // Labels marked as required that belong to no field this reader lists, such as a drawn list.
+  cache.unlisted=()=>{
+    const found=[];
+    const own=n=>clean([...n.childNodes].filter(c=>c.nodeType===3).map(c=>c.data).join(' '));
+    const candidates=query(document,'label,legend,div,span,p,strong,b,dt').filter(n=>rendered(n) &&
+      !closest(n,'[aria-hidden="true"],a,button,option,select,[role="option"]') && (n.matches('label,legend') ||
+        own(n) && closest(n,'form,dialog,[role="dialog"]') && !closest(n,'label,legend')));
+    for (const n of candidates) {
+      const text=clean(n.textContent), bare=clean(text.replace(new RegExp(star,'g'),''));
+      if (text.length>200 || !/\p{L}/u.test(bare) || markOnly.test(text) || requiredNote.test(text) ||
+          aboutFields.test(text) ||
+          !(starred(text) || starred(decorated(n)) || n.matches('label') && starBeside(n)) ||
+          n.control || query(n,selector).length) continue;
+      if (fields.some(c=>references(c,'aria-labelledby').includes(n) ||
+          [name(c),context(c).text,clean(name(c)) ? '' : nearby(c,context(c))].some(t=>clean(t).includes(bare)))) continue;
+      let box=parent(n);
+      while (box && clean(box.textContent)===text) box=parent(box);
+      if (!box || query(box,selector+',canvas').some(c=>c.type==='file' || field(c) || yesNo(c) ||
+          c.tagName==='CANVAS') || shownValue(box,n) || cache.apart(n)) continue;
+      found.push(text);
+    }
+    return [...new Set(found)];
+  };
   const userInvalid=CSS.supports('selector(:user-invalid)');
   const invalid = e => e.getAttribute('aria-invalid')==='true' || userInvalid && e.matches(':user-invalid') ||
     !!(e.validity && !e.validity.valid && Object.keys(ValidityState.prototype)
@@ -501,7 +655,8 @@
     const target=anchor(e), r=target.getBoundingClientRect(), rname=role(e);
     if (!rname || !nonempty(r)) continue;
     if (rname==='gridcell' && e.querySelector('button,[role="button"]')) continue;
-    const point=cache.refused.has(e) ? null : cache.clickPoint(e), full_label=clean(name(e));
+    const point=cache.refused.has(e) ? null : cache.clickPoint(e);
+    const full_label=clean(name(e)) || option(e)?.text || '';
     const label=full_label || (choice(e) ? columnName(e) : '') || rname;
     const isChoice=choice(e) || yesNo(e);
     const ctx=field(e) || yesNo(e) || rname.startsWith('menuitem') ? context(e) : {text:'',sources:[],skipped:[]};
@@ -517,7 +672,7 @@
       ...(ctx.text ? {question:clip(ctx.text),full_question:clean(ctx.text)} : {}),
       ...(e.tagName==='TEXTAREA' || e.isContentEditable ? {multiline:true} : {}),
       ...(rname==='button' || rname==='link' && accepting.test(full_label) ? surround(e) : {}),
-      ...(rname==='link' ? {opens_page:opens(e)} : {})};
+      ...(['link','tab'].includes(rname) ? {opens_page:opens(e)} : {})};
     if (isChoice) {
       // Every answer to one question shares the group, with or without a question text.
       const head=runHead(e);
@@ -597,8 +752,10 @@
   const semantics=observed.map(({rect,point,clip,...action})=>action);
   const marker=[performance.timeOrigin,location.href,scrollX,scrollY,innerWidth,innerHeight,
     document.title,text,semantics,page_key[6],uploads,page_key[7]];
-  const omitted_actions=Math.max(0,actions.length-limits.max_actions);
-  actions.splice(limits.max_actions);
+  // Fields cut from the list: nobody may take them for filled.
+  const cut=actions.splice(limits.max_actions), listed=new Set(actions.map(a=>a.node));
+  const omitted=[...new Map(cut.filter(a=>!listed.has(a.node) && field(cache.nodes.get(a.node)))
+    .map(a=>[a.node,{node:a.node,label:a.question||a.full_label||a.label}])).values()];
   actions.forEach((a,i)=>a.id='e'+(i+1));
   const depth = e => { let n=0; for (; e; e=parent(e)) n++; return n; };
   const order=new Map(query(document,'*').map((e,i)=>[e,i]));
@@ -633,5 +790,5 @@
   actions.push({id:'wait',kind:'wait',label:'Wait for the page to update'});
   return {url:location.href,title:document.title,w:innerWidth,h:innerHeight,text,
     scroll:{y:scrollY,height,nested:page_key[7]},actions,uploads,covered,more_options,
-    private:privateRects,marker,page_key,guards,omitted_actions,submitted:cache.submitted};
+    private:privateRects,marker,page_key,guards,omitted,submitted:cache.submitted};
 })

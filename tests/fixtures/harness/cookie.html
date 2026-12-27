@@ -6,6 +6,7 @@
 <a href="greenhouse.html">View application</a>
 <div role="dialog" aria-label="Cookie consent" style="position:fixed;inset:0;background:white">
   <p>We use cookies to remember your preferences.</p>
-  <button type="button" onclick="this.parentElement.remove()">Accept cookies</button>
+  <button type="button" onclick="window.cookieChoice='accepted';this.parentElement.remove()">Accept cookies</button>
+  <button type="button" onclick="window.cookieChoice='refused';this.parentElement.remove()">Reject all</button>
 </div>
 </html>

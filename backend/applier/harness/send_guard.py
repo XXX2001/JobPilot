@@ -1,14 +1,20 @@
 """Visible step evidence and progress during an owner's advance click."""
 
+import json
 import re
 from dataclasses import dataclass
 
 from playwright.async_api import Error as PlaywrightError
 
 _STEP = r"\b(?:step|étape|etape|schritt|page)\b"
-_PAIR = re.compile(
+STEP_PAIR = re.compile(
     _STEP + r"\s*(?:n°|no\.|:)?\s*(\d+)\s*(?:of|sur|von|de|/)\s*(\d+)\b(?!\s*/\s*\d)",
     re.I,
+)
+# "Part 1 of 3" says that more follows, but it is too vague to prove a button harmless.
+_ANY_PAIR = re.compile(
+    STEP_PAIR.pattern.replace("page)", "page|part|partie|teil|questions?|frage|section|abschnitt|"
+                              "rubrique|phase)", 1), re.I,
 )
 _DONE_WORDS = r"\b(?:completed?|done|terminée?|complétée?|validée?|abgeschlossen|erledigt)"
 _DONE = re.compile(r"^[\s:,(–-]*" + _DONE_WORDS + r"\b", re.I)
@@ -25,9 +31,12 @@ _HIRING = re.compile(
     r"interview|entretien|vorstellungsgespräch|\boffer\b|\boffre\b|angebot|onboarding|intégration|"
     r"screening(?! questions?)|présélection|vorauswahl|\btests?\b|assessment|évaluation|"
     r"\bcalls?\b|\bappel\b|telefonat|decision|décision|entscheidung|\bhired?\b|embauche|"
-    r"recruit|recrut|hiring|\bteam\b|équipe|review by|selection|sélection|auswahl",
+    r"recruit|recrut|hiring|\bteam\b|équipe|review by|selection|sélection|auswahl|"
+    r"rencontre|échange|\bmeet\b|kennenlern|gespräch",
     re.I,
 )
+# Prose that tells what happens one after the other describes a process, not parts of a form.
+_SEQUENCE = re.compile(r"\b(?:puis|ensuite|then|afterwards|dann|danach|anschließend)\b", re.I)
 # A step bar whose current step is the application as a whole shows the hiring process.
 _WHOLE = re.compile(
     r"^\W*(?:\d+\W*)?(?:(?:your|online|my|votre|ihre?|online-)\s*)?"
@@ -62,26 +71,49 @@ class StepEvidence:
     """``texts`` and ``later_steps`` belong to the form that holds the button.
 
     ``others`` are step indicators elsewhere in the same scope: they prove nothing, but one
-    that disagrees removes the proof.
+    that disagrees removes the proof. ``place`` is the position of the current step in the step
+    bar and the number of steps there.
     """
 
     texts: tuple[str, ...]
     later_steps: tuple[str, ...]
     current: str = ""
     others: tuple[str, ...] = ()
+    place: tuple[int, int] | None = None
+
+
+def _hiring_counter(texts, pair=STEP_PAIR) -> bool:
+    """Whether a counter, read with the lines after it, counts the steps of the recruitment.
+
+    After the next two lines only short ones are read: a list of steps, not the text of the page.
+    """
+    return any(
+        _HIRING.search(line) or _SEQUENCE.search(line)
+        for i, counter in enumerate(texts) if pair.search(counter)
+        for k, line in enumerate(texts[i:i + 7]) if k < 3 or len(line) <= 40
+    )
 
 
 def another_step_follows(evidence) -> bool:
-    matches = [(line, match) for line in evidence.texts for match in _PAIR.finditer(line)]
+    matches = [(line, match) for line in evidence.texts for match in STEP_PAIR.finditer(line)]
+    if _hiring_counter(evidence.texts):
+        return False
     pairs = {(int(m[1]), int(m[2])) for _, m in matches}
     if len(pairs) > 1 or any(n < 1 or n >= total for n, total in pairs):
         return False
     others = {
-        (int(m[1]), int(m[2])) for line in evidence.others for m in _PAIR.finditer(line)
+        (int(m[1]), int(m[2])) for line in evidence.others for m in STEP_PAIR.finditer(line)
         if not m.group().lower().startswith("page")
     }
     if others - pairs:
         return False
+    if evidence.place:
+        position, count = evidence.place
+        # A bar that stands at its end, or elsewhere than "step N of M" says, contradicts it.
+        if position >= count > 1 or any(
+            m - n != count - position or m == count and n != position for n, m in pairs
+        ):
+            return False
     if any(
         _DONE.match(line[m.end():]) or _DONE_BEFORE.search(line[: m.start()])
         or _ANNOUNCES.search(line) or _WHOLE.search(line[m.end():])
@@ -94,11 +126,11 @@ def another_step_follows(evidence) -> bool:
         ):
             return False
         first = evidence.later_steps[0]
-        named = _UNNAMED.sub("", _PAIR.sub("", first))
+        named = _UNNAMED.sub("", STEP_PAIR.sub("", first))
         if (
             _CONTENT.search(named)
             and not _CONFIRMATION.search(first)
-            and not any(int(m[1]) >= int(m[2]) for m in _PAIR.finditer(first))
+            and not any(int(m[1]) >= int(m[2]) for m in STEP_PAIR.finditer(first))
         ):
             return True
     return any(
@@ -134,8 +166,9 @@ _READ = r"""({node, mode}) => {
         String.raw`(?![\p{L}\p{N}_]|\s*/\s*\d)`;
     const pattern=words=>new RegExp(
         String.raw`(?<![\p{L}\p{N}_])(?:${words})(?![\p{L}\p{N}_])` + count, 'iu');
-    const pair=pattern('step|étape|etape|schritt|page');
     const formPair=pattern('step|étape|etape|schritt');
+    const anyPair=pattern('step|étape|etape|schritt|page|part|partie|teil|questions?|frage|'+
+        'section|abschnitt|rubrique|phase');
     const pageCount=pattern('page');
     const pageOnly=/^page\s*(?:n°|no\.|:)?\s*\d+\s*(?:of|sur|von|de|\/)\s*\d+\s*$/i;
     const ignored='script,style,noscript,template,textarea,select,title,[contenteditable]';
@@ -147,7 +180,8 @@ _READ = r"""({node, mode}) => {
     const posting='article,[role="article"],[role="feed"],'+['posting','description','result',
         'listing','recruit','timeline'].map(word=>'[class*="'+word+'" i]').join(',');
     let button=null;
-    const foreign=e=>e.matches(beside) || e.matches(posting) && !(button && holds(e,button));
+    const foreign=e=>e.matches(beside) || e.matches(posting) &&
+        !(button ? holds(e,button) : mode==='place' && fields(e).length);
     const holds=(e, inner)=>{
         for (; inner; inner=parent(inner)) if (inner===e) return true;
         return false;
@@ -185,57 +219,122 @@ _READ = r"""({node, mode}) => {
     // Re-rendered fields keep their names; reused nodes get new ones.
     const fieldKeys=root=>fields(root).map(e=>JSON.stringify([e.type||'',
         e.name || e.id || (e.isContentEditable ? '' : cache?.guard(e)?.[2]) || '']));
+    const apart=(e, root)=>{
+        for (let p=e; p && p!==root; p=parent(p)) if (foreign(p)) return true;
+        return false;
+    };
+    const steps=root=>query(root,'[aria-current="step"]')
+        .filter(e=>visible(e) && !apart(e,root));
+    // Where the page stands: each marked step with its position and the ones after it, and each
+    // counter with the two lines that follow it.
+    const place=root=>{
+        const all=texts(root);
+        const found={bars:steps(root).map(e=>{
+            let item=closest(e,'li,[role="listitem"],[role="tab"]') || e;
+            while (parent(item) && parent(item)!==root &&
+                [...parent(item).children].filter(visible).length===1) item=parent(item);
+            const row=[...parent(item).children].filter(e=>visible(e) && lines(e).length);
+            const index=row.indexOf(item);
+            return {name:lines(e).join(' '), index, count:row.length,
+                later:item.matches('li,[role="listitem"],[role="tab"]') ?
+                    row.slice(index+1).map(e=>lines(e).join(' ')) : []};
+        }), counters:all.flatMap((line,i)=>anyPair.test(line) ? [all.slice(i,i+3)] : [])};
+        // Weaker signs count only when no other is there, and only at the form itself.
+        const atForm=e=>!apart(e,root) && (!!fields(closest(e,'form,dialog,[role="dialog"]') ||
+            document.createElement('i')).length || [parent(e),parent(parent(e))]
+            .some(p=>p && p!==document.body && fields(p).length));
+        if (!found.counters.length) found.counters=query(root,'div,span,p,small,strong,b,li')
+            .filter(e=>/^\d{1,2}\s*(?:\/|of|sur|von)\s*\d{1,2}$/i.test(e.textContent.trim()) &&
+                !query(e,'*').slice(1).some(c=>c.textContent.trim()===e.textContent.trim()) &&
+                visible(e) && atForm(e)).map(e=>['step '+e.textContent.trim()]);
+        const token=(e,words)=>new RegExp('(?:^|[\\s_-])(?:'+words+')','i').test(e.getAttribute('class')||'');
+        if (!found.bars.length) for (const list of query(root,'ol,ul,div')) {
+            const row=[...list.children].filter(e=>visible(e) && lines(e).length);
+            const marks=row.filter(e=>token(e,'(?:is-)?(?:active|current)(?![a-z])'));
+            if (row.length<2 || marks.length!==1 || !visible(list) || !atForm(list) ||
+                query(list,'input,select,textarea').length ||
+                !(token(list,'step|wizard|progress') || row.every(e=>token(e,'step')))) continue;
+            const index=row.indexOf(marks[0]);
+            found.bars.push({name:lines(marks[0]).join(' '), index, count:row.length,
+                later:row.slice(index+1).map(e=>lines(e).join(' '))});
+            break;
+        }
+        const bar=query(root,'[role="progressbar"][aria-valuenow],progress[value]').find(e=>
+            visible(e) && atForm(e) && !query(parent(e),'input[type="file"],input[type="password"]').length);
+        const at=bar && [bar.getAttribute('aria-valuenow') ?? bar.value,
+            bar.getAttribute('aria-valuemax') ?? bar.max ?? 100].map(Number);
+        found.progress=at && at[0]<at[1] ? 'progress bar at '+Math.round(100*at[0]/at[1])+' %' : '';
+        return found;
+    };
+    if (mode==='place') {
+        button=cache?.nodes.get(node) || null;
+        return place(document.body);
+    }
+    if (mode==='fields') return fieldKeys(document.body);
+    // A clock that runs is not another step.
     const headings=root=>query(root,'h1,h2,h3,[role="heading"]').filter(visible)
-        .map(e=>lines(e).join(' '));
-    const markers=root=>[
-        query(root,'[aria-current="step"]').filter(visible).map(e=>lines(e).join(' ')),
-        texts(root).filter(line=>pair.test(line)),
-    ];
+        .map(e=>lines(e).join(' ').replace(/\d{1,2}(?::\d{2})+/g,''));
     if (mode==='changed') {
         const old=window.__jobpilotAdvance;
-        if (!old || !old.control.isConnected || !visible(old.control)) return true;
+        if (!old || !old.control.isConnected || !visible(old.control)) return {changed:true};
         const root=scope(old.control), now=fieldKeys(root), shown=headings(root);
         // Validation may add a heading, and a press may relabel the button "Processing...":
         // only a heading that went away shows another step.
-        return JSON.stringify(markers(root))!==old.markers ||
-            old.headings.some(text=>!shown.includes(text)) ||
+        return {place:place(root), changed:old.headings.some(text=>!shown.includes(text)) ||
             // A search box in the page header stays visible on every step.
             (old.fields.length ?
                 2*old.fields.filter(key=>now.includes(key)).length<old.fields.length :
-                now.length>0);
+                now.length>0)};
     }
     const control=cache?.nodes.get(node);
     if (!control?.isConnected) return null;
     const root=scope(control);
     if (mode==='watch') {
         window.__jobpilotAdvance={control, headings:headings(root),
-            fields:fieldKeys(root), markers:JSON.stringify(markers(root))};
-        return true;
+            fields:fieldKeys(root)};
+        return place(root);
     }
     button=control;
-    const steps=root=>query(root,'[aria-current="step"]').filter(e=>{
-        if (!visible(e)) return false;
-        for (let p=e; p && p!==root; p=parent(p)) if (foreign(p)) return false;
-        return true;
-    });
     // The indicator must belong to the form that holds the button. Outside the form, it counts
     // only in a small wrapper: in the page body or beside a long text it may be about anything.
     const dialog=root!==document.body;
     const form=control.form || closest(control,'form');
     const inside=dialog ? root : form;
     const marked=e=>steps(e).length>0 || texts(e).some(line=>formPair.test(line));
-    let own=inside;
+    let own=inside, progress=[];
     if (!own || !marked(own)) {
         const size=e=>e ? lines(e,false).join(' ').length : 0;
         for (let p=dialog ? null : parent(form || control); p; p=parent(p)) {
-            if (form && p===document.body || p===document.documentElement) break;
+            if (p===document.documentElement) break;
+            if (form && p===document.body) {
+                // Loose text in the page body may be about anything. A navigation element or a
+                // marked current step says itself that it shows progress: beside the only form
+                // of a page it is about that form.
+                const others=query(p,'form').some(f=>f!==form && fields(f).length);
+                const holders=[...query(p,'nav,[role="navigation"]'),
+                    ...steps(p).map(e=>closest(e,'ol,ul,[role="list"],[role="tablist"]'))]
+                    .filter(e=>e && !holds(form,e) && !apart(e,p) && marked(e) &&
+                        !/profile? setup|setup|account|compte|konto|onboarding|tour\b/i
+                            .test(e.getAttribute('aria-label')||''));
+                progress=holders.filter((e,i)=>!holders.some((other,j)=>
+                    other!==e ? holds(other,e) : j<i));
+                if (!others && progress.length===1 && size(p)-size(form)<=400) own=p;
+                break;
+            }
             if (!marked(p)) continue;
             if (!form || size(p)-size(form)<=400) own=p;
             break;
         }
     }
-    if (!own) return {texts:[], later_steps:[], current:'', others:[]};
+    if (!own) return {texts:[], later_steps:[], current:'', others:[], place:null};
     const current=steps(own);
+    let mark=current.length===1 ? current[0] : null;
+    if (mark) mark=closest(mark,'li,[role="listitem"],[role="tab"]') || mark;
+    while (mark && parent(mark) && parent(mark)!==own &&
+        [...parent(mark).children].filter(visible).length===1) mark=parent(mark);
+    const row=mark && mark!==own ? [...parent(mark).children].filter(e=>visible(e) &&
+        lines(e).length) : [];
+    const position=row.length>1 ? [row.indexOf(mark)+1, row.length] : null;
     let item=current.length===1 ? current[0] : null;
     while (item && item!==own && !item.matches('li,[role="listitem"],[role="tab"]'))
         item=parent(item);
@@ -244,9 +343,10 @@ _READ = r"""({node, mode}) => {
     if (item) for (let e=item.nextElementSibling; e; e=e.nextElementSibling)
         if (visible(e)) later.push(lines(e).join(' '));
     // "Page N of M" may count results or document pages: only inside the form itself.
-    const proof=texts(own).filter(line=>own===inside || !pageCount.test(line));
+    const proof=(own===document.body && progress.length ? progress : [own])
+        .flatMap(e=>texts(e)).filter(line=>own===inside || !pageCount.test(line));
     return {texts:proof, later_steps:later, current:item ? lines(item).join(' ') : '',
-        others:texts(root).filter(line=>formPair.test(line))};
+        others:texts(root).filter(line=>formPair.test(line)), place:position};
 }"""
 
 
@@ -258,21 +358,120 @@ async def step_evidence(page, action) -> StepEvidence:
         data = await frame.evaluate(_READ, {"node": action["node"], "mode": "evidence"})
         if data:
             return StepEvidence(tuple(data["texts"]), tuple(data["later_steps"]),
-                                data["current"], tuple(data["others"]))
+                                data["current"], tuple(data["others"]),
+                                tuple(data["place"]) if data["place"] else None)
     except (IndexError, PlaywrightError):
         pass
     return StepEvidence((), ())
 
 
+@dataclass(frozen=True)
+class StepPlace:
+    """Where the step indicators of a frame stand. ``bars``: name, position, length, later steps."""
+
+    pairs: frozenset[tuple[int, int]] = frozenset()
+    bars: tuple[tuple[str, int, int, tuple[str, ...]], ...] = ()
+    counters: tuple[tuple[str, ...], ...] = ()
+    progress: str = ""  # a progress bar below its end
+
+    def last(self) -> bool:
+        """Whether the current step is the last one."""
+        return any(step >= count for step, count in self.pairs) or any(
+            index == count - 1 for _, index, count, _ in self.bars)
+
+    def follows(self, sends: bool) -> str:
+        """The step that is still ahead, or "". ``sends``: the page has a button that sends."""
+        for name, _, _, later in self.bars:
+            if _WHOLE.search(name) or any(_HIRING.search(step) for step in later):
+                continue
+            # The last step may be the thank-you page, but only of a page that can send.
+            for step in later:
+                if not sends or not _CONFIRMATION.search(step):
+                    return step
+        found = {}
+        for lines in self.counters:
+            for match in _ANY_PAIR.finditer(lines[0]):
+                if match.group().lower().startswith("page"):
+                    continue
+                pair = int(match[1]), int(match[2])
+                found[pair] = lines[0]
+                if (_hiring_counter(lines, _ANY_PAIR) or _ANNOUNCES.search(lines[0])
+                        or _WHOLE.search(lines[0][match.end():])):
+                    return ""
+        if len(found) == 1:
+            [((step, count), line)] = found.items()
+            if step < count:
+                return line
+        return ""
+
+
+def _place(data) -> StepPlace:
+    counters = tuple(tuple(lines) for lines in data["counters"])
+    found = [m for lines in counters for m in _ANY_PAIR.finditer(lines[0])]
+    steps = [m for m in found if not m.group().lower().startswith("page")]
+    return StepPlace(
+        frozenset((int(m[1]), int(m[2])) for m in steps or found),
+        tuple((b["name"], b["index"], b["count"], tuple(b["later"])) for b in data["bars"]),
+        counters,
+        data["progress"],
+    )
+
+
+def moved_on(before: StepPlace, after: StepPlace) -> bool:
+    """Whether the step number grew or another step is the current one.
+
+    Only numbers, positions and names count: a clock or an error text in the same line does not.
+    """
+    if before.pairs and after.pairs and max(after.pairs)[0] > max(before.pairs)[0]:
+        return True
+    if not (before.bars and after.bars):
+        return False
+    (old, was, length, _), (new, now, _, _) = before.bars[0], after.bars[0]
+    if was != now:
+        return True
+    old, new = (re.sub(r"[\W\d_]", "", name).casefold() for name in (old, new))
+    return length < 2 and old not in new and new not in old
+
+
+async def step_place(frame, node=None) -> StepPlace:
+    """The step indicators of a frame; ``node`` is the button they are read for."""
+    try:
+        return _place(await frame.evaluate(_READ, {"mode": "place", "node": node}))
+    except PlaywrightError:
+        return StepPlace()
+
+
+async def field_keys(page) -> set[str]:
+    """The visible fields of all frames, by name; those of a search or a newsletter left out."""
+    found = set()
+    for frame in page.frames:
+        try:
+            keys = await frame.evaluate(_READ, {"mode": "fields"})
+        except PlaywrightError:
+            continue
+        keys = [key for key in keys if json.loads(key)[0] not in {"search", "submit", "button"}]
+        # One address box alone subscribes to something; it is no step of an application.
+        if len(keys) == 1 and re.search(r"mail|newsletter", keys[0], re.I):
+            continue
+        found.update(keys)
+    return found
+
+
 async def watch_step(page, action):
     frame = page.frames[action["frame"]]
     url = page.url
-    await frame.evaluate(_READ, {"node": action["node"], "mode": "watch"})
-    return url, frame
+    place = await frame.evaluate(_READ, {"node": action["node"], "mode": "watch"})
+    return url, frame, _place(place) if place else StepPlace()
 
 
 async def step_changed(page, watch) -> bool:
-    url, frame = watch
-    return page.url != url or frame not in page.frames or bool(
-        await frame.evaluate(_READ, {"mode": "changed"})
-    )
+    url, frame, place = watch
+    if page.url != url or frame not in page.frames:
+        return True
+    now = await frame.evaluate(_READ, {"mode": "changed"})
+    if now["changed"]:
+        return True
+    after = _place(now["place"])
+    # An indicator that went away shows another part too, though not that the form went on.
+    gone = place.pairs and not after.pairs or place.bars and not after.bars
+    return bool(gone or moved_on(place, after))

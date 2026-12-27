@@ -4,6 +4,8 @@ import asyncio
 import json
 import logging
 import platform
+import re
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -13,6 +15,7 @@ from backend.applier import (
     RESULT_CONFIRMED,
     RESULT_FAILED,
     RESULT_NEEDS_VERIFICATION,
+    answers,
 )
 from backend.applier.form_filler import (
     _MAX_REVIEW_ROUNDS,
@@ -21,12 +24,20 @@ from backend.applier.form_filler import (
     _wait_decision,
 )
 from backend.applier.manual_apply import ApplicationResult, ResultMethod
-from backend.applier.site_policy import BlockedSite, refuse_blocked_site
+from backend.applier.site_policy import (
+    BlockedSite,
+    may_type_here,
+    refuse_blocked_site,
+)
 from backend.applier.verification import page_text, verify_page
 from backend.browser.chrome import DIALOG_OPEN, dialog_left_open, owner_answers
 from backend.config import settings
+from backend.database import AsyncSessionLocal
 from backend.latex.artifacts import resolve_base_source, sha256_file
 from backend.llm.factory import make_llm_client
+from backend.models.assist import PrepareRequest
+from backend.monitor.awake import stay_awake
+from backend.utils.time import naive_utc_now
 
 from . import accounts, mailbox
 from .account_flow import AccountFlow, account_page, site_host
@@ -35,11 +46,14 @@ from .agent import (
     HarnessBlocked,
     HarnessResult,
     build_goal,
+    human_pause,
     profile_slots,
     run_harness,
 )
 from .decide import DecisionError, SystemOneClient, classify_page
 from .execute import act
+from .form_config import form_models, load_form_config
+from .form_model import ModelChain
 from .snapshot import StalePage, fresh, observe
 
 logger = logging.getLogger(__name__)
@@ -67,7 +81,11 @@ def unwrap_linkedin_redirect(href: str) -> str | None:
 
 # A posting page's link to its application form: the whole link text is an apply verb.
 _POSTING_APPLY_LINK = """() => {
-    const verb = /^\\W*(apply( now| online| for this (job|position))?|postuler( maintenant| en ligne| à cette offre)?|je postule|candidater|(jetzt )?bewerben)\\W*$/i;
+    const verb = new RegExp(
+        String.raw`^\\W*(apply( now| online| for this (job|position))?|` +
+        String.raw`postuler( maintenant| en ligne| à cette offre| à ce poste)?|` +
+        String.raw`je suis intéressé(?:e|\\(e\\))?|i(?:['’]m| am) interested|` +
+        String.raw`je postule|candidater|(jetzt )?bewerben)\\W*$`, 'i');
     const a = [...document.querySelectorAll('a[href]')].find(e =>
         /^https?:/.test(e.href) && e.href.split('#')[0] !== location.href.split('#')[0] &&
         e.getClientRects().length && verb.test(e.innerText.trim()));
@@ -101,7 +119,7 @@ def _is_linkedin(url: str) -> bool:
     return host == "linkedin.com" or host.endswith(".linkedin.com")
 
 
-async def _follow_offsite_apply(page) -> None:
+async def _follow_offsite_apply(page, arrived=None) -> None:
     """From a job posting, open its application form before the harness starts.
 
     The harness never clicks a link that reads like "Apply", so without this it stops
@@ -109,6 +127,7 @@ async def _follow_offsite_apply(page) -> None:
     then FANUC's SuccessFactors posting to its apply page). Links are followed with a
     plain GET (page.goto), never a click, so no page script runs and nothing is sent.
     """
+    refuse_blocked_site(page.url)
     if _is_linkedin(page.url):
         href = None
         for _ in range(8):  # the top card renders after domcontentloaded
@@ -122,11 +141,16 @@ async def _follow_offsite_apply(page) -> None:
         logger.info("LinkedIn posting applies offsite; opening %s", urlsplit(target).hostname)
         await page.goto(target, wait_until="domcontentloaded", timeout=20_000)
         refuse_blocked_site(page.url)
+        if arrived:
+            arrived(page.url)
     for _ in range(_MAX_POSTING_HOPS):
         if await page.evaluate(_HAS_APPLICATION_FIELDS) or await account_page(page):
             return  # a form is here
         href = await page.evaluate(_POSTING_APPLY_LINK)
-        if not href or _is_linkedin(href):
+        if not href:
+            return
+        refuse_blocked_site(href)
+        if _is_linkedin(href):
             return
         # Click, not goto: ATS apply buttons often open their sign-in/apply dialog by script
         # (live: SuccessFactors "dialogApplyBtn"; a direct GET bounced to the home page).
@@ -145,12 +169,21 @@ async def _follow_offsite_apply(page) -> None:
             await page.wait_for_load_state("domcontentloaded", timeout=10_000)
         except Exception:  # noqa: BLE001 - a dialog opens without any navigation
             pass
-        await page.wait_for_timeout(1500)
+        try:
+            await page.wait_for_timeout(1500)
+            verified = await verify_page(page, before_url=before, before_text=text)
+        except Exception as exc:  # The click happened; what it did is not known.
+            raise HarnessBlocked(_MAY_HAVE_SENT, result=sent) from exc
         refuse_blocked_site(page.url)
-        if (await verify_page(page, before_url=before, before_text=text)).outcome == "confirmed":
+        if verified.outcome == "confirmed":
             raise HarnessBlocked(_MAY_HAVE_SENT, result=sent)
+        if arrived:
+            arrived(page.url)
         if page.url == before:
-            return  # a dialog opened in place: the harness takes it from here
+            # A dialog that opened in place is the harness's. Nothing new to see proves nothing.
+            if await page_text(page) == text and not await page.evaluate(_HAS_APPLICATION_FIELDS):
+                raise HarnessBlocked(_MAY_HAVE_SENT, result=sent)
+            return
 
 
 # Launched browsers handed to the owner need their Playwright connection to stay alive.
@@ -211,13 +244,17 @@ class _DecisionClient:
 
 
 def _summary(result):
+    answered = {q["question"] for q in result.open_questions if q.get("settled")}
     return " ".join(
         f"{label}: {', '.join(values) or 'none'}."
         for label, values in (
             ("Filled", [item["label"] for item in result.typed.values()]),
             ("Generated answers", result.written),
             ("Chosen", getattr(result, "chosen", [])),
-            ("Left for you", result.needs_you),
+            ("Left for you", [q for q in result.needs_you if q not in answered]),
+            ("Filled by the site", result.site_filled),
+            ("New answers to check", [f"{a['question']}: {a['value']}"
+                                      for a in result.answers_used if a.get('new')]),
         )
     )
 
@@ -306,7 +343,9 @@ async def _still_unsent(page, snap, action, bindings, reviewed):
     )
 
 
-async def _submit(page, snap, action, *, bindings, reviewed, clean=lambda value: value):
+async def _submit(
+    page, snap, action, *, bindings, reviewed, clean=lambda value: value, chain=None,
+):
     """Every outcome after dispatch is final, including a click that raises."""
     from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
@@ -338,6 +377,8 @@ async def _submit(page, snap, action, *, bindings, reviewed, clean=lambda value:
         check = await verify_page(page, before_url=snap["url"], before_text=before_text)
         if check.outcome == "confirmed":
             return RESULT_CONFIRMED, check.evidence
+        if chain is not None:  # The page goes only to the models the owner chose.
+            return RESULT_NEEDS_VERIFICATION, check.evidence
         after = await observe(page)
         client = _DecisionClient()
         try:
@@ -353,7 +394,7 @@ async def _submit(page, snap, action, *, bindings, reviewed, clean=lambda value:
 
 async def _review(
     page, result, *, job_id, documents, confirm_event, cancel_event, on_review, on_get_patches,
-    clean=lambda value: value,
+    clean=lambda value: value, chain=None,
 ):
     confirm_event = confirm_event or asyncio.Event()
     cancel_event = cancel_event or asyncio.Event()
@@ -491,7 +532,7 @@ async def _review(
         if cancel_event.is_set():
             return RESULT_CANCELLED, "Cancelled by user."
         status, message = await _submit(
-            page, snap, action, bindings=bindings, reviewed=current, clean=clean
+            page, snap, action, bindings=bindings, reviewed=current, clean=clean, chain=chain
         )
         if status is _NOT_SENT:
             fields, note = await _read_back(bindings), message
@@ -505,7 +546,124 @@ async def _review(
     return RESULT_FAILED, f"No stable approved state after {_MAX_REVIEW_ROUNDS} review rounds."
 
 
-async def harness_apply(
+def _owner_message(result):
+    if result.waiting_for == 'captcha':
+        return 'Complete the CAPTCHA in the open tab. ' + _summary(result)
+    if result.waiting_for == 'permission':
+        return (
+            'JobPilot did not enter your data there. Fill this form yourself in the open tab, or, '
+            'if you trust the site, save its address as the application link and start again. '
+            + _summary(result))
+    report = result.report
+    empty = ('Left empty (optional): ' + ', '.join(report.left_empty) + '. '
+             if report is not None and report.left_empty else '')
+    if report is not None and report.ready:
+        return 'Review the open tab and submit manually when ready. ' + empty + _summary(result)
+    reasons = []
+    if report is not None and (result.clicked_submit or result.maybe_sent):
+        reasons.append(('a button pressed earlier' if result.clicked_submit else 'the page')
+                       + ' may already have sent the application: look for a confirmation or an e-mail before you send it')
+    questions = [q['question'] for q in result.open_questions if not q.get('settled')]
+    if report is not None:
+        if not report.filled:
+            reasons.append('nothing was filled')
+        missing = [name for name in report.missing if name not in questions]
+        for label, values in [('still open', missing), ('not valid', report.invalid),
+                              ('changed after filling', report.not_read_back)]:
+            if values:
+                reasons.append(label + ': ' + ', '.join(values))
+        if report.cv is False:
+            reasons.append('CV not attached')
+        if report.next_step:
+            reasons.append(f'more steps follow: "{report.next_step}"')
+    elif not (result.typed or result.answers_used or result.uploads or result.site_filled):
+        reasons.append('nothing was filled')
+    if questions:
+        reasons.append('questions for you: ' + ', '.join(questions))
+    if result.submit_action and (report is None or result.form_gone):
+        reasons.append(f'press "{result.submit_action["label"]}"')
+    detail = '; '.join(reasons or ['check the remaining fields'])
+    return 'Finish the form in the open tab: ' + detail + '. ' + empty + _summary(result)
+
+
+def _put_in(result):
+    """Whether the tab holds work of this run that the owner should finish, not start again."""
+    return bool(result is not None and (
+        result.typed or result.chosen or result.uploads or result.open_questions))
+
+
+async def _save_request(request_id, outcome, state):
+    if request_id is None:
+        return
+    result = state.get('result')
+    status = ('ready' if result and result.report and result.report.ready else 'needs_owner') if (
+        outcome.status == RESULT_AWAITING_USER
+    ) else 'needs_owner' if outcome.status == RESULT_NEEDS_VERIFICATION else (
+        'closed' if outcome.status in {RESULT_CONFIRMED, RESULT_CANCELLED} else 'failed')
+    try:
+        async with AsyncSessionLocal() as db:
+            row = await db.get(PrepareRequest, request_id)
+            if row is not None:
+                row.status, row.reason = status, outcome.message
+                row.model = result.model if result else None
+                row.steps = result.steps if result else 0
+                row.seconds = result.work_seconds if result else 0
+                row.new_answers = [a for a in result.answers_used if a.get('new')] if result else []
+                row.target_id = state.get('target_id')
+                row.finished_at = naive_utc_now()
+                await db.commit()
+    except Exception as exc:
+        logger.warning('Could not save preparation: %s', type(exc).__name__)
+
+
+async def harness_apply(*, request_id: int | None = None, **kwargs) -> ApplicationResult | None:
+    config = await load_form_config()
+    if config.mode == 'off' and not settings.DECISION_MODEL_URL:
+        return None
+    local, models, state, note = None, [], {'wanted': request_id is not None}, ''
+    async with stay_awake('JobPilot is filling a form'):
+        try:
+            try:
+                models = form_models(config) if config.mode != 'off' else []
+            except ValueError as exc:
+                outcome = ApplicationResult(
+                    status=RESULT_FAILED, method=kwargs['mode'], message=str(exc))
+            else:
+                problem = ''
+                if config.mode in {'local', 'auto'}:
+                    local = models[0]
+                    try:
+                        if config.model not in await local.served_models():
+                            problem = 'The configured model is not offered by the server'
+                    except Exception as exc:
+                        problem = re.sub(r'\b\w+://\S+|\b(?:\d{1,3}\.){3}\d{1,3}\S*',
+                                         '[address]', str(exc)) or type(exc).__name__
+                    if problem and config.mode == 'auto':
+                        models = models[1:]
+                        note = 'The local model was not used: ' + problem + '. '
+                if problem and config.mode == 'local':
+                    outcome = ApplicationResult(
+                        status=RESULT_FAILED, method=kwargs['mode'], message=problem)
+                else:
+                    outcome = await _harness_apply(**kwargs, models=models, state=state)
+                if note:
+                    outcome.message = note + outcome.message
+            await _save_request(request_id, outcome, state)
+            return outcome
+        except asyncio.CancelledError:
+            # JobPilot is closing: the row must not say "filling" for ever.
+            await asyncio.shield(_save_request(request_id, ApplicationResult(
+                status=RESULT_FAILED, method=kwargs['mode'], message='interrupted'), state))
+            raise
+        finally:
+            if local is not None:
+                try:
+                    await local._client.close()
+                except Exception as exc:
+                    logger.warning('Could not close form client: %s', type(exc).__name__)
+
+
+async def _harness_apply(
     *,
     mode: ResultMethod,
     apply_url: str,
@@ -518,7 +676,9 @@ async def harness_apply(
     on_review=None,
     on_get_patches=None,
     on_browser=None,
-) -> ApplicationResult | None:
+    models=(),
+    state=None,
+) -> ApplicationResult:
     """Always give the owner an outcome: no older form filler runs after this one."""
     from playwright.async_api import async_playwright
 
@@ -534,6 +694,19 @@ async def harness_apply(
     pw = context = page = client = None
     attached = keep_open = started = False
     result = None
+    chain = None
+    reached = set()
+
+    def arrived(url):
+        refuse_blocked_site(url)
+        host = urlsplit(url).hostname
+        if host:
+            reached.add(host)
+
+    async def known(question, options, fact, option):
+        async with AsyncSessionLocal() as db:
+            return await answers.is_known(db, question, options, fact, option)
+
     account_flow = AccountFlow(password=None, email=applicant.email, company="")
 
     def signin_result(host, note=""):
@@ -557,11 +730,16 @@ async def harness_apply(
         )
 
     try:
+        refuse_blocked_site(apply_url)
         title, company, cv_text = await _job_context(job_id)
         account_flow = AccountFlow(
             password=await accounts.job_site_password(), email=applicant.email, company=company,
             registry=accounts, mailbox=mailbox,
         )
+        chain = ModelChain(models, max_calls=settings.FORM_MODEL_CALLS,
+                           clean=account_flow.clean) if models else None
+        async with AsyncSessionLocal() as db:
+            facts = await answers.load_facts(db, company=company)
         try:
             extra = json.loads(applicant.additional_answers_json or "{}")
         except (ValueError, TypeError):
@@ -579,9 +757,9 @@ async def harness_apply(
             applicant.linkedin_url,
         )
         slots = profile_slots(*values, extra)
-        writer = None
+        writer, writer_failed = None, [0.0]
         try:
-            llm = make_llm_client()
+            llm = None if chain else make_llm_client()
         except ValueError:
             pass  # Profile filling works without any writing model.
         else:
@@ -598,14 +776,36 @@ async def harness_apply(
                     f"Page context: {field.get('page_text', '')[:1500]}\n"
                     f"CV:\n{cv_text}\nProfile:\n"
                     + json.dumps(
+                        {fact.meaning: fact.value for fact in facts} if chain else
                         {description: value for description, value in slots.values() if value},
                         ensure_ascii=False,
                     )
                 )
                 try:
-                    answer = (await llm.generate_text(prompt) or "").strip()
+                    if chain:
+                        answer = ''
+                        # A model that failed on this form is not asked again.
+                        for model in models[chain.position:]:
+                            if not chain.count_call():
+                                return ''
+                            began = time.monotonic()
+                            try:
+                                async with asyncio.timeout(45):
+                                    text = await model.generate_text(account_flow.clean(prompt))
+                                    answer = (text or '').strip()
+                                break
+                            except Exception as exc:
+                                writer_failed[0] += time.monotonic() - began
+                                logger.warning('Form writer failed: %s', type(exc).__name__)
+                        else:
+                            return ''
+                    else:
+                        answer = (await llm.generate_text(prompt) or "").strip()
                 except Exception as exc:
-                    logger.warning("Writing model failed for field %r: %s", field["label"], exc)
+                    if chain:
+                        logger.warning('Form writer failed: %s', type(exc).__name__)
+                    else:
+                        logger.warning("Writing model failed for field %r: %s", field["label"], exc)
                     return ""
                 normalized = answer.casefold()
                 if normalized in {"none", "", '""', "''"} or normalized.startswith(
@@ -628,8 +828,8 @@ async def harness_apply(
         context, attached = await open_context(pw, profile_dir, args)
         page = await new_tab(context)
         await page.goto(apply_url, wait_until="domcontentloaded", timeout=20_000)
-        refuse_blocked_site(page.url)
-        await _follow_offsite_apply(page)
+        refuse_blocked_site(page.url)  # A redirect alone does not make its host a known one.
+        await _follow_offsite_apply(page, arrived)
 
         async def notify(kind, message):
             from backend.api.ws import manager
@@ -662,7 +862,7 @@ async def harness_apply(
             for kind, path in (("cv", cv_pdf), ("letter", letter_pdf))
             if path is not None and path.is_file()
         }
-        client = _DecisionClient()
+        client = None if chain else _DecisionClient()
         started = True
         result = await run_harness(
             page,
@@ -676,6 +876,14 @@ async def harness_apply(
             max_actions=settings.HARNESS_MAX_ACTIONS,
             notify=notify,
             account_flow=account_flow,
+            chain=chain,
+            facts=facts,
+            known=known,
+            may_type=lambda url: may_type_here(url, apply_url=apply_url, reached=reached),
+            arrived=arrived,
+            pause=human_pause,
+            writer_failed_seconds=lambda: writer_failed[0],
+            work_seconds=settings.FORM_WORK_SECONDS,
         )
         if await dialog_left_open(page):
             keep_open = True
@@ -715,6 +923,8 @@ async def harness_apply(
             )
         if (
             mode == "assisted"
+            or result.waiting_for
+            or chain is not None and not (result.report and result.report.ready)
             or result.submit_action is None
             or not settings.jobpilot_auto_submit_enabled
         ):
@@ -724,8 +934,7 @@ async def harness_apply(
                 method=mode,
                 next_action_url=account_flow.clean(page.url),
                 message=account_flow.clean(
-                    "Review the open tab and submit manually when ready. "
-                    f"{_summary(result)} {dialog_note(page)}".rstrip()
+                    f"{_owner_message(result)} {dialog_note(page)}".rstrip()
                 ),
             )
         status, evidence = await _review(
@@ -738,9 +947,10 @@ async def harness_apply(
             on_review=on_review,
             on_get_patches=on_get_patches,
             clean=account_flow.clean,
+            chain=chain,
         )
         evidence = f"{evidence} {dialog_note(page)}".rstrip()
-        keep_open = status == RESULT_AWAITING_USER
+        keep_open = status in {RESULT_AWAITING_USER, RESULT_NEEDS_VERIFICATION}
         return ApplicationResult(
             status=status,
             method=mode,
@@ -759,12 +969,18 @@ async def harness_apply(
         if (partial is not None and (partial.clicked_submit or partial.maybe_sent)) or (
             started and partial is None
         ):
-            keep_open = bool(partial is not None and partial.maybe_sent)  # the owner looks there
+            left = page if page is not None and not page.is_closed() else None
+            keep_open = left is not None  # the owner looks there
+            waiting = _owner_message(partial) if partial is not None and partial.waiting_for else ""
+            reason = " ".join(account_flow.clean(str(exc)).split())[:300]
             return ApplicationResult(
                 status=RESULT_NEEDS_VERIFICATION,
                 method=mode,
                 evidence=account_flow.clean(f"Harness interrupted: {exc}")[:300],
-                message="Submission cannot be ruled out — check the site before applying again.",
+                message="Submission cannot be ruled out — check the site before applying again. "
+                + ("The tab stays open. " if keep_open else "")
+                + account_flow.clean(f"JobPilot stopped: {reason.rstrip('.')}. {waiting}").strip(),
+                next_action_url=account_flow.clean(left.url) if left is not None else "",
             )
         if cancel_event is not None and cancel_event.is_set():
             return ApplicationResult(
@@ -780,9 +996,23 @@ async def harness_apply(
         if host:
             keep_open = True
             return signin_result(host, getattr(partial, "login_note", ""))
+        if partial is not None and partial.waiting_for:
+            keep_open = True
+            return ApplicationResult(status=RESULT_AWAITING_USER, method=mode,
+                                     next_action_url=account_flow.clean(page.url),
+                                     message=account_flow.clean(f'{exc} {_owner_message(partial)}'))
         reason = " ".join(account_flow.clean(str(exc)).split())[:300]
-        logger.warning("Harness stopped before a possible submit: %s", reason)
+        logger.warning("Harness stopped before a possible submit: %s",
+                       type(exc).__name__ if chain else reason)
         keep_open = started  # What is filled stays there for the owner.
+        if started and page is not None and not page.is_closed() and _put_in(partial):
+            return ApplicationResult(
+                status=RESULT_AWAITING_USER, method=mode,
+                next_action_url=account_flow.clean(page.url),
+                message=account_flow.clean(
+                    f"JobPilot stopped before anything was sent: {reason.rstrip('.')}. "
+                    f"{_owner_message(partial)}"),
+            )
         return ApplicationResult(
             status=RESULT_FAILED, method=mode, next_action_url=apply_url,
             message=str(exc) if isinstance(exc, BlockedSite) else (
@@ -792,6 +1022,29 @@ async def harness_apply(
             ),
         )
     finally:
+        if state is not None:
+            state['result'] = result
+            if page is not None and state.get('wanted'):
+                session = None
+                try:
+                    session = await page.context.new_cdp_session(page)
+                    info = await session.send('Target.getTargetInfo')
+                    state['target_id'] = info['targetInfo']['targetId']
+                except Exception:
+                    pass
+                finally:
+                    if session is not None:
+                        try:
+                            await session.detach()
+                        except Exception:
+                            pass
+        if result is not None and job_id is not None:
+            try:
+                async with AsyncSessionLocal() as db:
+                    await answers.save_open(db, job_id, [q for q in result.open_questions
+                                                        if not q.get('settled')])
+            except Exception as exc:
+                logger.warning('Could not save open questions: %s', type(exc).__name__)
         if client is not None:
             try:
                 await client.aclose()

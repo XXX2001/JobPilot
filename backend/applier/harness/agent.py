@@ -7,11 +7,14 @@ https://github.com/browser-use/jev-ultrafast
 import asyncio
 import re
 from collections.abc import Awaitable, Callable
+from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 
+from backend.applier import verification
 from backend.applier.captcha_handler import check_and_handle_captcha
 
 from .account_flow import (
@@ -30,13 +33,17 @@ from .account_flow import (
     site_host,
 )
 from .decide import DecisionError, RequestTooLong, classify_page, decide, pick_slot
-from .execute import StalePage, act, attach
+from .execute import ChoiceRefused, StalePage, act, attach
+from .send_guard import another_step_follows, step_changed, step_evidence, watch_step
 from .snapshot import ADVANCE_PATTERN, SUBMIT_PATTERN, fresh, observe
 
 _POLL_SECONDS = 5
 _MAX_REQUESTS = 120
 MAX_COMPLETION_SCROLLS = 20
 HANDOFF_TIMEOUT_S = 600
+_LAST_READ_S = 10
+_ADVANCE_WAIT_S = 10
+_ADVANCE_POLL_S = 0.1
 _STRICT_SUBMIT = re.compile(
     r"submit|send|envoyer|soumettre|finish|complete|terminer|bewerben|absenden|"
     r"einreichen|abschicken|postule|postulez|candidater|valider|déposer|transmettre|confirm|"
@@ -46,6 +53,9 @@ _STRICT_SUBMIT = re.compile(
 _UPLOAD = re.compile(
     r"\b(?:attach|upload|resume|résumé|cv|curriculum|cover|lettre|motivation)\b", re.I
 )
+_ADVANCE_WORD = re.compile(
+    r"\b(?:next|continue|continuer|suivante?|weiter|review|proceed|poursuivre|fortfahren)\b", re.I
+)
 _LETTER = re.compile(r"\b(?:cover|lettre|motivation)\b", re.I)
 _CV = re.compile(r"\b(?:resume|résumé|cv|curriculum)\b", re.I)
 _CONSENT = re.compile(
@@ -53,6 +63,10 @@ _CONSENT = re.compile(
     r"tout accepter|alle akzeptieren|schließen)$",
     re.I,
 )
+# Closing something accepts nothing; the other words above do.
+_CLOSE = re.compile(r"^(?:got it|close|dismiss|fermer|schließen)$", re.I)
+_COOKIE = re.compile(r"\b(?:cookies?|traceurs?)\b", re.I)
+_APPLICANT = re.compile(r"candidat|applicant|application|recruit|recrut|bewerb|embauche", re.I)
 _NON_SUBMIT_ROLES = {
     "checkbox",
     "radio",
@@ -218,6 +232,15 @@ def _matches(action, pattern):
     return any(pattern.search(label) for label in _click_labels(action))
 
 
+def about_cookies(action):
+    """Whether an "Accept" button belongs to a cookie banner, not to a form or a notice."""
+    labels = " ".join(_click_labels(action))
+    around = action.get("surround", "")
+    return bool(_COOKIE.search(labels) or _COOKIE.search(around)) and not (
+        action.get("surround_fields") or _APPLICANT.search(f"{labels} {around}")
+    )
+
+
 def _advance_only(action):
     labels = [label for label in _click_labels(action) if label]
     return bool(labels) and all(ADVANCE_PATTERN.fullmatch(label) for label in labels)
@@ -322,51 +345,152 @@ class _Run:
             changed = True
             snap = await observe(self.page)
 
-    async def handoff(self, kind, note=""):
-        host = self.account_flow.clean(site_host(self.account_flow.login_url or self.page.url))
-        if kind == "login_wall":
-            self.result.login_host = host
-            self.result.login_note = self.account_flow.clean(note)
+    @contextmanager
+    def owner_time(self):
         loop = asyncio.get_running_loop()
         deadline = self.timeout.when() if self.timeout is not None else None
         remaining = deadline - loop.time() if deadline is not None else None
         if self.timeout is not None:
             self.timeout.reschedule(None)
         try:
-            async with asyncio.timeout(HANDOFF_TIMEOUT_S):
-                if kind == "captcha" and await check_and_handle_captcha(
-                    self.page, job_id=self.job_id, cancel_event=self.cancel_event
-                ):
-                    return
-                if self.notify is not None:
-                    await self.notify(
-                        "login" if kind == "login_wall" else "captcha",
-                        f"{'Sign-in needed' if kind == 'login_wall' else 'Captcha'} on {host}"
-                        + (f": {self.account_flow.clean(note)}" if note else ""),
-                    )
-                while True:
-                    self.check_limits()
-                    await asyncio.sleep(_POLL_SECONDS)
-                    if google_host(self.page.url):
-                        continue
-                    if (
-                        kind == "login_wall"
-                        and await self.account_flow.detect(self.page) is not None
-                    ):
-                        continue
-                    snap = await observe(self.page)
-                    # Owner time and page-kind-only polls are outside run budgets.
-                    current, p = await classify_page(
-                        self.client.client, self.account_flow.clean(snap["text"])
-                    )
-                    if current != kind or p < 0.6:
-                        self.result.login_host = self.result.login_note = ""
-                        return
-        except TimeoutError as exc:
-            raise HarnessBlocked("Owner hand-off timed out") from exc
+            yield
         finally:
             if self.timeout is not None:
                 self.timeout.reschedule(loop.time() + remaining if remaining is not None else None)
+
+    async def handoff(self, kind, note=""):
+        host = self.account_flow.clean(site_host(self.account_flow.login_url or self.page.url))
+        if kind == "login_wall":
+            self.result.login_host = host
+            self.result.login_note = self.account_flow.clean(note)
+        try:
+            with self.owner_time():
+                async with asyncio.timeout(HANDOFF_TIMEOUT_S):
+                    if kind == "captcha" and await check_and_handle_captcha(
+                        self.page, job_id=self.job_id, cancel_event=self.cancel_event
+                    ):
+                        return
+                    if self.notify is not None:
+                        await self.notify(
+                            "login" if kind == "login_wall" else "captcha",
+                            f"{'Sign-in needed' if kind == 'login_wall' else 'Captcha'} on {host}"
+                            + (f": {self.account_flow.clean(note)}" if note else ""),
+                        )
+                    while True:
+                        self.check_limits()
+                        await asyncio.sleep(_POLL_SECONDS)
+                        if google_host(self.page.url):
+                            continue
+                        if (
+                            kind == "login_wall"
+                            and await self.account_flow.detect(self.page) is not None
+                        ):
+                            continue
+                        snap = await observe(self.page)
+                        # Owner time and page-kind-only polls are outside run budgets.
+                        current, p = await classify_page(
+                            self.client.client, self.account_flow.clean(snap["text"])
+                        )
+                        if current != kind or p < 0.6:
+                            self.result.login_host = self.result.login_note = ""
+                            return
+        except TimeoutError as exc:
+            raise HarnessBlocked("Owner hand-off timed out") from exc
+
+    async def page_baseline(self, action):
+        """What the page shows before an advance click, by JobPilot or by the owner."""
+        watch = await watch_step(self.page, action)
+        return watch, {
+            frame: (frame.url, await verification.page_text(frame)) for frame in self.page.frames
+        }
+
+    async def advanced(self, watch):
+        """Whether a clicked advance control led anywhere within the allowed time."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _ADVANCE_WAIT_S
+        while True:
+            self.check_limits()
+            try:
+                if await step_changed(self.page, watch):
+                    return True
+            except PlaywrightError:
+                if self.page.is_closed():
+                    raise
+            if loop.time() >= deadline:
+                return False
+            await asyncio.sleep(_ADVANCE_POLL_S)
+
+    async def owner_advance(self, snap, action, baseline=None):
+        """Wait for the owner's press: "confirmed", "changed", or anything else at the limit.
+
+        A press can send the application without any visible change, so the evidence stays
+        set in every case: the runner must never fill the same form again.
+        """
+        self.result.clicked_submit = True
+        identity = _identity(snap, action)
+        with self.owner_time():
+            initialized = False
+
+            async def poll():
+                self.check_limits()
+                if self.page.is_closed():
+                    raise HarnessBlocked("Application tab closed during owner advance")
+                for frame in self.page.frames:
+                    url, text = before.get(frame, (watch[0], None))
+                    check = await verification.verify_page(frame, before_url=url, before_text=text)
+                    if check.outcome == "confirmed":
+                        return "confirmed"
+                try:
+                    return "changed" if await step_changed(self.page, watch) else "unchanged"
+                except PlaywrightError:
+                    if self.page.is_closed():
+                        raise HarnessBlocked("Application tab closed during owner advance")
+                    return "unreadable"
+
+            try:
+                async with asyncio.timeout(HANDOFF_TIMEOUT_S) as timeout:
+                    watch, before = baseline or await self.page_baseline(action)
+                    initialized = True
+                    if self.notify is not None:
+                        label = self.account_flow.clean(action["label"])
+                        host = self.account_flow.clean(site_host(self.page.url))
+                        await self.notify(
+                            "advance",
+                            f'Press "{label}" on {host} in the open tab; '
+                            'JobPilot continues after it',
+                        )
+                    while True:
+                        outcome = await poll()
+                        if outcome in {"confirmed", "changed"}:
+                            return outcome
+                        await asyncio.sleep(_POLL_SECONDS)
+            except TimeoutError:
+                if not timeout.expired():
+                    raise
+                if not initialized:
+                    return "unreadable"
+                try:
+                    async with asyncio.timeout(_LAST_READ_S):
+                        outcome = await poll()
+                        if outcome == "unchanged":
+                            current = await observe(self.page)
+                            self.result.submit_action = next(
+                                (a for a in current["actions"] if a["kind"] == "click"
+                                 and _identity(current, a) == identity), action,
+                            )
+                        return outcome
+                except TimeoutError:
+                    return "unreadable"
+
+    async def left_page(self, snap, action):
+        if self.page.url != snap["url"]:
+            return True
+        frame = snap["_frame_refs"][action["frame"]]
+        document = snap["frames"][action["frame"]]["page_key"][0]
+        try:
+            return await frame.evaluate("performance.timeOrigin") != document
+        except PlaywrightError:
+            return True
 
     def form_context(self, snap, decision):
         return bool(
@@ -410,7 +534,14 @@ class _Run:
         self.completion_scrolls += 1
         return True
 
-    def click_stop(self, snap, decision):
+    def advances(self, action):
+        return self.account is None and (
+            any(ADVANCE_PATTERN.fullmatch(label) for label in _click_labels(action))
+            or action.get("role") not in _CHOICE_ROLES | {"option", "menuitemradio", "combobox"}
+            and _matches(action, _ADVANCE_WORD)
+        )
+
+    async def click_stop(self, snap, decision):
         action = decision.action
         label = action["full_label"].strip()
         if self.account is not None:
@@ -448,8 +579,28 @@ class _Run:
             return "skip" if identity in self.excluded or action.get("value") else None
         if strict:
             return "submit_point"
+        role = action.get("role")
+        advance = any(ADVANCE_PATTERN.fullmatch(label) for label in _click_labels(action))
+        if (
+            # A page without a field may be the last step of a form filled earlier.
+            self.account is None and (advance or not on_form and self.advances(action))
+            and not another_step_follows(await step_evidence(self.page, action))
+        ):
+            return "submit_point"
         if not on_form:
             return None
+        # A button without a type sends its form, whatever its label says. A cookie banner's
+        # own form holds no fields.
+        if (
+            self.account is None and action.get("submits") and not self.advances(action)
+            and not about_cookies(action)
+        ):
+            return "skip"
+        if (
+            self.account is None and _CONSENT.fullmatch(label) and not _CLOSE.fullmatch(label)
+            and role not in _CHOICE_ROLES and not about_cookies(action)
+        ):
+            return "skip"
         if not label.strip() and action.get("role") == "button":
             return "skip"
         if action.get("role") in {"checkbox", "switch"} and identity in self.clicked_toggles:
@@ -460,6 +611,11 @@ class _Run:
             or _UPLOAD.search(label)
             or _CONSENT.fullmatch(label)
         ):
+            # "Continue without cover letter" moves on too; an answer with such a word does not.
+            if self.advances(action) and not another_step_follows(
+                await step_evidence(self.page, action)
+            ):
+                return "submit_point"
             return None
         # Default-deny: an unknown control on a form is never clicked. While fields remain it
         # is skipped (live Greenhouse: "Enter manually" ended the run with half the form empty).
@@ -681,7 +837,7 @@ class _Run:
                         self.account = None
                     stop = (
                         "skip" if self.account and await opt_in_click(snap, action)
-                        else self.click_stop(snap, decision)
+                        else await self.click_stop(snap, decision)
                     )
                     if stop == "skip":
                         if (
@@ -697,6 +853,20 @@ class _Run:
                         if stop == "ready":
                             return self.ready(snap, decision)
                         self.result.stop, self.result.submit_action = stop, action
+                        # Without a submit word, the stop is an advance button without proof.
+                        if stop == "submit_point" and not _matches(action, _STRICT_SUBMIT):
+                            outcome = await self.owner_advance(snap, action)
+                            if outcome == "changed":
+                                self.result.stop, self.result.submit_action = "ready", None
+                                self.history.append({
+                                    "action": action["label"], "kind": "click", "text": None,
+                                    "page_changed": True, "skipped": False, "click_id": None,
+                                })
+                                previous = None
+                                stale = unchanged = 0
+                                continue
+                            if outcome == "confirmed":
+                                self.result.stop = "already_received"
                         return self.result
                     kind = _document(action, self.documents, default=True)
                     if skipped:
@@ -730,13 +900,50 @@ class _Run:
                                 f"{question}: {action['label']}" if question else action["label"]
                             )
                         self.chooser_document = kind
+                        advancing = self.advances(action)
+                        baseline = await self.page_baseline(action) if advancing else None
                         try:
                             await act(self.page, snap, action)
                             await self.drain_choosers()
+                        except ChoiceRefused:
+                            # Clicked: the page may still tick it, so the owner must look.
+                            _append_once(self.result.needs_you, chosen or action["label"])
+                            raise
+                        except StalePage:
+                            raise  # Nothing was clicked.
+                        except Exception:
+                            if chosen:
+                                self.result.chosen.append(chosen)
+                            raise
                         finally:
                             self.chooser_document = "cv"
                         if chosen:
                             self.result.chosen.append(chosen)
+                            if await self.left_page(snap, action):
+                                # A script behind the choice may have sent the form.
+                                self.result.clicked_submit = True
+                        if advancing and not await self.advanced(baseline[0]):
+                            # The page may still be working on the click: never press twice.
+                            self.result.steps += 1
+                            self.history.append({
+                                "action": action["label"], "kind": "click", "text": None,
+                                "page_changed": False, "skipped": False, "click_id": None,
+                            })
+                            outcome = await self.owner_advance(snap, action, baseline)
+                            if outcome != "changed":
+                                self.result.stop = (
+                                    "already_received" if outcome == "confirmed"
+                                    else "submit_point"
+                                )
+                                self.result.submit_action = (
+                                    self.result.submit_action or action
+                                )
+                                return self.result
+                            self.result.submit_action = None
+                            self.history[-1]["page_changed"] = True
+                            previous = None
+                            stale = unchanged = 0
+                            continue
                         if action.get("role") in {"checkbox", "switch"}:
                             self.clicked_toggles.add(_identity(snap, action))
                 elif decision.operation == "TYPE_TEXT":

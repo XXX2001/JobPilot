@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
+import base64
+import json
 import logging
 from typing import Type, TypeVar
 
-from openai import APIConnectionError, APITimeoutError, AsyncOpenAI
+from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 from pydantic import BaseModel
 
 from backend.config import settings
@@ -13,6 +16,7 @@ from backend.llm.base import (
     LLMRateLimitError,
     parse_json_response,
 )
+from backend.llm.providers.cli_agents import one_at_a_time
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -55,6 +59,19 @@ def _wrap_error(e: Exception, *, base_url: str | None, kind: str) -> Exception:
     return LLMCallFailed(msg)
 
 
+def _form_error(error: Exception, timeout: float) -> Exception:
+    """Form errors must not disclose request or response data."""
+    if isinstance(error, (TimeoutError, APITimeoutError)):
+        return LLMCallFailed(f"timed out after {timeout:g} s")
+    if isinstance(error, APIConnectionError):
+        return LLMCallFailed("could not reach the model server")
+    if isinstance(error, APIStatusError):
+        if error.status_code == 429:
+            return LLMRateLimitError("model server rate limit")
+        return LLMCallFailed(f"the model server answered HTTP {error.status_code}")
+    return LLMCallFailed(type(error).__name__)
+
+
 class OpenAICompatClient:
     """Generation adapter for any OpenAI-compatible endpoint (OpenAI, DeepSeek, local)."""
 
@@ -67,6 +84,56 @@ class OpenAICompatClient:
             base_url=self._base_url,
             timeout=settings.LLM_TIMEOUT_SECONDS,
         )
+
+    @property
+    def model(self) -> str:
+        return self._model
+
+    async def complete_json(
+        self, text: str, schema: dict, image: bytes | None = None, timeout: float = 45
+    ) -> dict:
+        """Use one bounded request so the form owns retries and its call budget."""
+        content = [{"type": "text", "text": text}]
+        if image is not None:
+            content.append({"type": "image_url", "image_url": {
+                "url": "data:image/png;base64," + base64.b64encode(image).decode("ascii"),
+            }})
+        async with one_at_a_time(("openai", str(self._client.base_url))):
+            try:
+                async with asyncio.timeout(timeout):
+                    response = await self._client.with_options(
+                        max_retries=0, timeout=timeout,
+                    ).chat.completions.create(
+                        model=self._model,
+                        messages=[{"role": "user", "content": content}],
+                        response_format={"type": "json_schema", "json_schema": {
+                            "name": "answer", "strict": True, "schema": schema,
+                        }},
+                        extra_body={"chat_template_kwargs": {"reasoning_effort": "low"}},
+                    )
+            except Exception as exc:
+                raise _form_error(exc, timeout) from None
+        choice = response.choices[0] if response.choices else None
+        if choice is None or choice.message is None:
+            raise LLMJSONError("Missing model answer")
+        if choice.finish_reason == "length" or not choice.message.content:
+            raise LLMJSONError("Empty or incomplete model answer")
+        try:
+            result = json.loads(choice.message.content)
+        except (ValueError, TypeError):
+            raise LLMJSONError("Invalid model JSON") from None
+        if not isinstance(result, dict):
+            raise LLMJSONError("Model answer must be an object")
+        return result
+
+    async def served_models(self) -> list[str]:
+        """Bound the availability check without exposing endpoint details."""
+        try:
+            async with asyncio.timeout(10):
+                result = await self._client.with_options(max_retries=0, timeout=10).models.list()
+                return [model.id for model in result.data]
+        except Exception as exc:
+            raise _form_error(exc, 10) from None
 
     async def generate_text(
         self, prompt: str, *,

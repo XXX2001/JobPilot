@@ -1774,7 +1774,7 @@ async def test_all_application_inputs_latch_before_account_spa_swap(
         "switch": ('<button role=switch aria-checked=false>Yes</button>', step("CLICK", "Yes")),
         "option": ('<div role=option tabindex=0>Yes</div>', step("CLICK", "Yes")),
     }[kind]
-    await page.set_content(markup + '<button type=button id=next>Next</button>')
+    await page.set_content(markup + '<p>Step 1 of 3</p><button type=button id=next>Next</button>')
     target = (FIXTURES / f"account_{destination}.html").read_text()
     await page.locator("#next").evaluate(
         "(e, html) => e.onclick=() => {document.body.innerHTML=html}", target
@@ -1939,7 +1939,7 @@ async def test_critic5_prefilled_draft_then_account_shape_never_submits(
         <fieldset><legend>Authorized to work?</legend>
         <label><input type=radio name=auth value=y checked>Yes</label>
         <label><input type=radio name=auth value=n>No</label></fieldset>
-        <button type=button id=next>Next</button></div>""")
+        <p>Step 1 of 3</p><button type=button id=next>Next</button></div>""")
     button = "Create account" if destination == "password" else "Continue with Google"
     target = (
         '<h1>Review</h1><p>Create a password to submit your application</p>'

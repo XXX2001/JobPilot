@@ -8,6 +8,7 @@ import asyncio
 import hashlib
 import json
 import re
+import unicodedata
 from pathlib import Path
 
 from playwright.async_api import Error as PlaywrightError
@@ -31,6 +32,7 @@ _READ_STATE = Path(__file__).with_name("snapshot.js").read_text()
 _LIMITS = {
     "submit_pattern": SUBMIT_PATTERN.pattern,
     "label_chars": LABEL_CHARS,
+    "nearby_chars": 200,
     "max_select_options": MAX_SELECT_OPTIONS,
     "max_actions": MAX_ACTIONS,
 }
@@ -39,6 +41,25 @@ _MARKER = f"limits => {{ const state=({_READ_STATE})(limits); return state?.mark
 
 class StalePage(ValueError):
     """A decision no longer refers to the observed page."""
+
+
+def match_option(options: list[str], value: str) -> int | None:
+    """Index of the one option equal to value, exactly or else without case, accents, separators."""
+    if not value.strip():
+        return None
+
+    def normalise(text):
+        text = "".join(c for c in unicodedata.normalize("NFKD", text)
+                       if not unicodedata.combining(c)).casefold()
+        text = "".join("-" if unicodedata.category(c) == "Pd" else c for c in text)
+        return re.sub(r"(?<=\w)(?:[\s_\-'’‘;:()/]|[.,](?!\d))+(?=\w)", " ", text).strip()
+
+    for candidate, labels in ((value, options),
+                              (normalise(value), [normalise(o) for o in options])):
+        matches = [i for i, label in enumerate(labels) if label == candidate]
+        if matches:
+            return matches[0] if len(matches) == 1 else None
+    return None
 
 
 async def _frame_viewport(frame, state, parent):
@@ -50,7 +71,9 @@ async def _frame_viewport(frame, state, parent):
         # Playwright already accumulates offsets through all enclosing frames.
         box = await host.bounding_box()
         metrics = await host.evaluate(
-            """e => ({left:e.clientLeft,top:e.clientTop,width:e.offsetWidth,height:e.offsetHeight,
+            """e => ({left:e.clientLeft+parseFloat(getComputedStyle(e).paddingLeft),
+                top:e.clientTop+parseFloat(getComputedStyle(e).paddingTop),
+                width:e.offsetWidth,height:e.offsetHeight,
                 clip:window.__jobpilotHarness.ancestorClip(e)})"""
         )
     finally:
@@ -89,11 +112,88 @@ def _in_viewport(viewport, x, y):
     )
 
 
-async def observe(page) -> dict:
+def _box(viewport, rect, clip=None):
+    if viewport is None:
+        return None
+    left, top, right, bottom = viewport["clip"]
+    x, y, sx, sy = (viewport[k] for k in ("x", "y", "sx", "sy"))
+    if clip:
+        left, top = max(left, x + clip["left"] * sx), max(top, y + clip["top"] * sy)
+        right = min(right, x + clip["right"] * sx)
+        bottom = min(bottom, y + clip["bottom"] * sy)
+    left, top = max(left, x + rect["x"] * sx), max(top, y + rect["y"] * sy)
+    right = min(right, x + (rect["x"] + rect["w"]) * sx)
+    bottom = min(bottom, y + (rect["y"] + rect["h"]) * sy)
+    return [left, top, right - left, bottom - top] if right > left and bottom > top else None
+
+
+def _select_actions(state, values):
+    items = list(state["actions"])
+    for node, remaining in state["more_options"].items():
+        listed = [a for a in items if a.get("node") == int(node) and a["kind"] == "select"]
+        if not listed:
+            continue
+        offered = listed + remaining["offered"]
+        # A selected or disabled option with the same text makes a match ambiguous.
+        labels = [a["option_label"] for a in offered] + remaining["others"]
+        matches = {match_option(labels, value) for value in values}
+        extra = [a for i, a in enumerate(offered) if i >= len(listed) and i in matches]
+        end = max(i for i, a in enumerate(items) if a.get("node") == int(node)) + 1
+        items[end:end] = extra
+    return items
+
+
+async def _uncovered(frame_refs, viewports, candidates):
+    allowed = [True] * len(candidates)
+    for frame in frame_refs[1:]:
+        parent = viewports.get(frame.parent_frame)
+        if parent is None:
+            continue
+        points, indices = [], []
+        for i, (item, index) in enumerate(candidates):
+            ancestor = frame_refs[index]
+            while ancestor is not None and ancestor != frame:
+                ancestor = ancestor.parent_frame
+            if ancestor is None:
+                continue
+            viewport = viewports[frame_refs[index]]
+            point = item["point"]
+            points.append({
+                "x": (viewport["x"] + point["x"] * viewport["sx"] - parent["x"]) / parent["sx"],
+                "y": (viewport["y"] + point["y"] * viewport["sy"] - parent["y"]) / parent["sy"],
+            })
+            indices.append(i)
+        if not points:
+            continue
+        host = None
+        try:
+            host = await frame.frame_element()
+            hits = await host.evaluate(
+                """(e, points) => {
+                  const c=window.__jobpilotHarness, clip=c?.ancestorClip(e);
+                  return points.map(({x,y})=>!!(c?.visible(e) && x>=clip.left && x<clip.right &&
+                    y>=clip.top && y<clip.bottom && c.hitTest(e,x,y)));
+                }""", points,
+            )
+        except PlaywrightError:
+            hits = [False] * len(points)
+        finally:
+            if host is not None:
+                await host.dispose()
+        for i, hit in zip(indices, hits):
+            allowed[i] &= hit
+    return allowed
+
+
+async def observe(page, values=()) -> dict:
     """Merge frames in page.frames order; None marks an unavailable frame.
 
     ``_frame_refs`` retains the actual frames so a replacement cannot inherit an
     old index. Each entry in ``frames`` holds that frame's page key and guards.
+    ``values`` are stored facts: an option equal to one is offered beyond the 60 first.
+    ``box`` and ``private_boxes`` (password and code inputs) are in CSS pixels of a
+    viewport screenshot. ``covered`` lists on-screen fields that
+    something hides or that did not react to a click; they are not in ``actions``.
     """
     for attempt in range(10):
         frame_refs = list(page.frames)
@@ -108,6 +208,8 @@ async def observe(page) -> dict:
         await asyncio.sleep(0.02)
 
     frames, actions, uploads, controls = [], [], [], {}
+    covered, private_boxes, candidates = [], [], []
+    values = tuple(values)
     viewports = {}
     for index, frame in enumerate(frame_refs):
         try:
@@ -125,7 +227,12 @@ async def observe(page) -> dict:
             except PlaywrightError:
                 viewport = None
         viewports[frame] = viewport
-        for item in state["actions"]:
+        covered.extend({**item, "frame": index} for item in state["covered"])
+        for rect in state["private"]:
+            box = _box(viewport, rect)
+            if box:
+                private_boxes.append(box)
+        for item in _select_actions(state, values):
             if item["kind"] in {"scroll", "wait"}:
                 points = item.get("points", [{"x": state["w"] / 2, "y": state["h"] / 2}])
                 if item["kind"] == "wait" or any(
@@ -135,13 +242,30 @@ async def observe(page) -> dict:
                     if known is None or item.get("rank", 0) < known.get("rank", 0):
                         controls[item["id"]] = {**item, "frame": index}
                 continue
-            rect = item["rect"]
-            if not _in_viewport(viewport, rect["x"] + rect["w"] / 2, rect["y"] + rect["h"] / 2):
+            point = item["point"]
+            if not _in_viewport(viewport, point["x"], point["y"]):
                 continue
-            if len(actions) < MAX_ACTIONS:
-                actions.append({**item, "id": f"e{len(actions) + 1}", "frame": index})
+            candidates.append((item, index))
         for item in state["uploads"]:
             uploads.append({**item, "id": f"u{len(uploads) + 1}", "frame": index})
+    allowed = await _uncovered(frame_refs, viewports, candidates)
+    covered_nodes = {(item["frame"], item["node"]) for item in covered}
+    for (item, index), hit in zip(candidates, allowed):
+        if not hit:
+            is_field = item["kind"] in {"fill", "select"} or item["role"] in {
+                "radio", "checkbox", "switch", "combobox", "textbox", "searchbox", "spinbutton",
+            }
+            if is_field and (index, item["node"]) not in covered_nodes:
+                covered.append({"node": item["node"], "frame": index,
+                                "label": (item["full_label"] or item["label"])[:LABEL_CHARS],
+                                "required": item["required"]})
+                covered_nodes.add((index, item["node"]))
+            continue
+        if len(actions) < MAX_ACTIONS:
+            final = {k: v for k, v in item.items() if k not in {"point", "clip"}}
+            final.update(id=f"e{len(actions) + 1}", frame=index,
+                         box=_box(viewports[frame_refs[index]], item["rect"], item["clip"]))
+            actions.append(final)
     # Retain operation IDs, choosing the best-ranked target that can scroll each way.
     actions.extend(item for item in controls.values() if item["kind"] == "scroll")
     if "wait" in controls:
@@ -158,6 +282,8 @@ async def observe(page) -> dict:
         "text": "\n".join(state["text"] for state in frames if state),
         "actions": actions,
         "uploads": uploads,
+        "covered": covered,
+        "private_boxes": private_boxes,
         "fingerprint": hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest(),
         "frames": frames,
         "_frame_refs": frame_refs,

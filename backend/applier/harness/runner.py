@@ -430,9 +430,17 @@ async def _review(
             None,
         )
         if action is None:
-            return (
-                RESULT_AWAITING_USER,
-                "The submit control changed; review and submit in the open tab.",
+            try:
+                unsent = submit_identity == _identity(snap, submit) and await _still_unsent(
+                    page, snap, submit, bindings, current
+                )
+            except Exception:
+                unsent = False
+            return RESULT_AWAITING_USER, (
+                # Still there, so something covers it: a covered control is not listed.
+                "The submit button is covered and could not be clicked; nothing was sent. "
+                "Review and submit in the open tab."
+                if unsent else "The submit control changed; review and submit in the open tab."
             )
         unreadable = []
         invalid = await _invalid_fields(snap, unreadable=unreadable)
@@ -607,7 +615,8 @@ async def harness_apply(
                     "Could not broadcast harness hand-off: %s", account_flow.clean(str(exc))
                 )
             if settings.NTFY_URL:
-                await notify_text("Login needed" if kind == "login" else "Captcha", message)
+                titles = {"login": "Login needed", "advance": "Your click is needed"}
+                await notify_text(titles.get(kind, "Captcha"), message)
 
         documents = {
             kind: path
@@ -634,7 +643,9 @@ async def harness_apply(
             return signin_result(result.login_host, result.login_note)
         if result.stop == "already_received":
             evidence = (
-                "page already shows a confirmation"
+                "page shows a confirmation after your click"
+                if not result.clicked and result.clicked_submit
+                else "page already shows a confirmation"
                 if not result.clicked
                 else "page shows a confirmation after a preparation click"
             )

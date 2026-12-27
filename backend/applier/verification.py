@@ -16,11 +16,39 @@ from typing import Any, Literal
 
 #: Works for Playwright ``page.evaluate`` and browser-use ``Page.evaluate``
 #: (both take an arrow-function string; the JSON string survives both).
-PROBE_JS = (
-    "() => JSON.stringify({url: location.href, "
-    "invalid: document.querySelectorAll('form :invalid, [aria-invalid=\"true\"]').length, "
-    "text: (document.body ? document.body.innerText : '').slice(0, 20000)})"
-)
+PROBE_JS = r"""() => {
+    const visible = el => {
+        if (!el.getClientRects().length) return false;
+        for (let node = el; node; node = node.parentElement) {
+            const style = getComputedStyle(node);
+            if (style.display === 'none' || style.visibility === 'hidden' ||
+                style.visibility === 'collapse' || Number(style.opacity) === 0) return false;
+        }
+        return true;
+    };
+    const action = /^(?:postuler(?: maintenant)?|(?:envoyer|valider|soumettre|transmettre|confirmer|déposer) (?:ma|votre|la) candidature|apply(?: now| for this job)?|(?:submit|send) (?:your |my )?application|bewerben|jetzt bewerben|bewerbung (?:absenden|senden|abschicken|einreichen))\s*[!.]?$/i;
+    const fileForm = [...document.querySelectorAll('form')].some(
+        form => visible(form) && form.querySelector('input[type="file"]') !== null
+    );
+    const fields = [...document.querySelectorAll('input, textarea')].filter(el =>
+        visible(el) && !el.matches(':disabled') &&
+        (el.tagName === 'TEXTAREA' || ['text', 'email', 'tel'].includes(el.type))
+    );
+    const apply = [...document.querySelectorAll('button, input[type="submit"], input[type="button"], a, [role="button"], [role="link"]')].some(el =>
+        visible(el) && action.test((el.innerText || el.value || '').replace(/\s+/g, ' ').trim())
+    );
+    // A bare send button on the page means that something is still to be sent.
+    const send = /^(?:envoyer|soumettre|transmettre|valider|absenden|senden|abschicken|einreichen|submit|send)\s*[!.]?$/i;
+    const pending = [...document.querySelectorAll('button, input[type="submit"], input[type="button"], [role="button"]')].some(el =>
+        visible(el) && send.test((el.innerText || el.value || '').replace(/\s+/g, ' ').trim())
+    );
+    return JSON.stringify({
+        url: location.href,
+        invalid: document.querySelectorAll('form :invalid, [aria-invalid="true"]').length,
+        text: (document.body ? document.body.innerText : '').slice(0, 20000),
+        form: Boolean(fileForm || fields.length > 2 || (fields.length && apply) || pending)
+    });
+}"""
 
 # ponytail: phrase heuristics (EN/FR); per-site verifiers replace this when a
 # supported flow has a stable receipt/application-id signal (W17 fixtures).
@@ -33,6 +61,53 @@ _CONFIRMED = re.compile(
     r"|candidature (a (bien )?été )?(bien )?(envoyée|reçue|transmise|enregistrée)",
     re.IGNORECASE,
 )
+_CONFIRMED_STRICT = re.compile(
+    r"\b(?:nous\s+)?avons\s+bien\s+reçu\s+votre\s+candidature\b"
+    r"|\bmerci\s+d['’]avoir\s+(?:postulé|candidaté)\b"
+    r"|\bvotre\s+candidature\s+a\s+(?:bien\s+)?été\s+prise\s+en\s+compte\b"
+    r"|\b(?:vielen\s+dank|danke)\s+für\s+(?:ihre|deine)\s+bewerbung\b",
+    re.IGNORECASE,
+)
+# The page announces or quotes the sentence instead of saying it. Read before the
+# wording only: "..., vous recevrez un e-mail" after it is what a real receipt says.
+_STRICT_CONDITION = re.compile(
+    r"\b(?:si|lorsque|dès\s+que|une\s+fois|après|quand|exemple|if|when|once|after|example|beispiel|"
+    r"wenn|sobald|nachdem|falls|verrez|recevrez|affichera|sera|seront|wird|werden)\b",
+    re.IGNORECASE,
+)
+_QUOTED = re.compile(r"[«„“\"]\s*$")
+_DO_NOT_REPLY = re.compile(r"antworten\s+sie\s+(?:bitte\s+)?nicht\b", re.IGNORECASE)
+_STRICT_ANNOUNCED = re.compile(
+    r"^[\s»«\"“”'’]*(?:si|wenn|falls|s['’]affiche(?:ra)?|apparaît(?:ra)?|erscheint|wird)\b",
+    re.IGNORECASE,
+)
+_INCOMPLETE = re.compile(
+    r"\b(?:compléter|finaliser|terminer|remplir)\s+(?:votre|la|le)\s+(?:candidature|formulaire|dossier)\b"
+    r"|\bbitte\s+(?:ergänzen|vervollständigen|ausfüllen|füllen)\b"
+    r"|\b(?:unvollständig|incomplète|brouillon|entwurf)\b"
+    r"|\b(?:confirmez|validez|vérifiez|complétez|finalisez|envoyez|cliquez)\b|\bdernière\s+étape\b"
+    r"|\b(?:bestätigen|prüfen|überprüfen|klicken|vervollständigen|ergänzen)\s+sie\b"
+    r"|\babzuschließen\b|\babschließen\b|\bletzter\s+schritt\b",
+    re.IGNORECASE,
+)
+_STEP_OF = re.compile(
+    r"\b(?:étape|etape|schritt|step)\s*(?:n°)?\s*(\d+)\s*(?:/|sur|von|of|de)\s*(\d+)\b", re.IGNORECASE
+)
+# "Check your e-mails for our answer" is what a real receipt says too.
+_RECEIPT_ADVICE = re.compile(
+    r"\bvérifiez\s+(?:régulièrement\s+)?(?:vos\s+(?:e-?mails|courriels|spams)|votre\s+(?:boîte|messagerie|dossier\s+spam))"
+    r"|\b(?:über)?prüfen\s+sie\s+(?:bitte\s+)?(?:auch\s+)?(?:regelmäßig\s+)?ihren\s+(?:spam|posteingang)",
+    re.IGNORECASE,
+)
+
+
+def _unfinished(window: str) -> bool:
+    window = _RECEIPT_ADVICE.sub(" ", window)
+    return bool(_INCOMPLETE.search(window)) or any(
+        int(m[1]) < int(m[2]) for m in _STEP_OF.finditer(window)
+    )
+
+
 _REJECTED = re.compile(
     r"this field is required|(is|are) required\b|please (fill|complete|correct|enter)"
     r"|invalid (email|phone|value)|champ (est )?obligatoire|veuillez (remplir|corriger|saisir)",
@@ -42,7 +117,8 @@ _REJECTED = re.compile(
 # "thank you for applying! An error occurred") makes the page contradictory.
 _FAILURE = re.compile(
     r"\b(not|never|unable|unsuccessful|failed|failure|error|could ?n.t|cannot|try again)\b"
-    r"|n.a pas|n.ont pas|\bpas (été|encore)\b|échec|erreur|réessayer|impossible",
+    r"|n.a pas|n.ont pas|n.avons\s+pas|n.est\s+pas|\bpas (été|encore)\b|échec|erreur|réessayer|impossible"
+    r"|\b(?:nicht|fehler|fehlgeschlagen|leider)\b|déjà\s+postulé|bereits\s+beworben",
     re.IGNORECASE,
 )
 _CONFLICT_WINDOW = 80
@@ -62,6 +138,7 @@ def classify_page(
     url: str,
     before_url: str | None = None,
     before_text: str | None = None,
+    apply_form: bool = False,
 ) -> SubmissionCheck:
     """Confirmation first. ``rejected`` (= nothing was submitted) only when
     the page did not navigate and still has invalid fields; everything else
@@ -89,6 +166,34 @@ def classify_page(
         m = matches[0]
         start = max(0, m.start() - 80)
         snippet = " ".join(text[start : m.end() + 120].split())
+        return SubmissionCheck("confirmed", f"{snippet} @ {url}"[:_EVIDENCE_CHARS])
+    strict = list(_CONFIRMED_STRICT.finditer(text))
+    if strict:
+        before = " ".join((before_text or "").lower().replace("’", "'").split())
+        for m in strict:
+            window = text[max(0, m.start() - _CONFLICT_WINDOW) : m.end() + _CONFLICT_WINDOW]
+            lead = re.split(r"[.!?;\n]", text[: m.start()])[-1]
+            phrase = " ".join(m.group(0).lower().replace("’", "'").split())
+            if invalid_count:
+                reason = "form field validation failed"
+            elif apply_form:
+                reason = "application form is still visible"
+            elif phrase in before:
+                reason = "confirmation text was already shown before submit"
+            elif _FAILURE.search(_DO_NOT_REPLY.sub(" ", window)):
+                reason = "conflicting failure text near confirmation"
+            elif _unfinished(text[max(0, m.start() - _CONFLICT_WINDOW) : m.end() + 200]):
+                reason = "application still needs completion"
+            elif _STRICT_CONDITION.search(lead) or _STRICT_ANNOUNCED.match(
+                text[m.end() : m.end() + _CONFLICT_WINDOW]
+            ):
+                reason = "conditional or future confirmation text"
+            elif _QUOTED.search(lead):
+                reason = "the page quotes the confirmation text"
+            else:
+                continue
+            return SubmissionCheck("unknown", f"{reason} @ {url}"[:_EVIDENCE_CHARS])
+        snippet = " ".join(strict[0].group(0).split())
         return SubmissionCheck("confirmed", f"{snippet} @ {url}"[:_EVIDENCE_CHARS])
     if invalid_count > 0 and before_url is not None and url == before_url:
         return SubmissionCheck(
@@ -121,6 +226,7 @@ async def verify_page(
             url=str(data.get("url", "")),
             before_url=before_url,
             before_text=before_text,
+            apply_form=bool(data.get("form", False)),
         )
     except Exception as exc:  # noqa: BLE001 — unreadable page = no evidence
         return SubmissionCheck("unknown", f"could not inspect the page: {exc}"[:_EVIDENCE_CHARS])

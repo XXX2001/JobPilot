@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import signal
 import tempfile
 from pathlib import Path
 from typing import Any, Type, TypeVar
+from weakref import WeakKeyDictionary
 
 from pydantic import BaseModel
 
@@ -16,6 +18,16 @@ from backend.config import settings
 from backend.llm.base import LLMCallFailed, LLMClient, LLMJSONError, parse_json_response
 
 T = TypeVar("T", bound=BaseModel)
+
+_locks: WeakKeyDictionary = WeakKeyDictionary()
+
+
+def one_at_a_time(key) -> asyncio.Lock:
+    """Share provider capacity without carrying locks across event loops."""
+    locks = _locks.setdefault(asyncio.get_running_loop(), {})
+    if key not in locks:
+        locks[key] = asyncio.Lock()
+    return locks[key]
 
 
 def _strict_codex_schema(value: Any) -> Any:
@@ -53,7 +65,13 @@ def _stdout_error(stdout: str) -> str | None:
             event = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(event, dict) or event.get("type") not in {"error", "turn.failed"}:
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "result":
+            if event.get("is_error"):
+                return str(event.get("result") or "Claude reported an error")
+            return None
+        if event.get("type") not in {"error", "turn.failed"}:
             continue
         message = event.get("message")
         if not message and isinstance(event.get("error"), dict):
@@ -125,6 +143,49 @@ class ClaudeCLIClient(_CLIClient):
     ) -> None:
         self._model = model
         self._timeout = timeout
+
+    @property
+    def model(self) -> str:
+        return self._model
+
+    async def complete_json(
+        self, text: str, schema: dict, image: bytes | None = None, timeout: float = 45
+    ) -> dict:
+        """Keep form data on stdin and project files out of the model's cwd."""
+        content = [{"type": "text", "text": text}]
+        if image is not None:
+            content.append({"type": "image", "source": {
+                "type": "base64", "media_type": "image/png",
+                "data": base64.b64encode(image).decode("ascii"),
+            }})
+        prompt = json.dumps({"type": "user", "message": {
+            "role": "user", "content": content,
+        }}, ensure_ascii=False, separators=(",", ":")) + "\n"
+        argv = [
+            "claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+            "--verbose", "--tools", "", "--setting-sources", "", "--strict-mcp-config",
+            "--no-session-persistence", "--model", self._model,
+            "--json-schema", json.dumps(schema, separators=(",", ":")),
+        ]
+        async with one_at_a_time("claude"):
+            with tempfile.TemporaryDirectory(prefix="jobpilot-claude-") as directory:
+                raw = await _run_cli(argv, prompt, timeout, cwd=directory)
+        result = None
+        for line in raw.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("type") == "result":
+                result = event
+        if result is None:
+            raise LLMJSONError("Missing Claude result")
+        if result.get("is_error"):
+            raise LLMCallFailed(str(result.get("result") or "Claude reported an error"))
+        output = result.get("structured_output")
+        if not isinstance(output, dict):
+            raise LLMJSONError("Invalid Claude structured output")
+        return output
 
     async def generate_text(
         self,

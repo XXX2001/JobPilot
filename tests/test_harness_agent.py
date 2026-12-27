@@ -459,7 +459,7 @@ async def test_already_received_page_returns_already_received(page):
 async def test_confirmation_after_advance_stops_without_more_actions(page):
     await page.set_content(
         "<form onsubmit=\"event.preventDefault();this.textContent='Received'\">"
-        "<button>Next</button></form>"
+        "<p>Step 1 of 3</p><button>Next</button></form>"
     )
     result = await run(
         page,
@@ -817,8 +817,8 @@ async def test_open_filled_or_excluded_field_stops_ready(page, state):
     ],
 )
 async def test_consent_and_dismiss_controls_allowed_on_form(page, label):
-    await page.set_content(f"""<label>Email<input></label>
-        <button type="button" onclick="window.clicked=true">{label}</button>""")
+    await page.set_content(f"""<label>Email<input></label><div><p>This site uses cookies.</p>
+        <button type="button" onclick="window.clicked=true">{label}</button></div>""")
     result = await run(page, ScriptedClient([step("CLICK", label), step("DONE")]))
     assert await page.evaluate("window.clicked")
     assert result.clicked == 1
@@ -876,8 +876,9 @@ async def test_outside_form_allows_clicks_except_strict_submit_words(page, label
 
 
 async def test_exception_preserves_click_after_typing_and_submit_evidence(page):
-    await page.set_content("""<form onsubmit="event.preventDefault()">
-        <label>Email<input></label><button>Next</button></form>""")
+    await page.set_content("""<form onsubmit="event.preventDefault();
+        this.querySelector('p').textContent='Step 2 of 3'">
+        <p>Step 1 of 3</p><label>Email<input></label><button>Next</button></form>""")
     with pytest.raises(agent.HarnessBlocked) as exc:
         await run(
             page,
@@ -1242,7 +1243,7 @@ async def test_guard_open_field_with_strict_word_still_checks_broad_submit(page,
 async def test_guard_counts_click_before_act_can_raise(page, monkeypatch, typed, error_type):
     await page.set_content(
         '<form onsubmit="event.preventDefault();window.submitted=true">'
-        "<label>Email<input></label><button>Next</button></form>"
+        "<p>Step 1 of 3</p><label>Email<input></label><button>Next</button></form>"
     )
     real_act = agent.act
     error = error_type("failed after click")

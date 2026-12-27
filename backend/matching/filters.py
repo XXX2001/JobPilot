@@ -11,7 +11,7 @@ class JobFilters:
     keywords: list[str] = field(default_factory=list)
     excluded_keywords: list[str] = field(default_factory=list)
     locations: list[str] = field(default_factory=list)
-    salary_min: Optional[int] = None
+    salary_min: Optional[int] = None  # sent to the Adzuna API only; the scorer ignores it
     experience_range: Optional[tuple[int, int]] = None
     remote_only: bool = False
     job_types: list[str] = field(default_factory=list)

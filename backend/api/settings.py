@@ -568,13 +568,13 @@ async def _compile_check(tex: str, templates_dir: Path) -> None:
     import tempfile
 
     from backend.latex.compiler import LaTeXCompilationError, LaTeXCompiler
+    from backend.latex.support_files import copy_support_files
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
         (tmp_dir / "cv.tex").write_text(tex, encoding="utf-8")
-        for support in templates_dir.glob("*"):
-            if support.suffix.lower() in {".cls", ".sty", ".jpg", ".jpeg", ".png"}:
-                shutil.copy2(support, tmp_dir / support.name)
+        if templates_dir.is_dir():
+            copy_support_files(templates_dir, tmp_dir)
         try:
             await LaTeXCompiler().compile(tmp_dir / "cv.tex", tmp_dir / "out")
         except LaTeXCompilationError as exc:

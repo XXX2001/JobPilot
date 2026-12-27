@@ -58,3 +58,21 @@ def test_dedup_key_tolerates_missing_location():
 def test_deduplicator_uses_dedup_key():
     job = _make_job(title="Robotics\t Engineer", company=" Acme", location="PARIS ")
     assert JobDeduplicator()._make_key(job) == dedup_key("acme", "robotics engineer", "paris")
+
+
+def test_dedup_preserves_employer_link_in_both_orders_without_mutation():
+    linkedin = _make_job(description="long description from LinkedIn").model_copy(update={
+        "url": "https://linkedin.com/jobs/1", "apply_url": "", "apply_method": "easy_apply",
+        "source_name": "linkedin_guest",
+    })
+    employer = _make_job().model_copy(update={
+        "url": "https://employer.test/jobs/1", "apply_url": "", "apply_method": "",
+        "source_name": "greenhouse",
+    })
+    before = [j.model_dump() for j in (linkedin, employer)]
+    for jobs in ([linkedin, employer], [employer, linkedin]):
+        (result,) = JobDeduplicator().deduplicate(jobs)
+        assert result.description == linkedin.description
+        assert result.apply_url == employer.url
+        assert result.apply_method == "external"
+        assert [j.model_dump() for j in (linkedin, employer)] == before

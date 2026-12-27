@@ -299,15 +299,20 @@
 		}
 	}
 
+	// Selection shortcuts work only while the cards are on screen.
+	const selectionActive = $derived(
+		phase === 'select' && confirmModal === null && !refreshing && !loading
+	);
+
 	/** Move keyboard focus to the previous visible card. */
 	function focusPrev() {
-		if (phase !== 'select' || matches.length === 0) return;
+		if (!selectionActive || matches.length === 0) return;
 		focusedIndex = focusedIndex <= 0 ? matches.length - 1 : focusedIndex - 1;
 	}
 
 	/** Move keyboard focus to the next visible card. */
 	function focusNext() {
-		if (phase !== 'select' || matches.length === 0) return;
+		if (!selectionActive || matches.length === 0) return;
 		focusedIndex = focusedIndex >= matches.length - 1 ? 0 : focusedIndex + 1;
 	}
 
@@ -319,6 +324,7 @@
 
 	/** Set mode on focused card. */
 	function setFocusedMode(mode: ApplyMode) {
+		if (!selectionActive) return;
 		const id = focusedMatchId();
 		if (id !== null) setMode(id, mode);
 	}
@@ -336,15 +342,15 @@
 		// ...and recover any in-flight apply-review that was awaiting confirmation.
 		unsubWsRecover = onWsConnect(recoverPendingReviews);
 
-		// NOTE: Queue page + CVReviewPanel both register at route '/'.
-		// Each binding's action MUST self-guard on phase/panelPhase to avoid cross-firing.
-		hotkeyHandle = register('/', {
+		// Both queue components register on '/queue'.
+		// Guard actions by phase and let confirmation own Escape.
+		hotkeyHandle = register('/queue', {
 			j:      { label: 'Move focus down',      action: focusNext },
 			k:      { label: 'Move focus up',        action: focusPrev },
 			a:      { label: 'Set focused card → Auto',   action: () => { if (autoSubmitEnabled) setFocusedMode('auto'); } },
 			m:      { label: 'Set focused card → Manual', action: () => setFocusedMode('manual') },
 			s:      { label: 'Set focused card → Skip',   action: () => setFocusedMode('skip') },
-			Enter:  { label: 'Review & apply',        action: () => { if (activeMatches.length > 0 && phase === 'select') proceedToReview(); } },
+			Enter:  { label: 'Review & apply',        action: () => { if (selectionActive && activeMatches.length > 0) proceedToReview(); } },
 			Escape: { label: 'Close modal / clear focus', action: () => {
 				// Confirm-apply modal takes precedence when open.
 				if (confirmModal) { cancelApply(); return; }
@@ -455,7 +461,7 @@
 {/if}
 
 {#if phase === 'review'}
-	<CVReviewPanel matches={activeMatches} {modes} onback={backToSelect} oncomplete={onRunComplete} />
+	<CVReviewPanel matches={activeMatches} {modes} hotkeysBlocked={confirmModal !== null} onback={backToSelect} oncomplete={onRunComplete} />
 {:else if refreshing}
 	<BatchPipelineTracker />
 {:else if loading}

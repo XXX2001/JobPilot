@@ -17,7 +17,7 @@ from backend.matching.matcher import JobMatcher, load_matcher
 from backend.matching.scorer import PROVISIONAL_MIN_CHARS, ScoreResult
 from backend.models.job import Job, JobMatch, JobSource
 from backend.models.schemas import JobDetails, RawJob
-from backend.scraping.deduplicator import dedup_key
+from backend.scraping.deduplicator import better_link, dedup_key
 from backend.utils.time import naive_utc_now
 
 logger = logging.getLogger(__name__)
@@ -40,8 +40,13 @@ def raw_to_details(raw: Any) -> JobDetails:
     )
 
 
-async def upsert_discovered(db: AsyncSession, source: JobSource, jobs: list[RawJob]) -> list[Job]:
+async def upsert_discovered(
+    db: AsyncSession, source: JobSource, jobs: list[RawJob], *, changed: list[Job] | None = None
+) -> list[Job]:
     """Store unseen jobs; return only the rows inserted by this call.
+
+    ``changed`` collects pre-existing rows whose description, title or location
+    changed, once each, so the caller can update their scores.
 
     Identity is ``(source.id, external_id)`` first, then ``dedup_hash`` — so the
     same posting seen on a second source refreshes the first row instead of
@@ -61,7 +66,10 @@ async def upsert_discovered(db: AsyncSession, source: JobSource, jobs: list[RawJ
     # of its match.
     now = naive_utc_now()
     inserted: list[Job] = []
+    inserted_ids: set[int] = set()
+    changed_ids = {job.id for job in changed} if changed is not None else set()
     for raw in jobs:
+        scoring_changed = False
         existing = None
         if raw.external_id:
             existing = (
@@ -93,6 +101,7 @@ async def upsert_discovered(db: AsyncSession, source: JobSource, jobs: list[RawJ
             # Retitled posting: follow it, unless another row already owns the new hash.
             existing.title, existing.company = raw.title, raw.company
             existing.location, existing.dedup_hash = raw.location, dedup_hash
+            scoring_changed = True
 
         if existing is None:
             job = await db.scalar(
@@ -122,6 +131,7 @@ async def upsert_discovered(db: AsyncSession, source: JobSource, jobs: list[RawJ
             )
             if job is not None:
                 inserted.append(job)
+                inserted_ids.add(job.id)
                 continue
             # Lost the race: another session committed this hash since the lookup.
             existing = (
@@ -131,7 +141,15 @@ async def upsert_discovered(db: AsyncSession, source: JobSource, jobs: list[RawJ
         existing.last_seen_at = now
         if len(raw.description) > len(existing.description or ""):
             existing.description = raw.description
-        if raw.apply_url and not existing.apply_url:
+            scoring_changed = True
+        if (changed is not None and scoring_changed
+                and existing.id not in inserted_ids and existing.id not in changed_ids):
+            changed.append(existing)
+            changed_ids.add(existing.id)
+        if better_link(existing.apply_url, raw.apply_url, raw.source_name):
+            existing.apply_method = raw.apply_method or (
+                "external" if existing.apply_url else existing.apply_method
+            )
             existing.apply_url = raw.apply_url
     return inserted
 
@@ -214,18 +232,22 @@ def _hits(result: ScoreResult) -> dict[str, bool]:
 
 
 async def rescore_all(
-    db: AsyncSession, matcher: JobMatcher, filters: JobFilters, *, force: bool = False
+    db: AsyncSession, matcher: JobMatcher, filters: JobFilters, *, force: bool = False,
+    job_ids: set[int] | None = None,
 ) -> int:
     """Recompute the ``new`` matches scored on another CV, keywords or gazetteer.
 
     ``score_basis`` does not cover the hard filters (locations, exclusions, remote
     only): ``force`` rescores every ``new`` match, for the caller that just changed them.
 
+    ``job_ids`` limits the sweep when only some postings changed.
     Returns how many were rescored. A match the filters now reject stays, at 0.
     """
     query = select(JobMatch, Job).join(Job, Job.id == JobMatch.job_id).where(
         JobMatch.status == "new"
     )
+    if job_ids is not None:
+        query = query.where(Job.id.in_(job_ids))
     if not force:
         query = query.where(JobMatch.score_basis.is_distinct_from(matcher.score_basis))
     rows = (await db.execute(query)).all()

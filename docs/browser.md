@@ -168,6 +168,13 @@ the harness's frame and node, with labels in the review note. Cross-origin frame
 fields are read-only in this review. The approved submit control is clicked once;
 the destination must confirm submission, including confirmation inside an iframe.
 Another form step or an uncertain result becomes `needs_verification`, without retry.
+If the button cannot be clicked (covered or hidden) and the form is still there
+unchanged, nothing was sent and the owner gets a new review. If the page changed in the
+meantime, the owner may have sent the form, so the result is `needs_verification`.
+
+Fields below the fold are found by scrolling: first the panels that hold form fields
+(a modal, an inner pane), then the document. Lists of buttons outside a form are never
+scrolled to complete a form.
 If no submit control is identified, the tab remains open for manual submission.
 
 Fallback to the existing tiers is allowed only when no `submits=True` control was

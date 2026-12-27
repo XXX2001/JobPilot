@@ -15,9 +15,9 @@ from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
 import httpx
-from markdownify import markdownify
 
 from backend.models.schemas import RawJob
+from backend.scraping.html_text import html_to_markdown
 from backend.scraping.sources.base import (
     ADAPTERS,
     ITEM_ERRORS,
@@ -160,11 +160,9 @@ async def poll(
                 external = ""
             scopes = (item.get("indeedApply") or {}).get("scopes")
             loc = item.get("location") or {}
-            description = markdownify(
-                str((item.get("description") or {}).get("html") or ""),
-                heading_style="ATX",
-                strip=["img"],
-            ).strip()
+            description = html_to_markdown(
+                str((item.get("description") or {}).get("html") or "")
+            )
             jobs.append(
                 RawJob(
                     external_id=f"in-{item['key']}",

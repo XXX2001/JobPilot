@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Optional
 
+import httpx
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from backend.config import settings
@@ -29,6 +31,7 @@ except Exception:
 logger = logging.getLogger(__name__)
 
 _CONCURRENCY = 10
+_RETRY_DELAYS_S = (1.0, 4.0)
 
 
 def _is_gmail_dedup_violation(exc: IntegrityError) -> bool:
@@ -101,8 +104,15 @@ class GmailSyncWorker:
             if start_history_id is None:
                 msg_ids, new_history_id = await self._first_run_ids(client)
             else:
-                msg_ids, new_history_id = await self._delta_ids(client, start_history_id)
+                try:
+                    msg_ids, new_history_id = await self._delta_ids(client, start_history_id)
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code != 404:
+                        raise
+                    logger.info("Gmail history cursor expired; backfilling from a fresh profile")
+                    msg_ids, new_history_id = await self._first_run_ids(client)
 
+            msg_ids = await self._not_stored(list(dict.fromkeys(msg_ids)))
             if not msg_ids:
                 await self._update_cursor(email, new_history_id)
                 await broadcast_gmail_sync_status(
@@ -110,18 +120,23 @@ class GmailSyncWorker:
                 )
                 return 0
 
-            payloads = await asyncio.gather(*(self._safe_get(client, mid) for mid in msg_ids))
+            payloads = await asyncio.gather(
+                *(self._safe_get(client, mid) for mid in msg_ids), return_exceptions=True
+            )
 
         inserted = 0
+        failed = any(isinstance(payload, BaseException) for payload in payloads)
         for payload in payloads:
-            if payload is None:
+            if payload is None or isinstance(payload, BaseException):
                 continue
             if await self._persist_one(email, payload):
                 inserted += 1
 
-        await self._update_cursor(email, new_history_id)
+        if not failed:
+            await self._update_cursor(email, new_history_id)
         await broadcast_gmail_sync_status(
-            messages_synced=inserted, progress=1.0, last_history_id=new_history_id,
+            messages_synced=inserted, progress=1.0,
+            last_history_id=start_history_id if failed else new_history_id,
         )
         return inserted
 
@@ -129,13 +144,13 @@ class GmailSyncWorker:
         self, client: GmailRestClient
     ) -> tuple[list[str], Optional[str]]:
         ids: list[str] = []
-        latest_history: Optional[str] = None
+        profile = await client.get_profile()
+        latest_history = str(profile["historyId"])
         page_token: Optional[str] = None
         q = f"newer_than:{settings.GMAIL_BACKFILL_DAYS}d category:primary"
         while True:
             page = await client.messages_list(q=q, page_token=page_token)
             ids.extend(m["id"] for m in page.get("messages", []))
-            latest_history = page.get("historyId", latest_history)
             page_token = page.get("nextPageToken")
             if not page_token:
                 break
@@ -160,15 +175,50 @@ class GmailSyncWorker:
                 break
         return ids, latest_history
 
+    async def _not_stored(self, msg_ids: list[str]) -> list[str]:
+        """Drop messages an earlier, partly failed sync already stored."""
+        known: set[str] = set()
+        async with AsyncSessionLocal() as session:
+            for start in range(0, len(msg_ids), 500):
+                rows = await session.scalars(
+                    select(GmailMessage.gmail_message_id).where(
+                        GmailMessage.gmail_message_id.in_(msg_ids[start : start + 500])
+                    )
+                )
+                known.update(rows)
+        return [mid for mid in msg_ids if mid not in known]
+
     async def _safe_get(self, client: GmailRestClient, mid: str) -> Optional[dict[str, Any]]:
+        """Return the message, or None when Gmail will never serve it.
+
+        Rate limits, server errors and lost connections are retried, then raised so
+        the cursor stays put. 401 and 403 concern the account, not this message.
+        """
         async with self._semaphore:
-            try:
-                return await client.messages_get(mid)
-            except Exception as exc:
-                logger.warning("messages.get(%s) failed: %s", mid, exc)
-                return None
+            for delay in (*_RETRY_DELAYS_S, None):
+                try:
+                    return await client.messages_get(mid)
+                except Exception as exc:
+                    logger.warning("messages.get(%s) failed: %s", mid, exc)
+                    status = (
+                        exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                    )
+                    if status and 400 <= status < 500 and status not in {401, 403, 408, 429}:
+                        return None
+                    transient = isinstance(exc, httpx.TransportError) or (
+                        status is not None and (status in {408, 429} or status >= 500)
+                    )
+                    if delay is None or not transient:
+                        raise
+                await asyncio.sleep(delay)
+        return None
 
     async def _persist_one(self, account_email: str, payload: dict[str, Any]) -> bool:
+        labels = payload.get("labelIds") or []
+        if any(label in {"SENT", "DRAFT", "SPAM", "TRASH"}
+               or (label.startswith("CATEGORY_") and label != "CATEGORY_PERSONAL")
+               for label in labels):
+            return False
         headers = (payload.get("payload") or {}).get("headers") or []
         from_address = _header(headers, "From") or ""
         subject = _header(headers, "Subject")

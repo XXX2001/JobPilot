@@ -37,8 +37,9 @@ async def test_sync_broadcasts_message_received_per_new_row():
     class _Fake:
         async def __aenter__(self): return self
         async def __aexit__(self, *a): return None
+        async def get_profile(self): return {"historyId": "1"}
         async def messages_list(self, **kw):
-            return {"messages": [{"id": "m-ws-1"}], "historyId": "1"}
+            return {"messages": [{"id": "m-ws-1"}]}
         async def history_list(self, *a, **kw): return {"history": []}
         async def messages_get(self, mid): return fake_msgs[mid]
 

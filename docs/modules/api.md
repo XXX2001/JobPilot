@@ -155,7 +155,7 @@ Returns high-level application statistics.
 {
   "total_apps": 42,
   "apps_this_week": 7,
-  "response_rate": 14.3,        // percent of apps with status interview/offer/rejected
+  "response_rate": 14.3,        // percent of sent applications with status interview/offer/rejected
   "avg_match_score": 61.5       // nullable; null if JobMatch table empty or inaccessible
 }
 ```

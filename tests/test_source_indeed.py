@@ -227,3 +227,15 @@ async def test_indeed_skips_items_without_key_or_title():
 
 def test_indeed_is_registered():
     assert ADAPTERS["indeed"] is poll
+
+
+async def test_indeed_omits_hidden_description_text():
+    body = {"data": {"jobSearch": {"results": [{"job": {
+        "key": "invented-1", "title": "Engineer", "employer": {"name": "Invented"},
+        "description": {"html": '<p>Visible requirements</p><div hidden>Hidden words'
+                        '<span hidden>Child</span></div>'
+                        '<p style="visibility: HIDDEN !important">Hidden more</p>'},
+    }}]}}}
+    async with client_for(lambda request: httpx.Response(200, json=body)) as client:
+        result = await poll(client, CFG, None, None)
+    assert result.jobs[0].description == "Visible requirements"

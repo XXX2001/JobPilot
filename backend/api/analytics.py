@@ -9,10 +9,13 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from backend.api.deps import DBSession
+from backend.applier import POSSIBLY_SUBMITTED_STATUSES, STATUS_NEEDS_VERIFICATION
 from backend.utils.time import utc_now
 from backend.models.application import Application
 
 logger = logging.getLogger(__name__)
+
+SENT_STATUSES = POSSIBLY_SUBMITTED_STATUSES - {STATUS_NEEDS_VERIFICATION}
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"], redirect_slashes=False)
 
@@ -43,18 +46,22 @@ class AnalyticsTrends(BaseModel):
 @router.get("/summary", response_model=AnalyticsSummary)
 async def get_analytics_summary(db: DBSession):
     """Return high-level application statistics."""
-    # Total applications
-    total_stmt = select(func.count()).select_from(Application)
+    # Total sent applications
+    total_stmt = (
+        select(func.count()).select_from(Application).where(Application.status.in_(SENT_STATUSES))
+    )
     total_apps = (await db.execute(total_stmt)).scalar_one()
 
-    # Applications this week (last 7 days)
+    # Sent applications this week (last 7 days)
     week_ago = utc_now() - timedelta(days=7)
     week_stmt = (
-        select(func.count()).select_from(Application).where(Application.created_at >= week_ago)
+        select(func.count()).select_from(Application).where(
+            Application.created_at >= week_ago, Application.status.in_(SENT_STATUSES)
+        )
     )
     apps_this_week = (await db.execute(week_stmt)).scalar_one()
 
-    # Response rate: apps with status 'interview', 'offer', or 'rejected' / total
+    # Response rate: apps with status 'interview', 'offer', or 'rejected' / sent
     responded_statuses = ("interview", "offer", "rejected")
     responded_stmt = (
         select(func.count())
@@ -91,8 +98,10 @@ async def get_analytics_trends(
     """Return applications per day for the last N days."""
     cutoff = utc_now() - timedelta(days=days)
 
-    # Fetch all applications within range
-    stmt = select(Application.created_at).where(Application.created_at >= cutoff)
+    # Fetch sent applications within range
+    stmt = select(Application.created_at).where(
+        Application.created_at >= cutoff, Application.status.in_(SENT_STATUSES)
+    )
     result = await db.execute(stmt)
     created_dates = result.scalars().all()
 

@@ -4,6 +4,34 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## Bug fixes: job content, applying, mail — 2026-12-27
+
+Plan: [`docs/superpowers/plans/2026-11-28-bug-fixes.md`](docs/superpowers/plans/2026-11-28-bug-fixes.md).
+
+- **Job descriptions keep their requirements.** The prompt sanitizer deleted lines such as
+  "Operating system: Linux required."; it now keeps them, logs suspicious ones, and removes only
+  prompt syntax, invisible characters and text hidden in the page. To repair stored descriptions,
+  press **Settings → Monitor → Refetch job descriptions** once: scores are updated, without
+  notifications.
+- **CV and letter edits are valid LaTeX.** A `%` no longer cuts the rest of the line, existing
+  escapes, commands and `{company_name}` survive, and an edit that would break a table, a comment
+  or an environment is skipped. Fonts (`.ttf`, `.otf`) beside a template are copied.
+- **The employer's application link wins** over a LinkedIn, Indeed, Glassdoor, Adzuna or Google
+  link, in the monitor and in the batch.
+- **Applying.** A submit button that could not be clicked leads to a new review instead of locking
+  the application, provided the form is still there unchanged. Every error during or after the
+  click, and any change of the page before it, stays `needs_verification`. Fields inside scrolling
+  panels, modals and embedded frames are found, and scrolling no longer alters a number that was
+  just typed.
+- **Queue shortcuts work** (j, k, a, m, s, Enter and the review keys). They pause during a scan, a
+  confirmation or the help window.
+- **Gmail.** The first sync saves its position, an expired position triggers a backfill, and a
+  failed download is retried without fetching everything again. French rejections are recognised;
+  conditional wording in acknowledgements is not taken for one.
+- **Response rate** counts only applications that were sent. The minimum salary field says that it
+  applies to Adzuna searches only.
+- CI builds the frontend before the backend tests, so the queue shortcut tests run there.
+
 ## Native launcher and optional Docker setup — 2026-11-15
 
 - Added `./jobpilot start`, `stop`, `status` and `logs`: prerequisite checks,

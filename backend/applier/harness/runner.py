@@ -31,9 +31,10 @@ from .account_flow import AccountFlow, account_page, site_host
 from .agent import HarnessBlocked, build_goal, profile_slots, run_harness
 from .decide import DecisionError, SystemOneClient, classify_page
 from .execute import act
-from .snapshot import fresh, observe
+from .snapshot import StalePage, fresh, observe
 
 logger = logging.getLogger(__name__)
+_NOT_SENT = object()
 
 # LinkedIn wraps offsite apply links ("Apply on company website") in a redirect page.
 _LINKEDIN_OFFSITE_APPLY = """() => {
@@ -258,7 +259,29 @@ async def _invalid_fields(snap, *, unreadable=None):
     return invalid
 
 
-async def _submit(page, snap, action, *, clean=lambda value: value):
+async def _still_unsent(page, snap, action, bindings, reviewed):
+    """Whether the approved form is still there, unchanged, with its submit button ready.
+
+    A blocked click only proves that JobPilot did not send the form. The owner or a page
+    script may have sent it since the approval, so anything else counts as possibly sent.
+    """
+    if page.url != snap["url"] or await _read_back(bindings) != reviewed:
+        return False
+    frame, document, node = _identity(snap, action)
+    return await frame.evaluate(
+        """([document, node, text, value]) => {
+            const c = window.__jobpilotHarness, e = c?.nodes.get(node);
+            const plain = s => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+            return performance.timeOrigin === document && !!e?.isConnected &&
+                !e.matches(':disabled') && !c.closest(e, '[aria-disabled="true"],[aria-busy="true"]') &&
+                plain(e.innerText) === plain(text) &&
+                ('value' in e ? String(e.value) : '') === value;
+        }""",
+        [document, node, action["full_text"], action["value"]],
+    )
+
+
+async def _submit(page, snap, action, *, bindings, reviewed, clean=lambda value: value):
     """Every outcome after dispatch is final, including a click that raises."""
     from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
@@ -266,7 +289,23 @@ async def _submit(page, snap, action, *, clean=lambda value: value):
 
     try:
         before_text = await page_text(page)
-        await act(page, snap, action)
+        try:
+            await act(page, snap, action)
+        except StalePage:
+            if action["kind"] != "click":
+                raise
+            check = await verify_page(page, before_url=snap["url"], before_text=before_text)
+            if check.outcome == "confirmed":
+                return RESULT_CONFIRMED, check.evidence
+            if not await _still_unsent(page, snap, action, bindings, reviewed):
+                return RESULT_NEEDS_VERIFICATION, (
+                    "JobPilot did not click submit, but the page changed after your approval. "
+                    "Check the open tab before applying again."
+                )
+            return _NOT_SENT, (
+                "The submit button could not be clicked; nothing was sent. "
+                "Review and approve again."
+            )
         try:
             await page.wait_for_load_state("networkidle", timeout=10_000)
         except PlaywrightTimeoutError:
@@ -414,7 +453,18 @@ async def _review(
             )
         if cancel_event.is_set():
             return RESULT_CANCELLED, "Cancelled by user."
-        return await _submit(page, snap, action, clean=clean)
+        status, message = await _submit(
+            page, snap, action, bindings=bindings, reviewed=current, clean=clean
+        )
+        if status is _NOT_SENT:
+            fields, note = await _read_back(bindings), message
+            if _round == _MAX_REVIEW_ROUNDS - 1:
+                return RESULT_AWAITING_USER, (
+                    "The submit button could not be clicked; nothing was sent. "
+                    "Review and submit in the open tab."
+                )
+            continue
+        return status, message
     return RESULT_FAILED, f"No stable approved state after {_MAX_REVIEW_ROUNDS} review rounds."
 
 

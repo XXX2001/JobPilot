@@ -391,3 +391,62 @@ def test_analytics_trends_custom_days(test_app: TestClient):
     data = resp.json()
     assert len(data["trends"]) == 7
     assert data["days"] == 7
+
+
+def test_analytics_counts_only_sent_statuses(test_app):
+    import asyncio
+    from datetime import timedelta
+
+    from backend.applier import APPLICATION_STATUSES
+    from backend.database import AsyncSessionLocal
+    from backend.models.application import Application
+    from backend.utils.time import naive_utc_now
+
+    async def seed():
+        async with AsyncSessionLocal() as db:
+            now = naive_utc_now()
+            db.add_all([Application(method="manual", status=status, created_at=now)
+                        for status in APPLICATION_STATUSES])
+            await db.commit()
+
+    asyncio.run(seed())
+    summary = test_app.get("/api/analytics/summary").json()
+    assert summary["total_apps"] == 4  # applied, interview, offer, rejected
+    assert summary["apps_this_week"] == 4
+    assert summary["response_rate"] == 75.0
+    trends = test_app.get("/api/analytics/trends?days=7").json()["trends"]
+    assert sum(day["count"] for day in trends) == 4
+
+    async def age_applied():
+        from sqlalchemy import select
+
+        async with AsyncSessionLocal() as db:
+            row = (await db.execute(select(Application).where(Application.status == "applied"))).scalar_one()
+            row.created_at = naive_utc_now() - timedelta(days=10)
+            await db.commit()
+
+    asyncio.run(age_applied())
+    summary = test_app.get("/api/analytics/summary").json()
+    assert (summary["total_apps"], summary["apps_this_week"], summary["response_rate"]) == (4, 3, 75.0)
+    trends = test_app.get("/api/analytics/trends?days=7").json()["trends"]
+    assert sum(day["count"] for day in trends) == 3
+
+
+def test_analytics_zero_sent_with_unsent_attempts(test_app):
+    import asyncio
+
+    from backend.database import AsyncSessionLocal
+    from backend.models.application import Application
+
+    async def seed():
+        async with AsyncSessionLocal() as db:
+            db.add_all([Application(method="manual", status=status) for status in (
+                "pending", "cancelled", "failed", "awaiting_submission", "needs_verification",
+            )])
+            await db.commit()
+
+    asyncio.run(seed())
+    summary = test_app.get("/api/analytics/summary").json()
+    assert summary["response_rate"] == 0.0
+    assert summary["total_apps"] == summary["apps_this_week"] == 0
+    assert all(day["count"] == 0 for day in test_app.get("/api/analytics/trends").json()["trends"])

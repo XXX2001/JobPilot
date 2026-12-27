@@ -48,6 +48,72 @@
     'option','gridcell','combobox','textbox','searchbox','spinbutton'];
   const selector='a[href],button,input,textarea,select,summary,[contenteditable="true"],'+
     roles.map(role=>'[role="'+role+'"]').join(',');
+  const parent = e => e.assignedSlot || e.parentElement || e.getRootNode().host;
+  const viewportOverflow = () => {
+    const overflow=getComputedStyle(document.documentElement).overflowY;
+    return overflow==='visible' ? getComputedStyle(document.body).overflowY : overflow;
+  };
+  // Overflow has no effect on these boxes. Custom elements are inline by default.
+  const boxless=/^(?:inline|contents|(?:inline-)?table|table-(?:row|column|(?:row|header|footer|column)-group))$/;
+  const scroller = e => {
+    const style=getComputedStyle(e);
+    return e!==document.documentElement && ['auto','scroll'].includes(style.overflowY) &&
+      !boxless.test(style.display) &&
+      !(e===document.body && getComputedStyle(document.documentElement).overflowY==='visible');
+  };
+  // A modal dialog or open popover is drawn above the page: no ancestor clips it.
+  const topLayer = e => e.matches(':modal,:popover-open');
+  const scrollingAncestors = e => {
+    const found=[];
+    if (topLayer(e)) return found;
+    let position=getComputedStyle(e).position;
+    for (let p=parent(e); p; p=parent(p)) {
+      const style=getComputedStyle(p);
+      const contains=style.transform!=='none' || style.perspective!=='none' || style.filter!=='none';
+      const top=topLayer(p);
+      if (position==='fixed' && !contains) {
+        if (top) break;
+        continue;
+      }
+      if (position==='absolute' && style.position==='static' && !contains) continue;
+      if (scroller(p)) found.push(p);
+      if (top) break;
+      position=style.position;
+    }
+    return found;
+  };
+  const windowClip = () => ({left:0,top:0,right:innerWidth,bottom:innerHeight});
+  const intersect = (a,b) => ({left:Math.max(a.left,b.left),top:Math.max(a.top,b.top),
+    right:Math.min(a.right,b.right),bottom:Math.min(a.bottom,b.bottom)});
+  const paddingBox = e => {
+    const r=e.getBoundingClientRect(), left=r.left+e.clientLeft, top=r.top+e.clientTop;
+    return {left,top,right:left+e.clientWidth,bottom:top+e.clientHeight};
+  };
+  const ancestorClip = e => scrollingAncestors(e).reduce(
+    (rect,p)=>intersect(rect,paddingBox(p)),windowClip());
+  const scrollClip = e => intersect(paddingBox(e),ancestorClip(e));
+  const inside = (r,x,y) => x>=r.left && x<r.right && y>=r.top && y<r.bottom;
+  const points = r => {
+    if (r.right<=r.left || r.bottom<=r.top) return [];
+    const found=[];
+    for (const y of [0.5,0.02,0.25,0.75,0.98])
+      for (const x of [0.5,0.02,0.25,0.75,0.98])
+        found.push({x:r.left+x*(r.right-r.left),y:r.top+y*(r.bottom-r.top)});
+    return found;
+  };
+  const scrollContents = () => {
+    const found=new Map();
+    for (const e of query(document,selector+',iframe')) {
+      if ((!safe(e) && e.type!=='file') || !visible(e)) continue;
+      for (const p of scrollingAncestors(e)) {
+        if (!found.has(p)) found.set(p,[]);
+        found.get(p).push(e);
+      }
+    }
+    return found;
+  };
+  const scrollState = () => [...scrollContents().keys()].filter(e=>e.scrollTop!==0)
+    .map(e=>[identity(e),e.scrollTop]);
   const role = e => {
     const explicit=e.getAttribute('role');
     if (roles.includes(explicit)) return explicit;
@@ -72,10 +138,14 @@
     selectSubmits(e) ||
     (['button','link'].includes(role(e)) &&
       (submitPattern.test(name(e)) || submitPattern.test(e.innerText||'')));
+  const formControl = e => e.type==='file' || e.tagName==='IFRAME' || submits(e) ||
+    ['combobox','textbox','searchbox','spinbutton'].includes(role(e)) ||
+    !!closest(e,'form,dialog,[role="dialog"]');
   const files = e => [...(e.files||[])].map(f=>[f.name,f.size,f.lastModified]);
   cache.pageKey=()=>[performance.timeOrigin,location.href,scrollX,scrollY,innerWidth,innerHeight,
     query(document,'input,textarea,select').filter(e=>safe(e)||e.type==='file')
-      .map(e=>[identity(e),e.value,e.checked,e.selectedIndex,e.disabled,e.readOnly,files(e)])];
+      .map(e=>[identity(e),e.value,e.checked,e.selectedIndex,e.disabled,e.readOnly,files(e)]),
+    scrollState()];
   cache.guard=(e,upload=false)=>{
     if (!e?.isConnected || (upload ? e.type!=='file' : !safe(e)||!visible(e))) return null;
     const scope=closest(e,'form,dialog,[role="dialog"],article,li,tr,[role="row"]') ||
@@ -89,19 +159,30 @@
   };
   cache.visible=visible;
   cache.closest=closest;
-  cache.hitTest=(e,x,y)=>{
+  cache.ancestorClip=ancestorClip;
+  const deepestHit = (x,y) => {
     let hit=document.elementFromPoint(x,y);
     while (hit?.shadowRoot) {
       const inner=hit.shadowRoot.elementFromPoint(x,y);
       if (!inner || inner===hit) break;
       hit=inner;
     }
+    return hit;
+  };
+  cache.hitTest=(e,x,y)=>{
+    let hit=deepestHit(x,y);
     while (hit) {
       if (e===hit || e.contains(hit)) return true;
-      hit=hit.getRootNode().host;
+      hit=parent(hit);
     }
     return false;
   };
+  cache.scrollPoints=e=>points(e ? scrollClip(e) : windowClip()).filter(({x,y})=>{
+    let hit=deepestHit(x,y);
+    if (!hit) return false;
+    while (hit && !(scroller(hit) && hit.scrollHeight>hit.clientHeight+2)) hit=parent(hit);
+    return (hit||null)===(e||null);
+  });
   const actions=[], uploads=[];
   for (const e of query(document,selector)) {
     if (e.type==='file') {
@@ -112,6 +193,7 @@
     if (!safe(e) || !visible(e) || e.matches(':disabled') || closest(e,'[aria-disabled="true"]')) continue;
     const r=e.getBoundingClientRect(), x=r.x+r.width/2, y=r.y+r.height/2, rname=role(e);
     if (!rname || r.width<=0 || r.height<=0 || x<0 || y<0 || x>=innerWidth || y>=innerHeight) continue;
+    if (!inside(ancestorClip(e),x,y)) continue;
     if (rname==='gridcell' && e.querySelector('button,[role="button"]')) continue;
     const base={node:identity(e),role:rname,label:clip(name(e)||rname),submits:submits(e),
       rect:{x:r.x,y:r.y,w:r.width,h:r.height}};
@@ -173,13 +255,41 @@
   // Compare meaning and identity. Geometry is resolved and hit-tested just before input.
   const semantics=actions.map(({rect,...action})=>action);
   const marker=[performance.timeOrigin,location.href,scrollX,scrollY,innerWidth,innerHeight,
-    document.title,text,semantics,page_key[6],uploads];
+    document.title,text,semantics,page_key[6],uploads,page_key[7]];
   const omitted_actions=Math.max(0,actions.length-limits.max_actions);
   actions.splice(limits.max_actions);
   actions.forEach((a,i)=>a.id='e'+(i+1));
-  if (scrollY+innerHeight<height-2) actions.push({id:'scroll_down',kind:'scroll',label:'Scroll down',delta:560});
-  if (scrollY>0) actions.push({id:'scroll_up',kind:'scroll',label:'Scroll up',delta:-560});
+  const depth = e => { let n=0; for (; e; e=parent(e)) n++; return n; };
+  const order=new Map(query(document,'*').map((e,i)=>[e,i]));
+  const panels=[...scrollContents()].sort(([a],[b])=>depth(b)-depth(a)||order.get(a)-order.get(b));
+  for (const [e,controls] of panels) {
+    const rect=scrollClip(e), sampled=points(rect).filter(({x,y})=>cache.hitTest(e,x,y));
+    if (!sampled.length) continue;
+    const delta=Math.round(Math.min(560,Math.max(40,0.7*(rect.bottom-rect.top))));
+    // Link lists outside a form must not use up the completion scrolls.
+    const wanted=controls.filter(c=>role(c)!=='link' || closest(c,'form,dialog,[role="dialog"]'));
+    const below=wanted.filter(c=>{
+      const r=c.getBoundingClientRect();
+      return (c.tagName==='IFRAME' ? r.bottom : r.y+r.height/2)>=rect.bottom;
+    });
+    const above=wanted.filter(c=>{
+      const r=c.getBoundingClientRect();
+      return (c.tagName==='IFRAME' ? r.top : r.y+r.height/2)<rect.top;
+    });
+    // Form panels come before the document (rank 1); other button lists come after it.
+    const rank=hidden=>hidden.some(formControl) ? 0 : 2;
+    if (below.length && e.scrollHeight-e.clientHeight-e.scrollTop>2)
+      actions.push({id:'scroll_down',kind:'scroll',label:'Scroll down',node:identity(e),delta,
+        points:sampled,rank:rank(below)});
+    if (above.length && e.scrollTop>2)
+      actions.push({id:'scroll_up',kind:'scroll',label:'Scroll up',node:identity(e),delta:-delta,
+        points:sampled,rank:rank(above)});
+  }
+  if (!['hidden','clip'].includes(viewportOverflow())) {
+    if (scrollY+innerHeight<height-2) actions.push({id:'scroll_down',kind:'scroll',label:'Scroll down',delta:560,rank:1});
+    if (scrollY>0) actions.push({id:'scroll_up',kind:'scroll',label:'Scroll up',delta:-560,rank:1});
+  }
   actions.push({id:'wait',kind:'wait',label:'Wait for the page to update'});
   return {url:location.href,title:document.title,w:innerWidth,h:innerHeight,text,
-    scroll:{y:scrollY,height},actions,uploads,marker,page_key,guards,omitted_actions};
+    scroll:{y:scrollY,height,nested:page_key[7]},actions,uploads,marker,page_key,guards,omitted_actions};
 })

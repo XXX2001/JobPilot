@@ -19,22 +19,16 @@
 	function close() {
 		helpOpen.set(false);
 	}
-
-	function onBackdropKeydown(event: KeyboardEvent) {
-		if (event.key === 'Escape') close();
-	}
 </script>
 
 {#if $helpOpen}
 	<!-- Backdrop -->
-	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 	<div
 		role="dialog"
 		aria-modal="true"
 		aria-label="Keyboard shortcuts"
 		tabindex="-1"
 		class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
-		onkeydown={onBackdropKeydown}
 		use:focusTrap
 	>
 		<!-- svelte-ignore a11y_click_events_have_key_events -->

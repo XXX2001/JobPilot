@@ -28,6 +28,7 @@ from backend.monitor.linkedin_detail import read_jobs
 from backend.monitor.notify import notify_new_match, notify_text
 from backend.monitor.store import match_new, raw_to_details, rescore_all, upsert_discovered
 from backend.scheduler.batch_runner import _extract_json_list
+from backend.scraping.deduplicator import is_aggregator
 from backend.scraping.sources import ADAPTERS, SourceError
 from backend.utils.time import naive_utc_now
 
@@ -174,6 +175,7 @@ async def poll_source(
     fail_count = source.fail_count or 0
 
     created: list[tuple[JobMatch, Job]] = []
+    late: list[JobMatch] = []
     try:
         poll = ADAPTERS.get(adapter)
         if poll is None:
@@ -182,9 +184,16 @@ async def poll_source(
         # The fetch above ran unlocked; the writes below hold the lock up to the commit.
         async with _write_lock():
             if not result.not_modified:
-                jobs = await upsert_discovered(db, source, result.jobs)
+                changed: list[Job] = []
+                jobs = await upsert_discovered(db, source, result.jobs, changed=changed)
                 filters = await _load_filters(db)
-                matches = await match_new(db, jobs, filters, filters.min_score)
+                matcher = await load_matcher(db)
+                matches = await match_new(db, jobs, filters, filters.min_score, matcher)
+                if changed:
+                    await rescore_all(
+                        db, matcher, filters, force=True, job_ids={job.id for job in changed}
+                    )
+                    late = await match_new(db, changed, filters, filters.min_score, matcher)
                 by_id = {job.id: job for job in jobs}
                 created = [(match, by_id[match.job_id]) for match in matches]
                 source.etag = result.etag
@@ -225,7 +234,7 @@ async def poll_source(
             await _safely(alert("Source disabled", f"{name}: {detail}"), "alert", name)
         return 0
 
-    stored = len(created)
+    stored = len(created) + len(late)
     if not seeding:
         created = [(m, j) for m, j in created if not _predates(j.posted_at, seeded_at)]
         if adapter == "linkedin_guest":
@@ -260,9 +269,13 @@ async def _read_linkedin_pages(
             detail = details.get(job.url)
             if detail is None:
                 continue
-            job.apply_method = detail.apply_method
-            if detail.description:
+            # Another source may have updated the row while the pages were read.
+            await db.refresh(job)
+            if is_aggregator(job.apply_url) or job.apply_url == job.url:
+                job.apply_method = detail.apply_method
+            if len(detail.description or "") > len(job.description or ""):
                 job.description = detail.description
+            if job.description:
                 result = matcher.explain(raw_to_details(job), filters)
                 match.score = result.score
                 match.keyword_hits = dict.fromkeys(result.covered + result.partial, True)

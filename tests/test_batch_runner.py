@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from backend.scheduler.batch_runner import BatchRunner, StoredMatch
 from backend.matching.matcher import JobMatcher
 from backend.models import Base
-from backend.models.job import JobMatch
+from backend.models.job import Job, JobMatch
 from backend.models.schemas import RawJob, JobDetails
 from backend.matching.filters import JobFilters
 
@@ -134,6 +134,30 @@ async def test_store_matches_populates_keyword_hits(sqlite_factory):
     hits = row.keyword_hits
     matched = hits if isinstance(hits, list) else [k for k, v in hits.items() if v]
     assert set(matched) == {"python", "django"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ats_first", [False, True])
+async def test_store_matches_keeps_the_employers_link(sqlite_factory, ats_first):
+    links = [
+        ("https://www.linkedin.com/jobs/view/1", "easy_apply"),
+        ("https://boards.greenhouse.io/acme/jobs/1", "external"),
+    ]
+    runner = BatchRunner(
+        scraper=MockScraper(), matcher=JobMatcher(), cv_pipeline=MockCVPipeline(),
+        db_factory=sqlite_factory,
+    )
+    for url, method in links[::-1] if ats_first else links:
+        job = JobDetails(
+            title="Backend Engineer", company="ACME", location="Paris", description="Python",
+            url=url, apply_url=url, apply_method=method,
+        )
+        async with sqlite_factory() as db:
+            await runner._store_matches(db, [(job, 80.0)], JobFilters())
+            await db.commit()
+    async with sqlite_factory() as db:
+        row = (await db.execute(select(Job))).scalar_one()
+    assert (row.apply_url, row.apply_method) == links[1]
 
 
 @pytest.mark.asyncio

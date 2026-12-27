@@ -120,3 +120,44 @@ async def test_poller_rescores_linkedin_cards_from_their_pages(monkeypatch):
     assert not match.provisional and match.score > 50
     assert rows["closed"][0].apply_method == "closed" and rows["closed"][1].provisional
     assert rows["unfit"][1].score < match.score and not rows["unfit"][1].provisional
+
+
+async def test_page_read_preserves_concurrent_employer_link_and_longer_description(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from backend.database import AsyncSessionLocal
+    from backend.matching.filters import JobFilters
+    from backend.matching.matcher import JobMatcher
+    from backend.models.job import Job
+    from backend.monitor import poller, store
+    from tests.test_monitor_store import raw, source
+
+    matcher = JobMatcher(extra_terms=["python"])
+    filters = JobFilters(keywords=["python"], min_score=0)
+    full = "Requirements\n- Python\n- ROS\n" + "Build useful software. " * 20
+    async with AsyncSessionLocal() as db:
+        src = await source(db)
+        (job,) = await store.upsert_discovered(db, src, [raw(
+            url="https://linkedin.com/jobs/1", apply_method="unknown")])
+        (match,) = await store.match_new(db, [job], filters, 0, matcher)
+        await db.commit()
+
+        async def read_jobs(urls):
+            async with AsyncSessionLocal() as other:
+                stored = await other.get(Job, job.id)
+                stored.apply_url = "https://employer.test/apply"
+                stored.apply_method = "external"
+                stored.description = full
+                await other.commit()
+            return {job.url: Detail("short page text", "easy_apply")}
+
+        monkeypatch.setattr(poller, "read_jobs", read_jobs)
+        monkeypatch.setattr(poller, "load_matcher", AsyncMock(return_value=matcher))
+        monkeypatch.setattr(poller, "_load_filters", AsyncMock(return_value=filters))
+        await poller._read_linkedin_pages(db, [(match, job)], "li")
+        await db.refresh(job)
+        assert job.apply_method == "external"
+        assert job.apply_url == "https://employer.test/apply"
+        assert job.description == full
+        assert match.score == matcher.explain(store.raw_to_details(job), filters).score
+        assert not match.provisional

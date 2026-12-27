@@ -115,8 +115,9 @@ def test_phase_1_happy_path(app_with_gmail: TestClient):
     class _Fake:
         async def __aenter__(self): return self
         async def __aexit__(self, *a): return None
+        async def get_profile(self): return {"historyId": "1"}
         async def messages_list(self, **kw):
-            return {"messages": [{"id": "m-smoke"}], "historyId": "1"}
+            return {"messages": [{"id": "m-smoke"}]}
         async def history_list(self, *a, **kw): return {"history": []}
         async def messages_get(self, mid): return fake_msg
 

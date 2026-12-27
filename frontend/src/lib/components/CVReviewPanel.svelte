@@ -25,11 +25,13 @@
 	let {
 		matches,
 		modes,
+		hotkeysBlocked = false,
 		onback,
 		oncomplete
 	}: {
 		matches: QueueMatch[];
 		modes: Map<number, ApplyMode>;
+		hotkeysBlocked?: boolean;
 		onback: () => void;
 		oncomplete: () => void;
 	} = $props();
@@ -54,14 +56,14 @@
 	let hotkeyHandle: BindingHandle | null = null;
 
 	onMount(() => {
-		// NOTE: Queue page + CVReviewPanel both register at route '/'.
-		// Each binding's action MUST self-guard on phase/panelPhase to avoid cross-firing.
-		hotkeyHandle = register('/', {
-			'1':         { label: 'Approve CV changes →',      action: () => { if (panelPhase === 'review') decide('approved'); } },
-			'2':         { label: 'Use base CV →',             action: () => { if (panelPhase === 'review') decide('base_cv'); } },
-			'3':         { label: 'Skip job →',                action: () => { if (panelPhase === 'review') decide('skip'); } },
-			ArrowLeft:   { label: 'Previous job',              action: () => { if (panelPhase === 'review') goBack(); } },
-			ArrowRight:  { label: 'Next job (approve changes)', action: () => { if (panelPhase === 'review') decide('approved'); } }
+		// Both queue components register on '/queue'.
+		// Guard actions by phase and pause them during application confirmation.
+		hotkeyHandle = register('/queue', {
+			'1':         { label: 'Approve CV changes →',      action: () => { if (!hotkeysBlocked && panelPhase === 'review') decide('approved'); } },
+			'2':         { label: 'Use base CV →',             action: () => { if (!hotkeysBlocked && panelPhase === 'review') decide('base_cv'); } },
+			'3':         { label: 'Skip job →',                action: () => { if (!hotkeysBlocked && panelPhase === 'review') decide('skip'); } },
+			ArrowLeft:   { label: 'Previous job',              action: () => { if (!hotkeysBlocked && panelPhase === 'review') goBack(); } },
+			ArrowRight:  { label: 'Next job (approve changes)', action: () => { if (!hotkeysBlocked && panelPhase === 'review') decide('approved'); } }
 		}, { group: 'CV Review' });
 	});
 

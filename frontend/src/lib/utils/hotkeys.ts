@@ -2,16 +2,20 @@
  * Global hotkey dispatcher.
  *
  * Usage:
- *   const handle = dispatcher.register('/', { j: () => ..., k: () => ... });
+ *   const handle = dispatcher.register('/queue', { j: () => ..., k: () => ... });
  *   dispatcher.deregister(handle);
  *
  * Rules:
  * - Single-key bindings only. No leader-key / mode system.
- * - When any <input>, <textarea>, or [contenteditable] is focused, all keys are
+ * - When any <input>, <textarea>, <select>, or [contenteditable] is focused, all keys are
  *   ignored EXCEPT Escape, which blurs the focused element.
+ * - Enter and Space keep their default behavior on buttons, links, summaries,
+ *   and elements with role=button or role=link.
+ * - Repeated keydown events are ignored except for j and k navigation.
  * - Per-route: bindings fire only when `currentRoute` matches the routeId passed
  *   to register().  Pass '*' to fire on every route.
- * - '?' always opens the HotkeyHelp modal regardless of route.
+ * - '?' toggles help outside editable fields, regardless of route.
+ * - While help is open, only Escape and '?' act, closing help without dispatching.
  */
 
 import { writable, get } from 'svelte/store';
@@ -106,6 +110,16 @@ export function handle(event: KeyboardEvent): void {
 
   // Always let modifier combos through (Ctrl+C, Alt+F4, etc.)
   if (event.ctrlKey || event.altKey || event.metaKey) return;
+  if (event.repeat && key !== 'j' && key !== 'k') return;
+
+  // Help owns shortcuts until it closes.
+  if (get(helpOpen)) {
+    if (key === 'Escape' || key === '?') {
+      helpOpen.set(false);
+      event.preventDefault();
+    }
+    return;
+  }
 
   const focused = document.activeElement;
   const inInput =
@@ -123,20 +137,18 @@ export function handle(event: KeyboardEvent): void {
     return;
   }
 
+  // Let focused controls handle their own activation keys.
+  if (
+    (key === 'Enter' || key === ' ') &&
+    focused instanceof HTMLElement &&
+    focused.matches('button, a[href], summary, [role="button"], [role="link"]')
+  ) return;
+
   // '?' toggles the help modal (universal, any route).
   if (key === '?') {
     helpOpen.update((v) => !v);
     event.preventDefault();
     return;
-  }
-
-  // Escape closes the help modal if open.
-  if (key === 'Escape') {
-    if (get(helpOpen)) {
-      helpOpen.set(false);
-      event.preventDefault();
-      return;
-    }
   }
 
   // Route-aware dispatch.

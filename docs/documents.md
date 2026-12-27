@@ -31,7 +31,7 @@ The same pipelines are also driven from `backend/scheduler/batch_runner.py` (bat
 
 `CVPipeline.generate_tailored_cv` (`pipeline.py:89`) runs:
 
-1. **Copy** `base_cv_path` → `output_dir/cv.tex`, plus any `.cls/.sty/.jpg/.jpeg/.png/.pdf/.eps` support files in the template's directory (`pipeline.py:101-104`). The base file is never modified.
+1. **Copy** `base_cv_path` → `output_dir/cv.tex`, plus the support files beside it: `.cls/.sty/.jpg/.jpeg/.png/.pdf/.eps/.ttf/.otf` (`copy_support_files`, `backend/latex/support_files.py`). The base file is never modified.
 2. **Analyze + modify** — two paths, chosen by whether a `FitAssessment` was supplied:
    - **Assessment-driven** (preferred): if `fit_assessment` is provided and the modifier exposes `modify_from_assessment`, `JobAnalyzer` is skipped entirely and the matcher's gap analysis drives the edit (`pipeline.py:113-117`).
    - **Analyzer fallback**: otherwise `JobAnalyzer.analyze` builds a `JobContext`, then `CVModifier.modify` runs (`pipeline.py:118-138`). The `JobContext` is cached per `job_id` for 1 hour (`monotonic() - ts < 3600`), with a 100-entry LRU-ish cap (`pipeline.py:122-134`).
@@ -74,10 +74,10 @@ The analyze+modify block is wrapped so a model failure never blocks the PDF (`pi
 `CVApplicator.apply` (`backend/latex/applicator.py:33`) is the marker-free substitution stage. Per replacement, in confidence order, capped at `MAX_REPLACEMENTS = 3`:
 
 1. `is_applicable()` — skip if `confidence < 0.7`.
-2. `original_text` must exist verbatim in the current text — skip if not found.
-3. `replacement_text` must introduce **no new LaTeX commands** — `_has_new_latex_commands` (`applicator.py:14`) compares `\command` tokens and rejects any net-new ones.
+2. `original_text` must exist in the document body, or else in the preamble; line breaks may differ, comments are ignored. Skip if not found.
+3. `fit_latex_edit` (`backend/latex/escaping.py`) escapes new `%`, `&`, `#`, `_`, `$` and similar characters, leaves existing escapes alone, and rejects an edit that adds LaTeX commands or changes table cells, comments or environments.
 
-Each surviving replacement is applied with a single `str.replace(..., 1)` and recorded in the `applied` list that becomes the diff.
+Each surviving replacement replaces exactly the text that was found, and the `applied` list that becomes the diff records the text really inserted.
 
 ## Cover-letter flow
 
@@ -85,7 +85,7 @@ Each surviving replacement is applied with a single `str.replace(..., 1)` and re
 
 1. Copy base letter → `output_dir/letter.tex` and support files.
 2. `LaTeXParser.extract_sections` (`backend/latex/parser.py:25`) pulls the editable paragraph from JOBPILOT comment markers.
-3. If markers exist, `CVEditor.edit_letter` (`backend/llm/cv_editor.py:45`) runs the `MOTIVATION_LETTER_PROMPT` and returns a `LetterEdit`. The edit is rejected (original kept) if it introduces new LaTeX commands — `_has_new_latex_commands` (`cv_editor.py:22`). The job description is truncated to `MAX_DESCRIPTION_CHARS = 500`.
+3. If markers exist, `CVEditor.edit_letter` (`backend/llm/cv_editor.py:45`) runs the `MOTIVATION_LETTER_PROMPT` and returns a `LetterEdit`. `fit_latex_edit` escapes new prose and keeps existing commands and `{company_name}`; an edit that does not fit is rejected and the original kept. The job description is truncated to `MAX_DESCRIPTION_CHARS = 500`.
 4. `LaTeXInjector.inject_letter_edit` (`backend/latex/injector.py:56`) swaps the paragraph between `JOBPILOT:LETTER:PARA:START`/`END` markers and replaces the literal `{company_name}` placeholder, escaping it with `_escape_latex` (`injector.py:20`) so the company name can't inject LaTeX.
 5. Compile and return `TailoredLetter` (`pipeline.py:30`).
 

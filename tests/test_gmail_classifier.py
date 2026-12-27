@@ -79,3 +79,92 @@ def test_rejection_pattern_beats_ats_default():
     )
     assert cat == "rejection"
     assert vendor == "greenhouse"  # vendor still extracted
+
+
+@pytest.mark.parametrize("apostrophe", ["'", "&#39;", "\u2019", "\u02bc"])
+@pytest.mark.parametrize("nfd", [False, True])
+@pytest.mark.parametrize("text", [
+    "Votre candidature n'a pas été retenue.",
+    "Votre profil n'a malheureusement pas été retenu.",
+    "Votre dossier n'a pas été sélectionné.",
+    "Votre candidature n'a malheureusement pas été sélectionnée.",
+    "Votre candidature n'est pas retenue.",
+    "Votre profil n'est malheureusement pas retenu.",
+    "Nous n'avons pas retenu votre candidature.",
+    "Nous n'avons malheureusement pas pu retenir votre candidature.",
+    "Nous ne pouvons malheureusement pas y donner une suite favorable.",
+    "Nous ne souhaitons pas donner de suite.",
+    "Nous ne pouvons malheureusement pas donner suite à votre candidature.",
+    "Nous avons le regret de ne pas pouvoir donner suite à votre candidature.",
+    "Nous ne donnerons pas suite.",
+    "Nous ne donnerons pas de suite favorable.",
+    "Nous ne donnerons malheureusement pas une suite.",
+    "Nous avons décidé de ne pas y donner une suite favorable.",
+    "Nous avons décidé de ne pas donner suite.",
+    "Nous ne pouvons donner une suite favorable.",
+    "Nous ne pouvons pas donner suite favorable.",
+    "Nous avons le regret de vous informer de notre décision.",
+    "Nous avons le regret de vous annoncer notre décision.",
+    "Nous avons le regret de vous faire savoir notre décision.",
+    "Nous avons le regret de ne pouvoir donner une suite favorable à votre candidature.",
+    "Nous avons le regret de ne pas retenir votre candidature.",
+    "Votre candidature n'a pas pu être retenue.",
+    "Nous sommes au regret de vous informer que votre candidature n'a pas retenu notre attention.",
+    "Votre profil n'a malheureusement pas retenu notre attention.",
+    "Nous ne pourrons donner une suite favorable à votre candidature.",
+    "Même si votre profil est intéressant, nous n'avons pas retenu votre candidature.",
+    "Même si votre profil est intéressant, malheureusement, votre candidature n'a pas été retenue.",
+    "Nous restons en contact si vous le souhaitez mais votre candidature n'a pas été retenue.",
+])
+def test_french_rejection_normalized(text, apostrophe, nfd):
+    import unicodedata
+
+    text = text.replace("'", apostrophe).replace(" ", "\u00a0  ")
+    if nfd:
+        text = unicodedata.normalize("NFD", text)
+    assert classify("no-reply@greenhouse.io", "Votre candidature", text)[0] == "rejection"
+
+
+@pytest.mark.parametrize("apostrophe", ["'", "&#39;", "\u2019", "\u02bc"])
+def test_english_apostrophes_normalized(apostrophe):
+    assert classify("sender@example.test", "We won't be moving forward".replace("'", apostrophe), None)[0] == "rejection"
+
+
+@pytest.mark.parametrize("text", [
+    "Sans réponse de notre part sous 3 semaines, veuillez considérer que votre candidature n'a pas été retenue.",
+    "Sans retour sous un mois, c'est que nous ne donnerons pas suite.",
+    "Sans nouvelles, votre candidature n'est pas retenue.",
+    "En l'absence de réponse, votre candidature n'a pas été retenue.",
+    "En l'absence de retour, nous ne donnerons pas suite.",
+    "Faute de réponse, votre candidature n'a pas été retenue.",
+    "Faute de retour, nous ne donnerons pas suite.",
+    "Si vous n'avez pas de réponse, votre candidature n'est pas retenue.",
+    "Si vous ne recevez rien, nous ne donnerons pas suite.",
+    "Passé ce délai, votre candidature n'a pas été retenue.",
+    "Votre candidature n'a pas encore été retenue.",
+    "Au-delà de ce délai, votre candidature n'a pas été retenue.",
+    "Merci de considérer que votre candidature n'a pas été retenue après 3 semaines.",
+    "Nous avons bien reçu votre candidature.",
+    "Si votre candidature n'est pas retenue, nous conserverons votre CV.",
+    "Merci pour votre candidature. Si votre profil n'est pas retenu, vous serez informé par email.",
+    "Nous vous répondrons même si votre candidature n'a pas été retenue.",
+    "Dans le cas où votre candidature n'est pas retenue, vous recevrez un email.",
+    "Au cas où nous ne pourrions pas avancer ou si nous ne pouvons pas donner suite, nous écrirons.",
+    "Lorsque votre candidature n'est pas retenue, vous recevez un email.",
+    "Si, après étude, votre candidature n'est pas retenue, vous recevrez un email.",
+    "Si votre candidature, après étude, n'est pas retenue, vous recevrez un email.",
+    "Les candidats dont le profil n'est pas retenu seront informés.",
+    "Nous ne pouvons donner suite qu'aux candidatures complètes.",
+    "Nous ne pourrons pas donner suite à toutes les candidatures.",
+])
+def test_french_conditionals_and_acknowledgements_are_not_rejections(text):
+    assert classify("no-reply@greenhouse.io", "Votre candidature", text)[0] == "ats_ack"
+
+
+@pytest.mark.parametrize("separator", [".", "!", "?", ";", None])
+def test_real_rejection_after_conditional_sentence(separator):
+    conditional = "Sans réponse, votre candidature n'a pas été retenue"
+    rejection = "Votre candidature n'a pas été retenue"
+    subject, snippet = (conditional, rejection) if separator is None else (
+        "Votre candidature", conditional + separator + " " + rejection)
+    assert classify("no-reply@greenhouse.io", subject, snippet)[0] == "rejection"

@@ -50,7 +50,8 @@ async def _frame_viewport(frame, state, parent):
         # Playwright already accumulates offsets through all enclosing frames.
         box = await host.bounding_box()
         metrics = await host.evaluate(
-            "e => ({left:e.clientLeft,top:e.clientTop,width:e.offsetWidth,height:e.offsetHeight})"
+            """e => ({left:e.clientLeft,top:e.clientTop,width:e.offsetWidth,height:e.offsetHeight,
+                clip:window.__jobpilotHarness.ancestorClip(e)})"""
         )
     finally:
         await host.dispose()
@@ -59,6 +60,11 @@ async def _frame_viewport(frame, state, parent):
     sx, sy = box["width"] / metrics["width"], box["height"] / metrics["height"]
     x, y = box["x"] + metrics["left"] * sx, box["y"] + metrics["top"] * sy
     left, top, right, bottom = parent["clip"]
+    clip = metrics["clip"]
+    left = max(left, parent["x"] + clip["left"] * parent["sx"])
+    top = max(top, parent["y"] + clip["top"] * parent["sy"])
+    right = min(right, parent["x"] + clip["right"] * parent["sx"])
+    bottom = min(bottom, parent["y"] + clip["bottom"] * parent["sy"])
     return {
         "x": x,
         "y": y,
@@ -121,8 +127,13 @@ async def observe(page) -> dict:
         viewports[frame] = viewport
         for item in state["actions"]:
             if item["kind"] in {"scroll", "wait"}:
-                if item["kind"] == "wait" or _in_viewport(viewport, state["w"] / 2, state["h"] / 2):
-                    controls.setdefault(item["id"], {**item, "frame": index})
+                points = item.get("points", [{"x": state["w"] / 2, "y": state["h"] / 2}])
+                if item["kind"] == "wait" or any(
+                    _in_viewport(viewport, point["x"], point["y"]) for point in points
+                ):
+                    known = controls.get(item["id"])
+                    if known is None or item.get("rank", 0) < known.get("rank", 0):
+                        controls[item["id"]] = {**item, "frame": index}
                 continue
             rect = item["rect"]
             if not _in_viewport(viewport, rect["x"] + rect["w"] / 2, rect["y"] + rect["h"] / 2):
@@ -131,7 +142,7 @@ async def observe(page) -> dict:
                 actions.append({**item, "id": f"e{len(actions) + 1}", "frame": index})
         for item in state["uploads"]:
             uploads.append({**item, "id": f"u{len(uploads) + 1}", "frame": index})
-    # Retain operation IDs, choosing the first frame that can scroll each way.
+    # Retain operation IDs, choosing the best-ranked target that can scroll each way.
     actions.extend(item for item in controls.values() if item["kind"] == "scroll")
     if "wait" in controls:
         actions.append(controls["wait"])

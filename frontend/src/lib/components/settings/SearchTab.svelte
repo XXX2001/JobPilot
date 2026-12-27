@@ -221,9 +221,10 @@
 					<label class="text-sm font-medium text-foreground/90" for="salary_min">Salaire minimum (€)</label>
 					<div class="relative">
 						<span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground">€</span>
-						<input id="salary_min" type="number" min="0" step="5000" bind:value={salaryMin}
+						<input id="salary_min" type="number" min="0" step="5000" bind:value={salaryMin} aria-describedby="salary_min_help"
 							class="w-full text-sm pl-8 pr-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all shadow-sm" />
 					</div>
+					<p id="salary_min_help" class="text-xs text-muted-foreground">Applies to Adzuna searches only.</p>
 				</div>
 
 				<!-- Daily limit -->

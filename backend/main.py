@@ -36,6 +36,10 @@ class HealthOut(BaseModel):
     llm_key_set: bool
     tectonic_hint: str | None = None
     db_error_code: str | None = None
+    monitor_enabled: bool = False
+    last_poll_ok_at: datetime | None = None
+    form_model_ok: bool | None = None
+    form_model_error: str | None = None
 
 logger = logging.getLogger("jobpilot")
 
@@ -429,6 +433,24 @@ except Exception as e:
     logger.debug("API routers not all available yet: %s", e)
 
 
+async def form_model_health() -> tuple[bool | None, str | None]:
+    try:
+        from backend.applier.harness.form_config import load_form_config
+
+        config = await load_form_config()
+        if config.mode == "off":
+            return None, None
+        # This timer probe must not contact a model server and wake another computer.
+        local = bool(config.url and config.model)
+        if config.mode == "claude":
+            return (True, None) if shutil.which("claude") else (False, "claude_not_found")
+        # "auto" starts with the local model, so it needs one as well.
+        return (True, None) if local else (False, "local_model_not_set")
+    except Exception:
+        logger.warning("Health-check form settings failed", exc_info=True)
+        return False, "settings_unreadable"
+
+
 @app.get("/api/health", response_model=HealthOut)
 async def health(response: Response) -> HealthOut:
     """Liveness/readiness probe — actually pings the DB (OBS-03).
@@ -450,21 +472,37 @@ async def health(response: Response) -> HealthOut:
     # rather than spinning up a fresh engine on every probe.
     db_status: Literal["ok", "error"] = "ok"
     db_error_code: str | None = None
+    last_poll_ok_at = None
     try:
         # Late import + module-level lookup so tests can monkeypatch
         # `backend.database.AsyncSessionLocal` to simulate DB failure.
+        from sqlalchemy import select
+
         from backend import database as _db
+        from backend.models.job import JobSource
 
         async with _db.AsyncSessionLocal() as session:
             result = await session.execute(text("SELECT 1"))
             value = result.scalar_one()
             if value != 1:
                 raise RuntimeError(f"SELECT 1 returned {value!r}")
+            sources = await session.execute(select(JobSource.config, JobSource.last_scraped_at))
+            polls = [
+                polled.replace(tzinfo=timezone.utc) if polled.tzinfo is None
+                else polled.astimezone(timezone.utc)
+                for config, polled in sources
+                if isinstance(config, dict) and "adapter" in config and polled is not None
+            ]
+            last_poll_ok_at = max(polls, default=None)
     except Exception as exc:
         # Log full traceback server-side, surface only a short code (EH-05).
         logger.warning("Health-check DB ping failed: %s", exc, exc_info=True)
         db_status = "error"
         db_error_code = "db_unreachable"
+
+    form_model_ok, form_model_error = (
+        await form_model_health() if db_status == "ok" else (None, None)
+    )
 
     # T9: conservative degradation — only DB failure flips overall status,
     # mirroring the pre-existing contract used by Docker / k8s probes. The
@@ -491,6 +529,10 @@ async def health(response: Response) -> HealthOut:
         llm_key_set=bool(llm_key_set),
         tectonic_hint=tectonic_hint,
         db_error_code=db_error_code,
+        monitor_enabled=bool(settings.MONITOR_ENABLED),
+        last_poll_ok_at=last_poll_ok_at,
+        form_model_ok=form_model_ok,
+        form_model_error=form_model_error,
     )
 
 

@@ -15,7 +15,8 @@ case "${1:-help}" in
     help|-h|--help)
         set -- help
         ;;
-    start|status|logs) [[ $# -eq 1 ]] || { echo 'Run ./jobpilot help'; exit 1; } ;;
+    start|status|logs|install-service|uninstall-service)
+        [[ $# -eq 1 ]] || { echo 'Run ./jobpilot help'; exit 1; } ;;
     stop)
         [[ $# -eq 1 || ( $# -eq 2 && $2 == --chrome ) ]] || {
             echo 'Run ./jobpilot help'; exit 1;

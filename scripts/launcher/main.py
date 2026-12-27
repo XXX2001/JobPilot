@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import service
 from processes import cancel_launch, descendants, identity, is_backend, owned, stop_owned
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -66,9 +67,11 @@ def port_conflict(port: int) -> RuntimeError:
     )
 
 
-def backend_exited(code: int) -> RuntimeError:
-    with LOG.open(errors="replace") as log:
-        tail = "".join(deque(log, maxlen=20)).rstrip()
+def backend_exited(code: int | str) -> RuntimeError:
+    tail = ""
+    if LOG.exists():
+        with LOG.open(errors="replace") as log:
+            tail = "".join(deque(log, maxlen=20)).rstrip()
     return RuntimeError(f"Backend exited (code {code}). Last 20 lines of {LOG}:\n{tail}")
 
 
@@ -139,15 +142,7 @@ def show_app(url: str) -> None:
     print(f"JobPilot: {url}")
 
 
-def start() -> None:
-    record = read_record()
-    if owned(record, ROOT):
-        print(f"Backend already running (pid {record['pid']}).")
-        show_app(f"http://127.0.0.1:{record['port']}")
-        return
-    PIDFILE.unlink(missing_ok=True)
-    port = configured_port()
-    check_prerequisites()
+def check_port(port: int) -> None:
     with socket.socket() as sock:
         # Match uvicorn: a stopped server's TIME_WAIT sockets are safe to reuse.
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -155,9 +150,109 @@ def start() -> None:
             sock.bind(("127.0.0.1", port))
         except OSError:
             raise port_conflict(port) from None
+
+
+def rotate_log() -> None:
     LOG.parent.mkdir(parents=True, exist_ok=True)
     if LOG.exists() and LOG.stat().st_size >= 5 * 1024 * 1024:
         LOG.replace(LOG.with_name(LOG.name + ".1"))
+
+
+def write_record(record: dict) -> None:
+    temporary = PIDFILE.with_suffix(".pid.tmp")
+    temporary.write_text(json.dumps(record) + "\n")
+    temporary.replace(PIDFILE)
+
+
+def serve() -> int:
+    record = read_record()
+    if owned(record, ROOT):
+        print(f"Backend already running (pid {record['pid']}).")
+        return 0
+    PIDFILE.unlink(missing_ok=True)
+    port = configured_port()
+    check_port(port)
+    rotate_log()
+    argv = [sys.executable, str(ROOT / ".venv/bin/uvicorn"), "backend.main:app",
+            "--host", "127.0.0.1", "--port", str(port)]
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    env.update(JOBPILOT_HOST="127.0.0.1", JOBPILOT_PORT=str(port))
+    local_bin = str(Path.home() / ".local/bin")
+    path = env.get("PATH", "")
+    if local_bin not in path.split(os.pathsep):
+        env["PATH"] = path + os.pathsep + local_bin if path else local_bin
+    current = identity(os.getpid())
+    if current is None:
+        raise RuntimeError("Cannot identify the backend process.")
+    try:
+        write_record(current | {"root": str(ROOT), "port": port, "command": argv})
+        sys.stdout.flush()
+        sys.stderr.flush()
+        with LOG.open("ab") as log, open(os.devnull, "rb") as stdin:
+            os.dup2(stdin.fileno(), 0)
+            os.dup2(log.fileno(), 1)
+            os.dup2(log.fileno(), 2)
+        os.execve(sys.executable, argv, env)
+    except BaseException:
+        PIDFILE.unlink(missing_ok=True)
+        raise
+
+
+def start_service() -> None:
+    port = configured_port()
+    if not service.installed_port(ROOT, port):
+        raise RuntimeError(
+            f"The service uses another port than {port}. Run ./jobpilot install-service again."
+        )
+    check_prerequisites()
+    check_port(port)
+    synced = subprocess.run(["uv", "run", "python", "-c", "pass"], capture_output=True, text=True)
+    if synced.returncode:
+        raise RuntimeError(f"Dependency sync failed: {synced.stderr.strip()}")
+    service.systemctl("reset-failed", "jobpilot.service", check=False)
+    service.systemctl("start", "jobpilot.service")
+    service.best_effort("start", "jobpilot-check.timer")  # stop() switched it off
+    deadline = time.monotonic() + 60
+    while True:
+        active = service.systemctl("is-active", "jobpilot.service", check=False).stdout.strip()
+        if active != "active":
+            raise backend_exited(active or "inactive")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(
+                f"Backend did not become healthy within 60 s. Inspect {LOG} and retry."
+            )
+        record = read_record()
+        if owned(record, ROOT):
+            url = f"http://127.0.0.1:{record['port']}"
+            if request(f"{url}/api/health", min(2, remaining)) is not None and owned(record, ROOT):
+                print(f"Backend started (pid {record['pid']}). Log: {LOG}", flush=True)
+                show_app(url)
+                return
+        time.sleep(0.1)
+
+
+def start() -> None:
+    record = read_record()
+    if owned(record, ROOT):
+        print(f"Backend already running (pid {record['pid']}).", flush=True)
+        url = f"http://127.0.0.1:{record['port']}"
+        if service.installed(ROOT):
+            # At login the service may still be starting; do not open a dead page.
+            deadline = time.monotonic() + 60
+            while request(f"{url}/api/health") is None:
+                if not owned(record, ROOT):
+                    raise backend_exited("unknown")
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f"Backend is not healthy. Inspect {LOG} and retry.")
+                time.sleep(0.2)
+        show_app(url)
+        return
+    PIDFILE.unlink(missing_ok=True)
+    port = configured_port()
+    check_prerequisites()
+    check_port(port)
+    rotate_log()
     url = f"http://127.0.0.1:{port}"
     ready = False
     supervisor = None
@@ -195,9 +290,7 @@ def start() -> None:
                     candidate = identity(pid)
                     if candidate and is_backend(candidate, port):
                         record = candidate | {"root": str(ROOT), "port": port}
-                        temporary = PIDFILE.with_suffix(".pid.tmp")
-                        temporary.write_text(json.dumps(record) + "\n")
-                        temporary.replace(PIDFILE)
+                        write_record(record)
                         break
             if record:
                 if not owned(record, ROOT):
@@ -241,6 +334,19 @@ def start() -> None:
 
 def stop(close_browser: bool) -> None:
     record = read_record()
+    stopped = False
+    if service.installed(ROOT):
+        # Always through systemd: it would restart a backend that we had to kill.
+        # Without effect on a backend started before the service was installed.
+        running = owned(record, ROOT)
+        if running:
+            print("Backend: stopping (up to 15 s)…", flush=True)
+        # The check first: it would report a deliberate stop as an incident.
+        service.best_effort("stop", "jobpilot-check.timer", "jobpilot-check.service")
+        service.systemctl("stop", "jobpilot.service", check=False)
+        if running and not owned(record, ROOT):
+            print("Backend: stopped")
+            stopped = True
     if owned(record, ROOT):
         print("Backend: stopping (up to 10 s)…", flush=True)
         with blocked_signals(discard=True):
@@ -249,7 +355,7 @@ def stop(close_browser: bool) -> None:
                     f"Backend did not stop. Inspect {LOG} and retry ./jobpilot stop."
                 )
         print("Backend: stopped")
-    else:
+    elif not stopped:
         print("Backend: stopped (no matching launcher-owned process; stale pid file ignored).")
     PIDFILE.unlink(missing_ok=True)
     if close_browser:
@@ -263,6 +369,8 @@ def stop(close_browser: bool) -> None:
 
 
 def status() -> None:
+    if service.installed(ROOT):
+        print("Service: installed")
     record = read_record()
     running = owned(record, ROOT)
     healthy = False
@@ -332,6 +440,7 @@ def main() -> int:
     command = sys.argv[1]
     if command == "help":
         print("Usage: ./jobpilot start | stop [--chrome] | status | logs | help")
+        print("       ./jobpilot install-service | uninstall-service")
         print(f"Native JobPilot, bound to 127.0.0.1:{configured_port()}.")
         print("State: data/jobpilot.pid; log: data/logs/backend.out.")
         return 0
@@ -340,20 +449,34 @@ def main() -> int:
             raise RuntimeError("No backend log yet. Run ./jobpilot start first.")
         os.execvp("tail", ["tail", "-n", "100", "-f", str(LOG)])
     DATA.mkdir(parents=True, exist_ok=True)
+    use_service = False
     # An advisory lock survives crashes without stale lock-file recovery, on both OSes.
     # Keep the lock inode; deleting it would let simultaneous launchers lock different files.
     with (DATA / ".launcher.lock").open("a") as lock:
+        # Python opens this close-on-exec: serve's exec releases the launcher lock.
+        assert not os.get_inheritable(lock.fileno())
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             print("JobPilot: waiting for the running start…", flush=True)
             fcntl.flock(lock, fcntl.LOCK_EX)
         if command == "start":
-            start()
+            use_service = service.installed(ROOT) and not owned(read_record(), ROOT)
+            if not use_service:
+                start()
+        elif command == "serve":
+            return serve()
         elif command == "stop":
             stop("--chrome" in sys.argv[2:])
         elif command == "status":
             status()
+        elif command == "install-service":
+            service.install(ROOT, configured_port(), running=owned(read_record(), ROOT))
+        elif command == "uninstall-service":
+            service.uninstall(ROOT)
+    # systemd's serve needs this same lock before it can exec the backend.
+    if use_service:
+        start_service()
     return 0
 
 

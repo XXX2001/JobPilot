@@ -838,3 +838,83 @@ def test_menu_item_that_answers_needs_a_fact(label, needs_fact):
             parse(snapshot, answer("CLICK", "1"))
     else:
         assert parse(snapshot, answer("CLICK", "1")).fact_id is None
+
+
+@pytest.mark.parametrize("question,kind", [
+    ("Einverständniserklärung", "consent"), ("Zustimmung zur Datenspeicherung", "consent"),
+    ("May we keep your file for two years?", "consent"),
+    ("May we share your profile with other group companies?", "consent"),
+    ("Can your CV be shared with our partners?", "consent"),
+    ("Acceptez-vous que nous conservions votre CV ?", "consent"),
+    ("Souhaitez-vous être recontacté ?", "consent"), ("Do you accept?", "consent"),
+    ("Dürfen wir Ihre Bewerbung weitergeben?", "consent"),
+    ("Do you have any chronic condition?", "sensitive"),
+    ("Do you need reasonable accommodations?", "sensitive"),
+    ("Avez-vous besoin d'un aménagement de poste ?", "sensitive"),
+    ("Avez-vous un casier vierge ?", "sensitive"), ("Haben Sie eine Vorerkrankung?", "sensitive"),
+    ("Do you accept a fixed-term contract?", None), ("Acceptez-vous un CDD ?", None),
+    ("Please share your LinkedIn profile", None), ("Any additional information to share?", None),
+    ("Do you have experience with data storage?", None),
+    ("Accepteriez-vous de travailler de nuit ?", None),
+])
+def test_more_owner_only_questions(question, kind):
+    assert owner_only(question) == kind
+
+
+@pytest.mark.parametrize("question,meaning,expected", [
+    ("Do you have the right to work in France?", "Authorised to work in the EU", True),
+    ("Êtes-vous autorisé à travailler en France ?", "Authorised to work in the EU", True),
+    ("Haben Sie eine Arbeitserlaubnis?", "Authorised to work in the EU", True),
+    ("Avez-vous besoin d'un visa ?", "Needs visa sponsorship in the EU", True),
+    ("Brauchen Sie ein Visum?", "Needs visa sponsorship in the EU", True),
+    ("Avez-vous le permis B ?", "driver license", True),
+    ("Seriez-vous prêt à déménager ?", "Willing to relocate", True),
+    ("Can you start within three months?", "Notice period", True),
+    ("Do you speak English?", "Speaks English", True),
+    ("Have you used Python?", "Python experience", True),
+    ("Do you need a visa?", "Authorised to work in the EU", False),
+    ("Have you worked for us before?", "Authorised to work in the EU", False),
+    ("Do you own a boat?", "Authorised to work in the EU", False),
+    ("Avez-vous le permis B ?", "Authorised to work: permis de travail", False),
+])
+def test_a_fact_must_speak_of_the_question(question, meaning, expected):
+    from backend.applier.harness.form_model import supports
+
+    assert supports(question, Fact("f", meaning, "Yes")) is expected
+    assert supports("Sprechen Sie Deutsch?", Fact("f", "Languages and levels", "English, German B1"))
+
+
+@pytest.mark.parametrize("question,meaning,expected", [
+    ("Nom *", "last name", True), ("Your first name (required)", "first name", True),
+    ("E-mail", "email", True), ("Numéro de téléphone", "phone", True), ("Ville", "location", True),
+    ("Name of your referrer", "full name", False), ("Nom de votre employeur", "last name", False),
+    ("Desired location", "location", False), ("Years of Kubernetes experience", "years", False),
+])
+def test_only_the_field_for_it_is_plain_identity(question, meaning, expected):
+    from backend.applier.harness.form_model import plain_identity
+
+    assert plain_identity(question, Fact("f", meaning, "x")) is expected
+
+
+@pytest.mark.parametrize("sentence,declares", [
+    ("By clicking Next you agree to our Terms of Service and cookies.", True),
+    ("By clicking Next you agree to our use of cookies.", False),
+])
+def test_cookies_do_not_hide_other_terms(sentence, declares):
+    from backend.applier.harness.form_model import declares_by_pressing
+
+    assert declares_by_pressing({"label": "Next", "role": "button"}, sentence) is declares
+
+
+@pytest.mark.parametrize("label,around,kind", [
+    ("Your response", "Describe your disability", "sensitive"),
+    ("If yes, please specify", "Do you have a chronic illness?", "sensitive"),
+    ("Votre réponse", "Avez-vous un handicap ?", "sensitive"),
+    ("Your response", "Why this job?", None),
+    ("Email", "Equal opportunity: tell us about a disability below", None),
+])
+def test_vague_text_box_takes_its_meaning_from_the_text_around(label, around, kind):
+    from backend.applier.harness.form_model import _owner_control
+
+    action = dict(kind="fill", role="textbox", label=label, full_label=label, full_nearby=around)
+    assert _owner_control(action) == kind

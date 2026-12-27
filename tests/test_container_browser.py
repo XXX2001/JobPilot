@@ -52,15 +52,13 @@ def test_container_ensure_cannot_launch_another_chrome(monkeypatch, tmp_path):
     launch.assert_not_called()
 
 
-def test_container_build_attaches_without_launch_flags(monkeypatch):
+def test_container_never_gives_its_chrome_to_the_browser_agent(monkeypatch):
     monkeypatch.setattr(common, "running_endpoint", lambda: {"port": 9222})
     browser = MagicMock()
     monkeypatch.setattr(common, "_Browser", browser)
-    common.build_browser({"args": ["--no-sandbox"], "headless": True}, None)
-    kwargs = browser.call_args.kwargs
-    assert kwargs["cdp_url"] == "http://127.0.0.1:9222"
-    assert kwargs["keep_alive"] is True
-    assert "args" not in kwargs and "headless" not in kwargs
+    with pytest.raises(RuntimeError, match="cannot use the JobPilot Chrome"):
+        common.build_browser({"args": ["--no-sandbox"], "headless": True}, None)
+    browser.assert_not_called()
 
 
 @pytest.mark.parametrize("connection_fails", [False, True])

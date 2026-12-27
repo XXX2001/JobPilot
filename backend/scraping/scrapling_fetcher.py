@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from html import unescape
 from typing import TYPE_CHECKING
 from urllib.parse import quote_plus, urlsplit
 
@@ -42,19 +43,24 @@ class SiteBlocked(RuntimeError):
 # The whole title or its first part: "Security Check Officer" is a job, not a challenge.
 _CHALLENGE_TITLE = re.compile(
     r"(?:just a moment|attention required|access denied|security check|unusual traffic"
-    r"|are you a robot)[\s.!?]*(?:$|[-|:–])",
+    r"|are you a robot|verify (?:that )?you are (?:a )?human|human verification|"
+    r"pardon our interruption|blocked|request blocked|un instant|un moment|"
+    r"v[ée]rification de s[ée]curit[ée]|acc[èe]s (?:refus[ée]|interdit)|"
+    r"[êe]tes[- ]vous un robot|einen moment|zugriff verweigert|sicherheits[üu]berpr[üu]fung)"
+    r"[\s.!?…]*(?:$|[-|:–])",
     re.IGNORECASE,
 )
+_SIGN_IN_PATHS = {"sorry", "authwall", "checkpoint", "login", "signin", "sign-in", "uas", "connexion"}
 
 
 def _is_refusal(status: int, url: str, html: str) -> bool:
     """Recognise refusal pages without treating ordinary body text as a challenge."""
-    if status in (401, 403, 429, 999):
-        return True
-    if urlsplit(url).path.split("/")[1:2] in (["sorry"], ["authwall"], ["checkpoint"]):
+    if status >= 400 and status not in (404, 410):
+        return True  # Also when the site only has a fault: another browser would not repair it.
+    if set(urlsplit(url).path.lower().split("/")[1:2]) & _SIGN_IN_PATHS:
         return True
     title = re.search(r"<title\b[^>]*>(.*?)</title\s*>", html, re.IGNORECASE | re.DOTALL)
-    if title and _CHALLENGE_TITLE.match(title.group(1).strip()):
+    if title and _CHALLENGE_TITLE.match(unescape(title.group(1)).strip()):
         return True
     return "/httpservice/retry/enablejs" in html and not re.search(
         r"\bid\s*=\s*['\"](?:search|rso)['\"]", html, re.IGNORECASE

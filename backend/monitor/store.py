@@ -6,9 +6,10 @@ owns the transaction so a failed poll rolls back as a whole.
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,9 +19,35 @@ from backend.matching.scorer import PROVISIONAL_MIN_CHARS, ScoreResult
 from backend.models.job import Job, JobMatch, JobSource
 from backend.models.schemas import JobDetails, RawJob
 from backend.scraping.deduplicator import better_link, dedup_key
+from backend.scraping.details import DETAIL_ADAPTERS, posting_ref
 from backend.utils.time import naive_utc_now
 
 logger = logging.getLogger(__name__)
+
+# ``JobMatch.criteria_hash`` of a match that may still alert the owner. It survives title-only
+# cards until the shortlist can judge the full text.
+ALERT_PENDING = "alert"
+_REOPENED_AFTER = timedelta(hours=12)
+_NOT_JUDGED = dict(triage=None, triage_reason=None, triage_quote=None, triage_missing=None,
+                   triage_model=None, triaged_at=None)
+
+
+async def _judge_again(
+    db: AsyncSession, job: Job, *, reposted: bool = False, closed_only: bool = False
+) -> None:
+    """Let the shortlist judge a posting that changed since its verdict.
+
+    ``criteria_hash`` stays, so an alert that was sent is not sent twice. A posting closed under
+    its old ID and online again under a new one is a new job: it may alert.
+    """
+    match = JobMatch.job_id == job.id, JobMatch.status == "new"
+    if reposted:
+        await db.execute(update(JobMatch).where(*match, JobMatch.triage == "closed").values(
+            **_NOT_JUDGED, criteria_hash=ALERT_PENDING, matched_at=naive_utc_now()))
+    if closed_only:
+        return
+    await db.execute(update(JobMatch).where(
+        *match, JobMatch.triage.is_not(None), JobMatch.triage != "closed").values(**_NOT_JUDGED))
 
 
 def raw_to_details(raw: Any) -> JobDetails:
@@ -65,6 +92,12 @@ async def upsert_discovered(
     # opens no transaction before one, so its RELEASE would commit the job ahead
     # of its match.
     now = naive_utc_now()
+    listed = {raw.external_id for raw in jobs}
+    own_details = (source.config or {}).get("adapter") in DETAIL_ADAPTERS
+    readable_sources = {
+        sid for sid, config in await db.execute(select(JobSource.id, JobSource.config))
+        if (config or {}).get("adapter") in DETAIL_ADAPTERS
+    }
     inserted: list[Job] = []
     inserted_ids: set[int] = set()
     changed_ids = {job.id for job in changed} if changed is not None else set()
@@ -97,11 +130,19 @@ async def upsert_discovered(
                     "source %s: posting %r merged into job %d (%r): same company/title/location",
                     source.name, raw.external_id, existing.id, existing.external_id,
                 )
+                if existing.external_id not in listed:
+                    # Published again under a new ID, or the other of two identical openings
+                    # is left: follow the one that is online. The old ID now reads "closed".
+                    existing.external_id, existing.url = raw.external_id, raw.url
+                    existing.apply_url = raw.apply_url or raw.url
+                    # A search window shows two such postings in turn: no new verdict each time.
+                    await _judge_again(db, existing, reposted=True, closed_only=not own_details)
         elif existing.dedup_hash != dedup_hash and by_hash is None:
             # Retitled posting: follow it, unless another row already owns the new hash.
             existing.title, existing.company = raw.title, raw.company
             existing.location, existing.dedup_hash = raw.location, dedup_hash
             scoring_changed = True
+            await _judge_again(db, existing)
 
         if existing is None:
             job = await db.scalar(
@@ -138,10 +179,21 @@ async def upsert_discovered(
                 await db.execute(select(Job).where(Job.dedup_hash == dedup_hash))
             ).scalar_one()
 
+        if (
+            own_details and existing.source_id == source.id
+            and existing.external_id == raw.external_id
+            and existing.last_seen_at and now - existing.last_seen_at > _REOPENED_AFTER
+        ):
+            # Listed again under the same ID after an absence. Without the absence, a list that
+            # lags behind its own detail page would reopen it at every poll.
+            await _judge_again(db, existing, reposted=True, closed_only=True)
         existing.last_seen_at = now
         if len(raw.description) > len(existing.description or ""):
             existing.description = raw.description
             scoring_changed = True
+            if existing.source_id not in readable_sources and not posting_ref(existing.apply_url):
+                # Otherwise the shortlist already read the posting itself.
+                await _judge_again(db, existing)
         if (changed is not None and scoring_changed
                 and existing.id not in inserted_ids and existing.id not in changed_ids):
             changed.append(existing)
@@ -150,7 +202,10 @@ async def upsert_discovered(
             existing.apply_method = raw.apply_method or (
                 "external" if existing.apply_url else existing.apply_method
             )
+            readable = posting_ref(existing.apply_url)
             existing.apply_url = raw.apply_url
+            if posting_ref(raw.apply_url) and not readable:
+                await _judge_again(db, existing)  # Its full text can be read now.
     return inserted
 
 

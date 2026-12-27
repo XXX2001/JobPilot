@@ -4,6 +4,41 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## Form model, second part: form filling, shortlist, service — 2026-12-27
+
+Specification: [`docs/superpowers/specs/2026-12-27-form-model-design.md`](docs/superpowers/specs/2026-12-27-form-model-design.md).
+The apply button does not use the new form model yet; the check before the review comes with it.
+
+- **The form model chooses from closed lists.** At each step it selects a field, one of your facts
+  and an option that exist. Code types the value. When the first model does not answer, the second
+  continues on the same page. Questions without a fact are collected for you.
+- **"Yes" and "No" need a fact about that question.** Otherwise the question goes to you. Answers
+  in new words are marked as new for your review.
+- **Nothing is sent by a side effect.** Fields, uploads and choices whose script sends the form are
+  left to you, as are "Quick apply", "Send now? Yes/No", a typed signature and a "Next" that means
+  "I agree". If a page sends by a hidden script, JobPilot stops, keeps the tab open and asks you to
+  check; it does not try again. The same holds when you pressed the button and the page did not react.
+- **More questions stay with you:** data storage and sharing, being contacted again, chronic
+  illness, adapted workplace, criminal record, in English, French and German. Links that accept
+  terms, and banners that mix cookies with other terms, are included.
+- **Sites.** LinkedIn, Indeed and Welcome to the Jungle are opened by you, not by JobPilot, also
+  when a short or company link leads there. LinkedIn and Indeed can be enabled in `SIGNED_IN_SITES`.
+- **The reason is shown** when the form model stops. The tab stays open, and no older form filler
+  runs after it. A dialog box you left open is not closed.
+- **Stored answers.** Your answers can be reused. An answer about one employer is not given to
+  another; when this is unclear, JobPilot asks again.
+- **Shortlist.** New postings are read in full and sorted into apply, maybe and skip, with a quote
+  from the posting. A posting published again under a new number, renamed, or whose text appears
+  later is judged again. Missing requirements, or a salary that is not stated, give "maybe".
+- **What is sent.** Settings say what each choice sends to a model, the shortlist included. The
+  CV's heading, comments, addresses, links and dates are removed as far as they can be recognised.
+- **Phone alerts name no job and no employer**, and hold no link.
+- **Service.** `./jobpilot install-service` starts JobPilot with the session, and a timer
+  reports when it does not answer. `stop` also stops that timer. The computer stays awake only while
+  postings are read.
+- **Sources.** Server faults, sign-in pages and French, German or generic "are you human" pages
+  count as blocked. A board that has moved no longer marks its jobs as closed.
+
 ## Form model, first part: safety, page reading, sources, mail — 2026-12-27
 
 Specification: [`docs/superpowers/specs/2026-12-27-form-model-design.md`](docs/superpowers/specs/2026-12-27-form-model-design.md).

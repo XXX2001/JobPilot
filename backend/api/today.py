@@ -131,7 +131,7 @@ async def get_today(db: DBSession) -> TodayOut:
     new_matches_stmt = (
         select(JobMatch, Job)
         .outerjoin(Job, JobMatch.job_id == Job.id)
-        .where(JobMatch.matched_at >= since_dt)
+        .where(JobMatch.matched_at >= since_dt, JobMatch.triage.is_distinct_from("closed"))
         .order_by(JobMatch.score.desc())
     )
     nm_result = await db.execute(new_matches_stmt)
@@ -140,6 +140,8 @@ async def get_today(db: DBSession) -> TodayOut:
     high_confidence: list[MatchBrief] = []
     worth_reviewing: list[MatchBrief] = []
     skipped_matches: list[MatchBrief] = []
+    # The shortlist read the posting: its answer wins over the keyword score.
+    triaged = {"apply": high_confidence, "maybe": worth_reviewing, "skip": skipped_matches}
 
     for jm, job in nm_rows:
         brief = MatchBrief(
@@ -151,7 +153,11 @@ async def get_today(db: DBSession) -> TodayOut:
             job_title=job.title if job is not None else None,
             company=job.company if job is not None else None,
         )
-        if jm.score >= 80:
+        if jm.triage == "title_only" or (jm.provisional and jm.triage is None):
+            worth_reviewing.append(brief)
+        elif jm.triage in triaged:
+            triaged[jm.triage].append(brief)
+        elif jm.score >= 80:
             high_confidence.append(brief)
         elif jm.score >= 60:
             worth_reviewing.append(brief)

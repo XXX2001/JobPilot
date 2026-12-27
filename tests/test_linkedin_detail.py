@@ -59,6 +59,7 @@ async def test_read_jobs_respects_the_daily_cap(monkeypatch):
 
 async def test_poller_rescores_linkedin_cards_from_their_pages(monkeypatch):
     from datetime import timedelta
+    from unittest.mock import AsyncMock
 
     from sqlalchemy import select
 
@@ -68,9 +69,11 @@ async def test_poller_rescores_linkedin_cards_from_their_pages(monkeypatch):
     from backend.models.user import SearchSettings
     from backend.monitor import poller, store
     from backend.scraping.sources import ADAPTERS, PollResult
-    from tests.test_monitor_poller import NOW, add_source, board_client, freeze, hooks, raw_job
+    from tests.test_monitor_poller import NOW, add_source, board_client, freeze, pending, raw_job
 
-    notify, alert = hooks()
+    alert = AsyncMock()
+    monkeypatch.setattr(poller.settings, "LINKEDIN_READER_ENABLED", True)
+    monkeypatch.setattr(poller.settings, "SIGNED_IN_SITES", ("linkedin",))
     polls = [
         [raw_job("li-0", "Robotics Engineer seed")],
         [
@@ -101,9 +104,9 @@ async def test_poller_rescores_linkedin_cards_from_their_pages(monkeypatch):
         db.add(SearchSettings(keywords={"include": ["robotics", "python", "ros 2", "c++"]}))
         src = await add_source(db, name="li", config={"adapter": "linkedin_guest"})
         freeze(monkeypatch)
-        await poller.poll_source(db, src, board_client(), notify, alert)
+        await poller.poll_source(db, src, board_client(), alert)
         freeze(monkeypatch, NOW + timedelta(minutes=5))
-        assert await poller.poll_source(db, src, board_client(), notify, alert) == 3
+        assert await poller.poll_source(db, src, board_client(), alert) == 3
         rows = {
             job.title.split()[-1]: (job, match)
             for job, match in (
@@ -111,7 +114,7 @@ async def test_poller_rescores_linkedin_cards_from_their_pages(monkeypatch):
             ).all()
         }
     # the closed posting is not pushed; the title keeps the unfit one above the minimum
-    assert [call.args[1].title for call in notify.await_args_list] == [
+    assert [job.title for _, job, _ in await pending()] == [
         "Robotics Engineer fit",
         "Robotics Engineer unfit",
     ]
@@ -119,6 +122,7 @@ async def test_poller_rescores_linkedin_cards_from_their_pages(monkeypatch):
     assert (job.description, job.apply_method) == (fit, "easy_apply")
     assert not match.provisional and match.score > 50
     assert rows["closed"][0].apply_method == "closed" and rows["closed"][1].provisional
+    assert rows["closed"][1].triage == "closed"
     assert rows["unfit"][1].score < match.score and not rows["unfit"][1].provisional
 
 
@@ -154,7 +158,9 @@ async def test_page_read_preserves_concurrent_employer_link_and_longer_descripti
         monkeypatch.setattr(poller, "read_jobs", read_jobs)
         monkeypatch.setattr(poller, "load_matcher", AsyncMock(return_value=matcher))
         monkeypatch.setattr(poller, "_load_filters", AsyncMock(return_value=filters))
-        await poller._read_linkedin_pages(db, [(match, job)], "li")
+        monkeypatch.setattr(poller.settings, "LINKEDIN_READER_ENABLED", True)
+        monkeypatch.setattr(poller.settings, "SIGNED_IN_SITES", ("linkedin",))
+        assert await poller._read_linkedin_pages(db, [(match, job)], "li") is None
         await db.refresh(job)
         assert job.apply_method == "external"
         assert job.apply_url == "https://employer.test/apply"

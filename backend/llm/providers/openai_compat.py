@@ -4,7 +4,7 @@ import asyncio
 import base64
 import json
 import logging
-from typing import Type, TypeVar
+from typing import Any, Type, TypeVar
 
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 from pydantic import BaseModel
@@ -93,7 +93,7 @@ class OpenAICompatClient:
         self, text: str, schema: dict, image: bytes | None = None, timeout: float = 45
     ) -> dict:
         """Use one bounded request so the form owns retries and its call budget."""
-        content = [{"type": "text", "text": text}]
+        content: list[Any] = [{"type": "text", "text": text}]
         if image is not None:
             content.append({"type": "image_url", "image_url": {
                 "url": "data:image/png;base64," + base64.b64encode(image).decode("ascii"),

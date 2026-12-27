@@ -638,3 +638,195 @@ assert gazetteer.load(path=path).extract("python")
 ''', str(module)], capture_output=True, text=True, timeout=5)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "missing; using an empty skills vocabulary" in result.stderr
+
+
+@pytest.fixture
+def service_launcher(launcher):
+    shutil.copy2(launcher.bin / "uvicorn", launcher.root / ".venv/bin/uvicorn")
+    executable(launcher.bin / "systemctl", '''
+import json, os, signal, subprocess, sys
+from pathlib import Path
+args = sys.argv[1:]
+assert args.pop(0) == "--user"
+with open(os.environ["EVENTS"], "a") as out:
+    out.write(json.dumps({"event": "systemctl", "args": args}) + "\\n")
+pidfile = Path("data/service.pid")
+if args == ["start", "jobpilot.service"]:
+    child = subprocess.Popen(
+        [os.environ["TEST_PYTHON"], "scripts/launcher/main.py", "serve"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    pidfile.write_text(str(child.pid))
+elif args == ["stop", "jobpilot.service"]:
+    if pidfile.exists():
+        pid = int(pidfile.read_text())
+        try:
+            command = Path(f"/proc/{pid}/cmdline").read_bytes()
+            if b"scripts/launcher/main.py" in command or b"uvicorn" in command:
+                os.kill(pid, signal.SIGTERM)
+        except (FileNotFoundError, ProcessLookupError):
+            pass
+        pidfile.unlink()
+elif args == ["is-active", "jobpilot.service"]:
+    pid = int(pidfile.read_text())
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except FileNotFoundError:
+        state = "Z"
+    print("inactive" if state == "Z" else "active")
+''')
+    launcher.ok("install-service")
+    return launcher
+
+
+def test_serve_becomes_owned_backend(launcher):
+    shutil.copy2(launcher.bin / "uvicorn", launcher.root / ".venv/bin/uvicorn")
+    with subprocess.Popen(
+        [sys.executable, str(launcher.root / "scripts/launcher/main.py"), "serve"],
+        env=launcher.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    ) as process:
+        try:
+            wait_for(lambda: launcher.calls("backend"))
+            record = json.loads(launcher.pidfile.read_text())
+            assert record["pid"] == process.pid
+            assert record["command"][1] == str(launcher.root / ".venv/bin/uvicorn")
+            assert "Backend: running" in launcher.ok("status")
+            assert not launcher.calls("chrome")
+            assert launcher.calls("backend")[0]["pythonpath"] is None
+            assert "Backend: stopped" in launcher.ok("stop")
+            process.wait(timeout=5)
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
+def test_start_uses_service_without_lock_deadlock(service_launcher):
+    launcher = service_launcher
+    wait_for(lambda: launcher.calls("backend"))
+    output = launcher.ok("stop")
+    assert output.count("Backend: stopped") == 1 and "stale" not in output
+    assert "Backend started" in launcher.ok("start")
+    assert "Service: installed" in launcher.ok("status")
+    record = json.loads(launcher.pidfile.read_text())
+    assert record["pid"] == int((launcher.root / "data/service.pid").read_text())
+    assert not launcher.calls("supervisor")
+    assert len(launcher.calls("chrome")) == 1
+    assert "already running" in launcher.ok("start")
+    calls = [row["args"] for row in launcher.calls("systemctl")]
+    assert ["reset-failed", "jobpilot.service"] in calls
+    assert ["stop", "jobpilot.service"] in calls
+    # The check does not report a deliberate stop, and it comes back with the service.
+    stop_check = calls.index(["stop", "jobpilot-check.timer", "jobpilot-check.service"])
+    assert stop_check < calls.index(["stop", "jobpilot.service"])
+    assert ["start", "jobpilot-check.timer"] in calls[stop_check:]
+
+
+def test_service_failure_shows_log(service_launcher):
+    launcher = service_launcher
+    wait_for(lambda: launcher.calls("backend"))
+    launcher.ok("stop")
+    launcher.env["BACKEND_FAIL"] = "1"
+    result = launcher.run("start")
+    assert result.returncode == 1
+    assert "startup failure line 24" in result.stderr
+    assert "startup failure line 04" not in result.stderr
+
+
+def test_wrapper_refuses_internal_serve(launcher):
+    assert launcher.run("serve").returncode == 1
+    for command in ("install-service", "uninstall-service"):
+        assert launcher.run(command, "extra").returncode == 1
+    assert "install-service" in launcher.ok("help")
+
+
+@pytest.mark.parametrize("already_in_path", [False, True])
+def test_serve_environment(launcher, already_in_path):
+    local_bin = str(launcher.root / ".local/bin")
+    if already_in_path:
+        launcher.env["PATH"] += os.pathsep + local_bin
+    executable(launcher.root / ".venv/bin/uvicorn", '''
+import json, os
+print(json.dumps({key: os.environ.get(key) for key in (
+    "PATH", "PYTHONPATH", "JOBPILOT_HOST", "JOBPILOT_PORT"
+)}), flush=True)
+''')
+    result = subprocess.run(
+        [sys.executable, str(launcher.root / "scripts/launcher/main.py"), "serve"],
+        env=launcher.env, capture_output=True, text=True, timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
+    env = json.loads((launcher.root / "data/logs/backend.out").read_text())
+    assert env["PATH"].split(os.pathsep).count(local_bin) == 1
+    assert env["PYTHONPATH"] is None
+    assert env["JOBPILOT_HOST"] == "127.0.0.1"
+    assert env["JOBPILOT_PORT"] == launcher.env["JOBPILOT_PORT"]
+
+
+def test_serve_exec_failure_removes_record(launcher):
+    script = '''
+import os, sys
+sys.path.insert(0, "scripts/launcher")
+import main
+def fail(*args):
+    raise OSError("exec failed")
+main.os.execve = fail
+sys.argv = ["main.py", "serve"]
+try:
+    main.main()
+except OSError:
+    assert not main.PIDFILE.exists()
+else:
+    raise AssertionError("exec should fail")
+'''
+    result = subprocess.run([sys.executable, "-c", script], cwd=launcher.root,
+                            env=launcher.env, capture_output=True, text=True, timeout=5)
+    assert result.returncode == 0, result.stderr
+    assert not launcher.pidfile.exists()
+
+
+def test_service_dependency_sync_failure_stops_before_systemctl(service_launcher):
+    launcher = service_launcher
+    wait_for(lambda: launcher.calls("backend"))
+    launcher.ok("stop")
+    before = len(launcher.calls("systemctl"))
+    executable(launcher.bin / "uv", '''
+import sys
+print("sync failed", file=sys.stderr)
+sys.exit(1)
+''')
+    result = launcher.run("start")
+    assert result.returncode == 1
+    assert "Dependency sync failed" in result.stderr
+    assert len(launcher.calls("systemctl")) == before
+
+
+def test_service_start_refuses_a_changed_or_foreign_port(service_launcher):
+    launcher = service_launcher
+    wait_for(lambda: launcher.calls("backend"))
+    launcher.ok("stop")
+    port = launcher.env["JOBPILOT_PORT"]
+    launcher.env["JOBPILOT_PORT"] = "8125"
+    result = launcher.run("start")
+    assert result.returncode == 1 and "install-service again" in result.stderr
+    launcher.env["JOBPILOT_PORT"] = port
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", int(port)))
+        listener.listen()
+        result = launcher.run("start")
+        assert result.returncode == 1 and f"port {port} is in use" in result.stderr
+    assert len(launcher.calls("backend")) == 1
+
+
+def test_start_waits_for_a_service_that_is_still_starting(service_launcher):
+    launcher = service_launcher
+    wait_for(lambda: launcher.calls("backend"))
+    (launcher.root / "fail-health").touch()
+    with subprocess.Popen(launcher.command("start"), env=launcher.env,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as controller:
+        wait_for(lambda: len(launcher.calls("curl")) > 1)
+        assert not launcher.calls("chrome")
+        (launcher.root / "fail-health").unlink()
+        output = "".join(controller.communicate(timeout=10))
+        assert controller.returncode == 0 and "already running" in output, output
+    assert len(launcher.calls("chrome")) == 1

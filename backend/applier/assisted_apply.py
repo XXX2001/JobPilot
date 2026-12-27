@@ -1,4 +1,4 @@
-"""Assisted apply strategy — Tier 1 form filler + browser-use fallback."""
+"""Assisted apply with the form driver, or the older tiers when it is off."""
 
 from __future__ import annotations
 
@@ -8,14 +8,16 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from backend.applier import RESULT_AWAITING_USER, RESULT_FAILED
-from backend.applier._strategy_common import open_own_tab, restricted_tools, run_capped
+from backend.applier._strategy_common import restricted_tools, run_capped
 from backend.applier._strategy_common import (
+    FORM_MODEL_STOPPED,
     PHONE_NUMBER_NOTE,
     build_browser,
     is_multi_step_site,
     site_profile_key,
 )
 from backend.applier.manual_apply import ApplicationResult
+from backend.applier.site_policy import BlockedSite, may_automate, owner_message
 from backend.browser.chrome import AttachBlocked
 from backend.config import settings
 from backend.security.sanitizer import sanitize_url
@@ -46,8 +48,9 @@ except ImportError:
 class AssistedApplyStrategy:
     """Pre-fill the form and leave the browser open for user to review and submit.
 
-    Tries Tier 1 (PlaywrightFormFiller.fill_only) first for simple sites;
-    skips to Tier 2 (browser-use + LLM) for multi-step sites like LinkedIn.
+    Uses the configured form driver without falling back after it stops.
+    Without a form driver, tries Tier 1 (PlaywrightFormFiller.fill_only) for
+    simple sites and Tier 2 (browser-use) for multi-step sites.
     """
 
     def __init__(
@@ -97,7 +100,14 @@ class AssistedApplyStrategy:
                 status="cancelled", method="assisted", message="Invalid apply URL"
             )
 
-        if settings.DECISION_MODEL_URL:
+        if not may_automate(apply_url):
+            return ApplicationResult(
+                status=RESULT_FAILED, method="assisted", message=owner_message(apply_url)
+            )
+
+        from backend.applier.harness.form_config import form_driver_enabled
+
+        if await form_driver_enabled():
             from backend.applier.engine import ApplicantInfo
             from backend.applier.harness.runner import harness_apply
 
@@ -114,6 +124,10 @@ class AssistedApplyStrategy:
             )
             if result is not None:
                 return result
+            return ApplicationResult(
+                status=RESULT_FAILED, method="assisted", message=FORM_MODEL_STOPPED,
+                next_action_url=apply_url,
+            )
 
         # ── Tier 1: Playwright direct (skip for multi-step sites) ─────────
         form_filler = self._form_filler
@@ -144,8 +158,8 @@ class AssistedApplyStrategy:
                         + (f" {note}" if (note := (filled or {}).get("note")) else "")
                     ),
                 )
-            except AttachBlocked as exc:
-                # Another tier would use the same Chrome; only the owner can close the dialog.
+            except (AttachBlocked, BlockedSite) as exc:
+                # Stop here: only the owner can close the dialog or give another link.
                 return ApplicationResult(
                     status=RESULT_FAILED, method="assisted", message=str(exc)
                 )
@@ -216,11 +230,15 @@ class AssistedApplyStrategy:
         else:
             logger.warning("[Tier 2 assisted] No saved session — browser will not be logged in")
 
-        browser = build_browser(browser_kwargs, state_path, apply_url=apply_url)
+        try:
+            browser = build_browser(browser_kwargs, state_path, apply_url=apply_url)
+        except RuntimeError as exc:  # the container has no browser for the agent
+            return ApplicationResult(
+                status=RESULT_FAILED, method="assisted", message=str(exc), next_action_url=apply_url
+            )
         if on_browser is not None:
             on_browser(browser)
         try:
-            await open_own_tab(browser, apply_url)
             file_paths = []
             if cv_pdf and cv_pdf.exists():
                 file_paths.append(str(cv_pdf.resolve()))

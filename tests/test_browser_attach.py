@@ -67,34 +67,6 @@ async def test_fill_only_failure_closes_the_tab_not_the_owners_session(monkeypat
     context.close.assert_not_awaited()
 
 
-def test_build_browser_attaches_without_launch_or_security_flags(monkeypatch, tmp_path: Path):
-    from backend.applier import _strategy_common as common
-
-    seen: dict = {}
-    monkeypatch.setattr(common, "_Browser", lambda **kw: seen.update(kw) or "browser")
-    monkeypatch.setattr(common, "running_endpoint", lambda: {"port": 4242})
-    state = tmp_path / "state.json"
-    state.write_text("{}")
-    kwargs = {"headless": False, "disable_security": True, "keep_alive": True}
-    assert common.build_browser(kwargs, state, apply_url="https://jobs.example.com/a") == "browser"
-    assert seen["cdp_url"] == "http://127.0.0.1:4242" and seen["permissions"] == []
-    launch_only = {"headless", "disable_security", "storage_state", "user_data_dir", "args"}
-    assert not launch_only & set(seen)
-    assert "jobs.example.com" in seen["allowed_domains"]
-
-
-async def test_open_own_tab_only_when_attached(monkeypatch):
-    from backend.applier import _strategy_common as common
-
-    browser = MagicMock(start=AsyncMock(), navigate_to=AsyncMock())
-    monkeypatch.setattr(common, "running_endpoint", lambda: None)
-    await common.open_own_tab(browser, "https://x/")
-    browser.navigate_to.assert_not_awaited()
-    monkeypatch.setattr(common, "running_endpoint", lambda: {"port": 1})
-    await common.open_own_tab(browser, "https://x/")
-    browser.navigate_to.assert_awaited_once_with("https://x/", new_tab=True)
-
-
 async def test_save_session_never_dumps_the_owners_cookies(monkeypatch):
     from backend.applier import captcha_handler
 
@@ -437,4 +409,49 @@ async def test_a_blocked_chrome_stops_every_tier(monkeypatch, mode):
         phone="", location="", **kwargs,
     )
     assert result.status == "failed" and "Close the open dialog box" in result.message
+    tier2.assert_not_awaited()
+
+
+async def test_dialog_left_open_is_seen_and_not_closed(owner_chrome, owner):
+    from playwright.async_api import async_playwright
+
+    async with async_playwright() as pw:
+        browser = await chrome.attach(pw, owner_chrome[0]["ws"])
+        page = await chrome.new_tab(browser.contexts[0])
+        await page.set_content(DIALOG_PAGE)
+        assert await chrome.dialog_left_open(page) is False
+        dialogs = []
+        page.on("dialog", lambda dialog: dialogs.append(dialog))
+        with chrome.owner_answers(page):
+            await page.evaluate("setTimeout(() => { window.sent = confirm('Send it?') }, 0)")
+            await asyncio.sleep(1)
+        assert await chrome.dialog_left_open(page) is True
+        await dialogs[0].accept()  # it was still there for the owner
+        assert await chrome.dialog_left_open(page) is False
+        assert await page.evaluate("window.sent") is True
+
+
+@pytest.mark.parametrize("mode", ["assisted", "auto"])
+async def test_a_blocked_destination_stops_every_tier(monkeypatch, mode):
+    from backend.applier.assisted_apply import AssistedApplyStrategy
+    from backend.applier.auto_apply import AutoApplyStrategy
+    from backend.applier.site_policy import refuse_blocked_site
+    from backend.config import settings
+
+    monkeypatch.setattr(settings, "DECISION_MODEL_URL", "")
+    monkeypatch.setattr(settings, "APPLY_TIER1_ENABLED", True)
+    strategy = (AssistedApplyStrategy if mode == "assisted" else AutoApplyStrategy)()
+
+    async def redirected(*args, **kwargs):
+        refuse_blocked_site("https://fr.indeed.com/viewjob?jk=1")
+
+    strategy._form_filler = MagicMock(fill_only=redirected, fill_and_submit=redirected)
+    tier2 = AsyncMock()
+    monkeypatch.setattr(strategy, "_browser_use_apply", tier2, raising=False)
+    monkeypatch.setattr(strategy, "_browser_use_fill", tier2, raising=False)
+    result = await strategy.apply(
+        apply_url="https://jobs.example.com/a", full_name="Ada", email="ada@example.com",
+        phone="", location="", **({"job_id": 1} if mode == "auto" else {}),
+    )
+    assert result.status == "failed" and "Indeed" in result.message
     tier2.assert_not_awaited()

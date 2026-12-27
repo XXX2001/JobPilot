@@ -160,6 +160,7 @@ def review(confirm, cancel=None, *, corrections=False):
 
 @pytest.mark.parametrize("url", [URL, "https://www.linkedin.com/jobs/view/123"])
 async def test_assisted_runs_harness_first_and_returns_awaiting_user(monkeypatch, url):
+    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", ("linkedin",))
     expected = ApplicationResult(
         status="awaiting_user_submission", method="assisted", message="ready"
     )
@@ -174,7 +175,7 @@ async def test_assisted_runs_harness_first_and_returns_awaiting_user(monkeypatch
 
 
 @pytest.mark.parametrize("strategy_cls", [AssistedApplyStrategy, AutoApplyStrategy])
-async def test_harness_error_before_submit_falls_back_to_tier1(monkeypatch, tab, strategy_cls):
+async def test_harness_error_returns_reason_to_owner(monkeypatch, tab, strategy_cls):
     monkeypatch.setattr(
         runner,
         "run_harness",
@@ -190,13 +191,11 @@ async def test_harness_error_before_submit_falls_back_to_tier1(monkeypatch, tab,
         fill_only=AsyncMock(), fill_and_submit=AsyncMock(return_value={"status": "confirmed"})
     )
     result = await strategy.apply(apply_url=URL, job_id=42)
-    method = (
-        strategy._form_filler.fill_only
-        if strategy_cls is AssistedApplyStrategy
-        else (strategy._form_filler.fill_and_submit)
-    )
-    method.assert_awaited_once()
-    assert result.status in {"awaiting_user_submission", "confirmed"}
+    strategy._form_filler.fill_only.assert_not_awaited()
+    strategy._form_filler.fill_and_submit.assert_not_awaited()
+    assert result.status == "failed"
+    assert "stopped before anything was sent" in result.message and "stuck" in result.message
+    assert result.next_action_url == URL
 
 
 @pytest.mark.parametrize("strategy_cls", [AssistedApplyStrategy, AutoApplyStrategy])
@@ -556,7 +555,7 @@ async def test_auto_post_click_outcomes_are_final(monkeypatch, tab, destination)
     assert outcome.status == expected and tab.clicks == [1]
 
 
-async def test_transport_error_preserves_loop_result_for_fallback(monkeypatch, tab):
+async def test_transport_error_tells_the_owner_why(monkeypatch, tab):
     # Exercise the real client adapter and real loop: no HTTP request is made.
     monkeypatch.setattr(
         runner,
@@ -569,7 +568,69 @@ async def test_transport_error_preserves_loop_result_for_fallback(monkeypatch, t
             )
         ),
     )
-    assert await apply(tab) is None
+    outcome = await apply(tab)
+    assert outcome.status == "failed" and "server down" in outcome.message
+    assert not tab.page.is_closed()
+
+
+@pytest.mark.parametrize("hop", ["first", "apply_link"])
+async def test_redirect_to_a_blocked_site_stops_before_the_model(monkeypatch, tab, hop):
+    """A shortened or company link can lead to a site JobPilot does not use."""
+    asked = AsyncMock()
+    monkeypatch.setattr(runner, "run_harness", asked)
+    site = {"first": "www.linkedin.com", "apply_link": "fr.indeed.com"}[hop]
+    blocked = f"https://{site}/jobs/view/1"
+
+    async def serve(route):
+        url = route.request.url
+        if url == "https://short.example/a" and hop == "first":
+            await route.fulfill(status=200, content_type="text/html",
+                                body=f"<script>location.replace({blocked!r})</script>")
+        elif "short.example" in url:
+            await route.fulfill(content_type="text/html", body=f"<a href='{blocked}'>Apply</a>")
+        else:
+            await route.fulfill(content_type="text/html", body="<form><input></form>")
+
+    await tab.page.context.unroute_all()
+    await tab.page.context.route("**/*", serve)
+    if hop == "first":
+        goto = tab.page.goto
+
+        async def follow(url, **kwargs):
+            await goto(url, **kwargs)
+            await tab.page.wait_for_url(blocked)
+
+        monkeypatch.setattr(tab.page, "goto", follow)
+    async with asyncio.timeout(20):
+        outcome = await runner.harness_apply(
+            mode="assisted", apply_url="https://short.example/a", job_id=None,
+            applicant=applicant(), cv_pdf=None, letter_pdf=None)
+    asked.assert_not_awaited()
+    assert outcome.status == "failed" and "stopped before" not in outcome.message
+    assert ("LinkedIn" if hop == "first" else "Indeed") in outcome.message
+
+
+@pytest.mark.parametrize("gone,raised,status", [
+    (True, False, "needs_verification"), (False, False, "awaiting_user_submission"),
+    (False, True, "needs_verification"),
+])
+async def test_a_step_that_may_have_sent_is_verified(monkeypatch, tab, gone, raised, status):
+    result = ready(maybe_sent=True, form_gone=gone)
+    monkeypatch.setattr(runner, "run_harness", AsyncMock(
+        side_effect=HarnessBlocked("may have sent", result=result) if raised else None,
+        return_value=result))
+    outcome = await apply(tab)
+    assert outcome.status == status and not tab.page.is_closed()
+
+
+@pytest.mark.parametrize("maybe,status", [
+    (False, "awaiting_user_submission"), (True, "needs_verification")])
+async def test_dialog_left_open_is_reported_and_kept(monkeypatch, tab, maybe, status):
+    monkeypatch.setattr(runner, "run_harness", AsyncMock(return_value=ready(maybe_sent=maybe)))
+    monkeypatch.setattr(runner, "dialog_left_open", AsyncMock(return_value=True))
+    outcome = await apply(tab)
+    assert outcome.status == status and "dialog box" in outcome.message
+    assert not tab.page.is_closed()
 
 
 async def test_error_without_click_history_never_falls_back(monkeypatch, tab):
@@ -1238,3 +1299,37 @@ async def test_owner_advance_error_never_falls_back(monkeypatch, tab, strategy_c
                          'JobPilot continues after it')]
     strategy._form_filler.fill_only.assert_not_awaited()
     strategy._form_filler.fill_and_submit.assert_not_awaited()
+
+
+@pytest.mark.parametrize("extra,handler,outcome", [
+    ("<p>Apply with your saved profile</p>", "", "left"),
+    ("", ' onclick="sendProfile();return false"', "left"),
+    ("", " data-quiet", "sent"),
+])
+async def test_apply_link_that_can_send_a_profile(browser, extra, handler, outcome):
+    context = await browser.new_context()
+    page = await context.new_page()
+    await context.route("**/*", lambda route: route.fulfill(content_type="text/html", body=(
+        f"<h1>Engineer</h1>{extra}<a href='https://jobs.example.com/form'{handler}>Apply now</a>"
+        "<script>window.count=0;function sendProfile(){count++;"
+        "document.body.append('Thank you for your application')}"
+        "document.querySelector('[data-quiet]')?.addEventListener('click',"
+        "e=>{e.preventDefault();sendProfile()})</script>")))
+    try:
+        await page.goto("https://jobs.example.com/posting")
+        if outcome == "left":
+            await runner._follow_offsite_apply(page)
+            assert await page.evaluate("count") == 0
+        else:
+            with pytest.raises(HarnessBlocked, match="may have sent") as error:
+                await runner._follow_offsite_apply(page)
+            assert error.value.result.maybe_sent and await page.evaluate("count") == 1
+    finally:
+        await context.close()
+
+
+async def test_owner_press_without_reaction_needs_verification(monkeypatch, tab):
+    monkeypatch.setattr(runner, "run_harness", AsyncMock(
+        return_value=ready(clicked_submit=True, owner_pressed=True)))
+    outcome = await apply(tab)
+    assert outcome.status == "needs_verification" and not tab.page.is_closed()

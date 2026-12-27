@@ -5,10 +5,8 @@
 helpers. This module hosts the pieces that were *byte-for-byte* identical so
 both strategies import a single implementation.
 
-This is a STRUCTURAL de-duplication only — no control flow or behaviour
-changes. The strategies keep their distinct flows (auto submits after
-confirmation; assisted leaves the browser open) and their own divergent
-prompt scaffolding; only the truly-shared fragments live here.
+The strategies keep their distinct flows (auto submits after confirmation;
+assisted leaves the browser open) and share browser and stop rules here.
 """
 
 from __future__ import annotations
@@ -40,6 +38,16 @@ except ImportError:
 # Sites that require clicking "Apply" / "Easy Apply" before the form appears.
 _MULTI_STEP_DOMAINS = {"linkedin.com", "www.linkedin.com"}
 
+FORM_MODEL_STOPPED = (
+    "The form model stopped before anything was sent. The reason is in the JobPilot log. "
+    "The older form filler was not tried. You can try again or complete the application at the link."
+)
+
+BROWSER_AGENT_UNAVAILABLE = (
+    "The browser agent cannot use the JobPilot Chrome, and the container has no other browser. "
+    "Set up a form model or complete the application yourself."
+)
+
 
 def is_multi_step_site(url: str) -> bool:
     """Check if the URL belongs to a site with multi-step application flows."""
@@ -57,6 +65,11 @@ def build_browser(
     ``Browser(**browser_kwargs)``. Callers remain responsible for handing the
     result to their ``on_browser`` callback and for their own session-load logging.
     """
+    browser_kwargs.pop("cdp_url", None)
+    if settings.JOBPILOT_CHROME_VIEW_URL:
+        if running_endpoint() is None:
+            raise RuntimeError(CONTAINER_CHROME_UNAVAILABLE)
+        raise RuntimeError(BROWSER_AGENT_UNAVAILABLE)
     if _Browser is None:  # pragma: no cover - guarded at the call sites
         raise RuntimeError("browser_use is not available")
     if saved_session_path is not None and saved_session_path.exists():
@@ -72,19 +85,6 @@ def build_browser(
     # W08: a site-delivered download must never become an uploadable file.
     browser_kwargs["accept_downloads"] = False
     browser_kwargs["auto_download_pdfs"] = False
-    endpoint = running_endpoint()
-    if endpoint is not None:
-        # The owner's logged-in JobPilot Chrome: attach, never launch. No launch flags,
-        # no saved-session file, no disable_security, and no granted site permissions.
-        for key in ("headless", "storage_state", "user_data_dir", "disable_security", "args"):
-            browser_kwargs.pop(key, None)
-        browser_kwargs["cdp_url"] = f"http://127.0.0.1:{endpoint['port']}"
-        browser_kwargs["permissions"] = []
-        browser_kwargs["keep_alive"] = True
-        return _Browser(**browser_kwargs)
-    if settings.JOBPILOT_CHROME_VIEW_URL:
-        raise RuntimeError(CONTAINER_CHROME_UNAVAILABLE)
-    # Preserve the existing native fallback; containers must only attach above.
     browser_kwargs.setdefault("chromium_sandbox", False)
     extra_args = ["--no-sandbox", "--disable-dev-shm-usage"]
     existing_args = list(browser_kwargs.get("args") or [])
@@ -117,14 +117,6 @@ __all__ = [
 # go is limited by ``allowed_domains`` in build_browser.
 _FORBIDDEN_ACTIONS = ("search", "switch", "close", "evaluate",
                       "write_file", "replace_file", "read_file", "save_as_pdf")
-
-
-async def open_own_tab(browser: "Browser", apply_url: str) -> None:
-    """Attached to the owner's Chrome: work in a new tab, not in the one they have open."""
-    if running_endpoint() is None:
-        return
-    await browser.start()
-    await browser.navigate_to(apply_url, new_tab=True)
 
 
 async def run_capped(agent):

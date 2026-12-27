@@ -152,7 +152,7 @@ class ClaudeCLIClient(_CLIClient):
         self, text: str, schema: dict, image: bytes | None = None, timeout: float = 45
     ) -> dict:
         """Keep form data on stdin and project files out of the model's cwd."""
-        content = [{"type": "text", "text": text}]
+        content: list[Any] = [{"type": "text", "text": text}]
         if image is not None:
             content.append({"type": "image", "source": {
                 "type": "base64", "media_type": "image/png",

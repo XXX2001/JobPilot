@@ -60,7 +60,11 @@ _SENSITIVE = re.compile(
     r"non[\s-]?binaire|minorit\w*|minderheit\w*|(?:skin|eye)\s+colou?r|couleur\s+de\s+(?:la\s+)?peau|"
     r"hautfarbe|background\s+(?:checks?|screening)|drug\s+(?:tests?|screening)|age|"
     r"marital\s+status|situation\s+(?:familiale|matrimoniale)|familienstand|"
-    r"military\s+service|political\w*|opinions?\s+politiques?)\b"
+    r"military\s+service|political\w*|opinions?\s+politiques?|"
+    r"chronic\w*|(?:medical|health|physical|mental|existing)\s+conditions?|accommodations?|"
+    r"reasonable\s+adjustments?|(?:adjustments?|adaptations?)\s+(?:for|at|during)\b|"
+    r"amenagements?\s+(?:de|du|d'|raisonnable\w*|particulier\w*|specifique\w*)|casier|invalidit\w*|"
+    r"\w*erkrankung\w*|wheelchair|fauteuil\s+roulant|rollstuhl)(?!\w)"
 )
 _CONSENT = re.compile(
     r"\b(?:i\s+(?:agree|accept|certify|declare|acknowledge|authori[sz]e|confirm)|consent\w*|"
@@ -87,8 +91,53 @@ _CONSENT = re.compile(
     r"(?:halten|informieren)\s+sie\s+mich|(?:kontaktieren|benachrichtigen)\s+sie\s+mich|"
     r"future\s+(?:opportunities|openings|vacancies|positions)|futures?\s+(?:opportunites|offres)|"
     r"data\s+protection|(?:protection|utilisation|conservation)\s+(?:des|de\s+(?:mes|vos))\s+donnees|"
-    r"datennutzung|datenverarbeitung)\b"
+    r"datennutzung|datenverarbeitung|einverstandnis\w*|zustimmung\w*|\w*speicherung|"
+    r"(?:lebenslauf|bewerbung|unterlagen|daten|profil)\b.*\b(?:speichern|aufbewahren|weitergeben)|"
+    r"(?:speichern|aufbewahren|weitergeben)\b.*\b(?:lebenslauf|bewerbung|unterlagen|daten|profil)|"
+    r"(?:we|us|group|company|employer)\s+(?:to\s+|may\s+|can\s+|will\s+|also\s+)*"
+    r"(?:keep|store|share|retain|transfer|forward|pass\s+on)\s+(?:\w+\s+){0,3}"
+    r"(?:file|profile|data|details|cv|resume|application|information)|"
+    r"(?:file|profile|data|details|cv|resume|application|information)\s+(?:\w+\s+){0,2}"
+    r"(?:kept|stored|shared|retained|transferred|forwarded|passed\s+on)|"
+    r"(?:conserv\w*|gardions|nous\s+(?:\w+\s+)?(?:garder|gardons|partag\w*|transmett\w*|communiqu\w*))\s+"
+    r"(?:\w+\s+){0,3}(?:cv|candidature|dossier|profil|donnees|coordonnees|informations)|"
+    r"(?:etre|soyez|sois)\s+(?:re)?contacte\w*|recontact\w*|kontaktiert\s+werden|"
+    r"(?:may|can|could|shall)\s+we\s+(?:\w+\s+)?(?:contact|call|e-?mail|text)|"
+    r"acceptez-vous\s+que|do\s+you\s+(?:agree|consent|accept(?=\W*$)))\b"
 )
+# Pressing or typing here is itself the declaration, whatever the control is called. What is
+# said about the send button does not concern the others: the owner presses that one.
+_AGREES = (
+    r"(?:agree|accept|certif|authori[sz]|consent|acknowledg|declar|confirm|"
+    r"autoris|reconnai|attest|stimm|akzeptier|bestatig|erklar|einwillig|versicher|willig)"
+)
+_BY_WRITING = re.compile(
+    r"\b(?:by\s+(?:typing|signing|entering|providing|writing)|"
+    r"en\s+(?:saisissant|signant|tapant|inscrivant|indiquant|renseignant|fournissant)|"
+    r"(?:mit|durch)\s+(?:\w+\s+){0,2}(?:eingabe|unterschrift|angabe))\b[^.!?]{0,200}?\b\w*" + _AGREES
+)
+_BY_PRESSING = re.compile(
+    r"\b(?:by\s+(?:clicking|pressing|continuing|proceeding|selecting|tapping)|"
+    r"en\s+(?:cliquant|continuant|poursuivant|appuyant|passant)|"
+    r"(?:mit|durch)\s+(?:\w+\s+){0,2}(?:klick\w*|anklicken|fortfahren))\b"
+    r"(?!\W*(?:on|sur|auf)?\W*(?:submit|send|apply|envoyer|postuler|soumettre|absenden|bewerben))"
+    r"[^.!?]{0,200}?\b\w*" + _AGREES
+)
+# "Yes" under one of these sends the application.
+_SEND_VERB = (
+    r"(?:submit|send|apply|envoyer|envoi|transmettre|soumettre|deposer|postuler|finaliser|valider|"
+    r"absenden|abschicken|einreichen|senden|ubermitteln)"
+)
+_SENDING = re.compile(
+    r"\b" + _SEND_VERB + r"\s+(?:(?!to\b|for\b|before\b)\w+\s+){0,3}"
+    r"(?:application|candidature|dossier|bewerbung|form|formulaire|formular)\b(?!\s+(?:before|in\s+the\s+past))|"
+    r"\b(?:application|candidature|dossier|bewerbung|formulaire|formular)\s+(?:\w+\s+){0,2}"
+    + _SEND_VERB + r"\b|"
+    r"\b" + _SEND_VERB + r"\s*(?:it\s+|this\s+|now\s*|maintenant\s*|jetzt\s*)*[?!]|"
+    r"\b(?:ready|want|wish|like|sure|pret\w*|souhaitez-vous|voulez-vous)\b[^.!?]{0,40}\b"
+    + _SEND_VERB + r"\b"
+)
+_ASSENT = re.compile(r"\W*(?:yes|oui|ja|ok|okay|sure|d'accord|proceed|go(?:\s+ahead)?)\b")
 # Statements about the applicant that a single box may hold; any other lone box is a declaration.
 _PLAIN_BOX = re.compile(
     r"\b(?:relocat\w*|mobilite|demenag\w*|umzug\w*|umziehen|driving\s+licen[cs]e|driver'?s\s+licen[cs]e|"
@@ -113,6 +162,25 @@ _LEGAL = re.compile(
 )
 _COOKIE = re.compile(r"\b(?:cookies?|biscuits?|traceurs?)\b")
 _APPLICANT = re.compile(r"candidat|applicant|application|recruit|recrut|bewerb|embauche")
+# A notice that mentions cookies and also asks for one of these is no cookie banner. A banner may
+# link to a privacy policy or say that it shares how the site is used, so neither counts.
+_MORE_THAN_COOKIES = re.compile(
+    r"\b(?:terms\s+(?:of|and)|conditions\s+(?:of\s+use|generales|d'utilisation)|cgu|agb|"
+    r"nutzungsbedingungen|user\s+agreement|"
+    r"(?:sale|sell|selling|share|sharing|transfer|vente|vendre|vendons|partag\w*|cession|verkauf\w*|"
+    r"weitergabe|weitergeben)\s+(?:\w+\s+){0,3}(?:your|personal|vos|personnelles|ihrer?|personenbezogen\w*)"
+    r"\s+(?:\w+\s+){0,2}(?:data|details|donnees|daten)|"
+    r"(?:your|personal|vos)\s+(?:\w+\s+)?(?:data|donnees)\s+(?:\w+\s+){0,3}(?:sold|vendues?|shared|partagees?)|"
+    r"certify|declare|certifie|atteste|sur\s+l'honneur|versichere|background\s+check)\b"
+)
+# The label of a text box that does not say what is asked.
+_VAGUE = re.compile(
+    r"(?:(?:your|please|votre|ihre?|bitte|if (?:yes|so|other),?|si oui,?|wenn ja,?)\s+)*"
+    r"(?:response|answer|details?|comments?|explain|explanation|describe|specify|text|other|"
+    r"reponse|precisez|precisions?|commentaires?|expliquez|decrivez|autre|"
+    r"antwort|angaben?|kommentar|erlautern|beschreiben|text|sonstiges)"
+    r"(?:\s+(?:here|below|ici|hier))?"
+)
 # The whole label of a button that accepts something without saying what.
 _BARE_ACCEPT = re.compile(
     r"(?:i\s+|j')?(?:agree|accept\w*|consent|allow|akzeptieren|zustimmen|einverstanden|"
@@ -185,10 +253,18 @@ def owner_only(question: str) -> str | None:
     return None
 
 
+def sends_by_assent(action: dict) -> bool:
+    """A "Yes" or "OK" that answers "Send your application?" sends it."""
+    texts = (_question(action), action.get("full_nearby", ""), action.get("surround", ""))
+    return (
+        action.get("role") in {"button", "link"}
+        and bool(_ASSENT.match(_normal(action.get("full_label") or action.get("label", ""))))
+        and bool(_SENDING.search(_normal(" ".join(texts))))
+    )
+
+
 def _owner_control(action: dict) -> str | None:
     role = action.get("role", "")
-    if role == "link":
-        return None
     question = _question(action)
     label = action.get("label", "")
     text = " ".join((question, action.get("full_label", ""), label))
@@ -197,9 +273,14 @@ def _owner_control(action: dict) -> str | None:
     own_label = _normal(action.get("full_label") or label).strip(" .!?:")
     # The text around a choice may hold what is really asked. For another control it counts
     # only when nothing else names it.
+    if sends_by_assent(action):
+        return "consent"
+    if action["kind"] == "fill" and _BY_WRITING.search(_normal(f"{question} {around}")):
+        return "consent"
     choice = role in {"radio", "checkbox", "switch"} or role == "button" and own_label in _YES_NO
     unnamed = _normal(label) in {"", role}
-    if choice or unnamed and not question:
+    vague = action["kind"] == "fill" and _VAGUE.fullmatch(_normal(question or label).strip(" .!?:*"))
+    if choice or vague or unnamed and not question:
         text += " " + around
     if action.get("group_size") == 1 and role in {"checkbox", "switch"}:
         # No list of declarations is complete, so a lone box needs a known harmless meaning.
@@ -211,7 +292,7 @@ def _owner_control(action: dict) -> str | None:
         and ("expanded" in action or "nearby" in action)
     ):
         return owner_only(text)
-    if role == "button" and not _about_cookies(text, action):
+    if role in {"button", "link"} and not _about_cookies(text, action):
         if own_label in _AGREE or _BARE_ACCEPT.fullmatch(own_label) or _DECLARES.search(own_label):
             return "consent"
         if _ACCEPT.search(own_label) and _LEGAL.search(own_label):
@@ -222,9 +303,121 @@ def _owner_control(action: dict) -> str | None:
 
 
 def _about_cookies(text: str, action: dict) -> bool:
+    """Whether an "Accept" control belongs to a cookie banner, not to a form or a notice."""
     text = _normal(f"{text} {action.get('surround', '')}")
+    # The links inside a notice name what is accepted: "our [Terms of Service] and cookies".
+    named = _normal(f"{text} {action.get('surround_links', '')}")
     return bool(_COOKIE.search(text)) and not (
         action.get("surround_fields") or _APPLICANT.search(text)
+        or _MORE_THAN_COOKIES.search(named)
+    )
+
+
+def declares_by_pressing(action: dict, page_text: str = "") -> bool:
+    """Whether the page says that pressing this advance button gives an agreement."""
+    label = _normal(action.get("full_label") or action.get("label", "")).strip(" .!?:>")
+    around = _normal(action.get("surround", ""))
+    for text in (around, _normal(page_text)):
+        for match in _BY_PRESSING.finditer(text):
+            sentence = re.split(r"[.!?]", text[match.start():], maxsplit=1)[0]
+            if (not _COOKIE.search(sentence) or _MORE_THAN_COOKIES.search(sentence)) and (
+                text is around or label and re.search(rf"\W{re.escape(label)}\b", sentence)
+            ):
+                return True
+    return False
+
+
+# What a yes/no question is about, in the three languages. Only used to see that a fact and a
+# question speak of the same thing; which of the two answers is right stays the model's choice.
+_TOPICS = {
+    name: re.compile(rf"\b(?:{words})")
+    for name, words in {
+        "work permission": r"(?:authori[sz]|autoris|eligib|allowed|legally|entitled)\w*|"
+        r"right\s+to\s+work|droit\s+(?:de|au)\s+trava|work\s+permit|permis\s+de\s+trava|"
+        r"arbeitserlaubnis|arbeitsberechtig|arbeiten\s+durfen|durfen\b.*\barbeiten",
+        "visa": r"visa\b|visum|sponsor|parrain|titre\s+de\s+sejour|aufenthalt|"
+        r"(?:need|require|besoin)\b.*\b(?:work\s+permit|permis\s+de\s+trava)",
+        "relocation": r"relocat|demenag|mobilit|umzug|umziehen|umzuziehen",
+        "driving": r"driv|permis\b(?!\s+de\s+(?:trava|sejour))|fuhrerschein|licen[cs]e\s+b\b",
+        "vehicle": r"vehic|own\s+(?:a\s+)?car|voiture|fahrzeug|eigenes\s+auto",
+        "remote": r"remote|teletrav|home\s*-?office|hybrid|on-?site|presentiel|sur\s+site|vor\s+ort",
+        "travel": r"travel|deplacement|voyag|reise",
+        "start": r"notice\b|preavis|kundigungsfrist|availab|disponib|verfugbar|start|debut|"
+        r"commenc|eintritt|within\b.*\b(?:weeks?|months?)|(?:semaines?|mois)\b|(?:wochen?|monate?n?)\b",
+        "pay": r"salar|salaire|remunera|compensation|gehalt|pretentions",
+        "hours": r"(?:full|part)[\s-]?time|temps\s+(?:plein|partiel)|vollzeit|teilzeit|night|nuit|nacht|"
+        r"weekend|week-end|wochenende|shift|poste\s+en|schicht|overtime|heures\s+sup",
+        "employment": r"currently\s+(?:work|employ)|current\s+(?:job|employer|position)|"
+        r"en\s+poste|poste\s+actuel|derzeit|employed",
+        "education": r"degree|diplom|bachelor|master|licence\b|phd|doctora|promotion|promoviert|"
+        r"studi|student|etudi|abschluss|graduat|ingenieur|engineer",
+        "experience": r"experience|erfahrung",
+        "english": r"english|anglais|englisch", "french": r"french|francais|franzosisch",
+        "german": r"german|allemand|deutsch", "spanish": r"spanish|espagnol|spanisch",
+        "italian": r"italian|italien",
+        "adult": r"18\s+(?:years|ans|jahre)|majeur|volljahrig",
+    }.items()
+}
+_EMPTY_WORDS = {
+    "work", "working", "works", "worked", "job", "jobs", "have", "having", "with", "your", "yours",
+    "company", "position", "role", "this", "that", "would", "could", "able", "need", "needs", "require",
+    "required", "currently", "current", "avez", "vous", "etre", "etes", "pour", "dans", "notre", "nous",
+    "votre", "travail", "travailler", "poste", "entreprise", "haben", "sind", "ihre", "eine", "einen",
+    "unser", "unsere", "arbeit", "arbeiten", "from", "there", "which", "what", "when", "will", "does",
+    "please", "question", "answer", "before", "already", "deja", "france", "germany", "europe",
+    "allemagne", "deutschland", "frankreich", "profile", "application", "years", "year", "annees",
+    "jahre", "permis", "permit", "professional", "professionnelle", "willing", "avoir", "faire", "etait", "sans",
+}
+
+
+def topics(text: str) -> frozenset[str]:
+    """The subjects a question or a fact speaks of; empty when none is known."""
+    text = _normal(text)
+    return frozenset(name for name, words in _TOPICS.items() if words.search(text))
+
+
+def supports(question: str, fact: Fact) -> bool:
+    """Whether a yes/no question and a fact speak of the same thing at all.
+
+    No list of questions that only the owner may answer is complete. This second check does not
+    depend on one: "May we keep your file?" is not answered by "Authorised to work: Yes".
+    """
+    said = fact.meaning if yes_no(fact.value) else f"{fact.meaning} {fact.value}"
+    if topics(question) & topics(said):
+        return True
+
+    def stems(text):
+        return {w[:5] for w in re.findall(r"[^\W\d_]{3,}", _normal(text)) if (
+            len(w) > 3 or w in {"cad", "sql", "ros", "plc", "aws", "sap"}) and w not in _EMPTY_WORDS}
+
+    return bool(stems(question) & stems(said))
+
+
+def yes_no(option: str) -> bool:
+    return bool(re.match(r"\W*(?:yes|no|oui|non|ja|nein)\b", _normal(option)))
+
+
+_IDENTITY = {
+    "first name": r"(?:first|given) name|prenoms?|vorname",
+    "last name": r"(?:last|family) name|surname|nom(?: de famille)?|nachname|familienname",
+    "full name": r"(?:full |complete )?name|nom (?:et prenoms?|complet)|prenoms? et nom|"
+    r"vor-? und nachname|vollstandiger name",
+    "email": r"e-?mail(?: address| ?-?adresse)?|adresse (?:e-?mail|electronique)|courriel|mail",
+    "phone": r"(?:mobile |cell )?(?:tele)?phone(?: number)?|mobile(?: number)?|"
+    r"(?:numero de )?(?:telephone|portable)(?: (?:portable|mobile))?|telefon(?:nummer)?|handynummer",
+    "location": r"(?:current )?(?:city|location)|ville(?: de residence)?|(?:wohn)?ort|stadt",
+    "linkedin url": r"linkedin(?: (?:profile|url|profile url|profil))?|(?:profil|url|lien) linkedin",
+}
+
+
+def plain_identity(question: str, fact: Fact) -> bool:
+    """Name, e-mail and the like in the field that asks for just that: nothing to check anew."""
+    label = re.sub(r"[*:()]|\b(?:required|obligatoire|erforderlich|pflichtfeld)\b", " ", _normal(question))
+    label = re.sub(r"^(?:your|votre|ihre?)\s+", "", " ".join(label.split()))
+    meaning = _normal(fact.meaning)
+    return bool(label) and (
+        label == meaning
+        or bool(re.fullmatch(_IDENTITY.get(meaning, r"(?!)"), label))
     )
 
 
@@ -390,7 +583,7 @@ def build_question(snap, goal, facts, history, skipped, *, clean=lambda v: v):
                     if operation not in element["operations"]:
                         element["operations"].append(operation)
         representative = owner if owner is not None else actions[0]
-        if representative.get("role") != "link" and not ADVANCE_PATTERN.search(
+        if (owner is not None or representative.get("role") != "link") and not ADVANCE_PATTERN.search(
             representative["label"]
         ):
             targets.setdefault("ASK_OWNER", {})[number] = representative
@@ -430,7 +623,7 @@ def build_question(snap, goal, facts, history, skipped, *, clean=lambda v: v):
         {
             "url": snap.get("url", ""),
             "title": snap.get("title", ""),
-            "text": snap.get("text", ""),
+            "text": clean(snap.get("text", ""))[:PAGE_TEXT_CHARS],  # cleaned whole, then cut
             "elements": elements,
             "recent_actions": [
                 {k: h.get(k) for k in ("action", "kind", "text", "page_changed")}
@@ -438,7 +631,6 @@ def build_question(snap, goal, facts, history, skipped, *, clean=lambda v: v):
             ],
         }
     )
-    page["text"] = page["text"][:PAGE_TEXT_CHARS]
     text = (
         _INSTRUCTIONS
         + "\n\nGoal: "

@@ -83,6 +83,8 @@ def _leave_open(dialog):
 _dialogs: WeakKeyDictionary = WeakKeyDictionary()
 _owner_turns: WeakKeyDictionary = WeakKeyDictionary()
 _openers: WeakKeyDictionary = WeakKeyDictionary()
+_owner_dialogs: WeakKeyDictionary = WeakKeyDictionary()  # tabs that showed one on their turn
+DIALOG_OPEN = "Close the open dialog box in the JobPilot tab, then finish the application there."
 
 
 async def _on_dialog(dialog) -> None:
@@ -92,7 +94,10 @@ async def _on_dialog(dialog) -> None:
     """
     page = dialog.page
     tab = _openers.get(page, page)
-    if tab is None or _owner_turns.get(tab):
+    if tab is None:
+        return
+    if _owner_turns.get(tab):
+        _owner_dialogs[tab] = True
         return
     if dialog.message:
         _dialogs.setdefault(tab, []).append(dialog.message[:200])
@@ -111,6 +116,23 @@ def dialog_note(page) -> str:
 def hand_over(page) -> None:
     """The owner uses JobPilot's tab from now on: dialogs such as "Send?" are theirs."""
     _owner_turns[page] = _owner_turns.get(page, 0) + 1
+
+
+async def dialog_left_open(page) -> bool:
+    """Whether a dialog from the owner's turn is still open: every read of the tab would wait.
+
+    It is not closed here, because it can be the owner's own "Send?".
+    """
+    if not _owner_dialogs.get(page) or page.is_closed():
+        return False
+    try:
+        await asyncio.wait_for(page.evaluate("1"), timeout=2)
+    except asyncio.TimeoutError:
+        return True
+    except Exception:  # noqa: BLE001 - a page that navigates does answer
+        pass
+    _owner_dialogs.pop(page, None)
+    return False
 
 
 @contextmanager

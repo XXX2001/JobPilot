@@ -759,14 +759,14 @@ async def test_non_submitting_control_roles_are_allowed_on_form(page, role):
 
 @pytest.mark.parametrize("role", ["checkbox", "switch"])
 async def test_toggle_is_not_clicked_twice(page, role):
-    await page.set_content(f'''<input type="checkbox" role="{role}" aria-label="Consent"
+    await page.set_content(f'''<input type="checkbox" role="{role}" aria-label="Weekend work"
         onclick="window.clicks=(window.clicks||0)+1">''')
     result = await run(
         page,
         ScriptedClient(
             [
-                step("CLICK", "Consent"),
-                step("CLICK", "Consent"),
+                step("CLICK", "Weekend work"),
+                step("CLICK", "Weekend work"),
                 step("DONE"),
             ]
         ),

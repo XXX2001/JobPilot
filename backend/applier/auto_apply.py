@@ -1,4 +1,4 @@
-"""Auto apply strategy — two-tier: Playwright direct (Tier 1) + browser-use fallback (Tier 2)."""
+"""Auto apply with the form driver, or the older two-tier flow when it is off."""
 
 from __future__ import annotations
 
@@ -9,14 +9,17 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from backend.applier._strategy_common import open_own_tab, restricted_tools, run_capped
+from backend.applier import RESULT_FAILED
+from backend.applier._strategy_common import restricted_tools, run_capped
 from backend.applier._strategy_common import (
+    FORM_MODEL_STOPPED,
     PHONE_NUMBER_NOTE,
     build_browser,
     is_multi_step_site,
     site_profile_key,
 )
 from backend.applier.manual_apply import ApplicationResult
+from backend.applier.site_policy import BlockedSite, may_automate, owner_message
 from backend.browser.chrome import AttachBlocked
 from backend.config import settings
 from backend.defaults import (
@@ -54,9 +57,9 @@ except ImportError:
 class AutoApplyStrategy:
     """Full auto-apply.
 
-    Tries Tier 1 (PlaywrightFormFiller — direct Playwright + 1 LLM call) first,
-    but skips Tier 1 for multi-step sites (e.g. LinkedIn Easy Apply).
-    Falls back to Tier 2 (browser-use agent loop) on any Tier 1 exception.
+    Uses the configured form driver without falling back after it stops.
+    Without a form driver, tries Tier 1 (PlaywrightFormFiller) for simple
+    sites, with Tier 2 (browser-use) as the fallback.
     ALWAYS pauses before submitting to emit an ``apply_review`` WS message
     and waits for the user to confirm via ``confirm_submit`` or cancel via
     ``cancel_apply``.
@@ -102,7 +105,7 @@ class AutoApplyStrategy:
         on_browser: Callable[[Any], None] | None = None,
         linkedin_url: str = "",
     ) -> ApplicationResult:
-        """Run fill + review + submit. Tier 1 → Tier 2 fallback.
+        """Run fill + review + submit with the configured driver.
 
         *on_browser* receives this run's live Tier-2 browser (per run, never
         strategy state: concurrent applies must not see each other's handle).
@@ -114,7 +117,14 @@ class AutoApplyStrategy:
                 status="cancelled", method="auto", message="Invalid apply URL"
             )
 
-        if settings.DECISION_MODEL_URL:
+        if not may_automate(apply_url):
+            return ApplicationResult(
+                status=RESULT_FAILED, method="auto", message=owner_message(apply_url)
+            )
+
+        from backend.applier.harness.form_config import form_driver_enabled
+
+        if await form_driver_enabled():
             from backend.applier.engine import ApplicantInfo
             from backend.applier.harness.runner import harness_apply
 
@@ -132,6 +142,10 @@ class AutoApplyStrategy:
             )
             if result is not None:
                 return result
+            return ApplicationResult(
+                status=RESULT_FAILED, method="auto", message=FORM_MODEL_STOPPED,
+                next_action_url=apply_url,
+            )
 
         # ── Tier 1: Playwright direct + single LLM call ─────────────────
         # Skip Tier 1 for multi-step sites (LinkedIn, etc.) — they need
@@ -159,8 +173,8 @@ class AutoApplyStrategy:
                     cancel_event=cancel_event,
                 )
                 return _tier1_result(result)
-            except AttachBlocked as exc:
-                # Another tier would use the same Chrome; only the owner can close the dialog.
+            except (AttachBlocked, BlockedSite) as exc:
+                # Stop here: only the owner can close the dialog or give another link.
                 return ApplicationResult(status="failed", method="auto", message=str(exc))
             except Exception as exc:
                 # Only raised BEFORE the submit click (see _submit_and_verify),
@@ -271,7 +285,7 @@ class AutoApplyStrategy:
             "\nIMPORTANT RULES:\n"
             "- Do NOT click the final Submit/Send/Apply button.\n"
             "- If a field asks for something not in the applicant details, "
-            "use your best judgment or leave it blank.\n"
+            "leave it blank.\n"
             "- If you encounter a CAPTCHA, wait for the user to solve it.\n"
             "- After filling all fields and uploading files, STOP and report "
             "all the fields you filled as a JSON object like: "
@@ -360,11 +374,15 @@ class AutoApplyStrategy:
         else:
             logger.warning("[Tier 2] No saved session at %s — browser will not be logged in", state_path)
 
-        browser = build_browser(browser_kwargs, state_path, apply_url=apply_url)
+        try:
+            browser = build_browser(browser_kwargs, state_path, apply_url=apply_url)
+        except RuntimeError as exc:  # the container has no browser for the agent
+            return ApplicationResult(
+                status=RESULT_FAILED, method="auto", message=str(exc), next_action_url=apply_url
+            )
         if on_browser is not None:
             on_browser(browser)
         try:
-            await open_own_tab(browser, apply_url)
             # Collect file paths the agent is allowed to upload
             file_paths = []
             if cv_pdf and cv_pdf.exists():

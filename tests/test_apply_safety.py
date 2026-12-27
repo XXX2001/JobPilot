@@ -24,6 +24,89 @@ from backend.utils.time import naive_utc_now
 URL = "https://jobs.example.com/apply"
 
 
+@pytest.mark.parametrize("mode", ["auto", "assisted"])
+@pytest.mark.parametrize("configuration", ["endpoint", "confirmed_local"])
+async def test_harness_stop_does_not_start_older_filler(monkeypatch, mode, configuration):
+    from backend.applier import assisted_apply, auto_apply
+    from backend.applier.harness import runner
+    from backend.models.assist import FormModelSetting
+
+    monkeypatch.setattr(settings, "DECISION_MODEL_URL", "https://model.example.com" if configuration == "endpoint" else "")
+    monkeypatch.setattr(settings, "APPLY_TIER1_ENABLED", True)
+    if configuration == "confirmed_local":
+        async with AsyncSessionLocal() as db:
+            db.add(FormModelSetting(
+                mode="local", url="https://model.example.com/v1", model="test-model",
+                confirmed_at=naive_utc_now(),
+            ))
+            await db.commit()
+    module, cls = (
+        (auto_apply, auto_apply.AutoApplyStrategy) if mode == "auto"
+        else (assisted_apply, assisted_apply.AssistedApplyStrategy)
+    )
+    monkeypatch.setattr("backend.llm.factory.make_llm_client", MagicMock(return_value=AsyncMock()))
+    harness, browser, agent, opened = AsyncMock(return_value=None), MagicMock(), MagicMock(), MagicMock()
+    monkeypatch.setattr(runner, "harness_apply", harness)
+    monkeypatch.setattr(module, "build_browser", browser)
+    monkeypatch.setattr(module, "Agent", agent)
+    monkeypatch.setattr("webbrowser.open", opened)
+    strategy = cls()
+    strategy._form_filler = SimpleNamespace(fill_only=AsyncMock(), fill_and_submit=AsyncMock())
+    result = await strategy.apply(apply_url=URL, job_id=1)
+    harness.assert_awaited_once()
+    for call in (browser, agent, opened, strategy._form_filler.fill_only,
+                 strategy._form_filler.fill_and_submit):
+        call.assert_not_called()
+    assert result.status == "failed"
+    assert result.method == mode
+    assert "stopped before anything was sent" in result.message
+    assert "JobPilot log" in result.message
+    assert "older form filler was not tried" in result.message
+    assert "try again" in result.message
+    assert "complete" in result.message
+    assert result.next_action_url == URL
+
+
+@pytest.mark.parametrize("mode", ["auto", "assisted"])
+async def test_container_tells_the_owner_that_the_browser_agent_cannot_run(monkeypatch, mode):
+    from backend.applier import _strategy_common, assisted_apply, auto_apply
+
+    module, cls = (
+        (auto_apply, auto_apply.AutoApplyStrategy) if mode == "auto"
+        else (assisted_apply, assisted_apply.AssistedApplyStrategy)
+    )
+    launched, agent = MagicMock(), MagicMock()
+    monkeypatch.setattr(settings, "APPLY_TIER1_ENABLED", False)
+    monkeypatch.setattr(settings, "JOBPILOT_CHROME_VIEW_URL", "https://view.example.com")
+    monkeypatch.setattr(_strategy_common, "running_endpoint", lambda: {"port": 4242})
+    monkeypatch.setattr(_strategy_common, "_Browser", launched)
+    monkeypatch.setattr(module, "Agent", agent)
+    monkeypatch.setattr(module, "_BROWSER_USE_AVAILABLE", True)
+    monkeypatch.setattr("backend.llm.factory.make_browser_llm", lambda: object())
+    result = await cls().apply(apply_url=URL, job_id=1)
+    assert result.status == "failed" and result.next_action_url == URL
+    assert "cannot use the JobPilot Chrome" in result.message
+    launched.assert_not_called()
+    agent.assert_not_called()
+
+
+def test_no_yes_by_default_instruction():
+    from backend.applier.auto_apply import AutoApplyStrategy
+    from backend.scraping.site_prompts import format_prompt
+
+    prompt = " ".join(format_prompt("linkedin_easy_apply", additional_answers='{"name": "Alex Example"}').split())
+    assert 'answer "Yes" unless' not in prompt
+    assert "most appropriate number" not in prompt
+    assert "closest matching option" not in prompt
+    assert "exactly in meaning" in prompt
+    assert "leave every other question blank" in prompt.lower()
+    assert "status=needs_human" in prompt
+    assert "Alex Example" in prompt
+    strategy = AutoApplyStrategy.__new__(AutoApplyStrategy)
+    task = strategy._build_fill_task(URL, "Alex Example", "alex@example.com", "", "", "", None, None)
+    assert "best judgment" not in task
+
+
 async def _seed_job(matches: int = 1) -> list[int]:
     """One job reachable through *matches* match ids."""
     tag = uuid.uuid4().hex[:8]

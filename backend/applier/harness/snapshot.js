@@ -5,6 +5,15 @@
   const cache = window.__jobpilotHarness ||= {ids:new WeakMap(), nodes:new Map(), next:1};
   cache.touched ||= new WeakSet();
   cache.refused ||= new WeakSet();
+  // Tells whether typing or choosing sent a form: listeners added by a page script cannot be read.
+  cache.submitted ??= 0;
+  cache.watched ||= new WeakSet();
+  const watch = root => {
+    if (cache.watched.has(root)) return;
+    cache.watched.add(root);
+    root.addEventListener('submit',()=>{cache.submitted++;},true);
+  };
+  watch(window);
   const identity = e => {
     if (!cache.ids.has(e)) cache.ids.set(e,cache.next++);
     const id=cache.ids.get(e); cache.nodes.set(id,e); return id;
@@ -14,7 +23,10 @@
     const found=[];
     for (const e of root.querySelectorAll('*')) {
       if (e.matches(selector)) found.push(e);
-      if (e.shadowRoot) found.push(...query(e.shadowRoot,selector));
+      if (e.shadowRoot) {
+        watch(e.shadowRoot);  // A submit event does not leave its shadow root.
+        found.push(...query(e.shadowRoot,selector));
+      }
     }
     return found;
   };
@@ -160,12 +172,27 @@
   // Only inline handlers can be read; addEventListener leaves no trace.
   const sends = handlers => handlers
     .some(handler=>/\b(?:requestSubmit|submit)\s*\(/.test(String(handler||'')));
-  const selectSubmits = e => e.tagName==='SELECT' && sends([e.onchange,e.oninput]) ||
-    e.tagName==='INPUT' && ['radio','checkbox'].includes(e.type) &&
-      sends([e.onchange,e.oninput,e.onclick,e.form?.onchange,e.form?.oninput,e.form?.onclick]);
-  const submits = e => (e.tagName==='INPUT' && ['submit','image'].includes(e.type)) ||
-    (e.tagName==='BUTTON' && e.type==='submit' && !!e.form) ||
-    selectSubmits(e) ||
+  // Input events bubble, so a handler of the form or of any element around the field counts too.
+  const inputSubmits = e => {
+    const events=['change','input','blur','focusout','keyup','keydown','keypress','beforeinput'];
+    if (e.tagName==='INPUT' && ['button','submit','reset','image'].includes(e.type) ||
+        !(['INPUT','TEXTAREA','SELECT'].includes(e.tagName) || e.isContentEditable)) return false;
+    if (['radio','checkbox'].includes(e.type)) events.push('click');
+    for (let p=e; p; p=parent(p))
+      if (sends(events.flatMap(name=>[p['on'+name],p.getAttribute('on'+name)]))) return true;
+    return false;
+  };
+  // A choice built from a button or a link: its click handler can send the form as well.
+  const clickSubmits = e => {
+    if (!['button','link','radio','checkbox','switch','option','menuitemradio'].includes(role(e)))
+      return false;
+    for (let p=e; p; p=parent(p)) if (sends([p.onclick,p.getAttribute('onclick')])) return true;
+    return false;
+  };
+  const submitType = e => (e.tagName==='INPUT' && ['submit','image'].includes(e.type)) ||
+    (e.tagName==='BUTTON' && e.type==='submit' && !!e.form);
+  const submits = e => submitType(e) ||
+    inputSubmits(e) || clickSubmits(e) ||
     (['button','link'].includes(role(e)) &&
       (submitPattern.test(name(e)) || submitPattern.test(e.innerText||'')));
   const formControl = e => e.type==='file' || e.tagName==='IFRAME' || submits(e) ||
@@ -413,9 +440,12 @@
     let box=closest(e,'dialog,[role="dialog"],[role="alertdialog"],[aria-modal="true"]') || parent(e);
     while (box && box!==document.documentElement && !textWithoutControls(box)) box=parent(box);
     if (!box || box===document.documentElement) return {};
-    return {surround:textWithoutControls(box).slice(0,2000),
+    const named=closest(e,'fieldset,[role="group"],dialog,[role="dialog"],[role="alertdialog"]');
+    return {surround:clean((named ? groupName(named).text : '')+' '+textWithoutControls(box)).slice(0,2000),
       surround_fields:allControls.some(c=>box.contains(c) && c.type!=='hidden' &&
-        ['textbox','searchbox','spinbutton','combobox'].includes(role(c)) || c.type==='file' && box.contains(c))};
+        ['textbox','searchbox','spinbutton','combobox'].includes(role(c)) || c.type==='file' && box.contains(c)),
+      surround_links:allControls.filter(c=>box.contains(c) && c!==e && role(c)==='link').slice(0,20)
+        .map(c=>clean(name(c))).join(', ').slice(0,1000)};
   };
   const decorated = e => {
     return pseudo(e,'::before')+[...children(e)].map(n=>n.nodeType===3 ? n.textContent :
@@ -432,6 +462,11 @@
     !!(e.validity && !e.validity.valid && Object.keys(ValidityState.prototype)
       .some(key=>key!=='valid' && key!=='valueMissing' && e.validity[key]));
   const visibleText = e => (e.innerText??e.textContent).trim();
+  // A link that may accept something, or that opens another page and does nothing else.
+  const accepting=/agree|accept|consent|allow|autoris|akzept|zustimm|einverst|^\W*(?:ok|okay|yes|oui|ja)\b/i;
+  const opens = e => e.tagName==='A' && /^https?:/.test(e.href) && !e.hasAttribute('download') &&
+    e.href.split('#')[0]!==location.href.split('#')[0] &&
+    !e.onclick && !e.onmousedown && !e.onmouseup && !e.onpointerdown;
   const placeholder=new RegExp('^(?:(?:please )?(?:select|choose)|(?:veuillez )?(?:s[ée]lectionne|choisi)|'+
     '(?:bitte )?(?:aus)?w[äa]hlen)|^[-–—]+$|(?:\\.\\.\\.|…)$','i');
   const prefilled = e => field(e) && !radioSet(e).some(c=>cache.touched.has(c)) &&
@@ -458,7 +493,8 @@
   for (const e of query(document,selector)) {
     if (e.type==='file') {
       uploads.push({node:identity(e),label:clip(name(e)||e.parentElement?.innerText||e.name||e.id||'File'),
-        name:e.name||'',input_id:e.id||'',accept:e.accept||'',filled:!!e.files?.length});
+        name:e.name||'',input_id:e.id||'',accept:e.accept||'',filled:!!e.files?.length,
+        submits:inputSubmits(e)});
       continue;
     }
     if (!safe(e) || !usable(e) || e.matches(':disabled') || closest(e,'[aria-disabled="true"]')) continue;
@@ -476,10 +512,12 @@
       if (field(e)) covered.push({node:identity(e),label:clip(label),required:needed});
     }
     const base={node:identity(e),role:rname,label:clip(label),full_label,submits:submits(e),
+      submit_type:submitType(e),
       rect:rectOf(target),point,clip:c,required:needed,invalid:invalid(e),prefilled:prefilled(e),
       ...(ctx.text ? {question:clip(ctx.text),full_question:clean(ctx.text)} : {}),
       ...(e.tagName==='TEXTAREA' || e.isContentEditable ? {multiline:true} : {}),
-      ...(rname==='button' ? surround(e) : {})};
+      ...(rname==='button' || rname==='link' && accepting.test(full_label) ? surround(e) : {}),
+      ...(rname==='link' ? {opens_page:opens(e)} : {})};
     if (isChoice) {
       // Every answer to one question shares the group, with or without a question text.
       const head=runHead(e);
@@ -595,5 +633,5 @@
   actions.push({id:'wait',kind:'wait',label:'Wait for the page to update'});
   return {url:location.href,title:document.title,w:innerWidth,h:innerHeight,text,
     scroll:{y:scrollY,height,nested:page_key[7]},actions,uploads,covered,more_options,
-    private:privateRects,marker,page_key,guards,omitted_actions};
+    private:privateRects,marker,page_key,guards,omitted_actions,submitted:cache.submitted};
 })

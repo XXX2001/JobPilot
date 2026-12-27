@@ -21,6 +21,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional
 
+from backend.applier.site_policy import refuse_blocked_site
 from backend.config import settings
 from backend.defaults import (
     MAX_LEN_ADDITIONAL_ANSWERS,
@@ -158,7 +159,7 @@ class PlaywrightFormFiller:
             check_and_handle_captcha,
             site_profile_key,
         )
-        from backend.browser.chrome import new_tab, open_context
+        from backend.browser.chrome import dialog_left_open, new_tab, open_context
 
         site_key = site_profile_key(apply_url)
         profile_dir = Path(settings.jobpilot_data_dir) / "browser_profiles" / site_key
@@ -181,6 +182,7 @@ class PlaywrightFormFiller:
             context, attached = await open_context(pw, profile_dir, launch_args)
             page = await new_tab(context)
             await page.goto(apply_url, wait_until="domcontentloaded", timeout=20_000)
+            refuse_blocked_site(page.url)
 
             # Phase 1: inline CAPTCHA check within this browser (no separate window).
             # T4a: forward the cancel_event so the user can short-circuit a
@@ -273,8 +275,10 @@ class PlaywrightFormFiller:
         finally:
             if context:
                 try:
-                    # Attached: the context is the owner's session. Close our tab only.
-                    await (page.close() if attached else context.close())
+                    # Attached: the context is the owner's session. Close our tab only,
+                    # and not while the owner still has to answer a dialog in it.
+                    if not (attached and await dialog_left_open(page)):
+                        await (page.close() if attached else context.close())
                 except Exception:
                     pass
             try:
@@ -334,7 +338,7 @@ class PlaywrightFormFiller:
         from urllib.parse import urlsplit
 
         from backend.applier.verification import PROBE_JS
-        from backend.browser.chrome import owner_answers
+        from backend.browser.chrome import DIALOG_OPEN, dialog_left_open, owner_answers
         from backend.latex.artifacts import sha256_file
 
         confirm_event = confirm_event or asyncio.Event()
@@ -349,6 +353,10 @@ class PlaywrightFormFiller:
             await self._publish_review(job_id, fields, screenshot_b64, note)
             with owner_answers(page):
                 decided = await self._wait_decision(confirm_event, cancel_event)
+            if await dialog_left_open(page):
+                # It may be the site's own "Send?": nobody can say that nothing was sent.
+                return {"status": "needs_verification", "evidence": DIALOG_OPEN,
+                        "filled_fields": fields, "screenshot_b64": screenshot_b64}
             if not decided:
                 return {"status": "cancelled", "filled_fields": fields, "screenshot_b64": screenshot_b64}
 
@@ -459,6 +467,7 @@ class PlaywrightFormFiller:
             context, attached = await open_context(pw, profile_dir, launch_args)
             page = await new_tab(context)
             await page.goto(apply_url, wait_until="domcontentloaded", timeout=20_000)
+            refuse_blocked_site(page.url)
 
             form_content = await self._form_content(page)
             prompt = self._build_fill_prompt(

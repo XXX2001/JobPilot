@@ -21,15 +21,23 @@ from backend.applier.form_filler import (
     _wait_decision,
 )
 from backend.applier.manual_apply import ApplicationResult, ResultMethod
-from backend.applier.verification import verify_page
-from backend.browser.chrome import owner_answers
+from backend.applier.site_policy import BlockedSite, refuse_blocked_site
+from backend.applier.verification import page_text, verify_page
+from backend.browser.chrome import DIALOG_OPEN, dialog_left_open, owner_answers
 from backend.config import settings
 from backend.latex.artifacts import resolve_base_source, sha256_file
 from backend.llm.factory import make_llm_client
 
 from . import accounts, mailbox
 from .account_flow import AccountFlow, account_page, site_host
-from .agent import HarnessBlocked, build_goal, profile_slots, run_harness
+from .agent import (
+    _MAY_HAVE_SENT,
+    HarnessBlocked,
+    HarnessResult,
+    build_goal,
+    profile_slots,
+    run_harness,
+)
 from .decide import DecisionError, SystemOneClient, classify_page
 from .execute import act
 from .snapshot import StalePage, fresh, observe
@@ -64,6 +72,11 @@ _POSTING_APPLY_LINK = """() => {
         /^https?:/.test(e.href) && e.href.split('#')[0] !== location.href.split('#')[0] &&
         e.getClientRects().length && verb.test(e.innerText.trim()));
     if (!a) return null;
+    // Such a link can send a stored profile at once: it is the owner's.
+    if (/\\b(saved|stored|enregistrée?|gespeichert\\w*)\\s+(profile?|resume|cv|lebenslauf)|\\b(one|1|un)[ -]?cli(ck|c)\\b|\\b(quick|easy) apply\\b|candidature (rapide|simplifiée)/i
+        .test(document.body.innerText)) return null;
+    for (let e = a; e; e = e.parentElement)
+        if (/submit|fetch|send|post\\s*\\(|xmlhttp/i.test(e.getAttribute('onclick') || '')) return null;
     document.querySelectorAll('[data-jobpilot-apply]').forEach(e => e.removeAttribute('data-jobpilot-apply'));
     a.setAttribute('data-jobpilot-apply', '');
     a.removeAttribute('target');  // stay in the harness's tab
@@ -108,6 +121,7 @@ async def _follow_offsite_apply(page) -> None:
             return  # Easy Apply (or nothing to follow): the harness starts on LinkedIn
         logger.info("LinkedIn posting applies offsite; opening %s", urlsplit(target).hostname)
         await page.goto(target, wait_until="domcontentloaded", timeout=20_000)
+        refuse_blocked_site(page.url)
     for _ in range(_MAX_POSTING_HOPS):
         if await page.evaluate(_HAS_APPLICATION_FIELDS) or await account_page(page):
             return  # a form is here
@@ -116,15 +130,25 @@ async def _follow_offsite_apply(page) -> None:
             return
         # Click, not goto: ATS apply buttons often open their sign-in/apply dialog by script
         # (live: SuccessFactors "dialogApplyBtn"; a direct GET bounced to the home page).
-        # The page has no application fields, so a click here cannot send an application.
+        # A script behind the link could still send a stored profile, so from the click on
+        # nobody may say that nothing was sent unless another page or a form follows.
         logger.info("Posting page; opening its apply link %s", urlsplit(href).path)
-        before = page.url
-        await page.locator("[data-jobpilot-apply]").first.click(timeout=5_000)
+        before, text = page.url, await page_text(page)
+        link = page.locator("[data-jobpilot-apply]").first
+        await link.click(timeout=5_000, trial=True)  # Fails here when it cannot be clicked.
+        sent = HarnessResult("ready", None, {}, [], [], [], 0, maybe_sent=True)
+        try:
+            await link.click(timeout=5_000)
+        except Exception as exc:
+            raise HarnessBlocked(_MAY_HAVE_SENT, result=sent) from exc
         try:
             await page.wait_for_load_state("domcontentloaded", timeout=10_000)
         except Exception:  # noqa: BLE001 - a dialog opens without any navigation
             pass
         await page.wait_for_timeout(1500)
+        refuse_blocked_site(page.url)
+        if (await verify_page(page, before_url=before, before_text=text)).outcome == "confirmed":
+            raise HarnessBlocked(_MAY_HAVE_SENT, result=sent)
         if page.url == before:
             return  # a dialog opened in place: the harness takes it from here
 
@@ -390,6 +414,8 @@ async def _review(
                 return RESULT_CANCELLED, "Cancelled by user."
         except RuntimeError as exc:
             return RESULT_CANCELLED, str(exc)
+        if await dialog_left_open(page):
+            return RESULT_AWAITING_USER, DIALOG_OPEN
         patches = (on_get_patches(job_id) if on_get_patches else None) or {}
         if patches:
             failed = []
@@ -493,7 +519,7 @@ async def harness_apply(
     on_get_patches=None,
     on_browser=None,
 ) -> ApplicationResult | None:
-    """None permits fallback only when the attempt is known not to have submitted."""
+    """Always give the owner an outcome: no older form filler runs after this one."""
     from playwright.async_api import async_playwright
 
     from backend.applier.captcha_handler import site_profile_key
@@ -516,6 +542,18 @@ async def harness_apply(
             method=mode,
             next_action_url=account_flow.clean(page.url if page is not None else apply_url),
             message=account_flow.clean(f"Sign-in needed on {host}" + (f": {note}" if note else "")),
+        )
+
+    def dialog_result():
+        # The owner's turn ended with the dialog still open: it may be the site's "Send?".
+        assert page is not None
+        return ApplicationResult(
+            status=RESULT_NEEDS_VERIFICATION if result is None or result.clicked_submit
+            or result.maybe_sent else RESULT_AWAITING_USER,
+            method=mode,
+            next_action_url=account_flow.clean(page.url),
+            evidence="a dialog box was still open in the tab",
+            message=DIALOG_OPEN,
         )
 
     try:
@@ -590,6 +628,7 @@ async def harness_apply(
         context, attached = await open_context(pw, profile_dir, args)
         page = await new_tab(context)
         await page.goto(apply_url, wait_until="domcontentloaded", timeout=20_000)
+        refuse_blocked_site(page.url)
         await _follow_offsite_apply(page)
 
         async def notify(kind, message):
@@ -638,6 +677,9 @@ async def harness_apply(
             notify=notify,
             account_flow=account_flow,
         )
+        if await dialog_left_open(page):
+            keep_open = True
+            return dialog_result()
         if result.login_host:
             keep_open = True
             return signin_result(result.login_host, result.login_note)
@@ -654,6 +696,18 @@ async def harness_apply(
                 method=mode,
                 evidence=evidence,
                 message="Check the site before applying again.",
+            )
+        if result.owner_pressed or (
+            result.clicked_submit or result.maybe_sent
+        ) and result.form_gone:
+            keep_open = True
+            return ApplicationResult(
+                status=RESULT_NEEDS_VERIFICATION,
+                method=mode,
+                evidence="the button was pressed and the page did not change"
+                if result.owner_pressed else "the form is gone after a step that may have sent it",
+                message="Submission cannot be ruled out. Look at the open tab before applying again.",
+                next_action_url=account_flow.clean(page.url),
             )
         if cancel_event is not None and cancel_event.is_set():
             return ApplicationResult(
@@ -698,8 +752,14 @@ async def harness_apply(
         # The other tiers would use the same Chrome; only the owner can close the dialog.
         return ApplicationResult(status=RESULT_FAILED, method=mode, message=str(exc))
     except Exception as exc:
-        partial = getattr(exc, "result", None) or result
-        if (partial is not None and partial.clicked_submit) or (started and partial is None):
+        partial = result = getattr(exc, "result", None) or result
+        if started and page is not None and await dialog_left_open(page):
+            keep_open = True
+            return dialog_result()
+        if (partial is not None and (partial.clicked_submit or partial.maybe_sent)) or (
+            started and partial is None
+        ):
+            keep_open = bool(partial is not None and partial.maybe_sent)  # the owner looks there
             return ApplicationResult(
                 status=RESULT_NEEDS_VERIFICATION,
                 method=mode,
@@ -720,10 +780,17 @@ async def harness_apply(
         if host:
             keep_open = True
             return signin_result(host, getattr(partial, "login_note", ""))
-        logger.warning(
-            "Harness stopped before a possible submit; falling back: %s", account_flow.clean(str(exc))
+        reason = " ".join(account_flow.clean(str(exc)).split())[:300]
+        logger.warning("Harness stopped before a possible submit: %s", reason)
+        keep_open = started  # What is filled stays there for the owner.
+        return ApplicationResult(
+            status=RESULT_FAILED, method=mode, next_action_url=apply_url,
+            message=str(exc) if isinstance(exc, BlockedSite) else (
+                f"The form model stopped before anything was sent: {reason.rstrip('.')}. "
+                + ("The tab stays open. " if started else "")
+                + "Try again or complete the application at the link."
+            ),
         )
-        return None
     finally:
         if client is not None:
             try:

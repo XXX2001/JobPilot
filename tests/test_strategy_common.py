@@ -9,6 +9,7 @@ literal copies.
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -98,6 +99,32 @@ def test_build_browser_no_session(monkeypatch, tmp_path) -> None:
     assert "storage_state" not in captured
     assert "user_data_dir" not in captured
     assert captured["disable_security"] is True
+
+
+@pytest.mark.parametrize("container", [False, True])
+def test_browser_use_never_attaches_to_jobpilot_chrome(monkeypatch, tmp_path, container):
+    browser = Mock()
+    monkeypatch.setattr(_strategy_common, "_Browser", browser)
+    monkeypatch.setattr(_strategy_common, "running_endpoint", lambda: {"port": 4242})
+    monkeypatch.setattr(
+        _strategy_common.settings, "JOBPILOT_CHROME_VIEW_URL",
+        "https://view.example.com" if container else "",
+    )
+    state = tmp_path / "state.json"
+    state.write_text("{}")
+    kwargs = dict(headless=False, args=["--lang=en"], cdp_url="http://localhost:4242")
+    if container:
+        with pytest.raises(RuntimeError, match="cannot use the JobPilot Chrome"):
+            _strategy_common.build_browser(kwargs, state)
+        browser.assert_not_called()
+    else:
+        _strategy_common.build_browser(kwargs, state)
+        passed = browser.call_args.kwargs
+        assert "cdp_url" not in passed
+        assert passed["headless"] is False
+        assert "--lang=en" in passed["args"]
+        assert passed["storage_state"] == state.resolve().as_posix()
+        assert passed["user_data_dir"] is None
 
 
 # ── PHONE_NUMBER_NOTE constant ───────────────────────────────────────────────

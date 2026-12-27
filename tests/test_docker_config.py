@@ -49,8 +49,8 @@ def test_dockerfile_preserves_build_and_runs_sandboxed_as_jobpilot():
     supervisor = (ROOT / "docker/supervisor.py").read_text()
     assert "--no-sandbox" not in supervisor
     assert "--disable-blink-features=AutomationControlled" not in supervisor
-    # The native Chrome command retains its existing flag.
-    assert "--disable-blink-features=AutomationControlled" in (
+    # Native Chrome must also expose its automation signals.
+    assert "--disable-blink-features=AutomationControlled" not in (
         ROOT / "backend/browser/chrome.py"
     ).read_text()
     assert '"--remote-debugging-address=127.0.0.1"' in supervisor

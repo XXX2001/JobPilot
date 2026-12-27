@@ -23,6 +23,13 @@ logger = logging.getLogger(__name__)
 _extract_json_from_text = extract_json_from_text
 
 
+def session_allowed(site: str) -> bool:
+    """LinkedIn and Indeed prohibit automation: their saved sign-in needs the owner's switch."""
+    from backend.browser.chrome import signed_in_site_enabled
+
+    return site not in {"linkedin", "indeed"} or signed_in_site_enabled(site)
+
+
 class AdaptiveScraper:
     """LLM-powered scraper that works on ANY website.
 
@@ -102,7 +109,7 @@ class AdaptiveScraper:
             try:
                 from pathlib import Path
 
-                if site:
+                if site and session_allowed(site):
                     storage_path = (
                         Path(settings.jobpilot_data_dir) / "browser_profiles" / site / "state.json"
                     )
@@ -192,7 +199,7 @@ Do NOT click the apply button. Just extract and return JSON.
         try:
             from pathlib import Path
 
-            if site:
+            if site and session_allowed(site):
                 storage_path = (
                     Path(settings.jobpilot_data_dir) / "browser_profiles" / site / "state.json"
                 )

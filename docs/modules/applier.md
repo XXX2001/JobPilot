@@ -26,7 +26,7 @@ Implements `ManualApplyStrategy`, the zero-automation fallback. It opens the job
 
 ### `form_filler.py`
 
-Implements `PlaywrightFormFiller`, the Tier 1 browser automation engine. It launches a persistent Chromium context (with saved cookies/auth per domain), optionally applies `playwright-stealth` patches, navigates to the apply URL, runs an inline CAPTCHA check, extracts and compresses the page HTML to a form-focused skeleton (`_clean_form_html`), builds a structured prompt (`_build_fill_prompt`), calls the LLM once to get a JSON field mapping, then fills each field via `page.fill` and handles file uploads via `page.set_input_files`. For `fill_and_submit` it then broadcasts the review event, waits for confirmation, and clicks the submit selector returned by the LLM. For `fill_only` it sets `context = None` in the finally block to intentionally leave the browser open.
+Implements `PlaywrightFormFiller`, the Tier 1 browser automation engine. It launches a persistent Chromium context (with saved cookies/auth per domain), navigates to the apply URL, runs an inline CAPTCHA check, extracts and compresses the page HTML to a form-focused skeleton (`_clean_form_html`), builds a structured prompt (`_build_fill_prompt`), calls the LLM once to get a JSON field mapping, then fills each field via `page.fill` and handles file uploads via `page.set_input_files`. For `fill_and_submit` it then broadcasts the review event, waits for confirmation, and clicks the submit selector returned by the LLM. For `fill_only` it sets `context = None` in the finally block to intentionally leave the browser open.
 
 ### `captcha_handler.py`
 
@@ -442,7 +442,7 @@ ApplicationEngine._dispatch(mode, ...)
   │               │
   │               ├─ [APPLY_TIER1_ENABLED=True] PlaywrightFormFiller.fill_and_submit(...)
   │               │     1. launch_persistent_context (per-domain profile dir)
-  │               │     2. playwright-stealth (optional)
+  │               │     2. new_tab()
   │               │     3. page.goto(apply_url)
   │               │     4. check_and_handle_captcha()
   │               │          └─ if blocked: broadcast CaptchaDetected WS, poll until clear,

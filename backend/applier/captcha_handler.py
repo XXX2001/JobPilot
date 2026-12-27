@@ -18,13 +18,6 @@ from backend.config import settings as _settings  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-try:
-    from playwright_stealth import stealth_async  # type: ignore
-
-    _STEALTH_AVAILABLE = True
-except ImportError:
-    _STEALTH_AVAILABLE = False
-    stealth_async = None  # type: ignore
 SESSIONS_DIR = Path(_settings.jobpilot_data_dir) / "browser_sessions"
 PROFILES_DIR = Path(_settings.jobpilot_data_dir) / "browser_profiles"
 
@@ -275,7 +268,10 @@ async def check_and_handle_captcha(
     long captcha wait without first solving it.
     """
     if await detect_any_block(page):
-        return await wait_for_captcha_resolution(
-            page, job_id=job_id, cancel_event=cancel_event
-        )
+        from backend.browser.chrome import owner_answers
+
+        with owner_answers(page):
+            return await wait_for_captcha_resolution(
+                page, job_id=job_id, cancel_event=cancel_event
+            )
     return False

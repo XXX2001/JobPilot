@@ -87,7 +87,7 @@ Both Tier-2 strategies are **provider-agnostic** — they get their LLM via the 
 
 Direct Playwright DOM manipulation plus a **single** LLM call. Tried first, but **skipped for multi-step sites** like LinkedIn (`is_multi_step_site`, `_strategy_common.py:41`) and only when `settings.APPLY_TIER1_ENABLED`. Pipeline in `fill_and_submit` (`form_filler.py:63`):
 
-1. Launch a persistent Chromium context under `data/browser_profiles/{site_profile_key}/` (reuses saved cookies/auth), applying `playwright_stealth` if available.
+1. Launch a persistent Chromium context under `data/browser_profiles/{site_profile_key}/` (reuses saved cookies/auth), or attach to the JobPilot Chrome when it runs. Nothing hides that the browser is automated. A dialog box raised in JobPilot's tab is refused and its text reported; once you have the tab, dialogs are yours to answer.
 2. Inline CAPTCHA check via `check_and_handle_captcha` (passing the `cancel_event` so the user can bail out of a captcha wait).
 3. `_clean_form_html` (`form_filler.py:395`) strips the page to a ~15 KB form skeleton.
 4. `_build_fill_prompt` (`form_filler.py:446`) → one `llm.generate_text` call → `_parse_llm_response` (`form_filler.py:504`) returns `{fields, file_inputs, submit_selector}`.

@@ -4,13 +4,25 @@ ensure_chrome_running(data_dir) -> {"port", "ws", "pid"}, idempotent
 close_chrome(ws): graceful CDP Browser.close, flushes cookies
 """
 
+from __future__ import annotations
+
+import asyncio
 import json
+import logging
 import os
 import shutil
 import subprocess
 import time
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
+from weakref import WeakKeyDictionary
+
+if TYPE_CHECKING:
+    from playwright.async_api import Browser, Page
+
+logger = logging.getLogger(__name__)
 
 CONTAINER_CHROME_UNAVAILABLE = (
     "The JobPilot Chrome in the container is not answering. "
@@ -23,11 +35,127 @@ FLAGS = [
     "--remote-debugging-port={port}",  # 0 = Chrome picks a free port, written to DevToolsActivePort
     "--no-first-run",
     "--no-default-browser-check",
-    # Without this, genuine Chrome reports navigator.webdriver=true when a debug port is open
-    # (measured, t1). Cost: a dismissible "unsupported command-line flag" infobar that
-    # pages cannot see.
-    "--disable-blink-features=AutomationControlled",
 ]
+
+
+class AttachBlocked(RuntimeError):
+    """The JobPilot Chrome is running but did not answer, usually because of an open dialog."""
+
+    def __init__(self, message: str = (
+        "Chrome did not answer. Close the open dialog box in the JobPilot Chrome, then try again."
+    )):
+        super().__init__(message)
+
+
+async def attach(pw, endpoint: str, *, timeout_s: float = 10) -> Browser:
+    """Attach without changing the owner's downloads or answering their dialogs.
+
+    Playwright offers no way to listen before it is connected, so a dialog that opens
+    during the fraction of a second of the attach itself can still be dismissed.
+    """
+    from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+
+    connection = asyncio.create_task(
+        pw.chromium.connect_over_cdp(endpoint, timeout=timeout_s * 1000, no_defaults=True)
+    )
+    try:
+        # An open dialog can also stall past Playwright's own connection timeout.
+        browser = await asyncio.wait_for(connection, timeout=timeout_s + 2)
+    except PlaywrightTimeoutError as exc:
+        raise AttachBlocked() from exc
+    except asyncio.TimeoutError as exc:
+        # Only our deadline cancels the task; other connection errors must propagate.
+        if not connection.cancelled():
+            raise
+        raise AttachBlocked() from exc
+
+    for context in browser.contexts:
+        context.on("dialog", _leave_open)
+    return browser
+
+
+def _leave_open(dialog):
+    """Having a listener prevents Playwright from dismissing the owner's dialog."""
+
+
+# JobPilot's own tabs: what their dialogs said, whose turn it is (above 0: the owner's), and
+# the tab that opened a popup, which follows the same turn.
+_dialogs: WeakKeyDictionary = WeakKeyDictionary()
+_owner_turns: WeakKeyDictionary = WeakKeyDictionary()
+_openers: WeakKeyDictionary = WeakKeyDictionary()
+
+
+async def _on_dialog(dialog) -> None:
+    """Refuse a dialog while JobPilot drives the tab: left open, it freezes the tab.
+
+    "Leave this page?" is accepted, or JobPilot could not move on.
+    """
+    page = dialog.page
+    tab = _openers.get(page, page)
+    if tab is None or _owner_turns.get(tab):
+        return
+    if dialog.message:
+        _dialogs.setdefault(tab, []).append(dialog.message[:200])
+    try:
+        await (dialog.accept() if dialog.type == "beforeunload" else dialog.dismiss())
+    except Exception as exc:  # noqa: BLE001 - the tab or the dialog is already gone
+        logger.debug("Could not close a page dialog: %s", exc)
+
+
+def dialog_note(page) -> str:
+    """What the page said in dialogs that JobPilot closed; empty when there were none."""
+    messages = list(dict.fromkeys(_dialogs.get(page, ())))
+    return f"The page showed: {'; '.join(messages)}." if messages else ""
+
+
+def hand_over(page) -> None:
+    """The owner uses JobPilot's tab from now on: dialogs such as "Send?" are theirs."""
+    _owner_turns[page] = _owner_turns.get(page, 0) + 1
+
+
+@contextmanager
+def owner_answers(page):
+    """The same as hand_over(), for the time that JobPilot waits for the owner."""
+    hand_over(page)
+    try:
+        yield
+    finally:
+        _owner_turns[page] -= 1
+
+
+async def new_tab(context) -> Page:
+    """Open JobPilot's own tab, usable while its window is covered or minimised.
+
+    attach() leaves Chrome's defaults alone, so a hidden tab draws no frames and a click
+    in it times out. Focus emulation is switched on for this tab only, never the owner's.
+    The same holds for a tab that a page opened from it. Dialogs there are closed at once,
+    because nobody else would: see dialog_note(), owner_answers() and hand_over().
+    """
+    page = await context.new_page()
+    await _drive(page)
+    return page
+
+
+async def _drive(page) -> None:
+    async def drive_popup(popup):
+        _openers[popup] = _openers.get(page, page)
+        await _drive(popup)
+
+    page.on("dialog", _on_dialog)
+    page.on("popup", drive_popup)
+    context = page.context
+    try:
+        session = await context.new_cdp_session(page)
+        await session.send("Emulation.setFocusEmulationEnabled", {"enabled": True})
+    except Exception as exc:  # noqa: BLE001 - the tab still works while it is visible
+        logger.warning("The JobPilot tab must stay visible: %s", exc)
+
+
+def signed_in_site_enabled(site: str) -> bool:
+    """True when the owner switched on JobPilot's use of *site* in their own session."""
+    from backend.config import settings
+
+    return site in (getattr(settings, "SIGNED_IN_SITES", ()) or ())
 
 
 def _probe(port: int) -> dict | None:
@@ -182,7 +310,7 @@ async def open_context(pw, profile_dir: Path, args: list[str]):
 
     endpoint = running_endpoint()
     if endpoint is not None:
-        browser = await pw.chromium.connect_over_cdp(f"http://127.0.0.1:{endpoint['port']}")
+        browser = await attach(pw, f"http://127.0.0.1:{endpoint['port']}")
         return browser.contexts[0], True
     if settings.JOBPILOT_CHROME_VIEW_URL:
         raise RuntimeError(CONTAINER_CHROME_UNAVAILABLE)

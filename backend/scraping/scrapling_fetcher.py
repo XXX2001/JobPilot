@@ -1,4 +1,6 @@
-"""Tier 1 scraper: Scrapling HTTP fetch + single LLM call.
+"""Tier 1 scraper: logged-out plain HTTP fetch + single LLM call.
+
+Site refusals are reported to the caller without another fetch attempt.
 
 For known job boards (LinkedIn, Indeed, Google Jobs, WTTJ, Glassdoor) the page
 structure is predictable — we fetch the HTML, clean it down to essential content,
@@ -12,11 +14,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlsplit
 
-from backend.config import settings
 from backend.defaults import MAX_SCRAPLING_CONTENT_CHARS
 from backend.models.schemas import RawJob
 from backend.scraping.json_utils import extract_json_from_text, parse_jobs_from_json
@@ -32,14 +32,37 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Sites where we use StealthyFetcher (Patchright-based, handles anti-bot / auth cookies)
-_STEALTHY_SITES = {"linkedin", "indeed", "glassdoor", "google_jobs"}
-
 _MAX_CONTENT_CHARS = MAX_SCRAPLING_CONTENT_CHARS
 
 
+class SiteBlocked(RuntimeError):
+    """The site refused a plain request; the caller must record the refusal."""
+
+
+# The whole title or its first part: "Security Check Officer" is a job, not a challenge.
+_CHALLENGE_TITLE = re.compile(
+    r"(?:just a moment|attention required|access denied|security check|unusual traffic"
+    r"|are you a robot)[\s.!?]*(?:$|[-|:–])",
+    re.IGNORECASE,
+)
+
+
+def _is_refusal(status: int, url: str, html: str) -> bool:
+    """Recognise refusal pages without treating ordinary body text as a challenge."""
+    if status in (401, 403, 429, 999):
+        return True
+    if urlsplit(url).path.split("/")[1:2] in (["sorry"], ["authwall"], ["checkpoint"]):
+        return True
+    title = re.search(r"<title\b[^>]*>(.*?)</title\s*>", html, re.IGNORECASE | re.DOTALL)
+    if title and _CHALLENGE_TITLE.match(title.group(1).strip()):
+        return True
+    return "/httpservice/retry/enablejs" in html and not re.search(
+        r"\bid\s*=\s*['\"](?:search|rso)['\"]", html, re.IGNORECASE
+    )
+
+
 class ScraplingFetcher:
-    """Tier 1 scraper: HTTP fetch via Scrapling + single LLM extraction call.
+    """Tier 1 scraper: plain logged-out HTTP fetch + single LLM extraction call.
 
     Reduces ~20 LLM API calls per site/keyword to 1, and cuts wall-clock
     time from 60-180 s to ~10-30 s per site/keyword pair.
@@ -71,10 +94,10 @@ class ScraplingFetcher:
         wanting more than one page's worth should drive the page loop
         themselves and merge the results — this method does not crawl.
 
-        Returns an empty list on any failure (caller should fall back to Tier 2).
+        Raises SiteBlocked on a refusal so the caller can record source health.
+        Other fetch or extraction failures return an empty list.
         """
         site = site or ""
-        fetcher_type = "StealthyFetcher" if site in _STEALTHY_SITES else "Fetcher"
 
         # Build a keyword-aware search URL instead of just fetching the base URL
         search_url = self._build_search_url(
@@ -83,12 +106,14 @@ class ScraplingFetcher:
             max_age_days=max_age_days, page=page,
         )
         logger.info(
-            "[Tier 1] START scrape — site=%s search_url=%s keywords=%r fetcher=%s headless=%s",
-            site, search_url, keywords, fetcher_type, settings.jobpilot_scraper_headless,
+            "[Tier 1] START scrape — site=%s search_url=%s keywords=%r fetcher=Fetcher",
+            site, search_url, keywords,
         )
 
         try:
             html = await self.fetch_page(search_url, site=site)
+        except SiteBlocked:
+            raise
         except Exception as exc:
             logger.warning("[Tier 1] fetch_page FAILED — site=%s url=%s error=%s", site, search_url, exc)
             return []
@@ -130,71 +155,20 @@ class ScraplingFetcher:
         self,
         url: str,
         site: str = "",
-        storage_state: str | None = None,
     ) -> str:
-        """Fetch a page's HTML using Scrapling (async wrapper around sync API).
-
-        Uses StealthyFetcher for anti-bot sites, plain Fetcher otherwise.
-        Reuses existing Playwright storage state when available.
-        Respects JOBPILOT_SCRAPER_HEADLESS for browser visibility.
-        """
-        # Resolve storage state path if not explicitly provided
-        if storage_state is None and site:
-            state_path = Path(settings.jobpilot_data_dir) / "browser_profiles" / site / "state.json"
-            if state_path.exists():
-                storage_state = str(state_path)
-                logger.info("[Tier 1] using storage state: %s", storage_state)
-            else:
-                logger.debug("[Tier 1] no storage state found for site=%s", site)
-
-        use_stealthy = site in _STEALTHY_SITES
-        headless = settings.jobpilot_scraper_headless
-
-        logger.info(
-            "[Tier 1] fetch_page — url=%s fetcher=%s headless=%s storage_state=%s",
-            url, "StealthyFetcher" if use_stealthy else "Fetcher",
-            headless, storage_state or "none",
-        )
-
-        # Load cookies from Playwright storage_state JSON if available
-        cookies: list | None = None
-        if storage_state:
-            try:
-                import json as _json
-                with open(storage_state) as f:
-                    state = _json.load(f)
-                raw_cookies = state.get("cookies") or []
-                # Scrapling/Patchright rejects partitionKey as an object (newer
-                # Playwright versions store it as {hasCrossSiteAncestor, topLevelSite}).
-                # Remove the key entirely when it's not a plain string.
-                cookies = []
-                for c in raw_cookies:
-                    c = dict(c)
-                    pk = c.get("partitionKey")
-                    if pk is not None and not isinstance(pk, str):
-                        del c["partitionKey"]
-                    cookies.append(c)
-                logger.info("[Tier 1] loaded %d cookies from storage state", len(cookies))
-            except Exception as exc:
-                logger.warning("[Tier 1] could not load storage state cookies: %s", exc)
-
+        """Fetch logged-out HTML once; raise SiteBlocked if the site refuses it."""
         def _fetch_sync() -> str:
-            try:
-                if use_stealthy:
-                    from scrapling.fetchers import StealthyFetcher  # type: ignore
-                    kwargs: dict = {"headless": headless}
-                    if cookies:
-                        kwargs["cookies"] = cookies
-                    page = StealthyFetcher.fetch(url, **kwargs)
-                else:
-                    from scrapling.fetchers import Fetcher  # type: ignore
-                    page = Fetcher.get(url)
-                html = page.html_content or ""
-                logger.info("[Tier 1] _fetch_sync OK — %d bytes from %s", len(html), url)
-                return html
-            except Exception as exc:
-                logger.warning("[Tier 1] _fetch_sync error — url=%s: %s", url, exc)
-                raise
+            from scrapling.fetchers import Fetcher  # type: ignore
+
+            # No forged Google referer (scrapling's default headers) and no repeated attempt.
+            # The request still carries scrapling's usual Chrome signature.
+            page = Fetcher.get(url, stealthy_headers=False, retries=1)
+            html = page.html_content or ""
+            if _is_refusal(page.status, page.url, html):
+                host = urlsplit(page.url).hostname or urlsplit(url).hostname or "Site"
+                raise SiteBlocked(f"{host} refused the plain request (HTTP {page.status})")
+            logger.info("[Tier 1] _fetch_sync OK — %d bytes from %s", len(html), url)
+            return html
 
         return await asyncio.get_running_loop().run_in_executor(None, _fetch_sync)
 
@@ -414,4 +388,4 @@ class ScraplingFetcher:
         return parse_jobs_from_json(parsed, source_url=source_url, source_name="scrapling")
 
 
-__all__ = ["ScraplingFetcher"]
+__all__ = ["ScraplingFetcher", "SiteBlocked"]

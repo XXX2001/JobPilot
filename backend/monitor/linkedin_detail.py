@@ -3,7 +3,7 @@
 The guest search gives cards without a description. A card that matched is opened
 once, the way the owner would, to read the description and how to apply. Only matched
 jobs are opened, a few per poll, paced; nothing is opened when the Chrome is not
-running or not logged in.
+running, not logged in, or LinkedIn has not been enabled by the owner.
 """
 
 from __future__ import annotations
@@ -15,7 +15,13 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
-from backend.browser.chrome import running_endpoint
+from backend.browser.chrome import (
+    AttachBlocked,
+    attach,
+    new_tab,
+    running_endpoint,
+    signed_in_site_enabled,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +76,8 @@ def parse(main_text: str) -> Detail:
 
 async def read_jobs(urls: list[str], *, today: date | None = None) -> dict[str, Detail]:
     """Open each URL in a tab of the running JobPilot Chrome. {} when it is not usable."""
+    if not signed_in_site_enabled("linkedin"):
+        return {}
     endpoint = running_endpoint()
     today = today or date.today()
     budget = min(MAX_PER_POLL, MAX_PER_DAY - _opened.get(today, 0))
@@ -79,7 +87,11 @@ async def read_jobs(urls: list[str], *, today: date | None = None) -> dict[str, 
 
     found: dict[str, Detail] = {}
     async with async_playwright() as p:
-        browser = await p.chromium.connect_over_cdp(f"http://127.0.0.1:{endpoint['port']}")
+        try:
+            browser = await attach(p, f"http://127.0.0.1:{endpoint['port']}")
+        except AttachBlocked as exc:
+            logger.warning("LinkedIn reader could not attach: %s", exc)
+            return {}
         context = browser.contexts[0]
         cookies = await context.cookies("https://www.linkedin.com")
         if not any(c["name"] == "li_at" for c in cookies):
@@ -88,7 +100,7 @@ async def read_jobs(urls: list[str], *, today: date | None = None) -> dict[str, 
         for n, url in enumerate(urls[:budget]):
             if n:
                 await asyncio.sleep(_rng.uniform(*GAP_S))
-            page = await context.new_page()
+            page = await new_tab(context)
             try:
                 await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
                 _opened[today] = _opened.get(today, 0) + 1

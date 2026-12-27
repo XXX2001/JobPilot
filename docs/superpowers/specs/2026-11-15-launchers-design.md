@@ -55,7 +55,7 @@ launch command, with Docker as an option.
   `~/.claude` and `~/.codex` read-only and an image stage with the Claude Code and Codex
   CLIs; the entrypoint copies the credentials into the container user's home so the CLIs
   can write their own state. Documented: the container then holds those logins' powers.
-- `DECISION_MODEL_URL` works unchanged (e.g. OpenJev on mouad-ba over Tailscale).
+- `DECISION_MODEL_URL` works unchanged (e.g. OpenJev on your local server).
 
 ## Not doing
 

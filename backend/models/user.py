@@ -66,6 +66,7 @@ class SearchSettings(Base):
     max_job_age_days: Mapped[Optional[int]] = mapped_column(
         Integer, nullable=True, default=None
     )
+    criteria: Mapped[Optional[dict]] = mapped_column(JSON(none_as_null=True), nullable=True)
 
 
 class SiteCredential(Base):

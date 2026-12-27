@@ -122,10 +122,12 @@ async def lifespan(app: FastAPI):
     # Reservations left ``pending`` by a crash/restart: nothing is running them
     # any more. Fatal on failure — serving with them unresolved would let a
     # possibly-submitted job be applied to again.
+    from backend.applier.prepare import mark_interrupted
     from backend.applier.recorder import sweep_stale_pending
 
     async with database.AsyncSessionLocal() as session:
         await sweep_stale_pending(session)
+        await mark_interrupted(session)
 
     # ── Validate provider configuration (fail-fast, provider-aware) ───────
     # Only the credentials the *chosen* providers need are required, so a
@@ -297,6 +299,7 @@ async def lifespan(app: FastAPI):
         scheduler.add_job(_run_gmail_poll, "interval", minutes=interval, id="gmail_poll")
         if settings.MONITOR_ENABLED:
             from backend.monitor.poller import monitor_tick
+            from backend.monitor.shortlist import shortlist_tick
 
             tick = max(1, int(settings.MONITOR_TICK_SECONDS))
             scheduler.add_job(
@@ -307,7 +310,25 @@ async def lifespan(app: FastAPI):
                 max_instances=1,
                 coalesce=True,
             )
+            scheduler.add_job(
+                shortlist_tick,
+                "interval",
+                seconds=max(1, int(settings.SHORTLIST_TICK_SECONDS)),
+                id="shortlist_tick",
+                max_instances=1,
+                coalesce=True,
+            )
             logger.info("Discovery monitor ticking every %d second(s)", tick)
+        from backend.applier.prepare import prepare_tick
+
+        scheduler.add_job(
+            prepare_tick,
+            "interval",
+            seconds=max(1, int(settings.PREPARE_TICK_SECONDS)),
+            id="prepare_tick",
+            max_instances=1,
+            coalesce=True,
+        )
         scheduler.start()
         app.state.scheduler = scheduler
         logger.info("Gmail poller scheduled every %d minute(s)", interval)
@@ -376,12 +397,20 @@ try:
     import backend.api.monitor as monitor  # type: ignore
     import backend.api.queue as queue  # type: ignore
     import backend.api.settings as api_settings  # type: ignore
+    import backend.api.shortlist as shortlist
+    import backend.api.answers as answers
+    import backend.api.form_model as form_model
+    import backend.api.prepare as prepare
     import backend.api.today as today  # type: ignore
     import backend.api.ws as ws  # type: ignore
 
     app.include_router(jobs.router)
     app.include_router(queue.router)
     app.include_router(today.router)
+    app.include_router(shortlist.router)
+    app.include_router(answers.router)
+    app.include_router(form_model.router)
+    app.include_router(prepare.router)
     # Export router first so /export is not shadowed by /{id} on applications router
     app.include_router(applications_export.router)
     app.include_router(applications.router)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import tempfile
 
+import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
@@ -95,3 +96,241 @@ def test_w06_marks_existing_applied_rows_legacy_unknown(tmp_path):
     eng.dispose()
     assert rows == {1: "legacy_unknown", 2: None}
     assert str(applied_at).startswith("2026-01-02")
+
+
+def test_n01_preserves_filled_a01_upgrade_and_downgrade(tmp_path):
+    """Adding shortlist columns never copies parent tables or loses their children."""
+    from datetime import date, datetime
+
+    from sqlalchemy import MetaData, inspect, text
+    from sqlalchemy.exc import IntegrityError
+
+    db = tmp_path / "foundation.db"
+    cfg = _alembic_config(f"sqlite+aiosqlite:///{db}")
+    command.upgrade(cfg, "a01_job_site_accounts")
+    eng = create_engine(f"sqlite:///{db}")
+    metadata = MetaData()
+    metadata.reflect(eng)
+    now = datetime(2026, 12, 26, 10, 30)
+    rows = {
+        "job_sources": dict(
+            id=1,
+            name="example-board",
+            type="api",
+            url="https://example.com",
+            config={"region": "test"},
+            prompt_template="Find lab jobs",
+            enabled=True,
+            last_scraped_at=now,
+            created_at=now,
+            poll_interval_s=300,
+            next_poll_at=now,
+            etag="test-tag",
+            fail_count=2,
+            last_error="test failure",
+            window_hours=24,
+            first_polled_at=now,
+        ),
+        "jobs": dict(
+            id=1,
+            source_id=1,
+            external_id="test-job-1",
+            title="Lab engineer",
+            company="Example Labs",
+            location="Example City",
+            country="FR",
+            salary_text="40000-50000",
+            salary_min=40000,
+            salary_max=50000,
+            description="Maintain lab equipment",
+            requirements={"skills": ["testing"]},
+            benefits={"leave": 30},
+            url="https://example.com/job",
+            apply_url="https://example.com/apply",
+            apply_method="assisted",
+            posted_at=now,
+            scraped_at=now,
+            dedup_hash="filled-a01-job",
+            raw_data={"active": True},
+            first_seen_at=now,
+            last_seen_at=now,
+        ),
+        "job_matches": dict(
+            id=1,
+            job_id=1,
+            score=82.5,
+            keyword_hits={"lab": 2},
+            score_basis="test-basis",
+            provisional=True,
+            location_unverified=True,
+            status="selected",
+            batch_date=date(2026, 12, 26),
+            matched_at=now,
+            gap_severity=0.2,
+            ats_score=85.0,
+            fit_assessment_json={"fit": "good"},
+        ),
+        "applications": dict(
+            id=1,
+            job_match_id=1,
+            method="assisted",
+            status="applied",
+            applied_at=now,
+            quota_reserved_at=now,
+            notes="Reviewed by Alex Example",
+            confirmation_source="user",
+            confirmation_evidence="Owner confirmed",
+            error_log="Earlier attempt stopped",
+            created_at=now,
+            last_correspondence_at=now,
+        ),
+        "application_events": dict(
+            id=1,
+            application_id=1,
+            event_type="applied",
+            details="Owner confirmed sending",
+            event_date=now,
+        ),
+        "tailored_documents": dict(
+            id=1,
+            job_match_id=1,
+            doc_type="cv",
+            tex_path="cvs/test.tex",
+            pdf_path="cvs/test.pdf",
+            pdf_sha256="a" * 64,
+            diff_json={"edits": 1},
+            llm_prompt="Tailor this CV",
+            llm_response="Updated CV",
+            created_at=now,
+        ),
+        "search_settings": dict(
+            id=1,
+            keywords={"include": ["lab"]},
+            excluded_keywords=["sales"],
+            locations=["Example City"],
+            salary_min=40000,
+            experience_min=1,
+            experience_max=5,
+            remote_only=False,
+            job_types=["permanent"],
+            languages=["en"],
+            excluded_companies=["Example Agency"],
+            daily_limit=4,
+            min_match_score=55.0,
+            countries=["FR"],
+            cv_modification_sensitivity="balanced",
+            cv_tailoring_enabled=True,
+            max_results_per_source=15,
+            max_job_age_days=7,
+        ),
+    }
+    with eng.begin() as conn:
+        conn.execute(text("PRAGMA foreign_keys=ON"))
+        for table, values in rows.items():
+            conn.execute(metadata.tables[table].insert().values(**values))
+        original = {
+            table: [dict(row) for row in conn.execute(text(f"SELECT * FROM {table}")).mappings()]
+            for table in rows
+        }
+        indexes = conn.execute(
+            text(
+                "SELECT name, sql FROM sqlite_master WHERE type='index' AND tbl_name='job_matches' ORDER BY name"
+            )
+        ).all()
+        roots = conn.execute(
+            text(
+                "SELECT name, rootpage FROM sqlite_master WHERE name IN ('job_matches', 'search_settings') ORDER BY name"
+            )
+        ).all()
+
+    new_columns = {
+        "job_matches": {
+            "triage",
+            "triage_reason",
+            "triage_quote",
+            "triage_missing",
+            "triage_model",
+            "triaged_at",
+            "criteria_hash",
+            "owner_label",
+        },
+        "search_settings": {"criteria"},
+    }
+    for revision in ("head", "a01_job_site_accounts"):
+        if revision == "head":
+            command.upgrade(cfg, revision)
+        else:
+            command.downgrade(cfg, revision)
+        with eng.connect() as conn:
+            for table, old_rows in original.items():
+                current = [
+                    dict(row) for row in conn.execute(text(f"SELECT * FROM {table}")).mappings()
+                ]
+                assert len(current) == len(old_rows)
+                for old, new in zip(old_rows, current):
+                    assert {key: new[key] for key in old} == old
+                    added = new_columns.get(table, set()) if revision == "head" else set()
+                    assert set(new) - set(old) == added
+                    assert all(new[key] is None for key in added)
+            assert (
+                conn.execute(
+                    text(
+                        "SELECT name, sql FROM sqlite_master WHERE type='index' AND tbl_name='job_matches' ORDER BY name"
+                    )
+                ).all()
+                == indexes
+            )
+            assert (
+                conn.execute(
+                    text(
+                        "SELECT name, rootpage FROM sqlite_master WHERE name IN ('job_matches', 'search_settings') ORDER BY name"
+                    )
+                ).all()
+                == roots
+            )
+            with pytest.raises(IntegrityError, match="ck_job_matches_status"):
+                conn.execute(text("UPDATE job_matches SET status='bad' WHERE id=1"))
+            conn.rollback()
+            with pytest.raises(IntegrityError, match="job_matches.job_id, job_matches.batch_date"):
+                conn.execute(
+                    text(
+                        "INSERT INTO job_matches (job_id, score, status, batch_date, matched_at) "
+                        "SELECT job_id, score, status, batch_date, matched_at FROM job_matches WHERE id=1"
+                    )
+                )
+            conn.rollback()
+            assert conn.execute(text("PRAGMA foreign_key_check")).all() == []
+            new_tables = {
+                "stored_answers",
+                "answer_wordings",
+                "open_questions",
+                "prepare_requests",
+                "form_model_settings",
+            }
+            assert (new_tables & set(inspect(conn).get_table_names())) == (
+                new_tables if revision == "head" else set()
+            )
+    eng.dispose()
+
+
+@pytest.mark.parametrize("stop_at", ["owner_label", "criteria", "answer_wordings",
+                                     "uq_prepare_requests_active_match", "form_model_settings"])
+def test_n01_resumes_after_an_interrupted_upgrade(tmp_path, monkeypatch, stop_at):
+    import sqlalchemy as sa
+
+    path = tmp_path / "interrupted.db"
+    cfg = _alembic_config(f"sqlite+aiosqlite:///{path}")
+    command.upgrade(cfg, "a01_job_site_accounts")
+
+    def interrupt(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith(("ALTER", "CREATE")) and stop_at in statement:
+            raise RuntimeError("power loss")
+
+    sa.event.listen(sa.engine.Engine, "before_cursor_execute", interrupt)
+    try:
+        with pytest.raises(RuntimeError, match="power loss"):
+            command.upgrade(cfg, "head")
+    finally:
+        sa.event.remove(sa.engine.Engine, "before_cursor_execute", interrupt)
+    command.upgrade(cfg, "head")
+    command.check(cfg)

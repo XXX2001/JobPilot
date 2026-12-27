@@ -1,10 +1,12 @@
 import shutil
 import sys
 from pathlib import Path
+from typing import Annotated
 
-from pydantic import SecretStr, ValidationError  # type: ignore
+from pydantic import SecretStr, ValidationError, field_validator  # type: ignore
 from pydantic_settings import (
     BaseSettings,  # type: ignore
+    NoDecode,
     SettingsConfigDict,  # type: ignore
 )
 
@@ -83,6 +85,20 @@ class Settings(BaseSettings):
     DECISION_MODEL_API_KEY: SecretStr = SecretStr("")
     DECISION_MODEL_NAME: str = "jev-latest"
     HARNESS_MAX_ACTIONS: int = 60
+    # Form model selection and confirmation live in the app; the key never does.
+    FORM_MODEL_API_KEY: SecretStr | None = None
+    LINKEDIN_READER_ENABLED: bool = False
+    # Sites JobPilot may open in the owner's session ("linkedin,indeed"). Both
+    # prohibit automation and may restrict the account, so none by default.
+    SIGNED_IN_SITES: Annotated[tuple[str, ...], NoDecode] = ()
+    # Limits for one form, and for filled tabs waiting for the owner.
+    FORM_WORK_SECONDS: int = 900
+    FORM_MODEL_CALLS: int = 90
+    WAITING_TABS_MAX: int = 3
+    SAME_HOST_GAP_SECONDS: Annotated[tuple[int, int], NoDecode] = (480, 720)
+    OTHER_HOST_GAP_SECONDS: int = 90
+    SHORTLIST_TICK_SECONDS: int = 120
+    PREPARE_TICK_SECONDS: int = 15
     # Per-provider keys (used when the generic *_API_KEY is empty)
     OPENAI_API_KEY: SecretStr = SecretStr("")
     ANTHROPIC_API_KEY: SecretStr = SecretStr("")
@@ -121,6 +137,40 @@ class Settings(BaseSettings):
     MONITOR_TICK_SECONDS: int = 30
     MONITOR_MAX_CONCURRENCY: int = 8
     NTFY_URL: str = ""
+
+    @field_validator("FORM_MODEL_API_KEY", mode="before")
+    @classmethod
+    def empty_form_model_key(cls, value):
+        return None if value == "" else value
+
+    @field_validator("SIGNED_IN_SITES", mode="before")
+    @classmethod
+    def parse_signed_in_sites(cls, value):
+        if isinstance(value, str):
+            value = [site for site in value.split(",") if site.strip()]
+        if isinstance(value, (tuple, list)):
+            if any(not isinstance(site, str) for site in value):
+                raise ValueError("SIGNED_IN_SITES accepts only linkedin and indeed")
+            sites = tuple(dict.fromkeys(site.strip().lower() for site in value))
+            if any(site not in ("linkedin", "indeed") for site in sites):
+                raise ValueError("SIGNED_IN_SITES accepts only linkedin and indeed")
+            return sites
+        return value
+
+    @field_validator("SAME_HOST_GAP_SECONDS", mode="before")
+    @classmethod
+    def parse_same_host_gap(cls, value):
+        if isinstance(value, str):
+            return value.split(",") if value.strip() else (480, 720)
+        return value
+
+    @field_validator("SAME_HOST_GAP_SECONDS")
+    @classmethod
+    def validate_same_host_gap(cls, value):
+        low, high = value
+        if not 0 <= low <= high:
+            raise ValueError("SAME_HOST_GAP_SECONDS requires 0 <= low <= high")
+        return value
 
     def is_configured(self, field_name: str) -> bool:
         """Return True if *field_name* holds a real, non-placeholder value.

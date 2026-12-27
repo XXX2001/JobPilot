@@ -50,6 +50,16 @@ os.environ["JOBPILOT_DATA_DIR"] = _TEST_DATA_DIR
 os.environ["MONITOR_ENABLED"] = "false"
 os.environ["NTFY_URL"] = ""
 os.environ["DECISION_MODEL_URL"] = ""
+os.environ["FORM_MODEL_API_KEY"] = ""
+os.environ["LINKEDIN_READER_ENABLED"] = "false"
+os.environ["SIGNED_IN_SITES"] = ""
+os.environ["FORM_WORK_SECONDS"] = "900"
+os.environ["FORM_MODEL_CALLS"] = "90"
+os.environ["WAITING_TABS_MAX"] = "3"
+os.environ["SAME_HOST_GAP_SECONDS"] = "480,720"
+os.environ["OTHER_HOST_GAP_SECONDS"] = "90"
+os.environ["SHORTLIST_TICK_SECONDS"] = "86400"
+os.environ["PREPARE_TICK_SECONDS"] = "86400"
 os.environ["APPLY_MIN_GAP_SECONDS"] = "0"  # no real pauses between test applications
 
 # Seed dummy credentials so backend.config.Settings() doesn't refuse to load
@@ -93,6 +103,11 @@ def _bootstrap_test_db():
 # ondelete=CASCADE — children first, parents last — so an explicit list is
 # more reliable than walking ``Base.metadata.sorted_tables`` in reverse.
 _WIPE_ORDER: tuple[str, ...] = (
+    "answer_wordings",
+    "stored_answers",
+    "open_questions",
+    "prepare_requests",
+    "form_model_settings",
     "application_correspondence",
     "application_events",
     "applications",

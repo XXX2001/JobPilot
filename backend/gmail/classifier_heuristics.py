@@ -63,6 +63,10 @@ _FRENCH_REJECTION_PATTERNS = [
         rf"\bne donnerons\s+{_ADVERB}pas (?:(?:une|de) )?suite\b",
         rf"\bne (?:pas (?:pouvoir )?|pouvoir )(?:y )?{_SUITE}",
         r"\bne pas (?:pouvoir )?retenir (?:votre|ta)\b",
+        rf"\bne (?:pouvons|pourrons|sommes)\s+{_ADVERB}pas (?:en mesure de )?"
+        r"vous (?:proposer|accorder) (?:d'|un )entretien\b(?! (?:avant|d'ici|cette semaine|ce jour))",
+        r"\b(?:avons|a) (?:retenu|choisi|sélectionné) (?:un |une |d')autres? (?:candidat|candidature|profil)",
+        r"\bcandidature (?:est|a (?:malheureusement )?été) (?:refusée|rejetée)\b",
         r"\b(?:avons le|sommes au|ai le|suis au) regret (?:de\b|d')",
     ]
 ]
@@ -115,6 +119,147 @@ OFFER_PATTERNS = [
     ]
 ]
 
+# "un premier entretien", "un entretien": an "éventuel entretien" is deliberately not read.
+_TALK = r"(?:un |une |l'|votre |cet )(?:premier |première |court |nouvel |prochain |second |deuxième )?"
+_AVAILABLE = (
+    r"\b(?:vos (?:prochaines )?(?:disponibilités|créneaux)|(?:êtes|seriez)-vous disponible|"
+    r"vous (?:êtes|seriez) disponible)\b"
+)
+_FRENCH_INTERVIEW = re.compile(
+    rf"\bvous (?:inviter|invitons|invite|convier|convions|convie|proposer|proposons|propose) "
+    rf"(?:à )?{_TALK}entretien\b"
+    rf"|\bconfirmer votre (?:présence|disponibilité) (?:à|pour) {_TALK}entretien\b"
+    r"|\bvous recevoir (?:[\w'-]+ ){0,5}(?:en|pour un|lors d'un) entretien\b"
+    rf"|\b(?:convocation|invitation) (?:à )?(?:{_TALK})?entretien\b"
+    rf"|\b(?:planifier|fixer|convenir|organiser|programmer) (?:d')?{_TALK}entretien\b"
+    rf"|{_AVAILABLE}.*\bentretien\b|\bpour {_TALK}entretien\b.*{_AVAILABLE}"
+    r"|\bentretien(?: (?:téléphonique|technique|vidéo|rh|en visio(?:conférence)?|en présentiel"
+    r"|de recrutement|d'embauche))? (?:est (?:bien )?(?:confirmé|prévu|fixé|planifié)|aura lieu)\b"
+    r"|\bvotre (?:candidature|profil) (?:est|a (?:bien )?été) (?:retenue?|sélectionnée?) "
+    r"pour (?:un|passer un|la suite|un premier) (?:entretien|du processus)\b",
+    re.IGNORECASE,
+)
+# A bank or a garage also writes these: they count only in a mail about an application.
+_FRENCH_MEETING = re.compile(
+    r"\b(?:souhaitons|souhaite|souhait de|souhaiterions|aimerions|aimerais|serions (?:ravis|heureux) de|"
+    r"serais (?:ravie?|heureu(?:x|se)) de) vous rencontrer\b"
+    rf"|\b(?:planifier|fixer|convenir|organiser|programmer|proposer|proposons|propose) (?:d')?{_TALK}"
+    r"(?:rendez-vous|échange|appel|visio)\b"
+    rf"|{_AVAILABLE}.*\b(?:échange|échanger|visio|appel|rendez-vous)\b"
+    rf"|\bpour {_TALK}(?:échange|visio|appel|rendez-vous)\b.*{_AVAILABLE}",
+    re.IGNORECASE,
+)
+_APPLICATION_CONTEXT = re.compile(
+    r"\b(?:candidatures?|candidat|postulé|recrutement|recruteu(?:r|se)|embauche|entretien|"
+    r"votre (?:profil|cv)|(?:le|du|au|ce) poste)\b",
+    re.IGNORECASE,
+)
+_FRENCH_OFFER = re.compile(
+    r"\b(?:promesse|proposition|offre) d'embauche\b|\blettre d'engagement\b"
+    r"|\b(?:plaisir|heureux|heureuse|ravie?s?) de vous (?:proposer|offrir) (?:le|ce|un) poste\b"
+    r"|\bvotre candidature (?:est|a (?:bien )?été) (?:acceptée|retenue) pour (?:le|ce) poste\b",
+    re.IGNORECASE,
+)
+# The mail describes what happens to selected candidates, not a decision about this one.
+_FRENCH_HYPOTHESIS = re.compile(
+    r"\ben cas (?:de (?:pré)?sélection|de (?:retour|réponse|suite|avis) (?:favorable|positi(?:f|ve))|d'intérêt)"
+    r"|\b(?:le cas échéant|dans le cas où|au cas où|à condition|sous réserve (?:que|de (?:la |votre )?sélection))\b"
+    r"|\bsi\b(?:\s*,[^,]*,)?\s+(?:(?:votre|ton) (?:profil|candidature|dossier|parcours|expérience|cv)"
+    r"|vous (?:êtes|étiez) (?:pré)?(?:retenu|sélectionné))"
+    r"|\b(?:lorsque|quand|une fois|dès que|après) (?:que )?(?:votre|la|l'|sélection)"
+    # "Après étude de votre dossier, nous vous invitons": only a later decision is a hypothesis.
+    r"|\baprès (?:étude|analyse|examen)\b(?!.*\b(?:invitons|invite|proposons|propose|souhaitons|"
+    r"souhaite|souhaiterions|aimerions|avons|convions)\b)"
+    r"|\b(?:processus|étapes?)\b.*\b(?:comprend|comporte|prévoit|consiste)\b"
+    r"(?!.*\bnous vous (?:invitons|proposons|convions)\b)"
+    r"|\b(?:guide pratique|comment (?:planifier|préparer|réussir))\b|\b(?:conseils|astuces)\b.*\bentretien\b"
+    r"|\b(?:candidats?|profils?|candidatures) (?:\w+ )?(?:retenus|sélectionnés|retenues|sélectionnées|correspondant)\b"
+    r"|\bchaque candidat\b|\bannulé"
+    r"|\bentretien (?:de |du |des )(?:votre |vos |la |l'|notre )?(?:véhicule|voiture|chaudière|"
+    r"moto|garage|locaux|bâtiments?|machines?|équipements?|espaces verts|jardin|installations?|"
+    r"climatisation|logement)\b",
+    re.IGNORECASE,
+)
+# "Entretien" is also the maintenance of a thing, anywhere in the sentence.
+_MAINTENANCE = re.compile(
+    r"\b(?:garage|garagiste|moto|véhicule|voiture|vélo|chaudière|chauffage|climatisation|ascenseur|"
+    r"vidange|révision|plombier|jardinier|toiture|piscine)\b", re.IGNORECASE,
+)
+# Read only in the clause of the wording: "N'hésitez pas à ..." and "Nous n'avons pas pu
+# vous joindre, nous vous proposons un entretien" are still invitations.
+_FRENCH_NEGATED = re.compile(
+    r"\b(?:ne|pas|jamais|aucune?|sans|éventuel(?:le)?|pourrons|pourrez|pourrait|pourra|recevrez)\b|\bn'",
+    re.IGNORECASE,
+)
+_NOT_A_NEGATION = re.compile(r"\bn'hésite(?:z|r)? (?:surtout )?pas\b", re.IGNORECASE)
+_FRENCH_OFFER_CONDITION = re.compile(r"\b(?:si|serions|serait)\b", re.IGNORECASE)
+
+
+def _french_positive(sentence: str, pattern: re.Pattern[str]) -> bool:
+    if _FRENCH_HYPOTHESIS.search(sentence):
+        return False
+    if _MAINTENANCE.search(sentence) and not re.search(
+        r"\b(?:candidature|poste|recrutement|embauche)\b", sentence, re.IGNORECASE
+    ):
+        return False
+    for match in pattern.finditer(sentence):
+        clause = re.split(r"[,:]| et | mais ", sentence[: match.start()])[-1]
+        denied_after = re.match(r"\s*(?:n'|ne )", sentence[match.end() :], re.IGNORECASE)
+        if not denied_after and not _FRENCH_NEGATED.search(_NOT_A_NEGATION.sub("", clause)):
+            return True
+    return False
+
+
+# "Nous souhaiterions échanger avec vous. Quelles sont vos disponibilités ?"
+_WANTS_TO_TALK = re.compile(
+    r"\b(?:souhait\w+|aimer\w+|serai\w* (?:ravi|heureu)\w*(?: de| d')?|voudr\w+) (?:pouvoir )?"
+    r"(?:échanger|discuter|m'entretenir|nous entretenir) avec vous\b", re.IGNORECASE,
+)
+_AVAILABILITY = re.compile(_AVAILABLE, re.IGNORECASE)
+
+
+def _asks_for_a_talk(sentences: list[str]) -> bool:
+    return any(
+        _french_positive(first, _WANTS_TO_TALK) and _french_positive(second, _AVAILABILITY)
+        for first, second in zip(sentences, sentences[1:])
+    )
+
+
+_EVIDENCE = re.compile(
+    r"\b(?:candidatures?|candidate?s?|candidacy|applications?|applied|applying|applicants?|postulé|"
+    r"recrut\w*|recruit\w*|hiring|embauche|entretien d'embauche|job|position|role|"
+    r"(?:le|du|au|ce|un|votre) poste|votre (?:profil|cv|parcours)|your (?:profile|resume|cv)|interview)\b",
+    re.IGNORECASE,
+)
+_INVITATION = re.compile(
+    r"\b(?:invitation|convocation|inviter|invitons|invite|convi\w+) (?:à )?(?:un |l'|votre )?(?:\w+ )?entretien\b"
+    r"|\bentretien (?:technique|téléphonique|vidéo|rh|en visio\w*|en présentiel)\b"
+    r"|\blettre d'engagement\b|\boffer letter\b", re.IGNORECASE,
+)
+_JOB_ADVERT = re.compile(
+    r"\b(?:nouvelles? offres?|new jobs?|job alert|alerte emploi|offres? d'emploi|jobs? for you)\b",
+    re.IGNORECASE,
+)
+
+
+def about_an_application(
+    from_address: str, subject: Optional[str], snippet: Optional[str]
+) -> bool:
+    """Whether a mail shows evidence of an application, before it may ring the phone.
+
+    The category is only a label: "Are you available tonight for dinner?" and a garage's
+    "entretien" also get one.
+    """
+    text = html.unescape(f"{subject or ''} ; {snippet or ''}").replace("\u2019", "'")
+    text = re.sub(r"\s+", " ", unicodedata.normalize("NFC", text))
+    if _JOB_ADVERT.search(text):
+        return False
+    return _vendor_for(from_address) is not None or bool(
+        _EVIDENCE.search(text)
+        or _INVITATION.search(text) and not _MAINTENANCE.search(text)
+    )
+
+
 _MAX_HEURISTIC_CONFIDENCE = 0.85
 
 
@@ -150,15 +295,27 @@ def classify(
     for pat in REJECTION_PATTERNS:
         if pat.search(blob):
             return "rejection", _MAX_HEURISTIC_CONFIDENCE, vendor
-    for sentence in re.split(r"[.!?;]", subject + ";" + snippet):
+    sentences = re.split(r"[.!?;]", subject + ";" + snippet)
+    for sentence in sentences:
         if _french_rejection(sentence):
             return "rejection", _MAX_HEURISTIC_CONFIDENCE, vendor
     for pat in OFFER_PATTERNS:
         if pat.search(blob):
             return "offer", _MAX_HEURISTIC_CONFIDENCE, vendor
+    if any(_french_positive(sentence, _FRENCH_OFFER)
+           and not _FRENCH_OFFER_CONDITION.search(sentence) for sentence in sentences):
+        return "offer", _MAX_HEURISTIC_CONFIDENCE, vendor
     for pat in INTERVIEW_PATTERNS:
         if pat.search(blob):
             return "interview_invite", _MAX_HEURISTIC_CONFIDENCE, vendor
+
+    about_application = vendor is not None or _APPLICATION_CONTEXT.search(blob)
+    if any(
+        _french_positive(sentence, _FRENCH_INTERVIEW)
+        or (about_application and _french_positive(sentence, _FRENCH_MEETING))
+        for sentence in sentences
+    ) or about_application and _asks_for_a_talk(sentences):
+        return "interview_invite", _MAX_HEURISTIC_CONFIDENCE, vendor
 
     if vendor is not None:
         return "ats_ack", 0.7, vendor

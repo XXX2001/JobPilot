@@ -163,7 +163,7 @@ A `PATCH` that gives up an unresolved application also closes its tab.
 | POST | `/api/prepare/check` | `CheckOut` | Read each waiting tab once. Adds `checked`: `{id, outcome}` with `confirmed`, `open`, `closed` or `unreadable` |
 | POST | `/api/prepare/{request_id}/close` | `RequestOut` | Take a request off the list and close its tab. **409** if the tab cannot be closed |
 
-A request has `id`, `job_match_id`, `title`, `company`, `apply_url`, `host`, `status` (`queued`, `filling`, `ready`, `needs_owner`, `failed`, `closed`), `waiting_for` (`signin`, `captcha`), `reason`, `model`, `steps`, `seconds`, `requested_at`, `started_at`, `finished_at`, `application_id`, `application_status`, `questions` and `answers` (`question`, `value`, `new`, `written`). `pause.reason` is `filling`, `tabs`, `daily_limit`, `pace`, `site_blocked`, `form_model` or `chrome`.
+A request has `id`, `job_match_id`, `title`, `company`, `apply_url`, `host`, `status` (`queued`, `filling`, `ready`, `needs_owner`, `failed`, `closed`), `waiting_for` (`signin`, `captcha`), `reason`, `model`, `steps`, `seconds`, `requested_at`, `started_at`, `finished_at`, `application_id`, `application_status`, `questions` and `answers` (`question`, `value`, `new`, `written`). `pause.reason` is `filling`, `tabs`, `daily_limit`, `pace`, `site_blocked`, `form_model`, `chrome`, `autopilot`, `hours` or `signed_out`.
 
 ## Shortlist — `/api/shortlist`
 

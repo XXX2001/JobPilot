@@ -77,11 +77,13 @@ from .send_guard import (
 )
 from .snapshot import ADVANCE_PATTERN, SUBMIT_PATTERN, fresh, match_option, observe
 from .unattended import (
+    account_asks_more,
     conditions,
     hides_more,
     optional_offer,
     read_step,
     required_terms,
+    same_value,
     titles_above,
 )
 
@@ -516,17 +518,6 @@ def _kept(value, shown):
         return False
     typed, shown = (re.sub(r"[\W_]", "", text).casefold() for text in (value, shown))
     return typed in shown if typed else bool(shown)
-
-
-def same_value(value, shown):
-    """Whether a field shows exactly what was typed. Only spaces and phone separators may differ."""
-    value, shown = " ".join(value.split()), " ".join(shown.split())
-    number = r"\+?[\d\s()./-]+"
-    return value == shown or bool(
-        re.fullmatch(number, value) and re.fullmatch(number, shown)
-        and (value.startswith(("+", "00")) or len(re.sub(r"\D", "", value)) >= 9)
-        and _same_phone(value, shown)
-    )
 
 
 def _click_labels(action):
@@ -1209,6 +1200,15 @@ class _Run:
                 self.result.above[text] = await titles_above(identity[0], identity[2])
             except PlaywrightError as exc:
                 raise StalePage('The page moved while it was read') from exc
+
+    async def judge_account_page(self):
+        """Without a review, an account may cost its terms and privacy notice, and nothing else."""
+        if self.unattended and (more := await account_asks_more(self.page)):
+            self.result.login_host = self.account_flow.clean(site_host(self.page.url))
+            self.result.login_note = self.account_flow.clean(
+                "read this on the page first: " + "; ".join(more)[:300])
+            raise HarnessBlocked("The sign-up page asks for more than its terms.",
+                                 result=self.result)
 
     async def read_conditions(self):
         """Note what this step says about sending: at the end the step is gone."""
@@ -2628,6 +2628,7 @@ class _Run:
                 if await self.account_flow.detect(self.page) is not None:
                     for frame in await _writable_frames(self.page):
                         self.allow_input(frame)
+                    await self.judge_account_page()
                 self.account, terms, changed = await self.account_flow.prepare(self.page)
                 self.result.login_host = (
                     self.account_flow.clean(site_host(self.page.url)) if self.account else ""

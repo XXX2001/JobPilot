@@ -279,11 +279,11 @@ Off by default. Switched on in **Settings → Autopilot**, the prepare queue als
 ### When a form is sent
 
 1. The [ready check](#ready-check) passes and nothing is left to you.
-2. Every answer comes from a stored fact, a stored answer or your CV (`harness/unattended.py`). The question must name the same thing as the fact: "City" is not answered by "City of birth". The title above the field counts too: your name is not sent under "Emergency contact" or "Referee", nor under a title inside the form that JobPilot does not know. A value the site filled in itself must match one of them; a prefilled date, a slider, a hidden value or a hidden ticked box goes to you.
+2. Every answer comes from a stored fact, a stored answer or your CV (`harness/unattended.py`). The question must name the same thing as the fact: "City" is not answered by "City of birth". The title above the field and its hints count too: your name is not sent under "Emergency contact" or "Referee", nor under a title inside the form that JobPilot does not know. A value the site filled in itself must match one of them; a prefilled date, a slider, a hidden value or a hidden ticked box goes to you.
 3. The answer is not one that identifies you: date or place of birth, nationality, passport, identity, social security or tax number, bank details. These are always yours, also when you stored them.
 4. The field shows exactly what JobPilot typed. Only spaces and the writing of a phone number may differ.
-5. The button only sends, and no step of the page contains a word about money, subscriptions, marketing, a talent pool, sharing, background checks, authorisation, declarations or agreement. The words of a required notice pass when you allowed them, and so do those of an optional box that JobPilot left empty. The list is generous on purpose: it also stops harmless pages.
-6. The page does not say that a document or profile it already holds goes along, and shows no file name other than that of the document JobPilot attached.
+5. The button only sends, and no step of the page contains a word about money, subscriptions, marketing, a talent pool, sharing, background checks, authorisation, declarations or agreement. The words of a required notice pass when you allowed them, and so do those of an optional box that JobPilot left empty, if its label is one plain offer. A box such as "I do not want the newsletter" goes to you, because leaving it empty accepts. The list is generous on purpose: it also stops harmless pages.
+6. The page does not say that a document or profile it already holds goes along, and shows no file name other than that of the document JobPilot attached. A summary line such as "First name: Bob" must show the value that JobPilot typed.
 7. Every part of the page can be read. A closed shadow root that shows something holds the form.
 8. The checks between review and click pass: same documents, same button, same values, no invalid field.
 9. Read again from the database: autopilot is on, the options still hold, the daily limit is not reached, the application is still being filled, and a job it picked is still in "Apply first".
@@ -293,7 +293,7 @@ Otherwise the tab stays open for you and the queue goes on with other jobs. Afte
 
 ### New accounts and lost sign-ins
 
-With "Accept required privacy notices and terms", JobPilot may create the account that an employer's site asks for, and the form then goes on. Without it, a job that JobPilot picked gets no account. A job you queued gets one, but its form waits for you, because the account accepted terms. All jobs share one limit of 10 new accounts a day.
+With "Accept required privacy notices and terms", JobPilot may create the account that an employer's site asks for, and the form then goes on. Without it, a job that JobPilot picked gets no account. A job you queued gets one, but its form waits for you, because the account accepted terms. All jobs share one limit of 10 new accounts a day. The sign-up page is read with the same list of words before the account is made: a fee, a subscription or a ticked newsletter leaves it to you.
 
 When a site has signed you out, its jobs stay in the queue, also the one that found it out. They take no room from other jobs, no more jobs of that site are picked, and the queue page says what to do.
 
@@ -302,6 +302,11 @@ When a site has signed you out, its jobs stay in the queue, also the one that fo
 - Text inside a picture without a description, or on a canvas.
 - A change that scripts make to their own code after the page was read.
 - Words that are not on its list. It knows English, French and German.
+- A title that names another person in a free sentence, such as "whom should we call if something happens to you".
+- A value that a script changes when an earlier step leaves the page, if no later step shows it.
+- A wrong value in a summary that writes the question and the value on separate lines.
+
+Some harmless pages always wait for you: those with a running clock, and those whose site fills a hidden document field after the upload.
 
 ### Pace of autopilot
 

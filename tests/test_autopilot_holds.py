@@ -67,6 +67,19 @@ pytestmark = pytest.mark.asyncio(loop_scope="module")
     "Der Bewerber bestätigt die Richtigkeit seiner Angaben.",
     "By clicking Accept you agree to the use of cookies.",
     "news\u00adletter",
+    "Your free trial starts today and renews every month.",
+    "Third\u2011party recruiters get your data. Opt\u2011in to e\u2011mails is part of it.",
+    "We will check your references and run a DBS check.",
+    "You will receive our weekly job digest by e-mail.",
+    "Your premium plan starts when you apply.",
+    "Votre CV sera diffusé auprès d'autres recruteurs.",
+    "Une cotisation mensuelle est due.",
+    "Vous nous donnez procuration.",
+    "Für die Bewerbung fällt eine Bearbeitungsgebühr an.",
+    "Die Newsletteranmeldung ist in der Bewerbung enthalten.",
+    "Die Datenweitergabe an andere Unternehmen erfolgt automatisch.",
+    "Mit der Bewerbung beginnt Ihr Probeabo.",
+    "Alle Angaben sind korrekt und vollständig.",
 ])
 def test_a_word_that_may_bind_the_owner_holds_the_form(text):
     found = u.accepted_by_sending([text])
@@ -78,7 +91,8 @@ def test_a_word_that_may_bind_the_owner_holds_the_form(text):
     "Send application", "Submit your application", "Postuler à cette offre", "Jetzt bewerben",
     "Step 1 of 3", "Thank you for your interest in Example.", "Salary: 40,000 EUR a year",
     "Are you authorised to work in the European Union?", "Upload your resume", "Share this job",
-    "Be sure to include an updated resume", "The employer sees your answers.",
+    "Les champs marqués * sont obligatoires.", "Vollständiger Name", "Confirm email",
+    "Be sure to include an updated resume", "Upload your latest CV", "The employer sees your answers.",
     "This site is protected by reCAPTCHA and the Google Privacy Policy and Terms of Service apply.",
 ])
 def test_the_ordinary_words_of_a_form_do_not(text):
@@ -91,6 +105,8 @@ def test_the_ordinary_words_of_a_form_do_not(text):
     ("Your previous cover letter will be used.", True),
     ("Le CV enregistré sera envoyé.", True),
     ("Ihr gespeicherter Lebenslauf wird verwendet.", True),
+    ("My CV (May 2023)", True), ("Your last CV goes along with this application.", True),
+    ("Current resume: General CV", True),
 ])
 def test_a_document_that_jobpilot_did_not_attach_holds_the_form(text, more):
     for allowed in (False, True):  # the permission for a profile is none for a document
@@ -101,6 +117,7 @@ def test_the_copy_of_a_profile_needs_the_permission_for_it():
     text = "The employer will also receive a copy of your profile."
     assert u.kept_by_the_site([text]) and not u.kept_by_the_site([text], profile=True)
     assert not u.kept_by_the_site(["LinkedIn profile URL"])
+    assert u.kept_by_the_site(["Your profile is part of this application."])
 
 
 @pytest.mark.parametrize("text", [
@@ -141,6 +158,9 @@ def test_a_phone_number_may_be_formatted_and_nothing_else():
     "Numéro de carte d'identité", "Passeport", "RIB", "Numéro fiscal",
     "Geburtsdatum", "Geburtsort", "Staatsangehörigkeit", "Sozialversicherungsnummer",
     "Personalausweisnummer", "Reisepass", "Kontonummer", "Steuernummer",
+    "DOB", "D.O.B.", "Né(e) le", "NI number", "Passnummer", "Pass-Nr.", "Numéro INSEE",
+    "Social-security number", "N° de sécu", "Government ID", "Geb.-Datum", "SV-Nummer", "BLZ",
+    "Sort-code", "Account holder", "Credit card", "VAT number",
 ])
 @pytest.mark.parametrize("new", [True, False])
 def test_what_identifies_a_person_is_always_the_owners(question, new):
@@ -161,6 +181,8 @@ def test_other_stored_answers_go(question):
 
 @pytest.mark.parametrize("inside, outside, held", [
     (["Contact info"], ["Engineer"], False), (["Personal information"], ["Engineer"], False),
+    (["Submit your application"], [], False), (["Tell us about yourself"], [], False),
+    (["Employee referral"], [], True), (["Recommended by"], [], True), (["Witness"], [], True),
     (["Coordonnées"], [], False), (["Persönliche Angaben"], [], False),
     ([], ["Example is hiring"], False), ([], ["Project Manager at Example"], False),
     (["Emergency contact"], [], True), ([], ["Emergency contact"], True),
@@ -213,6 +235,23 @@ OTHER = [*FILL, ("TYPE_TEXT", "Full name", "profile_full_name"),
         'id="submit"', 'id="submit" aria-describedby="d"'), "read this on the page"),
     (form(NAME, '<p><a href="/terms">Terms of the paid placement service</a></p>'),
      "read this on the page"),
+    (form(NAME, '<input disabled value="Application fee: 25 EUR">'), "read this on the page"),
+    (form(NAME, "<style>#c::before{counter-increment:a;content:counter(a) ' By sending you agree'}"
+                "</style><p id=c></p>"), "read this on the page"),
+    (form(NAME, "<style>li{list-style-type:'By sending you agree'}</style><ul><li>x</ul>"),
+     "read this on the page"),
+    (form(NAME, "<div contenteditable>Dear Example, I am Bob.</div>"), "what the page filled in"),
+    (form(NAME, "<p>First name: Bob</p>"), "the page shows another answer: First name: Bob"),
+    (form(NAME, "<input type=hidden name=resume_id value=8841>"), "resume_id"),
+    # A box to leave empty, whose label says more, or that means the opposite when it is empty.
+    *((form(NAME, f"<label><input type=checkbox> {label}</label>"), "")
+      for label in (
+        "Send me job alerts. An application fee of 25 EUR is charged in any case.",
+        "Send me the newsletter. Your data is shared with our partners when you apply.",
+        "Newsletter. All applicants agree to a credit check.",
+        "I do not want to receive marketing e-mails",
+        "Tick this box if you do not wish to receive our newsletter",
+        "Je ne souhaite pas recevoir la newsletter", "Ich möchte keine Neuigkeiten erhalten")),
     # What it holds and does not show.
     (form(NAME, '<input type=hidden name=newsletter_optin value=1>'), "newsletter_optin"),
     (form(NAME, '<label style="position:absolute;left:-9999px">Salary <input value=1></label>'),
@@ -238,12 +277,19 @@ async def test_the_page_goes_to_the_owner(auto, html, reason):  # noqa: F811
 
 @pytest.mark.parametrize("title", [
     "<h3>Emergency contact</h3>", "<div class=section-title>Referee</div>",
-    "<p>Votre conjoint</p>", "<h3>Notfallkontakt</h3>", "<h3>Previous employer</h3>",
+    "<p>Votre conjoint</p>", "<button type=button>Emergency contact</button>",
+    "<p>Emergency contact</p><p><b>Contact details</b></p>", "<p>Who referred you?</p>", "<h3>Notfallkontakt</h3>", "<h3>Previous employer</h3>",
 ])
 async def test_the_owners_own_name_is_not_sent_for_another_person(auto, title):  # noqa: F811
     _, request = await auto.run(form(NAME, under(title)), OTHER)
     assert auto.clicks == 0
     assert "check these answers: Full name, E-mail" in request.reason
+
+
+async def test_a_hint_about_another_person_holds_the_field(auto):  # noqa: F811
+    html = form(NAME, '<label>Full name <input required placeholder="Name of your manager"></label>')
+    await auto.run(html, OTHER[:2])
+    assert auto.clicks == 0
 
 
 async def test_under_a_plain_title_the_same_fields_are_sent(auto):  # noqa: F811
@@ -292,6 +338,9 @@ async def test_an_ordinary_hidden_field_and_a_step_behind_do_not_hold(auto):  # 
     "'<input type=hidden name=optin value=1>')",
     "document.querySelector('form').setAttribute('onsubmit', 'event.preventDefault()')",
     "document.querySelector('form').action = '/elsewhere'",
+    "document.body.insertAdjacentHTML('beforeend', '<a href=/terms>x</a>')",
+    "document.body.appendChild(document.createElement('div')).attachShadow({mode: 'closed'})"
+    ".innerHTML = '<p>By sending you agree</p>'",
 ])
 async def test_the_last_look_sees_the_whole_page(auto, monkeypatch, script):  # noqa: F811
     original = autopilot.before_click
@@ -531,12 +580,33 @@ async def test_an_account_and_then_the_form(
         return_value=account_flow.mailbox.Verification(code="482913")))
     request, application = await site.run(
         EMPLOYER + "/jobs/1", SignUp, cv=False, picked=picked, auto_pick=True, accept_terms=terms)
-    assert bool(await accounts.list_accounts()) is created
+    assert bool(await accounts.list_accounts()) is created, request.reason
     assert (application.status == "applied") is sent, request.reason
     if sent:
         assert application.accepted_terms == ["J'accepte les conditions et la confidentialité"]
     elif created:
         assert "the new account accepted terms" in request.reason
+
+
+@pytest.mark.parametrize("more", [
+    "<p>By creating an account you agree to pay 25 EUR per month.</p>",
+    "<p>Creating an account subscribes you to our newsletter.</p>",
+    "<label><input type=checkbox checked name=nl> Send me the newsletter</label>",
+    "<input type=hidden name=marketing_optin value=1>",
+])
+async def test_a_sign_up_that_asks_for_more_creates_no_account(site, monkeypatch, more):
+    assert await accounts.generate_job_site_password()
+    page = (SITES.parent / "harness/account_signup.html").read_text(encoding="utf-8").replace(
+        "Créer un compte", "Create account").replace("<button>", more + "<button>")
+    site.pages.update({
+        ("careers.example.com", "/jobs/1"): '<h1>Engineer</h1><a href="/signup">Apply now</a>',
+        ("careers.example.com", "/signup"): page,
+        ("careers.example.com", "/application"): FIELDS})
+    request, application = await site.run(
+        EMPLOYER + "/jobs/1", SignUp, cv=False, picked=True, auto_pick=True, accept_terms=True)
+    assert "Create account" not in site.pressed and not await accounts.list_accounts()
+    assert request.status == "needs_owner" and "read this on the page first" in request.reason
+    assert application.status == "awaiting_submission"
 
 
 def test_the_limit_of_new_accounts_is_the_one_the_owner_reads():

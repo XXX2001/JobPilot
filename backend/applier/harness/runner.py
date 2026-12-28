@@ -55,7 +55,6 @@ from .agent import (
     markers,
     profile_slots,
     run_harness,
-    same_value,
 )
 from .decide import DecisionError, SystemOneClient, classify_page
 from .execute import act
@@ -65,10 +64,12 @@ from .site_entry import open_site_form
 from .snapshot import StalePage, fresh, observe
 from .unattended import (
     accepted_by_sending,
+    contradicts,
     kept_by_the_site,
     notice_only,
     only_sends,
     read_page,
+    same_value,
     unproven,
     written,
 )
@@ -470,6 +471,10 @@ async def _left_to_owner(
     texts = [*result.step_words, *read.words]
     if kept := kept_by_the_site(texts, files, profile=bool(site and state.site_profile)):
         reasons.append("the site sends a document or profile it holds: " + "; ".join(kept)[:300])
+    if other := contradicts(
+        read.words, [(a["question"], a["value"]) for a in result.answers_used], facts
+    ):
+        reasons.append("the page shows another answer: " + "; ".join(other)[:300])
     accepted = accepted_by_sending(texts, boxes)
     if accepted and not (
         state.accept_terms and all(notice_only(sentence, company) for sentence in accepted)
@@ -650,9 +655,10 @@ async def _review(
                 await pace.move_mouse(page, box[0] + box[2] / 2, box[1] + box[3] / 2)
             if stopped := await gate():
                 return RESULT_AWAITING_USER, f"JobPilot did not send this form: {stopped}."
+            last = await read_page(page)
             if (
-                not await fresh(page, snap, action) or await _read_back(bindings) != current
-                or (await read_page(page)).signature != result.page_signature
+                last.closed or last.signature != result.page_signature
+                or not await fresh(page, snap, action) or await _read_back(bindings) != current
             ):
                 return RESULT_AWAITING_USER, PAGE_CHANGED
         status, message = await _submit(

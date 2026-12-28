@@ -535,7 +535,7 @@ Full audit trail in [`docs/reports/2026-05-22-audit/POST-SPRINT-VERIFICATION.md`
 
 [`backend/main.py`](backend/main.py), [`backend/scheduler/morning_batch.py`](backend/scheduler/morning_batch.py)
 - **Activated the CV-skip path.** `Embedder` and `FitEngine` were defined but never injected. The entire gap-driven CV-modification short-circuit was dead code. One-line fix in lifespan unlocks 30–50% fewer LLM calls per batch (verified empirically in [`docs/reports/2026-05-22-audit/01-llm-token-efficiency.md`](docs/reports/2026-05-22-audit/01-llm-token-efficiency.md)).
-- **Removed dead APScheduler scaffolding.** `AsyncIOScheduler` was imported but `.start()` was never called — the "morning batch" was triggered only via the API. The aspirational cron path was cut and documented in [`docs/modules/scheduler.md`](docs/modules/scheduler.md).
+- **Removed dead APScheduler scaffolding.** `AsyncIOScheduler` was imported but `.start()` was never called — the "morning batch" was triggered only via the API. The aspirational cron path was cut and documented in [`docs/archive/modules-2026-11/scheduler.md`](docs/archive/modules-2026-11/scheduler.md).
 
 ### PR-2 — Security hardening
 
@@ -599,7 +599,7 @@ Full audit trail in [`docs/reports/2026-05-22-audit/POST-SPRINT-VERIFICATION.md`
 
 ### PR-9 — Naming sweep: `morning_batch` → `batch_runner`
 
-[`backend/scheduler/batch_runner.py`](backend/scheduler/batch_runner.py), [`tests/test_batch_runner.py`](tests/test_batch_runner.py), [`docs/modules/scheduler.md`](docs/modules/scheduler.md)
+[`backend/scheduler/batch_runner.py`](backend/scheduler/batch_runner.py), [`tests/test_batch_runner.py`](tests/test_batch_runner.py), [`docs/archive/modules-2026-11/scheduler.md`](docs/archive/modules-2026-11/scheduler.md)
 - Renamed `morning_batch.py` → `batch_runner.py`, `MorningBatchRunner` → `BatchRunner` to reflect that the runner is triggered on-demand (not cron-scheduled).
 - All tests, docs, and module map updated in lock-step.
 

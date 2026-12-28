@@ -1,6 +1,6 @@
 # Decision log — monitor redesign, 2026-11-14
 
-Decisions behind the discovery monitor, the gazetteer scorer and the JobPilot Chrome. D1–D16 are from the [spec](superpowers/specs/2026-11-14-monitor-redesign.md), where the full evidence is. The L rows were taken while it was built. Commits are on `feat/monitor-discovery` after `0fe6e65`. Architecture: [monitor.md](monitor.md), [browser.md](browser.md), [modules/matching.md](modules/matching.md).
+Decisions behind the discovery monitor, the gazetteer scorer and the JobPilot Chrome. D1–D16 are from the [spec](superpowers/specs/2026-11-14-monitor-redesign.md), where the full evidence is. The L rows were taken while it was built. Commits are on `feat/monitor-discovery` after `0fe6e65`. Architecture: [monitor.md](monitor.md), [browser.md](browser.md), [archive/modules-2026-11/matching.md](archive/modules-2026-11/matching.md).
 
 ## From the spec
 

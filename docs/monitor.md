@@ -89,7 +89,7 @@ Known miss (documented in the docstring): `dedup_hash` is globally unique, so tw
 
 - skips a job that already has any match (spec D3);
 - skips a repost: `_repost_key(job) = (title, city, description)` (lowercased title and city) when the description is at least `PROVISIONAL_MIN_CHARS` (80) long (`store.py:202`). It catches the same posting carried under another company name ("job wrapping") that the dedup hash cannot merge. The key is compared against every job that has a match, whatever its status, and within the batch;
-- scores with `matcher.explain(raw_to_details(job), filters)` ([modules/matching.md](modules/matching.md)). A hard-filter rejection is never matched. A score below `min_score` is not matched;
+- scores with `matcher.explain(raw_to_details(job), filters)` ([matching and shortlist](architecture/matching-and-shortlist.md)). A hard-filter rejection is never matched. A score below `min_score` is not matched;
 - stores `score`, `keyword_hits` (covered + partial skills), `score_basis`, `provisional`, `location_unverified`, `batch_date = today`, `status = "new"`. It flushes but does not commit.
 
 Filters come from `SearchSettings` through `_load_filters` (`poller.py:96`), the same mapping as the batch runner.
@@ -213,7 +213,7 @@ Each is marked `ponytail:` in the code. The shortcut is deliberate; the upgrade 
 | `deduplicator.py:18` `dedup_key` | City = text before the first comma | Paris, France and Paris, Texas at one company merge; "Paris (75)" ≠ "Paris" | Normalise through a gazetteer |
 | `scripts/import_watchlist.py:63` | Country names from the orchestrator's small `LOCATION_TO_COUNTRY` table | Few cities per country | Use `backend/matching/data/countries.txt` / `cities.txt` (Phase 2 has landed) |
 
-Matching-side shortcuts are listed in [modules/matching.md](modules/matching.md#known-shortcuts).
+Matching-side shortcuts are listed in [matching and shortlist](architecture/matching-and-shortlist.md#known-limits).
 
 ## Other known limits
 

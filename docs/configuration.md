@@ -308,8 +308,8 @@ On a generation configuration error the lifespan raises `RuntimeError` pointing 
 ## Related
 
 - [Architecture](architecture.md) — system overview, credentials & encryption, key rotation/restore, deployment
-- [Config & Database module](modules/config-database.md) — settings, DB engine, app entry point
-- [LLM module](modules/llm.md) — provider clients and the factory
+- [Config & Database module](architecture/configuration-and-database.md) — settings, DB engine, app entry point
+- [LLM module](architecture/llm.md) — provider clients and the factory
 - [User guide](user-guide.md) — onboarding and day-to-day use
 - [API reference](api-reference.md) — REST + WebSocket endpoints
 - [README](../README.md) — project overview and quick start

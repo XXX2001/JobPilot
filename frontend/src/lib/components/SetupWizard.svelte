@@ -44,9 +44,7 @@
 
 	const envSnippet = `# .env file (project root). No AI key needed when Claude Code or Codex is installed.
 # Optional: key of your own form-model server (its address is set in the app)
-FORM_MODEL_API_KEY=
-ADZUNA_APP_ID=your_adzuna_app_id
-ADZUNA_APP_KEY=your_adzuna_app_key`;
+FORM_MODEL_API_KEY=`;
 
 	async function handleCvUpload(e: Event) {
 		const file = (e.target as HTMLInputElement).files?.[0];
@@ -188,18 +186,9 @@ ADZUNA_APP_KEY=your_adzuna_app_key`;
 								<span class="text-muted-foreground">No writing model: install and log in to Claude Code or Codex</span>
 							{/if}
 						</div>
-						<div class="flex items-center gap-2 text-xs">
-							{#if status.adzuna_key_set}
-								<CheckCircle2 size={13} class="text-green-500" />
-								<span>Adzuna keys set</span>
-							{:else}
-								<AlertCircle size={13} class="text-yellow-500" />
-								<span class="text-muted-foreground">Adzuna keys missing</span>
-							{/if}
-						</div>
 					</div>
 
-					{#if !status.llm_key_set || !status.adzuna_key_set}
+					{#if !status.llm_key_set}
 						<div>
 							<p class="text-xs text-muted-foreground mb-2">Copy this snippet to your <code class="bg-muted px-1 rounded">.env</code> file:</p>
 							<pre class="text-xs font-mono bg-muted p-3 rounded-lg overflow-x-auto text-muted-foreground leading-relaxed">{envSnippet}</pre>

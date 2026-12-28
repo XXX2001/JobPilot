@@ -17,7 +17,7 @@
 
 // ─── Server → Client ─────────────────────────────────────────────────────────
 
-/** Generic batch-progress narration (Phase 1/2/3). progress ∈ [0,1]; <0 = error. */
+/** Generic batch-progress narration (Phase 1/2). progress ∈ [0,1]; <0 = error. */
 export interface StatusMsg {
 	type: 'status';
 	message: string;

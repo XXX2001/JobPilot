@@ -80,7 +80,6 @@ async def test_orchestrator_age_filter_accepts_naive_posted_at():
     """The post-scrape cutoff compares against the naive datetimes the parser returns."""
     from unittest.mock import MagicMock
 
-    from backend.matching.filters import JobFilters
     from backend.models.schemas import RawJob
     from backend.scraping.orchestrator import ScrapingOrchestrator
     from backend.utils.time import naive_utc_now
@@ -95,19 +94,19 @@ async def test_orchestrator_age_filter_accepts_naive_posted_at():
         job(4, naive_utc_now().replace(tzinfo=timezone.utc)),
     ]
 
-    class Adzuna:
-        async def search(self, **kwargs):
+    class Adaptive:
+        async def scrape_job_listings(self, **kwargs):
             return jobs
 
     class Dedup:
         def deduplicate(self, items):
             return items
 
-    src = MagicMock(type="api", url=None, config={"country": "fr"})
-    src.name = "adzuna"
-    kept = await ScrapingOrchestrator(adzuna_client=Adzuna(), deduplicator=Dedup()).scrape_batch(
+    src = MagicMock(type="lab_url", url="https://lab.example.com", prompt_template=None)
+    src.name = "lab"
+    orchestrator = ScrapingOrchestrator(adaptive_scraper=Adaptive(), deduplicator=Dedup())
+    kept = await orchestrator.scrape_batch(
         keywords=["python"],
-        filters=JobFilters(keywords=["python"], locations=[], remote_only=False),
         sources=[src],
         max_age_days=7,
     )

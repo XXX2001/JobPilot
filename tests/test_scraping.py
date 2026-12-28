@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import MagicMock
 import pytest
 
 from backend.scraping.adaptive_scraper import _extract_json_from_text, AdaptiveScraper
 from backend.scraping.orchestrator import ScrapingOrchestrator
 from backend.models.schemas import RawJob, JobDetails
-from backend.matching.filters import JobFilters
 
 
 # ── _extract_json_from_text ───────────────────────────────────────────────────
@@ -112,31 +112,15 @@ def test_parse_agent_result_missing_required_fields():
 # ── ScrapingOrchestrator.scrape_batch (mocked) ──────────────────────────
 
 
-class MockAdzuna:
+class MockAdaptive:
     def __init__(self, result=None, fail=False):
         self._result = result or []
         self._fail = fail
 
-    async def search(
-        self,
-        keywords=None,
-        filters=None,
-        country="gb",
-        page: int = 1,
-        results_per_page: int = 20,
-        max_days_old: int | None = None,
-        **kwargs,  # tolerate any extra kwargs the real adapter gains
-    ) -> list[RawJob]:
-        # Mirroring the real signature keeps the test honest if a kwarg is
-        # renamed; **kwargs guards against a newly-added one breaking the mock.
+    async def scrape_job_listings(self, **kwargs):
         if self._fail:
-            raise RuntimeError("Adzuna API down")
+            raise RuntimeError("site down")
         return self._result
-
-
-class MockAdaptive:
-    async def scrape_job_listings(self, url, keywords, max_jobs=20, prompt_template=None):
-        return []
 
 
 class MockSession:
@@ -159,42 +143,40 @@ def _make_raw_job(title="Engineer", url="https://example.com/job1"):
     return RawJob(title=title, company="ACME", url=url)
 
 
-def _make_filters():
-    return JobFilters(keywords=["python"], locations=[], remote_only=False)
+def _lab_source():
+    src = MagicMock(type="lab_url", url="https://example.com", prompt_template=None)
+    src.name = "lab"
+    return src
 
 
 @pytest.mark.asyncio
 async def test_orchestrator_merges_results():
     raw = [_make_raw_job()]
-    adzuna = MockAdzuna(result=raw)
+    adaptive = MockAdaptive(result=raw)
     orch = ScrapingOrchestrator(
-        adzuna_client=adzuna,
-        adaptive_scraper=MockAdaptive(),
+        adaptive_scraper=adaptive,
         session_mgr=MockSession(),
         deduplicator=MockDedup(),
     )
     jobs = await orch.scrape_batch(
         keywords=["python"],
-        filters=_make_filters(),
-        sources=[],
+        sources=[_lab_source()],
     )
     assert len(jobs) == 1
 
 
 @pytest.mark.asyncio
-async def test_orchestrator_api_failure_continues():
-    """If Adzuna raises, the orchestrator should still return [] rather than crash."""
-    adzuna = MockAdzuna(fail=True)
+async def test_orchestrator_source_failure_continues():
+    """If a source raises, the orchestrator should still return [] rather than crash."""
+    adaptive = MockAdaptive(fail=True)
     orch = ScrapingOrchestrator(
-        adzuna_client=adzuna,
-        adaptive_scraper=MockAdaptive(),
+        adaptive_scraper=adaptive,
         session_mgr=MockSession(),
         deduplicator=MockDedup(),
     )
     jobs = await orch.scrape_batch(
         keywords=["python"],
-        filters=_make_filters(),
-        sources=[],
+        sources=[_lab_source()],
     )
     assert isinstance(jobs, list)
 
@@ -203,16 +185,14 @@ async def test_orchestrator_api_failure_continues():
 async def test_orchestrator_deduplication():
     """Duplicate URLs should appear only once after deduplication."""
     raw = [_make_raw_job(url="https://example.com/job1")] * 3
-    adzuna = MockAdzuna(result=raw)
+    adaptive = MockAdaptive(result=raw)
     orch = ScrapingOrchestrator(
-        adzuna_client=adzuna,
-        adaptive_scraper=MockAdaptive(),
+        adaptive_scraper=adaptive,
         session_mgr=MockSession(),
         deduplicator=MockDedup(),
     )
     jobs = await orch.scrape_batch(
         keywords=["python"],
-        filters=_make_filters(),
-        sources=[],
+        sources=[_lab_source()],
     )
     assert len(jobs) == 1

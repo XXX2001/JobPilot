@@ -13,7 +13,7 @@ _COUNTRY_DOMAINS = (
     "com.au", "co.nz", "sg", "co.za", "in", "com.br",
 )
 _AGGREGATORS = {"linkedin.com", "indeed.com"} | {
-    f"{name}.{suffix}" for name in ("glassdoor", "adzuna") for suffix in _COUNTRY_DOMAINS
+    f"glassdoor.{suffix}" for suffix in _COUNTRY_DOMAINS
 }
 _ATS_HOSTS = {
     "greenhouse.io", "lever.co", "ashbyhq.com", "smartrecruiters.com",

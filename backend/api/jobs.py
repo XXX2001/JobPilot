@@ -1,8 +1,7 @@
-"""Routes for stored jobs, job search and scores."""
+"""Routes for stored jobs and scores."""
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime
 from typing import Optional
 
@@ -12,8 +11,6 @@ from sqlalchemy import func, select
 
 from backend.api.deps import DBSession
 from backend.models.job import Job, JobMatch
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"], redirect_slashes=False)
 
@@ -38,25 +35,6 @@ class JobOut(BaseModel):
 class JobListOut(BaseModel):
     jobs: list[JobOut]
     total: int
-
-
-class SearchRequest(BaseModel):
-    keywords: list[str]
-    location: Optional[str] = None
-    country: str = "gb"
-    max_results: int = 20
-
-
-class SearchResultJob(BaseModel):
-    """Minimal job descriptor for the manual search response."""
-
-    title: str
-    company: str
-
-
-class SearchResponse(BaseModel):
-    stored: int
-    jobs: list[SearchResultJob]
 
 
 class JobScoreOut(BaseModel):
@@ -159,72 +137,6 @@ async def get_job(job_id: int, db: DBSession):
         posted_at=job.posted_at,
         scraped_at=job.scraped_at,
         score=score_row,
-    )
-
-
-@router.post("/search", response_model=SearchResponse)
-async def search_jobs(body: SearchRequest, db: DBSession) -> SearchResponse:
-    """Trigger a manual Adzuna search and store results in the DB.
-
-    Returns the list of newly stored jobs.
-    """
-    from backend.matching.filters import JobFilters
-    from backend.scraping.adzuna_client import AdzunaClient
-    from backend.scraping.deduplicator import JobDeduplicator, dedup_key
-
-    client = AdzunaClient()
-    deduplicator = JobDeduplicator()
-    filters = JobFilters(
-        keywords=body.keywords,
-        locations=[body.location] if body.location else [],
-    )
-
-    try:
-        raw_jobs = await client.search(
-            keywords=body.keywords,
-            filters=filters,
-            country=body.country,
-            results_per_page=body.max_results,
-        )
-    except Exception:
-        logger.exception("Adzuna search failed")
-        raise HTTPException(status_code=502, detail="Adzuna search failed")
-
-    # Deduplicate
-    unique_jobs = deduplicator.deduplicate(raw_jobs)
-
-    stored: list[dict] = []
-    for rj in unique_jobs:
-        # Skip if hash already in DB
-        dedup_hash = dedup_key(rj.company, rj.title, rj.location)
-        existing = await db.execute(select(Job).where(Job.dedup_hash == dedup_hash))
-        if existing.scalar_one_or_none() is not None:
-            continue
-
-        job = Job(
-            title=rj.title,
-            company=rj.company,
-            location=rj.location,
-            salary_text=rj.salary_text,
-            salary_min=rj.salary_min,
-            salary_max=rj.salary_max,
-            description=rj.description,
-            url=rj.url,
-            apply_url=rj.apply_url,
-            apply_method=rj.apply_method,
-            posted_at=rj.posted_at,
-            dedup_hash=dedup_hash,
-            external_id=rj.external_id,
-            raw_data=rj.raw_data,
-        )
-        db.add(job)
-        stored.append({"title": rj.title, "company": rj.company})
-
-    await db.commit()
-    logger.info("Manual search stored %d new jobs", len(stored))
-    return SearchResponse(
-        stored=len(stored),
-        jobs=[SearchResultJob(**s) for s in stored],
     )
 
 

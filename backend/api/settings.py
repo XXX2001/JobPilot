@@ -175,14 +175,11 @@ class SearchSettingsUpdate(BaseModel):
 
 
 class SourcesUpdate(BaseModel):
-    adzuna_app_id: Optional[str] = None
-    adzuna_app_key: Optional[str] = None
     llm_api_key: Optional[str] = None
 
 
 class SetupStatus(BaseModel):
     llm_key_set: bool
-    adzuna_key_set: bool
     tectonic_found: bool
     base_cv_uploaded: bool
     setup_complete: bool
@@ -195,17 +192,11 @@ class CvUploadResponse(BaseModel):
     size_bytes: int
 
 
-class SourceProviderStatus(BaseModel):
-    configured: bool
-    app_id_hint: Optional[str] = None
-
-
 class LlmProviderStatus(BaseModel):
     configured: bool
 
 
 class SourcesOut(BaseModel):
-    adzuna: SourceProviderStatus
     llm: LlmProviderStatus
 
 
@@ -391,15 +382,8 @@ async def put_skills(body: SkillsIn, db: DBSession):
 @router.get("/sources", response_model=SourcesOut)
 async def get_sources() -> SourcesOut:
     """Return which API sources are configured (keys masked)."""
-    adzuna_app_id = settings.ADZUNA_APP_ID
-    adzuna_id_set = settings.is_configured("ADZUNA_APP_ID")
-    adzuna_key_set = settings.is_configured("ADZUNA_APP_KEY")
     llm_key_set = settings.llm_configured()
     return SourcesOut(
-        adzuna=SourceProviderStatus(
-            configured=bool(adzuna_id_set and adzuna_key_set),
-            app_id_hint=((adzuna_app_id[:4] + "****") if adzuna_id_set else None),
-        ),
         llm=LlmProviderStatus(
             configured=llm_key_set,
         ),
@@ -413,7 +397,7 @@ async def update_sources(body: SourcesUpdate) -> SourcesUpdateResponse:
     return SourcesUpdateResponse(
         message=(
             "API keys must be set in the .env file at the project root. "
-            "Edit ADZUNA_APP_ID, ADZUNA_APP_KEY, and your LLM provider key "
+            "Edit your LLM provider key "
             "(LLM_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY) then restart the server."
         ),
         env_file=".env",
@@ -519,9 +503,6 @@ async def list_models(
 async def get_setup_status(db: DBSession):
     """Return setup completeness flags."""
     llm_key_set = settings.llm_configured()
-    adzuna_key_set = settings.is_configured("ADZUNA_APP_ID") and settings.is_configured(
-        "ADZUNA_APP_KEY"
-    )
     tectonic_name = "tectonic.exe" if platform.system() == "Windows" else "tectonic"
     tectonic_found = (PROJECT_ROOT / "bin" / tectonic_name).exists() or shutil.which(
         "tectonic"
@@ -542,11 +523,10 @@ async def get_setup_status(db: DBSession):
         templates_dir = DATA_DIR / "templates"
         base_cv_uploaded = any(templates_dir.glob("*.tex"))
 
-    setup_complete = llm_key_set and adzuna_key_set and base_cv_uploaded
+    setup_complete = llm_key_set and base_cv_uploaded
 
     return SetupStatus(
         llm_key_set=llm_key_set,
-        adzuna_key_set=adzuna_key_set,
         tectonic_found=bool(tectonic_found),
         base_cv_uploaded=base_cv_uploaded,
         setup_complete=setup_complete,

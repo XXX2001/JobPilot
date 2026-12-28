@@ -23,7 +23,7 @@ Every install starts by writing a valid `.env`. Use the interactive setup script
 | 2 — OpenAI-compatible | all three providers `=openai`, `OPENAI_API_KEY` (+ optional `*_BASE_URL` for another OpenAI-compatible endpoint) | Hosted OpenAI, or any vendor exposing an OpenAI-compatible endpoint. |
 | 3 — Anthropic | `LLM_PROVIDER=anthropic`, `ANTHROPIC_API_KEY` | Generation only; the browser agent falls back to an OpenAI-compatible endpoint, so it also asks for an OpenAI-compatible key (`scripts/setup.sh`). |
 
-It optionally prompts for Adzuna keys (the job-search source) and finally writes a Fernet `CREDENTIAL_KEY` (`scripts/setup.sh:140`). The PowerShell variant (`scripts/setup.ps1`) is functionally identical and is built for the Docker Desktop path — no Python/uv/Node required, only PowerShell.
+It finally writes a Fernet `CREDENTIAL_KEY` (`scripts/setup.sh:140`). The PowerShell variant (`scripts/setup.ps1`) is functionally identical and is built for the Docker Desktop path — no Python/uv/Node required, only PowerShell.
 
 > ### CREDENTIAL_KEY must persist
 > The setup scripts write `CREDENTIAL_KEY` into `.env` on purpose. In Docker the `env_file` is **not** writable from inside the container, so a key generated at runtime would be regenerated on every restart — and every previously stored credential would become undecryptable. Keep the same `.env` (and its `CREDENTIAL_KEY`) for the life of your data. See `scripts/setup.sh:137-140`.

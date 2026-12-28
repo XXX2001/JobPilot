@@ -382,8 +382,8 @@ async def test_tick_skips_sources_not_due(monkeypatch):
         await add_fake(db, "not-due", next_poll_at=NOW + timedelta(seconds=30))
         await add_fake(db, "disabled", enabled=False)
         # a legacy batch source: no adapter in its config
-        await add_source(db, name="legacy", type="adzuna", config={"country": "fr"})
-        await add_source(db, name="no-config", type="adzuna", config=None)
+        await add_source(db, name="legacy", type="legacy", config={"country": "fr"})
+        await add_source(db, name="no-config", type="legacy", config=None)
 
     await monitor_tick()
 

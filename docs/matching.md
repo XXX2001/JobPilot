@@ -50,7 +50,7 @@ A town neither table knows ("Massy", "Remote") cannot be placed: it passes with 
 
 `ScoreResult` also carries `covered`, `partial` (same-family credit) and `missing` (sorted by criticality). `JobMatch.keyword_hits` stores `covered + partial`.
 
-**What is not in the score:** recency (applied at read time), salary and experience. `JobFilters` (`backend/matching/filters.py`) still carries `salary_min`, `experience_range`, `job_types` and `languages`; the scorer does not read them.
+**What is not in the score:** recency (applied at read time), salary and experience. `JobFilters` (`backend/matching/filters.py`) still carries `experience_range` and `languages`; the scorer does not read them.
 
 **Stale scores.** Each match stores `score_basis` = hash of (`SCORER_VERSION`, CV text, keywords) + the hash of the active vocabulary file (the bundled `skills.txt`, or `<data dir>/skills.txt`); the hashed text is `my_skills.txt` instead of the CV when that file is in use. Bump `SCORER_VERSION` in `scorer.py` when a scoring rule or the location data changes. `rescore_all` (`backend/monitor/store.py`) recomputes the `new` matches whose basis differs; it runs at startup and after a CV or settings save (`rescore_stale` in `backend/monitor/poller.py`). `rescore_stale` then scores the stored jobs that have no match and were stored in the last 30 days, so a job the old CV or keywords left out gets a match (without a notification). At startup that sweep runs only when a stored score was stale.
 

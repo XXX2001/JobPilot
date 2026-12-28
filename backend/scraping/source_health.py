@@ -3,7 +3,7 @@
 In-memory only — lives for the lifetime of the orchestrator singleton on
 ``app.state``. Replaces the deleted ``backend/utils/source_health.py``.
 
-Records, per source name (e.g. ``"linkedin"``, ``"indeed"``, ``"adzuna"``):
+Records, per source name (e.g. ``"linkedin"``, ``"indeed"``, ``"glassdoor"``):
 
 * the outcome of the last N scrape attempts (``ok`` / ``empty`` / ``error``)
 * the timestamp of the last attempt
@@ -88,7 +88,7 @@ class SourceHealthTracker:
     """In-memory tracker keyed by source name.
 
     Thread-safety: not thread-safe by design — the orchestrator drives
-    Phase 2 sequentially and Phase 1/3 from a single event loop, so all
+    Phase 1 sequentially and Phase 2 from a single event loop, so all
     writes happen on the asyncio event-loop thread. No lock needed.
     """
 
@@ -106,7 +106,7 @@ class SourceHealthTracker:
         """Record the outcome of a scrape attempt.
 
         Args:
-            source: Source name (e.g. ``"linkedin"``, ``"indeed"``, ``"adzuna"``).
+            source: Source name (e.g. ``"linkedin"``, ``"indeed"``, ``"glassdoor"``).
             outcome: One of ``"ok"`` (>=1 job), ``"empty"`` (0 jobs, no exception),
                 ``"error"`` (exception raised).
             job_count: Number of jobs returned (defaults to 0).

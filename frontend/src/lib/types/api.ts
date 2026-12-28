@@ -140,7 +140,6 @@ export interface BrowserStatus {
  */
 export interface SetupStatus {
 	llm_key_set: boolean;
-	adzuna_key_set: boolean;
 	tectonic_found: boolean;
 	base_cv_uploaded: boolean;
 	setup_complete: boolean;

@@ -65,7 +65,7 @@ Job pages and mail are data written by strangers. `backend/security/sanitizer.py
 
 | Service | When | What it receives |
 |---|---|---|
-| Job source APIs and public pages (Adzuna, Greenhouse, Lever, Ashby, SmartRecruiters, LinkedIn guest search, Indeed, custom sites) | Discovery | Search words and location; Adzuna also your Adzuna key. The monitor adapters are logged out. The page scraper of the batch search may load a sign-in that it saved for a site other than LinkedIn, Indeed and Welcome to the Jungle (`backend/scraping/adaptive_scraper.py#session_allowed`) |
+| Job source APIs and public pages (Greenhouse, Lever, Ashby, SmartRecruiters, LinkedIn guest search, Indeed, custom sites) | Discovery | Search words and location. The monitor adapters are logged out. The page scraper of the batch search may load a sign-in that it saved for a site other than LinkedIn, Indeed and Welcome to the Jungle (`backend/scraping/adaptive_scraper.py#session_allowed`) |
 | LinkedIn job pages in your session | Only with the reader and the switch on | Page views from your account |
 | Employer and job sites | Filling or sending a form | The values and documents typed or uploaded into that form |
 | Form model: your server, or Claude through the Claude program | Confirmed mode in Settings | Form text and questions, screenshots with password and code fields blacked out, stored answers and profile facts; for free text also your CV source as stored; for the shortlist postings, criteria and CV text with contact details removed where recognised (`backend/monitor/shortlist.py#_models`, `backend/api/form_model.py#WHAT_IS_SENT`) |

@@ -816,10 +816,10 @@ async def _seed_batch(factory, tmp_path, *rows, min_score=0, excluded=()):
     return cv
 
 
-async def test_batch_drops_hard_filtered_jobs_and_keeps_adzuna_off(sqlite_factory, tmp_path):
+async def test_batch_drops_hard_filtered_jobs_and_skips_off_sources(sqlite_factory, tmp_path):
     await _seed_batch(
         sqlite_factory, tmp_path,
-        JobSource(name="adzuna", type="api", config={}, enabled=False),
+        JobSource(name="linkedin", type="browser", enabled=False),
         excluded=["ACME"],
     )
     scraper = MockScraper(jobs=[_raw_job(title="Backend")])
@@ -830,7 +830,6 @@ async def test_batch_drops_hard_filtered_jobs_and_keeps_adzuna_off(sqlite_factor
     with patch("backend.scheduler.batch_runner.broadcast_status", new_callable=AsyncMock):
         async with sqlite_factory() as db:
             assert await runner._run_batch_inner(db, dry_run=True) == []
-    assert scraper.scrape_batch.await_args.kwargs["default_api"] is False
     assert scraper.scrape_batch.await_args.kwargs["sources"] == []
 
 

@@ -395,3 +395,41 @@ def test_p01_keeps_a_confirmed_autopilot_and_does_not_allow_the_site_profile(tmp
         columns = {row[1] for row in conn.execute(text("PRAGMA table_info(autopilot_settings)"))}
     assert "site_profile" not in columns
     eng.dispose()
+
+
+def test_q01_removes_the_adzuna_source_and_keeps_its_jobs(tmp_path):
+    db = tmp_path / "q01.db"
+    cfg = _alembic_config(f"sqlite+aiosqlite:///{db}")
+    command.upgrade(cfg, "p01_autopilot_site_profile")
+    eng = create_engine(f"sqlite:///{db}")
+    with eng.begin() as c:
+        c.execute(text(
+            "INSERT INTO job_sources (id, name, type, enabled, created_at, fail_count) VALUES "
+            "(1, 'adzuna', 'api', 1, '2026-01-01', 0), (2, 'linkedin', 'browser', 1, '2026-01-01', 0)"
+        ))
+        c.execute(text(
+            "INSERT INTO jobs (id, source_id, title, company, url, dedup_hash, scraped_at) VALUES "
+            "(1, 1, 't', 'c', 'u1', 'h1', '2026-01-01'), (2, 2, 't', 'c', 'u2', 'h2', '2026-01-01')"
+        ))
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "p01_autopilot_site_profile")
+    with eng.connect() as c:
+        sources = c.execute(text("SELECT name FROM job_sources")).scalars().all()
+        jobs = c.execute(text("SELECT id, source_id FROM jobs ORDER BY id")).all()
+    eng.dispose()
+    assert sources == ["linkedin"]
+    assert [tuple(row) for row in jobs] == [(1, None), (2, 2)]
+
+
+def test_keys_of_a_removed_source_in_env_file_are_ignored(tmp_path, monkeypatch):
+    """An old ``.env`` that still has the job-API keys must not stop the start."""
+    from backend.config import Settings
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("ADZUNA_APP_ID=old-id\nADZUNA_APP_KEY=old-key\nSERPAPI_KEY=serp\n")
+    monkeypatch.delenv("SERPAPI_KEY", raising=False)
+
+    settings = Settings(_env_file=env_file)
+
+    assert settings.SERPAPI_KEY.get_secret_value() == "serp"
+    assert not hasattr(settings, "ADZUNA_APP_ID")

@@ -163,10 +163,7 @@ class BatchRunner:
         # ── Load settings ────────────────────────────────────────────────
         settings_row = await self._load_settings(db)
         profile_row = await self._load_profile(db)
-        all_sources = await self._load_sources(db)
-        sources = [s for s in all_sources if s.enabled]
-        # A switched-off API source means "no Adzuna", not "none configured".
-        default_api = not any(s.type == "api" and not s.enabled for s in all_sources)
+        sources = [s for s in await self._load_sources(db) if s.enabled]
 
         keywords: list[str] = _extract_json_list(settings_row.keywords, "include")
         max_results_per_source: int = getattr(settings_row, "max_results_per_source", 20) or 20
@@ -178,7 +175,6 @@ class BatchRunner:
         filters = JobFilters(
             keywords=keywords,
             locations=_extract_json_list(settings_row.locations, "items"),
-            salary_min=settings_row.salary_min,
             remote_only=bool(settings_row.remote_only),
             excluded_keywords=_extract_json_list(settings_row.excluded_keywords, "items"),
             excluded_companies=_extract_json_list(settings_row.excluded_companies, "items"),
@@ -204,16 +200,12 @@ class BatchRunner:
         # ── Step 1: Scrape ───────────────────────────────────────────────
         await self._broadcast_and_track("Searching for jobs…", progress=0.05)
         location = filters.locations[0] if filters.locations else ""
-        countries = _extract_json_list(settings_row.countries, "items") if settings_row.countries else []
         raw_jobs = await self._scraper.scrape_batch(
             keywords=keywords,
-            filters=filters,
             sources=sources,
             location=location,
-            countries=countries,
             max_results_per_source=max_results_per_source,
             max_age_days=max_age_days,
-            default_api=default_api,
         )
         logger.info("Scraped %d raw jobs", len(raw_jobs))
         await self._broadcast_and_track(f"Found {len(raw_jobs)} raw jobs — ranking…", progress=0.35)
@@ -521,7 +513,7 @@ class BatchRunner:
         seen: set[int] = set()
 
         for jd, score in ranked:
-            # Compute dedup hash — same logic as /api/jobs/search
+            # The same identity hash as the monitor uses
             dedup_hash = dedup_key(jd.company, jd.title, jd.location)
 
             # Check for existing Job with same hash

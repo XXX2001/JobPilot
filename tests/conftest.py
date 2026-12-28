@@ -70,8 +70,6 @@ os.environ["PREPARE_TICK_SECONDS"] = "86400"
 os.environ.setdefault("JOBPILOT_ALLOWED_HOSTS", "testserver")  # TestClient Host header (W07)
 os.environ.setdefault("LLM_API_KEY", "test-key-not-real")
 os.environ.setdefault("BROWSER_LLM_API_KEY", "test-key-not-real")
-os.environ.setdefault("ADZUNA_APP_ID", "test-adzuna-id")
-os.environ.setdefault("ADZUNA_APP_KEY", "test-adzuna-key")
 
 atexit.register(lambda: shutil.rmtree(_TEST_DATA_DIR, ignore_errors=True))
 
@@ -200,8 +198,6 @@ def test_settings(monkeypatch):
 
     monkeypatch.setenv("LLM_API_KEY", "test-key-not-real")
     monkeypatch.setenv("BROWSER_LLM_API_KEY", "test-key-not-real")
-    monkeypatch.setenv("ADZUNA_APP_ID", "test-adzuna-id")
-    monkeypatch.setenv("ADZUNA_APP_KEY", "test-adzuna-key")
     monkeypatch.setenv("JOBPILOT_HOST", "127.0.0.1")
     monkeypatch.setenv("JOBPILOT_PORT", "8000")
 

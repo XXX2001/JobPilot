@@ -224,7 +224,7 @@
 						<input id="salary_min" type="number" min="0" step="5000" bind:value={salaryMin} aria-describedby="salary_min_help"
 							class="w-full text-sm pl-8 pr-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all shadow-sm" />
 					</div>
-					<p id="salary_min_help" class="text-xs text-muted-foreground">Applies to Adzuna searches only.</p>
+					<p id="salary_min_help" class="text-xs text-muted-foreground">Compared with the advertised salary on a job's page.</p>
 				</div>
 
 				<!-- Daily limit -->

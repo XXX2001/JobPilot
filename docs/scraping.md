@@ -3,7 +3,7 @@
 JobPilot discovers postings on two paths:
 
 - **The discovery monitor** (`backend/monitor/`, `backend/scraping/sources/`) — always on when enabled. Deterministic HTTP polls of job boards every minute or few, no LLM, no browser, logged out. Stores and scores; the shortlist then decides what to announce. See [The discovery monitor](#the-discovery-monitor).
-- **The batch scrape** (`ScrapingOrchestrator`) — on demand, started from `POST /api/queue/refresh`: an API source (Adzuna), an HTTP + single-LLM-call tier and a browser-use agent tier. The rest of this page from [Overview](#overview) on describes it.
+- **The batch scrape** (`ScrapingOrchestrator`) — on demand, started from `POST /api/queue/refresh`: an HTTP + single-LLM-call tier and a browser-use agent tier. The rest of this page from [Overview](#overview) on describes it.
 
 ## The discovery monitor
 
@@ -94,12 +94,11 @@ Soak, 2026-11-14 16:00–18:00 UTC, 2 hours, same 30 sources, Saturday evening: 
 
 ## Overview
 
-The batch scrape lives in `backend/scraping/`. One `ScrapingOrchestrator` (`backend/scraping/orchestrator.py:76`) coordinates a single "batch" — one scan triggered by a user or the scheduler. It receives all collaborators by constructor injection (so the app can wire real ones and tests can mock them), runs three phases, then post-filters by date and deduplicates.
+The batch scrape lives in `backend/scraping/`. One `ScrapingOrchestrator` (`backend/scraping/orchestrator.py:76`) coordinates a single "batch" — one scan triggered by a user or the scheduler. It receives all collaborators by constructor injection (so the app can wire real ones and tests can mock them), runs two phases, then post-filters by date and deduplicates.
 
 | File | Role |
 |------|------|
-| `orchestrator.py` | Coordinates all sources for one batch; owns the 3-phase pipeline and tier selection. |
-| `adzuna_client.py` | Phase 1 — structured REST API source (`AdzunaClient`). |
+| `orchestrator.py` | Coordinates all sources for one batch; owns the 2-phase pipeline and tier selection. |
 | `scrapling_fetcher.py` | Tier 1 — HTTP fetch + single LLM extraction call (`ScraplingFetcher`). |
 | `adaptive_scraper.py` | Tier 2 — browser-use agent that works on any site (`AdaptiveScraper`). |
 | `session_manager.py` | Persists per-site login storage state across runs (`BrowserSessionManager`). |
@@ -110,17 +109,11 @@ The batch scrape lives in `backend/scraping/`. One `ScrapingOrchestrator` (`back
 
 Every source produces `RawJob` objects (`backend/models/schemas.py`). The orchestrator returns a deduplicated `list[RawJob]`.
 
-## The orchestrator: three phases
+## The orchestrator: two phases
 
-`ScrapingOrchestrator.scrape_batch()` (`orchestrator.py:106`) takes keywords, optional `JobFilters`, a list of `JobSource` ORM records, a `location` string, `countries`, `max_results_per_source`, and `max_age_days`. It partitions sources by `source.type` and runs:
+`ScrapingOrchestrator.scrape_batch()` (`orchestrator.py:106`) takes keywords, a list of `JobSource` ORM records, a `location` string, `max_results_per_source`, and `max_age_days`. It partitions sources by `source.type` and runs:
 
-### Phase 1 — API sources (fast, parallel)
-
-Sources with `type == "api"` are dispatched to `AdzunaClient.search()` concurrently via `asyncio.gather` (`orchestrator.py:147-179`). Each source's `config["country"]` is normalized to a 2-letter Adzuna code by `_normalize_country` (`orchestrator.py:52`), which maps common place names ("paris" → "fr", "london" → "gb") via `LOCATION_TO_COUNTRY` (`orchestrator.py:32`).
-
-If no explicit API source is configured but Adzuna and keywords exist, the orchestrator still runs a **default** Adzuna search (`orchestrator.py:180-200`), picking the country from `countries[0]`, then `location`, then falling back to `"fr"`.
-
-### Phase 2 — Browser sources (sequential, human-like delay)
+### Phase 1 — Browser sources (sequential, human-like delay)
 
 Sources with `type == "browser"` are processed one at a time (`orchestrator.py:205-364`) with randomized delays (`asyncio.sleep(random.uniform(1, 3))` between sites, 1-2 s between keyword searches) to avoid hammering servers. For each source:
 
@@ -131,7 +124,7 @@ Sources with `type == "browser"` are processed one at a time (`orchestrator.py:2
 
 This phase is where the **tiered strategy** lives (see below).
 
-### Phase 3 — Custom (lab) URL sources (parallel)
+### Phase 2 — Custom (lab) URL sources (parallel)
 
 Sources with `type == "lab_url"` need no login, so they run concurrently through `AdaptiveScraper` with the `SITE_PROMPTS["lab_website"]` template (`orchestrator.py:369-403`).
 
@@ -144,7 +137,7 @@ After all phases:
 
 Throughout, progress is streamed to the frontend via `broadcast_status(...)` (WebSocket), and every source attempt is recorded in `SourceHealthTracker`.
 
-## The tiered scraping strategy (Phase 2)
+## The tiered scraping strategy (Phase 1)
 
 For each `(source, keyword)` pair the orchestrator tries cheap-first:
 
@@ -210,7 +203,7 @@ If `browser_use` isn't importable, `_make_llm()` returns `None` and Tier 2 becom
 scrapling = ScraplingFetcher(llm_client=gen_client) if settings.SCRAPLING_ENABLED else None
 ```
 
-When `False`, the orchestrator receives `scrapling_fetcher=None`, so Phase 2 skips Tier 1 entirely and every browser source goes straight to the more expensive Tier 2 `AdaptiveScraper`. (A sibling flag, `APPLY_TIER1_ENABLED`, mirrors this for the application/filler path.)
+When `False`, the orchestrator receives `scrapling_fetcher=None`, so Phase 1 skips Tier 1 entirely and every browser source goes straight to the more expensive Tier 2 `AdaptiveScraper`. (A sibling flag, `APPLY_TIER1_ENABLED`, mirrors this for the application/filler path.)
 
 ## Supporting components
 
@@ -254,7 +247,6 @@ Single source of truth for site metadata:
 | `BROWSER_LLM_PROVIDER` | `openai` | Provider for the Tier 2 browser agent. |
 | `BROWSER_LLM_BASE_URL` | `""` | Required when the browser provider is Anthropic / OpenAI-compatible. |
 | `JOBPILOT_SCRAPER_HEADLESS` | — | Browser visibility for both Scrapling and browser-use. |
-| `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` | — | Adzuna credentials (250 free calls/day). |
 | `CREDENTIAL_KEY` | — | Fernet key for decrypting stored site credentials (auto-login). |
 
 ## Related

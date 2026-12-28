@@ -2,17 +2,17 @@
 
 This guide takes you from a fresh clone to your first job notification on your phone.
 
-The discovery monitor runs inside JobPilot all the time. It checks job sources on a short timer, scores every new posting against your skills, and pushes the good ones to your phone. No AI model runs during discovery, so it costs nothing per job.
+The discovery monitor runs inside JobPilot all the time. It checks job sources on a short timer, scores every new posting against your skills, and tells your phone about the suitable ones. Polling and scoring use no AI model. Sorting the new jobs afterwards does (see [the shortlist](#the-shortlist-apply-maybe-skip)).
 
-> **Monitor mode or batch mode?** JobPilot also has an older **batch mode**: you click *Refresh queue*, it scrapes a set of boards once (with an AI model for some sites), and fills the queue. Batch mode still works. The monitor is the always-on alternative: it polls by itself, uses plain web requests only, and tells you within minutes when a matching job appears. You can use both.
+> **Monitor mode or batch mode?** JobPilot also has an older **batch mode**: you click **Scan for Jobs**, it scrapes a set of boards once (with an AI model for some sites), and fills the queue. Batch mode still works. The monitor is the always-on alternative: it polls by itself, uses plain web requests only, and tells you within minutes when a matching job appears. You can use both.
 
 ---
 
 ## What you need
 
-- JobPilot installed and starting (see the [README Quickstart](../README.md#quickstart)). JobPilot needs an AI provider in `.env` to start, even though the monitor itself does not use it.
-- A phone with the **ntfy** app (Android or iOS), for push notifications. Optional: without it you only see new matches in the web app.
-- For reading LinkedIn job pages: **Linux with Google Chrome installed (`google-chrome` on the PATH)**, and a local install (Path B in the README). The Docker image has no Chrome. Everything else in this guide also works in Docker.
+- JobPilot installed and starting (see [Run it](../README.md#run-it)).
+- A model, for the shortlist and so for phone alerts about jobs: a form model or a writing model. Without one, matches still show in the web app.
+- A phone with the **ntfy** app (Android or iOS), for push notifications. Optional.
 
 In the commands below, `data/` is the data folder in the project (the `JOBPILOT_DATA_DIR` setting). Run commands from the project folder.
 
@@ -37,7 +37,7 @@ ntfy delivers a push to everyone subscribed to a *topic*. A topic is just a name
 
    The phone should show it within seconds.
 
-Each notification contains the job title, the company, the location and the link. That text goes through the ntfy server you chose. If you do not want it on a public server, run your own ntfy server and use its address.
+Alerts about jobs name no job, employer or link. The text still goes through the ntfy server you chose; you can run your own.
 
 ---
 
@@ -82,38 +82,17 @@ How the score works, in short: JobPilot reads the skills a posting asks for, usi
 
 ---
 
-## Step 4: log into job sites in the JobPilot Chrome
+## Step 4: sign in to Google in the JobPilot Chrome (optional)
 
-JobPilot uses its own copy of Google Chrome, with its own profile stored in `data/jobpilot-chrome`. It is never your everyday Chrome profile. For the monitor it does one thing: it reads the full LinkedIn job page of a posting that matched (see "How LinkedIn is handled" below).
+Polling needs no sign-in. The JobPilot Chrome is used to fill applications; it has its own profile in `data/jobpilot-chrome` and is never your everyday Chrome profile. Sign in to Google there for job-site Google sign-in and verification mail:
 
-Why a separate Chrome:
+1. Open **Settings → Monitor**. The **JobPilot browser** card is at the top.
+2. Click **Open the JobPilot browser** and sign in by hand.
+3. Click **Check logins**.
 
-- Chrome refuses remote control of its default profile (Chrome 136 and later), and JobPilot refuses to use it.
-- Your personal browsing, passwords and tabs stay out of reach of the app.
+Keep **Chrome Sync off**. See [The JobPilot Chrome](browser.md).
 
-When you start JobPilot with `start.py`, the app itself opens in this Chrome window, so the app, your logins and the job tabs are all in one place.
-
-**How to open it**
-
-1. Open **Settings → Monitor**. The **JobPilot browser** card is at the top. (The setup wizard shows the same buttons in its step 4, **Accounts**.)
-2. Click **Open the JobPilot browser**. A Chrome window opens with the Google (Gmail) and LinkedIn login pages for any site not already signed in.
-3. Sign in to Google and LinkedIn by hand in that window, entering your passwords and any two-factor codes there. You only need to do this once; the logins are kept in `data/jobpilot-chrome`.
-4. Click **Check logins**. It should show `google: logged in` and `linkedin: logged in`.
-
-This is your applications browser: sign in to Google for job-site Google sign-in and Gmail verification mail, and to LinkedIn for job pages. Keep **Chrome Sync off**. See [The JobPilot Chrome](browser.md) for the browser and account setup decision.
-
-JobPilot checks both Google and LinkedIn sessions and opens only the sign-in pages still needed.
-
-The same thing from a terminal:
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/browser/open \
-  -H "X-JobPilot-Session: $(cat data/.session_secret)"
-```
-
-`data/.session_secret` is a key that JobPilot creates on first start. Every command that changes something in JobPilot must send it. Keep it private.
-
-Keep the JobPilot Chrome open (minimised is fine) while you want LinkedIn pages read. It keeps running when JobPilot stops. After a reboot, open it again the same way. A bar about an "unsupported command-line flag" may show at the top. It is harmless; close it.
+LinkedIn is not opened with your sign-in unless you switch it on (see [How LinkedIn is handled](#how-linkedin-is-handled)).
 
 ---
 
@@ -165,7 +144,8 @@ A *source* is one thing the monitor polls: one company's job board, or one saved
 | `ashby` | One company board on Ashby | 1 min | yes |
 | `smartrecruiters` | One company board on SmartRecruiters | 1 min | no, title only |
 | `indeed` | One Indeed search | 7 min | yes |
-| `linkedin_guest` | One LinkedIn search, logged out | 5 min | read in the JobPilot Chrome (see below) |
+| `lever` | One company board on Lever | 1 min | yes |
+| `linkedin_guest` | One LinkedIn search, logged out | 5 min | no, title only (see below) |
 
 All polling is logged out: no account and no cookies are sent.
 
@@ -177,9 +157,10 @@ All polling is logged out: no account and no cookies are sent.
 uv run python scripts/import_watchlist.py --ats greenhouse --csv my_greenhouse.csv
 uv run python scripts/import_watchlist.py --ats ashby --csv my_ashby.csv --title-regex 'engineer|developer'
 uv run python scripts/import_watchlist.py --ats smartrecruiters --csv my_smartrecruiters.csv --limit 20
+uv run python scripts/import_watchlist.py --ats lever --csv my_lever.csv
 ```
 
-- `--ats` must be `greenhouse`, `ashby` or `smartrecruiters`.
+- For a CSV of company boards, `--ats` is `greenhouse`, `ashby`, `smartrecruiters` or `lever`.
 - `--limit N` reads only the first N rows.
 - It makes one request per second, and prints `keep <name>` or `skip <name>` for each board.
 - You can run it again safely. Boards already added are skipped.
@@ -192,7 +173,7 @@ company,sample_url
 Example Corp,https://job-boards.greenhouse.io/examplecorp/jobs/1234567
 ```
 
-Only boards hosted on `greenhouse.io`, `ashbyhq.com` or `smartrecruiters.com` work. A company whose jobs live on its own site is skipped.
+Only boards hosted on `greenhouse.io`, `ashbyhq.com`, `smartrecruiters.com`, `jobs.lever.co` or `jobs.eu.lever.co` work. A company whose jobs live on its own site is skipped. An EU Lever board is named `lever:eu:<name>`.
 
 Ready-made watchlist CSVs exist in the developer's working copy under `docs/superpowers/proofs/ats/watchlist/`, but that folder is not in the repository. On a fresh clone, make your own CSV.
 
@@ -206,6 +187,8 @@ curl -X POST http://127.0.0.1:8000/api/monitor/sources \
   -H "Content-Type: application/json" \
   -d '{"adapter": "greenhouse", "name": "greenhouse:examplecorp", "config": {"slug": "examplecorp"}}'
 ```
+
+For Lever, add `"region": "eu"` to `config` for a board on `jobs.eu.lever.co`.
 
 ### LinkedIn and Indeed searches
 
@@ -248,51 +231,44 @@ Keep the number of LinkedIn searches small (one or two), and do not set a shorte
 
 Open **Settings → Monitor**. You see every source, its interval, its last and next poll, how many jobs it has seen, and its health. The pause/resume button stops or restarts one source.
 
-**The first poll of a source is silent.** It stores and scores everything already on the board or in the search, but sends no notification. Those jobs show in the queue. From the second poll on, only jobs that are new are announced.
+**The first poll of a source sends nothing.** It stores and scores everything already on the board or in the search. From the second poll on, new jobs can be announced.
 
-Company boards are often quiet for hours. In practice, the first notification usually comes from a LinkedIn or Indeed search.
+New matches appear in the "What's new" section of the Today page and in the queue. A suitable one also reaches your phone, if `NTFY_URL` is set.
 
-New matches appear in three places:
+Each job is matched once. A job you have already seen, or one reposted with the same title, city and description, is not new.
 
-- a push on your phone (if `NTFY_URL` is set),
-- the "What's new" section of the Today page, live,
-- the queue.
+---
 
-Each job is matched once. A job you have already seen, or one reposted with the same title, city and description, does not notify again.
+## The shortlist: apply, maybe, skip
+
+Give your criteria in **Settings → Criteria**. Every 2 minutes JobPilot sorts up to 5 new matches, newest first, also those from a first poll. For SmartRecruiters, Greenhouse, Ashby and Lever it first reads the full public posting. Each job gets **apply**, **maybe** or **skip**, with a reason. A job known only by its title is marked as title only and not judged.
+
+**What goes to a model:** the posting, your criteria, your search keywords and the text of your CV, with contact details removed as far as they can be recognised. It goes to the form model you confirmed in **Settings → Form model**, or to your writing model while that is off.
+
+To fill forms for the jobs you choose, use **Prepare** on the Queue page ([Prepare queue](applying.md#prepare-queue)).
 
 ---
 
 ## What a notification says
 
-The notification title is `New match <score>`, sometimes followed by notes in brackets. The text is `<job title> — <company> (<location>)`. Tapping it opens the posting.
+Title `New match`, text `A new job looks suitable. Open JobPilot to read it.` It is sent only for a job marked **apply** that passed your filters and was matched less than 24 hours ago. If no model has answered for an hour, one message says that new matches are waiting.
 
-| Note | Meaning |
-|---|---|
-| `title only` | JobPilot had no usable description, only the title. The score is a guess from the title: 50 if one of your keywords is in the title, 40 if one of your skills is. Open the posting to judge it. SmartRecruiters jobs, and LinkedIn jobs that could not be read, are title only. In the queue, title-only matches come after the other matches of the same day. |
-| `location unverified` | Your location setting is a country, and the job's town is one JobPilot does not know, so it could not confirm the country. It let the job through rather than drop it. |
-| `Easy Apply` | LinkedIn says this job uses Easy Apply (LinkedIn's own form). |
-
-A notification titled **Source disabled** means a source was refused with an authorisation error (for example, Indeed's app key stopped working). That source is not retried until you resume it.
+A notification titled **Source disabled** means a source was refused with an authorisation error (for example, Indeed's app key stopped working). It contains the source's name. That source is not retried until you resume it.
 
 ---
 
 ## How LinkedIn is handled
 
-LinkedIn search results come without the job description. This is what JobPilot does with them:
+The LinkedIn search is polled **logged out** and returns job titles only. Such a job cannot be judged, so it sends no phone alert.
 
-1. The search itself is polled **logged out**, like a visitor without an account.
-2. When a card matches on its title, and the JobPilot Chrome is open and logged in, JobPilot opens that one job page in a new tab, the way you would. It reads the description and the apply method (Easy Apply, external site, or closed), closes the tab, and rescores the job.
-3. A closed posting, or one whose description brings it under your threshold, stays in the queue but is **not pushed** to your phone.
+Reading the full job page with your own account is **off by default**. To switch it on, add both lines to `.env`, restart, and sign in to LinkedIn in the JobPilot Chrome:
 
-Limits, so the pace stays slow:
+```dotenv
+SIGNED_IN_SITES=linkedin
+LINKEDIN_READER_ENABLED=true
+```
 
-- at most 5 job pages per poll,
-- at most 80 job pages per day (counted in memory, so a restart resets the count),
-- a pause of 6 to 18 seconds between two pages.
-
-Only matched jobs are opened, never the whole search. Nothing is opened on a source's first poll.
-
-If the JobPilot Chrome is closed, logged out, or LinkedIn shows a login or security check, JobPilot stops opening pages and the match is pushed as `title only`.
+LinkedIn prohibits automation and may restrict your account. When it is on, JobPilot opens the page of a matched job in a new tab, reads the description and whether the job is closed, and rescores it. It reads at most 5 pages per poll and 80 per day (a restart resets the count), 6 to 18 seconds apart. Nothing is read on a source's first poll. If the Chrome is closed or LinkedIn shows a login or security check, reading stops for that poll.
 
 ---
 
@@ -304,16 +280,17 @@ If the JobPilot Chrome is closed, logged out, or LinkedIn shows a login or secur
 
 **A source is paused and I did not pause it.** It was disabled after an authorisation error (you also got a "Source disabled" notification). Fix the cause, then click resume.
 
-**LinkedIn matches are always "title only".**
-- Check the JobPilot Chrome is running and logged in (**Check logins** in the wizard, or `GET /api/browser/status`).
-- If LinkedIn asks you to log in again or to pass a check, do it by hand in the JobPilot Chrome window. The log file `data/logs/jobpilot.log` shows "LinkedIn asks for a login or a check" when this happens.
-- The limits above (5 per poll, 80 per day) may have been reached.
+**LinkedIn matches are always "title only".** This is normal while reading is off. If you switched it on:
+- Check the JobPilot Chrome is running and signed in (**Check logins**).
+- If LinkedIn asks you to log in again or to pass a check, do it by hand in that window. `data/logs/jobpilot.log` shows "LinkedIn asks for a login or a check".
+- The limits above may have been reached.
 
 **The JobPilot browser does not open.** Google Chrome must be installed (`google-chrome` on the PATH). If another Chrome is already using `data/jobpilot-chrome` without remote control, close it first. Chrome's own log is in `data/jobpilot-chrome.chrome.log`.
 
 **No matches at all.**
 - Wait for the second poll: the first one is silent.
-- Look at the queue. Jobs from the first poll are there, without notifications.
+- Look at the queue. Matches without a phone alert are there.
+- Check that a model is set up, and that the shortlist marked a job **apply**.
 - Lower the **Match confidence threshold**. Above 50, title-only jobs can never match.
 - Check **Locations** and excluded keywords: a job outside your locations scores 0.
 - Check your keywords and `data/my_skills.txt`. A job that names none of your skills scores 0.
@@ -327,17 +304,17 @@ If the JobPilot Chrome is closed, logged out, or LinkedIn shows a login or secur
 
 ## Risks and limits
 
-- **Site terms.** LinkedIn's User Agreement prohibits automated access to its site, including scraping. Indeed and other sites have similar terms. JobPilot reduces how much it does: discovery is logged out, only matched jobs are opened in your logged-in Chrome, and at a slow pace with daily limits. It does not remove the risk. **If LinkedIn restricts or closes your account, that risk is yours.** If that matters to you, do not log the JobPilot Chrome into LinkedIn, and remove LinkedIn sources.
+- **Site terms.** LinkedIn's User Agreement prohibits automated access to its site, including scraping. Indeed and other sites have similar terms. Polling is logged out, but that does not remove every risk. **If you switch on LinkedIn reading and LinkedIn restricts or closes your account, that risk is yours.**
 - **The LinkedIn guest search is not an official API.** It can change or stop working at any time. JobPilot then backs off, and the source shows failures.
 - **The JobPilot Chrome can be controlled by any program on your computer** while it runs, through its local remote-control port. Use it for job sites and the Google (Gmail) account used for applications, keep Chrome Sync off, and leave unrelated personal browsing and banking in your everyday browser. See [The JobPilot Chrome](browser.md).
-- **ntfy topics are public by name.** Anyone who knows yours can read your job notifications and send to your phone.
-- **Scores are a filter, not a judgement.** They come from a skill list, not from reading the posting the way a person does. Title-only scores are rough.
+- **ntfy topics are public by name.** Anyone who knows yours can read your notifications and send to your phone.
+- **Scores and verdicts are filters, not judgements.** The score comes from a skill list; the verdict comes from a model and can be wrong. Skipped jobs can be checked. Title-only scores are rough.
 
 ---
 
 ## Not covered here, or not built yet
 
-- **Applying through the JobPilot Chrome**, and **captcha handling** while applying, are being worked on. This guide does not cover them. Here, the JobPilot Chrome is only used to *read* LinkedIn job pages. For applying, see the [user guide](user-guide.md).
+- **Applying**: see [applying](applying.md) and the [user guide](user-guide.md).
 - **Welcome to the Jungle** as a monitor source (it is still in batch mode).
-- **Lever, Teamtailor and Personio** company boards.
-- **Automatic final submission** stays off (`JOBPILOT_AUTO_SUBMIT_ENABLED=false`). Keep it off.
+- **Teamtailor and Personio** company boards.
+- **Automatic sending** is off by default (`JOBPILOT_AUTO_SUBMIT_ENABLED=false`).

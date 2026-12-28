@@ -24,7 +24,7 @@ defaults   ─┘    (config.py)     (friendly errors)     (provider-aware, fail
 
 ## AI provider selection
 
-JobPilot has two independent LLM roles — generation and the browser agent — each with its own provider/model/base-URL/key, so you can mix providers. Job scoring and fit assessment use no model at all (see [Matching](matching.md)); `EMBEDDING_*` keys left in an older `.env` are ignored. `openai` here means **any** OpenAI-compatible endpoint — hosted OpenAI, a local server (Ollama, LM Studio, vLLM, llama.cpp), or another vendor's OpenAI-compatible endpoint — selected with `*_BASE_URL`.
+The form filler has its own [form model](#form-model-and-prepare-queue), chosen in the app. Besides it, JobPilot has two independent LLM roles — generation and the browser agent — each with its own provider/model/base-URL/key, so you can mix providers. Job scoring and fit assessment use no model at all (see [Matching](matching.md)); `EMBEDDING_*` keys left in an older `.env` are ignored. `openai` here means **any** OpenAI-compatible endpoint — hosted OpenAI, a local server (Ollama, LM Studio, vLLM, llama.cpp), or another vendor's OpenAI-compatible endpoint — selected with `*_BASE_URL`.
 
 ### Generation (`LLM_*`)
 
@@ -52,39 +52,48 @@ or session persistence; schema responses come from `structured_output`. Codex ru
 in a fresh temporary directory with the read-only sandbox and ephemeral sessions,
 and returns its last-message file. `LLM_CLI_MODEL` is separate from API model names.
 
-### Browser decision harness
+### Form model and prepare queue
+
+The mode (off, automatic, local only, Claude only), your server's address and the model name are set in **Settings, Form model** and stored in the database. See [applying.md](applying.md#form-model-modes) for what each mode sends.
 
 | Env var | Default | Effect |
 |---|---|---|
-| `DECISION_MODEL_URL` | empty | System One endpoint; non-empty runs the harness first for ASSISTED and AUTO |
-| `DECISION_MODEL_API_KEY` | empty | Optional bearer key for that endpoint |
-| `DECISION_MODEL_NAME` | `jev-latest` | Model name sent with each decision request |
-| `HARNESS_MAX_ACTIONS` | `60` | Maximum actions per harness run |
+| `FORM_MODEL_API_KEY` | empty | Optional key of your own model server. Read from the environment only, never from the database |
+| `FORM_WORK_SECONDS` | `900` | Longest work on one form. Your waiting time does not count |
+| `FORM_MODEL_CALLS` | `90` | Model calls for one form; 10 are kept for the end |
+| `HARNESS_MAX_ACTIONS` | `60` | Actions on one form |
+| `WAITING_TABS_MAX` | `3` | Filled forms that may wait for you |
+| `SAME_HOST_GAP_SECONDS` | `480,720` | Shortest and longest pause between two forms on one site |
+| `OTHER_HOST_GAP_SECONDS` | `90` | Pause between two forms on different sites |
+| `PREPARE_TICK_SECONDS` | `15` | How often the prepare queue looks for its next form |
 
-For OpenJev on your local server:
+`APPLY_MIN_GAP_SECONDS` was removed; the two gap settings replace it.
+
+### Sites in your own session
+
+| Env var | Default | Effect |
+|---|---|---|
+| `SIGNED_IN_SITES` | empty | `linkedin`, `indeed` or `linkedin,indeed`: JobPilot may open these sites with your sign-in. Any other value stops startup. Both sites prohibit automation and may restrict your account |
+| `LINKEDIN_READER_ENABLED` | `false` | Read matched LinkedIn job pages in the JobPilot Chrome. Also needs `linkedin` in `SIGNED_IN_SITES` |
+
+### Decision model (older setup)
+
+While the form model is off, `DECISION_MODEL_URL` turns on the form driver with a decision model.
+
+| Env var | Default | Effect |
+|---|---|---|
+| `DECISION_MODEL_URL` | empty | System One endpoint |
+| `DECISION_MODEL_API_KEY` | empty | Optional bearer key for that endpoint |
+| `DECISION_MODEL_NAME` | `jev-latest` | Model name sent with each request |
+
+For OpenJev on your own computer:
 
 ```env
 DECISION_MODEL_URL=http://127.0.0.1:8009/v1/systemone
 DECISION_MODEL_NAME=jev-latest
-LLM_PROVIDER=auto
 ```
 
-For hosted Jev, use `DECISION_MODEL_URL=https://api.typesafe.ai/v1/systemone` and set
-`DECISION_MODEL_API_KEY` to its bearer key. Decision requests include the owner's
-profile values, job title/company, page text and recent actions. The local endpoint
-receives them on your local server; the hosted endpoint sends them to TypeSafe. The separate
-writing provider (`LLM_PROVIDER`, including Claude/Codex CLI) receives the base CV
-source, profile, question, nearby page text and job context for free-text answers.
-It is instructed to use only stored facts, answer in the question's language and
-return at most 1,200 characters; absent facts leave the field empty. No available
-writer is required for profile filling.
-
-ASSISTED leaves the tab open for manual submission. AUTO still requires the existing
-feature flag and owner review, with another review after corrections. An uncertain
-post-click result stops for verification. Fallback to Tier 1/2 requires evidence that
-no submitting control was clicked after typing. Empty `DECISION_MODEL_URL` preserves
-the existing paths. Login/CAPTCHA hand-offs use the existing WebSocket frame and send
-an ntfy push when `NTFY_URL` is set. See [browser behavior](browser.md#application-harness).
+For hosted Jev, use `DECISION_MODEL_URL=https://api.typesafe.ai/v1/systemone` and set `DECISION_MODEL_API_KEY`. Decision requests include your profile values, job title and company, page text and recent actions. A local endpoint keeps them on your computer or server; the hosted endpoint sends them to TypeSafe. Free-text answers then come from the writing provider (`LLM_PROVIDER`), which receives your CV source, profile, the question, nearby page text and job context. No writer is required for profile filling.
 
 ### Browser agent (`BROWSER_LLM_*`)
 
@@ -110,7 +119,7 @@ Set the provider to `openai` and point `*_BASE_URL` at the server. Local endpoin
 ```env
 LLM_PROVIDER=openai
 LLM_BASE_URL=http://localhost:11434/v1     # Ollama
-# LLM_BASE_URL=http://192.168.1.50:8080/v1 # llama.cpp server on the LAN
+# LLM_BASE_URL=http://<your-server>:8080/v1 # llama.cpp server on your network
 LLM_MODEL=Qwen3.6-27B-MTP                  # must match the served model id
 ```
 
@@ -194,6 +203,8 @@ Model names are configured via `LLM_MODEL` for API generation, `LLM_CLI_MODEL` f
 |---|---|---|---|
 | `SCRAPLING_ENABLED` | `SCRAPLING_ENABLED` | `true` | Enables the Tier 1 Scrapling fetcher (HTTP + single LLM call). When false, no `ScraplingFetcher` is constructed (`backend/main.py:153`) |
 | `APPLY_TIER1_ENABLED` | `APPLY_TIER1_ENABLED` | `true` | Enables the Tier 1 Playwright direct filler (mirrors `SCRAPLING_ENABLED`) |
+| `APPLY_TIER2_MAX_STEPS` | `APPLY_TIER2_MAX_STEPS` | `25` | Step cap for one run of the browser agent; past it the run stops without submitting |
+| `APPLY_TIER2_TIMEOUT_SECONDS` | `APPLY_TIER2_TIMEOUT_SECONDS` | `300` | Time cap for one run of the browser agent |
 
 `config.py:66-69`.
 
@@ -206,16 +217,20 @@ Model names are configured via `LLM_MODEL` for API generation, `LLM_CLI_MODEL` f
 | `MONITOR_ENABLED` | `MONITOR_ENABLED` | `false` | Schedules the monitor tick. Off: nothing polls |
 | `MONITOR_TICK_SECONDS` | `MONITOR_TICK_SECONDS` | `30` | Seconds between ticks; each tick polls the sources that are due |
 | `MONITOR_MAX_CONCURRENCY` | `MONITOR_MAX_CONCURRENCY` | `8` | Sources polled at the same time within a tick |
-| `APPLY_MIN_GAP_SECONDS` | `90` | Minimum pause between two automatic applications on the same site; the real pause is 1 to 2.5 times this. `0` disables it |
-| `APPLY_TIER2_MAX_STEPS` | `25` | Step cap for one run of the browser agent; past it the run stops without submitting |
-| `APPLY_TIER2_TIMEOUT_SECONDS` | `300` | Time cap for one run of the browser agent |
-| `NTFY_URL` | `NTFY_URL` | empty | ntfy topic URL (`https://ntfy.sh/<topic>` or a self-hosted server) for new-match and source-disabled notifications. Empty: no outbound notification; new matches still reach the web app over the WebSocket. The topic name is the only protection: anyone who knows it can read the pushes |
+| `SHORTLIST_TICK_SECONDS` | `SHORTLIST_TICK_SECONDS` | `120` | How often the shortlist sorts new matches. Runs only when the monitor is on |
+| `NTFY_URL` | `NTFY_URL` | empty | ntfy topic URL (`https://ntfy.sh/<topic>` or a self-hosted server) for alerts: a suitable new job, a form that needs you, an employer's answer, a disabled source. Empty: no outbound notification; new matches still reach the web app over the WebSocket. The topic name is the only protection: anyone who knows it can read the pushes |
 
 Applied on restart. Per-source intervals are on the `job_sources` rows, not in `.env` (set with `interval_s` when a source is added). See [Getting started with the monitor](getting-started-monitor.md) for the owner's walkthrough and [Job scraping & sources](scraping.md#the-discovery-monitor) for the internals.
 
 These monitor limits are fixed in code, not settings: LinkedIn job pages opened in the JobPilot Chrome are capped at 5 per poll and 80 per day, with 6–18 s between pages (`backend/monitor/linkedin_detail.py`); a failing source waits at most 6 h before its next try (`backend/monitor/poller.py`).
 
 ---
+
+## Service
+
+`./jobpilot install-service` (Linux) starts JobPilot with your session, restarts it after a failure and checks it every 15 minutes. It prints the three unit files before it writes them; `./jobpilot uninstall-service` removes them and stops JobPilot. Run `uv sync` first. Run the command again after you change the port.
+
+The check sends one `NTFY_URL` alert when JobPilot does not answer or cannot read its database, and, with `MONITOR_ENABLED=true`, when no search has ever completed or no source has worked for 3 hours. It waits 10 minutes and checks again before it sends. It sends one more alert when JobPilot works again. The computer is not woken for it. While postings are read and forms are filled, JobPilot asks GNOME not to suspend; without `gnome-session-inhibit` this does nothing.
 
 ## Files in the data directory
 

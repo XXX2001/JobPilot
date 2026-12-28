@@ -88,6 +88,7 @@ describe('errors', () => {
 		expect(errorText(new ApiError(422, JSON.stringify({ detail: [{ msg: 'Invalid' }] })))).toBe('Some fields are not valid.');
 		for (const body of ['not JSON', '{}', '{"detail":{}}']) expect(errorText(new ApiError(500, body))).toBe('The request failed. Please try again.');
 		expect(errorText(new Error('Failed to fetch'))).toBe('Failed to fetch');
+		expect(errorText(new TypeError('Failed to fetch'))).toMatch(/does not answer/);
 		expect(errorText(null)).toBe('The request failed. Please try again.');
 	});
 });

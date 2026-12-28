@@ -46,7 +46,7 @@
 		{#if highConfidence.length > 0}
 			<div class="mb-3">
 				<p class="text-xs font-medium text-muted-foreground mb-1.5 uppercase tracking-wide">
-					High confidence ({highConfidence.length})
+					Apply first ({highConfidence.length})
 				</p>
 				<div class="space-y-1.5">
 					{#each highConfidence as m (m.id)}
@@ -70,7 +70,7 @@
 		{#if worthReviewing.length > 0}
 			<div class="mb-3">
 				<p class="text-xs font-medium text-muted-foreground mb-1.5 uppercase tracking-wide">
-					Worth reviewing ({worthReviewing.length})
+					Worth a look ({worthReviewing.length})
 				</p>
 				<div class="space-y-1.5">
 					{#each worthReviewing as m (m.id)}
@@ -94,7 +94,7 @@
 		{#if skipped.length > 0}
 			<div>
 				<p class="text-xs font-medium text-muted-foreground mb-1.5 uppercase tracking-wide">
-					Low match ({skipped.length})
+					Probably not ({skipped.length})
 				</p>
 				<div class="space-y-1.5">
 					{#each skipped as m (m.id)}

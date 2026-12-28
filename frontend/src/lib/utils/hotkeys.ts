@@ -9,6 +9,8 @@
  * - Single-key bindings only. No leader-key / mode system.
  * - When any <input>, <textarea>, <select>, or [contenteditable] is focused, all keys are
  *   ignored EXCEPT Escape, which blurs the focused element.
+ * - A key whose default a focused control has prevented is left alone.
+ * - Checkboxes let every key through except Enter and Space.
  * - Enter and Space keep their default behavior on buttons, links, summaries,
  *   and elements with role=button or role=link.
  * - Repeated keydown events are ignored except for j and k navigation.
@@ -108,6 +110,9 @@ export function setCurrentRoute(routeId: string): void {
 export function handle(event: KeyboardEvent): void {
   const key = event.key;
 
+  // The focused control has used this key, as Enter in an answer field.
+  if (event.defaultPrevented) return;
+
   // Always let modifier combos through (Ctrl+C, Alt+F4, etc.)
   if (event.ctrlKey || event.altKey || event.metaKey) return;
   if (event.repeat && key !== 'j' && key !== 'k') return;
@@ -122,8 +127,10 @@ export function handle(event: KeyboardEvent): void {
   }
 
   const focused = document.activeElement;
+  // Nobody types in a checkbox: after a tick the other shortcuts still work.
+  const checkbox = focused instanceof HTMLInputElement && focused.type === 'checkbox';
   const inInput =
-    focused instanceof HTMLInputElement ||
+    (focused instanceof HTMLInputElement && !checkbox) ||
     focused instanceof HTMLTextAreaElement ||
     focused instanceof HTMLSelectElement ||
     (focused instanceof HTMLElement && focused.isContentEditable);
@@ -141,7 +148,7 @@ export function handle(event: KeyboardEvent): void {
   if (
     (key === 'Enter' || key === ' ') &&
     focused instanceof HTMLElement &&
-    focused.matches('button, a[href], summary, [role="button"], [role="link"]')
+    (checkbox || focused.matches('button, a[href], summary, [role="button"], [role="link"]'))
   ) return;
 
   // '?' toggles the help modal (universal, any route).

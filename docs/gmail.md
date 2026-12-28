@@ -115,7 +115,7 @@ Order of precedence:
 
 1. **Noise** — if the sender matches `NOISE_DOMAINS` (`newsletter@indeed.com`, `linkedin-jobs@linkedin.com`, `alerts@glassdoor.com`), return `noise` and never escalate.
 2. Compute the ATS vendor via `_vendor_for`.
-3. Subject and snippet are normalised (HTML entities, accents, spaces, apostrophes) and matched against `REJECTION_PATTERNS` → `_FRENCH_REJECTION_PATTERNS` → `OFFER_PATTERNS` → `INTERVIEW_PATTERNS` (in that order); the first hit wins at confidence `0.85`, carrying any detected vendor. These patterns **trump** the default ATS-ack. French wording is matched sentence by sentence and ignored inside a condition ("Si votre candidature n'est pas retenue, ...", "Sans réponse sous 3 semaines, ..."), which is common in acknowledgements.
+3. Subject and snippet are normalised (HTML entities, accents, spaces, apostrophes) and matched against `REJECTION_PATTERNS` → `_FRENCH_REJECTION_PATTERNS` → `OFFER_PATTERNS` → `INTERVIEW_PATTERNS` (in that order); the first hit wins at confidence `0.85`, carrying any detected vendor. These patterns **trump** the default ATS-ack. French rejection, interview and offer wording is matched; a rejection wins over an interview or offer in the same mail. French wording is matched sentence by sentence and ignored inside a condition ("Si votre candidature n'est pas retenue, ...", "Sans réponse sous 3 semaines, ..."), which is common in acknowledgements.
 4. If no pattern hit but a vendor was detected → `ats_ack` at confidence `0.7`.
 5. Otherwise → `unknown` at confidence `0.0`.
 
@@ -124,6 +124,10 @@ Order of precedence:
 `_vendor_for` (`classifier_heuristics.py:70`) matches **against the domain part only** (`from_address.lower().rsplit("@", 1)[-1]`) using a *contains* test against `ATS_DOMAINS`. The contains test lets tenant-scoped hosts like `careers.acme.myworkday.com` hit `myworkday.com`; matching only the domain part prevents a vendor fragment in the local-part (e.g. `workable.com@smartrecruiters.com`) from beating the real sending domain. Known vendors: greenhouse, lever, workday, ashby, workable, smartrecruiters, taleo, icims, bamboohr.
 
 Example categories produced: a greenhouse sender with a plain confirmation → `ats_ack` / `greenhouse` / `0.7`; the same sender whose subject says "unfortunately we have decided" → `rejection` / `greenhouse` / `0.85`.
+
+## Interview and offer alert
+
+With `NTFY_URL` set, a sync sends at most one alert, titled "JobPilot": "An employer answered. Open your mail." It is sent only for a new `interview_invite` or `offer` mail that concerns an application (the mail or its thread shows it); job adverts do not count. Nothing is sent for the first sync, or for mail older than one hour before the previous sync. The alert names no sender and no subject.
 
 ## Poll cron entrypoint
 

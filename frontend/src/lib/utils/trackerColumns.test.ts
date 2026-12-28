@@ -21,10 +21,11 @@ describe('columnFor (W06: preparation is not an application)', () => {
 		expect(columnFor('something_new')).toBe('to_submit');
 	});
 
-	it('offers "Mark submitted" only for prepared or unverified rows', () => {
+	it('asks "Sent" or "Not sent" for every unresolved row', () => {
 		expect(needsUserAction('awaiting_submission')).toBe(true);
 		expect(needsUserAction('needs_verification')).toBe(true);
+		expect(needsUserAction('pending')).toBe(true);
 		expect(needsUserAction('applied')).toBe(false);
-		expect(needsUserAction('pending')).toBe(false);
+		expect(needsUserAction('cancelled')).toBe(false);
 	});
 });

@@ -5,6 +5,7 @@
 	import CriteriaTab from '$lib/components/settings/CriteriaTab.svelte';
 	import FormModelTab from '$lib/components/settings/FormModelTab.svelte';
 	import AnswersTab from '$lib/components/settings/AnswersTab.svelte';
+	import { page } from '$app/state';
 	import { apiFetch } from '$lib/api';
 	import { errorText } from '$lib/utils/formModel';
 	import SitesTab from '$lib/components/settings/SitesTab.svelte';
@@ -27,7 +28,9 @@
 		['system', 'System', Cpu]
 	];
 
-	let activeTab = $state<TabId>('profile');
+	/** A link such as /settings?tab=form-model opens that tab. */
+	const asked = page.url.searchParams.get('tab');
+	let activeTab = $state<TabId>(tabs.find(([tab]) => tab === asked)?.[0] ?? 'profile');
 	let error = $state('');
 	let successMsg = $state('');
 	// Bumped to ask the (always-mounted) Sites tab to reload after a credential

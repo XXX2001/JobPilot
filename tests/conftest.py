@@ -60,7 +60,6 @@ os.environ["SAME_HOST_GAP_SECONDS"] = "480,720"
 os.environ["OTHER_HOST_GAP_SECONDS"] = "90"
 os.environ["SHORTLIST_TICK_SECONDS"] = "86400"
 os.environ["PREPARE_TICK_SECONDS"] = "86400"
-os.environ["APPLY_MIN_GAP_SECONDS"] = "0"  # no real pauses between test applications
 
 # Seed dummy credentials so backend.config.Settings() doesn't refuse to load
 # on fresh checkouts / CI machines that don't have a real ``.env``.

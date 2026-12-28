@@ -103,16 +103,18 @@ def test_today_week_stats_shape(test_app: TestClient) -> None:
     assert "Gmail" in ws["response_rate"]
 
 
-@pytest.mark.parametrize("triage,provisional,score,bucket", [
-    ("title_only", False, 10, "worth_reviewing"),
-    (None, True, 10, "worth_reviewing"),
-    ("title_only", False, 99, "worth_reviewing"),
-    ("closed", False, 99, None),
-    ("skip", False, 99, "skipped"),
-    ("apply", False, 10, "high_confidence"),
-    ("maybe", False, 99, "worth_reviewing"),
+@pytest.mark.parametrize("triage,provisional,score,bucket,label", [
+    ("title_only", False, 10, "worth_reviewing", None),
+    (None, True, 10, "worth_reviewing", None),
+    ("title_only", False, 99, "worth_reviewing", None),
+    ("closed", False, 99, None, None),
+    ("skip", False, 99, "skipped", None),
+    ("apply", False, 10, "high_confidence", None),
+    ("maybe", False, 99, "worth_reviewing", None),
+    ("skip", False, 10, "worth_reviewing", "want"),
+    ("apply", False, 99, None, "reject"),
 ])
-def test_today_shortlist_buckets(test_app, triage, provisional, score, bucket):
+def test_today_shortlist_buckets(test_app, triage, provisional, score, bucket, label):
     from backend.database import AsyncSessionLocal
     from backend.models.job import Job, JobMatch
 
@@ -122,7 +124,8 @@ def test_today_shortlist_buckets(test_app, triage, provisional, score, bucket):
                       dedup_hash="invented-today-job")
             db.add(job)
             await db.flush()
-            db.add(JobMatch(job_id=job.id, score=score, triage=triage, provisional=provisional))
+            db.add(JobMatch(job_id=job.id, score=score, triage=triage, provisional=provisional,
+                            owner_label=label))
             await db.commit()
 
     asyncio.run(seed())

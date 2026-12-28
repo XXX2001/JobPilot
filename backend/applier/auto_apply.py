@@ -103,6 +103,7 @@ class AutoApplyStrategy:
         confirm_event: asyncio.Event | None = None,
         cancel_event: asyncio.Event | None = None,
         on_browser: Callable[[Any], None] | None = None,
+        request_id: int | None = None,
         linkedin_url: str = "",
     ) -> ApplicationResult:
         """Run fill + review + submit with the configured driver.
@@ -138,6 +139,7 @@ class AutoApplyStrategy:
                 cancel_event=cancel_event,
                 on_review=self._on_review, on_get_patches=self._on_get_patches,
                 on_browser=on_browser,
+                request_id=request_id,
                 confirm_event=confirm_event,
             )
             if result is not None:

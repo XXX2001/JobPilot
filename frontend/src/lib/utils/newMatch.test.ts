@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { MatchBrief, NewMatchesSection } from '$lib/types/today';
 import { asWSMessage, type NewMatchMsg } from '$lib/types/ws';
 
-import { prependNewMatch } from './newMatch';
+import { addNewMatch } from './newMatch';
 
 const NOW = new Date('2026-11-14T09:00:00Z');
 
@@ -45,13 +45,13 @@ function frame(over: Partial<NewMatchMsg> = {}): NewMatchMsg {
 	};
 }
 
-describe('prependNewMatch', () => {
-	it('prepends a new_match to its score bucket and bumps the total', () => {
+describe('addNewMatch', () => {
+	it('adds a new_match to the first group, in the order of the scores, and bumps the total', () => {
 		const before = section();
-		const after = prependNewMatch(before, frame(), NOW);
+		const after = addNewMatch(before, frame(), NOW);
 
-		expect(after.high_confidence.map((m) => m.id)).toEqual([9, 1]);
-		expect(after.high_confidence[0]).toEqual({
+		expect(after.high_confidence.map((m) => m.id)).toEqual([1, 9]);
+		expect(after.high_confidence[1]).toEqual({
 			id: 9,
 			job_id: 99,
 			score: 87.4,
@@ -68,18 +68,22 @@ describe('prependNewMatch', () => {
 		expect(before.total).toBe(3);
 	});
 
-	it('uses the same score thresholds as the Today API', () => {
-		expect(prependNewMatch(section(), frame({ score: 80 }), NOW).high_confidence[0].id).toBe(9);
-		expect(prependNewMatch(section(), frame({ score: 79.9 }), NOW).worth_reviewing[0].id).toBe(9);
-		expect(prependNewMatch(section(), frame({ score: 60 }), NOW).worth_reviewing[0].id).toBe(9);
-		expect(prependNewMatch(section(), frame({ score: 59.9 }), NOW).skipped[0].id).toBe(9);
+	it('follows the judgement "apply" and not the score, as the Today API does', () => {
+		const after = addNewMatch(section(), frame({ score: 41 }), NOW);
+		expect(after.high_confidence.map((m) => m.id)).toEqual([1, 9]);
+		expect(after.skipped.map((m) => m.id)).toEqual([3]);
 	});
 
-	it('ignores a match that is already listed', () => {
-		const before = section();
-		expect(prependNewMatch(before, frame({ match_id: 2 }), NOW)).toBe(before);
-		const once = prependNewMatch(before, frame(), NOW);
-		expect(prependNewMatch(once, frame(), NOW)).toBe(once);
+	it('moves a match that was listed before the shortlist read it', () => {
+		const after = addNewMatch(section(), frame({ match_id: 3, score: 40 }), NOW);
+		expect(after.high_confidence.map((m) => m.id)).toEqual([1, 3]);
+		expect(after.skipped).toEqual([]);
+		expect(after.total).toBe(3);
+	});
+
+	it('ignores a match that is already in the first group', () => {
+		const once = addNewMatch(section(), frame(), NOW);
+		expect(addNewMatch(once, frame(), NOW)).toBe(once);
 	});
 });
 

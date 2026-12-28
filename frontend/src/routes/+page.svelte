@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { apiFetch } from '$lib/api';
 	import { messages } from '$lib/stores/websocket';
-	import { prependNewMatch } from '$lib/utils/newMatch';
+	import { addNewMatch } from '$lib/utils/newMatch';
 	import type { NewMatchMsg } from '$lib/types/ws';
 	import { RefreshCw, AlertCircle, Bell } from 'lucide-svelte';
 	import NewMatchesFeed from '$lib/components/NewMatchesFeed.svelte';
@@ -87,7 +87,7 @@
 
 	/** A match the monitor just found: show it at the top and raise a desktop notification. */
 	function onNewMatch(msg: NewMatchMsg) {
-		if (data) data.new_matches = prependNewMatch(data.new_matches, msg);
+		if (data) data.new_matches = addNewMatch(data.new_matches, msg);
 		if (notifyPermission !== 'granted') return;
 		try {
 			const where = msg.location ? ` (${msg.location})` : '';

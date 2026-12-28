@@ -103,11 +103,11 @@
 	</div>
 {/if}
 
-<div class="flex h-screen text-foreground overflow-hidden">
-	<!-- Sidebar -->
-	<aside class="glass w-[224px] flex-shrink-0 border-y-0 border-l-0 border-r flex flex-col py-5 px-3 gap-0.5">
+<div class="flex h-dvh flex-col text-foreground overflow-hidden md:flex-row">
+	<!-- Sidebar; on a phone, a row of icons that names the open page -->
+	<aside class="glass flex flex-shrink-0 items-center gap-0.5 overflow-x-auto border-x-0 border-t-0 border-b px-2 py-1.5 md:w-[224px] md:flex-col md:items-stretch md:overflow-visible md:border-b-0 md:border-r md:px-3 md:py-5">
 		<!-- Wordmark -->
-		<div class="px-3 py-2 mb-4 flex items-center gap-2.5">
+		<div class="px-3 py-2 mb-4 hidden items-center gap-2.5 md:flex">
 			<span
 				class="grid h-8 w-8 place-items-center rounded-xl aurora-ring aurora-glow text-primary"
 			>
@@ -121,25 +121,27 @@
 			{@const isActive = $page.url.pathname === link.href}
 			<a
 				href={link.href}
-				class="group relative flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-all duration-200
+				aria-label={link.label}
+				aria-current={isActive ? 'page' : undefined}
+				class="group relative flex flex-shrink-0 items-center gap-2 px-2.5 py-2 md:gap-3 md:px-3 rounded-lg text-sm transition-all duration-200
 					{isActive
 					? 'glass aurora-ring text-foreground font-medium shadow-aurora'
 					: 'text-muted-foreground hover:text-foreground hover:bg-accent/60'}"
 			>
 				{#if isActive}
-					<span class="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-[3px] rounded-full"
+					<span class="absolute left-0 top-1/2 hidden md:block -translate-y-1/2 h-5 w-[3px] rounded-full"
 						style="background:linear-gradient(hsl(var(--aurora-from)),hsl(var(--aurora-to)))"></span>
 				{/if}
 				<link.icon size={16} class={isActive ? 'text-primary' : 'transition-transform group-hover:scale-110'} />
-				{link.label}
+				<span class={isActive ? '' : 'hidden md:inline'}>{link.label}</span>
 			</a>
 		{/each}
 
 		<!-- Spacer -->
-		<div class="flex-1"></div>
+		<div class="hidden flex-1 md:block"></div>
 
 		<!-- WS status indicator -->
-		<div class="px-3 py-2 flex items-center gap-2.5 text-xs text-muted-foreground">
+		<div class="px-3 py-2 hidden items-center gap-2.5 text-xs text-muted-foreground md:flex">
 			{#if $wsStatus === 'connected'}
 				<span class="relative inline-flex h-2 w-2 items-center justify-center">
 					<span class="animate-ping-soft text-emerald-400"></span>
@@ -157,7 +159,7 @@
 
 		<!-- Daily limit pill -->
 		{#if $dailyLimit !== null}
-			<div class="px-3 py-1 flex items-center gap-2 text-xs">
+			<div class="px-3 py-1 hidden items-center gap-2 text-xs md:flex">
 				<span class="font-medium {limitColour($dailyLimit.used)}">
 					{$dailyLimit.used} / {$dailyLimit.limit} today
 				</span>
@@ -167,7 +169,7 @@
 		<!-- Dark mode toggle -->
 		<button
 			onclick={toggleMode}
-			class="mx-3 flex items-center gap-2 px-3 py-2 rounded-md text-sm text-muted-foreground
+			class="mx-3 hidden items-center gap-2 px-3 py-2 md:flex rounded-md text-sm text-muted-foreground
 				hover:text-foreground hover:bg-accent/50 transition-colors"
 		>
 			<Sun size={16} class="dark:hidden" />
@@ -178,9 +180,9 @@
 	</aside>
 
 	<!-- Main area -->
-	<div class="flex flex-col flex-1 overflow-hidden">
+	<div class="flex min-h-0 min-w-0 flex-col flex-1 overflow-hidden">
 		<!-- Page content -->
-		<main class="flex-1 overflow-y-auto p-6">
+		<main class="flex-1 overflow-y-auto p-4 md:p-6">
 			{@render children()}
 		</main>
 

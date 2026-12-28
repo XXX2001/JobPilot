@@ -61,19 +61,24 @@ All entities and their tables:
 
 | Model | Table | Key columns / notes | File |
 |---|---|---|---|
-| `UserProfile` | `user_profile` | Singleton (`id` default `1`); name, email, CV/letter base paths, `additional_info` (JSON), `last_dashboard_seen_at` | [`user.py:13`](../backend/models/user.py) |
-| `SearchSettings` | `search_settings` | Singleton (`id` default `1`); keywords/locations/etc (JSON), `daily_limit`, `min_match_score`, `cv_modification_sensitivity` (CHECK: conservative/balanced/aggressive), `cv_tailoring_enabled`, `max_job_age_days` | [`user.py:32`](../backend/models/user.py) |
-| `SiteCredential` | `site_credentials` | `site_name` unique; Fernet-encrypted email/password | [`user.py:70`](../backend/models/user.py) |
+| `UserProfile` | `user_profile` | Singleton (`id` default `1`); name, email, CV/letter base paths, `additional_info` (JSON), `encrypted_job_site_password`, `last_dashboard_seen_at` | [`user.py:13`](../backend/models/user.py) |
+| `SearchSettings` | `search_settings` | Singleton (`id` default `1`); keywords/locations/etc (JSON), `daily_limit`, `criteria` (JSON: your shortlist criteria), `min_match_score`, `cv_modification_sensitivity` (CHECK: conservative/balanced/aggressive), `cv_tailoring_enabled`, `max_job_age_days` | [`user.py:32`](../backend/models/user.py) |
+| `SiteCredential` | `site_credentials` | `site_name` unique; Fernet-encrypted email/password. Job-site accounts made by the harness also set `method`, `status`, `login_url`, `note`, `last_used_at` | [`user.py:70`](../backend/models/user.py) |
 | `JobSource` | `job_sources` | `name` unique (`uq_job_sources_name`); `type`, `url`, `config` (JSON), `prompt_template`, `enabled` | [`job.py:26`](../backend/models/job.py) |
 | `Job` | `jobs` | Scraped posting; `dedup_hash` unique; FK `source_id → job_sources.id` (SET NULL); salary/description/`requirements`/`benefits` (JSON), `raw_data` (JSON) | [`job.py:49`](../backend/models/job.py) |
-| `JobMatch` | `job_matches` | FK `job_id → jobs.id` (CASCADE); `score`, `status` (CHECK), `batch_date`, `keyword_hits`/`fit_assessment_json` (JSON), `gap_severity`, `ats_score` | [`job.py:77`](../backend/models/job.py) |
+| `JobMatch` | `job_matches` | FK `job_id → jobs.id` (CASCADE); `score`, `status` (CHECK), `triage` (CHECK: apply/maybe/skip/title_only/closed), `triage_reason`, `triage_quote`, `triage_missing` (JSON), `triage_model`, `triaged_at`, `criteria_hash` (also marks a pending alert), `owner_label` (CHECK: want/reject), `batch_date`, `keyword_hits`/`fit_assessment_json` (JSON), `gap_severity`, `ats_score` | [`job.py:77`](../backend/models/job.py) |
 | `TailoredDocument` | `tailored_documents` | FK `job_match_id → job_matches.id` (CASCADE); `doc_type` (CHECK: cv/letter), `tex_path`, `pdf_path`, `pdf_sha256` (hash at publication; selection refuses a changed file), `diff_json`, `llm_prompt`/`llm_response` | [`document.py:22`](../backend/models/document.py) |
 | `DocumentOperation` | `document_operations` | FK `job_match_id → job_matches.id` (CASCADE), `document_id → tailored_documents.id` (SET NULL); `kind` (CHECK: regenerate_cv), `state` (CHECK: queued/running/succeeded/failed), `input_version`, `error`, `attempts`. Partial unique index `uq_document_operations_active` allows one queued/running operation per (kind, match). Rows persist before the HTTP response; startup requeues `running` and runs `queued` | [`operation.py`](../backend/models/operation.py) |
 | `Application` | `applications` | FK `job_match_id → job_matches.id` (SET NULL); `method` (CHECK), `status` (CHECK; includes `awaiting_submission` and `needs_verification`, see [submission outcomes](applying.md#submission-outcomes-and-evidence-w06)), `applied_at` (set only for confirmed submissions), `quota_reserved_at` (automated-submission slot, UTC; see [quota](applying.md)), `confirmation_source`, `confirmation_evidence`, `notes`, `error_log`, `last_correspondence_at` | [`application.py:21`](../backend/models/application.py) |
-| `ApplicationEvent` | `application_events` | FK `application_id → applications.id` (CASCADE); `event_type`, `details`, `event_date` | [`application.py:61`](../backend/models/application.py) |
+| `ApplicationEvent` | `application_events` | FK `application_id → applications.id` (CASCADE); `event_type` (also `site_blocked`, `daily_alert`), `details`, `event_date` | [`application.py:61`](../backend/models/application.py) |
 | `GmailCredential` | `gmail_credentials` | `email_address` unique; Fernet-encrypted refresh token; `history_id` sync cursor; access tokens never persisted | [`gmail.py:24`](../backend/models/gmail.py) |
 | `GmailMessage` | `gmail_messages` | `gmail_message_id` unique; cached metadata (no body); `category` (CHECK), `category_confidence`; ATS/extraction fields are nullable and currently unpopulated | [`gmail.py:46`](../backend/models/gmail.py) |
 | `ApplicationCorrespondence` | `application_correspondence` | Association: FK `application_id → applications.id` (CASCADE) + `message_id → gmail_messages.id` (CASCADE); `direction` (CHECK), `link_confidence`, `link_method`, `confirmed_by_user` | [`gmail.py:88`](../backend/models/gmail.py) |
+| `StoredAnswer` | `stored_answers` | `meaning`, `value`, `answer_class` (CHECK: fact/changes/company/written), `language`, `company`, `source`, `confirmed_at`, `review_after` | [`assist.py`](../backend/models/assist.py) |
+| `AnswerWording` | `answer_wordings` | FK `answer_id` (CASCADE); a question wording and its options for which the answer was approved, with `chosen_option` and `fact_value`. Unique per (answer, wording, options) | [`assist.py`](../backend/models/assist.py) |
+| `OpenQuestion` | `open_questions` | FK `job_match_id` (CASCADE); `question`, `options`, `kind` (CHECK: fact/consent/sensitive), `status` (CHECK: open/answered/dropped) | [`assist.py`](../backend/models/assist.py) |
+| `PrepareRequest` | `prepare_requests` | FK `job_match_id` (CASCADE), `application_id` (SET NULL); `apply_url`, `host`, `status` (CHECK: queued/filling/ready/needs_owner/failed/closed), `reason`, `model`, `steps`, `seconds`, `new_answers` (the answers used, each marked new or known), `target_id` (the tab), times. One active row per match | [`assist.py`](../backend/models/assist.py) |
+| `FormModelSetting` | `form_model_settings` | Singleton (`id` 1); `mode` (CHECK: off/auto/local/claude), `url`, `model`, `confirmed_at`, `plain_http_ok`. No key is stored | [`assist.py`](../backend/models/assist.py) |
 | `BrowserSession` | `browser_sessions` | `site_name` unique; `storage_state_path`, `expires_at` (Playwright auth state) | [`session.py:12`](../backend/models/session.py) |
 
 ### Relationships & foreign keys
@@ -130,7 +135,7 @@ race against the per-day limit.
 
 Migrations live in [`alembic/versions/`](../alembic/versions/). Alembic runs **online** via an
 async engine (`async_engine_from_config` + `NullPool`,
-[`alembic/env.py:31-39`](../alembic/env.py)). Linear chain, oldest → newest:
+[`alembic/env.py:31-39`](../alembic/env.py)). Linear chain; the table is not in order, follow `down_revision`:
 
 | Revision | Summary | down_revision |
 |---|---|---|
@@ -148,7 +153,14 @@ async engine (`async_engine_from_config` + `NullPool`,
 | `w05_document_operations` | Creates `document_operations` (new table only). | `w04_document_pdf_hash` |
 | `w04_document_pdf_hash` | Adds nullable `tailored_documents.pdf_sha256`; backfills it for rows whose PDF still exists (missing/invalid stay NULL and are reported unavailable). Additive: the previous version runs on the upgraded schema. | `t2b4_indexes` |
 
-`w11_quota_reservation` is the current **head**. `e3a1f2b8c9d7` is significant: it is the stamp point used
+| `m01_monitor_state` | Monitor columns on `jobs` and `job_sources`, see [monitor.md](monitor.md#schema-migrations). | `w11_quota_reservation` |
+| `m02_city_dedup_first_polled` | City-only dedup hash, `job_sources.first_polled_at`. | `m01_monitor_state` |
+| `m03_match_score_basis` | `job_matches.score_basis`. | `m02_city_dedup_first_polled` |
+| `m04_match_score_flags` | `job_matches.provisional`, `location_unverified`. | `m03_match_score_basis` |
+| `a01_job_site_accounts` | Account columns on `site_credentials`; `user_profile.encrypted_job_site_password`. | `m04_match_score_flags` |
+| `n01_form_model_shortlist` | Triage columns and owner label on `job_matches`, `search_settings.criteria`, and the tables `stored_answers`, `answer_wordings`, `open_questions`, `prepare_requests`, `form_model_settings`. Can run again after an interrupted upgrade. | `a01_job_site_accounts` |
+
+`n01_form_model_shortlist` is the current **head**. `e3a1f2b8c9d7` is significant: it is the stamp point used
 by `_alembic_upgrade_head()` for legacy `create_all` databases, so they only run the idempotent
 catch-up migration (`e5a65a3427cf`) onward.
 

@@ -188,6 +188,8 @@ async def _follow_offsite_apply(page, arrived=None) -> None:
 
 # Launched browsers handed to the owner need their Playwright connection to stay alive.
 _OPEN_BROWSERS = []
+# Their tabs by target id: the JobPilot Chrome does not know them.
+OWN_TABS = {}
 
 
 async def _job_context(job_id):
@@ -215,6 +217,12 @@ async def _job_context(job_id):
     except (OSError, UnicodeError):
         cv_text = ""
     return (job.title if job else "", job.company if job else "", cv_text)
+
+
+def _plain(exc) -> str:
+    """The reason without the browser library's own log, which tells the owner nothing."""
+    said = str(exc).split("Call log:")[0]
+    return "The page did not open" if said.startswith("Page.goto:") else said
 
 
 class _DecisionClient:
@@ -608,7 +616,8 @@ async def _save_request(request_id, outcome, state):
                 row.model = result.model if result else None
                 row.steps = result.steps if result else 0
                 row.seconds = result.work_seconds if result else 0
-                row.new_answers = [a for a in result.answers_used if a.get('new')] if result else []
+                # All of them, each with its own "new": the screen folds the known ones.
+                row.new_answers = list(result.answers_used) if result else []
                 row.target_id = state.get('target_id')
                 row.finished_at = naive_utc_now()
                 await db.commit()
@@ -616,11 +625,50 @@ async def _save_request(request_id, outcome, state):
         logger.warning('Could not save preparation: %s', type(exc).__name__)
 
 
+async def _note_tab(page, state):
+    """Keep the tab's identity from the start: after a crash it is the only way to find it."""
+    if not state or state.get('wanted') is None:
+        return
+    try:
+        session = await page.context.new_cdp_session(page)
+        try:
+            info = await session.send('Target.getTargetInfo')
+        finally:
+            await session.detach()
+        state['target_id'] = info['targetInfo']['targetId']
+        async with AsyncSessionLocal() as db:
+            row = await db.get(PrepareRequest, state['wanted'])
+            if row is not None:
+                row.target_id = state['target_id']
+                await db.commit()
+    except Exception as exc:
+        logger.warning('Could not save the tab: %s', type(exc).__name__)
+
+
+async def _note_blocked(state):
+    from backend.applier.prepare import note_blocked
+
+    if state and state.get('wanted') is not None:
+        try:
+            await note_blocked(state['wanted'])
+        except Exception as exc:
+            logger.warning('Could not save the refusal of the site: %s', type(exc).__name__)
+
+
+# Anyone who knows the topic can read a phone alert: it names no site, employer or button.
+_ALERTS = {
+    'login': ('Login needed', 'A form needs you to sign in. Open the JobPilot Chrome.'),
+    'captcha': ('Captcha', 'A form asks for a CAPTCHA. Open the JobPilot Chrome.'),
+    'advance': ('Your click is needed',
+                'A form waits for you. Look at its tab in the JobPilot Chrome.'),
+}
+
+
 async def harness_apply(*, request_id: int | None = None, **kwargs) -> ApplicationResult | None:
     config = await load_form_config()
     if config.mode == 'off' and not settings.DECISION_MODEL_URL:
         return None
-    local, models, state, note = None, [], {'wanted': request_id is not None}, ''
+    local, models, state, note = None, [], {'wanted': request_id}, ''
     async with stay_awake('JobPilot is filling a form'):
         try:
             try:
@@ -827,7 +875,10 @@ async def _harness_apply(
         pw = await async_playwright().start()
         context, attached = await open_context(pw, profile_dir, args)
         page = await new_tab(context)
-        await page.goto(apply_url, wait_until="domcontentloaded", timeout=20_000)
+        await _note_tab(page, state)
+        response = await page.goto(apply_url, wait_until="domcontentloaded", timeout=20_000)
+        if response is not None and response.status in {403, 429}:
+            await _note_blocked(state)
         refuse_blocked_site(page.url)  # A redirect alone does not make its host a known one.
         await _follow_offsite_apply(page, arrived)
 
@@ -836,6 +887,8 @@ async def _harness_apply(
             from backend.api.ws_models import CaptchaDetected, LoginRequired
             from backend.monitor.notify import notify_text
 
+            if kind == "captcha":
+                await _note_blocked(state)
             try:
                 site = account_flow.clean(
                     urlsplit(page.url).hostname or site_profile_key(apply_url)
@@ -854,8 +907,7 @@ async def _harness_apply(
                     "Could not broadcast harness hand-off: %s", account_flow.clean(str(exc))
                 )
             if settings.NTFY_URL:
-                titles = {"login": "Login needed", "advance": "Your click is needed"}
-                await notify_text(titles.get(kind, "Captcha"), message)
+                await notify_text(*_ALERTS.get(kind, _ALERTS["captcha"]))
 
         documents = {
             kind: path
@@ -972,7 +1024,7 @@ async def _harness_apply(
             left = page if page is not None and not page.is_closed() else None
             keep_open = left is not None  # the owner looks there
             waiting = _owner_message(partial) if partial is not None and partial.waiting_for else ""
-            reason = " ".join(account_flow.clean(str(exc)).split())[:300]
+            reason = " ".join(account_flow.clean(_plain(exc)).split())[:300]
             return ApplicationResult(
                 status=RESULT_NEEDS_VERIFICATION,
                 method=mode,
@@ -1001,7 +1053,7 @@ async def _harness_apply(
             return ApplicationResult(status=RESULT_AWAITING_USER, method=mode,
                                      next_action_url=account_flow.clean(page.url),
                                      message=account_flow.clean(f'{exc} {_owner_message(partial)}'))
-        reason = " ".join(account_flow.clean(str(exc)).split())[:300]
+        reason = " ".join(account_flow.clean(_plain(exc)).split())[:300]
         logger.warning("Harness stopped before a possible submit: %s",
                        type(exc).__name__ if chain else reason)
         keep_open = started  # What is filled stays there for the owner.
@@ -1024,20 +1076,6 @@ async def _harness_apply(
     finally:
         if state is not None:
             state['result'] = result
-            if page is not None and state.get('wanted'):
-                session = None
-                try:
-                    session = await page.context.new_cdp_session(page)
-                    info = await session.send('Target.getTargetInfo')
-                    state['target_id'] = info['targetInfo']['targetId']
-                except Exception:
-                    pass
-                finally:
-                    if session is not None:
-                        try:
-                            await session.detach()
-                        except Exception:
-                            pass
         if result is not None and job_id is not None:
             try:
                 async with AsyncSessionLocal() as db:
@@ -1063,6 +1101,8 @@ async def _harness_apply(
         if pw is not None:
             if keep_open and not attached:
                 _OPEN_BROWSERS.append((pw, context, page))
+                if state and state.get('target_id'):
+                    OWN_TABS[state['target_id']] = page
             else:
                 try:
                     await pw.stop()

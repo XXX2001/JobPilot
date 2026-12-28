@@ -2,7 +2,7 @@
 
 JobPilot discovers postings on two paths:
 
-- **The discovery monitor** (`backend/monitor/`, `backend/scraping/sources/`) — always on when enabled. Deterministic HTTP polls of job boards every minute or few, no LLM, no browser, logged out. Stores, scores and notifies. See [The discovery monitor](#the-discovery-monitor).
+- **The discovery monitor** (`backend/monitor/`, `backend/scraping/sources/`) — always on when enabled. Deterministic HTTP polls of job boards every minute or few, no LLM, no browser, logged out. Stores and scores; the shortlist then decides what to announce. See [The discovery monitor](#the-discovery-monitor).
 - **The batch scrape** (`ScrapingOrchestrator`) — on demand, started from `POST /api/queue/refresh`: an API source (Adzuna), an HTTP + single-LLM-call tier and a browser-use agent tier. The rest of this page from [Overview](#overview) on describes it.
 
 ## The discovery monitor
@@ -16,8 +16,8 @@ Off by default. Set `MONITOR_ENABLED=true` and restart: the app's APScheduler th
 1. Calls the adapter with the stored `etag` and `last_scraped_at`. A `304 Not Modified` ends the poll there.
 2. `upsert_discovered` stores the jobs. Identity is `(source, external_id)`, with `dedup_hash` as the cross-source fallback; a job already stored is not inserted again.
 3. `match_new` scores each new job with the owner's CV (or `my_skills.txt`) and search settings ([Matching](matching.md)) and creates one `new` match per job at or above `min_match_score`. A job has one match, ever.
-4. LinkedIn guest only: up to 5 matched cards are opened in the owner's logged-in JobPilot Chrome, when it is running, to read the description and apply method, and are rescored ([browser.md](browser.md#reading-linkedin-job-pages)). A closed posting, or one that now scores under the threshold, stays in the queue but is not announced.
-5. Each new match is announced: a `new_match` WebSocket frame, and one POST to `NTFY_URL` when set (title `New match <score>`, with `(title only, location unverified, Easy Apply)` when they apply; body `<title> — <company> (<location>)`; click-through to the posting).
+4. LinkedIn guest only, and only when LinkedIn reading is switched on (`LINKEDIN_READER_ENABLED` and `SIGNED_IN_SITES`; off by default): up to 5 matched cards are opened in your signed-in JobPilot Chrome, when it is running, to read the description and apply method, and are rescored ([browser.md](browser.md#reading-linkedin-job-pages)). A closed posting, or one that now scores under the threshold, stays in the queue but is not announced.
+5. Each new match is shown live on the Today page (a `new_match` WebSocket frame). The phone alert comes later, from the [shortlist](monitor.md#shortlist): only for a suitable job, with the title "New match" and no job name, employer or link.
 6. The source row records the outcome: `last_scraped_at`, `etag`, `fail_count`, `last_error`, `next_poll_at`. It is committed before step 4.
 
 The first successful poll of a source **seeds** it: every job is stored and matched, none is announced. For Indeed and LinkedIn, postings older than the seed that surface later are stored and matched but not announced either. Their windows are cut differently from poll to poll, so old postings keep surfacing. Company boards do not get this guard: a board returns everything on every poll, so the seed has seen every old posting, and a newly (re)published posting can carry an old date.
@@ -33,12 +33,13 @@ Adapters live in `backend/scraping/sources/` and register in `ADAPTERS`. All are
 | `greenhouse` | Conditional GET of the whole board | 60 s | yes | `slug` |
 | `ashby` | Conditional GET of the whole board | 60 s | yes | `slug` |
 | `smartrecruiters` | Conditional GET, first 100 postings, newest first | 60 s | no (cards) | `slug` |
+| `lever` | Conditional GET of the public postings API, with description, apply link and salary | 60 s | yes | `slug`, `region` (`global` or `eu`) |
 | `indeed` | One GraphQL POST for the last N hours (vendored mobile-app query) | 420 s | yes | `what`, `where`, `country` (`FR`), `radius_km` (30), `window_hours` (2) |
 | `linkedin_guest` | Guest search fragment, newest first, up to 5 pages of 10 cards | 300 s | no (cards) | `keywords`, `location` |
 
 A source is a `job_sources` row with `type="monitor"` and `config = {"adapter": …, …}`. `poll_interval_s` overrides the default interval. Rows without an adapter belong to the batch scrape and are never polled by the monitor.
 
-Cards without a description get a provisional, title-only score (see [Matching](matching.md)). For LinkedIn, step 4 replaces it with a full score when the page could be read. When Indeed's window overflows one page, the source's window is halved for the next polls. LinkedIn's guest endpoint is not proven under sustained polling: anything that is not a card list counts as blocked and the source backs off.
+Cards without a description get a provisional, title-only score (see [Matching](matching.md)). For LinkedIn, step 4 replaces it with a full score when reading is on and the page could be read. When Indeed's window overflows one page, the source's window is halved for the next polls. LinkedIn's guest endpoint is not proven under sustained polling: anything that is not a card list counts as blocked and the source backs off.
 
 ### Adding sources
 
@@ -56,6 +57,8 @@ A company watchlist from a CSV (`company,sample_url,fr_jobs,relevant_jobs`; the 
 env -u PYTHONPATH uv run python scripts/import_watchlist.py --ats greenhouse \
     --csv path/to/fr_greenhouse.csv [--title-regex 'robot|embedded|software'] [--limit 20]
 ```
+
+With `--ats lever`, the URLs are on `jobs.lever.co` or `jobs.eu.lever.co`; an EU board is named `lever:eu:<slug>`.
 
 Each board is polled once. It is kept, as `JobSource(name="<ats>:<slug>", type="monitor")`, when at least one of its jobs is in the owner's area (`SearchSettings.locations` / `countries`) and, with `--title-regex`, that job's title matches. Names that already exist are skipped without a request, so the script can be re-run. One request per second.
 
@@ -78,7 +81,8 @@ Each board is polled once. It is kept, as `JobSource(name="<ats>:<slug>", type="
 | `MONITOR_ENABLED` | `false` | Schedules `monitor_tick`. Nothing polls when false |
 | `MONITOR_TICK_SECONDS` | `30` | How often due sources are looked for. A source cannot be polled more often than this |
 | `MONITOR_MAX_CONCURRENCY` | `8` | Sources polled at the same time within one tick |
-| `NTFY_URL` | empty | ntfy topic URL (`https://ntfy.sh/<topic>` or self-hosted). Empty: WebSocket frame only |
+| `NTFY_URL` | empty | ntfy topic URL (`https://ntfy.sh/<topic>` or self-hosted). Empty: no phone alert |
+| `SHORTLIST_TICK_SECONDS` | `120` | How often new matches are judged |
 
 Applied on restart.
 
@@ -120,7 +124,7 @@ If no explicit API source is configured but Adzuna and keywords exist, the orche
 
 Sources with `type == "browser"` are processed one at a time (`orchestrator.py:205-364`) with randomized delays (`asyncio.sleep(random.uniform(1, 3))` between sites, 1-2 s between keyword searches) to avoid hammering servers. For each source:
 
-1. If the site `requires_login` (`SITE_CONFIGS`) and a session manager is present, `session_mgr.get_or_create_session()` is invoked first.
+1. If the site `requires_login` (`SITE_CONFIGS`), a session manager is present and the site is allowed in your session (LinkedIn and Indeed only when `SIGNED_IN_SITES` names them), `session_mgr.get_or_create_session()` is invoked first. Without that, the search runs logged out.
 2. A prompt template is chosen: `source.prompt_template` if set, else `SITE_PROMPTS[source.name]`, else `SITE_PROMPTS["generic"]`.
 3. Keywords are searched **one at a time** (`orchestrator.py:245`) so combined queries don't over-narrow results; `per_kw_max` distributes the per-source budget across keywords (min 5 each).
 4. A pagination budget `max_pages` is read from `source.config` and hard-capped to 1-5 (`orchestrator.py:242-243`).
@@ -183,7 +187,7 @@ Any failure at any step returns `[]`, signaling the orchestrator to fall back to
 `adaptive_scraper.py:26`. A full [browser-use](https://github.com/browser-use/browser-use) `Agent` that navigates and extracts without hardcoded selectors — it works on any site, at the cost of many LLM calls. `scrape_job_listings()` (`adaptive_scraper.py:44`):
 
 - Builds the task prompt via `format_prompt(site, ...)` for known templates, or a best-effort `.format()` for custom user templates.
-- Launches a `Browser` with `headless=settings.jobpilot_scraper_headless`, optional `executable_path` from `get_chromium_executable()`, and an optional saved `storage_state` (login session).
+- Launches a `Browser` with `headless=settings.jobpilot_scraper_headless`, optional `executable_path` from `get_chromium_executable()`, and an optional saved `storage_state` (login session; for LinkedIn and Indeed only when `SIGNED_IN_SITES` names them).
 - Runs the `Agent` with `max_steps=20` under a 180 s `asyncio.wait_for`, with **2 attempts** and exponential backoff. The browser is always `stop()`-ed in `finally`.
 - Parses the agent result through `_parse_agent_result()` (handles `final_result()`, `extracted_content`, or raw string) → `json_utils`.
 
@@ -193,7 +197,7 @@ Any failure at any step returns `[]`, signaling the orchestrator to fall back to
 
 Both tiers route their LLM calls through the LLM factory (`backend/llm/factory.py`), selected by config and applied on restart.
 
-- **Tier 1** gets an `LLMClient` injected at construction. `backend/main.py:141,153` builds it with `make_llm_client()` (driven by `LLM_PROVIDER` = `openai` | `anthropic`) and passes it to `ScraplingFetcher(llm_client=gen_client)`. The fetcher only calls `self._llm.generate_text(...)`, so it is agnostic to the underlying provider.
+- **Tier 1** gets an `LLMClient` injected at construction. `backend/main.py:141,153` builds it with `make_llm_client()` (driven by [`LLM_PROVIDER`](llm-providers.md)) and passes it to `ScraplingFetcher(llm_client=gen_client)`. The fetcher only calls `self._llm.generate_text(...)`, so it is agnostic to the underlying provider.
 - **Tier 2** builds its model lazily in `AdaptiveScraper._make_llm()` (`adaptive_scraper.py:34`), which calls `make_browser_llm()`. That factory returns a browser-use `Chat*` for `BROWSER_LLM_PROVIDER`: `ChatOpenAI` (with `BROWSER_LLM_BASE_URL`) for OpenAI / OpenAI-compatible endpoints (an OpenAI-compatible `base_url` also reaches other providers this way). Anthropic requires an OpenAI-compatible `base_url` because browser-use ships no `ChatAnthropic` (`factory.py:48-62`).
 
 If `browser_use` isn't importable, `_make_llm()` returns `None` and Tier 2 becomes a no-op.
@@ -215,8 +219,7 @@ When `False`, the orchestrator receives `scrapling_fetcher=None`, so Phase 2 ski
 Persists login state so a user logs in once per site. Storage state lives at `data/browser_profiles/{site}/state.json` (with backward-compat for the old flat `data/browser_sessions/{site}_state.json`). `get_or_create_session()` (`session_manager.py:58`):
 
 - If a saved state exists, returns immediately (the scrapers load `state.json` directly).
-- Otherwise tries `_attempt_auto_login()` using encrypted `SiteCredential`s (Fernet-decrypted with `CREDENTIAL_KEY`) for LinkedIn / Indeed.
-- If auto-login fails, opens a **headful** browser, broadcasts a `login_required` WebSocket message, navigates to the site's `login_url`, and waits up to 10 minutes for the frontend to call `confirm_login(site)` (or `cancel_login(site)`). On confirmation `browser.stop()` writes the storage state to disk.
+- Otherwise the login is manual: JobPilot never types a stored password into a site. It opens a **headful** browser, broadcasts a `login_required` WebSocket message, navigates to the site's `login_url`, and waits up to 10 minutes for the frontend to call `confirm_login(site)` (or `cancel_login(site)`). On confirmation `browser.stop()` writes the storage state to disk.
 
 `list_sessions()` / `clear_session()` manage saved sessions for the settings UI.
 

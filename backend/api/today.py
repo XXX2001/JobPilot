@@ -131,7 +131,11 @@ async def get_today(db: DBSession) -> TodayOut:
     new_matches_stmt = (
         select(JobMatch, Job)
         .outerjoin(Job, JobMatch.job_id == Job.id)
-        .where(JobMatch.matched_at >= since_dt, JobMatch.triage.is_distinct_from("closed"))
+        .where(
+            JobMatch.matched_at >= since_dt,
+            JobMatch.triage.is_distinct_from("closed"),
+            JobMatch.owner_label.is_distinct_from("reject"),
+        )
         .order_by(JobMatch.score.desc())
     )
     nm_result = await db.execute(new_matches_stmt)
@@ -153,7 +157,9 @@ async def get_today(db: DBSession) -> TodayOut:
             job_title=job.title if job is not None else None,
             company=job.company if job is not None else None,
         )
-        if jm.triage == "title_only" or (jm.provisional and jm.triage is None):
+        if jm.triage == "skip" and jm.owner_label == "want":
+            worth_reviewing.append(brief)  # the owner corrected the shortlist
+        elif jm.triage == "title_only" or (jm.provisional and jm.triage is None):
             worth_reviewing.append(brief)
         elif jm.triage in triaged:
             triaged[jm.triage].append(brief)

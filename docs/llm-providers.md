@@ -1,10 +1,10 @@
 # Multi-provider LLM
 
-> JobPilot talks to LLMs through a provider-agnostic layer: two independent roles (generation, browser agent) each pick a provider via env, and **no consumer hard-binds to a specific provider**.
+> JobPilot talks to LLMs through a provider-agnostic layer: two independent roles (generation, browser agent) each pick a provider via env. The form filler and the shortlist use a separate [form model](#form-model) chosen in the app.
 
 ## Overview
 
-Every LLM call in JobPilot goes through one of two factory functions in
+The generation and browser-agent calls go through one of two factory functions in
 [`backend/llm/factory.py`](../backend/llm/factory.py). Each factory reads a
 `*_PROVIDER` setting, imports the matching adapter lazily, and returns an object
 satisfying a small `Protocol`. Consumers depend only on the Protocol — they
@@ -13,7 +13,7 @@ config change.
 
 ```
             ┌─────────────────── role: generation ───────────────────┐
-LLM_PROVIDER ─► make_llm_client() ─► LLMClient  (OpenAICompatClient | AnthropicClient)
+LLM_PROVIDER ─► make_llm_client() ─► LLMClient  (Claude CLI | Codex CLI | OpenAICompatClient | AnthropicClient)
                                        │
                                        ├─ CVEditor, CVModifier, JobAnalyzer
                                        ├─ ScraplingFetcher
@@ -56,14 +56,11 @@ fences before `json.loads`, used by every adapter.
 
 ## The factory: `factory.py`
 
-Both functions default to `"openai"` when the env var is unset and raise a
-descriptive `ValueError` on an unknown value. Imports are deferred inside each
-branch so an unused provider's SDK never needs to be installed.
+Both raise a descriptive `ValueError` on an unknown value. Imports are deferred inside each branch so an unused provider's SDK never needs to be installed.
 
-### `make_llm_client()` — generation (`factory.py:10`)
+### `make_llm_client()` — generation
 
-Switches on `LLM_PROVIDER` → `openai` / `anthropic`, returning
-`OpenAICompatClient` or `AnthropicClient` respectively.
+`LLM_PROVIDER` is `auto` (default), `claude`, `codex`, `openai` or `anthropic`. `auto` picks the first that is available (see [configuration](configuration.md#generation-llm_)). `claude` and `codex` run your logged-in command-line program (`providers/cli_agents.py`); Claude uses `sonnet` unless `LLM_CLI_MODEL` names another model.
 
 ### `make_browser_llm()` — browser agent (`factory.py:34`)
 
@@ -75,6 +72,21 @@ OpenAI-compatible endpoint and *requires* `BROWSER_LLM_BASE_URL`; without it
 the factory raises a clear `ValueError`. The API key is
 resolved from `BROWSER_LLM_API_KEY` → `OPENAI_API_KEY` → `ANTHROPIC_API_KEY`,
 model defaults to `gpt-4o`.
+
+## Form model
+
+`backend/applier/harness/form_model.py` and `form_config.py`. It is chosen and confirmed in **Settings, Form model**, separately from `LLM_PROVIDER`. There are two providers:
+
+| Provider | What it is |
+|---|---|
+| Local | Any OpenAI-compatible server: you give the address and the model name. It must accept images and a strict JSON schema. The key, if any, is `FORM_MODEL_API_KEY`. Redirects are not followed |
+| Claude | The logged-in `claude` program, model `sonnet` |
+
+`auto` tries the local server first and continues with Claude on the same page after a connection error, a timeout, two invalid answers or two steps without effect. A model that failed is not asked again for that form. Each provider handles one request at a time.
+
+The Claude calls run with no tools, no settings sources, no MCP servers and no session persistence, with the prompt on stdin, in a temporary directory.
+
+The shortlist uses the confirmed form model too, and falls back to the writing model while the form model is off. What is sent in each mode: [applying.md](applying.md#form-model-modes).
 
 ## The adapters
 
@@ -108,6 +120,7 @@ Generation-only adapter over the Anthropic Messages API.
 | Provider | Generation (`LLM_PROVIDER`) | Browser agent (`BROWSER_LLM_PROVIDER`) |
 |---|:---:|:---:|
 | **openai** (+ compatible/local) | ✅ `OpenAICompatClient` | ✅ `ChatOpenAI` |
+| **claude** / **codex** (CLI) | ✅ `ClaudeCLIClient` / `CodexCLIClient` | — |
 | **anthropic** | ✅ `AnthropicClient` | ⚠️ only via OpenAI-compatible endpoint — requires `BROWSER_LLM_BASE_URL`; browser-use has no `ChatAnthropic` |
 
 > Any other vendor exposing an OpenAI-compatible endpoint is reached through the `openai` provider by setting `*_BASE_URL` — it needs no dedicated adapter.
@@ -136,14 +149,14 @@ it may be any provider.)
 ## Startup validation: `Settings.validate_runtime_config`
 
 [`backend/config.py:105`](../backend/config.py) returns a list of human-readable
-problems (empty == ready). It is **provider-aware**: it validates only the
+generation problems (empty == ready). It is **provider-aware**: it validates only the
 credentials the *chosen* provider for each role needs, so a fully-local OpenAI
 setup is never asked for a hosted key. The app lifespan calls it fail-fast and
 aborts startup if it returns anything (`main.py:99-108`).
 
 Checks per role:
 
-- **Generation** — must be `openai|anthropic`. `openai` needs `LLM_BASE_URL`
+- **Generation** — `auto` needs nothing; `claude` and `codex` need the program on PATH. `openai` needs `LLM_BASE_URL`
   (local) **or** `LLM_API_KEY`/`OPENAI_API_KEY` (hosted); `anthropic` needs
   `ANTHROPIC_API_KEY` (or `LLM_API_KEY`).
 - **Browser** — must be `openai`; needs `BROWSER_LLM_BASE_URL`

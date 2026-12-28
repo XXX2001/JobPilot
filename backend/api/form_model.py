@@ -46,6 +46,8 @@ _DATA_SENT = [
     "Form text and questions are sent.",
     "Screenshots are sent with password and code fields blacked out.",
     "Stored answers and profile details are sent.",
+    "When a form asks an open question, your CV is sent as you stored it, with your contact "
+    "details, to write the answer.",
     "New postings, your criteria and the text of your CV, with contact details removed as far as "
     "they can be recognised, are sent in the background to choose jobs for the shortlist.",
 ]
@@ -53,7 +55,9 @@ WHAT_IS_SENT = {
     "off": [
         "The form model receives nothing.",
         "If you start an application, the older form filler sends the form and your details to your "
-        "writing model, or to the decision model if DECISION_MODEL_URL is set.",
+        "writing model and, when that is not enough, to your browser model.",
+        "If DECISION_MODEL_URL is set, the form and your details go to that decision model instead, "
+        "and open questions go to your writing model with your CV as you stored it.",
         "The shortlist uses your writing model: it receives new postings, your criteria and the "
         "text of your CV, with contact details removed as far as they can be recognised.",
     ],

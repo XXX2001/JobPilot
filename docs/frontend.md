@@ -46,12 +46,12 @@ SvelteKit file-based routing under `frontend/src/routes/`. The root layout `+lay
 | Route | File | Purpose |
 | --- | --- | --- |
 | `/` | `routes/+page.svelte` | **Today** dashboard — blocked actions, new matches, week stats, source health. Also the first-run gate. |
-| `/queue` | `routes/queue/+page.svelte` | Classic apply **queue** — pick auto/manual/skip per match, run a batch, live apply-review modal. |
+| `/queue` | `routes/queue/+page.svelte` | Classic apply **queue** — pick auto/manual/skip per match (auto only when enabled), run a batch, live apply-review modal. |
 | `/tracker` | `routes/tracker/+page.svelte` | Kanban **application tracker**. |
 | `/inbox` | `routes/inbox/+page.svelte` | Unlinked Gmail **inbox**. |
 | `/cv` | `routes/cv/+page.svelte` | CV manager / tailoring review. |
 | `/letters` | `routes/letters/+page.svelte` | Cover-letter management. |
-| `/settings` | `routes/settings/+page.svelte` | Tabbed settings (profile, search, sources, sites, credentials, integrations, system). |
+| `/settings` | `routes/settings/+page.svelte` | Tabbed settings (profile, search, criteria, form model, answers, sites, sources, monitor, integrations, system). |
 | `/analytics` | `routes/analytics/+page.svelte` | Stats / charts. |
 | `/onboarding` | `routes/onboarding/+page.svelte` | Four-step first-run wizard. |
 | `/jobs/[id]` | `routes/jobs/[id]/+page.svelte` | Per-job detail view (largest page). |
@@ -103,7 +103,7 @@ Pages consume the stream reactively. For example, `queue/+page.svelte:52-73` run
 
 ## Key components (`src/lib/components/`)
 
-- **`SetupWizard.svelte`** — embeddable setup wizard (the `/onboarding` page mirrors its CV-upload and keyword-save logic).
+- **`SetupWizard.svelte`** — embeddable setup wizard: AI and keys, CV template, keywords, criteria, form model, accounts.
 - **`KanbanBoard.svelte`** — drag-style tracker board used by `/tracker`.
 - **`CVReviewPanel.svelte`** — tailored-CV diff/review surface (uses `DiffBlock.svelte`, `ScoreIndicator.svelte`).
 - **`BatchPipelineTracker.svelte`** — visualizes scrape→match→tailor batch progress from WS `status` frames.
@@ -113,7 +113,7 @@ Pages consume the stream reactively. For example, `queue/+page.svelte:52-73` run
 - **`StatusBar.svelte`** — bottom status bar reading the WS message stream.
 - **`HotkeyHelp.svelte`** — the `?` shortcut overlay.
 - **`LinkApplicationModal.svelte`** — links an inbox message to an application.
-- Settings tabs under `components/settings/`: `ProfileTab`, `SearchTab`, `SourcesTab`, `SitesTab`, `IntegrationsTab`, `SystemTab`.
+- Settings tabs under `components/settings/`: `ProfileTab`, `SearchTab`, `CriteriaTab`, `FormModelTab`, `AnswersTab`, `SitesTab`, `SourcesTab`, `MonitorTab`, `IntegrationsTab`, `SystemTab`.
 - Flourishes: `FloatingEmoji.svelte`, `EasterEggToast.svelte` (see `utils/easterEggs.ts`).
 
 ### Utilities (`src/lib/utils/`)
@@ -127,7 +127,7 @@ First-run gating lives in two places, coordinated through `sessionStorage` key `
 1. **The gate** — `routes/+page.svelte:27-51` calls `maybeRedirectToOnboarding()` on mount: it fetches `GET /api/settings/status` and, if `shouldAutoRedirect(status, dismissed)` (i.e. `!setup_complete` and not yet dismissed), sets the session flag and `goto('/onboarding')`. The flag guarantees **at most one** auto-redirect per session, avoiding a loop.
 
 2. **The wizard** — `routes/onboarding/+page.svelte` is a 4-step stepper:
-   1. **API keys** (instructional) — shows whether `llm_key_set`, `adzuna_key_set`, `tectonic_found` are satisfied and how to set them in `.env`; keys are not editable from the UI.
+   1. **You** — your details, the writing model and tool checks, the sign-ins in the JobPilot Chrome (LinkedIn only when switched on) and the job-site password; API keys are set in `.env`.
    2. **CV upload** — `POST /api/settings/profile/cv-upload` (multipart, `.tex`/`.cls`).
    3. **Keywords** — chip input saved via `PUT /api/settings/search` (`{ keywords: { include: [...] } }`).
    4. **First batch** — enables a source (`PUT /api/settings/sites/{name}`) then kicks off `POST /api/queue/refresh`; a `409` is treated as success.
@@ -139,4 +139,4 @@ First-run gating lives in two places, coordinated through `sessionStorage` key `
 - [README](../README.md)
 - [Backend / API](./api-reference.md)
 - [Architecture](./architecture.md)
-- [WebSocket protocol](./api-reference.md#websocket---ws)
+- [WebSocket protocol](./api-reference.md#websocket--ws)

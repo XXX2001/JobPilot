@@ -208,6 +208,15 @@ async def test_harness_error_returns_reason_to_owner(monkeypatch, tab, strategy_
     assert result.next_action_url == URL
 
 
+@pytest.mark.parametrize("said, shown", [
+    ("Page.goto: Timeout 20000ms exceeded.\nCall log:\n  - navigating", "The page did not open"),
+    ("Locator.click: Target closed\nCall log:\n  - waiting", "Locator.click: Target closed"),
+    ("stuck", "stuck"),
+])
+def test_reason_has_no_browser_log(said, shown):
+    assert runner._plain(RuntimeError(said)).strip() == shown
+
+
 @pytest.mark.parametrize("strategy_cls", [AssistedApplyStrategy, AutoApplyStrategy])
 async def test_harness_disabled_without_url_keeps_old_path(monkeypatch, strategy_cls):
     monkeypatch.setattr(settings, "DECISION_MODEL_URL", "")
@@ -422,9 +431,10 @@ async def test_handoff_broadcasts_matching_frame_and_ntfy(monkeypatch, tab, kind
     if kind == "captcha":
         assert frame.job_id == 42
         assert frame.message == "captcha on jobs.example.com"
-    notify.notify_text.assert_awaited_once_with(
-        "Login needed" if kind == "login" else "Captcha", f"{kind} on jobs.example.com"
-    )
+    notify.notify_text.assert_awaited_once()
+    title, text = notify.notify_text.await_args.args
+    assert title == ("Login needed" if kind == "login" else "Captcha")
+    assert "example" not in text  # the host often is the employer's name
 
 
 async def test_error_after_submitting_advance_does_not_fall_back(monkeypatch, tab):
@@ -1502,17 +1512,54 @@ async def test_request_row_saved(monkeypatch, tab):
         db.add(request)
         await db.commit()
         request_id = request.id
-    answer = dict(question='Availability', value='Yes', new=True)
+    answers = [dict(question='Availability', value='Yes', new=True),
+               dict(question='First name', value='Mira', new=False)]
     partial = ready(report=agent.ReadyReport(True, [], [], [], 1, None), model='scripted',
-                    answers_used=[answer], work_seconds=2.5)
+                    answers_used=answers, work_seconds=2.5)
     partial.steps = 3
     monkeypatch.setattr(runner, 'run_harness', AsyncMock(return_value=partial))
     await apply(tab, request_id=request_id)
     async with AsyncSessionLocal() as db:
         row = await db.get(PrepareRequest, request_id)
         assert row.status == 'ready' and row.model == 'scripted'
-        assert row.steps == 3 and row.seconds == 2.5 and row.new_answers == [answer]
+        assert row.steps == 3 and row.seconds == 2.5 and row.new_answers == answers
         assert row.finished_at and row.target_id
+
+
+async def test_tab_and_refusal_are_saved_while_the_form_is_filled(monkeypatch, tab):
+    """After a crash only the saved tab tells which filled form is still open."""
+    from sqlalchemy import select
+
+    from backend.models import Application, ApplicationEvent, PrepareRequest
+
+    async with AsyncSessionLocal() as db:
+        job = Job(title='Engineer', company='Example', url=URL, dedup_hash='early-tab')
+        db.add(job)
+        await db.flush()
+        match = JobMatch(job_id=job.id, score=1)
+        db.add(match)
+        await db.flush()
+        application = Application(job_match_id=match.id, method='assisted', status='pending')
+        db.add(application)
+        await db.flush()
+        request = PrepareRequest(job_match_id=match.id, apply_url=URL, host='jobs.example.com',
+                                 status='filling', application_id=application.id)
+        db.add(request)
+        await db.commit()
+
+    async def harness(page, **kwargs):
+        async with AsyncSessionLocal() as db:
+            row = await db.get(PrepareRequest, request.id)
+            assert row.status == 'filling' and row.target_id
+        await kwargs['notify']('captcha', 'Captcha on jobs.example.com')
+        return ready()
+
+    monkeypatch.setattr(runner, 'run_harness', harness)
+    await apply(tab, request_id=request.id)
+    async with AsyncSessionLocal() as db:
+        events = list(await db.scalars(select(ApplicationEvent)))
+        assert [event.event_type for event in events] == ['site_blocked']
+        assert events[0].application_id == application.id
 
 
 @pytest.mark.parametrize('label', ["Je suis intéressé(e)", "Je suis intéressé", "I'm interested",

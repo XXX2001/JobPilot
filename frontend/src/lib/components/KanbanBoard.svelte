@@ -3,6 +3,7 @@
 	import { Briefcase, Clock, GripVertical, ChevronDown } from 'lucide-svelte';
 	import { getRejectionMilestone } from '$lib/utils/easterEggs';
 	import type { Application } from '$lib/types/api';
+	import SentButtons from './SentButtons.svelte';
 	import { columnFor, needsUserAction, statusForColumn } from '$lib/utils/trackerColumns';
 
 	const COLUMNS: { id: string; label: string; color: string }[] = [
@@ -20,7 +21,7 @@
 	const dispatch = createEventDispatcher<{
 		update: { id: number; status: string };
 		addEvent: { id: number; event_type: string; details?: string };
-		confirm: { id: number };
+		resolved: { application: Application };
 	}>();
 
 	let draggedId = $state<number | null>(null);
@@ -175,13 +176,13 @@
 						</div>
 
 						{#if needsUserAction(app.status)}
-							<button
-								onclick={() => dispatch('confirm', { id: app.id })}
-								class="mt-2 w-full text-xs px-2 py-1 rounded border border-primary/40 text-primary hover:bg-primary/10 transition-colors"
-								title="Confirm you submitted this application on the job site"
-							>
-								Mark submitted
-							</button>
+							<div class="mt-2">
+								<SentButtons
+									applicationId={app.id}
+									job={app.job_title ?? 'this application'}
+									onresolved={(_, application) => dispatch('resolved', { application })}
+								/>
+							</div>
 						{/if}
 
 						<!-- Events -->
@@ -206,7 +207,7 @@
 									noteInputs = { ...noteInputs, [app.id]: (e.target as HTMLInputElement).value };
 								}}
 								onkeydown={(e) => e.key === 'Enter' && addNote(app.id)}
-								class="flex-1 text-xs px-2 py-1 bg-muted/50 border border-border rounded text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-primary/50"
+								class="min-w-0 flex-1 text-xs px-2 py-1 bg-muted/50 border border-border rounded text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-primary/50"
 							/>
 							<div class="relative">
 								<button

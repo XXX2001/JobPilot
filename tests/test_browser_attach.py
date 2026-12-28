@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import signal
+import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -455,3 +456,19 @@ async def test_a_blocked_destination_stops_every_tier(monkeypatch, mode):
     )
     assert result.status == "failed" and "Indeed" in result.message
     tier2.assert_not_awaited()
+
+
+@pytest.mark.skipif(not Path("/proc/self/cmdline").exists(), reason="needs /proc")
+def test_crashed_chrome_does_not_block_a_new_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(chrome, "CHROME", "false")
+    crashed = subprocess.Popen(["true"])
+    os.waitid(os.P_PID, crashed.pid, os.WEXITED | os.WNOWAIT)  # it has ended, nobody took note
+    lock = tmp_path / "SingletonLock"
+    lock.symlink_to(f"host-{crashed.pid}")
+    with pytest.raises(RuntimeError, match="Chrome exited"):  # it was started; "false" ends at once
+        chrome.ensure_chrome_running(tmp_path)
+    lock.unlink(missing_ok=True)
+    lock.symlink_to(f"host-{os.getpid()}")
+    with pytest.raises(RuntimeError, match="close it first"):
+        chrome.ensure_chrome_running(tmp_path)
+    crashed.wait()

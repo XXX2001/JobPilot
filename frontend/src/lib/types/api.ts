@@ -47,6 +47,12 @@ export interface QueueMatch {
 	status: string;
 	batch_date?: string;
 	matched_at: string;
+	/** What the shortlist made of the posting; null until it was read. */
+	triage?: 'apply' | 'maybe' | 'skip' | 'title_only' | 'closed' | null;
+	triage_reason?: string | null;
+	triage_quote?: string | null;
+	triage_missing?: string[] | null;
+	owner_label?: 'want' | 'reject' | null;
 	job: Job;
 }
 

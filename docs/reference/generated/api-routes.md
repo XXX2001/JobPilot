@@ -30,6 +30,7 @@ Every HTTP and WebSocket (WS) route declared by a FastAPI decorator under `backe
 | GET | `/api/autopilot` | `backend/api/autopilot.py#get_autopilot` | `backend.api.autopilot` |
 | PUT | `/api/autopilot` | `backend/api/autopilot.py#put_autopilot` | `backend.api.autopilot` |
 | POST | `/api/autopilot/pause` | `backend/api/autopilot.py#pause_autopilot` | `backend.api.autopilot` |
+| GET | `/api/browser/mailbox` | `backend/api/browser.py#mailbox_of_forms` | `backend.api.browser` |
 | POST | `/api/browser/open` | `backend/api/browser.py#open_browser` | `backend.api.browser` |
 | POST | `/api/browser/show-app` | `backend/api/browser.py#show_app_here` | `backend.api.browser` |
 | GET | `/api/browser/signed-in-sites` | `backend/api/browser.py#signed_in_sites` | `backend.api.browser` |
@@ -50,8 +51,11 @@ Every HTTP and WebSocket (WS) route declared by a FastAPI decorator under `backe
 | POST | `/api/documents/{match_id}/regenerate` | `backend/api/documents.py#regenerate_documents` | `backend.api.documents` |
 | GET | `/api/form-model` | `backend/api/form_model.py#get_form_model` | `backend.api.form_model` |
 | PUT | `/api/form-model` | `backend/api/form_model.py#put_form_model` | `backend.api.form_model` |
+| POST | `/api/form-model/models` | `backend/api/form_model.py#server_models` | `backend.api.form_model` |
 | POST | `/api/form-model/test` | `backend/api/form_model.py#test_form_model` | `backend.api.form_model` |
 | POST | `/api/gmail/disconnect` | `backend/api/gmail_auth.py#disconnect` | `backend.api.gmail_auth` |
+| GET | `/api/gmail/mailbox` | `backend/api/gmail.py#mailbox_tracking` | `backend.api.gmail` |
+| PUT | `/api/gmail/mailbox` | `backend/api/gmail.py#set_mailbox_tracking` | `backend.api.gmail` |
 | GET | `/api/gmail/oauth/callback` | `backend/api/gmail_auth.py#oauth_callback` | `backend.api.gmail_auth` |
 | GET | `/api/gmail/oauth/start` | `backend/api/gmail_auth.py#oauth_start` | `backend.api.gmail_auth` |
 | GET | `/api/gmail/status` | `backend/api/gmail.py#status` | `backend.api.gmail` |
@@ -72,6 +76,7 @@ Every HTTP and WebSocket (WS) route declared by a FastAPI decorator under `backe
 | POST | `/api/prepare` | `backend/api/prepare.py#add_requests` | `backend.api.prepare` |
 | POST | `/api/prepare/check` | `backend/api/prepare.py#check` | `backend.api.prepare` |
 | POST | `/api/prepare/{request_id}/close` | `backend/api/prepare.py#close_request` | `backend.api.prepare` |
+| GET | `/api/prepare/{request_id}/trace` | `backend/api/prepare.py#trace` | `backend.api.prepare` |
 | GET | `/api/queue` | `backend/api/queue.py#get_queue` | `backend.api.queue` |
 | POST | `/api/queue/refresh` | `backend/api/queue.py#refresh_queue` | `backend.api.queue` |
 | GET | `/api/queue/source-health` | `backend/api/queue.py#get_source_health` | `backend.api.queue` |

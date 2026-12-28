@@ -252,7 +252,9 @@ async def test_hanging_ntfy_does_not_hold_up_the_tick(ws, monkeypatch):
 
     monkeypatch.setitem(ADAPTERS, "fake", poll)
     async with AsyncSessionLocal() as db:
-        db.add(SearchSettings(id=1, keywords=[], min_match_score=0))
+        # Saved criteria: the shortlist judges nothing before the owner has confirmed them.
+        db.add(SearchSettings(id=1, keywords=[], min_match_score=0,
+                              criteria={"confirmed_at": "2026-01-01T00:00:00"}))
         db.add(
             JobSource(
                 name="fake",

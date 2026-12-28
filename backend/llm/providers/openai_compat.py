@@ -95,6 +95,9 @@ class OpenAICompatClient:
     #: ``generate_text`` and ``generate_json`` take ``max_tokens`` and ``low_reasoning``.
     bounded = True
 
+    # Class default: a client built without __init__ still asks for the schema format first.
+    _schema_format: bool = True
+
     def __init__(self, api_key: str | None = None, model: str | None = None,
                  base_url: str | None = None) -> None:
         self._model = model or settings.LLM_MODEL or _DEFAULT_MODEL

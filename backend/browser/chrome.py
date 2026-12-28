@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from weakref import WeakKeyDictionary
 
+from backend.browser import choices
+
 if TYPE_CHECKING:
     from playwright.async_api import Browser, Page
 
@@ -175,9 +177,7 @@ async def _drive(page) -> None:
 
 def signed_in_site_enabled(site: str) -> bool:
     """True when the owner switched on JobPilot's use of *site* in their own session."""
-    from backend.config import settings
-
-    return site in (getattr(settings, "SIGNED_IN_SITES", ()) or ())
+    return site in choices.signed_in_sites()
 
 
 def _probe(port: int) -> dict | None:
@@ -222,10 +222,8 @@ def ensure_chrome_running(data_dir, port: int = 0, extra_args=(), timeout: float
             return ep | {"reused": True}
         raise RuntimeError(CONTAINER_CHROME_UNAVAILABLE)
     data_dir = Path(data_dir).resolve()
-    if data_dir == (Path.home() / ".config/google-chrome").resolve():
-        raise ValueError(
-            "refusing the default profile (Chrome 136+ disables remote debugging on it anyway)"
-        )
+    if choices.is_everyday_profile(data_dir):
+        raise RuntimeError(f"{data_dir}: {choices.EVERYDAY_PROFILE}")
     if ep := _active(data_dir):
         return ep | {"reused": True}
     lock = data_dir / "SingletonLock"
@@ -307,9 +305,14 @@ def wait_gone(data_dir, timeout=15) -> bool:
 
 
 def chrome_dir() -> Path:
-    """The dedicated JobPilot profile. Never the owner's own Chrome."""
+    """The dedicated JobPilot profile. Never the owner's own Chrome.
+
+    ``./jobpilot start --chrome-profile`` chooses another folder; a container has only one.
+    """
     from backend.config import settings
 
+    if not settings.JOBPILOT_CHROME_VIEW_URL and (chosen := choices.chrome_profile()):
+        return chosen
     return Path(settings.jobpilot_data_dir).resolve() / "jobpilot-chrome"
 
 
@@ -321,7 +324,9 @@ def running_endpoint() -> dict | None:
     # Native callers keep their existing single-probe behavior.
     attempts = 3 if settings.JOBPILOT_CHROME_VIEW_URL else 1
     for attempt in range(attempts):
-        if endpoint := _active(chrome_dir()):
+        profile = chrome_dir()
+        # The chosen folder may have become a link to another one since it was checked.
+        if not choices.is_everyday_profile(profile) and (endpoint := _active(profile)):
             return endpoint
         if attempt < attempts - 1:
             time.sleep(1)

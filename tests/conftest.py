@@ -53,6 +53,7 @@ os.environ["DECISION_MODEL_URL"] = ""
 os.environ["FORM_MODEL_API_KEY"] = ""
 os.environ["LINKEDIN_READER_ENABLED"] = "false"
 os.environ["SIGNED_IN_SITES"] = ""
+os.environ["INPUT_PACE"] = "0"
 os.environ["FORM_WORK_SECONDS"] = "900"
 os.environ["FORM_MODEL_CALLS"] = "90"
 os.environ["WAITING_TABS_MAX"] = "3"
@@ -154,6 +155,7 @@ def _reset_db_between_tests():
     via ``sqlite3`` against ``$JOBPILOT_DATA_DIR/jobpilot.db``.
     """
     asyncio.run(_wipe_all_tables())
+    Path(_TEST_DATA_DIR, "choices.json").unlink(missing_ok=True)
     yield
 
 

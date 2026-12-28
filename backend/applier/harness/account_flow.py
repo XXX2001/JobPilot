@@ -14,6 +14,7 @@ from urllib.parse import unquote_plus, urlsplit
 from playwright.async_api import ElementHandle, Frame, Page
 from playwright.async_api import Error as PlaywrightError
 
+from backend.applier.site_policy import site_of
 from backend.browser.chrome import new_tab
 from backend.scraping.site_prompts import SITE_CONFIGS
 
@@ -318,11 +319,9 @@ def site_host(url: str) -> str:
 
 def account_allowed(url: str) -> bool:
     host = site_host(url)
-    # Indeed currently has requires_login=False (manual apply), but the spec excludes it too.
+    if site_of(url) in {"linkedin", "indeed", "wttj"}:
+        return False  # The owner signs in there himself, once.
     excluded = {
-        "linkedin.com",
-        "indeed.com",
-        "welcometothejungle.com",
         "gmail.com",
         "live.com",
         "microsoft.com",

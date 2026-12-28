@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import SecretStr, ValidationError, field_validator  # type: ignore
+from pydantic import Field, SecretStr, ValidationError, field_validator  # type: ignore
 from pydantic_settings import (
     BaseSettings,  # type: ignore
     NoDecode,
@@ -88,8 +88,9 @@ class Settings(BaseSettings):
     # Form model selection and confirmation live in the app; the key never does.
     FORM_MODEL_API_KEY: SecretStr | None = None
     LINKEDIN_READER_ENABLED: bool = False
-    # Sites JobPilot may open in the owner's session ("linkedin,indeed"). Both
-    # prohibit automation and may restrict the account, so none by default.
+    # Sites JobPilot may open in the owner's session ("linkedin,indeed,wttj"). LinkedIn and
+    # Indeed prohibit automation and may restrict the account, so none by default. A choice
+    # made with "./jobpilot start --sites" or in Settings replaces it: browser/choices.py.
     SIGNED_IN_SITES: Annotated[tuple[str, ...], NoDecode] = ()
     # Limits for one form, and for filled tabs waiting for the owner.
     FORM_WORK_SECONDS: int = 900
@@ -135,6 +136,10 @@ class Settings(BaseSettings):
     MONITOR_MAX_CONCURRENCY: int = 8
     NTFY_URL: str = ""
 
+    # ── Input pace in forms ──────────────────────────────────────────────
+    # 1 = a person's pace for typing, mouse, scrolling and reading; 0 = no delays.
+    INPUT_PACE: float = Field(default=1.0, ge=0, le=3)
+
     @field_validator("FORM_MODEL_API_KEY", mode="before")
     @classmethod
     def empty_form_model_key(cls, value):
@@ -147,10 +152,10 @@ class Settings(BaseSettings):
             value = [site for site in value.split(",") if site.strip()]
         if isinstance(value, (tuple, list)):
             if any(not isinstance(site, str) for site in value):
-                raise ValueError("SIGNED_IN_SITES accepts only linkedin and indeed")
+                raise ValueError("SIGNED_IN_SITES accepts only linkedin, indeed and wttj")
             sites = tuple(dict.fromkeys(site.strip().lower() for site in value))
-            if any(site not in ("linkedin", "indeed") for site in sites):
-                raise ValueError("SIGNED_IN_SITES accepts only linkedin and indeed")
+            if any(site not in ("linkedin", "indeed", "wttj") for site in sites):
+                raise ValueError("SIGNED_IN_SITES accepts only linkedin, indeed and wttj")
             return sites
         return value
 

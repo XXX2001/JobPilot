@@ -18,6 +18,7 @@ import httpx
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.browser.chrome import signed_in_site_enabled
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.matching.filters import JobFilters
@@ -248,7 +249,7 @@ async def poll_source(
     if not seeding:
         created = [(m, j) for m, j in created if not _predates(j.posted_at, seeded_at)]
         if (adapter == "linkedin_guest" and settings.LINKEDIN_READER_ENABLED
-                and "linkedin" in settings.SIGNED_IN_SITES):
+                and signed_in_site_enabled("linkedin")):
             await _read_linkedin_pages(db, created, name)
     return stored
 
@@ -262,7 +263,7 @@ async def _read_linkedin_pages(
     The shortlist sends alerts only after judging a full description.
     Without the Chrome (not running, logged out) the cards stay as they are.
     """
-    if not settings.LINKEDIN_READER_ENABLED or "linkedin" not in settings.SIGNED_IN_SITES:
+    if not settings.LINKEDIN_READER_ENABLED or not signed_in_site_enabled("linkedin"):
         return
     cards = [(m, j) for m, j in created if not (j.description or "").strip()]
     try:

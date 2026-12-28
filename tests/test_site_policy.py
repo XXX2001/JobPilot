@@ -55,7 +55,7 @@ async def test_linkedin_and_indeed_open_no_browser(monkeypatch, module, cls, ena
         call.assert_not_called()
 
 
-@pytest.mark.parametrize("enabled", [(), ("linkedin",), ("indeed",)])
+@pytest.mark.parametrize("enabled", [(), ("linkedin",), ("indeed",), ("wttj",)])
 def test_signed_in_site_switches(monkeypatch, enabled):
     from backend.applier.site_policy import may_automate
     from backend.scraping.site_prompts import INDEED_DOMAINS
@@ -66,7 +66,10 @@ def test_signed_in_site_switches(monkeypatch, enabled):
     for host in {"indeed.com", "fr.indeed.com", *INDEED_DOMAINS.values()}:
         assert may_automate("https://" + host) is ("indeed" in enabled)
         assert may_automate("https://jobs." + host) is ("indeed" in enabled)
-    for host in ("linkedin.com.example", "indeed.com.example", "welcometothejungle.com", "wttj.co"):
+    for host in ("welcometothejungle.com", "www.welcometothejungle.com", "wttj.co"):
+        assert may_automate("https://" + host) is ("wttj" in enabled)
+    for host in ("linkedin.com.example", "indeed.com.example", "welcometothejungle.com.example",
+                 "welcometothejungle.example", "wttj.com", "indeed.co.uk"):
         assert not may_automate("https://" + host)
 
 
@@ -161,3 +164,21 @@ def test_owner_message(host, name):
     assert name in message
     assert "JobPilot does not open" in message
     assert "Paste the employer's application link" in message
+
+
+@pytest.mark.parametrize("frame,apply,enabled,expected", [
+    ("https://smartapply.indeed.com/form", "https://fr.indeed.com/viewjob", ("indeed",), True),
+    ("https://smartapply.indeed.com/form", "https://fr.indeed.com/viewjob", (), False),
+    ("http://smartapply.indeed.com/form", "https://fr.indeed.com/viewjob", ("indeed",), False),
+    ("https://smartapply.indeed.com.example/", "https://fr.indeed.com/", ("indeed",), False),
+    # An employer's page never leads the form into another site by itself.
+    ("https://smartapply.indeed.com/form", "https://jobs.example.com", ("indeed",), False),
+    ("https://www.linkedin.com/jobs", "https://fr.indeed.com/", ("indeed", "linkedin"), False),
+    ("https://jobs.example.com", "https://fr.indeed.com/", ("indeed",), False),
+    ("https://app.welcometothejungle.com", "https://www.welcometothejungle.com", ("wttj",), True),
+])
+def test_an_enabled_site_may_use_its_other_hosts(monkeypatch, frame, apply, enabled, expected):
+    from backend.applier.site_policy import may_type_here
+
+    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", enabled)
+    assert may_type_here(frame, apply_url=apply, reached=set()) is expected

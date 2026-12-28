@@ -353,12 +353,14 @@ async def test_a_refusal_stops_the_source_without_another_browser():
 
 @pytest.mark.parametrize("site,enabled,allowed", [
     ("linkedin", (), False), ("indeed", (), False), ("linkedin", ("linkedin",), True),
-    ("glassdoor", (), True),
+    ("glassdoor", (), True), ("welcome_to_the_jungle", (), False),
+    ("welcome_to_the_jungle", ("wttj",), True),
 ])
 def test_saved_sign_in_needs_the_owners_switch(monkeypatch, site, enabled, allowed):
     from types import SimpleNamespace
 
     from backend.scraping.adaptive_scraper import session_allowed
 
-    monkeypatch.setattr("backend.config.settings", SimpleNamespace(SIGNED_IN_SITES=enabled))
+    monkeypatch.setattr("backend.config.settings", SimpleNamespace(
+        SIGNED_IN_SITES=enabled, jobpilot_data_dir="/nonexistent"))
     assert session_allowed(site) is allowed

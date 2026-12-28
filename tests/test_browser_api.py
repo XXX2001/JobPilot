@@ -33,7 +33,7 @@ def test_signed_in_sites_are_reported_without_chrome(test_app, monkeypatch, enab
     monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", enabled)
     monkeypatch.setattr(browser, "running_endpoint", lambda: pytest.fail("Chrome was asked"))
     assert test_app.get("/api/browser/signed-in-sites").json() == {
-        "linkedin": "linkedin" in enabled, "indeed": "indeed" in enabled}
+        "linkedin": "linkedin" in enabled, "indeed": "indeed" in enabled, "wttj": False}
 
 
 def test_status_reports_google_login(test_app, chrome_session):
@@ -254,3 +254,32 @@ async def test_read_jobs_reports_a_blocked_attach(monkeypatch, chrome_session, c
     assert "Close the open dialog box" in caplog.text
     chrome_session.cookies.assert_not_awaited()
     chrome_session.new_page.assert_not_called()
+
+
+def test_a_switch_counts_at_once_and_is_remembered(test_app, monkeypatch):
+    from backend.applier.site_policy import may_automate
+
+    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", ("indeed",))
+    url = "/api/browser/signed-in-sites"
+    assert test_app.put(url, json={"wttj": True}).json() == {
+        "linkedin": False, "indeed": True, "wttj": True}
+    assert may_automate("https://www.welcometothejungle.com/jobs")
+    test_app.put(url, json={"indeed": False})
+    assert test_app.get(url).json() == {"linkedin": False, "indeed": False, "wttj": True}
+    for wrong in ({"monster": True}, {"wttj": "yes"}):
+        assert test_app.put(url, json=wrong).status_code == 422
+    assert test_app.get(url).json()["wttj"]
+
+
+def test_a_switch_needs_the_local_session(test_app):
+    test_app.cookies.clear()
+    assert test_app.put("/api/browser/signed-in-sites", json={"linkedin": True}).status_code == 401
+    assert not test_app.get("/api/browser/signed-in-sites").json()["linkedin"]
+
+
+def test_sign_in_pages_are_not_opened_twice(monkeypatch):
+    monkeypatch.setattr(browser, "_open_sites", lambda port: {"google", "indeed", "other"})
+    opened = MagicMock()
+    monkeypatch.setattr(browser, "_open_tab", opened)
+    assert browser.open_sign_in_pages(4242, {"google", "linkedin", "indeed"}) == ["linkedin"]
+    opened.assert_called_once_with(4242, "https://www.linkedin.com/login")

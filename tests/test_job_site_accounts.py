@@ -411,3 +411,29 @@ def test_migration_preserves_legacy_rows_and_downgrades(tmp_path):
         assert "encrypted_job_site_password" not in {column["name"] for column in inspect(engine).get_columns("user_profile")}
     finally:
         engine.dispose()
+
+
+def test_generated_password_is_strong_saved_and_never_returned(test_app, caplog):
+    import asyncio
+
+    url = "/api/settings/job-site-password"
+    response = test_app.post(url + "/generate")
+    assert response.json() == {"set": True, "source": "app"}
+    from backend.applier.harness import accounts
+
+    value = asyncio.run(accounts.job_site_password())
+    assert len(value) == 20
+    for kind in (str.isupper, str.islower, str.isdigit, lambda c: c in "!@#-_"):
+        assert any(map(kind, value))
+    assert value not in response.text and value not in caplog.text
+    assert test_app.post(url + "/generate").status_code == 409  # never replaces one
+    assert asyncio.run(accounts.job_site_password()) == value
+
+
+def test_no_password_is_generated_beside_the_one_from_env(test_app, monkeypatch):
+    from pydantic import SecretStr
+
+    from backend.config import settings
+
+    monkeypatch.setattr(settings, "JOB_SITE_PASSWORD", SecretStr("from-the-environment"))
+    assert test_app.post("/api/settings/job-site-password/generate").status_code == 409

@@ -849,6 +849,14 @@ async def update_job_site_password(body: JobSitePasswordUpdate, db: DBSession) -
     return await get_job_site_password_status(db)
 
 
+@_password_router.post("/job-site-password/generate", response_model=JobSitePasswordStatus)
+async def generate_job_site_password(db: DBSession) -> JobSitePasswordStatus:
+    """Create a strong password when none is set. It is stored encrypted and never returned."""
+    if not await accounts.generate_job_site_password():
+        raise HTTPException(status_code=409, detail="A job-site password is already set")
+    return await get_job_site_password_status(db)
+
+
 router.include_router(_password_router)
 
 

@@ -25,9 +25,11 @@ _extract_json_from_text = extract_json_from_text
 
 def session_allowed(site: str) -> bool:
     """LinkedIn and Indeed prohibit automation: their saved sign-in needs the owner's switch."""
+    from backend.browser import choices
     from backend.browser.chrome import signed_in_site_enabled
 
-    return site not in {"linkedin", "indeed"} or signed_in_site_enabled(site)
+    site = {"welcome_to_the_jungle": "wttj"}.get(site, site)
+    return site not in choices.SITES or signed_in_site_enabled(site)
 
 
 class AdaptiveScraper:

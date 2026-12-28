@@ -56,24 +56,36 @@ os.execv(os.environ["TEST_PYTHON"], [os.environ["TEST_PYTHON"], *sys.argv[1:]])
         if (ROOT / "scripts/launcher").exists():
             shutil.copytree(ROOT / "scripts/launcher", root / "scripts/launcher")
         (root / "backend/browser").mkdir(parents=True)
-        for name in ("backend/__init__.py", "backend/browser/__init__.py"):
+        (root / "backend/api").mkdir()
+        for name in ("backend/__init__.py", "backend/browser/__init__.py",
+                     "backend/api/__init__.py"):
             (root / name).touch()
+        shutil.copy2(ROOT / "backend/browser/choices.py", root / "backend/browser/choices.py")
+        (root / "backend/api/browser.py").write_text('''
+from backend.browser.chrome import record
+async def _logged_in(port, sites=None):
+    return {"google": True, "linkedin": False, "indeed": False}
+def open_sign_in_pages(port, sites):
+    record("sign_in_pages:" + ",".join(sorted(sites)))
+    return sorted(sites)
+''')
         shutil.copy2(ROOT / "backend/config.py", root / "backend/config.py")
         (root / "backend/browser/chrome.py").write_text('''
 import json, os, subprocess
 from pathlib import Path
+from backend.browser import choices
 def record(event):
     with open(os.environ["EVENTS"], "a") as f:
         f.write(json.dumps({"event": event}) + "\\n")
 def chrome_dir():
-    return Path("data/jobpilot-chrome")
+    return choices.chrome_profile() or Path("data/jobpilot-chrome")
 def running_endpoint():
     record("browser_endpoint")
     return {"port": 9222, "ws": "ws://stub"} if chrome_dir().exists() else None
 def ensure_chrome_running(data_dir):
     if not running_endpoint():
         subprocess.run(["google-chrome"], check=True)
-        chrome_dir().mkdir()
+        chrome_dir().mkdir(parents=True)
     return running_endpoint()
 def show_app(url):
     record("show_app:" + url)
@@ -118,6 +130,7 @@ with open(os.environ["EVENTS"], "a") as f:
                         "start_time": Path("/proc/self/stat").read_text()
                             .rsplit(")", 1)[1].split()[19],
                         "pythonpath": os.environ.get("PYTHONPATH"),
+                        "autopilot": os.environ.get("JOBPILOT_AUTOPILOT"),
                         "args": sys.argv[1:]}) + "\\n")
 if os.environ.get("BACKEND_FAIL"):
     for i in range(25):
@@ -830,3 +843,107 @@ def test_start_waits_for_a_service_that_is_still_starting(service_launcher):
         output = "".join(controller.communicate(timeout=10))
         assert controller.returncode == 0 and "already running" in output, output
     assert len(launcher.calls("chrome")) == 1
+
+
+def choices_of(launcher):
+    path = launcher.root / "data/choices.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def test_profile_and_sites_are_remembered_by_every_command(launcher):
+    profile = launcher.root / "my profile"
+    launcher.ok("start", "--chrome-profile", str(profile), "--sites", "wttj,LinkedIn")
+    assert choices_of(launcher) == {"chrome_profile": str(profile), "sites": ["linkedin", "wttj"]}
+    output = launcher.ok("status")
+    assert f"Chrome profile: {profile}" in output
+    assert "LinkedIn, Welcome to the Jungle" in output
+    assert not (launcher.root / "data/jobpilot-chrome").exists()
+    # The open Chrome may hold forms that wait for the owner.
+    other = launcher.run("start", "--chrome-profile", str(launcher.root / "other"))
+    assert other.returncode == 1 and "stop --chrome" in other.stderr
+    launcher.ok("start", "--sites", "none")  # the profile is kept, the sites count at once
+    assert choices_of(launcher) == {"chrome_profile": str(profile), "sites": []}
+    launcher.ok("stop", "--chrome")
+    assert not profile.exists() and len(launcher.calls("close_chrome")) == 1
+    launcher.ok("start")
+    assert profile.exists()
+    assert not (launcher.root / ".env").exists()
+
+
+def test_relative_profile_is_meant_from_the_owners_folder(launcher):
+    launcher.ok("setup", "--chrome-profile", "mine")  # run from the parent of the repository
+    assert choices_of(launcher)["chrome_profile"] == str(launcher.root.parent / "mine")
+
+
+@pytest.mark.parametrize("where", [
+    ".config/google-chrome", ".config/google-chrome/Profile 1", ".config", ".config/chromium",
+    "snap/chromium/common/chromium", "link", ".",
+])
+def test_everyday_profile_is_refused(launcher, where):
+    (launcher.root / ".config/google-chrome/Profile 1").mkdir(parents=True)
+    (launcher.root / "link").symlink_to(launcher.root / ".config/google-chrome")
+    result = launcher.run("start", "--chrome-profile", str(launcher.root / where), "--sites", "all")
+    assert result.returncode == 1 and "everyday Chrome" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not choices_of(launcher) and not launcher.calls("backend")
+
+
+@pytest.mark.parametrize("command,message", [
+    (["start", "--sites", "linkedin,monster"], "--sites accepts"),
+    (["start", "--sites", ""], "--sites accepts"),
+    (["start", "--chrome-profile", ""], "needs a folder"),
+    (["start", "--chrome-profile"], "expected one argument"),
+    (["start", "--auto"], "./jobpilot help"),
+    (["setup", "--autopilot"], "./jobpilot help"),
+    (["start", "extra"], "./jobpilot help"),
+])
+def test_bad_options_change_nothing(launcher, command, message):
+    result = launcher.run(*command)
+    assert result.returncode == 1 and message in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not choices_of(launcher) and not launcher.calls("backend")
+
+
+def test_profile_folder_with_other_files_is_refused(launcher):
+    folder = launcher.root / "papers"
+    folder.mkdir()
+    (folder / "letter.txt").touch()
+    result = launcher.run("setup", "--chrome-profile", str(folder))
+    assert result.returncode == 1 and "holds other files" in result.stderr
+    (folder / "Local State").touch()  # a Chrome profile that was used before
+    launcher.ok("setup", "--chrome-profile", str(folder))
+
+
+def test_setup_opens_missing_sign_ins_without_the_backend(launcher):
+    output = launcher.ok("setup")
+    assert "Google: session present" in output
+    assert "LinkedIn: no session found" in output
+    assert "Welcome to the Jungle: not known" in output
+    assert str(launcher.root / "data/jobpilot-chrome") in output
+    assert launcher.calls("sign_in_pages:indeed,linkedin,wttj")
+    assert not launcher.calls("backend") and not launcher.pidfile.exists()
+
+
+def test_autopilot_is_for_one_start_only(launcher):
+    launcher.ok("start", "--autopilot")
+    refused = launcher.run("start", "--autopilot")
+    assert refused.returncode == 1 and "./jobpilot stop" in refused.stderr
+    launcher.ok("stop")
+    launcher.ok("start")
+    assert [b["autopilot"] for b in launcher.calls("backend")] == ["true", None]
+
+
+def test_service_gets_autopilot_for_one_start_only(service_launcher):
+    launcher = service_launcher
+    wait_for(lambda: launcher.calls("backend"))
+    marker = launcher.root / "data/.autopilot-once"
+    launcher.ok("stop")
+    launcher.ok("start", "--autopilot")
+    assert not marker.exists()
+    launcher.ok("stop")
+    launcher.ok("start")
+    assert [b["autopilot"] for b in launcher.calls("backend")] == [None, "true", None]
+    launcher.ok("stop")
+    launcher.env["BACKEND_FAIL"] = "1"
+    assert launcher.run("start", "--autopilot").returncode == 1
+    assert not marker.exists()

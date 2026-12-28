@@ -2,9 +2,11 @@
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from playwright.async_api import Error as PlaywrightError
+
+from backend.applier.site_policy import may_automate, site_of
 
 _STEP = r"\b(?:step|étape|etape|schritt|page)\b"
 STEP_PAIR = re.compile(
@@ -80,6 +82,10 @@ class StepEvidence:
     current: str = ""
     others: tuple[str, ...] = ()
     place: tuple[int, int] | None = None
+    # A progress bar below its end on LinkedIn or Indeed. Their forms number no steps, end with
+    # a "Submit application" button, and show the bar at its end there. Nowhere else is a bar
+    # proof: on another site its last screen can stand at 90 %.
+    site_bar: bool = False
 
 
 def _hiring_counter(texts, pair=STEP_PAIR) -> bool:
@@ -133,6 +139,8 @@ def another_step_follows(evidence) -> bool:
             and not any(int(m[1]) >= int(m[2]) for m in STEP_PAIR.finditer(first))
         ):
             return True
+    if evidence.site_bar:
+        return True
     return any(
         len(line) <= 80 and int(m[1]) < int(m[2]) - 1 for line, m in matches
     )
@@ -350,6 +358,28 @@ _READ = r"""({node, mode}) => {
 }"""
 
 
+# One bar in the dialog (or page) that holds the button. A second bar, such as the one of a
+# file that is being sent, leaves the question open.
+_SITE_BAR = """node => {
+    const control=window.__jobpilotHarness?.nodes.get(node);
+    const shown=e=>e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
+    const root=control?.closest('dialog,[role="dialog"]') ||
+        [...document.querySelectorAll('dialog,[role="dialog"]')].find(shown) || document.body;
+    const bars=[...root.querySelectorAll('progress[value],[role="progressbar"][aria-valuenow]')]
+        .filter(shown);
+    if (bars.length!==1) return null;
+    const now=Number(bars[0].getAttribute('aria-valuenow') ?? bars[0].value);
+    return now/Number(bars[0].getAttribute('aria-valuemax') ?? bars[0].max ?? 100);
+}"""
+
+
+async def _site_bar(frame, node=None) -> float | None:
+    """How far the form of LinkedIn or Indeed is, from 0 to 1; None on any other site."""
+    if site_of(frame.url) not in {"linkedin", "indeed"} or not may_automate(frame.url):
+        return None
+    return await frame.evaluate(_SITE_BAR, node)
+
+
 async def step_evidence(page, action) -> StepEvidence:
     try:
         if not 0 <= action["frame"] < len(page.frames):
@@ -357,9 +387,11 @@ async def step_evidence(page, action) -> StepEvidence:
         frame = page.frames[action["frame"]]
         data = await frame.evaluate(_READ, {"node": action["node"], "mode": "evidence"})
         if data:
+            bar = await _site_bar(frame, action["node"])
             return StepEvidence(tuple(data["texts"]), tuple(data["later_steps"]),
                                 data["current"], tuple(data["others"]),
-                                tuple(data["place"]) if data["place"] else None)
+                                tuple(data["place"]) if data["place"] else None,
+                                bar is not None and bar < 1)
     except (IndexError, PlaywrightError):
         pass
     return StepEvidence((), ())
@@ -373,6 +405,7 @@ class StepPlace:
     bars: tuple[tuple[str, int, int, tuple[str, ...]], ...] = ()
     counters: tuple[tuple[str, ...], ...] = ()
     progress: str = ""  # a progress bar below its end
+    site_bar: float | None = None  # how far the form of LinkedIn or Indeed is
 
     def last(self) -> bool:
         """Whether the current step is the last one."""
@@ -424,6 +457,8 @@ def moved_on(before: StepPlace, after: StepPlace) -> bool:
     """
     if before.pairs and after.pairs and max(after.pairs)[0] > max(before.pairs)[0]:
         return True
+    if before.site_bar is not None and after.site_bar is not None:
+        return after.site_bar > before.site_bar
     if not (before.bars and after.bars):
         return False
     (old, was, length, _), (new, now, _, _) = before.bars[0], after.bars[0]
@@ -436,7 +471,8 @@ def moved_on(before: StepPlace, after: StepPlace) -> bool:
 async def step_place(frame, node=None) -> StepPlace:
     """The step indicators of a frame; ``node`` is the button they are read for."""
     try:
-        return _place(await frame.evaluate(_READ, {"mode": "place", "node": node}))
+        place = _place(await frame.evaluate(_READ, {"mode": "place", "node": node}))
+        return replace(place, site_bar=await _site_bar(frame, node))
     except PlaywrightError:
         return StepPlace()
 

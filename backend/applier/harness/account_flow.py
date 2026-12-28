@@ -846,13 +846,13 @@ class AccountFlow:
         self.known = bool(await self.registry.find_account(self.key))
         self.mode = "signin" if self.known else "signup"
 
-    async def _has_password_account(self, page: Page) -> bool:
-        """Google sign-in beside a password account could open a second account."""
+    async def _recorded_method(self, page: Page) -> str | None:
+        """The other way to sign in could open a second account beside the one on record."""
         try:
             row = await self.registry.find_account(self.registry.site_key(page.url))
         except ValueError:
-            return False
-        return getattr(row, "method", None) == "password"
+            return None
+        return getattr(row, "method", None)
 
     async def _cap(self) -> None:
         if (
@@ -1000,7 +1000,7 @@ class AccountFlow:
             acct.google_button
             and not self.google_attempted
             and await _google_session(page, self.email)
-            and not (acct.has_password and await self._has_password_account(page))
+            and await self._recorded_method(page) != "password"
         ):
             try:
                 self.key = self.registry.site_key(page.url)
@@ -1031,6 +1031,11 @@ class AccountFlow:
             )
             if acct is None or not acct.has_password:
                 raise AccountHandoff("Complete sign-in in the open tab")
+        if self.password and acct.has_password and self.signup_since is None and (
+            await self._recorded_method(page) == "google"
+        ):
+            raise AccountHandoff(
+                "The account on record there uses Google. Complete sign-in in the open tab")
         if (
             not self.password
             or not self.email

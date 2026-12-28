@@ -134,6 +134,9 @@ def test_extract_code(text, expected):
         (["https://acme.com/verify/konto-loeschen"], "jobs.acme.com", None),
         (["https://acme.com/desinscription/confirm"], "jobs.acme.com", None),
         (["https://acme.com/confirm-opt-out"], "jobs.acme.com", None),
+        *[([f"https://acme.com{path}"], "jobs.acme.com", None) for path in (
+            "/account/deactivate", "/compte/desactiver", "/konto/deaktivieren",
+            "/unsub?confirm=1", "/confirm/cancel-registration", "/report-not-me/confirm")],
     ],
 )
 def test_pick_link(links, host, expected):
@@ -309,7 +312,7 @@ async def test_wait_accepts_modified_fallback_and_timezone_offsets(mailbox, fiel
 )
 async def test_wait_ignores_unusable_or_unrelated_entries(mailbox, fields):
     mailbox[2][FEED] = ("application/atom+xml", feed_entry(**fields))
-    assert await poll(mailbox, timeout_s=1, poll_s=0.1) is None
+    assert await poll(mailbox, timeout_s=1.5, poll_s=0.1) is None
     assert set(mailbox[3]) == set(FEEDS)
 
 
@@ -332,7 +335,7 @@ async def test_wait_does_not_follow_mail_instructions_or_unsafe_links(mailbox):
         '<a href="https://evil.example/verify">Verify account</a>'
         "<button onclick=\"location.href='https://acme.com/verify'\">Continue</button>",
     )
-    assert await poll(mailbox, timeout_s=1, poll_s=0.1) is None
+    assert await poll(mailbox, timeout_s=1.5, poll_s=0.1) is None
     assert set(mailbox[3]) == {*FEEDS, MESSAGE}
 
 
@@ -343,7 +346,7 @@ async def test_wait_blocks_navigation_started_by_message_content(mailbox):
         "text/html",
         '<script>location.href="https://evil.example/verify";</script><p>No code here.</p>',
     )
-    assert await poll(mailbox, timeout_s=1, poll_s=0.1) is None
+    assert await poll(mailbox, timeout_s=1.5, poll_s=0.1) is None
     assert set(mailbox[3]) == {*FEEDS, MESSAGE}
 
 
@@ -351,7 +354,7 @@ async def test_wait_blocks_navigation_started_by_message_content(mailbox):
 async def test_wait_closes_page_after_message_load_errors(mailbox):
     mailbox[2][FEED] = ("application/atom+xml", feed_entry())
     del mailbox[2][MESSAGE]
-    assert await poll(mailbox, timeout_s=1, poll_s=0.1) is None
+    assert await poll(mailbox, timeout_s=1.5, poll_s=0.1) is None
     assert set(mailbox[3]) == {*FEEDS, MESSAGE}
 
 
@@ -366,7 +369,7 @@ async def test_wait_timeout_bounds_stalled_navigation(mailbox):
     await mailbox[0].route(FEED, stall)
     start = monotonic()
     try:
-        assert await poll(mailbox, timeout_s=1, poll_s=0.1) is None
+        assert await poll(mailbox, timeout_s=1.5, poll_s=0.1) is None
         assert monotonic() - start < 2
     finally:
         release.set()
@@ -376,7 +379,7 @@ async def test_wait_timeout_bounds_stalled_navigation(mailbox):
 @pytest.mark.parametrize("body", ["<feed><entry>", "<html><body>Sign in to Gmail</body></html>"])
 async def test_wait_tolerates_invalid_feed_or_missing_session(mailbox, body):
     mailbox[2][FEED] = ("text/html", body)
-    assert await poll(mailbox, timeout_s=1, poll_s=0.1) is None
+    assert await poll(mailbox, timeout_s=1.5, poll_s=0.1) is None
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -571,7 +574,7 @@ async def test_wait_allows_subframe_navigation_but_never_extracts_from_it(mailbo
         "text/html",
         'Your verification code: 123456 <a href="https://acme.com/verify">Verify</a>',
     )
-    assert await poll(mailbox, timeout_s=0.3) is None
+    assert await poll(mailbox, timeout_s=1.5) is None
     assert frame_url in mailbox[3]
 
 
@@ -687,7 +690,7 @@ async def test_wait_compares_mail_times_with_the_clock_of_google(mailbox):
             content_type="application/atom+xml", headers={"date": format_datetime(google)},
             body=feed_entry(issued=(google - timedelta(minutes=5)).isoformat()))
     await mailbox[0].route(FEED, feed)
-    assert await poll(mailbox, since=now, timeout_s=0.5) is None
+    assert await poll(mailbox, since=now, timeout_s=1.5) is None
     assert MESSAGE not in mailbox[3]
 
 
@@ -721,7 +724,7 @@ async def test_wait_passes_sender_domain_to_link_filter(mailbox, email):
     mailbox[2][FEED] = ("application/atom+xml", feed_entry(email=email))
     link = "https://acme.teamtailor.com/verify"
     mailbox[2][MESSAGE] = ("text/html", f'<a href="{link}">Verify account</a>')
-    result = await poll(mailbox, timeout_s=0.3)
+    result = await poll(mailbox, timeout_s=1.5)
     if email.endswith("teamtailor.com"):
         assert result is not None and result.link == link
     else:
@@ -738,7 +741,7 @@ async def test_wait_excludes_destructive_anchor_text(mailbox):
         '<a href="https://acme.com/confirm?token=3">Confirm delete</a>'
         '<a href="https://acme.com/confirm?token=4">Confirmer supprimer</a>',
     )
-    assert await poll(mailbox, timeout_s=0.3) is None
+    assert await poll(mailbox, timeout_s=1.5) is None
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -818,7 +821,7 @@ async def test_wait_rejects_application_email_subject_or_body(mailbox, source, w
     elif source == "page_title":
         body = f"<title>{wording}</title>" + body
     mailbox[2][MESSAGE] = ("text/html", body)
-    assert await poll(mailbox, timeout_s=0.3) is None
+    assert await poll(mailbox, timeout_s=1.5) is None
     if source in {"title", "summary"}:
         assert MESSAGE not in mailbox[3]
 
@@ -829,7 +832,7 @@ async def test_wait_rejects_application_email_subject_or_body(mailbox, source, w
 async def test_wait_rejects_application_link_and_any_code_in_same_mail(mailbox, link, code):
     mailbox[2][FEED] = ("application/atom+xml", feed_entry())
     mailbox[2][MESSAGE] = ("text/html", f'{code}<a href="{link}">Verify account</a>')
-    assert await poll(mailbox, timeout_s=0.3) is None
+    assert await poll(mailbox, timeout_s=1.5) is None
     assert link not in mailbox[3]
 
 
@@ -849,3 +852,31 @@ async def test_wait_application_link_filter_checks_path_not_hostname(mailbox):
     link = "https://application.acme.com/confirm?token=1"
     mailbox[2][MESSAGE] = ("text/html", f'<a href="{link}">Verify account</a>')
     assert (await poll(mailbox)).link == link
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_wait_reads_no_mailbox_it_cannot_name(mailbox):
+    mailbox[2][FEED] = ("application/atom+xml", feed_entry())  # without a title
+    with pytest.raises(SignInNeeded, match="did not show the mailbox of ada@gmail.com"):
+        await poll(mailbox, email="ada@gmail.com", timeout_s=1)
+    assert MESSAGE not in mailbox[3]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("busy", [0, 1])
+async def test_wait_asks_again_after_a_passing_error(mailbox, busy):
+    pages, second = mailbox[2], "https://mail.google.com/mail/u/1/feed/atom"
+    pages[FEED] = account_feed("someone@example.org", entry=True)
+    pages[second] = account_feed("ada@gmail.com", entry=True)
+    pages[MESSAGE.replace("/u/0/", "/u/1/")] = ("text/html", "<p>Your code: 111222</p>")
+    failed = []
+
+    async def once(route):
+        if failed:
+            return await route.fallback()
+        failed.append(1)
+        await route.fulfill(status=503, body="busy")
+
+    await mailbox[0].route((FEED, second)[busy], once)
+    assert (await poll(mailbox, email="ada@gmail.com")).code == "111222"
+    assert failed and MESSAGE not in mailbox[3]

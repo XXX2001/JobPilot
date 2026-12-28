@@ -931,7 +931,9 @@ def test_profile_folder_with_other_files_is_refused(launcher):
     (folder / "letter.txt").touch()
     result = launcher.run("setup", "--chrome-profile", str(folder))
     assert result.returncode == 1 and "holds other files" in result.stderr
-    (folder / "Local State").touch()  # a Chrome profile that was used before
+    (folder / "Local State").touch()  # a Chrome profile, but whose?
+    assert launcher.run("setup", "--chrome-profile", str(folder)).returncode == 1
+    (folder / ".jobpilot-profile").touch()  # started by JobPilot before
     launcher.ok("setup", "--chrome-profile", str(folder))
 
 

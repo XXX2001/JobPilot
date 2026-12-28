@@ -606,3 +606,20 @@ async def test_sign_ins_survive_a_stop_and_a_crash(owner_chrome):
         last = await restart()
     await asyncio.to_thread(chrome.close_chrome, last["ws"])
     assert await asyncio.to_thread(chrome.wait_gone, profile)
+
+
+def test_two_starts_at_once_give_one_chrome(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    launched = []
+
+    def launch(data_dir, *args):
+        time.sleep(0.3)
+        launched.append(data_dir)
+        return {"port": 5, "reused": False}
+
+    monkeypatch.setattr(chrome, "_launch", launch)
+    monkeypatch.setattr(chrome, "_active", lambda _: {"port": 5} if launched else None)
+    with ThreadPoolExecutor(2) as pool:
+        found = list(pool.map(chrome.ensure_chrome_running, [tmp_path / "p"] * 2))
+    assert len(launched) == 1 and sorted(f["reused"] for f in found) == [False, True]

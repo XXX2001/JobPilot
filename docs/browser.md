@@ -218,7 +218,7 @@ A refused sign-in goes to you; it never opens a second account.
 **Emailed codes and links** (`harness/mailbox.py`). JobPilot reads Gmail in a tab of its own and
 closes it afterwards. It looks at the unread mail of the inbox, its tabs and spam for up to 5
 minutes, in the mailbox whose address is the applicant's, also when several Google accounts are
-signed in. Mail from before the sign-up is never used, and Google's clock decides. A link is opened
+signed in; a mailbox it cannot name is not read. Mail from before the sign-up is never used, and Google's clock decides. A link is opened
 only when it belongs to the site or to its application system. Gmail marks a mail that was opened
 as read; JobPilot changes nothing else there. You are told in one sentence what happened: code
 read, link opened, no mail, or that a Google sign-in is needed.

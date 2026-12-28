@@ -105,3 +105,24 @@ def test_a_folder_that_cannot_be_written_is_refused(home):
     for path in (locked, locked / "jobs"):
         with pytest.raises(ValueError, match="cannot be created|can write in"):
             choices.check_profile(path)
+
+
+def test_another_chrome_profile_is_refused_wherever_it_is(home):
+    other = home / "somewhere"
+    other.mkdir()
+    (other / "Local State").touch()
+    with pytest.raises(ValueError, match="another Chrome profile"):
+        choices.check_profile(other)
+    (other / choices.MARKER).touch()
+    assert choices.check_profile(other) == other
+
+
+@pytest.mark.parametrize("text", ['{"sites": 5}', "{broken"])
+def test_a_damaged_file_switches_the_sites_off_and_is_kept(home, text):
+    file = choices._file()
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(text)
+    assert choices.signed_in_sites() == ()
+    if text == "{broken":
+        choices.remember_sites(["wttj"])
+        assert file.with_suffix(".old.json").read_text() == text

@@ -9,11 +9,13 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+MARKER = ".jobpilot-profile"  # in every profile that JobPilot started
 SITES = ("linkedin", "indeed", "wttj")
 EVERYDAY_PROFILE = (
     "This is an everyday Chrome or Chromium profile (or a folder in or above one). "
@@ -44,7 +46,8 @@ def _read() -> dict:
         return {}
     except (OSError, ValueError):
         pass
-    logger.warning("%s cannot be read: no site is used in the owner's session", _file())
+    logger.warning("%s cannot be read: no site is used in the owner's session, and a chosen "
+                   "Chrome profile is not known", _file())
     return {"sites": []}
 
 
@@ -55,7 +58,10 @@ def _write(**changes) -> None:
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".choices-")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as out:
-            out.write(json.dumps(_read() | changes, indent=2) + "\n")
+            remembered = _read()
+            if remembered == {"sites": []} and path.exists():
+                shutil.copy2(path, path.with_suffix(".old.json"))  # It may be a damaged one.
+            out.write(json.dumps(remembered | changes, indent=2) + "\n")
         os.replace(temporary, path)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
@@ -67,6 +73,8 @@ def signed_in_sites() -> tuple[str, ...]:
     from backend.config import settings
 
     remembered = _read().get("sites")
+    if remembered is not None and not isinstance(remembered, list):
+        remembered = []
     if remembered is None:
         remembered = getattr(settings, "SIGNED_IN_SITES", ()) or ()
     return tuple(site for site in SITES if site in remembered)
@@ -150,8 +158,11 @@ def check_profile(path) -> Path:
             raise ValueError(f"{path} is not a folder.")
         if not os.access(path, os.W_OK | os.X_OK) or path.stat().st_uid != os.getuid():
             raise ValueError(f"{path} is not a folder of yours that JobPilot can write in.")
-        if any(path.iterdir()) and not (path / "Local State").is_file():
-            raise ValueError(f"{path} holds other files. Choose an empty or a new folder.")
+        # A Chrome profile alone is no proof: it may be one the owner browses with.
+        default = _file().parent / "jobpilot-chrome"
+        if path != default and any(path.iterdir()) and not (path / MARKER).is_file():
+            raise ValueError(f"{path} holds other files or another Chrome profile. Choose an "
+                             "empty or a new folder.")
     elif not (parent := next(p for p in path.parents if p.exists())).is_dir() or not os.access(
         parent, os.W_OK | os.X_OK
     ):

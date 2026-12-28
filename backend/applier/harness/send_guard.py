@@ -139,8 +139,10 @@ def another_step_follows(evidence) -> bool:
             and not any(int(m[1]) >= int(m[2]) for m in STEP_PAIR.finditer(first))
         ):
             return True
-    if evidence.site_bar:
-        return True
+    if evidence.site_bar and not (evidence.later_steps or evidence.place or evidence.others) and (
+        not any(_ANY_PAIR.search(line) for line in evidence.texts)
+    ):
+        return True  # Steps that are named or numbered count for themselves, below.
     return any(
         len(line) <= 80 and int(m[1]) < int(m[2]) - 1 for line, m in matches
     )
@@ -358,16 +360,21 @@ _READ = r"""({node, mode}) => {
 }"""
 
 
-# One bar in the dialog (or page) that holds the button. A second bar, such as the one of a
-# file that is being sent, leaves the question open.
+# One bar in the dialog that holds the button, or right above the form. A second bar, such as
+# the one of a file that is being sent, or one beside the form, leaves the question open.
 _SITE_BAR = """node => {
     const control=window.__jobpilotHarness?.nodes.get(node);
     const shown=e=>e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
-    const root=control?.closest('dialog,[role="dialog"]') ||
-        [...document.querySelectorAll('dialog,[role="dialog"]')].find(shown) || document.body;
+    const dialog=control?.closest('dialog,[role="dialog"]') || !control &&
+        [...document.querySelectorAll('dialog,[role="dialog"]')].find(shown);
+    const root=dialog || document.body;
     const bars=[...root.querySelectorAll('progress[value],[role="progressbar"][aria-valuenow]')]
         .filter(shown);
     if (bars.length!==1) return null;
+    const near=[bars[0].parentElement, bars[0].parentElement?.parentElement].filter(e=>
+        e && e!==document.body && e!==document.documentElement);
+    if (bars[0].closest('aside,nav,footer,[role="complementary"]') || !dialog && !near.some(e=>
+        control ? e.contains(control) : e.querySelector('button'))) return null;
     const now=Number(bars[0].getAttribute('aria-valuenow') ?? bars[0].value);
     return now/Number(bars[0].getAttribute('aria-valuemax') ?? bars[0].max ?? 100);
 }"""

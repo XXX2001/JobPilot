@@ -261,9 +261,30 @@ def ensure_chrome_running(data_dir, port: int = 0, extra_args=(), timeout: float
         raise RuntimeError(f"{data_dir}: {choices.EVERYDAY_PROFILE}")
     if ep := _active(data_dir):
         return ep | {"reused": True}
+    data_dir.parent.mkdir(parents=True, exist_ok=True)
+    with _one_start(data_dir):  # A run, the launcher and the app can ask at the same moment.
+        if ep := _active(data_dir):
+            return ep | {"reused": True}
+        return _launch(data_dir, port, extra_args, timeout)
+
+
+@contextmanager
+def _one_start(data_dir: Path):
+    try:
+        import fcntl
+    except ImportError:  # Windows
+        yield
+        return
+    with (data_dir.parent / f".{data_dir.name}.start").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _launch(data_dir: Path, port: int, extra_args, timeout: float) -> dict:
     _clear_stale_lock(data_dir)
     data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(data_dir, 0o700)
+    (data_dir / choices.MARKER).touch()
     (data_dir / "DevToolsActivePort").unlink(missing_ok=True)
     args = [
         CHROME,
@@ -304,6 +325,8 @@ def close_chrome(ws: str) -> None:
 
 def _clear_stale_lock(data_dir: Path) -> None:
     """Remove what a dead Chrome left in the profile; refuse when a live one uses it."""
+    if not Path("/proc").is_dir():
+        return  # Nobody can tell here whether that Chrome lives: Chrome checks it itself.
     lock = data_dir / "SingletonLock"
     pids = my_chrome_pids(data_dir, main=True)
     if lock.is_symlink():  # target is "<host>-<pid>"

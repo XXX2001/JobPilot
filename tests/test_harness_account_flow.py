@@ -444,6 +444,22 @@ async def test_verification_uses_signup_click_time_and_reobserves(
     assert_private(client, result, caplog, notify.await_args_list)
 
 
+async def test_a_recorded_account_is_never_entered_the_other_way(page, services):
+    await google_session(page)
+    services[0].find_account.return_value = SimpleNamespace(method="password")
+    await page.goto(URL + "/google")
+    with pytest.raises(account_flow.AccountHandoff):
+        await flow(services).prepare(page)
+    assert not await page.evaluate("!!window.googleClicks")
+    services[0].find_account.return_value = SimpleNamespace(method="google")
+    await page.context.clear_cookies()
+    await page.goto(URL + "/signin")
+    with pytest.raises(account_flow.AccountHandoff, match="uses Google"):
+        await flow(services).prepare(page)
+    assert await page.locator("input[type=password]").input_value() == ""
+    services[0].record_account.assert_not_awaited()
+
+
 async def test_a_missing_google_session_is_told_instead_of_waited_for(page, services):
     services[1].wait_for_verification.side_effect = mailbox.SignInNeeded(PROFILE[1])
     await page.goto(URL + "/signup")

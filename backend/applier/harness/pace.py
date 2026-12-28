@@ -24,7 +24,7 @@ SCROLL_PX = 220
 class _Tab:
     def __init__(self):
         self.spent = 0.0
-        self.mouse = None
+        self.mouse: tuple[float, float] | None = None
         self.read = set()
 
 

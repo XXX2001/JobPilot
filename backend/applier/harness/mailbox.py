@@ -66,7 +66,8 @@ _NUMBER = re.compile(r"(?<!\w)\+?[0-9](?:[0-9 .()/-]*[0-9])?(?!\w)")
 _VERIFY_LINK = re.compile(
     r"verif|v[ée]rif|confirm|activat|validat|valider|activer|best(?:ä|ae)tig|aktivier", re.I)
 _EXCLUDED_LINK = re.compile(
-    r"unsubscribe|d[ée]sabonn|d[ée]sinscri|abmeld|abbestell|opt-?out|delete|supprimer|l(?:ö|oe)sch",
+    r"unsub|d(?:e|é|es|és)-?a[ck]tiv|cancel|annul|stornier|widerruf|revoke|reject|refus|"
+    r"not-?me|report|d[ée]sabonn|d[ée]sinscri|abmeld|abbestell|opt-?out|delete|supprimer|l(?:ö|oe)sch",
     re.I)
 _NON_CODE_LABEL = re.compile(
     r"\b(?:code\s+postal|postal\s+code|(?:req\s+)?id|r[eé]f[eé]rence|"
@@ -299,9 +300,11 @@ class _SignedOut(Exception):
 class SignInNeeded(RuntimeError):
     """The mailbox cannot be read before the owner signs in; the text is for them."""
 
-    def __init__(self, email: str, *, other: bool = False):
+    def __init__(self, email: str, *, other: bool = False, unknown: bool = False):
         whose = email or "your address"
         super().__init__(
+            f"Gmail did not show the mailbox of {whose} in the JobPilot Chrome. Look there for "
+            "the e-mail and finish signing up in the open tab" if unknown else
             (f"The JobPilot Chrome is signed in to another Google account than {whose}. "
              if other else "The JobPilot Chrome is not signed in to Google. ")
             + f"Run ./jobpilot setup, sign in to Google as {whose} there, then start again"
@@ -338,14 +341,18 @@ async def _find_account(page: Page, email: str, signed_out: asyncio.Event) -> in
         try:
             response = await _gmail_goto(
                 page, _feed_url(account), signed_out, wait_until="domcontentloaded")
-            if response is None or response.status != 200:
+            if response is None or response.status == 429 or response.status >= 500:
+                return None  # For now only: it is asked again.
+            if response.status != 200:
                 break
             title = ElementTree.fromstring(await response.text()).findtext(f"{_ATOM}title", "")
         except _SignedOut:
             if account == 0:
                 continue  # Only the first session may have ended.
             break
-        except (ElementTree.ParseError, PlaywrightError):
+        except PlaywrightError:
+            return None
+        except ElementTree.ParseError:
             break
         found = re.search(r"[^\s<>()]+@[\w.-]+\w", title)
         if found is None:
@@ -464,6 +471,7 @@ async def wait_for_verification(
     page_task: asyncio.Task[Page] | None = None
     candidates: dict[str, _Message] = {}
     signed_out = asyncio.Event()
+    account = None if email.strip() else 0
 
     try:
         async with asyncio.timeout(min(timeout_s, 300)):
@@ -494,12 +502,12 @@ async def wait_for_verification(
 
             session.on("Fetch.requestPaused", guard_navigation)
             await session.send("Fetch.enable", {"patterns": [{"resourceType": "Document"}]})
-            account = None if email.strip() else 0
             while True:
                 if account is None:
                     account = await _find_account(owned_page, email, signed_out)
-                result = await _read_mail(
-                    owned_page, since, site_host, company, candidates, signed_out, account or 0
+                # Never a mailbox that is not known to be the applicant's.
+                result = None if account is None else await _read_mail(
+                    owned_page, since, site_host, company, candidates, signed_out, account
                 )
                 if result is not None:
                     return result
@@ -507,6 +515,8 @@ async def wait_for_verification(
     except _SignedOut:
         raise SignInNeeded(email) from None
     except (TimeoutError, PlaywrightError):
+        if account is None:
+            raise SignInNeeded(email, unknown=True) from None
         return None
     finally:
         if page is None and page_task is not None:

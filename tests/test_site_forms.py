@@ -158,7 +158,7 @@ async def test_linkedin_easy_apply_is_filled_up_to_its_submit_button(
         tab, tmp_path, monkeypatch, entry):
     enable(monkeypatch, "linkedin")
     tab.pages["www.linkedin.com"] = "linkedin.html"
-    result, run, page = await apply(tab, tmp_path, "https://www.linkedin.com/jobs/view/1")
+    result, _, page = await apply(tab, tmp_path, "https://www.linkedin.com/jobs/view/1")
     assert await page.evaluate("data") == {
         "mail": APPLICANT["email"], "cc": "France (+33)", "phone": APPLICANT["phone"],
         "cv": fa.CV_NAME, "years": "6", "eu": "Yes"}
@@ -195,8 +195,8 @@ async def test_wttj_form_is_filled_and_its_consent_left(tab, tmp_path, monkeypat
     assert await page.evaluate("sent") is None
 
 
-FORM = ('<div role="progressbar" aria-valuenow="%s" style="height:9px">bar</div>%s'
-        "<form><label>City<input></label><button type=button>Continue</button></form>")
+FORM = ('<main><div role="progressbar" aria-valuenow="%s" style="height:9px">bar</div>%s'
+        "<form><label>City<input></label><button type=button>Continue</button></form></main>")
 
 
 @pytest.mark.parametrize("url, enabled, body, proof", [
@@ -204,6 +204,13 @@ FORM = ('<div role="progressbar" aria-valuenow="%s" style="height:9px">bar</div>
     ("https://smartapply.indeed.com/f", True, FORM % (100, ""), False),
     ("https://smartapply.indeed.com/f", False, FORM % (45, ""), False),
     ("https://smartapply.indeed.com/f", True, FORM % (45, "<progress value=.2></progress>"), False),
+    ("https://smartapply.indeed.com/f", True, FORM % (75, "<p>Step 4 of 5</p>"), False),
+    ("https://smartapply.indeed.com/f", True, FORM % (75, (
+        "<ol><li aria-current=step>Review</li><li>Submitted</li></ol>")), False),
+    ("https://smartapply.indeed.com/f", True, "<aside>" + FORM.replace(
+        "</div>%s", "</div></aside><main>%s") % (60, ""), False),
+    ("https://smartapply.indeed.com/f", True, "<section>Profile strength " + FORM.replace(
+        "</div>%s", "</div></main></section><main>%s") % (60, ""), False),
     ("https://jobs.example.com/f", True, FORM % (45, ""), False),
     ("https://indeed.example.com/f", True, FORM % (45, ""), False),
 ])

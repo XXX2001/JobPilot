@@ -2,6 +2,7 @@
 
 import asyncio
 import html
+import logging
 import re
 import secrets
 from collections.abc import Callable
@@ -19,6 +20,8 @@ from backend.browser.chrome import new_tab
 from backend.scraping.site_prompts import SITE_CONFIGS
 
 from . import accounts, mailbox
+
+logger = logging.getLogger(__name__)
 
 MAX_NEW_ACCOUNTS_PER_DAY = 10
 _SIGNIN = (
@@ -714,6 +717,16 @@ async def _page_text(page: Page) -> str:
     )
 
 
+async def _tell(sentence: str) -> None:
+    """Show the owner one sentence in the status bar; a run never fails because of it."""
+    from backend.api.ws import broadcast_status
+
+    try:
+        await broadcast_status(sentence)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not show a status: %s", type(exc).__name__)
+
+
 def _decode_with_spans(
     text: str, spans: list[tuple[int, int]], pattern: str, decode: Callable[[str], str]
 ) -> tuple[str, list[tuple[int, int]]]:
@@ -1040,20 +1053,28 @@ class AccountFlow:
             if not self.verification_read:
                 self.verification_read = True
                 await self.record("created")
-                verification = await self.mailbox.wait_for_verification(
-                    page.context,
-                    since=self.signup_since,
-                    site_host=site_host(self.login_url),
-                    company=self.company,
-                )
+                try:
+                    verification = await self.mailbox.wait_for_verification(
+                        page.context,
+                        since=self.signup_since,
+                        site_host=site_host(self.login_url),
+                        company=self.company,
+                        email=self.email,
+                    )
+                except mailbox.SignInNeeded as exc:
+                    raise AccountHandoff(f"The confirmation e-mail was not read. {exc}") from None
                 if verification is None:
-                    raise AccountHandoff("Check your email to finish signing up")
+                    raise AccountHandoff(
+                        "No confirmation e-mail arrived within 5 minutes. Look in your mailbox, "
+                        "spam too, and finish signing up in the open tab")
                 if verification.code and acct.code_field:
                     for frame in await _writable_frames(page):
                         for control in await frame.locator("input:visible").all():
                             if await control.evaluate(_CODE_JS):
                                 await control.fill(verification.code, timeout=1500)
                                 self.verified = True
+                                await _tell("JobPilot read the code in the confirmation e-mail "
+                                            f"of {site_host(self.login_url)} and entered it.")
                                 return acct, [], True
                 elif verification.link:
                     verification_page = await new_tab(page.context)
@@ -1063,11 +1084,14 @@ class AccountFlow:
                         )
                     finally:
                         await verification_page.close()
-                        await page.bring_to_front()
                     await page.reload(wait_until="domcontentloaded")
                     self.verified = True
+                    await _tell("JobPilot opened the link in the confirmation e-mail "
+                                f"of {site_host(self.login_url)}.")
                     return acct, [], True
-                raise AccountHandoff("Check your email to finish signing up")
+                raise AccountHandoff(
+                    "The confirmation e-mail holds a code or link that this page has no place "
+                    "for. Finish signing up in the open tab")
             return acct, [], False
         if await self._switch_form(page, acct):
             return acct, [], True

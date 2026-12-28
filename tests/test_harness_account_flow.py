@@ -354,8 +354,10 @@ async def test_error_switches_mode_once_but_never_from_a_known_account(page, ser
 
 @pytest.mark.parametrize("verification", ["code", "link", "none"])
 async def test_verification_uses_signup_click_time_and_reobserves(
-    page, services, verification, caplog
+    page, services, verification, caplog, monkeypatch
 ):
+    told = AsyncMock()
+    monkeypatch.setattr("backend.api.ws.broadcast_status", told)
     registry, mail = services
     await page.goto(URL + "/signup")
     await page.locator("form").evaluate(
@@ -422,18 +424,37 @@ async def test_verification_uses_signup_click_time_and_reobserves(
         with pytest.raises(agent.HarnessBlocked) as exc:
             await run(page, client, account_flow=flow(services), notify=notify)
         result = exc.value.result
-        assert "check your email" in notify.await_args.args[1].lower()
+        assert "No confirmation e-mail arrived within 5 minutes" in notify.await_args.args[1]
     else:
         result = await run(page, client, account_flow=flow(services), notify=notify)
         assert registry.record_account.await_args.kwargs["status"] == "verified"
         if verification == "link":
             page.reload.assert_awaited_once_with(wait_until="domcontentloaded")
+    said = [call.args[0] for call in told.await_args_list]
+    assert said == {"code": [f"JobPilot read the code in the confirmation e-mail of {HOST} "
+                             "and entered it."],
+                    "link": [f"JobPilot opened the link in the confirmation e-mail of {HOST}."],
+                    "none": []}[verification]
     call = mail.wait_for_verification.await_args
+    assert call.kwargs["email"] == PROFILE[1]
     assert call.args == (page.context,)
     assert call.kwargs["site_host"] == HOST and call.kwargs["company"] == "Example"
     assert clicks[0] <= call.kwargs["since"] <= datetime.now(UTC)
     assert call.kwargs["since"].utcoffset().total_seconds() == 0
     assert_private(client, result, caplog, notify.await_args_list)
+
+
+async def test_a_missing_google_session_is_told_instead_of_waited_for(page, services):
+    services[1].wait_for_verification.side_effect = mailbox.SignInNeeded(PROFILE[1])
+    await page.goto(URL + "/signup")
+    await page.locator("form").evaluate(
+        "e => e.onsubmit = event => {event.preventDefault(); location.href='/verify'}")
+    notify = AsyncMock()
+    with pytest.raises(agent.HarnessBlocked):
+        await run(page, ScriptedClient(signin_steps("Créer un compte")[:2]),
+                  account_flow=flow(services), notify=notify)
+    said = notify.await_args.args[1]
+    assert "not signed in to Google" in said and "./jobpilot setup" in said
 
 
 async def test_code_or_email_prompt_without_signup_is_not_an_account_page(page, services):

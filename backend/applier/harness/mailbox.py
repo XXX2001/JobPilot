@@ -3,9 +3,11 @@
 import asyncio
 import re
 import unicodedata
+from collections.abc import Collection
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from typing import Any, Literal
 from urllib.parse import SplitResult, parse_qs, unquote_plus, urlsplit
 from xml.etree import ElementTree
@@ -17,11 +19,17 @@ from tld import get_fld
 from backend.browser.chrome import new_tab
 
 FEED_URL = "https://mail.google.com/mail/feed/atom"
-FEED_URLS = (
-    FEED_URL,
-    f"{FEED_URL}/%5Esmartlabel_notification",
-    f"{FEED_URL}/%5Esmartlabel_promo",
+# The inbox, then its tabs Updates, Promotions, Social and Forums, then spam. Each feed lists
+# unread mail only. Social, Forums and spam follow Gmail's own label names, not checked live.
+FEED_LABELS = (
+    "",
+    "/%5Esmartlabel_notification",
+    "/%5Esmartlabel_promo",
+    "/%5Esmartlabel_social",
+    "/%5Esmartlabel_group",
+    "/%5Es",
 )
+MAX_ACCOUNTS = 6  # Google accounts of one profile that are looked at
 ATS_MAIL_DOMAINS = frozenset(
     {
         "successfactors.com",
@@ -41,11 +49,25 @@ ATS_MAIL_DOMAINS = frozenset(
 )
 
 _ATOM = "{http://purl.org/atom/ns#}"
-_CODE_WORD = re.compile(r"\b(?:code|verification|vérification|bestätigung(?:scode)?|otp)\b", re.I)
-_CODE = re.compile(r"(?<!\w)(?:[A-Z0-9]{3}[\s-][A-Z0-9]{3}|[0-9]{4,8}|[A-Z0-9]{6})(?!\w)")
+_CODE_WORD = re.compile(
+    r"\b(?:code|verification|vérification|bestätigung|verifizierung|otp|"
+    r"(?:bestätigungs|verifizierungs|sicherheits|aktivierungs|einmal|zugangs)-?code)\b", re.I)
+_DASH = r"[-‐‑‒–]"
+_CODE = re.compile(
+    # One digit per box or table cell, two halves, or one piece.
+    rf"(?<!\w)(?:[0-9](?:(?:\s{{1,3}}|{_DASH})[0-9]){{3,7}}|"
+    rf"[A-Z0-9]{{3}}(?:\s|{_DASH})[A-Z0-9]{{3}}|[0-9]{{4}}(?:\s|{_DASH})[0-9]{{4}}|"
+    rf"[0-9]{{2}}(?:(?:\s|{_DASH})[0-9]{{2}}){{2,3}}|[0-9]{{4,8}}|[A-Z0-9]{{6}})(?!\w)")
+# "654321 is your verification code": the only wording that puts the code first.
+_CODE_BEFORE = re.compile(
+    r"\s+(?:is|est|ist|lautet)\s+(?:your|votre|ihr|dein)\s+(?:[\w-]+\s+){0,2}?"
+    r"(?:\w*code|otp)\b", re.I)
 _NUMBER = re.compile(r"(?<!\w)\+?[0-9](?:[0-9 .()/-]*[0-9])?(?!\w)")
-_VERIFY_LINK = re.compile(r"verify|verification|confirm|activate|valider|activer", re.I)
-_EXCLUDED_LINK = re.compile(r"unsubscribe|désabonner|desabonner|delete|supprimer", re.I)
+_VERIFY_LINK = re.compile(
+    r"verif|v[ée]rif|confirm|activat|validat|valider|activer|best(?:ä|ae)tig|aktivier", re.I)
+_EXCLUDED_LINK = re.compile(
+    r"unsubscribe|d[ée]sabonn|d[ée]sinscri|abmeld|abbestell|opt-?out|delete|supprimer|l(?:ö|oe)sch",
+    re.I)
 _NON_CODE_LABEL = re.compile(
     r"\b(?:code\s+postal|postal\s+code|(?:req\s+)?id|r[eé]f[eé]rence|"
     r"order)(?:\s+(?:is|est|number|no\.?))?\s*[:#=.-]?\s*$",
@@ -101,7 +123,7 @@ def extract_code(text: str) -> str | None:
     ]
     candidates: list[tuple[int, int, str]] = []
     for match in _CODE.finditer(text):
-        value = re.sub(r"[\s-]", "", match.group())
+        value = re.sub(rf"\s|{_DASH}", "", match.group())
         if not any(character.isdigit() for character in value):
             continue
         if re.fullmatch(r"(?:19|20)[0-9]{2}", value):
@@ -109,6 +131,9 @@ def extract_code(text: str) -> str | None:
         if any(start <= match.start() and match.end() <= end for start, end in phones):
             continue
         if _NON_CODE_LABEL.search(text[: match.start()]) or _DURATION.match(text[match.end() :]):
+            continue
+        if _CODE_BEFORE.match(text[match.end() :]):
+            candidates.append((0, match.start(), value))
             continue
         for cue in cues:
             distance = match.start() - cue.end()
@@ -147,8 +172,13 @@ def _application_verification_link(link: str) -> bool:
     return bool(_VERIFY_LINK.search(wording)) and _application_text(wording)
 
 
-def pick_link(links: list[str], site_host: str, sender_domain: str = "") -> str | None:
-    """Choose an HTTPS verification link, binding ATS links to their sender or tenant."""
+def pick_link(
+    links: list[str], site_host: str, sender_domain: str = "", named: Collection[str] = ()
+) -> str | None:
+    """Choose an HTTPS verification link, binding ATS links to their sender or tenant.
+
+    ``named``: links whose text says that they verify, while their address may say nothing.
+    """
     site_domain = _registrable_domain(site_host)
     sender_domain = _registrable_domain(sender_domain)
     site_host = site_host.casefold().rstrip(".")
@@ -169,7 +199,7 @@ def pick_link(links: list[str], site_host: str, sender_domain: str = "") -> str 
         if (
             not _application_text(wording)
             and not _EXCLUDED_LINK.search(wording)
-            and _VERIFY_LINK.search(wording)
+            and (link in named or _VERIFY_LINK.search(wording))
         ):
             return link
     return None
@@ -191,10 +221,12 @@ class _Message:
     id: str
     received: datetime
     sender_domain: str
+    account: int = 0  # position of the Google account in this Chrome
 
     @property
     def url(self) -> str:
-        return f"https://mail.google.com/mail/u/0/?view=pt&search=all&th={self.id}"
+        return (f"https://mail.google.com/mail/u/{self.account}/"
+                f"?view=pt&search=all&th={self.id}")
 
 
 def _message_id(entry: ElementTree.Element) -> str | None:
@@ -217,7 +249,8 @@ def _message_id(entry: ElementTree.Element) -> str | None:
 
 
 def _matching_messages(xml: str, since: datetime, site_host: str, company: str) -> list[_Message]:
-    cutoff = _utc(since) - timedelta(seconds=60)
+    # Gmail gives whole seconds. Never a mail from before the sign-up: its code is another one.
+    cutoff = _utc(since).replace(microsecond=0) - timedelta(seconds=1)
     feed = ElementTree.fromstring(xml)
     site_domain = _registrable_domain(site_host)
     company_pattern = (
@@ -263,6 +296,75 @@ class _SignedOut(Exception):
     pass
 
 
+class SignInNeeded(RuntimeError):
+    """The mailbox cannot be read before the owner signs in; the text is for them."""
+
+    def __init__(self, email: str, *, other: bool = False):
+        whose = email or "your address"
+        super().__init__(
+            (f"The JobPilot Chrome is signed in to another Google account than {whose}. "
+             if other else "The JobPilot Chrome is not signed in to Google. ")
+            + f"Run ./jobpilot setup, sign in to Google as {whose} there, then start again"
+        )
+
+
+def _address(email: str) -> str:
+    """One spelling per mailbox: Gmail ignores dots and what follows a plus."""
+    name, _, domain = email.strip().casefold().rpartition("@")
+    if domain in {"gmail.com", "googlemail.com"}:
+        name, domain = name.split("+")[0].replace(".", ""), "gmail.com"
+    return f"{name}@{domain}"
+
+
+def _feed_url(account: int, label: str = "") -> str:
+    # The first account has no number in the address that Gmail has always used.
+    return (FEED_URL.replace("/mail/feed", f"/mail/u/{account}/feed") if account else FEED_URL
+            ) + label
+
+
+def _ahead(response: Response) -> timedelta:
+    """How far Google's clock is ahead of this computer's: mail carries Google's time."""
+    try:
+        return parsedate_to_datetime(response.headers["date"]) - datetime.now(UTC)
+    except (KeyError, ValueError, TypeError):
+        return timedelta(0)
+
+
+async def _find_account(page: Page, email: str, signed_out: asyncio.Event) -> int | None:
+    """The position of the applicant's mailbox; None when Gmail gives no answer for now."""
+    seen: list[str] = []
+    for account in range(MAX_ACCOUNTS):
+        signed_out.clear()
+        try:
+            response = await _gmail_goto(
+                page, _feed_url(account), signed_out, wait_until="domcontentloaded")
+            if response is None or response.status != 200:
+                break
+            title = ElementTree.fromstring(await response.text()).findtext(f"{_ATOM}title", "")
+        except _SignedOut:
+            if account == 0:
+                continue  # Only the first session may have ended.
+            break
+        except (ElementTree.ParseError, PlaywrightError):
+            break
+        found = re.search(r"[^\s<>()]+@[\w.-]+\w", title)
+        if found is None:
+            break  # Gmail does not say whose mailbox this is.
+        address = _address(found[0])
+        if address == _address(email):
+            signed_out.clear()
+            return account
+        if address in seen:
+            break  # Past the last account Gmail shows an earlier one again.
+        seen.append(address)
+    if signed_out.is_set() and not seen:
+        raise _SignedOut
+    signed_out.clear()
+    if seen:
+        raise SignInNeeded(email, other=True)
+    return None
+
+
 async def _gmail_goto(
     page: Page,
     url: str,
@@ -289,17 +391,19 @@ async def _read_mail(
     company: str,
     candidates: dict[str, _Message],
     signed_out: asyncio.Event,
+    account: int,
 ) -> Verification | None:
-    for feed_url in FEED_URLS:
+    for label in FEED_LABELS:
         try:
-            response = await _gmail_goto(page, feed_url, signed_out, wait_until="domcontentloaded")
+            response = await _gmail_goto(
+                page, _feed_url(account, label), signed_out, wait_until="domcontentloaded")
             if response is None or response.status != 200:
                 continue
             xml = await response.text()
             if not xml.strip():
                 continue
-            for message in _matching_messages(xml, since, site_host, company):
-                candidates[message.id] = message
+            for message in _matching_messages(xml, since + _ahead(response), site_host, company):
+                candidates[message.id] = replace(message, account=account)
         except (ElementTree.ParseError, PlaywrightError):
             continue
 
@@ -323,10 +427,10 @@ async def _read_mail(
             code = extract_code(text)
             if code:
                 return Verification(code=code)
-            links = [
-                anchor["href"] for anchor in anchors if not _EXCLUDED_LINK.search(anchor["text"])
-            ]
-            link = pick_link(links, site_host, message.sender_domain)
+            anchors = [a for a in anchors if not _EXCLUDED_LINK.search(a["text"])]
+            link = pick_link(
+                [a["href"] for a in anchors], site_host, message.sender_domain,
+                [a["href"] for a in anchors if _VERIFY_LINK.search(a["text"])])
             if link:
                 return Verification(link=link)
         except PlaywrightError:
@@ -342,11 +446,20 @@ async def wait_for_verification(
     company: str,
     timeout_s: float = 300,
     poll_s: float = 10,
+    email: str = "",
 ) -> Verification | None:
-    """Poll unread mail in one owned background page; prefer a code to a safe link."""
+    """Poll unread mail in one owned background page; prefer a code to a safe link.
+
+    None when no mail came in time. SignInNeeded at once when the mailbox of *email* cannot
+    be read: waiting would not help.
+    """
     since = _utc(since)
     if timeout_s <= 0:
         return None
+    # Without a session Gmail answers with a password box of Chrome, which blocks the tab.
+    if not any(c.get("name") == "SID" and c.get("value")
+               for c in await context.cookies("https://mail.google.com")):
+        raise SignInNeeded(email)
     page: Page | None = None
     page_task: asyncio.Task[Page] | None = None
     candidates: dict[str, _Message] = {}
@@ -381,14 +494,19 @@ async def wait_for_verification(
 
             session.on("Fetch.requestPaused", guard_navigation)
             await session.send("Fetch.enable", {"patterns": [{"resourceType": "Document"}]})
+            account = None if email.strip() else 0
             while True:
+                if account is None:
+                    account = await _find_account(owned_page, email, signed_out)
                 result = await _read_mail(
-                    owned_page, since, site_host, company, candidates, signed_out
+                    owned_page, since, site_host, company, candidates, signed_out, account or 0
                 )
                 if result is not None:
                     return result
                 await asyncio.sleep(max(poll_s, 0.01))
-    except (TimeoutError, PlaywrightError, _SignedOut):
+    except _SignedOut:
+        raise SignInNeeded(email) from None
+    except (TimeoutError, PlaywrightError):
         return None
     finally:
         if page is None and page_task is not None:

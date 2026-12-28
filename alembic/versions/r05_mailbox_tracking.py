@@ -1,7 +1,7 @@
 """Replies read in the JobPilot Chrome: a mail category, and the hosts a form went through.
 
 Revision ID: r05_mailbox_tracking
-Revises: q01_remove_adzuna_source
+Revises: r01_paced_search
 """
 
 from typing import Sequence, Union
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "r05_mailbox_tracking"
-down_revision: Union[str, Sequence[str], None] = "q01_remove_adzuna_source"
+down_revision: Union[str, Sequence[str], None] = "r01_paced_search"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

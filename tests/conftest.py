@@ -54,6 +54,10 @@ os.environ["FORM_MODEL_API_KEY"] = ""
 os.environ["LINKEDIN_READER_ENABLED"] = "false"
 os.environ["SIGNED_IN_SITES"] = ""
 os.environ["INPUT_PACE"] = "0"
+# Tests that need the pace of board requests set it themselves.
+os.environ["BOARD_GAP_SECONDS"] = "0,0"
+os.environ["SEARCH_REPEAT_HOURS"] = "0"
+os.environ["SEARCH_TICK_SECONDS"] = "86400"
 os.environ["FORM_WORK_SECONDS"] = "900"
 os.environ["FORM_MODEL_CALLS"] = "90"
 os.environ["WAITING_TABS_MAX"] = "3"
@@ -114,6 +118,8 @@ _WIPE_ORDER: tuple[str, ...] = (
     "application_events",
     "applications",
     "tailored_documents",
+    "search_plan",
+    "host_budgets",
     "job_matches",
     "jobs",
     "job_sources",
@@ -170,6 +176,24 @@ def _no_chrome_for_runs(monkeypatch):
         raise RuntimeError("Tests start no JobPilot Chrome")
 
     monkeypatch.setattr(chrome, "_start_for_run", refuse)
+
+
+@pytest.fixture(autouse=True)
+def _no_request_to_a_job_site(monkeypatch):
+    """Board pages come from fixtures and from the local server of ``tests/boards_server.py``:
+    a test never sends a request to a real job site."""
+    from urllib.parse import urlsplit
+
+    from scrapling.fetchers import Fetcher
+
+    real = Fetcher.get
+
+    def local_only(url, **kwargs):
+        if urlsplit(url).hostname != "127.0.0.1":
+            raise RuntimeError("Tests send no request to a job site")
+        return real(url, **kwargs)
+
+    monkeypatch.setattr(Fetcher, "get", local_only)
 
 
 # ── App + settings fixtures (unchanged from pre-T8) ────────────────────────

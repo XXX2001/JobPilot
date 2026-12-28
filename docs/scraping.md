@@ -139,7 +139,9 @@ Throughout, progress is streamed to the frontend via `broadcast_status(...)` (We
 
 ## The tiered scraping strategy (Phase 1)
 
-For each `(source, keyword)` pair the orchestrator tries cheap-first:
+> **Changed:** the job boards (LinkedIn, Indeed, Google Jobs, Welcome to the Jungle, Glassdoor) are no longer searched by the batch run or by the browser agent. A search plan sends their requests one at a time inside a request budget per site, and reads LinkedIn pages in code. The current behaviour is in [job discovery](architecture/job-discovery.md#the-paced-board-search). The text below describes the fetcher's steps, which the plan still uses (URL, fetch, clean, extract, parse), and the browser agent; the cheap-first fallback from Tier 1 to Tier 2 no longer exists for the boards.
+
+For each `(source, keyword)` pair the orchestrator used to try cheap-first:
 
 ```
 Tier 1 (ScraplingFetcher)  →  if 0 jobs / error  →  Tier 2 (AdaptiveScraper)

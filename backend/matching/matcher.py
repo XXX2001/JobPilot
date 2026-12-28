@@ -17,6 +17,7 @@ from backend.latex.artifacts import resolve_base_source
 from backend.matching.cv_parser import latex_to_text
 from backend.matching.filters import JobFilters
 from backend.matching.gazetteer import SKILLS_PATH, Gazetteer, file_version
+from backend.matching.prescore import title_rank
 from backend.matching.scorer import (
     SCORER_VERSION,
     ScoreResult,
@@ -65,6 +66,13 @@ class JobMatcher:
             return score_job(job, self._cv, filters, self._gaz)
         claimed = keyword_skills(tuple(filters.keywords), self._gaz)
         return score_job(job, claimed, filters, self._gaz, claimed_only=True)
+
+    def title_rank(self, job: JobDetails, filters: JobFilters, criteria: dict | None) -> float:
+        """Rank of a posting known by its title only (see ``prescore``); 0 to 100."""
+        cv = self._cv if self._cv is not None else keyword_skills(
+            tuple(filters.keywords), self._gaz
+        )
+        return title_rank(job.title, job.location, filters, criteria, cv, self._gaz)
 
     def score(self, job: JobDetails, filters: JobFilters) -> float:
         """Return 0-100 relevance score; 0 when a hard filter rejects the job."""

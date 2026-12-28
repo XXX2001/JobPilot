@@ -6,7 +6,7 @@ This page describes how a stored job gets a score and then a verdict. Read it be
 
 ## What it is
 
-Matching scores a posting from 0 to 100 against the skills of the owner's CV (curriculum vitae) and the search filters. It is deterministic: no model, no embeddings, no network. The shortlist then asks a language model to sort each `new` match into `apply`, `maybe` or `skip` against the criteria the owner states. The shortlist applies to nothing; the queue screen and autopilot use its answer.
+Matching scores a posting from 0 to 100 against the skills of the owner's CV (curriculum vitae) and the search filters. It is deterministic: no model, no embeddings, no network. A posting known only by its title also gets a title rank, which orders the queue and the reading of descriptions. The shortlist then asks a language model to sort each `new` match into `apply`, `maybe` or `skip` against the criteria the owner states. The shortlist applies to nothing; the queue screen and autopilot use its answer.
 
 ## What lives where
 
@@ -17,6 +17,7 @@ Matching scores a posting from 0 to 100 against the skills of the owner's CV (cu
 | `backend/matching/data/countries.txt`, `backend/matching/data/cities.txt` | place names for the location filter | an unknown place is not proof of a wrong country |
 | `backend/matching/job_skills.py` | skills a posting asks for, with a weight | negated mentions do not count |
 | `backend/matching/scorer.py` | hard filters and the score | a filtered posting scores 0 |
+| `backend/matching/prescore.py` | the title rank of a posting without a description | it orders; it never replaces the score and never removes a match |
 | `backend/matching/matcher.py` | builds the matcher from CV, keywords and skill files | one `score_basis` per input set |
 | `backend/matching/filters.py` | the filter values | |
 | `backend/matching/cv_parser.py` | LaTeX to text, skills per CV section | |
@@ -50,18 +51,42 @@ For the location filter, an entry that is only a country rejects only a job prov
 
 A match stores `score_basis`, a hash of the scorer version, CV or skill file, keywords and vocabulary. `backend/monitor/poller.py#rescore_stale` rescores stale `new` matches at startup and after a settings, CV or skill save. It also matches unmatched jobs stored in the last 30 days: after every save, and at startup when a stored score was stale.
 
+### The title rank
+
+A card from a job board has a title, a company and a place, and no description. Its score is then one of three flat values, so the matches of one search have no order among themselves. `backend/matching/prescore.py#title_rank` gives them one, from 0 to 100, without a model:
+
+| What the title or the place says | Points |
+|---|---|
+| a whole search keyword | 50 |
+| part of a keyword, or the skill a keyword names | up to 50, by the share of the keyword's words in the title |
+| a skill of the CV | 12 each; 6 for a skill of the same family; at most 25 |
+| a skill the CV does not have | minus 5 each, at most minus 10 |
+| a place the owner searches in | 10 |
+| a contract or a level the owner asked for | 8 |
+| a contract or a level other than those the owner asked for | minus 20 |
+| a non-technical title; a technician title when the owner refused those | minus 30 |
+
+Two words count as the same when they share their first five letters, which covers plurals and the French and English forms. A criterion the owner did not give changes nothing.
+
+The rank is stored in `job_matches.pre_score` when the match is created (`backend/scraping/plan.py#store_cards`) and refreshed when descriptions are chosen. It is used in two places:
+
+- the queue lists matches of equal score by rank (`backend/api/queue.py#get_queue`) and shows the rank while the match is provisional;
+- the paced board search reads the description of the best rank first, and never that of a title that already breaks a given criterion (`backend/matching/prescore.py#title_fails`). See [reading descriptions](job-discovery.md#reading-descriptions).
+
+Once the description is stored, the match gets its real score and is no longer provisional.
+
 ### The fit assessment
 
 When a base CV exists, the batch run calls `backend/matching/fit_engine.py#FitEngine.assess` for matches whose posting names at least 2 skills. It compares them with the CV's skills and the search keywords; it does not read `my_skills.txt`. Severity is 1 minus coverage. `cv_modification_sensitivity` (`conservative`, `balanced`, `aggressive`) sets the severity from which the CV is tailored. See [batch search and scheduler](batch-scheduler.md).
 
 ### The shortlist
 
-`backend/monitor/shortlist.py#shortlist_tick` runs on the scheduler, also when the monitor is off. It handles up to 5 matches per tick.
+`backend/monitor/shortlist.py#shortlist_tick` runs on the scheduler, also when the monitor is off. It does nothing until the owner has saved criteria: no posting is fetched and no model is asked. It handles up to 5 matches per tick.
 
 1. It picks `new` matches that have no verdict, were judged under other criteria, or were `title_only` and now have text. Newest first.
 2. It builds the profile text once (`backend/monitor/shortlist.py#_profile_text`).
 3. It reads the posting from its public endpoint when one is known ([details readers](job-discovery.md#details-readers)). A closed posting becomes `closed` and no model is asked.
-4. `backend/monitor/shortlist.py#_save_detail` stores the text and apply link and rescores. A posting still without text becomes `title_only`. It is never skipped by a model.
+4. `backend/monitor/shortlist.py#_save_detail` stores the text and apply link and rescores. A posting still without text becomes `title_only`. It is never skipped by a model. For a job board card, the paced board search reads the description later; step 1 then picks the match again.
 5. `backend/monitor/shortlist.py#judge` asks a model and checks the answer.
 6. `backend/monitor/shortlist.py#_save_verdict` writes the verdict, only if the posting did not change meanwhile.
 7. It alerts when the match still awaits an alert, the verdict is `apply`, the hard filters pass and the match is less than 24 hours old.
@@ -145,6 +170,9 @@ The owner can label a match `want` or `reject`. `backend/api/shortlist.py#get_re
 
 - Scoring uses no model and no network. `backend/matching/scorer.py#score_job`
 - A hard filter rejects; it never only lowers the score. `backend/matching/scorer.py#score_job`, `tests/test_scorer.py#test_wrong_city_is_filtered_not_downscored`
+- Nothing is judged before the owner saves criteria, with or without the monitor. `backend/monitor/shortlist.py#shortlist_tick`, `tests/test_shortlist.py#test_nothing_is_judged_before_criteria_are_saved`
+- The title rank needs no model and a criterion that was not given changes nothing. `backend/matching/prescore.py#title_rank`, `tests/test_prescore.py#test_a_criterion_that_was_not_given_changes_nothing`
+- A description read later is scored and then judged. `backend/scraping/plan.py#PacedSearch._read_posting`, `tests/test_search_plan.py#test_descriptions_are_read_best_rank_first_then_scored_and_judged`
 - A card without a description gets a title-only score. `backend/matching/scorer.py#PROVISIONAL_MIN_CHARS`, `tests/test_scorer.py#test_description_less_card_gets_provisional_title_score`
 - Bump `backend/matching/scorer.py#SCORER_VERSION` when a scoring rule or the location data changes. `tests/test_rescore.py#test_startup_rescores_matches_stored_by_an_older_scorer`
 - A title-only posting is never skipped. `backend/monitor/shortlist.py#_save_detail`, `tests/test_shortlist.py#test_title_only_is_never_skipped`
@@ -169,7 +197,7 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 
 ## Tests
 
-`tests/test_scorer.py`, `tests/test_gazetteer.py`, `tests/test_job_skills.py`, `tests/test_matcher.py`, `tests/test_skill_files.py`, `tests/test_rescore.py`, `tests/test_fit_engine.py`, `tests/test_fit_integration.py`, `tests/test_cv_parser.py`, `tests/test_shortlist.py`. The shortlist tests use fake models.
+`tests/test_scorer.py`, `tests/test_gazetteer.py`, `tests/test_job_skills.py`, `tests/test_matcher.py`, `tests/test_skill_files.py`, `tests/test_rescore.py`, `tests/test_fit_engine.py`, `tests/test_fit_integration.py`, `tests/test_cv_parser.py`, `tests/test_shortlist.py`, `tests/test_prescore.py`. The shortlist tests use fake models.
 
 ## Known limits
 
@@ -179,6 +207,7 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 - The salary floor of the search settings does not enter the score.
 - Contact removal is pattern matching.
 - How often each model's verdicts agree with the owner is not established.
+- The contract and level words of the title rank are a fixed list in French, English and German.
 
 ## Related
 

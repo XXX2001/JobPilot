@@ -493,6 +493,8 @@ async def test_batch_path_does_not_requeue_next_day(monkeypatch):
 
     assert [m.match_id for m in second] == [m.match_id for m in first] == [match.id]
     assert match.batch_date == date(2026, 11, 14)
+    # The closing status counts the first as new and the second as already in the queue.
+    assert [m.created for m in first] == [True] and [m.created for m in second] == [False]
 
 
 async def test_batch_path_tolerates_legacy_per_day_matches(monkeypatch):

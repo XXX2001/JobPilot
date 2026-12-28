@@ -205,12 +205,20 @@ async def lifespan(app: FastAPI):
         # DB factory for the batch runner (creates a new session each call)
         from backend.database import AsyncSessionLocal
 
+        # The job boards: one request at a time, inside each site's request budget.
+        search_plan = None
+        if scrapling is not None:
+            from backend.scraping.plan import PacedSearch
+
+            search_plan = PacedSearch(scrapling, health=orchestrator.source_health)
+
         batch_runner = BatchRunner(
             scraper=orchestrator,
             matcher=None,  # loaded per batch from the owner's CV and keywords
             cv_pipeline=cv_pipeline,
             db_factory=AsyncSessionLocal,
             fit_engine=FitEngine(),
+            plan=search_plan,
         )
 
         # Store on app.state for dependency injection
@@ -220,6 +228,7 @@ async def lifespan(app: FastAPI):
         app.state.adaptive_scraper = adaptive
         app.state.session_manager = session_mgr
         app.state.scraping_orchestrator = orchestrator
+        app.state.search_plan = search_plan
         app.state.apply_engine = apply_engine
         app.state.batch_runner = batch_runner
 
@@ -313,15 +322,21 @@ async def lifespan(app: FastAPI):
 
             _add_periodic(scheduler, "monitor_tick", _monitor)
 
-        # Also without the monitor: it judges the matches of a batch search, once the
-        # owner has saved criteria. Before that it fetches nothing and asks no model.
+        # With or without the monitor: it judges new matches once the owner has saved
+        # criteria. Before that it fetches nothing and asks no model.
         def _shortlist():
-            from backend.monitor.shortlist import batch_shortlist_tick, shortlist_tick
+            from backend.monitor.shortlist import shortlist_tick
 
-            tick = shortlist_tick if settings.MONITOR_ENABLED else batch_shortlist_tick
-            return tick, settings.SHORTLIST_TICK_SECONDS
+            return shortlist_tick, settings.SHORTLIST_TICK_SECONDS
 
         _add_periodic(scheduler, "shortlist_tick", _shortlist)
+
+        # The paced board search: at most one request per site and tick, when the site's
+        # request budget allows one. It sends nothing until a search was asked for.
+        search_plan = getattr(app.state, "search_plan", None)
+        if search_plan is not None:
+            _add_periodic(scheduler, "search_tick", lambda: (
+                search_plan.tick, settings.SEARCH_TICK_SECONDS))
 
         def _prepare():
             from backend.applier.prepare import prepare_tick

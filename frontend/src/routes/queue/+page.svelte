@@ -28,6 +28,8 @@
 	let loading = $state(true);
 	let error = $state('');
 	let refreshing = $state(false);
+	/** Where the paced board search stands: what is done, what waits and until when. */
+	let planText = $state('');
 	let refreshTimeout: ReturnType<typeof setTimeout> | null = null;
 
 	type PreviewMatch = { title: string; company: string; score: number; location: string };
@@ -99,7 +101,18 @@
 			}
 			if (lastMsg.progress >= 1.0) loadQueue();
 		}
+		// A board search or a description just finished: show where the plan stands now.
+		if (lastMsg?.type === 'status') syncPlanText();
 	});
+
+	async function syncPlanText() {
+		try {
+			const status = await apiFetch<{ plan?: { text: string } | null }>('/api/queue/status');
+			planText = status.plan?.text ?? '';
+		} catch {
+			// Keep the last text: the status route may be unavailable for a moment
+		}
+	}
 
 	async function loadQueue(): Promise<void> {
 		const before = changes;
@@ -152,7 +165,12 @@
 	/** Check backend batch status and sync local refreshing state. */
 	async function syncBatchStatus() {
 		try {
-			const status = await apiFetch<{ running: boolean; last_status: any }>('/api/queue/status');
+			const status = await apiFetch<{
+				running: boolean;
+				last_status: any;
+				plan?: { text: string } | null;
+			}>('/api/queue/status');
+			planText = status.plan?.text ?? '';
 			if (status.running) {
 				refreshing = true;
 				if (refreshTimeout) clearTimeout(refreshTimeout);
@@ -174,7 +192,10 @@
 			refreshing = false;
 		}, 5 * 60 * 1000);
 		try {
-			await apiFetch('/api/queue/refresh', { method: 'POST' });
+			const started = await apiFetch<{ plan?: { text: string } | null }>('/api/queue/refresh', {
+				method: 'POST'
+			});
+			planText = started.plan?.text ?? planText;
 		} catch (e) {
 			// 409 = already running — keep refreshing state
 			if (e instanceof ApiError && e.status === 409) return;
@@ -525,6 +546,10 @@
 		</button>
 	</div>
 </div>
+
+{#if planText}
+	<p class="text-muted-foreground mb-4 text-xs" data-testid="search-plan">{planText}</p>
+{/if}
 
 {#if error}
 	<div

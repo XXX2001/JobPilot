@@ -173,3 +173,71 @@ class JobMatch(Base):
     triaged_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     criteria_hash: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     owner_label: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    # Title-only rank of a match whose posting has no text yet (``backend/matching/prescore.py``):
+    # it orders the queue and says whose description is read first.
+    pre_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    # Attempts to read the description from the posting's page, and the last one.
+    enrich_tries: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    enriched_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+class HostBudget(Base):
+    """What one job site was asked, signed out, and when it may be asked again."""
+
+    __tablename__ = "host_budgets"
+
+    host: Mapped[str] = mapped_column(String, primary_key=True)
+    # Changes with every grant: two writers that read the same row cannot both take it.
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    last_request_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    next_allowed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    day: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    day_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    day_enriched: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    blocked_until: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    block_seconds: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    block_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    # The kind of request ("search" or "enrich") that was refused last, while refusals count.
+    block_kind: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    last_kind: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    last_note: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    # The same wait on the clock that cannot be set: seconds since this boot, and the boot.
+    boot_id: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    mono_at: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    mono_wait: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+
+
+class SearchPlanItem(Base):
+    """One search of a job board: a keyword in a place, one page. ``pending`` = it waits."""
+
+    __tablename__ = "search_plan"
+    __table_args__ = (
+        UniqueConstraint("source_id", "keyword", "location", "page", name="uq_search_plan_item"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("job_sources.id", ondelete="CASCADE"), nullable=False,
+    )
+    keyword: Mapped[str] = mapped_column(String, nullable=False)
+    location: Mapped[str] = mapped_column(String, nullable=False)
+    page: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    pending: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false(), index=True
+    )
+    requested_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_fetched_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_found: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    last_new: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    fail_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    last_error: Mapped[Optional[str]] = mapped_column(String, nullable=True)

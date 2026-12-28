@@ -77,7 +77,7 @@ An **APScheduler** `AsyncIOScheduler` (a timer library that runs functions on th
 |---|---|---|---|---|
 | `gmail_poll` | `backend/main.py#_run_gmail_poll` | `GMAIL_POLL_INTERVAL_MINUTES` | always | syncs each enabled Gmail account |
 | `monitor_tick` | `backend/monitor/poller.py#monitor_tick` | `MONITOR_TICK_SECONDS` | `MONITOR_ENABLED` | polls due sources |
-| `shortlist_tick` | `backend/monitor/shortlist.py#shortlist_tick` | `SHORTLIST_TICK_SECONDS` | always | judges new matches |
+| `shortlist_tick` | `backend/monitor/shortlist.py#shortlist_tick`; without the monitor `backend/monitor/shortlist.py#batch_shortlist_tick` | `SHORTLIST_TICK_SECONDS` | always | judges new matches; without the monitor only after criteria are saved |
 | `prepare_tick` | `backend/applier/prepare.py#prepare_tick` | `PREPARE_TICK_SECONDS` | always | fills one queued form if one may start |
 
 Each job runs at most one instance at a time and merges missed runs. The last three set this explicitly (`max_instances=1`, `coalesce=True`); `gmail_poll` keeps the library defaults, which are the same.

@@ -219,7 +219,7 @@ Model names are configured via `LLM_MODEL` for API generation, `LLM_CLI_MODEL` f
 | `MONITOR_ENABLED` | `MONITOR_ENABLED` | `false` | Schedules the monitor tick. Off: nothing polls |
 | `MONITOR_TICK_SECONDS` | `MONITOR_TICK_SECONDS` | `30` | Seconds between ticks; each tick polls the sources that are due |
 | `MONITOR_MAX_CONCURRENCY` | `MONITOR_MAX_CONCURRENCY` | `8` | Sources polled at the same time within a tick |
-| `SHORTLIST_TICK_SECONDS` | `SHORTLIST_TICK_SECONDS` | `120` | How often the shortlist sorts new matches. Also runs when the monitor is off |
+| `SHORTLIST_TICK_SECONDS` | `SHORTLIST_TICK_SECONDS` | `120` | How often the shortlist sorts new matches. With the monitor off it runs only after you have saved criteria |
 | `NTFY_URL` | `NTFY_URL` | empty | ntfy topic URL (`https://ntfy.sh/<topic>` or a self-hosted server) for alerts: a suitable new job, a form that needs you, an employer's answer, a disabled source. Empty: no outbound notification; new matches still reach the web app over the WebSocket. The topic name is the only protection: anyone who knows it can read the pushes |
 
 Applied on restart. Per-source intervals are on the `job_sources` rows, not in `.env` (set with `interval_s` when a source is added). See [Getting started with the monitor](getting-started-monitor.md) for the owner's walkthrough and [Job scraping & sources](scraping.md#the-discovery-monitor) for the internals.

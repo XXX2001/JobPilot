@@ -91,6 +91,17 @@ async def test_title_only_is_never_skipped():
     shortlist._models.assert_not_awaited()
 
 
+async def test_without_the_monitor_nothing_is_judged_before_criteria_are_saved():
+    mid = await add_match("")
+    await shortlist.batch_shortlist_tick()
+    assert (await stored(mid))[0].triage is None
+    async with AsyncSessionLocal() as db:
+        (await db.get(SearchSettings, 1)).criteria = {"levels": ["senior"]}
+        await db.commit()
+    await shortlist.batch_shortlist_tick()
+    assert (await stored(mid))[0].triage == "title_only"
+
+
 async def test_invented_quote_becomes_maybe():
     verdict = await shortlist.judge(model("skip", quote="An invented requirement"),
                                     BODY, "Engineer", {}, "")

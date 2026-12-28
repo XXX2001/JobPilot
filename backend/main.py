@@ -315,11 +315,13 @@ async def lifespan(app: FastAPI):
 
             _add_periodic(scheduler, "monitor_tick", _monitor)
 
-        # Also without the monitor: it judges the matches of a batch search.
+        # Also without the monitor: it judges the matches of a batch search, once the
+        # owner has saved criteria. Before that it fetches nothing and asks no model.
         def _shortlist():
-            from backend.monitor.shortlist import shortlist_tick
+            from backend.monitor.shortlist import batch_shortlist_tick, shortlist_tick
 
-            return shortlist_tick, settings.SHORTLIST_TICK_SECONDS
+            tick = shortlist_tick if settings.MONITOR_ENABLED else batch_shortlist_tick
+            return tick, settings.SHORTLIST_TICK_SECONDS
 
         _add_periodic(scheduler, "shortlist_tick", _shortlist)
 

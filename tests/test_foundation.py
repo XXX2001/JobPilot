@@ -260,7 +260,9 @@ def test_lifespan_registers_foundation_jobs(monkeypatch, enabled, seconds):
         assert job.trigger.interval.total_seconds() == max(1, seconds)
         assert job.max_instances == 1 and job.coalesce is True
         job = scheduler.get_job("shortlist_tick")
-        assert job is not None and job.func is shortlist.shortlist_tick  # also without the monitor
+        # Without the monitor it waits for saved criteria.
+        tick = shortlist.shortlist_tick if enabled else shortlist.batch_shortlist_tick
+        assert job is not None and job.func is tick
         assert job.trigger.interval.total_seconds() == max(1, seconds)
         assert job.max_instances == 1 and job.coalesce is True
 

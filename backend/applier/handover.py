@@ -18,6 +18,7 @@ import time
 from base64 import b64decode
 from datetime import datetime, timedelta
 from io import BytesIO
+from typing import Any
 from urllib.parse import urlsplit
 
 from PIL import Image
@@ -153,7 +154,7 @@ class Handover:
         self.opened = False  # the owner's page has shown the tab
         self.viewer: object | None = None  # the page that shows it now
         self.sent = 0  # events passed on to the tab
-        self.session = None
+        self.session: Any = None  # the CDP session of the tab, once it is open
         self.opening = asyncio.Lock()
         self.context_id: str | None = None
         self.stopping: set = set()  # downloads being cancelled
@@ -357,7 +358,8 @@ class Handover:
                 return None  # Enter and Tab are keys, not text.
             return "Input.insertText", {"text": text}
         if kind == "key":
-            key = KEYS.get(event.get("key")) if isinstance(event.get("key"), str) else None
+            name = event.get("key")
+            key = KEYS.get(name) if isinstance(name, str) else None
             if key is None or not isinstance(event.get("down"), bool):
                 return None
             code, name, text = key

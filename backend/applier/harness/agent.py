@@ -20,6 +20,7 @@ from playwright.async_api import Page
 
 from backend.applier import verification
 from backend.applier.captcha_handler import check_and_handle_captcha
+from backend.applier.handover import Handover
 from backend.browser.chrome import owner_answers
 
 from .account_flow import (
@@ -1175,8 +1176,8 @@ class _Run:
     company: str = ""
     handoff_s: float | None = None
     #: Makes the phone link of a wait (page, kind); None when the owner has it switched off.
-    open_phone: Callable[[Page, str], Awaitable[object | None]] | None = None
-    phone: object | None = None  # the link of the wait that is going on
+    open_phone: Callable[[Page, str], Awaitable[Handover | None]] | None = None
+    phone: Handover | None = None  # the link of the wait that is going on
 
     def allow_input(self, frame):
         self.note_arrival()
@@ -3369,7 +3370,7 @@ async def run_harness(
     accept_terms: bool = False,
     company: str = "",
     handoff_s: float | None = None,
-    open_phone: Callable[[Page, str], Awaitable[object | None]] | None = None,
+    open_phone: Callable[[Page, str], Awaitable[Handover | None]] | None = None,
 ) -> HarnessResult:
     """Consume and close the decision client; leave the caller's page and context open.
 

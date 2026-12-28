@@ -10,6 +10,7 @@ from pathlib import Path
 
 from playwright.async_api import Error as PlaywrightError
 
+from . import pace
 from .snapshot import StalePage, fresh
 
 _FOCUSED = """e => e.isConnected && !['password','hidden','file'].includes(e.type) &&
@@ -37,6 +38,62 @@ async def _element(snap, target):
         await handle.dispose()
         raise StalePage("Target no longer exists. Observe again.")
     return element
+
+
+async def _focused(element):
+    """Whether the next key goes to this field, also when it stands in a frame."""
+    if not await element.evaluate(_FOCUSED):
+        return False
+    frame = await element.owner_frame()
+    while frame is not None and frame.parent_frame is not None:
+        # The frame's own document keeps its active element when the focus leaves the frame.
+        host = await frame.frame_element()
+        try:
+            if not await host.evaluate("e => e.getRootNode().activeElement===e"):
+                return False
+        finally:
+            await host.dispose()
+        frame = frame.parent_frame
+    return True
+
+
+async def _select_all(page, element):
+    if not await _focused(element):
+        raise StalePage("Field changed during focus. Observe again.")
+    await page.keyboard.press("Meta+A" if sys.platform == "darwin" else "Control+A")
+    if not await _focused(element):
+        raise StalePage("Field changed during selection. Observe again.")
+
+
+async def _type(page, element, action, text):
+    """Type into the focused field, checking before every piece that it still has the focus."""
+    await _select_all(page, element)
+    for number, piece in enumerate(pace.pieces(page, text)):
+        if number and not await _focused(element):
+            # The page took the focus, for example at the end of a short field. Enter the
+            # whole text once in this field, never the rest of it in another one.
+            await page.mouse.click(*await _point(element, action))
+            await _select_all(page, element)
+            await page.keyboard.insert_text(text)
+            return
+        # Enter would send the form and Tab leave the field: those are inserted, not pressed.
+        if len(piece) == 1 and piece.isprintable() and pace.paced(page):
+            await page.keyboard.type(piece)
+        else:
+            await page.keyboard.insert_text(piece)
+        await pace.between_pieces(page, piece)
+
+
+async def _reach(page, snap, element, action):
+    """Move the mouse to the target and check again that it is still what was decided."""
+    x, y = await _point(element, action)
+    if not pace.paced(page):
+        return x, y
+    await pace.move_mouse(page, x, y)
+    # The mouse can open a menu or change the target on its way.
+    if not await fresh(page, snap, {**action, "kind": "click"}):
+        raise StalePage("Target changed under the mouse. Observe again.")
+    return await _point(element, action)
 
 
 async def _point(element, action):
@@ -185,8 +242,19 @@ async def _scroll(page, frame, action):
             x, y = await _page_point(frame, point["x"], point["y"], local=True)
         except StalePage:
             continue
+        await pace.move_mouse(page, x, y)
         await page.mouse.move(x, y)
-        await page.mouse.wheel(0, action["delta"])
+        for number, part in enumerate(pace.scroll_parts(page, action["delta"])):
+            if number and point not in await frame.evaluate(
+                """node => {
+                  const c=window.__jobpilotHarness, e=node==null ? null : c?.nodes.get(node);
+                  return c && (node==null || e?.isConnected) ? c.scrollPoints(e) : [];
+                }""", node,
+            ):
+                break  # Another list is under the mouse now.
+            await page.mouse.wheel(0, part)
+            await pace.pause(page, 0.09)
+        deadline = asyncio.get_running_loop().time() + 1
         if await settled():
             return True
         break
@@ -242,7 +310,11 @@ async def _settle(page, frame, action, old_url, old_frame_url):
 
 
 async def act(page, snap: dict, action: dict, text: str | None = None) -> bool | None:
-    if action not in snap["actions"] or not await fresh(page, snap, action):
+    if action not in snap["actions"]:
+        raise StalePage("Page changed since this decision. Observe again.")
+    if action["kind"] != "wait":
+        await pace.read(page, snap.get("text", ""))
+    if not await fresh(page, snap, action):
         raise StalePage("Page changed since this decision. Observe again.")
     kind = action["kind"]
     if kind == "fill" and not isinstance(text, str):
@@ -256,7 +328,7 @@ async def act(page, snap: dict, action: dict, text: str | None = None) -> bool |
     else:
         element = await _element(snap, action)
         try:
-            x, y = await _point(element, action)
+            x, y = await _reach(page, snap, element, action)
             before = await element.evaluate("""e => {
                 window.__jobpilotHarness.touched.add(e);
                 return {type:e.tagName==='INPUT' ? e.type : '',checked:e.checked};
@@ -264,14 +336,9 @@ async def act(page, snap: dict, action: dict, text: str | None = None) -> bool |
             if kind == "select":
                 await element.select_option(value=action["value"], timeout=1000)
             else:
-                await page.mouse.click(x, y)
+                await page.mouse.click(x, y, delay=pace.press_ms(page))
                 if kind == "fill":
-                    if not await element.evaluate(_FOCUSED):
-                        raise StalePage("Field changed during focus. Observe again.")
-                    await page.keyboard.press("Meta+A" if sys.platform == "darwin" else "Control+A")
-                    if not await element.evaluate(_FOCUSED):
-                        raise StalePage("Field changed during selection. Observe again.")
-                    await page.keyboard.insert_text(text)
+                    await _type(page, element, action, text)
             await _settle(page, frame, action, old_url, old_frame_url)
             if kind == "click" and before["type"] in {"radio", "checkbox"}:
                 try:

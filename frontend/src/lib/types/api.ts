@@ -128,7 +128,7 @@ export interface JobSitePasswordStatus {
 /** `logged_in` is empty when the JobPilot Chrome is not running. */
 export interface BrowserStatus {
 	running: boolean;
-	logged_in: Partial<Record<'linkedin' | 'google', boolean>>;
+	logged_in: Partial<Record<'linkedin' | 'google' | 'indeed', boolean>>;
 }
 
 /**

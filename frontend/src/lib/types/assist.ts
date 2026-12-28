@@ -160,4 +160,4 @@ export interface PrepareCheck extends PrepareQueue {
 	checked: { id: number; outcome: 'confirmed' | 'open' | 'closed' | 'unreadable' }[];
 }
 /** `/api/browser/signed-in-sites`: which sites JobPilot may open in the owner's session. */
-export type SignedInSites = Partial<Record<'linkedin' | 'indeed', boolean>>;
+export type SignedInSites = Partial<Record<'linkedin' | 'indeed' | 'wttj', boolean>>;

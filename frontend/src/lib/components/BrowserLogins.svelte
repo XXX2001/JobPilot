@@ -9,6 +9,7 @@
 		view_url?: string | null;
 		view_password_hint?: string;
 	} | null>(null);
+	const names: Record<string, string> = { google: 'Google', linkedin: 'LinkedIn', indeed: 'Indeed' };
 	let busy = $state(true);
 	let error = $state('');
 
@@ -37,9 +38,7 @@
 		You do this once; the logins are kept. JobPilot uses the Google login for "Sign in with Google"
 		on job sites and to read their verification emails.
 	</p>
-	{#if browser && 'linkedin' in browser.logged_in}
-		<p class="text-sm text-muted-foreground">LinkedIn is enabled; sign in to LinkedIn there too.</p>
-	{/if}
+	<p class="text-sm text-muted-foreground">Sign in there too on each job site that you switched on.</p>
 	<div class="flex items-center gap-2">
 		{#if browser?.view_url}
 			<a
@@ -80,7 +79,7 @@
 			<p>Browser: {browser.running ? 'running' : 'not running'}</p>
 			{#each Object.entries(browser.logged_in) as [site, ok]}
 				<p class={ok ? 'text-green-400' : 'text-muted-foreground'}>
-					{site}: {ok ? 'logged in' : 'not logged in yet'}
+					{names[site] ?? site}: {ok ? 'signed in' : 'no session found'}
 				</p>
 			{/each}
 		</div>

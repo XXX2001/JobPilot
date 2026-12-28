@@ -98,6 +98,7 @@ describe('needsLink', () => {
 		expect(needsLink('https://www.linkedin.com/jobs/view/1', off)).toBe(true);
 		expect(needsLink('https://fr.indeed.com/viewjob?jk=1', off)).toBe(true);
 		expect(needsLink('https://www.welcometothejungle.com/fr/jobs/1', { linkedin: true })).toBe(true);
+		expect(needsLink('https://www.welcometothejungle.com/fr/jobs/1', { wttj: true })).toBe(false);
 		expect(needsLink('', off)).toBe(true);
 		expect(needsLink('https://boards.greenhouse.io/example/jobs/1', off)).toBe(false);
 	});

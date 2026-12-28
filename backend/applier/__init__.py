@@ -43,10 +43,9 @@ STATUS_CANCELLED = "cancelled"
 STATUS_FAILED = "failed"
 STATUS_AWAITING_SUBMISSION = "awaiting_submission"
 STATUS_NEEDS_VERIFICATION = "needs_verification"
-# Post-submission lifecycle states. No writer persists these yet; they are
-# part of the canonical vocabulary so that PATCH validators
-# (CreateApplicationRequest / update_application) can accept them once the
-# lifecycle UI lands. Forward use only — do not grep-trace as dead code.
+# Post-submission lifecycle states. Only the owner sets them, through the
+# create and update routes of ``backend/api/applications.py``; no code derives
+# them from a mail or a page.
 STATUS_INTERVIEW = "interview"
 STATUS_OFFER = "offer"
 STATUS_REJECTED = "rejected"

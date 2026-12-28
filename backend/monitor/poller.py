@@ -242,7 +242,8 @@ async def poll_source(
         await db.commit()
         logger.warning("monitor: source %s: %s", name, error)
         if disabled:
-            await _safely(alert("Source disabled", f"{name}: {detail}"), "alert", name)
+            # The source's name can name an employer: only the adapter goes out.
+            await _safely(alert("Source disabled", f"{adapter}: {detail}"), "alert", name)
         return 0
 
     stored = len(created) + len(late)

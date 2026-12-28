@@ -5,7 +5,7 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import and_, not_, select
+from sqlalchemy import and_, func, not_, select
 from sqlalchemy.exc import IntegrityError
 
 from backend.api.deps import DBSession
@@ -105,6 +105,14 @@ async def link(body: LinkBody, db: DBSession) -> CorrespondenceLinkOut:
     if msg is None:
         raise HTTPException(404, "gmail_message not found")
 
+    # The table has no unique constraint, so look first.
+    duplicate = await db.scalar(select(ApplicationCorrespondence.id).where(
+        ApplicationCorrespondence.application_id == body.application_id,
+        ApplicationCorrespondence.message_id == body.gmail_message_id,
+    ).limit(1))
+    if duplicate is not None:
+        raise HTTPException(409, "link already exists")
+
     link_row = ApplicationCorrespondence(
         application_id=body.application_id,
         message_id=body.gmail_message_id,
@@ -133,5 +141,13 @@ async def unlink(link_id: int, db: DBSession) -> Response:
     if row is None:
         raise HTTPException(404, "link not found")
     await db.delete(row)
+    await db.flush()
+    app = await db.get(Application, row.application_id)
+    if app is not None:
+        # The time of the newest link that is left; None when there is none.
+        app.last_correspondence_at = await db.scalar(
+            select(func.max(ApplicationCorrespondence.created_at))
+            .where(ApplicationCorrespondence.application_id == row.application_id)
+        )
     await db.commit()
     return Response(status_code=204)

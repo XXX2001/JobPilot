@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from urllib.parse import quote
 
 import httpx
 
@@ -31,7 +32,7 @@ async def poll(
 ) -> PollResult:
     slug = cfg["slug"]
     headers = {"If-None-Match": etag} if etag else {}
-    r = await send_logged_out(client, "GET", URL.format(slug=slug), headers=headers)
+    r = await send_logged_out(client, "GET", URL.format(slug=quote(str(slug), safe="")), headers=headers)
 
     if r.status_code == 304:
         return PollResult(not_modified=True, etag=etag)

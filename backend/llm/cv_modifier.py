@@ -75,6 +75,7 @@ class CVModifier:
         job: JobDetails,  # noqa: ARG002 — kept for API consistency with modify()
         cv_tex: str,
         assessment: FitAssessment,
+        additional_context: str = "",
     ) -> CVModifierOutput:
         """Targeted CV modification using FitAssessment gap analysis."""
         from backend.llm.prompts import CV_MODIFIER_FROM_ASSESSMENT
@@ -100,6 +101,9 @@ class CVModifier:
             gaps_section=gaps_section,
             covered_section=covered_section,
             cv_tex=body,
+            additional_context=sanitize_for_prompt(
+                additional_context or "None provided.", 2000, "additional_context"
+            ),
         )
 
         raw = await self._client.generate_json(prompt, CVModifierOutput)

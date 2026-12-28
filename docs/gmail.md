@@ -20,7 +20,7 @@ All code lives under `backend/gmail/` plus two API routers (`backend/api/gmail_a
 
 ## Configuration (`GMAIL_*` settings)
 
-Defined in `backend/config.py:77-81`:
+Defined in `backend/config.py`:
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
@@ -30,32 +30,32 @@ Defined in `backend/config.py:77-81`:
 | `GMAIL_BACKFILL_DAYS` | `30` | How far back the first sync reaches |
 | `GMAIL_POLL_INTERVAL_MINUTES` | `5` | APScheduler poll cadence |
 
-`CREDENTIAL_KEY` (`backend/config.py:27`) is the Fernet key used to encrypt refresh tokens at rest. If unset it is **auto-generated and persisted to `.env`** on first launch (`backend/config.py:200-218`), so no installer step is needed. The same key signs the OAuth `state` token (see below).
+`CREDENTIAL_KEY` (`backend/config.py`) is the Fernet key used to encrypt refresh tokens at rest. If unset it is **auto-generated and persisted to `.env`** on first launch (`backend/config.py`), so no installer step is needed. The same key signs the OAuth `state` token (see below).
 
 ## OAuth flow
 
-The three-leg flow is read-only (`PHASE_1_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]`, `backend/api/gmail_auth.py:31`).
+The three-leg flow is read-only (`PHASE_1_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]`, `backend/api/gmail_auth.py`).
 
-1. **`GET /api/gmail/oauth/start`** (`gmail_auth.py:68`) — verifies the client is configured (`_ensure_oauth_configured`, returns `503` otherwise), then 302-redirects to Google's consent screen with `access_type=offline` and `prompt=consent` (forces a refresh token to be issued). The `state` param is an HMAC-signed token.
-2. **`GET /api/gmail/oauth/callback`** (`gmail_auth.py:84`) — on `error`, redirects back to `/settings?gmail_error=...`. Validates `state` via `_verify_state`; an invalid/expired token redirects with `gmail_error=invalid_state`. Then exchanges `code` for tokens at `https://oauth2.googleapis.com/token`, requires a `refresh_token` in the response (otherwise `400` — the user must revoke the stale grant and retry), fetches the inbox address from the Gmail profile endpoint, and persists via `save_credential`. Finishes at `/settings?gmail_connected=1`.
-3. **`POST /api/gmail/disconnect`** (`gmail_auth.py:136`) — best-effort revokes the refresh token at Google's revoke endpoint, then deletes the local credential row.
+1. **`GET /api/gmail/oauth/start`** (`gmail_auth.py`) — verifies the client is configured (`_ensure_oauth_configured`, returns `503` otherwise), then 302-redirects to Google's consent screen with `access_type=offline` and `prompt=consent` (forces a refresh token to be issued). The `state` param is an HMAC-signed token.
+2. **`GET /api/gmail/oauth/callback`** (`gmail_auth.py`) — validates `state` via `_verify_state`; an invalid/expired token redirects with `gmail_error=invalid_state`. On `error` (URL-encoded) or a missing `code`, redirects back to `/settings?gmail_error=...`. Then exchanges `code` for tokens at `https://oauth2.googleapis.com/token`, requires a `refresh_token` in the response (otherwise `400` — the user must revoke the stale grant and retry), fetches the inbox address from the Gmail profile endpoint, and persists via `save_credential`. Finishes at `/settings?gmail_connected=1`.
+3. **`POST /api/gmail/disconnect`** (`gmail_auth.py`) — best-effort revokes the refresh token at Google's revoke endpoint, then deletes the local credential row.
 
 ### CSRF state token
 
-`_sign_state` / `_verify_state` (`gmail_auth.py:35-57`) build a `<nonce>.<ts>.<hmac>` token. The HMAC-SHA256 key is `CREDENTIAL_KEY`. Tokens older than `_STATE_TTL_SECONDS = 600` (or with a future timestamp) are rejected, and `hmac.compare_digest` is used for the constant-time compare.
+`_sign_state` / `_verify_state` (`gmail_auth.py`) build a `<nonce>.<ts>.<hmac>` token. The HMAC-SHA256 key is `CREDENTIAL_KEY`. Tokens older than `_STATE_TTL_SECONDS = 600` (or with a future timestamp) are rejected, and `hmac.compare_digest` is used for the constant-time compare.
 
 ## Credential storage and encryption
 
 `backend/gmail/credentials.py` is the only module that touches the cipher.
 
-- `_fernet()` (`credentials.py:13`) builds a `Fernet` from `settings.CREDENTIAL_KEY`; it raises `RuntimeError` rather than silently operating if the key is empty.
-- `encrypt_refresh_token` / `decrypt_refresh_token` (`credentials.py:22-27`) are thin wrappers.
-- `save_credential` (`credentials.py:30`) **upserts** by `email_address`, rotating the encrypted token and scope string if the row already exists (no duplicate inserts).
+- `_fernet()` (`credentials.py`) builds a `Fernet` from `settings.CREDENTIAL_KEY`; it raises `RuntimeError` rather than silently operating if the key is empty.
+- `encrypt_refresh_token` / `decrypt_refresh_token` (`credentials.py`) are thin wrappers.
+- `save_credential` (`credentials.py`) **upserts** by `email_address`, rotating the encrypted token and scope string if the row already exists (no duplicate inserts).
 - `load_credential` / `delete_credential` round out the CRUD.
 
 ### `GmailCredential` model
 
-`backend/models/gmail.py:24` — one row per linked inbox. The integration is single-account but keys on `email_address` (unique) so multi-account would need no migration. Notable columns:
+`backend/models/gmail.py` — one row per linked inbox. The integration is single-account but keys on `email_address` (unique) so multi-account would need no migration. Notable columns:
 
 | Column | Notes |
 | --- | --- |
@@ -68,21 +68,21 @@ The three-leg flow is read-only (`PHASE_1_SCOPES = ["https://www.googleapis.com/
 
 ### `GmailMessage` model
 
-`backend/models/gmail.py:46` — cached **metadata only**, body is never stored. `gmail_message_id` is unique (the dedup key). A `CheckConstraint` (`ck_gmail_messages_category`) restricts `category` to `noise | rejection | offer | interview_invite | ats_ack | unknown`. The enrichment columns (`extracted_company`, `extracted_role`, `extracted_interview_at`, `extracted_salary_text`, `extracted_questions_json`) are declared on the model but are not populated by the current heuristic sync — they stay `NULL`.
+`backend/models/gmail.py` — cached **metadata only**, body is never stored. `gmail_message_id` is unique (the dedup key). A `CheckConstraint` (`ck_gmail_messages_category`) restricts `category` to `noise | rejection | offer | interview_invite | ats_ack | unknown`. The enrichment columns (`extracted_company`, `extracted_role`, `extracted_interview_at`, `extracted_salary_text`, `extracted_questions_json`) are declared on the model but are not populated by the current heuristic sync — they stay `NULL`.
 
-`ApplicationCorrespondence` (`backend/models/gmail.py:88`) links an `Application` to a `GmailMessage` with `direction`, `link_confidence`, and `link_method` — the join table for attributing email to a tracked application.
+`ApplicationCorrespondence` (`backend/models/gmail.py`) links an `Application` to a `GmailMessage` with `direction`, `link_confidence`, and `link_method` — the join table for attributing email to a tracked application.
 
 ## Token manager
 
-`GmailTokenManager` (`backend/gmail/auth.py:24`) is a per-process in-memory cache of `{email -> access_token}`. A single instance is created in `lifespan` and stored on `app.state.gmail_token_manager` (`main.py:259`).
+`GmailTokenManager` (`backend/gmail/auth.py`) is a per-process in-memory cache of `{email -> access_token}`. A single instance is created in `lifespan` and stored on `app.state.gmail_token_manager` (`main.py`).
 
 - `access_token(email)` returns the cached token if it is still valid with a `_REFRESH_BUFFER_SECONDS = 60` margin, otherwise calls `_refresh`.
-- `_refresh` (`auth.py:42`) decrypts the stored refresh token, POSTs a `grant_type=refresh_token` request to Google, and caches the new access token with its `expires_in`. Refresh tokens stay encrypted in the DB; access tokens live only in memory.
-- `revoke_refresh_token` (`auth.py:69`) is best-effort and swallows errors so disconnect always succeeds locally.
+- `_refresh` (`auth.py`) decrypts the stored refresh token, POSTs a `grant_type=refresh_token` request to Google, and caches the new access token with its `expires_in`. Refresh tokens stay encrypted in the DB; access tokens live only in memory.
+- `revoke_refresh_token` (`auth.py`) is best-effort and swallows errors so disconnect always succeeds locally.
 
 ## Gmail REST client
 
-`GmailRestClient` (`backend/gmail/client.py:10`) is an async context manager wrapping the four endpoints the sync needs against `https://gmail.googleapis.com/gmail/v1/users/me`:
+`GmailRestClient` (`backend/gmail/client.py`) is an async context manager wrapping the four endpoints the sync needs against `https://gmail.googleapis.com/gmail/v1/users/me`:
 
 - `get_profile()` — the mailbox's current `historyId`.
 - `messages_list(q, page_token)` — `maxResults=100`, optional Gmail search query.
@@ -91,9 +91,9 @@ The three-leg flow is read-only (`PHASE_1_SCOPES = ["https://www.googleapis.com/
 
 ## Sync worker
 
-`GmailSyncWorker` (`backend/gmail/sync.py:75`) — one instance per process. `sync_now(email)` is idempotent and re-entrant-safe per account via a per-email `asyncio.Lock` (`_lock_for`). A `Semaphore(_CONCURRENCY=10)` bounds concurrent `messages.get` fan-out.
+`GmailSyncWorker` (`backend/gmail/sync.py`) — one instance per process. `sync_now(email)` is idempotent and re-entrant-safe per account via a per-email `asyncio.Lock` (`_lock_for`). A `Semaphore(_CONCURRENCY=10)` bounds concurrent `messages.get` fan-out.
 
-`_sync_locked` (`sync.py:91`) is the core:
+`_sync_locked` (`sync.py`) is the core:
 
 1. Load the credential; **bail (return 0) if missing or `enabled == False`**.
 2. Read `cred.history_id` to decide mode:
@@ -103,13 +103,13 @@ The three-leg flow is read-only (`PHASE_1_SCOPES = ["https://www.googleapis.com/
 4. Fetch each message via `_safe_get`, then `_persist_one` for each. Rate limits, server errors and lost connections are retried twice. A message that Gmail refuses for good (404 or another 4xx, except 401, 403, 408 and 429) is logged and skipped. Sent mail, drafts, spam, trash and the non-primary categories are not stored.
 5. `_update_cursor` writes the new `history_id` and `last_synced_at`, unless a download still failed: then the cursor stays, and the next sync fetches only the missing messages.
 
-`_persist_one` (`sync.py:171`) extracts headers (`From`/`To`/`Subject`/`Date`), parses the received time (`_parse_date` handles RFC-2822 dates and falls back to `internalDate` ms, then to now), runs the classifier, and inserts a `GmailMessage` with `classified_by="heuristic"`. Dedup is enforced by the DB unique constraint on `gmail_message_id`: on `IntegrityError`, `_is_gmail_dedup_violation` (`sync.py:34`) distinguishes the dedup UNIQUE violation (return `False`, no crash) from a real FK/integrity bug (re-raise). On a genuinely new row it broadcasts `broadcast_gmail_message_received` over the websocket.
+`_persist_one` (`sync.py`) extracts headers (`From`/`To`/`Subject`/`Date`), parses the received time (`_parse_date` handles RFC-2822 dates and falls back to `internalDate` ms, then to now), runs the classifier, and inserts a `GmailMessage` with `classified_by="heuristic"`. Dedup is enforced by the DB unique constraint on `gmail_message_id`: on `IntegrityError`, `_is_gmail_dedup_violation` (`sync.py`) distinguishes the dedup UNIQUE violation (return `False`, no crash) from a real FK/integrity bug (re-raise). On a genuinely new row it broadcasts `broadcast_gmail_message_received` over the websocket.
 
-WebSocket broadcasts (`broadcast_gmail_sync_status`, `broadcast_gmail_message_received`) are imported with a fallback to no-op stubs (`sync.py:20-27`) so the worker runs in trimmed test/CLI environments.
+WebSocket broadcasts (`broadcast_gmail_sync_status`, `broadcast_gmail_message_received`) are imported with a fallback to no-op stubs (`sync.py`) so the worker runs in trimmed test/CLI environments.
 
 ## Email classifier
 
-`backend/gmail/classifier_heuristics.py` is a zero-cost, deterministic classifier. `classify(from_address, subject, snippet)` (`classifier_heuristics.py:81`) returns `(category, confidence, ats_vendor)` with confidence capped at `_MAX_HEURISTIC_CONFIDENCE = 0.85` so a higher-confidence classifier (e.g. an LLM tier) could override it.
+`backend/gmail/classifier_heuristics.py` is a zero-cost, deterministic classifier. `classify(from_address, subject, snippet)` (`classifier_heuristics.py`) returns `(category, confidence, ats_vendor)` with confidence capped at `_MAX_HEURISTIC_CONFIDENCE = 0.85` so a higher-confidence classifier (e.g. an LLM tier) could override it.
 
 Order of precedence:
 
@@ -121,7 +121,7 @@ Order of precedence:
 
 ### Vendor domain matching (`_vendor_for`)
 
-`_vendor_for` (`classifier_heuristics.py:70`) matches **against the domain part only** (`from_address.lower().rsplit("@", 1)[-1]`) using a *contains* test against `ATS_DOMAINS`. The contains test lets tenant-scoped hosts like `careers.acme.myworkday.com` hit `myworkday.com`; matching only the domain part prevents a vendor fragment in the local-part (e.g. `workable.com@smartrecruiters.com`) from beating the real sending domain. Known vendors: greenhouse, lever, workday, ashby, workable, smartrecruiters, taleo, icims, bamboohr.
+`_vendor_for` (`classifier_heuristics.py`) matches **against the domain part only** (`from_address.lower().rsplit("@", 1)[-1]`) using a *contains* test against `ATS_DOMAINS`. The contains test lets tenant-scoped hosts like `careers.acme.myworkday.com` hit `myworkday.com`; matching only the domain part prevents a vendor fragment in the local-part (e.g. `workable.com@smartrecruiters.com`) from beating the real sending domain. Known vendors: greenhouse, lever, workday, ashby, workable, smartrecruiters, taleo, icims, bamboohr.
 
 Example categories produced: a greenhouse sender with a plain confirmation → `ats_ack` / `greenhouse` / `0.7`; the same sender whose subject says "unfortunately we have decided" → `rejection` / `greenhouse` / `0.85`.
 
@@ -131,9 +131,9 @@ With `NTFY_URL` set, a sync sends at most one alert, titled "JobPilot": "An empl
 
 ## Poll cron entrypoint
 
-The poller is wired in `backend/main.py`'s `lifespan` (`main.py:263-274`): an APScheduler `AsyncIOScheduler` runs `_run_gmail_poll` on an `interval` of `max(1, GMAIL_POLL_INTERVAL_MINUTES)` minutes (job id `gmail_poll`). It is shut down with `wait=False` on app shutdown (`main.py:280-285`).
+The poller is wired in `backend/main.py`'s `lifespan` (`main.py`): an APScheduler `AsyncIOScheduler` runs `_run_gmail_poll` on an `interval` of `max(1, GMAIL_POLL_INTERVAL_MINUTES)` minutes (job id `gmail_poll`). It is shut down with `wait=False` on app shutdown (`main.py`).
 
-`_run_gmail_poll` (`main.py:43`) selects all `GmailCredential` rows where `enabled is True`, constructs a `GmailSyncWorker` using `app.state.gmail_token_manager`, and calls `sync_now(email)` for each, logging and continuing on per-account failure. `GmailSyncWorker` is imported at module level (with a try/except fallback to `None`) so tests can patch `backend.main.GmailSyncWorker` and so import stays resilient in stripped-down environments.
+`_run_gmail_poll` (`main.py`) selects all `GmailCredential` rows where `enabled is True`, constructs a `GmailSyncWorker` using `app.state.gmail_token_manager`, and calls `sync_now(email)` for each, logging and continuing on per-account failure. `GmailSyncWorker` is imported at module level (with a try/except fallback to `None`) so tests can patch `backend.main.GmailSyncWorker` and so import stays resilient in stripped-down environments.
 
 ## HTTP API summary
 
@@ -145,7 +145,7 @@ The poller is wired in `backend/main.py`'s `lifespan` (`main.py:263-274`): an AP
 | `GET /api/gmail/status` | `gmail.status` | Connection + message count + cursor |
 | `POST /api/gmail/sync` | `gmail.sync_now` | Force a sync pass (power-user/debug) |
 
-`GET /api/gmail/status` (`backend/api/gmail.py:24`) returns `connected`, `email_address`, `last_synced_at`, `history_id`, `message_count`, and `enabled` for the single connected account. `POST /api/gmail/sync` (`gmail.py:50`) builds a worker from `app.state.gmail_token_manager` (returns `503` if uninitialised, `404` if no account) and returns the count of newly inserted rows.
+`GET /api/gmail/status` (`backend/api/gmail.py`) returns `connected`, `email_address`, `last_synced_at`, `history_id`, `message_count`, and `enabled` for the single connected account. `POST /api/gmail/sync` (`gmail.py`) builds a worker from `app.state.gmail_token_manager` (returns `503` if uninitialised, `404` if no account) and returns the count of newly inserted rows.
 
 ## Related
 

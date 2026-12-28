@@ -166,3 +166,15 @@ async def test_greenhouse_omits_hidden_description_text():
     async with client_for(lambda request: httpx.Response(200, json=body)) as client:
         result = await poll(client, {"slug": "invented"}, None, None)
     assert result.jobs[0].description == "Visible requirements"
+
+
+async def test_greenhouse_slug_cannot_leave_its_path_segment():
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return fixture_response(request)
+
+    async with client_for(handler) as client:
+        await poll(client, {"slug": "a/../b?x=1"}, None, None)
+    assert seen[0].url.raw_path == b"/v1/boards/a%2F..%2Fb%3Fx%3D1/jobs?content=true"

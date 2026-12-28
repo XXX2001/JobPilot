@@ -189,3 +189,29 @@ def test_text_defined_only_in_the_preamble_is_edited():
     result, applied = CVApplicator().apply(tex, [edit])
     assert applied
     assert result == tex.replace("{Robotics", "{Welding")
+
+
+@pytest.mark.parametrize("heading", [
+    "\\section*{Work Experience}", "\\begin{rSection}{Exp\\'erience}",
+    "\\begin{rSection}{Formation}", "\\section{Certifications}",
+    "% --- JOBPILOT:EXPERIENCE:START ---",
+    "\\section{Skills and Experience}", "\\section{Summary of Experience}",
+])
+def test_no_edit_under_a_protected_heading(heading):
+    cv = f"\\begin{{document}}\n{heading}\nBuilt Python services\n\\end{{document}}"
+    out, applied = CVApplicator().apply(cv, [_make_replacement(
+        original_text="Built Python services", replacement_text="Built Rust services")])
+    assert out == cv and applied == []
+
+
+@pytest.mark.parametrize("heading", [
+    "\\section{Informations compl\\'ementaires}", "\\section{Skills}",
+])
+def test_edit_under_an_editable_heading_is_applied(heading):
+    cv = (
+        "\\begin{document}\n\\section{Experience}\nPython\n"
+        f"{heading}\nPython\n\\end{{document}}"
+    )
+    out, _ = CVApplicator().apply(cv, [_make_replacement(
+        original_text="Python", replacement_text="Rust")])
+    assert out == cv.replace(f"{heading}\nPython", f"{heading}\nRust")

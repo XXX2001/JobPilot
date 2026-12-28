@@ -119,3 +119,18 @@ async def test_cv_modifier_from_assessment():
     )
     assert isinstance(result, CVModifierOutput)
     assert len(result.replacements) <= 3
+
+
+@pytest.mark.asyncio
+async def test_assessment_prompt_carries_the_context_as_data():
+    client = _mock_client(CVModifierOutput(replacements=[]))
+    assessment = FitAssessment(
+        severity=0.5, should_modify=True, simulated_ats_score=40.0,
+        covered_skills=[], partial_matches=[], critical_gaps=[], preferred_gaps=[],
+    )
+    await CVModifier(client=client).modify_from_assessment(
+        _make_job(), SAMPLE_CV, assessment, additional_context="Driver license: B"
+    )
+    prompt = client.generate_json.await_args.args[0]
+    block = prompt.split('<untrusted_data label="additional_context">')[1]
+    assert "Driver license: B" in block.split("</untrusted_data>")[0]

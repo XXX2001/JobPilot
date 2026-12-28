@@ -135,3 +135,58 @@ def test_disconnect_removes_credential(app_with_gmail: TestClient):
         async with AsyncSessionLocal() as session:
             return await load_credential(session, "oauth-disconnect@e.com")
     assert asyncio.run(_read()) is None
+
+
+def test_oauth_callback_refused_consent_is_redirected_and_encoded(app_with_gmail: TestClient):
+    from urllib.parse import parse_qs, urlparse
+    start = app_with_gmail.get("/api/gmail/oauth/start", follow_redirects=False)
+    state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+
+    resp = app_with_gmail.get(
+        "/api/gmail/oauth/callback",
+        params={"error": "access_denied&x=<script>", "state": state},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 302
+    assert resp.headers["location"] == (
+        "/settings?gmail_error=access_denied%26x%3D%3Cscript%3E"
+    )
+
+
+def test_revoked_token_shows_as_not_connected_until_a_new_grant(app_with_gmail: TestClient):
+    from backend.database import AsyncSessionLocal
+    from backend.gmail.auth import GmailTokenManager
+    from backend.gmail.credentials import delete_credential, load_credential, save_credential
+
+    async def _save():
+        async with AsyncSessionLocal() as session:
+            await save_credential(session, "revoked@e.com", "rt", ["gmail.readonly"])
+            await session.commit()
+
+    async def _enabled():
+        async with AsyncSessionLocal() as session:
+            return (await load_credential(session, "revoked@e.com")).enabled
+
+    async def _delete():
+        async with AsyncSessionLocal() as session:
+            await delete_credential(session, "revoked@e.com")
+            await session.commit()
+
+    asyncio.run(_save())
+    try:
+        with patch("backend.gmail.auth.httpx.AsyncClient") as MockClient, \
+             patch("backend.gmail.auth.settings") as cfg:
+            cfg.GMAIL_CLIENT_ID = "id"
+            cfg.GMAIL_CLIENT_SECRET.get_secret_value.return_value = "secret"
+            inst = MockClient.return_value.__aenter__.return_value
+            inst.post = AsyncMock(return_value=httpx.Response(
+                400, json={"error": "invalid_grant"},
+                request=httpx.Request("POST", "https://oauth2.googleapis.com/token"),
+            ))
+            with pytest.raises(httpx.HTTPStatusError):
+                asyncio.run(GmailTokenManager().access_token("revoked@e.com"))
+        assert asyncio.run(_enabled()) is False
+        asyncio.run(_save())
+        assert asyncio.run(_enabled()) is True
+    finally:
+        asyncio.run(_delete())

@@ -114,14 +114,14 @@ async def test_review_without_fields_misclassified_as_other_stops(page):
 
 
 async def test_owner_presses_next_and_harness_continues(page, monkeypatch):
-    monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 3)
+    monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 6)
     await page.set_content('<button>Next</button>')
     client = ScriptedClient([step("CLICK", "Next"), step("TYPE_TEXT", "Email"), step("DONE")])
     seen = []
 
     async def owner(kind, message):
         seen.append((kind, message))
-        await asyncio.sleep(0.65)
+        await asyncio.sleep(2.2)  # longer than the work limit: waiting is not work
         assert len(client.decisions) == 1
         await page.evaluate('''() => {
             document.querySelector('button').onclick=() => {
@@ -130,7 +130,7 @@ async def test_owner_presses_next_and_harness_continues(page, monkeypatch):
             document.querySelector('button').click();
         }''')
 
-    result = await run(page, client, notify=owner, wall_clock_s=0.6)
+    result = await run(page, client, notify=owner, wall_clock_s=2)
     assert seen == [("advance", 'Press "Next" on  in the open tab; JobPilot continues after it')]
     assert await page.locator("input").input_value() == "ada@example.com"
     assert result.stop == "ready" and result.submit_action is None

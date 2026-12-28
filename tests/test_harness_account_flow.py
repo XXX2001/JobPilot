@@ -6,7 +6,7 @@ import logging
 import traceback
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from urllib.parse import quote, quote_plus
 
 import pytest
@@ -440,6 +440,7 @@ async def test_verification_uses_signup_click_time_and_reobserves(
     assert call.kwargs["email"] == PROFILE[1]
     assert call.args == (page.context,)
     assert call.kwargs["site_host"] == HOST and call.kwargs["company"] == "Example"
+    assert call.kwargs["hosts"] == ()
     assert clicks[0] <= call.kwargs["since"] <= datetime.now(UTC)
     assert call.kwargs["since"].utcoffset().total_seconds() == 0
     assert_private(client, result, caplog, notify.await_args_list)
@@ -480,6 +481,104 @@ async def test_a_picked_job_without_the_terms_permission_opens_no_account_by_goo
             await acct.prepare(page)
     assert not await page.evaluate("!!window.googleClicks")
     services[0].record_account.assert_not_awaited()
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+async def test_a_picked_job_without_the_terms_permission_signs_in_to_the_account_on_record(
+        page, services, recorded):
+    """Only a new account accepts terms. The password is there for the account on record."""
+    if recorded:
+        services[0].find_account.return_value = SimpleNamespace(
+            method="password", status="signed_in")
+    await page.goto(URL + "/signin")
+    acct = AccountFlow(password=SECRET, email=PROFILE[1], company="Example",
+                       registry=services[0], mailbox=services[1], new_accounts=False)
+    if recorded:
+        found, terms, _ = await acct.prepare(page)
+        assert found is not None and acct.mode == "signin" and terms == []
+        assert await page.locator("input[type=password]").input_value() == SECRET
+        return
+    for _ in range(2):  # Every turn, until the owner has signed in.
+        with pytest.raises(account_flow.AccountHandoff, match="no new account"):
+            await acct.prepare(page)
+    assert await page.locator("input[type=password]").input_value() == ""
+    services[0].record_account.assert_not_awaited()
+
+
+ONLY_SIGN_UP = """<!doctype html><meta charset="utf-8"><title>Create account</title>
+<form onsubmit="event.preventDefault(); window.name='ACCOUNT CREATED'; location.href='/application'">
+  <label>Email<input type="email" name="email" required></label>
+  <label>Password<input type="password" autocomplete="new-password" required></label>
+  <label>Confirm password<input type="password" required></label>
+  <button>Create account</button>
+</form>"""
+
+
+@pytest.mark.parametrize("status", ["signed_in", "failed", "created"])
+@pytest.mark.parametrize("new_accounts", [False, True])
+async def test_an_account_on_record_never_gets_a_second_one_on_a_sign_up_only_page(
+        page, services, status, new_accounts, monkeypatch):
+    """The password is there to sign in. A page that offers only a new account is the owner's."""
+    monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(agent, "_POLL_SECONDS", 0.01)
+    services[0].find_account.return_value = SimpleNamespace(method="password", status=status)
+    await page.context.route("**/only", lambda route: route.fulfill(
+        body=ONLY_SIGN_UP, content_type="text/html"))
+    await page.goto(URL + "/only")
+    await page.evaluate("window.name = ''")
+    acct = AccountFlow(password=SECRET, email=PROFILE[1], company="Example",
+                       registry=services[0], mailbox=services[1], new_accounts=new_accounts)
+    with pytest.raises(agent.HarnessBlocked):
+        await run(page, ScriptedClient(signin_steps("Create account")), account_flow=acct)
+    assert await page.evaluate("window.name") == "" and page.url == URL + "/only"
+    assert await page.locator("input[type=password]").first.input_value() == ""
+    await page.context.unroute("**/only")
+
+
+async def test_a_sign_up_button_is_never_pressed_when_no_new_account_is_allowed(page, services):
+    """Whatever the page looked like when it was read."""
+    acct = AccountFlow(password=SECRET, email=PROFILE[1], company="Example",
+                       registry=services[0], mailbox=services[1], new_accounts=False)
+    acct.key, acct.mode, acct.known = HOST, "signin", True
+    found = SimpleNamespace(code_only=False)
+    with pytest.raises(account_flow.AccountHandoff, match="no new account"):
+        await acct.before_click(
+            page, {"role": "button", "full_label": "Create account", "full_text": ""}, found)
+    assert not acct.attempted
+    services[0].record_account.assert_not_awaited()
+
+
+async def test_a_sign_up_whose_end_nobody_saw_proves_no_account(page, services):
+    """It counts in today's new accounts, and the next run still asks the site."""
+    services[0].find_account.return_value = SimpleNamespace(
+        method="password", status=account_flow.ATTEMPTED)
+    acct = flow(services)
+    acct.key = HOST
+    await acct._choose_mode()
+    assert not acct.known and acct.mode == "signup"
+
+
+async def test_the_application_hosts_go_to_the_mail_reader_and_the_link(
+        page, services, monkeypatch):
+    """They tell which application system this application uses."""
+    registry, mail = services
+    mail.wait_for_verification.return_value = mailbox.Verification(link=URL + "/activate")
+    follow = AsyncMock()
+    monkeypatch.setattr(mailbox, "follow_link", follow)
+    await page.context.route("**/verify", lambda route: route.fulfill(
+        body="<p>Check your email to activate your account</p>", content_type="text/html"))
+    await page.goto(URL + "/verify")
+    reached = {"boards.greenhouse.io"}
+    acct = AccountFlow(password=SECRET, email=PROFILE[1], company="Example",
+                       registry=registry, mailbox=mail, hosts=reached)
+    acct.key, acct.login_url, acct.mode = HOST, URL + "/signup", "signup"
+    acct.signup_since, acct.attempted = datetime.now(UTC), True
+    monkeypatch.setattr(page, "reload", AsyncMock())
+    reached.add("jobs.lever.co")  # The runner adds what the form opens later.
+    await acct.prepare(page)
+    wanted = ("boards.greenhouse.io", "jobs.lever.co")
+    assert sorted(mail.wait_for_verification.await_args.kwargs["hosts"]) == sorted(wanted)
+    assert sorted(follow.await_args.args[3]) == sorted(wanted)
 
 
 async def test_a_missing_google_session_is_told_instead_of_waited_for(page, services):
@@ -560,7 +659,7 @@ async def test_a_verification_link_that_leaves_the_site_goes_to_the_owner(
     with pytest.raises(account_flow.AccountHandoff,
                        match=r"stopped where it led to another site \(tracker\.example\.net\)"):
         await acct.prepare(page)
-    follow.assert_awaited_once_with(page.context, URL + "/activate", HOST)
+    follow.assert_awaited_once_with(page.context, URL + "/activate", HOST, ())
     reload.assert_not_awaited()
     assert not acct.verified
 
@@ -771,8 +870,9 @@ async def test_critic_german_account_and_application_prompts_are_not_errors(page
         account_flow=flow(services),
     )
     assert result.stop == "submit_point" and result.clicked_submit
-    services[0].record_account.assert_awaited_once()
-    assert services[0].record_account.await_args.kwargs["status"] == "created"
+    # Before the press, so that a run that ends there still counts; then what the site did.
+    assert [call.kwargs["status"] for call in services[0].record_account.await_args_list] == [
+        "attempted", "created"]
 
 
 @pytest.mark.parametrize(
@@ -1900,7 +2000,7 @@ async def test_clean_decodes_utf8_and_latin1_text(services, encoded):
     assert flow(services, "mötdepasse1").clean("Echo: " + encoded) == "Echo: [redacted]"
 
 
-async def test_runner_post_submit_classifier_receives_redacted_text(page, services, monkeypatch):
+async def test_no_model_is_asked_whether_the_form_was_sent(page, services, monkeypatch):
     from backend.applier.harness import runner
 
     password = "pass~word1"
@@ -1920,15 +2020,14 @@ async def test_runner_post_submit_classifier_receives_redacted_text(page, servic
     monkeypatch.setattr(runner, "verify_page", AsyncMock(return_value=SimpleNamespace(
         outcome="unknown", evidence="No receipt",
     )))
-    monkeypatch.setattr(runner, "_DecisionClient", lambda: SimpleNamespace(aclose=AsyncMock()))
-    classify = AsyncMock(return_value=("application_received", 0.99))
-    monkeypatch.setattr(runner, "classify_page", classify)
+    asked = Mock(side_effect=AssertionError("no model is asked whether the form was sent"))
+    monkeypatch.setattr(runner, "_DecisionClient", asked)
     status, _ = await runner._review(
         page, result, job_id=42, documents=[], confirm_event=confirm, cancel_event=None,
         on_review=None, on_get_patches=None, clean=flow(services, password).clean,
     )
-    assert status == "confirmed"
-    assert classify.await_args.args[1] == "Echo: [redacted]"
+    # The page text goes to no model after the click, so nothing of it can leak there.
+    assert status == "needs_verification" and not asked.called
 
 
 async def test_verify_code_form_allows_hidden_csrf(page, services):

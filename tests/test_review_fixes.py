@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -175,6 +175,32 @@ def test_local_write_failure_after_submit_keeps_the_reservation():
     result = asyncio.run(go())
     assert result.status == "needs_verification"
     engine._recorder.release_reserved_slot.assert_not_awaited()
+
+
+@pytest.mark.parametrize("mode", ["assisted", "manual"])
+def test_local_write_failure_of_a_form_that_was_not_sent_does_not_say_it_was(mode):
+    """A prepared form or an opened link sent nothing; manual mode has no row for the event."""
+    from backend.applier.engine import ApplicationEngine, ApplyMode
+    from backend.applier.manual_apply import ApplicationResult
+
+    engine = ApplicationEngine(daily_limit=10)
+    engine._recorder.record = AsyncMock(side_effect=RuntimeError("disk full"))
+    engine._recorder.release_reserved_slot = AsyncMock()
+    engine._dispatch = AsyncMock(return_value=ApplicationResult(
+        status="awaiting_user_submission", method=mode))
+    db = AsyncMock()
+    db.add = MagicMock()
+
+    async def go():
+        with patch("backend.applier.engine.DailyLimitGuard.reserve_slot", new=AsyncMock(return_value=99)), \
+             patch("backend.applier.prepare.check_start", new=AsyncMock()), \
+             patch.object(engine, "_pace", new=AsyncMock()):
+            return await engine.apply(job_match_id=1, mode=ApplyMode(mode), db=db, apply_url="https://x/y")
+
+    result = asyncio.run(go())
+    assert result.status == "failed"
+    assert "sent nothing" in result.message and "may have been submitted" not in result.message
+    assert db.add.called == (mode == "assisted")  # the event needs an application row
 
 
 # ── M1 (re-graded Important): an approval during the broadcast is not lost ──

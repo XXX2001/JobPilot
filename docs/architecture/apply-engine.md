@@ -105,7 +105,7 @@ For `CANCELLED` and `FAILED` the application row ends as `cancelled`, unless it 
 
 For the first three rows the mapping is `backend/applier/__init__.py#normalize_result_status`. A `cancelled` or `failed` result does not reach the recorder: the release of the slot writes `cancelled`. If the row already says that the application was sent (the owner said so while the form was being filled), the recorder only adds an event.
 
-`backend/applier/verification.py#classify_page` answers `confirmed`, `rejected` or `unknown`. A confirmation phrase does not count when a failure word is near it or when it was on the page before the click. With the older decision-model client (no form model), an `application_received` judgement of the page text with probability 0.8 or more also confirms (`backend/applier/harness/runner.py#_submit`).
+`backend/applier/verification.py#classify_page` answers `confirmed`, `rejected` or `unknown`. A confirmation phrase does not count when a failure word is near it or when it was on the page before the click. No model judgement confirms a send: after the form driver's click, a page that this check does not confirm ends as `needs_verification` (`backend/applier/harness/runner.py#_submit`).
 
 ### The review before a send
 
@@ -149,7 +149,7 @@ Called: the form driver, the document pipeline, the model factory in `backend/ll
 
 ## Rules
 
-- One attempt per job and one form at a time (`backend/applier/engine.py#ApplicationEngine.apply`). Test: `tests/test_apply_safety.py#test_same_job_through_two_match_ids_is_applied_once`.
+- One attempt per job and one form at a time (`backend/applier/engine.py#ApplicationEngine.apply`). Tests: `tests/test_apply_safety.py#test_same_job_through_two_match_ids_is_applied_once` (one attempt per job), `tests/test_apply_safety.py#test_a_second_form_is_refused_while_one_is_being_filled` (one form at a time).
 - No new attempt while an application of the job or posting is unresolved or possibly sent (`backend/applier/__init__.py#BLOCKS_NEW_ATTEMPT`). Test: `tests/test_prepare.py#test_unresolved_or_sent_application_blocks_every_way_in`.
 - The `auto` route needs a permission to send (`backend/api/applications.py#apply_to_job`). Test: `tests/test_apply_http.py#test_auto_apply_rejected_while_auto_submit_disabled`.
 - Only destination evidence or the owner makes an application `applied` (`backend/applier/recorder.py#mark_submitted`). Test: `tests/test_submission_outcomes.py#test_prepared_application_is_not_applied`.

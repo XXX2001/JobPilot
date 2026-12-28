@@ -168,13 +168,15 @@ Then every reason in `backend/applier/harness/runner.py#_left_to_owner` must be 
 | The site's profile goes along and `site_profile` is off | `backend/applier/harness/runner.py#_left_to_owner` |
 | A new account accepted terms that `accept_terms` does not cover | `backend/applier/harness/unattended.py#notice_only` |
 | An answer is not proven by a stored fact or an approval, or asks something private | `backend/applier/harness/unattended.py#unproven` |
+| A text stands between the field and the nearest heading above it (inside or outside the form), in the field's hint, or after the field in the field's own box, and holds a word that neither the question nor the fact has. The label and the box of another field are that field's | `backend/applier/harness/unattended.py#titles_above`, `backend/applier/harness/unattended.py#another_subject` |
 | A written text and `send_written` is off | `backend/applier/harness/unattended.py#written` |
 | A question is left for the owner | `backend/applier/harness/runner.py#_left_to_owner` |
 | The button is not plainly a send button | `backend/applier/harness/agent.py#_CLEAR_SEND`, `backend/applier/harness/unattended.py#only_sends` |
 | A part of the page cannot be read, also a closed shadow root that shows something | `backend/applier/harness/unattended.py#read_page` |
 | A value is on the page that nobody was shown | `backend/applier/harness/unattended.py#read_page` |
 | The site would send a document or profile that it holds | `backend/applier/harness/unattended.py#kept_by_the_site` |
-| The page shows another answer than the owner's | `backend/applier/harness/unattended.py#contradicts` |
+| The page shows another answer than the owner's: in a line "Question: value" or "Question - value", in a row of a table, a definition list or a box of two parts, or as one text right after the question with no field between them or after them | `backend/applier/harness/unattended.py#contradicts`, `backend/applier/harness/unattended.py#READ_PAGE` |
+| A picture on this page or on an earlier step has no text description and is large enough to hold a sentence | `backend/applier/harness/unattended.py#READ_PAGE`, `backend/applier/harness/runner.py#_left_to_owner` |
 | A sentence may bind, cost or enrol the owner, and is not a notice that `accept_terms` covers | `backend/applier/harness/unattended.py#accepted_by_sending` |
 
 #### 4. At the button
@@ -196,6 +198,7 @@ Then every reason in `backend/applier/harness/runner.py#_left_to_owner` must be 
 - the request is gone or no longer `filling`, or has no application;
 - the reservation is from before today and today's limit is full;
 - autopilot was paused or switched off;
+- the active hours are over (`backend/applier/autopilot.py#opens_at`);
 - a picked job left "Apply first";
 - a box was accepted and `accept_terms` is now off;
 - a text was written and `send_written` is now off;
@@ -212,7 +215,7 @@ After `before_click`, `_review` compares the page with what it saw before (`back
 - `backend/applier/harness/snapshot.py#fresh`: the frames and the button are unchanged.
 - The bound field values read the same.
 
-Any difference leaves the form to the owner. The active hours and the waiting-tab limit are not checked again here.
+Any difference leaves the form to the owner. The waiting-tab limit is not checked again here.
 
 #### After the click
 
@@ -231,6 +234,10 @@ A click that went through is written to the history (`backend/applier/autopilot.
 - Autopilot is on only when confirmed or started so, and not paused (`backend/applier/autopilot.py#load`). Test: `tests/test_autopilot.py#test_on_means_confirmed_or_this_run_and_not_paused`.
 - Allowing more needs confirmation (`backend/api/autopilot.py#put_autopilot`). Test: `tests/test_autopilot.py#test_api_needs_a_confirmation_for_everything_that_allows_more`.
 - A pause during filling stops the click (`backend/applier/autopilot.py#before_click`). Test: `tests/test_autopilot_send.py#test_pause_between_filling_and_the_click_stops_it`.
+- A form that is ready after the active hours is not sent (`backend/applier/autopilot.py#before_click`). Test: `tests/test_autopilot_send.py#test_a_form_that_is_ready_after_the_active_hours_is_not_sent`.
+- A picture that may hold words holds the form. Tests: `tests/test_autopilot_holds.py#test_a_picture_that_may_hold_words_goes_to_the_owner`, `tests/test_autopilot_holds.py#test_a_picture_on_a_step_that_is_gone_holds_too`.
+- A sentence above a field that no stored fact answers holds the field. Test: `tests/test_autopilot_holds.py#test_a_sentence_about_someone_without_a_role_holds_the_fields_under_it`.
+- A value that changed as its step left the page, or that a summary row shows differently, is not sent. Test: `tests/test_autopilot_holds.py#test_a_value_changed_as_its_step_left_the_page_is_not_sent`.
 - A withdrawn option stops the click. Test: `tests/test_autopilot_send.py#test_a_permission_withdrawn_while_filling_stops_it`.
 - A changed page is not sent. Test: `tests/test_autopilot_send.py#test_a_page_that_changes_before_the_click_is_not_sent`.
 - No confirmation means no second send. Test: `tests/test_autopilot_send.py#test_no_confirmation_on_the_page_is_never_sent_again`.
@@ -265,7 +272,9 @@ The options, the active hours and the pause are stored in `autopilot_settings`. 
 
 - The checks on page words and button labels are word lists in English, French and German. A condition in other words or another language can be missed or can hold a harmless form. Behaviour on real sites is not established.
 - The signature is compared just before the click, not during it. A change in that moment is not seen.
-- A form that starts near the end of the active hours can be sent after them.
+- The picture rule goes by size: 150 by 12 pixels, or 40 by 40 with 10,000 square pixels. A smaller picture with words passes, also several small ones side by side, and a large photo without a description holds a harmless form. A description is not compared with the picture; only a file name is refused as one. The fallback text of a canvas is no description. A background picture behind a box that has text or controls of its own is not counted. A picture on `::before` or `::after` counts by the size its style gives, or by its box when the box has no text.
+- The sentence rule holds a field whose own help text has a word that the question and the fact do not have, and every field under a text that stands between the last heading and the form. A sentence in the box of another field, or above the nearest heading, is not read as part of the question. Text inside a shadow root other than the field's own is not read for this.
+- A summary is compared only where the value follows the words of the question. A summary that lists all questions first and all values after them, or that words a question differently, is not compared.
 - The handed-over page text is in memory; after a restart the queue cannot detect a confirmation in an old tab.
 - The queue's daily count and the engine's guard count different rows (`backend/applier/prepare.py#_used_today`, `backend/applier/daily_limit.py#DailyLimitGuard.used_today`). The queue can show the limit as reached while "Apply" still has slots.
 - `JOBPILOT_AUTO_SUBMIT_ENABLED` and autopilot are separate permissions; see [Apply engine](apply-engine.md).

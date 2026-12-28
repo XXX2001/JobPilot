@@ -215,6 +215,23 @@ async def test_post_click_validation_failure_keeps_the_reservation():
     assert app.status == "needs_verification" and app.quota_reserved_at is not None
 
 
+async def test_an_unanswered_tier1_review_is_not_filled_again_by_the_browser_agent(monkeypatch):
+    from backend.applier.form_filler import ReviewTimedOut
+
+    (match_id,) = await _seed_job()
+    engine = ApplicationEngine(daily_limit=10)
+    engine._auto._form_filler = SimpleNamespace(
+        fill_and_submit=AsyncMock(side_effect=ReviewTimedOut("Confirmation timed out")))
+    again = AsyncMock()
+    monkeypatch.setattr(engine._auto, "_browser_use_apply", again)
+    async with AsyncSessionLocal() as db:
+        result = await engine.apply(
+            job_match_id=match_id, mode=ApplyMode.AUTO, db=db, apply_url=URL
+        )
+    assert result.status == "cancelled"
+    again.assert_not_awaited()
+
+
 async def test_tier2_post_click_validation_failure_is_not_failed():
     from backend.applier.auto_apply import outcome_after_agent
 
@@ -222,6 +239,17 @@ async def test_tier2_post_click_validation_failure_is_not_failed():
     page.clicked = True
     result = await outcome_after_agent(_browser(page), _history(), before_text="Apply")
     assert result.status == "needs_verification"
+
+
+async def test_a_second_form_is_refused_while_one_is_being_filled():
+    (match_id,) = await _seed_job()
+    engine = ApplicationEngine(daily_limit=10)
+    async with engine._form_lock, AsyncSessionLocal() as db:
+        result = await engine.apply(
+            job_match_id=match_id, mode=ApplyMode.AUTO, db=db, apply_url=URL
+        )
+    assert "another form" in result.message
+    assert not await _applications(match_id)
 
 
 # ── 2. the in-flight guard is keyed on the job ───────────────────────────────

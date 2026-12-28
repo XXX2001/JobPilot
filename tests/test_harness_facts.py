@@ -1148,6 +1148,11 @@ async def test_a_field_the_page_rewrites_goes_to_the_owner_and_the_run_goes_on(
     assert await page.locator("#k").input_value() == "Yes"
     assert result.stop == "needs_owner" and not result.report.ready
     assert agent.check_this_field("Skills") in result.report.missing
+    # The stored question says what was typed and what the page made of it, not only a name.
+    [question] = [q for q in result.open_questions if q["kind"] == "fact"]
+    shown = "Python, S" if pace else "Python, SL"
+    assert agent.saved_question(question) == (
+        f'Skills (JobPilot typed "Python, SQL", the page shows "{shown}": check this field)')
     # Nothing more went into the field after the page changed it, and nothing went elsewhere.
     assert await page.locator("#s").input_value() == ("Python, S" if pace else "Python, SL")
     assert await page.evaluate("[typed, keys, stray, ads.checked]") == [
@@ -1175,14 +1180,17 @@ LAYER = """<div id="layer" hidden style="position:fixed;inset:0;background:#fff"
   layer.hidden=false; ok.focus(); %s });</script>"""
 
 
-async def test_a_layer_that_takes_the_focus_and_stays_is_the_owners_turn(page, monkeypatch):
-    monkeypatch.setattr(settings, "INPUT_PACE", 0.05)
-    await content(page, REWRITES.replace("replace(/Q/g,'')", "valueOf()") + SEND + LAYER % "")
+@pytest.mark.parametrize("pace", [0, 0.05])
+async def test_a_layer_that_takes_the_focus_and_stays_is_the_owners_turn(page, monkeypatch, pace):
+    """At once the whole text is in before the layer shows; the layer is the owner's all the same."""
+    monkeypatch.setattr(settings, "INPUT_PACE", pace)
+    layer = LAYER % "" if pace else (LAYER % "").replace("++n !== 3", "++n !== 1")
+    await content(page, REWRITES.replace("replace(/Q/g,'')", "valueOf()") + SEND + layer)
     with pytest.raises(agent.HarnessBlocked, match='the field "Skills".*check this field') as stop:
         await run(page, TYPE_BOTH)
     assert not isinstance(stop.value, agent.HarnessStuck)
     assert stop.value.result.interrupted == ["Skills"]
-    assert await page.locator("#s").input_value() == "Pyt"
+    assert await page.locator("#s").input_value() == ("Pyt" if pace else "Python, SQL")
     assert await page.locator("#k").input_value() == ""
     assert await page.evaluate("[window.pressed, keys, stray, ads.checked]") == [None, 0, 0, False]
 
@@ -1249,3 +1257,24 @@ async def test_a_field_the_page_draws_again_is_typed_once_and_counted_once(
     assert await page.evaluate("typed") == (10 if pace else 1)
     assert await page.locator("#k").input_value() == "Yes"
 
+
+
+async def test_at_once_a_notice_that_takes_the_focus_and_goes_changes_nothing(page, monkeypatch):
+    """The whole text is in the field and nothing stands in front of it: the run goes on."""
+    monkeypatch.setattr(settings, "INPUT_PACE", 0)
+    layer = (LAYER % "setTimeout(() => layer.remove(), 100);").replace("++n !== 3", "++n !== 1")
+    await content(page, REWRITES.replace("replace(/Q/g,'')", "valueOf()") + SEND + layer)
+    result = await run(page, TYPE_BOTH)
+    assert result.interrupted == []
+    assert await page.locator("#s").input_value() == "Python, SQL"
+    assert await page.locator("#k").input_value() == "Yes"
+    assert await page.evaluate("[window.pressed, keys, stray, ads.checked]") == [None, 0, 0, False]
+
+
+async def test_a_field_that_passes_the_focus_on_by_itself_is_no_interruption(page, monkeypatch):
+    monkeypatch.setattr(settings, "INPUT_PACE", 0)
+    await content(page, '<label>Skills<input id="s" oninput="k.focus()"></label>'
+                  '<label>Known<input id="k"></label>' + SEND)
+    result = await run(page, TYPE_BOTH)
+    assert result.interrupted == [] and len(result.typed) == 2
+    assert await page.locator("#s").input_value() == "Python, SQL"

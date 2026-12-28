@@ -25,6 +25,7 @@ from .snapshot import StalePage
 logger = logging.getLogger(__name__)
 
 MAX_NEW_ACCOUNTS_PER_DAY = 10
+ATTEMPTED = "attempted"  # the sign-up button was pressed; what the site did is not known yet
 _SIGNIN = (
     r"connexion|se connecter|me connecter|s['’]identifier|sign in|log in|login|anmelden|einloggen"
 )
@@ -418,10 +419,7 @@ def google_host(url: str) -> bool:
 
 
 async def _google_session(page: Page, email: str) -> bool:
-    return bool(email.strip()) and any(
-        cookie.get("name") == "SID" and cookie.get("value")
-        for cookie in await page.context.cookies("https://mail.google.com")
-    )
+    return bool(email.strip()) and await mailbox.google_session(page.context)
 
 
 async def account_page(
@@ -772,6 +770,9 @@ class AccountFlow:
     # False for a job JobPilot picked itself, when the owner did not allow accepting terms:
     # a new account accepts the terms of its site, whichever way it is opened.
     new_accounts: bool = True
+    # The hosts this application opened, kept up to date by the runner. With the account site
+    # they tell which application system it uses, for the mail and the link in it.
+    hosts: Any = field(default=(), repr=False)
     key: str = field(default="", init=False)
     login_url: str = field(default="", init=False)
     mode: str = field(default="", init=False)
@@ -862,7 +863,9 @@ class AccountFlow:
         )
 
     async def _choose_mode(self) -> None:
-        self.known = bool(await self.registry.find_account(self.key))
+        row = await self.registry.find_account(self.key)
+        # A sign-up whose outcome nobody saw proves no account: the site says if one exists.
+        self.known = bool(row) and getattr(row, "status", "") != ATTEMPTED
         self.mode = "signin" if self.known else "signup"
 
     async def _recorded_method(self, page: Page) -> str | None:
@@ -939,6 +942,12 @@ class AccountFlow:
             submits and _SIGNIN_ONLY.fullmatch(label) for _, label, submits in controls
         ):
             raise AccountHandoff("No sign-up control is available")
+        if self.mode == "signin" and signup and (self.known or not self.new_accounts):
+            # The page offers a new account only. The password typed here would open a second
+            # account beside the one on record, or one that this job may not open.
+            raise AccountHandoff(
+                "The page offers only a new account, and JobPilot has one on record there. "
+                "Sign in in the open tab")
         return False
 
     async def detect(self, page: Page) -> AccountPage | None:
@@ -1075,6 +1084,11 @@ class AccountFlow:
             await self._choose_mode()
         elif site_host(page.url) != site_host(self.login_url):
             raise AccountHandoff("The account site changed")
+        if not (self.known or self.new_accounts):
+            # Signing in to the account on record accepts nothing new; a new account would.
+            raise AccountHandoff(
+                "JobPilot opens no new account for a job it picked itself. "
+                "Complete sign-in in the open tab")
         if self.failed:
             raise AccountHandoff("Account sign-in failed")
         await self._cap()
@@ -1089,6 +1103,7 @@ class AccountFlow:
                         site_host=site_host(self.login_url),
                         company=self.company,
                         email=self.email,
+                        hosts=tuple(self.hosts),
                     )
                 except mailbox.SignInNeeded as exc:
                     raise AccountHandoff(f"The confirmation e-mail was not read. {exc}") from None
@@ -1108,7 +1123,8 @@ class AccountFlow:
                 elif verification.link:
                     try:
                         await mailbox.follow_link(
-                            page.context, verification.link, site_host(self.login_url))
+                            page.context, verification.link, site_host(self.login_url),
+                            tuple(self.hosts))
                     except mailbox.LinkLeft as exc:
                         raise AccountHandoff(
                             "JobPilot opened the link in the confirmation e-mail and stopped "
@@ -1140,8 +1156,19 @@ class AccountFlow:
             for s in labels
         ):
             return
+        if any(_SIGNUP_ONLY.fullmatch(s) for s in labels) and (
+            not self.new_accounts or self.known and self.mode == "signin"
+        ):
+            # Whatever the page looked like: this button opens an account.
+            raise AccountHandoff(
+                "JobPilot opens no second account beside the one on record there. "
+                "Sign in in the open tab" if self.new_accounts else
+                "JobPilot opens no new account for a job it picked itself. "
+                "Complete sign-in in the open tab")
         await self._cap()
         self.before_text = self.clean(await _page_text(page))
         self.pending = self.attempted = True
         if self.mode == "signup" and self.signup_since is None:
             self.signup_since = datetime.now(UTC)
+            # Before the press: a run that ends here still counts in today's new accounts.
+            await self.record(ATTEMPTED)

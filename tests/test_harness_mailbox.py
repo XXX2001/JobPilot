@@ -7,6 +7,7 @@ from email.utils import format_datetime
 from pathlib import Path
 from time import monotonic
 from unittest.mock import patch
+from urllib.parse import urlsplit
 from xml.sax.saxutils import escape, quoteattr
 
 import pytest
@@ -170,9 +171,29 @@ def test_pick_link(links, host, expected):
 )
 def test_pick_link_accepts_known_ats_domains(domain):
     link = f"https://mail.{domain}/verify/account"
-    assert pick_link([link], "jobs.acme.com", sender_domain=f"mail.{domain}") == link
-    assert pick_link([link], "jobs.acme.com", sender_domain="unrelated.example") is None
+    used = [f"acme.{domain}"]  # this application opened a page of that system
+    assert pick_link([link], "jobs.acme.com", sender_domain=f"mail.{domain}", hosts=used) == link
+    assert pick_link([link], "jobs.acme.com", sender_domain="unrelated.example",
+                     hosts=used) is None
     assert pick_link([f"https://{domain}.evil.example/verify"], "jobs.acme.com") is None
+    # A system that this application does not use is a stranger, whoever sent the mail.
+    assert pick_link([link], "jobs.acme.com", sender_domain=f"mail.{domain}") is None
+    assert pick_link([link], "jobs.acme.com", sender_domain=f"mail.{domain}",
+                     hosts=["acme.example-ats.com"]) is None
+
+
+@pytest.mark.parametrize("sender, link", [
+    ("myworkday.com", "https://acme.wd3.myworkdayjobs.com/verify/account"),
+    ("mail.myworkdayjobs.com", "https://acme.myworkdaysite.com/verify/account"),
+    ("successfactors.com", "https://career5.sapsf.eu/verify?company=acme"),
+    ("sapsf.com", "https://career5.successfactors.eu/verify?company=acme"),
+    ("personio.de", "https://acme.jobs.personio.com/verify"),
+])
+def test_a_link_on_another_domain_of_the_senders_own_system_is_used(sender, link):
+    used = [urlsplit(link).hostname]
+    assert pick_link([link], "jobs.acme.com", sender_domain=sender, hosts=used) == link
+    # Another system than the sender's stays refused, also when the application uses it.
+    assert pick_link([link], "jobs.acme.com", sender_domain="greenhouse.io", hosts=used) is None
 
 
 def test_mail_and_typing_use_one_list_of_application_systems():
@@ -186,17 +207,29 @@ def test_mail_and_typing_use_one_list_of_application_systems():
                                     "personio.com", "sapsf.eu", "myworkdaysite.com"])
 def test_the_systems_that_mail_lacked_are_bound_to_their_sender(domain):
     link = f"https://acme.{domain}/verify/account"
-    assert pick_link([link], "jobs.acme.com", sender_domain=f"mail.{domain}") == link
-    assert pick_link([link], "jobs.acme.com", sender_domain="unrelated.example") is None
+    used = [f"acme.{domain}"]
+    assert pick_link([link], "jobs.acme.com", sender_domain=f"mail.{domain}", hosts=used) == link
+    assert pick_link([link], "jobs.acme.com", sender_domain="unrelated.example",
+                     hosts=used) is None
     assert pick_link([link], f"other.{domain}", sender_domain="unrelated.example") is None
 
 
 @pytest.mark.parametrize("sender", ["no-reply@personio.de", "hr@bamboohr.com", "x@ashbyhq.com"])
-def test_one_list_lets_mail_of_these_systems_be_opened_when_it_names_the_company(sender):
-    """Wanted: an employer's own site may run on one of them. Before, only 13 systems counted."""
+def test_a_mail_is_opened_only_from_the_site_or_the_system_this_application_uses(sender):
+    """A mail that names the company opens nothing by that: any sender can write a name."""
     since = datetime(2026, 11, 15, 10, tzinfo=UTC)
     entry = feed_entry(title="Acme: confirm your address", email=sender)
+    domain = sender.rsplit("@", 1)[1]
     [message] = _matching_messages(entry, since, "jobs.acme.com", "Acme")
+    assert not message.known  # another application system is a stranger
+    [message] = _matching_messages(entry, since, "jobs.acme.com", "Acme",
+                                   hosts=["www.acme.com", "jobs.lever.co"])
+    assert not message.known
+    # The application opened a page of this system: its mail may be opened.
+    [message] = _matching_messages(entry, since, "jobs.acme.com", "Acme",
+                                   hosts=[f"acme.{domain}"])
+    assert message.known
+    [message] = _matching_messages(entry, since, f"acme.{domain}", "Acme")
     assert message.known
     # A mail that does not name the company is not even looked at.
     assert _matching_messages(feed_entry(title="Confirm", email=sender), since,
@@ -316,9 +349,19 @@ async def test_wait_matches_domain_or_company_case_insensitively(mailbox, source
               "name": ""}
     fields[source] = "sender@MAIL.ACME.COM" if source == "email" else "Verification for aCmE"
     mailbox[2][FEED] = ("application/atom+xml", feed_entry(**fields))
-    result = await poll(mailbox)
+    result = await poll(mailbox, hosts=["boards.greenhouse.io"])
     assert result is not None and result.code == "004321"
     assert mailbox[3] == [*FEEDS, MESSAGE]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("hosts", [(), ("jobs.lever.co",), ("www.acme.com",)])
+async def test_mail_of_a_system_this_application_does_not_use_is_never_opened(mailbox, hosts):
+    """It names the company, and its sender is a known application system: not enough."""
+    mailbox[2][FEED] = ("application/atom+xml", feed_entry(
+        title="Verification for Acme", email="no-reply@us.greenhouse-mail.greenhouse.io"))
+    assert await poll(mailbox, timeout_s=0.6, hosts=hosts) is None
+    assert MESSAGE not in mailbox[3]
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -537,7 +580,7 @@ async def test_a_mail_that_only_names_the_company_is_never_opened(mailbox, feed,
 
 
 @pytest.mark.asyncio(loop_scope="module")
-@pytest.mark.parametrize("email", ["noreply@acme.com", "mailer@relay.example"])
+@pytest.mark.parametrize("email", ["noreply@acme.com", "talent@mail.acme.com"])
 @pytest.mark.parametrize("fields,expected", [
     ({"title": "Acme", "summary": "Your verification code is 482913"}, "482913"),
     ({"title": "Acme: 482 913 is your verification code"}, "482913"),
@@ -549,6 +592,19 @@ async def test_a_code_or_link_in_the_feed_opens_no_mail(mailbox, email, fields, 
     result = await poll(mailbox)
     assert (result.code or result.link) == expected
     assert mailbox[3] == FEEDS
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("fields", [
+    {"title": "Acme", "summary": "Your verification code is 482913"},
+    {"title": "Acme", "summary": "Please confirm at https://acme.com/verify?t=1 to go on"},
+])
+async def test_a_code_or_link_of_a_sender_that_only_names_the_company_is_not_used(
+        mailbox, fields):
+    """Anybody can write the company's name: such a mail is not opened, and not believed."""
+    mailbox[2][FEED] = ("application/atom+xml", feed_entry(email="mailer@relay.example", **fields))
+    assert await poll(mailbox, timeout_s=1.0) is None
+    assert MESSAGE not in mailbox[3]
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -823,7 +879,7 @@ async def test_wait_passes_sender_domain_to_link_filter(mailbox, email):
     mailbox[2][FEED] = ("application/atom+xml", feed_entry(email=email))
     link = "https://acme.teamtailor.com/verify"
     mailbox[2][MESSAGE] = ("text/html", f'<a href="{link}">Verify account</a>')
-    result = await poll(mailbox, timeout_s=1.5)
+    result = await poll(mailbox, timeout_s=1.5, hosts=["acme.teamtailor.com"])
     if email.endswith("teamtailor.com"):
         assert result is not None and result.link == link
     else:
@@ -1003,8 +1059,18 @@ async def redirecting():
             "/out": f"http://{OUTSIDE}:{port}/done",
             "/later": f"http://{SITE}:{port}/out",  # the second hop leaves
         }.get(path)
+        opened = {
+            "/window-out": f"window.open('http://{OUTSIDE}:{port}/done')",
+            "/window-system": f"window.open('http://{SYSTEM}:{port}/done')",
+            "/window-same": f"window.open('http://www.{SITE}:{port}/done')",
+            "/window-blank": "window.open('about:blank')",
+            "/window-nested": f"window.open('http://www.{SITE}:{port}/window-out')",
+            "/window-late": f"setTimeout(() => window.open('http://{OUTSIDE}:{port}/done'), 150)",
+        }.get(path)
         body = (f"<script>location.replace('http://{OUTSIDE}:{port}/done')</script>"
-                if path == "/script" else "<p>Account activated</p>")
+                if path == "/script" else
+                f"<p>Account activated</p><script>{opened}</script>" if opened else
+                "<p>Account activated</p>")
         writer.write((
             f"HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\n" if target else
             f"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {len(body)}\r\n"
@@ -1033,8 +1099,40 @@ async def redirecting():
 ])
 async def test_a_link_that_stays_on_the_site_or_its_system_is_followed(redirecting, path, hosts):
     context, hits, site = redirecting
-    await follow_link(context, site + path, SITE)
+    await follow_link(context, site + path, SITE, [SYSTEM])
     assert [host for host, _ in hits] == hosts
+    assert len(context.pages) == 1
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("used", [(), ("boards.greenhouse.io",)])
+async def test_a_link_that_leads_to_a_system_this_application_does_not_use_is_stopped(
+        redirecting, used):
+    context, hits, site = redirecting
+    with pytest.raises(LinkLeft, match=SYSTEM):
+        await follow_link(context, site + "/system", SITE, used)
+    assert hits == [(SITE, "/system")] and len(context.pages) == 1
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("path, left", [
+    ("/window-out", OUTSIDE), ("/window-system", SYSTEM), ("/window-blank", "another window"),
+    ("/window-late", OUTSIDE), ("/window-nested", OUTSIDE),
+])
+async def test_a_window_that_the_page_opens_elsewhere_is_closed_and_goes_to_the_owner(
+        redirecting, path, left):
+    context, hits, site = redirecting
+    with pytest.raises(LinkLeft, match=left):
+        await follow_link(context, site + path, SITE)
+    await asyncio.sleep(0.2)
+    assert len(context.pages) == 1  # the tab and the window it opened are both closed
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_window_on_the_site_is_closed_and_the_link_counts(redirecting):
+    context, hits, site = redirecting
+    await follow_link(context, site + "/window-same", SITE)
+    assert [path for _, path in hits] == ["/window-same", "/done"]
     assert len(context.pages) == 1
 
 
@@ -1063,7 +1161,12 @@ async def test_a_page_that_sends_the_tab_elsewhere_by_script_reaches_nothing(red
 
 def test_only_the_site_and_known_systems_count_as_the_site():
     assert _on_site("https://login.example.com/x", SITE)
-    assert _on_site(f"https://{SYSTEM}/x", SITE)
+    # An application system counts only when this application uses it.
+    assert not _on_site(f"https://{SYSTEM}/x", SITE)
+    assert _on_site(f"https://{SYSTEM}/x", SITE, [SYSTEM])
+    assert _on_site("https://acme.myworkday.com/x", SITE, [SYSTEM])  # the same system
+    assert not _on_site("https://boards.greenhouse.io/x", SITE, [SYSTEM])
+    assert _on_site("https://other.myworkdayjobs.com/x", SYSTEM)
     assert not _on_site("https://example.com.evil.net/x", SITE)
     assert not _on_site("ftp://careers.example.com/x", SITE)
     assert not _on_site("about:blank", SITE)

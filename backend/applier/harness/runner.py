@@ -56,8 +56,9 @@ from .agent import (
     markers,
     profile_slots,
     run_harness,
+    saved_question,
 )
-from .decide import DecisionError, SystemOneClient, classify_page
+from .decide import DecisionError, SystemOneClient
 from .execute import act
 from .form_config import form_models, load_form_config
 from .form_model import ModelChain
@@ -416,16 +417,7 @@ async def _submit(
         check = await verify_page(page, before_url=snap["url"], before_text=before_text)
         if check.outcome == "confirmed":
             return RESULT_CONFIRMED, check.evidence
-        if chain is not None:  # The page goes only to the models the owner chose.
-            return RESULT_NEEDS_VERIFICATION, check.evidence
-        after = await observe(page)
-        client = _DecisionClient()
-        try:
-            kind, probability = await classify_page(client, clean(after["text"]))
-        finally:
-            await client.aclose()
-        if kind == "application_received" and probability >= 0.8:
-            return RESULT_CONFIRMED, "application_received in destination frame text"
+        # Only what code reads on the page confirms a send; no model's judgement does.
         return RESULT_NEEDS_VERIFICATION, check.evidence
     except Exception as exc:
         return RESULT_NEEDS_VERIFICATION, f"Submission interrupted: {exc}"[:300]
@@ -467,13 +459,17 @@ async def _left_to_owner(
     result.page_signature = read.signature
     if hidden := list(dict.fromkeys([*result.unlisted, *read.unlisted])):
         reasons.append("check what the page filled in: " + ", ".join(hidden)[:300])
+    # Words in a picture are words that nobody read: code cannot say what they ask.
+    if pictures := list(dict.fromkeys([*result.pictures, *read.pictures])):
+        reasons.append(
+            "a picture on the page has no text description, read it: " + ", ".join(pictures)[:300])
     # Also what an earlier step said.
     boxes = [*result.accepted_terms, *result.left_unticked]
     texts = [*result.step_words, *read.words]
     if kept := kept_by_the_site(texts, files, profile=bool(site and state.site_profile)):
         reasons.append("the site sends a document or profile it holds: " + "; ".join(kept)[:300])
     if other := contradicts(
-        read.words, [(a["question"], a["value"]) for a in result.answers_used], facts
+        read.words, [(a["question"], a["value"]) for a in result.answers_used], facts, read.rows
     ):
         reasons.append("the page shows another answer: " + "; ".join(other)[:300])
     accepted = accepted_by_sending(texts, boxes)
@@ -928,11 +924,14 @@ async def _harness_apply(
         # Only a form model names the fact behind each answer.
         unattended = unattended and auto.on and bool(models)
         # A new account accepts the terms of its site; without that permission the owner signs in.
+        # Signing in to an account on record accepts nothing, so the password is always there.
         new_accounts = not picked or auto.accept_terms
-        password = await accounts.job_site_password() if new_accounts else None
+        password = await accounts.job_site_password()
+        if host := urlsplit(apply_url).hostname:
+            reached.add(host)
         account_flow = AccountFlow(
             password=password, email=applicant.email, company=company,
-            registry=accounts, mailbox=mailbox, new_accounts=new_accounts,
+            registry=accounts, mailbox=mailbox, new_accounts=new_accounts, hosts=reached,
         )
         chain = ModelChain(models, max_calls=settings.FORM_MODEL_CALLS,
                            clean=account_flow.clean) if models else None
@@ -1036,7 +1035,7 @@ async def _harness_apply(
 
         async def notify(kind, message):
             from backend.api.ws import manager
-            from backend.api.ws_models import CaptchaDetected, LoginRequired
+            from backend.api.ws_models import CaptchaDetected, LoginRequired, Status
             from backend.monitor.notify import notify_text
 
             if kind == "captcha":
@@ -1048,6 +1047,9 @@ async def _harness_apply(
                 message = account_flow.clean(message)
                 if kind == "captcha":
                     frame = CaptchaDetected(site=site, job_id=job_id, message=message)
+                elif kind != "login":
+                    # "Press Next yourself" is no sign-in: the screen shows the sentence itself.
+                    frame = Status(message=message)
                 else:
                     frame = LoginRequired(
                         site=site,
@@ -1258,8 +1260,9 @@ async def _harness_apply(
         if result is not None and job_id is not None:
             try:
                 async with AsyncSessionLocal() as db:
-                    await answers.save_open(db, job_id, [q for q in result.open_questions
-                                                        if not q.get('settled')])
+                    await answers.save_open(db, job_id, [
+                        {**q, 'question': saved_question(q)}
+                        for q in result.open_questions if not q.get('settled')])
             except Exception as exc:
                 logger.warning('Could not save open questions: %s', type(exc).__name__)
         if client is not None:

@@ -31,6 +31,7 @@ from backend.models import (
     PrepareRequest,
     SearchSettings,
 )
+from backend.utils.time import naive_utc_now
 
 #: Application event: autopilot pressed the button that sends.
 PRESSED = "autopilot_pressed"
@@ -170,6 +171,9 @@ async def before_click(
         state = await load(db)
         if not state.on:
             return "autopilot was paused or switched off"
+        # A form that started in the active hours can be ready after them.
+        if opens_at(state, naive_utc_now()) is not None:
+            return "the active hours are over"
         if row.auto_picked and row.job_match_id not in await _wanted(db):
             return "this job is not in \"Apply first\" any more"
         if accepted and not state.accept_terms:

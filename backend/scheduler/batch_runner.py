@@ -1,7 +1,8 @@
-"""On-demand batch runner — orchestrates job scraping and CV pre-generation.
+"""On-demand batch runner — searches the custom sites and pre-generates CVs.
 
-The batch is triggered manually via POST /api/queue/refresh. There is no
-automatic scheduling; users decide when to search for new jobs.
+The batch is triggered manually via POST /api/queue/refresh. The job boards are not
+searched here: the same request tops up the paced search plan (``backend/scraping/plan.py``),
+which the scheduler works through.
 """
 
 from __future__ import annotations
@@ -54,6 +55,7 @@ class StoredMatch(NamedTuple):
 
     match_id: int
     job: JobDetails  # job.id is the persisted Job.id
+    created: bool = False  # the match is new; False for one that was already in the queue
 
 try:
     from backend.api.ws import broadcast_job_assessment, broadcast_status  # type: ignore
@@ -105,7 +107,9 @@ class BatchRunner:
         cv_pipeline: Any,  # CVPipeline
         db_factory: Callable[[], AsyncSession],
         fit_engine: FitEngine | None = None,
+        plan: Any = None,  # PacedSearch: only for the closing status text
     ) -> None:
+        self._plan = plan
         self._scraper = scraper
         self._matcher = matcher
         self._cv_pipeline = cv_pipeline
@@ -208,7 +212,9 @@ class BatchRunner:
             max_age_days=max_age_days,
         )
         logger.info("Scraped %d raw jobs", len(raw_jobs))
-        await self._broadcast_and_track(f"Found {len(raw_jobs)} raw jobs — ranking…", progress=0.35)
+        await self._broadcast_and_track(
+            f"Found {len(raw_jobs)} jobs on the custom sites — ranking…", progress=0.35
+        )
 
         # ── Step 2: Match & rank ─────────────────────────────────────────
         matcher = self._matcher or await load_matcher(db)
@@ -413,10 +419,24 @@ class BatchRunner:
             logger.warning("No base CV path configured — skipping CV pre-generation")
 
         # ── Step 5: Notify dashboard ─────────────────────────────────────
-        # Report persisted artifacts, not selected matches (W03).
-        summary = f"{done + len(kept)} ready for review"
+        # Say what was found and what is new, then the CVs: a run that stored matches and
+        # produced no CV used to end on "0 ready for review".
+        new = sum(1 for sm in stored if sm.created)
+        ready = done + len(kept)  # persisted artifacts, not selected matches (W03)
+        summary = (
+            f"Custom sites: {len(raw_jobs)} job{'s' * (len(raw_jobs) != 1)} found, "
+            f"{new} new match{'es' * (new != 1)}, {len(stored) - new} already in the queue, "
+            f"{ready} CV{'s' * (ready != 1)} ready"
+        )
         if failed:
-            summary += f", {failed} failed"
+            summary += f", {failed} CV{'s' * (failed != 1)} failed"
+        summary += "."
+        if self._plan is not None:
+            try:
+                text = (await self._plan.status()).text
+                summary += " " + text[:1].upper() + text[1:]
+            except Exception as exc:  # noqa: BLE001 - the run itself succeeded
+                logger.warning("Search plan status unavailable: %s", type(exc).__name__)
         await self._broadcast_and_track(summary, progress=1.0)
         logger.info("Batch complete — %d ready, %d failed of %d selected", done, failed, len(top_ids))
 
@@ -582,6 +602,7 @@ class BatchRunner:
                 )
             ).scalar_one_or_none()
 
+            created = existing_match is None
             if existing_match is not None:
                 # Update score if it improved
                 if score > existing_match.score:
@@ -613,7 +634,9 @@ class BatchRunner:
             if match_id in seen:
                 continue
             seen.add(match_id)
-            stored.append(StoredMatch(match_id, jd.model_copy(update={"id": job_row.id})))
+            stored.append(
+                StoredMatch(match_id, jd.model_copy(update={"id": job_row.id}), created)
+            )
 
         await db.commit()
         return stored

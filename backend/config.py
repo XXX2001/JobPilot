@@ -110,8 +110,26 @@ class Settings(BaseSettings):
     # Per-provider keys (used when the generic *_API_KEY is empty)
     OPENAI_API_KEY: SecretStr = SecretStr("")
     ANTHROPIC_API_KEY: SecretStr = SecretStr("")
-    # Feature flag: enable Tier 1 Scrapling fetcher (HTTP + single LLM call)
+    # The paced, signed-out search of the job boards (backend/scraping/plan.py). Off: the
+    # boards are not searched at all; a browser agent keeps no request budget.
     SCRAPLING_ENABLED: bool = True
+    # ── Pace of signed-out requests to one job site (backend/scraping/budget.py) ─────
+    # Search pages and posting pages of a site share these limits. The wait between two
+    # requests to the same site is drawn between the two values, in seconds.
+    # Measured on LinkedIn (2026-12-28): about 6 signed-out requests in 15 minutes were
+    # refused, and the refusal lasted more than 40 minutes, without a Retry-After header.
+    BOARD_GAP_SECONDS: Annotated[tuple[int, int], NoDecode] = (480, 720)
+    BOARD_DAILY_REQUESTS: int = 120  # per site and day
+    # After a refusal (HTTP 429 or 403, a sign-in wall, a check page) without Retry-After:
+    # the site is left alone this long, doubled at each refusal in a row, up to the maximum.
+    BOARD_BACKOFF_SECONDS: int = 7200
+    BOARD_BACKOFF_MAX_SECONDS: int = 86400
+    SEARCH_TICK_SECONDS: int = 30
+    # Descriptions read from posting pages per day, best title rank first. Reading also
+    # stops while three times the daily application limit of described jobs wait.
+    ENRICH_DAILY_MAX: int = 50
+    # Start the search plan again this many hours after it finished; 0 = only on request.
+    SEARCH_REPEAT_HOURS: float = 0
     # Feature flag: enable Tier 1 Playwright direct filler (mirrors SCRAPLING_ENABLED)
     APPLY_TIER1_ENABLED: bool = True
     # Tier 2 (browser agent) caps per agent run. Past either one the run fails
@@ -166,19 +184,20 @@ class Settings(BaseSettings):
             return sites
         return value
 
-    @field_validator("SAME_HOST_GAP_SECONDS", mode="before")
+    @field_validator("SAME_HOST_GAP_SECONDS", "BOARD_GAP_SECONDS", mode="before")
     @classmethod
-    def parse_same_host_gap(cls, value):
+    def parse_same_host_gap(cls, value, info):
         if isinstance(value, str):
-            return value.split(",") if value.strip() else (480, 720)
+            default = cls.model_fields[info.field_name].default
+            return value.split(",") if value.strip() else default
         return value
 
-    @field_validator("SAME_HOST_GAP_SECONDS")
+    @field_validator("SAME_HOST_GAP_SECONDS", "BOARD_GAP_SECONDS")
     @classmethod
-    def validate_same_host_gap(cls, value):
+    def validate_same_host_gap(cls, value, info):
         low, high = value
         if not 0 <= low <= high:
-            raise ValueError("SAME_HOST_GAP_SECONDS requires 0 <= low <= high")
+            raise ValueError(f"{info.field_name} requires 0 <= low <= high")
         return value
 
     def is_configured(self, field_name: str) -> bool:

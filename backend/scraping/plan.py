@@ -1,0 +1,727 @@
+"""The paced search of the job boards.
+
+The searches (keyword x place x page, per board) are a queue in the table ``search_plan``.
+A scheduler tick sends at most one request per site, and only when the site's request budget
+(``backend/scraping/budget.py``) allows one: either the search that has waited longest, or
+the posting page of the best-ranked match that has no description yet. Both kinds share the
+budget and take turns. What was fetched and when is kept, so a restart or a refusal loses
+nothing and every keyword and every place gets its turn.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING
+
+from sqlalchemy import func, select
+
+from backend.api.ws_models import Status
+from backend.config import settings
+from backend.database import AsyncSessionLocal
+from backend.defaults import DAILY_LIMIT
+from backend.matching.matcher import load_matcher
+from backend.matching.prescore import title_fails
+from backend.matching.scorer import PROVISIONAL_MIN_CHARS
+from backend.models.job import HostBudget, Job, JobMatch, JobSource, SearchPlanItem
+from backend.models.schemas import RawJob
+from backend.models.user import SearchSettings
+from backend.monitor import poller
+from backend.monitor.store import (
+    ALERT_PENDING,
+    match_new,
+    raw_to_details,
+    rescore_all,
+    upsert_discovered,
+)
+from backend.scraping import boards, budget
+from backend.scraping.boards import PACED_SITES, is_paced
+from backend.scraping.details import DETAIL_ADAPTERS, posting_ref
+from backend.scraping.scrapling_fetcher import SiteBlocked
+from backend.scraping.site_prompts import SITE_CONFIGS
+from backend.security.sanitizer import sanitize_url
+from backend.utils.time import naive_utc_now
+
+if TYPE_CHECKING:
+    from backend.scraping.scrapling_fetcher import ScraplingFetcher
+    from backend.scraping.source_health import Outcome, SourceHealthTracker
+
+logger = logging.getLogger(__name__)
+
+MAX_PAGES = 5  # cap on a source's ``config.max_pages``
+MAX_ITEM_FAILS = 3  # then a search that keeps failing waits for the next cycle
+ENRICH_TRIES = 2  # per match
+ENRICH_RETRY_AFTER = timedelta(hours=6)
+CANDIDATE_LIMIT = 2000
+MAX_ERROR_CHARS = 300
+
+
+@dataclass
+class PlanStatus:
+    """Where the plan stands, for the status route and the status texts."""
+
+    waiting: int = 0  # searches that wait
+    total: int = 0  # searches of the plan (first pages)
+    done: int = 0  # fetched and read since they were last asked for
+    failed: int = 0  # given up for this cycle: no answer three times, or a page not read
+    found: int = 0  # jobs on those pages
+    new: int = 0  # new matches from those pages
+    to_read: int = 0  # matches whose description can still be read
+    read_today: int = 0  # posting pages asked for today, read or not
+    next_at: datetime | None = None  # naive UTC: the earliest next request
+    text: str = ""
+
+
+def _local(when: datetime) -> str:
+    """A stored naive-UTC time in the computer's time zone, for a status text."""
+    local = when.replace(tzinfo=timezone.utc).astimezone()
+    today = datetime.now().astimezone().date()
+    return local.strftime("%H:%M" if local.date() == today else "%d %b %H:%M")
+
+
+def _keywords(row: SearchSettings | None) -> list[str]:
+    from backend.scheduler.batch_runner import _extract_json_list  # noqa: PLC0415 - cycle
+
+    raw = _extract_json_list(row.keywords, "include") if row is not None else []
+    return list(dict.fromkeys(" ".join(str(k).split()) for k in raw if str(k).strip()))
+
+
+def _locations(row: SearchSettings | None) -> list[str]:
+    from backend.scheduler.batch_runner import _extract_json_list  # noqa: PLC0415 - cycle
+
+    raw = _extract_json_list(row.locations, "items") if row is not None else []
+    places = list(dict.fromkeys(" ".join(str(p).split()) for p in raw if str(p).strip()))
+    return places or [""]
+
+
+def _country(source: JobSource, location: str) -> tuple[str, bool]:
+    """(country code for the search address, whether it says where the jobs are)."""
+    from backend.scraping.orchestrator import LOCATION_TO_COUNTRY  # noqa: PLC0415 - cycle
+
+    configured = str((source.config or {}).get("country", "") or "").strip().lower()
+    if len(configured) == 2 and configured.isalpha():
+        return configured, True
+    key = location.strip().lower()
+    if key in LOCATION_TO_COUNTRY:
+        return LOCATION_TO_COUNTRY[key], True
+    codes = SITE_CONFIGS.get(source.name, {}).get("country_codes") or [""]
+    return codes[0], False
+
+
+class PacedSearch:
+    """Owns the plan: tops it up, spends the budget tick by tick, and says where it stands."""
+
+    def __init__(
+        self,
+        fetcher: "ScraplingFetcher",
+        health: "SourceHealthTracker | None" = None,
+    ) -> None:
+        self.fetcher = fetcher
+        self.health = health
+        self.last_status: Status | None = None
+        self._running = False
+
+    # ── The plan ──────────────────────────────────────────────────────────
+
+    def search_url(self, source: JobSource, item: SearchPlanItem, max_age_days: int | None) -> str:
+        code, _known = _country(source, item.location)
+        return self.fetcher._build_search_url(
+            base_url=source.url or "",
+            site=source.name,
+            keywords=[item.keyword] if item.keyword else [],
+            location=item.location,
+            country_code=code,
+            max_age_days=max_age_days,
+            page=item.page,
+        )
+
+    async def top_up(self) -> PlanStatus:
+        """Start the plan, or add what is missing to a plan that is under way.
+
+        Every keyword x place of the search settings gets a search on each enabled board.
+        Searches of keywords, places or boards that are no longer wanted are removed. While
+        searches still wait, the ones already fetched are not asked for again: a second
+        request during a cycle adds no request to a site. Sends nothing itself.
+        """
+        now = naive_utc_now()
+        # One at a time: two refreshes at once must not both insert the same search.
+        async with poller._write_lock(), AsyncSessionLocal() as db:
+            row = (await db.scalars(select(SearchSettings).limit(1))).first()
+            sources = [
+                s
+                for s in (await db.scalars(select(JobSource).where(JobSource.enabled))).all()
+                if is_paced(s)
+            ]
+            wanted = [
+                (source.id, keyword, place)
+                for keyword in _keywords(row)
+                for place in _locations(row)
+                for source in sources
+            ]
+            wanted_keys = set(wanted)
+            items = list((await db.scalars(select(SearchPlanItem))).all())
+            known = {(i.source_id, i.keyword, i.location): i for i in items if i.page == 1}
+            under_way: set[int] = set()  # boards with searches that still wait
+            for item in items:
+                if (item.source_id, item.keyword, item.location) not in wanted_keys:
+                    await db.delete(item)
+                elif item.pending:
+                    under_way.add(item.source_id)
+            for key in wanted:
+                item = known.get(key)
+                if item is None:
+                    db.add(SearchPlanItem(
+                        source_id=key[0], keyword=key[1], location=key[2], page=1,
+                        pending=True, requested_at=now,
+                    ))
+                elif key[0] not in under_way:
+                    item.pending, item.requested_at, item.fail_count = True, now, 0
+            await db.commit()
+        status = await self.status()
+        self.last_status = Status(message=status.text, progress=_progress(status))
+        return status
+
+    async def _repeat_if_due(self) -> None:
+        hours = float(settings.SEARCH_REPEAT_HOURS or 0)
+        if hours <= 0:
+            return
+        async with AsyncSessionLocal() as db:
+            rows = (
+                await db.execute(
+                    select(SearchPlanItem.pending, SearchPlanItem.last_fetched_at, JobSource)
+                    .join(JobSource, JobSource.id == SearchPlanItem.source_id)
+                    .where(JobSource.enabled)
+                )
+            ).all()
+        # A search of a board that is switched off waits for nothing.
+        rows = [(pending, fetched) for pending, fetched, source in rows if is_paced(source)]
+        waiting = any(pending for pending, _fetched in rows)
+        last = max((fetched for _pending, fetched in rows if fetched is not None), default=None)
+        if not waiting and last is not None and naive_utc_now() - last >= timedelta(hours=hours):
+            logger.info("Search plan: starting again, %.1f h after the last search", hours)
+            await self.top_up()
+
+    # ── One tick ──────────────────────────────────────────────────────────
+
+    async def tick(self) -> None:
+        """Send at most one request per site, when its budget allows one. Never raises."""
+        if self._running:
+            return
+        self._running = True
+        try:
+            await self._repeat_if_due()
+            searches = await self._next_searches()
+            budgets = {row.host: row for row in await budget.snapshot()}
+            readings: dict[str, int] = {}
+            if await budget.enriched_today() < settings.ENRICH_DAILY_MAX:
+                readings = await self._next_readings()
+            for host in sorted(set(searches) | set(readings)):
+                if await budget.waits(host) is not None:
+                    continue
+                state = budgets.get(host)
+                read = host in readings and (
+                    host not in searches or getattr(state, "last_kind", "") == "search"
+                )
+                if read and host in searches and getattr(state, "block_kind", None) == "enrich":
+                    # The site refused the last posting page: the searches go first, so
+                    # that a site that only refuses postings does not hold them back.
+                    read = False
+                try:
+                    if read:
+                        await self._read_posting(readings[host])
+                    else:
+                        await self._search(searches[host])
+                except budget.BudgetWait:
+                    continue  # another caller was first: nothing was sent
+                except Exception as exc:  # noqa: BLE001 - one site must not stop the others
+                    logger.warning("Search plan: %s failed: %s", host, type(exc).__name__)
+        except Exception as exc:  # noqa: BLE001 - the scheduler must keep ticking
+            logger.warning("Search plan: tick could not finish: %s", type(exc).__name__)
+        finally:
+            self._running = False
+
+    async def _next_searches(self) -> dict[str, int]:
+        """Per site, the search that waits and was fetched longest ago (never first).
+
+        First pages come before further pages, so that every keyword and place is reached
+        before any of them is read deeper.
+        """
+        async with AsyncSessionLocal() as db:
+            row = (await db.scalars(select(SearchSettings).limit(1))).first()
+            max_age = getattr(row, "max_job_age_days", None)
+            rows = (
+                await db.execute(
+                    select(SearchPlanItem, JobSource)
+                    .join(JobSource, JobSource.id == SearchPlanItem.source_id)
+                    .where(SearchPlanItem.pending, JobSource.enabled)
+                    .order_by(
+                        SearchPlanItem.page,
+                        SearchPlanItem.last_fetched_at.is_not(None),
+                        SearchPlanItem.last_fetched_at,
+                        SearchPlanItem.id,
+                    )
+                )
+            ).all()
+        first: dict[str, int] = {}
+        for item, source in rows:
+            if not is_paced(source):
+                continue
+            try:
+                host = budget.site_key(self.search_url(source, item, max_age))
+            except ValueError:
+                continue
+            first.setdefault(host, item.id)
+        return first
+
+    async def _search(self, item_id: int) -> None:
+        async with AsyncSessionLocal() as db:
+            item = await db.get(SearchPlanItem, item_id)
+            source = await db.get(JobSource, item.source_id) if item else None
+            row = (await db.scalars(select(SearchSettings).limit(1))).first()
+        if item is None or source is None or not item.pending:
+            return
+        max_age = getattr(row, "max_job_age_days", None)
+        url = self.search_url(source, item, max_age)
+        name = SITE_CONFIGS.get(source.name, {}).get("display_name") or source.name
+        what = f"{name}, “{item.keyword}”" + (f" in {item.location}" if item.location else "")
+        try:
+            html = await self.fetcher.fetch_page(url, site=source.name, kind="search")
+        except budget.BudgetWait:
+            raise
+        except SiteBlocked as exc:
+            # The search keeps its place in the plan, behind the others; the budget now
+            # holds the site back.
+            await self._mark(item_id, error=str(exc), keep=True)
+            self._health(source.name, "error", error=f"Blocked: {exc}")
+            await self._say(f"{what}: {exc}.")
+            return
+        except Exception as exc:  # noqa: BLE001 - no answer: tried again, behind the others
+            await self._mark(item_id, error=f"{type(exc).__name__}: {exc}", failed=True)
+            self._health(source.name, "error", error=str(exc))
+            await self._say(f"{what}: the page could not be fetched.")
+            return
+        try:
+            jobs = await self.fetcher.read_listing(html, site=source.name, url=url)
+        except Exception as exc:  # noqa: BLE001 - asking the site again would not read it
+            await self._mark(item_id, error=f"{type(exc).__name__}: {exc}")
+            self._health(source.name, "error", error=str(exc))
+            await self._say(f"{what}: the page could not be read.")
+            return
+        if not jobs and boards.has_card_reader(source.name) and (
+            boards.read_cards(source.name, html, url) is None
+        ):
+            # Neither cards nor the "no result" marker, and the model found no job either:
+            # this is a page that was not read, not a search without result.
+            error = "The page was not recognised and no job was read from it"
+            await self._mark(item_id, error=error)
+            self._health(source.name, "error", error=error)
+            await self._say(f"{what}: the page was not recognised.")
+            return
+        code, known = _country(source, item.location)
+        found, new = await store_cards(source.id, jobs, code if known else "", max_age)
+        size = boards.PAGE_SIZE.get(source.name, 10)
+        pages = max(1, min(int((source.config or {}).get("max_pages", 1) or 1), MAX_PAGES))
+        more = found >= size and new > 0 and item.page < pages
+        await self._mark(item_id, found=found, new=new, next_page=more)
+        self._health(source.name, "ok" if found else "empty", job_count=found)
+        await self._say(
+            f"{what}: {found} job{'s' * (found != 1)} found, {new} new match{'es' * (new != 1)}."
+        )
+
+    async def _mark(
+        self,
+        item_id: int,
+        *,
+        found: int | None = None,
+        new: int | None = None,
+        error: str | None = None,
+        keep: bool = False,
+        failed: bool = False,
+        next_page: bool = False,
+    ) -> None:
+        """Record one attempt. ``keep``: it still waits. ``failed``: it waits until it has
+        failed ``MAX_ITEM_FAILS`` times. Every attempt moves it behind the others."""
+        now = naive_utc_now()
+        async with AsyncSessionLocal() as db:
+            item = await db.get(SearchPlanItem, item_id)
+            if item is None:
+                return
+            item.last_fetched_at = now
+            item.last_error = error[:MAX_ERROR_CHARS] if error else None
+            if error is None:
+                item.pending, item.fail_count = False, 0
+                item.last_found, item.last_new = found, new
+            elif failed:
+                item.fail_count += 1
+                item.pending = item.fail_count < MAX_ITEM_FAILS
+            else:
+                item.pending = keep
+            if next_page:
+                following = (
+                    await db.scalars(
+                        select(SearchPlanItem).where(
+                            SearchPlanItem.source_id == item.source_id,
+                            SearchPlanItem.keyword == item.keyword,
+                            SearchPlanItem.location == item.location,
+                            SearchPlanItem.page == item.page + 1,
+                        )
+                    )
+                ).first()
+                if following is None:
+                    following = SearchPlanItem(
+                        source_id=item.source_id,
+                        keyword=item.keyword,
+                        location=item.location,
+                        page=item.page + 1,
+                    )
+                    db.add(following)
+                following.pending, following.requested_at, following.fail_count = True, now, 0
+            await db.commit()
+
+    # ── Descriptions ──────────────────────────────────────────────────────
+
+    async def _next_readings(self) -> dict[str, int]:
+        """Per site that can be asked now, the match whose description is read next: the
+        best title rank, then the newest.
+
+        Nothing is read while enough described jobs wait for the owner, and never for a
+        match whose title already breaks a criterion the owner gave.
+        """
+        async with AsyncSessionLocal() as db:
+            row = (await db.scalars(select(SearchSettings).limit(1))).first()
+            if await described_waiting(db) >= described_enough(row):
+                return {}
+            rows = (await db.execute(_reading_candidates().limit(CANDIDATE_LIMIT))).all()
+            criteria = (row.criteria if row else None) or {}
+            by_host: dict[str, list] = {}
+            for match, job, config in rows:
+                host = _reading_host(job, config, criteria)
+                if host is not None:
+                    by_host.setdefault(host, []).append((match, job))
+            best: dict[str, int] = {}
+            for host, pairs in by_host.items():
+                if await budget.waits(host) is not None:
+                    continue
+                matcher = await load_matcher(db)
+                filters = await poller._load_filters(db)
+                for match, job in pairs:
+                    match.pre_score = matcher.title_rank(raw_to_details(job), filters, criteria)
+                top = max(pairs, key=lambda pair: (pair[0].pre_score or 0.0, pair[0].id))
+                best[host] = top[0].id
+            if best:
+                async with poller._write_lock():
+                    await db.commit()  # the ranks, for the queue's order
+        return best
+
+    async def _read_posting(self, match_id: int) -> None:
+        async with AsyncSessionLocal() as db:
+            match = await db.get(JobMatch, match_id)
+            job = await db.get(Job, match.job_id) if match else None
+        if match is None or job is None:
+            return
+        url = sanitize_url(job.url or "")
+        if not url:
+            await self._save_reading(match_id, None, None)
+            return
+        text: str | None = None
+        html: str | None = None
+        try:
+            html = await self.fetcher.fetch_page(url, site=boards.site_of(url) or "", kind="enrich")
+            text = await self.fetcher.read_posting(html, boards.site_of(url))
+        except budget.BudgetWait:
+            raise
+        except SiteBlocked as exc:
+            # The site refused: the budget holds it back, and the posting was not tried.
+            logger.warning("Search plan: posting page refused: %s", exc)
+            await self._say(f"A posting page was refused: {exc}.")
+            return
+        except Exception as exc:  # noqa: BLE001 - a page that cannot be read stays title-only
+            logger.warning("Search plan: posting page not read: %s", type(exc).__name__)
+            if html is None:
+                # No answer from the site: not a try of this posting, but others go first.
+                await self._save_reading(match_id, None, None, tried=False)
+                return
+        saved = await self._save_reading(match_id, text, job.description)
+        if saved:
+            await self._say(f"Description read: {job.title[:60]}.")
+
+    async def _save_reading(
+        self, match_id: int, text: str | None, seen: str | None, *, tried: bool = True
+    ) -> bool:
+        """Count the attempt; store a description that is long enough and rescore the match.
+
+        ``tried=False``: the site gave no answer. The posting is not counted as tried, and
+        it is asked for again after the usual delay, behind the others.
+
+        The shortlist then judges the match: a ``title_only`` match that now has a text is
+        one of its candidates.
+        """
+        async with poller._write_lock(), AsyncSessionLocal() as db:
+            match = await db.get(JobMatch, match_id)
+            job = await db.get(Job, match.job_id) if match else None
+            if match is None or job is None:
+                return False
+            match.enrich_tries += 1 if tried else 0
+            match.enriched_at = naive_utc_now()
+            stored = False
+            text = (text or "").strip()
+            if (
+                len(text) >= PROVISIONAL_MIN_CHARS
+                and len(text) > len((job.description or "").strip())
+                and (job.description or "") == (seen or "")  # nobody wrote a text meanwhile
+            ):
+                job.description = text
+                matcher = await load_matcher(db)
+                filters = await poller._load_filters(db)
+                poller.rescore_match(match, job, matcher, filters)
+                stored = True
+            await db.commit()
+            return stored
+
+    # ── Status ────────────────────────────────────────────────────────────
+
+    async def status(self) -> PlanStatus:
+        """What was found, what is new, what waits and until when, in numbers and in words."""
+        now = naive_utc_now()
+        status = PlanStatus()
+        async with AsyncSessionLocal() as db:
+            row = (await db.scalars(select(SearchSettings).limit(1))).first()
+            criteria = (row.criteria if row else None) or {}
+            max_age = getattr(row, "max_job_age_days", None)
+            items = (await db.execute(
+                select(SearchPlanItem, JobSource)
+                .join(JobSource, JobSource.id == SearchPlanItem.source_id)
+                .where(JobSource.enabled)
+                .order_by(SearchPlanItem.id)
+            )).all()
+            reading_hosts: set[str] = set()
+            for _match, job, config in (
+                await db.execute(_reading_candidates().limit(CANDIDATE_LIMIT))
+            ).all():
+                host = _reading_host(job, config, criteria)
+                if host is not None:
+                    reading_hosts.add(host)
+                    status.to_read += 1
+            described = await described_waiting(db)
+            budgets = {r.host: r for r in (await db.scalars(select(HostBudget))).all()}
+        status.read_today = sum(r.day_enriched for r in budgets.values() if r.day == now.date())
+        enough = described >= described_enough(row)
+        reading = bool(status.to_read) and not enough and (
+            status.read_today < settings.ENRICH_DAILY_MAX
+        )
+
+        def hold(host: str) -> tuple[datetime | None, str]:
+            """(until when the site is not asked, the reason in words)."""
+            budget_row = budgets.get(host)
+            if budget_row is None:
+                return None, ""
+            if budget_row.blocked_until and budget_row.blocked_until > now:
+                return budget_row.blocked_until, (
+                    f"refused a request ({budget_row.last_note or 'refusal'}), "
+                    f"nothing is sent to it before {_local(budget_row.blocked_until)}"
+                )
+            if (budget_row.day == now.date()
+                    and budget_row.day_count >= settings.BOARD_DAILY_REQUESTS):
+                until = datetime.combine(now.date() + timedelta(days=1), datetime.min.time())
+                return until, (
+                    f"the day's {settings.BOARD_DAILY_REQUESTS} requests are used, "
+                    f"it continues after {_local(until)}"
+                )
+            if budget_row.next_allowed_at and budget_row.next_allowed_at > now:
+                return budget_row.next_allowed_at, f"next at {_local(budget_row.next_allowed_at)}"
+            return None, ""
+
+        # One sentence per board, in the plan's order.
+        boards_seen: dict[int, dict] = {}
+        for item, source in items:
+            if not is_paced(source):
+                continue
+            entry = boards_seen.setdefault(source.id, {
+                "name": SITE_CONFIGS.get(source.name, {}).get("display_name") or source.name,
+                "done": 0, "waiting": 0, "failed": 0, "host": None,
+            })
+            status.total += 1
+            if entry["host"] is None:
+                try:
+                    entry["host"] = budget.site_key(self.search_url(source, item, max_age))
+                except ValueError:
+                    pass
+            if item.pending:
+                entry["waiting"] += 1
+                status.waiting += 1
+            elif item.last_error:
+                entry["failed"] += 1
+                status.failed += 1
+            elif item.requested_at and item.last_fetched_at and (
+                item.last_fetched_at >= item.requested_at
+            ):
+                entry["done"] += 1
+                status.done += 1
+                status.found += item.last_found or 0
+                status.new += item.last_new or 0
+        parts = []
+        if not boards_seen:
+            parts.append("No board search is planned: add a search keyword and enable a job board")
+        for entry in boards_seen.values():
+            asked = entry["done"] + entry["waiting"] + entry["failed"]
+            counts = f"{entry['done']} of {asked} search{'es' * (asked != 1)} done"
+            if entry["failed"]:
+                counts += f", {entry['failed']} failed (asked again at the next scan)"
+            until, why = hold(entry["host"]) if entry["host"] else (None, "")
+            if not entry["waiting"]:
+                reads = reading and entry["host"] in reading_hosts
+                if reads and until is not None:
+                    status.next_at = min(status.next_at or until, until)
+                if reads and why and not why.startswith("next at"):
+                    parts.append(f"{entry['name']} {why}: {counts}")  # descriptions wait
+                else:
+                    parts.append(f"{entry['name']}: {counts}")
+                continue
+            if until is not None:
+                status.next_at = min(status.next_at or until, until)
+            if why.startswith("next at") or not why:
+                when = why or "next within a minute"
+                parts.append(f"{entry['name']} allows few requests: {counts}, {when}")
+            else:
+                parts.append(f"{entry['name']} {why}: {counts}")
+        if boards_seen:
+            parts.append(
+                f"{status.found} job{'s' * (status.found != 1)} found, "
+                f"{status.new} new match{'es' * (status.new != 1)}"
+            )
+        if status.to_read or status.read_today:
+            text = (
+                f"{status.read_today} posting page{'s' * (status.read_today != 1)} asked for "
+                f"today, {status.to_read} match{'es wait' if status.to_read != 1 else ' waits'} "
+                f"for a description"
+            )
+            if enough and status.to_read:
+                text += (
+                    f" (none is read while {described} described jobs wait for you)"
+                )
+            elif status.to_read and status.read_today >= settings.ENRICH_DAILY_MAX:
+                text += " (the day's number is reached)"
+            parts.append(text)
+        status.text = "; ".join(parts) + "."
+        return status
+
+    async def _say(self, event: str) -> None:
+        """Broadcast what just happened and where the plan stands; keep it for the route."""
+        try:
+            status = await self.status()
+            # Where the plan stands comes first: a status bar shows the start of a message.
+            message = f"{status.text} Last: {event}"
+            self.last_status = Status(message=message, progress=_progress(status))
+            from backend.api.ws import broadcast_status  # noqa: PLC0415 - optional at import
+
+            await broadcast_status(message, progress=_progress(status))
+        except Exception as exc:  # noqa: BLE001 - a status that fails changes nothing
+            logger.warning("Search plan: status not sent: %s", type(exc).__name__)
+
+    def _health(self, name: str, outcome: "Outcome", **kwargs) -> None:
+        if self.health is not None:
+            self.health.record(name, outcome=outcome, **kwargs)
+
+
+def _progress(status: PlanStatus) -> float:
+    asked = status.done + status.waiting
+    return 1.0 if not asked else round(status.done / asked, 2)
+
+
+def _reading_candidates():
+    """New matches without a usable description that were tried fewer than ENRICH_TRIES times."""
+    again = naive_utc_now() - ENRICH_RETRY_AFTER
+    return (
+        select(JobMatch, Job, JobSource.config)
+        .join(Job, Job.id == JobMatch.job_id)
+        .outerjoin(JobSource, JobSource.id == Job.source_id)
+        .where(
+            JobMatch.status == "new",
+            func.coalesce(JobMatch.triage, "") != "closed",
+            func.length(func.trim(func.coalesce(Job.description, ""))) < PROVISIONAL_MIN_CHARS,
+            JobMatch.enrich_tries < ENRICH_TRIES,
+            (JobMatch.enriched_at.is_(None)) | (JobMatch.enriched_at < again),
+        )
+        .order_by(JobMatch.pre_score.is_(None), JobMatch.pre_score.desc(), JobMatch.id.desc())
+    )
+
+
+def _reading_host(job: Job, config: dict | None, criteria: dict | None = None) -> str | None:
+    """The site whose budget pays for reading this posting, or None when it is not read here:
+    no usable link, a title that already breaks a criterion the owner gave, a posting the
+    shortlist reads from a public endpoint, or a site whose posting pages have no reader."""
+    url = sanitize_url(job.url or "")
+    if not url or posting_ref(job.apply_url) or posting_ref(url):
+        return None
+    if (config or {}).get("adapter") in DETAIL_ADAPTERS and job.external_id:
+        return None
+    if boards.site_of(url) is None or title_fails(job.title or "", criteria):
+        return None
+    try:
+        return budget.site_key(url)
+    except ValueError:
+        return None
+
+
+def described_enough(row: SearchSettings | None) -> int:
+    """So many described jobs waiting for the owner are enough: three days of applications."""
+    return 3 * int(getattr(row, "daily_limit", None) or DAILY_LIMIT)
+
+
+async def described_waiting(db) -> int:
+    """New matches that have a description and were not ruled out by the shortlist."""
+    return int(await db.scalar(
+        select(func.count()).select_from(JobMatch).join(Job, Job.id == JobMatch.job_id).where(
+            JobMatch.status == "new",
+            func.coalesce(JobMatch.triage, "").not_in(["skip", "closed"]),
+            func.length(func.trim(func.coalesce(Job.description, ""))) >= PROVISIONAL_MIN_CHARS,
+        )
+    ) or 0)
+
+
+async def store_cards(
+    source_id: int, jobs: list[RawJob], country: str = "", max_age_days: int | None = None
+) -> tuple[int, int]:
+    """Store the jobs of one search page and match the unseen ones.
+
+    Returns (jobs on the page inside the age limit, new matches). Uses the monitor's store,
+    so a job is one row whichever way it was found, and a job has one match. A new match may
+    alert the owner once the shortlist says "apply". A match without a description gets its
+    title rank.
+    """
+    if max_age_days is not None:
+        cutoff = naive_utc_now() - timedelta(days=max_age_days)
+        jobs = [
+            j for j in jobs if j.posted_at is None or j.posted_at.replace(tzinfo=None) >= cutoff
+        ]
+    for job in jobs:
+        if country and not job.country:
+            job.country = country
+    async with poller._write_lock(), AsyncSessionLocal() as db:
+        source = await db.get(JobSource, source_id)
+        if source is None:
+            return 0, 0
+        changed: list[Job] = []
+        inserted = await upsert_discovered(db, source, jobs, changed=changed)
+        filters = await poller._load_filters(db)
+        matcher = await load_matcher(db)
+        matches = await match_new(db, inserted, filters, filters.min_score, matcher)
+        if changed:
+            await rescore_all(db, matcher, filters, force=True, job_ids={j.id for j in changed})
+            matches += await match_new(db, changed, filters, filters.min_score, matcher)
+        row = (await db.scalars(select(SearchSettings).limit(1))).first()
+        criteria = (row.criteria if row else None) or {}
+        by_id = {job.id: job for job in [*inserted, *changed]}
+        for match in matches:
+            match.criteria_hash = ALERT_PENDING
+            if match.provisional:
+                match.pre_score = matcher.title_rank(
+                    raw_to_details(by_id[match.job_id]), filters, criteria
+                )
+        source.last_scraped_at = naive_utc_now()
+        await db.commit()
+        return len(jobs), len(matches)
+
+
+__all__ = ["PACED_SITES", "PacedSearch", "PlanStatus", "is_paced", "store_cards"]

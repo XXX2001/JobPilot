@@ -143,7 +143,7 @@ graph TD
 
 2. **Settings load** — `_run_batch_inner` opens a DB session and reads the single `SearchSettings` row (keywords, locations, countries, salary_min, min_match_score, daily_limit, batch_time) and the single `UserProfile` row (base_cv_path). All enabled `JobSource` rows are also fetched. A WebSocket `scraping_status` broadcast marks 5% progress.
 
-3. **Scraping — Phase 1 (browser sources)** — For each `type="browser"` source (LinkedIn, Indeed, Google Jobs, Welcome to the Jungle, Glassdoor), and for each keyword, the orchestrator attempts Tier 1 first: `ScraplingFetcher.scrape_job_listings()` fetches the page HTML with one plain Scrapling request, cleans it to ≤30,000 characters of markdown, and calls the LLM client's `generate_text()` once to extract structured JSON. If the site refuses the request, the source is marked as failed and nothing else is tried. If Tier 1 returns zero results or raises another error, the orchestrator falls back to Tier 2: `AdaptiveScraper.scrape_job_listings()` launches a browser-use agent backed by the configured LLM, navigates the board autonomously (up to 20 steps, 180 s), and returns parsed `RawJob` objects. WebSocket progress messages are broadcast between sources (35%–60%).
+3. **Scraping — Phase 1 (browser sources)** — *Superseded for the job boards: they are searched by the paced search plan only, never by the batch run or the browser agent; see [job discovery](architecture/job-discovery.md#the-paced-board-search). The rest of this step is kept as history of the fetch steps.* For each `type="browser"` source (LinkedIn, Indeed, Google Jobs, Welcome to the Jungle, Glassdoor), and for each keyword, the orchestrator attempts Tier 1 first: `ScraplingFetcher.scrape_job_listings()` fetches the page HTML with one plain Scrapling request, cleans it to ≤30,000 characters of markdown, and calls the LLM client's `generate_text()` once to extract structured JSON. If the site refuses the request, the source is marked as failed and nothing else is tried. If Tier 1 returns zero results or raises another error, the orchestrator falls back to Tier 2: `AdaptiveScraper.scrape_job_listings()` launches a browser-use agent backed by the configured LLM, navigates the board autonomously (up to 20 steps, 180 s), and returns parsed `RawJob` objects. WebSocket progress messages are broadcast between sources (35%–60%).
 
 4. **Scraping — Phase 2 (lab URL sources)** — All `type="lab_url"` sources (custom company/research-lab URLs added by the user) are scraped in parallel using Tier 2 only (AdaptiveScraper). WebSocket progress reaches 75% after this phase.
 
@@ -155,7 +155,7 @@ graph TD
 
 8. **CV pre-generation** — `DailyLimitGuard.remaining_today()` determines how many CV slots remain for the day. The top N matches (N = remaining slots) receive pre-generated CVs: `CVPipeline.generate_tailored_cv()` is called for each, with up to 3 concurrent LLM calls (controlled by `asyncio.Semaphore(3)`). Inside the pipeline, `JobAnalyzer.analyze()` calls the LLM to extract a `JobContext`, `CVModifier.modify()` calls the LLM to suggest ≤3 surgical LaTeX replacements, `CVApplicator.apply()` validates and applies them, and Tectonic compiles the resulting `.tex` to PDF. The resulting paths and diff are stored as `TailoredDocument` rows. WebSocket progress climbs from 65% to 95%.
 
-9. **Dashboard notification** — A final WebSocket broadcast (`progress=1.0`, message "N ready for review[, M failed]", counting persisted documents, not selected matches) signals the frontend to reload the queue. The UI's queue page re-fetches `GET /api/queue` and displays the new matches.
+9. **Dashboard notification** — A final WebSocket broadcast (`progress=1.0`, message "Custom sites: N jobs found, X new matches, Y already in the queue, Z CVs ready[, F CVs failed]", followed by the state of the board search) signals the frontend to reload the queue. The UI's queue page re-fetches `GET /api/queue` and displays the new matches.
 
 ---
 
@@ -445,7 +445,7 @@ LLM_API_KEY=<your LLM provider key>   # or OPENAI_API_KEY / ANTHROPIC_API_KEY; o
 | `LLM_PROVIDER` | `openai` | Generation provider: `openai` (any OpenAI-compatible endpoint) or `anthropic` |
 | `LLM_MODEL` | `""` | Generation model name; empty uses the adapter's default |
 | `LLM_BASE_URL` | `""` | OpenAI-compatible base URL for a hosted/local server (e.g. `http://localhost:11434/v1`) |
-| `SCRAPLING_ENABLED` | `true` | Set to `false` to disable Tier 1 HTTP scraping and always use the browser-use agent |
+| `SCRAPLING_ENABLED` | `true` | Set to `false` to disable the plain page fetcher; the job boards are then not searched |
 | `APPLY_TIER1_ENABLED` | `true` | Set to `false` to skip the Playwright form-filler and always use the browser-use agent for applies |
 
 ### Start Commands

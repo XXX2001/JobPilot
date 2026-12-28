@@ -199,7 +199,7 @@ Model names are configured via `LLM_MODEL` for API generation, `LLM_CLI_MODEL` f
 
 | Env var | Field | Default | Effect |
 |---|---|---|---|
-| `SCRAPLING_ENABLED` | `SCRAPLING_ENABLED` | `true` | Enables the Tier 1 Scrapling fetcher (HTTP + single LLM call). When false, no `ScraplingFetcher` is constructed (`backend/main.py:153`) |
+| `SCRAPLING_ENABLED` | `SCRAPLING_ENABLED` | `true` | Enables the plain signed-out page fetcher and, with it, the paced search of the job boards. When false, no `ScraplingFetcher` is constructed and the job boards are not searched at all: a browser agent keeps no request budget, so it never stands in |
 | `APPLY_TIER1_ENABLED` | `APPLY_TIER1_ENABLED` | `true` | Enables the Tier 1 Playwright direct filler (mirrors `SCRAPLING_ENABLED`) |
 | `APPLY_TIER2_MAX_STEPS` | `APPLY_TIER2_MAX_STEPS` | `25` | Step cap for one run of the browser agent; past it the run stops without submitting |
 | `APPLY_TIER2_TIMEOUT_SECONDS` | `APPLY_TIER2_TIMEOUT_SECONDS` | `300` | Time cap for one run of the browser agent |
@@ -215,12 +215,30 @@ Model names are configured via `LLM_MODEL` for API generation, `LLM_CLI_MODEL` f
 | `MONITOR_ENABLED` | `MONITOR_ENABLED` | `false` | Schedules the monitor tick. Off: nothing polls |
 | `MONITOR_TICK_SECONDS` | `MONITOR_TICK_SECONDS` | `30` | Seconds between ticks; each tick polls the sources that are due |
 | `MONITOR_MAX_CONCURRENCY` | `MONITOR_MAX_CONCURRENCY` | `8` | Sources polled at the same time within a tick |
-| `SHORTLIST_TICK_SECONDS` | `SHORTLIST_TICK_SECONDS` | `120` | How often the shortlist sorts new matches. With the monitor off it runs only after you have saved criteria |
+| `SHORTLIST_TICK_SECONDS` | `SHORTLIST_TICK_SECONDS` | `120` | How often the shortlist sorts new matches. It sorts nothing until you have saved criteria |
 | `NTFY_URL` | `NTFY_URL` | empty | ntfy topic URL (`https://ntfy.sh/<topic>` or a self-hosted server) for alerts: a suitable new job, a form that needs you, an employer's answer, a disabled source. Empty: no outbound notification; new matches still reach the web app over the WebSocket. The topic name is the only protection: anyone who knows it can read the pushes |
 
 Applied on restart. Per-source intervals are on the `job_sources` rows, not in `.env` (set with `interval_s` when a source is added). See [Getting started with the monitor](getting-started-monitor.md) for the owner's walkthrough and [Job scraping & sources](scraping.md#the-discovery-monitor) for the internals.
 
 These monitor limits are fixed in code, not settings: LinkedIn job pages opened in the JobPilot Chrome are capped at 5 per poll and 80 per day, with 6–18 s between pages (`backend/monitor/linkedin_detail.py`); a failing source waits at most 6 h before its next try (`backend/monitor/poller.py`).
+
+---
+
+## Paced search of the job boards
+
+A job board accepts few signed-out requests. These settings keep JobPilot inside what the site accepts; they are not a way to send more. Search pages and posting pages of one site share one budget, and its state is kept in the database across restarts.
+
+| Env var | Field | Default | Effect |
+|---|---|---|---|
+| `BOARD_GAP_SECONDS` | `BOARD_GAP_SECONDS` | `480,720` | Shortest and longest gap, in seconds, between two requests to one site. Each gap is drawn at random between the two. The default gives about 6 requests per hour |
+| `BOARD_DAILY_REQUESTS` | `BOARD_DAILY_REQUESTS` | `120` | Requests to one site per day (UTC) |
+| `BOARD_BACKOFF_SECONDS` | `BOARD_BACKOFF_SECONDS` | `7200` | Silence after a refusal (HTTP 403, 429 or 999, a sign-in wall, a check page) that names no wait. Doubled at each refusal in a row. Never shorter than the longest gap. A `Retry-After` header is honoured |
+| `BOARD_BACKOFF_MAX_SECONDS` | `BOARD_BACKOFF_MAX_SECONDS` | `86400` | Longest silence after repeated refusals |
+| `SEARCH_TICK_SECONDS` | `SEARCH_TICK_SECONDS` | `30` | How often the search plan looks for a request it may send. A tick sends at most one request per site, and most ticks send none |
+| `SEARCH_REPEAT_HOURS` | `SEARCH_REPEAT_HOURS` | `0` | Starts a finished search cycle again by itself after this many hours. `0`: a cycle starts only when you press "Scan for Jobs" |
+| `ENRICH_DAILY_MAX` | `ENRICH_DAILY_MAX` | `50` | Posting pages asked for per day to read descriptions, best title first. Reading also stops while three times your daily application limit of described jobs wait for you |
+
+Applied on restart. With the defaults, 12 keywords in 2 places are 24 searches on one board: about 4 hours, and about 8 hours while a description is read between every two searches. Lowering the gap brings the refusal back: about 6 requests in 15 minutes were refused in a measurement on LinkedIn on 2026-12-28, for more than 40 minutes. See [job discovery](architecture/job-discovery.md#the-request-budget).
 
 ---
 

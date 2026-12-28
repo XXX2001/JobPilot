@@ -583,7 +583,8 @@ def format_prompt(site: str, **kwargs) -> str:
 # ---------------------------------------------------------------------------
 
 SITE_CONTENT_SELECTORS: dict[str, str] = {
-    "linkedin": ".jobs-search-results-list, .scaffold-layout__list",
+    # Only for a page the code reader (boards.py) did not recognise.
+    "linkedin": ".jobs-search__results-list, .two-pane-serp-page__results-list, main",
     "indeed": "#mosaic-jobResults, .jobsearch-ResultsList",
     "google_jobs": "#search, #rso, .MjjYud",
     "welcome_to_the_jungle": "[data-testid='search-results-list-item-wrapper']",

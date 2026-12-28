@@ -275,7 +275,10 @@ async def test_batch_runs_all_steps(tmp_path):
 
         await runner.run_batch()
 
-    assert any("ready" in m.lower() or "applications" in m.lower() for m in status_messages)
+    # The closing status says what was found and what is new, not only "0 ready".
+    assert status_messages[-1] == (
+        "Custom sites: 1 job found, 0 new matches, 1 already in the queue, 0 CVs ready."
+    )
     mock_store.assert_called_once()
 
 
@@ -718,7 +721,7 @@ async def test_batch_preserves_job_identity_when_first_ranked_job_is_skipped(
     assert len(docs) == 1
     assert titles[matches[docs[0].job_match_id].job_id] == "Rust Engineer"
     # Readiness counts actual artifacts, not selected matches.
-    assert any("1 ready" in m and "1 failed" in m for m in messages), messages
+    assert any("1 CV ready" in m and "1 CV failed" in m for m in messages), messages
 
 
 @pytest.mark.asyncio
@@ -791,7 +794,7 @@ async def test_description_less_card_gets_no_pre_generated_cv(sqlite_factory, tm
 
     # The single slot of the day goes to the posting that has a text to tailor to.
     assert [title for _, _, title in pipeline.calls] == ["Described"]
-    assert any("1 ready" in m for m in messages), messages
+    assert any("1 CV ready" in m for m in messages), messages
     # The cards are still stored as matches: only the CV is not pre-generated.
     async with sqlite_factory() as db:
         assert len((await db.execute(select(JobMatch))).scalars().all()) == 3

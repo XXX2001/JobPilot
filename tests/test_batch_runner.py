@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import tempfile
+from datetime import datetime, timedelta, timezone
+import time
+import os
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -15,12 +18,16 @@ from backend.scheduler.batch_runner import BatchRunner, StoredMatch
 from backend.matching.matcher import JobMatcher
 from backend.models import Base
 from backend.models.job import Job, JobMatch
+from backend.models.document import TailoredDocument
+from backend.models.job import JobSource
 from backend.models.schemas import RawJob, JobDetails
 from backend.matching.filters import JobFilters
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
+
+from backend.models.user import UserProfile as UserProfileModel
 
 def _raw_job(title="SWE", url="https://example.com/1"):
     return RawJob(title=title, company="ACME", url=url)
@@ -47,7 +54,7 @@ class MockCVPipeline:
         self._fail = fail
         self.calls = []
 
-    async def generate_tailored_cv(self, base_cv_path, job, output_dir):
+    async def generate_tailored_cv(self, base_cv_path, job, output_dir, additional_context=""):
         self.calls.append(job.title)
         if self._fail:
             raise RuntimeError("LaTeX compile error")
@@ -134,6 +141,7 @@ async def test_store_matches_populates_keyword_hits(sqlite_factory):
     hits = row.keyword_hits
     matched = hits if isinstance(hits, list) else [k for k, v in hits.items() if v]
     assert set(matched) == {"python", "django"}
+    assert row.criteria_hash == "alert"  # the shortlist may alert on a batch match
 
 
 @pytest.mark.asyncio
@@ -318,21 +326,29 @@ async def test_batch_cv_error_continues():
 
 
 @pytest.mark.asyncio
-async def test_batch_stops_cv_generation_at_daily_limit():
+async def test_batch_stops_cv_generation_at_daily_limit(tmp_path):
     """Only generate CVs for `remaining_today` matches."""
     jobs = [_raw_job(url=f"https://example.com/{i}") for i in range(10)]
     runner, db, cv_pipe = _make_runner(jobs=jobs)
+
+    described = [  # a match without a description takes no CV slot
+        StoredMatch(sm.match_id, sm.job.model_copy(update={"description": "python " * 40}))
+        for sm in _stored(*range(1, 11))
+    ]
 
     with (
         patch.object(runner, "_load_settings", new_callable=AsyncMock) as mock_settings,
         patch.object(runner, "_load_profile", new_callable=AsyncMock) as mock_profile,
         patch.object(runner, "_load_sources", new_callable=AsyncMock) as mock_sources,
         patch.object(
-            runner, "_store_matches", new_callable=AsyncMock, return_value=_stored(*range(1, 11))
+            runner, "_store_matches", new_callable=AsyncMock, return_value=described
         ) as mock_store,
         patch.object(runner, "_store_tailored_doc", new_callable=AsyncMock) as mock_doc,
         patch("backend.scheduler.batch_runner.broadcast_status", new_callable=AsyncMock),
         patch("backend.scheduler.batch_runner.DailyLimitGuard") as MockGuard,
+        patch.object(runner, "_tailored_already", new_callable=AsyncMock, return_value=set()),
+        patch("backend.scheduler.batch_runner.broadcast_job_assessment", new_callable=AsyncMock),
+        patch("backend.applier.follow_up.scan_overdue", new_callable=AsyncMock, return_value=0),
     ):
         settings_obj = MagicMock()
         settings_obj.keywords = ["python"]
@@ -343,10 +359,15 @@ async def test_batch_stops_cv_generation_at_daily_limit():
         settings_obj.excluded_companies = []
         settings_obj.min_match_score = 30.0
         settings_obj.daily_limit = 10
+        settings_obj.countries = None
+        settings_obj.cv_tailoring_enabled = True
         mock_settings.return_value = settings_obj
 
         profile_obj = MagicMock()
-        profile_obj.base_cv_path = None  # no CV generation
+        base_cv = tmp_path / "base.tex"
+        base_cv.write_text(r"\documentclass{article}\begin{document}CV\end{document}")
+        profile_obj.base_cv_path = str(base_cv)
+        profile_obj.additional_context = None
         mock_profile.return_value = profile_obj
         mock_sources.return_value = []
 
@@ -357,8 +378,7 @@ async def test_batch_stops_cv_generation_at_daily_limit():
 
         await runner.run_batch()
 
-    # _store_tailored_doc should be called at most 3 times
-    assert mock_doc.call_count <= 3
+    assert mock_doc.call_count == 3
 
 
 # ── Dry-run preview: scrape + rank only, NO DB writes, NO LLM ───────────────
@@ -775,3 +795,109 @@ async def test_description_less_card_gets_no_pre_generated_cv(sqlite_factory, tm
     # The cards are still stored as matches: only the CV is not pre-generated.
     async with sqlite_factory() as db:
         assert len((await db.execute(select(JobMatch))).scalars().all()) == 3
+
+
+# ── Code notes: hard filters, switched-off sources, write lock, kept CVs ─────
+
+
+async def _seed_batch(factory, tmp_path, *rows, min_score=0, excluded=()):
+    from backend.models.user import SearchSettings, UserProfile
+
+    cv = tmp_path / "cv.tex"
+    cv.write_text("Skills: Python", encoding="utf-8")
+    async with factory() as db:
+        db.add(UserProfile(full_name="A", email="a@example.com", base_cv_path=str(cv)))
+        db.add(SearchSettings(
+            keywords={"include": ["backend"]}, min_match_score=min_score,
+            excluded_companies={"items": list(excluded)},
+        ))
+        db.add_all(rows)
+        await db.commit()
+    return cv
+
+
+async def test_batch_drops_hard_filtered_jobs_and_keeps_adzuna_off(sqlite_factory, tmp_path):
+    await _seed_batch(
+        sqlite_factory, tmp_path,
+        JobSource(name="adzuna", type="api", config={}, enabled=False),
+        excluded=["ACME"],
+    )
+    scraper = MockScraper(jobs=[_raw_job(title="Backend")])
+    scraper.scrape_batch = AsyncMock(return_value=scraper._jobs)
+    runner = BatchRunner(
+        scraper=scraper, matcher=None, cv_pipeline=MockCVPipeline(), db_factory=sqlite_factory
+    )
+    with patch("backend.scheduler.batch_runner.broadcast_status", new_callable=AsyncMock):
+        async with sqlite_factory() as db:
+            assert await runner._run_batch_inner(db, dry_run=True) == []
+    assert scraper.scrape_batch.await_args.kwargs["default_api"] is False
+    assert scraper.scrape_batch.await_args.kwargs["sources"] == []
+
+
+async def test_batch_stores_matches_under_the_monitor_write_lock(sqlite_factory, tmp_path):
+    from backend.monitor.poller import _write_lock
+
+    await _seed_batch(sqlite_factory, tmp_path)
+    runner = BatchRunner(
+        scraper=MockScraper(), matcher=MockMatcher(), cv_pipeline=MockCVPipeline(),
+        db_factory=sqlite_factory,
+    )
+    locked = []
+
+    async def store(*args):
+        locked.append(_write_lock().locked())
+        return []
+
+    with patch.object(runner, "_store_matches", side_effect=store), \
+         patch("backend.scheduler.batch_runner.broadcast_status", new_callable=AsyncMock):
+        async with sqlite_factory() as db:
+            await runner._run_batch_inner(db)
+    assert locked == [True]
+
+
+async def test_later_run_keeps_an_intact_tailored_cv(sqlite_factory, tmp_path):
+    cv = await _seed_batch(sqlite_factory, tmp_path)
+    pdf = tmp_path / "old.pdf"
+    pdf.write_bytes(b"%PDF")
+    runner = BatchRunner(
+        scraper=MockScraper(), matcher=MockMatcher(), cv_pipeline=MockCVPipeline(),
+        db_factory=sqlite_factory,
+    )
+    async with sqlite_factory() as db:
+        db.add(TailoredDocument(job_match_id=1, doc_type="cv", diff_json=[{"a": 1}]))
+        db.add(TailoredDocument(job_match_id=2, doc_type="cv", diff_json=[]))
+        await db.commit()
+        with patch("backend.scheduler.batch_runner.validate_document"):
+            assert await runner._tailored_already(db, [1, 2, 3], cv) == {1}
+            later = datetime.now(timezone.utc) + timedelta(hours=1)  # the profile changed
+            assert await runner._tailored_already(db, [1, 2, 3], cv, later) == set()
+            future = time.time() + 3600
+            os.utime(cv, (future, future))  # the base CV changed since
+            assert await runner._tailored_already(db, [1, 2, 3], cv) == set()
+
+
+async def test_batch_skips_kept_cvs_and_passes_the_context_on(sqlite_factory, tmp_path):
+    cv = await _seed_batch(sqlite_factory, tmp_path)
+    async with sqlite_factory() as db:
+        profile = (await db.execute(select(UserProfileModel))).scalar_one()
+        profile.driver_license = "B"
+        await db.commit()
+    pipeline = MagicMock()
+    pipeline.generate_tailored_cv = AsyncMock(return_value=MagicMock(
+        pdf_path=None, tex_path=cv, diff=[]
+    ))
+    runner = BatchRunner(
+        scraper=MockScraper(), matcher=MockMatcher(), cv_pipeline=pipeline,
+        db_factory=sqlite_factory,
+    )
+    stored = _stored(1, 2)
+    for sm in stored:
+        sm.job.description = "x" * 500
+    with patch.object(runner, "_store_matches", new_callable=AsyncMock, return_value=stored), \
+         patch.object(runner, "_tailored_already", new_callable=AsyncMock, return_value={1}), \
+         patch.object(runner, "_store_tailored_doc", new_callable=AsyncMock) as store_doc, \
+         patch("backend.scheduler.batch_runner.broadcast_status", new_callable=AsyncMock):
+        async with sqlite_factory() as db:
+            await runner._run_batch_inner(db)
+    assert [c.args[1] for c in store_doc.await_args_list] == [2]
+    assert "Driver license: B" in pipeline.generate_tailored_cv.await_args.kwargs["additional_context"]

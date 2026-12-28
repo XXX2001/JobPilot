@@ -1,3 +1,5 @@
+"""The FastAPI application: startup, middleware, routers, health and static files."""
+
 import logging
 import platform
 import shutil
@@ -81,6 +83,16 @@ async def _run_gmail_poll() -> None:
             logger.exception("Gmail poll failed for %s", email)
 
 
+def _add_periodic(scheduler, job_id: str, load) -> None:
+    """Add the job that *load* returns with its seconds. A failure leaves the other jobs."""
+    try:
+        job, seconds = load()
+        scheduler.add_job(job, "interval", seconds=max(1, int(seconds)), id=job_id,
+                          max_instances=1, coalesce=True)
+    except Exception:
+        logger.warning("Could not schedule the periodic job %s", job_id, exc_info=True)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup: wire JSON logging FIRST (honors JOBPILOT_LOG_LEVEL + writes
@@ -152,12 +164,6 @@ async def lifespan(app: FastAPI):
         logger.warning(
             "ADZUNA_APP_ID/ADZUNA_APP_KEY not set — the Adzuna job source is disabled. "
             "Other scraping sources and manual job entry still work."
-        )
-    if not settings.is_configured("CREDENTIAL_KEY"):
-        logger.warning(
-            "CREDENTIAL_KEY is not set in the environment. A key will be generated, "
-            "but in a container it cannot be persisted to .env — set CREDENTIAL_KEY in "
-            ".env (the setup script does this) so stored credentials survive restarts."
         )
 
     # ── Instantiate singletons ────────────────────────────────────────────
@@ -294,50 +300,42 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.warning("GmailTokenManager init failed (non-fatal): %s", exc)
 
-    # ── APScheduler: poll Gmail every N minutes (Phase 1) ─────────────────
+    # ── APScheduler: the periodic jobs ────────────────────────────────────
     try:
         from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
         scheduler = AsyncIOScheduler()
-        interval = max(1, int(settings.GMAIL_POLL_INTERVAL_MINUTES))
-        scheduler.add_job(_run_gmail_poll, "interval", minutes=interval, id="gmail_poll")
+        _add_periodic(scheduler, "gmail_poll", lambda: (
+            _run_gmail_poll, max(1, int(settings.GMAIL_POLL_INTERVAL_MINUTES)) * 60))
         if settings.MONITOR_ENABLED:
-            from backend.monitor.poller import monitor_tick
-            from backend.monitor.shortlist import shortlist_tick
+            def _monitor():
+                from backend.monitor.poller import monitor_tick
 
-            tick = max(1, int(settings.MONITOR_TICK_SECONDS))
-            scheduler.add_job(
-                monitor_tick,
-                "interval",
-                seconds=tick,
-                id="monitor_tick",
-                max_instances=1,
-                coalesce=True,
-            )
-            scheduler.add_job(
-                shortlist_tick,
-                "interval",
-                seconds=max(1, int(settings.SHORTLIST_TICK_SECONDS)),
-                id="shortlist_tick",
-                max_instances=1,
-                coalesce=True,
-            )
-            logger.info("Discovery monitor ticking every %d second(s)", tick)
-        from backend.applier.prepare import prepare_tick
+                return monitor_tick, settings.MONITOR_TICK_SECONDS
 
-        scheduler.add_job(
-            prepare_tick,
-            "interval",
-            seconds=max(1, int(settings.PREPARE_TICK_SECONDS)),
-            id="prepare_tick",
-            max_instances=1,
-            coalesce=True,
-        )
+            _add_periodic(scheduler, "monitor_tick", _monitor)
+
+        # Also without the monitor: it judges the matches of a batch search, once the
+        # owner has saved criteria. Before that it fetches nothing and asks no model.
+        def _shortlist():
+            from backend.monitor.shortlist import batch_shortlist_tick, shortlist_tick
+
+            tick = shortlist_tick if settings.MONITOR_ENABLED else batch_shortlist_tick
+            return tick, settings.SHORTLIST_TICK_SECONDS
+
+        _add_periodic(scheduler, "shortlist_tick", _shortlist)
+
+        def _prepare():
+            from backend.applier.prepare import prepare_tick
+
+            return prepare_tick, settings.PREPARE_TICK_SECONDS
+
+        _add_periodic(scheduler, "prepare_tick", _prepare)
         scheduler.start()
         app.state.scheduler = scheduler
-        logger.info("Gmail poller scheduled every %d minute(s)", interval)
+        logger.info("Periodic jobs: %s", ", ".join(job.id for job in scheduler.get_jobs()))
     except Exception as exc:
-        logger.warning("Could not start Gmail scheduler: %s", exc, exc_info=True)
+        logger.warning("Could not start the scheduler: %s", exc, exc_info=True)
 
     yield
 
@@ -359,16 +357,8 @@ app: Any = FastAPI(lifespan=lifespan, redirect_slashes=False)  # type: ignore[ar
 # CORS: restrict to configured origins. Default covers local dev hosts;
 # production deployments override via JOBPILOT_ALLOWED_ORIGINS.
 _allowed_origins = [o.strip() for o in settings.jobpilot_allowed_origins.split(",") if o.strip()]
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_allowed_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 # W07: Host / Origin / session boundary for commands and the WebSocket.
-# Added last, so it runs first (outermost).
 from backend.api.access import SESSION_COOKIE, AccessBoundary, load_or_create_secret  # noqa: E402
 
 _session_secret = load_or_create_secret(DATA_DIR)
@@ -377,6 +367,15 @@ app.add_middleware(
     allowed_origins=_allowed_origins,
     extra_hosts=[h.strip() for h in settings.jobpilot_allowed_hosts.split(",") if h.strip()],
     secret=_session_secret,
+)
+# Added last, so it is outermost: the boundary's 401/403 answers get CORS headers too,
+# and a page of an allowed origin can read them and renew its session.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_allowed_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
@@ -387,7 +386,7 @@ async def establish_session() -> Response:
     resp.set_cookie(SESSION_COOKIE, _session_secret, httponly=True, samesite="strict", path="/")
     return resp
 
-# Include API routers (stubs implemented in backend/api/*.py)
+# Include API routers (backend/api/*.py). A broken router must stop the startup.
 try:
     import backend.api.analytics as analytics  # type: ignore
     import backend.api.applications as applications  # type: ignore
@@ -405,6 +404,7 @@ try:
     import backend.api.answers as answers
     import backend.api.autopilot as autopilot
     import backend.api.form_model as form_model
+    import backend.api.handover as handover
     import backend.api.prepare as prepare
     import backend.api.today as today  # type: ignore
     import backend.api.ws as ws  # type: ignore
@@ -417,6 +417,8 @@ try:
     app.include_router(form_model.router)
     app.include_router(prepare.router)
     app.include_router(autopilot.router)
+    app.include_router(handover.router)
+    app.include_router(handover.phone)
     # Export router first so /export is not shadowed by /{id} on applications router
     app.include_router(applications_export.router)
     app.include_router(applications.router)
@@ -428,11 +430,10 @@ try:
     app.include_router(correspondence.router)
     app.include_router(monitor.router)
     app.include_router(browser.router)
-    # ws.py is present but may not register routes yet
     app.include_router(ws.router)
-except Exception as e:
-    # If api package or modules don't exist yet, continue — stubs will be added
-    logger.debug("API routers not all available yet: %s", e)
+except Exception:
+    logger.exception("An API router failed to load — aborting startup")
+    raise
 
 
 async def form_model_health() -> tuple[bool | None, str | None]:

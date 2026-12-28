@@ -197,7 +197,7 @@ if (-not $FrontendBuilt) {
 
 # ── Step 8: Data directories ──────────────────────────────────────────────────
 Write-Step "7/9  Creating data directories"
-$Dirs = @("data\cvs","data\letters","data\templates","data\sessions","data\browser_sessions","data\browser_profiles","data\pdfs","data\logs")
+$Dirs = @("data\cvs","data\letters","data\templates","data\browser_sessions","data\browser_profiles","data\logs")
 foreach ($Dir in $Dirs) {
     $Full = Join-Path $RepoRoot $Dir
     if (-not (Test-Path $Full)) {

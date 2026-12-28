@@ -18,7 +18,16 @@
     if (!cache.ids.has(e)) cache.ids.set(e,cache.next++);
     const id=cache.ids.get(e); cache.nodes.set(id,e); return id;
   };
-  for (const [id,e] of cache.nodes) if (!e.isConnected) cache.nodes.delete(id);
+  // What a field that JobPilot filled held when it left the page: a script can change it as
+  // its step goes, and the field is then no longer there to be read.
+  cache.left ||= new Map();
+  for (const [id,e] of cache.nodes) if (!e.isConnected) {
+    if (cache.touched.has(e)) cache.left.set(id,{
+      value:'value' in e ? String(e.value) : e.textContent||'',
+      checked:e.checked===true || ['aria-checked','aria-pressed'].some(a=>e.getAttribute(a)==='true'),
+      selected:e.tagName==='SELECT' ? [...e.selectedOptions].map(o=>o.label).join(', ') : null});
+    cache.nodes.delete(id);
+  }
   const query = (root, selector) => {
     const found=[];
     for (const e of root.querySelectorAll('*')) {
@@ -566,6 +575,24 @@
     !optional.test([label,ctx.text,nearby(e,ctx),e.placeholder||''].join(' ')) &&
     everyScopes.some(scope=>scope ? scope.contains(e) :
       !closest(e,'aside,footer,header,nav,[role="search"]'));
+  // A mark that only a style sheet draws: the class of the field, of its label or of a box
+  // that holds this field alone says it ("required", "form-group is-required").
+  const classWord=/(?:^|[\s_-])(?:required|mandatory|obligatoire|pflichtfeld|pflicht)(?=$|[\s_-])/i;
+  const classNot=/(?:not|non|un|no)[_-]?required|optional|required[_-]?(?:note|notice|hint|text|message|error|legend|info|fields|mark|star|indicator)/i;
+  const byClass = n => {
+    const words=String(n?.getAttribute?.('class')||'');
+    return classWord.test(words) && !classNot.test(words);
+  };
+  const classMarked = (e,ctx) => {
+    if ([e,anchor(e),...(e.labels||[]),...references(e,'aria-labelledby'),...ctx.sources].some(byClass))
+      return true;
+    const mine=radioSet(e);
+    for (let p=parent(anchor(e)), up=0; p && up<4 && !p.matches('form,body,html'); p=parent(p), up++) {
+      if (fields.some(f=>f!==e && !mine.includes(f) && p.contains(f))) return false;
+      if (byClass(p)) return true;
+    }
+    return false;
+  };
   const required = (e,ctx,label) => !cache.apart(e) && isRequired(e,ctx,label);
   const isRequired = (e,ctx,label) => !!e.required || e.getAttribute('aria-required')==='true' ||
     closest(e,'[role="radiogroup"]')?.getAttribute('aria-required')==='true' ||
@@ -576,7 +603,8 @@
         .map(decorated)].some(starred) || saidLast.test(e.getAttribute('aria-label')||'') ||
     [...(e.labels||[]),...references(e,'aria-labelledby'),...ctx.sources].some(markInside) ||
     field(e) && [...(e.labels||[]),...references(e,'aria-labelledby'),...ctx.sources,anchor(e)]
-      .some(starBeside) || field(e) && underNote(e,ctx,label);
+      .some(starBeside) || field(e) && underNote(e,ctx,label) ||
+    field(e) && !optional.test([label,e.placeholder||''].join(' ')) && classMarked(e,ctx);
   cache.required=e=>required(e,context(e),clean(name(e)));
   // "Reference *: ROB-123" shows one value and offers nothing to press.
   const shownValue = (box,n) => {

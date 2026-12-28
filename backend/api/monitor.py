@@ -25,6 +25,16 @@ router = APIRouter(prefix="/api/monitor", tags=["monitor"], redirect_slashes=Fal
 
 LAG_WINDOW = timedelta(days=7)
 
+# The config keys each adapter reads without a default: missing, every poll would fail.
+REQUIRED_CONFIG = {
+    "ashby": ("slug",),
+    "greenhouse": ("slug",),
+    "indeed": ("what", "where"),
+    "lever": ("slug",),
+    "linkedin_guest": ("keywords", "location"),
+    "smartrecruiters": ("slug",),
+}
+
 
 class SourceIn(BaseModel):
     adapter: str
@@ -161,6 +171,14 @@ async def create_source(body: SourceIn, db: DBSession) -> dict:
         raise HTTPException(
             status_code=422,
             detail=f"Unknown adapter {body.adapter!r}; known: {', '.join(sorted(ADAPTERS))}",
+        )
+    missing = [
+        key for key in REQUIRED_CONFIG.get(body.adapter, ())
+        if not str(body.config.get(key) or "").strip()
+    ]
+    if missing:
+        raise HTTPException(
+            status_code=422, detail=f"{body.adapter} needs config: {', '.join(missing)}"
         )
     name = body.name.strip()
     if not name:

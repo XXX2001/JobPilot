@@ -3,12 +3,8 @@ import { writable, type Readable } from 'svelte/store';
 import { asWSMessage, type ClientMessage } from '$lib/types/ws';
 import { pushToast } from '$lib/stores/toast';
 import { nextBackoffDelay } from '$lib/utils/backoff';
-// NOTE: the messages store is intentionally typed as `any[]` for now.
-// Tightening to `WSMessage[]` surfaces real pre-existing vocabulary drift
-// (FE-01 in docs/reports/2026-05-22-audit/04-frontend-audit.md) — see e.g.
-// StatusBar.svelte handling `scraping_progress` / `matching_progress` /
-// `tailoring_progress` which the backend never emits. Fix those separately,
-// then change this back to `WSMessage[]` to lock in the contract.
+import { captchaToast } from '$lib/utils/captchaToast';
+// ponytail: `any[]`, as the screens read fields of several message types without narrowing.
 
 export type WsStatus = 'connected' | 'disconnected' | 'reconnecting';
 
@@ -96,6 +92,9 @@ function openSocket(wsUrl: string) {
             site: data.site,
             text: data.browser_window_title || `Please log into ${data.site} in the browser window, then click 'Done'.`
           });
+        } else if (data.type === 'captcha_detected') {
+          const toast = captchaToast(data);
+          pushToast(toast.message, toast.options);
         } else if (data.type === 'gmail_message_received') {
           const label = data.subject?.trim() || data.from_address;
           // Map backend categories to a toast tone. Anything unknown stays neutral.

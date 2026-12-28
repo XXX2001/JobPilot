@@ -1,3 +1,5 @@
+"""Schemas that check the writing model's answers."""
+
 from typing import Literal
 
 from pydantic import BaseModel, field_validator

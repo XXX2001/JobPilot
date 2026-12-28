@@ -1,3 +1,5 @@
+"""Writes edited sections back into LaTeX sources."""
+
 from __future__ import annotations
 
 import logging

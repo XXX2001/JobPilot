@@ -33,9 +33,9 @@ Progress goes out as WebSocket status frames. `GET /api/queue/status` returns `r
 1. Load search settings, profile and all enabled sources.
 2. Run `backend/applier/follow_up.py#scan_overdue` (not in a preview).
 3. Search with `ScrapingOrchestrator.scrape_batch` ([job discovery](job-discovery.md#the-batch-search)).
-4. Score with the owner's matcher, keep scores at or above the minimum, sort ([matching](matching-and-shortlist.md)).
+4. Score with the owner's matcher, keep scores at or above the minimum, drop what a hard filter rejects, sort ([matching](matching-and-shortlist.md)).
 5. **Preview stops here** and returns title, company, score and location.
-6. `backend/scheduler/batch_runner.py#BatchRunner._store_matches` stores jobs and matches. A job already `applied`, `skipped`, `applying` or `rejected` is left out. An existing match is reused and keeps the higher score.
+6. `backend/scheduler/batch_runner.py#BatchRunner._store_matches` stores jobs and matches, under the monitor's write lock (`backend/monitor/poller.py#_write_lock`). A job already `applied`, `skipped`, `applying` or `rejected` is left out. An existing match is reused and keeps the higher score. A new match is marked as allowed to alert (`backend/monitor/store.py#ALERT_PENDING`).
 7. If a base CV exists, `backend/matching/fit_engine.py#FitEngine.assess` rates each match whose posting names at least 2 skills, stores the result and broadcasts it.
 8. Pick the matches with at least 80 characters of description, up to the applications left today (`backend/applier/daily_limit.py#DailyLimitGuard`).
 9. If a base CV exists, produce a CV for each, at most 3 at once (`backend/defaults.py#CONCURRENCY_LLM`), into a new folder per run. Without one, no CV is produced.
@@ -49,6 +49,8 @@ Which CV is produced:
 | assessment says no change is needed | base CV, no model call |
 | assessment says change | CV tailored to the gaps |
 | no assessment | the general tailoring pipeline |
+
+With tailoring on, a match whose newest CV was tailored, is intact and is newer than the base CV and the last change of the CV path or context gets no new one; it counts as ready (`backend/scheduler/batch_runner.py#BatchRunner._tailored_already`).
 
 A model failure during tailoring leaves the base text, so that CV is compiled unchanged and counts as ready (`backend/latex/pipeline.py#CVPipeline.generate_tailored_cv`). A failed CV does not stop the others. An error elsewhere ends the run with a "Batch failed" status of progress -1.
 
@@ -75,7 +77,7 @@ An **APScheduler** `AsyncIOScheduler` (a timer library that runs functions on th
 |---|---|---|---|---|
 | `gmail_poll` | `backend/main.py#_run_gmail_poll` | `GMAIL_POLL_INTERVAL_MINUTES` | always | syncs each enabled Gmail account |
 | `monitor_tick` | `backend/monitor/poller.py#monitor_tick` | `MONITOR_TICK_SECONDS` | `MONITOR_ENABLED` | polls due sources |
-| `shortlist_tick` | `backend/monitor/shortlist.py#shortlist_tick` | `SHORTLIST_TICK_SECONDS` | `MONITOR_ENABLED` | judges new matches |
+| `shortlist_tick` | `backend/monitor/shortlist.py#shortlist_tick`; without the monitor `backend/monitor/shortlist.py#batch_shortlist_tick` | `SHORTLIST_TICK_SECONDS` | always | judges new matches; without the monitor only after criteria are saved |
 | `prepare_tick` | `backend/applier/prepare.py#prepare_tick` | `PREPARE_TICK_SECONDS` | always | fills one queued form if one may start |
 
 Each job runs at most one instance at a time and merges missed runs. The last three set this explicitly (`max_instances=1`, `coalesce=True`); `gmail_poll` keeps the library defaults, which are the same.
@@ -107,7 +109,7 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 | Name | Effect |
 |---|---|
 | `GMAIL_POLL_INTERVAL_MINUTES` | period of the Gmail poll |
-| `MONITOR_ENABLED` | adds the monitor and shortlist jobs |
+| `MONITOR_ENABLED` | adds the monitor job |
 | `MONITOR_TICK_SECONDS`, `SHORTLIST_TICK_SECONDS`, `PREPARE_TICK_SECONDS` | job periods |
 | `jobpilot_data_dir` | base CV and output folders |
 
@@ -119,9 +121,6 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 
 - A preview writes nothing, but it is not free: the search step calls the writing model and can run the browser agent.
 - The batch path stores no `source_id` or `external_id` on a job.
-- The batch path selects by score alone. With a minimum score of 0, jobs that a hard filter rejected (score 0) are stored too.
-- A later run produces a CV again for a match that is still `new`.
-- The batch run does not take the monitor's write lock and does not handle a dedup-hash conflict. A monitor insert of the same job at the same moment can fail the run (inferred from the code, not reproduced).
 - If the scheduler cannot start, no periodic job runs. The app logs a warning and serves anyway.
 
 ## Related

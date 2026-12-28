@@ -1,3 +1,5 @@
+"""Routes for the profile, search settings and job sources."""
+
 from __future__ import annotations
 
 import asyncio
@@ -287,6 +289,10 @@ async def update_profile(body: ProfileUpdate, db: DBSession):
         defaults={"full_name": body.full_name or "", "email": body.email or ""},
     )
     logger.info("Profile updated for user id=1")
+    if body.model_fields_set & {"base_cv_path", "driver_license", "mobility", "additional_info"}:
+        profile.updated_at = utc_now()  # a later batch tailors the CVs again
+        await db.commit()
+        await db.refresh(profile)
     out = ProfileOut.model_validate(profile)
     if "base_cv_path" in body.model_fields_set:
         await _rescore(db)
@@ -688,12 +694,17 @@ async def upload_cv(db: DBSession, file: UploadFile = File(...)) -> CvUploadResp
     except ValueError:
         raise HTTPException(status_code=400, detail="Resolved path escapes templates directory.")
 
+    relative_path = str(dest.relative_to(DATA_DIR))
+    if ext == ".cls":
+        # A class file supports a CV; it is not the CV.
+        dest.write_bytes(data)
+        return CvUploadResponse(path=relative_path, filename=safe_name, size_bytes=len(data))
+
     # --- Atomic write: write to a .tmp file first; rename only after DB commit ---
     dest_tmp = dest.with_suffix(dest.suffix + ".tmp")
     dest_tmp.write_bytes(data)
 
     # --- Update UserProfile.base_cv_path (relative to data_dir) ---
-    relative_path = str(dest.relative_to(DATA_DIR))
     stmt = select(UserProfile).where(UserProfile.id == 1)
     result = await db.execute(stmt)
     profile = result.scalar_one_or_none()

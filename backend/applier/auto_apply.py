@@ -170,6 +170,8 @@ class AutoApplyStrategy:
         )
 
         if use_tier1 and form_filler is not None:
+            from backend.applier.form_filler import ReviewTimedOut
+
             try:
                 result = await form_filler.fill_and_submit(
                     apply_url=apply_url,
@@ -188,6 +190,12 @@ class AutoApplyStrategy:
             except (AttachBlocked, BlockedSite) as exc:
                 # Stop here: only the owner can close the dialog or give another link.
                 return ApplicationResult(status="failed", method="auto", message=str(exc))
+            except ReviewTimedOut:
+                # Nobody is there: a second filling by the browser agent would wait as long.
+                return ApplicationResult(
+                    status="cancelled", method="auto",
+                    message="Confirmation timed out after 30 minutes.",
+                )
             except Exception as exc:
                 # Only raised BEFORE the submit click (see _submit_and_verify),
                 # so retrying on Tier 2 cannot duplicate a submission.

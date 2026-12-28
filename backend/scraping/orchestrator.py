@@ -1,7 +1,7 @@
 """Scraping orchestrator — coordinates all job sources for one batch.
 
 Phase 1: API sources (Adzuna) — fast, parallel.
-Phase 2: Browser sources — sequential with 3-8s human-like delay.
+Phase 2: Browser sources — sequential, 1-3s between sites and 1-2s between keywords.
 Phase 3: Lab URL sources — parallel (no login needed).
 """
 
@@ -115,6 +115,7 @@ class ScrapingOrchestrator:
         countries: list[str] | None = None,
         max_results_per_source: int = 20,
         max_age_days: int | None = None,
+        default_api: bool = True,
     ) -> list[RawJob]:
         """Run the full scraping pipeline for one batch.
 
@@ -126,6 +127,8 @@ class ScrapingOrchestrator:
             countries: List of 2-letter country codes (e.g. ["fr", "gb"]).
             max_results_per_source: Max jobs to fetch per source (default 20).
             max_age_days: Only fetch jobs posted within the last N days (None=no filter).
+            default_api: Search Adzuna when *sources* holds no API source. False when
+                the owner switched that source off.
 
         Returns:
             Deduplicated list of RawJob records.
@@ -180,7 +183,7 @@ class ScrapingOrchestrator:
             all_jobs.extend(phase1_jobs)
             logger.info("Phase 1 done: %d jobs from API sources", len(phase1_jobs))
             await broadcast_status(f"Phase 1 done: {len(phase1_jobs)} jobs from API", progress=0.3)
-        elif not api_sources and self.adzuna and keywords:
+        elif not api_sources and default_api and self.adzuna and keywords:
             # Default: run Adzuna even if no explicit API source configured
             await broadcast_status("Phase 1: Fetching from Adzuna (default)…", progress=0.1)
             try:
@@ -298,7 +301,7 @@ class ScrapingOrchestrator:
                                     "Phase 2 [Tier 1] failed for %s kw=%r: %s — falling back to Tier 2",
                                     source.name, kw, exc,
                                 )
-                                jobs = []
+                                jobs = page_jobs_total  # earlier pages were read
                                 source_errors.append(f"tier1 kw={kw!r}: {exc}")
 
                         # Tier 2: AdaptiveScraper (full browser-use agent) — used as fallback

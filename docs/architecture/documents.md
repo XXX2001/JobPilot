@@ -40,6 +40,7 @@ flowchart TD
   B -- no --> E[compile]
   B -- yes --> C[model proposes edits]
   C -- model error --> E
+  E -- edited CV does not compile --> B2[compile the base CV]
   C --> D[edit checks]
   D --> E
   E -- error --> F[no document]
@@ -53,15 +54,18 @@ The gate is code. The prompt rules are only instructions to the model.
 1. Only edits with confidence 0.7 or more count (`backend/llm/validators.py#CVReplacement.is_applicable`).
 2. At most three edits, highest confidence first (`backend/llm/validators.py#CVModifierOutput.top_three`, `backend/latex/applicator.py#CVApplicator`).
 3. The original text must be found outside comments and before the end of the document. The body is searched first, then the preamble. An exact match wins over a match that ignores whitespace differences (`backend/latex/applicator.py#_locate`).
-4. `backend/latex/escaping.py#fit_latex_edit` escapes new punctuation. It refuses an edit that adds a command the original text does not have, changes environments or comments, changes structural control symbols, or unbalances braces or table cells.
+4. Text under an Experience, Education, Formation or Certifications heading, or between the `JOBPILOT:EXPERIENCE` markers, is never matched (`backend/latex/applicator.py#_protected`). A heading that mixes one of these with another word, such as Skills and Experience, is protected too.
+5. `backend/latex/escaping.py#fit_latex_edit` escapes new punctuation. It refuses an edit that adds a command the original text does not have, changes environments or comments, changes structural control symbols, or unbalances braces or table cells.
 
-A refused edit is skipped and logged. The others still apply. The answer schema accepts only the section labels Profile, Skills and Additional Information (`backend/llm/validators.py#CVReplacement`). The gate does not check that the matched text is in that section, and it checks no facts.
+A refused edit is skipped and logged. The others still apply. The answer schema accepts only the section labels Profile, Skills and Additional Information (`backend/llm/validators.py#CVReplacement`). The gate does not check that the matched text is in the labelled section, and it checks no facts.
+
+When the edited CV does not compile, the pipeline compiles the unchanged CV instead (`backend/latex/pipeline.py#CVPipeline.generate_tailored_cv`).
 
 ### The cover letter
 
 `backend/latex/pipeline.py#LetterPipeline.generate_tailored_letter` copies the letter template and reads the paragraph between the `LETTER:PARA` comment markers (`backend/latex/parser.py#LaTeXParser.extract_sections`). `backend/llm/cv_editor.py#CVEditor.edit_letter` rewrites it from the title, company and the first 500 characters of the description. An edit that does not pass `backend/latex/escaping.py#fit_latex_edit` keeps the original paragraph. `backend/latex/injector.py#LaTeXInjector.inject_letter_edit` then writes the paragraph and replaces the `{company_name}` placeholder, also when the model fails. The name written is the one the model returns, else the job's company.
 
-The route `backend/api/documents.py#regenerate_letter` runs this inside the request and adds a new version.
+The route `backend/api/documents.py#regenerate_letter` runs this inside the request and adds a new version. The "Write cover letter" button of a job page calls it, also for a first letter.
 
 ### Regeneration of a CV
 
@@ -78,7 +82,7 @@ A regeneration is a row in a small job table, so it survives a restart. The row 
 
 ### Upload of a base CV
 
-`backend/api/settings.py#upload_cv` accepts LaTeX source or class files and PDF or DOCX files, each of at most 5 MB. For PDF and DOCX, `backend/latex/cv_import.py#extract_text` reads the text and `backend/latex/cv_import.py#convert_to_latex` asks the writing model to fill the bundled template. `backend/api/settings.py#_compile_check` compiles that converted result before it is saved; an uploaded LaTeX file is not compiled at upload. Scanned images give too little text and are refused. How to write your own template: [custom-templates.md](../custom-templates.md).
+`backend/api/settings.py#upload_cv` accepts LaTeX source or class files and PDF or DOCX files, each of at most 5 MB. For PDF and DOCX, `backend/latex/cv_import.py#extract_text` reads the text and `backend/latex/cv_import.py#convert_to_latex` asks the writing model to fill the bundled template. `backend/api/settings.py#_compile_check` compiles that converted result before it is saved; an uploaded LaTeX file is not compiled at upload. A class file is stored beside the templates and does not become the base CV. Scanned images give too little text and are refused. How to write your own template: [custom-templates.md](../custom-templates.md).
 
 ### Where files are stored
 
@@ -129,14 +133,11 @@ Models are faked. Several pipeline tests skip when Tectonic is not installed, an
 
 ## Known limits
 
-- If an accepted edit breaks the compile, there is no fall back to the base CV. The compile error reaches the caller.
-- The gate does not check where the matched text is or whether new text is true. The label limit does not stop an edit of Experience text that the model labels otherwise; that rule is only in the prompt.
-- In a batch the additional applicant context never reaches the model: the assessment path drops it (`backend/llm/cv_modifier.py#CVModifier.modify_from_assessment`) and the other path is called without it. Regeneration passes it.
+- The gate does not check whether new text is true. It knows a protected section by its heading only (`section`, `cvsection`, `rSection`); text under a custom heading command is not protected.
 - Regeneration reuses a result without looking at the profile: a change of the additional context needs `force` (`backend/latex/regeneration.py#_input_version`).
 - Regeneration does not use the stored fit assessment and does not read the tailoring switch.
 - The only code found that creates a letter is the regeneration route. The Letters page offers it for matches that already have a letter.
 - A letter has no review diff and no durable operation.
-- Upload of a class file alone also sets it as the base CV path (`backend/api/settings.py#upload_cv`).
 - Pinned upload copies are never deleted.
 - Whether Tectonic needs the network for a template is not established.
 

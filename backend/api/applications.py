@@ -1,3 +1,5 @@
+"""Routes for applications, their events and the apply actions."""
+
 from __future__ import annotations
 
 import logging
@@ -334,6 +336,10 @@ async def update_application(application_id: int, body: UpdateApplicationRequest
             app.confirmation_source = "user"
             app.applied_at = app.applied_at or utc_now()
         app.status = body.status
+        if body.status == STATUS_APPLIED and app.job_match_id is not None:
+            match = await db.get(JobMatch, app.job_match_id)
+            if match is not None:
+                match.status = "applied"
     if body.notes is not None:
         app.notes = body.notes
     if body.applied_at is not None:

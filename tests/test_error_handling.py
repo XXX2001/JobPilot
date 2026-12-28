@@ -45,13 +45,13 @@ async def test_scraper_retries_on_agent_failure():
         patch("browser_use.Browser", return_value=fake_browser),
         patch("asyncio.sleep", new_callable=AsyncMock),  # speed up test
     ):
-        result = await scraper.scrape_job_listings(
-            url="https://example.com/jobs",
-            keywords=["python"],
-        )
+        with pytest.raises(RuntimeError, match="simulated browser failure"):
+            await scraper.scrape_job_listings(
+                url="https://example.com/jobs",
+                keywords=["python"],
+            )
 
-    # Should return empty list (graceful degradation) after 2 failed attempts
-    assert result == []
+    # Raises after 2 failed attempts, so source health shows an error
     assert call_count == 2
 
 

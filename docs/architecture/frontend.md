@@ -77,7 +77,7 @@ flowchart LR
 - `frontend/src/lib/api.ts#apiFetch` sends cookies, sets the JSON content type except for `FormData`, returns `undefined` for 204 and throws `frontend/src/lib/api.ts#ApiError` for other failures.
 - The session is memoized: it is asked once, and again after a 401 (`frontend/src/lib/api.ts#resetSession`). A command that gets 401 is retried once.
 - `frontend/src/lib/utils/formModel.ts#errorText` turns an error into a sentence for the user.
-- Commands must use `apiFetch`. The Gmail helpers read with plain `fetch` (`frontend/src/lib/api/gmail.ts#fetchGmailStatus`).
+- Calls use `apiFetch`; an address that the browser loads itself comes from `frontend/src/lib/api.ts#apiUrl`.
 - There is no code generation. The types are copies of the backend models.
 
 ### WebSocket client
@@ -86,7 +86,7 @@ flowchart LR
 
 - Known messages are appended to the `messages` store, which keeps the last 200. A screen that subscribes also gets the old ones.
 - `login_required` opens the dialog through `loginPrompt`; the dialog answers `login_done` or `login_cancel`.
-- `gmail_message_received` raises a toast (`frontend/src/lib/stores/toast.ts#pushToast`).
+- `gmail_message_received` raises a toast (`frontend/src/lib/stores/toast.ts#pushToast`), and so does `captcha_detected` (`frontend/src/lib/utils/captchaToast.ts#captchaToast`).
 - After a drop it reconnects with exponential backoff and random jitter, at most 30 s apart (`frontend/src/lib/utils/backoff.ts#nextBackoffDelay`).
 - `frontend/src/lib/stores/websocket.ts#onWsConnect` lets a screen re-read state after a reconnect.
 - A pending review is also kept in browser storage and re-read over HTTP (`frontend/src/lib/components/ApplyReviewModal.svelte#recoverPendingReviews`).
@@ -132,12 +132,10 @@ The settings the screens edit belong to the backend: see [config-vars.md](../ref
 
 ## Known limits
 
-- `frontend/src/lib/components/StatusBar.svelte` reads `scraping_progress`, `matching_progress` and `tailoring_progress`, which the backend never sends. It shows `status` and `login_required` correctly.
 - The `messages` store is typed `any[]`, so the compiler does not catch such drift.
-- No screen handles `captcha_detected` or `captcha_resolved`. A CAPTCHA (human verification check) shows in the prepare list through the request's `waiting_for` field.
-- `frontend/src/lib/stores/dailyLimit.ts` refreshes on `apply_result`, which the backend never sends. Only the 60 s poll updates it.
+- No screen handles `captcha_resolved`; the CAPTCHA toast leaves by itself. A CAPTCHA (human verification check) also shows in the prepare list through the request's `waiting_for` field.
 - The mail toast links to the tracker when `linked_application_id` is not null. The backend helper never sets that field (`backend/api/ws.py#broadcast_gmail_message_received`), so the toast always points to the inbox.
-- The plain `fetch` calls in `frontend/src/lib/api/gmail.ts` and the sign-in link in `GmailConnectCard.svelte` ignore `VITE_API_BASE_URL`.
+- The PDF frame of the Letters page and the CV link of a job page are relative addresses, so they ignore `VITE_API_BASE_URL`.
 - No screen calls CV regeneration (`/api/documents/{match_id}/regenerate`).
 - Behaviour of the development set-up with two origins was not run for this page.
 

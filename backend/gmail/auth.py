@@ -1,3 +1,5 @@
+"""Access tokens and token revocation for Gmail."""
+
 from __future__ import annotations
 
 import time
@@ -58,12 +60,30 @@ class GmailTokenManager:
                 "refresh_token": refresh_token,
                 "grant_type": "refresh_token",
             })
+        if resp.status_code == 400 and _oauth_error(resp) == "invalid_grant":
+            await self._disable(email)
         resp.raise_for_status()
         payload = resp.json()
         access = payload["access_token"]
         expires_at = self._clock() + int(payload.get("expires_in", 3600))
         self._cache[email] = _CachedToken(access_token=access, expires_at=expires_at)
         return access
+
+    async def _disable(self, email: str) -> None:
+        """Google refuses the refresh token for good: stop polling, show as not connected."""
+        self._cache.pop(email, None)
+        async with AsyncSessionLocal() as session:
+            cred = await load_credential(session, email)
+            if cred is not None:
+                cred.enabled = False
+                await session.commit()
+
+
+def _oauth_error(resp: httpx.Response) -> str:
+    try:
+        return str(resp.json().get("error", ""))
+    except (ValueError, AttributeError):
+        return ""
 
 
 async def revoke_refresh_token(refresh_token: str) -> None:

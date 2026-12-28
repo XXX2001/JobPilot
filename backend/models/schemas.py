@@ -1,3 +1,5 @@
+"""Data schemas shared between scraping, matching and writing."""
+
 from __future__ import annotations
 
 from datetime import datetime

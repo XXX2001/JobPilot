@@ -25,7 +25,7 @@ The API is a FastAPI application, built in `backend/main.py#lifespan` and the mo
 
 1. `backend/main.py#lifespan` sets up logging, data folders and the database, then creates the long-lived objects (engine, pipelines, scraper, batch runner) and puts them on `app.state`. Routes read them from `request.app.state`; when one is missing they answer with an error (mostly 503) or an empty result.
 2. The same function registers the WebSocket client handlers and starts the scheduler.
-3. `backend/main.py` adds the CORS (Cross-Origin Resource Sharing) middleware, then `backend/api/access.py#AccessBoundary`. The one added last runs first.
+3. `backend/main.py` adds `backend/api/access.py#AccessBoundary`, then the CORS (Cross-Origin Resource Sharing) middleware. The one added last runs first, so a refusal of the boundary also carries the CORS headers.
 4. Each module has a `router` with its own `/api/...` prefix. `backend/main.py` includes them one by one. The export router comes before the applications router, so that `/export` is not read as an application identifier.
 5. If the frontend build exists, it is mounted at `/` by `backend/main.py#SPAStaticFiles`, after all routes. See [frontend](frontend.md).
 
@@ -111,8 +111,6 @@ Server to client. Each message has a `type` field, which tells the models apart 
 | `new_match` | `backend/api/ws_models.py#NewMatch` | `backend/monitor/notify.py` |
 | `pong` | `backend/api/ws_models.py#Pong` | Reply to `ping` |
 
-The union also declares `scraping_status`, `matching_status`, `tailoring_status`, `apply_result`, `login_confirmed` and `error`. No code in `backend/` sends them.
-
 Client to server:
 
 | `type` | Effect |
@@ -129,6 +127,8 @@ An unknown type is logged and ignored. The handlers are a registry: `backend/api
 
 1. Every HTTP request and WebSocket handshake needs a `Host` that is a loopback name (the computer itself), a host of an allowed origin, or a configured extra host.
 2. `POST`, `PUT`, `PATCH`, `DELETE` under `/api`, and every `/ws` handshake, also need: an `Origin` that is absent, allowed or the same as the host; no `Sec-Fetch-Site: cross-site`; and the session secret, as the `jobpilot_session` cookie or the `X-JobPilot-Session` header.
+
+`/handover` and its socket `/handover/ws` skip both checks and have their own: see [Phone hand-over](phone-handover.md#who-is-served).
 
 The secret is created once by `backend/api/access.py#load_or_create_secret` and stored in the data folder with mode 0600. `GET` routes need no session. Any local program can ask `/api/session` for the cookie, so the boundary stops hostile web pages, not hostile local programs.
 
@@ -182,8 +182,7 @@ They run against the application in process. The shared fixtures are in `tests/c
 ## Known limits
 
 - Remote access is not supported. It needs real authentication.
-- `backend/main.py` wraps the router imports in one `try` that logs only at debug level. One router module that fails to import leaves the server running without its routers.
-- `GET` routes are not guarded, and `GET /api/today` writes the "last seen" time (`backend/api/today.py#get_today`). CORS stops another site from reading the answer, not from sending the request.
+- `GET` routes are not guarded. `GET /api/today` writes the "last seen" time, except for a request that the browser marks cross-site (`backend/api/today.py#get_today`). CORS stops another site from reading an answer, not from sending the request.
 - Two error body shapes exist (`detail` and `error`). The frontend's `frontend/src/lib/utils/formModel.ts#errorText` reads `detail` only.
 - `login_done` reaches only the session manager (`backend/scraping/session_manager.py#BrowserSessionManager.confirm_login`). Its effect on a sign-in hand-off raised by the form driver is not established.
 

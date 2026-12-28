@@ -1683,6 +1683,41 @@ async def test_read_more_of_a_posting_does_not_wait_for_the_owner(page, label):
     assert not said and not result.clicked_submit and not result.maybe_sent
 
 
+@pytest.mark.parametrize("label", ["Read more", "Voir plus", "Mehr anzeigen"])
+async def test_a_form_behind_read_more_is_opened_and_filled(page, label):
+    await page.set_content(
+        f'<h1>Engineer</h1><p>We build things.</p>'
+        f'<button type="button" onclick="window.opened=(window.opened||0)+1;more.hidden=false">'
+        f'{label}</button><div id="more" hidden>' + FORM.format(NAME_FIELD + SEND) + '</div>')
+    result = await run_facts(page, [("CLICK", label, "none"), NAME], posting=True)
+    assert await page.evaluate("window.opened") == 1
+    assert await page.locator("[name=n]").input_value() == "Robin Example"
+    assert not await page.evaluate("window.sent || 0") and not result.clicked_submit
+
+
+async def test_read_more_that_sends_something_leaves_the_doubt(page):
+    """Whatever a button is called, a press that reaches a server may have sent a profile."""
+    await page.set_content(
+        '<h1>Engineer</h1><button type="button" '
+        'onclick="fetch(`https://jobs.example.invalid/apply`,{method:`POST`}).catch(()=>0)">'
+        'Read more</button>')
+    result = await run_facts(page, [("CLICK", "Read more", "none"), ("DONE",)], posting=True)
+    assert result.maybe_sent
+
+
+async def test_read_more_is_pressed_once_and_show_less_never(page):
+    await page.set_content(
+        '<script>window.opened=0;window.closed=0</script><h1>Engineer</h1>'
+        '<button type="button" onclick="opened++">Read more</button>'
+        '<button type="button" onclick="closed++">Show less</button>'
+        '<button type="button" onclick="closed++">View all</button>'
+        '<a href="#about" onclick="closed++">Learn more</a>')
+    await run_facts(page, [("CLICK", "Read more", "none"), ("CLICK", "Read more", "none"),
+                           ("CLICK", "Show less", "none"), ("CLICK", "View all", "none"),
+                           ("CLICK", "Learn more", "none")], posting=True)
+    assert await page.evaluate("[opened, closed]") == [1, 0]
+
+
 async def test_unnamed_field_is_reported_by_the_text_beside_it(page):
     await page.set_content(FORM.format(NAME_FIELD + "<div><b>Phone</b><span>*</span><input></div>" + SEND))
     [missing] = (await run_facts(page, [NAME])).report.missing

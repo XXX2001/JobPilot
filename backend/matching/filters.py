@@ -1,3 +1,5 @@
+"""The search filters that a job must pass."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field

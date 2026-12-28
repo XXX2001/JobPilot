@@ -26,7 +26,7 @@ Generated files (`.svelte-kit/`, `node_modules/`) and config files (`app.html`, 
 
 | File | Responsibility | Depends on (internal) | Uses |
 |------|---------------|----------------------|------|
-| `components/StatusBar.svelte` | Bottom status bar: last WS message, batch-progress narration | `stores/websocket`, `utils/easterEggs` | WS `status` / `scraping_status` messages (reads some legacy type names) |
+| `components/StatusBar.svelte` | Bottom status bar: last WS message, batch-progress narration | `stores/websocket`, `utils/easterEggs` | WS `status` messages (reads some legacy type names) |
 | `components/LoginRequiredModal.svelte` | Modal prompted by `login_required` WS message; sends `login_done` / `login_cancel` back | `stores/websocket` | WS `login_required`; sends `login_done` / `login_cancel` |
 | `components/HotkeyHelp.svelte` | `?`-triggered modal listing active keybindings grouped by route | `utils/hotkeys` (`helpOpen`, `activeBindings`) | — |
 | `components/BatchPipelineTracker.svelte` | Animated step-progress display shown while a batch scan is running | `stores/websocket` | WS `status` messages (`progress` field drives step states) |
@@ -53,7 +53,7 @@ Generated files (`.svelte-kit/`, `node_modules/`) and config files (`app.html`, 
 | File | Responsibility | Depends on (internal) | Uses |
 |------|---------------|----------------------|------|
 | `stores/websocket.ts` | WebSocket singleton: `connectWs()`, exponential-backoff reconnect, `messages` readable, `wsStatus` writable, `loginPrompt` writable, typed `send()`, `onWsConnect()` callback registry | `types/ws` (`asWSMessage`, `ClientMessage`) | WS `/ws` endpoint |
-| `stores/dailyLimit.ts` | Lazy-loaded readable for daily application limit; polls every 60 s and refreshes on `apply_result` WS message; `limitColour()` helper | `lib/api`, `stores/websocket`, `types/ws` | `GET /api/applications/limit-status` |
+| `stores/dailyLimit.ts` | Lazy-loaded readable for daily application limit; polls every 60 s; `limitColour()` helper | `lib/api` | `GET /api/applications/limit-status` |
 
 ---
 

@@ -138,7 +138,7 @@
 			<div class="flex flex-col items-center justify-center py-12 gap-3 bg-card border border-border rounded-lg">
 				<FloatingEmoji emoji="✉️" size="sm" />
 				<p class="text-sm text-muted-foreground font-medium">No cover letters yet.</p>
-				<p class="text-xs text-muted-foreground">Letters are generated during the job scan when jobs are matched.</p>
+				<p class="text-xs text-muted-foreground">Write the first one with “Write cover letter” on a job's page.</p>
 			</div>
 		{:else}
 			<div class="space-y-2">

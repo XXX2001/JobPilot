@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
@@ -18,7 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.applier.daily_limit import DailyLimitGuard  # noqa: PLC0415
 from backend.config import settings
-from backend.latex.artifacts import diff_to_json, pdf_sha256, resolve_base_source
+from backend.latex.artifacts import (
+    ArtifactError,
+    diff_to_json,
+    pdf_sha256,
+    resolve_base_source,
+    validate_document,
+)
 from backend.latex.regeneration import additional_context
 from backend.defaults import CONCURRENCY_LLM, DAILY_LIMIT, MIN_JOB_SKILLS_FOR_FIT_ENGINE, MIN_MATCH_SCORE
 from backend.matching.cv_parser import CVParser
@@ -32,7 +38,7 @@ from backend.models.document import TailoredDocument
 from backend.models.job import Job, JobMatch, JobSource
 from backend.models.schemas import JobDetails
 from backend.models.user import SearchSettings, UserProfile
-from backend.monitor.store import raw_to_details
+from backend.monitor.store import ALERT_PENDING, raw_to_details
 
 logger = logging.getLogger(__name__)
 
@@ -127,8 +133,8 @@ class BatchRunner:
 
         ``dry_run=True`` runs ONLY Step 1 (scrape) and Step 2 (match/rank), then
         returns a lightweight preview ``list[dict]`` of what *would* be matched.
-        It performs NO DB writes and makes NO LLM calls — used to preview
-        today's batch without burning quota or committing rows.
+        It performs NO DB writes and tailors no CV, but the search itself can call
+        the writing model and run the browser agent.
         """
         if self.running:
             logger.warning("Batch already running — ignoring duplicate trigger")
@@ -157,7 +163,10 @@ class BatchRunner:
         # ── Load settings ────────────────────────────────────────────────
         settings_row = await self._load_settings(db)
         profile_row = await self._load_profile(db)
-        sources = await self._load_sources(db)
+        all_sources = await self._load_sources(db)
+        sources = [s for s in all_sources if s.enabled]
+        # A switched-off API source means "no Adzuna", not "none configured".
+        default_api = not any(s.type == "api" and not s.enabled for s in all_sources)
 
         keywords: list[str] = _extract_json_list(settings_row.keywords, "include")
         max_results_per_source: int = getattr(settings_row, "max_results_per_source", 20) or 20
@@ -204,6 +213,7 @@ class BatchRunner:
             countries=countries,
             max_results_per_source=max_results_per_source,
             max_age_days=max_age_days,
+            default_api=default_api,
         )
         logger.info("Scraped %d raw jobs", len(raw_jobs))
         await self._broadcast_and_track(f"Found {len(raw_jobs)} raw jobs — ranking…", progress=0.35)
@@ -214,7 +224,13 @@ class BatchRunner:
         ranked: list[tuple[JobDetails, float]] = [
             (jd, matcher.score(jd, filters)) for jd in job_details
         ]
-        ranked = [(jd, s) for jd, s in ranked if s >= filters.min_score]
+        # A hard filter scores 0, which passes a threshold of 0: ask the matcher.
+        explain = getattr(matcher, "explain", None)  # absent on an injected stub
+        ranked = [
+            (jd, s) for jd, s in ranked
+            if s >= filters.min_score
+            and (s > 0 or explain is None or explain(jd, filters).passed_filters)
+        ]
         ranked.sort(key=lambda x: x[1], reverse=True)
         logger.info("Ranked %d jobs above threshold %.1f", len(ranked), filters.min_score)
 
@@ -239,7 +255,11 @@ class BatchRunner:
 
         # ── Step 3: Store new matches ────────────────────────────────────
         await self._broadcast_and_track("Storing new matches…", progress=0.55)
-        stored = await self._store_matches(db, ranked, filters, matcher)
+        # The monitor inserts jobs too: its write lock keeps select-then-insert whole.
+        from backend.monitor.poller import _write_lock  # noqa: PLC0415 - it imports this module
+
+        async with _write_lock():
+            stored = await self._store_matches(db, ranked, filters, matcher)
         logger.info("Stored %d new job matches", len(stored))
 
         # ── Step 3.5: Fit Assessment ─────────────────────────────────────
@@ -299,6 +319,13 @@ class BatchRunner:
                 len(stored) - len(described),
             )
         selected = described[:remaining]
+        kept: set[int] = set()
+        if cv_tailoring_enabled and cv_path and cv_path.exists():
+            kept = await self._tailored_already(
+                db, [sm.match_id for sm in selected], cv_path,
+                getattr(profile_row, "updated_at", None),
+            )
+            selected = [sm for sm in selected if sm.match_id not in kept]
         top_ids = [sm.match_id for sm in selected]
 
         if cv_tailoring_enabled:
@@ -372,6 +399,7 @@ class BatchRunner:
                             base_cv_path=cv_path,
                             job=jd,
                             output_dir=out_dir,
+                            additional_context=_additional_context,
                         )
                     return mid, result
 
@@ -394,11 +422,43 @@ class BatchRunner:
 
         # ── Step 5: Notify dashboard ─────────────────────────────────────
         # Report persisted artifacts, not selected matches (W03).
-        summary = f"{done} ready for review"
+        summary = f"{done + len(kept)} ready for review"
         if failed:
             summary += f", {failed} failed"
         await self._broadcast_and_track(summary, progress=1.0)
         logger.info("Batch complete — %d ready, %d failed of %d selected", done, failed, len(top_ids))
+
+    async def _tailored_already(
+        self, db: AsyncSession, match_ids: list[int], cv_path: Path,
+        profile_changed_at: datetime | None = None,
+    ) -> set[int]:
+        """Matches whose newest CV is tailored, intact, and newer than the base CV and profile."""
+        rows = await db.execute(
+            select(TailoredDocument)
+            .where(TailoredDocument.job_match_id.in_(match_ids), TailoredDocument.doc_type == "cv")
+            .order_by(TailoredDocument.id.desc())
+        )
+        newest: dict[int, TailoredDocument] = {}
+        for doc in rows.scalars().all():
+            newest.setdefault(doc.job_match_id, doc)
+        if not newest:
+            return set()
+        changed_at = datetime.fromtimestamp(cv_path.stat().st_mtime, timezone.utc).replace(tzinfo=None)
+        if isinstance(profile_changed_at, datetime):  # another CV path or context
+            changed_at = max(changed_at, profile_changed_at.replace(tzinfo=None))
+        kept: set[int] = set()
+        for mid, doc in newest.items():
+            if not doc.diff_json or doc.created_at < changed_at:
+                continue
+            try:
+                validate_document(
+                    doc, match_id=mid, doc_type="cv",
+                    data_dir=Path(settings.jobpilot_data_dir),
+                )
+            except ArtifactError:
+                continue
+            kept.add(mid)
+        return kept
 
     def _assess_one(
         self, jd: Any, cv_profile: Any, gaz: Gazetteer, sensitivity: str
@@ -433,9 +493,7 @@ class BatchRunner:
         return result.scalar_one_or_none()
 
     async def _load_sources(self, db: AsyncSession) -> list[JobSource]:
-        result = await db.execute(
-            select(JobSource).where(JobSource.enabled == True)  # noqa: E712
-        )
+        result = await db.execute(select(JobSource))
         return list(result.scalars().all())
 
     async def _store_matches(
@@ -554,6 +612,7 @@ class BatchRunner:
                     location_unverified=bool(result and result.location_unverified),
                     batch_date=today,
                     status="new",
+                    criteria_hash=ALERT_PENDING,  # the shortlist may alert on it
                 )
                 db.add(match_row)
                 await db.flush()

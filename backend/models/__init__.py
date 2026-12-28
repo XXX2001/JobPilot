@@ -1,3 +1,5 @@
+"""Database tables and shared data schemas."""
+
 from backend.models.application import Application, ApplicationEvent
 from backend.models.assist import (
     AnswerWording,

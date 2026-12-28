@@ -1,3 +1,5 @@
+"""Builds the configured model clients."""
+
 from __future__ import annotations
 
 import logging

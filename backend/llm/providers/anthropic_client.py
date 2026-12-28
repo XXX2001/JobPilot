@@ -1,3 +1,5 @@
+"""Client for the Anthropic API."""
+
 from __future__ import annotations
 
 import logging

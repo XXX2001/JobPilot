@@ -421,12 +421,27 @@ def test_an_ordinary_vacancy_is_not_a_refusal(url, title):
     assert not scrapling_fetcher._is_refusal(200, url, f"<title>{title}</title>")
 
 
-async def test_other_fetch_errors_still_return_no_jobs(monkeypatch):
+async def test_other_fetch_errors_reach_the_caller(monkeypatch):
     from scrapling.fetchers import Fetcher
 
     get = MagicMock(side_effect=OSError("connection failed"))
     monkeypatch.setattr(Fetcher, "get", get)
     llm = MagicMock(generate_text=AsyncMock())
-    assert await ScraplingFetcher(llm).scrape_job_listings("https://example.com/jobs", []) == []
+    with pytest.raises(OSError):
+        await ScraplingFetcher(llm).scrape_job_listings("https://example.com/jobs", [])
     get.assert_called_once_with("https://example.com/jobs", stealthy_headers=False, retries=1)
     llm.generate_text.assert_not_awaited()
+
+
+@pytest.mark.parametrize("answer, fails", [("I cannot read this page.", True), ("[]", False)])
+async def test_an_answer_without_a_job_list_is_an_error(monkeypatch, answer, fails):
+    from scrapling.fetchers import Fetcher
+
+    page = SimpleNamespace(status=200, url="https://example.com/jobs", html_content="<p>Jobs</p>")
+    monkeypatch.setattr(Fetcher, "get", MagicMock(return_value=page))
+    fetcher = ScraplingFetcher(MagicMock(generate_text=AsyncMock(return_value=answer)))
+    if fails:
+        with pytest.raises(RuntimeError):
+            await fetcher.scrape_job_listings("https://example.com/jobs", [])
+    else:
+        assert await fetcher.scrape_job_listings("https://example.com/jobs", []) == []

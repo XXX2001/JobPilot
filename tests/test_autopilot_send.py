@@ -314,14 +314,16 @@ async def test_an_account_for_a_picked_job_needs_the_terms_permission(
     seen = []
     flow = runner.AccountFlow
     monkeypatch.setattr(runner, "AccountFlow", lambda **kwargs: (
-        seen.append((kwargs["password"], kwargs.get("new_accounts", True))), flow(**kwargs))[1])
+        seen.append((kwargs["password"], kwargs.get("new_accounts", True),
+                     sorted(kwargs.get("hosts", ())))), flow(**kwargs))[1])
     enqueue = prepare.enqueue
     monkeypatch.setattr(prepare, "enqueue", lambda db, ids, links: enqueue(
         db, ids, links, auto_picked=picked))
     monkeypatch.setattr(autopilot, "_wanted", AsyncMock(side_effect=lambda db: {auto.match: 1}))
     await auto.run(form(NAME), accept_terms=terms, auto_pick=True)
-    # Without the permission: no password, and no account through Google either.
-    assert seen[-1] == (("invented-1", True) if given else (None, False))
+    # Without the permission no account is opened, by password or by Google. The password is
+    # there all the same: signing in to an account on record accepts nothing.
+    assert seen[-1] == ("invented-1", given, ["jobs.example.com"])
 
 
 async def test_without_a_form_model_the_owner_sends(auto, monkeypatch):
@@ -472,3 +474,19 @@ async def test_terms_of_a_form_that_was_not_sent_are_not_recorded(auto, monkeypa
     text = "<p>By sending this application you agree to our privacy policy.</p>"
     application, _ = await auto.run(form(NAME, text), accept_terms=True)
     assert auto.clicks == 0 and application.accepted_terms is None
+
+
+async def test_a_form_that_is_ready_after_the_active_hours_is_not_sent(auto, monkeypatch):
+    """The hours are read again just before the click, not only when the form starts."""
+    original = runner._left_to_owner
+
+    async def then_closed(*args):
+        found = await original(*args)
+        monkeypatch.setattr(autopilot, "opens_at", lambda state, now: now)
+        return found
+
+    monkeypatch.setattr(runner, "_left_to_owner", then_closed)
+    application, request = await auto.run(form(NAME))
+    assert auto.clicks == 0 and application.status == "awaiting_submission"
+    assert "active hours are over" in request.reason
+    assert autopilot.PRESSED not in await events()

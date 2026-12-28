@@ -25,7 +25,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from sqlalchemy import func, select
 
@@ -72,7 +72,7 @@ class NewMatchesSection(BaseModel):
 
 
 class BlockedAction(BaseModel):
-    kind: str           # "broken_session" | "pending_application" | "stale_manual"
+    kind: str           # "broken_session" | "pending_application"
     count: int
     label: str
     href: str           # frontend route to navigate to
@@ -99,7 +99,7 @@ class TodayOut(BaseModel):
 
 
 @router.get("", response_model=TodayOut)
-async def get_today(db: DBSession) -> TodayOut:
+async def get_today(request: Request, db: DBSession) -> TodayOut:
     """Return the Today dashboard payload.
 
     All three sections are computed in one DB round-trip batch.
@@ -115,7 +115,10 @@ async def get_today(db: DBSession) -> TodayOut:
 
     if profile is not None:
         since_dt = profile.last_dashboard_seen_at
-        profile.last_dashboard_seen_at = now
+        # A read needs no session, so a page of another site could send this one. It gets
+        # the answer's effect only: the owner's "new since last visit" stays as it is.
+        if request.headers.get("sec-fetch-site") != "cross-site":
+            profile.last_dashboard_seen_at = now
     else:
         since_dt = None
 
@@ -220,33 +223,6 @@ async def get_today(db: DBSession) -> TodayOut:
                 count=pending_count,
                 label=f"{pending_count} application{'s' if pending_count != 1 else ''} awaiting submission",
                 href="/tracker",
-            )
-        )
-
-    # Signal 3: JobMatch with status='selected', >24 h old, no Application row
-    cutoff_24h = now - timedelta(hours=24)
-    stale_stmt = (
-        select(func.count(JobMatch.id))
-        .where(
-            JobMatch.status == "selected",
-            JobMatch.matched_at <= cutoff_24h,
-        )
-        .where(
-            ~(
-                select(Application.id)
-                .where(Application.job_match_id == JobMatch.id)
-                .exists()
-            )
-        )
-    )
-    stale_count: int = (await db.execute(stale_stmt)).scalar_one_or_none() or 0
-    if stale_count:
-        blocked.append(
-            BlockedAction(
-                kind="stale_manual",
-                count=stale_count,
-                label=f"{stale_count} selected job{'s' if stale_count != 1 else ''} waiting >24 h",
-                href="/queue",
             )
         )
 

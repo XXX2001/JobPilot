@@ -35,24 +35,6 @@ export interface JobAssessmentMsg {
 	gaps: Array<{ skill: string; criticality: number }>;
 }
 
-export interface ScrapingStatusMsg {
-	type: 'scraping_status';
-	message: string;
-	source: string;
-	progress: number;
-}
-
-export interface MatchingStatusMsg {
-	type: 'matching_status';
-	count: number;
-}
-
-export interface TailoringStatusMsg {
-	type: 'tailoring_status';
-	job_id: number;
-	progress: number;
-}
-
 export interface ApplyReviewMsg {
 	type: 'apply_review';
 	job_id: number;
@@ -65,22 +47,10 @@ export interface ApplyReviewMsg {
 	note?: string | null;
 }
 
-export interface ApplyResultMsg {
-	type: 'apply_result';
-	job_id: number;
-	status: string;
-	method: string;
-}
-
 export interface LoginRequiredMsg {
 	type: 'login_required';
 	site: string;
 	browser_window_title: string;
-}
-
-export interface LoginConfirmedMsg {
-	type: 'login_confirmed';
-	site: string;
 }
 
 /** Scraper or applier hit a CAPTCHA / block page. */
@@ -100,12 +70,6 @@ export interface CaptchaResolvedMsg {
 /** Reply to a client `ping`. */
 export interface PongMsg {
 	type: 'pong';
-}
-
-export interface ErrorMsg {
-	type: 'error';
-	message: string;
-	code: string;
 }
 
 /** Gmail polling progress narration emitted by gm-6/gm-8. */
@@ -147,17 +111,11 @@ export interface NewMatchMsg {
 export type WSMessage =
 	| StatusMsg
 	| JobAssessmentMsg
-	| ScrapingStatusMsg
-	| MatchingStatusMsg
-	| TailoringStatusMsg
 	| ApplyReviewMsg
-	| ApplyResultMsg
 	| LoginRequiredMsg
-	| LoginConfirmedMsg
 	| CaptchaDetectedMsg
 	| CaptchaResolvedMsg
 	| PongMsg
-	| ErrorMsg
 	| GmailSyncStatusMsg
 	| GmailMessageReceivedMsg
 	| NewMatchMsg;
@@ -202,17 +160,11 @@ export function asWSMessage(value: unknown): WSMessage | null {
 	switch (t) {
 		case 'status':
 		case 'job_progress':
-		case 'scraping_status':
-		case 'matching_status':
-		case 'tailoring_status':
 		case 'apply_review':
-		case 'apply_result':
 		case 'login_required':
-		case 'login_confirmed':
 		case 'captcha_detected':
 		case 'captcha_resolved':
 		case 'pong':
-		case 'error':
 		case 'gmail_sync_status':
 		case 'gmail_message_received':
 		case 'new_match':

@@ -1,8 +1,12 @@
+"""Settings from the environment and ``.env``, and the paths built from them."""
+
+import re
 import shutil
 import sys
 from pathlib import Path
 from typing import Annotated
 
+from dotenv import dotenv_values  # type: ignore
 from pydantic import Field, SecretStr, ValidationError, field_validator  # type: ignore
 from pydantic_settings import (
     BaseSettings,  # type: ignore
@@ -78,8 +82,8 @@ class Settings(BaseSettings):
     # Ollama for these models) — typically a ~10x latency win. No effect on
     # models/servers that don't recognise the flag.
     LLM_DISABLE_THINKING: bool = False
-    # Browser agent (anthropic only via openai-compatible base_url)
-    BROWSER_LLM_PROVIDER: str = "openai"  # openai
+    # Browser agent: an OpenAI-compatible endpoint, or "anthropic" with BROWSER_LLM_BASE_URL.
+    BROWSER_LLM_PROVIDER: str = "openai"  # openai | anthropic
     BROWSER_LLM_MODEL: str = ""
     BROWSER_LLM_BASE_URL: str = ""
     BROWSER_LLM_API_KEY: SecretStr = SecretStr("")
@@ -316,40 +320,44 @@ def _load_settings() -> "Settings":
         sys.exit(1)
 
 
-settings = _load_settings()
+def _stored_or_new_credential_key(env_path: Path) -> str:
+    """The CREDENTIAL_KEY stored in *env_path*; without one, a new key written there."""
+    exists = env_path.exists()
+    if exists and (stored := dotenv_values(env_path).get("CREDENTIAL_KEY")):
+        return stored  # .env is read from the current folder, which may be another one.
 
-# Auto-generate CREDENTIAL_KEY if not set, and persist it to .env so it
-# survives restarts.  This runs once on first launch — no installer needed.
-if not settings.CREDENTIAL_KEY.get_secret_value():
     from cryptography.fernet import Fernet  # type: ignore
 
-    _new_key = Fernet.generate_key().decode()
-    settings.CREDENTIAL_KEY = SecretStr(_new_key)
-
-    _env_path = Path(__file__).resolve().parent.parent / ".env"
-    if _env_path.exists():
-        _text = _env_path.read_text(encoding="utf-8")
-        if "CREDENTIAL_KEY=" in _text:
-            import re as _re
-            _text = _re.sub(r"^CREDENTIAL_KEY=.*$", f"CREDENTIAL_KEY={_new_key}", _text, flags=_re.MULTILINE)
-        else:
-            _text = _text.rstrip("\n") + f"\nCREDENTIAL_KEY={_new_key}\n"
-        _env_path.write_text(_text, encoding="utf-8")
-    else:
-        _env_path.write_text(f"CREDENTIAL_KEY={_new_key}\n", encoding="utf-8")
+    key = Fernet.generate_key().decode()
+    text = env_path.read_text(encoding="utf-8") if exists else ""
+    # Only a real assignment is replaced; a comment that names the key is not one.
+    text, replaced = re.subn(
+        r"^[ \t]*CREDENTIAL_KEY[ \t]*=.*$", f"CREDENTIAL_KEY={key}", text, flags=re.MULTILINE
+    )
+    if not replaced:
+        text = (text.rstrip("\n") + "\n" if text else "") + f"CREDENTIAL_KEY={key}\n"
+    env_path.write_text(text, encoding="utf-8")
 
     # The .env now holds the Fernet master key that decrypts every stored
     # site/Gmail credential — restrict it to the owner. Best-effort: chmod is a
     # no-op on Windows and may fail on exotic filesystems, which is non-fatal.
     try:
-        import os as _os
-
-        _os.chmod(_env_path, 0o600)
+        env_path.chmod(0o600)
     except OSError:
         pass
+    return key
 
+
+settings = _load_settings()
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(settings.jobpilot_data_dir)
 if not DATA_DIR.is_absolute():
     DATA_DIR = (PROJECT_ROOT / DATA_DIR).resolve()
+# Modules that read the setting itself must mean the same folder, from any current folder.
+settings.jobpilot_data_dir = str(DATA_DIR)
+
+# Auto-generate CREDENTIAL_KEY if not set, and persist it to .env so it
+# survives restarts.  This runs once on first launch — no installer needed.
+if not settings.CREDENTIAL_KEY.get_secret_value():
+    settings.CREDENTIAL_KEY = SecretStr(_stored_or_new_credential_key(PROJECT_ROOT / ".env"))

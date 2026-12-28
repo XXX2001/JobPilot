@@ -6,11 +6,12 @@ https://github.com/browser-use/jev-ultrafast
 
 import asyncio
 import json
+import logging
 import random
 import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from playwright.async_api import Page
 
 from backend.applier import verification
 from backend.applier.captcha_handler import check_and_handle_captcha
+from backend.applier.handover import Handover
 from backend.browser.chrome import owner_answers
 
 from .account_flow import (
@@ -88,6 +90,7 @@ from .unattended import (
     titles_above,
 )
 
+logger = logging.getLogger(__name__)
 _POLL_SECONDS = 5
 _MAX_REQUESTS = 120
 MAX_COMPLETION_SCROLLS = 20
@@ -95,6 +98,7 @@ MAX_COMPLETION_SCROLLS = 20
 MAX_INTERRUPTED_FIELDS = 3
 HANDOFF_TIMEOUT_S = 600
 _LAST_READ_S = 10
+_LINK_ENDED_POLLS = 4  # reads of the page after a phone link has ended
 _UPLOAD_WAIT_S = 2.0
 _ADVANCE_WAIT_S = 10
 _ADVANCE_POLL_S = 0.1
@@ -210,6 +214,12 @@ _READ_MORE = re.compile(
     r"\W*(?:(?:read|see|show|view|learn)\s+(?:more|less|all|details)|(?:en\s+)?(?:voir|lire|savoir|afficher)\s+"
     r"(?:plus|moins|la suite)|mehr\s+(?:anzeigen|lesen|erfahren)|weiterlesen)\W*", re.I
 )
+_UNFOLDS = re.compile(
+    r"\W*(?:(?:read|see|show)\s+more|(?:voir|lire|afficher)\s+(?:plus|la suite)|"
+    r"mehr\s+(?:anzeigen|lesen)|weiterlesen)\W*", re.I
+)
+MAX_UNFOLDS = 3
+_UNFOLD_WAIT_S = 0.3  # for a request that a script sends a moment after the press
 # Closing something accepts nothing; the other words above do.
 _CLOSE = re.compile(r"^(?:got it|close|dismiss|fermer|schließen)$", re.I)
 _APPLY = re.compile(r"\b(?:apply|postule[rz]?|bewerben|candidate[rz]?)\b", re.I)
@@ -404,6 +414,8 @@ class HarnessResult:
     left_unticked: list[str] = field(default_factory=list)
     step_words: list[str] = field(default_factory=list)  # what the pages say about sending
     unlisted: list[str] = field(default_factory=list)  # values that the page reader does not list
+    # Pictures of any step that are large enough for a sentence and have no words code can read.
+    pictures: list[str] = field(default_factory=list)
     # The page as the ready check found it, on and off the screen, and the typed values of
     # earlier steps.
     ready_markers: str = ""
@@ -579,6 +591,24 @@ def check_this_field(name):
     return f'the field "{name}" (the page interfered while JobPilot typed: check this field)'
 
 
+def _clip(text, limit=80):
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def typed_and_shown(typed, shown):
+    """What the owner reads beside the question of a field that the page changed."""
+    now = "the field is gone from the page" if shown is None else (
+        f'the page shows "{_clip(shown)}"' if shown else "the field is empty")
+    return f'JobPilot typed "{_clip(typed)}", {now}: check this field'
+
+
+def saved_question(entry):
+    """An open question as it is stored: the question the page asks, and why it is open."""
+    note = entry.get("note")
+    return f"{entry['question']} ({note})" if note else entry["question"]
+
+
 def human_pause(changed):
     """People do not act at a fixed pace; the pause also lets a new page finish loading."""
     median = 4 if changed else 1.4
@@ -735,6 +765,17 @@ async def _on_show(frame):
             return False
         frame = frame.parent_frame
     return True
+
+
+async def _left(frame, node, kind, value):
+    """What a field that JobPilot filled held when it left the page; None when nobody saw it."""
+    return await frame.evaluate("""([node,kind,value]) => {
+        const left=window.__jobpilotHarness?.left?.get(node);
+        if(!left || kind==='option') return null;
+        if(kind==='choice') return left.checked;
+        if(kind==='select') return left.selected===value;
+        return left.value;
+    }""", [node, kind, value])
 
 
 async def _shows(frame, node, kind, value):
@@ -981,6 +1022,12 @@ async def _check_ready(run):
                     else kind == 'choice' and a.get('role') in _CHOICE_ROLES
                     and value in _click_labels(a))]
             if not again:
+                # A script can change a value as its step leaves the page: what the field
+                # held when it went must still be what JobPilot gave.
+                left = await _left(frame, node, kind, value)
+                if left is not None and not (
+                        run.kept(value, left) if kind == 'fill' else left is True):
+                    _append_once(not_read_back, label)
                 continue
             states = [await _shows(frame, other, kind, value) for other in again]
             kept = any(run.kept(value, k) if kind == 'fill' else k is True for k in states)
@@ -1075,6 +1122,7 @@ class _Run:
     history: list = field(default_factory=list)
     excluded: set = field(default_factory=set)
     skipped_clicks: set = field(default_factory=set)
+    unfolded: set = field(default_factory=set)  # "Read more" pressed on a page without a form
     completion_scrolls: int = 0
     attached: set = field(default_factory=set)
     attached_names: dict = field(default_factory=dict)
@@ -1127,6 +1175,9 @@ class _Run:
     accept_terms: bool = False
     company: str = ""
     handoff_s: float | None = None
+    #: Makes the phone link of a wait (page, kind); None when the owner has it switched off.
+    open_phone: Callable[[Page, str], Awaitable[Handover | None]] | None = None
+    phone: Handover | None = None  # the link of the wait that is going on
 
     def allow_input(self, frame):
         self.note_arrival()
@@ -1226,13 +1277,15 @@ class _Run:
     async def read_conditions(self):
         """Note what this step says about sending: at the end the step is gone."""
         try:
-            words, unlisted = await read_step(self.page)
+            read = await read_step(self.page)
         except PlaywrightError:
             return  # It is loading another page; the next look reads it.
-        for line in conditions(words):
+        for line in conditions(read.words):
             _append_once(self.result.step_words, line)
-        for name in unlisted:
+        for name in read.unlisted:
             _append_once(self.result.unlisted, name)
+        for name in read.pictures:
+            _append_once(self.result.pictures, name)
 
     def leave_offer(self, snap, action):
         """An optional box for news or a talent pool stays empty, and needs nobody."""
@@ -1856,6 +1909,8 @@ class _Run:
                      and not _matches(a, SUBMIT_PATTERN)), None)
 
     def filechooser(self, chooser):
+        if self.phone is not None:
+            return  # The owner acts from the phone page: JobPilot attaches nothing meanwhile.
         self.choosers.append(
             asyncio.create_task(self.answer_chooser(chooser, self.chooser_document))
         )
@@ -1970,9 +2025,56 @@ class _Run:
         with self.off_clock(), owner_answers(self.page):
             yield
 
+    @asynccontextmanager
+    async def phone_link(self, kind):
+        """A link for the owner's phone while this wait lasts; None when it is switched off.
+
+        From here to the owner's Done no model is asked, and JobPilot does nothing in the tab.
+        """
+        phone = None
+        if self.open_phone is not None:
+            try:
+                phone = await self.open_phone(self.page, kind)
+            except Exception as exc:  # noqa: BLE001 - the wait goes on without a link
+                logger.warning("No phone link for this wait: %s", type(exc).__name__)
+        self.phone = phone
+        try:
+            yield phone
+        finally:
+            self.phone = None
+            if phone is not None:
+                phone.end()
+
+    def owner_wait_s(self, phone):
+        """How long the owner has: with a phone link, as long as the link works.
+
+        A few pauses more, so that a page the owner changed without pressing Done is read once.
+        """
+        seconds = self.handoff_s or HANDOFF_TIMEOUT_S
+        if phone is None:
+            return seconds
+        return max(seconds, phone.seconds_left + _LINK_ENDED_POLLS * _POLL_SECONDS)
+
+    async def owner_pause(self, phone):
+        """One pause of a wait. True when the owner pressed Done on the phone page."""
+        if phone is None:
+            await asyncio.sleep(_POLL_SECONDS)
+            return False
+        if await phone.wait(_POLL_SECONDS):
+            return True
+        if self.page.is_closed():
+            raise HarnessBlocked("Application tab closed during owner hand-off")
+        return False
+
     async def handoff(self, kind, note=""):
+        async with self.phone_link("signin" if kind == "login_wall" else "captcha") as phone:
+            await self.owner_handoff(kind, note, phone)
+
+    async def owner_handoff(self, kind, note, phone):
         self.entered = None
-        baseline = self.handoff_key(await self.observation()) if self.chain else None
+        # With a phone link the end of the wait is read from the page, never asked of a model.
+        plain = self.chain or phone is not None
+        baseline = self.handoff_key(await self.observation()) if plain else None
         challenge = kind == "captcha" and await captcha_open(self.page)
         closed = 0
         host = self.account_flow.clean(site_host(self.account_flow.login_url or self.page.url))
@@ -1981,8 +2083,8 @@ class _Run:
             self.result.login_note = self.account_flow.clean(note)
         try:
             with self.owner_time():
-                async with asyncio.timeout(self.handoff_s or HANDOFF_TIMEOUT_S):
-                    if kind == "captcha" and not self.chain and await check_and_handle_captcha(
+                async with asyncio.timeout(self.owner_wait_s(phone)):
+                    if kind == "captcha" and not plain and await check_and_handle_captcha(
                         self.page, job_id=self.job_id, cancel_event=self.cancel_event
                     ):
                         return
@@ -1994,7 +2096,12 @@ class _Run:
                         )
                     while True:
                         self.check_limits()
-                        await asyncio.sleep(_POLL_SECONDS)
+                        if await self.owner_pause(phone):
+                            # Done: the loop reads the page again, as after any hand-over.
+                            self.result.login_host = self.result.login_note = ""
+                            return
+                        if phone is not None and phone.opened and phone.live:
+                            continue  # The owner is in the tab: nothing is read until Done.
                         if google_host(self.page.url):
                             continue
                         if (
@@ -2003,7 +2110,7 @@ class _Run:
                         ):
                             continue
                         snap = await self.observation()
-                        if self.chain:
+                        if plain:
                             if kind == "login_wall" and snap["private_boxes"]:
                                 continue
                             if await self.account_flow.detect(self.page) is not None:
@@ -2166,43 +2273,7 @@ class _Run:
                         raise HarnessBlocked("Application tab closed during owner advance")
                     return "unreadable"
 
-            try:
-                async with asyncio.timeout(self.handoff_s or HANDOFF_TIMEOUT_S) as timeout:
-                    watch, before = baseline or await self.page_baseline(action)
-                    initialized = True
-                    if not doubted:
-                        self.press = await self.before_press(before, watch[2])
-                    await self.watch_press(action)
-                    if self.notify is not None:
-                        label = self.account_flow.clean(action["label"])
-                        host = self.account_flow.clean(site_host(self.page.url))
-                        await self.notify(
-                            "advance",
-                            f'JobPilot pressed "{label}" on {host} and the page did not react. '
-                            "Look at the open tab before you press it again" if baseline else
-                            f'JobPilot pressed "{label}" on {host} and the step did not change. '
-                            "Look at the open tab before you press it again; JobPilot continues "
-                            "after it" if again else
-                            ("Answer the open questions, then press" if self.blocking else "Press")
-                            + f' "{label}" on {host} in the open tab; '
-                            'JobPilot continues after it',
-                        )
-                    while True:
-                        outcome = await poll()
-                        if outcome in {"confirmed", "changed"}:
-                            if outcome == "changed":
-                                self.paused_step = -1
-                                self.advance_pause = True
-                                self.pass_step()
-                                for question in self.blocking:
-                                    question["settled"] = True
-                            return outcome
-                        await asyncio.sleep(_POLL_SECONDS)
-            except TimeoutError:
-                if not timeout.expired():
-                    raise
-                if not initialized:
-                    return "unreadable"
+            async def last_read():
                 try:
                     async with asyncio.timeout(_LAST_READ_S):
                         outcome = await poll()
@@ -2221,6 +2292,56 @@ class _Run:
                         return outcome
                 except TimeoutError:
                     return "unreadable"
+
+            try:
+                async with asyncio.timeout(self.handoff_s or HANDOFF_TIMEOUT_S) as timeout:
+                    watch, before = baseline or await self.page_baseline(action)
+                    initialized = True
+                    if not doubted:
+                        self.press = await self.before_press(before, watch[2])
+                    await self.watch_press(action)
+                    async with self.phone_link("press") as phone:
+                        if phone is not None:
+                            timeout.reschedule(
+                                asyncio.get_running_loop().time() + self.owner_wait_s(phone))
+                        if self.notify is not None:
+                            label = self.account_flow.clean(action["label"])
+                            host = self.account_flow.clean(site_host(self.page.url))
+                            await self.notify(
+                                "advance",
+                                f'JobPilot pressed "{label}" on {host} and the page did not '
+                                "react. Look at the open tab before you press it again"
+                                if baseline else
+                                f'JobPilot pressed "{label}" on {host} and the step did not '
+                                "change. Look at the open tab before you press it again; "
+                                "JobPilot continues after it" if again else
+                                ("Answer the open questions, then press" if self.blocking
+                                 else "Press")
+                                + f' "{label}" on {host} in the open tab; '
+                                'JobPilot continues after it',
+                            )
+                        done = False
+                        while True:
+                            # While the owner is in the tab from the phone, nothing is read.
+                            if done or phone is None or not (phone.opened and phone.live):
+                                outcome = await poll()
+                                if outcome in {"confirmed", "changed"}:
+                                    if outcome == "changed":
+                                        self.paused_step = -1
+                                        self.advance_pause = True
+                                        self.pass_step()
+                                        for question in self.blocking:
+                                            question["settled"] = True
+                                    return outcome
+                                if done:  # Done, and the step is the same: as at the limit.
+                                    return await last_read()
+                            done = await self.owner_pause(phone)
+            except TimeoutError:
+                if not timeout.expired():
+                    raise
+                if not initialized:
+                    return "unreadable"
+                return await last_read()
 
     async def watch_press(self, action):
         """Note a press of this button (or a form sent), for a page that shows no reaction."""
@@ -2394,11 +2515,19 @@ class _Run:
             and not _matches(action, SUBMIT_PATTERN) and _COOKIE_ACCEPT.search(label)):
             return None  # "Accept and continue" of a banner moves no form on.
         on_form = self.form_context(snap, decision)
+        identity = _identity(snap, action)
         if self.chain and self.account is None and not on_form and not action.get("submits") and (
             _READ_MORE.fullmatch(label)
         ):
-            return "skip"
-        identity = _identity(snap, action)
+            # It unfolds a part of the page, and the form may stand in that part. Each such
+            # control is pressed once, and a few of them at most: a posting has many.
+            # "Learn more" and "View all" lead to another page: only a button that unfolds.
+            if (not _UNFOLDS.fullmatch(label) or action.get("role") == "link"
+                    or action.get("opens_page") or identity in self.unfolded
+                    or len(self.unfolded) >= MAX_UNFOLDS):
+                return "skip"
+            self.unfolded.add(identity)
+            return None
         strict = _matches(action, _STRICT_SUBMIT) and (on_form or not self.opens_form(action))
         if on_form and not _advance_only(action):
             # Broad application verbs cannot hide behind an additional strict word
@@ -2567,8 +2696,21 @@ class _Run:
         value = (value or "").strip()[:1200]
         return value
 
-    async def check_field(self, snap, action, interrupted=None):
+    async def shown(self, snap, action):
+        """What a field holds now; None when it is gone."""
+        try:
+            return await snap["_frame_refs"][action["frame"]].evaluate(
+                "node => { const e=window.__jobpilotHarness?.nodes.get(node); "
+                "return e?.isConnected ? ('value' in e ? String(e.value) : e.innerText || '') "
+                ": null; }", action["node"])
+        except PlaywrightError:
+            return None
+
+    async def check_field(self, snap, action, interrupted=None, typed=None):
         """The page changed or stopped what JobPilot typed here: the owner looks at this field.
+
+        The open question keeps the question as the page asks it, with what was typed and
+        what the page shows: its name alone would not tell the owner why it waits for him.
 
         Nothing more is typed into it, the form is never reported ready, JobPilot does not
         press on from its step, and the other fields go on. The run stops when the page does
@@ -2587,6 +2729,9 @@ class _Run:
         self.excluded.add(identity)
         if self.chain:
             await self.leave_question(snap, action)
+            entry = self.questions.get(self.question_key(snap, action), (None, None, None))[2]
+            if entry is not None and typed is not None and "note" not in entry:
+                entry["note"] = typed_and_shown(typed, await self.shown(snap, action))
         else:
             _append_once(self.result.needs_you, action["label"])
         if name in self.result.interrupted:
@@ -2639,7 +2784,7 @@ class _Run:
                 try:
                     await act(self.page, snap, action, value)
                 except InputInterrupted as exc:
-                    return await self.check_field(snap, action, exc)
+                    return await self.check_field(snap, action, exc, typed=value)
                 executed = True
             if (typed := f"{action['frame']}:{action['node']}") in self.result.passed:
                 self.result.passed.remove(typed)
@@ -2660,7 +2805,7 @@ class _Run:
                     action["node"],
                 )
                 if not self.kept(value, accepted):
-                    return await self.check_field(snap, action)
+                    return await self.check_field(snap, action, typed=value)
                 await self.record_answer(snap, action, step, value)
             if source == "written":
                 _append_once(self.result.written, action["label"])
@@ -3006,6 +3151,14 @@ class _Run:
                         # Until a form appears, a press on a page without one may have sent
                         # something, whatever the button is called.
                         blind = self.account is None and not on_form and not cookies
+                        # "Read more" is the one press allowed there. It counts as harmless
+                        # only when the browser sent nothing at all while it was pressed.
+                        unfold = bool(self.chain) and blind and not doubted and (
+                            _identity(snap, action) in self.unfolded)
+                        requests = []
+
+                        def heard(request, requests=requests):
+                            requests.append(request)
                         # Preserve evidence for the runner's no-fallback-after-submit rule.
                         if action.get("submits") and not (self.chain and cookies) or (
                             self.chain and self.account is None and advancing
@@ -3055,9 +3208,16 @@ class _Run:
                         self.entered = None
                         if chosen or _answers(action) or _UPLOAD.search(action["full_label"]):
                             await self.note_input(snap, action)
+                        tabs = len(self.page.context.pages)
+                        if unfold:
+                            self.page.context.on("request", heard)
                         try:
                             await act(self.page, snap, action)
                             await self.drain_choosers()
+                            if unfold:
+                                await asyncio.sleep(_UNFOLD_WAIT_S)
+                                if not requests and len(self.page.context.pages) == tabs:
+                                    self.result.maybe_sent, self.press = False, None
                         except ChoiceRefused:
                             if self.chain:
                                 await self.ask_owner(snap, action)
@@ -3076,6 +3236,8 @@ class _Run:
                             raise
                         finally:
                             self.chooser_document = "cv"
+                            if unfold:
+                                self.page.context.remove_listener("request", heard)
                         if self.chain and _answers(action):
                             await self.record_answer(snap, action, step, _option_text(action))
                             chosen = _option_text(action)
@@ -3208,6 +3370,7 @@ async def run_harness(
     accept_terms: bool = False,
     company: str = "",
     handoff_s: float | None = None,
+    open_phone: Callable[[Page, str], Awaitable[Handover | None]] | None = None,
 ) -> HarnessResult:
     """Consume and close the decision client; leave the caller's page and context open.
 
@@ -3239,6 +3402,7 @@ async def run_harness(
         accept_terms=accept_terms,
         company=company,
         handoff_s=handoff_s,
+        open_phone=open_phone,
     )
     tasks = []
 

@@ -286,6 +286,176 @@ async def test_the_owners_own_name_is_not_sent_for_another_person(auto, title): 
     assert "check these answers: Full name, E-mail" in request.reason
 
 
+GIF = "data:image/gif;base64,R0lGODlhAQABAAAAACw="
+
+
+@pytest.mark.parametrize("picture", [
+    f'<img width=300 height=40 src="{GIF}">',
+    f'<img alt="" width=300 height=40 src="{GIF}">',
+    f'<img alt="*" width=300 height=40 src="{GIF}">',
+    "<canvas width=300 height=40></canvas>",
+    "<canvas width=300 height=40>Your browser does not support the canvas element.</canvas>",
+    f'<img alt="IMG_2231.png" width=300 height=40 src="{GIF}">',
+    f'<div style="width:300px;height:40px;content:url({GIF})"></div>',
+    f'<style>#d::before{{content:"";display:block;width:300px;height:40px;'
+    f'background-image:url({GIF})}}</style><div id=d></div>',
+    f'<style>#d::after{{content:url({GIF});display:block;width:300px;height:40px}}</style>'
+    '<div id=d></div>',
+    "<svg width=300 height=40><rect width=300 height=40 /></svg>",
+    f'<div style="width:300px;height:40px;background-image:url({GIF})"></div>',
+    '<div role=img style="width:300px;height:40px"></div>',
+    f'<video width=300 height=40 poster="{GIF}"></video>',
+])
+@pytest.mark.parametrize("inside", [True, False])
+async def test_a_picture_that_may_hold_words_goes_to_the_owner(auto, picture, inside):  # noqa: F811
+    """Conditions drawn in a picture are words that nobody read."""
+    html = form(NAME, picture) if inside else form(NAME, more=picture)
+    application, request = await auto.run(html)
+    assert auto.clicks == 0 and application.status == "awaiting_submission"
+    assert "a picture on the page has no text description" in request.reason
+
+
+@pytest.mark.parametrize("picture", [
+    f'<img alt="Example, the company" width=300 height=40 src="{GIF}">',
+    f'<img width=24 height=24 src="{GIF}">', f'<img width=120 height=60 src="{GIF}">',
+    '<canvas width=300 height=40 aria-label="Photo of the office"></canvas>',
+    "<svg width=20 height=20><rect width=20 height=20 /></svg>",
+    "<svg width=300 height=40><title>Example</title><rect width=300 height=40 /></svg>",
+    f'<div style="width:600px;background-image:url({GIF})"><label>Notice period <input></label>'
+    "</div>",
+    f'<img hidden width=300 height=40 src="{GIF}">',
+])
+async def test_a_described_or_a_small_picture_does_not_hold(auto, picture):  # noqa: F811
+    _, request = await auto.run(form(NAME, picture))
+    assert auto.clicks == 1, request.reason
+
+
+async def test_a_picture_on_a_step_that_is_gone_holds_too(auto):  # noqa: F811
+    from tests.test_autopilot_send import STEPS
+
+    html = STEPS.replace("<label>First name", f'<img width=300 height=40 src="{GIF}">'
+                         "<label>First name")
+    steps = [*FILL, ("CLICK", "Next", "none"), ("TYPE_TEXT", "Notice period", "answer_1")]
+    _, request = await auto.run(html, steps, facts=[("Notice period", "2 months")])
+    assert auto.clicks == 0
+    assert "a picture on the page has no text description" in request.reason
+
+
+@pytest.mark.parametrize("sentence", [
+    "<p>Whom should we call if something happens to you?</p>",
+    "<div>Who can vouch for your work at Example?</div>",
+    "<span>Qui devons-nous prévenir en cas de problème ?</span>",
+    "<p>Wen sollen wir im Notfall benachrichtigen?</p>",
+    "<p>Tell us about the one who recommended you.</p>",
+    "<div><div><em>For somebody we may reach when you are away</em></div></div>",
+])
+async def test_a_sentence_about_someone_without_a_role_holds_the_fields_under_it(
+        auto, sentence):  # noqa: F811
+    """No list of roles is complete: a sentence that no stored fact answers is the owner's."""
+    _, request = await auto.run(form(NAME, under(sentence)), OTHER)
+    assert auto.clicks == 0
+    assert "check these answers: Full name, E-mail" in request.reason
+
+
+WHOM = "Whom should we call if something happens to you?"
+
+
+@pytest.mark.parametrize("html", [
+    # as a bare text in the box of the fields, in a label of no field, in a link
+    form(NAME, f"<div>{WHOM}<br>{under('')}</div>"),
+    form(NAME, f"<label>{WHOM}</label>{under('')}"),
+    form(NAME, f'<p><a href="#help">{WHOM}</a></p>{under("")}'),
+    # as the hint under the field, in the field's own box
+    form(NAME, f"<div><label>Full name <input required></label><small>{WHOM}</small></div>"
+               "<label>E-mail <input required></label>"),
+])
+async def test_the_sentence_holds_wherever_it_stands_by_the_field(auto, html):  # noqa: F811
+    _, request = await auto.run(html, OTHER)
+    assert auto.clicks == 0 and "check these answers: Full name" in request.reason
+
+
+async def test_the_sentence_holds_above_the_form_too(auto):  # noqa: F811
+    _, request = await auto.run(f"<p>{WHOM}</p>" + form(under("")), OTHER[1:])
+    assert auto.clicks == 0 and "check these answers: Full name, E-mail" in request.reason
+
+
+async def test_such_a_sentence_holds_without_a_form_element_too(auto):  # noqa: F811
+    html = ("<div>" + NAME + under("<p>Whom should we call if something happens to you?</p>")
+            + '<button id="submit" type="button" onclick="document.body.innerHTML=`<p>Thank you '
+              'for applying!</p>`">Send application</button></div>')
+    _, request = await auto.run(html, OTHER)
+    assert auto.clicks == 0 and "check these answers" in request.reason
+
+
+@pytest.mark.parametrize("sentence", [
+    "<p>Fields marked with * are required.</p>", "<p>Please fill in your details below.</p>",
+    "<p>Les champs marqués d'un astérisque sont obligatoires.</p>", "<p>Contact information</p>",
+    "<h3>Whom should we call?</h3><h3>Your details</h3>",
+])
+async def test_a_plain_note_above_the_fields_does_not_hold(auto, sentence):  # noqa: F811
+    _, request = await auto.run(form(NAME, under(sentence)), OTHER)
+    assert auto.clicks == 1, request.reason
+
+
+async def test_the_hint_of_another_field_is_not_about_this_one(auto):  # noqa: F811
+    html = form(NAME, "<div><label>Notice period <input></label><small>Tell us how soon you "
+                      "could leave your employer</small></div>"
+                      "<div><label>Full name <input required></label></div>")
+    _, request = await auto.run(html, OTHER[:2])
+    assert auto.clicks == 1, request.reason
+
+
+async def test_a_hint_that_is_a_sentence_holds_the_field(auto):  # noqa: F811
+    html = form(NAME, '<label>Full name <input required placeholder="The one we call if you '
+                      'do not answer"></label>')
+    _, request = await auto.run(html, OTHER[:2])
+    assert auto.clicks == 0 and "check these answers: Full name" in request.reason
+
+
+LEAVES = """<form onsubmit="event.preventDefault(); STEP"><p id=bar>Step 1 of 3</p><div id=one>
+<label>First name <input required></label><button type=button onclick="
+CHANGE; bar.textContent='Step 3 of 3'; one.remove(); two.hidden=false">Next</button></div>
+<div id=two hidden><label>Notice period <input id=notice></label><h3>Your answers</h3>SUMMARY
+<button id=submit>Send application</button></div></form>""".replace(
+    "STEP", "document.body.innerHTML='<p>Thank you for applying!</p>'")
+TWO = [*FILL, ("CLICK", "Next", "none"), ("TYPE_TEXT", "Notice period", "answer_1")]
+ROBERT = "one.querySelector('input').value = 'Robert'"
+
+
+@pytest.mark.parametrize("change, summary, held", [
+    # The script changes the value as the step goes: nothing shows it afterwards.
+    (ROBERT, "", True),
+    ("one.querySelector('input').value = ''", "", True),
+    ("void 0", "", False),
+    # The step is gone unread, and a summary shows another value in a row of its own.
+    ("void 0", "<table><tr><th>First name</th><td>Robert</td></tr></table>", True),
+    ("void 0", "<dl><dt>First name</dt><dd>Robert</dd></dl>", True),
+    ("void 0", "<div><span>First name</span><span>Robert</span></div>", True),
+    ("void 0", "<p><b>First name</b> Robert</p>", True),
+    # ... or as one text after the other, in any box, or with a dash
+    ("void 0", '<div style="display:grid;grid-template-columns:1fr 1fr"><div>First name</div>'
+               "<div>Robert</div><div>Step</div><div>Review</div></div>", True),
+    ("void 0", '<div><span>First name</span><span>Robert</span><a href="#one">Edit</a></div>',
+     True),
+    ("void 0", "<div><label>First name</label><span>Robert</span></div>", True),
+    ("void 0", "<p>First name<br>Robert</p>", True),
+    ("void 0", "<ul><li>First name – Robert</li></ul>", True),
+    ("void 0", "<table><tr><td>1</td><th>First name</th><td>Robert</td><td>ok</td></tr></table>",
+     True),
+    ("void 0", "<ul><li>First name</li><li>Notice period</li></ul>", False),
+    ("void 0", "<p>First name<br>Ada</p>", False),
+    ("void 0", "<table><tr><th>First name</th><td>Ada</td></tr></table>", False),
+    ("void 0", "<dl><dt>First name *</dt><dd>Ada</dd></dl>", False),
+])
+async def test_a_value_changed_as_its_step_left_the_page_is_not_sent(  # noqa: F811
+        auto, change, summary, held):
+    html = LEAVES.replace("CHANGE", change).replace("SUMMARY", summary)
+    application, request = await auto.run(html, TWO, facts=[("Notice period", "2 months")])
+    assert auto.clicks == (0 if held else 1), request.reason
+    if held:
+        assert application.status == "awaiting_submission"
+
+
 async def test_a_hint_about_another_person_holds_the_field(auto):  # noqa: F811
     html = form(NAME, '<label>Full name <input required placeholder="Name of your manager"></label>')
     await auto.run(html, OTHER[:2])
@@ -518,7 +688,7 @@ async def test_an_easy_apply_that_opens_no_form_is_never_sent_again(site, auto, 
     assert site.pressed == ["Easy Apply"] and autopilot.PRESSED not in await events()
 
 
-async def test_the_permission_for_the_profile_is_read_again_before_the_click():
+async def test_the_permission_for_the_profile_is_read_again_before_the_click(monkeypatch):
     (match,) = await seed(LINKEDIN)
     async with AsyncSessionLocal() as db:
         db.add(AutopilotSetting(id=1, enabled=True))
@@ -530,6 +700,7 @@ async def test_the_permission_for_the_profile_is_read_again_before_the_click():
                                  apply_url=LINKEDIN, host="linkedin.com", status="filling")
         db.add(request)
         await db.commit()
+    monkeypatch.setattr(autopilot, "opens_at", lambda state, now: None)
     said = await autopilot.before_click(request.id, accepted=[], written=False, site_profile=True)
     assert "profile" in said
 

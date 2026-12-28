@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from urllib.parse import quote
 
 import httpx
 
@@ -33,7 +34,7 @@ async def poll(
     slug = cfg["slug"]
     headers = {"If-None-Match": etag} if etag else {}
     r = await send_logged_out(
-        client, "GET", URL.format(slug=slug, limit=PAGE_SIZE), headers=headers
+        client, "GET", URL.format(slug=quote(str(slug), safe=""), limit=PAGE_SIZE), headers=headers
     )
 
     if r.status_code == 304:
@@ -52,7 +53,7 @@ async def poll(
         if not isinstance(item, dict) or item.get("id") is None or not item.get("name"):
             continue
         try:
-            url = sanitize_url(JOB_URL.format(slug=slug, id=item["id"]))
+            url = sanitize_url(JOB_URL.format(slug=quote(str(slug), safe=""), id=item["id"]))
             jobs.append(
                 RawJob(
                     external_id=str(item["id"]),

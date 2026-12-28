@@ -361,3 +361,10 @@ def test_the_search_keeps_no_second_sign_in_for_the_signed_in_sites(site, allowe
 
     choices.remember_sites(choices.SITES)
     assert session_allowed(site) is allowed
+
+
+@pytest.mark.asyncio
+async def test_default_adzuna_search_can_be_switched_off():
+    orchestrator = ScrapingOrchestrator(adzuna_client=_DummyAdzuna(jobs=[_raw_job()]))
+    assert await orchestrator.scrape_batch(keywords=["python"], default_api=False) == []
+    assert len(await orchestrator.scrape_batch(keywords=["python"])) == 1

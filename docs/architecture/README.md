@@ -58,7 +58,7 @@ The diagram shows the main calls, not every import. Each file is listed in the [
 |---|---|---|
 | 1. Discover | the monitor polls public feeds, or the owner starts a batch search | [job discovery](job-discovery.md), [batch search and scheduler](batch-scheduler.md) |
 | 2. Score | code scores the posting against the CV and the search filters | [matching and shortlist](matching-and-shortlist.md#the-score) |
-| 3. Shortlist | a model answers apply, maybe or skip (only with the monitor on) | [matching and shortlist](matching-and-shortlist.md#the-shortlist) |
+| 3. Shortlist | a model answers apply, maybe or skip | [matching and shortlist](matching-and-shortlist.md#the-shortlist) |
 | 4. Pick | the owner picks matches, or autopilot picks them | [prepare queue and autopilot](prepare-queue-and-autopilot.md) |
 | 5. Documents | a batch run or a regeneration tailors the CV; the upload takes the chosen or newest valid file, else the base CV | [documents](documents.md) |
 | 6. Start | the engine holds the pace and the daily limit and reserves the attempt | [apply engine](apply-engine.md) |
@@ -85,6 +85,7 @@ The diagram shows the main calls, not every import. Each file is listed in the [
 | [apply engine](apply-engine.md) | apply modes, state machine, outcomes |
 | [prepare queue and autopilot](prepare-queue-and-autopilot.md) | queue states, pace, sending without the owner |
 | [form driver](form-driver.md) | reading and filling a form |
+| [phone hand-over](phone-handover.md) | the owner's turn in a waiting tab, from a phone |
 | [accounts and mailbox](accounts-and-mailbox.md) | site accounts, sign-in, mail codes |
 | [Gmail](gmail.md) | Gmail connection and reply classification |
 | [security](security.md) | access boundary, secrets, what leaves the computer |

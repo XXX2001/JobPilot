@@ -1,3 +1,5 @@
+"""Recognises the same job found twice and keeps the better link."""
+
 from __future__ import annotations
 
 import hashlib

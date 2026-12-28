@@ -195,7 +195,7 @@ def test_create_source(test_app: TestClient):
         json={
             "adapter": "indeed",
             "name": "indeed:robotics",
-            "config": {"keywords": "robotics", "country": "FR"},
+            "config": {"what": "robotics", "where": "Paris", "country": "FR"},
             "interval_s": 600,
         },
     )
@@ -207,7 +207,9 @@ def test_create_source(test_app: TestClient):
     stored = get_source(created["id"])
     assert stored.type == "monitor"
     assert stored.name == "indeed:robotics"
-    assert stored.config == {"keywords": "robotics", "country": "FR", "adapter": "indeed"}
+    assert stored.config == {
+        "what": "robotics", "where": "Paris", "country": "FR", "adapter": "indeed"
+    }
     assert stored.poll_interval_s == 600
     assert stored.enabled is True
     assert status_of(test_app, created["id"])["name"] == "indeed:robotics"
@@ -216,7 +218,8 @@ def test_create_source(test_app: TestClient):
 def test_create_source_without_interval_uses_the_adapter_default(test_app: TestClient):
     resp = test_app.post(
         "/api/monitor/sources",
-        json={"adapter": "linkedin_guest", "name": "li:robotics", "config": {"keywords": "ros"}},
+        json={"adapter": "linkedin_guest", "name": "li:robotics",
+              "config": {"keywords": "ros", "location": "France"}},
     )
     assert resp.status_code == 201
     assert resp.json()["interval_s"] == 300
@@ -274,3 +277,12 @@ def test_refetch_requires_local_session(test_app):
     assert anon.post("/api/monitor/refetch").status_code == 401
     assert test_app.post("/api/monitor/refetch", headers={"Origin": "https://evil.test"}).status_code == 403
     assert get_source(sid).etag == "v1"
+
+
+def test_create_source_rejects_missing_config_keys(test_app: TestClient):
+    resp = test_app.post(
+        "/api/monitor/sources",
+        json={"adapter": "indeed", "name": "i", "config": {"keywords": "x"}},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "indeed needs config: what, where"

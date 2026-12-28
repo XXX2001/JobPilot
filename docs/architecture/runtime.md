@@ -31,7 +31,7 @@ The runtime starts one FastAPI process (the backend) on the loopback address and
 |---|---|---|
 | `--chrome-profile PATH` | `start`, `setup` | Yes, for every later command (`backend/browser/choices.py#remember_profile`) |
 | `--sites LIST` | `start`, `setup` | Yes; Settings has the same switches (`backend/browser/choices.py#remember_sites`) |
-| `--autopilot` | `start` | No. It sets `JOBPILOT_AUTOPILOT` for this start only |
+| `--autopilot` | `start` | No. It sets `JOBPILOT_AUTOPILOT` for this start only. After any restart, also the service's own restart after a crash, it is off; autopilot switched on in Settings stays on |
 
 `scripts/launcher/main.py#remember_options` checks every option before it writes the first one. It refuses a new profile while the backend or the JobPilot Chrome runs, and `--autopilot` while the backend runs. A relative `--chrome-profile` path is read from the folder you are in.
 
@@ -82,6 +82,7 @@ A backend is "owned" when the stored record matches the live process in PID, sta
 | Scan for overdue follow-ups (`backend/applier/follow_up.py#scan_overdue`) | Warning |
 | Register WebSocket message handlers | Warning |
 | Create the Gmail token manager | Warning |
+| Add one periodic job | Warning that names the job; the other jobs run (`backend/main.py#_add_periodic`) |
 | Start the scheduler | Warning; the app serves without background jobs |
 
 Without a writing model the app starts with a stand-in client that fails each generation (`backend/main.py#_UnavailableWritingClient`). The session secret is created earlier, when the module is imported (see [security.md](security.md)).
@@ -107,7 +108,7 @@ jobpilot.pid                   launcher process record
 .launcher.lock, .autopilot-once
 alive.json                     watchdog "already alerted" state
 .session_secret                local session secret
-choices.json, choices.old.json remembered profile, sites, paused sites
+choices.json, choices.old.json remembered profile, sites, paused sites, phone page
 jobpilot-chrome/               Chrome profile
 jobpilot-chrome.chrome.log, .jobpilot-chrome.start
 cvs/  letters/  templates/     documents
@@ -177,9 +178,7 @@ Values and defaults: [config-vars.md](../reference/generated/config-vars.md).
 
 ## Known limits
 
-- `start.py` differs from the launcher: it ends whatever process listens on the port (`start.py#free_port`), requires an existing data folder, and takes host and port from the environment only (not `.env`).
-- A failed import of an API module is logged at debug level only, and the app then starts without routes (`backend/main.py`, router block).
-- The launcher finds Chrome in the macOS Applications folders (`scripts/launcher/main.py#chrome_binary`), but the backend process looks only on `PATH`.
+- `start.py` differs from the launcher: it takes host and port from the environment only (not `.env`). Both refuse a port that is in use (`start.py#check_port`).
 - The service is Linux with systemd only. macOS behaviour of the whole launcher on a real machine: not established.
 - Windows is not supported by `./jobpilot`: the controller imports `fcntl`.
 

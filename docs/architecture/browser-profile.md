@@ -13,7 +13,7 @@ JobPilot drives one long-lived Google Chrome on a profile folder of its own and 
 | File | What it holds | The rule it must keep |
 |---|---|---|
 | `backend/browser/chrome.py` | Launch, find, attach, tabs, dialogs, close, lock handling | Change nothing in a folder that fails the profile check |
-| `backend/browser/choices.py` | Remembered profile folder, site switches, paused sites; profile checks | A file that cannot be read switches every site off |
+| `backend/browser/choices.py` | Remembered profile folder, site switches, paused sites, the [phone page](phone-handover.md) setting; profile checks | A file that cannot be read switches every site off |
 | `backend/browser/sessions.py` | Signed in, signed out or unknown, per site | Read cookie names and expiry only |
 | `backend/api/browser.py` | `/api/browser` routes, sign-in pages | A status read never starts Chrome |
 | `backend/applier/site_policy.py` | Which sites a link may lead to | Lookalike domains are not the real site |
@@ -140,7 +140,7 @@ The profile folder is a remembered choice, not an environment setting.
 
 - The CDP port listens on loopback without authentication. A local process of the same user can find it and drive the signed-in Chrome. See [security.md](security.md).
 - The process checks read `/proc`, so on macOS JobPilot cannot see which process uses a folder.
-- The backend looks for Chrome only on `PATH` (`backend/browser/chrome.py#CHROME`). Windows and macOS install paths are not searched there.
+- Chrome is searched on `PATH` and in the macOS application folders (`backend/browser/chrome.py#find_chrome`). Windows install paths are not searched.
 - The session cookie name for Indeed was never compared with a real session.
 - A dialog that opens during the fraction of a second of an attach can still be dismissed.
 - Behaviour of real sites with a browser that has a debug port: not established from code.

@@ -1,3 +1,5 @@
+"""Tables for applications and their events."""
+
 from __future__ import annotations
 
 from datetime import datetime

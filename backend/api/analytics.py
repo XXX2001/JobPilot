@@ -1,3 +1,5 @@
+"""Counts and rates over applications and matches (/api/analytics)."""
+
 from __future__ import annotations
 
 import logging

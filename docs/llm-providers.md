@@ -31,7 +31,7 @@ BROWSER_LLM_PROVIDER ─► make_browser_llm() ─► browser_use Chat* (ChatOpe
 Protocols and the **neutral exception types** that every adapter raises (so
 callers catch one set of errors regardless of provider).
 
-### `LLMClient` Protocol (`base.py:33`)
+### `LLMClient` Protocol (`base.py`)
 
 ```python
 async def generate_text(self, prompt, *, response_mime_type=None, response_schema=None) -> str
@@ -43,7 +43,7 @@ against a Pydantic model). `response_mime_type="application/json"` is the
 cross-provider signal that JSON output is wanted — each adapter implements that
 however its provider allows (see the adapter table below).
 
-### Neutral exceptions (`base.py:11-20`)
+### Neutral exceptions (`base.py`)
 
 | Exception | Meaning |
 |---|---|
@@ -51,7 +51,7 @@ however its provider allows (see the adapter table below).
 | `LLMCallFailed` | Non-rate-limit failure (bad key, network, 5xx) |
 | `LLMJSONError` | Returned text could not be parsed as the expected JSON |
 
-`parse_json_response` (`base.py:23`) is a shared helper that strips ```` ```json ````
+`parse_json_response` (`base.py`) is a shared helper that strips ```` ```json ````
 fences before `json.loads`, used by every adapter.
 
 ## The factory: `factory.py`
@@ -62,7 +62,7 @@ Both raise a descriptive `ValueError` on an unknown value. Imports are deferred 
 
 `LLM_PROVIDER` is `auto` (default), `claude`, `codex`, `openai` or `anthropic`. `auto` picks the first that is available (see [configuration](configuration.md#generation-llm_)). `claude` and `codex` run your logged-in command-line program (`providers/cli_agents.py`); Claude uses `sonnet` unless `LLM_CLI_MODEL` names another model.
 
-### `make_browser_llm()` — browser agent (`factory.py:34`)
+### `make_browser_llm()` — browser agent (`factory.py`)
 
 Returns a [browser-use](https://github.com/browser-use/browser-use) `Chat*`
 instance, not an `LLMClient` — the browser agent runs its own loop. For
@@ -97,14 +97,14 @@ local server (Ollama, LM Studio, vLLM) via `LLM_BASE_URL`.
 
 - Generation default model `gpt-4o-mini`; JSON via `response_format={"type": "json_object"}`.
 - Key resolution: `LLM_API_KEY` → `OPENAI_API_KEY`, falling back to `"not-needed"`
-  for keyless local servers (`openai_compat.py:22-26`, `:36`).
+  for keyless local servers (`openai_compat.py`).
 
 > **Local reasoning models** (Qwen3, DeepSeek-R1): set `LLM_DISABLE_THINKING=true`
 > to skip chain-of-thought — typically a large latency win. `LLM_TIMEOUT_SECONDS`
 > defaults to `180` to accommodate the latency of these models (a single
 > CV-tailoring call can take 100s+).
 
-### `AnthropicClient` (`backend/llm/providers/anthropic_client.py:21`)
+### `AnthropicClient` (`backend/llm/providers/anthropic_client.py`)
 
 Generation-only adapter over the Anthropic Messages API.
 
@@ -113,7 +113,7 @@ Generation-only adapter over the Anthropic Messages API.
 - **No JSON-mode flag exists** on Anthropic, so JSON requests are steered with a
   system instruction (`"Respond with only a single valid JSON object…"`) and
   parsed downstream; unlike the other two adapters there is **no prose-retry**
-  on parse failure — it raises `LLMJSONError` immediately (`anthropic_client.py:59-66`).
+  on parse failure — it raises `LLMJSONError` immediately (`anthropic_client.py`).
 
 ## Provider × role support matrix
 
@@ -132,27 +132,27 @@ factory directly — none imports a concrete provider class.
 
 | Consumer | Role | Wiring |
 |---|---|---|
-| `CVEditor` | generation | `client or make_llm_client()` — `cv_editor.py:35` |
-| `CVModifier` | generation | `client or make_llm_client()` — `cv_modifier.py:43` |
-| `JobAnalyzer` | generation | `client or make_llm_client()` — `job_analyzer.py:18` |
-| `ScraplingFetcher` | generation | `__init__(llm_client: LLMClient)`, wired with `gen_client` in `main.py:153` |
-| `PlaywrightFormFiller` | generation | `llm_client=make_llm_client()` — `auto_apply.py:69`, `assisted_apply.py:64` |
-| `AutoApply` (browser fallback) | browser | `make_browser_llm()` — `auto_apply.py:316`, `:426` |
-| `AssistedApply` (browser fallback) | browser | `make_browser_llm()` — `assisted_apply.py:180` |
-| `AdaptiveScraper` | browser | `_make_llm()` → `make_browser_llm()` — `adaptive_scraper.py:37` |
+| `CVEditor` | generation | `client or make_llm_client()` — `cv_editor.py` |
+| `CVModifier` | generation | `client or make_llm_client()` — `cv_modifier.py` |
+| `JobAnalyzer` | generation | `client or make_llm_client()` — `job_analyzer.py` |
+| `ScraplingFetcher` | generation | `__init__(llm_client: LLMClient)`, wired with `gen_client` in `main.py` |
+| `PlaywrightFormFiller` | generation | `llm_client=make_llm_client()` — `auto_apply.py`, `assisted_apply.py` |
+| `AutoApply` (browser fallback) | browser | `make_browser_llm()` — `auto_apply.py` |
+| `AssistedApply` (browser fallback) | browser | `make_browser_llm()` — `assisted_apply.py` |
+| `AdaptiveScraper` | browser | `_make_llm()` → `make_browser_llm()` — `adaptive_scraper.py` |
 
-`backend/main.py` builds one shared `gen_client = make_llm_client()` (`main.py:141`)
+`backend/main.py` builds one shared `gen_client = make_llm_client()` (`main.py`)
 and threads it into `CVEditor`, `JobAnalyzer`, `CVModifier`, and `ScraplingFetcher`. (Note: the
 `gen_client` is still stored as `app.state.llm` for historical reasons, but
 it may be any provider.)
 
 ## Startup validation: `Settings.validate_runtime_config`
 
-[`backend/config.py:105`](../backend/config.py) returns a list of human-readable
+[`backend/config.py`](../backend/config.py) returns a list of human-readable
 generation problems (empty == ready). It is **provider-aware**: it validates only the
 credentials the *chosen* provider for each role needs, so a fully-local OpenAI
 setup is never asked for a hosted key. The app lifespan calls it fail-fast and
-aborts startup if it returns anything (`main.py:99-108`).
+aborts startup if it returns anything (`main.py`).
 
 Checks per role:
 
@@ -162,7 +162,7 @@ Checks per role:
 - **Browser** — must be `openai`; needs `BROWSER_LLM_BASE_URL`
   or an OpenAI key.
 
-The `_openai_compatible_ok` helper (`config.py:117`) encodes the rule that a
+The `_openai_compatible_ok` helper (`config.py`) encodes the rule that a
 configured `*_BASE_URL` (a self-hosted server) satisfies the credential check
 even without an API key.
 

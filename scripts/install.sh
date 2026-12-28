@@ -140,7 +140,7 @@ fi
 
 # ── Step 8: Data directories ──────────────────────────────────────────────────
 step "7/9  Creating data directories"
-mkdir -p data/cvs data/letters data/templates data/sessions data/browser_sessions data/browser_profiles data/pdfs data/logs
+mkdir -p data/cvs data/letters data/templates data/browser_sessions data/browser_profiles data/logs
 
 # Seed templates with the bundled example if the directory is still empty
 DEFAULTS_TEMPLATES="$REPO_ROOT/scripts/defaults/templates"

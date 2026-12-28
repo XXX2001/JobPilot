@@ -1,3 +1,5 @@
+"""Table for browser sign-in sessions."""
+
 from __future__ import annotations
 
 from datetime import datetime

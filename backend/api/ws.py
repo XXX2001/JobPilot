@@ -1,3 +1,5 @@
+"""The WebSocket endpoint, the connected clients and the broadcasts to them."""
+
 from __future__ import annotations
 
 import asyncio

@@ -56,7 +56,7 @@ When a base CV exists, the batch run calls `backend/matching/fit_engine.py#FitEn
 
 ### The shortlist
 
-`backend/monitor/shortlist.py#shortlist_tick` runs on the scheduler, only when `MONITOR_ENABLED` is on. It handles up to 5 matches per tick.
+`backend/monitor/shortlist.py#shortlist_tick` runs on the scheduler, also when the monitor is off. It handles up to 5 matches per tick.
 
 1. It picks `new` matches that have no verdict, were judged under other criteria, or were `title_only` and now have text. Newest first.
 2. It builds the profile text once (`backend/monitor/shortlist.py#_profile_text`).
@@ -164,7 +164,6 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 |---|---|
 | `jobpilot_data_dir` | where the CV templates and skill files are |
 | `SHORTLIST_TICK_SECONDS` | how often the shortlist runs |
-| `MONITOR_ENABLED` | schedules the shortlist |
 | `FORM_MODEL_API_KEY` | key for the local model server |
 | `LLM_PROVIDER` | the writing model used when the form model is off |
 
@@ -179,8 +178,6 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 - US states and Canadian provinces are the only subdivisions the location filter knows.
 - The salary floor of the search settings does not enter the score.
 - Contact removal is pattern matching.
-- The shortlist runs only with the monitor on, so matches of a batch run get no verdict when it is off.
-- A match created by a batch run never raises an alert.
 - How often each model's verdicts agree with the owner is not established.
 
 ## Related

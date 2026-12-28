@@ -281,3 +281,10 @@ async def test_hanging_ntfy_does_not_hold_up_the_tick(ws, monkeypatch):
     assert len(ws.sent) == 5  # the page was told before the tick returned
     await drain()  # every push gives up at its deadline instead of hanging for ever
     assert hanging == 5 and not notify._pending
+
+
+async def test_failed_push_does_not_log_the_topic(ntfy, ws, caplog):
+    ntfy.state["status"] = 500
+    await notify_text("t", "b", wait=True)
+    assert "HTTPStatusError 500" in caplog.text
+    assert settings.NTFY_URL not in caplog.text

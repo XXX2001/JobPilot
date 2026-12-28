@@ -89,7 +89,7 @@ The realtime channel is a singleton WebSocket store (`frontend/src/lib/stores/we
 - **Message handling** (`websocket.ts:73-111`): each frame is JSON-parsed and validated by `asWSMessage` (`types/ws.ts:188`), which narrows by the string `type` discriminator and drops unknown messages. Valid messages are pushed into the `messages` store (capped at the last 200). `login_required` populates the `loginPrompt` store; `gmail_message_received` raises a deep-linked toast (`/tracker` if matched, else `/inbox`).
 - **`send(data: ClientMessage)`** serializes client→server frames (`confirm_submit`, `cancel_apply`, `patch_fields`, `login_done`, `login_cancel`).
 
-The full protocol is mirrored from the backend's Pydantic union in `backend/api/ws_models.py` into the discriminated-union types in `frontend/src/lib/types/ws.ts` (server→client: `status`, `job_progress`, `apply_review`, `apply_result`, `login_required`, `captcha_detected`, `gmail_sync_status`, etc.). There is no codegen — the two files must be kept in lockstep by hand.
+The full protocol is mirrored from the backend's Pydantic union in `backend/api/ws_models.py` into the discriminated-union types in `frontend/src/lib/types/ws.ts` (server→client: `status`, `job_progress`, `apply_review`, `login_required`, `captcha_detected`, `gmail_sync_status`, etc.). There is no codegen — the two files must be kept in lockstep by hand.
 
 Pages consume the stream reactively. For example, `queue/+page.svelte:52-73` runs an `$effect` over `$messages`: an `apply_review` frame opens the confirm modal (and persists the pending job id via `pendingReview` utils so a review survives reload), and a terminal `status` frame (`progress >= 1.0` or `< 0`) ends the refreshing spinner and reloads the queue.
 
@@ -98,7 +98,7 @@ Pages consume the stream reactively. For example, `queue/+page.svelte:52-73` run
 | Store | File | Role |
 | --- | --- | --- |
 | `wsStatus`, `messages`, `loginPrompt`, `connectWs`, `send`, `onWsConnect` | `stores/websocket.ts` | Realtime channel + connection state. |
-| `dailyLimit`, `limitColour` | `stores/dailyLimit.ts` | Polls `GET /api/applications/limit-status` every 60s and re-fetches on every `apply_result` WS message; ref-counted start/stop. |
+| `dailyLimit`, `limitColour` | `stores/dailyLimit.ts` | Polls `GET /api/applications/limit-status` every 60s; ref-counted start/stop. |
 | `toasts`, `pushToast`, `dismissToast` | `stores/toast.ts` | Global toast queue with auto-dismiss (default 5s); rendered once in the layout. |
 
 ## Key components (`src/lib/components/`)

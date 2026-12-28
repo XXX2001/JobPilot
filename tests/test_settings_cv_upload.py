@@ -256,3 +256,11 @@ def test_cv_upload_rolls_back_on_db_failure(test_app: TestClient, monkeypatch):
     # Neither the final dest nor the temp file should exist
     assert not dest.exists(), f"Dest file should not exist after rollback: {dest}"
     assert not dest_tmp.exists(), f"Temp file should not exist after rollback: {dest_tmp}"
+
+
+def test_class_file_upload_keeps_the_base_cv(test_app: TestClient):
+    cv = _upload(test_app, "cv.tex", b"\\documentclass{article}x").json()["path"]
+    resp = _upload(test_app, "resume.cls", b"% class")
+    assert resp.status_code == 200, resp.text
+    assert (Path(os.environ["JOBPILOT_DATA_DIR"]) / resp.json()["path"]).read_bytes() == b"% class"
+    assert test_app.get("/api/settings/profile").json()["base_cv_path"] == cv

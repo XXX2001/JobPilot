@@ -1,3 +1,5 @@
+"""Routes for connecting and disconnecting a Gmail account."""
+
 from __future__ import annotations
 
 import hashlib
@@ -82,13 +84,17 @@ async def oauth_start() -> RedirectResponse:
 
 
 @router.get("/oauth/callback")
-async def oauth_callback(code: str, state: str, error: Optional[str] = None) -> RedirectResponse:
-    if error:
-        logger.warning("Gmail OAuth callback error: %s", error)
-        return RedirectResponse("/settings?gmail_error=" + error, status_code=302)
-    if not _verify_state(state):
+async def oauth_callback(
+    code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None
+) -> RedirectResponse:
+    # A refused consent comes back with ``error`` and no ``code``.
+    if not state or not _verify_state(state):
         logger.warning("Gmail OAuth callback: invalid or expired state")
         return RedirectResponse("/settings?gmail_error=invalid_state", status_code=302)
+    if error or not code:
+        error = error or "missing_code"
+        logger.warning("Gmail OAuth callback error: %r", error)
+        return RedirectResponse("/settings?" + urlencode({"gmail_error": error}), status_code=302)
     _ensure_oauth_configured()
 
     async with httpx.AsyncClient(timeout=15.0) as client:

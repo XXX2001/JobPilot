@@ -1,3 +1,5 @@
+"""Shared default values and length limits."""
+
 # ── Scraping ──────────────────────────────────────────────────────────────────
 MAX_SCRAPLING_CONTENT_CHARS: int = 50_000
 

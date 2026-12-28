@@ -28,9 +28,9 @@ def test_local_openai_model_needs_no_cloud_key(monkeypatch):
     s = _settings(
         monkeypatch,
         LLM_PROVIDER="openai",
-        LLM_BASE_URL="http://192.168.1.50:8080/v1",
+        LLM_BASE_URL="http://localhost:8080/v1",
         BROWSER_LLM_PROVIDER="openai",
-        BROWSER_LLM_BASE_URL="http://192.168.1.50:8080/v1",
+        BROWSER_LLM_BASE_URL="http://localhost:8080/v1",
     )
     assert s.validate_runtime_config() == []
 

@@ -50,7 +50,7 @@ cp .env.example .env   # then fill LLM_API_KEY, ADZUNA_APP_ID, ADZUNA_APP_KEY
 uv run python start.py            # serves the built frontend at http://localhost:8000
 ```
 
-`start.py:main` (`start.py:100`) first runs `check_prerequisites()` (`start.py:17`), which fails fast if the `data/` dir, the `frontend/build/` output, or the `tectonic` binary are missing. It honors `JOBPILOT_HOST` / `JOBPILOT_PORT` (the same vars `backend/config.py` reads), frees the target port via `free_port()` (`start.py:39`), opens a browser tab, then boots `backend.main:app` under uvicorn.
+`start.py:main` (`start.py:100`) first runs `check_prerequisites()` (`start.py:17`), which fails fast if the `frontend/build/` output, or the `tectonic` binary are missing. It honors `JOBPILOT_HOST` / `JOBPILOT_PORT` (the same vars `backend/config.py` reads), stops if the target port is in use (`check_port()`), opens a browser tab, then boots `backend.main:app` under uvicorn.
 
 For frontend work, run the dev server instead, which proxies API calls to the backend on port 8000:
 

@@ -149,7 +149,6 @@ def script(monkeypatch, steps=None):
 
     monkeypatch.setattr(agent, "decide", decide)
     monkeypatch.setattr(agent, "pick_slot", pick_slot)
-    monkeypatch.setattr(runner, "classify_page", AsyncMock(return_value=("other", 0.99)))
 
 
 def review(confirm, cancel=None, *, corrections=False):
@@ -412,7 +411,7 @@ async def test_no_writing_model_passes_none(monkeypatch, tab):
     assert run.await_args.kwargs["writer"] is None
 
 
-@pytest.mark.parametrize("kind", ["login", "captcha"])
+@pytest.mark.parametrize("kind", ["login", "captcha", "advance"])
 async def test_handoff_broadcasts_matching_frame_and_ntfy(monkeypatch, tab, kind):
     from backend.api.ws import manager
     from backend.monitor import notify
@@ -427,13 +426,18 @@ async def test_handoff_broadcasts_matching_frame_and_ntfy(monkeypatch, tab, kind
     await apply(tab, job_id=42)
     manager.broadcast.assert_awaited_once()
     frame = manager.broadcast.await_args.args[0]
-    assert frame.type == ("login_required" if kind == "login" else "captcha_detected")
+    # A button to press is no sign-in: the screen gets the sentence itself.
+    assert frame.type == {"login": "login_required", "captcha": "captcha_detected",
+                          "advance": "status"}[kind]
+    if kind == "advance":
+        assert frame.message == "advance on jobs.example.com"
     if kind == "captcha":
         assert frame.job_id == 42
         assert frame.message == "captcha on jobs.example.com"
     notify.notify_text.assert_awaited_once()
     title, text = notify.notify_text.await_args.args
-    assert title == ("Login needed" if kind == "login" else "Captcha")
+    assert title == {"login": "Login needed", "captcha": "Captcha",
+                     "advance": "Your click is needed"}[kind]
     assert "example" not in text  # the host often is the employer's name
 
 
@@ -562,17 +566,16 @@ async def test_auto_post_click_outcomes_are_final(monkeypatch, tab, destination)
         asyncio.create_task(change_destination())
 
     if destination == "frame_confirmation":
-
-        async def classify(client, text):
-            assert "Receipt fixture" in text
-            return "application_received", 0.99
-
-        monkeypatch.setattr(runner, "classify_page", classify)
+        # A model that calls this page a receipt confirms nothing: only code that reads a
+        # confirmation on the page does.
+        asked = AsyncMock(return_value=("application_received", 0.99))
+        monkeypatch.setattr("backend.applier.harness.decide.classify_page", asked)
     elif destination == "error":
         monkeypatch.setattr(runner, "verify_page", AsyncMock(side_effect=RuntimeError("lost page")))
     outcome = await apply(tab, mode="auto", job_id=42, confirm_event=confirm, on_review=on_review)
-    expected = "confirmed" if destination == "frame_confirmation" else "needs_verification"
-    assert outcome.status == expected and tab.clicks == [1]
+    assert outcome.status == "needs_verification" and tab.clicks == [1]
+    if destination == "frame_confirmation":
+        asked.assert_not_awaited()
 
 
 async def test_transport_error_tells_the_owner_why(monkeypatch, tab):
@@ -1213,7 +1216,6 @@ async def test_submit_failure_only_retries_after_a_new_review(tab, monkeypatch, 
     monkeypatch.setattr(runner, "verify_page", AsyncMock(return_value=SimpleNamespace(
         outcome="unknown", evidence="No receipt"
     )))
-    monkeypatch.setattr(runner, "classify_page", AsyncMock(return_value=("other", 0.9)))
     status, message = await runner._review(
         page, result, job_id=42, documents=[], confirm_event=confirm, cancel_event=None,
         on_review=on_review, on_get_patches=None,
@@ -1826,3 +1828,36 @@ async def test_leftover_field_after_the_owners_press_needs_verification(monkeypa
     outcome = await runner.harness_apply(mode='assisted', apply_url=URL, job_id=None,
                                          applicant=applicant(), cv_pdf=None, letter_pdf=None)
     assert outcome.status == 'needs_verification' and not tab.page.is_closed()
+
+
+async def test_the_phone_link_goes_to_the_alert_and_to_no_screen_event(monkeypatch, tab):
+    from backend.api.ws import manager
+    from backend.applier import handover
+    from backend.browser import choices
+    from backend.monitor.notify import notify_text
+
+    choices.remember_phone_handover(True, "")
+    monkeypatch.setattr(settings, "NTFY_URL", "https://ntfy.invalid/topic")
+    links = []
+
+    async def harness(page, **kwargs):
+        phone = await kwargs["open_phone"](page, "captcha")
+        links.append(phone.link)
+        await kwargs["notify"]("captcha", "Captcha on jobs.example.com")
+        phone.end()
+        await kwargs["notify"]("captcha", "Captcha on jobs.example.com")
+        return ready()
+
+    monkeypatch.setattr(runner, "run_harness", harness)
+    try:
+        await apply(tab)
+    finally:
+        handover.end_all()
+        choices.remember_phone_handover(False, "")
+    token = links[0].split("#")[1]
+    with_link, without = notify_text.await_args_list
+    assert links[0] in with_link.args[1] and with_link.kwargs["click"] == links[0]
+    assert token not in str(without) and without.kwargs["click"] == ""
+    assert manager.broadcast.await_count == 2
+    for sent in manager.broadcast.await_args_list:
+        assert token not in sent.args[0].model_dump_json()

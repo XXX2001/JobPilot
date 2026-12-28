@@ -44,7 +44,9 @@ Options of start and setup. Both are remembered for every later command:
                          (comma separated), all or none. Settings has the same switches.
                          LinkedIn and Indeed prohibit automation and may restrict your account.
 Option of start only, for this start alone:
-  --autopilot            Start the backend with JOBPILOT_AUTOPILOT=true.
+  --autopilot            Start the backend with JOBPILOT_AUTOPILOT=true. It is off again
+                         after any restart, also the service's own restart after a crash.
+                         Autopilot switched on in Settings stays on.
 """
 sys.path.insert(0, str(ROOT))
 

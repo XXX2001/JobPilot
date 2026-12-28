@@ -97,6 +97,7 @@ It never returns coordinates, selectors or the value of a field. Code types the 
 - **Facts must fit.** A yes/no answer or a ticked box needs a fact on the same subject, or an answer the owner approved before (`backend/applier/harness/agent.py#_Run.unsupported`, `backend/applier/harness/form_model.py#supports`). A title or gender needs a fact that states it (`backend/applier/harness/form_model.py#guesses_title`).
 - **Written text.** Only an open question may get one (`backend/applier/harness/form_model.py#_prose`).
 - **Clicks.** `click_stop` returns "allowed", "skip", `ready` or `submit_point`. On a form the default is skip.
+- **"Read more".** On a page without a form, a button that only unfolds text ("Read more", "Voir plus", "Mehr anzeigen"; `backend/applier/harness/agent.py#_UNFOLDS`), is no link and does not submit is pressed once, and at most 3 such controls in a run (`backend/applier/harness/agent.py#MAX_UNFOLDS`): the form may stand in the folded part. "Show less", "Learn more" and "View all" are never pressed. The press counts as harmless only when the browser sent no request and opened no tab while it was pressed. Otherwise `maybe_sent` stays set, as for any other button on a page without a form.
 - **Advance buttons.** Next, Continue and similar are pressed only when the step bar or counter shows that another step follows (`backend/applier/harness/send_guard.py#another_step_follows`). A page text that says that pressing gives an agreement makes the button the owner's (`backend/applier/harness/form_model.py#declares_by_pressing`).
 - **Cookie banners.** The refusing control of the banner replaces an accepting one (`backend/applier/harness/agent.py#_Run.cookie_refusal`). When the banner has none, the accepting control can be pressed (`backend/applier/harness/agent.py#_Run.click_stop`).
 - **Ready.** Code decides it. See below.
@@ -108,7 +109,7 @@ It never returns coordinates, selectors or the value of a field. Code types the 
 - at least one field, file or value filled by the site counts as filled;
 - no required field is empty, covered or unread;
 - no field is refused by the page, including error text beside it;
-- every value that JobPilot gave is still there;
+- every value that JobPilot gave is still there. For a field that left the page, the page reader keeps what the field held at that moment (`left` in `backend/applier/harness/snapshot.js`), and that value must be the one given (`backend/applier/harness/agent.py#_left`);
 - the page changed or stopped no text while JobPilot typed it (see [How text is entered](#how-text-is-entered));
 - the CV is attached where a CV is asked for;
 - no open question, CAPTCHA, unopened section, loading part or disabled send button remains;
@@ -125,8 +126,9 @@ Optional empty fields do not stop it. They are listed for the owner. The report 
 4. `backend/applier/harness/execute.py#enter_text` inserts the text piece by piece with the browser's insert-text command: one piece for the whole text when `INPUT_PACE` is 0, one letter each above. Before each piece it checks that the field still has the focus and still holds what was typed. After each piece, the last one included, it checks that the field is still in the page and holds the text. The page may change separators, case and length, nothing else. A line break is never a piece of its own (`backend/applier/harness/pace.py#pieces`), because Chrome would take it as Enter.
 5. A deviation raises `backend/applier/harness/execute.py#InputInterrupted`, and nothing more is typed into that field. If the focus or the field is lost before anything was typed, the step counts as stale and the page is observed again.
 6. With a form model the driver then reads the value back. This catches what the page does after the text is in. The comparison there also accepts a country code before a phone number and another way to write a number (`backend/applier/harness/agent.py#_kept`; unattended `backend/applier/harness/unattended.py#same_value`).
-7. A field that the page interrupted, or that does not hold the value at the read-back, goes to the owner (`backend/applier/harness/agent.py#_Run.check_field`). Its name is kept in `interrupted` on `backend/applier/harness/agent.py#HarnessResult`, and the owner's message names it and says "check this field" (`backend/applier/harness/agent.py#check_this_field`). With a form model it also becomes an open question and the model is not offered it again; without one it is listed under `needs_you`. A field of the same name that the page draws again is not typed into a second time. The loop goes on with the other fields.
-8. JobPilot does not press an advance button on a step with such a field: the owner checks the field and presses, as for a required open question.
+7. With `INPUT_PACE` at 0 the whole text is in the field before anything can interrupt it. `enter_text` then reports whether the focus has left the field, and `backend/applier/harness/execute.py#act` raises the same interruption when something that took the focus stays in front (`backend/applier/harness/execute.py#kept_in_front`). A field that passes the focus on by itself is not interrupted.
+8. A field that the page interrupted, or that does not hold the value at the read-back, goes to the owner (`backend/applier/harness/agent.py#_Run.check_field`). Its name is kept in `interrupted` on `backend/applier/harness/agent.py#HarnessResult`, and the owner's message names it and says "check this field" (`backend/applier/harness/agent.py#check_this_field`). With a form model it also becomes an open question and the model is not offered it again. The stored question is the visible question followed by what JobPilot typed and what the page shows (`backend/applier/harness/agent.py#saved_question`, `backend/applier/harness/agent.py#typed_and_shown`); without one it is listed under `needs_you`. A field of the same name that the page draws again is not typed into a second time. The loop goes on with the other fields.
+9. JobPilot does not press an advance button on a step with such a field: the owner checks the field and presses, as for a required open question.
 9. The run stops in two cases. The page did this to 3 fields (`backend/applier/harness/agent.py#MAX_INTERRUPTED_FIELDS`). Or the focus was taken and something still covers the field half a second later (`backend/applier/harness/execute.py#kept_in_front`): then the owner finishes in the tab.
 10. On a sign-up or sign-in form there is no going on: the page goes to the owner at once, because a changed address would open another account.
 
@@ -142,8 +144,9 @@ A script can send a form from any input. The driver keeps two flags, `clicked_su
 
 ### Hand-overs
 
-- **Sign-in or CAPTCHA** (`backend/applier/harness/agent.py#_Run.handoff`): the owner is notified, and the loop polls every 5 seconds. It goes on when the page changes, or gives up after 600 seconds (60 unattended). On the decision model path a CAPTCHA or block page that `backend/applier/captcha_handler.py#check_and_handle_captcha` detects is waited for there, for at most 300 seconds, and the loop then goes on.
+- **Sign-in or CAPTCHA** (`backend/applier/harness/agent.py#_Run.handoff`, `backend/applier/harness/agent.py#_Run.owner_handoff`): the owner is notified, and the loop polls every 5 seconds. It goes on when the page changes, or gives up after 600 seconds (60 unattended). On the decision model path a CAPTCHA or block page that `backend/applier/captcha_handler.py#check_and_handle_captcha` detects is waited for there, for at most 300 seconds, and the loop then goes on.
 - **Advance button** (`backend/applier/harness/agent.py#_Run.owner_advance`): the owner presses it in the tab, and the loop goes on when the step changes.
+- **From a phone**: when the owner switched it on, each of the two waits above gets a link to a page that shows the tab and passes the owner's input on. The wait then lasts as long as the link and ends with the owner's Done. Owner: [Phone hand-over](phone-handover.md).
 - **Questions**: `ASK_OWNER` does not wait. The question is collected, the rest of the form is filled, and open questions are stored for Settings (`backend/applier/answers.py#save_open`).
 
 ### Review and the send click
@@ -153,7 +156,7 @@ A run goes to the owner without a review click when the mode is assisted, someth
 1. publishes a review with the values and a screenshot and waits up to 30 minutes (`backend/applier/form_filler.py#_wait_decision`);
 2. applies corrections and publishes again;
 3. checks that values, submit button, validity and document hashes are unchanged;
-4. clicks once (`backend/applier/harness/runner.py#_submit`) and looks for a confirmation.
+4. clicks once (`backend/applier/harness/runner.py#_submit`) and looks for a confirmation. Only what code reads on the page confirms a send (`backend/applier/verification.py#verify_page`). No model is asked: without that proof the result is `needs_verification`.
 
 It tries at most 5 rounds. Unattended, there is no wait: `backend/applier/harness/runner.py#_left_to_owner` must give no reason, then `backend/applier/autopilot.py#before_click` and a last read of the page (`backend/applier/harness/unattended.py#read_page`) run just before the click. The conditions are listed in [When a form is sent](../applying.md#when-a-form-is-sent).
 
@@ -226,7 +229,11 @@ The model chain moves to the next provider after a call failure or timeout (45 s
 | Text never goes to another field | `backend/applier/harness/execute.py#enter_text` | `tests/test_harness_pace.py#test_a_focus_taken_by_the_page_never_sends_text_to_another_field` |
 | A field that the page interrupted goes to the owner, and the other fields are filled | `backend/applier/harness/agent.py#_Run.check_field` | `tests/test_harness_facts.py#test_a_field_the_page_rewrites_goes_to_the_owner_and_the_run_goes_on` |
 | The third such field stops the run | `backend/applier/harness/agent.py#MAX_INTERRUPTED_FIELDS` | `tests/test_harness_facts.py#test_the_third_field_the_page_rewrites_stops_the_run` |
-| Something that takes the focus and stays in front is the owner's turn | `backend/applier/harness/execute.py#kept_in_front` | `tests/test_harness_facts.py#test_a_layer_that_takes_the_focus_and_stays_is_the_owners_turn` |
+| Something that takes the focus and stays in front is the owner's turn, at every pace | `backend/applier/harness/execute.py#kept_in_front` | `tests/test_harness_facts.py#test_a_layer_that_takes_the_focus_and_stays_is_the_owners_turn`, `tests/test_harness_facts.py#test_at_once_a_notice_that_takes_the_focus_and_goes_changes_nothing` |
+| Only what code reads on the page confirms a send; no model is asked | `backend/applier/harness/runner.py#_submit` | `tests/test_harness_account_flow.py#test_no_model_is_asked_whether_the_form_was_sent`, `tests/test_harness_runner.py#test_auto_post_click_outcomes_are_final` |
+| A form behind "Read more" is opened; a press that reaches a server leaves the doubt | `backend/applier/harness/agent.py#_Run.click_stop` | `tests/test_harness_ready.py#test_a_form_behind_read_more_is_opened_and_filled`, `tests/test_harness_ready.py#test_read_more_that_sends_something_leaves_the_doubt` |
+| A required mark that is only a class is seen | `backend/applier/harness/snapshot.js#classMarked` | `tests/test_harness_snapshot.py#test_required_by_a_class_that_only_a_style_sheet_shows` |
+| A value that a script changes as its step leaves the page is not read as kept | `backend/applier/harness/agent.py#_left` | `tests/test_autopilot_holds.py#test_a_value_changed_as_its_step_left_the_page_is_not_sent` |
 | Text that the page adds is judged alike at once and letter by letter | `backend/applier/harness/execute.py#enter_text` | `tests/test_harness_pace.py#test_text_the_page_adds_is_judged_alike_at_once_and_letter_by_letter` |
 | JobPilot does not press on from a step with such a field | `backend/applier/harness/agent.py#_Run.check_field` | `tests/test_harness_facts.py#test_jobpilot_does_not_press_on_from_a_step_with_a_field_the_page_changed` |
 | A field that the page draws again is typed once and counted once | `backend/applier/harness/agent.py#_Run.check_field` | `tests/test_harness_facts.py#test_a_field_the_page_draws_again_is_typed_once_and_counted_once` |
@@ -277,12 +284,11 @@ The tests use local Chromium, invented pages and scripted model answers. None co
 
 - The guards read wording. The word lists cover English, French and German, with a few words of other languages for send buttons.
 - The tests run on invented pages. How well the driver does on real employer sites is not established.
-- A required mark that exists only as a CSS class is not seen (stated in [applying.md](../applying.md#known-limits)).
+- A required mark that exists only as a CSS class is seen when a class token of the field, of its label or of a box that holds this field alone is `required`, `mandatory`, `obligatoire` or `pflicht(feld)`. Other class names, and a mark drawn by a rule on some other attribute, are not seen.
 - Without a form model a value is not read back right after it is typed. What the page does to it later shows only in the ready check, as "changed after filling".
-- With `INPUT_PACE` at 0 a text goes in as one piece. A page that takes the focus at a letter in the middle of a text interrupts it only above 0; at 0 the whole text is in the field and nothing is reported about it.
+- With `INPUT_PACE` at 0 a text goes in as one piece. Something that takes the focus during it and is gone again before the check leaves no trace.
 - A page that changes a value at a later moment (for example when the field loses the focus) is judged by the read-back, which accepts more than the check while typing: a country code before a phone number, another way to write a number, text around the value.
 - The count of 3 fields covers the whole run, not one step.
-- The open question left for such a field is the field's own question. Only the owner's message says "check this field".
 - A clock or counter that changes the page faster than the model answers makes every decision stale. Three in a row end the run.
 - Fields in a closed shadow root are not read. Autopilot holds a page that shows one.
 - The follow-up of a solved CAPTCHA on the form model path relies on the page changing or the challenge disappearing.
@@ -291,6 +297,7 @@ The tests use local Chromium, invented pages and scripted model answers. None co
 ## Related
 
 - [Accounts and mailbox](accounts-and-mailbox.md)
+- [Phone hand-over](phone-handover.md)
 - [Auto, assisted and manual apply](../applying.md)
 - [The JobPilot Chrome](../browser.md)
 - Decisions: [2026-12-27](../decisions-2026-12-27.md), [2026-12-28](../decisions-2026-12-28.md), [sites](../decisions-2026-12-28-sites.md)

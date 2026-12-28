@@ -1,3 +1,5 @@
+"""Routes for stored jobs, job search and scores."""
+
 from __future__ import annotations
 
 import logging

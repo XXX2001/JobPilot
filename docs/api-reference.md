@@ -362,19 +362,13 @@ Discriminated union (Pydantic `Field(discriminator="type")`):
 |---|---|---|
 | `Status` | `status` | `message`, `progress` |
 | `JobAssessment` | `job_progress` (legacy discriminator kept) | `match_id`, `ats_score`, `gap_severity`, `decision`, `covered: list[str]`, `gaps: list[SkillGap]` |
-| `ScrapingStatus` | `scraping_status` | `message`, `source`, `progress` |
-| `MatchingStatus` | `matching_status` | `count` |
-| `TailoringStatus` | `tailoring_status` | `job_id`, `progress` |
 | `ApplyReview` | `apply_review` | `job_id`, `filled_fields: dict[str,str]`, `screenshot_base64?` |
-| `ApplyResult` | `apply_result` | `job_id`, `status`, `method` |
 | `LoginRequired` | `login_required` | `site`, `browser_window_title` |
-| `LoginConfirmed` | `login_confirmed` | `site` |
 | `CaptchaDetected` | `captcha_detected` | `site`, `job_id?`, `message` |
 | `CaptchaResolved` | `captcha_resolved` | `job_id?` |
 | `GmailSyncStatus` | `gmail_sync_status` | `last_history_id?`, `messages_synced`, `progress` |
 | `GmailMessageReceived` | `gmail_message_received` | `gmail_message_id`, `from_address`, `subject?`, `category?`, `category_confidence?`, `linked_application_id?`, `link_confidence?` |
 | `Pong` | `pong` | _(reply to `ping`)_ |
-| `ErrorMessage` | `error` | `message`, `code` |
 
 `SkillGap` (`ws_models.py:36`) is a nested payload inside `JobAssessment`: `{ skill: str, criticality: float }` — `criticality` is a float weight on the wire.
 

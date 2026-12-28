@@ -1,3 +1,5 @@
+"""The model client interface, its errors and answer parsing."""
+
 from __future__ import annotations
 
 import json

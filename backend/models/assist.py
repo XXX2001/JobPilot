@@ -1,3 +1,5 @@
+"""Tables for answers, prepare requests, form model and autopilot settings."""
+
 from __future__ import annotations
 
 from datetime import datetime

@@ -97,6 +97,10 @@ async def _publish_review(
         logger.warning("Could not broadcast apply_review: %s", exc)
 
 
+class ReviewTimedOut(RuntimeError):
+    """Nobody answered the review. The form stays as it is; nothing fills it again."""
+
+
 async def _wait_decision(confirm_event: asyncio.Event, cancel_event: asyncio.Event) -> bool:
     """True on approval, False on cancel; raises after the review timeout."""
     waiters = [asyncio.ensure_future(confirm_event.wait()), asyncio.ensure_future(cancel_event.wait())]
@@ -106,7 +110,7 @@ async def _wait_decision(confirm_event: asyncio.Event, cancel_event: asyncio.Eve
         for w in waiters:
             w.cancel()
     if not done:
-        raise RuntimeError("Confirmation timed out after 30 minutes")
+        raise ReviewTimedOut("Confirmation timed out after 30 minutes")
     return confirm_event.is_set() and not cancel_event.is_set()
 
 

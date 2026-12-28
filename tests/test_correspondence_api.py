@@ -135,3 +135,20 @@ def test_gmail_status_returns_not_connected_when_no_credential(test_app: TestCli
 # This block is unused at runtime but keeps mypy/pyright from flagging the
 # private import as dead.
 _ = pytest  # silence unused-import linter
+
+
+def test_link_twice_is_refused_and_unlink_resets_the_time(test_app: TestClient):
+    app_id = asyncio.run(_seed_app())
+    msg_id = asyncio.run(_seed_msg("m-dup"))
+    body = {"application_id": app_id, "gmail_message_id": msg_id}
+    first = test_app.post("/api/correspondence/link", json=body)
+    assert first.status_code == 201
+    assert test_app.post("/api/correspondence/link", json=body).status_code == 409
+
+    assert test_app.delete(f"/api/correspondence/{first.json()['id']}").status_code == 204
+
+    async def _read():
+        async with AsyncSessionLocal() as session:
+            return (await session.get(Application, app_id)).last_correspondence_at
+
+    assert asyncio.run(_read()) is None

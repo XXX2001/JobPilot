@@ -1,5 +1,10 @@
 const BASE = import.meta.env.VITE_API_BASE_URL ?? '';
 
+/** The backend address of *path*, for what the browser loads itself (navigation, frames). */
+export function apiUrl(path: string): string {
+	return BASE + path;
+}
+
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 let session: Promise<void> | null = null;
 

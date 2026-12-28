@@ -1,3 +1,5 @@
+"""Tables for the profile, search settings and site accounts."""
+
 from __future__ import annotations
 
 from datetime import datetime

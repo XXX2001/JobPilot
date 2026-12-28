@@ -1,3 +1,5 @@
+"""Builds the CV and letter for one job."""
+
 from __future__ import annotations
 
 import logging
@@ -6,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
 
-from backend.latex.compiler import LaTeXCompiler
+from backend.latex.compiler import LaTeXCompilationError, LaTeXCompiler
 from backend.latex.injector import LaTeXInjector
 from backend.latex.parser import LaTeXParser
 from backend.latex.support_files import copy_support_files
@@ -112,7 +114,7 @@ class CVPipeline:
                 if fit_assessment is not None and hasattr(self._cv_modifier, "modify_from_assessment"):
                     # Assessment-driven path — skip JobAnalyzer entirely
                     modifier_output = await self._cv_modifier.modify_from_assessment(
-                        job, cv_tex, fit_assessment
+                        job, cv_tex, fit_assessment, additional_context=additional_context
                     )
                 elif self._job_analyzer is not None:
                     # Fallback path — original JobAnalyzer + CVModifier flow
@@ -165,8 +167,17 @@ class CVPipeline:
                 cv_tex = dest_tex.read_text(encoding="utf-8")
                 diff = []
 
+        base_tex = dest_tex.read_text(encoding="utf-8")
         dest_tex.write_text(cv_tex, encoding="utf-8")
-        pdf_path = await self._compiler.compile(dest_tex, output_dir)
+        try:
+            pdf_path = await self._compiler.compile(dest_tex, output_dir)
+        except LaTeXCompilationError as exc:
+            if not diff:
+                raise
+            logger.warning("Edited CV does not compile (%s); using base CV unchanged.", exc)
+            dest_tex.write_text(base_tex, encoding="utf-8")
+            diff, cv_tailored = [], False
+            pdf_path = await self._compiler.compile(dest_tex, output_dir)
 
         return TailoredCV(
             job_id=job.id,

@@ -494,6 +494,19 @@ async def _tick(limit: int) -> None:
                 _defer(match_id)
 
 
+async def batch_shortlist_tick(limit: int = 5) -> None:
+    """The tick without the monitor: nothing is fetched or judged before criteria are saved."""
+    try:
+        async with AsyncSessionLocal() as db:
+            row = (await db.scalars(select(SearchSettings).limit(1))).first()
+        if not (row and row.criteria):
+            return
+    except Exception as exc:  # noqa: BLE001 - the text could hold the owner's data
+        logger.warning("Shortlist: tick could not start: %s", type(exc).__name__)
+        return
+    await shortlist_tick(limit)
+
+
 async def shortlist_tick(limit: int = 5) -> None:
     """Failures stay retryable and never escape into the scheduler."""
     try:

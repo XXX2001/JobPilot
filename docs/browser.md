@@ -18,7 +18,7 @@ JobPilot drives one long-lived genuine Chrome on a profile of its own, `$DATA/jo
 
 ## Why a dedicated data dir
 
-- Chrome 136 and later refuse `--remote-debugging-port` on the default user data dir. `ensure_chrome_running` refuses `~/.config/google-chrome` before Chrome gets the chance (`chrome.py:50`). The spec measured it on Chrome 157.
+- Chrome 136 and later refuse `--remote-debugging-port` on the default user data dir. `ensure_chrome_running` refuses `~/.config/google-chrome` before Chrome gets the chance. The spec measured it on Chrome 157.
 - The owner's everyday profile and any managed work profile must never be automated (D11). `choices.is_everyday_profile` refuses the profiles of the usual browsers, also through a symlink, and `check_profile` refuses a folder inside any other Chrome profile, one that cannot be written, or one with other files.
 - The profile is the owner's applications browser and is signed into Google (Gmail), reversing D14 on the owner's decision of 2026-11-15: JobPilot uses that session for "Sign in with Google" on job sites and to read verification mail (`harness/mailbox.py`). Chrome Sync stays off. Community reports say Google can refuse sign-in in a browser started with a debug port; if it does, start the same `--user-data-dir` once without `--remote-debugging-port`, sign in, close it, and let JobPilot restart it: the session cookies carry over.
 
@@ -65,15 +65,15 @@ for setup, private remote access and sandbox troubleshooting.
 
 ### Native Chrome helper
 
-`ensure_chrome_running(data_dir, port=0, extra_args=(), timeout=20)` (`chrome.py:48`) returns `{"port", "ws", "version", "reused", "pid"?}` and is idempotent:
+`ensure_chrome_running(data_dir, port=0, extra_args=(), timeout=20)` returns `{"port", "ws", "version", "reused", "pid"?}` and is idempotent:
 
 1. Applies the whole check of `--chrome-profile` (`choices.check_profile`), each time: an everyday profile, a folder inside another profile, or a folder with files and without JobPilot's marker is refused before anything is written, removed or started, and the message says why. `running_endpoint` applies it too.
-2. `_active(data_dir)` (`chrome.py:32`) reads `DevToolsActivePort` in the data dir and probes `http://127.0.0.1:<port>/json/version`. The WebSocket path must match the file, so a stale file or a port reused by another process is not mistaken for this Chrome. If it is live: `reused: True`.
+2. `_active(data_dir)` reads `DevToolsActivePort` in the data dir and probes `http://127.0.0.1:<port>/json/version`. The WebSocket path must match the file, so a stale file or a port reused by another process is not mistaken for this Chrome. If it is live: `reused: True`.
 3. If a Chrome process runs on this dir without a debug port: `RuntimeError` ("close it first"). Otherwise `SingletonLock` decides, as in Chrome: it names a computer and a process. Only when that process is dead on this computer are the `Singleton*` files removed. A lock of another computer, of a live process (also when a new program got the old number) or without a name is left, with a message.
 4. Creates the dir with mode 700, removes a stale `DevToolsActivePort`, and starts `/usr/bin/google-chrome --user-data-dir=<dir> <FLAGS> <extra_args> about:blank` in its own session (`start_new_session=True`), so Chrome outlives the app. Output goes to `$DATA/jobpilot-chrome.chrome.log`.
 5. Polls `_active` every 0.2 s until the endpoint is up. `RuntimeError` if Chrome exits, `TimeoutError` after `timeout`.
 
-`FLAGS` (`chrome.py:15`):
+`FLAGS`:
 
 | Flag | Why |
 |---|---|
@@ -100,7 +100,7 @@ never pause this way, because no session cookie of theirs is proven.
 
 Other helpers:
 
-- `running_endpoint()` (`chrome.py:130`): the endpoint when the JobPilot Chrome is running, else `None`. It never starts Chrome. Every reader goes through it.
+- `running_endpoint()`: the endpoint when the JobPilot Chrome is running, else `None`. It never starts Chrome. Every reader goes through it.
 - `close_chrome(ws)`: CDP `Browser.close`. Chrome shuts down cleanly and flushes the cookie DB, which SIGTERM may not do. The native launcher calls it for `./jobpilot stop --chrome`.
 - `my_chrome_pids(data_dir)`, `wait_gone(data_dir)`: processes started on this data dir only.
 - `open_context(pw, profile_dir, args)`: `(context, attached)`. The JobPilot Chrome's default context; Chrome is started when it is not running (Docker raises an error instead). Only where no Google Chrome is installed, an employer's site still gets a Playwright profile of its own; LinkedIn, Indeed and Welcome to the Jungle never do.
@@ -138,7 +138,7 @@ The logged-out guest search gives cards without a description (spec D7: discover
 `read_jobs(urls, *, today=None) -> dict[url, Detail]` (`linkedin_detail.py:69`):
 
 - Returns `{}` without opening anything when `running_endpoint()` is `None`, the URL list is empty, or the budget is spent. Budget = `min(MAX_PER_POLL, MAX_PER_DAY − opened today)`.
-- Attaches with `connect_over_cdp` and uses `browser.contexts[0]`, the owner's session. Each URL gets a new tab, and the tab is closed in `finally`. The context is never closed.
+- Attaches with `chrome.attach` and uses `browser.contexts[0]`, the owner's session. Each URL gets a new tab, and the tab is closed in `finally`. The context is never closed.
 - Pacing: `GAP_S = (6, 18)` s uniform between two pages, plus a 1.5–4 s dwell after the content loads. `goto` waits for `domcontentloaded` (30 s timeout). It then waits until `main` holds more than 400 characters (15 s).
 - Caps: `MAX_PER_POLL = 5`, `MAX_PER_DAY = 80`. Each navigation counts, a login wall included. The day counter `_opened` is in memory and resets on restart.
 - Login wall: if the page URL lands on `/login`, `/authwall`, `/checkpoint`, `/uas/login` or `/signup` (`_WALL`), it logs a warning and stops reading for this poll. The next poll tries again and spends one page of the cap.
@@ -234,6 +234,39 @@ read, link opened, no mail, or that a Google sign-in is needed.
 
 The Google fixtures cover local popup and same-tab flows. A live check against a real
 SuccessFactors posting is still pending.
+
+## From your phone
+
+A form can wait for you: a CAPTCHA, a sign-in, or a button that only you may press. You can do that step in the tab of the JobPilot Chrome, or from your phone. How it is built: [Phone hand-over](architecture/phone-handover.md).
+
+The phone page controls a browser that is signed in to your accounts. It is off until you switch it on. A link works for 15 minutes, for one tab, and ends when you press Done. Whoever has the link and can reach its address can use that tab until then.
+
+### Switch it on
+
+1. Open **Settings → Autopilot → Your turn, from your phone**.
+2. Tick "Make a link when a form waits for me".
+3. Choose how the phone reaches JobPilot, then save:
+
+| Way | What you do | Where the link opens |
+|---|---|---|
+| Nothing | Leave the address empty | On this computer only. The link starts with `http://127.0.0.1:8000` |
+| `tailscale serve` | Run `tailscale serve 8000` on the computer (see `tailscale serve --help` for the background form). Tailscale prints an address such as `https://laptop.example.ts.net`. Enter that address | On every device of your tailnet |
+
+JobPilot keeps listening on `127.0.0.1` and changes nothing on your computer or network. `tailscale serve` needs HTTPS certificates switched on in your tailnet; Tailscale asks for it the first time. Do not use `tailscale funnel` for this port: it publishes the same address on the internet.
+
+The address must be HTTPS on a name that ends in `.ts.net`, or a loopback or Tailscale address. Any other address is refused.
+
+### When a form waits
+
+1. The form in "JobPilot fills these" shows what waits and the link. With `NTFY_URL` set, the alert on your phone carries the same link; whoever can read that ntfy topic gets it too.
+2. Open the link. The page shows the tab.
+3. Choose what your finger does: **Tap and drag** acts in the tab, **Scroll** scrolls it, **Move view** moves the picture. **+** and **−** change the size of the picture. To type, tap the field in the picture, write in the text box and press **Type**.
+4. Do the step yourself. JobPilot and its models do nothing in the tab while you are there.
+5. Press **Done**. JobPilot reads the page again and goes on. If the step is not finished, it asks again with a new link.
+
+If you do the step at the computer before you open the link, JobPilot goes on by itself as before.
+
+The page has no address bar and no command for another tab, cannot upload or download, and does not use the clipboard of the computer. A link of the site still does what it does in Chrome: it can take the tab to another address or open another tab, which the phone does not show. A dialog box of the site is not shown: close it in the JobPilot Chrome.
 
 ## Not built
 

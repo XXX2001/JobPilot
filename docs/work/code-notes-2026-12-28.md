@@ -9,8 +9,6 @@ While writing and verifying the pages under [architecture](../architecture/READM
 - Declared in WSMessage but never sent by backend/: scraping_status, matching_status, tailoring_status, apply_result, login_confirmed, error. So frontend/src/lib/stores/dailyLimit.ts never refreshes on apply_result and only the 60 s poll works.
 - Batch matches never set ALERT_PENDING, so they never alert. The shortlist is scheduled only with MONITOR_ENABLED, so with the monitor off batch matches get no verdict and autopilot has nothing to pick.
 - Adaptive scraper and most Tier 1 failures return [] instead of raising, so source health shows 'empty' rather than 'error'.
-- Google sign-in ignores the terms permission. backend/applier/harness/runner.py#_harness_apply passes password=None for an auto-picked job without accept_terms, but the Google branch of AccountFlow.prepare does not test the password or the permission, so a site account can still be created through Google. This contradicts docs/applying.md ('Without it, a job that JobPilot picked gets no account'). From code reading only, not reproduced.
-- AccountFlow.prepare opens the mailed verification link with page.goto in a new tab and does not check redirects or the final host. pick_link checks only the first URL; the navigation guard covers only the mailbox tab.
 - The account registry row is written only on the turn after the sign-up click; a run that ends before then leaves no record and is not counted toward the daily cap.
 - docs/applying.md names things that no longer exist (_apply_patches, _active_browser copied in a finally, RESULT_ASSISTED) and has stale line numbers for engine.py, form_filler.py and auto_apply.py.
 - engine.py recording_next: if recording a prepared-only (awaiting_user_submission) outcome fails, the message still says 'Application may have been submitted to the remote site'.
@@ -30,9 +28,7 @@ While writing and verifying the pages under [architecture](../architecture/READM
 ## Accounts, mailbox and sign-in
 
 - In runner.py, the notify() closure sends LoginRequired over the WebSocket for every kind other than 'captcha', so an 'advance' hand-off (press Next yourself) appears as a sign-in request in the UI. The phone alert uses the right text.
-- mailbox._matching_messages marks a mail as openable when the sender is any application-system domain and the site is not one (the mail must still name the company). docs/browser.md says only the site's domain or that of its application system.
 - accounts.new_accounts_today counts every new registry row, including a first Google sign-in to an account that already existed, against the limit of 10 new accounts.
-- mailbox.ATS_MAIL_DOMAINS and site_policy.KNOWN_SYSTEMS differ (mail lacks ashbyhq, bamboohr, breezy, personio, sapsf).
 - backend/applier/harness/send_guard.py holds only step evidence; the click guard itself is _Run.click_stop in agent.py.
 - The account flow and mailbox check the Google SID cookie themselves, without the expiry test of sessions.has_cookie.
 - backend/api/gmail_auth.py#oauth_callback requires 'code', so Google's error redirect (error without code) would get a validation error; the error value is also put into the redirect URL unencoded.

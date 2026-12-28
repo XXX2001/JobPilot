@@ -24,7 +24,7 @@ What changed and why. How it works today: [the JobPilot Chrome](browser.md) and 
 | On LinkedIn and Indeed, a progress bar below its end proves that **Next** does not send | Their forms number no steps. On any other site a bar proves nothing. A button called "Submit" is never pressed |
 | Typing, mouse, scrolling and reading take a person's time (`INPUT_PACE`) | This is pacing, not disguise: nothing hides that the browser is automated, and it does not prevent a site from noticing |
 | Text is inserted, never typed with keys. The page checks the focus and inserts each piece in one step, then the value is compared | A page can move the focus between two keys: a space then presses a button. In 150 trials 14 keys reached another control, and one sent the form |
-| Any other change of a field while it is filled stops the run and names the field | Going on could put text in the wrong place. Allowed: the page's own separators, upper or lower case, and its length limit. A field that got the whole text and then shows another one becomes a question for the owner, as before, and the run goes on |
+| Any other change of a field while it is filled leaves that field to the owner, who is told to check it, and the run goes on with the other fields | Going on in that field could put text in the wrong place. Allowed: the page's own separators, upper or lower case, and its length limit. The last piece is checked like the others, so the result does not depend on `INPUT_PACE`. The run stops at the third such field, or when something takes the focus and stays in front. Such a form is never ready, and JobPilot does not press **Next** on its step. A sign-up form goes to the owner at once. Before, any such change stopped the whole run when `INPUT_PACE` was above 0 |
 | A press on the site's apply button counts as "may have been sent" when no form opens, also when it opens another site. That tab is closed | A one-click application cannot be excluded |
 
 CAPTCHAs, phone codes and identity checks go to the owner, as before.
@@ -48,7 +48,7 @@ The time of a real form model comes on top.
   not checked on the real pages. When they differ, the run says that the button was pressed and
   that the owner must look.
 - A page that adds letters or digits while a field is filled, for example a country code before a
-  phone number, stops the run at that field.
+  phone number, makes that field one for the owner to check. The form is then never ready.
 - The length at which Gmail cuts the text in the unread list is not documented. A code or link at
   the very end of a text of 60 characters or more is not used from the list; the mail is opened.
 - The feeds for the Social and Forums tabs and for spam follow Gmail's own label names. They were

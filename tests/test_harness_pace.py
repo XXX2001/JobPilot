@@ -99,6 +99,24 @@ async def test_a_field_whose_text_the_page_changes_stops_the_input(page):
     assert await value(page) == "Paris, France"
 
 
+@pytest.mark.parametrize("pace", [0, 0.05])
+@pytest.mark.parametrize("rule, text, at_once, by_letter", [
+    ("'+33 ' + v", "0612345678", "+33 0612345678", "+33 0"),  # a country code in front
+    ("v + ' (FR)'", "Lyon", "Lyon (FR)", "L (FR)"),  # words behind
+    ("'https://' + v", "Lyon", "https://Lyon", "https://L"),  # words in front
+])
+async def test_text_the_page_adds_is_judged_alike_at_once_and_letter_by_letter(
+        page, monkeypatch, pace, rule, text, at_once, by_letter):
+    """The last piece is checked like the others: one piece at pace 0, one letter each above."""
+    monkeypatch.setattr(settings, "INPUT_PACE", pace)
+    await page.set_content(FORM + """<script>let n = 0; a.addEventListener('input', () => {
+        const v = a.value; if (!n++) a.value = %s; })</script>""" % rule)
+    with pytest.raises(InputInterrupted) as stopped:
+        await fill(page, "City", text)
+    assert not stopped.value.focus_taken
+    assert await value(page) == (by_letter if pace else at_once)
+
+
 async def test_no_delay_when_switched_off(page, monkeypatch):
     monkeypatch.setattr(settings, "INPUT_PACE", 0)
     await page.set_content(FORM + """<script>window.inputs=0;

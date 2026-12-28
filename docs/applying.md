@@ -293,7 +293,7 @@ Otherwise the tab stays open for you and the queue goes on with other jobs. Afte
 
 ### New accounts and lost sign-ins
 
-With "Accept required privacy notices and terms", JobPilot may create the account that an employer's site asks for, and the form then goes on. Without it, a job that JobPilot picked gets no account. A job you queued gets one, but its form waits for you, because the account accepted terms. All jobs share one limit of 10 new accounts a day. The sign-up page is read with the same list of words before the account is made: a fee, a subscription or a ticked newsletter leaves it to you.
+With "Accept required privacy notices and terms", JobPilot may create the account that an employer's site asks for, and the form then goes on. Without it, a job that JobPilot picked gets no account, also not through "Sign in with Google"; it still signs in with Google where an account is already on record. A job you queued gets one, but its form waits for you, because the account accepted terms. All jobs share one limit of 10 new accounts a day. The sign-up page is read with the same list of words before the account is made: a fee, a subscription or a ticked newsletter leaves it to you.
 
 When a site has signed you out, its jobs stay in the queue, also the one that found it out. They take no room from other jobs, no more jobs of that site are picked, and the queue page says what to do.
 

@@ -67,11 +67,13 @@ A Google session means that the profile has an e-mail address and the tab's cont
 
 Success needs the site to be back and to show no account page. The overall wait is 30 seconds, 15 of them for the Google window to appear. A failed attempt is not repeated; the password form is used if there is one.
 
+Google opens an account at the first sign-in. When new accounts are not allowed (`new_accounts` on `backend/applier/harness/account_flow.py#AccountFlow`, see [The password](#the-password)), the Google button is pressed only for an account that the registry holds. Without one the sign-in page goes to the owner.
+
 ### The password
 
 One password is shared by all employer sites. `backend/applier/harness/accounts.py#job_site_password` reads it from the profile row, encrypted with the key of `backend/gmail/credentials.py#_fernet`, and falls back to `JOB_SITE_PASSWORD`. A stored value that cannot be decrypted is an error, not a fallback. `backend/applier/harness/accounts.py#generate_job_site_password` makes a 20-character one, which is never shown. It does nothing when a password already exists.
 
-The runner passes no password for a job that autopilot picked when the owner did not allow accepting terms (`backend/applier/harness/runner.py#_harness_apply`). The password flow then goes to the owner. The Google path does not test this.
+For a job that autopilot picked when the owner did not allow accepting terms, the runner passes no password and sets `new_accounts` to false (`backend/applier/harness/runner.py#_harness_apply`). No account is then created by either method. The password flow goes to the owner. The Google path signs in only to an account on record.
 
 The password never reaches a model. `backend/applier/harness/account_flow.py#AccountFlow.clean` removes it from requests, results and messages, also in URL-encoded and HTML-entity forms. Password fields are blacked out of screenshots, and account pages get no screenshot.
 
@@ -95,9 +97,13 @@ After a sign-up whose page asks for a code or says to check the mail, `prepare` 
 
 **Codes.** `backend/applier/harness/mailbox.py#extract_code` takes 4 to 8 digits or 6 characters near a word such as "code" or "verification". It skips years, phone numbers, postal codes, references and durations. A code is preferred to a link.
 
-**Links** (`backend/applier/harness/mailbox.py#pick_link`). Only HTTPS links without user information. The registered domain must be the site's, or an application system's (`backend/applier/harness/mailbox.py#ATS_MAIL_DOMAINS`) that matches the sender or the site host. The link or its text must say that it verifies. Refused: unsubscribe, deactivate, cancel, revoke, delete, report, "not me" and similar, and anything that reads like sending an application. A mail that holds application wording or an application link is skipped whole.
+**Links** (`backend/applier/harness/mailbox.py#pick_link`). Only HTTPS links without user information. The registered domain must be the site's, or an application system's that matches the sender or the site host. The application systems are those of `backend/applier/site_policy.py#KNOWN_SYSTEMS`: `backend/applier/harness/mailbox.py#ATS_MAIL_DOMAINS` is that same list. `backend/applier/harness/mailbox.py#_system` treats the Workday domains as one system, and `sapsf` as SuccessFactors. The link or its text must say that it verifies. Refused: unsubscribe, deactivate, cancel, revoke, delete, report, "not me" and similar, and anything that reads like sending an application. A mail that holds application wording or an application link is skipped whole.
 
-The code is typed like other text (`backend/applier/harness/account_flow.py#enter_code`). The link is opened in a new tab, which is closed, and the site page is reloaded. The owner sees one status sentence.
+The code is typed like other text (`backend/applier/harness/account_flow.py#enter_code`).
+
+The link is opened in a tab of its own (`backend/applier/harness/mailbox.py#follow_link`). `pick_link` checked the address of the link, not where it leads. Chrome's request interception therefore checks every page that this tab asks for, each redirect included (`backend/applier/harness/mailbox.py#_on_site`). The page must be on the registered domain of the site or on a known application system, and not on a site that JobPilot does not open. The first page that is not is refused before the request leaves the computer. The pages before it were opened. The tab is closed, nothing more is done there, and the sign-up goes to the owner with one sentence (`backend/applier/harness/mailbox.py#LinkLeft`). The address where the tab ends is checked the same way. When all pages pass, the tab is closed and the site page is reloaded.
+
+The owner sees one status sentence.
 
 ### Sign-in state in the browser
 
@@ -110,6 +116,8 @@ The code is typed like other text (`backend/applier/harness/account_flow.py#ente
 - An account recorded with the other method, or a refused sign-in to a recorded account.
 - A Google challenge, missing account or extra permission, when no password form exists.
 - The daily cap, or a form mode that cannot be switched.
+- A job that JobPilot picked, without the permission to accept terms, on a site with no account on record.
+- A verification link that leads away from the site.
 - No mail within 5 minutes, no usable code or link, a code that was not fully entered, no Google session for the mailbox.
 
 The mailbox is read at most once per run. A page that still asks for a code afterwards is left to the loop.
@@ -131,11 +139,15 @@ The owner has 600 seconds (60 unattended) in the open tab. Then the result is "S
 | Marketing boxes are never ticked | `backend/applier/harness/account_flow.py#tick_required_terms` | `tests/test_harness_account_flow.py#test_signup_switches_first_and_ticks_only_terms` |
 | A recorded account is not entered the other way | `backend/applier/harness/account_flow.py#AccountFlow.prepare` | `tests/test_harness_account_flow.py#test_a_recorded_account_is_never_entered_the_other_way` |
 | The cap blocks only new accounts | `backend/applier/harness/account_flow.py#AccountFlow._cap` | `tests/test_harness_account_flow.py#test_daily_cap_blocks_only_new_accounts` |
+| A picked job without the terms permission opens no account, also not by Google | `backend/applier/harness/account_flow.py#AccountFlow.prepare` | `tests/test_harness_account_flow.py#test_a_picked_job_without_the_terms_permission_opens_no_account_by_google`, `tests/test_autopilot_send.py#test_an_account_for_a_picked_job_needs_the_terms_permission` |
 | Google challenges get no typing and no click | `backend/applier/harness/account_flow.py#_google_step` | `tests/test_harness_account_flow.py#test_google_challenges_return_false_without_typing_or_clicking` |
 | The mailbox of another person is never read | `backend/applier/harness/mailbox.py#_find_account` | `tests/test_harness_mailbox.py#test_wait_never_reads_another_persons_mailbox` |
 | A mail that only names the company is not opened | `backend/applier/harness/mailbox.py#_matching_messages` | `tests/test_harness_mailbox.py#test_a_mail_that_only_names_the_company_is_never_opened` |
 | Application confirmations give no code | `backend/applier/harness/mailbox.py#extract_code` | `tests/test_harness_mailbox.py#test_extract_code_rejects_application_confirmation` |
 | Application links are refused | `backend/applier/harness/mailbox.py#pick_link` | `tests/test_harness_mailbox.py#test_pick_link_rejects_application_paths_and_queries` |
+| A link that redirects away from the site is stopped before the other site is asked | `backend/applier/harness/mailbox.py#follow_link` | `tests/test_harness_mailbox.py#test_a_link_that_redirects_elsewhere_is_stopped_before_the_other_site` |
+| A link that leaves the site goes to the owner | `backend/applier/harness/account_flow.py#AccountFlow.prepare` | `tests/test_harness_account_flow.py#test_a_verification_link_that_leaves_the_site_goes_to_the_owner` |
+| Mail and typing use one list of application systems | `backend/applier/harness/mailbox.py#ATS_MAIL_DOMAINS` | `tests/test_harness_mailbox.py#test_mail_and_typing_use_one_list_of_application_systems` |
 | The password is not echoed by errors or results | `backend/applier/harness/accounts.py#job_site_password` | `tests/test_job_site_accounts.py#test_credential_failure_does_not_expose_password_or_exception_chain` |
 
 ## Settings
@@ -164,8 +176,12 @@ Names only; values are in [config variables](../reference/generated/config-vars.
 - Only Gmail is read, and only unread mail.
 - An account is recorded on the turn after the sign-up click. A run that ends before that turn leaves no record, so the daily count does not include it.
 - A mail that holds a code, for a page without a code field, goes to the owner, even if the same mail also has a link.
-- The list of application systems for mail differs from the list for typing data (`backend/applier/site_policy.py#KNOWN_SYSTEMS`): it has no Ashby, BambooHR, Breezy, Personio, `myworkdaysite.com` or `sapsf` domains.
-- Whether the redirects of a followed verification link stay on the allowed domain is not checked.
+- For a picked job without the terms permission, a sign-in to a password account on record also goes to the owner, because no password is passed. Only a Google account on record is entered.
+- The redirect check of a verification link compares registered domains. A redirect from HTTPS to plain HTTP on the same site is not refused. Any known application system passes, not only the one of this application. Pages inside frames of the opened page, the files a page loads, and a window that the page opens by itself are not checked; such a window is not closed.
+- With one list, a mail that names the company may be opened when any of the 21 application-system domains sent it and the site is not on such a system. Before, 13 domains counted.
+- `backend/applier/harness/mailbox.py#pick_link` compares domains, not systems: a link on another domain of the sender's system (Workday, SuccessFactors) is not used.
+- The redirect check was tested with a local server only.
+- `backend/scraping/deduplicator.py` keeps a list of application systems of its own, for another purpose (recognising a posting's host).
 
 ## Related
 

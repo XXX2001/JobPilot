@@ -461,6 +461,27 @@ async def test_a_recorded_account_is_never_entered_the_other_way(page, services)
     services[0].record_account.assert_not_awaited()
 
 
+@pytest.mark.parametrize("recorded", [False, True])
+async def test_a_picked_job_without_the_terms_permission_opens_no_account_by_google(
+        page, services, recorded):
+    """The runner gives no password and forbids new accounts: Google must not open one either."""
+    await google_session(page)
+    if recorded:
+        services[0].find_account.return_value = SimpleNamespace(method="google")
+    await page.goto(URL + "/google")
+    acct = AccountFlow(password=None, email=PROFILE[1], company="Example",
+                       registry=services[0], mailbox=services[1], new_accounts=False)
+    if recorded:
+        assert await acct.prepare(page) == (None, [], True)
+        assert services[0].record_account.await_args.kwargs["method"] == "google"
+        return
+    for _ in range(2):  # Every turn, until the owner has signed in.
+        with pytest.raises(account_flow.AccountHandoff, match="no new account"):
+            await acct.prepare(page)
+    assert not await page.evaluate("!!window.googleClicks")
+    services[0].record_account.assert_not_awaited()
+
+
 async def test_a_missing_google_session_is_told_instead_of_waited_for(page, services):
     services[1].wait_for_verification.side_effect = mailbox.SignInNeeded(PROFILE[1])
     await page.goto(URL + "/signup")
@@ -520,6 +541,28 @@ async def test_page_echo_cannot_leak_into_requests_or_result(page, services, cap
     result = await run(page, client, account_flow=flow(services))
     assert "[redacted]" in json.dumps(client.requests)
     assert_private(client, result, caplog)
+
+
+async def test_a_verification_link_that_leaves_the_site_goes_to_the_owner(
+        page, services, monkeypatch):
+    registry, mail = services
+    mail.wait_for_verification.return_value = mailbox.Verification(link=URL + "/activate")
+    follow = AsyncMock(side_effect=mailbox.LinkLeft("tracker.example.net"))
+    monkeypatch.setattr(mailbox, "follow_link", follow)
+    await page.context.route("**/verify", lambda route: route.fulfill(
+        body="<p>Check your email to activate your account</p>", content_type="text/html"))
+    await page.goto(URL + "/verify")
+    acct = flow(services)
+    acct.key, acct.login_url, acct.mode = HOST, URL + "/signup", "signup"
+    acct.signup_since, acct.attempted = datetime.now(UTC), True
+    reload = AsyncMock()
+    monkeypatch.setattr(page, "reload", reload)
+    with pytest.raises(account_flow.AccountHandoff,
+                       match=r"stopped where it led to another site \(tracker\.example\.net\)"):
+        await acct.prepare(page)
+    follow.assert_awaited_once_with(page.context, URL + "/activate", HOST)
+    reload.assert_not_awaited()
+    assert not acct.verified
 
 
 async def test_tenth_account_can_finish_verification(page, services):

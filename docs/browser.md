@@ -195,7 +195,9 @@ Successful Google sign-in appears in **Settings → Job-site accounts** with met
 `google`, the profile email, and status `signed_in`. If Google cannot finish, the
 harness uses the site's password form when available; otherwise it reports
 **Sign-in needed on &lt;host&gt;** and leaves sign-in to the owner. Google account pages
-are never handled by a model.
+are never handled by a model. For a job that autopilot picked without the permission to
+accept terms, Google is used only where an account is already on record: a first Google
+sign-in would open a new account.
 
 For the password flow, set the shared job-site password on the welcome page
 (`JOB_SITE_PASSWORD` is the environment fallback). Code fills password
@@ -222,8 +224,11 @@ signed in; a mailbox it cannot name is not read. Mail from before the sign-up is
 Google's clock decides. The code or link is taken from the list of unread mail when it is there:
 nothing is opened then. **A verification mail that JobPilot has to open becomes read in Gmail**;
 JobPilot changes nothing else there. It opens a mail only when the sender's domain is the site's
-or that of its application system. A mail that only names the company is never opened, in spam or
-elsewhere. A link is followed only when it belongs to the site or to its application system. The
+or that of its application system, or that of any known application system when the mail names
+the company and the site is on none. A mail that only names the company is never opened, in spam or
+elsewhere. A link is followed only when it belongs to the site or to its application system. Each
+redirect of the link is checked too: when one leads to another site, that page is not requested,
+the tab is closed and you finish the sign-up yourself. The
 code is entered like any other text, without a key press. You are told in one sentence what happened: code
 read, link opened, no mail, or that a Google sign-in is needed.
 

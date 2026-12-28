@@ -14,14 +14,21 @@ import pytest_asyncio
 from playwright.async_api import async_playwright
 
 from backend.applier.harness.mailbox import (
+    _SAME_SYSTEM,
+    ATS_MAIL_DOMAINS,
     FEED_LABELS,
+    LinkLeft,
     SignInNeeded,
     _matching_messages,
+    _on_site,
     _registrable_domain,
+    _system,
     extract_code,
+    follow_link,
     pick_link,
     wait_for_verification,
 )
+from backend.applier.site_policy import KNOWN_SYSTEMS
 
 FIXTURES = Path(__file__).parent / "fixtures/harness"
 FEED = "https://mail.google.com/mail/feed/atom"
@@ -166,6 +173,43 @@ def test_pick_link_accepts_known_ats_domains(domain):
     assert pick_link([link], "jobs.acme.com", sender_domain=f"mail.{domain}") == link
     assert pick_link([link], "jobs.acme.com", sender_domain="unrelated.example") is None
     assert pick_link([f"https://{domain}.evil.example/verify"], "jobs.acme.com") is None
+
+
+def test_mail_and_typing_use_one_list_of_application_systems():
+    """A system whose pages may take the owner's data is one whose mail may be read."""
+    assert ATS_MAIL_DOMAINS is KNOWN_SYSTEMS
+    # Mail compares registrable domains: every entry must be one.
+    assert all(_registrable_domain(f"jobs.eu.{domain}") == domain for domain in KNOWN_SYSTEMS)
+
+
+@pytest.mark.parametrize("domain", ["ashbyhq.com", "bamboohr.com", "breezy.hr", "personio.de",
+                                    "personio.com", "sapsf.eu", "myworkdaysite.com"])
+def test_the_systems_that_mail_lacked_are_bound_to_their_sender(domain):
+    link = f"https://acme.{domain}/verify/account"
+    assert pick_link([link], "jobs.acme.com", sender_domain=f"mail.{domain}") == link
+    assert pick_link([link], "jobs.acme.com", sender_domain="unrelated.example") is None
+    assert pick_link([link], f"other.{domain}", sender_domain="unrelated.example") is None
+
+
+@pytest.mark.parametrize("sender", ["no-reply@personio.de", "hr@bamboohr.com", "x@ashbyhq.com"])
+def test_one_list_lets_mail_of_these_systems_be_opened_when_it_names_the_company(sender):
+    """Wanted: an employer's own site may run on one of them. Before, only 13 systems counted."""
+    since = datetime(2026, 11, 15, 10, tzinfo=UTC)
+    entry = feed_entry(title="Acme: confirm your address", email=sender)
+    [message] = _matching_messages(entry, since, "jobs.acme.com", "Acme")
+    assert message.known
+    # A mail that does not name the company is not even looked at.
+    assert _matching_messages(feed_entry(title="Confirm", email=sender), since,
+                              "jobs.acme.com", "Acme") == []
+
+
+def test_domains_of_one_application_system_are_one_system():
+    # Every name that is mapped is the first label of a domain of the list.
+    assert set(_SAME_SYSTEM) <= {domain.split(".")[0] for domain in KNOWN_SYSTEMS}
+    assert _system("myworkdaysite.com") == _system("myworkdayjobs.com") == _system("myworkday.com")
+    assert _system("sapsf.eu") == _system("sapsf.com") == _system("successfactors.com")
+    assert _system("personio.de") == _system("personio.com") != _system("greenhouse.io")
+    assert _system("acme.com") == ""
 
 
 @pytest_asyncio.fixture(scope="module", loop_scope="module")
@@ -935,3 +979,93 @@ async def test_wait_asks_again_after_a_passing_error(mailbox, busy):
     await mailbox[0].route((FEED, second)[busy], once)
     assert (await poll(mailbox, email="ada@gmail.com")).code == "111222"
     assert failed and MESSAGE not in mailbox[3]
+
+
+# ── Where a verification link leads ───────────────────────────────────────────
+
+SITE, SYSTEM, OUTSIDE = "careers.example.com", "acme.myworkdayjobs.com", "tracker.example.net"
+
+
+@pytest_asyncio.fixture(loop_scope="module")
+async def redirecting():
+    """A local server under invented host names, and a Chromium that resolves them to it."""
+    hits = []
+
+    async def serve(reader, writer):
+        head = (await reader.readuntil(b"\r\n\r\n")).decode()
+        path = head.split(" ")[1]
+        host = next(line.split(":")[1].strip() for line in head.splitlines()
+                    if line.lower().startswith("host:"))
+        hits.append((host, path))
+        target = {
+            "/same": f"http://www.{SITE}:{port}/done",
+            "/system": f"http://{SYSTEM}:{port}/done",
+            "/out": f"http://{OUTSIDE}:{port}/done",
+            "/later": f"http://{SITE}:{port}/out",  # the second hop leaves
+        }.get(path)
+        body = (f"<script>location.replace('http://{OUTSIDE}:{port}/done')</script>"
+                if path == "/script" else "<p>Account activated</p>")
+        writer.write((
+            f"HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\n" if target else
+            f"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {len(body)}\r\n"
+        ).encode() + b"Connection: close\r\n\r\n" + (b"" if target else body.encode()))
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(
+            headless=True, args=["--host-resolver-rules=MAP * 127.0.0.1"])
+        context = await browser.new_context()
+        await context.new_page()
+        yield context, hits, f"http://{SITE}:{port}"
+        await browser.close()
+    server.close()
+    await server.wait_closed()
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("path, hosts", [
+    ("/done", [SITE]),
+    ("/same", [SITE, "www." + SITE]),
+    ("/system", [SITE, SYSTEM]),
+])
+async def test_a_link_that_stays_on_the_site_or_its_system_is_followed(redirecting, path, hosts):
+    context, hits, site = redirecting
+    await follow_link(context, site + path, SITE)
+    assert [host for host, _ in hits] == hosts
+    assert len(context.pages) == 1
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("path, asked", [("/out", ["/out"]), ("/later", ["/later", "/out"])])
+async def test_a_link_that_redirects_elsewhere_is_stopped_before_the_other_site(
+        redirecting, path, asked):
+    context, hits, site = redirecting
+    with pytest.raises(LinkLeft, match=OUTSIDE):
+        await follow_link(context, site + path, SITE)
+    # The other site was never asked for anything, and the tab is closed.
+    assert hits == [(SITE, step) for step in asked]
+    assert len(context.pages) == 1
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_page_that_sends_the_tab_elsewhere_by_script_reaches_nothing(redirecting):
+    context, hits, site = redirecting
+    try:
+        await follow_link(context, site + "/script", SITE)
+    except LinkLeft as left:
+        assert str(left) == OUTSIDE
+    await asyncio.sleep(0.3)
+    assert hits == [(SITE, "/script")] and len(context.pages) == 1
+
+
+def test_only_the_site_and_known_systems_count_as_the_site():
+    assert _on_site("https://login.example.com/x", SITE)
+    assert _on_site(f"https://{SYSTEM}/x", SITE)
+    assert not _on_site("https://example.com.evil.net/x", SITE)
+    assert not _on_site("ftp://careers.example.com/x", SITE)
+    assert not _on_site("about:blank", SITE)
+    # A site JobPilot does not open is refused even when the application is on it.
+    assert not _on_site("https://www.linkedin.com/x", "www.linkedin.com")

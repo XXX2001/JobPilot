@@ -16,7 +16,6 @@ from playwright.async_api import ElementHandle, Frame, Page
 from playwright.async_api import Error as PlaywrightError
 
 from backend.applier.site_policy import site_of
-from backend.browser.chrome import new_tab
 from backend.scraping.site_prompts import SITE_CONFIGS
 
 from . import accounts, mailbox
@@ -770,6 +769,9 @@ class AccountFlow:
     company: str
     registry: Any = field(default=accounts, repr=False)
     mailbox: Any = field(default=mailbox, repr=False)
+    # False for a job JobPilot picked itself, when the owner did not allow accepting terms:
+    # a new account accepts the terms of its site, whichever way it is opened.
+    new_accounts: bool = True
     key: str = field(default="", init=False)
     login_url: str = field(default="", init=False)
     mode: str = field(default="", init=False)
@@ -1025,6 +1027,11 @@ class AccountFlow:
                 raise AccountHandoff("The account site could not be identified") from None
             self.login_url = page.url
             await self._choose_mode()
+            if not (self.known or self.new_accounts):
+                # Google would open the account at once: only one on record is entered.
+                raise AccountHandoff(
+                    "JobPilot opens no new account for a job it picked itself. "
+                    "Complete sign-in in the open tab")
             await self._cap()
             self.google_attempted = True
             if await google_sign_in(page, self.email):
@@ -1099,13 +1106,14 @@ class AccountFlow:
                                             f"of {site_host(self.login_url)} and entered it.")
                                 return acct, [], True
                 elif verification.link:
-                    verification_page = await new_tab(page.context)
                     try:
-                        await verification_page.goto(
-                            verification.link, wait_until="domcontentloaded"
-                        )
-                    finally:
-                        await verification_page.close()
+                        await mailbox.follow_link(
+                            page.context, verification.link, site_host(self.login_url))
+                    except mailbox.LinkLeft as exc:
+                        raise AccountHandoff(
+                            "JobPilot opened the link in the confirmation e-mail and stopped "
+                            f"where it led to another site ({exc}): finish signing up in the "
+                            "open tab") from None
                     await page.reload(wait_until="domcontentloaded")
                     self.verified = True
                     await _tell("JobPilot opened the link in the confirmation e-mail "

@@ -20,6 +20,7 @@ from playwright.async_api import BrowserContext, Page, Response
 from playwright.async_api import Error as PlaywrightError
 from tld import get_fld
 
+from backend.applier.site_policy import KNOWN_SYSTEMS, landed_on_blocked_site
 from backend.browser.chrome import new_tab
 
 FEED_URL = "https://mail.google.com/mail/feed/atom"
@@ -34,23 +35,11 @@ FEED_LABELS = (
     "/%5Es",
 )
 MAX_ACCOUNTS = 6  # Google accounts of one profile that are looked at
-ATS_MAIL_DOMAINS = frozenset(
-    {
-        "successfactors.com",
-        "successfactors.eu",
-        "myworkday.com",
-        "myworkdayjobs.com",
-        "taleo.net",
-        "icims.com",
-        "smartrecruiters.com",
-        "greenhouse.io",
-        "lever.co",
-        "teamtailor.com",
-        "workable.com",
-        "jobvite.com",
-        "recruitee.com",
-    }
-)
+# One list: a system whose pages may take the owner's data is one whose mail may be read.
+ATS_MAIL_DOMAINS = KNOWN_SYSTEMS
+# Several domains of one application system.
+_SAME_SYSTEM = {"myworkdayjobs": "myworkday", "myworkdaysite": "myworkday",
+                "sapsf": "successfactors"}
 
 _ATOM = "{http://purl.org/atom/ns#}"
 _CODE_WORD = re.compile(
@@ -213,6 +202,62 @@ def pick_link(
     return None
 
 
+class LinkLeft(RuntimeError):
+    """A verification link led away from the site; the text is the host it led to."""
+
+
+def _on_site(url: str, site_host: str) -> bool:
+    """Whether a page is on the site of the application or on a known application system."""
+    parsed = _http_url(url)
+    if parsed is None or landed_on_blocked_site(url):
+        return False
+    domain = _registrable_domain(parsed.hostname or "")
+    return bool(domain) and (
+        domain == _registrable_domain(site_host) or domain in ATS_MAIL_DOMAINS)
+
+
+async def follow_link(context: BrowserContext, link: str, site_host: str) -> None:
+    """Open a verification link in a tab of its own, and close that tab.
+
+    The address of the link was checked; where it leads was not. Every page the tab asks
+    for, redirects included, must be on the site or a known application system: the first
+    one that is not is never requested, and LinkLeft tells the caller.
+    """
+    page = await new_tab(context)
+    left: list[str] = []
+    try:
+        # As for the mailbox: Playwright routes see only the first request of a redirect chain.
+        session = await context.new_cdp_session(page)
+        main_frame_id = (await session.send("Page.getFrameTree"))["frameTree"]["frame"]["id"]
+
+        async def guard_navigation(event: dict[str, Any]) -> None:
+            url = event["request"]["url"]
+            if event.get("frameId") == main_frame_id and not _on_site(url, site_host):
+                left.append(url)
+                method = "Fetch.failRequest"
+                params = {"requestId": event["requestId"], "errorReason": "Aborted"}
+            else:
+                method = "Fetch.continueRequest"
+                params = {"requestId": event["requestId"]}
+            with suppress(PlaywrightError):
+                await session.send(method, params)
+
+        session.on("Fetch.requestPaused", guard_navigation)
+        await session.send("Fetch.enable", {"patterns": [{"resourceType": "Document"}]})
+        try:
+            await page.goto(link, wait_until="domcontentloaded")
+        except PlaywrightError:
+            if not left:
+                raise
+        if not left and not _on_site(page.url, site_host):
+            left.append(page.url)  # Where it ended, however it got there.
+    finally:
+        with suppress(PlaywrightError):
+            await page.close()
+    if left:
+        raise LinkLeft(urlsplit(left[0]).hostname or "another site")
+
+
 def _gmail_url(link: str) -> bool:
     url = _http_url(link)
     return url is not None and url.hostname == "mail.google.com"
@@ -260,7 +305,8 @@ def _message_id(entry: ElementTree.Element) -> str | None:
 
 def _system(domain: str) -> str:
     """The application system of a domain: "myworkdayjobs.com" and "myworkday.com" are one."""
-    return domain.split(".")[0].removesuffix("jobs") if domain in ATS_MAIL_DOMAINS else ""
+    name = domain.split(".")[0]
+    return _SAME_SYSTEM.get(name, name) if domain in ATS_MAIL_DOMAINS else ""
 
 
 def _in_summary(title: str, summary: str, site_host: str, sender_domain: str

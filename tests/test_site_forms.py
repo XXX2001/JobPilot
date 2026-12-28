@@ -288,18 +288,16 @@ FIELDS = ('<h1>Engineer</h1><form onsubmit="event.preventDefault();window.sent=t
           '<label>CV<input type=file></label><button>Submit application</button></form>')
 
 
-async def test_a_site_that_demands_an_account_gets_one_and_the_run_reaches_the_form(
-        tab, tmp_path, monkeypatch):
-    """Generated password, sign-up with the applicant's address, emailed code, then the form."""
+async def account_site(tab, monkeypatch, late=""):
+    """An employer whose form is behind a sign-up page; "late" is a script of that page."""
     assert await accounts.generate_job_site_password()
-    password = await accounts.job_site_password()
     harness = SITES.parent / "harness"
     signup = (harness / "account_signup.html").read_text(encoding="utf-8").replace(
         "location.href='/application'", "location.href='/verify'").replace(
         "event.preventDefault();", "event.preventDefault(); sessionStorage.setItem('used', "
         "JSON.stringify([...this.querySelectorAll('input')].map(e => "
         "e.type === 'checkbox' ? e.checked : e.value)));")
-    signup = signup.replace("Créer un compte", "Create account")
+    signup = signup.replace("Créer un compte", "Create account") + late
     pages = {"/jobs/1": '<h1>Engineer</h1><a href="/signup">Apply now</a>', "/signup": signup,
              "/verify": (harness / "account_verify_code.html").read_text(encoding="utf-8"),
              "/application": FIELDS}
@@ -326,6 +324,14 @@ async def test_a_site_that_demands_an_account_gets_one_and_the_run_reaches_the_f
                     "value_source": source}
 
     monkeypatch.setitem(apply.__globals__, "Model", AccountModel)
+    return wait
+
+
+async def test_a_site_that_demands_an_account_gets_one_and_the_run_reaches_the_form(
+        tab, tmp_path, monkeypatch):
+    """Generated password, sign-up with the applicant's address, emailed code, then the form."""
+    wait = await account_site(tab, monkeypatch)
+    password = await accounts.job_site_password()
     result, run, page = await apply(tab, tmp_path, EMPLOYER + "/jobs/1")
     assert result.status == "awaiting_user_submission", result.message
     assert page.url == EMPLOYER + "/application"
@@ -341,17 +347,38 @@ async def test_a_site_that_demands_an_account_gets_one_and_the_run_reaches_the_f
     assert wait.await_count == 1
 
 
-async def test_an_interrupted_field_is_named_and_nothing_more_is_entered(
+async def test_an_interrupted_field_is_named_and_the_other_fields_are_filled(
         tab, tmp_path, monkeypatch):
-    """A late banner takes the focus while the second field is filled at a person's pace."""
+    """A late banner takes the focus while the first field is filled at a person's pace."""
     monkeypatch.setattr(settings, "INPUT_PACE", 0.05)
     tab.pages["careers.example.com"] = FIELDS + """<label><input type=checkbox id=ads> Marketing
-        </label><script>const city=document.querySelectorAll('form input')[1]; let n=0;
-        city.addEventListener('input', () => { if (++n===3) ads.focus(); })</script>"""
+        </label><script>const first=document.querySelector('form input'); let n=0;
+        window.keys=0; addEventListener('keydown', () => keys++, true);
+        first.addEventListener('input', () => { if (++n===3) ads.focus(); })</script>"""
     result, run, page = await apply(tab, tmp_path, EMPLOYER + "/jobs/1")
     assert result.status == "awaiting_user_submission"
-    assert 'the field "City"' in result.message and "check this field" in result.message
+    assert 'the field "First name"' in result.message and "check this field" in result.message
+    assert run.interrupted == ["First name"] and not run.report.ready
     assert await page.locator("form input:not([type=file])").evaluate_all(
-        "es => es.map(e => e.value)") == ["Inès", "Nan"]
-    assert not await page.locator("#ads").is_checked()
+        "es => es.map(e => e.value)") == ["Inè", APPLICANT["city"]]
+    assert "cv" in run.uploads
+    assert not await page.locator("#ads").is_checked() and await page.evaluate("keys") == 0
     assert await page.evaluate("window.sent") is None
+
+
+@pytest.mark.parametrize("pace", [0, 0.05])
+async def test_a_sign_up_field_the_page_changes_is_the_owners_and_no_account_is_opened(
+        tab, tmp_path, monkeypatch, pace):
+    """Going on would open an account for another address than the applicant's."""
+    monkeypatch.setattr(settings, "INPUT_PACE", pace)
+    wait = await account_site(tab, monkeypatch, """<script>
+        const m = document.querySelector('[name=email]');
+        m.addEventListener('input', () => { m.value = m.value.replace('@example', '@ex'); })
+        </script>""")
+    result, run, page = await apply(tab, tmp_path, EMPLOYER + "/jobs/1")
+    assert result.status == "awaiting_user_submission", result.message
+    assert "Sign-in needed" in result.message and 'the field "Email' in result.message
+    assert page.url == EMPLOYER + "/signup"
+    assert await page.evaluate("sessionStorage.getItem('used')") is None  # Nothing was sent.
+    assert await accounts.list_accounts() == [] and wait.await_count == 0
+

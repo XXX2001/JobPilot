@@ -51,6 +51,7 @@ from .agent import (
     HarnessBlocked,
     HarnessResult,
     build_goal,
+    check_this_field,
     human_pause,
     markers,
     profile_slots,
@@ -695,10 +696,12 @@ def _owner_message(result):
         reasons.append(('a button pressed earlier' if result.clicked_submit else 'the page')
                        + ' may already have sent the application: look for a confirmation or an e-mail before you send it')
     questions = [q['question'] for q in result.open_questions if not q.get('settled')]
+    # Named here, not only by the report: it may be older than the field the page changed.
+    checks = [check_this_field(name) for name in result.interrupted]
     if report is not None:
         if not report.filled:
             reasons.append('nothing was filled')
-        missing = [name for name in report.missing if name not in questions]
+        missing = [name for name in report.missing if name not in questions + checks]
         for label, values in [('still open', missing), ('not valid', report.invalid),
                               ('changed after filling', report.not_read_back)]:
             if values:
@@ -709,6 +712,7 @@ def _owner_message(result):
             reasons.append(f'more steps follow: "{report.next_step}"')
     elif not (result.typed or result.answers_used or result.uploads or result.site_filled):
         reasons.append('nothing was filled')
+    reasons.extend(checks)
     if questions:
         reasons.append('questions for you: ' + ', '.join(questions))
     if result.submit_action and (report is None or result.form_gone):
@@ -720,7 +724,8 @@ def _owner_message(result):
 def _put_in(result):
     """Whether the tab holds work of this run that the owner should finish, not start again."""
     return bool(result is not None and (
-        result.typed or result.chosen or result.uploads or result.open_questions))
+        result.typed or result.chosen or result.uploads or result.open_questions
+        or result.interrupted))
 
 
 async def _save_request(request_id, outcome, state):
@@ -923,10 +928,11 @@ async def _harness_apply(
         # Only a form model names the fact behind each answer.
         unattended = unattended and auto.on and bool(models)
         # A new account accepts the terms of its site; without that permission the owner signs in.
-        password = None if picked and not auto.accept_terms else await accounts.job_site_password()
+        new_accounts = not picked or auto.accept_terms
+        password = await accounts.job_site_password() if new_accounts else None
         account_flow = AccountFlow(
             password=password, email=applicant.email, company=company,
-            registry=accounts, mailbox=mailbox,
+            registry=accounts, mailbox=mailbox, new_accounts=new_accounts,
         )
         chain = ModelChain(models, max_calls=settings.FORM_MODEL_CALLS,
                            clean=account_flow.clean) if models else None
@@ -1128,6 +1134,7 @@ async def _harness_apply(
             or result.waiting_for
             or chain is not None and not (result.report and result.report.ready)
             or result.submit_action is None
+            or result.interrupted  # The page changed a value: JobPilot does not send it.
         )
         if not for_owner and not unattended:
             async with AsyncSessionLocal() as db:

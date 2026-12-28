@@ -142,6 +142,22 @@ async def test_a_form_that_is_not_ready_is_not_sent(auto):
     assert auto.clicks == 0 and autopilot.PRESSED not in await events()
 
 
+@pytest.mark.parametrize("pace", [0, 1])
+async def test_a_field_the_page_rewrites_holds_the_form_and_the_rest_is_filled(
+        auto, monkeypatch, pace):
+    """With and without a person's pace: the field goes to the owner, the form is not sent."""
+    monkeypatch.setattr(settings, "INPUT_PACE", pace)
+    last = ('<label>Last name <input name="last" '
+            'oninput="this.value=this.value.replace(/x/g,\'\')"></label>')
+    application, request = await auto.run(
+        form(last, NAME), [("TYPE_TEXT", "Last name", "profile_last_name"), *FILL])
+    assert application.status == "awaiting_submission" and request.status == "needs_owner"
+    assert auto.clicks == 0 and autopilot.PRESSED not in await events()
+    assert 'the field "Last name"' in request.reason and "check this field" in request.reason
+    assert await auto.tab.page.locator("[name=first]").input_value() == "Ada"
+    assert await auto.tab.page.locator("[name=last]").input_value() == ("E" if pace else "Eample")
+
+
 async def test_an_answer_the_owner_did_not_word_so_is_not_sent(auto):
     html = form(NAME, "<label>Salary per day <input required></label>")
     monkey = [("TYPE_TEXT", "Salary per day", "answer_1")]
@@ -298,13 +314,14 @@ async def test_an_account_for_a_picked_job_needs_the_terms_permission(
     seen = []
     flow = runner.AccountFlow
     monkeypatch.setattr(runner, "AccountFlow", lambda **kwargs: (
-        seen.append(kwargs["password"]), flow(**kwargs))[1])
+        seen.append((kwargs["password"], kwargs.get("new_accounts", True))), flow(**kwargs))[1])
     enqueue = prepare.enqueue
     monkeypatch.setattr(prepare, "enqueue", lambda db, ids, links: enqueue(
         db, ids, links, auto_picked=picked))
     monkeypatch.setattr(autopilot, "_wanted", AsyncMock(side_effect=lambda db: {auto.match: 1}))
     await auto.run(form(NAME), accept_terms=terms, auto_pick=True)
-    assert seen[-1] == ("invented-1" if given else None)
+    # Without the permission: no password, and no account through Google either.
+    assert seen[-1] == (("invented-1", True) if given else (None, False))
 
 
 async def test_without_a_form_model_the_owner_sends(auto, monkeypatch):

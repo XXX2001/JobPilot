@@ -84,33 +84,63 @@ _INSERT = """async (e, [before, piece, first]) => {
     if (!e.ownerDocument.execCommand('insertText', false, piece) &&
         !(input && e.value.length >= limit)) return 'refused';
     await new Promise(resolve => setTimeout(resolve));
-    return holds(before + piece) ? 'ok' : 'replaced';
+    // A page that draws the field again left this one behind: its text is not the page's.
+    return e.isConnected && holds(before + piece) ? 'ok' : 'replaced';
 }"""
 
 
 class InputInterrupted(PlaywrightError):
     """The page interfered while a field was filled: it may hold a part of its text."""
 
+    focus_taken = False  # Another control took the focus; it may stand in front of the field.
+
 
 async def enter_text(page, element, text, label=""):
     """Replace the text of the focused field, piece by piece, and stop at the first deviation.
 
-    A field that got the whole text and shows another one is for the caller: it asks the owner.
+    The last piece is checked like the others, so a text that goes in at once and a text that
+    goes in letter by letter are judged alike. What the page does later is for the caller.
     """
-    done, pieces = "", pace.pieces(page, text)
-    for number, piece in enumerate(pieces, 1):
+    done = ""
+    for piece in pace.pieces(page, text):
         state = "focus" if not await _focused(element) else await element.evaluate(
             _INSERT, [done, piece, not done])
-        if state == "full" or state == "replaced" and number == len(pieces):
+        if state == "full":
             return  # Nothing is left to enter here; the caller compares what the field holds.
         if state != "ok":
             if not done and state in {"focus", "gone"}:
                 raise StalePage("Field changed before typing. Observe again.")
-            raise InputInterrupted(
+            interrupted = InputInterrupted(
                 f"The page interfered while JobPilot filled the field \"{label}\". "
                 "Nothing more was typed: check this field")
+            interrupted.focus_taken = state == "focus"
+            raise interrupted
         done += piece
         await pace.between_pieces(page, piece)
+
+
+async def kept_in_front(snap, action, wait=0.5) -> bool:
+    """Whether something covers a field and stays there: then only the owner can go on."""
+    for pause in (0, wait):
+        await asyncio.sleep(pause)
+        try:
+            element = await _element(snap, action)
+        except StalePage:
+            return False  # Another page: there is no field to stand in front of.
+        try:
+            if not await element.evaluate("""e => {
+                if (!e.isConnected || e.matches(':disabled')) return false;
+                e.scrollIntoView({block: 'center', behavior: 'instant'});
+                return !!window.__jobpilotHarness?.usable(e);
+            }"""):
+                return False  # The field itself went away.
+            await _point(element, {**action, "kind": "click"})
+            return False
+        except StalePage:
+            pass  # Covered now; a notice that goes away by itself is not in front.
+        finally:
+            await element.dispose()
+    return True
 
 
 async def _reach(page, snap, element, action):

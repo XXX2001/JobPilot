@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.deps import DBSession
+from backend.applier import autopilot
 from backend.applier.harness import accounts
 from backend.config import DATA_DIR, PROJECT_ROOT, settings
 from backend.matching.gazetteer import SKILLS_PATH, check_skill_lines
@@ -543,7 +544,7 @@ async def get_setup_status(db: DBSession):
         tectonic_found=bool(tectonic_found),
         base_cv_uploaded=base_cv_uploaded,
         setup_complete=setup_complete,
-        auto_submit_enabled=settings.jobpilot_auto_submit_enabled,
+        auto_submit_enabled=await autopilot.may_press_send(db),
     )
 
 
@@ -846,6 +847,14 @@ async def get_job_site_password_status(db: DBSession) -> JobSitePasswordStatus:
 @_password_router.put("/job-site-password", response_model=JobSitePasswordStatus)
 async def update_job_site_password(body: JobSitePasswordUpdate, db: DBSession) -> JobSitePasswordStatus:
     await accounts.set_job_site_password(body.password.get_secret_value())
+    return await get_job_site_password_status(db)
+
+
+@_password_router.post("/job-site-password/generate", response_model=JobSitePasswordStatus)
+async def generate_job_site_password(db: DBSession) -> JobSitePasswordStatus:
+    """Create a strong password when none is set. It is stored encrypted and never returned."""
+    if not await accounts.generate_job_site_password():
+        raise HTTPException(status_code=409, detail="A job-site password is already set")
     return await get_job_site_password_status(db)
 
 

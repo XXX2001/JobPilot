@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from dataclasses import replace
 from html import escape
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -338,17 +339,34 @@ async def test_owner_values_do_not_include_private_boxes(page):
     assert current.result.site_filled == ['Name: Robin Example']
 
 
+async def test_a_form_with_a_field_the_page_changed_is_never_ready(page):
+    await page.set_content('<form><label>Name<input value="Robin Example"></label>'
+                           '<label>City<input value="Par"></label><button>Send</button></form>')
+    current = worker(page)
+    assert (await agent.check_ready(current)).ready
+    current.result.interrupted.append("City")
+    report = await agent.check_ready(current)
+    assert not report.ready and report.missing == [agent.check_this_field("City")]
+    current.result.report = report
+    assert "check this field" in _owner_message(current.result)
+    # A report from before the page changed the field does not name it: the message still does.
+    current.result.report = replace(report, missing=["Phone"])
+    assert 'still open: Phone; the field "City" (' in _owner_message(current.result)
+
+
 async def test_successful_model_latency_can_exhaust_work_time(page):
     await page.set_content('<label>Name<input value="Robin Example"></label>')
 
     class Slow(ScriptedModel):
         async def complete_json(self, *args, **kwargs):
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(1.6)
             return await super().complete_json(*args, **kwargs)
 
-    with pytest.raises(agent.HarnessStuck) as error:
-        await run(page, chain=ModelChain([Slow()], max_calls=40), work_seconds=0.15)
-    assert error.value.result.work_seconds >= 0.2
+    # The limit leaves the steps before the model call ten times the room they had: on a
+    # loaded machine they took more than 0.15 s, and the limit fell before the call.
+    with pytest.raises(agent.HarnessStuck, match="work time") as error:
+        await run(page, chain=ModelChain([Slow()], max_calls=40), work_seconds=1.5)
+    assert error.value.result.work_seconds >= 1.6
 
 
 async def test_removed_document_skips_old_read_back(page):
@@ -1292,8 +1310,11 @@ async def test_step_that_moved_after_the_owner_pressed_is_ready_again(page):
 
 
 @pytest.mark.parametrize("before,script", [
+    # A tick makes the page another one than the model saw, and three such turns in a row end
+    # the run. At 700 ms a loaded machine did that before the press; 3 s leave a turn room, and
+    # the clock still runs before the press and three times during the wait after it.
     ("<p>Step 1 of 4 - <span id=t>14:59</span> left</p>",
-     "let s=59;setInterval(()=>{t.textContent='14:'+(--s)},700);"),
+     "let s=59;setInterval(()=>{t.textContent='14:'+(--s)},3000);"),
     ("<p>Step 1 of 4</p><p id=t></p>",
      "x.addEventListener('click',()=>{t.textContent='Step 1 of 4: try again ('+presses+')'});"),
     ("<p>Step 1 of 4</p>", "x.addEventListener('click',()=>{location.hash='s'+presses;"
@@ -1308,6 +1329,8 @@ async def test_button_is_pressed_once_while_the_step_stays(page, before, script)
     result = await run_facts(page, [NAME] + [("CLICK", "Next", "none")] * 4)
     assert await page.evaluate("presses") == 1
     assert result.clicked_submit and result.stop == "submit_point"
+    if "setInterval" in script:
+        assert await page.evaluate("t.textContent") != "14:59"  # The clock did run meanwhile.
 
 
 @pytest.mark.parametrize("typed,shown,kept", [

@@ -28,6 +28,7 @@
     <issued>2026-11-15T10:01:00Z</issued>
     <link rel="alternate" href="http://mail.google.com/mail?account_id=ME%40gmail.com&amp;message_id=18c2f123abc45677&amp;view=conv&amp;extsrc=atom"/>
     <id>tag:gmail.google.com,2004:1784253537900058231</id>
+    <author><name>Acme</name><email>accounts@acme.com</email></author>
   </entry>
   <entry><title/><summary/><author><name/><email/></author></entry>
   <entry><title>Acme</title><issued>invalid</issued><link href="https://evil.example"/></entry>

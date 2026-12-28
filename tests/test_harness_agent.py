@@ -200,6 +200,24 @@ async def test_fills_greenhouse_and_stops_at_submit_point_without_clicking(page,
     client.aclose.assert_awaited_once()
 
 
+@pytest.mark.parametrize("pace", [0, 1])
+@pytest.mark.parametrize("rule", ["this.value=this.value.replace(/r/g,'')",
+                                  "if(!this.value.startsWith('FR-'))this.value='FR-'+this.value"])
+async def test_a_field_the_page_changes_goes_to_the_owner_without_a_form_model(
+        page, monkeypatch, pace, rule):
+    monkeypatch.setattr(settings, "INPUT_PACE", pace)
+    await page.set_content(
+        f'<form onsubmit="window.sent=1;return false"><label>Location<input oninput="{rule}">'
+        '</label><label>Email<input id="e"></label><button>Submit application</button></form>')
+    result = await run(page, ScriptedClient([
+        step("TYPE_TEXT", "Location"), step("TYPE_TEXT", "Email"),
+        step("CLICK", "Submit application")]))
+    assert result.interrupted == ["Location"] and result.needs_you == ["Location"]
+    assert [item["label"] for item in result.typed.values()] == ["Email"]
+    assert await page.locator("#e").input_value() == PROFILE[1]
+    assert not result.report.ready and await page.evaluate("window.sent") is None
+
+
 async def test_easy_apply_next_is_clicked_submit_div_is_not(page):
     await load(page, "easy_apply.html")
     client = ScriptedClient(

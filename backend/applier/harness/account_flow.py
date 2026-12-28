@@ -2,6 +2,7 @@
 
 import asyncio
 import html
+import logging
 import re
 import secrets
 from collections.abc import Callable
@@ -14,10 +15,14 @@ from urllib.parse import unquote_plus, urlsplit
 from playwright.async_api import ElementHandle, Frame, Page
 from playwright.async_api import Error as PlaywrightError
 
-from backend.browser.chrome import new_tab
+from backend.applier.site_policy import site_of
 from backend.scraping.site_prompts import SITE_CONFIGS
 
 from . import accounts, mailbox
+from .execute import enter_text
+from .snapshot import StalePage
+
+logger = logging.getLogger(__name__)
 
 MAX_NEW_ACCOUNTS_PER_DAY = 10
 _SIGNIN = (
@@ -318,11 +323,9 @@ def site_host(url: str) -> str:
 
 def account_allowed(url: str) -> bool:
     host = site_host(url)
-    # Indeed currently has requires_login=False (manual apply), but the spec excludes it too.
+    if site_of(url) in {"linkedin", "indeed", "wttj"}:
+        return False  # The owner signs in there himself, once.
     excluded = {
-        "linkedin.com",
-        "indeed.com",
-        "welcometothejungle.com",
         "gmail.com",
         "live.com",
         "microsoft.com",
@@ -644,6 +647,21 @@ async def fill_passwords(page: Page, password: str) -> int:
     return count
 
 
+async def enter_code(page: Page, field, code: str) -> None:
+    """Enter an emailed code as any other text: no key, and a stop when the page interferes."""
+    element = await field.element_handle(timeout=1500)
+    try:
+        await element.focus()
+        await enter_text(page, element, code)
+        if re.sub(r"\W", "", await element.input_value()) != re.sub(r"\W", "", code):
+            raise StalePage("The field shows something else.")
+    except (PlaywrightError, StalePage):
+        raise AccountHandoff("The code of the confirmation e-mail was not fully entered. "
+                             "Check the code field in the open tab") from None
+    finally:
+        await element.dispose()
+
+
 async def tick_required_terms(page: Page) -> list[str]:
     chosen = []
     if not account_allowed(page.url):
@@ -715,6 +733,16 @@ async def _page_text(page: Page) -> str:
     )
 
 
+async def _tell(sentence: str) -> None:
+    """Show the owner one sentence in the status bar; a run never fails because of it."""
+    from backend.api.ws import broadcast_status
+
+    try:
+        await broadcast_status(sentence)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not show a status: %s", type(exc).__name__)
+
+
 def _decode_with_spans(
     text: str, spans: list[tuple[int, int]], pattern: str, decode: Callable[[str], str]
 ) -> tuple[str, list[tuple[int, int]]]:
@@ -741,9 +769,13 @@ class AccountFlow:
     company: str
     registry: Any = field(default=accounts, repr=False)
     mailbox: Any = field(default=mailbox, repr=False)
+    # False for a job JobPilot picked itself, when the owner did not allow accepting terms:
+    # a new account accepts the terms of its site, whichever way it is opened.
+    new_accounts: bool = True
     key: str = field(default="", init=False)
     login_url: str = field(default="", init=False)
     mode: str = field(default="", init=False)
+    known: bool = field(default=False, init=False)  # an account of this site is on record
     switched: bool = field(default=False, init=False)
     pending: bool = field(default=False, init=False)
     attempted: bool = field(default=False, init=False)
@@ -828,6 +860,18 @@ class AccountFlow:
             status=status,
             login_url=self.clean(self.login_url),
         )
+
+    async def _choose_mode(self) -> None:
+        self.known = bool(await self.registry.find_account(self.key))
+        self.mode = "signin" if self.known else "signup"
+
+    async def _recorded_method(self, page: Page) -> str | None:
+        """The other way to sign in could open a second account beside the one on record."""
+        try:
+            row = await self.registry.find_account(self.registry.site_key(page.url))
+        except ValueError:
+            return None
+        return getattr(row, "method", None)
 
     async def _cap(self) -> None:
         if (
@@ -948,6 +992,14 @@ class AccountFlow:
                     self.failed = True
                     await self.record("failed")
                     raise AccountHandoff("Account sign-in failed")
+                if self.known:
+                    # One account per site: a refused sign-in never leads to a second one.
+                    self.failed = True
+                    await self.record("failed")
+                    raise AccountHandoff(
+                        "The site refused the sign-in to the account JobPilot has on record. "
+                        "Sign in in the open tab, or remove the site from the accounts in "
+                        "Settings, Sites if no account exists there")
                 self.mode = "signup" if self.mode == "signin" else "signin"
                 self.switched = True
                 self.signup_since = None
@@ -967,13 +1019,19 @@ class AccountFlow:
             acct.google_button
             and not self.google_attempted
             and await _google_session(page, self.email)
+            and await self._recorded_method(page) != "password"
         ):
             try:
                 self.key = self.registry.site_key(page.url)
             except ValueError:
                 raise AccountHandoff("The account site could not be identified") from None
             self.login_url = page.url
-            self.mode = "signin" if await self.registry.find_account(self.key) else "signup"
+            await self._choose_mode()
+            if not (self.known or self.new_accounts):
+                # Google would open the account at once: only one on record is entered.
+                raise AccountHandoff(
+                    "JobPilot opens no new account for a job it picked itself. "
+                    "Complete sign-in in the open tab")
             await self._cap()
             self.google_attempted = True
             if await google_sign_in(page, self.email):
@@ -997,6 +1055,11 @@ class AccountFlow:
             )
             if acct is None or not acct.has_password:
                 raise AccountHandoff("Complete sign-in in the open tab")
+        if self.password and acct.has_password and self.signup_since is None and (
+            await self._recorded_method(page) == "google"
+        ):
+            raise AccountHandoff(
+                "The account on record there uses Google. Complete sign-in in the open tab")
         if (
             not self.password
             or not self.email
@@ -1009,7 +1072,7 @@ class AccountFlow:
             raise AccountHandoff("The account site could not be identified") from None
         if not self.key:
             self.key, self.login_url = key, page.url
-            self.mode = "signin" if await self.registry.find_account(key) else "signup"
+            await self._choose_mode()
         elif site_host(page.url) != site_host(self.login_url):
             raise AccountHandoff("The account site changed")
         if self.failed:
@@ -1019,34 +1082,46 @@ class AccountFlow:
             if not self.verification_read:
                 self.verification_read = True
                 await self.record("created")
-                verification = await self.mailbox.wait_for_verification(
-                    page.context,
-                    since=self.signup_since,
-                    site_host=site_host(self.login_url),
-                    company=self.company,
-                )
+                try:
+                    verification = await self.mailbox.wait_for_verification(
+                        page.context,
+                        since=self.signup_since,
+                        site_host=site_host(self.login_url),
+                        company=self.company,
+                        email=self.email,
+                    )
+                except mailbox.SignInNeeded as exc:
+                    raise AccountHandoff(f"The confirmation e-mail was not read. {exc}") from None
                 if verification is None:
-                    raise AccountHandoff("Check your email to finish signing up")
+                    raise AccountHandoff(
+                        "No confirmation e-mail arrived within 5 minutes. Look in your mailbox, "
+                        "spam too, and finish signing up in the open tab")
                 if verification.code and acct.code_field:
                     for frame in await _writable_frames(page):
                         for control in await frame.locator("input:visible").all():
                             if await control.evaluate(_CODE_JS):
-                                await control.fill(verification.code, timeout=1500)
+                                await enter_code(page, control, verification.code)
                                 self.verified = True
+                                await _tell("JobPilot read the code in the confirmation e-mail "
+                                            f"of {site_host(self.login_url)} and entered it.")
                                 return acct, [], True
                 elif verification.link:
-                    verification_page = await new_tab(page.context)
                     try:
-                        await verification_page.goto(
-                            verification.link, wait_until="domcontentloaded"
-                        )
-                    finally:
-                        await verification_page.close()
-                        await page.bring_to_front()
+                        await mailbox.follow_link(
+                            page.context, verification.link, site_host(self.login_url))
+                    except mailbox.LinkLeft as exc:
+                        raise AccountHandoff(
+                            "JobPilot opened the link in the confirmation e-mail and stopped "
+                            f"where it led to another site ({exc}): finish signing up in the "
+                            "open tab") from None
                     await page.reload(wait_until="domcontentloaded")
                     self.verified = True
+                    await _tell("JobPilot opened the link in the confirmation e-mail "
+                                f"of {site_host(self.login_url)}.")
                     return acct, [], True
-                raise AccountHandoff("Check your email to finish signing up")
+                raise AccountHandoff(
+                    "The confirmation e-mail holds a code or link that this page has no place "
+                    "for. Finish signing up in the open tab")
             return acct, [], False
         if await self._switch_form(page, acct):
             return acct, [], True

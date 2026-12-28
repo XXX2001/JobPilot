@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import argparse
+import asyncio
 import fcntl
 import ipaddress
 import json
@@ -24,6 +26,26 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 PIDFILE = DATA / "jobpilot.pid"
 LOG = DATA / "logs/backend.out"
+AUTOPILOT = DATA / ".autopilot-once"
+AUTOPILOT_S = 30  # The service starts within seconds; a later start is not the one asked for.
+SITE_NAMES = {"google": "Google", "linkedin": "LinkedIn", "indeed": "Indeed",
+              "wttj": "Welcome to the Jungle"}
+SESSION_WORDS = {"signed_in": "signed in", "signed_out": "signed out",
+                 "unknown": "unknown, look at its tab"}
+HELP = """Usage: ./jobpilot setup | start | stop [--chrome] | status | logs | help
+       ./jobpilot install-service | uninstall-service
+
+setup              Open the JobPilot Chrome on the sign-in pages. You sign in by hand, once.
+start              Start JobPilot and show it in the JobPilot Chrome.
+
+Options of start and setup. Both are remembered for every later command:
+  --chrome-profile PATH  Folder of the JobPilot Chrome profile. Never your everyday Chrome.
+  --sites LIST           Sites JobPilot may use with your sign-in: linkedin, indeed, wttj
+                         (comma separated), all or none. Settings has the same switches.
+                         LinkedIn and Indeed prohibit automation and may restrict your account.
+Option of start only, for this start alone:
+  --autopilot            Start the backend with JOBPILOT_AUTOPILOT=true.
+"""
 sys.path.insert(0, str(ROOT))
 
 
@@ -109,6 +131,104 @@ def browser():
     return chrome
 
 
+def remembered():
+    from backend.browser import choices
+
+    return choices
+
+
+def parse_options(command: str, words: list[str]) -> argparse.Namespace:
+    class Parser(argparse.ArgumentParser):
+        def error(self, message):
+            raise RuntimeError(f"{message}. Run ./jobpilot help")
+
+    parser = Parser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--chrome-profile")
+    parser.add_argument("--sites")
+    if command == "start":
+        parser.add_argument("--autopilot", action="store_true")
+    return parser.parse_args(words)
+
+
+def remember_options(options: argparse.Namespace) -> None:
+    """Check every option before the first one is written."""
+    choices = remembered()
+    running = owned(read_record(), ROOT)
+    if getattr(options, "autopilot", False) and running:
+        raise RuntimeError("--autopilot counts only when the backend starts. "
+                           "Run ./jobpilot stop, then ./jobpilot start --autopilot")
+    sites = profile = None
+    try:
+        if options.sites is not None:
+            sites = choices.parse_sites(options.sites)
+        if options.chrome_profile is not None:
+            asked = Path(options.chrome_profile).expanduser() if options.chrome_profile else ""
+            if asked:
+                asked = Path(os.environ.get("JOBPILOT_CALLER_DIR") or ROOT) / asked
+            profile = choices.check_profile(asked)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from None
+    if profile is not None and profile != Path(browser().chrome_dir()).resolve():
+        # Forms waiting for the owner are in the Chrome that is open now.
+        if running or browser().running_endpoint():
+            raise RuntimeError("JobPilot is using another Chrome profile now. "
+                               "Run ./jobpilot stop --chrome, then try again.")
+        choices.remember_profile(profile)
+    if sites is not None:
+        choices.remember_sites(sites)
+
+
+def show_choices() -> None:
+    sites = [SITE_NAMES[site] for site in remembered().signed_in_sites()]
+    profile = Path(browser().chrome_dir()).resolve()
+    print(f"Chrome profile: {profile}")
+    try:
+        remembered().check_profile(profile)
+    except ValueError as exc:
+        print(f"This profile is not used: {exc}")
+    print(f"Sites JobPilot may use with your sign-in: {', '.join(sites) or 'none'}")
+
+
+def print_sessions(found: dict[str, str]) -> None:
+    for site, name in SITE_NAMES.items():
+        print(f"  {name}: {SESSION_WORDS.get(found.get(site), SESSION_WORDS['unknown'])}")
+
+
+def show_sessions(port: int) -> dict[str, str]:
+    from backend.api import browser as logins
+
+    found = asyncio.run(logins._sessions(port))
+    print_sessions(found)
+    return found
+
+
+def setup() -> None:
+    """Open the sign-in pages. Nothing is typed there and no account is created there."""
+    from backend.api import browser as logins
+
+    if not chrome_binary():
+        raise RuntimeError("Chrome not found. Install Google Chrome and retry ./jobpilot setup.")
+    show_choices()
+    port = browser().ensure_chrome_running(browser().chrome_dir())["port"]
+    print("Sessions in this Chrome:")
+    found = show_sessions(port)
+    missing = {site for site in SITE_NAMES if found.get(site) != "signed_in"}
+    opened = logins.open_sign_in_pages(port, missing)
+    if opened:
+        print("Opened: " + ", ".join(SITE_NAMES[site] for site in opened))
+    if missing:
+        print("Sign in by hand in the JobPilot Chrome, once. JobPilot types no password there.")
+        print("With Google signed in, JobPilot can use it on employer sites and read their "
+              "emailed codes.")
+        if sys.stdin.isatty():
+            input("Press Enter when you are done, to check again. ")
+            show_sessions(port)
+        else:
+            print("Then run ./jobpilot setup again to check.")
+    print("Employer sites without Google sign-in need a job-site password: "
+          "Settings, Sites can generate one.")
+
+
 def check_prerequisites() -> None:
     if not chrome_binary():
         raise RuntimeError("Chrome not found. Install Google Chrome and retry ./jobpilot start.")
@@ -139,6 +259,10 @@ def show_app(url: str) -> None:
             print("Chrome could not open the app; open the URL below in your browser.")
     except Exception:
         print("Chrome could not open the app; open the URL below in your browser.")
+    try:
+        remembered().check_profile(browser().chrome_dir())
+    except ValueError as exc:
+        print(f"The JobPilot Chrome was not started: {exc}")
     print(f"JobPilot: {url}")
 
 
@@ -164,6 +288,19 @@ def write_record(record: dict) -> None:
     temporary.replace(PIDFILE)
 
 
+def autopilot_asked() -> bool:
+    """Whether this start was asked for with --autopilot. The request is used up here.
+
+    It also expires, so that one left by a killed launcher does not count at the next login.
+    """
+    try:
+        asked = float(AUTOPILOT.read_text())
+    except (OSError, ValueError):
+        asked = 0.0
+    AUTOPILOT.unlink(missing_ok=True)
+    return 0 <= time.time() - asked < AUTOPILOT_S
+
+
 def serve() -> int:
     record = read_record()
     if owned(record, ROOT):
@@ -177,6 +314,8 @@ def serve() -> int:
             "--host", "127.0.0.1", "--port", str(port)]
     env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
     env.update(JOBPILOT_HOST="127.0.0.1", JOBPILOT_PORT=str(port))
+    if autopilot_asked():
+        env["JOBPILOT_AUTOPILOT"] = "true"
     local_bin = str(Path.home() / ".local/bin")
     path = env.get("PATH", "")
     if local_bin not in path.split(os.pathsep):
@@ -198,7 +337,7 @@ def serve() -> int:
         raise
 
 
-def start_service() -> None:
+def start_service(autopilot: bool = False) -> None:
     port = configured_port()
     if not service.installed_port(ROOT, port):
         raise RuntimeError(
@@ -210,7 +349,19 @@ def start_service() -> None:
     if synced.returncode:
         raise RuntimeError(f"Dependency sync failed: {synced.stderr.strip()}")
     service.systemctl("reset-failed", "jobpilot.service", check=False)
-    service.systemctl("start", "jobpilot.service")
+    try:
+        if autopilot:
+            # systemd passes no environment on: serve() reads this file.
+            AUTOPILOT.write_text(str(time.time()))
+        else:
+            AUTOPILOT.unlink(missing_ok=True)
+        service.systemctl("start", "jobpilot.service")
+        wait_for_service()
+    finally:
+        AUTOPILOT.unlink(missing_ok=True)
+
+
+def wait_for_service() -> None:
     service.best_effort("start", "jobpilot-check.timer")  # stop() switched it off
     deadline = time.monotonic() + 60
     while True:
@@ -232,7 +383,7 @@ def start_service() -> None:
         time.sleep(0.1)
 
 
-def start() -> None:
+def start(autopilot: bool = False) -> None:
     record = read_record()
     if owned(record, ROOT):
         print(f"Backend already running (pid {record['pid']}).", flush=True)
@@ -269,7 +420,8 @@ def start() -> None:
                 # Only the controller's spawn transaction is protected. The backend
                 # must receive TERM normally (signal masks otherwise survive exec).
                 preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask),
-                env={**os.environ, "JOBPILOT_HOST": "127.0.0.1", "JOBPILOT_PORT": str(port)},
+                env={**os.environ, "JOBPILOT_HOST": "127.0.0.1", "JOBPILOT_PORT": str(port),
+                     **({"JOBPILOT_AUTOPILOT": "true"} if autopilot else {})},
             )
             launch = identity(supervisor.pid)
         deadline = time.monotonic() + 60
@@ -363,12 +515,19 @@ def stop(close_browser: bool) -> None:
         endpoint = chrome.running_endpoint()
         if endpoint:
             chrome.close_chrome(endpoint["ws"])
+            # Chrome writes its cookies while it closes: "closed" only once it is gone.
+            if not chrome.wait_gone(chrome.chrome_dir()):
+                raise RuntimeError("Chrome is still closing. Wait for its window to go away.")
             print("Chrome: closed (profile and logins kept)")
+        elif chrome.my_chrome_pids(chrome.chrome_dir()):
+            raise RuntimeError("The JobPilot Chrome runs but does not answer. Close its window "
+                               "yourself, so that your sign-ins are saved.")
         else:
             print("Chrome: stopped")
 
 
 def status() -> None:
+    show_choices()
     if service.installed(ROOT):
         print("Service: installed")
     record = read_record()
@@ -393,14 +552,12 @@ def status() -> None:
     if healthy:
         payload = request(f"{url}/api/browser/status", timeout=5)
         try:
-            login_status = json.loads(payload)["logged_in"] if payload else None
+            login_status = json.loads(payload)["sessions"] if payload else None
         except (ValueError, KeyError, TypeError):
             pass
     if isinstance(login_status, dict) and login_status:
-        print("Logins: " + ", ".join(
-            f"{site}: {'signed in' if logged_in else 'signed out'}"
-            for site, logged_in in login_status.items()
-        ))
+        print("Logins:")
+        print_sessions(login_status)
     else:
         print("Logins: unavailable (start the backend and JobPilot Chrome to check)")
     decision_url = settings().DECISION_MODEL_URL
@@ -439,8 +596,7 @@ def main() -> int:
     os.umask(0o077)
     command = sys.argv[1]
     if command == "help":
-        print("Usage: ./jobpilot start | stop [--chrome] | status | logs | help")
-        print("       ./jobpilot install-service | uninstall-service")
+        print(HELP)
         print(f"Native JobPilot, bound to 127.0.0.1:{configured_port()}.")
         print("State: data/jobpilot.pid; log: data/logs/backend.out.")
         return 0
@@ -448,8 +604,9 @@ def main() -> int:
         if not LOG.exists():
             raise RuntimeError("No backend log yet. Run ./jobpilot start first.")
         os.execvp("tail", ["tail", "-n", "100", "-f", str(LOG)])
+    options = parse_options(command, sys.argv[2:]) if command in ("start", "setup") else None
     DATA.mkdir(parents=True, exist_ok=True)
-    use_service = False
+    use_service = autopilot = False
     # An advisory lock survives crashes without stale lock-file recovery, on both OSes.
     # Keep the lock inode; deleting it would let simultaneous launchers lock different files.
     with (DATA / ".launcher.lock").open("a") as lock:
@@ -460,10 +617,13 @@ def main() -> int:
         except BlockingIOError:
             print("JobPilot: waiting for the running start…", flush=True)
             fcntl.flock(lock, fcntl.LOCK_EX)
+        if options is not None:
+            remember_options(options)
         if command == "start":
+            autopilot = options.autopilot
             use_service = service.installed(ROOT) and not owned(read_record(), ROOT)
             if not use_service:
-                start()
+                start(autopilot)
         elif command == "serve":
             return serve()
         elif command == "stop":
@@ -476,7 +636,9 @@ def main() -> int:
             service.uninstall(ROOT)
     # systemd's serve needs this same lock before it can exec the backend.
     if use_service:
-        start_service()
+        start_service(autopilot)
+    if command == "setup":  # without the lock: it waits for the owner
+        setup()
     return 0
 
 

@@ -37,10 +37,13 @@ Generated files (`.svelte-kit/`, `node_modules/`) and config files (`app.html`, 
 | `components/EasterEggToast.svelte` | Auto-dismissing toast with emoji for milestones / fun messages | — | — |
 | `components/FloatingEmoji.svelte` | Animated floating emoji for empty states and error pages | — | — |
 | `components/SetupWizard.svelte` | Setup wizard: AI and keys, CV template, keywords, criteria, form model, accounts | `components/settings/{CriteriaTab,FormModelTab}`, `components/BrowserLogins` | `/api/settings/*`, `/api/shortlist/criteria`, `/api/form-model` |
-| `components/BrowserLogins.svelte` | Sign-in state of the JobPilot Chrome (Google; LinkedIn when switched on) | `lib/api` | `GET /api/browser/status`, `POST /api/browser/open` |
+| `components/BrowserLogins.svelte` | Sign-in state of the JobPilot Chrome, per site | `lib/api` | `GET /api/browser/status`, `POST /api/browser/open` |
+| `components/settings/SessionSites.svelte` | The three site switches and the job-site password | `lib/api` | `/api/browser/signed-in-sites`, `/api/settings/job-site-password` |
 | `components/ReadyStrip.svelte` | What is ready or missing, on the Today page | `lib/api` | `/api/browser/status`, `/api/monitor/status`, `/api/settings/status` |
 | `components/settings/CriteriaTab.svelte` | Shortlist criteria and what is sent to sort jobs | `lib/api`, `types/assist`, `utils/formModel` | `GET/PUT /api/shortlist/criteria` |
 | `components/settings/FormModelTab.svelte` | Form model mode, server, what is sent, confirmation and test | `lib/api`, `types/assist`, `utils/formModel` | `GET/PUT /api/form-model`, `POST /api/form-model/test` |
+| `components/settings/AutopilotTab.svelte` | Autopilot switch, options, hours, pause, and the text the owner confirms | `lib/api`, `types/assist`, `utils/{autopilot,formModel}` | `GET/PUT /api/autopilot`, `POST /api/autopilot/pause` |
+| `components/AutopilotBar.svelte` | Line on the queue page while autopilot is on or paused | `lib/api`, `types/assist`, `utils/{autopilot,formModel}` | `GET /api/autopilot`, `POST /api/autopilot/pause` |
 | `components/settings/AnswersTab.svelte` | Stored answers and common questions | `lib/api`, `types/assist` | `/api/answers`, `/api/answers/starter` |
 
 ---
@@ -61,6 +64,7 @@ Generated files (`.svelte-kit/`, `node_modules/`) and config files (`app.html`, 
 | `utils/hotkeys.ts` | Global single-key hotkey dispatcher: `register()` / `deregister()` per route, `handle()` keydown listener, `helpOpen` / `activeBindings` stores, `setCurrentRoute()` for layout sync | — | — |
 | `utils/easterEggs.ts` | Pure string-lookup helpers for playful copy: rejection milestones, empty-state messages, loading quips, batch-completion toasts, CV toasts, profile status | — | — |
 | `utils/formModel.ts` | Error text and helpers of the form model screen (tests in `formModel.test.ts`) | `types/assist` | — |
+| `utils/autopilot.ts` | What a change newly allows, and its texts (tests in `autopilot.test.ts`) | `types/assist` | — |
 | `utils/wordDiff.ts` | LCS-based word-level diff: `wordDiff(original, edited) → DiffSpan[]` | — | — |
 
 ---

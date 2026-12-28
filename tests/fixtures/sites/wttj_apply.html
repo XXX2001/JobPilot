@@ -1,0 +1,13 @@
+<!doctype html><html lang="fr"><meta charset="utf-8"><title>Postuler - Welcome to the Jungle</title>
+<h1>Postuler chez Example</h1>
+<form onsubmit="event.preventDefault();window.sent=true">
+<label for="fn">Prénom *</label><input id="fn" name="firstname" required>
+<label for="ln">Nom *</label><input id="ln" name="lastname" required>
+<label for="em">E-mail *</label><input id="em" name="email" type="email" required>
+<label for="ph">Téléphone *</label><input id="ph" name="phone" type="tel" required>
+<label for="ct">Ville</label><input id="ct" name="city">
+<label for="cv">CV *</label><input id="cv" name="resume" type="file" required>
+<label for="cl">Lettre de motivation</label><textarea id="cl" name="cover_letter"></textarea>
+<label><input type="checkbox" name="terms" required> J'accepte que mes données soient transmises à Example *</label>
+<button type="submit">J'envoie ma candidature !</button></form>
+<script>window.sent=null</script></html>

@@ -65,11 +65,15 @@ JobPilot fills one form at a time, keeps at most 3 filled tabs waiting, pauses b
 
 - **Assisted** — JobPilot fills the form and leaves the tab open. You check it and send it.
 - **Manual** — JobPilot opens the application link. You do everything.
-- **Auto** — Off by default, and hidden until you set `JOBPILOT_AUTO_SUBMIT_ENABLED=true`. JobPilot fills the form, asks for your approval, then sends it.
+- **Auto** — Off by default, and hidden until you set `JOBPILOT_AUTO_SUBMIT_ENABLED=true` or switch on Autopilot. JobPilot fills the form, asks for your approval, then sends it.
+
+### Autopilot
+
+Off by default. In **Settings → Autopilot** you can let JobPilot send the ready forms of the queue without showing them to you, within your daily limit and active hours. Four more switches let it accept required terms, pick jobs from "Apply first", send texts it wrote, and send on LinkedIn, Indeed and Welcome to the Jungle with the profile you keep there. It holds a form as soon as the page mentions money, marketing, sharing or an agreement, so expect some harmless forms to wait for you. A form with anything left to you still waits in **Waiting for you**. **Pause** on the queue page stops it before the next send. The tracker shows what it filled and accepted. See [autopilot](applying.md#autopilot).
 
 With a form model, consent boxes, signatures, sensitive questions, CAPTCHAs and questions without a stored answer are yours. One exception: the required terms of an employer account that JobPilot creates are ticked and listed for you. See [what is left to you](applying.md#what-is-always-left-to-you).
 
-JobPilot does not open LinkedIn or Indeed with your sign-in unless you switch that on with `SIGNED_IN_SITES`. Both sites prohibit automation. Paste the employer's own application link instead. Welcome to the Jungle is never opened to apply.
+JobPilot does not open LinkedIn, Indeed or Welcome to the Jungle with your sign-in unless you switch the site on in **Settings, Sites** or with `./jobpilot start --sites`. LinkedIn and Indeed prohibit automation and may restrict or close your account. While a site is off, paste the employer's own application link.
 
 ### The review modal (Auto only)
 

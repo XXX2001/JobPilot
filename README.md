@@ -29,7 +29,7 @@ the backend on `127.0.0.1:8000` (or `JOBPILOT_PORT`), waits up to 60 seconds for
 `/api/health`, then opens the app in JobPilot's Chrome. Running it again reuses the
 backend and Chrome. A port conflict prints a fix; it does not stop another server.
 
-`status` reports backend health, Chrome and login state (Google; LinkedIn only when switched on). For a
+`status` reports backend health, Chrome and login state for each site, and the folder of the Chrome profile. For a
 configured decision model at an IP address or `localhost`, it checks TCP
 reachability only, not authentication or inference; other hostnames are skipped.
 `logs` follows `data/logs/backend.out`. `stop` stops the launcher-owned backend and
@@ -37,9 +37,27 @@ leaves Chrome open; use `./jobpilot stop --chrome` to close it too, keeping its
 profile and logins.
 
 On the welcome page (`/onboarding`), complete **You**, including your name and
-email. Choose **Open sign-in pages** and sign in to **Google in
-JobPilot's Chrome** (LinkedIn too if `SIGNED_IN_SITES` names it), then refresh the login status. This applications browser uses
-its own profile at `data/jobpilot-chrome`; keep Chrome Sync off.
+email. Then sign in by hand, once, in JobPilot's own Chrome:
+
+```bash
+./jobpilot setup
+```
+
+It opens the sign-in pages of Google, LinkedIn, Indeed and Welcome to the Jungle, says where a
+session is present, and prints the profile folder. JobPilot types no password there. With Google
+signed in, it can use "Sign in with Google" on employers' sites and read the codes they e-mail you.
+Keep Chrome Sync off.
+
+Then choose the sites and start. JobPilot remembers both options:
+
+```bash
+./jobpilot start --sites linkedin,indeed,wttj            # or: all, none
+./jobpilot start --chrome-profile ~/jobpilot-profile     # default: data/jobpilot-chrome
+```
+
+**LinkedIn and Indeed prohibit automation and may restrict or close your account.** Settings,
+Sites has the same switches. Your everyday Chrome profile is refused.
+`./jobpilot start --autopilot` sets `JOBPILOT_AUTOPILOT=true` for that one start.
 
 On Linux, `./jobpilot install-service` runs JobPilot with your session and checks
 every 15 minutes that it works; `./jobpilot uninstall-service` removes it. See
@@ -140,7 +158,7 @@ for Tailscale and the settings needed when using a private proxy.
 - **CV editor** (`/cv`) and **Letters view** (`/letters`) with one-click regeneration, plus a **template compile-test** button in Settings → Profile.
 - **Application tracker** (`/tracker`) for following each application's status, with CSV export and follow-up reminders.
 - **Gmail integration** (optional) — connect a mailbox read-only to surface and classify application-related correspondence, with a phone alert for an interview invitation or offer.
-- **LinkedIn and Indeed automation** is a switch of yours, off by default (`SIGNED_IN_SITES`). Both sites prohibit automation. Paste the employer's own application link instead.
+- **LinkedIn and Indeed automation** is a switch of yours, off by default (`./jobpilot start --sites` or Settings, Sites). Both sites prohibit automation. While a site is off, paste the employer's own application link.
 - **Provider-agnostic AI** — generation and the browser agent each select a provider independently in `.env`; switch any role without touching code.
 
 Your database stays on your machine. Data leaves your computer for the AI and job-search services you configure, the form model you confirm, the career sites you apply to, Gmail if connected, and your ntfy server if set.
@@ -355,7 +373,7 @@ JobPilot can find jobs in two ways:
 
 To turn the monitor on, set `MONITOR_ENABLED=true` (and `NTFY_URL` for phone pushes) in `.env` and restart. Then add sources: import a list of company boards with `scripts/import_watchlist.py`, or add a LinkedIn or Indeed search through the API. You can see and pause each source in **Settings → Monitor**.
 
-LinkedIn searches are polled logged out and give job titles only. Reading the full LinkedIn job page in your own session is off by default: it needs `LINKEDIN_READER_ENABLED=true` and `linkedin` in `SIGNED_IN_SITES`.
+LinkedIn searches are polled logged out and give job titles only. Reading the full LinkedIn job page in your own session is off by default: it needs `LINKEDIN_READER_ENABLED=true` and LinkedIn switched on.
 
 The step-by-step guide, including the risks of automated access to LinkedIn, is **[Getting started with the monitor](docs/getting-started-monitor.md)**.
 

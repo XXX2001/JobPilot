@@ -8,7 +8,9 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,11 +35,63 @@ async def test_open_context_attaches_to_the_running_chrome(monkeypatch, tmp_path
     pw.chromium.launch_persistent_context.assert_not_awaited()
 
 
-async def test_open_context_launches_a_site_profile_without_it(monkeypatch, tmp_path: Path):
+def session_of(*names):
+    """A context of the JobPilot Chrome that holds these cookies."""
+    cookies = [{"name": name, "value": "secret", "expires": -1} for name in names]
+    return MagicMock(cookies=AsyncMock(return_value=cookies))
+
+
+async def test_open_context_starts_the_jobpilot_chrome_not_a_site_profile(monkeypatch, tmp_path):
     monkeypatch.setattr(chrome, "running_endpoint", lambda: None)
+    monkeypatch.setattr(chrome, "_start_for_run", lambda: {"port": 77})
+    monkeypatch.setattr(chrome.shutil, "which", lambda name: "/usr/bin/" + name)
+    pw, session = MagicMock(), session_of("li_at")
+    pw.chromium.connect_over_cdp = AsyncMock(return_value=MagicMock(contexts=[session]))
+    pw.chromium.launch_persistent_context = AsyncMock()
+    for site in ("jobs_example_com", "linkedin_com"):
+        assert await chrome.open_context(pw, tmp_path / site, []) == (session, True)
+    pw.chromium.launch_persistent_context.assert_not_awaited()
+
+
+@pytest.mark.parametrize("site", ["linkedin_com", "fr_indeed_com", "welcometothejungle_com"])
+async def test_a_signed_in_site_never_gets_a_profile_of_its_own(monkeypatch, tmp_path, site):
+    monkeypatch.undo()
+    monkeypatch.setattr(chrome, "running_endpoint", lambda: None)
+    monkeypatch.setattr(chrome.shutil, "which", lambda name: None)
     pw = MagicMock()
     pw.chromium.launch_persistent_context = AsyncMock(return_value="ctx")
-    assert await chrome.open_context(pw, tmp_path, ["--x"]) == ("ctx", False)
+    with pytest.raises(RuntimeError, match="not installed"):
+        await chrome.open_context(pw, tmp_path / site, [])
+    pw.chromium.launch_persistent_context.assert_not_awaited()
+    # Without Google Chrome, an employer's site still works as before.
+    assert await chrome.open_context(pw, tmp_path / "jobs_example_com", []) == ("ctx", False)
+
+
+async def test_a_lost_session_pauses_the_site_and_is_told_once(monkeypatch, tmp_path):
+    from backend.applier.site_policy import BlockedSite
+    from backend.browser import choices
+
+    told = AsyncMock()
+    monkeypatch.setattr("backend.monitor.notify.notify_text", told)
+    monkeypatch.setattr(chrome, "running_endpoint", lambda: {"port": 4242})
+    pw = MagicMock()
+
+    async def run(site, *cookies):
+        browser = MagicMock(contexts=[session_of(*cookies)])
+        pw.chromium.connect_over_cdp = AsyncMock(return_value=browser)
+        return await chrome.open_context(pw, tmp_path / site, [])
+
+    for _ in range(3):
+        with pytest.raises(BlockedSite, match="LinkedIn is paused.*jobpilot setup"):
+            await run("linkedin_com")
+    assert told.await_count == 1 and "LinkedIn" not in str(told.await_args)
+    await run("jobs_example_com")
+    await run("fr_indeed_com")  # not known, so never paused
+    await run("linkedin_com", "li_at")
+    assert choices.paused_sites() == set()
+    with pytest.raises(BlockedSite):
+        await run("linkedin_com")
+    assert told.await_count == 2
 
 
 async def test_fill_only_failure_closes_the_tab_not_the_owners_session(monkeypatch):
@@ -143,6 +197,7 @@ async def owner_chrome(tmp_path, monkeypatch):
     downloads = tmp_path / "downloads"
     downloads.mkdir()
     (profile / "Default").mkdir(parents=True)
+    (profile / chrome.choices.MARKER).touch()
     (profile / "Default" / "Preferences").write_text(json.dumps({
         "download": {"default_directory": str(downloads), "prompt_for_download": False},
     }))
@@ -312,10 +367,33 @@ async def test_new_tab_works_behind_the_owners_tab(owner_chrome, owner, local_pa
         await page.evaluate("() => { document.body.onclick = () => { window.hit = true } }")
         await page.click("body", timeout=3000, position={"x": 1, "y": 1})
         assert await page.evaluate("window.hit") is True
+        # The owner's tab stayed in front: JobPilot's opened behind it.
         # The owner's tabs keep Chrome's own behaviour: they are hidden when they are behind.
         await page.bring_to_front()
         state = await owner.command("Runtime.evaluate", expression="document.visibilityState")
         assert state["result"]["value"] == "hidden"
+
+
+async def test_new_tab_leaves_the_owners_tab_in_front(owner_chrome, owner, local_page):
+    from playwright.async_api import async_playwright
+
+    async def state():
+        found = await owner.command("Runtime.evaluate", expression="document.visibilityState")
+        return found["result"]["value"]
+
+    await owner.command("Page.bringToFront")
+    async with async_playwright() as pw:
+        browser = await chrome.attach(pw, owner_chrome[0]["ws"])
+        context = browser.contexts[0]
+        before = len(context.pages)
+        first, second = await asyncio.gather(chrome.new_tab(context), chrome.new_tab(context))
+        assert first is not second and len(context.pages) == before + 2
+        await first.goto(local_page)
+        await first.click("body", timeout=3000, position={"x": 1, "y": 1})
+        assert await state() == "visible"
+        await first.close()
+        await second.close()
+        assert await state() == "visible" and len(context.pages) == before
 
 
 async def test_attach_times_out_with_open_dialog(owner_chrome, owner):
@@ -458,17 +536,139 @@ async def test_a_blocked_destination_stops_every_tier(monkeypatch, mode):
     tier2.assert_not_awaited()
 
 
-@pytest.mark.skipif(not Path("/proc/self/cmdline").exists(), reason="needs /proc")
-def test_crashed_chrome_does_not_block_a_new_one(tmp_path, monkeypatch):
-    monkeypatch.setattr(chrome, "CHROME", "false")
-    crashed = subprocess.Popen(["true"])
-    os.waitid(os.P_PID, crashed.pid, os.WEXITED | os.WNOWAIT)  # it has ended, nobody took note
+needs_proc = pytest.mark.skipif(not Path("/proc/self/cmdline").exists(), reason="needs /proc")
+
+
+@needs_proc
+@pytest.mark.parametrize("zombie", [False, True])
+def test_crashed_chrome_does_not_block_a_new_one(tmp_path, monkeypatch, zombie):
+    (tmp_path / chrome.choices.MARKER).touch()
     lock = tmp_path / "SingletonLock"
-    lock.symlink_to(f"host-{crashed.pid}")
+    dead = subprocess.Popen(["true"])
+    if zombie:  # Nobody has read its end yet.
+        while chrome._alive(dead.pid):
+            time.sleep(0.01)
+    else:
+        dead.wait()
+    monkeypatch.setattr(chrome, "CHROME", "false")
+    lock.symlink_to(f"{socket.gethostname()}-{dead.pid}")
+    (tmp_path / "SingletonSocket").symlink_to("/tmp/gone/SingletonSocket")
+    (tmp_path / "DevToolsActivePort").write_text("1\n/devtools/browser/old")
     with pytest.raises(RuntimeError, match="Chrome exited"):  # it was started; "false" ends at once
         chrome.ensure_chrome_running(tmp_path)
-    lock.unlink(missing_ok=True)
-    lock.symlink_to(f"host-{os.getpid()}")
-    with pytest.raises(RuntimeError, match="close it first"):
+    assert not lock.is_symlink() and not (tmp_path / "SingletonSocket").is_symlink()
+    dead.wait()
+
+
+@needs_proc
+@pytest.mark.parametrize("target", ["live", "no-number", "", "file"])
+def test_a_doubtful_lock_stays_and_the_owner_is_told(tmp_path, monkeypatch, target):
+    monkeypatch.setattr(chrome.subprocess, "Popen", lambda *a, **k: pytest.fail("Chrome started"))
+    (tmp_path / chrome.choices.MARKER).touch()
+    lock = tmp_path / "SingletonLock"
+    if target == "file":
+        lock.touch()
+    else:  # A live program that shows no profile in its command: this one.
+        lock.symlink_to(f"{socket.gethostname()}-{os.getpid()}" if target == "live"
+                        else target or "nothing")
+    with pytest.raises(RuntimeError, match="SingletonLock"):
         chrome.ensure_chrome_running(tmp_path)
-    crashed.wait()
+    assert os.path.lexists(lock)
+
+
+@needs_proc
+@pytest.mark.parametrize("name", ["profile", "my profile"])
+def test_a_chrome_opened_on_a_page_is_seen_as_live(tmp_path, name):
+    """Chrome shows its command as one text: the page follows the folder after a space."""
+    profile = tmp_path / name
+    profile.mkdir()
+    lock = profile / "SingletonLock"
+    live = subprocess.Popen(
+        [f"chrome --user-data-dir={profile} https://example.org/", "30"], executable="sleep")
+    try:
+        lock.symlink_to(f"{socket.gethostname()}-{live.pid}")
+        while not chrome.my_chrome_pids(profile, main=True):
+            assert live.poll() is None
+            time.sleep(0.01)
+        assert not chrome.my_chrome_pids(tmp_path / "my") and not chrome.my_chrome_pids(tmp_path)
+        with pytest.raises(RuntimeError, match="close it first"):
+            chrome._clear_stale_lock(profile)
+        assert lock.is_symlink()
+    finally:
+        live.kill()
+        live.wait()
+
+
+@needs_proc
+def test_the_lock_of_a_live_chrome_is_never_removed(tmp_path, monkeypatch):
+    monkeypatch.setattr(chrome, "CHROME", "false")
+    (tmp_path / chrome.choices.MARKER).touch()
+    lock = tmp_path / "SingletonLock"
+    live = subprocess.Popen(
+        [sys.executable, "-c", "input()", f"--user-data-dir={tmp_path}"], stdin=subprocess.PIPE)
+    try:
+        lock.symlink_to(f"{socket.gethostname()}-{live.pid}")
+        while not chrome.my_chrome_pids(tmp_path):
+            time.sleep(0.01)
+        with pytest.raises(RuntimeError, match="close it first"):
+            chrome.ensure_chrome_running(tmp_path)
+        assert lock.is_symlink()
+        assert not chrome.my_chrome_pids(tmp_path.with_name(tmp_path.name[:-1]))
+    finally:
+        live.communicate(b"\n")
+    lock.unlink()
+    lock.symlink_to("another-computer-12")
+    with pytest.raises(RuntimeError, match="another-computer"):
+        chrome.ensure_chrome_running(tmp_path)
+    assert lock.is_symlink()
+
+
+async def test_sign_ins_survive_a_stop_and_a_crash(owner_chrome):
+    """A real Chrome: closed over CDP, started, killed, started and attached to again."""
+    from playwright.async_api import async_playwright
+
+    first, downloads = owner_chrome
+    profile = downloads.parent / "profile"
+    args = ["--headless=new", "--password-store=basic"]
+    async with async_playwright() as pw:
+        context = (await chrome.attach(pw, first["ws"])).contexts[0]
+        await context.add_cookies([{"name": "li_at", "value": "x", "url": "https://jobs.example.com",
+                                    "expires": time.time() + 9999}])
+        await asyncio.to_thread(chrome.close_chrome, first["ws"])
+        assert await asyncio.to_thread(chrome.wait_gone, profile)
+
+        async def restart():
+            endpoint = await asyncio.to_thread(
+                chrome.ensure_chrome_running, profile, extra_args=args)
+            context = (await chrome.attach(pw, endpoint["ws"])).contexts[0]
+            assert [c["name"] for c in await context.cookies("https://jobs.example.com")] == [
+                "li_at"]
+            page = await chrome.new_tab(context)
+            await page.close()
+            return endpoint
+
+        await restart()
+        for pid in chrome.my_chrome_pids(profile, main=True):
+            os.kill(pid, signal.SIGKILL)
+        assert await asyncio.to_thread(chrome.wait_gone, profile)
+        assert (profile / "SingletonLock").is_symlink()
+        last = await restart()
+    await asyncio.to_thread(chrome.close_chrome, last["ws"])
+    assert await asyncio.to_thread(chrome.wait_gone, profile)
+
+
+def test_two_starts_at_once_give_one_chrome(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    launched = []
+
+    def launch(data_dir, *args):
+        time.sleep(0.3)
+        launched.append(data_dir)
+        return {"port": 5, "reused": False}
+
+    monkeypatch.setattr(chrome, "_launch", launch)
+    monkeypatch.setattr(chrome, "_active", lambda _: {"port": 5} if launched else None)
+    with ThreadPoolExecutor(2) as pool:
+        found = list(pool.map(chrome.ensure_chrome_running, [tmp_path / "p"] * 2))
+    assert len(launched) == 1 and sorted(f["reused"] for f in found) == [False, True]

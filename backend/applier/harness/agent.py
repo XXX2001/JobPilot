@@ -28,6 +28,7 @@ from .account_flow import (
     VERIFY_WORDS,
     AccountError,
     AccountFlow,
+    AccountHandoff,
     AccountPage,
     _account_page,
     _writable_frames,
@@ -39,7 +40,7 @@ from .account_flow import (
     site_host,
 )
 from .decide import Decision, DecisionError, RequestTooLong, classify_page, decide, pick_slot
-from .execute import ChoiceRefused, StalePage, act, attach
+from .execute import ChoiceRefused, InputInterrupted, StalePage, act, attach, kept_in_front
 from .form_model import (
     CallLimit,
     Fact,
@@ -76,10 +77,22 @@ from .send_guard import (
     watch_step,
 )
 from .snapshot import ADVANCE_PATTERN, SUBMIT_PATTERN, fresh, match_option, observe
+from .unattended import (
+    account_asks_more,
+    conditions,
+    hides_more,
+    optional_offer,
+    read_step,
+    required_terms,
+    same_value,
+    titles_above,
+)
 
 _POLL_SECONDS = 5
 _MAX_REQUESTS = 120
 MAX_COMPLETION_SCROLLS = 20
+#: A page that changes or stops what is typed into this many fields of a form is the owner's.
+MAX_INTERRUPTED_FIELDS = 3
 HANDOFF_TIMEOUT_S = 600
 _LAST_READ_S = 10
 _UPLOAD_WAIT_S = 2.0
@@ -384,6 +397,27 @@ class HarnessResult:
     site_filled: list[str] = field(default_factory=list)
     waiting_for: str = ""
     work_seconds: float = 0
+    # Without the owner: the notices ticked for him, and the offers left empty.
+    accepted_terms: list[str] = field(default_factory=list)
+    accepted_by_sending: list[str] = field(default_factory=list)
+    account_terms: list[str] = field(default_factory=list)
+    left_unticked: list[str] = field(default_factory=list)
+    step_words: list[str] = field(default_factory=list)  # what the pages say about sending
+    unlisted: list[str] = field(default_factory=list)  # values that the page reader does not list
+    # The page as the ready check found it, on and off the screen, and the typed values of
+    # earlier steps.
+    ready_markers: str = ""
+    # What stands above each value that the site filled in, by the text in site_filled.
+    above: dict[str, dict] = field(default_factory=dict)
+    page_signature: str = ""  # of the page that autopilot judged; the last look compares it
+    passed: list[str] = field(default_factory=list)
+    # Fields where the page changed or stopped what JobPilot typed: such a form is never ready.
+    interrupted: list[str] = field(default_factory=list)
+
+
+def markers(snap) -> str:
+    """Everything the page reader saw in each frame, also below the screen."""
+    return json.dumps([state and state["marker"] for state in snap["frames"]])
 
 
 class _LimitedClient:
@@ -538,6 +572,11 @@ def _name(action):
         near = action.get("full_nearby", "").strip()
         return _question(action) or (near[-80:] if near and label == action.get("role") else label)
     return label
+
+
+def check_this_field(name):
+    """What the owner reads about a field where the page changed or stopped what was typed."""
+    return f'the field "{name}" (the page interfered while JobPilot typed: check this field)'
 
 
 def human_pause(changed):
@@ -840,7 +879,7 @@ async def _check_ready(run):
                     identity[2])
                 if chosen:
                     empty = False
-                    run.site_values[identity] = f'{label}: {chosen}', False
+                    await run.site_value(identity, f'{label}: {chosen}', False)
             if empty:
                 run.site_values.pop(identity, None)
                 missing_groups.add(key)
@@ -906,7 +945,7 @@ async def _check_ready(run):
                     item['required'] and item['first'] and item['prefilled']
                     and not run.states(item['value']))
                 if item['prefilled'] and not placeholder and identity not in run.read_back:
-                    run.site_values[identity] = f"{item['label']}: {item['value']}", False
+                    await run.site_value(identity, f"{item['label']}: {item['value']}", False)
                 if item['required'] and placeholder:
                     item['missing'] = True
             if item['unlisted'] and item['untouched']:
@@ -944,9 +983,9 @@ async def _check_ready(run):
             if not again:
                 continue
             states = [await _shows(frame, other, kind, value) for other in again]
-            kept = any(_kept(value, k) if kind == 'fill' else k is True for k in states)
+            kept = any(run.kept(value, k) if kind == 'fill' else k is True for k in states)
         elif kind == 'fill':
-            kept = _kept(value, kept)
+            kept = run.kept(value, kept)
         if not kept:
             _append_once(not_read_back, label)
             problems.append(identity)
@@ -955,6 +994,8 @@ async def _check_ready(run):
     for question in run.result.open_questions:
         if not question.get('settled'):
             _append_once(missing, question['question'])
+    for name in run.result.interrupted:
+        _append_once(missing, check_this_field(name))
     if await captcha_open(run.page):
         _append_once(missing, 'CAPTCHA')
     if not shown:
@@ -1049,6 +1090,7 @@ class _Run:
     questions: dict = field(default_factory=dict)
     answers: dict = field(default_factory=dict)
     blocking: list = field(default_factory=list)  # required questions the owner answers first
+    to_check: list = field(default_factory=list)  # fields the page changed: the owner presses on
     models: list = field(default_factory=list)
     known: Callable[[str, list, Fact, str], Awaitable[bool]] | None = None
     entered: tuple | None = None  # the page just before the last value JobPilot gave
@@ -1081,6 +1123,10 @@ class _Run:
     off_seconds: float = 0
     writer_failed_seconds: Callable[[], float] = lambda: 0
     off_depth: int = 0
+    unattended: bool = False  # nobody reviews this form
+    accept_terms: bool = False
+    company: str = ""
+    handoff_s: float | None = None
 
     def allow_input(self, frame):
         self.note_arrival()
@@ -1124,6 +1170,8 @@ class _Run:
         for action in snap['actions']:
             if not action.get('prefilled') or action.get('box') in snap['private_boxes']:
                 continue
+            if self.account is not None:
+                continue  # A sign-up page: its terms are kept apart, and it sends no application.
             identity = _identity(snap, action)
             if identity in self.read_back or identity in self.excluded:
                 continue
@@ -1133,7 +1181,8 @@ class _Run:
             ):
                 value = action.get('full_label') or action['label']
             if value:
-                self.site_values[identity] = f'{_name(action)}: {value}', identity in texts
+                await self.site_value(
+                    identity, f'{_name(action)}: {value}', identity in texts)
         self.result.site_filled = list(dict.fromkeys(
             value for value, _ in self.site_values.values()))
         if self.chain and self.account is None:
@@ -1147,7 +1196,91 @@ class _Run:
                     and _identity(snap, action) not in self.excluded
                 ):
                     await self.leave_question(snap, action)
+                    if self.unattended:
+                        self.leave_offer(snap, action)
+            if self.unattended and self.shows_form(snap):
+                await self.read_conditions()
         return snap
+
+    def kept(self, value, shown):
+        """Nobody reviews an unattended form: what the page made of a value must be the value."""
+        return (same_value if self.unattended else _kept)(value, shown)
+
+    async def site_value(self, identity, text, counts):
+        self.site_values[identity] = text, counts
+        if self.unattended and text not in self.result.above:
+            try:
+                self.result.above[text] = await titles_above(identity[0], identity[2])
+            except PlaywrightError as exc:
+                raise StalePage('The page moved while it was read') from exc
+
+    async def judge_account_page(self):
+        """Without a review, an account may cost its terms and privacy notice, and nothing else."""
+        if self.unattended and (more := await account_asks_more(self.page)):
+            self.result.login_host = self.account_flow.clean(site_host(self.page.url))
+            self.result.login_note = self.account_flow.clean(
+                "read this on the page first: " + "; ".join(more)[:300])
+            raise HarnessBlocked("The sign-up page asks for more than its terms.",
+                                 result=self.result)
+
+    async def read_conditions(self):
+        """Note what this step says about sending: at the end the step is gone."""
+        try:
+            words, unlisted = await read_step(self.page)
+        except PlaywrightError:
+            return  # It is loading another page; the next look reads it.
+        for line in conditions(words):
+            _append_once(self.result.step_words, line)
+        for name in unlisted:
+            _append_once(self.result.unlisted, name)
+
+    def leave_offer(self, snap, action):
+        """An optional box for news or a talent pool stays empty, and needs nobody."""
+        entry = self.questions.get(self.question_key(snap, action), (None, None, None))[2]
+        if entry is None or entry["settled"]:
+            return
+        if offer := optional_offer(action):
+            entry["settled"] = True
+            _append_once(self.result.left_unticked, offer)
+
+    async def accept_required_terms(self, snap):
+        """Tick one required notice, when the owner allowed it. Whether a box was ticked."""
+        if not (self.unattended and self.accept_terms and self.chain) or self.account is not None:
+            return False
+        for action in snap["actions"]:
+            words = action.get("node") is not None and required_terms(action, self.company)
+            if not words or _identity(snap, action) in self.clicked_toggles:
+                continue
+            key = self.question_key(snap, action)
+            entry = self.questions.get(key, (None, None, None))[2]
+            if entry is None or entry["settled"]:
+                continue
+            frame = snap["_frame_refs"][action["frame"]]
+            if await hides_more(frame, action, self.company):
+                continue
+            await self.require_fresh(snap, action)
+            self.allow_input(frame)
+            self.account_flow.application_started = True
+            self.clicked_toggles.add(_identity(snap, action))
+            await self.note_input(snap, action)
+            self.result.clicked += 1
+            self.chose_field = True
+            try:
+                await act(self.page, snap, action)
+            except ChoiceRefused:
+                return True  # Still open: the owner's.
+            # Before anything else can fail: this was accepted in his name.
+            _append_once(self.result.accepted_terms, words)
+            self.remember(snap, action, _option_text(action))
+            entry["settled"] = True
+            if await self.left_page(snap, action):
+                self.result.clicked_submit = True
+            await self.stop_if_sent()
+            self.result.steps += 1
+            self.history.append(dict(kind="click", action=action["label"], text=None,
+                                     page_changed=None, skipped=False, click_id=None))
+            return True
+        return False
 
     def question_key(self, snap, action):
         identity = _identity(snap, action)
@@ -1345,6 +1478,14 @@ class _Run:
                          step.operation == "TYPE_TEXT" and plain_identity(question, fact)
                          or await self.approved(question, options, fact, value)
                      ))
+        if self.unattended:
+            try:
+                # An option can be drawn anywhere: its list stands under the title.
+                node = key[2] if isinstance(key[2], int) else action["node"]
+                entry["above"] = await titles_above(snap["_frame_refs"][action["frame"]], node)
+            except PlaywrightError:
+                # The choice opened another page: what stood above it is not known.
+                entry["above"] = {"inside": ["unknown"]}
         chosen = f"{question}: {value}" if step.operation != "TYPE_TEXT" else None
         if key in self.answers:
             index, old = self.answers[key]
@@ -1840,7 +1981,7 @@ class _Run:
             self.result.login_note = self.account_flow.clean(note)
         try:
             with self.owner_time():
-                async with asyncio.timeout(HANDOFF_TIMEOUT_S):
+                async with asyncio.timeout(self.handoff_s or HANDOFF_TIMEOUT_S):
                     if kind == "captcha" and not self.chain and await check_and_handle_captcha(
                         self.page, job_id=self.job_id, cancel_event=self.cancel_event
                     ):
@@ -2026,7 +2167,7 @@ class _Run:
                     return "unreadable"
 
             try:
-                async with asyncio.timeout(HANDOFF_TIMEOUT_S) as timeout:
+                async with asyncio.timeout(self.handoff_s or HANDOFF_TIMEOUT_S) as timeout:
                     watch, before = baseline or await self.page_baseline(action)
                     initialized = True
                     if not doubted:
@@ -2052,7 +2193,7 @@ class _Run:
                             if outcome == "changed":
                                 self.paused_step = -1
                                 self.advance_pause = True
-                                self.passed.update(self.read_back)
+                                self.pass_step()
                                 for question in self.blocking:
                                     question["settled"] = True
                             return outcome
@@ -2098,6 +2239,11 @@ class _Run:
                 }""", [action["label"], action["full_label"]])
             except PlaywrightError:
                 continue
+
+    def pass_step(self):
+        """The values given so far are behind us; their fields may be gone."""
+        self.passed.update(self.read_back)
+        self.result.passed = list(self.result.typed)
 
     async def was_pressed(self):
         for frame in self.page.frames:
@@ -2353,6 +2499,7 @@ class _Run:
         if current['fingerprint'] != self.ready_snapshot['fingerprint']:
             raise StalePage('The page changed after the ready check')
         self.result.report = report
+        self.result.ready_markers = markers(current)
         self.result.form_gone = not self.shows_form(current) or bool(
             self.chain and self.in_doubt() and not self.own_fields())
         self.result.submit_action = next((a for a in current['actions'] if a['kind'] == 'click'
@@ -2420,6 +2567,44 @@ class _Run:
         value = (value or "").strip()[:1200]
         return value
 
+    async def check_field(self, snap, action, interrupted=None):
+        """The page changed or stopped what JobPilot typed here: the owner looks at this field.
+
+        Nothing more is typed into it, the form is never reported ready, JobPilot does not
+        press on from its step, and the other fields go on. The run stops when the page does
+        this to several fields, or keeps something in front of the field after it took the
+        focus. A sign-up form goes to the owner at once: a wrong value there opens a wrong account.
+        """
+        name = _name(action)
+        if self.account is not None:
+            raise AccountHandoff(
+                f'The page changed what JobPilot typed into the field "{name}". '
+                "Check it and complete sign-in in the open tab")
+        identity = _identity(snap, action)
+        self.result.typed.pop(f"{action['frame']}:{action['node']}", None)
+        self.filled_fields.discard(self.answer_key(snap, action))
+        self.read_back.pop(identity, None)  # The ready check does not hand it back to the model.
+        self.excluded.add(identity)
+        if self.chain:
+            await self.leave_question(snap, action)
+        else:
+            _append_once(self.result.needs_you, action["label"])
+        if name in self.result.interrupted:
+            return None, False  # The page drew the field again: it is the same field.
+        self.result.interrupted.append(name)
+        self.to_check.append(dict(question=check_this_field(name), settled=False))
+        if interrupted is not None:
+            await self.stop_if_sent()
+        if len(self.result.interrupted) >= MAX_INTERRUPTED_FIELDS:
+            names = ", ".join(f'"{name}"' for name in self.result.interrupted)
+            raise HarnessStuck(
+                "The page changed or stopped what JobPilot typed into "
+                f"{len(self.result.interrupted)} fields ({names}): check these fields")
+        if interrupted is not None and interrupted.focus_taken and await kept_in_front(
+                snap, action):
+            raise HarnessBlocked(str(interrupted))
+        return None, False  # The page did this, not the model: it is no step without effect.
+
     async def fill(self, snap, action, step=None):
         executed = False
         if step is not None:
@@ -2443,18 +2628,27 @@ class _Run:
                 await self.leave_question(snap, action)
             else:
                 _append_once(self.result.needs_you, action["label"])
+        elif self.account is None and _name(action) in self.result.interrupted:
+            return await self.check_field(snap, action)  # Drawn again: still the owner's.
         else:
             if action.get("current_value", action.get("value", "")) != value:
                 if await self.account_flow.detect(self.page) is None:
                     self.account_flow.application_started = True
                 self.allow_input(snap["_frame_refs"][action["frame"]])
                 await self.note_input(snap, action)
-                await act(self.page, snap, action, value)
+                try:
+                    await act(self.page, snap, action, value)
+                except InputInterrupted as exc:
+                    return await self.check_field(snap, action, exc)
                 executed = True
-            self.result.typed[f"{action['frame']}:{action['node']}"] = {
+            if (typed := f"{action['frame']}:{action['node']}") in self.result.passed:
+                self.result.passed.remove(typed)
+            self.result.typed[typed] = {
                 "label": action["label"],
                 "value": value,
                 "source": source,
+                # Another page counts its fields from the start again.
+                "document": _identity(snap, action)[1],
             }
             self.remember(snap, action, value)
             await self.stop_if_sent()
@@ -2465,11 +2659,8 @@ class _Run:
                     "return e?.value || (e?.isContentEditable && e.innerText) || ''; }",
                     action["node"],
                 )
-                if not _kept(value, accepted):
-                    self.result.typed.pop(f"{action['frame']}:{action['node']}", None)
-                    self.filled_fields.discard(self.answer_key(snap, action))
-                    await self.leave_question(snap, action)
-                    return value, False
+                if not self.kept(value, accepted):
+                    return await self.check_field(snap, action)
                 await self.record_answer(snap, action, step, value)
             if source == "written":
                 _append_once(self.result.written, action["label"])
@@ -2490,6 +2681,7 @@ class _Run:
                 if await self.account_flow.detect(self.page) is not None:
                     for frame in await _writable_frames(self.page):
                         self.allow_input(frame)
+                    await self.judge_account_page()
                 self.account, terms, changed = await self.account_flow.prepare(self.page)
                 self.result.login_host = (
                     self.account_flow.clean(site_host(self.page.url)) if self.account else ""
@@ -2498,6 +2690,7 @@ class _Run:
                     self.result.login_note = ""
                 for term in terms:
                     _append_once(self.result.chosen, term)
+                    _append_once(self.result.account_terms, term)
                 if changed:
                     self.result.steps += 1
                     stale, unchanged = 0, 0
@@ -2517,9 +2710,7 @@ class _Run:
                     and (a.get("role") == "searchbox" or _SEARCH_FIELD.search(a.get("label", "")))
                 )
                 if previous is not None:
-                    changed = snap["fingerprint"] != previous and not self.history[-1].get(
-                        "ineffective", False
-                    )
+                    changed = snap["fingerprint"] != previous
                     self.history[-1]["page_changed"] = changed
                     if not changed and self.history[-1].get("click_id") is not None:
                         # An "Open <field>" click that changed nothing is not offered again (live
@@ -2558,6 +2749,9 @@ class _Run:
                             continue
                         if unchanged >= 3:
                             raise HarnessStuck("Three unchanged steps made no progress")
+                if await self.accept_required_terms(snap):
+                    stale = unchanged = 0
+                    continue
                 if self.account_flow.google_failed:
                     for candidate in snap["actions"]:
                         if candidate["kind"] == "click" and await google_click(snap, candidate):
@@ -2666,7 +2860,7 @@ class _Run:
                     previous = None
                     continue
                 text = None
-                skipped = ineffective = False
+                skipped = False
                 if decision.operation == "CLICK":
                     refusal = await self.cookie_refusal(snap, action)
                     if refusal is not None:
@@ -2718,9 +2912,11 @@ class _Run:
                         stale = unchanged = 0
                         previous = None
                         continue
-                    self.blocking = await self.required_questions() if (
-                        self.chain and self.advances(action) and refusal is None
-                    ) else []
+                    self.blocking = []
+                    if self.advances(action) and refusal is None:
+                        # A field the page changed keeps its step for the owner, like a question.
+                        self.blocking = [e for e in self.to_check if not e["settled"]] + (
+                            await self.required_questions() if self.chain else [])
                     if self.blocking:
                         stop = "submit_point"
                     again = bool(
@@ -2915,15 +3111,13 @@ class _Run:
                             stale = unchanged = 0
                             continue
                         if advancing:
-                            self.passed.update(self.read_back)
+                            self.pass_step()
                             self.tried_buttons.clear()
                         if action.get("role") in {"checkbox", "switch"}:
                             self.clicked_toggles.add(_identity(snap, action))
                 elif decision.operation == "TYPE_TEXT":
                     text, executed = await self.fill(snap, action, step)
                     skipped = not executed
-                    if self.chain and text and control_key(snap, action) in self.skipped:
-                        skipped, ineffective = False, True  # The field refused its value.
                 elif self.chain and decision.operation == "WAIT":
                     for _ in range(10):
                         await asyncio.sleep(0.5)
@@ -2967,7 +3161,6 @@ class _Run:
                         "text": text,
                         "page_changed": None,
                         "skipped": skipped,
-                        "ineffective": ineffective,
                         # not sent to the model: decide.build_request whitelists history keys
                         "click_id": _identity(snap, action)
                         if action["kind"] == "click" and action["label"].startswith("Open ")
@@ -3011,6 +3204,10 @@ async def run_harness(
     pause: Callable[[bool], float] | None = None,
     arrived: Callable[[str], None] | None = None,
     writer_failed_seconds: Callable[[], float] = lambda: 0,
+    unattended: bool = False,
+    accept_terms: bool = False,
+    company: str = "",
+    handoff_s: float | None = None,
 ) -> HarnessResult:
     """Consume and close the decision client; leave the caller's page and context open.
 
@@ -3038,6 +3235,10 @@ async def run_harness(
         pause=pause,
         arrived=arrived,
         writer_failed_seconds=writer_failed_seconds,
+        unattended=unattended,
+        accept_terms=accept_terms,
+        company=company,
+        handoff_s=handoff_s,
     )
     tasks = []
 

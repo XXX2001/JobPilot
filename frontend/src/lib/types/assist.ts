@@ -142,11 +142,15 @@ export interface PrepareRequest {
 	finished_at: string | null;
 	application_id: number | null;
 	application_status: string | null;
+	/** Queued by autopilot, not by the owner. */
+	auto_picked: boolean;
+	/** Notices ticked for the owner, in the words of the page. */
+	accepted_terms: string[];
 	questions: PrepareQuestion[];
 	answers: PrepareAnswer[];
 }
 export interface PreparePause {
-	reason: 'filling' | 'tabs' | 'daily_limit' | 'pace' | 'site_blocked' | 'form_model' | 'chrome';
+	reason: 'filling' | 'tabs' | 'daily_limit' | 'pace' | 'site_blocked' | 'form_model' | 'chrome' | 'autopilot' | 'hours' | 'signed_out';
 	message: string;
 	/** Naive UTC: read it with `localTime`. */
 	until: string | null;
@@ -159,5 +163,24 @@ export interface PrepareQueue {
 export interface PrepareCheck extends PrepareQueue {
 	checked: { id: number; outcome: 'confirmed' | 'open' | 'closed' | 'unreadable' }[];
 }
+export type AutopilotOption = 'accept_terms' | 'auto_pick' | 'send_written' | 'site_profile';
+export interface AutopilotStatus extends Record<AutopilotOption, boolean> {
+	/** JobPilot sends without a review now. */
+	on: boolean;
+	/** `run`: started with --autopilot, for this run only. */
+	source: 'off' | 'settings' | 'run';
+	paused: boolean;
+	active_from: string;
+	active_until: string;
+	confirmed_at: string | null;
+	daily_limit: number;
+	confirmation: Record<'enabled' | AutopilotOption, string[]>;
+}
+export interface AutopilotInput extends Record<AutopilotOption, boolean> {
+	enabled: boolean;
+	active_from: string;
+	active_until: string;
+	confirm: boolean;
+}
 /** `/api/browser/signed-in-sites`: which sites JobPilot may open in the owner's session. */
-export type SignedInSites = Partial<Record<'linkedin' | 'indeed', boolean>>;
+export type SignedInSites = Partial<Record<'linkedin' | 'indeed' | 'wttj', boolean>>;

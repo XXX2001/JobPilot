@@ -60,6 +60,7 @@ The mode (off, automatic, local only, Claude only), your server's address and th
 |---|---|---|
 | `FORM_MODEL_API_KEY` | empty | Optional key of your own model server. Read from the environment only, never from the database |
 | `FORM_WORK_SECONDS` | `900` | Longest work on one form. Your waiting time does not count |
+| `INPUT_PACE` | `1` | Pace of typing, mouse and scrolling: `0` has no pauses, `3` is slowest. The pauses of one form use at most 40 % of `FORM_WORK_SECONDS` |
 | `FORM_MODEL_CALLS` | `90` | Model calls for one form; 10 are kept for the end |
 | `HARNESS_MAX_ACTIONS` | `60` | Actions on one form |
 | `WAITING_TABS_MAX` | `3` | Filled forms that may wait for you |
@@ -73,7 +74,7 @@ The mode (off, automatic, local only, Claude only), your server's address and th
 
 | Env var | Default | Effect |
 |---|---|---|
-| `SIGNED_IN_SITES` | empty | `linkedin`, `indeed` or `linkedin,indeed`: JobPilot may open these sites with your sign-in. Any other value stops startup. Both sites prohibit automation and may restrict your account |
+| `SIGNED_IN_SITES` | empty | `linkedin`, `indeed`, `wttj`, comma separated: JobPilot may open these sites with your sign-in. Any other value stops startup. A choice made with `--sites` or in Settings, Sites replaces it. LinkedIn and Indeed prohibit automation and may restrict your account |
 | `LINKEDIN_READER_ENABLED` | `false` | Read matched LinkedIn job pages in the JobPilot Chrome. Also needs `linkedin` in `SIGNED_IN_SITES` |
 
 ### Decision model (older setup)
@@ -182,7 +183,8 @@ boundaries account for daylight-saving changes; stored timestamps remain UTC.
 | `JOBPILOT_LOG_LEVEL` | `jobpilot_log_level` | `info` | Log level |
 | `JOBPILOT_SCRAPER_HEADLESS` | `jobpilot_scraper_headless` | `true` | Run the browser scraper headless |
 | `JOBPILOT_APPLY_HEADLESS` | `jobpilot_apply_headless` | `false` | Tier-2 apply uses a *visible* browser by default so you can watch and intervene on logins and captchas. Set true for headless/server/Docker runs with no display. The apply browser always launches with container-safe Chromium flags (`--no-sandbox` / `--disable-dev-shm-usage`), so headless works in Docker |
-| `JOBPILOT_AUTO_SUBMIT_ENABLED` | `jobpilot_auto_submit_enabled` | `false` | Allows the `auto` apply method (JobPilot clicks the final submit). Off by default; enabling it still requires owner review and destination verification. With it off, `POST /api/applications/{id}/apply` rejects `auto` with 409 and the UI hides Auto. Assisted and manual apply are unaffected. |
+| `JOBPILOT_AUTO_SUBMIT_ENABLED` | `jobpilot_auto_submit_enabled` | `false` | Allows the `auto` apply method (JobPilot clicks the final submit). Off by default; enabling it still requires owner review and destination verification. [Autopilot](applying.md#autopilot) gives the same permission, and sends from the queue without a review. With both off, `POST /api/applications/{id}/apply` rejects `auto` with 409 and the UI hides Auto. Assisted and manual apply are unaffected. |
+| `JOBPILOT_AUTOPILOT` | `jobpilot_autopilot` | `false` | Switches on [autopilot](applying.md#autopilot) for this run, as if you had confirmed it in Settings. Its options stay as saved, and a saved pause still holds |
 | `JOBPILOT_ALLOWED_HOSTS` | `jobpilot_allowed_hosts` | `""` | Extra `Host` header names (comma-separated) accepted besides loopback and the hosts of `JOBPILOT_ALLOWED_ORIGINS`. Only needed behind a local reverse proxy; any other Host gets 403 (DNS-rebinding defence). |
 | `JOBPILOT_DATA_DIR` | `jobpilot_data_dir` | `./data` | Resolved to absolute path under project root if relative (`config.py:222`) |
 | `JOBPILOT_ALLOWED_ORIGINS` | `jobpilot_allowed_origins` | `http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000` | Comma-separated CORS origins |
@@ -240,7 +242,8 @@ Some behaviour is set by files in the data directory (`JOBPILOT_DATA_DIR`, defau
 |---|---|
 | `my_skills.txt` | Your skills, one per line (`name \| alias \| alias`). When it lists at least one skill, jobs are scored against it instead of the skills read from the CV. Read and replace it with `GET` / `PUT /api/settings/skills`. Example: `scripts/defaults/my_skills.example.txt`. See [Matching](matching.md#your-own-skill-files-data-directory) |
 | `skills.txt` | Optional. Replaces the bundled skill vocabulary (`backend/matching/data/skills.txt`) |
-| `jobpilot-chrome/` | The JobPilot Chrome's own profile, where your manual job-site logins are kept. Created by `POST /api/browser/open`. Never your everyday Chrome profile. Requires Google Chrome (`google-chrome` on the PATH) |
+| `jobpilot-chrome/` | The JobPilot Chrome's own profile, where your sign-ins are kept, unless `--chrome-profile` chose another folder. Never your everyday Chrome profile. Requires Google Chrome (`google-chrome` on the PATH) |
+| `choices.json` | What you chose with `--chrome-profile`, `--sites` or the switches in Settings, and which sites are paused because you are signed out. Delete it to return to `.env` and the default profile |
 | `.session_secret` | Per-installation key. Every POST/PUT/PATCH/DELETE under `/api` must send it, as the `jobpilot_session` cookie (the web app does this) or the `X-JobPilot-Session` header (for `curl` and scripts). Created on first start |
 
 ---
@@ -305,8 +308,8 @@ On a generation configuration error the lifespan raises `RuntimeError` pointing 
 ## Related
 
 - [Architecture](architecture.md) — system overview, credentials & encryption, key rotation/restore, deployment
-- [Config & Database module](modules/config-database.md) — settings, DB engine, app entry point
-- [LLM module](modules/llm.md) — provider clients and the factory
+- [Config & Database module](architecture/configuration-and-database.md) — settings, DB engine, app entry point
+- [LLM module](architecture/llm.md) — provider clients and the factory
 - [User guide](user-guide.md) — onboarding and day-to-day use
 - [API reference](api-reference.md) — REST + WebSocket endpoints
 - [README](../README.md) — project overview and quick start

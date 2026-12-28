@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
+from backend.browser import sessions
 from backend.browser.chrome import (
     AttachBlocked,
     attach,
@@ -93,9 +94,10 @@ async def read_jobs(urls: list[str], *, today: date | None = None) -> dict[str, 
             logger.warning("LinkedIn reader could not attach: %s", exc)
             return {}
         context = browser.contexts[0]
-        cookies = await context.cookies("https://www.linkedin.com")
-        if not any(c["name"] == "li_at" for c in cookies):
-            logger.warning("JobPilot Chrome is not logged into LinkedIn: cards stay title-only")
+        state = await sessions.session_state(context, "linkedin")
+        await sessions.note_state("linkedin", state)
+        if state == "signed_out":
+            logger.info("JobPilot Chrome is not logged into LinkedIn: cards stay title-only")
             return {}
         for n, url in enumerate(urls[:budget]):
             if n:

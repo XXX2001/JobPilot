@@ -17,6 +17,13 @@ KNOWN_SYSTEMS = frozenset({
     "successfactors.eu", "sapsf.com", "sapsf.eu",
 })
 
+# The sites used only in the owner's session, and the only domains that are really theirs.
+_GENUINE = {
+    "linkedin": frozenset({"linkedin.com", "lnkd.in"}),
+    "indeed": frozenset({"indeed.com", *INDEED_DOMAINS.values()}),
+    "wttj": frozenset({"welcometothejungle.com", "wttj.co"}),
+}
+
 
 def _normalise_host(host: str) -> str:
     if not isinstance(host, str):
@@ -71,20 +78,15 @@ def may_automate(url: str) -> bool:
     if not host:
         return False
     site = site_of(url)
-    if site == "wttj":
-        return False
-    if site in {"linkedin", "indeed"}:
-        genuine = (
-            {"linkedin.com", "lnkd.in"} if site == "linkedin"
-            else {"indeed.com", *INDEED_DOMAINS.values()}
-        )
-        return signed_in_site_enabled(site) and any(_under(host, suffix) for suffix in genuine)
+    if site in _GENUINE:
+        return signed_in_site_enabled(site) and any(
+            _under(host, suffix) for suffix in _GENUINE[site])
     return True
 
 
 def landed_on_blocked_site(url: str) -> bool:
     """For the page a link really led to: a short link or a redirect hides its target."""
-    return site_of(url) in {"linkedin", "indeed", "wttj"} and not may_automate(url)
+    return site_of(url) in _GENUINE and not may_automate(url)
 
 
 class BlockedSite(RuntimeError):
@@ -113,6 +115,10 @@ def may_type_here(frame_url: str, *, apply_url: str, reached: set[str]) -> bool:
         return False
     if not may_automate(frame_url):
         return False
+    # Indeed's form is on another of its hosts (smartapply.indeed.com) than its posting.
+    site = site_of(frame_url)
+    if site in _GENUINE and site == site_of(apply_url) and may_automate(apply_url):
+        return True
     same = host.removeprefix("www.")
     allowed = {_host(apply_url).removeprefix("www.")}
     allowed.update(_normalise_host(value).removeprefix("www.") for value in reached)

@@ -1,0 +1,55 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Engineer | Example | LinkedIn</title>
+<style>.artdeco-modal{position:fixed;inset:40px 200px;background:#fff;border:1px solid;overflow:auto}
+.artdeco-modal[hidden]{display:none}</style>
+<header><form id="global-nav-search" role="search"><input role="combobox"
+aria-label="Search by title, skill, or company"></form></header>
+<main><h1>Engineer</h1><p>Example is hiring a robotics engineer.</p>
+<button class="jobs-apply-button" type="button" aria-label="Easy Apply to Engineer at Example">Easy Apply</button>
+<button type="button" aria-label="Save Engineer at Example">Save</button></main>
+<div class="artdeco-modal" role="dialog" aria-modal="true" aria-labelledby="t" hidden></div>
+<script>
+window.sent = null;
+const box = document.querySelector('.artdeco-modal'), data = {};
+const steps = [
+  [0, 'Next', 'Continue to next step', `<h3>Contact info</h3>
+    <label for="mail">Email address*</label><select id="mail" required>
+      <option>Select an option</option><option selected>ines.caradec@example.org</option></select>
+    <label for="cc">Phone country code*</label><select id="cc" required>
+      <option>Germany (+49)</option><option selected>France (+33)</option></select>
+    <label for="phone">Mobile phone number*</label><input id="phone" type="text" required>`],
+  [33, 'Next', 'Continue to next step', `<h3>Resume</h3>
+    <p>Be sure to include an updated resume</p>
+    <label for="cv" role="button" tabindex="0">Upload resume</label>
+    <input id="cv" type="file" accept=".pdf" style="display:none">`],
+  [67, 'Review', 'Review your application', `<h3>Additional Questions</h3>
+    <label for="years">How many years of professional experience do you have?*</label>
+    <input id="years" type="text" required>
+    <fieldset><legend>Are you authorised to work in the European Union?*</legend>
+    <input type="radio" name="eu" id="y" value="Yes" required><label for="y">Yes</label>
+    <input type="radio" name="eu" id="n" value="No"><label for="n">No</label></fieldset>`],
+  [100, 'Submit application', 'Submit application', `<h3>Review your application</h3>
+    <p>The employer will also receive a copy of your profile.</p>
+    <input type="checkbox" id="follow" checked>
+    <label for="follow">Follow Example to stay up to date with their page.</label>`],
+];
+function show(n) {
+  const [percent, text, name, fields] = steps[n];
+  box.hidden = false;
+  box.innerHTML = `<button type="button" aria-label="Dismiss">x</button><h2 id="t">Apply to Example</h2>
+    <progress max="100" value="${percent}" aria-label="Your job application progress is at ${percent} percent."></progress>
+    <span>${percent}%</span><form>${fields}</form>
+    <footer>${n ? '<button type="button" aria-label="Back to previous step">Back</button>' : ''}
+    <button type="button" class="artdeco-button--primary" aria-label="${name}">${text}</button></footer>`;
+  box.querySelector('.artdeco-button--primary').onclick = () => {
+    const form = box.querySelector('form');
+    if (!form.reportValidity()) return;
+    for (const e of form.querySelectorAll('input,select'))
+      if (e.type === 'file') data[e.id] = [...e.files].map(f => f.name).join();
+      else if (!['radio', 'checkbox'].includes(e.type) || e.checked) data[e.name || e.id] = e.value;
+    if (n === steps.length - 1) { window.sent = data; box.innerHTML = '<h2>Application sent</h2>'; }
+    else show(n + 1);
+  };
+}
+window.data = data;
+document.querySelector('.jobs-apply-button').onclick = () => show(0);
+</script></html>

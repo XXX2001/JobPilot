@@ -126,9 +126,11 @@ function isSite(host: string, name: string): boolean {
  */
 function closedSite(url: URL, sites: SignedInSites | null): string | null {
 	const host = url.hostname.toLowerCase();
-	if (isSite(host, 'welcometothejungle') || isSite(host, 'wttj')) return 'Welcome to the Jungle';
 	// Not known yet: the server decides.
 	if (!sites) return null;
+	if (isSite(host, 'welcometothejungle') || isSite(host, 'wttj')) {
+		return sites.wttj ? null : 'Welcome to the Jungle';
+	}
 	if (isSite(host, 'linkedin') || host === 'lnkd.in' || host.endsWith('.lnkd.in')) {
 		return sites.linkedin ? null : 'LinkedIn';
 	}

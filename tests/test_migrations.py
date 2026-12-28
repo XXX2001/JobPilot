@@ -8,7 +8,7 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 
 from backend.config import PROJECT_ROOT
 from backend.models import Base
@@ -102,7 +102,7 @@ def test_n01_preserves_filled_a01_upgrade_and_downgrade(tmp_path):
     """Adding shortlist columns never copies parent tables or loses their children."""
     from datetime import date, datetime
 
-    from sqlalchemy import MetaData, inspect, text
+    from sqlalchemy import MetaData, inspect
     from sqlalchemy.exc import IntegrityError
 
     db = tmp_path / "foundation.db"
@@ -255,6 +255,7 @@ def test_n01_preserves_filled_a01_upgrade_and_downgrade(tmp_path):
             "owner_label",
         },
         "search_settings": {"criteria"},
+        "applications": {"accepted_terms"},
     }
     for revision in ("head", "a01_job_site_accounts"):
         if revision == "head":
@@ -306,6 +307,7 @@ def test_n01_preserves_filled_a01_upgrade_and_downgrade(tmp_path):
                 "open_questions",
                 "prepare_requests",
                 "form_model_settings",
+                "autopilot_settings",
             }
             assert (new_tables & set(inspect(conn).get_table_names())) == (
                 new_tables if revision == "head" else set()
@@ -314,7 +316,8 @@ def test_n01_preserves_filled_a01_upgrade_and_downgrade(tmp_path):
 
 
 @pytest.mark.parametrize("stop_at", ["owner_label", "criteria", "answer_wordings",
-                                     "uq_prepare_requests_active_match", "form_model_settings"])
+                                     "uq_prepare_requests_active_match", "form_model_settings",
+                                     "accepted_terms", "auto_picked", "autopilot_settings"])
 def test_n01_resumes_after_an_interrupted_upgrade(tmp_path, monkeypatch, stop_at):
     import sqlalchemy as sa
 
@@ -334,3 +337,61 @@ def test_n01_resumes_after_an_interrupted_upgrade(tmp_path, monkeypatch, stop_at
         sa.event.remove(sa.engine.Engine, "before_cursor_execute", interrupt)
     command.upgrade(cfg, "head")
     command.check(cfg)
+
+
+def test_o01_keeps_the_queue_and_starts_with_autopilot_off(tmp_path):
+    db = tmp_path / "autopilot.db"
+    cfg = _alembic_config(f"sqlite+aiosqlite:///{db}")
+    command.upgrade(cfg, "n01_form_model_shortlist")
+    eng = create_engine(f"sqlite:///{db}")
+    with eng.begin() as conn:
+        for statement in (
+            "INSERT INTO jobs (id, title, company, url, dedup_hash, scraped_at) "
+            "VALUES (1, 'Lab engineer', 'Example', 'https://example.com', 'one', '2026-12-28')",
+            "INSERT INTO job_matches (id, job_id, score, status, batch_date, matched_at) "
+            "VALUES (1, 1, 80, 'new', '2026-12-28', '2026-12-28')",
+            "INSERT INTO applications (id, job_match_id, method, status, created_at) "
+            "VALUES (1, 1, 'assisted', 'awaiting_submission', '2026-12-28')",
+            "INSERT INTO prepare_requests "
+            "(id, job_match_id, application_id, apply_url, host, status) "
+            "VALUES (1, 1, 1, 'https://example.com', 'example.com', 'ready')",
+        ):
+            conn.execute(text(statement))
+    command.upgrade(cfg, "head")
+    with eng.begin() as conn:
+        assert conn.execute(text("SELECT status, auto_picked FROM prepare_requests")).one() == (
+            "ready", 0)
+        assert conn.execute(text("SELECT accepted_terms FROM applications")).scalar() is None
+        conn.execute(text("INSERT INTO autopilot_settings (id) VALUES (1)"))
+        assert conn.execute(text(
+            "SELECT enabled, paused, accept_terms, auto_pick, send_written, site_profile, "
+            "active_from, active_until FROM autopilot_settings")).one() == (
+            0, 0, 0, 0, 0, 0, "08:30", "20:30")
+    command.downgrade(cfg, "n01_form_model_shortlist")
+    with eng.connect() as conn:
+        assert conn.execute(text("SELECT status FROM prepare_requests")).scalar() == "ready"
+        assert conn.execute(text("SELECT status FROM applications")).scalar() == (
+            "awaiting_submission")
+        assert conn.execute(text("PRAGMA foreign_key_check")).all() == []
+    eng.dispose()
+
+
+def test_p01_keeps_a_confirmed_autopilot_and_does_not_allow_the_site_profile(tmp_path):
+    db = tmp_path / "profile.db"
+    cfg = _alembic_config(f"sqlite+aiosqlite:///{db}")
+    command.upgrade(cfg, "o01_autopilot")
+    eng = create_engine(f"sqlite:///{db}")
+    with eng.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO autopilot_settings (id, enabled, auto_pick) VALUES (1, 1, 1)"))
+    command.upgrade(cfg, "head")
+    with eng.connect() as conn:
+        assert conn.execute(text(
+            "SELECT enabled, auto_pick, site_profile FROM autopilot_settings")).one() == (1, 1, 0)
+    command.downgrade(cfg, "o01_autopilot")
+    with eng.connect() as conn:
+        assert conn.execute(text("SELECT enabled, auto_pick FROM autopilot_settings")).one() == (
+            1, 1)
+        columns = {row[1] for row in conn.execute(text("PRAGMA table_info(autopilot_settings)"))}
+    assert "site_profile" not in columns
+    eng.dispose()

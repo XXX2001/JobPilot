@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+import secrets
+import string
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -88,6 +90,26 @@ async def set_job_site_password(value: str) -> None:
             profile.updated_at = naive_utc_now()
     except Exception:
         raise RuntimeError("Could not save the job-site password") from None
+
+
+async def generate_job_site_password() -> bool:
+    """Create and save a strong shared password; False when one is already set.
+
+    Nobody is shown it: on a site, the owner signs in by hand with "Forgot password".
+    """
+    async with db_session() as db:
+        profile = await db.get(UserProfile, 1)
+        if profile is not None and profile.encrypted_job_site_password:
+            return False
+    if settings.JOB_SITE_PASSWORD.get_secret_value():
+        return False
+    # Many sites want one of each kind and accept few symbols and at most 20 characters.
+    kinds = (string.ascii_uppercase, string.ascii_lowercase, string.digits, "!@#-_")
+    value = [secrets.choice(kind) for kind in kinds]
+    value += [secrets.choice("".join(kinds)) for _ in range(20 - len(kinds))]
+    secrets.SystemRandom().shuffle(value)
+    await set_job_site_password("".join(value))
+    return True
 
 
 def _account_row(row: SiteCredential) -> AccountRow:

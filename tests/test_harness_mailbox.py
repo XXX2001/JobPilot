@@ -2,7 +2,8 @@
 
 import asyncio
 import base64
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from pathlib import Path
 from time import monotonic
 from unittest.mock import patch
@@ -13,16 +14,27 @@ import pytest_asyncio
 from playwright.async_api import async_playwright
 
 from backend.applier.harness.mailbox import (
-    _newest_message,
+    _SAME_SYSTEM,
+    ATS_MAIL_DOMAINS,
+    FEED_LABELS,
+    LinkLeft,
+    SignInNeeded,
+    _matching_messages,
+    _on_site,
     _registrable_domain,
+    _system,
     extract_code,
+    follow_link,
     pick_link,
     wait_for_verification,
 )
+from backend.applier.site_policy import KNOWN_SYSTEMS
 
 FIXTURES = Path(__file__).parent / "fixtures/harness"
 FEED = "https://mail.google.com/mail/feed/atom"
-FEEDS = [FEED, FEED + "/%5Esmartlabel_notification", FEED + "/%5Esmartlabel_promo"]
+FEEDS = [FEED + label for label in FEED_LABELS]
+SESSION = {"name": "SID", "value": "fixture", "domain": ".google.com", "path": "/",
+           "secure": True}
 MESSAGE_ID = "18c2f123abc45678"
 MESSAGE = f"https://mail.google.com/mail/u/0/?view=pt&search=all&th={MESSAGE_ID}"
 FEED_LINK = (
@@ -41,7 +53,15 @@ SINCE = datetime(2026, 11, 15, 10, tzinfo=UTC)
         ("OTP: 8421", "8421"),
         ("Code: A7B2C9", "A7B2C9"),
         ("Verification: ABCDEF", None),
-        ("654321 is your verification code.", None),
+        ("654321 is your verification code.", "654321"),
+        ("482 913 est votre code de vérification", "482913"),
+        ("482913 ist Ihr Bestätigungscode", "482913"),
+        ("654321 is your order number. The code follows.", None),
+        ("Ihr Sicherheitscode lautet: 482 913", "482913"),
+        ("Verifizierungscode: 48-29-13", "482913"),
+        ("Aktivierungscode 4829\u20111367", "48291367"),
+        ("Votre code de sécurité à usage unique :\n4\t8\t2\t9\t1\t3", "482913"),
+        ("Votre code : 4 8 2 9 1 3", "482913"),
         ("code" + " " * 40 + "123456", "123456"),
         ("code" + " " * 41 + "123456", None),
         ("© 2026", None),
@@ -113,6 +133,17 @@ def test_extract_code(text, expected):
         (["https://acme.com/confirm?action=d%C3%A9sabonner"], "jobs.acme.com", None),
         (["https://acme.com/delete/confirm"], "jobs.acme.com", None),
         (["https://acme.com/confirmer/supprimer"], "jobs.acme.com", None),
+        (["https://acme.com/email-validation/1"], "jobs.acme.com", 0),
+        (["https://acme.com/activation/1"], "jobs.acme.com", 0),
+        (["https://acme.com/konto/aktivieren"], "jobs.acme.com", 0),
+        (["https://acme.com/email-bestaetigen"], "jobs.acme.com", 0),
+        (["https://acme.com/newsletter/abmelden?confirm=1"], "jobs.acme.com", None),
+        (["https://acme.com/verify/konto-loeschen"], "jobs.acme.com", None),
+        (["https://acme.com/desinscription/confirm"], "jobs.acme.com", None),
+        (["https://acme.com/confirm-opt-out"], "jobs.acme.com", None),
+        *[([f"https://acme.com{path}"], "jobs.acme.com", None) for path in (
+            "/account/deactivate", "/compte/desactiver", "/konto/deaktivieren",
+            "/unsub?confirm=1", "/confirm/cancel-registration", "/report-not-me/confirm")],
     ],
 )
 def test_pick_link(links, host, expected):
@@ -144,6 +175,43 @@ def test_pick_link_accepts_known_ats_domains(domain):
     assert pick_link([f"https://{domain}.evil.example/verify"], "jobs.acme.com") is None
 
 
+def test_mail_and_typing_use_one_list_of_application_systems():
+    """A system whose pages may take the owner's data is one whose mail may be read."""
+    assert ATS_MAIL_DOMAINS is KNOWN_SYSTEMS
+    # Mail compares registrable domains: every entry must be one.
+    assert all(_registrable_domain(f"jobs.eu.{domain}") == domain for domain in KNOWN_SYSTEMS)
+
+
+@pytest.mark.parametrize("domain", ["ashbyhq.com", "bamboohr.com", "breezy.hr", "personio.de",
+                                    "personio.com", "sapsf.eu", "myworkdaysite.com"])
+def test_the_systems_that_mail_lacked_are_bound_to_their_sender(domain):
+    link = f"https://acme.{domain}/verify/account"
+    assert pick_link([link], "jobs.acme.com", sender_domain=f"mail.{domain}") == link
+    assert pick_link([link], "jobs.acme.com", sender_domain="unrelated.example") is None
+    assert pick_link([link], f"other.{domain}", sender_domain="unrelated.example") is None
+
+
+@pytest.mark.parametrize("sender", ["no-reply@personio.de", "hr@bamboohr.com", "x@ashbyhq.com"])
+def test_one_list_lets_mail_of_these_systems_be_opened_when_it_names_the_company(sender):
+    """Wanted: an employer's own site may run on one of them. Before, only 13 systems counted."""
+    since = datetime(2026, 11, 15, 10, tzinfo=UTC)
+    entry = feed_entry(title="Acme: confirm your address", email=sender)
+    [message] = _matching_messages(entry, since, "jobs.acme.com", "Acme")
+    assert message.known
+    # A mail that does not name the company is not even looked at.
+    assert _matching_messages(feed_entry(title="Confirm", email=sender), since,
+                              "jobs.acme.com", "Acme") == []
+
+
+def test_domains_of_one_application_system_are_one_system():
+    # Every name that is mapped is the first label of a domain of the list.
+    assert set(_SAME_SYSTEM) <= {domain.split(".")[0] for domain in KNOWN_SYSTEMS}
+    assert _system("myworkdaysite.com") == _system("myworkdayjobs.com") == _system("myworkday.com")
+    assert _system("sapsf.eu") == _system("sapsf.com") == _system("successfactors.com")
+    assert _system("personio.de") == _system("personio.com") != _system("greenhouse.io")
+    assert _system("acme.com") == ""
+
+
 @pytest_asyncio.fixture(scope="module", loop_scope="module")
 async def browser():
     async with async_playwright() as pw:
@@ -155,6 +223,7 @@ async def browser():
 @pytest_asyncio.fixture(loop_scope="module")
 async def mailbox(browser):
     context = await browser.new_context(service_workers="block")
+    await context.add_cookies([SESSION])
     owner_page = await context.new_page()
     requests = []
     pages = {
@@ -187,7 +256,7 @@ def feed_entry(
     *,
     title="Acme verification",
     summary="",
-    email="",
+    email="noreply@acme.com",
     name="Recruiting",
     issued="2026-11-15T10:01:00Z",
     modified=None,
@@ -243,7 +312,8 @@ async def test_wait_times_out_and_polls_again(mailbox):
 @pytest.mark.asyncio(loop_scope="module")
 @pytest.mark.parametrize("source", ["title", "name", "email"])
 async def test_wait_matches_domain_or_company_case_insensitively(mailbox, source):
-    fields = {"title": "", "summary": "", "email": "", "name": ""}
+    fields = {"title": "", "summary": "", "email": "no-reply@us.greenhouse-mail.greenhouse.io",
+              "name": ""}
     fields[source] = "sender@MAIL.ACME.COM" if source == "email" else "Verification for aCmE"
     mailbox[2][FEED] = ("application/atom+xml", feed_entry(**fields))
     result = await poll(mailbox)
@@ -258,7 +328,6 @@ async def test_wait_matches_domain_or_company_case_insensitively(mailbox, source
         {"issued": None, "modified": "2026-11-15T10:01:00Z"},
         {"issued": "2026-11-15T11:01:00+01:00"},
         {"issued": "2026-11-15T10:00:00Z"},
-        {"issued": "2026-11-15T09:59:00Z"},
     ],
 )
 async def test_wait_accepts_modified_fallback_and_timezone_offsets(mailbox, fields):
@@ -271,6 +340,7 @@ async def test_wait_accepts_modified_fallback_and_timezone_offsets(mailbox, fiel
     "fields",
     [
         {"issued": "2026-11-15T09:58:59Z", "modified": "2026-11-15T10:01:00Z"},
+        {"issued": "2026-11-15T09:59:58Z"},  # An earlier sign-up at the same site.
         {"issued": "not a timestamp"},
         {"issued": None},
         {"url": None},
@@ -280,14 +350,14 @@ async def test_wait_accepts_modified_fallback_and_timezone_offsets(mailbox, fiel
         {"url": "https://mail.google.com/mail/feed/atom"},
         {"title": "", "email": "acme.com@evil.example"},
         {"title": "", "email": "sender@acme.com.evil.example"},
-        {"title": "", "summary": "Acme verification sender@acme.com"},
+        {"title": "", "summary": "Acme verification sender@acme.com", "email": ""},
         {"title": "", "email": "sender@fakeacme.com"},
-        {"title": "Acmeish verification"},
+        {"title": "Acmeish verification", "email": ""},
     ],
 )
 async def test_wait_ignores_unusable_or_unrelated_entries(mailbox, fields):
     mailbox[2][FEED] = ("application/atom+xml", feed_entry(**fields))
-    assert await poll(mailbox, timeout_s=0.2, poll_s=0.05) is None
+    assert await poll(mailbox, timeout_s=1.5, poll_s=0.1) is None
     assert set(mailbox[3]) == set(FEEDS)
 
 
@@ -310,7 +380,7 @@ async def test_wait_does_not_follow_mail_instructions_or_unsafe_links(mailbox):
         '<a href="https://evil.example/verify">Verify account</a>'
         "<button onclick=\"location.href='https://acme.com/verify'\">Continue</button>",
     )
-    assert await poll(mailbox, timeout_s=0.2, poll_s=0.05) is None
+    assert await poll(mailbox, timeout_s=1.5, poll_s=0.1) is None
     assert set(mailbox[3]) == {*FEEDS, MESSAGE}
 
 
@@ -321,7 +391,7 @@ async def test_wait_blocks_navigation_started_by_message_content(mailbox):
         "text/html",
         '<script>location.href="https://evil.example/verify";</script><p>No code here.</p>',
     )
-    assert await poll(mailbox, timeout_s=0.2, poll_s=0.05) is None
+    assert await poll(mailbox, timeout_s=1.5, poll_s=0.1) is None
     assert set(mailbox[3]) == {*FEEDS, MESSAGE}
 
 
@@ -329,7 +399,7 @@ async def test_wait_blocks_navigation_started_by_message_content(mailbox):
 async def test_wait_closes_page_after_message_load_errors(mailbox):
     mailbox[2][FEED] = ("application/atom+xml", feed_entry())
     del mailbox[2][MESSAGE]
-    assert await poll(mailbox, timeout_s=0.2, poll_s=0.05) is None
+    assert await poll(mailbox, timeout_s=1.5, poll_s=0.1) is None
     assert set(mailbox[3]) == {*FEEDS, MESSAGE}
 
 
@@ -344,7 +414,7 @@ async def test_wait_timeout_bounds_stalled_navigation(mailbox):
     await mailbox[0].route(FEED, stall)
     start = monotonic()
     try:
-        assert await poll(mailbox, timeout_s=0.2, poll_s=0.05) is None
+        assert await poll(mailbox, timeout_s=1.5, poll_s=0.1) is None
         assert monotonic() - start < 2
     finally:
         release.set()
@@ -354,7 +424,7 @@ async def test_wait_timeout_bounds_stalled_navigation(mailbox):
 @pytest.mark.parametrize("body", ["<feed><entry>", "<html><body>Sign in to Gmail</body></html>"])
 async def test_wait_tolerates_invalid_feed_or_missing_session(mailbox, body):
     mailbox[2][FEED] = ("text/html", body)
-    assert await poll(mailbox, timeout_s=0.2, poll_s=0.05) is None
+    assert await poll(mailbox, timeout_s=1.5, poll_s=0.1) is None
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -394,6 +464,11 @@ async def test_wait_closes_page_on_cancellation(mailbox):
     with pytest.raises(asyncio.CancelledError):
         await task
     assert context.pages == [owner_page]
+
+
+def _newest_message(xml, since, site_host, company):
+    messages = _matching_messages(xml, since, site_host, company)
+    return messages[0].url if messages else None
 
 
 def print_url(message_id):
@@ -445,6 +520,55 @@ def test_invalid_feed_ids_are_ignored(message_id):
         _newest_message(feed_entry(url=None, message_id=message_id), SINCE, "jobs.acme.com", "Acme")
         is None
     )
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("feed", FEEDS)
+@pytest.mark.parametrize("email,host", [
+    ("deals@shop.example", "jobs.acme.com"), ("", "jobs.acme.com"),
+    ("no-reply@greenhouse.io", "acme.teamtailor.com"),  # Not the system of this site.
+])
+async def test_a_mail_that_only_names_the_company_is_never_opened(mailbox, feed, email, host):
+    mailbox[2][FEED] = ("application/atom+xml", (FIXTURES / "mailbox_empty.xml").read_text())
+    mailbox[2][feed] = ("application/atom+xml", feed_entry(
+        email=email, name="Acme", summary="Welcome to Acme"))
+    assert await poll(mailbox, timeout_s=1.5, site_host=host) is None
+    assert MESSAGE not in mailbox[3]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("email", ["noreply@acme.com", "mailer@relay.example"])
+@pytest.mark.parametrize("fields,expected", [
+    ({"title": "Acme", "summary": "Your verification code is 482913"}, "482913"),
+    ({"title": "Acme: 482 913 is your verification code"}, "482913"),
+    ({"title": "Acme", "summary": "Please confirm at https://acme.com/verify?t=1 to go on"},
+     "https://acme.com/verify?t=1"),
+])
+async def test_a_code_or_link_in_the_feed_opens_no_mail(mailbox, email, fields, expected):
+    mailbox[2][FEED] = ("application/atom+xml", feed_entry(email=email, **fields))
+    result = await poll(mailbox)
+    assert (result.code or result.link) == expected
+    assert mailbox[3] == FEEDS
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("end", [
+    "Your verification code is 0043", "Your verification code is 0 0 4 3",
+    "Your verification code is 0043 …", "Your verification code is 0043...",
+    "Please confirm at https://acme.com/verify?token=ab", "https://acme.com/verify?token=ab…",
+])
+async def test_a_summary_cut_inside_the_code_or_link_is_not_used(mailbox, end):
+    mailbox[2][FEED] = ("application/atom+xml", feed_entry(
+        title="Acme", summary="Thank you for creating an account with us, we are glad. " + end))
+    assert (await poll(mailbox)).code == "004321"
+    assert mailbox[3] == [*FEEDS, MESSAGE]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_workday_sends_from_its_other_domain(mailbox):
+    mailbox[2][FEED] = ("application/atom+xml", feed_entry(
+        title="Verify your account", email="acme@myworkday.com"))
+    assert (await poll(mailbox, site_host="acme.wd3.myworkdayjobs.com")).code == "004321"
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -549,7 +673,7 @@ async def test_wait_allows_subframe_navigation_but_never_extracts_from_it(mailbo
         "text/html",
         'Your verification code: 123456 <a href="https://acme.com/verify">Verify</a>',
     )
-    assert await poll(mailbox, timeout_s=0.3) is None
+    assert await poll(mailbox, timeout_s=1.5) is None
     assert frame_url in mailbox[3]
 
 
@@ -597,9 +721,100 @@ async def test_wait_returns_promptly_when_redirected_to_sign_in(mailbox, source)
     mailbox[2][source] = (302, login)
     mailbox[2][login] = ("text/html", "Verification code: 999999")
     start = monotonic()
-    assert await poll(mailbox, timeout_s=5) is None
+    with pytest.raises(SignInNeeded, match=r"jobpilot setup.*sign in to Google"):
+        await poll(mailbox, timeout_s=5)
     assert monotonic() - start < 2
     assert login not in mailbox[3]
+    assert mailbox[0].pages == [mailbox[1]]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("expired", [False, True])
+async def test_wait_asks_for_a_sign_in_at_once_without_a_google_session(mailbox, expired):
+    await mailbox[0].clear_cookies()
+    if expired:
+        await mailbox[0].add_cookies([SESSION | {"expires": 1000}])
+    with pytest.raises(SignInNeeded, match="sign in to Google as ada@gmail.com"):
+        await poll(mailbox, email="ada@gmail.com")
+    assert not mailbox[3] and mailbox[0].pages == [mailbox[1]]
+
+
+def account_feed(address, entry=False):
+    title = f"<title>Gmail - Boîte de réception pour {address}</title>"
+    xml = feed_entry() if entry else '<feed xmlns="http://purl.org/atom/ns#"></feed>'
+    return "application/atom+xml", xml.replace('ns#">', 'ns#">' + title, 1)
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("email", ["ada@gmail.com", "Ada+jobs@gmail.com", "a.da@googlemail.com"])
+async def test_wait_reads_the_mailbox_of_the_applicant_not_the_first_one(mailbox, email):
+    pages = mailbox[2]
+    pages[FEED] = account_feed("someone@example.org", entry=True)
+    second = "https://mail.google.com/mail/u/1/feed/atom"
+    pages[second] = account_feed("ada@gmail.com", entry=True)
+    pages[MESSAGE.replace("/u/0/", "/u/1/")] = ("text/html", "<p>Your code: 111 222</p>")
+    assert (await poll(mailbox, email=email)).code == "111222"
+    assert MESSAGE not in mailbox[3] and FEED + "/%5Es" not in mailbox[3]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("end", ["repeats", "sign-in"])
+async def test_wait_never_reads_another_persons_mailbox(mailbox, end):
+    pages = mailbox[2]
+    pages[FEED] = account_feed("someone@example.org", entry=True)
+    pages["https://mail.google.com/mail/u/1/feed/atom"] = (
+        account_feed("someone@example.org", entry=True) if end == "repeats"
+        else (302, "https://accounts.google.com/AccountChooser"))
+    with pytest.raises(SignInNeeded, match="another Google account than ada@gmail.com"):
+        await poll(mailbox, email="ada@gmail.com")
+    assert MESSAGE not in mailbox[3]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_wait_finds_the_applicant_when_only_the_first_session_ended(mailbox):
+    pages = mailbox[2]
+    pages[FEED] = (302, "https://accounts.google.com/ServiceLogin")
+    pages["https://mail.google.com/mail/u/1/feed/atom"] = account_feed("ada@gmail.com", True)
+    pages[MESSAGE.replace("/u/0/", "/u/1/")] = ("text/html", "<p>Your code: 111222</p>")
+    assert (await poll(mailbox, email="ada@gmail.com")).code == "111222"
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_wait_compares_mail_times_with_the_clock_of_google(mailbox):
+    """A laptop one hour behind: a mail of an earlier sign-up looks newer than this one."""
+    now = datetime.now(UTC)
+    google = now + timedelta(hours=1)
+    async def feed(route):
+        await route.fulfill(
+            content_type="application/atom+xml", headers={"date": format_datetime(google)},
+            body=feed_entry(issued=(google - timedelta(minutes=5)).isoformat()))
+    await mailbox[0].route(FEED, feed)
+    assert await poll(mailbox, since=now, timeout_s=1.5) is None
+    assert MESSAGE not in mailbox[3]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_wait_opens_a_named_link_of_the_site_only(mailbox):
+    mailbox[2][FEED] = ("application/atom+xml", feed_entry())
+    links = ("https://evil.example/u/1", "https://acme.com/u/unsubscribe", "https://acme.com/u/2")
+    mailbox[2][MESSAGE] = ("text/html", "".join(
+        f"<table><tr><td><a href='{link}'>E-Mail-Adresse bestätigen</a></table>" for link in links))
+    assert (await poll(mailbox)).link == links[2]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_the_owners_gmail_tab_is_left_alone_and_no_mail_text_is_logged(mailbox, caplog):
+    context, _, pages, _ = mailbox
+    inbox = "https://mail.google.com/mail/u/0/#inbox"
+    pages[inbox] = pages[inbox.split("#")[0]] = ("text/html", "<title>Inbox</title>")
+    owner = await context.new_page()
+    await owner.goto(inbox)
+    with caplog.at_level("DEBUG"):
+        result = await wait_for_verification(
+            context, since=SINCE, site_host="jobs.acme.com", company="Acme", timeout_s=5)
+    assert result.code == "004321" and "004321" not in caplog.text
+    assert "Bienvenue" not in caplog.text
+    assert owner.url == inbox and not owner.is_closed() and len(context.pages) == 2
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -608,7 +823,7 @@ async def test_wait_passes_sender_domain_to_link_filter(mailbox, email):
     mailbox[2][FEED] = ("application/atom+xml", feed_entry(email=email))
     link = "https://acme.teamtailor.com/verify"
     mailbox[2][MESSAGE] = ("text/html", f'<a href="{link}">Verify account</a>')
-    result = await poll(mailbox, timeout_s=0.3)
+    result = await poll(mailbox, timeout_s=1.5)
     if email.endswith("teamtailor.com"):
         assert result is not None and result.link == link
     else:
@@ -625,7 +840,7 @@ async def test_wait_excludes_destructive_anchor_text(mailbox):
         '<a href="https://acme.com/confirm?token=3">Confirm delete</a>'
         '<a href="https://acme.com/confirm?token=4">Confirmer supprimer</a>',
     )
-    assert await poll(mailbox, timeout_s=0.3) is None
+    assert await poll(mailbox, timeout_s=1.5) is None
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -705,7 +920,7 @@ async def test_wait_rejects_application_email_subject_or_body(mailbox, source, w
     elif source == "page_title":
         body = f"<title>{wording}</title>" + body
     mailbox[2][MESSAGE] = ("text/html", body)
-    assert await poll(mailbox, timeout_s=0.3) is None
+    assert await poll(mailbox, timeout_s=1.5) is None
     if source in {"title", "summary"}:
         assert MESSAGE not in mailbox[3]
 
@@ -716,7 +931,7 @@ async def test_wait_rejects_application_email_subject_or_body(mailbox, source, w
 async def test_wait_rejects_application_link_and_any_code_in_same_mail(mailbox, link, code):
     mailbox[2][FEED] = ("application/atom+xml", feed_entry())
     mailbox[2][MESSAGE] = ("text/html", f'{code}<a href="{link}">Verify account</a>')
-    assert await poll(mailbox, timeout_s=0.3) is None
+    assert await poll(mailbox, timeout_s=1.5) is None
     assert link not in mailbox[3]
 
 
@@ -736,3 +951,121 @@ async def test_wait_application_link_filter_checks_path_not_hostname(mailbox):
     link = "https://application.acme.com/confirm?token=1"
     mailbox[2][MESSAGE] = ("text/html", f'<a href="{link}">Verify account</a>')
     assert (await poll(mailbox)).link == link
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_wait_reads_no_mailbox_it_cannot_name(mailbox):
+    mailbox[2][FEED] = ("application/atom+xml", feed_entry())  # without a title
+    with pytest.raises(SignInNeeded, match="did not show the mailbox of ada@gmail.com"):
+        await poll(mailbox, email="ada@gmail.com", timeout_s=1)
+    assert MESSAGE not in mailbox[3]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("busy", [0, 1])
+async def test_wait_asks_again_after_a_passing_error(mailbox, busy):
+    pages, second = mailbox[2], "https://mail.google.com/mail/u/1/feed/atom"
+    pages[FEED] = account_feed("someone@example.org", entry=True)
+    pages[second] = account_feed("ada@gmail.com", entry=True)
+    pages[MESSAGE.replace("/u/0/", "/u/1/")] = ("text/html", "<p>Your code: 111222</p>")
+    failed = []
+
+    async def once(route):
+        if failed:
+            return await route.fallback()
+        failed.append(1)
+        await route.fulfill(status=503, body="busy")
+
+    await mailbox[0].route((FEED, second)[busy], once)
+    assert (await poll(mailbox, email="ada@gmail.com")).code == "111222"
+    assert failed and MESSAGE not in mailbox[3]
+
+
+# ── Where a verification link leads ───────────────────────────────────────────
+
+SITE, SYSTEM, OUTSIDE = "careers.example.com", "acme.myworkdayjobs.com", "tracker.example.net"
+
+
+@pytest_asyncio.fixture(loop_scope="module")
+async def redirecting():
+    """A local server under invented host names, and a Chromium that resolves them to it."""
+    hits = []
+
+    async def serve(reader, writer):
+        head = (await reader.readuntil(b"\r\n\r\n")).decode()
+        path = head.split(" ")[1]
+        host = next(line.split(":")[1].strip() for line in head.splitlines()
+                    if line.lower().startswith("host:"))
+        hits.append((host, path))
+        target = {
+            "/same": f"http://www.{SITE}:{port}/done",
+            "/system": f"http://{SYSTEM}:{port}/done",
+            "/out": f"http://{OUTSIDE}:{port}/done",
+            "/later": f"http://{SITE}:{port}/out",  # the second hop leaves
+        }.get(path)
+        body = (f"<script>location.replace('http://{OUTSIDE}:{port}/done')</script>"
+                if path == "/script" else "<p>Account activated</p>")
+        writer.write((
+            f"HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\n" if target else
+            f"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {len(body)}\r\n"
+        ).encode() + b"Connection: close\r\n\r\n" + (b"" if target else body.encode()))
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(
+            headless=True, args=["--host-resolver-rules=MAP * 127.0.0.1"])
+        context = await browser.new_context()
+        await context.new_page()
+        yield context, hits, f"http://{SITE}:{port}"
+        await browser.close()
+    server.close()
+    await server.wait_closed()
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("path, hosts", [
+    ("/done", [SITE]),
+    ("/same", [SITE, "www." + SITE]),
+    ("/system", [SITE, SYSTEM]),
+])
+async def test_a_link_that_stays_on_the_site_or_its_system_is_followed(redirecting, path, hosts):
+    context, hits, site = redirecting
+    await follow_link(context, site + path, SITE)
+    assert [host for host, _ in hits] == hosts
+    assert len(context.pages) == 1
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("path, asked", [("/out", ["/out"]), ("/later", ["/later", "/out"])])
+async def test_a_link_that_redirects_elsewhere_is_stopped_before_the_other_site(
+        redirecting, path, asked):
+    context, hits, site = redirecting
+    with pytest.raises(LinkLeft, match=OUTSIDE):
+        await follow_link(context, site + path, SITE)
+    # The other site was never asked for anything, and the tab is closed.
+    assert hits == [(SITE, step) for step in asked]
+    assert len(context.pages) == 1
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_page_that_sends_the_tab_elsewhere_by_script_reaches_nothing(redirecting):
+    context, hits, site = redirecting
+    try:
+        await follow_link(context, site + "/script", SITE)
+    except LinkLeft as left:
+        assert str(left) == OUTSIDE
+    await asyncio.sleep(0.3)
+    assert hits == [(SITE, "/script")] and len(context.pages) == 1
+
+
+def test_only_the_site_and_known_systems_count_as_the_site():
+    assert _on_site("https://login.example.com/x", SITE)
+    assert _on_site(f"https://{SYSTEM}/x", SITE)
+    assert not _on_site("https://example.com.evil.net/x", SITE)
+    assert not _on_site("ftp://careers.example.com/x", SITE)
+    assert not _on_site("about:blank", SITE)
+    # A site JobPilot does not open is refused even when the application is on it.
+    assert not _on_site("https://www.linkedin.com/x", "www.linkedin.com")

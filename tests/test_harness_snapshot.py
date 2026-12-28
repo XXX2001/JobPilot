@@ -529,8 +529,9 @@ async def test_act_rejects_parent_overlay_at_iframe_target(page, fixture_url):
 async def test_act_rejects_field_replaced_during_select_all(page):
     await load(page)
     await page.locator("#first_name").evaluate("""field => {
-        field.addEventListener('keydown', event => {
-            if (event.key.toLowerCase() !== 'a' || !(event.ctrlKey || event.metaKey)) return;
+        field.value = 'Old';
+        document.addEventListener('selectionchange', () => {
+            if (!field.isConnected || field.selectionEnd === field.selectionStart) return;
             const replacement = field.cloneNode(true);
             field.replaceWith(replacement);
             replacement.focus();
@@ -539,7 +540,7 @@ async def test_act_rejects_field_replaced_during_select_all(page):
     snap = await observe(page)
     with pytest.raises(StalePage):
         await act(page, snap, action(snap, "fill", "First Name"), "Wrong node")
-    assert await page.locator("#first_name").input_value() == ""
+    assert await page.locator("#first_name").input_value() == "Old"
 
 
 async def test_act_scrolls_embedded_form(page, fixture_url):

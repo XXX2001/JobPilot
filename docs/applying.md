@@ -1,8 +1,8 @@
 # Auto / assisted / manual apply
 
-How JobPilot fills job applications. You normally send them yourself. `ApplicationEngine` routes each request to one of three strategies, keeps one form at a time, and enforces a pace and a daily limit.
+How JobPilot fills job applications. You send them yourself, unless you switch on [autopilot](#autopilot). `ApplicationEngine` routes each request to one of three strategies, keeps one form at a time, and enforces a pace and a daily limit.
 
-The code is in `backend/applier/`. The reasons for the design are in [the 2026-12-27 decisions](decisions-2026-12-27.md).
+The code is in `backend/applier/`. The reasons for the design are in [the 2026-12-27 decisions](decisions-2026-12-27.md) and [those of 2026-12-28](decisions-2026-12-28.md).
 
 ## The three modes
 
@@ -10,7 +10,7 @@ The code is in `backend/applier/`. The reasons for the design are in [the 2026-1
 
 | Mode | Strategy | Browser | Submits? | Counts against daily limit |
 |------|----------|---------|----------|----------------------------|
-| `auto` | `AutoApplyStrategy` (`auto_apply.py`) | Visible Chrome | Only with `JOBPILOT_AUTO_SUBMIT_ENABLED=true`, after your approval. Off by default | Yes |
+| `auto` | `AutoApplyStrategy` (`auto_apply.py`) | Visible Chrome | With `JOBPILOT_AUTO_SUBMIT_ENABLED=true`, after your approval; from the queue without it, with [autopilot](#autopilot). Both off by default | Yes |
 | `assisted` | `AssistedApplyStrategy` (`assisted_apply.py`) | Visible Chrome, tab left open | No. You send it | A filled form that waits counts for the [prepare queue](#prepare-queue) |
 | `manual` | `ManualApplyStrategy` (`manual_apply.py`) | None | No | No |
 
@@ -196,7 +196,7 @@ Code decides *ready*, not the model. It scrolls through the form and needs: at l
 
 ### What is always left to you
 
-- Sending the application.
+- Sending the application, unless [autopilot](#autopilot) is on.
 - Consent, declarations, terms, signatures, newsletters and permission to contact you or keep your data.
 - Sensitive questions: health, disability, origin, religion, gender, age, criminal record and the like.
 - A title such as Madame or Mr when no answer states it.
@@ -207,12 +207,12 @@ Code decides *ready*, not the model. It scrolls through the form and needs: at l
 
 Code enforces these by reading the wording; it does not rely on the model.
 
-One exception: when JobPilot creates an employer account, it ticks the required terms and lists them for you. These rules belong to the form driver with a form model. The older fillers do not enforce them.
+One exception: when JobPilot creates an employer account, it ticks the required terms and lists them for you. A second one, off by default: autopilot with "Accept required privacy notices and terms" ticks those of the application. These rules belong to the form driver with a form model. The older fillers do not enforce them.
 
 ### Known limits
 
 - A required mark that exists only as a CSS class name is not seen.
-- Fields inside a closed shadow root are not read.
+- Fields inside a closed shadow root are not read. Autopilot does not send a page that shows one.
 - A form that is reached only through "Read more" is not opened.
 
 The driver was tested on invented forms served on the local computer (`scripts/diagnostics/form_acceptance.py`, 25 forms in English, French and German). Those tests say nothing about real employer sites.
@@ -226,8 +226,8 @@ An answer you gave is used again only when it fits the question. An answer that 
 | Site | What JobPilot does |
 | --- | --- |
 | Employer sites and application systems | Fills the form, only for a job you picked |
-| LinkedIn, Indeed | Opens nothing of theirs in your session. Paste the employer's own application link. `SIGNED_IN_SITES=linkedin,indeed` switches this on per site; it is empty by default. Both sites prohibit automation and may restrict your account |
-| Welcome to the Jungle | Never opened to apply. The batch search may read its public listings; switch it off in **Settings, Sites** |
+| LinkedIn, Indeed | Off: opens nothing of theirs in your session; paste the employer's own link. On (`--sites` or Settings, Sites): opens the posting with your sign-in. An employer's link there is followed; their own form is filled step by step once it is open. Both sites prohibit automation and may restrict your account |
+| Welcome to the Jungle | The same switch. Off: not opened to apply. The batch search reads its public listings; switch that off in **Settings, Sites** |
 
 The same applies when a short link or redirect leads to one of these sites. JobPilot may create an employer account only while it fills a job you picked. It ticks the required terms, lists them in the review and leaves marketing unticked (see [browser.md](browser.md#job-site-accounts)).
 
@@ -260,6 +260,63 @@ A closed tab proves nothing. After a restart in the middle of a form, the form i
 ### Alerts
 
 With `NTFY_URL` set, sign-ins, CAPTCHAs and a button you must press are announced at once. Once a day, between 8:00 and 21:00, one summary counts the waiting forms and questions. Alerts about jobs, forms and mail name no job, employer or site. The "Source disabled" alert contains the source's name, which for a company board names the company.
+
+## Autopilot
+
+Off by default. Switched on in **Settings → Autopilot**, the prepare queue also sends (`autopilot.py`, `/api/autopilot`). The Settings page shows what you allow, and each part needs your confirmation.
+
+**The rule.** JobPilot may send without you when autopilot is confirmed in Settings, or `JOBPILOT_AUTOPILOT=true` for this run, and it is not paused. Pause always wins. `JOBPILOT_AUTO_SUBMIT_ENABLED` is another permission: it lets JobPilot send a form that you review first. Only the prepare queue sends without you, and only with a form model. **Apply** always asks you.
+
+| Option, off by default | What it adds |
+| --- | --- |
+| Accept required privacy notices and terms | The required boxes are ticked, and forms that say "by sending you accept" are sent. The words are kept with the application (`accepted_terms`) |
+| Pick jobs from "Apply first" | The best jobs are queued up to the daily limit left. Never the other groups, a job you applied to or refused, a closed one, or one without a usable link |
+| Send texts the form model wrote | Open questions such as a motivation. Without it these forms wait for you |
+| Send on LinkedIn, Indeed and Welcome to the Jungle | The profile you keep on that site goes with the application, as it is there. JobPilot does not check it. Without it, forms on these sites are filled and wait for you |
+
+`JOBPILOT_AUTOPILOT=true` switches on none of the options that you did not confirm.
+
+### When a form is sent
+
+1. The [ready check](#ready-check) passes and nothing is left to you.
+2. Every answer comes from a stored fact, a stored answer or your CV (`harness/unattended.py`). The question must name the same thing as the fact: "City" is not answered by "City of birth". The title above the field and its hints count too: your name is not sent under "Emergency contact" or "Referee", nor under a title inside the form that JobPilot does not know. A value the site filled in itself must match one of them; a prefilled date, a slider, a hidden value or a hidden ticked box goes to you.
+3. The answer is not one that identifies you: date or place of birth, nationality, passport, identity, social security or tax number, bank details. These are always yours, also when you stored them.
+4. The field shows exactly what JobPilot typed. Only spaces and the writing of a phone number may differ.
+5. The button only sends, and no step of the page contains a word about money, subscriptions, marketing, a talent pool, sharing, background checks, authorisation, declarations or agreement. The words of a required notice pass when you allowed them, and so do those of an optional box that JobPilot left empty, if its label is one plain offer. A box such as "I do not want the newsletter" goes to you, because leaving it empty accepts. The list is generous on purpose: it also stops harmless pages.
+6. The page does not say that a document or profile it already holds goes along, and shows no file name other than that of the document JobPilot attached. A summary line such as "First name: Bob" must show the value that JobPilot typed.
+7. Every part of the page can be read. A closed shadow root that shows something holds the form.
+8. The checks between review and click pass: same documents, same button, same values, no invalid field.
+9. Read again from the database: autopilot is on, the options still hold, the daily limit is not reached, the application is still being filled, and a job it picked is still in "Apply first".
+10. Last, the whole page is read again and must be the page of points 1 to 7: its words, every field with the hidden ones, and what its forms do. Then JobPilot clicks.
+
+Otherwise the tab stays open for you and the queue goes on with other jobs. After the click, only a confirmation on the page makes it "sent". Anything else is `needs_verification` and is never tried again by itself. The history gets "Autopilot pressed the button that sends" after the click, never before. A restart during the send has the same result.
+
+### New accounts and lost sign-ins
+
+With "Accept required privacy notices and terms", JobPilot may create the account that an employer's site asks for, and the form then goes on. Without it, a job that JobPilot picked gets no account, also not through "Sign in with Google"; it still signs in with Google where an account is already on record. A job you queued gets one, but its form waits for you, because the account accepted terms. All jobs share one limit of 10 new accounts a day. The sign-up page is read with the same list of words before the account is made: a fee, a subscription or a ticked newsletter leaves it to you.
+
+When a site has signed you out, its jobs stay in the queue, also the one that found it out. They take no room from other jobs, no more jobs of that site are picked, and the queue page says what to do.
+
+### What autopilot does not see
+
+- Text inside a picture without a description, or on a canvas.
+- A change that scripts make to their own code after the page was read.
+- Words that are not on its list. It knows English, French and German.
+- A title that names another person in a free sentence, such as "whom should we call if something happens to you".
+- A value that a script changes when an earlier step leaves the page, if no later step shows it.
+- A wrong value in a summary that writes the question and the value on separate lines.
+
+Some harmless pages always wait for you: those with a running clock, and those whose site fills a hidden document field after the upload.
+
+### Pace of autopilot
+
+| Limit | Value |
+| --- | --- |
+| Active hours | 08:30 to 20:30 local time. Each day starts up to 45 minutes later, drawn from the date |
+| Pause between two sites | `OTHER_HOST_GAP_SECONDS` plus up to half of it, drawn from the number of the last form |
+| Filled tabs waiting for you | `AUTOPILOT_TABS_MAX`, 6. When they are full, the tab that waited longest, at least 3 hours, is closed; its application stays unresolved until you say Sent or Not sent. JobPilot cannot tell whether you are typing in that tab |
+
+The other limits of the [pace](#pace) stay the same. The hours only hold back the start of a form. Autopilot does not hide that the browser is automated.
 
 ## CAPTCHA handling (`captcha_handler.py`)
 

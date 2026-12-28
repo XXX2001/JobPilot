@@ -64,13 +64,16 @@ class RequestOut(BaseModel):
     finished_at: datetime | None
     application_id: int | None
     application_status: str | None
+    auto_picked: bool  # by autopilot, not by the owner
+    accepted_terms: list[str]  # ticked for the owner, in the words of the page
     questions: list[QuestionOut]
     answers: list[AnswerOut]
 
 
 class PauseOut(BaseModel):
     reason: Literal[
-        "filling", "tabs", "daily_limit", "pace", "site_blocked", "form_model", "chrome"
+        "filling", "tabs", "daily_limit", "pace", "site_blocked", "form_model", "chrome",
+        "autopilot", "hours", "signed_out",
     ]
     message: str
     until: datetime | None
@@ -93,7 +96,8 @@ class CheckOut(QueueOut):
 
 async def _output(db, *conditions) -> list[RequestOut]:
     rows = (await db.execute(
-        select(PrepareRequest, Job.id, Job.title, Job.company, Application.status)
+        select(PrepareRequest, Job.id, Job.title, Job.company, Application.status,
+               Application.accepted_terms)
         .join(JobMatch, JobMatch.id == PrepareRequest.job_match_id)
         .join(Job, Job.id == JobMatch.job_id)
         .outerjoin(Application, Application.id == PrepareRequest.application_id)
@@ -119,11 +123,13 @@ async def _output(db, *conditions) -> list[RequestOut]:
             **{key: getattr(row, key) for key in (
                 "id", "job_match_id", "apply_url", "host", "status", "reason", "model", "steps",
                 "seconds", "requested_at", "started_at", "finished_at", "application_id",
+                "auto_picked",
             )},
             job_id=job_id,
             title=title,
             company=company,
             application_status=application_status,
+            accepted_terms=accepted_terms or [],
             waiting_for=prepare.waiting_for(row),
             questions=[] if row.status in ("queued", "closed")
             else questions.get(row.job_match_id, []),
@@ -137,7 +143,7 @@ async def _output(db, *conditions) -> list[RequestOut]:
                 for answer in row.new_answers or []
             ],
         )
-        for row, job_id, title, company, application_status in rows
+        for row, job_id, title, company, application_status, accepted_terms in rows
     ]
 
 

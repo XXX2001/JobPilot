@@ -53,9 +53,13 @@ os.environ["DECISION_MODEL_URL"] = ""
 os.environ["FORM_MODEL_API_KEY"] = ""
 os.environ["LINKEDIN_READER_ENABLED"] = "false"
 os.environ["SIGNED_IN_SITES"] = ""
+os.environ["INPUT_PACE"] = "0"
 os.environ["FORM_WORK_SECONDS"] = "900"
 os.environ["FORM_MODEL_CALLS"] = "90"
 os.environ["WAITING_TABS_MAX"] = "3"
+os.environ["AUTOPILOT_TABS_MAX"] = "6"
+os.environ["JOBPILOT_AUTOPILOT"] = "false"
+os.environ["JOBPILOT_AUTO_SUBMIT_ENABLED"] = "false"
 os.environ["SAME_HOST_GAP_SECONDS"] = "480,720"
 os.environ["OTHER_HOST_GAP_SECONDS"] = "90"
 os.environ["SHORTLIST_TICK_SECONDS"] = "86400"
@@ -107,6 +111,7 @@ _WIPE_ORDER: tuple[str, ...] = (
     "open_questions",
     "prepare_requests",
     "form_model_settings",
+    "autopilot_settings",
     "application_correspondence",
     "application_events",
     "applications",
@@ -154,7 +159,19 @@ def _reset_db_between_tests():
     via ``sqlite3`` against ``$JOBPILOT_DATA_DIR/jobpilot.db``.
     """
     asyncio.run(_wipe_all_tables())
+    Path(_TEST_DATA_DIR, "choices.json").unlink(missing_ok=True)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_chrome_for_runs(monkeypatch):
+    """An apply run starts the JobPilot Chrome: never on the desktop of whoever runs tests."""
+    from backend.browser import chrome
+
+    def refuse():
+        raise RuntimeError("Tests start no JobPilot Chrome")
+
+    monkeypatch.setattr(chrome, "_start_for_run", refuse)
 
 
 # ── App + settings fixtures (unchanged from pre-T8) ────────────────────────

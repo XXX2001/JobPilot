@@ -1,0 +1,36 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Apply | Indeed</title>
+<header>Engineer - Example</header><main></main>
+<script>
+window.sent = null;
+const names = ['contact-info', 'resume', 'questions', 'review'];
+const n = names.indexOf(location.pathname.split('/').pop());
+const saved = JSON.parse(sessionStorage.getItem('saved') || '{}');
+const fields = [
+  `<h1>Add your contact information</h1>
+   <label for="input-first">First name</label><input id="input-first" name="first" required>
+   <label for="input-last">Last name</label><input id="input-last" name="last" required>
+   <label for="input-phone">Phone number (optional)</label><input id="input-phone" name="phone" type="tel">
+   <label for="input-city">City</label><input id="input-city" name="city">`,
+  `<h1>Add a resume for the employer</h1>
+   <label for="cv">Upload your resume</label><input type="file" id="cv" name="cv" accept=".pdf">`,
+  `<h1>Answer these questions from the employer</h1>
+   <label for="years">How many years of professional experience do you have?</label>
+   <input id="years" name="years" type="number" required>
+   <label for="why">Why do you want to join us?</label><textarea id="why" name="why"></textarea>`,
+  `<h1>Please review your application</h1><p>The employer sees your answers.</p>`,
+][n];
+const last = n === names.length - 1;
+document.querySelector('main').innerHTML = `
+  <div role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${[20, 45, 70, 100][n]}"
+    style="height:6px;width:300px;background:#26c"></div>
+  <form>${fields}<button type="button"><span>${last ? 'Submit your application' : 'Continue'}</span></button></form>`;
+document.querySelector('form button').onclick = () => {
+  const form = document.querySelector('form');
+  if (!form.reportValidity()) return;
+  for (const e of form.querySelectorAll('input,textarea'))
+    saved[e.name] = e.type === 'file' ? [...e.files].map(f => f.name).join() : e.value;
+  sessionStorage.setItem('saved', JSON.stringify(saved));
+  if (last) { window.sent = saved; document.querySelector('main').textContent = 'Your application has been submitted'; }
+  else location.href = names[n + 1];
+};
+</script></html>

@@ -130,6 +130,10 @@ class PrepareRequest(Base):
         JSON, nullable=False, default=list, server_default="[]"
     )
     target_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Queued by autopilot, not by the owner.
+    auto_picked: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     requested_at: Mapped[datetime] = mapped_column(
         DateTime, default=naive_utc_now, server_default=func.current_timestamp()
     )
@@ -153,4 +157,41 @@ class FormModelSetting(Base):
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     plain_http_ok: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
+    )
+
+
+class AutopilotSetting(Base):
+    """The owner's confirmation that JobPilot may send without a review; one row."""
+
+    __tablename__ = "autopilot_settings"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_autopilot_settings_single_row"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1, server_default="1")
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    paused: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    # Each option has its own confirmation.
+    accept_terms: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    auto_pick: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    send_written: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    # On LinkedIn, Indeed and Welcome to the Jungle the site's own profile goes along.
+    site_profile: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Local time, "HH:MM".
+    active_from: Mapped[str] = mapped_column(
+        String, nullable=False, default="08:30", server_default="08:30"
+    )
+    active_until: Mapped[str] = mapped_column(
+        String, nullable=False, default="20:30", server_default="20:30"
     )

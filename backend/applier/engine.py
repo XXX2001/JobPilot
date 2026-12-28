@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.applier import autopilot
 from backend.applier import prepare, RESULT_CANCELLED, RESULT_CONFIRMED, RESULT_FAILED, RESULT_NEEDS_VERIFICATION
 from backend.applier.assisted_apply import AssistedApplyStrategy
 from backend.applier.auto_apply import AutoApplyStrategy
@@ -256,7 +257,8 @@ class ApplicationEngine:
                 db, prepare.host_of(apply_url), exclude=exclude
             )
         wait = (start - naive_utc_now()).total_seconds()
-        if wait > max(settings.OTHER_HOST_GAP_SECONDS, 0):
+        # The gap between two sites is somewhat longer with autopilot on.
+        if wait > max(settings.OTHER_HOST_GAP_SECONDS, 0) * (1 + autopilot.SITE_GAP_SPREAD):
             at = start.replace(tzinfo=timezone.utc).astimezone().strftime("%d/%m %H:%M")
             raise prepare.Refused(
                 f"This site asked for a CAPTCHA or refused the page. JobPilot waits until {at}."
@@ -282,8 +284,11 @@ class ApplicationEngine:
         cv_pdf: Optional[Path] = None,
         letter_pdf: Optional[Path] = None,
         request_id: int | None = None,
+        unattended: bool = False,
     ) -> ApplicationResult:
         """Apply to the job identified by *job_match_id* using *mode*.
+
+        *unattended*: autopilot sends the form when its checks allow it; nobody reviews it.
 
         *request_id*: the prepare request this form belongs to. Without one, a form that
         JobPilot fills gets its own, so that pace and waiting tabs count it too.
@@ -308,7 +313,7 @@ class ApplicationEngine:
         # From here on this call owns ``job_key``; the ``finally`` below gives it back.
         run = partial(
             self._attempt, job_match_id, mode, db, apply_url, applicant or ApplicantInfo(),
-            cv_pdf, letter_pdf, request_id,
+            cv_pdf, letter_pdf, request_id, unattended,
         )
         try:
             if mode == ApplyMode.MANUAL:  # JobPilot only opens the link: no form, no pace.
@@ -346,6 +351,7 @@ class ApplicationEngine:
         cv_pdf: Optional[Path],
         letter_pdf: Optional[Path],
         request_id: int | None,
+        unattended: bool = False,
     ) -> ApplicationResult:
         """One attempt, from the reservation to its recorded outcome."""
         # ── Daily-limit reservation (non-MANUAL only) ───────────────────
@@ -395,6 +401,7 @@ class ApplicationEngine:
                 "letter_pdf": letter_pdf,
                 "mode": mode,
                 "request_id": request_id,
+                "unattended": unattended,
             },
         )
 
@@ -697,6 +704,7 @@ class ApplicationEngine:
                 cancel_event=ctx.cancel_event,
                 on_browser=on_browser,
                 request_id=ctx.extras.get("request_id"),
+                unattended=ctx.extras.get("unattended", False),
             )
         if mode == ApplyMode.ASSISTED:
             return await self._assisted.apply(

@@ -16,6 +16,7 @@ from playwright.async_api import Error as PlaywrightError
 
 from backend.applier.harness import account_flow, accounts, agent, mailbox
 from backend.applier.harness.account_flow import AccountFlow, account_page, fill_passwords
+from backend.config import settings
 from backend.scraping.site_prompts import SITE_CONFIGS
 from tests.test_harness_agent import FIXTURES, PROFILE, ScriptedClient, run, step
 
@@ -321,7 +322,7 @@ async def test_daily_cap_blocks_only_new_accounts(page, services, existing):
 
 
 @pytest.mark.parametrize("existing", [False, True])
-async def test_error_switches_mode_once_then_records_failed(page, services, existing):
+async def test_error_switches_mode_once_but_never_from_a_known_account(page, services, existing):
     services[0].find_account.return_value = object() if existing else None
 
     async def error_route(route):
@@ -347,13 +348,17 @@ async def test_error_switches_mode_once_then_records_failed(page, services, exis
     with pytest.raises(agent.HarnessBlocked) as exc:
         await run(page, client, account_flow=flow(services))
     assert services[0].record_account.await_args.kwargs["status"] == "failed"
-    assert len(client.decisions) == 4 and exc.value.result.login_host == HOST
+    # With an account on record a refused sign-in never leads to a second account.
+    assert len(client.decisions) == (2 if existing else 4)
+    assert exc.value.result.login_host == HOST
 
 
 @pytest.mark.parametrize("verification", ["code", "link", "none"])
 async def test_verification_uses_signup_click_time_and_reobserves(
-    page, services, verification, caplog
+    page, services, verification, caplog, monkeypatch
 ):
+    told = AsyncMock()
+    monkeypatch.setattr("backend.api.ws.broadcast_status", told)
     registry, mail = services
     await page.goto(URL + "/signup")
     await page.locator("form").evaluate(
@@ -420,18 +425,74 @@ async def test_verification_uses_signup_click_time_and_reobserves(
         with pytest.raises(agent.HarnessBlocked) as exc:
             await run(page, client, account_flow=flow(services), notify=notify)
         result = exc.value.result
-        assert "check your email" in notify.await_args.args[1].lower()
+        assert "No confirmation e-mail arrived within 5 minutes" in notify.await_args.args[1]
     else:
         result = await run(page, client, account_flow=flow(services), notify=notify)
         assert registry.record_account.await_args.kwargs["status"] == "verified"
         if verification == "link":
             page.reload.assert_awaited_once_with(wait_until="domcontentloaded")
+    said = [call.args[0] for call in told.await_args_list]
+    assert said == {"code": [f"JobPilot read the code in the confirmation e-mail of {HOST} "
+                             "and entered it."],
+                    "link": [f"JobPilot opened the link in the confirmation e-mail of {HOST}."],
+                    "none": []}[verification]
     call = mail.wait_for_verification.await_args
+    assert call.kwargs["email"] == PROFILE[1]
     assert call.args == (page.context,)
     assert call.kwargs["site_host"] == HOST and call.kwargs["company"] == "Example"
     assert clicks[0] <= call.kwargs["since"] <= datetime.now(UTC)
     assert call.kwargs["since"].utcoffset().total_seconds() == 0
     assert_private(client, result, caplog, notify.await_args_list)
+
+
+async def test_a_recorded_account_is_never_entered_the_other_way(page, services):
+    await google_session(page)
+    services[0].find_account.return_value = SimpleNamespace(method="password")
+    await page.goto(URL + "/google")
+    with pytest.raises(account_flow.AccountHandoff):
+        await flow(services).prepare(page)
+    assert not await page.evaluate("!!window.googleClicks")
+    services[0].find_account.return_value = SimpleNamespace(method="google")
+    await page.context.clear_cookies()
+    await page.goto(URL + "/signin")
+    with pytest.raises(account_flow.AccountHandoff, match="uses Google"):
+        await flow(services).prepare(page)
+    assert await page.locator("input[type=password]").input_value() == ""
+    services[0].record_account.assert_not_awaited()
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+async def test_a_picked_job_without_the_terms_permission_opens_no_account_by_google(
+        page, services, recorded):
+    """The runner gives no password and forbids new accounts: Google must not open one either."""
+    await google_session(page)
+    if recorded:
+        services[0].find_account.return_value = SimpleNamespace(method="google")
+    await page.goto(URL + "/google")
+    acct = AccountFlow(password=None, email=PROFILE[1], company="Example",
+                       registry=services[0], mailbox=services[1], new_accounts=False)
+    if recorded:
+        assert await acct.prepare(page) == (None, [], True)
+        assert services[0].record_account.await_args.kwargs["method"] == "google"
+        return
+    for _ in range(2):  # Every turn, until the owner has signed in.
+        with pytest.raises(account_flow.AccountHandoff, match="no new account"):
+            await acct.prepare(page)
+    assert not await page.evaluate("!!window.googleClicks")
+    services[0].record_account.assert_not_awaited()
+
+
+async def test_a_missing_google_session_is_told_instead_of_waited_for(page, services):
+    services[1].wait_for_verification.side_effect = mailbox.SignInNeeded(PROFILE[1])
+    await page.goto(URL + "/signup")
+    await page.locator("form").evaluate(
+        "e => e.onsubmit = event => {event.preventDefault(); location.href='/verify'}")
+    notify = AsyncMock()
+    with pytest.raises(agent.HarnessBlocked):
+        await run(page, ScriptedClient(signin_steps("Créer un compte")[:2]),
+                  account_flow=flow(services), notify=notify)
+    said = notify.await_args.args[1]
+    assert "not signed in to Google" in said and "./jobpilot setup" in said
 
 
 async def test_code_or_email_prompt_without_signup_is_not_an_account_page(page, services):
@@ -482,6 +543,28 @@ async def test_page_echo_cannot_leak_into_requests_or_result(page, services, cap
     assert_private(client, result, caplog)
 
 
+async def test_a_verification_link_that_leaves_the_site_goes_to_the_owner(
+        page, services, monkeypatch):
+    registry, mail = services
+    mail.wait_for_verification.return_value = mailbox.Verification(link=URL + "/activate")
+    follow = AsyncMock(side_effect=mailbox.LinkLeft("tracker.example.net"))
+    monkeypatch.setattr(mailbox, "follow_link", follow)
+    await page.context.route("**/verify", lambda route: route.fulfill(
+        body="<p>Check your email to activate your account</p>", content_type="text/html"))
+    await page.goto(URL + "/verify")
+    acct = flow(services)
+    acct.key, acct.login_url, acct.mode = HOST, URL + "/signup", "signup"
+    acct.signup_since, acct.attempted = datetime.now(UTC), True
+    reload = AsyncMock()
+    monkeypatch.setattr(page, "reload", reload)
+    with pytest.raises(account_flow.AccountHandoff,
+                       match=r"stopped where it led to another site \(tracker\.example\.net\)"):
+        await acct.prepare(page)
+    follow.assert_awaited_once_with(page.context, URL + "/activate", HOST)
+    reload.assert_not_awaited()
+    assert not acct.verified
+
+
 async def test_tenth_account_can_finish_verification(page, services):
     registry, mail = services
     registry.new_accounts_today.side_effect = lambda: (
@@ -511,17 +594,25 @@ async def test_new_account_without_signup_route_is_handed_off(page, services):
     services[0].record_account.assert_not_awaited()
 
 
-async def test_successful_retry_is_recorded_with_final_mode(page, services):
-    services[0].find_account.return_value = object()
-    await page.goto(URL + "/signin")
+async def test_account_that_exists_already_is_used_after_a_refused_signup(page, services):
+    await page.goto(URL + "/signup")
     await page.locator("form").evaluate("""e => e.onsubmit=event => {
         event.preventDefault(); let p=document.createElement('p');
-        p.textContent='Password incorrect'; document.body.append(p);
+        p.textContent='This account already exists'; document.body.append(p);
     }""")
-    client = ScriptedClient(signin_steps()[:2] + signin_steps("Créer un compte"))
+    client = ScriptedClient(signin_steps("Créer un compte")[:2] + signin_steps())
     result = await run(page, client, account_flow=flow(services))
     assert result.stop == "submit_point"
-    assert services[0].record_account.await_args.kwargs["status"] == "created"
+    assert services[0].record_account.await_args.kwargs["status"] == "signed_in"
+
+
+async def test_password_account_on_record_is_not_doubled_by_google(page, services):
+    await google_session(page)
+    services[0].find_account.return_value = SimpleNamespace(method="password")
+    await page.goto(URL + "/google?password")
+    await flow(services).prepare(page)
+    assert not await page.evaluate("!!window.googleClicks")
+    assert await page.locator("input[type=password]").input_value() == SECRET
 
 
 async def test_registry_integration_preserves_tenant_and_last_used(page, services, caplog):
@@ -2523,3 +2614,31 @@ async def test_google_click_needs_the_same_checked_document_without_password(pag
     await page.goto("https://accounts.google.com/password")  # a new document: no stamp
     fresh = await page.locator("button").element_handle()
     assert not await fresh.evaluate(account_flow._GOOGLE_SAME_STEP_JS, "a1")
+
+
+CODE = """<form onsubmit="window.sent=true;return false"><label>Verification code
+    <input id="code" name="code" value="old"></label><button id="go">Verify</button></form>
+    <script>window.keys=0; addEventListener('keydown', () => keys++, true)</script>"""
+
+
+async def test_an_emailed_code_is_entered_without_keys(browser, monkeypatch):
+    monkeypatch.setattr(settings, "INPUT_PACE", 0.05)
+    page = await browser.new_page()
+    await page.set_content(CODE)
+    await account_flow.enter_code(page, page.locator("#code"), "482913")
+    assert await page.locator("#code").input_value() == "482913"
+    assert await page.evaluate("[keys, window.sent]") == [0, None]
+    await page.close()
+
+
+async def test_an_interrupted_code_goes_to_the_owner(browser, monkeypatch):
+    monkeypatch.setattr(settings, "INPUT_PACE", 0.05)
+    page = await browser.new_page()
+    await page.set_content(CODE + """<script>code.addEventListener('input', () => {
+        if (code.value.length === 2) go.focus(); })</script>""")
+    with pytest.raises(account_flow.AccountHandoff, match="Check the code field") as stopped:
+        await account_flow.enter_code(page, page.locator("#code"), "482913")
+    assert "482913" not in str(stopped.value)
+    assert await page.locator("#code").input_value() == "48"
+    assert await page.evaluate("[keys, window.sent]") == [0, None]
+    await page.close()

@@ -13,6 +13,7 @@ from backend.applier.harness import agent
 from backend.applier.harness.account_flow import AccountFlow
 from backend.applier.harness.form_model import Fact, ModelChain, Step, numbered, owner_only
 from backend.applier.harness.snapshot import observe
+from backend.config import settings
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 FACTS = [Fact("work", "Authorised to work", "Yes"), Fact("visa", "Need a visa", "No"),
@@ -639,7 +640,7 @@ async def test_unknown_click_error_preserves_answer(page, monkeypatch):
     assert await page.evaluate('sent') == 0
 
 
-async def test_refused_text_reports_no_effect(page, monkeypatch):
+async def test_refused_text_is_the_pages_doing_not_a_model_step_without_effect(page, monkeypatch):
     await content(page, '<label>Known<input oninput="this.value=\'\'"></label>' + SEND)
     chain = ModelChain([ScriptedModel([("TYPE_TEXT", "Known", "work")])], max_calls=20)
     from unittest.mock import Mock
@@ -647,8 +648,8 @@ async def test_refused_text_reports_no_effect(page, monkeypatch):
     report = Mock(wraps=chain.no_effect)
     monkeypatch.setattr(chain, 'no_effect', report)
     result = await run(page, chain=chain)
-    assert result.typed == {}
-    report.assert_called_once()
+    assert result.typed == {} and result.interrupted == ["Known"]
+    report.assert_not_called()
 
 
 async def test_no_picture_on_code_page_with_one_other_field(page, monkeypatch):
@@ -1120,3 +1121,131 @@ async def test_owner_press_without_a_reaction_is_remembered(page, monkeypatch, p
 ])
 def test_asking_where_to_write_is_no_request_for_permission(question, consent):
     assert (owner_only(question) == "consent") is consent
+
+
+# A field of the page drops one letter of what is typed; "keys" counts every key press, "stray"
+# every input outside the two text fields.
+REWRITES = ('<label>Skills<input id="s" oninput="window.typed++;'
+            'this.value=this.value.replace(/Q/g,\'\')"></label>'
+            '<label>Known<input id="k"></label>'
+            '<label><input type="checkbox" id="ads">Newsletter</label>'
+            '<script>window.typed=0;window.keys=0;window.stray=0;'
+            "addEventListener('keydown',()=>keys++,true);"
+            "ads.addEventListener('input',()=>stray++)</script>")
+TYPE_BOTH = [("TYPE_TEXT", "Skills", "skills"), ("TYPE_TEXT", "Known", "known")]
+
+
+@pytest.mark.parametrize("pace", [0, 1])
+async def test_a_field_the_page_rewrites_goes_to_the_owner_and_the_run_goes_on(
+        page, monkeypatch, pace):
+    """The same page gives the same result with and without a person's pace."""
+    monkeypatch.setattr(settings, "INPUT_PACE", pace)
+    await content(page, REWRITES + SEND)
+    result = await run(page, TYPE_BOTH)
+    assert result.interrupted == ["Skills"]
+    assert [q["question"] for q in result.open_questions if q["kind"] == "fact"] == ["Skills"]
+    assert [item["label"] for item in result.typed.values()] == ["Known"]
+    assert await page.locator("#k").input_value() == "Yes"
+    assert result.stop == "needs_owner" and not result.report.ready
+    assert agent.check_this_field("Skills") in result.report.missing
+    # Nothing more went into the field after the page changed it, and nothing went elsewhere.
+    assert await page.locator("#s").input_value() == ("Python, S" if pace else "Python, SL")
+    assert await page.evaluate("[typed, keys, stray, ads.checked]") == [
+        10 if pace else 1, 0, 0, False]
+
+
+@pytest.mark.parametrize("pace", [0, 1])
+async def test_the_third_field_the_page_rewrites_stops_the_run(page, monkeypatch, pace):
+    monkeypatch.setattr(settings, "INPUT_PACE", pace)
+    drop = 'oninput="this.value=this.value.replace(/[QYe]/g,\'\')"'
+    await content(page, f'<label>Skills<input {drop}></label><label>Known<input {drop}></label>'
+                  f'<label>Available<input {drop}></label><label>Abroad<input id="last"></label>'
+                  + SEND)
+    with pytest.raises(agent.HarnessStuck, match="check these fields") as stopped:
+        await run(page, [("TYPE_TEXT", "Skills", "skills"), ("TYPE_TEXT", "Known", "known"),
+                         ("TYPE_TEXT", "Available", "available"),
+                         ("TYPE_TEXT", "Abroad", "abroad")])
+    assert stopped.value.result.interrupted == ["Skills", "Known", "Available"]
+    assert await page.locator("#last").input_value() == ""
+
+
+LAYER = """<div id="layer" hidden style="position:fixed;inset:0;background:#fff">
+<button type="button" id="ok" onclick="window.pressed=true">Subscribe</button></div>
+<script>let n=0; s.addEventListener('input', () => { if (++n !== 3) return;
+  layer.hidden=false; ok.focus(); %s });</script>"""
+
+
+async def test_a_layer_that_takes_the_focus_and_stays_is_the_owners_turn(page, monkeypatch):
+    monkeypatch.setattr(settings, "INPUT_PACE", 0.05)
+    await content(page, REWRITES.replace("replace(/Q/g,'')", "valueOf()") + SEND + LAYER % "")
+    with pytest.raises(agent.HarnessBlocked, match='the field "Skills".*check this field') as stop:
+        await run(page, TYPE_BOTH)
+    assert not isinstance(stop.value, agent.HarnessStuck)
+    assert stop.value.result.interrupted == ["Skills"]
+    assert await page.locator("#s").input_value() == "Pyt"
+    assert await page.locator("#k").input_value() == ""
+    assert await page.evaluate("[window.pressed, keys, stray, ads.checked]") == [None, 0, 0, False]
+
+
+async def test_a_notice_that_takes_the_focus_and_goes_lets_the_run_go_on(page, monkeypatch):
+    monkeypatch.setattr(settings, "INPUT_PACE", 0.05)
+    await content(page, REWRITES.replace("replace(/Q/g,'')", "valueOf()") + SEND
+                  + LAYER % "setTimeout(() => layer.remove(), 100);")
+    result = await run(page, TYPE_BOTH)
+    assert result.interrupted == ["Skills"] and not result.report.ready
+    assert await page.locator("#s").input_value() == "Pyt"
+    assert await page.locator("#k").input_value() == "Yes"
+    assert await page.evaluate("[window.pressed, keys, stray, ads.checked]") == [None, 0, 0, False]
+
+
+@pytest.mark.parametrize("pace", [0, 1])
+async def test_a_phone_field_that_adds_a_country_code_goes_to_the_owner_at_both_paces(
+        page, monkeypatch, pace):
+    monkeypatch.setattr(settings, "INPUT_PACE", pace)
+    await content(page, '<label>Phone<input id="p" oninput="if(!this.value.startsWith(\'+33\'))'
+                  'this.value=\'+33 \'+this.value"></label><label>Known<input id="k"></label>'
+                  + SEND)
+    result = await run(page, [("TYPE_TEXT", "Phone", "phone"), ("TYPE_TEXT", "Known", "known")],
+                       facts=[*FACTS, Fact("phone", "Phone", "0612345678")])
+    assert result.interrupted == ["Phone"] and not result.report.ready
+    assert await page.locator("#p").input_value() == ("+33 0" if pace else "+33 0612345678")
+    assert await page.locator("#k").input_value() == "Yes"
+
+
+@pytest.mark.parametrize("pace", [0, 1])
+async def test_jobpilot_does_not_press_on_from_a_step_with_a_field_the_page_changed(
+        page, monkeypatch, pace):
+    """The next step would hide the field that the owner has to check."""
+    monkeypatch.setattr(settings, "INPUT_PACE", pace)
+    await page.set_content("""<script>window.sent=0;window.presses=0</script>
+        <main id=m><p>Step 1 of 3</p><form onsubmit="return false">
+        <label>Skills<input oninput="this.value=this.value.replace(/Q/g,'')"></label>
+        <button type=button id=x>Next</button></form></main>
+        <script>x.addEventListener('click', () => { window.presses++;
+          m.innerHTML = '<p>Step 2 of 3</p><form onsubmit="return false">' +
+            '<label>Known<input></label><button type=button>Next</button></form>'; });
+        </script>""")
+    result = await run(page, [("TYPE_TEXT", "Skills", "skills"), ("DONE",)])
+    assert result.interrupted == ["Skills"]
+    assert result.stop == "submit_point" and result.submit_action["label"] == "Next"
+    assert await page.evaluate("presses") == 0 and "Step 1 of 3" in await page.inner_text("body")
+
+
+@pytest.mark.parametrize("pace", [0, 1])
+async def test_a_field_the_page_draws_again_is_typed_once_and_counted_once(
+        page, monkeypatch, pace):
+    monkeypatch.setattr(settings, "INPUT_PACE", pace)
+    await content(page, '<span id="w"><label>Skills<input id="s"></label></span>'
+                  '<label>Known<input id="k"></label>' + SEND + """<script>window.typed = 0;
+        const wire = () => document.querySelector('#s').addEventListener('input', event => {
+            window.typed++;
+            const kept = event.target.value.replace(/Q/g, '');
+            if (kept === event.target.value) return;
+            w.innerHTML = '<label>Skills<input id="s"></label>';
+            document.querySelector('#s').value = kept; wire(); });
+        wire();</script>""")
+    result = await run(page, [TYPE_BOTH[0], *TYPE_BOTH])
+    assert result.interrupted == ["Skills"]
+    assert await page.evaluate("typed") == (10 if pace else 1)
+    assert await page.locator("#k").input_value() == "Yes"
+

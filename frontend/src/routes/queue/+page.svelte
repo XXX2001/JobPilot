@@ -7,6 +7,7 @@
 	import CVReviewPanel from '$lib/components/CVReviewPanel.svelte';
 	import FloatingEmoji from '$lib/components/FloatingEmoji.svelte';
 	import BatchPipelineTracker from '$lib/components/BatchPipelineTracker.svelte';
+	import AutopilotBar from '$lib/components/AutopilotBar.svelte';
 	import PrepareList from '$lib/components/PrepareList.svelte';
 	import ShortlistRow, { type ApplyMode } from '$lib/components/ShortlistRow.svelte';
 	import { getEmptyState } from '$lib/utils/easterEggs';
@@ -20,7 +21,7 @@
 	type Phase = 'select' | 'review';
 
 	let matches = $state<QueueMatch[]>([]);
-	/** W02: automatic final submission is opt-in server-side (JOBPILOT_AUTO_SUBMIT_ENABLED). */
+	/** W02: automatic final submission is opt-in server-side (autopilot, or JOBPILOT_AUTO_SUBMIT_ENABLED). */
 	let autoSubmitEnabled = $state(false);
 	let modes = $state<Map<number, ApplyMode>>(new Map());
 	let phase = $state<Phase>('select');
@@ -601,6 +602,7 @@
 		</p>
 	{/if}
 
+	<AutopilotBar />
 	<PrepareList bind:this={prepareList} bind:requests bind:enabled={formModel} {sites} onreleased={loadQueue} />
 
 	{#if refreshing}

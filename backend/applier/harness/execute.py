@@ -5,11 +5,11 @@ https://github.com/browser-use/jev-ultrafast
 """
 
 import asyncio
-import sys
 from pathlib import Path
 
 from playwright.async_api import Error as PlaywrightError
 
+from . import pace
 from .snapshot import StalePage, fresh
 
 _FOCUSED = """e => e.isConnected && !['password','hidden','file'].includes(e.type) &&
@@ -37,6 +37,122 @@ async def _element(snap, target):
         await handle.dispose()
         raise StalePage("Target no longer exists. Observe again.")
     return element
+
+
+async def _focused(element):
+    """Whether the next key goes to this field, also when it stands in a frame."""
+    if not await element.evaluate(_FOCUSED):
+        return False
+    frame = await element.owner_frame()
+    while frame is not None and frame.parent_frame is not None:
+        # The frame's own document keeps its active element when the focus leaves the frame.
+        host = await frame.frame_element()
+        try:
+            if not await host.evaluate("e => e.getRootNode().activeElement===e"):
+                return False
+        finally:
+            await host.dispose()
+        frame = frame.parent_frame
+    return True
+
+
+# Checks the focus and inserts in one step of the page, so nothing can take the focus between.
+# No key is pressed: a button, a box or a list ignores inserted text, and here it cannot even
+# reach another field. A page may set its own separators, case and length limit, nothing else.
+_INSERT = """async (e, [before, piece, first]) => {
+    const input = 'value' in e, root = e.getRootNode();
+    const plain = s => s.replace(/\\s+/g, ' ').trim();
+    const marks = s => s.replace(/[^\\p{L}\\p{N}]/gu, '').toLocaleLowerCase();
+    const limit = e.maxLength >= 0 ? e.maxLength : Infinity;
+    const holds = text => {
+        if (e.type === 'number' && !e.value) return true;  // The browser refuses it: read later.
+        const shown = input ? e.value : e.innerText;
+        const full = shown.length >= limit;
+        return [plain, marks].some(f => f(shown) === f(text.slice(0, limit)) ||
+            full && f(shown) && f(text).startsWith(f(shown)));
+    };
+    if (!e.isConnected || ['password','hidden','file'].includes(e.type) || e.readOnly ||
+        e.matches(':disabled')) return 'gone';
+    if (!first && !holds(before)) return 'changed';
+    if (!first && input && e.value.length >= limit) return 'full';
+    if (first && root.activeElement === e) {
+        if (input) e.select(); else getSelection().selectAllChildren(e);
+        await new Promise(resolve => setTimeout(resolve));  // Editors read the selection later.
+    }
+    if (!e.isConnected) return 'gone';
+    if (root.activeElement !== e) return 'focus';
+    if (!e.ownerDocument.execCommand('insertText', false, piece) &&
+        !(input && e.value.length >= limit)) return 'refused';
+    await new Promise(resolve => setTimeout(resolve));
+    // A page that draws the field again left this one behind: its text is not the page's.
+    return e.isConnected && holds(before + piece) ? 'ok' : 'replaced';
+}"""
+
+
+class InputInterrupted(PlaywrightError):
+    """The page interfered while a field was filled: it may hold a part of its text."""
+
+    focus_taken = False  # Another control took the focus; it may stand in front of the field.
+
+
+async def enter_text(page, element, text, label=""):
+    """Replace the text of the focused field, piece by piece, and stop at the first deviation.
+
+    The last piece is checked like the others, so a text that goes in at once and a text that
+    goes in letter by letter are judged alike. What the page does later is for the caller.
+    """
+    done = ""
+    for piece in pace.pieces(page, text):
+        state = "focus" if not await _focused(element) else await element.evaluate(
+            _INSERT, [done, piece, not done])
+        if state == "full":
+            return  # Nothing is left to enter here; the caller compares what the field holds.
+        if state != "ok":
+            if not done and state in {"focus", "gone"}:
+                raise StalePage("Field changed before typing. Observe again.")
+            interrupted = InputInterrupted(
+                f"The page interfered while JobPilot filled the field \"{label}\". "
+                "Nothing more was typed: check this field")
+            interrupted.focus_taken = state == "focus"
+            raise interrupted
+        done += piece
+        await pace.between_pieces(page, piece)
+
+
+async def kept_in_front(snap, action, wait=0.5) -> bool:
+    """Whether something covers a field and stays there: then only the owner can go on."""
+    for pause in (0, wait):
+        await asyncio.sleep(pause)
+        try:
+            element = await _element(snap, action)
+        except StalePage:
+            return False  # Another page: there is no field to stand in front of.
+        try:
+            if not await element.evaluate("""e => {
+                if (!e.isConnected || e.matches(':disabled')) return false;
+                e.scrollIntoView({block: 'center', behavior: 'instant'});
+                return !!window.__jobpilotHarness?.usable(e);
+            }"""):
+                return False  # The field itself went away.
+            await _point(element, {**action, "kind": "click"})
+            return False
+        except StalePage:
+            pass  # Covered now; a notice that goes away by itself is not in front.
+        finally:
+            await element.dispose()
+    return True
+
+
+async def _reach(page, snap, element, action):
+    """Move the mouse to the target and check again that it is still what was decided."""
+    x, y = await _point(element, action)
+    if not pace.paced(page):
+        return x, y
+    await pace.move_mouse(page, x, y)
+    # The mouse can open a menu or change the target on its way.
+    if not await fresh(page, snap, {**action, "kind": "click"}):
+        raise StalePage("Target changed under the mouse. Observe again.")
+    return await _point(element, action)
 
 
 async def _point(element, action):
@@ -185,8 +301,19 @@ async def _scroll(page, frame, action):
             x, y = await _page_point(frame, point["x"], point["y"], local=True)
         except StalePage:
             continue
+        await pace.move_mouse(page, x, y)
         await page.mouse.move(x, y)
-        await page.mouse.wheel(0, action["delta"])
+        for number, part in enumerate(pace.scroll_parts(page, action["delta"])):
+            if number and point not in await frame.evaluate(
+                """node => {
+                  const c=window.__jobpilotHarness, e=node==null ? null : c?.nodes.get(node);
+                  return c && (node==null || e?.isConnected) ? c.scrollPoints(e) : [];
+                }""", node,
+            ):
+                break  # Another list is under the mouse now.
+            await page.mouse.wheel(0, part)
+            await pace.pause(page, 0.09)
+        deadline = asyncio.get_running_loop().time() + 1
         if await settled():
             return True
         break
@@ -242,7 +369,11 @@ async def _settle(page, frame, action, old_url, old_frame_url):
 
 
 async def act(page, snap: dict, action: dict, text: str | None = None) -> bool | None:
-    if action not in snap["actions"] or not await fresh(page, snap, action):
+    if action not in snap["actions"]:
+        raise StalePage("Page changed since this decision. Observe again.")
+    if action["kind"] != "wait":
+        await pace.read(page, snap.get("text", ""))
+    if not await fresh(page, snap, action):
         raise StalePage("Page changed since this decision. Observe again.")
     kind = action["kind"]
     if kind == "fill" and not isinstance(text, str):
@@ -256,7 +387,7 @@ async def act(page, snap: dict, action: dict, text: str | None = None) -> bool |
     else:
         element = await _element(snap, action)
         try:
-            x, y = await _point(element, action)
+            x, y = await _reach(page, snap, element, action)
             before = await element.evaluate("""e => {
                 window.__jobpilotHarness.touched.add(e);
                 return {type:e.tagName==='INPUT' ? e.type : '',checked:e.checked};
@@ -264,14 +395,9 @@ async def act(page, snap: dict, action: dict, text: str | None = None) -> bool |
             if kind == "select":
                 await element.select_option(value=action["value"], timeout=1000)
             else:
-                await page.mouse.click(x, y)
+                await page.mouse.click(x, y, delay=pace.press_ms(page))
                 if kind == "fill":
-                    if not await element.evaluate(_FOCUSED):
-                        raise StalePage("Field changed during focus. Observe again.")
-                    await page.keyboard.press("Meta+A" if sys.platform == "darwin" else "Control+A")
-                    if not await element.evaluate(_FOCUSED):
-                        raise StalePage("Field changed during selection. Observe again.")
-                    await page.keyboard.insert_text(text)
+                    await enter_text(page, element, text, action.get("label", ""))
             await _settle(page, frame, action, old_url, old_frame_url)
             if kind == "click" and before["type"] in {"radio", "checkbox"}:
                 try:

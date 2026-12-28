@@ -6,11 +6,12 @@ https://github.com/browser-use/jev-ultrafast
 
 import asyncio
 import json
+import logging
 import random
 import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
@@ -88,6 +89,7 @@ from .unattended import (
     titles_above,
 )
 
+logger = logging.getLogger(__name__)
 _POLL_SECONDS = 5
 _MAX_REQUESTS = 120
 MAX_COMPLETION_SCROLLS = 20
@@ -95,6 +97,7 @@ MAX_COMPLETION_SCROLLS = 20
 MAX_INTERRUPTED_FIELDS = 3
 HANDOFF_TIMEOUT_S = 600
 _LAST_READ_S = 10
+_LINK_ENDED_POLLS = 4  # reads of the page after a phone link has ended
 _UPLOAD_WAIT_S = 2.0
 _ADVANCE_WAIT_S = 10
 _ADVANCE_POLL_S = 0.1
@@ -1127,6 +1130,9 @@ class _Run:
     accept_terms: bool = False
     company: str = ""
     handoff_s: float | None = None
+    #: Makes the phone link of a wait (page, kind); None when the owner has it switched off.
+    open_phone: Callable[[Page, str], Awaitable[object | None]] | None = None
+    phone: object | None = None  # the link of the wait that is going on
 
     def allow_input(self, frame):
         self.note_arrival()
@@ -1856,6 +1862,8 @@ class _Run:
                      and not _matches(a, SUBMIT_PATTERN)), None)
 
     def filechooser(self, chooser):
+        if self.phone is not None:
+            return  # The owner acts from the phone page: JobPilot attaches nothing meanwhile.
         self.choosers.append(
             asyncio.create_task(self.answer_chooser(chooser, self.chooser_document))
         )
@@ -1970,9 +1978,56 @@ class _Run:
         with self.off_clock(), owner_answers(self.page):
             yield
 
+    @asynccontextmanager
+    async def phone_link(self, kind):
+        """A link for the owner's phone while this wait lasts; None when it is switched off.
+
+        From here to the owner's Done no model is asked, and JobPilot does nothing in the tab.
+        """
+        phone = None
+        if self.open_phone is not None:
+            try:
+                phone = await self.open_phone(self.page, kind)
+            except Exception as exc:  # noqa: BLE001 - the wait goes on without a link
+                logger.warning("No phone link for this wait: %s", type(exc).__name__)
+        self.phone = phone
+        try:
+            yield phone
+        finally:
+            self.phone = None
+            if phone is not None:
+                phone.end()
+
+    def owner_wait_s(self, phone):
+        """How long the owner has: with a phone link, as long as the link works.
+
+        A few pauses more, so that a page the owner changed without pressing Done is read once.
+        """
+        seconds = self.handoff_s or HANDOFF_TIMEOUT_S
+        if phone is None:
+            return seconds
+        return max(seconds, phone.seconds_left + _LINK_ENDED_POLLS * _POLL_SECONDS)
+
+    async def owner_pause(self, phone):
+        """One pause of a wait. True when the owner pressed Done on the phone page."""
+        if phone is None:
+            await asyncio.sleep(_POLL_SECONDS)
+            return False
+        if await phone.wait(_POLL_SECONDS):
+            return True
+        if self.page.is_closed():
+            raise HarnessBlocked("Application tab closed during owner hand-off")
+        return False
+
     async def handoff(self, kind, note=""):
+        async with self.phone_link("signin" if kind == "login_wall" else "captcha") as phone:
+            await self.owner_handoff(kind, note, phone)
+
+    async def owner_handoff(self, kind, note, phone):
         self.entered = None
-        baseline = self.handoff_key(await self.observation()) if self.chain else None
+        # With a phone link the end of the wait is read from the page, never asked of a model.
+        plain = self.chain or phone is not None
+        baseline = self.handoff_key(await self.observation()) if plain else None
         challenge = kind == "captcha" and await captcha_open(self.page)
         closed = 0
         host = self.account_flow.clean(site_host(self.account_flow.login_url or self.page.url))
@@ -1981,8 +2036,8 @@ class _Run:
             self.result.login_note = self.account_flow.clean(note)
         try:
             with self.owner_time():
-                async with asyncio.timeout(self.handoff_s or HANDOFF_TIMEOUT_S):
-                    if kind == "captcha" and not self.chain and await check_and_handle_captcha(
+                async with asyncio.timeout(self.owner_wait_s(phone)):
+                    if kind == "captcha" and not plain and await check_and_handle_captcha(
                         self.page, job_id=self.job_id, cancel_event=self.cancel_event
                     ):
                         return
@@ -1994,7 +2049,12 @@ class _Run:
                         )
                     while True:
                         self.check_limits()
-                        await asyncio.sleep(_POLL_SECONDS)
+                        if await self.owner_pause(phone):
+                            # Done: the loop reads the page again, as after any hand-over.
+                            self.result.login_host = self.result.login_note = ""
+                            return
+                        if phone is not None and phone.opened and phone.live:
+                            continue  # The owner is in the tab: nothing is read until Done.
                         if google_host(self.page.url):
                             continue
                         if (
@@ -2003,7 +2063,7 @@ class _Run:
                         ):
                             continue
                         snap = await self.observation()
-                        if self.chain:
+                        if plain:
                             if kind == "login_wall" and snap["private_boxes"]:
                                 continue
                             if await self.account_flow.detect(self.page) is not None:
@@ -2166,43 +2226,7 @@ class _Run:
                         raise HarnessBlocked("Application tab closed during owner advance")
                     return "unreadable"
 
-            try:
-                async with asyncio.timeout(self.handoff_s or HANDOFF_TIMEOUT_S) as timeout:
-                    watch, before = baseline or await self.page_baseline(action)
-                    initialized = True
-                    if not doubted:
-                        self.press = await self.before_press(before, watch[2])
-                    await self.watch_press(action)
-                    if self.notify is not None:
-                        label = self.account_flow.clean(action["label"])
-                        host = self.account_flow.clean(site_host(self.page.url))
-                        await self.notify(
-                            "advance",
-                            f'JobPilot pressed "{label}" on {host} and the page did not react. '
-                            "Look at the open tab before you press it again" if baseline else
-                            f'JobPilot pressed "{label}" on {host} and the step did not change. '
-                            "Look at the open tab before you press it again; JobPilot continues "
-                            "after it" if again else
-                            ("Answer the open questions, then press" if self.blocking else "Press")
-                            + f' "{label}" on {host} in the open tab; '
-                            'JobPilot continues after it',
-                        )
-                    while True:
-                        outcome = await poll()
-                        if outcome in {"confirmed", "changed"}:
-                            if outcome == "changed":
-                                self.paused_step = -1
-                                self.advance_pause = True
-                                self.pass_step()
-                                for question in self.blocking:
-                                    question["settled"] = True
-                            return outcome
-                        await asyncio.sleep(_POLL_SECONDS)
-            except TimeoutError:
-                if not timeout.expired():
-                    raise
-                if not initialized:
-                    return "unreadable"
+            async def last_read():
                 try:
                     async with asyncio.timeout(_LAST_READ_S):
                         outcome = await poll()
@@ -2221,6 +2245,56 @@ class _Run:
                         return outcome
                 except TimeoutError:
                     return "unreadable"
+
+            try:
+                async with asyncio.timeout(self.handoff_s or HANDOFF_TIMEOUT_S) as timeout:
+                    watch, before = baseline or await self.page_baseline(action)
+                    initialized = True
+                    if not doubted:
+                        self.press = await self.before_press(before, watch[2])
+                    await self.watch_press(action)
+                    async with self.phone_link("press") as phone:
+                        if phone is not None:
+                            timeout.reschedule(
+                                asyncio.get_running_loop().time() + self.owner_wait_s(phone))
+                        if self.notify is not None:
+                            label = self.account_flow.clean(action["label"])
+                            host = self.account_flow.clean(site_host(self.page.url))
+                            await self.notify(
+                                "advance",
+                                f'JobPilot pressed "{label}" on {host} and the page did not '
+                                "react. Look at the open tab before you press it again"
+                                if baseline else
+                                f'JobPilot pressed "{label}" on {host} and the step did not '
+                                "change. Look at the open tab before you press it again; "
+                                "JobPilot continues after it" if again else
+                                ("Answer the open questions, then press" if self.blocking
+                                 else "Press")
+                                + f' "{label}" on {host} in the open tab; '
+                                'JobPilot continues after it',
+                            )
+                        done = False
+                        while True:
+                            # While the owner is in the tab from the phone, nothing is read.
+                            if done or phone is None or not (phone.opened and phone.live):
+                                outcome = await poll()
+                                if outcome in {"confirmed", "changed"}:
+                                    if outcome == "changed":
+                                        self.paused_step = -1
+                                        self.advance_pause = True
+                                        self.pass_step()
+                                        for question in self.blocking:
+                                            question["settled"] = True
+                                    return outcome
+                                if done:  # Done, and the step is the same: as at the limit.
+                                    return await last_read()
+                            done = await self.owner_pause(phone)
+            except TimeoutError:
+                if not timeout.expired():
+                    raise
+                if not initialized:
+                    return "unreadable"
+                return await last_read()
 
     async def watch_press(self, action):
         """Note a press of this button (or a form sent), for a page that shows no reaction."""
@@ -3208,6 +3282,7 @@ async def run_harness(
     accept_terms: bool = False,
     company: str = "",
     handoff_s: float | None = None,
+    open_phone: Callable[[Page, str], Awaitable[object | None]] | None = None,
 ) -> HarnessResult:
     """Consume and close the decision client; leave the caller's page and context open.
 
@@ -3239,6 +3314,7 @@ async def run_harness(
         accept_terms=accept_terms,
         company=company,
         handoff_s=handoff_s,
+        open_phone=open_phone,
     )
     tasks = []
 

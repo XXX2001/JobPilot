@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from backend.api.answers import PrivateValidationRoute
 from backend.api.deps import DBSession
-from backend.applier import prepare
+from backend.applier import handover, prepare
 from backend.defaults import MAX_LEN_APPLY_URL
 from backend.models import Application, Job, JobMatch, OpenQuestion, PrepareRequest
 
@@ -44,6 +44,13 @@ class AnswerOut(BaseModel):
     written: bool  # a text by the model, not one of the owner's facts
 
 
+class HandoverOut(BaseModel):
+    """The form waits for the owner now and a phone link exists. The link itself is not here."""
+
+    kind: Literal["captcha", "signin", "press"]
+    expires_at: datetime
+
+
 class RequestOut(BaseModel):
     id: int
     job_match_id: int
@@ -55,6 +62,7 @@ class RequestOut(BaseModel):
     status: Literal["queued", "filling", "ready", "needs_owner", "failed", "closed"]
     #: What the owner does first in the tab, when the form stopped at one of these.
     waiting_for: Literal["signin", "captcha"] | None
+    handover: HandoverOut | None = None
     reason: str | None
     model: str | None
     steps: int
@@ -94,6 +102,11 @@ class CheckOut(QueueOut):
     checked: list[CheckedOut]
 
 
+def _handover(request_id: int) -> HandoverOut | None:
+    found = handover.of_request(request_id)
+    return found and HandoverOut(kind=found.kind, expires_at=found.expires_at)  # type: ignore[arg-type]
+
+
 async def _output(db, *conditions) -> list[RequestOut]:
     rows = (await db.execute(
         select(PrepareRequest, Job.id, Job.title, Job.company, Application.status,
@@ -131,6 +144,7 @@ async def _output(db, *conditions) -> list[RequestOut]:
             application_status=application_status,
             accepted_terms=accepted_terms or [],
             waiting_for=prepare.waiting_for(row),
+            handover=_handover(row.id),
             questions=[] if row.status in ("queued", "closed")
             else questions.get(row.job_match_id, []),
             answers=[

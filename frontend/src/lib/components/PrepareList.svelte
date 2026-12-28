@@ -12,6 +12,7 @@
 	import { apiFetch } from '$lib/api';
 	import LinkPrompt from './LinkPrompt.svelte';
 	import OpenQuestions, { type Drafts } from './OpenQuestions.svelte';
+	import PhoneLink from './PhoneLink.svelte';
 	import SentButtons from './SentButtons.svelte';
 	import type { PrepareCheck, PreparePause, PrepareQueue, PrepareRequest, SignedInSites } from '$lib/types/assist';
 	import { errorText } from '$lib/utils/formModel';
@@ -430,7 +431,9 @@
 			{#each groups.working as row (row.id)}
 				<li class="px-4 py-2">
 					<div class="flex items-center gap-3">
-						{#if row.status === 'filling'}
+						{#if row.handover}
+							<span class="h-3.5 w-3.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true"></span>
+						{:else if row.status === 'filling'}
 							<Loader2 size={14} class="text-primary shrink-0 animate-spin" aria-hidden="true" />
 						{:else}
 							<span class="border-border h-3.5 w-3.5 shrink-0 rounded-full border" aria-hidden="true"
@@ -439,7 +442,7 @@
 						<p class="min-w-0 flex-1 text-xs">
 							<span class="block break-words font-medium">{row.title}</span>
 							<span class="text-muted-foreground block break-words">
-								{row.company} · {row.status === 'filling' ? 'filling now' : 'waits for its turn'}{row.auto_picked ? ' · picked by JobPilot' : ''}
+								{row.company} · {row.handover ? 'waits for you' : row.status === 'filling' ? 'filling now' : 'waits for its turn'}{row.auto_picked ? ' · picked by JobPilot' : ''}
 							</span>
 						</p>
 						<button
@@ -452,6 +455,7 @@
 							{row.status === 'filling' ? 'Stop' : 'Remove'}
 						</button>
 					</div>
+					{#if row.handover}<PhoneLink requestId={row.id} handover={row.handover} />{/if}
 					{@render error(row.id)}
 				</li>
 			{/each}

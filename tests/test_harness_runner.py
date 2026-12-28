@@ -1826,3 +1826,36 @@ async def test_leftover_field_after_the_owners_press_needs_verification(monkeypa
     outcome = await runner.harness_apply(mode='assisted', apply_url=URL, job_id=None,
                                          applicant=applicant(), cv_pdf=None, letter_pdf=None)
     assert outcome.status == 'needs_verification' and not tab.page.is_closed()
+
+
+async def test_the_phone_link_goes_to_the_alert_and_to_no_screen_event(monkeypatch, tab):
+    from backend.api.ws import manager
+    from backend.applier import handover
+    from backend.browser import choices
+    from backend.monitor.notify import notify_text
+
+    choices.remember_phone_handover(True, "")
+    monkeypatch.setattr(settings, "NTFY_URL", "https://ntfy.invalid/topic")
+    links = []
+
+    async def harness(page, **kwargs):
+        phone = await kwargs["open_phone"](page, "captcha")
+        links.append(phone.link)
+        await kwargs["notify"]("captcha", "Captcha on jobs.example.com")
+        phone.end()
+        await kwargs["notify"]("captcha", "Captcha on jobs.example.com")
+        return ready()
+
+    monkeypatch.setattr(runner, "run_harness", harness)
+    try:
+        await apply(tab)
+    finally:
+        handover.end_all()
+        choices.remember_phone_handover(False, "")
+    token = links[0].split("#")[1]
+    with_link, without = notify_text.await_args_list
+    assert links[0] in with_link.args[1] and with_link.kwargs["click"] == links[0]
+    assert token not in str(without) and without.kwargs["click"] == ""
+    assert manager.broadcast.await_count == 2
+    for sent in manager.broadcast.await_args_list:
+        assert token not in sent.args[0].model_dump_json()

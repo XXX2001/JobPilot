@@ -75,12 +75,14 @@ async def notify_new_match(match: JobMatch, job: Job, source_name: str) -> None:
     _post_ntfy("A new job looks suitable. Open JobPilot to read it.", {"Title": "New match"})
 
 
-async def notify_text(title: str, body: str, *, wait: bool = False) -> bool:
+async def notify_text(title: str, body: str, *, wait: bool = False, click: str = "") -> bool:
     """A plain ntfy alert (e.g. a source was disabled).
 
     ``wait``: False when the alert could not be sent, for an alert that must be tried again.
+    ``click``: an address that a tap on the alert opens.
     """
+    headers = {"Title": title, "Click": click} if click else {"Title": title}
     if wait and settings.NTFY_URL:
-        return await _send_ntfy(settings.NTFY_URL, body, {"Title": title})
-    _post_ntfy(body, {"Title": title})
+        return await _send_ntfy(settings.NTFY_URL, body, headers)
+    _post_ntfy(body, headers)
     return True

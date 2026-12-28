@@ -5,6 +5,7 @@
 	import CriteriaTab from '$lib/components/settings/CriteriaTab.svelte';
 	import FormModelTab from '$lib/components/settings/FormModelTab.svelte';
 	import AutopilotTab from '$lib/components/settings/AutopilotTab.svelte';
+	import PhonePage from '$lib/components/settings/PhonePage.svelte';
 	import AnswersTab from '$lib/components/settings/AnswersTab.svelte';
 	import { page } from '$app/state';
 	import SessionSites from '$lib/components/settings/SessionSites.svelte';
@@ -97,7 +98,10 @@
 	<div hidden={activeTab !== 'search'}><SearchTab bind:error bind:successMsg /></div>
 	<div hidden={activeTab !== 'criteria'}><CriteriaTab /></div>
 	<div hidden={activeTab !== 'form-model'}><FormModelTab /></div>
-	<div hidden={activeTab !== 'autopilot'}><AutopilotTab /></div>
+	<div hidden={activeTab !== 'autopilot'}>
+		<AutopilotTab />
+		<PhonePage active={activeTab === 'autopilot'} />
+	</div>
 	<div hidden={activeTab !== 'answers'}><AnswersTab /></div>
 	<div hidden={activeTab !== 'sites'}>
 		<SitesTab bind:error refreshKey={sitesRefreshKey} />

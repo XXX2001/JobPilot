@@ -122,6 +122,23 @@ export interface PrepareAnswer {
 	/** A text by the model, not one of the owner's facts. */
 	written: boolean;
 }
+export type HandoverKind = 'captcha' | 'signin' | 'press';
+export interface PrepareHandover {
+	kind: HandoverKind;
+	/** Naive UTC. */
+	expires_at: string;
+}
+export interface PhoneLink extends PrepareHandover {
+	url: string;
+}
+export interface PhoneSetting {
+	on: boolean;
+	/** What the owner typed. Empty: links work on this computer only. */
+	address: string;
+	starts_with: string;
+	/** NTFY_URL is set: the link is also sent there. */
+	alerts: boolean;
+}
 export interface PrepareRequest {
 	id: number;
 	job_match_id: number;
@@ -133,6 +150,8 @@ export interface PrepareRequest {
 	host: string;
 	status: 'queued' | 'filling' | 'ready' | 'needs_owner' | 'failed' | 'closed';
 	waiting_for: 'signin' | 'captcha' | null;
+	/** The form waits for the owner now and a phone link exists. The link comes from `/api/handover/link`. */
+	handover?: PrepareHandover | null;
 	reason: string | null;
 	model: string | null;
 	steps: number;

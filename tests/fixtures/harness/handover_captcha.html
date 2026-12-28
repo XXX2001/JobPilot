@@ -1,0 +1,30 @@
+<!doctype html>
+<title>Application</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; }
+  label, .g-recaptcha { position: absolute; left: 40px; }
+</style>
+<form onsubmit="return false">
+  <label style="top: 30px">Full name <input id="name" value="Robin Example"></label>
+  <div class="g-recaptcha" style="top: 100px; width: 300px; height: 70px; border: 1px solid #888">
+    <input type="checkbox" id="box" aria-label="I am human"
+           style="position: absolute; left: 20px; top: 20px; width: 28px; height: 28px; margin: 0">
+  </div>
+  <textarea name="g-recaptcha-response" hidden></textarea>
+  <label style="top: 200px">Code <input id="code"></label>
+</form>
+<div style="height: 3000px"></div>
+<script>
+  // Everything that happens in this tab, and whether a person's device made it.
+  window.log = [];
+  for (const type of ['mousedown', 'mouseup', 'click', 'mousemove', 'keydown', 'keyup', 'input',
+                      'change', 'wheel', 'scroll', 'focusin', 'touchstart'])
+    addEventListener(type, (event) => log.push([type, event.isTrusted]), true);
+  // Every change that something makes to the page itself.
+  window.changes = 0;
+  new MutationObserver((records) => { changes += records.length; }).observe(document, {
+    attributes: true, childList: true, characterData: true, subtree: true });
+  box.addEventListener('change', () => {
+    document.querySelector('textarea').value = box.checked ? 'solved' : '';
+  });
+</script>

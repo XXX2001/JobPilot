@@ -12,6 +12,12 @@ pure-ASGI middleware guards every HTTP request and WebSocket handshake:
    scripts), must not come from an untrusted ``Origin``, and must not be marked
    ``Sec-Fetch-Site: cross-site``.
 
+3. **The phone page** (``/handover`` and its socket) is the one exception: it is
+   served only while the owner has it switched on, only to a loopback or
+   Tailscale-range peer, and only under a loopback Host or the Host of the
+   address the owner chose (``backend/applier/handover.py#refusal``). It needs no
+   cookie, and gives nothing without the link of a waiting tab.
+
 The browser obtains the cookie from ``GET /api/session`` (HttpOnly,
 SameSite=Strict, so a cross-site page can neither read it nor have it sent).
 The secret lives in ``<DATA_DIR>/.session_secret`` (0600) — never in a URL
@@ -34,6 +40,8 @@ SESSION_COOKIE = "jobpilot_session"
 SESSION_HEADER = b"x-jobpilot-session"
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+PHONE_PATH = "/handover"  # the page for the owner's phone
+PHONE_PATHS = frozenset({PHONE_PATH, PHONE_PATH + "/ws"})  # and its socket; nothing below
 
 
 def load_or_create_secret(data_dir: Path) -> str:
@@ -57,6 +65,23 @@ def _host_only(value: str) -> str:
     if value.startswith("["):  # [::1]:8000
         return value[1 : value.find("]")] if "]" in value else value
     return value.rsplit(":", 1)[0] if value.count(":") == 1 else value
+
+
+def _forwarded(headers) -> str:
+    """Every address that a proxy named as the asker, from every such header line."""
+    found = []
+    for name, value in headers:
+        name, text = name.lower(), value.decode("latin-1")
+        if name == b"x-forwarded-for":
+            found.append(text)
+        elif name == b"forwarded":
+            found += [
+                part.split("=", 1)[1].strip().strip('"') or "?"
+                for field in text.split(",")
+                for part in field.split(";")
+                if part.strip().lower().startswith("for=")
+            ]
+    return ",".join(found)
 
 
 def _cookie(header: str, name: str) -> str | None:
@@ -89,6 +114,21 @@ class AccessBoundary:
 
         def h(name: bytes) -> str:
             return headers.get(name, b"").decode("latin-1")
+
+        if path in PHONE_PATHS:
+            # The owner's phone has no session cookie: the link is its key (handover.claim).
+            from backend.applier import handover
+
+            reason = handover.refusal(
+                scope.get("client"),
+                _forwarded(scope.get("headers", [])),
+                _host_only(h(b"host")),
+                self.hosts,
+                (h(b"origin") or None) if kind == "websocket" else None,
+            )
+            if reason:
+                return await self._deny(kind, scope, send, 404, reason)
+            return await self.app(scope, receive, send)
 
         if _host_only(h(b"host")) not in self.hosts:
             return await self._deny(kind, scope, send, 403, "Host not allowed")

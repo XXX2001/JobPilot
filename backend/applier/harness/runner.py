@@ -18,6 +18,7 @@ from backend.applier import (
     answers,
     autopilot,
 )
+from backend.applier import handover
 from backend.applier.form_filler import (
     _MAX_REVIEW_ROUNDS,
     PlaywrightFormFiller,
@@ -1059,7 +1060,14 @@ async def _harness_apply(
                     "Could not broadcast harness hand-off: %s", account_flow.clean(str(exc))
                 )
             if settings.NTFY_URL:
-                await notify_text(*_ALERTS.get(kind, _ALERTS["captcha"]))
+                title, text = _ALERTS.get(kind, _ALERTS["captcha"])
+                phone = handover.of(page)
+                # The link goes to the owner's alert address only, never to a screen or a log.
+                await notify_text(
+                    title,
+                    f"{text} Or do it from your phone: {phone.link}" if phone else text,
+                    click=phone.link if phone else "",
+                )
 
         documents = {
             kind: path
@@ -1092,6 +1100,8 @@ async def _harness_apply(
             accept_terms=auto.accept_terms,
             company=company,
             handoff_s=UNATTENDED_WAIT_S if unattended else None,
+            open_phone=lambda tab, kind: handover.start(
+                tab, kind, request_id=(state or {}).get("wanted")),
         )
         if await dialog_left_open(page):
             keep_open = True

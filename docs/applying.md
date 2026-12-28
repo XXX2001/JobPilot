@@ -259,7 +259,7 @@ A closed tab proves nothing. After a restart in the middle of a form, the form i
 
 ### Alerts
 
-With `NTFY_URL` set, sign-ins, CAPTCHAs and a button you must press are announced at once. Once a day, between 8:00 and 21:00, one summary counts the waiting forms and questions. Alerts about jobs, forms and mail name no job, employer or site. The "Source disabled" alert contains the source's name, which for a company board names the company.
+With `NTFY_URL` set, sign-ins, CAPTCHAs and a button you must press are announced at once. With the phone page switched on, that alert carries a link that shows the waiting tab on your phone: see [From your phone](browser.md#from-your-phone). Once a day, between 8:00 and 21:00, one summary counts the waiting forms and questions. Alerts about jobs, forms and mail name no job, employer or site. The "Source disabled" alert contains the source's name, which for a company board names the company.
 
 ## Autopilot
 

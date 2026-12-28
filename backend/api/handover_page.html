@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>JobPilot: your turn</title>
+<style nonce="{{nonce}}">
+  :root { color-scheme: dark; --bg: #14161a; --bar: #1d2026; --line: #2e333c; --text: #e8eaee;
+          --soft: #9aa2af; --go: #2f9e63; --on: #3b82f6; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; background: var(--bg); color: var(--text);
+         font: 15px/1.35 system-ui, sans-serif; overscroll-behavior: none;
+         padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+                  env(safe-area-inset-left); }
+  header, footer { background: var(--bar); flex: none; }
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+           border-bottom: 1px solid var(--line); }
+  header p { margin: 0; flex: 1; min-width: 0; }
+  #what { font-weight: 600; display: block; }
+  #left { color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
+  main { flex: 1; min-height: 0; overflow: auto; position: relative; background: #0b0c0f; }
+  #tab { display: block; width: 100%; height: auto; user-select: none; -webkit-user-select: none;
+         -webkit-touch-callout: none; touch-action: none; }
+  main.view #tab { touch-action: pan-x pan-y; }
+  #note { margin: 0; padding: 18px 14px; color: var(--soft); text-align: center; }
+  footer { border-top: 1px solid var(--line); padding: 8px 10px; display: grid; gap: 8px; }
+  .row { display: flex; gap: 6px; align-items: center; }
+  button, input { font: inherit; color: inherit; min-height: 42px; border-radius: 8px;
+                  border: 1px solid var(--line); background: #262a32; padding: 0 12px; }
+  button { cursor: pointer; white-space: nowrap; }
+  button[aria-pressed="true"] { background: var(--on); border-color: var(--on); color: #fff; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--on); outline-offset: 1px; }
+  #done { background: var(--go); border-color: var(--go); color: #fff; font-weight: 600; }
+  #text { flex: 1; min-width: 0; background: #0f1115; }
+  .gap { flex: 1; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <p><span id="what">JobPilot</span><span id="left"></span></p>
+  <button id="done" type="button" hidden>Done</button>
+</header>
+<main id="stage">
+  <img id="tab" alt="The tab that waits for you" draggable="false" hidden>
+  <p id="note" role="status">Opening the tab…</p>
+</main>
+<footer id="tools" hidden>
+  <div class="row" role="group" aria-label="What your finger does">
+    <button type="button" data-mode="tap" aria-pressed="true">Tap and drag</button>
+    <button type="button" data-mode="scroll" aria-pressed="false">Scroll</button>
+    <button type="button" data-mode="view" aria-pressed="false">Move view</button>
+    <span class="gap"></span>
+    <button type="button" id="smaller" aria-label="Smaller picture">−</button>
+    <button type="button" id="larger" aria-label="Larger picture">+</button>
+  </div>
+  <form class="row" id="typing">
+    <input id="text" type="text" placeholder="Text for the field you tapped" aria-label="Text to type"
+           autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <button type="submit">Type</button>
+    <button type="button" data-key="Backspace" aria-label="Delete one letter">⌫</button>
+    <button type="button" data-key="Enter" aria-label="Enter key">↵</button>
+  </form>
+</footer>
+<script nonce="{{nonce}}">
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const tab = $('tab'), stage = $('stage'), note = $('note');
+  const KEYS = ['Enter', 'Backspace', 'Tab', 'Escape', 'Delete', 'ArrowLeft', 'ArrowUp',
+                'ArrowRight', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', ' '];
+  const WHAT = { captcha: 'CAPTCHA: solve it here', signin: 'Sign in here',
+                 press: 'Check the form and press its button' };
+  const END = {
+    done: 'Done. JobPilot goes on with the form. You can close this page.',
+    gone: 'This link does not work any more. JobPilot shows a new one when a form waits for you.',
+    moved: 'The tab is now shown on another page.',
+    lost: 'JobPilot does not answer. Check that this phone reaches your computer, then open the link again.'
+  };
+
+  // The secret part of the link leaves the address bar and the history at once.
+  let token = location.hash.slice(1);
+  try {
+    if (token) sessionStorage.setItem('handover', token);
+    else token = sessionStorage.getItem('handover') || '';
+  } catch { /* private mode: the link works until the page is reloaded */ }
+  if (location.hash) history.replaceState(null, '', location.pathname);
+  // A new link opened in this same page only changes the part after "#": start again with it.
+  addEventListener('hashchange', () => {
+    if (location.hash.length < 2) return;
+    try {
+      sessionStorage.setItem('handover', location.hash.slice(1));
+      history.replaceState(null, '', location.pathname);
+      location.reload();
+    } catch {
+      location.reload();
+    }
+  });
+
+  let socket = null, size = null, mode = 'tap', zoom = 1, shown = null, tries = 0;
+  let ended = false, left = 0, held = null, last = null;
+
+  function end(why) {
+    ended = true;
+    try { sessionStorage.removeItem('handover'); } catch { /* nothing kept */ }
+    token = '';
+    if (socket) socket.close();
+    tab.hidden = $('tools').hidden = $('done').hidden = true;
+    tab.removeAttribute('src');
+    if (shown) URL.revokeObjectURL(shown);
+    $('left').textContent = '';
+    note.textContent = END[why];
+    note.hidden = false;
+  }
+
+  function connect() {
+    if (!token) return end('gone');
+    const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    socket = new WebSocket(scheme + location.host + '/handover/ws');
+    socket.binaryType = 'blob';
+    socket.onopen = () => socket.send(JSON.stringify({ token }));
+    socket.onmessage = (message) => {
+      if (typeof message.data !== 'string') return picture(message.data);
+      const told = JSON.parse(message.data);
+      if (told.t === 'hello') {
+        tries = 0;
+        $('what').textContent = WHAT[told.kind] || 'Your turn';
+        $('done').hidden = false;
+      } else if (told.t === 'frame') {
+        size = { w: told.w, h: told.h };
+      } else if (told.t === 'stalled') {
+        note.textContent = 'The tab gives no picture. A dialog box may be open in the JobPilot Chrome.';
+        note.hidden = false;
+      }
+      if (typeof told.seconds === 'number') left = told.seconds;
+    };
+    socket.onclose = (closed) => {
+      if (ended) return;
+      if (closed.code === 4400) end('done');
+      else if (closed.code === 4401) end('gone');
+      else if (closed.code === 4402) end('moved');
+      else if (++tries > 5) end('lost');
+      else setTimeout(connect, 1500);
+    };
+  }
+
+  function picture(blob) {
+    const next = URL.createObjectURL(blob);
+    tab.src = next;
+    if (shown) URL.revokeObjectURL(shown);
+    shown = next;
+    tab.hidden = $('tools').hidden = false;
+    note.hidden = true;
+  }
+
+  const send = (event) => {
+    if (socket && socket.readyState === WebSocket.OPEN && size) socket.send(JSON.stringify(event));
+  };
+  const within = (value, most) => Math.min(Math.max(value, 0), most);
+  function point(event) {
+    const box = tab.getBoundingClientRect();
+    return { x: within((event.clientX - box.left) / box.width * size.w, size.w),
+             y: within((event.clientY - box.top) / box.height * size.h, size.h) };
+  }
+
+  // One event of yours is one event in the tab: a press, each move, a release.
+  tab.addEventListener('pointerdown', (event) => {
+    if (mode === 'view' || !size || held !== null || event.button !== 0) return;
+    event.preventDefault();
+    held = event.pointerId;
+    tab.setPointerCapture(held);
+    last = { x: event.clientX, y: event.clientY };
+    if (mode === 'tap') send({ t: 'down', ...point(event) });
+  });
+  tab.addEventListener('pointermove', (event) => {
+    if (mode === 'view' || !size) return;
+    if (held === null) {
+      if (mode === 'tap' && event.pointerType === 'mouse') send({ t: 'move', held: false, ...point(event) });
+      return;
+    }
+    if (event.pointerId !== held) return;
+    event.preventDefault();
+    if (mode === 'tap') return send({ t: 'move', held: true, ...point(event) });
+    const scale = size.w / tab.getBoundingClientRect().width;
+    send({ t: 'wheel', ...point(event), dx: (last.x - event.clientX) * scale,
+           dy: (last.y - event.clientY) * scale });
+    last = { x: event.clientX, y: event.clientY };
+  });
+  const lift = (event) => {
+    if (event.pointerId !== held) return;
+    held = null;
+    if (mode === 'tap' && size) send({ t: 'up', ...point(event) });
+  };
+  tab.addEventListener('pointerup', lift);
+  tab.addEventListener('pointercancel', lift);
+  tab.addEventListener('wheel', (event) => {
+    if (mode === 'view' || !size) return;
+    event.preventDefault();
+    send({ t: 'wheel', ...point(event), dx: event.deltaX, dy: event.deltaY });
+  }, { passive: false });
+  tab.addEventListener('contextmenu', (event) => event.preventDefault());
+
+  for (const button of document.querySelectorAll('[data-mode]')) {
+    button.addEventListener('click', () => {
+      mode = button.dataset.mode;
+      stage.classList.toggle('view', mode === 'view');
+      for (const other of document.querySelectorAll('[data-mode]')) {
+        other.setAttribute('aria-pressed', String(other === button));
+      }
+    });
+  }
+  const resize = (step) => {
+    zoom = Math.min(4, Math.max(1, zoom + step));
+    tab.style.width = zoom * 100 + '%';
+  };
+  $('smaller').addEventListener('click', () => resize(-0.5));
+  $('larger').addEventListener('click', () => resize(0.5));
+
+  const press = (key, shift) => {
+    send({ t: 'key', key, down: true, shift });
+    send({ t: 'key', key, down: false, shift });
+  };
+  $('typing').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const text = $('text').value;
+    if (text) send({ t: 'text', text });
+    $('text').value = '';
+  });
+  for (const button of document.querySelectorAll('[data-key]')) {
+    button.addEventListener('click', () => press(button.dataset.key, false));
+  }
+  // A real keyboard, when the page has one. Control, Alt and Meta are never passed on.
+  const typed = (event, down) => {
+    if (event.target.closest('input, button') || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (KEYS.includes(event.key)) {
+      event.preventDefault();
+      send({ t: 'key', key: event.key, down, shift: event.shiftKey });
+    } else if (down && event.key.length === 1) {
+      event.preventDefault();
+      send({ t: 'text', text: event.key });
+    }
+  };
+  document.addEventListener('keydown', (event) => typed(event, true));
+  document.addEventListener('keyup', (event) => typed(event, false));
+
+  $('done').addEventListener('click', () => {
+    if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ t: 'done' }));
+  });
+  setInterval(() => {
+    if (ended) return;
+    if (left > 0) left -= 1;
+    const minutes = Math.floor(left / 60), seconds = String(left % 60).padStart(2, '0');
+    $('left').textContent = left ? `The link works for ${minutes}:${seconds}` : '';
+  }, 1000);
+
+  connect();
+})();
+</script>
+</body>
+</html>

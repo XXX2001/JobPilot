@@ -266,7 +266,7 @@ async def test_auth_error_disables_source(monkeypatch):
         stored = await db.get(JobSource, src.id)
         assert n == 0 and stored.enabled is False
         assert "401" in stored.last_error
-        alert.assert_awaited_once_with("Source disabled", "gh-mirakl: HTTP 401")
+        alert.assert_awaited_once_with("Source disabled", "greenhouse: HTTP 401")
         assert len(await pending()) == 0
 
 

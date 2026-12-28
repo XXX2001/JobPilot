@@ -71,7 +71,7 @@ Job pages and mail are data written by strangers. `backend/security/sanitizer.py
 | Decision model (`DECISION_MODEL_URL`) | Form driver without a form model | Profile values, job details, page text and recent actions |
 | Writing model (Claude or Codex program, OpenAI-compatible or Anthropic API) | CV and letter generation, CV import, description enrichment, web page extraction, older fillers, free-text answers without a form model, shortlist when the form model is off | Job text and your CV or CV body; the import sends the text of your PDF; page extraction sends page content; fillers send form content and your details |
 | Browser-agent model (`BROWSER_LLM_*`) | Older browser-agent filler | Page content and your details |
-| ntfy (`NTFY_URL`) | Alerts | Short texts: new match, sign-in needed, CAPTCHA, your click needed, employer answered, waiting form counts, model outage, watchdog state, and "Source disabled" with the source name and the error detail |
+| ntfy (`NTFY_URL`) | Alerts | Short texts: new match, sign-in needed, CAPTCHA, your click needed, employer answered, waiting form counts, model outage, watchdog state, and "Source disabled" with the adapter name and the error detail |
 | Gmail API | Mailbox connected | Read-only access; JobPilot asks for headers and the snippet and classifies them locally (`backend/gmail/sync.py#GmailSyncWorker`) |
 | Gmail in the JobPilot Chrome | Account sign-up needs a code or link | JobPilot reads unread mail in your signed-in mailbox; a mail that it opens becomes read (`backend/applier/harness/mailbox.py#wait_for_verification`) |
 | Google sign-in | Employer site offers it | The account you are signed in with; JobPilot types nothing on Google pages |
@@ -120,10 +120,7 @@ Values: [config-vars.md](../reference/generated/config-vars.md).
 - The Chrome debug port has no authentication (see [browser-profile.md](browser-profile.md)).
 - There is no remote access with authentication. Do not publish the port.
 - The uvicorn access log is not disabled by the launcher, so request paths with their query, such as the Gmail sign-in callback, are probably written to the launcher log (inferred from uvicorn defaults, not tested).
-- A failed ntfy post is logged with the exception text, which for an HTTP error status includes the topic address (`backend/monitor/notify.py#_send_ntfy`).
-- The "Source disabled" alert contains the source name, which can name an employer, and the error detail.
 - The link check does not resolve host names, so a name that points to a private address, including `localhost`, passes.
-- The Gmail callback puts its `error` query value unescaped into the redirect address (`backend/api/gmail_auth.py#oauth_callback`).
 - Redaction of contact details from CV text is a best effort by patterns.
 - How a model provider stores or uses what it receives: not established.
 

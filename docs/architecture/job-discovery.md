@@ -107,7 +107,7 @@ Two readers fetch the text of a single posting.
 
 `backend/scraping/orchestrator.py#ScrapingOrchestrator.scrape_batch` runs three phases.
 
-1. **API sources** (Adzuna), in parallel. When no enabled source has type `api`, it still runs Adzuna once if there are keywords.
+1. **API sources** (Adzuna), in parallel. When no source has type `api`, it still runs Adzuna once if there are keywords. A switched-off `api` source stops Adzuna.
 2. **Browser sources**, one after another, one keyword at a time, with a pause of 1 to 3 seconds between sites. Tier 1 (`backend/scraping/scrapling_fetcher.py#ScraplingFetcher`) fetches the search page over plain HTTP and asks the writing model to extract jobs. Tier 2 (`backend/scraping/adaptive_scraper.py#AdaptiveScraper`) runs a browser agent when Tier 1 returns nothing or does not apply.
 3. **Custom sites** (`lab_url`), in parallel, with the browser agent.
 
@@ -145,7 +145,7 @@ In the batch search, a `backend/scraping/scrapling_fetcher.py#SiteBlocked` refus
 
 ### Alerts
 
-- **Source disabled:** `backend/monitor/notify.py#notify_text` posts the source name and error to ntfy, a push notification service, at `NTFY_URL`. Without the URL nothing is sent.
+- **Source disabled:** `backend/monitor/notify.py#notify_text` posts the adapter name and error (not the source name, which can name an employer) to ntfy, a push notification service, at `NTFY_URL`. Without the URL nothing is sent.
 - **New match:** not sent by the poll. The shortlist sends it after a model says "apply" (see [matching and shortlist](matching-and-shortlist.md)). `backend/monitor/notify.py#notify_new_match` sends a `new_match` WebSocket frame and a push that names no job, employer or link.
 - **Batch health:** `GET /api/queue/source-health` returns `healthy`, `degraded` (1 or 2 runs in a row without jobs or with an error) or `down` (3 or more). It is kept in memory (`backend/scraping/source_health.py#SourceHealthTracker`).
 
@@ -204,10 +204,8 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 - Sustained polling of the LinkedIn guest endpoint is not proven (`backend/scraping/sources/linkedin_guest.py`).
 - SmartRecruiters reads only the first page of 100.
 - The Lever and Ashby adapters use the board slug as the company name.
-- `backend/api/monitor.py#create_source` does not check the config keys an adapter needs. A missing key shows as a failed poll.
 - The LinkedIn daily count is in memory and resets on restart.
 - In the batch search, Tier 2 and most Tier 1 failures return an empty list, so health reports them as "empty", not "error".
-- Disabling every `api` source does not stop Adzuna: the default path runs when keywords exist.
 - How the adapters and site readers behave on the live sites today is not established here; the tests use fakes.
 
 ## Related

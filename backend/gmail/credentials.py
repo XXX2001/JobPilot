@@ -47,6 +47,7 @@ async def save_credential(
         return row
     existing.encrypted_refresh_token = encrypted
     existing.scopes = scope_str
+    existing.enabled = True  # a new grant revives a revoked connection
     return existing
 
 

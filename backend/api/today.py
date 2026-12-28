@@ -72,7 +72,7 @@ class NewMatchesSection(BaseModel):
 
 
 class BlockedAction(BaseModel):
-    kind: str           # "broken_session" | "pending_application" | "stale_manual"
+    kind: str           # "broken_session" | "pending_application"
     count: int
     label: str
     href: str           # frontend route to navigate to
@@ -220,33 +220,6 @@ async def get_today(db: DBSession) -> TodayOut:
                 count=pending_count,
                 label=f"{pending_count} application{'s' if pending_count != 1 else ''} awaiting submission",
                 href="/tracker",
-            )
-        )
-
-    # Signal 3: JobMatch with status='selected', >24 h old, no Application row
-    cutoff_24h = now - timedelta(hours=24)
-    stale_stmt = (
-        select(func.count(JobMatch.id))
-        .where(
-            JobMatch.status == "selected",
-            JobMatch.matched_at <= cutoff_24h,
-        )
-        .where(
-            ~(
-                select(Application.id)
-                .where(Application.job_match_id == JobMatch.id)
-                .exists()
-            )
-        )
-    )
-    stale_count: int = (await db.execute(stale_stmt)).scalar_one_or_none() or 0
-    if stale_count:
-        blocked.append(
-            BlockedAction(
-                kind="stale_manual",
-                count=stale_count,
-                label=f"{stale_count} selected job{'s' if stale_count != 1 else ''} waiting >24 h",
-                href="/queue",
             )
         )
 

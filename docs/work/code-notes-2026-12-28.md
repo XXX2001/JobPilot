@@ -37,40 +37,28 @@ While writing and verifying the pages under [architecture](../architecture/READM
 ## Discovery, matching and batch
 
 - frontend/src/lib/components/StatusBar.svelte reads scraping_progress, matching_progress, tailoring_progress and error.data.message; the backend never sends these shapes (known TODO in the file).
-- backend/api/queue.py#refresh_queue and BatchRunner.run_batch say a dry run makes no LLM calls. This is false: the scrape step calls the writing model (ScraplingFetcher._extract_jobs) and can run the browser-use agent.
-- backend/scraping/orchestrator.py#ScrapingOrchestrator.scrape_batch: disabling the Adzuna source does not stop Adzuna. With no enabled 'api' source and some keywords, the default Adzuna path runs anyway.
-- backend/scheduler/batch_runner.py#BatchRunner._run_batch_inner keeps jobs with score >= min_score and does not check passed_filters. With min_match_score 0, hard-filtered jobs (score 0) are stored. backend/monitor/store.py#match_new does check passed_filters.
-- BatchRunner._store_matches selects then inserts Job rows without on-conflict handling and without the monitor's write lock. A concurrent monitor insert of the same dedup_hash could fail the whole run (inferred).
-- BatchRunner._store_matches returns existing matches still 'new', so later runs generate their CVs again.
+  Needs: frontend/src/lib/components/StatusBar.svelte — read the messages the backend sends (`status`), or drop the unsent shapes.
 - The batch path and backend/api/jobs.py#search_jobs store no source_id. search_jobs is a third way jobs enter the database (no match is created), and no file in frontend/src calls it.
-- The monitor adapters put the slug into the URL unquoted (greenhouse, lever, ashby, smartrecruiters), while backend/scraping/details.py#fetch_detail quotes it. backend/api/monitor.py#create_source does not validate the config keys.
-- Stale comments: backend/api/queue.py#get_queue says a title-only score is 'a flat 70' (the constants are 50 and 40). The ScrapingOrchestrator module docstring says a 3-8 s delay; the code sleeps 1-3 s between sites and 1-2 s between keywords.
-- backend/llm/cv_modifier.py#CVModifier.modify_from_assessment ignores the additional applicant context that batch_runner passes; its prompt also has no untrusted-data wrapper.
-- backend/api/today.py counts JobMatch.status='selected', which nothing writes.
-- backend/monitor/notify.py _send_ntfy logs the exception text on failure. An httpx HTTPStatusError text includes the request URL, so the ntfy topic reaches the log. scripts/launcher/check_alive.py send logs only the type name.
-- backend/monitor/poller.py sends the ntfy alert 'Source disabled' with '<source name>: <detail>'. A source name can name an employer, contrary to the 'names no job or employer' rule stated elsewhere.
-- Code: the docstrings of backend/api/queue.py#refresh_queue and backend/scheduler/batch_runner.py#BatchRunner.run_batch say a dry run makes no LLM calls, but the scrape step calls the writing model (ScraplingFetcher._extract_jobs).
+  Rejected: `source_id` with `external_id` is the monitor's identity for a posting; setting it from the batch would change how the monitor refreshes and closes rows. Removing the unused search route changes the API.
 
 ## Documents, models and Gmail
 
 - backend/api/ws.py#broadcast_gmail_message_received never sets linked_application_id, so the toast in stores/websocket.ts always links to /inbox.
+  Rejected: only the owner links mail, so a message that has just arrived has no linked application.
 - frontend/src/lib/api/gmail.ts read helpers use plain fetch without VITE_API_BASE_URL; GmailConnectCard.svelte navigates to a relative /api/gmail/oauth/start.
+  Needs: frontend/src/lib/api/gmail.ts and GmailConnectCard.svelte — use the API base URL.
 - backend/main.py#lifespan: any failure in the scheduler block removes all periodic jobs with only a warning, and the message names only the Gmail scheduler.
-- backend/api/settings.py#upload_cv: uploading a .cls file alone sets base_cv_path to the class file.
-- backend/latex/pipeline.py: the compile is outside the fallback, so an accepted edit that breaks LaTeX fails the generation instead of using the base CV.
-- The CV edit gate does not check the section label or the facts; 'never touch Experience' exists only in the prompt, although docs/custom-templates.md presents it as a guarantee.
+  Needs: backend/main.py — isolate each periodic job and name the failed one in the warning.
 - The only code found that creates a cover letter is POST /api/documents/{match_id}/letter/regenerate, and the Letters page only lists matches that already have a letter, so a first letter seems unreachable from the UI.
-- application_correspondence has no unique constraint (model or migrations found), so the 409 'link already exists' in backend/api/correspondence.py cannot fire for duplicates; unlink does not reset last_correspondence_at.
-- A revoked Gmail token only logs poll failures; the status route still says connected. Disconnect keeps the stored messages.
-- backend/applier/__init__.py says no writer persists interview/offer/rejected, but the application update route accepts them; update routes for matches and applications accept any transition.
-- docs/documents.md, docs/gmail.md and docs/llm-providers.md carry line-number references that no longer match the code (for example main.py and config.py lines).
-- backend/api/gmail_auth.py oauth_callback puts the 'error' query value unescaped into the redirect URL, before any state check.
-- docs/applying.md contradicts the code: it says a failed outcome is stored as Application.status 'failed'. The engine releases the reservation and stores 'cancelled' (ApplicationRecorder.release_reserved_slot); the reason is not kept on the application.
+  Needs: frontend (queue or job page) — a button that calls the letter route for a match without a letter.
+- A revoked token is now shown as not connected. Disconnect keeps the stored messages.
+  Rejected: the stored messages carry the owner's links to applications; deleting them on disconnect destroys history.
+- The update routes for matches and applications accept any transition.
+  Rejected: they are how the owner corrects a wrong status.
 - With the older decision-model client (no form model), a model judgement 'application_received' with probability >= 0.8 also marks an application confirmed (runner._submit), which is weaker than the rule that only destination phrases confirm.
+  Needs: backend/applier/harness/runner.py — return needs_verification for a model judgement alone.
 - Code (latent): deleting a match or job that has an auto or assisted application would be refused by the applications check constraint. No code that deletes jobs or matches was found.
-- Code: marking an application 'applied' through the update route leaves the match status unchanged.
-- Code: backend/api/correspondence.py#link answers 409 'link already exists', but no unique constraint on the link was found, so that branch probably cannot fire.
-- Code behaviour: the Gmail OAuth callback puts the unescaped error value into the redirect address (api/gmail_auth.py#oauth_callback); already listed in security.md.
+  Rejected: no code deletes jobs or matches.
 
 ## API, frontend and WebSocket
 

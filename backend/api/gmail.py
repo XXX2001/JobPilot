@@ -34,7 +34,7 @@ async def status(db: DBSession) -> GmailStatusOut:
         select(func.count(GmailMessage.id)).where(GmailMessage.account_email == cred.email_address)
     )).scalar_one()
     return GmailStatusOut(
-        connected=True,
+        connected=cred.enabled,  # False once Google has refused the token
         email_address=cred.email_address,
         last_synced_at=cred.last_synced_at.isoformat() if cred.last_synced_at else None,
         history_id=cred.history_id,

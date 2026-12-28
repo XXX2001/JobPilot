@@ -145,10 +145,12 @@ def test_cv_modifier_from_assessment_prompt_has_invariant_prefix() -> None:
     covered_a = "- Salesforce\n- Tableau"
     covered_b = "- Excel\n- VBA"
     p_a = CV_MODIFIER_FROM_ASSESSMENT.format(
-        gaps_section=gaps_a, covered_section=covered_a, cv_tex=SAMPLE_CV
+        gaps_section=gaps_a, covered_section=covered_a, cv_tex=SAMPLE_CV,
+        additional_context="None provided.",
     )
     p_b = CV_MODIFIER_FROM_ASSESSMENT.format(
-        gaps_section=gaps_b, covered_section=covered_b, cv_tex=SAMPLE_CV
+        gaps_section=gaps_b, covered_section=covered_b, cv_tex=SAMPLE_CV,
+        additional_context="None provided.",
     )
     shared = _shared_prefix_len(p_a, p_b)
     assert shared >= MIN_SHARED_PREFIX_CHARS, (

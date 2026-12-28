@@ -106,7 +106,7 @@ async def get_queue(db: DBSession):
         select(JobMatch, Job)
         .join(Job, Job.id == JobMatch.job_id)
         .where(JobMatch.status == "new")
-        # A title-only score (a flat 70 for a keyword) says less than a scored posting.
+        # A title-only score (a flat 50 or 40) says less than a scored posting.
         .order_by(JobMatch.batch_date.desc(), JobMatch.provisional, JobMatch.score.desc())
     )
     result = await db.execute(stmt)
@@ -163,7 +163,8 @@ async def refresh_queue(
 
     ``dry_run=true``: runs the scrape + match/rank steps INLINE (no background
     task) and returns ``{"status": "preview", "matches": [...], "total": N}``.
-    A dry-run writes NOTHING to the DB and makes no LLM calls.
+    A dry-run writes NOTHING to the DB and tailors no CV. The search itself can still call
+    the writing model and run the browser agent.
     """
     import asyncio
 

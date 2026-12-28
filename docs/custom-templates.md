@@ -35,7 +35,7 @@ When AI tailoring is enabled, JobPilot:
 
 ### What the AI Will NOT Touch
 
-- Experience section (job titles, dates, bullet points)
+- Experience section (job titles, dates, bullet points). Experience, Education, Formation and Certifications are recognised by their heading (`section`, `cvsection`, `rSection`) and edits there are refused
 - Education section (degrees, institutions, dates)
 - Certifications and their dates
 - Company names, grades, GPAs

@@ -28,7 +28,7 @@ It is not the only mail reading in JobPilot. The form driver reads verification 
 
 ### Connect
 
-`backend/api/gmail_auth.py#oauth_start` sends the browser to Google. The `state` value is signed with `CREDENTIAL_KEY` and lives ten minutes (`backend/api/gmail_auth.py#_sign_state`). `backend/api/gmail_auth.py#oauth_callback` checks it, exchanges the code, reads the address and saves the refresh token, encrypted (`backend/gmail/credentials.py#save_credential`). Disconnect revokes the token at Google, without failing if that call fails, and deletes the credential row (`backend/api/gmail_auth.py#disconnect`).
+`backend/api/gmail_auth.py#oauth_start` sends the browser to Google. The `state` value is signed with `CREDENTIAL_KEY` and lives ten minutes (`backend/api/gmail_auth.py#_sign_state`). `backend/api/gmail_auth.py#oauth_callback` checks it first, also when Google reports a refusal (the error is sent on URL-encoded to the settings page), then exchanges the code, reads the address and saves the refresh token, encrypted (`backend/gmail/credentials.py#save_credential`). Disconnect revokes the token at Google, without failing if that call fails, and deletes the credential row (`backend/api/gmail_auth.py#disconnect`).
 
 ### Sync
 
@@ -41,6 +41,8 @@ A scheduler job runs `backend/main.py#_run_gmail_poll` for each enabled account.
 5. Sent, draft, spam, trash and non-personal category mail is dropped (`backend/gmail/sync.py#GmailSyncWorker._persist_one`).
 6. The row is classified and saved. A WebSocket event tells the open pages.
 7. If any download failed, the history id stays, so the next pass tries again.
+
+When Google answers the token refresh with `invalid_grant` (revoked or expired), the credential is disabled: polling stops and the status route says not connected until a new consent (`backend/gmail/auth.py#GmailTokenManager`).
 
 ### Classification
 
@@ -60,7 +62,7 @@ At most one alert per pass.
 
 ### Linking
 
-The Inbox page lists messages that are not linked and not `noise`, at most 200 (`backend/api/correspondence.py#list_unlinked`). Linking adds a row and sets the application's last correspondence time to the time of linking, not of the mail (`backend/api/correspondence.py#link`). The follow-up scan counts its days from the later of that time and the application time ([data-model.md](data-model.md)).
+The Inbox page lists messages that are not linked and not `noise`, at most 200 (`backend/api/correspondence.py#list_unlinked`). Linking the same message twice is refused. Linking adds a row and sets the application's last correspondence time to the time of linking, not of the mail (`backend/api/correspondence.py#link`). The follow-up scan counts its days from the later of that time and the application time ([data-model.md](data-model.md)). Removing a link sets that time back to the newest remaining link, or empty.
 
 ## Interfaces
 
@@ -100,12 +102,9 @@ Values and defaults: [config-vars.md](../reference/generated/config-vars.md). Go
 
 - Status and manual sync use the first account only.
 - Patterns miss wording they do not know, and French and English only are covered. English interview and offer patterns do not require evidence of an application, so the category label can be wrong. Alerts do require it.
-- A revoked or expired token makes each poll fail in the log; the account stays shown as connected.
+- The links table has no unique constraint; the route checks for a duplicate before it adds one.
 - Disconnecting keeps the stored message rows.
 - The manual sync and the poll use separate worker objects, so their per-account lock does not cover each other. The unique message id prevents duplicate rows.
-- The links table has no unique constraint, so the same link can be stored twice.
-- Removing a link does not reset the application's last correspondence time.
-- A consent refused at Google returns no code, while the callback requires one, so the error redirect is probably not reached (not tried).
 - Behaviour against the live Gmail API is not established here.
 
 ## Related

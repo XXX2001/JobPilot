@@ -450,3 +450,32 @@ def test_analytics_zero_sent_with_unsent_attempts(test_app):
     assert summary["response_rate"] == 0.0
     assert summary["total_apps"] == summary["apps_this_week"] == 0
     assert all(day["count"] == 0 for day in test_app.get("/api/analytics/trends").json()["trends"])
+
+
+def test_marking_an_application_applied_marks_its_match(test_app: TestClient):
+    import asyncio
+
+    from backend.database import AsyncSessionLocal
+    from backend.models.job import JobMatch
+    from tests.factories import make_job, make_job_match
+
+    async def _seed() -> int:
+        async with AsyncSessionLocal() as session:
+            job = make_job(unique=True)
+            session.add(job)
+            await session.flush()
+            match = make_job_match(job_id=job.id)
+            session.add(match)
+            await session.commit()
+            return match.id
+
+    async def _status(match_id: int) -> str:
+        async with AsyncSessionLocal() as session:
+            return (await session.get(JobMatch, match_id)).status
+
+    match_id = asyncio.run(_seed())
+    app_id = test_app.post(
+        "/api/applications", json={"job_match_id": match_id, "status": "pending"}
+    ).json()["id"]
+    assert test_app.patch(f"/api/applications/{app_id}", json={"status": "applied"}).status_code == 200
+    assert asyncio.run(_status(match_id)) == "applied"

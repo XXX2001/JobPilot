@@ -72,7 +72,7 @@ stateDiagram-v2
   applying --> new : owner says not sent
 ```
 
-`rejected` is set only through the status route (`backend/api/queue.py#update_match_status`), which also accepts the other values from any state. `selected` is allowed by the constraint and read by `backend/api/today.py`; no writer was found.
+`rejected` is set only through the status route (`backend/api/queue.py#update_match_status`), which also accepts the other values from any state. `selected` is allowed by the constraint; no code writes or reads it.
 
 A match is created by `backend/monitor/store.py#match_new` or `backend/scheduler/batch_runner.py`. The batch reuses a job's existing match and does not queue a job that was applied, skipped, rejected or is being applied to.
 
@@ -178,9 +178,8 @@ Values and defaults: [config-vars.md](../reference/generated/config-vars.md).
 
 ## Known limits
 
-- `selected` has no writer, so the Today page signal that reads it cannot fire from current code.
 - The document columns for the model prompt and answer are not written by any code found. The browser sessions table has no reader or writer found outside the model.
-- Status changes by the update routes are not checked against the previous status. Changing an application there does not change the match status.
+- Status changes by the update routes are not checked against the previous status. Marking an application `applied` there also marks its match; other status changes do not change the match.
 - No code found deletes old jobs or matches.
 
 ## Related

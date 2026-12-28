@@ -190,3 +190,46 @@ async def test_generate_base_cv(tmp_path):
     assert result.diff == []
     assert (out_dir / "cv.tex").exists()
     compiler.compile.assert_awaited_once()
+
+
+async def test_edit_that_breaks_the_compile_falls_back_to_the_base_cv(tmp_path):
+    from backend.latex.applicator import CVApplicator
+    from backend.latex.compiler import LaTeXCompilationError
+
+    base = tmp_path / "base.tex"
+    base.write_text("\\begin{document}\nold words\n\\end{document}\n", encoding="utf-8")
+
+    async def compile(tex_path, output_dir):
+        if "new words" in tex_path.read_text(encoding="utf-8"):
+            raise LaTeXCompilationError("boom")
+        return output_dir / "cv.pdf"
+
+    modifier = MagicMock()
+    modifier.modify = AsyncMock(return_value=CVModifierOutput(
+        replacements=[_make_replacement("old words", "new words")]
+    ))
+    analyzer = MagicMock()
+    analyzer.analyze = AsyncMock(return_value=_make_context())
+    pipeline = CVPipeline(
+        compiler=MagicMock(compile=compile), job_analyzer=analyzer,
+        cv_modifier=modifier, cv_applicator=CVApplicator(),
+    )
+    result = await pipeline.generate_tailored_cv(base, _make_job(), tmp_path / "out")
+
+    assert result.cv_tailored is False and result.diff == []
+    assert result.tex_path.read_text(encoding="utf-8") == base.read_text(encoding="utf-8")
+
+
+async def test_assessment_path_hands_the_context_to_the_modifier(tmp_path):
+    base = tmp_path / "base.tex"
+    base.write_text("\\begin{document}x\\end{document}", encoding="utf-8")
+    modifier = MagicMock()
+    modifier.modify_from_assessment = AsyncMock(return_value=CVModifierOutput(replacements=[]))
+    pipeline = CVPipeline(
+        compiler=MagicMock(compile=AsyncMock(return_value=tmp_path / "cv.pdf")),
+        cv_modifier=modifier, cv_applicator=MagicMock(apply=lambda tex, _: (tex, [])),
+    )
+    await pipeline.generate_tailored_cv(
+        base, _make_job(), tmp_path / "out", additional_context="ctx", fit_assessment=MagicMock()
+    )
+    assert modifier.modify_from_assessment.await_args.kwargs["additional_context"] == "ctx"

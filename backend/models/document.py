@@ -1,3 +1,5 @@
+"""Table for tailored documents."""
+
 from __future__ import annotations
 
 from datetime import datetime

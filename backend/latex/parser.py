@@ -1,3 +1,5 @@
+"""Finds the editable sections of a LaTeX document."""
+
 from __future__ import annotations
 
 import logging

@@ -1,3 +1,5 @@
+"""Copies new Gmail messages into the database."""
+
 from __future__ import annotations
 
 import asyncio
@@ -77,16 +79,19 @@ def _parse_date(value: Optional[str], fallback_ms: Optional[str]) -> datetime:
     return naive_utc_now()
 
 
+# Shared by every worker: the poll and "sync now" each build their own.
+_account_locks: dict[str, asyncio.Lock] = {}
+
+
 class GmailSyncWorker:
     """One worker per process — `sync_now(email)` is idempotent and re-entrant-safe per account."""
 
     def __init__(self, token_manager: GmailTokenManager) -> None:
         self._tokens = token_manager
-        self._locks: dict[str, asyncio.Lock] = {}
         self._semaphore = asyncio.Semaphore(_CONCURRENCY)
 
     def _lock_for(self, email: str) -> asyncio.Lock:
-        return self._locks.setdefault(email, asyncio.Lock())
+        return _account_locks.setdefault(email, asyncio.Lock())
 
     async def sync_now(self, email: str) -> int:
         """Return the number of NEW rows inserted (after dedup)."""

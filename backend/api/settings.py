@@ -1,3 +1,5 @@
+"""Routes for the profile, search settings and job sources."""
+
 from __future__ import annotations
 
 import asyncio

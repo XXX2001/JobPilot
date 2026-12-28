@@ -1,3 +1,5 @@
+"""Routes for tailored CVs, letters and CV templates."""
+
 from __future__ import annotations
 # pyright: reportInvalidTypeForm=false
 

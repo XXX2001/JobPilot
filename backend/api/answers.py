@@ -1,3 +1,5 @@
+"""Routes for stored answers and open form questions."""
+
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Response

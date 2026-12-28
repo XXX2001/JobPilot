@@ -1,3 +1,5 @@
+"""Tables for the Gmail account, messages and links."""
+
 from __future__ import annotations
 
 from datetime import datetime

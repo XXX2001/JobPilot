@@ -1,3 +1,5 @@
+"""Tables for job sources, jobs and matches."""
+
 from __future__ import annotations
 
 from datetime import date, datetime

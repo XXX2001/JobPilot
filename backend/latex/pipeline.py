@@ -1,3 +1,5 @@
+"""Builds the CV and letter for one job."""
+
 from __future__ import annotations
 
 import logging

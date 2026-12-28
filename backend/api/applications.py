@@ -1,3 +1,5 @@
+"""Routes for applications, their events and the apply actions."""
+
 from __future__ import annotations
 
 import logging

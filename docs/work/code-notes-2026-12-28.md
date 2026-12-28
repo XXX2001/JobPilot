@@ -6,12 +6,6 @@ While writing and verifying the pages under [architecture](../architecture/READM
 
 ## Sending, autopilot and the apply engine
 
-- Declared in WSMessage but never sent by backend/: scraping_status, matching_status, tailoring_status, apply_result, login_confirmed, error. So frontend/src/lib/stores/dailyLimit.ts never refreshes on apply_result and only the 60 s poll works.
-  Needs: backend/api/ws_models.py, backend/api/ws.py, frontend/src/lib/stores/dailyLimit.ts — send apply_result after a recorded attempt, or drop the unused frames.
-- Batch matches never set ALERT_PENDING, so they never alert. The shortlist is scheduled only with MONITOR_ENABLED, so with the monitor off batch matches get no verdict and autopilot has nothing to pick.
-  Needs: backend/scheduler/ (batch runner and shortlist scheduling) — set the alert state for batch matches and schedule the shortlist without the monitor.
-- Adaptive scraper and most Tier 1 failures return [] instead of raising, so source health shows 'empty' rather than 'error'.
-  Needs: backend/scraping/ — raise on a failed source so that source health shows an error.
 - auto_apply.py and assisted_apply.py start the browser-use agent with disable_security=True, and build_browser adds --no-sandbox with chromium_sandbox=False.
   Open: valid for the older browser-agent path. No test here runs that agent, so the flags are not changed blind; `--no-sandbox` is also what lets it start in a container. Listed under Known limits in docs/architecture/apply-engine.md.
 - Two different daily counts: prepare._used_today counts waiting filled forms and owner-confirmed sends; DailyLimitGuard.used_today counts only reservations, so a form the owner sends himself never counts against the guard.
@@ -26,8 +20,6 @@ While writing and verifying the pages under [architecture](../architecture/READM
   Rejected: this path runs only without a form model, fills and stops. The owner reads the page and sends, so a CAPTCHA or an unanswered question is in front of him.
 - state.py CAPTCHA_CHECK, FILLING, AWAITING_CONFIRM and SUBMITTING are pass-through states; all work happens in RECORDING's on_enter.
   Rejected: cosmetic. The states are logged steps and docs/applying.md says so.
-- Test: tests/test_batch_runner.py#test_batch_stops_cv_generation_at_daily_limit generates no CV (base_cv_path None), so it does not test the daily limit.
-  Needs: tests/test_batch_runner.py — give the test a base CV so that a CV would be generated without the limit.
 - Code behaviour: manual mode opens blocked sites in the default browser (manual_apply.py).
   Rejected: manual mode automates nothing. It opens the link for the owner in his own browser, which is what a blocked site allows.
 
@@ -37,8 +29,6 @@ While writing and verifying the pages under [architecture](../architecture/READM
   Rejected: the site does not say whether a first Google sign-in made the account or found it. Counting it keeps the limit on the safe side.
 - backend/applier/harness/send_guard.py holds only step evidence; the click guard itself is _Run.click_stop in agent.py.
   Rejected: a naming remark. A rename touches every import and test for no change in behaviour; the form driver page says where the click guard is.
-- backend/api/gmail.py#sync_now and backend/main.py#_run_gmail_poll each build a new GmailSyncWorker, so the per-account lock does not serialise them.
-  Needs: backend/api/gmail.py, backend/main.py — share one GmailSyncWorker, or move the lock to module level.
 
 ## Discovery, matching and batch
 
@@ -67,8 +57,6 @@ While writing and verifying the pages under [architecture](../architecture/READM
 
 ## Runtime, configuration and security
 
-- Many modules under backend/ still have no docstring, so their summary is empty in module-map.md (main.py, config.py, defaults.py and the shared api modules have one now).
-  Needs: the other modules of backend/api, gmail, latex, llm, matching, models, scraping and scheduler — a one-line docstring, by the owner of each area.
 - backend/api/access.py guards only state changes and WebSockets; reads are open and /api/session hands the secret to any caller that passes the Host check, so the 0600 secret file does not keep out other local users who can reach the port.
   Rejected: closing this needs real authentication, which is a design change; it is listed under Known limits in security.md.
 - backend/security/sanitizer.py sanitize_url accepts names that resolve to private addresses.

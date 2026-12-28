@@ -104,7 +104,6 @@ Values and defaults: [config-vars.md](../reference/generated/config-vars.md). Go
 - Patterns miss wording they do not know, and French and English only are covered. English interview and offer patterns do not require evidence of an application, so the category label can be wrong. Alerts do require it.
 - The links table has no unique constraint; the route checks for a duplicate before it adds one.
 - Disconnecting keeps the stored message rows.
-- The manual sync and the poll use separate worker objects, so their per-account lock does not cover each other. The unique message id prevents duplicate rows.
 - Behaviour against the live Gmail API is not established here.
 
 ## Related

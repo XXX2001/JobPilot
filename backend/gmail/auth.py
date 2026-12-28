@@ -1,3 +1,5 @@
+"""Access tokens and token revocation for Gmail."""
+
 from __future__ import annotations
 
 import time

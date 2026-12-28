@@ -301,7 +301,7 @@ class ScrapingOrchestrator:
                                     "Phase 2 [Tier 1] failed for %s kw=%r: %s — falling back to Tier 2",
                                     source.name, kw, exc,
                                 )
-                                jobs = []
+                                jobs = page_jobs_total  # earlier pages were read
                                 source_errors.append(f"tier1 kw={kw!r}: {exc}")
 
                         # Tier 2: AdaptiveScraper (full browser-use agent) — used as fallback

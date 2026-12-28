@@ -38,7 +38,7 @@ from backend.models.document import TailoredDocument
 from backend.models.job import Job, JobMatch, JobSource
 from backend.models.schemas import JobDetails
 from backend.models.user import SearchSettings, UserProfile
-from backend.monitor.store import raw_to_details
+from backend.monitor.store import ALERT_PENDING, raw_to_details
 
 logger = logging.getLogger(__name__)
 
@@ -612,6 +612,7 @@ class BatchRunner:
                     location_unverified=bool(result and result.location_unverified),
                     batch_date=today,
                     status="new",
+                    criteria_hash=ALERT_PENDING,  # the shortlist may alert on it
                 )
                 db.add(match_row)
                 await db.flush()

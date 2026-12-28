@@ -1,3 +1,5 @@
+"""Routes for connecting and disconnecting a Gmail account."""
+
 from __future__ import annotations
 
 import hashlib

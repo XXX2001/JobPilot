@@ -592,3 +592,25 @@ async def test_answer_in_the_thread_of_an_application_alerts(alerts):
     first["snippet"] = second["snippet"] = "Hello."
     assert await _run_fake(_answers_client({"one": first, "two": second})) == 2
     alerts.assert_awaited_once()
+
+
+async def test_two_workers_never_sync_one_account_at_once():
+    """The poll and the "sync now" route each build a worker of their own."""
+    import asyncio
+
+    running: list[int] = []
+    peak = 0
+
+    async def fake(self, email):
+        nonlocal peak
+        running.append(1)
+        peak = max(peak, len(running))
+        await asyncio.sleep(0.01)
+        running.pop()
+        return 0
+
+    with patch.object(GmailSyncWorker, "_sync_locked", fake):
+        await asyncio.gather(*(
+            GmailSyncWorker(token_manager=AsyncMock()).sync_now("me@example.com") for _ in range(2)
+        ))
+    assert peak == 1

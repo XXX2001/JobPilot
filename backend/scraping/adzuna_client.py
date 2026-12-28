@@ -1,3 +1,5 @@
+"""Client for the Adzuna job search API."""
+
 from __future__ import annotations
 
 import logging

@@ -1,3 +1,5 @@
+"""Prompt texts for the writing model."""
+
 from __future__ import annotations
 
 # ──────────────────────────────────────────────────────────────────────────────

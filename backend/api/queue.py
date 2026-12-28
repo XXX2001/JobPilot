@@ -1,3 +1,5 @@
+"""Routes for the match queue and the batch search."""
+
 from __future__ import annotations
 
 import logging

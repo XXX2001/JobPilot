@@ -20,7 +20,6 @@ from backend.api.ws import (
     manager,
 )
 from backend.api.ws_models import (
-    ApplyResult,
     CaptchaDetected,
     CaptchaResolved,
     JobAssessment,
@@ -151,7 +150,6 @@ def test_broadcast_job_assessment_helper_emits_jobassessment_model():
         LoginRequired(site="indeed.com", browser_window_title="JobPilot login"),
         CaptchaDetected(site="indeed.com", job_id=7, message="please solve"),
         CaptchaResolved(job_id=7),
-        ApplyResult(job_id=7, status="submitted", method="auto"),
     ],
 )
 def test_caller_side_models_validate_as_wsmessage(model):
@@ -164,3 +162,18 @@ def test_caller_side_models_validate_as_wsmessage(model):
     asyncio.run(mgr.broadcast(model))
     parsed = _validate_payload(fake.sent[0])
     assert type(parsed) is type(model)
+
+
+def test_every_declared_server_message_is_sent():
+    """A frame that no code sends is a promise the frontend waits on for nothing."""
+    from pathlib import Path
+    from typing import get_args
+
+    from backend.api import ws_models
+
+    backend = Path(ws_models.__file__).parents[1]
+    code = "".join(
+        p.read_text(encoding="utf-8") for p in backend.rglob("*.py") if p.name != "ws_models.py"
+    )
+    models = get_args(get_args(ws_models.WSMessage)[0])
+    assert [m.__name__ for m in models if f"{m.__name__}(" not in code] == []

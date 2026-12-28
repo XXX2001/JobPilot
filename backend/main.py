@@ -313,13 +313,15 @@ async def lifespan(app: FastAPI):
 
                 return monitor_tick, settings.MONITOR_TICK_SECONDS
 
-            def _shortlist():
-                from backend.monitor.shortlist import shortlist_tick
-
-                return shortlist_tick, settings.SHORTLIST_TICK_SECONDS
-
             _add_periodic(scheduler, "monitor_tick", _monitor)
-            _add_periodic(scheduler, "shortlist_tick", _shortlist)
+
+        # Also without the monitor: it judges the matches of a batch search.
+        def _shortlist():
+            from backend.monitor.shortlist import shortlist_tick
+
+            return shortlist_tick, settings.SHORTLIST_TICK_SECONDS
+
+        _add_periodic(scheduler, "shortlist_tick", _shortlist)
 
         def _prepare():
             from backend.applier.prepare import prepare_tick

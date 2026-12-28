@@ -1,3 +1,5 @@
+"""Scores a job and says why."""
+
 from __future__ import annotations
 
 import hashlib

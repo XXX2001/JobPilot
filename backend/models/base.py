@@ -1,3 +1,5 @@
+"""The declarative base of all tables."""
+
 from sqlalchemy.orm import DeclarativeBase
 
 

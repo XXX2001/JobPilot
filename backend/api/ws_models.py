@@ -65,24 +65,6 @@ class JobAssessment(BaseModel):
     gaps: list[SkillGap]
 
 
-class ScrapingStatus(BaseModel):
-    type: Literal["scraping_status"] = "scraping_status"
-    message: str
-    source: str
-    progress: float
-
-
-class MatchingStatus(BaseModel):
-    type: Literal["matching_status"] = "matching_status"
-    count: int
-
-
-class TailoringStatus(BaseModel):
-    type: Literal["tailoring_status"] = "tailoring_status"
-    job_id: int
-    progress: float
-
-
 class ApplyReview(BaseModel):
     type: Literal["apply_review"] = "apply_review"
     job_id: int
@@ -95,22 +77,10 @@ class ApplyReview(BaseModel):
     note: str | None = None
 
 
-class ApplyResult(BaseModel):
-    type: Literal["apply_result"] = "apply_result"
-    job_id: int
-    status: str
-    method: str
-
-
 class LoginRequired(BaseModel):
     type: Literal["login_required"] = "login_required"
     site: str
     browser_window_title: str
-
-
-class LoginConfirmed(BaseModel):
-    type: Literal["login_confirmed"] = "login_confirmed"
-    site: str
 
 
 class CaptchaDetected(BaseModel):
@@ -170,30 +140,18 @@ class Pong(BaseModel):
     type: Literal["pong"] = "pong"
 
 
-class ErrorMessage(BaseModel):
-    type: Literal["error"] = "error"
-    message: str
-    code: str
-
-
 WSMessage = Annotated[
     Union[
         Status,
         JobAssessment,
-        ScrapingStatus,
-        MatchingStatus,
-        TailoringStatus,
         ApplyReview,
-        ApplyResult,
         LoginRequired,
-        LoginConfirmed,
         CaptchaDetected,
         CaptchaResolved,
         GmailSyncStatus,
         GmailMessageReceived,
         NewMatch,
         Pong,
-        ErrorMessage,
     ],
     Field(discriminator="type"),
 ]
@@ -226,20 +184,14 @@ __all__ = [
     "Status",
     "JobAssessment",
     "SkillGap",
-    "ScrapingStatus",
-    "MatchingStatus",
-    "TailoringStatus",
     "ApplyReview",
-    "ApplyResult",
     "LoginRequired",
-    "LoginConfirmed",
     "CaptchaDetected",
     "CaptchaResolved",
     "GmailSyncStatus",
     "GmailMessageReceived",
     "NewMatch",
     "Pong",
-    "ErrorMessage",
     "ClientMessage",
     "CancelApply",
     "LoginDone",

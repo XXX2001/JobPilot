@@ -35,7 +35,7 @@ Progress goes out as WebSocket status frames. `GET /api/queue/status` returns `r
 3. Search with `ScrapingOrchestrator.scrape_batch` ([job discovery](job-discovery.md#the-batch-search)).
 4. Score with the owner's matcher, keep scores at or above the minimum, drop what a hard filter rejects, sort ([matching](matching-and-shortlist.md)).
 5. **Preview stops here** and returns title, company, score and location.
-6. `backend/scheduler/batch_runner.py#BatchRunner._store_matches` stores jobs and matches, under the monitor's write lock (`backend/monitor/poller.py#_write_lock`). A job already `applied`, `skipped`, `applying` or `rejected` is left out. An existing match is reused and keeps the higher score.
+6. `backend/scheduler/batch_runner.py#BatchRunner._store_matches` stores jobs and matches, under the monitor's write lock (`backend/monitor/poller.py#_write_lock`). A job already `applied`, `skipped`, `applying` or `rejected` is left out. An existing match is reused and keeps the higher score. A new match is marked as allowed to alert (`backend/monitor/store.py#ALERT_PENDING`).
 7. If a base CV exists, `backend/matching/fit_engine.py#FitEngine.assess` rates each match whose posting names at least 2 skills, stores the result and broadcasts it.
 8. Pick the matches with at least 80 characters of description, up to the applications left today (`backend/applier/daily_limit.py#DailyLimitGuard`).
 9. If a base CV exists, produce a CV for each, at most 3 at once (`backend/defaults.py#CONCURRENCY_LLM`), into a new folder per run. Without one, no CV is produced.
@@ -77,7 +77,7 @@ An **APScheduler** `AsyncIOScheduler` (a timer library that runs functions on th
 |---|---|---|---|---|
 | `gmail_poll` | `backend/main.py#_run_gmail_poll` | `GMAIL_POLL_INTERVAL_MINUTES` | always | syncs each enabled Gmail account |
 | `monitor_tick` | `backend/monitor/poller.py#monitor_tick` | `MONITOR_TICK_SECONDS` | `MONITOR_ENABLED` | polls due sources |
-| `shortlist_tick` | `backend/monitor/shortlist.py#shortlist_tick` | `SHORTLIST_TICK_SECONDS` | `MONITOR_ENABLED` | judges new matches |
+| `shortlist_tick` | `backend/monitor/shortlist.py#shortlist_tick` | `SHORTLIST_TICK_SECONDS` | always | judges new matches |
 | `prepare_tick` | `backend/applier/prepare.py#prepare_tick` | `PREPARE_TICK_SECONDS` | always | fills one queued form if one may start |
 
 Each job runs at most one instance at a time and merges missed runs. The last three set this explicitly (`max_instances=1`, `coalesce=True`); `gmail_poll` keeps the library defaults, which are the same.
@@ -109,7 +109,7 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 | Name | Effect |
 |---|---|
 | `GMAIL_POLL_INTERVAL_MINUTES` | period of the Gmail poll |
-| `MONITOR_ENABLED` | adds the monitor and shortlist jobs |
+| `MONITOR_ENABLED` | adds the monitor job |
 | `MONITOR_TICK_SECONDS`, `SHORTLIST_TICK_SECONDS`, `PREPARE_TICK_SECONDS` | job periods |
 | `jobpilot_data_dir` | base CV and output folders |
 

@@ -139,7 +139,6 @@ class AdaptiveScraper:
                     max_steps=20,
                 )
                 result = await asyncio.wait_for(agent.run(), timeout=180)
-                return self._parse_agent_result(result, source_url=url)
             except Exception as exc:
                 last_exc = exc
                 backoff = 2**attempt * 2  # 2s, 4s, 8s
@@ -151,14 +150,19 @@ class AdaptiveScraper:
                     backoff,
                 )
                 await asyncio.sleep(backoff)
+                continue
             finally:
                 try:
                     await browser.stop()
                 except Exception:
                     pass
 
-        logger.error("browser-use agent exhausted retries for %s: %s", url, last_exc)
-        return []
+            # browser-use records its own errors and returns no answer: not retried.
+            if hasattr(result, "final_result") and not result.final_result():
+                raise RuntimeError(f"The browser agent gave no answer for {url}")
+            return self._parse_agent_result(result, source_url=url)
+
+        raise RuntimeError(f"The browser agent failed for {url}: {last_exc}") from last_exc
 
     async def scrape_job_details(self, job_url: str, site: str | None = None) -> JobDetails | None:
         """Navigate to a single job posting and extract full details.

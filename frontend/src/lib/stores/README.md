@@ -46,8 +46,8 @@ export const foo = createFooStore();
 - The store fetches data from an API endpoint on a timer or in response to events.
 - You want polling to stop automatically when no component is mounted (e.g. the user
   navigated away), saving network and CPU.
-- The store reacts to WS messages (like `dailyLimit.ts` subscribing to `messages`
-  and calling `refresh()` on `apply_result`) — that subscription also needs cleanup.
+- The store reacts to WS messages (a subscription to `messages`) — that
+  subscription also needs cleanup.
 
 Rule of thumb: if your store calls `setInterval`, `setTimeout`, or subscribes to
 another store, it belongs in this pattern.

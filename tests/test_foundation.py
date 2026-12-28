@@ -260,12 +260,9 @@ def test_lifespan_registers_foundation_jobs(monkeypatch, enabled, seconds):
         assert job.trigger.interval.total_seconds() == max(1, seconds)
         assert job.max_instances == 1 and job.coalesce is True
         job = scheduler.get_job("shortlist_tick")
-        if enabled:
-            assert job is not None and job.func is shortlist.shortlist_tick
-            assert job.trigger.interval.total_seconds() == max(1, seconds)
-            assert job.max_instances == 1 and job.coalesce is True
-        else:
-            assert job is None
+        assert job is not None and job.func is shortlist.shortlist_tick  # also without the monitor
+        assert job.trigger.interval.total_seconds() == max(1, seconds)
+        assert job.max_instances == 1 and job.coalesce is True
 
 
 def test_startup_marks_interrupted_after_sweep(monkeypatch):

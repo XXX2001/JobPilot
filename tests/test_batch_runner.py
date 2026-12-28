@@ -141,6 +141,7 @@ async def test_store_matches_populates_keyword_hits(sqlite_factory):
     hits = row.keyword_hits
     matched = hits if isinstance(hits, list) else [k for k, v in hits.items() if v]
     assert set(matched) == {"python", "django"}
+    assert row.criteria_hash == "alert"  # the shortlist may alert on a batch match
 
 
 @pytest.mark.asyncio
@@ -325,21 +326,29 @@ async def test_batch_cv_error_continues():
 
 
 @pytest.mark.asyncio
-async def test_batch_stops_cv_generation_at_daily_limit():
+async def test_batch_stops_cv_generation_at_daily_limit(tmp_path):
     """Only generate CVs for `remaining_today` matches."""
     jobs = [_raw_job(url=f"https://example.com/{i}") for i in range(10)]
     runner, db, cv_pipe = _make_runner(jobs=jobs)
+
+    described = [  # a match without a description takes no CV slot
+        StoredMatch(sm.match_id, sm.job.model_copy(update={"description": "python " * 40}))
+        for sm in _stored(*range(1, 11))
+    ]
 
     with (
         patch.object(runner, "_load_settings", new_callable=AsyncMock) as mock_settings,
         patch.object(runner, "_load_profile", new_callable=AsyncMock) as mock_profile,
         patch.object(runner, "_load_sources", new_callable=AsyncMock) as mock_sources,
         patch.object(
-            runner, "_store_matches", new_callable=AsyncMock, return_value=_stored(*range(1, 11))
+            runner, "_store_matches", new_callable=AsyncMock, return_value=described
         ) as mock_store,
         patch.object(runner, "_store_tailored_doc", new_callable=AsyncMock) as mock_doc,
         patch("backend.scheduler.batch_runner.broadcast_status", new_callable=AsyncMock),
         patch("backend.scheduler.batch_runner.DailyLimitGuard") as MockGuard,
+        patch.object(runner, "_tailored_already", new_callable=AsyncMock, return_value=set()),
+        patch("backend.scheduler.batch_runner.broadcast_job_assessment", new_callable=AsyncMock),
+        patch("backend.applier.follow_up.scan_overdue", new_callable=AsyncMock, return_value=0),
     ):
         settings_obj = MagicMock()
         settings_obj.keywords = ["python"]
@@ -350,10 +359,15 @@ async def test_batch_stops_cv_generation_at_daily_limit():
         settings_obj.excluded_companies = []
         settings_obj.min_match_score = 30.0
         settings_obj.daily_limit = 10
+        settings_obj.countries = None
+        settings_obj.cv_tailoring_enabled = True
         mock_settings.return_value = settings_obj
 
         profile_obj = MagicMock()
-        profile_obj.base_cv_path = None  # no CV generation
+        base_cv = tmp_path / "base.tex"
+        base_cv.write_text(r"\documentclass{article}\begin{document}CV\end{document}")
+        profile_obj.base_cv_path = str(base_cv)
+        profile_obj.additional_context = None
         mock_profile.return_value = profile_obj
         mock_sources.return_value = []
 
@@ -364,8 +378,7 @@ async def test_batch_stops_cv_generation_at_daily_limit():
 
         await runner.run_batch()
 
-    # _store_tailored_doc should be called at most 3 times
-    assert mock_doc.call_count <= 3
+    assert mock_doc.call_count == 3
 
 
 # ── Dry-run preview: scrape + rank only, NO DB writes, NO LLM ───────────────

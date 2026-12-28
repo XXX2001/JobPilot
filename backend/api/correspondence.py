@@ -1,3 +1,5 @@
+"""Routes for the mail linked to applications."""
+
 from __future__ import annotations
 
 from datetime import datetime

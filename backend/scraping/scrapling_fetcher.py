@@ -100,8 +100,9 @@ class ScraplingFetcher:
         wanting more than one page's worth should drive the page loop
         themselves and merge the results — this method does not crawl.
 
-        Raises SiteBlocked on a refusal so the caller can record source health.
-        Other fetch or extraction failures return an empty list.
+        Raises SiteBlocked on a refusal, and another exception when the page could
+        not be fetched or read, so the caller can record source health. An empty
+        list means the page was read and holds no job.
         """
         site = site or ""
 
@@ -116,40 +117,29 @@ class ScraplingFetcher:
             site, search_url, keywords,
         )
 
-        try:
-            html = await self.fetch_page(search_url, site=site)
-        except SiteBlocked:
-            raise
-        except Exception as exc:
-            logger.warning("[Tier 1] fetch_page FAILED — site=%s url=%s error=%s", site, search_url, exc)
-            return []
-
+        html = await self.fetch_page(search_url, site=site)
         if not html:
-            logger.warning("[Tier 1] empty HTML — site=%s url=%s", site, search_url)
-            return []
+            raise RuntimeError(f"Empty page from {search_url}")
 
         logger.info("[Tier 1] fetched %d bytes of HTML — site=%s", len(html), site)
 
         cleaned = self._clean_html(html, site=site)
         if not cleaned:
-            logger.warning("[Tier 1] cleaned content is empty — site=%s url=%s", site, search_url)
-            return []
+            raise RuntimeError(f"No readable content at {search_url}")
 
         logger.info(
             "[Tier 1] cleaned HTML → %d chars (%.1f%% of raw) — site=%s",
             len(cleaned), 100.0 * len(cleaned) / max(len(html), 1), site,
         )
 
-        try:
-            logger.info("[Tier 1] calling LLM for extraction — site=%s", site)
-            raw_text = await self._extract_jobs(cleaned, site=site)
-        except Exception as exc:
-            logger.warning("[Tier 1] LLM extraction FAILED — site=%s error=%s", site, exc)
-            return []
+        logger.info("[Tier 1] calling LLM for extraction — site=%s", site)
+        raw_text = await self._extract_jobs(cleaned, site=site)
 
         logger.debug("[Tier 1] LLM raw response (%d chars):\n%s", len(raw_text), raw_text[:500])
 
         parsed = extract_json_from_text(raw_text)
+        if parsed is None:
+            raise RuntimeError(f"The model's answer for {search_url} holds no job list")
         jobs = parse_jobs_from_json(parsed, source_url=search_url, source_name="scrapling")
         logger.info(
             "[Tier 1] DONE — site=%s extracted %d jobs (url=%s)",

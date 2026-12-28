@@ -1,3 +1,5 @@
+"""Routes for the Gmail connection state and manual sync."""
+
 from __future__ import annotations
 
 from typing import Optional

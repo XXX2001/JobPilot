@@ -134,7 +134,6 @@ The settings the screens edit belong to the backend: see [config-vars.md](../ref
 
 - The `messages` store is typed `any[]`, so the compiler does not catch such drift.
 - No screen handles `captcha_resolved`; the CAPTCHA toast leaves by itself. A CAPTCHA (human verification check) also shows in the prepare list through the request's `waiting_for` field.
-- `frontend/src/lib/stores/dailyLimit.ts` refreshes on `apply_result`, which the backend never sends. Only the 60 s poll updates it.
 - The mail toast links to the tracker when `linked_application_id` is not null. The backend helper never sets that field (`backend/api/ws.py#broadcast_gmail_message_received`), so the toast always points to the inbox.
 - The PDF frame of the Letters page and the CV link of a job page are relative addresses, so they ignore `VITE_API_BASE_URL`.
 - No screen calls CV regeneration (`/api/documents/{match_id}/regenerate`).

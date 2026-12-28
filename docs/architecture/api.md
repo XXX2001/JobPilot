@@ -111,8 +111,6 @@ Server to client. Each message has a `type` field, which tells the models apart 
 | `new_match` | `backend/api/ws_models.py#NewMatch` | `backend/monitor/notify.py` |
 | `pong` | `backend/api/ws_models.py#Pong` | Reply to `ping` |
 
-The union also declares `scraping_status`, `matching_status`, `tailoring_status`, `apply_result`, `login_confirmed` and `error`. No code in `backend/` sends them.
-
 Client to server:
 
 | `type` | Effect |

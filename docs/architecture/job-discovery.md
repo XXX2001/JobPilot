@@ -141,7 +141,7 @@ Batch limits: `max_results_per_source` is split across keywords, with at least 5
 
 The classification is in `backend/scraping/sources/base.py#classify_response`. The LinkedIn adapter classifies its own statuses and never raises `auth`.
 
-In the batch search, a `backend/scraping/scrapling_fetcher.py#SiteBlocked` refusal stops that site for the run: no browser agent and no further keyword. It is recorded for health only; the source stays enabled.
+In the batch search, a page that cannot be fetched or read, a model answer without a job list and a failed browser agent raise, so health shows an error. A `backend/scraping/scrapling_fetcher.py#SiteBlocked` refusal stops that site for the run: no browser agent and no further keyword. It is recorded for health only; the source stays enabled.
 
 ### Alerts
 
@@ -179,7 +179,7 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 
 | Name | Effect |
 |---|---|
-| `MONITOR_ENABLED` | schedules the monitor and the shortlist |
+| `MONITOR_ENABLED` | schedules the monitor |
 | `MONITOR_TICK_SECONDS` | how often due sources are looked for |
 | `MONITOR_MAX_CONCURRENCY` | polls that run at once |
 | `NTFY_URL` | where pushes go |
@@ -205,7 +205,6 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 - SmartRecruiters reads only the first page of 100.
 - The Lever and Ashby adapters use the board slug as the company name.
 - The LinkedIn daily count is in memory and resets on restart.
-- In the batch search, Tier 2 and most Tier 1 failures return an empty list, so health reports them as "empty", not "error".
 - How the adapters and site readers behave on the live sites today is not established here; the tests use fakes.
 
 ## Related

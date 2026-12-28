@@ -1,3 +1,5 @@
+"""Scoring of jobs against the owner's CV and filters."""
+
 from backend.matching.cv_parser import CVParser, CVProfile, SkillEntry
 from backend.matching.filters import JobFilters
 from backend.matching.fit_engine import FitAssessment, FitEngine, SkillGap

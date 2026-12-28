@@ -40,7 +40,6 @@ describe('passwordSaveError', () => {
 function makeStatus(overrides: Partial<SetupStatus> = {}): SetupStatus {
 	return {
 		llm_key_set: false,
-		adzuna_key_set: false,
 		tectonic_found: false,
 		base_cv_uploaded: false,
 		setup_complete: false,
@@ -93,7 +92,7 @@ describe('firstIncompleteStep', () => {
 		).toBe(3);
 	});
 
-	it('does not require optional profile fields, Adzuna, a password, or browser sign-ins', () => {
+	it('does not require optional profile fields, a password, or browser sign-ins', () => {
 		expect(firstIncompleteStep(toolsReady, profile)).toBe(2);
 	});
 });

@@ -55,7 +55,7 @@ Copy-Item $Example $EnvFile -Force
 # contains what you actually choose below (placeholders otherwise read as
 # real, non-empty values).
 foreach ($k in @(
-  'ADZUNA_APP_ID','ADZUNA_APP_KEY','OPENAI_API_KEY','ANTHROPIC_API_KEY',
+  'OPENAI_API_KEY','ANTHROPIC_API_KEY',
   'SERPAPI_KEY','LLM_API_KEY','LLM_BASE_URL','LLM_MODEL',
   'BROWSER_LLM_API_KEY','BROWSER_LLM_BASE_URL','BROWSER_LLM_MODEL')) {
   Set-Env $k ''
@@ -108,14 +108,6 @@ switch ($choice) {
 }
 
 Write-Host ''
-Write-Host 'Adzuna powers the job-search source (developer.adzuna.com, free). Optional.'
-$aid = Ask 'ADZUNA_APP_ID (blank to skip)' ''
-if ($aid) {
-  $akey = Ask 'ADZUNA_APP_KEY' ''
-  Set-Env 'ADZUNA_APP_ID' $aid
-  Set-Env 'ADZUNA_APP_KEY' $akey
-}
-
 # Persistent credential-encryption key (critical for Docker: env_file is not
 # writable from inside the container, so a generated-at-runtime key would be
 # lost on every restart, breaking stored-credential decryption).

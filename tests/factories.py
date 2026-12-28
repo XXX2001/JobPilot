@@ -64,7 +64,7 @@ def _apply_overrides(instance: Any, overrides: dict[str, Any]) -> Any:
 def make_job_source(
     *,
     name: str = "test-source",
-    type: str = "adzuna",
+    type: str = "browser",
     url: str = "https://example.com",
     enabled: bool = True,
     **overrides: Any,

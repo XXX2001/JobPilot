@@ -111,7 +111,6 @@ async def _load_filters(db: AsyncSession) -> JobFilters:
     return JobFilters(
         keywords=_extract_json_list(row.keywords, "include"),
         locations=_extract_json_list(row.locations, "items"),
-        salary_min=row.salary_min,
         remote_only=bool(row.remote_only),
         excluded_keywords=_extract_json_list(row.excluded_keywords, "items"),
         excluded_companies=_extract_json_list(row.excluded_companies, "items"),

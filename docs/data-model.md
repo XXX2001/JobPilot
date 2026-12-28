@@ -162,8 +162,9 @@ async engine (`async_engine_from_config` + `NullPool`,
 | `n01_form_model_shortlist` | Triage columns and owner label on `job_matches`, `search_settings.criteria`, and the tables `stored_answers`, `answer_wordings`, `open_questions`, `prepare_requests`, `form_model_settings`. Can run again after an interrupted upgrade. | `a01_job_site_accounts` |
 | `o01_autopilot` | `applications.accepted_terms`, `prepare_requests.auto_picked` and the table `autopilot_settings`. Can run again after an interrupted upgrade. | `n01_form_model_shortlist` |
 | `p01_autopilot_site_profile` | `autopilot_settings.site_profile`, off. Can run again after an interrupted upgrade. | `o01_autopilot` |
+| `q01_remove_adzuna_source` | Removes the Adzuna source row; its jobs stay with no source. The downgrade does nothing. | `p01_autopilot_site_profile` |
 
-`p01_autopilot_site_profile` is the current **head**. `e3a1f2b8c9d7` is significant: it is the stamp point used
+`q01_remove_adzuna_source` is the current **head**. `e3a1f2b8c9d7` is significant: it is the stamp point used
 by `_alembic_upgrade_head()` for legacy `create_all` databases, so they only run the idempotent
 catch-up migration (`e5a65a3427cf`) onward.
 

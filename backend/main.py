@@ -160,12 +160,6 @@ async def lifespan(app: FastAPI):
         )
     for _p in settings.validate_browser_llm_config():
         logger.warning("%s — Tier 2 disabled", _p)
-    if not (settings.is_configured("ADZUNA_APP_ID") and settings.is_configured("ADZUNA_APP_KEY")):
-        logger.warning(
-            "ADZUNA_APP_ID/ADZUNA_APP_KEY not set — the Adzuna job source is disabled. "
-            "Other scraping sources and manual job entry still work."
-        )
-
     # ── Instantiate singletons ────────────────────────────────────────────
     try:
         from backend.applier.engine import ApplicationEngine
@@ -177,7 +171,6 @@ async def lifespan(app: FastAPI):
         from backend.matching.fit_engine import FitEngine
         from backend.scheduler.batch_runner import BatchRunner
         from backend.scraping.adaptive_scraper import AdaptiveScraper
-        from backend.scraping.adzuna_client import AdzunaClient
         from backend.scraping.deduplicator import JobDeduplicator
         from backend.scraping.orchestrator import ScrapingOrchestrator
         from backend.scraping.scrapling_fetcher import ScraplingFetcher
@@ -196,13 +189,11 @@ async def lifespan(app: FastAPI):
             cv_applicator=CVApplicator(),
         )
         letter_pipeline = LetterPipeline(cv_editor=cv_editor)
-        adzuna = AdzunaClient()
         dedup = JobDeduplicator()
         adaptive = AdaptiveScraper()
         session_mgr = BrowserSessionManager()
         scrapling = ScraplingFetcher(llm_client=gen_client) if settings.SCRAPLING_ENABLED else None
         orchestrator = ScrapingOrchestrator(
-            adzuna_client=adzuna,
             adaptive_scraper=adaptive,
             session_mgr=session_mgr,
             deduplicator=dedup,
@@ -226,7 +217,6 @@ async def lifespan(app: FastAPI):
         app.state.llm = gen_client
         app.state.cv_pipeline = cv_pipeline
         app.state.letter_pipeline = letter_pipeline
-        app.state.adzuna = adzuna
         app.state.adaptive_scraper = adaptive
         app.state.session_manager = session_mgr
         app.state.scraping_orchestrator = orchestrator

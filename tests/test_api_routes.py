@@ -220,7 +220,6 @@ def test_get_settings_status(test_app: TestClient):
     data = resp.json()
     for key in (
         "llm_key_set",
-        "adzuna_key_set",
         "tectonic_found",
         "base_cv_uploaded",
         "setup_complete",
@@ -234,7 +233,6 @@ def test_get_sources(test_app: TestClient):
     resp = test_app.get("/api/settings/sources")
     assert resp.status_code == 200
     data = resp.json()
-    assert "adzuna" in data
     assert "llm" in data
 
 

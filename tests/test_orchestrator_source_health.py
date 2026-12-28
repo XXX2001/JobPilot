@@ -20,15 +20,6 @@ def _filters():
     return JobFilters(keywords=["python"], locations=[], remote_only=False)
 
 
-def _mock_adzuna_source(name="adzuna", country="fr"):
-    src = MagicMock()
-    src.name = name
-    src.type = "api"
-    src.url = None
-    src.config = {"country": country}
-    return src
-
-
 def _mock_browser_source(name="linkedin"):
     src = MagicMock()
     src.name = name
@@ -47,17 +38,6 @@ def _mock_lab_source(name="careers", url="https://careers.example.com"):
     src.config = {}
     src.prompt_template = None
     return src
-
-
-class _DummyAdzuna:
-    def __init__(self, jobs=None, raise_exc=None):
-        self._jobs = jobs or []
-        self._raise = raise_exc
-
-    async def search(self, **kwargs):  # noqa: ARG002
-        if self._raise:
-            raise self._raise
-        return list(self._jobs)
 
 
 class _DummyAdaptive:
@@ -96,80 +76,57 @@ class _DummyDedup:
 
 
 @pytest.mark.asyncio
-async def test_adzuna_ok_records_healthy():
+async def test_parallel_source_ok_records_healthy():
     tracker = SourceHealthTracker()
     orch = ScrapingOrchestrator(
-        adzuna_client=_DummyAdzuna(jobs=[_raw_job()]),
+        adaptive_scraper=_DummyAdaptive(jobs=[_raw_job()]),
         deduplicator=_DummyDedup(),
         source_health=tracker,
     )
     await orch.scrape_batch(
         keywords=["python"],
-        filters=_filters(),
-        sources=[_mock_adzuna_source()],
+        sources=[_mock_lab_source()],
     )
     snap = {s["source"]: s for s in tracker.snapshot()}
-    assert snap["adzuna"]["status"] == "healthy"
-    assert snap["adzuna"]["last_outcome"] == "ok"
-    assert snap["adzuna"]["last_job_count"] == 1
+    assert snap["careers"]["status"] == "healthy"
+    assert snap["careers"]["last_outcome"] == "ok"
+    assert snap["careers"]["last_job_count"] == 1
 
 
 @pytest.mark.asyncio
-async def test_adzuna_empty_records_degraded():
+async def test_parallel_source_empty_records_degraded():
     tracker = SourceHealthTracker()
     orch = ScrapingOrchestrator(
-        adzuna_client=_DummyAdzuna(jobs=[]),
+        adaptive_scraper=_DummyAdaptive(jobs=[]),
         deduplicator=_DummyDedup(),
         source_health=tracker,
     )
     await orch.scrape_batch(
         keywords=["python"],
-        filters=_filters(),
-        sources=[_mock_adzuna_source()],
+        sources=[_mock_lab_source()],
     )
-    rec = tracker.get("adzuna")
+    rec = tracker.get("careers")
     assert rec is not None
     assert rec.status() == "degraded"
     assert rec.last_outcome == "empty"
 
 
 @pytest.mark.asyncio
-async def test_adzuna_error_records_error():
+async def test_parallel_source_error_records_error():
     tracker = SourceHealthTracker()
     orch = ScrapingOrchestrator(
-        adzuna_client=_DummyAdzuna(raise_exc=RuntimeError("Adzuna 500")),
+        adaptive_scraper=_DummyAdaptive(raise_exc=RuntimeError("Site 500")),
         deduplicator=_DummyDedup(),
         source_health=tracker,
     )
     await orch.scrape_batch(
         keywords=["python"],
-        filters=_filters(),
-        sources=[_mock_adzuna_source()],
+        sources=[_mock_lab_source()],
     )
-    rec = tracker.get("adzuna")
+    rec = tracker.get("careers")
     assert rec is not None
     assert rec.last_outcome == "error"
-    assert rec.last_error and "Adzuna 500" in rec.last_error
-
-
-@pytest.mark.asyncio
-async def test_default_adzuna_path_records_health():
-    """When no API source is configured but adzuna+keywords are set, the
-    fallback default-Adzuna call still records health."""
-    tracker = SourceHealthTracker()
-    orch = ScrapingOrchestrator(
-        adzuna_client=_DummyAdzuna(jobs=[_raw_job()]),
-        deduplicator=_DummyDedup(),
-        source_health=tracker,
-    )
-    await orch.scrape_batch(
-        keywords=["python"],
-        filters=_filters(),
-        sources=[],
-    )
-    rec = tracker.get("adzuna")
-    assert rec is not None
-    assert rec.last_outcome == "ok"
+    assert rec.last_error and "Site 500" in rec.last_error
 
 
 @pytest.mark.asyncio
@@ -184,7 +141,6 @@ async def test_browser_source_tier1_ok_records_healthy():
     )
     await orch.scrape_batch(
         keywords=["python"],
-        filters=_filters(),
         sources=[_mock_browser_source("linkedin")],
     )
     rec = tracker.get("linkedin")
@@ -205,7 +161,6 @@ async def test_browser_source_all_empty_records_empty():
     )
     await orch.scrape_batch(
         keywords=["python"],
-        filters=_filters(),
         sources=[_mock_browser_source("linkedin")],
     )
     rec = tracker.get("linkedin")
@@ -226,7 +181,6 @@ async def test_browser_source_tier1_error_then_tier2_empty_records_error():
     )
     await orch.scrape_batch(
         keywords=["python"],
-        filters=_filters(),
         sources=[_mock_browser_source("linkedin")],
     )
     rec = tracker.get("linkedin")
@@ -245,7 +199,6 @@ async def test_lab_source_records_health():
     )
     await orch.scrape_batch(
         keywords=["python"],
-        filters=_filters(),
         sources=[_mock_lab_source()],
     )
     rec = tracker.get("careers")
@@ -258,17 +211,16 @@ async def test_tracker_persists_across_runs():
     """Multiple consecutive scrapes accumulate history on the same tracker."""
     tracker = SourceHealthTracker()
     orch = ScrapingOrchestrator(
-        adzuna_client=_DummyAdzuna(jobs=[]),
+        adaptive_scraper=_DummyAdaptive(jobs=[]),
         deduplicator=_DummyDedup(),
         source_health=tracker,
     )
     for _ in range(3):
         await orch.scrape_batch(
             keywords=["python"],
-            filters=_filters(),
-            sources=[_mock_adzuna_source()],
+            sources=[_mock_lab_source()],
         )
-    rec = tracker.get("adzuna")
+    rec = tracker.get("careers")
     assert rec is not None
     assert rec.total_attempts == 3
     assert rec.consecutive_failures == 3
@@ -299,7 +251,6 @@ async def test_browser_pagination_loops_when_max_pages_set():
     )
     await orch.scrape_batch(
         keywords=["python"],
-        filters=_filters(),
         sources=[src],
         max_results_per_source=5,
     )
@@ -323,7 +274,6 @@ async def test_browser_pagination_stops_early_on_short_page():
     )
     await orch.scrape_batch(
         keywords=["python"],
-        filters=_filters(),
         sources=[src],
         max_results_per_source=5,
     )
@@ -342,7 +292,7 @@ async def test_a_refusal_stops_the_source_without_another_browser():
         deduplicator=_DummyDedup(), source_health=tracker,
     )
     await orch.scrape_batch(
-        keywords=["python", "rust"], filters=_filters(),
+        keywords=["python", "rust"],
         sources=[_mock_browser_source("glassdoor")],
     )
     assert tier1.calls == [1]  # no second keyword either
@@ -361,10 +311,3 @@ def test_the_search_keeps_no_second_sign_in_for_the_signed_in_sites(site, allowe
 
     choices.remember_sites(choices.SITES)
     assert session_allowed(site) is allowed
-
-
-@pytest.mark.asyncio
-async def test_default_adzuna_search_can_be_switched_off():
-    orchestrator = ScrapingOrchestrator(adzuna_client=_DummyAdzuna(jobs=[_raw_job()]))
-    assert await orchestrator.scrape_batch(keywords=["python"], default_api=False) == []
-    assert len(await orchestrator.scrape_batch(keywords=["python"])) == 1

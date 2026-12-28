@@ -1,10 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { apiFetch } from '$lib/api';
-	import { AlertCircle, CheckCircle2, Info, Globe, Trash2, Code, Cpu, Plus, Loader2, Zap, XCircle } from 'lucide-svelte';
+	import { AlertCircle, CheckCircle2, Info, Globe, Trash2, Cpu, Plus, Loader2, Zap, XCircle } from 'lucide-svelte';
 
 	interface Sources {
-		adzuna: { configured: boolean; app_id_hint?: string };
 		llm: { configured: boolean };
 	}
 
@@ -145,46 +144,7 @@
 				<p class="text-sm text-muted-foreground">Manage your third-party API configurations via the <code class="text-xs bg-muted px-1 py-0.5 rounded text-foreground">.env</code> file.</p>
 			</div>
 			
-			<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-				<!-- Adzuna -->
-				<div class="p-5 bg-card/40 border border-border/50 rounded-xl shadow-sm relative overflow-hidden group hover:border-border transition-colors">
-					<div class="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-full blur-2xl -mr-10 -mt-10 group-hover:bg-primary/10 transition-colors"></div>
-					<div class="relative flex flex-col h-full">
-						<div class="flex items-start justify-between mb-4">
-							<div class="flex items-center gap-3">
-								<div class="w-10 h-10 rounded-lg bg-background border border-border/60 flex items-center justify-center shadow-sm">
-									<Code size={18} class="text-primary" />
-								</div>
-								<div>
-									<h3 class="text-base font-semibold">Adzuna API</h3>
-									<p class="text-xs text-muted-foreground">Job Search Engine</p>
-								</div>
-							</div>
-							{#if sources?.adzuna?.configured}
-								<span class="flex items-center gap-1 text-[10px] uppercase tracking-wider font-bold text-green-400 bg-green-500/10 border border-green-500/20 px-2 py-1 rounded-md">
-									<CheckCircle2 size={12} /> Configured
-								</span>
-							{:else}
-								<span class="flex items-center gap-1 text-[10px] uppercase tracking-wider font-bold text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 px-2 py-1 rounded-md">
-									<AlertCircle size={12} /> Missing
-								</span>
-							{/if}
-						</div>
-						
-						<div class="mt-auto pt-2 space-y-2">
-							{#if sources?.adzuna?.app_id_hint}
-								<div class="flex items-center justify-between text-xs p-2 bg-background/50 rounded border border-border/40">
-									<span class="text-muted-foreground">App ID</span>
-									<code class="font-mono text-foreground font-medium">{sources.adzuna.app_id_hint}</code>
-								</div>
-							{/if}
-							<p class="text-xs text-muted-foreground/80 leading-relaxed">
-								Configure <code class="text-[10px] bg-muted px-1 py-0.5 rounded text-foreground">ADZUNA_APP_ID</code> and <code class="text-[10px] bg-muted px-1 py-0.5 rounded text-foreground">ADZUNA_APP_KEY</code> in your environment.
-							</p>
-						</div>
-					</div>
-				</div>
-
+			<div class="grid grid-cols-1 gap-4">
 				<!-- LLM provider -->
 				<div class="p-5 bg-card/40 border border-border/50 rounded-xl shadow-sm relative overflow-hidden group hover:border-border transition-colors">
 					<div class="absolute top-0 right-0 w-32 h-32 bg-accent/5 rounded-full blur-2xl -mr-10 -mt-10 group-hover:bg-accent/10 transition-colors"></div>

@@ -2,7 +2,7 @@
 
 These tests exercise multiple layers together (DB + API + business logic)
 using the real FastAPI TestClient with an in-memory SQLite database.
-All external calls (LLM, Adzuna, browser-use) are mocked.
+All external calls (LLM, browser-use) are mocked.
 """
 
 from __future__ import annotations
@@ -25,40 +25,9 @@ def client(test_app: TestClient):
     return test_app
 
 
-# ─── T1: Adzuna → Job Queue flow ──────────────────────────────────────────────
+# ─── Job list and queue ───────────────────────────────────────────────────────
 
 
-def test_job_search_flow(client: TestClient):
-    """POST /api/jobs/search returns 200 and stores jobs."""
-    from backend.models.schemas import RawJob
-
-    fake_raw = RawJob(
-        title="Python Backend Engineer",
-        company="TechCorp",
-        location="Paris, France",
-        description="Python, FastAPI, Docker",
-        url="https://api.adzuna.com/jobs/1",
-        apply_url="https://techcorp.com/apply/1",
-        apply_method="redirect",
-        source_name="adzuna",
-        salary_text="50000-70000 EUR",
-    )
-
-    # Patch AdzunaClient.search so no real HTTP call is made
-    with patch(
-        "backend.scraping.adzuna_client.AdzunaClient.search",
-        new_callable=AsyncMock,
-        return_value=[fake_raw],
-    ):
-        resp = client.post(
-            "/api/jobs/search",
-            json={"keywords": ["python", "fastapi"], "location": "Paris"},
-        )
-
-    # Search endpoint must return 200 with stored count
-    assert resp.status_code == 200
-    data = resp.json()
-    assert "stored" in data or "jobs" in data or isinstance(data, list)
 def test_job_list_returns_200(client: TestClient):
     """GET /api/jobs returns 200 with a jobs list."""
     resp = client.get("/api/jobs")

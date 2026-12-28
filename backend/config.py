@@ -26,10 +26,8 @@ class Settings(BaseSettings):
     # Credentials — all optional so the app can boot with, e.g., a local
     # OpenAI-compatible model and no cloud keys at all. What each *configured*
     # provider actually requires is enforced by ``validate_runtime_config()``
-    # at startup (see backend/main.py), and the in-app onboarding surfaces the
-    # job-source keys. This is what lets a local-model user skip the LLM key.
-    ADZUNA_APP_ID: str = ""  # public app id (shown masked in UI but not a secret)
-    ADZUNA_APP_KEY: SecretStr = SecretStr("")
+    # at startup (see backend/main.py). This is what lets a local-model user
+    # skip the LLM key.
 
     # Optional
     SERPAPI_KEY: SecretStr = SecretStr("")

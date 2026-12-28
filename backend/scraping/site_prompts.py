@@ -461,28 +461,6 @@ SITE_CONFIGS: dict[str, dict] = {
 
     },
 
-    "adzuna": {
-
-        "name": "adzuna",
-
-        "display_name": "Adzuna",
-
-        "prompt_key": None,              # uses API, not browser prompts
-
-        "apply_prompt_key": None,
-
-        "requires_login": False,
-
-        "apply_method": "manual",
-
-        "type": "api",
-
-        "country_codes": ["gb", "us", "au", "de", "fr", "nl", "ca"],
-
-        "base_url": "https://api.adzuna.com/v1/api/jobs",
-
-    },
-
     "lab_website": {
 
         "name": "lab_website",

@@ -132,14 +132,10 @@ LLM_MODEL=Qwen3.6-27B-MTP                  # must match the served model id
 |---|---|---|---|
 | `OPENAI_API_KEY` | `OPENAI_API_KEY` (secret) | `""` | Fallback key for `openai`-provider roles when the generic `*_API_KEY` is empty |
 | `ANTHROPIC_API_KEY` | `ANTHROPIC_API_KEY` (secret) | `""` | Required if generation provider is `anthropic` (or set `LLM_API_KEY`) |
-| `ADZUNA_APP_ID` | `ADZUNA_APP_ID` | `""` | Optional — enables the Adzuna job source |
-| `ADZUNA_APP_KEY` | `ADZUNA_APP_KEY` (secret) | `""` | Optional — paired with `ADZUNA_APP_ID` |
 | `SERPAPI_KEY` | `SERPAPI_KEY` (secret) | `""` | Optional — Google-jobs search fallback; app runs fine without it |
 | `CREDENTIAL_KEY` | `CREDENTIAL_KEY` (secret) | `""` → auto-generated | See below |
 
 `config.py:21-27, 64-65`. `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` are per-provider keys used when the generic role key (`LLM_API_KEY` etc.) is empty.
-
-If `ADZUNA_APP_ID`/`ADZUNA_APP_KEY` are unset, the lifespan logs a warning and disables the Adzuna source; other scraping sources and manual entry still work (`backend/main.py:109-113`).
 
 ### `CREDENTIAL_KEY` — generation, persistence, and the Docker caveat
 

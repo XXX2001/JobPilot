@@ -12,7 +12,6 @@ def _settings(monkeypatch, **env) -> Settings:
     # Start from a clean slate: clear anything the developer's real .env / shell
     # might leak in, then set only what the test wants.
     for name in (
-        "ADZUNA_APP_ID", "ADZUNA_APP_KEY",
         "LLM_PROVIDER", "LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_CLI_MODEL",
         "BROWSER_LLM_PROVIDER", "BROWSER_LLM_BASE_URL", "BROWSER_LLM_API_KEY",
         "OPENAI_API_KEY", "ANTHROPIC_API_KEY",

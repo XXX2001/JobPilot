@@ -4,6 +4,10 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## Adzuna removed — 2026-12-28
+
+- The Adzuna job source, its keys and `POST /api/jobs/search` are gone. Old `ADZUNA_*` lines in `.env` are ignored.
+
 ## Sites and accounts — 2026-12-28
 
 - **`./jobpilot setup`** opens the sign-in pages of Google, LinkedIn, Indeed and Welcome to the Jungle

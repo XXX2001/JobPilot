@@ -19,8 +19,6 @@ Jobs enter the database by two main ways:
 | Stores | every unseen posting | only postings that score at least the minimum |
 | Sets `source_id` and `external_id` | yes | no |
 
-A third, smaller way exists. `backend/api/jobs.py#search_jobs` (`POST /api/jobs/search`) runs one Adzuna search and stores unseen jobs without a match. No file in `frontend/src` calls it.
-
 ## What lives where
 
 | File | What it holds | The rule it keeps |
@@ -38,7 +36,6 @@ A third, smaller way exists. `backend/api/jobs.py#search_jobs` (`POST /api/jobs/
 | `backend/scraping/orchestrator.py` | runs the batch search over its sources | one failed source does not stop the others |
 | `backend/scraping/scrapling_fetcher.py` | batch Tier 1: one plain HTTP fetch, one model call | after a refusal, no second attempt |
 | `backend/scraping/adaptive_scraper.py` | batch Tier 2: a browser-use agent | no saved sign-in for LinkedIn, Indeed or Welcome to the Jungle |
-| `backend/scraping/adzuna_client.py` | the Adzuna REST API client | non-200 raises |
 | `backend/scraping/session_manager.py` | saved login state for batch sites; no shipped site configuration currently makes the search ask for a login | login is manual |
 | `backend/scraping/source_health.py` | in-memory health of batch sources | no database, no file |
 | `backend/scraping/site_prompts.py` | site list, extraction and agent prompts | one domain map for both tiers |
@@ -105,11 +102,10 @@ Two readers fetch the text of a single posting.
 
 ### The batch search
 
-`backend/scraping/orchestrator.py#ScrapingOrchestrator.scrape_batch` runs three phases.
+`backend/scraping/orchestrator.py#ScrapingOrchestrator.scrape_batch` runs two phases.
 
-1. **API sources** (Adzuna), in parallel. When no source has type `api`, it still runs Adzuna once if there are keywords. A switched-off `api` source stops Adzuna.
-2. **Browser sources**, one after another, one keyword at a time, with a pause of 1 to 3 seconds between sites. Tier 1 (`backend/scraping/scrapling_fetcher.py#ScraplingFetcher`) fetches the search page over plain HTTP and asks the writing model to extract jobs. Tier 2 (`backend/scraping/adaptive_scraper.py#AdaptiveScraper`) runs a browser agent when Tier 1 returns nothing or does not apply.
-3. **Custom sites** (`lab_url`), in parallel, with the browser agent.
+1. **Browser sources**, one after another, one keyword at a time, with a pause of 1 to 3 seconds between sites. Tier 1 (`backend/scraping/scrapling_fetcher.py#ScraplingFetcher`) fetches the search page over plain HTTP and asks the writing model to extract jobs. Tier 2 (`backend/scraping/adaptive_scraper.py#AdaptiveScraper`) runs a browser agent when Tier 1 returns nothing or does not apply.
+2. **Custom sites** (`lab_url`), in parallel, with the browser agent.
 
 It then drops postings older than the age limit, when one is set, removes duplicates and returns them. It writes nothing to the database. The [batch and scheduler page](batch-scheduler.md) covers what happens next.
 
@@ -185,7 +181,6 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 | `NTFY_URL` | where pushes go |
 | `LINKEDIN_READER_ENABLED` | allows reading matched LinkedIn pages |
 | `SIGNED_IN_SITES` | sites usable in the owner's session, when no choice is remembered |
-| `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | Adzuna API access |
 | `SCRAPLING_ENABLED` | turns batch Tier 1 on or off |
 | `jobpilot_scraper_headless` | whether the search browser agent shows a window |
 
@@ -196,7 +191,7 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 | Poller, store, alerts | `tests/test_monitor_poller.py`, `tests/test_monitor_store.py`, `tests/test_monitor_notify.py`, `tests/test_api_monitor.py`, `tests/test_awake.py` |
 | Adapters | `tests/test_source_contract.py`, `tests/test_source_greenhouse.py`, `tests/test_source_lever.py`, `tests/test_source_ashby.py`, `tests/test_source_smartrecruiters.py`, `tests/test_source_indeed.py`, `tests/test_source_linkedin_guest.py` |
 | Details | `tests/test_details.py`, `tests/test_linkedin_detail.py` |
-| Batch search | `tests/test_orchestrator_source_health.py`, `tests/test_scraping.py`, `tests/test_scrapling_fetcher_urls.py`, `tests/test_adzuna_client.py`, `tests/test_session_manager.py`, `tests/test_source_health.py`, `tests/test_deduplicator.py` |
+| Batch search | `tests/test_orchestrator_source_health.py`, `tests/test_scraping.py`, `tests/test_scrapling_fetcher_urls.py`, `tests/test_session_manager.py`, `tests/test_source_health.py`, `tests/test_deduplicator.py` |
 
 ## Known limits
 

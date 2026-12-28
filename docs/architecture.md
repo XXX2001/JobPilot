@@ -4,7 +4,7 @@
 
 JobPilot is an AI-powered local job application assistant that automates the full cycle of job hunting: discovery, relevance scoring, CV tailoring, and application submission. The user configures their profile and search preferences once, then triggers a morning batch that scrapes enabled job boards, scores raw listings against their criteria using a weighted keyword and recency model, tailors their LaTeX CV for each top match using the configured LLM, and queues the results for the user to review and apply with one click. The entire system runs as a single local process — a FastAPI backend serving both the REST API and the compiled SvelteKit frontend — backed by a SQLite database and the Tectonic LaTeX compiler.
 
-The backend is structured around a lifespan-managed set of singleton services stored on `app.state`. There is no service mesh, no message broker, and no background worker process separate from the main event loop. Async SQLAlchemy with WAL-mode SQLite handles all persistence; real-time push notifications to the browser use a single persistent WebSocket connection managed by a `ConnectionManager`. The design philosophy optimises for local, single-user simplicity: no authentication layer, no container orchestration, no cloud services beyond the configured LLM provider and Adzuna APIs.
+The backend is structured around a lifespan-managed set of singleton services stored on `app.state`. There is no service mesh, no message broker, and no background worker process separate from the main event loop. Async SQLAlchemy with WAL-mode SQLite handles all persistence; real-time push notifications to the browser use a single persistent WebSocket connection managed by a `ConnectionManager`. The design philosophy optimises for local, single-user simplicity: no authentication layer, no container orchestration, no cloud services beyond the configured LLM provider and the job sites.
 
 The two most structurally significant design choices are the two-tier scraping and the two-tier apply architectures, both of which follow the same pattern: a fast, deterministic Tier 1 path (Scrapling HTTP fetcher for scraping; Playwright direct form-fill for applying) is attempted first, and the system falls back to a powerful but slower Tier 2 path (browser-use LLM agent) when Tier 1 returns empty results or raises an exception. This makes the system both economical under normal conditions and robust against bot-detection and unusual page structures.
 
@@ -46,7 +46,6 @@ graph TD
         subgraph Scraping ["Scraping (backend/scraping/)"]
             SCRAPLING["ScraplingFetcher\n(Tier 1: HTTP + 1 LLM call)"]
             ADAPTIVE["AdaptiveScraper\n(Tier 2: browser-use agent)"]
-            ADZUNA_CLIENT["AdzunaClient\n(REST API)"]
             DEDUP["JobDeduplicator\n(MD5 hash)"]
             SITE_PROMPTS["site_prompts.py\n(SITE_CONFIGS, prompts)"]
         end
@@ -79,7 +78,6 @@ graph TD
 
     subgraph External ["External Services"]
         LLM_API["LLM provider API"]
-        ADZUNA_API["Adzuna Jobs API"]
         JOB_BOARDS["Job Boards\n(LinkedIn, Indeed, etc.)"]
         TECTONIC_BIN["Tectonic Binary\n(LaTeX compiler)"]
     end
@@ -98,13 +96,11 @@ graph TD
 
     ORCHESTRATOR --> SCRAPLING
     ORCHESTRATOR --> ADAPTIVE
-    ORCHESTRATOR --> ADZUNA_CLIENT
     ORCHESTRATOR --> DEDUP
     ORCHESTRATOR --> SESSION_MGR
 
     SCRAPLING -->|HTML fetch| JOB_BOARDS
     ADAPTIVE -->|browser-use agent| JOB_BOARDS
-    ADZUNA_CLIENT -->|REST| ADZUNA_API
 
     SCRAPLING --> LLM_CLIENT
     ADAPTIVE --> LLM_API
@@ -147,21 +143,19 @@ graph TD
 
 2. **Settings load** — `_run_batch_inner` opens a DB session and reads the single `SearchSettings` row (keywords, locations, countries, salary_min, min_match_score, daily_limit, batch_time) and the single `UserProfile` row (base_cv_path). All enabled `JobSource` rows are also fetched. A WebSocket `scraping_status` broadcast marks 5% progress.
 
-3. **Scraping — Phase 1 (API sources)** — `ScrapingOrchestrator.scrape_batch()` runs all `type="api"` sources (currently only Adzuna) in parallel via `asyncio.gather`. `AdzunaClient.search()` calls the Adzuna REST API, maps results to `RawJob` objects, and returns them.
+3. **Scraping — Phase 1 (browser sources)** — For each `type="browser"` source (LinkedIn, Indeed, Google Jobs, Welcome to the Jungle, Glassdoor), and for each keyword, the orchestrator attempts Tier 1 first: `ScraplingFetcher.scrape_job_listings()` fetches the page HTML with one plain Scrapling request, cleans it to ≤30,000 characters of markdown, and calls the LLM client's `generate_text()` once to extract structured JSON. If the site refuses the request, the source is marked as failed and nothing else is tried. If Tier 1 returns zero results or raises another error, the orchestrator falls back to Tier 2: `AdaptiveScraper.scrape_job_listings()` launches a browser-use agent backed by the configured LLM, navigates the board autonomously (up to 20 steps, 180 s), and returns parsed `RawJob` objects. WebSocket progress messages are broadcast between sources (35%–60%).
 
-4. **Scraping — Phase 2 (browser sources)** — For each `type="browser"` source (LinkedIn, Indeed, Google Jobs, Welcome to the Jungle, Glassdoor), and for each keyword, the orchestrator attempts Tier 1 first: `ScraplingFetcher.scrape_job_listings()` fetches the page HTML with one plain Scrapling request, cleans it to ≤30,000 characters of markdown, and calls the LLM client's `generate_text()` once to extract structured JSON. If the site refuses the request, the source is marked as failed and nothing else is tried. If Tier 1 returns zero results or raises another error, the orchestrator falls back to Tier 2: `AdaptiveScraper.scrape_job_listings()` launches a browser-use agent backed by the configured LLM, navigates the board autonomously (up to 20 steps, 180 s), and returns parsed `RawJob` objects. WebSocket progress messages are broadcast between sources (35%–60%).
+4. **Scraping — Phase 2 (lab URL sources)** — All `type="lab_url"` sources (custom company/research-lab URLs added by the user) are scraped in parallel using Tier 2 only (AdaptiveScraper). WebSocket progress reaches 75% after this phase.
 
-5. **Scraping — Phase 3 (lab URL sources)** — All `type="lab_url"` sources (custom company/research-lab URLs added by the user) are scraped in parallel using Tier 2 only (AdaptiveScraper). WebSocket progress reaches 75% after this phase.
+5. **Deduplication** — All `RawJob` lists are concatenated and passed to `JobDeduplicator.deduplicate()`, which hashes each job by MD5 of `company|title|location` (normalised), keeping the copy with the longest description when duplicates are found.
 
-6. **Deduplication** — All `RawJob` lists are concatenated and passed to `JobDeduplicator.deduplicate()`, which hashes each job by MD5 of `company|title|location` (normalised), keeping the copy with the longest description when duplicates are found.
+6. **Matching and ranking** — Each deduplicated `RawJob` is converted to a `JobDetails` DTO and scored by `JobMatcher.score()` against the loaded `JobFilters`. Jobs scoring below `min_match_score` are discarded. Survivors are sorted by score descending. WebSocket progress reaches 35%.
 
-7. **Matching and ranking** — Each deduplicated `RawJob` is converted to a `JobDetails` DTO and scored by `JobMatcher.score()` against the loaded `JobFilters`. Jobs scoring below `min_match_score` are discarded. Survivors are sorted by score descending. WebSocket progress reaches 35%.
+7. **DB persistence** — `_store_matches()` upserts each `Job` row by its dedup hash (updating description and apply_url if the new data is richer), then creates or updates a `JobMatch` row with `status="new"`, `score`, and `batch_date=today`. Commit is issued after all rows are written. WebSocket progress reaches 55%.
 
-8. **DB persistence** — `_store_matches()` upserts each `Job` row by its dedup hash (updating description and apply_url if the new data is richer), then creates or updates a `JobMatch` row with `status="new"`, `score`, and `batch_date=today`. Commit is issued after all rows are written. WebSocket progress reaches 55%.
+8. **CV pre-generation** — `DailyLimitGuard.remaining_today()` determines how many CV slots remain for the day. The top N matches (N = remaining slots) receive pre-generated CVs: `CVPipeline.generate_tailored_cv()` is called for each, with up to 3 concurrent LLM calls (controlled by `asyncio.Semaphore(3)`). Inside the pipeline, `JobAnalyzer.analyze()` calls the LLM to extract a `JobContext`, `CVModifier.modify()` calls the LLM to suggest ≤3 surgical LaTeX replacements, `CVApplicator.apply()` validates and applies them, and Tectonic compiles the resulting `.tex` to PDF. The resulting paths and diff are stored as `TailoredDocument` rows. WebSocket progress climbs from 65% to 95%.
 
-9. **CV pre-generation** — `DailyLimitGuard.remaining_today()` determines how many CV slots remain for the day. The top N matches (N = remaining slots) receive pre-generated CVs: `CVPipeline.generate_tailored_cv()` is called for each, with up to 3 concurrent LLM calls (controlled by `asyncio.Semaphore(3)`). Inside the pipeline, `JobAnalyzer.analyze()` calls the LLM to extract a `JobContext`, `CVModifier.modify()` calls the LLM to suggest ≤3 surgical LaTeX replacements, `CVApplicator.apply()` validates and applies them, and Tectonic compiles the resulting `.tex` to PDF. The resulting paths and diff are stored as `TailoredDocument` rows. WebSocket progress climbs from 65% to 95%.
-
-10. **Dashboard notification** — A final WebSocket broadcast (`progress=1.0`, message "N ready for review[, M failed]", counting persisted documents, not selected matches) signals the frontend to reload the queue. The UI's queue page re-fetches `GET /api/queue` and displays the new matches.
+9. **Dashboard notification** — A final WebSocket broadcast (`progress=1.0`, message "N ready for review[, M failed]", counting persisted documents, not selected matches) signals the frontend to reload the queue. The UI's queue page re-fetches `GET /api/queue` and displays the new matches.
 
 ---
 
@@ -219,7 +213,7 @@ graph TD
 
 **API (`backend/api/`)** — Thin FastAPI routers organized by domain vertical. Each router validates input, calls into domain services, reads from and writes to the database via injected `AsyncSession`, and serialises results with Pydantic response models. No business logic lives in the API layer that belongs elsewhere. The WebSocket module (`ws.py`) manages all real-time connections via a `ConnectionManager` with an `asyncio.Lock`-protected connection dict, dispatches inbound messages to registered handlers, and exposes the `broadcast_status` helper used by scraping and scheduling modules.
 
-**Scraping (`backend/scraping/`)** — The job-discovery engine. `ScrapingOrchestrator` coordinates three phases of scraping (API → browser → lab URLs) and deduplication. `ScraplingFetcher` (Tier 1) fetches pages via Scrapling's HTTP client, converts HTML to clean markdown, and calls the LLM once per site/keyword to extract structured job data. `AdaptiveScraper` (Tier 2) uses the browser-use LLM agent loop to navigate pages autonomously. `BrowserSessionManager` maintains persistent Playwright browser sessions per job board, supporting both auto-login (LinkedIn, Indeed) and manual login flows via the WebSocket UI. `AdzunaClient` wraps the Adzuna REST API. `JobDeduplicator` deduplicates in-memory by MD5 hash.
+**Scraping (`backend/scraping/`)** — The job-discovery engine. `ScrapingOrchestrator` coordinates two phases of scraping (browser → lab URLs) and deduplication. `ScraplingFetcher` (Tier 1) fetches pages via Scrapling's HTTP client, converts HTML to clean markdown, and calls the LLM once per site/keyword to extract structured job data. `AdaptiveScraper` (Tier 2) uses the browser-use LLM agent loop to navigate pages autonomously. `BrowserSessionManager` maintains persistent Playwright browser sessions per job board, supporting both auto-login (LinkedIn, Indeed) and manual login flows via the WebSocket UI. `JobDeduplicator` deduplicates in-memory by MD5 hash.
 
 **LLM (`backend/llm/`)** — JobPilot's provider-agnostic LLM layer. `backend/llm/factory.py` selects a provider per role (`LLM_PROVIDER` / `BROWSER_LLM_PROVIDER`, default `openai`) and returns an adapter behind the `LLMClient` protocol in `base.py`. The adapters — `OpenAICompatClient` (any OpenAI-compatible endpoint, hosted or local) and `AnthropicClient` — map provider errors onto the neutral `LLMRateLimitError` / `LLMCallFailed` / `LLMJSONError` exceptions and self-heal a malformed JSON parse with one retry. `JobAnalyzer` extracts structured skill and keyword data from job descriptions. `CVModifier` produces surgical LaTeX text replacements guided by the `JobContext`. `CVEditor` customizes the marker-delimited motivation-letter paragraph. All prompts wrap untrusted external data in `<untrusted_data>` XML tags.
 
@@ -268,7 +262,7 @@ graph TD
 | `daily_limit` | INTEGER | NOT NULL, default=10 | Max applications per day |
 | `batch_time` | STRING | NOT NULL, default="08:00" | Scheduled run time HH:MM (APScheduler disabled; currently unused at runtime) |
 | `min_match_score` | FLOAT | NOT NULL, default=30.0 | Jobs below this score are discarded |
-| `countries` | JSON | nullable | Country codes for scraping; added post-migration, relies on `create_all` |
+| `countries` | JSON | nullable | Country codes used by `scripts/import_watchlist.py`; added post-migration, relies on `create_all` |
 
 ### `site_credentials`
 
@@ -286,7 +280,7 @@ graph TD
 | Column | Type | Constraints | Description |
 |---|---|---|---|
 | `id` | INTEGER | PK, autoincrement | — |
-| `name` | STRING | NOT NULL | Site key (e.g. `"linkedin"`, `"adzuna"`) |
+| `name` | STRING | NOT NULL | Site key (e.g. `"linkedin"`, `"glassdoor"`) |
 | `type` | STRING | NOT NULL | `"api"`, `"browser"`, or `"lab_url"` |
 | `url` | STRING | nullable | Base URL for browser/lab sources |
 | `config` | JSON | nullable | Source-specific config (e.g. `{"country": "fr"}`) |
@@ -432,12 +426,10 @@ graph TD
 
 Create a `.env` file at the project root. There are no hard-required keys — the
 app boots against a local model with none — but a typical hosted setup sets an
-LLM provider key plus the Adzuna job-source keys:
+LLM provider key:
 
 ```
 LLM_API_KEY=<your LLM provider key>   # or OPENAI_API_KEY / ANTHROPIC_API_KEY; or set LLM_BASE_URL for a local model
-ADZUNA_APP_ID=<your Adzuna application ID>
-ADZUNA_APP_KEY=<your Adzuna API key>
 ```
 
 ### Optional Environment Variables

@@ -29,7 +29,7 @@ except Exception:
 
 
 class Status(BaseModel):
-    """Generic batch-progress status message (Phase 1/2/3 narration)."""
+    """Generic batch-progress status message (Phase 1/2 narration)."""
 
     type: Literal["status"] = "status"
     message: str

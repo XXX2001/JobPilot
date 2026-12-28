@@ -91,10 +91,7 @@
 
 	const envSnippet = `# .env file (project root). No AI key needed when Claude Code or Codex is installed.
 # Optional: a local decision model for applying (see docs/browser.md)
-DECISION_MODEL_URL=http://<your-gpu-box>:8009/v1/systemone
-# Optional: Adzuna as an extra job source
-ADZUNA_APP_ID=your_adzuna_app_id
-ADZUNA_APP_KEY=your_adzuna_app_key`;
+DECISION_MODEL_URL=http://<your-gpu-box>:8009/v1/systemone`;
 
 	const steps = [
 		{ n: 1, label: 'You' },
@@ -663,16 +660,6 @@ ADZUNA_APP_KEY=your_adzuna_app_key`;
 								<XCircle size={15} class="text-red-400" />
 								<span class="text-muted-foreground"
 									>No writing model: install and log in to Claude Code or Codex</span
-								>
-							{/if}
-						</div>
-						<div class="flex items-center gap-2 text-sm">
-							{#if status?.adzuna_key_set}
-								<CheckCircle2 size={15} class="text-green-500" />
-								<span>Adzuna keys set</span>
-							{:else}
-								<CheckCircle2 size={15} class="text-muted-foreground" />
-								<span class="text-muted-foreground">Adzuna not set (optional extra job source)</span
 								>
 							{/if}
 						</div>

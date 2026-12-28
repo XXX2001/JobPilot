@@ -13,6 +13,7 @@ _COUNTRY_DOMAINS = (
     "com.au", "co.nz", "sg", "co.za", "in", "com.br",
 )
 _AGGREGATORS = {"linkedin.com", "indeed.com"} | {
+    # adzuna: a job board that other boards link to; JobPilot has no Adzuna source of its own.
     f"{name}.{suffix}" for name in ("glassdoor", "adzuna") for suffix in _COUNTRY_DOMAINS
 }
 _ATS_HOSTS = {

@@ -1,8 +1,7 @@
 """Scraping orchestrator — coordinates all job sources for one batch.
 
-Phase 1: API sources (Adzuna) — fast, parallel.
-Phase 2: Browser sources — sequential, 1-3s between sites and 1-2s between keywords.
-Phase 3: Lab URL sources — parallel (no login needed).
+Phase 1: Browser sources — sequential, 1-3s between sites and 1-2s between keywords.
+Phase 2: Lab URL sources — parallel (no login needed).
 """
 
 from __future__ import annotations
@@ -21,17 +20,15 @@ from backend.scraping.source_health import SourceHealthTracker
 from backend.utils.time import naive_utc_now
 
 if TYPE_CHECKING:
-    from backend.matching.filters import JobFilters
     from backend.models.job import JobSource
     from backend.scraping.adaptive_scraper import AdaptiveScraper
-    from backend.scraping.adzuna_client import AdzunaClient
     from backend.scraping.deduplicator import JobDeduplicator
     from backend.scraping.scrapling_fetcher import ScraplingFetcher
     from backend.scraping.session_manager import BrowserSessionManager
 
 logger = logging.getLogger(__name__)
 
-# Common location names → Adzuna 2-letter country codes
+# Common location names → 2-letter country codes
 LOCATION_TO_COUNTRY: dict[str, str] = {
     "france": "fr", "paris": "fr", "lyon": "fr", "marseille": "fr",
     "toulouse": "fr", "bordeaux": "fr", "strasbourg": "fr", "nantes": "fr",
@@ -53,7 +50,7 @@ LOCATION_TO_COUNTRY: dict[str, str] = {
 
 
 def _normalize_country(raw: str) -> str:
-    """Normalise a country/location string to a 2-letter Adzuna code."""
+    """Normalise a country/location string to a 2-letter country code."""
     key = raw.strip().lower()
     # Already a valid 2-letter code?
     if len(key) == 2 and key.isalpha():
@@ -90,14 +87,12 @@ class ScrapingOrchestrator:
 
     def __init__(
         self,
-        adzuna_client: "AdzunaClient | None" = None,
         adaptive_scraper: "AdaptiveScraper | None" = None,
         session_mgr: "BrowserSessionManager | None" = None,
         deduplicator: "JobDeduplicator | None" = None,
         scrapling_fetcher: "ScraplingFetcher | None" = None,
         source_health: SourceHealthTracker | None = None,
     ) -> None:
-        self.adzuna = adzuna_client
         self.adaptive_scraper = adaptive_scraper
         self.session_mgr = session_mgr
         self.deduplicator = deduplicator
@@ -109,26 +104,19 @@ class ScrapingOrchestrator:
     async def scrape_batch(
         self,
         keywords: list[str] | None = None,
-        filters: "JobFilters | None" = None,
         sources: "list[JobSource] | None" = None,
         location: str = "",
-        countries: list[str] | None = None,
         max_results_per_source: int = 20,
         max_age_days: int | None = None,
-        default_api: bool = True,
     ) -> list[RawJob]:
         """Run the full scraping pipeline for one batch.
 
         Args:
             keywords: Search keywords. Loaded from DB settings if None.
-            filters:  JobFilters instance. Loaded from DB settings if None.
             sources:  List of JobSource ORM records. Loaded from DB if None.
             location: User's target location string (e.g. "France", "Paris").
-            countries: List of 2-letter country codes (e.g. ["fr", "gb"]).
             max_results_per_source: Max jobs to fetch per source (default 20).
             max_age_days: Only fetch jobs posted within the last N days (None=no filter).
-            default_api: Search Adzuna when *sources* holds no API source. False when
-                the owner switched that source off.
 
         Returns:
             Deduplicated list of RawJob records.
@@ -143,75 +131,17 @@ class ScrapingOrchestrator:
         all_jobs: list[RawJob] = []
 
         logger.info(
-            "scrape_batch: %d sources, %d keywords, location=%r, countries=%r",
-            len(sources), len(keywords), location, countries,
+            "scrape_batch: %d sources, %d keywords, location=%r",
+            len(sources), len(keywords), location,
         )
 
         # ------------------------------------------------------------------
-        # Phase 1 — API sources (fast, parallel)
-        # ------------------------------------------------------------------
-        api_sources = [s for s in sources if s.type == "api"]
-        if api_sources and self.adzuna:
-            await broadcast_status("Phase 1: Fetching from Adzuna API…", progress=0.1)
-            api_tasks = []
-            for src in api_sources:
-                src_config = src.config or {}
-                country = _normalize_country(src_config.get("country", "fr"))
-                f = filters if filters else _empty_filters()
-                task = asyncio.create_task(
-                    self.adzuna.search(
-                        keywords=keywords, filters=f, country=country,
-                        results_per_page=max_results_per_source,
-                        max_days_old=max_age_days,
-                    )
-                )
-                api_tasks.append(task)
-
-            api_results = await asyncio.gather(*api_tasks, return_exceptions=True)
-            phase1_jobs: list[RawJob] = []
-            for src, r in zip(api_sources, api_results):
-                if isinstance(r, Exception):
-                    logger.warning("Source %s failed: %s", src.name, r)
-                    self.source_health.record(src.name, outcome="error", error=str(r))
-                elif isinstance(r, list):
-                    phase1_jobs.extend(r)
-                    self.source_health.record(
-                        src.name,
-                        outcome="ok" if r else "empty",
-                        job_count=len(r),
-                    )
-            all_jobs.extend(phase1_jobs)
-            logger.info("Phase 1 done: %d jobs from API sources", len(phase1_jobs))
-            await broadcast_status(f"Phase 1 done: {len(phase1_jobs)} jobs from API", progress=0.3)
-        elif not api_sources and default_api and self.adzuna and keywords:
-            # Default: run Adzuna even if no explicit API source configured
-            await broadcast_status("Phase 1: Fetching from Adzuna (default)…", progress=0.1)
-            try:
-                f = filters if filters is not None else _empty_filters()
-                country = _normalize_country(countries[0]) if countries else _normalize_country(location) if location else "fr"
-                jobs = await self.adzuna.search(
-                    keywords=keywords, filters=f, country=country,
-                    results_per_page=max_results_per_source,
-                    max_days_old=max_age_days,
-                )
-                all_jobs.extend(jobs)
-                self.source_health.record(
-                    "adzuna",
-                    outcome="ok" if jobs else "empty",
-                    job_count=len(jobs),
-                )
-                logger.info("Phase 1 (default Adzuna): %d jobs, country=%s, keywords=%s", len(jobs), country, keywords)
-            except Exception as exc:
-                self.source_health.record("adzuna", outcome="error", error=str(exc))
-                logger.warning("Default Adzuna search failed: %s", exc, exc_info=True)
-
-        # ------------------------------------------------------------------
-        # Phase 2 — Browser sources (sequential, human-like delay)
+        # Phase 1 — Browser sources (sequential, human-like delay)
         # ------------------------------------------------------------------
         browser_sources = [s for s in sources if s.type == "browser"]
         if browser_sources and (self.adaptive_scraper or self.scrapling_fetcher):
             await broadcast_status(
-                f"Phase 2: Browser scraping {len(browser_sources)} sites…", progress=0.35
+                f"Phase 1: Browser scraping {len(browser_sources)} sites…", progress=0.35
             )
             for source in browser_sources:
                 try:
@@ -283,22 +213,22 @@ class ScrapingOrchestrator:
                                 jobs = page_jobs_total
                                 if jobs:
                                     logger.info(
-                                        "Phase 2 [Tier 1]: %d jobs from %s for keyword %r",
+                                        "Phase 1 [Tier 1]: %d jobs from %s for keyword %r",
                                         len(jobs), source.name, kw,
                                     )
                                 else:
                                     logger.info(
-                                        "Phase 2 [Tier 1]: 0 jobs from %s kw=%r — falling back to Tier 2",
+                                        "Phase 1 [Tier 1]: 0 jobs from %s kw=%r — falling back to Tier 2",
                                         source.name, kw,
                                     )
                             except SiteBlocked as exc:
                                 # No other browser after a refusal, and no further keyword.
-                                logger.warning("Phase 2: %s blocked: %s", source.name, exc)
+                                logger.warning("Phase 1: %s blocked: %s", source.name, exc)
                                 refusal = f"Blocked: {exc}"
                                 jobs = page_jobs_total
                             except Exception as exc:
                                 logger.warning(
-                                    "Phase 2 [Tier 1] failed for %s kw=%r: %s — falling back to Tier 2",
+                                    "Phase 1 [Tier 1] failed for %s kw=%r: %s — falling back to Tier 2",
                                     source.name, kw, exc,
                                 )
                                 jobs = page_jobs_total  # earlier pages were read
@@ -319,12 +249,12 @@ class ScrapingOrchestrator:
                                 )
                                 tier_label = "Tier 2 fallback" if tier1_attempted else "Tier 2"
                                 logger.info(
-                                    "Phase 2 [%s]: %d jobs from %s for keyword %r",
+                                    "Phase 1 [%s]: %d jobs from %s for keyword %r",
                                     tier_label, len(jobs), source.name, kw,
                                 )
                             except Exception as exc:
                                 logger.warning(
-                                    "Phase 2: %s keyword %r failed (continuing): %s",
+                                    "Phase 1: %s keyword %r failed (continuing): %s",
                                     source.name, kw, exc,
                                 )
                                 kw_failed = True
@@ -337,7 +267,7 @@ class ScrapingOrchestrator:
                             source_jobs.extend(jobs)
                         except Exception as exc:
                             logger.warning(
-                                "Phase 2: %s keyword %r failed (continuing): %s",
+                                "Phase 1: %s keyword %r failed (continuing): %s",
                                 source.name, kw, exc,
                             )
                             kw_failed = True
@@ -373,12 +303,12 @@ class ScrapingOrchestrator:
                     else:
                         self.source_health.record(source.name, outcome="empty")
 
-                    logger.info("Phase 2: %d total jobs from %s", len(source_jobs), source.name)
+                    logger.info("Phase 1: %d total jobs from %s", len(source_jobs), source.name)
                     await broadcast_status(
-                        f"Phase 2: {len(source_jobs)} jobs from {source.name}", progress=0.5
+                        f"Phase 1: {len(source_jobs)} jobs from {source.name}", progress=0.5
                     )
                 except Exception as exc:
-                    logger.warning("Phase 2: scraping %s failed (continuing): %s", source.name, exc)
+                    logger.warning("Phase 1: scraping %s failed (continuing): %s", source.name, exc)
                     self.source_health.record(source.name, outcome="error", error=str(exc))
 
                 # Brief delay between sites to avoid hammering servers
@@ -388,11 +318,11 @@ class ScrapingOrchestrator:
                     await asyncio.sleep(delay)
 
         # ------------------------------------------------------------------
-        # Phase 3 — Custom URL sources (parallel, no login needed)
+        # Phase 2 — Custom URL sources (parallel, no login needed)
         # ------------------------------------------------------------------
         lab_sources = [s for s in sources if s.type == "lab_url"]
         if lab_sources and self.adaptive_scraper:
-            await broadcast_status(f"Phase 3: Scraping {len(lab_sources)} custom sites…", progress=0.6)
+            await broadcast_status(f"Phase 2: Scraping {len(lab_sources)} custom sites…", progress=0.6)
             lab_tasks = [
                 asyncio.create_task(
                     self.adaptive_scraper.scrape_job_listings(
@@ -405,25 +335,25 @@ class ScrapingOrchestrator:
                 for s in lab_sources
             ]
             lab_results = await asyncio.gather(*lab_tasks, return_exceptions=True)
-            phase3_jobs: list[RawJob] = []
+            lab_jobs: list[RawJob] = []
             for src, r in zip(lab_sources, lab_results):
                 if isinstance(r, Exception):
                     logger.warning("Lab source %s failed: %s", src.name, r)
                     self.source_health.record(src.name, outcome="error", error=str(r))
                 elif isinstance(r, list):
-                    phase3_jobs.extend(r)
+                    lab_jobs.extend(r)
                     self.source_health.record(
                         src.name,
                         outcome="ok" if r else "empty",
                         job_count=len(r),
                     )
-            for job in phase3_jobs:
+            for job in lab_jobs:
                 if not job.country:
                     job.country = _normalize_country(location)
-            all_jobs.extend(phase3_jobs)
-            logger.info("Phase 3 done: %d jobs from custom sites", len(phase3_jobs))
+            all_jobs.extend(lab_jobs)
+            logger.info("Phase 2 done: %d jobs from custom sites", len(lab_jobs))
             await broadcast_status(
-                f"Phase 3 done: {len(phase3_jobs)} jobs from custom sites", progress=0.75
+                f"Phase 2 done: {len(lab_jobs)} jobs from custom sites", progress=0.75
             )
 
         # ------------------------------------------------------------------
@@ -455,23 +385,6 @@ class ScrapingOrchestrator:
 
         await broadcast_status(f"Scraping complete: {len(deduped)} unique jobs", progress=0.8)
         return deduped
-
-
-def _empty_filters() -> "JobFilters":
-    """Return a permissive default JobFilters (no restrictions)."""
-    from backend.matching.filters import JobFilters
-
-    return JobFilters(
-        keywords=[],
-        excluded_keywords=[],
-        locations=[],
-        salary_min=None,
-        experience_range=None,
-        remote_only=False,
-        job_types=[],
-        languages=[],
-        excluded_companies=[],
-    )
 
 
 __all__ = ["ScrapingOrchestrator"]

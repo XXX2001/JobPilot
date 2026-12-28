@@ -39,7 +39,7 @@ uv run python scripts/download_tectonic.py
 cd frontend && npm ci && npm run build && cd ..
 
 # 4. Environment
-cp .env.example .env   # then fill LLM_API_KEY, ADZUNA_APP_ID, ADZUNA_APP_KEY
+cp .env.example .env   # then fill LLM_API_KEY
 ```
 
 `download_tectonic.py` fetches the platform-correct Tectonic binary into `bin/tectonic` (or `bin/tectonic.exe` on Windows) and skips if a working binary already exists. Its version pin must stay aligned with the `TECTONIC_VERSION` ARG in `Dockerfile` so local dev and the container install the same engine.
@@ -81,7 +81,7 @@ Pytest config lives in `pyproject.toml` (`[tool.pytest.ini_options]`):
 - **One SQLite file per pytest worker.** Under `pytest-xdist -n auto`, each worker (`gw0`, `gw1`, …) gets its own `tempfile.mkdtemp` data dir, keyed off `PYTEST_XDIST_WORKER`; single-process runs fall back to `main`. Workers never share a file.
 - **Schema bootstrap once per worker.** A session-scoped autouse fixture (`_bootstrap_test_db`, `tests/conftest.py:72`) runs `init_db()` — deliberately using the Alembic `upgrade head` path rather than `Base.metadata.create_all`, so migrations are exercised against every test DB.
 - **Per-test wipe.** A function-scoped autouse fixture (`_reset_db_between_tests`, `tests/conftest.py:127`) `DELETE`s every table *before* each test (failed rows survive for post-mortem inspection via `sqlite3`). It uses `PRAGMA defer_foreign_keys = ON` so the wipe order isn't load-bearing.
-- Dummy `LLM_API_KEY` / `ADZUNA_*` values are seeded so `Settings()` loads on a fresh checkout or CI machine with no real `.env`.
+- A dummy `LLM_API_KEY` value is seeded so `Settings()` loads on a fresh checkout or CI machine with no real `.env`.
 
 Shared fixtures: `test_app` (a Starlette `TestClient` over `backend.main:app`) and `test_settings` (a deterministic `Settings` instance).
 

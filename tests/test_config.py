@@ -16,8 +16,6 @@ def _fresh_settings(monkeypatch, **env):
     """Build a Settings instance from explicit env vars only (no .env file)."""
     # Required (no-default) credentials must always be present.
     monkeypatch.setenv("OPENAI_API_KEY", "openai-secret")
-    monkeypatch.setenv("ADZUNA_APP_ID", "adzuna-id")
-    monkeypatch.setenv("ADZUNA_APP_KEY", "adzuna-secret")
     for key, value in env.items():
         monkeypatch.setenv(key, value)
 
@@ -31,8 +29,6 @@ def _fresh_settings(monkeypatch, **env):
 def test_required_credentials_read_from_their_env_names(monkeypatch):
     settings = _fresh_settings(monkeypatch)
     assert settings.OPENAI_API_KEY.get_secret_value() == "openai-secret"
-    assert settings.ADZUNA_APP_ID == "adzuna-id"
-    assert settings.ADZUNA_APP_KEY.get_secret_value() == "adzuna-secret"
 
 
 def test_optional_secrets_read_from_their_env_names(monkeypatch):

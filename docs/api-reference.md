@@ -78,7 +78,6 @@ Wired during the lifespan startup (`backend/main.py:179-188`, `:259`):
 | `app.state.llm` | LLM generation client |
 | `app.state.cv_pipeline` | CV tailoring pipeline |
 | `app.state.letter_pipeline` | Cover-letter pipeline |
-| `app.state.adzuna` | Adzuna API client |
 | `app.state.adaptive_scraper` | Adaptive scraping engine |
 | `app.state.session_manager` | Browser session manager |
 | `app.state.scraping_orchestrator` | Scraping orchestrator |
@@ -97,7 +96,6 @@ Endpoints reach these via `request: Request` + `getattr(request.app.state, "..."
 |---|---|---|---|
 | GET | `/api/jobs` | `JobListOut` | List/paginate scraped jobs |
 | GET | `/api/jobs/{job_id}` | `JobOut` | Fetch a single job |
-| POST | `/api/jobs/search` | `SearchResponse` | Trigger a scrape/search run (`search_jobs`, `backend/api/jobs.py:163`) |
 | GET | `/api/jobs/{job_id}/score` | `JobScoreOut` | Fit/ATS score for a job |
 
 ## Queue — `/api/queue`

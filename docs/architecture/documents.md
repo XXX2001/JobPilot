@@ -65,7 +65,7 @@ When the edited CV does not compile, the pipeline compiles the unchanged CV inst
 
 `backend/latex/pipeline.py#LetterPipeline.generate_tailored_letter` copies the letter template and reads the paragraph between the `LETTER:PARA` comment markers (`backend/latex/parser.py#LaTeXParser.extract_sections`). `backend/llm/cv_editor.py#CVEditor.edit_letter` rewrites it from the title, company and the first 500 characters of the description. An edit that does not pass `backend/latex/escaping.py#fit_latex_edit` keeps the original paragraph. `backend/latex/injector.py#LaTeXInjector.inject_letter_edit` then writes the paragraph and replaces the `{company_name}` placeholder, also when the model fails. The name written is the one the model returns, else the job's company.
 
-The route `backend/api/documents.py#regenerate_letter` runs this inside the request and adds a new version.
+The route `backend/api/documents.py#regenerate_letter` runs this inside the request and adds a new version. The "Write cover letter" button of a job page calls it, also for a first letter.
 
 ### Regeneration of a CV
 

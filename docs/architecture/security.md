@@ -25,7 +25,7 @@ JobPilot is a local app for one person. It has no user accounts and no remote ac
 
 ### Access boundary
 
-`backend/api/access.py#AccessBoundary` is the outermost middleware (code that sees each request before the routes).
+`backend/api/access.py#AccessBoundary` is a middleware (code that sees each request before the routes). Only CORS runs before it, so that its refusals carry the CORS headers.
 
 1. The `Host` header must be a loopback name, the host of an allowed origin, or a name from `JOBPILOT_ALLOWED_HOSTS`. This blocks DNS rebinding, where a web page points its own name at your computer.
 2. A request that changes state (POST, PUT, PATCH, DELETE under `/api`) and every WebSocket needs the session secret, as a cookie or the `X-JobPilot-Session` header. It must not come from an unknown `Origin` or be marked cross-site.
@@ -58,7 +58,7 @@ The key is `CREDENTIAL_KEY`. It comes from the environment or `.env`; if empty, 
 
 ### Untrusted text
 
-Job pages and mail are data written by strangers. `backend/security/sanitizer.py#sanitize_for_prompt` removes control and invisible characters and model markup, drops separator lines, logs lines that look like instructions (first 100 characters), keeps them, and cuts the text to a limit. `backend/security/sanitizer.py#wrap_untrusted` adds data delimiters; the shortlist uses it. `backend/security/sanitizer.py#sanitize_url` accepts only HTTP and HTTPS, and refuses literal private, loopback and link-local addresses. These measures reduce, and do not remove, prompt injection. The stronger limits are in code: see the send guard and the site rules in [applying.md](../applying.md) and [browser-profile.md](browser-profile.md).
+Job pages and mail are data written by strangers. `backend/security/sanitizer.py#sanitize_for_prompt` removes control and invisible characters and model markup, drops separator lines, logs lines that look like instructions (first 100 characters), keeps them, and cuts the text to a limit. `backend/security/sanitizer.py#wrap_untrusted` adds data delimiters; the shortlist uses it. `backend/security/sanitizer.py#sanitize_url` accepts only HTTP and HTTPS, and refuses `localhost` names and literal private, loopback and link-local addresses. These measures reduce, and do not remove, prompt injection. The stronger limits are in code: see the send guard and the site rules in [applying.md](../applying.md) and [browser-profile.md](browser-profile.md).
 
 ### Which service receives which data
 
@@ -71,7 +71,7 @@ Job pages and mail are data written by strangers. `backend/security/sanitizer.py
 | Decision model (`DECISION_MODEL_URL`) | Form driver without a form model | Profile values, job details, page text and recent actions |
 | Writing model (Claude or Codex program, OpenAI-compatible or Anthropic API) | CV and letter generation, CV import, description enrichment, web page extraction, older fillers, free-text answers without a form model, shortlist when the form model is off | Job text and your CV or CV body; the import sends the text of your PDF; page extraction sends page content; fillers send form content and your details |
 | Browser-agent model (`BROWSER_LLM_*`) | Older browser-agent filler | Page content and your details |
-| ntfy (`NTFY_URL`) | Alerts | Short texts: new match, sign-in needed, CAPTCHA, your click needed, employer answered, waiting form counts, model outage, watchdog state, and "Source disabled" with the adapter name and the error detail |
+| ntfy (`NTFY_URL`) | Alerts | Short texts: new match, sign-in needed, CAPTCHA, your click needed, employer answered, waiting form counts, model outage, watchdog state, and "Source disabled" without the source name or the error |
 | Gmail API | Mailbox connected | Read-only access; JobPilot asks for headers and the snippet and classifies them locally (`backend/gmail/sync.py#GmailSyncWorker`) |
 | Gmail in the JobPilot Chrome | Account sign-up needs a code or link | JobPilot reads unread mail in your signed-in mailbox; a mail that it opens becomes read (`backend/applier/harness/mailbox.py#wait_for_verification`) |
 | Google sign-in | Employer site offers it | The account you are signed in with; JobPilot types nothing on Google pages |
@@ -92,6 +92,8 @@ The middleware is added in `backend/main.py`. The frontend obtains the session f
 - A page echo of the password does not leave. `tests/test_harness_account_flow.py#test_page_echo_cannot_leak_into_requests_or_result`.
 - The form server address is not logged. `tests/test_api_form_model.py#test_redirect_is_not_followed_and_address_is_not_logged`.
 - CV lines do not reach the log. `tests/test_shortlist.py#test_cv_lines_never_reach_the_log`.
+- A "Source disabled" alert names no source. `tests/test_monitor_poller.py#test_auth_error_disables_source`.
+- A failed push does not log the topic address. `tests/test_runtime_notes.py#test_a_failed_push_does_not_log_the_topic`.
 - Alerts about a new match name no job or employer. `tests/test_monitor_notify.py#test_ntfy_post_names_no_job_employer_or_link`.
 - A Gmail alert holds no private text. `tests/test_gmail_sync.py#test_alert_contains_no_private_text`.
 - Adapter requests carry no cookie or authorization. `tests/test_source_contract.py#test_request_carries_no_cookie_or_auth_header`.
@@ -120,7 +122,8 @@ Values: [config-vars.md](../reference/generated/config-vars.md).
 - The Chrome debug port has no authentication (see [browser-profile.md](browser-profile.md)).
 - There is no remote access with authentication. Do not publish the port.
 - The uvicorn access log is not disabled by the launcher, so request paths with their query, such as the Gmail sign-in callback, are probably written to the launcher log (inferred from uvicorn defaults, not tested).
-- The link check does not resolve host names, so a name that points to a private address, including `localhost`, passes.
+- The link check does not resolve host names, so a name that points to a private address passes.
+- The Gmail callback puts its `error` query value unescaped into the redirect address (`backend/api/gmail_auth.py#oauth_callback`).
 - Redaction of contact details from CV text is a best effort by patterns.
 - How a model provider stores or uses what it receives: not established.
 

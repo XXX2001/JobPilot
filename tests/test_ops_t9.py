@@ -167,7 +167,7 @@ def test_start_py_reads_jobpilot_host_and_port(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(start_mod, "uvicorn", type("U", (), {"run": _fake_uvicorn_run}))
     monkeypatch.setattr(start_mod, "check_prerequisites", _noop)
-    monkeypatch.setattr(start_mod, "free_port", _noop)
+    monkeypatch.setattr(start_mod, "check_port", _noop)
     monkeypatch.setattr("threading.Timer", _FakeTimer)
 
     start_mod.main()
@@ -207,7 +207,7 @@ def test_start_py_invalid_port_falls_back_to_8000(
 
     monkeypatch.setattr(start_mod, "uvicorn", type("U", (), {"run": _fake_uvicorn_run}))
     monkeypatch.setattr(start_mod, "check_prerequisites", _noop)
-    monkeypatch.setattr(start_mod, "free_port", _noop)
+    monkeypatch.setattr(start_mod, "check_port", _noop)
     monkeypatch.setattr("threading.Timer", _FakeTimer)
 
     start_mod.main()

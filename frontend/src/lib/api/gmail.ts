@@ -10,9 +10,7 @@ export type GmailStatus = {
 };
 
 export async function fetchGmailStatus(): Promise<GmailStatus> {
-  const r = await fetch("/api/gmail/status");
-  if (!r.ok) throw new Error(`gmail status ${r.status}`);
-  return r.json();
+  return apiFetch("/api/gmail/status");
 }
 
 // W07: commands go through apiFetch so they carry the local session.
@@ -37,9 +35,7 @@ export type UnlinkedItem = {
 };
 
 export async function fetchUnlinked(): Promise<UnlinkedItem[]> {
-  const r = await fetch("/api/correspondence/unlinked");
-  if (!r.ok) throw new Error(`unlinked ${r.status}`);
-  const body = await r.json();
+  const body = await apiFetch<{ items: UnlinkedItem[] }>("/api/correspondence/unlinked");
   return body.items;
 }
 
@@ -51,7 +47,5 @@ export async function linkMessage(application_id: number, gmail_message_id: numb
 }
 
 export async function fetchThread(application_id: number) {
-  const r = await fetch(`/api/correspondence/${application_id}`);
-  if (!r.ok) throw new Error(`thread ${r.status}`);
-  return r.json();
+  return apiFetch<any>(`/api/correspondence/${application_id}`);
 }

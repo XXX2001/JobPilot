@@ -24,7 +24,7 @@ cd frontend && npm ci && npm run build && cd ..
 cp .env.example .env   # then fill GOOGLE_API_KEY, ADZUNA_APP_ID, ADZUNA_APP_KEY
 ```
 
-Run the app locally with `uv run python start.py` (serves the built frontend at http://localhost:8000), or develop the frontend with hot reload via `cd frontend && npm run dev` (proxies API calls to the backend on port 8000).
+Run the app locally with `uv run python start.py` (serves the built frontend at http://localhost:8000), or develop the frontend with hot reload via `cd frontend && npm run dev` (set `VITE_API_BASE_URL=http://localhost:8000`; the dev server has no proxy).
 
 ---
 

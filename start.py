@@ -4,7 +4,6 @@
 import os
 import platform
 import shutil
-import subprocess
 import sys
 import webbrowser
 from pathlib import Path
@@ -17,7 +16,6 @@ from backend.config import PROJECT_ROOT
 def check_prerequisites():
     """Verify all dependencies are available."""
     checks = {
-        "Database": (PROJECT_ROOT / "data").exists(),
         "Frontend build": (PROJECT_ROOT / "frontend" / "build").exists(),
         "Tectonic": _find_binary("tectonic"),
     }
@@ -36,65 +34,16 @@ def _find_binary(name: str) -> bool:
     return (PROJECT_ROOT / "bin" / f"{name}{ext}").exists()
 
 
-def free_port(port: int) -> None:
-    """Kill any process currently listening on *port* so we can bind cleanly."""
-    import signal
+def check_port(port: int) -> None:
+    """Stop when something listens on *port*. It may be another program: never kill it."""
     import socket
 
-    # Quick check: is the port actually in use?
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(0.2)
         if s.connect_ex(("127.0.0.1", port)) != 0:
-            return  # port is free, nothing to do
-
-    print(f"  Port {port} is in use — stopping existing process…")
-
-    if platform.system() == "Windows":
-        # netstat to find PID, then taskkill
-        result = subprocess.run(["netstat", "-ano"], capture_output=True, text=True)
-        for line in result.stdout.splitlines():
-            if f":{port}" in line and "LISTENING" in line:
-                parts = line.split()
-                pid = parts[-1]
-                subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True)
-                break
-    else:
-        pids: list[str] = []
-        if shutil.which("lsof"):
-            result = subprocess.run(
-                ["lsof", "-ti", f"tcp:{port}"],
-                capture_output=True,
-                text=True,
-            )
-            pids = result.stdout.strip().split()
-        elif shutil.which("fuser"):
-            result = subprocess.run(
-                ["fuser", "-n", "tcp", str(port)],
-                capture_output=True,
-                text=True,
-            )
-            pids = result.stdout.strip().split()
-
-        for pid_str in pids:
-            try:
-                pid = int(pid_str)
-                os.kill(pid, signal.SIGTERM)
-            except (ValueError, ProcessLookupError):
-                pass
-        if pids:
-            import time
-
-            time.sleep(1.5)  # give process time to exit gracefully
-            # Force-kill anything still alive
-            for pid_str in pids:
-                try:
-                    pid = int(pid_str)
-                    os.kill(pid, signal.SIGKILL)
-                except (ValueError, ProcessLookupError):
-                    pass
-            time.sleep(0.5)
-
-    print(f"  Port {port} freed.")
+            return
+    print(f"⚠  Port {port} is in use. Stop that program, or set JOBPILOT_PORT.")
+    sys.exit(1)
 
 
 def main():
@@ -126,7 +75,7 @@ def main():
         )
         port = 8000
 
-    free_port(port)
+    check_port(port)
 
     print(f"\n  JobPilot starting on http://{host}:{port}\n")
 

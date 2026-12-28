@@ -90,6 +90,10 @@ def sanitize_url(url: str, max_len: int = MAX_LEN_APPLY_URL) -> str:
     # internal services or cloud-metadata endpoints. (DNS names are left to the
     # network layer — this blocks the cheap, direct-IP exfil vector.)
     host = urlparse(url).hostname or ""
+    name = host.rstrip(".")
+    if name == "localhost" or name.endswith(".localhost"):
+        logger.warning("Rejected URL pointing at non-public host: %r", url[:100])
+        return ""
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:

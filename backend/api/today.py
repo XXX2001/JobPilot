@@ -25,7 +25,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from sqlalchemy import func, select
 
@@ -99,7 +99,7 @@ class TodayOut(BaseModel):
 
 
 @router.get("", response_model=TodayOut)
-async def get_today(db: DBSession) -> TodayOut:
+async def get_today(request: Request, db: DBSession) -> TodayOut:
     """Return the Today dashboard payload.
 
     All three sections are computed in one DB round-trip batch.
@@ -115,7 +115,10 @@ async def get_today(db: DBSession) -> TodayOut:
 
     if profile is not None:
         since_dt = profile.last_dashboard_seen_at
-        profile.last_dashboard_seen_at = now
+        # A read needs no session, so a page of another site could send this one. It gets
+        # the answer's effect only: the owner's "new since last visit" stays as it is.
+        if request.headers.get("sec-fetch-site") != "cross-site":
+            profile.last_dashboard_seen_at = now
     else:
         since_dt = None
 

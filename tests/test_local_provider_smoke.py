@@ -8,7 +8,7 @@ the abstraction works end-to-end with a local model and no cloud keys.
 They **auto-skip** when the endpoint is unreachable, so the default suite stays
 green offline and in CI. Point them at any OpenAI-compatible server via env:
 
-    JOBPILOT_LOCAL_LLM_URL    (default http://192.168.1.50:8080/v1)
+    JOBPILOT_LOCAL_LLM_URL    (default http://localhost:8080/v1)
     JOBPILOT_LOCAL_LLM_MODEL  (default Qwen3.6-27B-MTP)
 
 Run just these:  uv run pytest tests/test_local_provider_smoke.py -v
@@ -25,7 +25,7 @@ from pydantic import BaseModel
 from backend.llm import factory
 from backend.llm.providers.openai_compat import OpenAICompatClient
 
-LOCAL_URL = os.environ.get("JOBPILOT_LOCAL_LLM_URL", "http://192.168.1.50:8080/v1")
+LOCAL_URL = os.environ.get("JOBPILOT_LOCAL_LLM_URL", "http://localhost:8080/v1")
 LOCAL_MODEL = os.environ.get("JOBPILOT_LOCAL_LLM_MODEL", "Qwen3.6-27B-MTP")
 
 

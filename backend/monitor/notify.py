@@ -45,7 +45,7 @@ async def _send_ntfy(url: str, body: str, headers: dict[str, str]) -> bool:
                 response.raise_for_status()
         return True
     except Exception as exc:  # noqa: BLE001 - a lost push must not fail anything
-        # Never the exception text: an HTTP error names the URL, and the topic is a secret.
+        # Never the exception text: an HTTP error names the address, and with it the topic.
         status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else ""
         logger.warning("monitor: ntfy post failed: %s %s", type(exc).__name__, status)
         return False

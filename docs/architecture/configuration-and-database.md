@@ -31,7 +31,7 @@ Provider checks: `backend/config.py#Settings.resolve_llm_provider` picks a writi
 
 At import, if `CREDENTIAL_KEY` is empty, `backend/config.py` generates one, writes it into the `.env` file in the project root and sets that file to mode 600. See [security.md](security.md).
 
-`backend/config.py#DATA_DIR` is the data folder resolved against the project root.
+`backend/config.py#DATA_DIR` is the data folder resolved against the project root. The setting `jobpilot_data_dir` is replaced by that absolute path, so every module means the same folder.
 
 All names and defaults: [config-vars.md](../reference/generated/config-vars.md). Choices made in the app (form model, autopilot, search settings, site switches) are stored elsewhere; see [db-tables.md](../reference/generated/db-tables.md) and [browser-profile.md](browser-profile.md).
 
@@ -84,10 +84,7 @@ The other settings belong to their module pages; the full list is in [config-var
 
 ## Known limits
 
-- A relative `JOBPILOT_DATA_DIR` is resolved against the project root for `DATA_DIR`, but `backend/database.py` and several other modules use the setting as written, that is, against the current folder. The launcher, the service and the container start from the project root.
-- `.env` is read from the current folder, while the generated key is written to the `.env` in the project root.
-- The generated key is not written when `.env` mentions `CREDENTIAL_KEY=` only inside a comment or with leading spaces; a new key is then made at each start.
-- The backup script reads `JOBPILOT_DATA_DIR` from the environment only, not from `.env`.
+- `.env` is read from the current folder. A generated key goes to the `.env` in the project root; a key already stored there is reused (`backend/config.py#_stored_or_new_credential_key`).
 - The backup script has no schedule and no deletion of old copies, and it copies the database only.
 - Running the Alembic command line directly uses the fixed database address in `alembic.ini`, not `JOBPILOT_DATA_DIR`.
 - Only SQLite is supported by the engine.

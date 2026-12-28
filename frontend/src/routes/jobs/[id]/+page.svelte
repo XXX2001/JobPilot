@@ -82,6 +82,22 @@
 	let successMsg = $state('');
 	let activeTab = $state<'description' | 'score' | 'diff' | 'emails'>('description');
 	let enriching = $state(false);
+	let writingLetter = $state(false);
+
+	/** The only way to a first letter: the Letters page lists the matches that already have one. */
+	async function writeLetter() {
+		writingLetter = true;
+		error = '';
+		successMsg = '';
+		try {
+			await apiFetch(`/api/documents/${matchId}/letter/regenerate`, { method: 'POST' });
+			successMsg = 'Cover letter written. It is on the Letters page.';
+		} catch (e: any) {
+			error = e.message ?? 'Could not write the cover letter';
+		} finally {
+			writingLetter = false;
+		}
+	}
 
 	// "Why this score" inputs, composed client-side from existing endpoints:
 	// keyword_hits comes from GET /api/jobs/{job_id}/score and the configured
@@ -346,6 +362,15 @@
 		>
 			<Globe size={12} />
 			{applyLoading === 'manual' ? 'Opening…' : 'Open & Apply'}
+		</button>
+
+		<button
+			onclick={writeLetter}
+			disabled={writingLetter}
+			class="ml-auto flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-md border border-border hover:bg-accent transition-colors disabled:opacity-50"
+		>
+			<FileText size={12} />
+			{writingLetter ? 'Writing…' : 'Write cover letter'}
 		</button>
 	</div>
 

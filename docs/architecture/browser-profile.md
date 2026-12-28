@@ -140,7 +140,7 @@ The profile folder is a remembered choice, not an environment setting.
 
 - The CDP port listens on loopback without authentication. A local process of the same user can find it and drive the signed-in Chrome. See [security.md](security.md).
 - The process checks read `/proc`, so on macOS JobPilot cannot see which process uses a folder.
-- The backend looks for Chrome only on `PATH` (`backend/browser/chrome.py#CHROME`). Windows and macOS install paths are not searched there.
+- Chrome is searched on `PATH` and in the macOS application folders (`backend/browser/chrome.py#find_chrome`). Windows install paths are not searched.
 - The session cookie name for Indeed was never compared with a real session.
 - A dialog that opens during the fraction of a second of an attach can still be dismissed.
 - Behaviour of real sites with a browser that has a debug port: not established from code.

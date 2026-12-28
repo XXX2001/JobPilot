@@ -145,7 +145,7 @@ In the batch search, a `backend/scraping/scrapling_fetcher.py#SiteBlocked` refus
 
 ### Alerts
 
-- **Source disabled:** `backend/monitor/notify.py#notify_text` posts the adapter name and error (not the source name, which can name an employer) to ntfy, a push notification service, at `NTFY_URL`. Without the URL nothing is sent.
+- **Source disabled:** `backend/monitor/notify.py#notify_text` posts a fixed text to ntfy, a push notification service, at `NTFY_URL`. The source name and the error stay in the log. Without the URL nothing is sent.
 - **New match:** not sent by the poll. The shortlist sends it after a model says "apply" (see [matching and shortlist](matching-and-shortlist.md)). `backend/monitor/notify.py#notify_new_match` sends a `new_match` WebSocket frame and a push that names no job, employer or link.
 - **Batch health:** `GET /api/queue/source-health` returns `healthy`, `degraded` (1 or 2 runs in a row without jobs or with an error) or `down` (3 or more). It is kept in memory (`backend/scraping/source_health.py#SourceHealthTracker`).
 

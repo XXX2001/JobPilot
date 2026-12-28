@@ -63,8 +63,9 @@ os.execv(os.environ["TEST_PYTHON"], [os.environ["TEST_PYTHON"], *sys.argv[1:]])
         shutil.copy2(ROOT / "backend/browser/choices.py", root / "backend/browser/choices.py")
         (root / "backend/api/browser.py").write_text('''
 from backend.browser.chrome import record
-async def _logged_in(port, sites=None):
-    return {"google": True, "linkedin": False, "indeed": False}
+async def _sessions(port):
+    return {"google": "signed_in", "linkedin": "signed_out", "indeed": "unknown",
+            "wttj": "unknown"}
 def open_sign_in_pages(port, sites):
     record("sign_in_pages:" + ",".join(sorted(sites)))
     return sorted(sites)
@@ -96,7 +97,13 @@ def show_app(url):
 def close_chrome(ws):
     assert ws == "ws://stub"
     record("close_chrome")
-    chrome_dir().rmdir()
+    if not os.environ.get("CHROME_STAYS"):
+        chrome_dir().rmdir()
+def wait_gone(data_dir):
+    record("wait_gone")
+    return not os.environ.get("CHROME_STAYS")
+def my_chrome_pids(data_dir):
+    return [7] if os.environ.get("CHROME_DEAF") else []
 ''')
         executable(self.bin / "uv", '''
 import json, os, subprocess, sys, time
@@ -150,8 +157,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(503 if Path("fail-health").exists() else 200)
         self.end_headers()
-        self.wfile.write(json.dumps({"running": True, "logged_in": {
-            "linkedin": True, "google": False}, "status": "ok"}).encode())
+        self.wfile.write(json.dumps({"running": True, "sessions": {
+            "linkedin": "signed_in", "google": "signed_out", "wttj": "unknown"}, "status": "ok"}).encode())
     def log_message(self, *args):
         pass
 server = HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler)
@@ -414,13 +421,27 @@ def test_explicit_chrome_stop_uses_cdp_and_does_not_start_chrome(launcher):
     assert len(launcher.calls("chrome")) == 1
 
 
+def test_stop_waits_for_chrome_to_save_its_sign_ins(launcher):
+    launcher.ok("start")
+    launcher.env["CHROME_STAYS"] = "1"
+    result = launcher.run("stop", "--chrome")
+    assert result.returncode == 1 and "still closing" in result.stderr
+    assert "Chrome: closed" not in result.stdout
+    del launcher.env["CHROME_STAYS"]
+    launcher.ok("stop", "--chrome")
+    launcher.env["CHROME_DEAF"] = "1"
+    result = launcher.run("stop", "--chrome")
+    assert result.returncode == 1 and "Close its window yourself" in result.stderr
+
+
 def test_status_reports_browser_logins_and_decision_reachability(launcher):
     launcher.env["DECISION_MODEL_URL"] = f"http://127.0.0.1:{launcher.env['JOBPILOT_PORT']}/v1"
     launcher.ok("start")
     output = launcher.ok("status")
     assert "Backend: running" in output
     assert "Chrome: running" in output
-    assert "linkedin: signed in" in output and "google: signed out" in output
+    assert "LinkedIn: signed in" in output and "Google: signed out" in output
+    assert "Welcome to the Jungle: unknown" in output and "Chrome profile: " in output
     assert "Decision model: reachable" in output
     launcher.ok("stop")
     assert "Decision model: unreachable" in launcher.ok("status")
@@ -916,9 +937,9 @@ def test_profile_folder_with_other_files_is_refused(launcher):
 
 def test_setup_opens_missing_sign_ins_without_the_backend(launcher):
     output = launcher.ok("setup")
-    assert "Google: session present" in output
-    assert "LinkedIn: no session found" in output
-    assert "Welcome to the Jungle: not known" in output
+    assert "Google: signed in" in output
+    assert "LinkedIn: signed out" in output
+    assert "Welcome to the Jungle: unknown" in output
     assert str(launcher.root / "data/jobpilot-chrome") in output
     assert launcher.calls("sign_in_pages:indeed,linkedin,wttj")
     assert not launcher.calls("backend") and not launcher.pidfile.exists()

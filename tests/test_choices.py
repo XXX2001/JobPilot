@@ -89,3 +89,19 @@ def test_a_file_is_no_profile(home):
     for path in (home / "file", home / "file/inside"):
         with pytest.raises(ValueError):
             choices.check_profile(Path(path))
+
+
+def test_a_folder_inside_any_chrome_profile_is_refused(home):
+    other = home / "work-chrome"
+    (other / "Default").mkdir(parents=True)
+    (other / "Local State").touch()
+    with pytest.raises(ValueError, match="inside another Chrome profile"):
+        choices.check_profile(other / "Default" / "jobs")
+
+
+def test_a_folder_that_cannot_be_written_is_refused(home):
+    locked = home / "locked"
+    locked.mkdir(mode=0o500)
+    for path in (locked, locked / "jobs"):
+        with pytest.raises(ValueError, match="cannot be created|can write in"):
+            choices.check_profile(path)

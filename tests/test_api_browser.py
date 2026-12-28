@@ -11,28 +11,30 @@ from backend.config import settings
 def test_status_never_starts_chrome(test_app: TestClient, monkeypatch):
     monkeypatch.setattr(browser, "running_endpoint", lambda: None)
     monkeypatch.setattr(browser, "ensure_chrome_running", lambda *_: 1 / 0)
-    assert test_app.get("/api/browser/status").json() == {"running": False, "logged_in": {}}
+    assert test_app.get("/api/browser/status").json() == {
+        "running": False, "logged_in": {}, "sessions": {}}
 
 
 def test_open_starts_chrome_and_shows_missing_logins(test_app: TestClient, monkeypatch):
     monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", ("linkedin",))
     opened: list[str] = []
 
-    async def logged_in(port: int) -> dict[str, bool]:
-        return {"linkedin": False, "google": True}
+    found = {"google": "signed_in", "linkedin": "signed_out", "indeed": "unknown",
+             "wttj": "unknown"}
+
+    async def sessions(port: int) -> dict[str, str]:
+        return found
 
     monkeypatch.setattr(browser, "ensure_chrome_running", lambda data_dir: {"port": 9})
-    monkeypatch.setattr(browser, "_logged_in", logged_in)
+    monkeypatch.setattr(browser, "_sessions", sessions)
     monkeypatch.setattr(browser, "_open_tab", lambda port, url: opened.append(url))
     resp = test_app.post("/api/browser/open")
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"running": True, "logged_in": {"linkedin": False, "google": True}}
+    assert resp.json() == {
+        "running": True, "logged_in": {"linkedin": False, "google": True}, "sessions": found}
     assert opened == [browser.LOGIN_PAGES["linkedin"]]
 
-    async def all_in(port: int) -> dict[str, bool]:
-        return {"linkedin": True, "google": True}
-
-    monkeypatch.setattr(browser, "_logged_in", all_in)
+    found["linkedin"] = "signed_in"
     test_app.post("/api/browser/open")
     assert len(opened) == 1  # nothing reopened once logged in
 

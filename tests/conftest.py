@@ -159,6 +159,17 @@ def _reset_db_between_tests():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _no_chrome_for_runs(monkeypatch):
+    """An apply run starts the JobPilot Chrome: never on the desktop of whoever runs tests."""
+    from backend.browser import chrome
+
+    def refuse():
+        raise RuntimeError("Tests start no JobPilot Chrome")
+
+    monkeypatch.setattr(chrome, "_start_for_run", refuse)
+
+
 # ── App + settings fixtures (unchanged from pre-T8) ────────────────────────
 
 

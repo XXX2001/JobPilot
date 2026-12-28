@@ -351,16 +351,13 @@ async def test_a_refusal_stops_the_source_without_another_browser():
     assert rec.last_outcome == "error" and "HTTP 403" in rec.last_error
 
 
-@pytest.mark.parametrize("site,enabled,allowed", [
-    ("linkedin", (), False), ("indeed", (), False), ("linkedin", ("linkedin",), True),
-    ("glassdoor", (), True), ("welcome_to_the_jungle", (), False),
-    ("welcome_to_the_jungle", ("wttj",), True),
+@pytest.mark.parametrize("site,allowed", [
+    ("linkedin", False), ("indeed", False), ("welcome_to_the_jungle", False), ("glassdoor", True),
 ])
-def test_saved_sign_in_needs_the_owners_switch(monkeypatch, site, enabled, allowed):
-    from types import SimpleNamespace
-
+def test_the_search_keeps_no_second_sign_in_for_the_signed_in_sites(site, allowed):
+    """Also when the site is switched on: its one session is in the JobPilot Chrome."""
+    from backend.browser import choices
     from backend.scraping.adaptive_scraper import session_allowed
 
-    monkeypatch.setattr("backend.config.settings", SimpleNamespace(
-        SIGNED_IN_SITES=enabled, jobpilot_data_dir="/nonexistent"))
+    choices.remember_sites(choices.SITES)
     assert session_allowed(site) is allowed

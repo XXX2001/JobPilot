@@ -24,12 +24,15 @@ _extract_json_from_text = extract_json_from_text
 
 
 def session_allowed(site: str) -> bool:
-    """LinkedIn and Indeed prohibit automation: their saved sign-in needs the owner's switch."""
+    """Whether the search may keep a sign-in of its own for *site*, in a separate browser.
+
+    Never for LinkedIn, Indeed and Welcome to the Jungle: their one session is in the
+    JobPilot Chrome, and the search reads these sites signed out.
+    """
     from backend.browser import choices
-    from backend.browser.chrome import signed_in_site_enabled
 
     site = {"welcome_to_the_jungle": "wttj"}.get(site, site)
-    return site not in choices.SITES or signed_in_site_enabled(site)
+    return site not in choices.SITES
 
 
 class AdaptiveScraper:

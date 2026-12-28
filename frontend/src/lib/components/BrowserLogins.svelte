@@ -5,11 +5,12 @@
 	// The dedicated JobPilot Chrome: opened here, logged into by hand, once per site.
 	let browser = $state<{
 		running: boolean;
-		logged_in: Record<string, boolean>;
+		sessions: Record<string, string>;
 		view_url?: string | null;
 		view_password_hint?: string;
 	} | null>(null);
-	const names: Record<string, string> = { google: 'Google', linkedin: 'LinkedIn', indeed: 'Indeed' };
+	const names: Record<string, string> = { google: 'Google', linkedin: 'LinkedIn', indeed: 'Indeed', wttj: 'Welcome to the Jungle' };
+	const states: Record<string, string> = { signed_in: 'signed in', signed_out: 'signed out' };
 	let busy = $state(true);
 	let error = $state('');
 
@@ -77,9 +78,9 @@
 	{#if browser}
 		<div class="p-3 bg-muted/40 border border-border rounded-lg text-xs space-y-1">
 			<p>Browser: {browser.running ? 'running' : 'not running'}</p>
-			{#each Object.entries(browser.logged_in) as [site, ok]}
-				<p class={ok ? 'text-green-400' : 'text-muted-foreground'}>
-					{names[site] ?? site}: {ok ? 'signed in' : 'no session found'}
+			{#each Object.entries(browser.sessions ?? {}) as [site, state]}
+				<p class={state === 'signed_in' ? 'text-green-400' : 'text-muted-foreground'}>
+					{names[site] ?? site}: {states[state] ?? 'unknown, look at its tab'}
 				</p>
 			{/each}
 		</div>

@@ -29,6 +29,8 @@ LOG = DATA / "logs/backend.out"
 AUTOPILOT = DATA / ".autopilot-once"
 SITE_NAMES = {"google": "Google", "linkedin": "LinkedIn", "indeed": "Indeed",
               "wttj": "Welcome to the Jungle"}
+SESSION_WORDS = {"signed_in": "signed in", "signed_out": "signed out",
+                 "unknown": "unknown, look at its tab"}
 HELP = """Usage: ./jobpilot setup | start | stop [--chrome] | status | logs | help
        ./jobpilot install-service | uninstall-service
 
@@ -181,14 +183,16 @@ def show_choices() -> None:
     print(f"Sites JobPilot may use with your sign-in: {', '.join(sites) or 'none'}")
 
 
-def show_sessions(port: int) -> dict[str, bool]:
+def print_sessions(found: dict[str, str]) -> None:
+    for site, name in SITE_NAMES.items():
+        print(f"  {name}: {SESSION_WORDS.get(found.get(site), SESSION_WORDS['unknown'])}")
+
+
+def show_sessions(port: int) -> dict[str, str]:
     from backend.api import browser as logins
 
-    found = asyncio.run(logins._logged_in(port, SITE_NAMES))
-    for site, name in SITE_NAMES.items():
-        state = {True: "session present", False: "no session found",
-                 None: "not known, look at its tab"}[found.get(site)]
-        print(f"  {name}: {state}")
+    found = asyncio.run(logins._sessions(port))
+    print_sessions(found)
     return found
 
 
@@ -202,7 +206,7 @@ def setup() -> None:
     port = browser().ensure_chrome_running(browser().chrome_dir())["port"]
     print("Sessions in this Chrome:")
     found = show_sessions(port)
-    missing = {site for site in SITE_NAMES if not found.get(site)}
+    missing = {site for site in SITE_NAMES if found.get(site) != "signed_in"}
     opened = logins.open_sign_in_pages(port, missing)
     if opened:
         print("Opened: " + ", ".join(SITE_NAMES[site] for site in opened))
@@ -489,7 +493,13 @@ def stop(close_browser: bool) -> None:
         endpoint = chrome.running_endpoint()
         if endpoint:
             chrome.close_chrome(endpoint["ws"])
+            # Chrome writes its cookies while it closes: "closed" only once it is gone.
+            if not chrome.wait_gone(chrome.chrome_dir()):
+                raise RuntimeError("Chrome is still closing. Wait for its window to go away.")
             print("Chrome: closed (profile and logins kept)")
+        elif chrome.my_chrome_pids(chrome.chrome_dir()):
+            raise RuntimeError("The JobPilot Chrome runs but does not answer. Close its window "
+                               "yourself, so that your sign-ins are saved.")
         else:
             print("Chrome: stopped")
 
@@ -520,14 +530,12 @@ def status() -> None:
     if healthy:
         payload = request(f"{url}/api/browser/status", timeout=5)
         try:
-            login_status = json.loads(payload)["logged_in"] if payload else None
+            login_status = json.loads(payload)["sessions"] if payload else None
         except (ValueError, KeyError, TypeError):
             pass
     if isinstance(login_status, dict) and login_status:
-        print("Logins: " + ", ".join(
-            f"{site}: {'signed in' if logged_in else 'signed out'}"
-            for site, logged_in in login_status.items()
-        ))
+        print("Logins:")
+        print_sessions(login_status)
     else:
         print("Logins: unavailable (start the backend and JobPilot Chrome to check)")
     decision_url = settings().DECISION_MODEL_URL

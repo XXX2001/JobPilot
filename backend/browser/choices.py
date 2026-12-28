@@ -87,6 +87,16 @@ def remember_sites(sites) -> None:
     _write(sites=[site for site in SITES if site in sites])
 
 
+def paused_sites() -> set[str]:
+    """Sites whose session was found gone, so that the owner is told only once."""
+    value = _read().get("paused")
+    return set(value) & set(SITES) if isinstance(value, list) else set()
+
+
+def remember_paused(sites) -> None:
+    _write(paused=sorted(sites))
+
+
 def chrome_profile() -> Path | None:
     value = _read().get("chrome_profile")
     return Path(value) if isinstance(value, str) and value else None
@@ -133,6 +143,8 @@ def check_profile(path) -> Path:
     path = Path(path).expanduser().resolve()
     if is_everyday_profile(path):
         raise ValueError(f"{path}: {EVERYDAY_PROFILE}")
+    if any((folder / "Local State").is_file() for folder in path.parents):
+        raise ValueError(f"{path} is inside another Chrome profile. Choose a folder of its own.")
     if path.exists():
         if not path.is_dir():
             raise ValueError(f"{path} is not a folder.")

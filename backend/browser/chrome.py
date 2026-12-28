@@ -10,14 +10,16 @@ import asyncio
 import json
 import logging
 import os
+import re
 import shutil
+import socket
 import subprocess
 import time
 import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
-from weakref import WeakKeyDictionary
+from weakref import WeakKeyDictionary, WeakSet
 
 from backend.browser import choices
 
@@ -73,7 +75,11 @@ async def attach(pw, endpoint: str, *, timeout_s: float = 10) -> Browser:
 
     for context in browser.contexts:
         context.on("dialog", _leave_open)
+        _attached.add(context)
     return browser
+
+
+_attached: WeakSet = WeakSet()  # contexts of a Chrome that the owner may be using now
 
 
 def _leave_open(dialog):
@@ -155,9 +161,38 @@ async def new_tab(context) -> Page:
     The same holds for a tab that a page opened from it. Dialogs there are closed at once,
     because nobody else would: see dialog_note(), owner_answers() and hand_over().
     """
-    page = await context.new_page()
+    page = await _background_page(context) if context in _attached else await context.new_page()
     await _drive(page)
     return page
+
+
+async def _background_page(context) -> Page:
+    """A tab that opens behind the one the owner is looking at, and raises no window."""
+    opened: asyncio.Queue = asyncio.Queue()
+
+    def arrived(page):
+        opened.put_nowait(page)
+
+    context.on("page", arrived)
+    session = await context.browser.new_browser_cdp_session()
+    target = page = None
+    try:
+        async with asyncio.timeout(15):
+            target = (await session.send(
+                "Target.createTarget", {"url": "about:blank", "background": True}))["targetId"]
+            while True:  # The owner can open a tab at the same moment.
+                candidate = await opened.get()
+                own = await context.new_cdp_session(candidate)
+                info = await own.send("Target.getTargetInfo")
+                await own.detach()
+                if info["targetInfo"]["targetId"] == target:
+                    page = candidate
+                    return page
+    finally:
+        context.remove_listener("page", arrived)
+        if target and page is None:
+            await session.send("Target.closeTarget", {"targetId": target})
+        await session.detach()
 
 
 async def _drive(page) -> None:
@@ -226,13 +261,7 @@ def ensure_chrome_running(data_dir, port: int = 0, extra_args=(), timeout: float
         raise RuntimeError(f"{data_dir}: {choices.EVERYDAY_PROFILE}")
     if ep := _active(data_dir):
         return ep | {"reused": True}
-    lock = data_dir / "SingletonLock"
-    if lock.is_symlink():  # target is "<host>-<pid>"
-        pid = int(os.readlink(lock).rsplit("-", 1)[1])
-        if _runs(pid):
-            raise RuntimeError(
-                f"Chrome pid {pid} owns {data_dir} without a debug port; close it first"
-            )
+    _clear_stale_lock(data_dir)
     data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(data_dir, 0o700)
     (data_dir / "DevToolsActivePort").unlink(missing_ok=True)
@@ -273,26 +302,50 @@ def close_chrome(ws: str) -> None:
             pass
 
 
-def _runs(pid: int) -> bool:
-    """A Chrome that crashed stays in /proc until its parent reads its end; it has no command."""
+def _clear_stale_lock(data_dir: Path) -> None:
+    """Remove what a dead Chrome left in the profile; refuse when a live one uses it."""
+    lock = data_dir / "SingletonLock"
+    pids = my_chrome_pids(data_dir, main=True)
+    if lock.is_symlink():  # target is "<host>-<pid>"
+        # The process number is not asked: after a power cut any program can have it.
+        host = os.readlink(lock).rpartition("-")[0]
+        if not pids and host and host != socket.gethostname():
+            raise RuntimeError(
+                f"{data_dir} was last used by a Chrome on {host}. If none runs there now, "
+                f"delete {lock} and try again"
+            )
+    if pids:
+        raise RuntimeError(
+            f"Chrome pid {pids[0]} owns {data_dir} without a debug port; close it first"
+        )
+    for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+        (data_dir / name).unlink(missing_ok=True)
+
+
+def _uses(pid: int, data_dir: Path, *, main=False) -> bool:
+    """Whether this process is a Chrome on this profile, also when started by its short path.
+
+    A Chrome that crashed stays in /proc until its parent reads its end; it has no command.
+    """
     try:
-        return bool(Path(f"/proc/{pid}/cmdline").read_bytes())
+        words = Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace")
+        folder = Path(f"/proc/{pid}/cwd").resolve()
     except OSError:
         return False
+    if main and "--type=" in words:
+        return False
+    # Chrome rewrites its command line with spaces between the words.
+    found = re.search(r"--user-data-dir=([^\0]+?)(?=\0| --|\s*$)", words)
+    return bool(found) and (folder / found[1]).resolve() == data_dir
 
 
-def my_chrome_pids(data_dir) -> list[int]:
-    """Chrome processes started on *this* data dir only (never the owner's)."""
-    needle = f"--user-data-dir={Path(data_dir).resolve()}".encode()
-    out = []
-    for p in Path("/proc").iterdir():
-        if p.name.isdigit():
-            try:
-                if needle in (p / "cmdline").read_bytes():
-                    out.append(int(p.name))
-            except OSError:
-                pass
-    return out
+def my_chrome_pids(data_dir, *, main=False) -> list[int]:
+    """Chrome processes on *this* data dir only (never the owner's); ``main``: no helpers."""
+    data_dir, proc = Path(data_dir).resolve(), Path("/proc")
+    if not proc.is_dir():
+        return []
+    return [int(p.name) for p in proc.iterdir()
+            if p.name.isdigit() and _uses(int(p.name), data_dir, main=main)]
 
 
 def wait_gone(data_dir, timeout=15) -> bool:
@@ -336,23 +389,47 @@ def running_endpoint() -> dict | None:
 async def open_context(pw, profile_dir: Path, args: list[str]):
     """(context, attached) for an apply run.
 
-    The running JobPilot Chrome when there is one: ``attached`` is True and the context
-    is the owner's logged-in session, so the caller closes its own page, never the
-    context. Native installs may launch a per-site Playwright profile; containers
-    fail closed when the supervised Chrome is unavailable.
+    The JobPilot Chrome, started when it is not running: ``attached`` is True and the
+    context is the owner's logged-in session, so the caller closes its own page, never the
+    context. Containers fail closed when the supervised Chrome is unavailable. Only where no
+    Google Chrome is installed, a site without the owner's sign-in gets a profile of its own.
     """
+    from backend.applier.site_policy import site_of
     from backend.config import settings
 
+    site = site_of("https://" + profile_dir.name.replace("_", "."))
     endpoint = running_endpoint()
+    if endpoint is None and settings.JOBPILOT_CHROME_VIEW_URL:
+        raise RuntimeError(CONTAINER_CHROME_UNAVAILABLE)
+    if endpoint is None and (site in choices.SITES or shutil.which(CHROME)):
+        endpoint = await asyncio.to_thread(_start_for_run)
     if endpoint is not None:
         browser = await attach(pw, f"http://127.0.0.1:{endpoint['port']}")
-        return browser.contexts[0], True
-    if settings.JOBPILOT_CHROME_VIEW_URL:
-        raise RuntimeError(CONTAINER_CHROME_UNAVAILABLE)
+        context = browser.contexts[0]
+        if site in choices.SITES:
+            await _need_session(context, site)
+        return context, True
     context = await pw.chromium.launch_persistent_context(
         user_data_dir=profile_dir.as_posix(), headless=False, args=args
     )
     return context, False
+
+
+def _start_for_run() -> dict:
+    if not shutil.which(CHROME):
+        raise RuntimeError("Google Chrome is not installed, so there is no JobPilot Chrome")
+    return ensure_chrome_running(chrome_dir())
+
+
+async def _need_session(context, site: str) -> None:
+    """Stop before a page is opened when the owner is signed out of this site."""
+    from backend.applier.site_policy import BlockedSite
+    from backend.browser import sessions
+
+    state = await sessions.session_state(context, site)
+    await sessions.note_state(site, state)
+    if state == "signed_out":
+        raise BlockedSite(sessions.gone(site) + ".")
 
 
 def show_app(app_url: str) -> bool:

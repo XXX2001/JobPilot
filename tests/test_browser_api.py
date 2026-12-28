@@ -49,8 +49,8 @@ def test_status_reports_google_login(test_app, chrome_session):
     assert response.json() == {
         "running": True,
         "logged_in": {"google": True},
+        "sessions": sessions_of(False, True),
     }
-    chrome_session.cookies.assert_awaited_once_with("https://mail.google.com")
 
 
 @pytest.mark.parametrize("linkedin, google", [(False, False), (True, False), (True, True)])
@@ -70,7 +70,26 @@ def test_status_reports_each_session_independently(
     assert test_app.get("/api/browser/status").json() == {
         "running": True,
         "logged_in": {"linkedin": linkedin, "google": google},
+        "sessions": sessions_of(linkedin, google),
     }
+
+
+@pytest.mark.parametrize("expires, state", [(-1, "signed_in"), (4e9, "signed_in"),
+                                            (1000, "signed_out")])
+async def test_a_session_counts_until_it_expires(expires, state):
+    from backend.browser import sessions
+
+    context = MagicMock(cookies=AsyncMock(
+        return_value=[{"name": "li_at", "value": "secret", "expires": expires}]))
+    assert await sessions.session_state(context, "linkedin") == state
+    assert await sessions.session_state(context, "indeed") == "unknown"  # unproven name
+    assert await sessions.session_state(context, "wttj") == "unknown"
+
+
+def sessions_of(linkedin, google):
+    words = {True: "signed_in", False: "signed_out"}
+    return {"google": words[google], "linkedin": words[linkedin], "indeed": "unknown",
+            "wttj": "unknown"}
 
 
 @pytest.mark.parametrize(
@@ -80,14 +99,15 @@ def test_open_only_opens_missing_sign_ins(test_app, monkeypatch, linkedin, googl
     monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", ("linkedin",))
     logged_in = {"linkedin": linkedin, "google": google}
     monkeypatch.setattr(browser, "ensure_chrome_running", lambda _: {"port": 4242})
-    monkeypatch.setattr(browser, "_logged_in", AsyncMock(return_value=logged_in))
+    found = sessions_of(linkedin, google)
+    monkeypatch.setattr(browser, "_sessions", AsyncMock(return_value=found))
     open_tab = MagicMock()
     monkeypatch.setattr(browser, "_open_tab", open_tab)
 
     response = test_app.post("/api/browser/open")
 
     assert response.status_code == 200
-    assert response.json() == {"running": True, "logged_in": logged_in}
+    assert response.json() == {"running": True, "logged_in": logged_in, "sessions": found}
     expected = []
     if not linkedin:
         expected.append(call(4242, "https://www.linkedin.com/login"))
@@ -101,7 +121,8 @@ def test_status_does_not_start_chrome(test_app, monkeypatch):
     start = MagicMock()
     monkeypatch.setattr(browser, "ensure_chrome_running", start)
 
-    assert test_app.get("/api/browser/status").json() == {"running": False, "logged_in": {}}
+    assert test_app.get("/api/browser/status").json() == {
+        "running": False, "logged_in": {}, "sessions": {}}
     start.assert_not_called()
 
 
@@ -123,6 +144,7 @@ def test_docker_status_includes_view_and_password_location(
     assert response.json() == {
         "running": running,
         "logged_in": {"google": False} if running else {},
+        "sessions": sessions_of(False, False) if running else {},
         "view_url": VIEW_URL,
         "view_password_hint": "data/chrome-view.password",
     }
@@ -139,7 +161,7 @@ def test_docker_open_uses_supervised_chrome_and_opens_only_missing_logins(
     start = MagicMock()
     monkeypatch.setattr(browser, "ensure_chrome_running", start)
     monkeypatch.setattr(
-        browser, "_logged_in", AsyncMock(return_value={"linkedin": True, "google": google})
+        browser, "_sessions", AsyncMock(return_value=sessions_of(True, google))
     )
     open_tab = MagicMock()
     monkeypatch.setattr(browser, "_open_tab", open_tab)
@@ -150,6 +172,7 @@ def test_docker_open_uses_supervised_chrome_and_opens_only_missing_logins(
     assert response.json() == {
         "running": True,
         "logged_in": {"linkedin": True, "google": google},
+        "sessions": sessions_of(True, google),
         "view_url": VIEW_URL,
         "view_password_hint": "data/chrome-view.password",
     }
@@ -196,9 +219,6 @@ def test_linkedin_is_not_a_login_page(test_app, monkeypatch, chrome_session, ena
         response = getattr(test_app, method)("/api/browser" + path)
         assert response.status_code == 200
         assert response.json()["logged_in"] == expected
-        assert chrome_session.cookies.await_args_list == [
-            call(browser.SESSION_COOKIES[site][0]) for site in expected
-        ]
     assert open_tab.call_args_list == [call(4242, browser.LOGIN_PAGES[site]) for site in expected]
 
 

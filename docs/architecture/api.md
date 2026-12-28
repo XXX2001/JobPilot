@@ -25,7 +25,7 @@ The API is a FastAPI application, built in `backend/main.py#lifespan` and the mo
 
 1. `backend/main.py#lifespan` sets up logging, data folders and the database, then creates the long-lived objects (engine, pipelines, scraper, batch runner) and puts them on `app.state`. Routes read them from `request.app.state`; when one is missing they answer with an error (mostly 503) or an empty result.
 2. The same function registers the WebSocket client handlers and starts the scheduler.
-3. `backend/main.py` adds the CORS (Cross-Origin Resource Sharing) middleware, then `backend/api/access.py#AccessBoundary`. The one added last runs first.
+3. `backend/main.py` adds `backend/api/access.py#AccessBoundary`, then the CORS (Cross-Origin Resource Sharing) middleware. The one added last runs first, so a refusal of the boundary also carries the CORS headers.
 4. Each module has a `router` with its own `/api/...` prefix. `backend/main.py` includes them one by one. The export router comes before the applications router, so that `/export` is not read as an application identifier.
 5. If the frontend build exists, it is mounted at `/` by `backend/main.py#SPAStaticFiles`, after all routes. See [frontend](frontend.md).
 
@@ -182,8 +182,7 @@ They run against the application in process. The shared fixtures are in `tests/c
 ## Known limits
 
 - Remote access is not supported. It needs real authentication.
-- `backend/main.py` wraps the router imports in one `try` that logs only at debug level. One router module that fails to import leaves the server running without its routers.
-- `GET` routes are not guarded, and `GET /api/today` writes the "last seen" time (`backend/api/today.py#get_today`). CORS stops another site from reading the answer, not from sending the request.
+- `GET` routes are not guarded. `GET /api/today` writes the "last seen" time, except for a request that the browser marks cross-site (`backend/api/today.py#get_today`). CORS stops another site from reading an answer, not from sending the request.
 - Two error body shapes exist (`detail` and `error`). The frontend's `frontend/src/lib/utils/formModel.ts#errorText` reads `detail` only.
 - `login_done` reaches only the session manager (`backend/scraping/session_manager.py#BrowserSessionManager.confirm_login`). Its effect on a sign-in hand-off raised by the form driver is not established.
 

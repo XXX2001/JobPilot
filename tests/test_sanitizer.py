@@ -168,7 +168,7 @@ class TestSanitizeUrl:
         assert sanitize_url("http://127.0.0.1:8080/apply") == ""
 
     def test_rejects_private_lan_ip(self):
-        assert sanitize_url("http://192.168.1.50/jobs/1") == ""
+        assert sanitize_url("http://192.0.2.50/jobs/1") == ""
         assert sanitize_url("https://10.0.0.5/apply") == ""
 
     def test_rejects_link_local_metadata_ip(self):

@@ -45,25 +45,15 @@ import sqlite3
 import sys
 from pathlib import Path
 
+from backup_db import _default_db_path  # the script folder is on sys.path
+
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger("jobpilot.migrate_legacy_applied")
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Mirror ``backend.applier.LEGACY_APPLIED_ALIASES`` without importing the
 # package — keeps the script usable on minimal hosts.
 LEGACY_ALIASES = ("manual", "assisted")
 CANONICAL = "applied"
-
-
-def _default_db_path() -> Path:
-    import os
-
-    raw = os.environ.get("JOBPILOT_DATA_DIR", "./data")
-    data_dir = Path(raw)
-    if not data_dir.is_absolute():
-        data_dir = (REPO_ROOT / data_dir).resolve()
-    return data_dir / "jobpilot.db"
 
 
 def migrate(db_path: Path, dry_run: bool = False) -> int:

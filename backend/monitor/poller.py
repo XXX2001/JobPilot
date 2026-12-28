@@ -242,7 +242,10 @@ async def poll_source(
         await db.commit()
         logger.warning("monitor: source %s: %s", name, error)
         if disabled:
-            await _safely(alert("Source disabled", f"{name}: {detail}"), "alert", name)
+            # Anyone with the ntfy topic reads this: a source name can name an employer,
+            # and the detail can hold its address. Both are in the log.
+            body = "A job source stopped after an authentication error. Open JobPilot."
+            await _safely(alert("Source disabled", body), "alert", name)
         return 0
 
     stored = len(created) + len(late)

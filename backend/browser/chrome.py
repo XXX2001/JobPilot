@@ -33,8 +33,22 @@ CONTAINER_CHROME_UNAVAILABLE = (
     "Check container logs and docker/README.md; only the supervisor may start it."
 )
 
-# ponytail: a genuine Chrome on PATH. Windows and macOS install paths when someone runs there.
-CHROME = shutil.which("google-chrome") or shutil.which("google-chrome-stable") or "google-chrome"
+
+
+def find_chrome() -> str:
+    """A genuine Chrome: on PATH, else in the macOS application folders."""
+    # ponytail: Linux and macOS; the Windows install paths when someone runs there.
+    for name in ("google-chrome", "google-chrome-stable"):
+        if path := shutil.which(name):
+            return path
+    for base in (Path("/Applications"), Path.home() / "Applications"):
+        app = base / "Google Chrome.app/Contents/MacOS/Google Chrome"
+        if os.access(app, os.X_OK):
+            return str(app)
+    return "google-chrome"
+
+
+CHROME = find_chrome()
 FLAGS = [
     "--remote-debugging-port={port}",  # 0 = Chrome picks a free port, written to DevToolsActivePort
     "--no-first-run",

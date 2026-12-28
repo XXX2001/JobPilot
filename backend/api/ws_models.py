@@ -1,3 +1,5 @@
+"""The messages of the WebSocket, in both directions."""
+
 from __future__ import annotations
 
 import json

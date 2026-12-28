@@ -57,7 +57,9 @@ Then choose the sites and start. JobPilot remembers both options:
 
 **LinkedIn and Indeed prohibit automation and may restrict or close your account.** Settings,
 Sites has the same switches. Your everyday Chrome profile is refused.
-`./jobpilot start --autopilot` sets `JOBPILOT_AUTOPILOT=true` for that one start.
+`./jobpilot start --autopilot` sets `JOBPILOT_AUTOPILOT=true` for that one start. It is off
+again after any restart, also the service's own restart after a crash or a new login. Autopilot
+switched on in Settings stays on.
 
 On Linux, `./jobpilot install-service` runs JobPilot with your session and checks
 every 15 minutes that it works; `./jobpilot uninstall-service` removes it. See

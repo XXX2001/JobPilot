@@ -7,6 +7,7 @@
 		forceSync,
 		type GmailStatus
 	} from '$lib/api/gmail';
+	import { apiUrl } from '$lib/api';
 
 	let status = $state<GmailStatus | null>(null);
 	let busy = $state(false);
@@ -27,7 +28,7 @@
 	onMount(refresh);
 
 	function connect() {
-		window.location.href = '/api/gmail/oauth/start';
+		window.location.href = apiUrl('/api/gmail/oauth/start');
 	}
 
 	async function doDisconnect() {

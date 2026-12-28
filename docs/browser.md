@@ -18,7 +18,7 @@ JobPilot drives one long-lived genuine Chrome on a profile of its own, `$DATA/jo
 
 ## Why a dedicated data dir
 
-- Chrome 136 and later refuse `--remote-debugging-port` on the default user data dir. `ensure_chrome_running` refuses `~/.config/google-chrome` before Chrome gets the chance (`chrome.py:50`). The spec measured it on Chrome 157.
+- Chrome 136 and later refuse `--remote-debugging-port` on the default user data dir. `ensure_chrome_running` refuses `~/.config/google-chrome` before Chrome gets the chance. The spec measured it on Chrome 157.
 - The owner's everyday profile and any managed work profile must never be automated (D11). `choices.is_everyday_profile` refuses the profiles of the usual browsers, also through a symlink, and `check_profile` refuses a folder inside any other Chrome profile, one that cannot be written, or one with other files.
 - The profile is the owner's applications browser and is signed into Google (Gmail), reversing D14 on the owner's decision of 2026-11-15: JobPilot uses that session for "Sign in with Google" on job sites and to read verification mail (`harness/mailbox.py`). Chrome Sync stays off. Community reports say Google can refuse sign-in in a browser started with a debug port; if it does, start the same `--user-data-dir` once without `--remote-debugging-port`, sign in, close it, and let JobPilot restart it: the session cookies carry over.
 
@@ -65,15 +65,15 @@ for setup, private remote access and sandbox troubleshooting.
 
 ### Native Chrome helper
 
-`ensure_chrome_running(data_dir, port=0, extra_args=(), timeout=20)` (`chrome.py:48`) returns `{"port", "ws", "version", "reused", "pid"?}` and is idempotent:
+`ensure_chrome_running(data_dir, port=0, extra_args=(), timeout=20)` returns `{"port", "ws", "version", "reused", "pid"?}` and is idempotent:
 
 1. Applies the whole check of `--chrome-profile` (`choices.check_profile`), each time: an everyday profile, a folder inside another profile, or a folder with files and without JobPilot's marker is refused before anything is written, removed or started, and the message says why. `running_endpoint` applies it too.
-2. `_active(data_dir)` (`chrome.py:32`) reads `DevToolsActivePort` in the data dir and probes `http://127.0.0.1:<port>/json/version`. The WebSocket path must match the file, so a stale file or a port reused by another process is not mistaken for this Chrome. If it is live: `reused: True`.
+2. `_active(data_dir)` reads `DevToolsActivePort` in the data dir and probes `http://127.0.0.1:<port>/json/version`. The WebSocket path must match the file, so a stale file or a port reused by another process is not mistaken for this Chrome. If it is live: `reused: True`.
 3. If a Chrome process runs on this dir without a debug port: `RuntimeError` ("close it first"). Otherwise `SingletonLock` decides, as in Chrome: it names a computer and a process. Only when that process is dead on this computer are the `Singleton*` files removed. A lock of another computer, of a live process (also when a new program got the old number) or without a name is left, with a message.
 4. Creates the dir with mode 700, removes a stale `DevToolsActivePort`, and starts `/usr/bin/google-chrome --user-data-dir=<dir> <FLAGS> <extra_args> about:blank` in its own session (`start_new_session=True`), so Chrome outlives the app. Output goes to `$DATA/jobpilot-chrome.chrome.log`.
 5. Polls `_active` every 0.2 s until the endpoint is up. `RuntimeError` if Chrome exits, `TimeoutError` after `timeout`.
 
-`FLAGS` (`chrome.py:15`):
+`FLAGS`:
 
 | Flag | Why |
 |---|---|
@@ -100,7 +100,7 @@ never pause this way, because no session cookie of theirs is proven.
 
 Other helpers:
 
-- `running_endpoint()` (`chrome.py:130`): the endpoint when the JobPilot Chrome is running, else `None`. It never starts Chrome. Every reader goes through it.
+- `running_endpoint()`: the endpoint when the JobPilot Chrome is running, else `None`. It never starts Chrome. Every reader goes through it.
 - `close_chrome(ws)`: CDP `Browser.close`. Chrome shuts down cleanly and flushes the cookie DB, which SIGTERM may not do. The native launcher calls it for `./jobpilot stop --chrome`.
 - `my_chrome_pids(data_dir)`, `wait_gone(data_dir)`: processes started on this data dir only.
 - `open_context(pw, profile_dir, args)`: `(context, attached)`. The JobPilot Chrome's default context; Chrome is started when it is not running (Docker raises an error instead). Only where no Google Chrome is installed, an employer's site still gets a Playwright profile of its own; LinkedIn, Indeed and Welcome to the Jungle never do.
@@ -138,7 +138,7 @@ The logged-out guest search gives cards without a description (spec D7: discover
 `read_jobs(urls, *, today=None) -> dict[url, Detail]` (`linkedin_detail.py:69`):
 
 - Returns `{}` without opening anything when `running_endpoint()` is `None`, the URL list is empty, or the budget is spent. Budget = `min(MAX_PER_POLL, MAX_PER_DAY − opened today)`.
-- Attaches with `connect_over_cdp` and uses `browser.contexts[0]`, the owner's session. Each URL gets a new tab, and the tab is closed in `finally`. The context is never closed.
+- Attaches with `chrome.attach` and uses `browser.contexts[0]`, the owner's session. Each URL gets a new tab, and the tab is closed in `finally`. The context is never closed.
 - Pacing: `GAP_S = (6, 18)` s uniform between two pages, plus a 1.5–4 s dwell after the content loads. `goto` waits for `domcontentloaded` (30 s timeout). It then waits until `main` holds more than 400 characters (15 s).
 - Caps: `MAX_PER_POLL = 5`, `MAX_PER_DAY = 80`. Each navigation counts, a login wall included. The day counter `_opened` is in memory and resets on restart.
 - Login wall: if the page URL lands on `/login`, `/authwall`, `/checkpoint`, `/uas/login` or `/signup` (`_WALL`), it logs a warning and stops reading for this poll. The next poll tries again and spends one page of the cap.

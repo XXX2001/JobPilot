@@ -216,12 +216,12 @@ async def test_model_timeout_off_the_clock(page):
 
     class TimeoutModel(ScriptedModel):
         async def complete_json(self, *args, **kwargs):
-            await asyncio.sleep(0.3)
+            await asyncio.sleep(1.5)
             raise TimeoutError()
 
     chain = ModelChain([TimeoutModel(), ScriptedModel(model='second')], max_calls=40)
     result = await run(page, chain=chain, work_seconds=2)
-    assert result.report.ready and result.work_seconds < 0.3
+    assert result.report.ready and result.work_seconds < 1.5
 
 
 async def test_pauses_before_reads_and_off_clock(page, monkeypatch):

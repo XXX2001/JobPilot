@@ -106,6 +106,12 @@ def test_off_does_not_claim_that_nothing_is_sent(test_app):
     assert "No form data is sent" not in text and "older form filler" in text
 
 
+@pytest.mark.parametrize("mode", ["auto", "local", "claude"])
+def test_the_screen_says_that_the_whole_cv_can_be_sent(test_app, mode):
+    text = " ".join(test_app.get("/api/form-model").json()["what_is_sent"][mode])
+    assert "your CV is sent as you stored it, with your contact details" in text
+
+
 def test_plain_http_needs_second_yes(test_app):
     payload = {"mode": "local", "url": "http://example.test/v1", "model": "test-model"}
     assert test_app.put("/api/form-model", json=payload).status_code == 422

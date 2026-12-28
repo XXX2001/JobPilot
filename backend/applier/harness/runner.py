@@ -219,6 +219,12 @@ async def _job_context(job_id):
     return (job.title if job else "", job.company if job else "", cv_text)
 
 
+def _plain(exc) -> str:
+    """The reason without the browser library's own log, which tells the owner nothing."""
+    said = str(exc).split("Call log:")[0]
+    return "The page did not open" if said.startswith("Page.goto:") else said
+
+
 class _DecisionClient:
     """Transport errors enter the loop's blocked path, which preserves its result."""
 
@@ -610,7 +616,8 @@ async def _save_request(request_id, outcome, state):
                 row.model = result.model if result else None
                 row.steps = result.steps if result else 0
                 row.seconds = result.work_seconds if result else 0
-                row.new_answers = [a for a in result.answers_used if a.get('new')] if result else []
+                # All of them, each with its own "new": the screen folds the known ones.
+                row.new_answers = list(result.answers_used) if result else []
                 row.target_id = state.get('target_id')
                 row.finished_at = naive_utc_now()
                 await db.commit()
@@ -1017,7 +1024,7 @@ async def _harness_apply(
             left = page if page is not None and not page.is_closed() else None
             keep_open = left is not None  # the owner looks there
             waiting = _owner_message(partial) if partial is not None and partial.waiting_for else ""
-            reason = " ".join(account_flow.clean(str(exc)).split())[:300]
+            reason = " ".join(account_flow.clean(_plain(exc)).split())[:300]
             return ApplicationResult(
                 status=RESULT_NEEDS_VERIFICATION,
                 method=mode,
@@ -1046,7 +1053,7 @@ async def _harness_apply(
             return ApplicationResult(status=RESULT_AWAITING_USER, method=mode,
                                      next_action_url=account_flow.clean(page.url),
                                      message=account_flow.clean(f'{exc} {_owner_message(partial)}'))
-        reason = " ".join(account_flow.clean(str(exc)).split())[:300]
+        reason = " ".join(account_flow.clean(_plain(exc)).split())[:300]
         logger.warning("Harness stopped before a possible submit: %s",
                        type(exc).__name__ if chain else reason)
         keep_open = started  # What is filled stays there for the owner.

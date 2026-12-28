@@ -208,6 +208,15 @@ async def test_harness_error_returns_reason_to_owner(monkeypatch, tab, strategy_
     assert result.next_action_url == URL
 
 
+@pytest.mark.parametrize("said, shown", [
+    ("Page.goto: Timeout 20000ms exceeded.\nCall log:\n  - navigating", "The page did not open"),
+    ("Locator.click: Target closed\nCall log:\n  - waiting", "Locator.click: Target closed"),
+    ("stuck", "stuck"),
+])
+def test_reason_has_no_browser_log(said, shown):
+    assert runner._plain(RuntimeError(said)).strip() == shown
+
+
 @pytest.mark.parametrize("strategy_cls", [AssistedApplyStrategy, AutoApplyStrategy])
 async def test_harness_disabled_without_url_keeps_old_path(monkeypatch, strategy_cls):
     monkeypatch.setattr(settings, "DECISION_MODEL_URL", "")
@@ -1503,16 +1512,17 @@ async def test_request_row_saved(monkeypatch, tab):
         db.add(request)
         await db.commit()
         request_id = request.id
-    answer = dict(question='Availability', value='Yes', new=True)
+    answers = [dict(question='Availability', value='Yes', new=True),
+               dict(question='First name', value='Mira', new=False)]
     partial = ready(report=agent.ReadyReport(True, [], [], [], 1, None), model='scripted',
-                    answers_used=[answer], work_seconds=2.5)
+                    answers_used=answers, work_seconds=2.5)
     partial.steps = 3
     monkeypatch.setattr(runner, 'run_harness', AsyncMock(return_value=partial))
     await apply(tab, request_id=request_id)
     async with AsyncSessionLocal() as db:
         row = await db.get(PrepareRequest, request_id)
         assert row.status == 'ready' and row.model == 'scripted'
-        assert row.steps == 3 and row.seconds == 2.5 and row.new_answers == [answer]
+        assert row.steps == 3 and row.seconds == 2.5 and row.new_answers == answers
         assert row.finished_at and row.target_id
 
 

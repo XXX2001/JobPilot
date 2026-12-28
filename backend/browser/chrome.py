@@ -231,7 +231,7 @@ def ensure_chrome_running(data_dir, port: int = 0, extra_args=(), timeout: float
     lock = data_dir / "SingletonLock"
     if lock.is_symlink():  # target is "<host>-<pid>"
         pid = int(os.readlink(lock).rsplit("-", 1)[1])
-        if Path(f"/proc/{pid}").exists():
+        if _runs(pid):
             raise RuntimeError(
                 f"Chrome pid {pid} owns {data_dir} without a debug port; close it first"
             )
@@ -273,6 +273,14 @@ def close_chrome(ws: str) -> None:
             c.recv(timeout=5)
         except Exception:
             pass
+
+
+def _runs(pid: int) -> bool:
+    """A Chrome that crashed stays in /proc until its parent reads its end; it has no command."""
+    try:
+        return bool(Path(f"/proc/{pid}/cmdline").read_bytes())
+    except OSError:
+        return False
 
 
 def my_chrome_pids(data_dir) -> list[int]:

@@ -743,6 +743,7 @@ class AccountFlow:
     key: str = field(default="", init=False)
     login_url: str = field(default="", init=False)
     mode: str = field(default="", init=False)
+    known: bool = field(default=False, init=False)  # an account of this site is on record
     switched: bool = field(default=False, init=False)
     pending: bool = field(default=False, init=False)
     attempted: bool = field(default=False, init=False)
@@ -827,6 +828,18 @@ class AccountFlow:
             status=status,
             login_url=self.clean(self.login_url),
         )
+
+    async def _choose_mode(self) -> None:
+        self.known = bool(await self.registry.find_account(self.key))
+        self.mode = "signin" if self.known else "signup"
+
+    async def _has_password_account(self, page: Page) -> bool:
+        """Google sign-in beside a password account could open a second account."""
+        try:
+            row = await self.registry.find_account(self.registry.site_key(page.url))
+        except ValueError:
+            return False
+        return getattr(row, "method", None) == "password"
 
     async def _cap(self) -> None:
         if (
@@ -947,6 +960,14 @@ class AccountFlow:
                     self.failed = True
                     await self.record("failed")
                     raise AccountHandoff("Account sign-in failed")
+                if self.known:
+                    # One account per site: a refused sign-in never leads to a second one.
+                    self.failed = True
+                    await self.record("failed")
+                    raise AccountHandoff(
+                        "The site refused the sign-in to the account JobPilot has on record. "
+                        "Sign in in the open tab, or remove the site from the accounts in "
+                        "Settings, Sites if no account exists there")
                 self.mode = "signup" if self.mode == "signin" else "signin"
                 self.switched = True
                 self.signup_since = None
@@ -966,13 +987,14 @@ class AccountFlow:
             acct.google_button
             and not self.google_attempted
             and await _google_session(page, self.email)
+            and not (acct.has_password and await self._has_password_account(page))
         ):
             try:
                 self.key = self.registry.site_key(page.url)
             except ValueError:
                 raise AccountHandoff("The account site could not be identified") from None
             self.login_url = page.url
-            self.mode = "signin" if await self.registry.find_account(self.key) else "signup"
+            await self._choose_mode()
             await self._cap()
             self.google_attempted = True
             if await google_sign_in(page, self.email):
@@ -1008,7 +1030,7 @@ class AccountFlow:
             raise AccountHandoff("The account site could not be identified") from None
         if not self.key:
             self.key, self.login_url = key, page.url
-            self.mode = "signin" if await self.registry.find_account(key) else "signup"
+            await self._choose_mode()
         elif site_host(page.url) != site_host(self.login_url):
             raise AccountHandoff("The account site changed")
         if self.failed:

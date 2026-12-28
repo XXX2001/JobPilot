@@ -321,7 +321,7 @@ async def test_daily_cap_blocks_only_new_accounts(page, services, existing):
 
 
 @pytest.mark.parametrize("existing", [False, True])
-async def test_error_switches_mode_once_then_records_failed(page, services, existing):
+async def test_error_switches_mode_once_but_never_from_a_known_account(page, services, existing):
     services[0].find_account.return_value = object() if existing else None
 
     async def error_route(route):
@@ -347,7 +347,9 @@ async def test_error_switches_mode_once_then_records_failed(page, services, exis
     with pytest.raises(agent.HarnessBlocked) as exc:
         await run(page, client, account_flow=flow(services))
     assert services[0].record_account.await_args.kwargs["status"] == "failed"
-    assert len(client.decisions) == 4 and exc.value.result.login_host == HOST
+    # With an account on record a refused sign-in never leads to a second account.
+    assert len(client.decisions) == (2 if existing else 4)
+    assert exc.value.result.login_host == HOST
 
 
 @pytest.mark.parametrize("verification", ["code", "link", "none"])
@@ -511,17 +513,25 @@ async def test_new_account_without_signup_route_is_handed_off(page, services):
     services[0].record_account.assert_not_awaited()
 
 
-async def test_successful_retry_is_recorded_with_final_mode(page, services):
-    services[0].find_account.return_value = object()
-    await page.goto(URL + "/signin")
+async def test_account_that_exists_already_is_used_after_a_refused_signup(page, services):
+    await page.goto(URL + "/signup")
     await page.locator("form").evaluate("""e => e.onsubmit=event => {
         event.preventDefault(); let p=document.createElement('p');
-        p.textContent='Password incorrect'; document.body.append(p);
+        p.textContent='This account already exists'; document.body.append(p);
     }""")
-    client = ScriptedClient(signin_steps()[:2] + signin_steps("Créer un compte"))
+    client = ScriptedClient(signin_steps("Créer un compte")[:2] + signin_steps())
     result = await run(page, client, account_flow=flow(services))
     assert result.stop == "submit_point"
-    assert services[0].record_account.await_args.kwargs["status"] == "created"
+    assert services[0].record_account.await_args.kwargs["status"] == "signed_in"
+
+
+async def test_password_account_on_record_is_not_doubled_by_google(page, services):
+    await google_session(page)
+    services[0].find_account.return_value = SimpleNamespace(method="password")
+    await page.goto(URL + "/google?password")
+    await flow(services).prepare(page)
+    assert not await page.evaluate("!!window.googleClicks")
+    assert await page.locator("input[type=password]").input_value() == SECRET
 
 
 async def test_registry_integration_preserves_tenant_and_last_used(page, services, caplog):

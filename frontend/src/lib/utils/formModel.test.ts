@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '$lib/api';
-import { canConfirm, connectionProblem, errorText, formBody, needsPlainHttpYes, whatIsSent } from './formModel';
+import { canConfirm, connectionProblem, errorText, formBody, needsPlainHttpYes, pickModel, whatIsSent } from './formModel';
 import type { FormState } from './formModel';
 
 const state = (overrides: Partial<FormState> = {}): FormState => ({
@@ -90,5 +90,13 @@ describe('errors', () => {
 		expect(errorText(new Error('Failed to fetch'))).toBe('Failed to fetch');
 		expect(errorText(new TypeError('Failed to fetch'))).toMatch(/does not answer/);
 		expect(errorText(null)).toBe('The request failed. Please try again.');
+	});
+});
+
+describe('model choice', () => {
+	it('keeps the saved id, preselects the only one and never guesses among several', () => {
+		expect(pickModel(['a', 'b'], 'b')).toBe('b');
+		expect(pickModel(['/models/a.gguf'], 'a')).toBe('/models/a.gguf');
+		expect(pickModel(['a', 'b'], 'wrong')).toBe('');
 	});
 });

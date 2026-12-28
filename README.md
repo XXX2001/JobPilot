@@ -43,8 +43,8 @@ email. Then sign in by hand, once, in JobPilot's own Chrome:
 ./jobpilot setup
 ```
 
-It opens the sign-in pages of Google, LinkedIn, Indeed and Welcome to the Jungle, says where a
-session is present, and prints the profile folder. JobPilot types no password there. With Google
+It opens the sign-in pages of Google, LinkedIn, Indeed and Welcome to the Jungle in a plain Chrome
+window on JobPilot's profile (close it when you are done), says where a session is present, and prints the profile folder. JobPilot types no password there. With Google
 signed in, it can use "Sign in with Google" on employers' sites and read the codes they e-mail you.
 Keep Chrome Sync off.
 

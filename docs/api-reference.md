@@ -191,8 +191,9 @@ A conflicting value gives 409. Invalid input gives 422 with only "Invalid reques
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/form-model` | `mode`, `model`, `claude_model`, `confirmed_at`, `plain_http_ok`, `key_set`, `reachable`, `error`, `claude_available`, `what_is_sent`; `url` only to a caller on the same computer (else `url_hidden`), `url_plain_http` |
-| PUT | `/api/form-model` | `{mode, url, model, plain_http_ok}`; records the confirmation. 422 for a bad address or a missing model name |
+| GET | `/api/form-model` | `mode`, `model`, `claude_model`, `confirmed_at`, `plain_http_ok`, `key_set`, `reachable`, `error`, `filling`, `warning`, `claude_available`, `what_is_sent`; `url` only to a caller on the same computer (else `url_hidden`), `url_plain_http` |
+| PUT | `/api/form-model` | `{mode, url, model, plain_http_ok}`; records the confirmation. 422 for a bad address, a missing model name, or in `local` mode a model that fails the test |
+| POST | `/api/form-model/models` | `{url?, plain_http_ok}` → `{models, error}`: the ids that the typed or saved server reports |
 | POST | `/api/form-model/test` | Try the choice on an invented page: `{ok, results}` with `ok`, `error` and `seconds` for each model |
 
 ## Browser — `/api/browser`
@@ -254,7 +255,7 @@ The probe is `{ok: bool, latency_ms: int|null, detail: string|null, error: strin
 
 ### `GET /api/settings/models`
 
-Lists the model ids advertised by the configured endpoint's `/models` route — useful for prefilling the model field for a local server. The `role` query parameter accepts only `llm` (the default). Parsing is tolerant of both OpenAI-shaped (`data[].id`) and Ollama-shaped (`models[].id` / `model` / `name`) responses.
+Without `LLM_BASE_URL` it asks the form model's server and returns `base_url: null`. Lists the model ids advertised by the configured endpoint's `/models` route — useful for prefilling the model field for a local server. The `role` query parameter accepts only `llm` (the default). Parsing is tolerant of both OpenAI-shaped (`data[].id`) and Ollama-shaped (`models[].id` / `model` / `name`) responses.
 
 ```json
 {"base_url": "http://localhost:8080/v1", "models": ["Qwen3.6-27B-MTP"], "error": null}

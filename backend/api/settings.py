@@ -471,6 +471,8 @@ async def list_models(
 ) -> ModelListResponse:
     """List model ids the configured endpoint advertises at ``/models``.
 
+    Without ``LLM_BASE_URL``, the server of the form model is asked; its address is not returned.
+
     Lets the setup UI prefill the model field for a local/self-hosted server
     instead of the user having to know the exact served id. Only meaningful
     when a base_url is set (hosted OpenAI uses fixed, well-known model names).
@@ -479,10 +481,15 @@ async def list_models(
     key = settings.LLM_API_KEY.get_secret_value() or settings.OPENAI_API_KEY.get_secret_value()
 
     if not base.strip():
+        from backend.api.form_model import served
+        from backend.applier.harness.form_config import load_form_config
+
+        form = await load_form_config()
+        if form.url.strip():
+            models, error = await served(form.url, form.plain_http_ok)
+            return ModelListResponse(base_url=None, models=models, error=error)
         return ModelListResponse(
-            base_url=None,
-            models=[],
-            error="No base_url configured for this role.",
+            base_url=None, models=[], error="No model server address is configured."
         )
 
     url = base.rstrip("/") + "/models"

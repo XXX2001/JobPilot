@@ -57,8 +57,9 @@
 			});
 			// Best-effort: list models the configured local endpoint advertises.
 			try {
-				const m = await apiFetch<{ models: string[] }>('/api/settings/models?role=llm');
-				detectedModels = m.models ?? [];
+				const m = await apiFetch<{ base_url: string | null; models: string[] }>('/api/settings/models?role=llm');
+				// Without a base_url the list is the form model's server, not this one.
+				detectedModels = m.base_url ? m.models : [];
 			} catch {
 				//
 			}

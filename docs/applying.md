@@ -174,6 +174,8 @@ Choose in **Settings, Form model**. Nothing is used until you confirm; the scree
 
 When a form has a free-text question, the model that fills the form also receives your CV source (as stored, not stripped of contact details) and your facts, to write the answer.
 
+The model name must be an id that your server reports at `/models`; the screen offers them as choices. Saving in Local only or Automatic mode tries your server on an invented page. Local only refuses a model that fails. Automatic saves it and warns, on the card and on the dashboard, which also names the model that fills forms now.
+
 The address and model name are stored in the database. An optional key comes only from `FORM_MODEL_API_KEY`. Plain HTTP is accepted without a second confirmation only for your own computer and for the address ranges of a Tailscale network. A redirect from your server is not followed.
 
 ### One step

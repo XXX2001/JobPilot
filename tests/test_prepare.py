@@ -863,3 +863,28 @@ async def test_real_tab_is_read_and_closed_alone(tmp_path, monkeypatch):
         assert await asyncio.to_thread(chrome.wait_gone, profile)
     async with AsyncSessionLocal() as db:
         assert await db.scalar(select(func.count(Job.id))) == 0
+
+
+async def test_jobs_of_a_signed_out_site_wait_and_other_sites_go_on():
+    from backend.browser import choices
+
+    choices.remember_sites(("linkedin",))
+    linkedin = "https://www.linkedin.com/jobs/view/1"
+    first, second = await seed(linkedin, link(2))
+    await enqueue([first, second])
+    choices.remember_paused({"linkedin"})
+
+    row, pause = await next_at()
+    assert pause is None and row.apply_url == link(2)
+
+    async with AsyncSessionLocal() as db:
+        other = await db.get(PrepareRequest, row.id)
+        other.status = "closed"
+        await db.commit()
+    row, pause = await next_at()
+    assert row is None and pause.reason == "signed_out"
+    assert [r.status for r in await rows()][0] == "queued"
+
+    choices.remember_paused(set())
+    row, pause = await next_at()
+    assert row is not None and row.apply_url == linkedin

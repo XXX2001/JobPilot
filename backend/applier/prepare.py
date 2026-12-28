@@ -39,9 +39,9 @@ from backend.applier import (
 )
 from backend.applier.daily_limit import quota_day_start, resolve_daily_limit
 from backend.applier.recorder import mark_submitted
-from backend.applier.site_policy import may_automate, owner_message
+from backend.applier.site_policy import may_automate, owner_message, site_of
 from backend.applier.verification import PROBE_JS, classify_page
-from backend.browser import chrome
+from backend.browser import choices, chrome
 from backend.config import settings
 from backend.models import (
     Application,
@@ -370,6 +370,11 @@ async def plan_next(db, now: datetime) -> tuple[PrepareRequest | None, Pause | N
             "daily_limit", f"Today's limit of {limit} applications is reached.",
             quota_day_start() + timedelta(days=1),
         )
+    # A site whose sign-in is gone keeps its jobs in the queue until the owner signs in again.
+    paused = choices.paused_sites()
+    if paused and not (queued := [row for row in queued if site_of(row.apply_url) not in paused]):
+        return None, Pause(
+            "signed_out", "Sign in again in the JobPilot Chrome: ./jobpilot setup. The jobs wait.")
     starts = {}
     for row in queued:
         if row.host not in starts:

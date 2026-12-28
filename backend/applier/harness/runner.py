@@ -58,6 +58,7 @@ from .decide import DecisionError, SystemOneClient, classify_page
 from .execute import act
 from .form_config import form_models, load_form_config
 from .form_model import ModelChain
+from .site_entry import open_site_form
 from .snapshot import StalePage, fresh, observe
 from .unattended import accepted_by_sending, notice_only, only_sends, read_page, unproven, written
 
@@ -973,6 +974,8 @@ async def _harness_apply(
             await _note_blocked(state)
         refuse_blocked_site(page.url)  # A redirect alone does not make its host a known one.
         await _follow_offsite_apply(page, arrived)
+        # LinkedIn and Indeed keep their form behind the posting's own apply button.
+        await open_site_form(page, arrived)
 
         async def notify(kind, message):
             from backend.api.ws import manager

@@ -56,6 +56,9 @@ Every HTTP and WebSocket (WS) route declared by a FastAPI decorator under `backe
 | GET | `/api/gmail/oauth/start` | `backend/api/gmail_auth.py#oauth_start` | `backend.api.gmail_auth` |
 | GET | `/api/gmail/status` | `backend/api/gmail.py#status` | `backend.api.gmail` |
 | POST | `/api/gmail/sync` | `backend/api/gmail.py#sync_now` | `backend.api.gmail` |
+| GET | `/api/handover` | `backend/api/handover.py#get_setting` | `backend.api.handover` |
+| PUT | `/api/handover` | `backend/api/handover.py#put_setting` | `backend.api.handover` |
+| POST | `/api/handover/link` | `backend/api/handover.py#link` | `backend.api.handover` |
 | GET | `/api/health` | `backend/main.py#health` | `backend.main` |
 | GET | `/api/jobs` | `backend/api/jobs.py#list_jobs` | `backend.api.jobs` |
 | POST | `/api/jobs/search` | `backend/api/jobs.py#search_jobs` | `backend.api.jobs` |
@@ -110,4 +113,6 @@ Every HTTP and WebSocket (WS) route declared by a FastAPI decorator under `backe
 | GET | `/api/shortlist/sample` | `backend/api/shortlist.py#get_sample` | `backend.api.shortlist` |
 | PUT | `/api/shortlist/{match_id}/label` | `backend/api/shortlist.py#put_label` | `backend.api.shortlist` |
 | GET | `/api/today` | `backend/api/today.py#get_today` | `backend.api.today` |
+| GET | `/handover` | `backend/api/handover.py#page` | `backend.api.handover` |
+| WS | `/handover/ws` | `backend/api/handover.py#view` | `backend.api.handover` |
 | WS | `/ws` | `backend/api/ws.py#websocket_endpoint` | `backend.api.ws` |

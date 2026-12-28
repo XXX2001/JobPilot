@@ -16,7 +16,7 @@ Every field of the settings class (`backend/config.py#Settings`). Each one is re
 | `BROWSER_LLM_API_KEY` | `SecretStr` | secret, not shown |  |
 | `BROWSER_LLM_BASE_URL` | `str` | `''` |  |
 | `BROWSER_LLM_MODEL` | `str` | `''` |  |
-| `BROWSER_LLM_PROVIDER` | `str` | `'openai'` | Browser agent (anthropic only via openai-compatible base_url) openai |
+| `BROWSER_LLM_PROVIDER` | `str` | `'openai'` | Browser agent: an OpenAI-compatible endpoint, or "anthropic" with BROWSER_LLM_BASE_URL. openai \| anthropic |
 | `CREDENTIAL_KEY` | `SecretStr` | secret, not shown | Fernet key for encrypting stored credentials |
 | `DECISION_MODEL_API_KEY` | `SecretStr` | secret, not shown |  |
 | `DECISION_MODEL_NAME` | `str` | `'jev-latest'` |  |

@@ -1,0 +1,261 @@
+"""Autopilot: whether JobPilot may send without a review, when, and which jobs it picks.
+
+There is one permission to press the button that sends. ``JOBPILOT_AUTO_SUBMIT_ENABLED`` gives it
+for forms that the owner reviews first; autopilot gives it for the prepare queue without a review.
+Autopilot is on when the owner confirmed it in Settings, or for one run with
+``JOBPILOT_AUTOPILOT=true``, and it is not paused. The state is read again just before each click.
+"""
+
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass
+from datetime import datetime, time, timedelta, timezone
+from typing import Literal
+
+from sqlalchemy import func, or_, select
+
+from backend import database
+from backend.applier import STATUS_PENDING
+from backend.applier.daily_limit import DailyLimitExceeded, DailyLimitGuard
+from backend.config import settings
+from backend.models import (
+    Application,
+    ApplicationEvent,
+    AutopilotSetting,
+    Job,
+    JobMatch,
+    PrepareRequest,
+    SearchSettings,
+)
+
+#: Application event: autopilot is about to press the button that sends.
+SENDING = "autopilot_sending"
+START_SPREAD_MINUTES = 45
+SITE_GAP_SPREAD = 0.5  # up to half of the gap more
+
+CONFIRMATION = {
+    "enabled": [
+        "JobPilot fills and sends applications in your name, without showing them to you first.",
+        "It sends at most your daily limit of applications, and starts forms only during the "
+        "active hours.",
+        "It sends a form only when every required field is filled and each answer is one that you "
+        "stored or approved, or stands in your profile. Any other form waits for you.",
+        f"It keeps at most {settings.AUTOPILOT_TABS_MAX} waiting forms open. When they "
+        "are full, it closes the oldest one after 3 hours and you start that form again.",
+        "It attaches the newest CV that JobPilot made for the job, or your own CV, even when you "
+        "have not looked at it.",
+        "A sent application cannot be taken back. Pause stops JobPilot before the next one.",
+    ],
+    "accept_terms": [
+        "JobPilot ticks the required privacy notice or terms of an application in your name, and "
+        "sends forms that say that sending them accepts these.",
+        "It keeps the words it accepted with the application. It does not read the linked pages.",
+        "It never ticks marketing, talent pool or other optional boxes, and never signs or "
+        "declares anything for you.",
+    ],
+    "auto_pick": [
+        'JobPilot takes jobs from "Apply first" by itself, best first, up to your daily limit.',
+        "When an employer's site needs an account, JobPilot may create one with your e-mail "
+        "address and job-site password. It does this for a job it picked only when it may also "
+        "accept required terms; otherwise the sign-in waits for you.",
+    ],
+    "send_written": [
+        "JobPilot sends texts that the form model wrote from your CV and profile, for open "
+        "questions such as a motivation. You see them only after they are sent.",
+    ],
+}
+OPTIONS = ("accept_terms", "auto_pick", "send_written")
+
+
+@dataclass(frozen=True)
+class Autopilot:
+    source: Literal["off", "settings", "run"] = "off"
+    paused: bool = False
+    accept_terms: bool = False
+    auto_pick: bool = False
+    send_written: bool = False
+    active_from: str = "08:30"
+    active_until: str = "20:30"
+
+    @property
+    def on(self) -> bool:
+        return self.source != "off" and not self.paused
+
+    @property
+    def picks(self) -> bool:
+        return self.on and self.auto_pick
+
+
+async def load(db) -> Autopilot:
+    row = await db.scalar(
+        select(AutopilotSetting).where(AutopilotSetting.id == 1)
+        .execution_options(populate_existing=True)
+    )
+    source = "settings" if row and row.enabled else "run" if settings.jobpilot_autopilot else "off"
+    if row is None:
+        return Autopilot(source)
+    return Autopilot(source, row.paused, row.accept_terms, row.auto_pick, row.send_written,
+                     row.active_from, row.active_until)
+
+
+async def may_press_send(db) -> bool:
+    """Whether JobPilot may press the button that sends at all, after a review or without one."""
+    return settings.jobpilot_auto_submit_enabled or (await load(db)).on
+
+
+# ── When ──────────────────────────────────────────────────────────────────────
+
+
+def _day(state: Autopilot, date) -> tuple[datetime, datetime]:
+    """The active hours of a local day. Its start is drawn from the date: a restart keeps it."""
+    late = random.Random(f"autopilot:{date.isoformat()}").uniform(0, START_SPREAD_MINUTES)
+    start, end = (
+        datetime.combine(date, time.fromisoformat(text)).astimezone()
+        for text in (state.active_from, state.active_until)
+    )
+    return start + timedelta(minutes=late), end
+
+
+def opens_at(state: Autopilot, now: datetime) -> datetime | None:
+    """None during the active hours, else when they begin next. Naive UTC, as in the database."""
+    moment = now.replace(tzinfo=timezone.utc)
+    today = moment.astimezone().date()
+    for date in (today, today + timedelta(days=1)):
+        start, end = _day(state, date)
+        if moment < start:
+            return start.astimezone(timezone.utc).replace(tzinfo=None)
+        if moment < end:
+            return None
+    raise AssertionError("tomorrow is always ahead")
+
+
+def site_gap(request_id: int) -> float:
+    """Seconds between forms on two sites, drawn from the number of the last one."""
+    spread = random.Random(f"site:{request_id}").uniform(0, SITE_GAP_SPREAD)
+    return settings.OTHER_HOST_GAP_SECONDS * (1 + spread)
+
+
+# ── Just before the click ─────────────────────────────────────────────────────
+
+
+async def before_click(
+    request_id: int | None, *, accepted: list[str], written: bool
+) -> str:
+    """Why this form may not be sent now, or "" after noting that it is about to be.
+
+    Read from the database at the last moment: the owner may have paused, switched an option off
+    or answered for this application while the form was being filled.
+    """
+    async with database.AsyncSessionLocal() as db:
+        row = await db.get(PrepareRequest, request_id or 0)
+        if row is None or row.status != "filling" or row.application_id is None:
+            return "this form is not in the queue any more"
+        try:
+            await (await DailyLimitGuard.from_settings(db)).renew_for_today(row.application_id)
+        except DailyLimitExceeded:
+            return "today's limit of applications is reached"
+        state = await load(db)
+        if not state.on:
+            return "autopilot was paused or switched off"
+        if row.auto_picked and row.job_match_id not in await _wanted(db):
+            return "this job is not in \"Apply first\" any more"
+        if accepted and not state.accept_terms:
+            return "you no longer let JobPilot accept terms"
+        if written and not state.send_written:
+            return "you no longer let JobPilot send texts it wrote"
+        application = await db.get(Application, row.application_id, populate_existing=True)
+        if application is None or application.status != STATUS_PENDING:
+            return "this application has changed"
+        application.accepted_terms = list(accepted) or None
+        db.add(ApplicationEvent(
+            application_id=application.id, event_type=SENDING,
+            details="Autopilot presses the button that sends, without a review.",
+        ))
+        await db.commit()
+    return ""
+
+
+async def note_accepted(request_id: int | None, accepted: list[str]) -> None:
+    """Keep what was ticked, also when the owner sends the form himself, and nothing else."""
+    async with database.AsyncSessionLocal() as db:
+        row = await db.get(PrepareRequest, request_id or 0)
+        application = await db.get(Application, row.application_id or 0) if row else None
+        if application is not None:
+            application.accepted_terms = list(accepted) or None
+            await db.commit()
+
+
+# ── Which jobs ────────────────────────────────────────────────────────────────
+
+
+async def _wanted(db) -> dict[int, int]:
+    """The matches in "Apply first" now, best first, each with its job."""
+    from backend.monitor.shortlist import criteria_hash
+
+    search = (await db.scalars(select(SearchSettings).limit(1))).first()
+    digest = criteria_hash(search.criteria or {} if search else {})
+    # One job can have several matches: an answer to any of them holds for the job.
+    unwanted = select(JobMatch.job_id).where(or_(
+        JobMatch.owner_label == "reject", JobMatch.triage == "closed",
+        JobMatch.status.in_(("skipped", "rejected", "applying", "applied")),
+    ))
+    rows = await db.execute(
+        select(JobMatch.id, JobMatch.job_id)
+        .join(Job, Job.id == JobMatch.job_id)
+        .where(
+            JobMatch.triage == "apply", JobMatch.criteria_hash == digest,
+            JobMatch.job_id.not_in(unwanted),
+            func.coalesce(Job.apply_url, Job.url, "") != "",
+        )
+        .order_by(JobMatch.score.desc(), JobMatch.id)
+    )
+    return {match_id: job_id for match_id, job_id in rows}
+
+
+async def candidates(db) -> list[int]:
+    """The best match of each wanted job that nobody has queued or applied to."""
+    tried = set(await db.scalars(select(JobMatch.job_id).where(or_(
+        JobMatch.id.in_(select(PrepareRequest.job_match_id)),
+        JobMatch.id.in_(select(Application.job_match_id)
+                        .where(Application.job_match_id.is_not(None))),
+    ))))
+    best: dict[int, int] = {}
+    for match_id, job_id in (await _wanted(db)).items():
+        if job_id in tried:
+            continue
+        best.setdefault(job_id, match_id)
+    return list(best.values())
+
+
+async def withdraw(db) -> None:
+    """Take back the picked jobs that are not wanted any more. They may be picked again."""
+    rows = list(await db.scalars(select(PrepareRequest).where(
+        PrepareRequest.status == "queued", PrepareRequest.auto_picked)))
+    wanted = await _wanted(db) if rows else {}
+    for row in rows:
+        if row.job_match_id not in wanted:
+            await db.delete(row)
+    await db.commit()
+
+
+async def pick(db, room: int) -> int:
+    """Queue up to *room* of them; a job that cannot be queued is passed over."""
+    from backend.applier import prepare
+
+    queued = 0
+    for match_id in await candidates(db) if room > 0 else []:
+        if queued >= room:
+            break
+        try:
+            await prepare.enqueue(db, [match_id], {}, auto_picked=True)
+            queued += 1
+        except (prepare.Refused, ValueError, LookupError):
+            continue  # no usable link, a site JobPilot does not use, or a form already sent
+    return queued
+
+
+__all__ = [
+    "Autopilot", "CONFIRMATION", "OPTIONS", "before_click", "candidates", "load",
+    "may_press_send", "note_accepted", "opens_at", "pick", "site_gap", "withdraw",
+]

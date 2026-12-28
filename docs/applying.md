@@ -1,8 +1,8 @@
 # Auto / assisted / manual apply
 
-How JobPilot fills job applications. You normally send them yourself. `ApplicationEngine` routes each request to one of three strategies, keeps one form at a time, and enforces a pace and a daily limit.
+How JobPilot fills job applications. You send them yourself, unless you switch on [autopilot](#autopilot). `ApplicationEngine` routes each request to one of three strategies, keeps one form at a time, and enforces a pace and a daily limit.
 
-The code is in `backend/applier/`. The reasons for the design are in [the 2026-12-27 decisions](decisions-2026-12-27.md).
+The code is in `backend/applier/`. The reasons for the design are in [the 2026-12-27 decisions](decisions-2026-12-27.md) and [those of 2026-12-28](decisions-2026-12-28.md).
 
 ## The three modes
 
@@ -10,7 +10,7 @@ The code is in `backend/applier/`. The reasons for the design are in [the 2026-1
 
 | Mode | Strategy | Browser | Submits? | Counts against daily limit |
 |------|----------|---------|----------|----------------------------|
-| `auto` | `AutoApplyStrategy` (`auto_apply.py`) | Visible Chrome | Only with `JOBPILOT_AUTO_SUBMIT_ENABLED=true`, after your approval. Off by default | Yes |
+| `auto` | `AutoApplyStrategy` (`auto_apply.py`) | Visible Chrome | With `JOBPILOT_AUTO_SUBMIT_ENABLED=true`, after your approval; from the queue without it, with [autopilot](#autopilot). Both off by default | Yes |
 | `assisted` | `AssistedApplyStrategy` (`assisted_apply.py`) | Visible Chrome, tab left open | No. You send it | A filled form that waits counts for the [prepare queue](#prepare-queue) |
 | `manual` | `ManualApplyStrategy` (`manual_apply.py`) | None | No | No |
 
@@ -196,7 +196,7 @@ Code decides *ready*, not the model. It scrolls through the form and needs: at l
 
 ### What is always left to you
 
-- Sending the application.
+- Sending the application, unless [autopilot](#autopilot) is on.
 - Consent, declarations, terms, signatures, newsletters and permission to contact you or keep your data.
 - Sensitive questions: health, disability, origin, religion, gender, age, criminal record and the like.
 - A title such as Madame or Mr when no answer states it.
@@ -207,7 +207,7 @@ Code decides *ready*, not the model. It scrolls through the form and needs: at l
 
 Code enforces these by reading the wording; it does not rely on the model.
 
-One exception: when JobPilot creates an employer account, it ticks the required terms and lists them for you. These rules belong to the form driver with a form model. The older fillers do not enforce them.
+One exception: when JobPilot creates an employer account, it ticks the required terms and lists them for you. A second one, off by default: autopilot with "Accept required privacy notices and terms" ticks those of the application. These rules belong to the form driver with a form model. The older fillers do not enforce them.
 
 ### Known limits
 
@@ -260,6 +260,40 @@ A closed tab proves nothing. After a restart in the middle of a form, the form i
 ### Alerts
 
 With `NTFY_URL` set, sign-ins, CAPTCHAs and a button you must press are announced at once. Once a day, between 8:00 and 21:00, one summary counts the waiting forms and questions. Alerts about jobs, forms and mail name no job, employer or site. The "Source disabled" alert contains the source's name, which for a company board names the company.
+
+## Autopilot
+
+Off by default. Switched on in **Settings → Autopilot**, the prepare queue also sends (`autopilot.py`, `/api/autopilot`). The Settings page shows what you allow, and each part needs your confirmation.
+
+**The rule.** JobPilot may send without you when autopilot is confirmed in Settings, or `JOBPILOT_AUTOPILOT=true` for this run, and it is not paused. Pause always wins. `JOBPILOT_AUTO_SUBMIT_ENABLED` is another permission: it lets JobPilot send a form that you review first. Only the prepare queue sends without you, and only with a form model. **Apply** always asks you.
+
+| Option, off by default | What it adds |
+| --- | --- |
+| Accept required privacy notices and terms | The required boxes are ticked, and forms that say "by sending you accept" are sent. The words are kept with the application (`accepted_terms`) |
+| Pick jobs from "Apply first" | The best jobs are queued up to the daily limit left. Never the other groups, a job you applied to or refused, a closed one, or one without a usable link |
+| Send texts the form model wrote | Open questions such as a motivation. Without it these forms wait for you |
+
+`JOBPILOT_AUTOPILOT=true` switches on none of the options that you did not confirm.
+
+### When a form is sent
+
+1. The [ready check](#ready-check) passes and nothing is left to you.
+2. Every answer comes from a stored fact, a stored answer or your CV (`harness/unattended.py`). The question must name the same thing as the fact: "City" is not answered by "City of birth". A value the site filled in itself must match one of them; a prefilled date, a slider or a hidden ticked box goes to you.
+3. The button only sends. No step of the form says that sending accepts, joins or declares something, except what you allowed.
+4. The checks between review and click pass: same documents, same button, same values, no invalid field. If the page changed, the form goes to you.
+5. Read again from the database just before the click: autopilot is on, the options still hold, the daily limit is not reached, the application is still being filled, and a job it picked is still in "Apply first".
+
+Otherwise the tab stays open for you and the queue goes on with other jobs. After the click, only a confirmation on the page makes it "sent". Anything else is `needs_verification` and is never tried again by itself. A restart during the send has the same result.
+
+### Pace of autopilot
+
+| Limit | Value |
+| --- | --- |
+| Active hours | 08:30 to 20:30 local time. Each day starts up to 45 minutes later, drawn from the date |
+| Pause between two sites | `OTHER_HOST_GAP_SECONDS` plus up to half of it, drawn from the number of the last form |
+| Filled tabs waiting for you | `AUTOPILOT_TABS_MAX`, 6. When they are full, the tab that waited longest, at least 3 hours, is closed; its application stays unresolved until you say Sent or Not sent. JobPilot cannot tell whether you are typing in that tab |
+
+The other limits of the [pace](#pace) stay the same. The hours only hold back the start of a form. Autopilot does not hide that the browser is automated.
 
 ## CAPTCHA handling (`captcha_handler.py`)
 

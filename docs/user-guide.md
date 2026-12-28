@@ -65,7 +65,11 @@ JobPilot fills one form at a time, keeps at most 3 filled tabs waiting, pauses b
 
 - **Assisted** — JobPilot fills the form and leaves the tab open. You check it and send it.
 - **Manual** — JobPilot opens the application link. You do everything.
-- **Auto** — Off by default, and hidden until you set `JOBPILOT_AUTO_SUBMIT_ENABLED=true`. JobPilot fills the form, asks for your approval, then sends it.
+- **Auto** — Off by default, and hidden until you set `JOBPILOT_AUTO_SUBMIT_ENABLED=true` or switch on Autopilot. JobPilot fills the form, asks for your approval, then sends it.
+
+### Autopilot
+
+Off by default. In **Settings → Autopilot** you can let JobPilot send the ready forms of the queue without showing them to you, within your daily limit and active hours. Three more switches let it accept required terms, pick jobs from "Apply first", and send texts it wrote. A form with anything left to you still waits in **Waiting for you**. **Pause** on the queue page stops it before the next send. The tracker shows what it filled and accepted. See [autopilot](applying.md#autopilot).
 
 With a form model, consent boxes, signatures, sensitive questions, CAPTCHAs and questions without a stored answer are yours. One exception: the required terms of an employer account that JobPilot creates are ticked and listed for you. See [what is left to you](applying.md#what-is-always-left-to-you).
 

@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.deps import DBSession
+from backend.applier import autopilot
 from backend.applier.harness import accounts
 from backend.config import DATA_DIR, PROJECT_ROOT, settings
 from backend.matching.gazetteer import SKILLS_PATH, check_skill_lines
@@ -543,7 +544,7 @@ async def get_setup_status(db: DBSession):
         tectonic_found=bool(tectonic_found),
         base_cv_uploaded=base_cv_uploaded,
         setup_complete=setup_complete,
-        auto_submit_enabled=settings.jobpilot_auto_submit_enabled,
+        auto_submit_enabled=await autopilot.may_press_send(db),
     )
 
 

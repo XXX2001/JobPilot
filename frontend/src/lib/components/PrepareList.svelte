@@ -326,6 +326,9 @@
 					</div>
 
 					{#if reason.text}<p class="break-words text-xs">{reason.text}</p>{/if}
+					{#if row.accepted_terms?.length}
+						<p class="break-words text-xs">Accepted for you: {row.accepted_terms.join('; ')}</p>
+					{/if}
 					{#if row.waiting_for}
 						<p class="text-muted-foreground text-xs">
 							Do it in the tab. Then finish the form there yourself, or press Not sent and prepare it
@@ -436,7 +439,7 @@
 						<p class="min-w-0 flex-1 text-xs">
 							<span class="block break-words font-medium">{row.title}</span>
 							<span class="text-muted-foreground block break-words">
-								{row.company} · {row.status === 'filling' ? 'filling now' : 'waits for its turn'}
+								{row.company} · {row.status === 'filling' ? 'filling now' : 'waits for its turn'}{row.auto_picked ? ' · picked by JobPilot' : ''}
 							</span>
 						</p>
 						<button

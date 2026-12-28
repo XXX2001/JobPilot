@@ -86,7 +86,7 @@
 		<div class="bg-card/40 border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm space-y-6">
 			<div class="space-y-2">
 				<h2 class="text-xl font-semibold font-heading">Form model</h2>
-				<p class="text-sm text-muted-foreground">The model that reads application forms and chooses each step. It never presses the employer's send button: you do, unless you turned on automatic sending (JOBPILOT_AUTO_SUBMIT_ENABLED).</p>
+				<p class="text-sm text-muted-foreground">The model that reads application forms and chooses each step. It never presses the employer's send button: you do, unless you switched on Autopilot.</p>
 				<p class="text-sm">{#if status.confirmed_at === null}Nothing chosen yet: the form model is off.{:else}Current mode: {modes.find(([value]) => value === status?.mode)?.[1]}. Chosen {date(status.confirmed_at)}.{/if}</p>
 				{#if problem}<p role="alert" class="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm">{problem}</p>{/if}
 				{#if (mode === 'auto' || mode === 'claude') && !status.claude_available}<p class="text-sm text-muted-foreground">Claude Code is not installed on this computer.</p>{/if}

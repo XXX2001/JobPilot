@@ -23,6 +23,8 @@ The Python files in `backend/`, their single responsibility, what it imports fro
 | `backend/applier/__init__.py` | Result and application status names | — | `applier.*`, `api.*` |
 | `backend/applier/engine.py` | ApplicationEngine singleton: daily limit guard, per-job asyncio Event concurrency guard, strategy dispatch (Auto/Assisted/Manual), Application + ApplicationEvent DB persistence, signal_confirm/signal_cancel WS bridges | `applier.auto_apply`, `applier.assisted_apply`, `applier.manual_apply`, `applier.daily_limit`, `config`, `defaults`, `models.application`, `models.job` | `api.applications`, `main` |
 | `backend/applier/prepare.py` | Prepare queue: which form may be filled next (pace, waiting tabs, daily limit, site blocks), blocking applications, checking and closing tabs | `applier.engine`, `applier.harness.runner`, `applier.recorder`, `applier.site_policy`, `models.assist` | `applier.engine`, `api.prepare`, `api.applications`, `main` |
+| `backend/applier/autopilot.py` | Autopilot: whether it may send, active hours, the last check before a click, the jobs it picks | `applier.daily_limit`, `applier.prepare`, `monitor.shortlist`, `models` | `applier.prepare`, `applier.harness.runner`, `api.autopilot`, `api.applications`, `api.settings` |
+| `backend/applier/harness/unattended.py` | Which consents, buttons and answers may be sent without the owner | `applier.harness` | `applier.harness.agent`, `applier.harness.runner` |
 | `backend/applier/answers.py` | Stored answers: what may be kept and when it may be reused | `models`, `applier.harness.form_model` | `api.answers`, `applier.harness.runner` |
 | `backend/applier/site_policy.py` | Which sites may be opened and may receive your details | `browser.chrome` | `applier.*` |
 | `backend/applier/state.py` | Statechart of the apply lifecycle | `applier` | `applier.engine` |
@@ -51,6 +53,7 @@ The Python files in `backend/`, their single responsibility, what it imports fro
 | `backend/applier/daily_limit.py` | DailyLimitGuard: counts today's applied/pending rows; assert_can_apply() raises DailyLimitExceeded | `models.application` | `applier.engine`, `scheduler.batch_runner` |
 | `backend/applier/follow_up.py` | Lazy follow-up scanner. scan_overdue() inserts follow_up_due events for applied rows older than threshold_days with no existing event; idempotent; opens its own AsyncSessionLocal session | `database`, `models.application` | `main` (startup), `scheduler.batch_runner` |
 | `backend/api/prepare.py`, `shortlist.py`, `answers.py`, `form_model.py` | Routes of the prepare queue, shortlist, stored answers and form model ([API](api-reference.md)) | `applier.prepare`, `applier.answers`, `applier.harness.form_config`, `models` | `main` |
+| `backend/api/autopilot.py` | Routes of autopilot ([API](api-reference.md)) | `applier.autopilot`, `models` | `main` |
 | `backend/api/browser.py`, `monitor.py` | `/api/browser/*` and `/api/monitor/*` | `browser.chrome`, `models.job` | `main` |
 | `backend/browser/choices.py` | Remembered profile folder and site switches | `config` | `browser.chrome`, `api.browser`, `scripts/launcher` |
 | `backend/browser/sessions.py` | Sign-in state per site, pause when signed out | `browser.choices` | `browser.chrome`, `api.browser`, `monitor.linkedin_detail` |

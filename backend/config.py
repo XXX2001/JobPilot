@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     # Until destination verification and correction gating exist, `auto`
     # apply is refused; assisted (prefill + you submit) and manual remain.
     jobpilot_auto_submit_enabled: bool = False
+    # Autopilot for this run only, as if the owner had confirmed it in Settings
+    # (backend/applier/autopilot.py). A stored pause still wins.
+    jobpilot_autopilot: bool = False
     # W07: extra Host names accepted besides loopback and the allowed origins'
     # hosts (comma-separated). Needed only behind a local reverse proxy.
     jobpilot_allowed_hosts: str = ""
@@ -96,6 +99,8 @@ class Settings(BaseSettings):
     FORM_WORK_SECONDS: int = 900
     FORM_MODEL_CALLS: int = 90
     WAITING_TABS_MAX: int = 3
+    # With autopilot on: more tabs may wait, because nobody looks at them for hours.
+    AUTOPILOT_TABS_MAX: int = 6
     SAME_HOST_GAP_SECONDS: Annotated[tuple[int, int], NoDecode] = (480, 720)
     OTHER_HOST_GAP_SECONDS: int = 90
     SHORTLIST_TICK_SECONDS: int = 120

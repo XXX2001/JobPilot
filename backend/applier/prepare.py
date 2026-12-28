@@ -2,7 +2,8 @@
 
 Every form JobPilot fills has a ``prepare_requests`` row, also one started with "Apply".
 The pace, the waiting tabs and the blocked sites are read from these rows, so a restart
-forgets none of them. Nothing here sends an application or starts a job nobody asked for.
+forgets none of them. A form is handed to the owner, who sends it. Only with autopilot on
+(``backend/applier/autopilot.py``) does the queue pick jobs or let the form driver send one.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from backend.applier import (
     RESULT_NEEDS_VERIFICATION,
     STATUS_NEEDS_VERIFICATION,
     UNRESOLVED_STATUSES,
+    autopilot,
 )
 from backend.applier.daily_limit import quota_day_start, resolve_daily_limit
 from backend.applier.recorder import mark_submitted
@@ -73,6 +75,16 @@ TAB_CONFIRMS = (
 CHROME_SILENT = (
     "The JobPilot Chrome does not answer. Close any open dialog box there, then try again."
 )
+PARKED = (
+    "This form waited too long and JobPilot closed its tab to save memory. JobPilot did not send "
+    "it. Say Not sent to start it again."
+)
+PARKED_UNSURE = (
+    "This form may have been sent, and its tab is closed. Look on the job site "
+    "or in your e-mail, then say whether it was sent."
+)
+#: A filled tab keeps its place at least this long before autopilot may close it.
+PARK_AFTER = timedelta(hours=3)
 TAB_OPEN = "JobPilot could not close the filled tab. Close it in the JobPilot Chrome, then try again."
 
 # The page text of each tab when JobPilot handed it over. A confirmation counts only when it
@@ -177,7 +189,10 @@ async def next_start(db, host: str, *, exclude: int | None = None) -> tuple[date
     start, blocked = datetime.min, False
     last = (await db.execute(begun.limit(1))).first()
     if last:
-        start = last.ended + timedelta(seconds=settings.OTHER_HOST_GAP_SECONDS)
+        gap = settings.OTHER_HOST_GAP_SECONDS
+        if (await autopilot.load(db)).on:
+            gap = autopilot.site_gap(last.PrepareRequest.id)
+        start = last.ended + timedelta(seconds=gap)
     rows = (await db.execute(begun.where(PrepareRequest.host == host).limit(20))).all()
     if not rows:
         return start, blocked
@@ -231,14 +246,63 @@ async def waiting_tabs(db) -> int:
         .where(or_(
             PrepareRequest.status.in_(WAITING),
             and_(PrepareRequest.status == "failed",
+                 func.coalesce(PrepareRequest.reason, "").not_in((PARKED, PARKED_UNSURE)),
                  Application.status.in_(UNRESOLVED_STATUSES)),
         ))
     ) or 0
 
 
-def _tabs_message() -> str:
+async def tabs_max(db) -> int:
+    if (await autopilot.load(db)).on:
+        return max(settings.WAITING_TABS_MAX, settings.AUTOPILOT_TABS_MAX)
+    return settings.WAITING_TABS_MAX
+
+
+async def _park(db) -> None:
+    """With autopilot on and every place taken, close the tab that has waited longest.
+
+    Its application stays unanswered, so nothing starts it again before the owner says whether
+    it was sent. A tab that shows a confirmation is recorded, not parked.
+    """
+    if not (await autopilot.load(db)).on or await waiting_tabs(db) < await tabs_max(db):
+        return
+    rows = list(await db.scalars(
+        select(PrepareRequest)
+        .outerjoin(Application, Application.id == PrepareRequest.application_id)
+        .where(or_(
+                   PrepareRequest.status.in_(WAITING),
+                   # A form that was interrupted holds a place too.
+                   and_(PrepareRequest.status == "failed",
+                        func.coalesce(PrepareRequest.reason, "").not_in((PARKED, PARKED_UNSURE)),
+                        Application.status.in_(UNRESOLVED_STATUSES))),
+               PrepareRequest.finished_at <= naive_utc_now() - PARK_AFTER)
+        # A form that may have been sent is the last one to lose its page.
+        .order_by(Application.status == STATUS_NEEDS_VERIFICATION, PrepareRequest.finished_at)
+    ))
+    for row in rows:
+        sent_perhaps = await db.scalar(
+            select(Application.status).where(Application.id == row.application_id)
+        ) == STATUS_NEEDS_VERIFICATION
+        seen = await _confirmed(db, row)
+        if seen == "confirmed":
+            await _settle(db)
+            await db.commit()
+            return
+        if not sent_perhaps and await _looks_sent(row.target_id):
+            continue  # The owner may have sent it: he looks at it first.
+        if not await close_tab(row.target_id):
+            continue
+        row.status, row.target_id = "failed", None
+        # A tab that was gone already may have been sent by the owner before he closed it.
+        sure = seen == "open" and not sent_perhaps
+        row.reason = PARKED if sure else PARKED_UNSURE
+        await db.commit()
+        return
+
+
+def _tabs_message(limit: int) -> str:
     return (
-        f"{settings.WAITING_TABS_MAX} filled forms are waiting for you. "
+        f"{limit} filled forms are waiting for you. "
         "Send one, or say that you do not send it, and the next one starts."
     )
 
@@ -285,14 +349,21 @@ async def plan_next(db, now: datetime) -> tuple[PrepareRequest | None, Pause | N
     """The request whose form may start now, or why none does. (None, None): nothing queued."""
     queued = list(await db.scalars(
         select(PrepareRequest).where(PrepareRequest.status == "queued")
-        .order_by(PrepareRequest.requested_at, PrepareRequest.id)
+        # What the owner picked himself goes first.
+        .order_by(PrepareRequest.auto_picked, PrepareRequest.requested_at, PrepareRequest.id)
     ))
     if not queued:
         return None, None
+    auto = await autopilot.load(db)
     if await db.scalar(select(PrepareRequest.id).where(PrepareRequest.status == "filling")):
         return None, Pause("filling", "JobPilot is filling a form.")
-    if await waiting_tabs(db) >= settings.WAITING_TABS_MAX:
-        return None, Pause("tabs", _tabs_message())
+    if not auto.picks and not (queued := [row for row in queued if not row.auto_picked]):
+        return None, Pause(
+            "autopilot", "The jobs that JobPilot picked wait until it may pick jobs again.")
+    if auto.on and (opens := autopilot.opens_at(auto, now)) is not None:
+        return None, Pause("hours", "Autopilot works during its active hours.", opens)
+    if await waiting_tabs(db) >= (most := await tabs_max(db)):
+        return None, Pause("tabs", _tabs_message(most))
     limit = await resolve_daily_limit(db)
     if await _used_today(db) >= limit:
         return None, Pause(
@@ -321,17 +392,19 @@ async def next_request(db, now: datetime) -> PrepareRequest | None:
 # ── The owner's requests ──────────────────────────────────────────────────────
 
 
-async def enqueue(db, match_ids: list[int], links: dict[int, str]) -> list[PrepareRequest]:
-    """Queue the jobs the owner picked: all of them, or none and a :class:`Refused`."""
+async def enqueue(
+    db, match_ids: list[int], links: dict[int, str], *, auto_picked: bool = False
+) -> list[PrepareRequest]:
+    """Queue the picked jobs: all of them, or none and a :class:`Refused`."""
     await _settle(db)
     try:
-        return await _enqueue(db, list(dict.fromkeys(match_ids)), links)
+        return await _enqueue(db, list(dict.fromkeys(match_ids)), links, auto_picked)
     except BaseException:
         await db.rollback()
         raise
 
 
-async def _enqueue(db, match_ids, links):
+async def _enqueue(db, match_ids, links, auto_picked):
     active_rows = await db.execute(
         select(PrepareRequest, JobMatch.job_id)
         .join(JobMatch, JobMatch.id == PrepareRequest.job_match_id)
@@ -353,6 +426,8 @@ async def _enqueue(db, match_ids, links):
         if same is not None:
             if same.status == "queued" and given and url and may_automate(url):
                 same.apply_url, same.host = url, host_of(url)
+            if not auto_picked and same.status == "queued":
+                same.auto_picked = False  # Now the owner asked for it himself.
             if same not in result:
                 result.append(same)
             continue
@@ -369,7 +444,8 @@ async def _enqueue(db, match_ids, links):
             refused.setdefault(blocked_message(application), []).append(match_id)
         else:
             await _drop_failed(db, job.id)
-            row = PrepareRequest(job_match_id=match_id, apply_url=url, host=host_of(url))
+            row = PrepareRequest(job_match_id=match_id, apply_url=url, host=host_of(url),
+                                 auto_picked=auto_picked)
             db.add(row)
             active.append((row, job.id))
             result.append(row)
@@ -415,6 +491,7 @@ async def release_not_sent(db, application: Application, *, sure: bool = False) 
     requests = list(await db.scalars(
         select(PrepareRequest).where(PrepareRequest.application_id == application.id)
     ))
+    sure = sure or any(row.reason == PARKED for row in requests)  # That tab is closed.
     known = [row for row in requests if row.target_id]
     if not known and application.method != "manual" and not sure:
         raise Refused(TAB_UNKNOWN, can_confirm=True)
@@ -607,8 +684,8 @@ async def check_start(match_id: int, apply_url: str, *, fills: bool = True) -> N
             raise Refused(blocked_message(earlier))
         if fills and apply_url and not may_automate(apply_url):
             raise Refused(owner_message(apply_url))
-        if fills and await waiting_tabs(db) >= settings.WAITING_TABS_MAX:
-            raise Refused(_tabs_message())
+        if fills and await waiting_tabs(db) >= (most := await tabs_max(db)):
+            raise Refused(_tabs_message(most))
 
 
 async def begin(
@@ -730,6 +807,12 @@ async def _tick(app) -> None:
         await mark_interrupted(db)
         await _settle(db)
         await db.commit()
+        await autopilot.withdraw(db)
+        auto = await autopilot.load(db)
+        if auto.on and autopilot.opens_at(auto, naive_utc_now()) is None:
+            await _park(db)
+            if auto.picks:
+                await autopilot.pick(db, await _room(db))
         row, pause = await plan_next(db, naive_utc_now())
         if row is not None:
             pause = _stopped = await _obstacle()
@@ -747,6 +830,14 @@ async def _tick(app) -> None:
         if claimed.rowcount:  # type: ignore[attr-defined]
             await db.refresh(row)  # The owner may have changed the link in the meantime.
             await _fill(db, app, engine, row.id, row.job_match_id, row.apply_url)
+
+
+async def _room(db) -> int:
+    """How many more jobs today's limit lets autopilot queue."""
+    queued = await db.scalar(
+        select(func.count(PrepareRequest.id)).where(PrepareRequest.status == "queued")
+    ) or 0
+    return await resolve_daily_limit(db) - await _used_today(db) - queued
 
 
 async def _obstacle() -> Pause | None:
@@ -783,6 +874,7 @@ async def _obstacle() -> Pause | None:
 async def _fill(db, app, engine, request_id, match_id, apply_url) -> None:
     from backend.api.applications import ApplyRequest, application_inputs
     from backend.applier.engine import ApplyMode
+    from backend.applier.harness.form_config import load_form_config
     from backend.latex.artifacts import ArtifactError
 
     end, reason = "failed", ""
@@ -791,12 +883,16 @@ async def _fill(db, app, engine, request_id, match_id, apply_url) -> None:
         if application is not None:
             reason = blocked_message(application)
         else:
+            # The older decision endpoint has no check of where an answer comes from.
+            unattended = (await autopilot.load(db)).on and (await load_form_config()).mode != "off"
+            mode = ApplyMode.AUTO if unattended else ApplyMode.ASSISTED
             applicant, cv_pdf, letter_pdf = await application_inputs(
-                match_id, ApplyRequest(method="assisted"), db, SimpleNamespace(app=app)
+                match_id, ApplyRequest(method=mode.value), db, SimpleNamespace(app=app)
             )
             result = await engine.apply(
-                job_match_id=match_id, mode=ApplyMode.ASSISTED, db=db, apply_url=apply_url,
+                job_match_id=match_id, mode=mode, db=db, apply_url=apply_url,
                 applicant=applicant, cv_pdf=cv_pdf, letter_pdf=letter_pdf, request_id=request_id,
+                unattended=unattended,
             )
             reason = result.message
             if result.status == RESULT_CANCELLED:

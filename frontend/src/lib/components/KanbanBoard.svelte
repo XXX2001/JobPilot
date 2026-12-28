@@ -175,6 +175,16 @@
 							</span>
 						</div>
 
+						{#if app.accepted_terms?.length || (app.method === 'auto' && app.notes)}
+							<details class="mt-2 text-xs">
+								<summary class="text-muted-foreground hover:text-foreground w-fit cursor-pointer">What JobPilot did</summary>
+								{#if app.accepted_terms?.length}
+									<p class="mt-1 break-words">Accepted for you: {app.accepted_terms.join('; ')}</p>
+								{/if}
+								{#if app.method === 'auto' && app.notes}<p class="text-muted-foreground mt-1 whitespace-pre-wrap break-words">{app.notes}</p>{/if}
+							</details>
+						{/if}
+
 						{#if needsUserAction(app.status)}
 							<div class="mt-2">
 								<SentButtons

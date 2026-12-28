@@ -1,6 +1,7 @@
 from backend.models.application import Application, ApplicationEvent
 from backend.models.assist import (
     AnswerWording,
+    AutopilotSetting,
     FormModelSetting,
     OpenQuestion,
     PrepareRequest,
@@ -22,6 +23,7 @@ __all__ = [
     "Base",
     "StoredAnswer",
     "AnswerWording",
+    "AutopilotSetting",
     "OpenQuestion",
     "PrepareRequest",
     "FormModelSetting",

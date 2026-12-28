@@ -42,6 +42,8 @@ Generated files (`.svelte-kit/`, `node_modules/`) and config files (`app.html`, 
 | `components/ReadyStrip.svelte` | What is ready or missing, on the Today page | `lib/api` | `/api/browser/status`, `/api/monitor/status`, `/api/settings/status` |
 | `components/settings/CriteriaTab.svelte` | Shortlist criteria and what is sent to sort jobs | `lib/api`, `types/assist`, `utils/formModel` | `GET/PUT /api/shortlist/criteria` |
 | `components/settings/FormModelTab.svelte` | Form model mode, server, what is sent, confirmation and test | `lib/api`, `types/assist`, `utils/formModel` | `GET/PUT /api/form-model`, `POST /api/form-model/test` |
+| `components/settings/AutopilotTab.svelte` | Autopilot switch, options, hours, pause, and the text the owner confirms | `lib/api`, `types/assist`, `utils/{autopilot,formModel}` | `GET/PUT /api/autopilot`, `POST /api/autopilot/pause` |
+| `components/AutopilotBar.svelte` | Line on the queue page while autopilot is on or paused | `lib/api`, `types/assist`, `utils/{autopilot,formModel}` | `GET /api/autopilot`, `POST /api/autopilot/pause` |
 | `components/settings/AnswersTab.svelte` | Stored answers and common questions | `lib/api`, `types/assist` | `/api/answers`, `/api/answers/starter` |
 
 ---
@@ -62,6 +64,7 @@ Generated files (`.svelte-kit/`, `node_modules/`) and config files (`app.html`, 
 | `utils/hotkeys.ts` | Global single-key hotkey dispatcher: `register()` / `deregister()` per route, `handle()` keydown listener, `helpOpen` / `activeBindings` stores, `setCurrentRoute()` for layout sync | — | — |
 | `utils/easterEggs.ts` | Pure string-lookup helpers for playful copy: rejection milestones, empty-state messages, loading quips, batch-completion toasts, CV toasts, profile status | — | — |
 | `utils/formModel.ts` | Error text and helpers of the form model screen (tests in `formModel.test.ts`) | `types/assist` | — |
+| `utils/autopilot.ts` | What a change newly allows, and its texts (tests in `autopilot.test.ts`) | `types/assist` | — |
 | `utils/wordDiff.ts` | LCS-based word-level diff: `wordDiff(original, edited) → DiffSpan[]` | — | — |
 
 ---

@@ -102,6 +102,8 @@ export interface Application {
 	/** W06: 'destination' | 'user' | 'legacy_unknown' for applied rows. */
 	confirmation_source?: string | null;
 	confirmation_evidence?: string | null;
+	/** Notices and terms JobPilot accepted for the owner, in the words of the page. */
+	accepted_terms?: string[] | null;
 	events?: ApplicationEvent[];
 	// Denormalised fields for display (injected by parent components).
 	job_title?: string | null;

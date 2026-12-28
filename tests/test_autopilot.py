@@ -1,0 +1,383 @@
+"""Autopilot's switch, hours, picked jobs, pace and tabs."""
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.applier import autopilot, prepare
+from backend.config import settings
+from backend.database import AsyncSessionLocal
+from backend.models import (
+    Application,
+    AutopilotSetting,
+    Job,
+    JobMatch,
+    PrepareRequest,
+    SearchSettings,
+)
+from backend.monitor.shortlist import criteria_hash
+from backend.utils.time import naive_utc_now
+from tests.factories import make_job, make_job_match
+from tests.test_prepare import ended, enqueue, link, next_at, queue, rows, seed  # noqa: F401
+
+
+async def switch(**values):
+    async with AsyncSessionLocal() as db:
+        row = await db.get(AutopilotSetting, 1)
+        if row is None:
+            db.add(row := AutopilotSetting(id=1))
+        for name, value in ({"enabled": True} | values).items():
+            setattr(row, name, value)
+        await db.commit()
+
+
+async def state():
+    async with AsyncSessionLocal() as db:
+        return await autopilot.load(db)
+
+
+@pytest.fixture
+def always(monkeypatch):
+    monkeypatch.setattr(autopilot, "opens_at", lambda state, now: None)
+
+
+async def judged(number, score, *, triage="apply", host=None, digest=None, url=None, **match):
+    """One job that the shortlist has read; its match id."""
+    async with AsyncSessionLocal() as db:
+        job = make_job(url=link(number, host) if url is None else url, company="Invented")
+        db.add(job)
+        await db.flush()
+        row = make_job_match(job_id=job.id, score=score, triage=triage,
+                             criteria_hash=digest or criteria_hash({}), **match)
+        db.add(row)
+        await db.commit()
+        return row.id
+
+
+# ── The one rule ──────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("stored, paused, run, on", [
+    (False, False, False, False), (True, False, False, True), (True, True, False, False),
+    (False, False, True, True), (False, True, True, False), (True, True, True, False),
+])
+async def test_on_means_confirmed_or_this_run_and_not_paused(monkeypatch, stored, paused, run, on):
+    monkeypatch.setattr(settings, "jobpilot_autopilot", run)
+    await switch(enabled=stored, paused=paused)
+    assert (await state()).on is on
+    async with AsyncSessionLocal() as db:
+        for env in (False, True):  # The review of the owner needs only one of the two.
+            monkeypatch.setattr(settings, "jobpilot_auto_submit_enabled", env)
+            assert await autopilot.may_press_send(db) is (on or env)
+
+
+async def test_the_run_switch_gives_no_option(monkeypatch):
+    monkeypatch.setattr(settings, "jobpilot_autopilot", True)
+    found = await state()
+    assert found.on and not (found.accept_terms or found.auto_pick or found.send_written)
+
+
+# ── API ───────────────────────────────────────────────────────────────────────
+
+
+def test_api_needs_a_confirmation_for_everything_that_allows_more(test_app: TestClient):
+    first = test_app.get("/api/autopilot").json()
+    assert first["on"] is False and first["source"] == "off" and first["confirmed_at"] is None
+    assert "without showing them to you" in " ".join(first["confirmation"]["enabled"])
+    assert set(first["confirmation"]) == {"enabled", *autopilot.OPTIONS}
+    assert test_app.put("/api/autopilot", json={"enabled": True}).status_code == 422
+    assert test_app.get("/api/autopilot").json()["on"] is False
+    done = test_app.put("/api/autopilot", json={"enabled": True, "confirm": True}).json()
+    assert done["on"] is True and done["confirmed_at"] and not done["accept_terms"]
+    for name in autopilot.OPTIONS:
+        body = {"enabled": True, name: True}
+        assert test_app.put("/api/autopilot", json=body).status_code == 422
+        assert test_app.put("/api/autopilot", json=body | {"confirm": True}).json()[name] is True
+        assert test_app.put("/api/autopilot", json={"enabled": True}).json()[name] is False
+    assert test_app.get("/api/settings/status").json()["auto_submit_enabled"] is True
+    assert test_app.post("/api/autopilot/pause", json={"paused": True}).json()["on"] is False
+    assert test_app.get("/api/settings/status").json()["auto_submit_enabled"] is False
+    # Saving the hours does not end a pause; switching on again does.
+    assert test_app.put("/api/autopilot", json={"enabled": True}).json()["paused"] is True
+    test_app.put("/api/autopilot", json={"enabled": False})
+    again = test_app.put("/api/autopilot", json={"enabled": True, "confirm": True}).json()
+    assert again["on"] is True
+
+
+def test_api_switches_off_a_run_started_with_autopilot(test_app: TestClient, monkeypatch):
+    monkeypatch.setattr(settings, "jobpilot_autopilot", True)
+    assert test_app.get("/api/autopilot").json()["source"] == "run"
+    off = test_app.put("/api/autopilot", json={"enabled": False}).json()
+    assert off["on"] is False and off["paused"] is True
+
+
+def test_saving_an_option_during_such_a_run_does_not_stop_it(test_app: TestClient, monkeypatch):
+    monkeypatch.setattr(settings, "jobpilot_autopilot", True)
+    body = {"enabled": False, "accept_terms": True, "confirm": True}
+    saved = test_app.put("/api/autopilot", json=body).json()
+    assert saved["on"] is True and saved["accept_terms"] is True
+
+
+@pytest.mark.parametrize("hours", [
+    ("20:00", "08:00"), ("08:00", "08:30"), ("8:00", "20:00"), ("08:00", "24:00"),
+])
+def test_api_refuses_odd_hours(test_app: TestClient, hours):
+    body = {"enabled": False, "active_from": hours[0], "active_until": hours[1]}
+    assert test_app.put("/api/autopilot", json=body).status_code == 422
+
+
+# ── Hours and pace ────────────────────────────────────────────────────────────
+
+
+def local(day, hour, minute=0):
+    return (datetime(2026, 3, day, hour, minute).astimezone()
+            .astimezone(timezone.utc).replace(tzinfo=None))
+
+
+def test_the_day_starts_a_little_later_every_day_and_the_same_after_a_restart():
+    on = autopilot.Autopilot("settings")
+    starts = [autopilot.opens_at(on, local(day, 1)) for day in range(2, 12)]
+    assert starts == [autopilot.opens_at(on, local(day, 3)) for day in range(2, 12)]
+    late = [start - local(day, 8, 30) for day, start in zip(range(2, 12), starts)]
+    assert all(timedelta(0) <= wait <= timedelta(minutes=45) for wait in late)
+    assert len(set(late)) == 10
+    assert autopilot.opens_at(on, local(2, 12)) is None
+    assert autopilot.opens_at(on, local(2, 20, 29)) is None
+    # In the evening the next day is meant.
+    assert autopilot.opens_at(on, local(2, 20, 30)) == starts[1]
+
+
+async def test_no_form_starts_outside_the_hours(queue, monkeypatch):  # noqa: F811
+    await enqueue(await seed(link(1)))
+    await switch()
+    until = naive_utc_now() + timedelta(hours=3)
+    monkeypatch.setattr(autopilot, "opens_at", lambda state, now: until)
+    await queue.tick()
+    row, pause = await next_at()
+    assert queue.filled == [] and (row, pause.reason, pause.until) == (None, "hours", until)
+    await switch(paused=True)  # Without autopilot the owner's own queue has no hours.
+    assert (await next_at())[0] is not None
+
+
+async def test_the_gap_between_sites_is_a_little_longer_and_stays_the_same(always):
+    last = await ended("one.example")
+    await enqueue(await seed(link(1)))
+    await switch()
+    _, pause = await next_at()
+    assert pause.until == (await next_at())[1].until
+    (done, _) = await rows()
+    gap = (pause.until - done.finished_at).total_seconds()
+    assert gap == pytest.approx(autopilot.site_gap(last)) and 90 <= gap <= 135
+    assert len({autopilot.site_gap(number) for number in range(20)}) == 20
+
+
+async def test_a_captcha_still_pauses_the_site(always):
+    await ended("one.example", seconds_ago=60, blocked=True, status="needs_owner",
+                application="awaiting_submission")
+    await enqueue(await seed(link(1, "one.example")))
+    await switch()
+    assert (await next_at())[1].reason == "site_blocked"
+
+
+# ── Jobs it picks ─────────────────────────────────────────────────────────────
+
+
+async def test_apply_first_is_queued_best_first_up_to_the_limit(queue, always):  # noqa: F811
+    async with AsyncSessionLocal() as db:
+        db.add(SearchSettings(id=1, keywords={}, daily_limit=2))
+        await db.commit()
+    low, best, middle = [await judged(n, score) for n, score in ((1, 50), (2, 90), (3, 70))]
+    await switch(auto_pick=True, enabled=True)
+    queue.engine._form_lock = asyncio.Lock()
+    await queue.tick()
+    await queue.tick()
+    found = await rows()
+    assert [row.job_match_id for row in found] == [best, middle]
+    assert all(row.auto_picked for row in found) and queue.filled == [link(2)]
+
+
+@pytest.mark.parametrize("option", [
+    dict(auto_pick=False), dict(auto_pick=True, paused=True), dict(auto_pick=True, enabled=False),
+])
+async def test_nothing_is_picked_without_the_option_or_while_paused(
+    queue, always, option  # noqa: F811
+):
+    await judged(1, 90)
+    await switch(**option)
+    await queue.tick()
+    assert await rows() == [] and queue.filled == []
+
+
+async def test_only_open_jobs_of_apply_first_that_nobody_touched_are_picked(always):
+    good = await judged(1, 60)
+    for number, more in enumerate((
+        dict(triage="maybe"), dict(triage="skip"), dict(triage="title_only"), dict(triage=None),
+        dict(triage="closed"), dict(owner_label="reject"), dict(digest="older criteria"),
+        dict(status="skipped"), dict(status="applied"),
+    ), start=10):
+        await judged(number, 95, **more)
+    done = await judged(30, 95)
+    async with AsyncSessionLocal() as db:
+        db.add(Application(job_match_id=done, method="manual", status="cancelled"))
+        await db.commit()
+    taken = await judged(31, 95)
+    async with AsyncSessionLocal() as db:
+        db.add(PrepareRequest(job_match_id=taken, apply_url=link(31), host="x", status="closed"))
+        await db.commit()
+    # Without a link, on a site JobPilot does not use, or the same posting under another job.
+    await judged(32, 95, url="https://www.linkedin.com/jobs/view/1")
+    async with AsyncSessionLocal() as db:
+        job = await db.get(Job, (await db.get(JobMatch, await judged(33, 95))).job_id)
+        job.url = job.apply_url = ""
+        await db.commit()
+        assert await autopilot.pick(db, 5) == 1
+    assert [row.job_match_id for row in await rows() if row.status == "queued"] == [good]
+
+
+async def test_picked_jobs_wait_while_picking_is_off_and_the_owners_go_first(always):
+    picked, own = await judged(1, 90), await judged(2, 50)
+    async with AsyncSessionLocal() as db:
+        await prepare.enqueue(db, [picked], {}, auto_picked=True)
+    await switch(auto_pick=False)
+    row, pause = await next_at()
+    assert row is None and pause.reason == "autopilot"
+    await switch(auto_pick=True)
+    assert (await next_at())[0].job_match_id == picked
+    await enqueue([own])
+    assert (await next_at())[0].job_match_id == own
+    # The owner asks for the picked one himself: from now on it is his.
+    await enqueue([picked])
+    assert not any(row.auto_picked for row in await rows())
+
+
+# ── Tabs ──────────────────────────────────────────────────────────────────────
+
+
+async def waiting(count, hours, status="awaiting_submission"):
+    return [await ended(f"wait{n}.example", seconds_ago=3600 * hours + 600 * (count - n),
+                        status="needs_owner", application=status) for n in range(count)]
+
+
+async def test_autopilot_goes_on_with_more_waiting_tabs_but_not_without_end(always):
+    await waiting(5, 1)
+    await enqueue(await seed(link(1)))
+    assert (await next_at())[1].reason == "tabs"
+    await switch()
+    assert (await next_at())[0] is not None
+    await waiting(1, 1)
+    assert (await next_at())[1].reason == "tabs"
+
+
+async def test_the_tab_that_waited_longest_is_closed_and_nothing_is_claimed(
+    queue, always, monkeypatch  # noqa: F811
+):
+    closed = AsyncMock(return_value=True)
+    monkeypatch.setattr(prepare, "close_tab", closed)
+    monkeypatch.setattr(prepare, "_confirmed", AsyncMock(return_value="open"))
+    first, *_ = await waiting(6, 4)
+    await switch()
+    await enqueue(await seed(link(1)))
+    await queue.tick()
+    found = {row.id: row for row in await rows()}
+    assert found[first].status == "failed" and found[first].reason == prepare.PARKED
+    assert closed.await_count >= 1 and queue.filled == [link(1)]
+    applications = {row.id: row for row in await rows(Application)}
+    parked = applications[found[first].application_id]
+    assert parked.status == "awaiting_submission"  # Only the owner says what became of it.
+    async with AsyncSessionLocal() as db:
+        await prepare.release_not_sent(db, await db.get(Application, parked.id))
+    assert (await rows(Application))[0].status == "cancelled"
+
+
+async def test_a_tab_the_owner_closed_may_have_been_sent(queue, always, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(prepare, "_confirmed", AsyncMock(return_value="closed"))
+    monkeypatch.setattr(prepare, "close_tab", AsyncMock(return_value=True))
+    first, *_ = await waiting(6, 4)
+    await switch()
+    await queue.tick()
+    row = next(r for r in await rows() if r.id == first)
+    assert row.reason == prepare.PARKED_UNSURE
+    async with AsyncSessionLocal() as db:
+        with pytest.raises(prepare.Refused):
+            await prepare.release_not_sent(db, await db.get(Application, row.application_id))
+
+
+async def test_interrupted_forms_do_not_stop_autopilot_for_ever(
+    queue, always, monkeypatch  # noqa: F811
+):
+    monkeypatch.setattr(prepare, "close_tab", AsyncMock(return_value=True))
+    for number in range(6):
+        await ended(f"cut{number}.example", seconds_ago=3600 * 30, status="failed",
+                    application="needs_verification")
+    await switch()
+    await enqueue(await seed(link(1)))
+    await queue.tick()
+    assert queue.filled == [link(1)]
+    assert {a.status for a in await rows(Application)} >= {"needs_verification"}
+
+
+@pytest.mark.parametrize("change", [
+    dict(owner_label="reject"), dict(status="skipped"), dict(triage="closed"),
+    dict(triage="skip"), dict(criteria_hash="newer"),
+])
+async def test_a_picked_job_that_is_not_wanted_any_more_is_taken_back(
+    queue, always, change  # noqa: F811
+):
+    match = await judged(1, 90)
+    await switch(auto_pick=True)
+    async with AsyncSessionLocal() as db:
+        assert await autopilot.pick(db, 1) == 1
+        for name, value in change.items():
+            setattr(await db.get(JobMatch, match), name, value)
+        await db.commit()
+    await queue.tick()
+    assert queue.filled == [] and await rows() == []
+
+
+async def test_young_tabs_and_open_tabs_that_do_not_close_are_not_parked(
+    queue, always, monkeypatch  # noqa: F811
+):
+    await waiting(6, 1)
+    await switch()
+    await queue.tick()
+    assert {row.status for row in await rows()} == {"needs_owner"}
+    monkeypatch.setattr(prepare, "PARK_AFTER", timedelta(0))
+    monkeypatch.setattr(prepare, "close_tab", AsyncMock(return_value=False))
+    await queue.tick()
+    assert {row.status for row in await rows()} == {"needs_owner"}
+
+
+async def test_a_form_that_may_have_been_sent_is_parked_last_and_says_so(
+    queue, always, monkeypatch  # noqa: F811
+):
+    monkeypatch.setattr(prepare, "close_tab", AsyncMock(return_value=True))
+    unsure = (await waiting(5, 9, "needs_verification"))
+    (plain,) = await waiting(1, 4)
+    await switch()
+    await queue.tick()
+    assert next(r for r in await rows() if r.id == plain).status == "failed"
+    await waiting(1, 1)
+    await queue.tick()
+    row = next(r for r in await rows() if r.id == unsure[0])
+    assert row.reason == prepare.PARKED_UNSURE and "may have been sent" in row.reason
+
+
+async def test_alerts_hold_counts_only(queue, always, monkeypatch):  # noqa: F811
+    sent = AsyncMock(return_value=True)
+    monkeypatch.setattr("backend.monitor.notify.notify_text", sent)
+    monkeypatch.setattr(settings, "NTFY_URL", "https://ntfy.invalid/x")
+
+    class Noon(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return super().now(tz).replace(hour=12)
+
+    monkeypatch.setattr(prepare, "datetime", Noon)
+    await waiting(2, 1)
+    await switch(auto_pick=True)
+    await queue.tick()
+    sent.assert_awaited_once()
+    assert sent.await_args.args == ("JobPilot", "2 forms to finish")

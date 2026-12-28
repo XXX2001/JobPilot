@@ -60,7 +60,7 @@ NTFY_URL=https://ntfy.sh/<your-topic>
 | `MONITOR_TICK_SECONDS` | `30` | How often JobPilot looks for sources that are due. Each source also has its own interval (see Step 6). |
 | `MONITOR_MAX_CONCURRENCY` | `8` | How many sources are polled at the same time. |
 
-Leave `JOBPILOT_AUTO_SUBMIT_ENABLED` at `false` (the default). With it off, JobPilot never clicks the final *Submit* button for you.
+Leave `JOBPILOT_AUTO_SUBMIT_ENABLED` at `false` (the default). With it and Autopilot off, JobPilot never clicks the final *Submit* button for you.
 
 **Restart JobPilot** after any change to `.env`. Settings are read only at startup.
 
@@ -317,4 +317,4 @@ LinkedIn prohibits automation and may restrict your account. When it is on, JobP
 - **Applying**: see [applying](applying.md) and the [user guide](user-guide.md).
 - **Welcome to the Jungle** as a monitor source (it is still in batch mode).
 - **Teamtailor and Personio** company boards.
-- **Automatic sending** is off by default (`JOBPILOT_AUTO_SUBMIT_ENABLED=false`).
+- **Automatic sending** is off by default (`JOBPILOT_AUTO_SUBMIT_ENABLED=false`, and Settings → Autopilot).

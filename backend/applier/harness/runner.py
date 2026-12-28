@@ -1123,7 +1123,8 @@ async def _harness_apply(
             method=mode,
             evidence=account_flow.clean(evidence),
             # Nobody saw what was sent: the row says it.
-            message=account_flow.clean(f"{evidence} {_summary(result)}" if unattended else evidence),
+            message=account_flow.clean(
+                f"{evidence} {_summary(result)}" if unattended else evidence),
             next_action_url=account_flow.clean(page.url) if keep_open else "",
         )
     except AttachBlocked as exc:

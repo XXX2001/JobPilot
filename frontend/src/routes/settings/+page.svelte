@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { AlertCircle, CheckCircle2, Globe, User, Search, Code, Cpu, X, Plug, Activity, Bot, ListChecks, MessageSquareText } from 'lucide-svelte';
+	import { AlertCircle, CheckCircle2, Globe, User, Search, Code, Cpu, X, Plug, Activity, Bot, ListChecks, MessageSquareText, Send } from 'lucide-svelte';
 	import ProfileTab from '$lib/components/settings/ProfileTab.svelte';
 	import SearchTab from '$lib/components/settings/SearchTab.svelte';
 	import CriteriaTab from '$lib/components/settings/CriteriaTab.svelte';
 	import FormModelTab from '$lib/components/settings/FormModelTab.svelte';
+	import AutopilotTab from '$lib/components/settings/AutopilotTab.svelte';
 	import AnswersTab from '$lib/components/settings/AnswersTab.svelte';
 	import { page } from '$app/state';
 	import { apiFetch } from '$lib/api';
@@ -14,12 +15,13 @@
 	import IntegrationsTab from '$lib/components/settings/IntegrationsTab.svelte';
 	import SystemTab from '$lib/components/settings/SystemTab.svelte';
 
-	type TabId = 'profile' | 'search' | 'criteria' | 'form-model' | 'answers' | 'sites' | 'sources' | 'monitor' | 'integrations' | 'system';
+	type TabId = 'profile' | 'search' | 'criteria' | 'form-model' | 'autopilot' | 'answers' | 'sites' | 'sources' | 'monitor' | 'integrations' | 'system';
 	const tabs: [TabId, string, typeof User][] = [
 		['profile', 'Profile', User],
 		['search', 'Search', Search],
 		['criteria', 'Criteria', ListChecks],
 		['form-model', 'Form model', Bot],
+		['autopilot', 'Autopilot', Send],
 		['answers', 'Answers', MessageSquareText],
 		['sites', 'Sites', Globe],
 		['sources', 'Sources', Code],
@@ -113,6 +115,7 @@
 	<div hidden={activeTab !== 'search'}><SearchTab bind:error bind:successMsg /></div>
 	<div hidden={activeTab !== 'criteria'}><CriteriaTab /></div>
 	<div hidden={activeTab !== 'form-model'}><FormModelTab /></div>
+	<div hidden={activeTab !== 'autopilot'}><AutopilotTab /></div>
 	<div hidden={activeTab !== 'answers'}><AnswersTab /></div>
 	<div hidden={activeTab !== 'sites'}>
 		<SitesTab bind:error refreshKey={sitesRefreshKey} />

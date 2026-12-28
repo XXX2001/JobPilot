@@ -60,9 +60,9 @@ class AutoApplyStrategy:
     Uses the configured form driver without falling back after it stops.
     Without a form driver, tries Tier 1 (PlaywrightFormFiller) for simple
     sites, with Tier 2 (browser-use) as the fallback.
-    ALWAYS pauses before submitting to emit an ``apply_review`` WS message
-    and waits for the user to confirm via ``confirm_submit`` or cancel via
-    ``cancel_apply``.
+    Pauses before submitting to emit an ``apply_review`` WS message and waits
+    for the user to confirm via ``confirm_submit`` or cancel via ``cancel_apply``.
+    Only ``unattended`` (autopilot, form driver with a form model) skips the wait.
     """
 
     def __init__(

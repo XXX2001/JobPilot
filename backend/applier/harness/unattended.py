@@ -26,11 +26,13 @@ from .snapshot import match_option
 # ── Required terms ────────────────────────────────────────────────────────────
 
 _NOTICE = re.compile(
-    r"\bprivacy\b|\bterms\b|\bconditions of use\b|\bgeneral conditions\b|\bgdpr\b|\brgpd\b|\bdsgvo\b|"
+    r"\bprivacy\b|\bterms\b|\bconditions of use\b|\bgeneral conditions\b|\bgdpr\b|"
+    r"\brgpd\b|\bdsgvo\b|"
     r"\bdata (?:protection|processing|privacy)\b|\b(?:process\w*|collection|use) of (?:my |your )?"
     r"(?:personal )?(?:data|information)\b|\bpersonal data\b|"
     r"\bconfidentialite\b|\bconditions (?:generales|d'utilisation)\b|\bcgu\b|"
-    r"\bprotection des donnees\b|\bdonnees (?:a caractere )?personnel(?:les)?\b|\bmentions legales\b|"
+    r"\bprotection des donnees\b|\bdonnees (?:a caractere )?personnel(?:les)?\b|"
+    r"\bmentions legales\b|"
     r"\bdatenschutz\w*\b|\bnutzungsbedingungen\b|\bagb\b|\bgeschaftsbedingungen\b|"
     r"\bpersonenbezogene\w*\s+daten\b"
 )
@@ -186,8 +188,8 @@ _FILLER = frozenset(
     at on by with be this that and or enter select choose indicate give tell current currently
     votre vos quel quelle quels quelles est es sont le la les l un une de des du d a au aux en vous
     avez etes veuillez indiquer saisir et ou pour
-    ihr ihre ihren ihrer sie der die das den dem ein eine ist sind haben hat bitte wie welche welcher
-    welches und oder fur zu im mit required obligatoire erforderlich pflichtfeld requis optional
+    ihr ihre ihren ihrer sie der die das den dem ein eine ist sind haben hat bitte wie welche
+    welcher welches und oder fur zu im mit required obligatoire erforderlich pflichtfeld requis optional
     """.split()
 )
 _YES = {"yes", "oui", "ja"}
@@ -197,8 +199,10 @@ _NO = {"no", "non", "nein"}
 def _content(text: str) -> frozenset[str]:
     """The words that carry the meaning, whatever their ending. "Not" and "without" stay."""
     words = re.findall(r"[^\W_]+", _normal(text))
-    return frozenset(word[:5] if len(word) > 5 else word.removesuffix("s") if len(word) > 3 else word
-                     for word in words if word not in _FILLER)
+    return frozenset(
+        word[:5] if len(word) > 5 else word.removesuffix("s") if len(word) > 3 else word
+        for word in words if word not in _FILLER
+    )
 
 
 def _truth(text: str) -> bool | None:

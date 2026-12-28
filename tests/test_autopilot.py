@@ -10,8 +10,14 @@ from fastapi.testclient import TestClient
 from backend.applier import autopilot, prepare
 from backend.config import settings
 from backend.database import AsyncSessionLocal
-from backend.models import Application, AutopilotSetting, Job, JobMatch, PrepareRequest
-from backend.models import SearchSettings
+from backend.models import (
+    Application,
+    AutopilotSetting,
+    Job,
+    JobMatch,
+    PrepareRequest,
+    SearchSettings,
+)
 from backend.monitor.shortlist import criteria_hash
 from backend.utils.time import naive_utc_now
 from tests.factories import make_job, make_job_match

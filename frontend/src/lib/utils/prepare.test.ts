@@ -39,6 +39,8 @@ function request(over: Partial<PrepareRequest> = {}): PrepareRequest {
 		finished_at: null,
 		application_id: 5,
 		application_status: 'awaiting_submission',
+		auto_picked: false,
+		accepted_terms: [],
 		questions: [],
 		answers: [],
 		...over

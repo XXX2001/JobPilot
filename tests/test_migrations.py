@@ -352,7 +352,8 @@ def test_o01_keeps_the_queue_and_starts_with_autopilot_off(tmp_path):
             "VALUES (1, 1, 80, 'new', '2026-12-28', '2026-12-28')",
             "INSERT INTO applications (id, job_match_id, method, status, created_at) "
             "VALUES (1, 1, 'assisted', 'awaiting_submission', '2026-12-28')",
-            "INSERT INTO prepare_requests (id, job_match_id, application_id, apply_url, host, status) "
+            "INSERT INTO prepare_requests "
+            "(id, job_match_id, application_id, apply_url, host, status) "
             "VALUES (1, 1, 1, 'https://example.com', 'example.com', 'ready')",
         ):
             conn.execute(text(statement))

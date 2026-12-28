@@ -67,7 +67,8 @@ def test_optional_offers_stay_empty_and_other_boxes_go_to_the_owner():
     assert u.optional_offer(box("Add me to your talent pool, I agree", required=False))
     assert u.optional_offer(box("I agree to receive marketing e-mails")) is None  # required
     assert u.optional_offer(box("I accept the privacy policy", required=False)) is None
-    assert u.optional_offer(box("Subscribe to the newsletter", required=False, checked="true")) is None
+    ticked = box("Subscribe to the newsletter", required=False, checked="true")
+    assert u.optional_offer(ticked) is None
 
 
 @pytest.mark.parametrize("text", [

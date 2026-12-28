@@ -573,7 +573,9 @@ DECISION_MODEL_URL=http://<your-gpu-box>:8009/v1/systemone`;
 								: ''} there once.
 						</p>
 						<p class="text-muted-foreground text-xs">
-							Enter your Google password and any two-factor code in Chrome, then refresh here.
+							Google refuses a sign-in in the window that JobPilot controls: run
+							<code>./jobpilot setup</code> to sign in (with Docker, use the Chrome view), then
+							refresh here.
 						</p>
 						<div class="space-y-2" aria-live="polite">
 							{#if browser?.running === false}

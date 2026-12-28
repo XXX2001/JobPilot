@@ -49,3 +49,22 @@ export async function linkMessage(application_id: number, gmail_message_id: numb
 export async function fetchThread(application_id: number) {
   return apiFetch<any>(`/api/correspondence/${application_id}`);
 }
+
+// Replies read in the JobPilot Chrome's mailbox, without the Gmail connection.
+export type MailboxTracking = {
+  on: boolean;
+  idle: boolean;
+  problem: string | null;
+  note: string | null;
+  last_read_at: string | null;
+  interval_minutes: number;
+  reads: string;
+};
+
+export async function fetchMailboxTracking(): Promise<MailboxTracking> {
+  return apiFetch("/api/gmail/mailbox");
+}
+
+export async function setMailboxTracking(on: boolean): Promise<MailboxTracking> {
+  return apiFetch("/api/gmail/mailbox", { method: "PUT", body: JSON.stringify({ on }) });
+}

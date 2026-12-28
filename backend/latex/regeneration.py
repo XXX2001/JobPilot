@@ -193,7 +193,12 @@ async def run_operation(op_id: int, *, pipeline: Any, session_factory: Any, data
             )
             db.add(doc)
             await db.flush()
-            op.state, op.document_id, op.error = "succeeded", doc.id, None
+            # A valid PDF was made, so the operation succeeded; when it is the base CV unchanged,
+            # the operation says so and why, instead of a plain success.
+            adapted = getattr(tailored, "cv_tailored", True) is not False
+            reason = str(getattr(tailored, "note", "") or "no edit was applied")
+            op.state, op.document_id = "succeeded", doc.id
+            op.error = None if adapted else f"not adapted: {reason}"[:_MAX_ERROR_CHARS]
             await db.commit()
             logger.info(
                 "Regenerated CV for match_id=%d (operation=%d, doc=%d)",

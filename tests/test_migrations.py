@@ -253,6 +253,10 @@ def test_n01_preserves_filled_a01_upgrade_and_downgrade(tmp_path):
             "triaged_at",
             "criteria_hash",
             "owner_label",
+            # Added later by r01_paced_search, which "head" includes.
+            "pre_score",
+            "enrich_tries",
+            "enriched_at",
         },
         "search_settings": {"criteria"},
         "applications": {"accepted_terms"},
@@ -272,7 +276,9 @@ def test_n01_preserves_filled_a01_upgrade_and_downgrade(tmp_path):
                     assert {key: new[key] for key in old} == old
                     added = new_columns.get(table, set()) if revision == "head" else set()
                     assert set(new) - set(old) == added
-                    assert all(new[key] is None for key in added)
+                    # ``enrich_tries`` is the one added column with a default.
+                    assert all(new[key] is None or (key, new[key]) == ("enrich_tries", 0)
+                               for key in added)
             assert (
                 conn.execute(
                     text(
@@ -419,6 +425,107 @@ def test_q01_removes_the_adzuna_source_and_keeps_its_jobs(tmp_path):
     eng.dispose()
     assert sources == ["linkedin"]
     assert [tuple(row) for row in jobs] == [(1, None), (2, 2)]
+
+
+def test_r01_keeps_jobs_and_matches_and_can_run_twice(tmp_path):
+    db = tmp_path / "r01.db"
+    cfg = _alembic_config(f"sqlite+aiosqlite:///{db}")
+    command.upgrade(cfg, "q01_remove_adzuna_source")
+    eng = create_engine(f"sqlite:///{db}")
+    with eng.begin() as c:
+        c.execute(text(
+            "INSERT INTO job_sources (id, name, type, enabled, created_at, fail_count) VALUES "
+            "(1, 'linkedin', 'browser', 1, '2026-01-01', 0)"
+        ))
+        c.execute(text(
+            "INSERT INTO jobs (id, source_id, title, company, url, dedup_hash, scraped_at, "
+            "description) VALUES (1, 1, 't1', 'c', 'u1', 'h1', '2026-01-01', ''), "
+            "(2, NULL, 't2', 'c', 'u2', 'h2', '2026-01-01', 'a long text')"
+        ))
+        c.execute(text(
+            "INSERT INTO job_matches (id, job_id, score, status, matched_at, provisional, "
+            "location_unverified, triage, criteria_hash) VALUES "
+            "(1, 1, 50.0, 'new', '2026-01-02', 1, 0, 'title_only', 'alert'), "
+            "(2, 2, 71.5, 'applied', '2026-01-03', 0, 0, 'apply', 'abc')"
+        ))
+    before = _rows(eng)
+    command.upgrade(cfg, "r01_paced_search")
+    with eng.connect() as c:
+        added = c.execute(text(
+            "SELECT id, pre_score, enrich_tries, enriched_at FROM job_matches ORDER BY id"
+        )).all()
+        assert [tuple(r) for r in added] == [(1, None, 0, None), (2, None, 0, None)]
+        assert c.execute(text("SELECT count(*) FROM search_plan")).scalar() == 0
+        assert c.execute(text("SELECT count(*) FROM host_budgets")).scalar() == 0
+    assert _rows(eng) == before
+
+    # An upgrade interrupted before the revision was recorded runs again without harm.
+    with eng.begin() as c:
+        c.execute(text("UPDATE alembic_version SET version_num = 'q01_remove_adzuna_source'"))
+        c.execute(text(
+            "INSERT INTO search_plan (source_id, keyword, location, page, pending, fail_count) "
+            "VALUES (1, 'robotics', 'Paris', 1, 1, 0)"
+        ))
+    command.upgrade(cfg, "r01_paced_search")
+    with eng.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM search_plan")).scalar() == 1
+    assert _rows(eng) == before
+
+    command.downgrade(cfg, "q01_remove_adzuna_source")
+    assert _rows(eng) == before
+    with eng.connect() as c:
+        tables = {r[0] for r in c.execute(text("SELECT name FROM sqlite_master"))}
+    eng.dispose()
+    assert "search_plan" not in tables and "host_budgets" not in tables
+
+
+def _rows(eng) -> dict:
+    """The stored jobs and matches, by the columns that existed before r01."""
+    with eng.connect() as c:
+        return {
+            "jobs": [tuple(r) for r in c.execute(text(
+                "SELECT id, source_id, title, company, url, dedup_hash, description "
+                "FROM jobs ORDER BY id"))],
+            "matches": [tuple(r) for r in c.execute(text(
+                "SELECT id, job_id, score, status, matched_at, provisional, triage, "
+                "criteria_hash FROM job_matches ORDER BY id"))],
+            "sources": [tuple(r) for r in c.execute(text(
+                "SELECT id, name, type, enabled FROM job_sources ORDER BY id"))],
+        }
+
+
+def test_r05_allows_the_information_request_and_keeps_the_hosts_of_a_form(tmp_path):
+    from sqlalchemy import inspect
+    from sqlalchemy.exc import IntegrityError
+
+    db = tmp_path / "r05.db"
+    cfg = _alembic_config(f"sqlite+aiosqlite:///{db}")
+    command.upgrade(cfg, "q01_remove_adzuna_source")
+    eng = create_engine(f"sqlite:///{db}")
+    mail = (
+        "INSERT INTO gmail_messages (gmail_message_id, gmail_thread_id, account_email, "
+        "from_address, from_domain, received_at, created_at, category) VALUES "
+        "('{0}', '{0}', 'a@b.example', 'c@d.example', 'd.example', '2026-01-01', "
+        "'2026-01-01', '{1}')"
+    )
+    with eng.begin() as c:
+        c.execute(text(mail.format("m1", "ats_ack")))
+    with eng.connect() as c, pytest.raises(IntegrityError, match="ck_gmail_messages_category"):
+        c.execute(text(mail.format("m2", "info_request")))
+    command.upgrade(cfg, "head")
+    with eng.begin() as c:
+        c.execute(text(mail.format("m2", "info_request")))
+        assert "reached_hosts" in {col["name"] for col in inspect(c).get_columns("prepare_requests")}
+    with eng.connect() as c, pytest.raises(IntegrityError, match="ck_gmail_messages_category"):
+        c.execute(text(mail.format("m3", "invented")))
+    command.downgrade(cfg, "q01_remove_adzuna_source")
+    with eng.connect() as c:
+        kept = c.execute(text(
+            "SELECT gmail_message_id, category FROM gmail_messages ORDER BY 1")).all()
+        columns = {col["name"] for col in inspect(c).get_columns("prepare_requests")}
+    eng.dispose()
+    assert [tuple(row) for row in kept] == [("m1", "ats_ack"), ("m2", "unknown")]
+    assert "reached_hosts" not in columns
 
 
 def test_keys_of_a_removed_source_in_env_file_are_ignored(tmp_path, monkeypatch):

@@ -56,6 +56,24 @@ from backend.utils.time import naive_utc_now
 
 logger = logging.getLogger(__name__)
 
+
+class _BusyTick(logging.Filter):
+    """Drop the scheduler's warning that a tick was skipped while a form is being filled.
+
+    One tick fills one whole form, so every tick in between is skipped: that is the design,
+    and a warning every few seconds hid the real ones. Other jobs keep their warning.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.name != "apscheduler.scheduler":
+            return True
+        message = record.getMessage()
+        return not ("prepare_tick" in message
+                    and "maximum number of running instances" in message)
+
+
+logging.getLogger("apscheduler.scheduler").addFilter(_BusyTick())
+
 ACTIVE = ("queued", "filling", "ready", "needs_owner")
 WAITING = ("ready", "needs_owner")
 #: Application events: a site answered with a CAPTCHA or a refusal; the daily alert went out.
@@ -878,7 +896,9 @@ async def _obstacle() -> Pause | None:
 
 
 async def _fill(db, app, engine, request_id, match_id, apply_url) -> None:
+    from backend.api import applications
     from backend.api.applications import ApplyRequest, application_inputs
+    from backend.applier import tailor
     from backend.applier.engine import ApplyMode
     from backend.applier.harness.form_config import load_form_config
     from backend.latex.artifacts import ArtifactError
@@ -892,8 +912,18 @@ async def _fill(db, app, engine, request_id, match_id, apply_url) -> None:
             # The older decision endpoint has no check of where an answer comes from.
             unattended = (await autopilot.load(db)).on and (await load_form_config()).mode != "off"
             mode = ApplyMode.AUTO if unattended else ApplyMode.ASSISTED
+            # The CV adapted to this job when it passed every check, else the base CV.
+            choice = await tailor.choose_cv(db, app, match_id, request_id, applications.DATA_DIR)
+            await db.execute(
+                update(PrepareRequest).where(PrepareRequest.id == request_id)
+                .values(cv_note=choice.note or None))
+            await db.commit()
+            wanted = ApplyRequest(
+                method=mode.value, cv_document_id=choice.cv_document_id,
+                use_base_cv=choice.use_base_cv, letter_document_id=choice.letter_document_id,
+            ) if choice.explicit else ApplyRequest(method=mode.value)
             applicant, cv_pdf, letter_pdf = await application_inputs(
-                match_id, ApplyRequest(method=mode.value), db, SimpleNamespace(app=app)
+                match_id, wanted, db, SimpleNamespace(app=app)
             )
             result = await engine.apply(
                 job_match_id=match_id, mode=mode, db=db, apply_url=apply_url,

@@ -105,6 +105,19 @@ def remember_paused(sites) -> None:
     _write(paused=sorted(sites))
 
 
+def failed_form_test(url: str, model: str) -> str | None:
+    """Why the last test of this server and model failed, kept across restarts."""
+    value = _read().get("failed_form_test")
+    if isinstance(value, dict) and (value.get("url"), value.get("model")) == (url, model):
+        return str(value.get("error"))
+    return None
+
+
+def remember_form_test(url: str, model: str, error: str | None) -> None:
+    if error or failed_form_test(url, model):
+        _write(failed_form_test={"url": url, "model": model, "error": error} if error else None)
+
+
 def phone_handover() -> tuple[bool, str]:
     """Whether the owner switched the phone page on, and the address its links start with."""
     value = _read().get("phone_handover")
@@ -116,6 +129,17 @@ def phone_handover() -> tuple[bool, str]:
 
 def remember_phone_handover(on: bool, address: str) -> None:
     _write(phone_handover={"on": bool(on), "address": address})
+
+
+def mailbox_tracking() -> dict:
+    """The owner's switch for reading employers' replies in the JobPilot Chrome ("on"), and
+    how the reader got on: "last_attempt", "last_read" (ISO times, UTC) and "problem"."""
+    value = _read().get("mailbox_tracking")
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def remember_mailbox_tracking(**changes) -> None:
+    _write(mailbox_tracking=mailbox_tracking() | changes)
 
 
 def chrome_profile() -> Path | None:

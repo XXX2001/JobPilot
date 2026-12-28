@@ -54,7 +54,7 @@ class GmailMessage(Base):
               "account_email", "received_at"),
         CheckConstraint(
             "category IS NULL OR category IN ('noise', 'rejection', 'offer', "
-            "'interview_invite', 'ats_ack', 'unknown')",
+            "'interview_invite', 'info_request', 'ats_ack', 'unknown')",
             name="ck_gmail_messages_category",
         ),
     )

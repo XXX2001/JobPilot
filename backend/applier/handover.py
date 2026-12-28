@@ -421,6 +421,11 @@ def of_request(request_id: int) -> Handover | None:
     )
 
 
+def any_live() -> bool:
+    """Whether the owner may be acting in a tab from the phone now."""
+    return any(item.live for item in list(_live.values()))
+
+
 def claim(token, asker: str = "") -> Handover | None:
     """The handover this link opens. A wrong link and an old one get the same answer: None.
 

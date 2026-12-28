@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { apiFetch } from '$lib/api';
 	import type { BrowserStatus, SetupStatus } from '$lib/types/api';
-	import type { PrepareQueue } from '$lib/types/assist';
+	import type { FormModelStatus, PrepareQueue } from '$lib/types/assist';
 	import { groupRequests } from '$lib/utils/prepare';
 	import { needsUserAction } from '$lib/utils/trackerColumns';
 
@@ -13,8 +13,18 @@
 	let error = $state('');
 	let signedIn = $state(false);
 	let forms = $state('');
+	let formModel = $state<FormModelStatus | null>(null);
+	/** The profile e-mail, set only when JobPilot reads the mailbox of another account. */
+	let otherMailbox = $state('');
 
 	async function load() {
+		// On its own: asking your model server can take seconds.
+		void apiFetch<FormModelStatus>('/api/form-model')
+			.then((value) => (formModel = value))
+			.catch(() => (formModel = null));
+		void apiFetch<{ state: string; email: string | null }>('/api/browser/mailbox')
+			.then((value) => (otherMailbox = value.state === 'other' ? (value.email ?? '') : ''))
+			.catch(() => (otherMailbox = ''));
 		const [browser, monitor, setup, queue] = await Promise.all([
 			apiFetch<BrowserStatus>('/api/browser/status'),
 			apiFetch<{ enabled: boolean; sources: unknown[] }>('/api/monitor/status'),
@@ -44,14 +54,14 @@
 						{
 							label: 'Google (Gmail)',
 							ok: !!browser.logged_in.google,
-							hint: 'Google (Gmail): not signed in'
+							hint: 'Google (Gmail): not signed in. Run ./jobpilot setup'
 						},
 						...(linkedin
 							? [
 									{
 										label: 'LinkedIn',
 										ok: !!browser.logged_in.linkedin,
-										hint: 'LinkedIn: not signed in'
+										hint: 'LinkedIn: not signed in. Run ./jobpilot setup'
 									}
 								]
 							: [])
@@ -150,6 +160,20 @@
 			>
 				Refresh
 			</button>
+		{/if}
+		{#if otherMailbox}
+			<p role="alert" class="w-full text-xs text-yellow-400">
+				Forms give {otherMailbox}, but JobPilot reads the mailbox of another account: codes and
+				answers will not be seen.
+			</p>
+		{/if}
+		{#if formModel?.filling}
+			<p class="text-muted-foreground w-full text-xs">Forms are filled by: {formModel.filling}</p>
+		{/if}
+		{#if formModel?.warning}
+			<p role="alert" class="w-full text-xs text-yellow-400">
+				{formModel.warning} <a href="/settings?tab=form-model" class="underline">Form model settings</a>
+			</p>
 		{/if}
 		{#if error}
 			<p role="alert" class="w-full text-xs text-red-400">{error}</p>

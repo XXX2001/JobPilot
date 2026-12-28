@@ -13,7 +13,11 @@ from sqlalchemy import select
 from backend.api.deps import DBSession
 from backend.api.ws_models import Status
 from backend.models.job import Job, JobMatch
+from backend.scraping import boards
+from backend.scraping.budget import BudgetWait
 from backend.scraping.scrapling_fetcher import SiteBlocked
+from backend.security.sanitizer import sanitize_url
+from backend.utils.time import naive_utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +59,7 @@ class QueueMatchOut(BaseModel):
     triage_missing: list[str] | None = None
     triage_model: str | None = None
     owner_label: str | None = None
+    pre_score: float | None = None  # title-only rank, while the posting has no text
     job: QueueJobOut  # nested — matches frontend's match.job.title etc.
 
 
@@ -63,14 +68,30 @@ class QueueOut(BaseModel):
     total: int
 
 
+class PlanOut(BaseModel):
+    """Where the paced board search stands (``backend/scraping/plan.py#PlanStatus``)."""
+
+    waiting: int = 0
+    done: int = 0
+    failed: int = 0
+    found: int = 0
+    new: int = 0
+    to_read: int = 0
+    read_today: int = 0
+    next_at: Optional[datetime] = None  # UTC, without a zone
+    text: str = ""
+
+
 class BatchStatusOut(BaseModel):
     running: bool
     last_status: Optional[Status] = None
+    plan: Optional[PlanOut] = None
 
 
 class RefreshResponse(BaseModel):
     status: Literal["started"]
     message: str
+    plan: Optional[PlanOut] = None
 
 
 class PreviewMatchOut(BaseModel):
@@ -86,6 +107,7 @@ class PreviewResponse(BaseModel):
     status: Literal["preview"]
     matches: list[PreviewMatchOut]
     total: int
+    note: str = ""
 
 
 class MatchStatusUpdateOut(BaseModel):
@@ -108,8 +130,12 @@ async def get_queue(db: DBSession):
         select(JobMatch, Job)
         .join(Job, Job.id == JobMatch.job_id)
         .where(JobMatch.status == "new")
-        # A title-only score (a flat 50 or 40) says less than a scored posting.
-        .order_by(JobMatch.batch_date.desc(), JobMatch.provisional, JobMatch.score.desc())
+        # A title-only score (a flat 50 or 40) says less than a scored posting; among
+        # title-only matches the title rank gives the order.
+        .order_by(
+            JobMatch.batch_date.desc(), JobMatch.provisional, JobMatch.score.desc(),
+            JobMatch.pre_score.is_(None), JobMatch.pre_score.desc(),
+        )
     )
     result = await db.execute(stmt)
     rows = result.all()
@@ -119,16 +145,39 @@ async def get_queue(db: DBSession):
     return QueueOut(matches=matches, total=len(matches))
 
 
+async def _plan_out(request: Request) -> PlanOut | None:
+    plan = getattr(request.app.state, "search_plan", None)
+    if plan is None:
+        return None
+    try:
+        status = await plan.status()
+    except Exception:  # noqa: BLE001 - the status must not fail the route
+        logger.warning("Search plan status failed", exc_info=True)
+        return None
+    return PlanOut(
+        waiting=status.waiting, done=status.done, failed=status.failed,
+        found=status.found, new=status.new,
+        to_read=status.to_read, read_today=status.read_today, next_at=status.next_at,
+        text=status.text,
+    )
+
+
 @router.get("/status", response_model=BatchStatusOut)
 async def get_batch_status(request: Request) -> BatchStatusOut:
-    """Return the current batch running state and last progress message."""
+    """Return the batch running state, the last progress message and the board search plan.
+
+    ``last_status`` is the newest message of the batch run or of the plan. ``plan`` says
+    what the board search found, what is new, what waits and until when.
+    """
     runner = getattr(request.app.state, "batch_runner", None)
+    plan = getattr(request.app.state, "search_plan", None)
+    out = await _plan_out(request)
     if runner is None:
-        return BatchStatusOut(running=False, last_status=None)
-    return BatchStatusOut(
-        running=runner.running,
-        last_status=runner.last_status,
-    )
+        return BatchStatusOut(running=False, last_status=None, plan=out)
+    last = runner.last_status
+    if not runner.running and plan is not None and plan.last_status is not None:
+        last = plan.last_status  # the plan goes on after the run
+    return BatchStatusOut(running=runner.running, last_status=last, plan=out)
 
 
 @router.get("/source-health")
@@ -158,29 +207,47 @@ async def refresh_queue(
     db: DBSession,  # noqa: ARG001
     dry_run: bool = Query(False),
 ) -> RefreshResponse | PreviewResponse:
-    """Trigger a new batch run immediately (manual re-run).
+    """Start a search, or add to the one under way. Returns at once.
 
-    Default: runs the batch in a background task so the endpoint returns
-    promptly with ``{"status": "started"}``.
+    The job boards: the searches (keyword x place, per board) are queued in the search
+    plan. The scheduler sends them one by one, inside each site's request budget, so this
+    request itself sends nothing to a board, and a second request while searches still
+    wait adds none. The custom sites and the CV step run now, in a background task, unless
+    such a run is already under way.
 
-    ``dry_run=true``: runs the scrape + match/rank steps INLINE (no background
-    task) and returns ``{"status": "preview", "matches": [...], "total": N}``.
-    A dry-run writes NOTHING to the DB and tailors no CV. The search itself can still call
-    the writing model and run the browser agent.
+    ``dry_run=true``: searches the custom sites INLINE and returns
+    ``{"status": "preview", "matches": [...], "total": N}``. It writes nothing, queues no
+    board search and tailors no CV. It can still run the browser agent on the custom sites.
     """
     import asyncio
 
     runner = getattr(request.app.state, "batch_runner", None)
     if runner is None:
         raise HTTPException(status_code=503, detail="Batch runner not available")
-
-    if runner.running:
-        raise HTTPException(status_code=409, detail="A search is already in progress")
+    plan = getattr(request.app.state, "search_plan", None)
 
     if dry_run:
+        if runner.running:
+            raise HTTPException(status_code=409, detail="A search is already in progress")
         preview = await runner.run_batch(dry_run=True)
         matches = [PreviewMatchOut(**m) for m in (preview or [])]
-        return PreviewResponse(status="preview", matches=matches, total=len(matches))
+        note = "" if plan is None else (
+            "The preview covers the custom sites. The job boards are searched one request "
+            "at a time by the search plan, which a preview does not start."
+        )
+        return PreviewResponse(status="preview", matches=matches, total=len(matches), note=note)
+
+    out = None
+    if plan is not None:
+        await plan.top_up()
+        out = await _plan_out(request)
+    if runner.running:
+        if out is None:
+            raise HTTPException(status_code=409, detail="A search is already in progress")
+        return RefreshResponse(
+            status="started", plan=out,
+            message="A run is in progress. " + out.text[:1].upper() + out.text[1:],
+        )
 
     async def _run():
         try:
@@ -189,7 +256,10 @@ async def refresh_queue(
             logger.error("Batch run error: %s", exc)
 
     asyncio.create_task(_run())
-    return RefreshResponse(status="started", message="Job search triggered in background")
+    message = "Job search triggered in background"
+    if out is not None:
+        message = out.text[:1].upper() + out.text[1:]
+    return RefreshResponse(status="started", message=message, plan=out)
 
 
 @router.get("/{match_id}", response_model=QueueMatchOut)
@@ -219,6 +289,7 @@ def _match_out(match: JobMatch, job: Job) -> QueueMatchOut:
         triage_missing=match.triage_missing,
         triage_model=match.triage_model,
         owner_label=match.owner_label,
+        pre_score=match.pre_score if match.provisional else None,
         job=QueueJobOut(
             id=job.id,
             title=job.title,
@@ -274,45 +345,51 @@ async def update_match_status(
 async def enrich_job_description(
     match_id: int, db: DBSession, request: Request
 ) -> EnrichmentResponse:
-    """Fetch the full job description from the job URL using the LLM.
+    """Read the full job description from the posting's page, on the owner's request.
 
-    Used on-demand when a job's stored description is short or missing.
+    One signed-out request, inside the site's request budget, which the search plan
+    shares: when the site may not be asked now the answer is 429 with ``Retry-After``.
+    A page whose structure is known is read in code; else the writing model extracts
+    the description.
     """
     stmt = select(JobMatch, Job).join(Job, Job.id == JobMatch.job_id).where(JobMatch.id == match_id)
     row = (await db.execute(stmt)).first()
     if row is None:
         raise HTTPException(status_code=404, detail=f"Match {match_id} not found")
 
-    _match, job = row
+    match, job = row
 
-    if not job.url:
+    url = sanitize_url(job.url or "")
+    if not url:
         raise HTTPException(status_code=422, detail="Job has no URL to fetch description from")
 
-    # Get the ScraplingFetcher from app state or create one
-    llm_client = getattr(request.app.state, "llm", None)
-    if llm_client is None:
-        raise HTTPException(status_code=503, detail="LLM client not available")
-
-    try:
+    plan = getattr(request.app.state, "search_plan", None)
+    fetcher = getattr(plan, "fetcher", None)
+    if fetcher is None:
+        llm_client = getattr(request.app.state, "llm", None)
+        if llm_client is None:
+            raise HTTPException(status_code=503, detail="LLM client not available")
         from backend.scraping.scrapling_fetcher import ScraplingFetcher
 
         fetcher = ScraplingFetcher(llm_client)
-        html = await fetcher.fetch_page(job.url)
+
+    try:
+        site = boards.site_of(url)
+        html = await fetcher.fetch_page(url, site=site or "", kind="enrich")
         if not html:
             raise HTTPException(status_code=502, detail="Could not fetch job page")
-
-        # Clean and extract description using the LLM
-        cleaned = fetcher._clean_html(html)
-        prompt = (
-            "Extract the FULL job description from the page content below. "
-            "Include all sections: responsibilities, requirements, qualifications, benefits, etc. "
-            "Return ONLY the job description text, no JSON, no markdown formatting.\n\n"
-            f"Page content:\n{cleaned[:20000]}"
-        )
-        description = await llm_client.generate_text(prompt)
+        description = await fetcher.read_posting(html, site)
 
         if description and len(description) > 50:
             job.description = description.strip()
+            match.enriched_at = naive_utc_now()
+            from backend.matching.matcher import load_matcher
+            from backend.monitor import poller
+
+            # The score with the text; the shortlist then judges the match.
+            poller.rescore_match(
+                match, job, await load_matcher(db), await poller._load_filters(db)
+            )
             await db.commit()
             logger.info(
                 "Enriched description for job_id=%d (%d chars)", job.id, len(job.description)
@@ -323,6 +400,16 @@ async def enrich_job_description(
 
     except HTTPException:
         raise
+    except BudgetWait as exc:
+        seconds = max(1, int(exc.seconds))
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"{exc.host} may not be asked now ({exc.reason}). Try again in "
+                f"{max(1, round(seconds / 60))} min, or open the posting yourself."
+            ),
+            headers={"Retry-After": str(seconds)},
+        )
     except SiteBlocked as exc:
         raise HTTPException(status_code=502, detail=f"{exc}. Open the posting yourself.")
     except Exception:

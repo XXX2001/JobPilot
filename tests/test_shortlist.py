@@ -65,7 +65,9 @@ async def add_match(description=BODY, **values):
         match = JobMatch(job_id=job.id, score=50, status="new", **values)
         db.add(match)
         if await db.get(SearchSettings, 1) is None:
-            db.add(SearchSettings(id=1, keywords={"include": ["python", "ros"]}))
+            # Saved criteria, none of them given: the shortlist waits for a save in every mode.
+            db.add(SearchSettings(id=1, keywords={"include": ["python", "ros"]},
+                                  criteria={"confirmed_at": "2026-01-01T00:00:00"}))
         await db.commit()
         return match.id
 
@@ -91,14 +93,19 @@ async def test_title_only_is_never_skipped():
     shortlist._models.assert_not_awaited()
 
 
-async def test_without_the_monitor_nothing_is_judged_before_criteria_are_saved():
+@pytest.mark.parametrize("monitor", [False, True])
+async def test_nothing_is_judged_before_criteria_are_saved(monkeypatch, monitor):
+    monkeypatch.setattr(shortlist.settings, "MONITOR_ENABLED", monitor)
     mid = await add_match("")
-    await shortlist.batch_shortlist_tick()
+    async with AsyncSessionLocal() as db:
+        (await db.get(SearchSettings, 1)).criteria = None
+        await db.commit()
+    await shortlist.shortlist_tick()
     assert (await stored(mid))[0].triage is None
     async with AsyncSessionLocal() as db:
         (await db.get(SearchSettings, 1)).criteria = {"levels": ["senior"]}
         await db.commit()
-    await shortlist.batch_shortlist_tick()
+    await shortlist.shortlist_tick()
     assert (await stored(mid))[0].triage == "title_only"
 
 
@@ -667,7 +674,8 @@ async def poll(monkeypatch, *jobs, adapter="smartrecruiters", config=BOARD):
             source = JobSource(name=adapter, type="monitor", config={**config, "adapter": adapter})
             db.add(source)
             if await db.get(SearchSettings, 1) is None:
-                db.add(SearchSettings(id=1, keywords={"include": ["python"]}, min_match_score=0))
+                db.add(SearchSettings(id=1, keywords={"include": ["python"]}, min_match_score=0,
+                                      criteria={"confirmed_at": "2026-01-01T00:00:00"}))
             await db.commit()
         await poller.poll_source(db, source, Mock(), AsyncMock())
 

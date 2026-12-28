@@ -11,6 +11,10 @@ Every field of the settings class (`backend/config.py#Settings`). Each one is re
 | `APPLY_TIER2_MAX_STEPS` | `int` | `25` | Tier 2 (browser agent) caps per agent run. Past either one the run fails closed: nothing is recorded as applied. |
 | `APPLY_TIER2_TIMEOUT_SECONDS` | `float` | `300.0` |  |
 | `AUTOPILOT_TABS_MAX` | `int` | `6` | With autopilot on: more tabs may wait, because nobody looks at them for hours. |
+| `BOARD_BACKOFF_MAX_SECONDS` | `int` | `86400` |  |
+| `BOARD_BACKOFF_SECONDS` | `int` | `7200` | After a refusal (HTTP 429 or 403, a sign-in wall, a check page) without Retry-After: the site is left alone this long, doubled at each refusal in a row, up to the maximum. |
+| `BOARD_DAILY_REQUESTS` | `int` | `120` | per site and day |
+| `BOARD_GAP_SECONDS` | `tuple[int, int]` | `(480, 720)` | Pace of signed-out requests to one job site (backend/scraping/budget.py) Search pages and posting pages of a site share these limits. The wait between two requests to the same site is drawn between the two values, in seconds. Measured on LinkedIn (2026-12-28): about 6 signed-out requests in 15 minutes were refused, and the refusal lasted more than 40 minutes, without a Retry-After header. |
 | `BROWSER_LLM_API_KEY` | `SecretStr` | secret, not shown |  |
 | `BROWSER_LLM_BASE_URL` | `str` | `''` |  |
 | `BROWSER_LLM_MODEL` | `str` | `''` |  |
@@ -19,6 +23,7 @@ Every field of the settings class (`backend/config.py#Settings`). Each one is re
 | `DECISION_MODEL_API_KEY` | `SecretStr` | secret, not shown |  |
 | `DECISION_MODEL_NAME` | `str` | `'jev-latest'` |  |
 | `DECISION_MODEL_URL` | `str` | `''` | System One browser harness (disabled until an endpoint is configured). |
+| `ENRICH_DAILY_MAX` | `int` | `50` | Descriptions read from posting pages per day, best title rank first. Reading also stops while three times the daily application limit of described jobs wait. |
 | `FORM_MODEL_API_KEY` | `SecretStr \| None` | secret, not shown | Form model selection and confirmation live in the app; the key never does. |
 | `FORM_MODEL_CALLS` | `int` | `90` |  |
 | `FORM_WORK_SECONDS` | `int` | `900` | Limits for one form, and for filled tabs waiting for the owner. |
@@ -39,6 +44,8 @@ Every field of the settings class (`backend/config.py#Settings`). Each one is re
 | `LLM_MODEL` | `str` | `''` | provider default if empty |
 | `LLM_PROVIDER` | `str` | `'auto'` | Multi-provider LLM selection (applied on restart) Generation. "openai" means ANY OpenAI-compatible endpoint — hosted OpenAI, a local server (Ollama, LM Studio, vLLM, llama.cpp), or any other vendor exposing an OpenAI-compatible endpoint, selected with LLM_BASE_URL. auto \| claude \| codex \| openai \| anthropic |
 | `LLM_TIMEOUT_SECONDS` | `float` | `180.0` | Per-request LLM timeout. Default sized for local/self-hosted *reasoning* models (Qwen, DeepSeek-R1, etc.), where a single CV-tailoring call can spend 100s+ generating a chain-of-thought before the answer. Hosted models answer in a few seconds, so this only delays surfacing a genuine hang; lower it (e.g. 45) if you exclusively use a fast hosted endpoint. |
+| `MAILBOX_LOOKBACK_DAYS` | `int` | `60` (ge=1, le=365) |  |
+| `MAILBOX_POLL_INTERVAL_MINUTES` | `int` | `30` (ge=5) | Replies read in the JobPilot Chrome's mailbox, without the Gmail connection. Off until the owner switches it on in Settings. |
 | `MONITOR_ENABLED` | `bool` | `False` | Discovery monitor Off by default: nothing polls until the owner turns it on. |
 | `MONITOR_MAX_CONCURRENCY` | `int` | `8` |  |
 | `MONITOR_TICK_SECONDS` | `int` | `30` |  |
@@ -47,7 +54,9 @@ Every field of the settings class (`backend/config.py#Settings`). Each one is re
 | `OTHER_HOST_GAP_SECONDS` | `int` | `90` |  |
 | `PREPARE_TICK_SECONDS` | `int` | `15` |  |
 | `SAME_HOST_GAP_SECONDS` | `tuple[int, int]` | `(480, 720)` |  |
-| `SCRAPLING_ENABLED` | `bool` | `True` | Feature flag: enable Tier 1 Scrapling fetcher (HTTP + single LLM call) |
+| `SCRAPLING_ENABLED` | `bool` | `True` | The paced, signed-out search of the job boards (backend/scraping/plan.py). Off: the boards are not searched at all; a browser agent keeps no request budget. |
+| `SEARCH_REPEAT_HOURS` | `float` | `0` | Start the search plan again this many hours after it finished; 0 = only on request. |
+| `SEARCH_TICK_SECONDS` | `int` | `30` |  |
 | `SERPAPI_KEY` | `SecretStr` | secret, not shown | Optional |
 | `SHORTLIST_TICK_SECONDS` | `int` | `120` |  |
 | `SIGNED_IN_SITES` | `tuple[str, ...]` | `()` | Sites JobPilot may open in the owner's session ("linkedin,indeed,wttj"). LinkedIn and Indeed prohibit automation and may restrict the account, so none by default. A choice made with "./jobpilot start --sites" or in Settings replaces it: browser/choices.py. |

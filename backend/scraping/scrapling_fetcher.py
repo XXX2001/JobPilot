@@ -1,12 +1,10 @@
-"""Tier 1 scraper: logged-out plain HTTP fetch + single LLM call.
+"""Signed-out page reader for the job boards: one plain HTTP request, then code or a model.
 
-Site refusals are reported to the caller without another fetch attempt.
+Every request needs a grant of the site's request budget (``backend/scraping/budget.py``) and
+reports its answer to it. A refusal is reported to the caller without another attempt.
 
-For known job boards (LinkedIn, Indeed, Google Jobs, WTTJ, Glassdoor) the page
-structure is predictable — we fetch the HTML, clean it down to essential content,
-then extract jobs with a single LLMClient.generate_text() call instead of a
-full browser-use Agent loop (~20 calls). Unknown/lab sites stay on Tier 2
-(AdaptiveScraper).
+A page whose structure is known is read in code (``backend/scraping/boards.py``). For any
+other page the HTML is cleaned and the writing model extracts the jobs in one call.
 """
 
 from __future__ import annotations
@@ -18,8 +16,9 @@ from html import unescape
 from typing import TYPE_CHECKING
 from urllib.parse import quote_plus, urlsplit
 
-from backend.defaults import MAX_SCRAPLING_CONTENT_CHARS
+from backend.defaults import MAX_LEN_DESCRIPTION, MAX_SCRAPLING_CONTENT_CHARS
 from backend.models.schemas import RawJob
+from backend.scraping import boards, budget
 from backend.scraping.json_utils import extract_json_from_text, parse_jobs_from_json
 from backend.scraping.site_prompts import (
     EXTRACTION_PROMPTS,
@@ -27,6 +26,7 @@ from backend.scraping.site_prompts import (
     google_domain,
     indeed_domain,
 )
+from backend.security.sanitizer import sanitize_for_prompt
 
 if TYPE_CHECKING:
     from backend.llm.base import LLMClient
@@ -68,11 +68,7 @@ def _is_refusal(status: int, url: str, html: str) -> bool:
 
 
 class ScraplingFetcher:
-    """Tier 1 scraper: plain logged-out HTTP fetch + single LLM extraction call.
-
-    Reduces ~20 LLM API calls per site/keyword to 1, and cuts wall-clock
-    time from 60-180 s to ~10-30 s per site/keyword pair.
-    """
+    """Reads one board page per call: a plain signed-out request, then code or one model call."""
 
     def __init__(self, llm_client: "LLMClient") -> None:
         self._llm = llm_client
@@ -86,87 +82,133 @@ class ScraplingFetcher:
         self,
         url: str,
         keywords: list[str],
-        max_jobs: int = 20,
+        max_jobs: int = 20,  # noqa: ARG002 - kept for callers; a page is read whole
         site: str | None = None,
         location: str = "",
         country_code: str = "",
         max_age_days: int | None = None,
         page: int = 1,
     ) -> list[RawJob]:
-        """Fetch a job listings page and extract jobs with a single LLM call.
+        """Fetch one search page and return its jobs.
 
-        ``page`` is 1-indexed. Page > 1 is best-effort: not every adapter
-        supports pagination cleanly (see ``_build_search_url``). Callers
-        wanting more than one page's worth should drive the page loop
-        themselves and merge the results — this method does not crawl.
+        ``page`` is 1-indexed. Page > 1 is best-effort: not every site
+        supports pagination cleanly (see ``_build_search_url``).
 
-        Raises SiteBlocked on a refusal, and another exception when the page could
-        not be fetched or read, so the caller can record source health. An empty
+        Raises ``budget.BudgetWait`` when the site may not be asked now, SiteBlocked on a
+        refusal, and another exception when the page could not be fetched or read. An empty
         list means the page was read and holds no job.
         """
         site = site or ""
-
-        # Build a keyword-aware search URL instead of just fetching the base URL
         search_url = self._build_search_url(
             base_url=url, site=site, keywords=keywords,
             location=location, country_code=country_code,
             max_age_days=max_age_days, page=page,
         )
-        logger.info(
-            "[Tier 1] START scrape — site=%s search_url=%s keywords=%r fetcher=Fetcher",
-            site, search_url, keywords,
-        )
-
         html = await self.fetch_page(search_url, site=site)
+        return await self.read_listing(html, site=site, url=search_url)
+
+    async def read_listing(self, html: str, site: str = "", url: str = "") -> list[RawJob]:
+        """The jobs of a fetched search page: read in code when the board's structure is
+        known, else extracted by the writing model in one call."""
         if not html:
-            raise RuntimeError(f"Empty page from {search_url}")
-
-        logger.info("[Tier 1] fetched %d bytes of HTML — site=%s", len(html), site)
-
+            raise RuntimeError(f"Empty page from {url}")
+        jobs = boards.read_cards(site, html, url)
+        if jobs is not None:
+            logger.info("[Tier 1] %d job(s) read in code — site=%s", len(jobs), site)
+            return jobs
+        if site in boards.PACED_SITES and boards.has_card_reader(site):
+            # The reader's class names no longer match the site's page: say so, loudly.
+            logger.warning(
+                "[Tier 1] %s: the search page was not recognised by the code reader; "
+                "the model reads it instead (%d bytes)", site, len(html),
+            )
+        else:
+            logger.info("[Tier 1] no code reader for site=%s, asking the model", site)
         cleaned = self._clean_html(html, site=site)
         if not cleaned:
-            raise RuntimeError(f"No readable content at {search_url}")
-
+            raise RuntimeError(f"No readable content at {url}")
         logger.info(
             "[Tier 1] cleaned HTML → %d chars (%.1f%% of raw) — site=%s",
             len(cleaned), 100.0 * len(cleaned) / max(len(html), 1), site,
         )
-
-        logger.info("[Tier 1] calling LLM for extraction — site=%s", site)
         raw_text = await self._extract_jobs(cleaned, site=site)
-
-        logger.debug("[Tier 1] LLM raw response (%d chars):\n%s", len(raw_text), raw_text[:500])
-
         parsed = extract_json_from_text(raw_text)
         if parsed is None:
-            raise RuntimeError(f"The model's answer for {search_url} holds no job list")
-        jobs = parse_jobs_from_json(parsed, source_url=search_url, source_name="scrapling")
-        logger.info(
-            "[Tier 1] DONE — site=%s extracted %d jobs (url=%s)",
-            site, len(jobs), search_url,
-        )
+            raise RuntimeError(f"The model's answer for {url} holds no job list")
+        jobs = parse_jobs_from_json(parsed, source_url=url, source_name="scrapling")
+        logger.info("[Tier 1] DONE — site=%s extracted %d jobs (url=%s)", site, len(jobs), url)
         return jobs
+
+    async def read_posting(self, html: str, site: str | None = None) -> str:
+        """The description on a fetched posting page: read in code when the structure is
+        known, else extracted by the writing model. "" when neither finds one."""
+        text = boards.read_posting(site, html)
+        if text is not None:
+            logger.info("[Tier 1] posting read in code (%d chars) — site=%s", len(text), site)
+            return text
+        if site:
+            logger.warning(
+                "[Tier 1] %s: the posting page was not recognised by the code reader; "
+                "the model reads it instead (%d bytes)", site, len(html),
+            )
+        cleaned = self._clean_html(html)
+        if not cleaned.strip():
+            return ""
+        prompt = (
+            "Extract the FULL job description from the page content below. "
+            "Include all sections: responsibilities, requirements, qualifications, benefits, etc. "
+            "Return ONLY the job description text, no JSON, no markdown formatting. "
+            "If the page holds no job description, return an empty answer.\n\n"
+            f"Page content:\n{cleaned[:20000]}"
+        )
+        answer = (await self._llm.generate_text(prompt) or "").strip()
+        return sanitize_for_prompt(answer, MAX_LEN_DESCRIPTION, "description").strip()
 
     async def fetch_page(
         self,
         url: str,
         site: str = "",
+        kind: str = "search",
     ) -> str:
-        """Fetch logged-out HTML once; raise SiteBlocked if the site refuses it."""
-        def _fetch_sync() -> str:
+        """Fetch signed-out HTML once, inside the site's request budget.
+
+        Raises ``budget.BudgetWait`` without a request when the site may not be asked now,
+        and SiteBlocked when the site refuses. The answer is reported to the budget: a
+        refusal stops the site for ``Retry-After`` or for the back-off.
+        """
+        ticket = await budget.reserve(url, kind)
+
+        def _fetch_sync() -> tuple[int, str, str, object]:
             from scrapling.fetchers import Fetcher  # type: ignore
 
             # No forged Google referer (scrapling's default headers) and no repeated attempt.
             # The request still carries scrapling's usual Chrome signature.
             page = Fetcher.get(url, stealthy_headers=False, retries=1)
-            html = page.html_content or ""
-            if _is_refusal(page.status, page.url, html):
-                host = urlsplit(page.url).hostname or urlsplit(url).hostname or "Site"
-                raise SiteBlocked(f"{host} refused the plain request (HTTP {page.status})")
-            logger.info("[Tier 1] _fetch_sync OK — %d bytes from %s", len(html), url)
-            return html
+            return page.status, page.url, page.html_content or "", getattr(page, "headers", None)
 
-        return await asyncio.get_running_loop().run_in_executor(None, _fetch_sync)
+        try:
+            status, final_url, html, headers = await asyncio.get_running_loop().run_in_executor(
+                None, _fetch_sync
+            )
+        except Exception:
+            # No answer: the request may still have reached the site, so the wait applies,
+            # and earlier refusals are not forgiven.
+            await budget.settle(ticket, refused=False, note="no answer", answered=False)
+            raise
+        await budget.charge(ticket, final_url)  # a redirect to another site asked that one too
+        wall = status < 400 and boards.is_wall(site, kind, html)
+        refused = wall or _is_refusal(status, final_url, html)
+        await budget.settle(
+            ticket, refused=refused,
+            retry_after=budget.retry_after_seconds(headers) if refused else None,
+            note="a sign-in page" if wall else f"HTTP {status}",
+        )
+        if refused:
+            host = urlsplit(final_url).hostname or urlsplit(url).hostname or "Site"
+            what = "answered with a sign-in page" if wall else f"refused the plain request (HTTP {status})"
+            raise SiteBlocked(f"{host} {what}")
+        logger.info("[Tier 1] fetched %d bytes from %s", len(html), url)
+        return html
 
     # ------------------------------------------------------------------
     # Private helpers

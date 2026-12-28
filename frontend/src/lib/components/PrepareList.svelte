@@ -14,6 +14,7 @@
 	import OpenQuestions, { type Drafts } from './OpenQuestions.svelte';
 	import PhoneLink from './PhoneLink.svelte';
 	import SentButtons from './SentButtons.svelte';
+	import StepTrace from './StepTrace.svelte';
 	import type { PrepareCheck, PreparePause, PrepareQueue, PrepareRequest, SignedInSites } from '$lib/types/assist';
 	import { errorText } from '$lib/utils/formModel';
 	import {
@@ -330,6 +331,7 @@
 					{#if row.accepted_terms?.length}
 						<p class="break-words text-xs">Accepted for you: {row.accepted_terms.join('; ')}</p>
 					{/if}
+					{#if row.cv_note}<p class="text-muted-foreground break-words text-xs">CV: {row.cv_note}</p>{/if}
 					{#if row.waiting_for}
 						<p class="text-muted-foreground text-xs">
 							Do it in the tab. Then finish the form there yourself, or press Not sent and prepare it
@@ -347,7 +349,7 @@
 									<div>
 										<dt class="text-muted-foreground break-words">
 											{answer.question}
-											{#if answer.written}<span class="text-amber-600 dark:text-amber-400">(written by the model)</span>{/if}
+											{#if answer.written}<span class="text-amber-600 dark:text-amber-400">(written by {answer.model || 'the model'})</span>{/if}
 										</dt>
 										<dd class="whitespace-pre-wrap break-words">{answer.value}</dd>
 									</div>
@@ -377,6 +379,8 @@
 							{/if}
 						</details>
 					{/if}
+
+					<StepTrace requestId={row.id} steps={row.steps} />
 
 					<div class="border-border/60 space-y-2 border-t pt-3">
 						{#if asks && row.application_id !== null}
@@ -456,6 +460,9 @@
 						</button>
 					</div>
 					{#if row.handover}<PhoneLink requestId={row.id} handover={row.handover} />{/if}
+					{#if row.status === 'filling'}
+						<div class="mt-1 pl-6"><StepTrace requestId={row.id} steps={row.steps} /></div>
+					{/if}
 					{@render error(row.id)}
 				</li>
 			{/each}

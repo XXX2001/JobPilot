@@ -1,7 +1,11 @@
-"""Scraping orchestrator — coordinates all job sources for one batch.
+"""Scraping orchestrator — the sources one batch run searches at once.
 
-Phase 1: Browser sources — sequential, 1-3s between sites and 1-2s between keywords.
+Phase 1: Browser sources that the paced plan does not search (``boards.is_paced``), with the
+browser agent — sequential, 1-3s between sites and 1-2s between keywords.
 Phase 2: Lab URL sources — parallel (no login needed).
+
+The job boards are not searched here: their searches are queued in ``plan.py`` and sent one
+by one inside each site's request budget.
 """
 
 from __future__ import annotations
@@ -14,7 +18,7 @@ from typing import TYPE_CHECKING
 
 from backend.models.schemas import RawJob
 from backend.scraping.adaptive_scraper import session_allowed
-from backend.scraping.scrapling_fetcher import SiteBlocked
+from backend.scraping.boards import PACED_SITES, is_paced
 from backend.scraping.site_prompts import SITE_CONFIGS, SITE_PROMPTS
 from backend.scraping.source_health import SourceHealthTracker
 from backend.utils.time import naive_utc_now
@@ -80,10 +84,8 @@ class ScrapingOrchestrator:
     from the FastAPI app state (and mocked in tests).
     """
 
-    # Tier 1 sites handled by ScraplingFetcher (HTTP + single LLM call)
-    TIER1_SITES: frozenset[str] = frozenset(
-        {"linkedin", "indeed", "google_jobs", "welcome_to_the_jungle", "glassdoor"}
-    )
+    # The boards the paced plan searches when a page fetcher exists.
+    TIER1_SITES: frozenset[str] = PACED_SITES
 
     def __init__(
         self,
@@ -138,8 +140,14 @@ class ScrapingOrchestrator:
         # ------------------------------------------------------------------
         # Phase 1 — Browser sources (sequential, human-like delay)
         # ------------------------------------------------------------------
-        browser_sources = [s for s in sources if s.type == "browser"]
-        if browser_sources and (self.adaptive_scraper or self.scrapling_fetcher):
+        # A job board is searched by the paced plan only: a browser agent cannot keep a
+        # request budget, so it never searches a board, also when the page fetcher is off.
+        browser_sources = [s for s in sources if s.type == "browser" and not is_paced(s)]
+        if not self.scrapling_fetcher and any(is_paced(s) for s in sources):
+            logger.warning(
+                "The job boards are not searched: the page fetcher is off (SCRAPLING_ENABLED)"
+            )
+        if browser_sources and self.adaptive_scraper:
             await broadcast_status(
                 f"Phase 1: Browser scraping {len(browser_sources)} sites…", progress=0.35
             )
@@ -173,70 +181,16 @@ class ScrapingOrchestrator:
                     # max_jobs across keywords so each search stays small.
                     source_jobs: list[RawJob] = []
                     source_errors: list[str] = []
-                    refusal: str | None = None
                     search_keywords = keywords if keywords else [""]
                     per_kw_max = max(5, max_results_per_source // len(search_keywords)) if search_keywords else max_results_per_source
-
-                    # Pagination budget. Per-source health tracking handles
-                    # short-page early-termination — we stop paginating once
-                    # Tier 1 returns < per_kw_max jobs for a given keyword.
-                    max_pages = int((source.config or {}).get("max_pages", 1))
-                    max_pages = max(1, min(max_pages, 5))  # hard cap
 
                     for kw in search_keywords:
                         kw_list = [kw] if kw else []
                         jobs: list[RawJob] = []
                         kw_failed = False
 
-                        # Tier 1: ScraplingFetcher (fast HTTP + single LLM call)
-                        tier1_attempted = False
-                        if self.scrapling_fetcher and source.name in self.TIER1_SITES:
-                            tier1_attempted = True
-                            page_jobs_total: list[RawJob] = []
-                            try:
-                                for page in range(1, max_pages + 1):
-                                    page_jobs = await self.scrapling_fetcher.scrape_job_listings(
-                                        url=source.url or "",
-                                        keywords=kw_list,
-                                        max_jobs=per_kw_max,
-                                        site=source.name,
-                                        location=location,
-                                        country_code=src_country_code,
-                                        max_age_days=max_age_days,
-                                        page=page,
-                                    )
-                                    page_jobs_total.extend(page_jobs)
-                                    # Stop early on partial / empty page —
-                                    # avoids spending LLM calls on dead pages.
-                                    if not page_jobs or len(page_jobs) < per_kw_max:
-                                        break
-                                jobs = page_jobs_total
-                                if jobs:
-                                    logger.info(
-                                        "Phase 1 [Tier 1]: %d jobs from %s for keyword %r",
-                                        len(jobs), source.name, kw,
-                                    )
-                                else:
-                                    logger.info(
-                                        "Phase 1 [Tier 1]: 0 jobs from %s kw=%r — falling back to Tier 2",
-                                        source.name, kw,
-                                    )
-                            except SiteBlocked as exc:
-                                # No other browser after a refusal, and no further keyword.
-                                logger.warning("Phase 1: %s blocked: %s", source.name, exc)
-                                refusal = f"Blocked: {exc}"
-                                jobs = page_jobs_total
-                            except Exception as exc:
-                                logger.warning(
-                                    "Phase 1 [Tier 1] failed for %s kw=%r: %s — falling back to Tier 2",
-                                    source.name, kw, exc,
-                                )
-                                jobs = page_jobs_total  # earlier pages were read
-                                source_errors.append(f"tier1 kw={kw!r}: {exc}")
-
-                        # Tier 2: AdaptiveScraper (full browser-use agent) — used as fallback
-                        # or when Tier 1 is not applicable
-                        if not jobs and refusal is None and self.adaptive_scraper:
+                        # The browser agent
+                        if self.adaptive_scraper:
                             try:
                                 jobs = await self.adaptive_scraper.scrape_job_listings(
                                     url=source.url or "",
@@ -247,10 +201,9 @@ class ScrapingOrchestrator:
                                     location=location,
                                     country_code=src_country_code,
                                 )
-                                tier_label = "Tier 2 fallback" if tier1_attempted else "Tier 2"
                                 logger.info(
-                                    "Phase 1 [%s]: %d jobs from %s for keyword %r",
-                                    tier_label, len(jobs), source.name, kw,
+                                    "Phase 1 [browser agent]: %d jobs from %s for keyword %r",
+                                    len(jobs), source.name, kw,
                                 )
                             except Exception as exc:
                                 logger.warning(
@@ -273,9 +226,6 @@ class ScrapingOrchestrator:
                             kw_failed = True
                             source_errors.append(f"normalize kw={kw!r}: {exc}")
 
-                        if refusal is not None:
-                            break
-
                         # Brief delay between keyword searches on the same site
                         if kw != search_keywords[-1]:
                             await asyncio.sleep(random.uniform(1, 2))
@@ -285,12 +235,7 @@ class ScrapingOrchestrator:
                     # site is "ok" only when it returned >=1 job; an
                     # error-free 0-job pass is "empty" so the UI can
                     # show "degraded".
-                    if refusal is not None:
-                        # Also with jobs from an earlier keyword: the owner must see the refusal.
-                        self.source_health.record(
-                            source.name, outcome="error", job_count=len(source_jobs), error=refusal,
-                        )
-                    elif source_jobs:
+                    if source_jobs:
                         self.source_health.record(
                             source.name, outcome="ok", job_count=len(source_jobs),
                         )

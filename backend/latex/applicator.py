@@ -5,7 +5,9 @@ import logging
 import re
 import unicodedata
 
+from backend.latex.edit_checks import gap_statement, new_terms, other_language, plain_text
 from backend.latex.escaping import fit_latex_edit
+from backend.llm import language
 from backend.llm.validators import CVReplacement
 
 logger = logging.getLogger(__name__)
@@ -89,16 +91,31 @@ class CVApplicator:
 
     MAX_REPLACEMENTS = 3
 
+    def __init__(self, *, strict: bool = False) -> None:
+        #: Refuse an edit that brings a word or a number into the CV that the CV does not hold.
+        #: For a CV that is attached without the owner reading it first.
+        self.strict = strict
+        #: Why each edit of the last call was refused, in the owner's words.
+        self.refused: list[str] = []
+
     def apply(
         self,
         cv_tex: str,
         replacements: list[CVReplacement],
+        *,
+        known: str = "",
     ) -> tuple[str, list[CVReplacement]]:
         """Apply validated replacements to cv_tex.
+
+        An edit is refused when it states a gap or a wish to learn (the letter does that), when
+        it is in another language than the CV, and, when ``strict``, when it adds a word or a
+        number that neither the CV nor *known* (the owner's own facts) holds.
 
         Returns:
             (modified_tex, applied_replacements) — modified_tex equals cv_tex if nothing applied.
         """
+        self.refused = []
+        cv_language = language.detect(plain_text(cv_tex))
         # Sort by confidence descending, cap at MAX_REPLACEMENTS
         candidates = sorted(replacements, key=lambda r: r.confidence, reverse=True)
         candidates = candidates[: self.MAX_REPLACEMENTS]
@@ -108,27 +125,43 @@ class CVApplicator:
 
         for r in candidates:
             if not r.is_applicable():
+                # The text of a CV is not written to a log: its length says enough.
                 logger.debug(
-                    "Skipping replacement (confidence=%.2f < 0.7): %r",
-                    r.confidence, r.original_text[:50],
+                    "Skipping replacement (confidence=%.2f < 0.7), %d characters",
+                    r.confidence, len(r.original_text),
                 )
                 continue
 
             location = _locate(result, r.original_text)
             if location is None:
                 logger.warning(
-                    "original_text not found in CV — skipping: %r", r.original_text[:80]
+                    "original_text not found in CV — skipping an edit of %d characters",
+                    len(r.original_text),
                 )
+                self.refused.append("an edit names text that the CV does not hold, or text "
+                                    "under Experience or Education")
                 continue
 
             start, end = location
             span = result[start:end]
+            if wording := gap_statement(r.replacement_text):
+                self.refused.append(f'an edit states a gap or a wish to learn ("{wording}")')
+                continue
+            if other := other_language(cv_language, span, r.replacement_text):
+                self.refused.append(f"an edit is in {other}, not in the language of the CV")
+                continue
+            if self.strict and (
+                    added := new_terms(cv_tex, r.replacement_text, known, original=span)):
+                self.refused.append(
+                    "an edit adds what the CV does not hold: " + ", ".join(added[:5]))
+                continue
             replacement = fit_latex_edit(r.replacement_text, span)
             if replacement is None:
                 logger.warning(
-                    "Replacement cannot safely fit the LaTeX source span — skipping: %r",
-                    r.replacement_text[:80],
+                    "Replacement cannot safely fit the LaTeX source span — skipping an edit "
+                    "of %d characters", len(r.replacement_text),
                 )
+                self.refused.append("an edit does not fit the LaTeX source")
                 continue
 
             result = result[:start] + replacement + result[end:]

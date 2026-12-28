@@ -33,11 +33,40 @@ calling `show_app`. That helper starts or reuses the dedicated JobPilot Chrome a
 opens or focuses the app tab. The launcher finds Google Chrome on `PATH` or in the
 macOS Applications directories. If the app tab cannot open, it prints the URL.
 
-Run `./jobpilot setup`, or choose **Open sign-in pages** on the welcome page, to sign in by
-hand. `./jobpilot status` reports backend health, the profile folder, Chrome and the state of
+Run `./jobpilot setup` to sign in by hand (see [Signing in](#signing-in)). `./jobpilot status` reports backend health, the profile folder, Chrome and the state of
 each sign-in; `./jobpilot logs` follows the backend output.
 `./jobpilot stop` leaves Chrome running. `./jobpilot stop --chrome` also closes it
 cleanly through CDP and waits until it is gone, so that the logins are saved.
+
+### Signing in
+
+Google refuses a sign-in in a Chrome that a program can control ("This browser or app may not be
+secure"). `./jobpilot setup` therefore does this:
+
+1. It reads the sessions in the JobPilot Chrome.
+2. For the sites that are not signed in, or cannot be checked, it stops the backend and closes the
+   JobPilot Chrome. It asks first when either was already running, because filled forms in its tabs
+   are lost.
+3. It starts the same profile as a plain Chrome window, with `--user-data-dir` and the sign-in pages
+   and nothing else: no remote-control port, no automation flag, no program attached. No program
+   types or clicks there. This is not a disguise: it is your own sign-in in an ordinary window.
+4. It waits until you close the window, or press Enter.
+5. It starts JobPilot again when it was running (without `--autopilot`), else only the controlled
+   Chrome, and prints the session states.
+
+`./jobpilot setup` and `./jobpilot status` also say whether forms give the address of the mailbox
+that JobPilot reads, and the dashboard shows a line when they do not. When that cannot be read,
+the command prints the profile e-mail and asks you to check it. Nothing is changed for you.
+
+While that window is open JobPilot starts no Chrome on the profile. If setup is interrupted, close
+the window and run `./jobpilot start`.
+
+While the window is being prepared, setup also adds a "JobPilot" bookmark for the app's address to
+the bookmarks bar when it is absent. It edits the file only while no Chrome uses the profile, keeps
+the other bookmarks, and leaves a file that it cannot read as it is (`backend/browser/bookmarks.py`).
+
+**Open sign-in pages** on the welcome page opens tabs in the controlled Chrome. That works for job
+sites, not for Google.
 
 ### Docker (optional)
 
@@ -96,7 +125,8 @@ automation.
 
 When a run finds you signed out of LinkedIn, the site is paused and you are told once. Each later
 job stops before a page is opened, until the sign-in is back. Indeed and Welcome to the Jungle
-never pause this way, because no session cookie of theirs is proven.
+never pause this way, because no session cookie of theirs is proven. Status lines say once that
+their sign-in cannot be detected.
 
 Other helpers:
 
@@ -117,6 +147,7 @@ The CDP port listens on 127.0.0.1 without authentication. Any local process can 
 |---|---|
 | `GET /status` (`browser_status`) | `{"running": false, "logged_in": {}, "sessions": {}}` when the Chrome is not running. It never starts it. Otherwise `{"running": true, "logged_in": {"google": bool}}`, plus the sites switched on, and `"sessions"`: `signed_in`, `signed_out` or `unknown` for Google and the three sites |
 | `POST /open` (`open_browser`) | `ensure_chrome_running(chrome_dir())` in a thread (503 if Chrome does not start). Then opens a tab (`PUT /json/new?<url>`) on each login page in `LOGIN_PAGES` whose site is not logged in: Google/Gmail, and the sites switched on. A site that has a tab gets no second one. Needs the local session, like every POST under `/api` |
+| `GET /mailbox` | `{"state": "same" \| "other" \| "unknown", "email"}`: whether the profile e-mail is one of the accounts whose mail JobPilot can read. It reads the title of the Gmail feeds in a background tab and opens no mail; an answer is kept 10 minutes. Addresses are not logged |
 | `GET /signed-in-sites` | `{"linkedin": bool, "indeed": bool, "wttj": bool}` |
 | `PUT /signed-in-sites` | The switches of Settings, Sites. Takes any of the three; one left out keeps its state |
 

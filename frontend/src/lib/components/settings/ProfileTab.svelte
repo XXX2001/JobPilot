@@ -16,6 +16,8 @@
 		base_cv_path?: string;
 		base_letter_path?: string;
 		additional_info?: Record<string, unknown>;
+		text_voice?: 'neutral' | 'feminine' | 'masculine' | null;
+		write_below_b2?: boolean | null;
 	}
 
 	let { error = $bindable(''), successMsg = $bindable('') }: { error: string; successMsg: string } =
@@ -23,7 +25,7 @@
 
 	let saving = $state(false);
 
-	let profileForm = $state({ full_name: '', email: '', phone: '', location: '', linkedin_url: '', driver_license: '', mobility: '', additional_info_json: '' });
+	let profileForm = $state({ full_name: '', email: '', phone: '', location: '', linkedin_url: '', driver_license: '', mobility: '', additional_info_json: '', text_voice: 'neutral' as 'neutral' | 'feminine' | 'masculine', write_below_b2: false });
 	const profileEasterEgg = $derived(getProfileStatus(profileForm));
 	let profileLoading = $state(true);
 
@@ -44,7 +46,9 @@
 				linkedin_url: p.linkedin_url ?? '',
 				driver_license: p.driver_license ?? '',
 				mobility: p.mobility ?? '',
-				additional_info_json: p.additional_info ? JSON.stringify(p.additional_info, null, 2) : ''
+				additional_info_json: p.additional_info ? JSON.stringify(p.additional_info, null, 2) : '',
+				text_voice: p.text_voice ?? 'neutral',
+				write_below_b2: p.write_below_b2 ?? false
 			};
 		} catch {
 			// profile may not exist yet
@@ -78,7 +82,9 @@
 					linkedin_url: profileForm.linkedin_url || null,
 					driver_license: profileForm.driver_license || null,
 					mobility: profileForm.mobility || null,
-					additional_info: additional_info ?? null
+					additional_info: additional_info ?? null,
+					text_voice: profileForm.text_voice,
+					write_below_b2: profileForm.write_below_b2
 				})
 			});
 			successMsg = 'Profile saved.';
@@ -173,6 +179,26 @@
 			</div>
 		</div>
 		
+		<div class="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2">
+			<div class="space-y-1.5">
+				<label class="text-sm font-medium text-foreground/90" for="text_voice">How written texts refer to you</label>
+				<select id="text_voice" bind:value={profileForm.text_voice}
+					class="w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all shadow-sm">
+					<option value="neutral">Avoid gendered forms</option>
+					<option value="feminine">Feminine</option>
+					<option value="masculine">Masculine</option>
+				</select>
+				<p class="text-xs text-muted-foreground">For letters and answers JobPilot writes in a language that marks gender, such as French.</p>
+			</div>
+			<div class="space-y-1.5">
+				<label class="flex items-start gap-2 text-sm font-medium text-foreground/90" for="write_below_b2">
+					<input id="write_below_b2" type="checkbox" bind:checked={profileForm.write_below_b2} class="mt-0.5" />
+					Write in the posting's language even below B2
+				</label>
+				<p class="text-xs text-muted-foreground">Off: when your stored level in the posting's language is below B2, the text is in English if you have B2 there, else in the language of your CV, and it stays simple. Your levels are read from the answer "Languages and levels" and from your CV.</p>
+			</div>
+		</div>
+
 		<div class="space-y-1.5 pt-2">
 			<div class="flex items-center gap-2">
 				<label class="text-sm font-medium text-foreground/90" for="additional_info">Additional answers</label>

@@ -23,9 +23,9 @@ def _make_replacement(**kwargs) -> CVReplacement:
     defaults = dict(
         section="Profile",
         original_text="Junior Food Scientist with laboratory experience in fish cell lines.",
-        replacement_text="Junior Food Scientist with laboratory experience in fish cell lines, motivated to develop ISO 22000 expertise.",
-        reason="Addresses ISO 22000 gap",
-        job_requirement_matched="ISO 22000",
+        replacement_text="Junior Food Scientist with laboratory experience in fish cell lines, HACCP and GMP.",
+        reason="Puts food safety practice first",
+        job_requirement_matched="HACCP",
         confidence=0.85,
     )
     defaults.update(kwargs)

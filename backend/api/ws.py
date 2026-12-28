@@ -207,12 +207,14 @@ async def broadcast_gmail_sync_status(
 async def broadcast_gmail_message_received(
     gmail_message_id: str, from_address: str, subject: str | None,
     category: str | None, category_confidence: float | None,
+    linked_application_id: int | None = None, link_confidence: float | None = None,
 ) -> None:
     """Broadcast a single inbound classified Gmail message to WS clients."""
     from backend.api.ws_models import GmailMessageReceived
     await manager.broadcast(GmailMessageReceived(
         gmail_message_id=gmail_message_id, from_address=from_address,
         subject=subject, category=category, category_confidence=category_confidence,
+        linked_application_id=linked_application_id, link_confidence=link_confidence,
     ))
 
 

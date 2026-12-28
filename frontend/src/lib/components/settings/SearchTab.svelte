@@ -297,9 +297,9 @@
 			<!-- AI CV Tailoring Toggle -->
 			<div class="flex items-center justify-between py-1">
 				<div class="space-y-0.5">
-					<label class="text-sm font-medium text-foreground/90" for="cv-tailoring-toggle">AI CV Tailoring</label>
+					<label class="text-sm font-medium text-foreground/90" for="cv-tailoring-toggle">Adapt the CV to each job</label>
 					<p class="text-xs text-muted-foreground">
-						When enabled, the system uses AI to adapt your CV for each job. Disable this to save API calls and always use your base CV as-is.
+						When on, JobPilot adapts your CV before it fills a form and attaches it if every check passed: the edits use only what your CV holds, the PDF compiles and keeps its number of pages. Otherwise it attaches your base CV and the request says why. Switch it off to always send your base CV as it is.
 					</p>
 				</div>
 				<button
@@ -307,7 +307,7 @@
 					type="button"
 					role="switch"
 					aria-checked={cvTailoringEnabled}
-					aria-label="Toggle AI CV tailoring"
+					aria-label="Adapt the CV to each job"
 					onclick={() => cvTailoringEnabled = !cvTailoringEnabled}
 					class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary/20 {cvTailoringEnabled ? 'bg-primary' : 'bg-muted-foreground/30'}"
 				>

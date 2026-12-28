@@ -207,7 +207,30 @@ Model: `backend/models/gmail.py#GmailMessage`
 Constraints and indexes:
 
 - `Index('ix_gmail_messages_account_received', 'account_email', 'received_at')`
-- `CheckConstraint("category IS NULL OR category IN ('noise', 'rejection', 'offer', 'interview_invite', 'ats_ack', 'unknown')", name='ck_gmail_messages_category')`
+- `CheckConstraint("category IS NULL OR category IN ('noise', 'rejection', 'offer', 'interview_invite', 'info_request', 'ats_ack', 'unknown')", name='ck_gmail_messages_category')`
+
+## host_budgets
+
+Model: `backend/models/job.py#HostBudget`
+
+| Column | Type | Nullable | Keys |
+|---|---|---|---|
+| `host` | `String` | no | PK |
+| `revision` | `Integer` | no |  |
+| `last_request_at` | `DateTime` | yes |  |
+| `next_allowed_at` | `DateTime` | yes |  |
+| `day` | `Date` | yes |  |
+| `day_count` | `Integer` | no |  |
+| `day_enriched` | `Integer` | no |  |
+| `blocked_until` | `DateTime` | yes |  |
+| `block_seconds` | `Integer` | no |  |
+| `block_count` | `Integer` | no |  |
+| `block_kind` | `String` | yes |  |
+| `last_kind` | `String` | yes |  |
+| `last_note` | `String` | yes |  |
+| `boot_id` | `String` | yes |  |
+| `mono_at` | `Float` | yes |  |
+| `mono_wait` | `Float` | yes |  |
 
 ## job_matches
 
@@ -236,6 +259,9 @@ Model: `backend/models/job.py#JobMatch`
 | `triaged_at` | `DateTime` | yes |  |
 | `criteria_hash` | `String` | yes |  |
 | `owner_label` | `String` | yes |  |
+| `pre_score` | `Float` | yes |  |
+| `enrich_tries` | `Integer` | no |  |
+| `enriched_at` | `DateTime` | yes |  |
 
 Constraints and indexes:
 
@@ -343,6 +369,9 @@ Model: `backend/models/assist.py#PrepareRequest`
 | `seconds` | `Float` | no |  |
 | `new_answers` | `JSON` | no |  |
 | `target_id` | `String` | yes |  |
+| `reached_hosts` | `JSON(none_as_null=True)` | yes |  |
+| `attempt_id` | `String` | yes |  |
+| `cv_note` | `Text` | yes |  |
 | `auto_picked` | `Boolean` | no |  |
 | `requested_at` | `DateTime` | no |  |
 | `started_at` | `DateTime` | yes |  |
@@ -353,6 +382,29 @@ Constraints and indexes:
 - `CheckConstraint("status IN ('queued', 'filling', 'ready', 'needs_owner', 'failed', 'closed')", name='ck_prepare_requests_status')`
 - `Index('uq_prepare_requests_active_match', 'job_match_id', unique=True, sqlite_where=text("status IN ('queued', 'filling', 'ready', 'needs_owner')"))`
 - `Index('ix_prepare_requests_status_requested', 'status', 'requested_at')`
+
+## search_plan
+
+Model: `backend/models/job.py#SearchPlanItem`
+
+| Column | Type | Nullable | Keys |
+|---|---|---|---|
+| `id` | `Integer` | no | PK |
+| `source_id` | `Integer` | no | FK `job_sources.id` on delete CASCADE |
+| `keyword` | `String` | no |  |
+| `location` | `String` | no |  |
+| `page` | `Integer` | no |  |
+| `pending` | `Boolean` | no | index |
+| `requested_at` | `DateTime` | yes |  |
+| `last_fetched_at` | `DateTime` | yes |  |
+| `last_found` | `Integer` | yes |  |
+| `last_new` | `Integer` | yes |  |
+| `fail_count` | `Integer` | no |  |
+| `last_error` | `String` | yes |  |
+
+Constraints and indexes:
+
+- `UniqueConstraint('source_id', 'keyword', 'location', 'page', name='uq_search_plan_item')`
 
 ## search_settings
 
@@ -463,6 +515,8 @@ Model: `backend/models/user.py#UserProfile`
 | `additional_info` | `JSON` | yes |  |
 | `last_dashboard_seen_at` | `DateTime` | yes |  |
 | `encrypted_job_site_password` | `String` | yes |  |
+| `text_voice` | `String` | yes |  |
+| `write_below_b2` | `Boolean` | yes |  |
 | `created_at` | `DateTime` | no |  |
 | `updated_at` | `DateTime` | no |  |
 
@@ -494,3 +548,6 @@ In the order they apply.
 | 20 | `o01_autopilot` | `n01_form_model_shortlist` | `alembic/versions/o01_autopilot.py` | Autopilot: the owner's confirmation, picked jobs and accepted notices. |
 | 21 | `p01_autopilot_site_profile` | `o01_autopilot` | `alembic/versions/p01_autopilot_site_profile.py` | Autopilot: the owner's permission to send with the profile of a job site. |
 | 22 | `q01_remove_adzuna_source` | `p01_autopilot_site_profile` | `alembic/versions/q01_remove_adzuna_source.py` | Remove the Adzuna job source. Jobs that pointed to it stay, without a source. |
+| 23 | `r01_paced_search` | `q01_remove_adzuna_source` | `alembic/versions/r01_paced_search.py` | Paced board search: a request budget per site, the search plan, and the title rank. |
+| 24 | `r05_mailbox_tracking` | `r01_paced_search` | `alembic/versions/r05_mailbox_tracking.py` | Replies read in the JobPilot Chrome: a mail category, and the hosts a form went through. |
+| 25 | `r07_form_trace_and_voice` | `r05_mailbox_tracking` | `alembic/versions/r07_form_trace_and_voice.py` | Forms: where a run's trace is, which CV went along, and how written texts refer to the owner. |

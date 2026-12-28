@@ -391,7 +391,7 @@ async def test_job_and_linkedin_reach_the_goal(monkeypatch, tab, tmp_path):
         "Pourquoi?",
         "France",
         "language of the question",
-        "1,200",
+        "1,000",
         "exactly NONE",
         "eligibility",
         "salary",

@@ -470,6 +470,7 @@ async def _select_documents(
     """
     from backend.latex.artifacts import (
         ArtifactError,
+        cv_file_name,
         ensure_base_cv_pdf,
         pdf_sha256,
         pin_for_attempt,
@@ -478,6 +479,18 @@ async def _select_documents(
     )
 
     data_dir = DATA_DIR
+    # The site shows the name of the file to the employer: the owner's name, not "cv.pdf".
+    cv_name = cv_file_name(body.full_name or (profile.full_name if profile else ""))
+    attempt: list[Path] = []  # the folder of this attempt, once a document is in it
+
+    def pin(path: Path, digest: str, doc_type: str) -> Path:
+        pinned = pin_for_attempt(
+            path, digest, data_dir,
+            name=cv_name if doc_type == "cv" else None,
+            folder=attempt[0] if attempt else None,
+        )
+        attempt[:] = [pinned.parent]
+        return pinned
 
     async def base_cv() -> Path:
         source = resolve_base_source(profile.base_cv_path if profile else None, data_dir, "*.tex")
@@ -490,11 +503,11 @@ async def _select_documents(
         digest = pdf_sha256(published)
         if digest is None:
             raise ArtifactError("The compiled base CV is not a valid PDF.")
-        return pin_for_attempt(published, digest, data_dir)
+        return pin(published, digest, "cv")
 
     def checked(doc, doc_type: str) -> Path:
         path = validate_document(doc, match_id=match_id, doc_type=doc_type, data_dir=data_dir)
-        return pin_for_attempt(path, doc.pdf_sha256, data_dir)
+        return pin(path, doc.pdf_sha256, doc_type)
 
     async def pick(doc_id: int, doc_type: str) -> Path:
         return checked(await db.get(TailoredDocument, doc_id), doc_type)

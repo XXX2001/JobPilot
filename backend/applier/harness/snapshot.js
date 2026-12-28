@@ -617,6 +617,28 @@
         ![...c.attributes].some(a=>/^(?:tabindex|role|aria-|on)/.test(a.name))));
   };
   // Labels marked as required that belong to no field this reader lists, such as a drawn list.
+  // A drop zone shows the name of the file and "change your file *" beside its hidden input:
+  // the smallest box around the words that holds a control holds file inputs only, and little
+  // text. The file itself is judged where files are judged.
+  // The words must speak of a file, and the box may hold nothing that looks like a list that
+  // is drawn without a role ("Choose…").
+  const fileWords=/\b(?:cv|resume|r[ée]sum[ée]|curriculum|lebenslauf|files?|fichiers?|datei(?:en)?|pdf)\b|upload|t[ée]l[ée]charg|t[ée]l[ée]vers|d[ée]pos|drop|glisse|hochladen|joindre|attach/i;
+  const dropZoneOf = (box, text) => {
+    if (!fileWords.test(text)) return false;
+    for (let p=parent(box); p && !p.matches('form,dialog,[role="dialog"],body,html'); p=parent(p)) {
+      const controls=query(p,'input,textarea,select,[role="combobox"],[role="radio"],'+
+        '[role="checkbox"],[role="switch"],[contenteditable="true"],canvas')
+        .filter(c=>c.type!=='hidden');
+      if (!controls.length) continue;
+      return controls.every(c=>c.type==='file') && clean(p.textContent).length<=300 &&
+        !query(p,'[role="listbox"],[role="textbox"],[role="option"],[aria-haspopup],[aria-expanded]').length &&
+        !query(p,'div,span,p,button,a').some(n=>{
+          const own=clean([...n.childNodes].filter(c=>c.nodeType===3).map(c=>c.data).join(' '));
+          return placeholder.test(own) && !fileWords.test(own);
+        });
+    }
+    return false;
+  };
   cache.unlisted=()=>{
     const found=[];
     const own=n=>clean([...n.childNodes].filter(c=>c.nodeType===3).map(c=>c.data).join(' '));
@@ -635,6 +657,7 @@
       while (box && clean(box.textContent)===text) box=parent(box);
       if (!box || query(box,selector+',canvas').some(c=>c.type==='file' || field(c) || yesNo(c) ||
           c.tagName==='CANVAS') || shownValue(box,n) || cache.apart(n)) continue;
+      if (dropZoneOf(box, text)) continue;
       found.push(text);
     }
     return [...new Set(found)];

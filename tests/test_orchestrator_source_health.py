@@ -130,20 +130,53 @@ async def test_parallel_source_error_records_error():
 
 
 @pytest.mark.asyncio
-async def test_browser_source_tier1_ok_records_healthy():
+async def test_a_paced_board_is_not_searched_by_the_batch_run():
+    """The boards belong to the paced plan: no fetch and no browser agent from the run."""
     tracker = SourceHealthTracker()
     scrapling = _DummyScrapling(jobs=[_raw_job(url="https://l.example.com/1")])
+    agent = MagicMock()
     orch = ScrapingOrchestrator(
-        adaptive_scraper=_DummyAdaptive(jobs=[]),
+        adaptive_scraper=agent,
         deduplicator=_DummyDedup(),
         scrapling_fetcher=scrapling,
         source_health=tracker,
     )
+    jobs = await orch.scrape_batch(
+        keywords=["python", "rust"],
+        sources=[_mock_browser_source("linkedin"), _mock_browser_source("glassdoor")],
+    )
+    assert jobs == [] and scrapling.calls == [] and agent.method_calls == []
+    assert tracker.get("linkedin") is None
+
+
+@pytest.mark.asyncio
+async def test_without_the_page_fetcher_a_board_is_not_searched_at_all():
+    """A browser agent keeps no request budget, so it never stands in for the plan."""
+    tracker = SourceHealthTracker()
+    agent = _DummyAdaptive(jobs=[_raw_job(url="https://l.example.com/1")])
+    orch = ScrapingOrchestrator(
+        adaptive_scraper=agent, deduplicator=_DummyDedup(), source_health=tracker,
+    )
+    jobs = await orch.scrape_batch(
+        keywords=["python", "rust"],
+        sources=[_mock_browser_source("linkedin"), _mock_browser_source("indeed")],
+    )
+    assert jobs == [] and tracker.get("linkedin") is None and tracker.get("indeed") is None
+
+
+@pytest.mark.asyncio
+async def test_another_browser_source_is_searched_by_the_browser_agent():
+    tracker = SourceHealthTracker()
+    orch = ScrapingOrchestrator(
+        adaptive_scraper=_DummyAdaptive(jobs=[_raw_job(url="https://l.example.com/1")]),
+        deduplicator=_DummyDedup(),
+        source_health=tracker,
+    )
     await orch.scrape_batch(
         keywords=["python"],
-        sources=[_mock_browser_source("linkedin")],
+        sources=[_mock_browser_source("other_board")],
     )
-    rec = tracker.get("linkedin")
+    rec = tracker.get("other_board")
     assert rec is not None
     assert rec.last_outcome == "ok"
     assert rec.last_job_count == 1
@@ -151,39 +184,36 @@ async def test_browser_source_tier1_ok_records_healthy():
 
 @pytest.mark.asyncio
 async def test_browser_source_all_empty_records_empty():
-    """Both tier1 and tier2 return zero jobs but no exception → 'empty'."""
+    """The browser agent returns zero jobs but no exception → 'empty'."""
     tracker = SourceHealthTracker()
     orch = ScrapingOrchestrator(
         adaptive_scraper=_DummyAdaptive(jobs=[]),
         deduplicator=_DummyDedup(),
-        scrapling_fetcher=_DummyScrapling(jobs=[]),
         source_health=tracker,
     )
     await orch.scrape_batch(
         keywords=["python"],
-        sources=[_mock_browser_source("linkedin")],
+        sources=[_mock_browser_source("other_board")],
     )
-    rec = tracker.get("linkedin")
+    rec = tracker.get("other_board")
     assert rec is not None
     assert rec.last_outcome == "empty"
     assert rec.status() == "degraded"
 
 
 @pytest.mark.asyncio
-async def test_browser_source_tier1_error_then_tier2_empty_records_error():
-    """Tier 1 raised — even if Tier 2 silently returns []."""
+async def test_browser_agent_error_records_error():
     tracker = SourceHealthTracker()
     orch = ScrapingOrchestrator(
-        adaptive_scraper=_DummyAdaptive(jobs=[]),
+        adaptive_scraper=_DummyAdaptive(raise_exc=RuntimeError("403 blocked")),
         deduplicator=_DummyDedup(),
-        scrapling_fetcher=_DummyScrapling(raise_exc=RuntimeError("403 blocked")),
         source_health=tracker,
     )
     await orch.scrape_batch(
         keywords=["python"],
-        sources=[_mock_browser_source("linkedin")],
+        sources=[_mock_browser_source("other_board")],
     )
-    rec = tracker.get("linkedin")
+    rec = tracker.get("other_board")
     assert rec is not None
     assert rec.last_outcome == "error"
     assert rec.last_error and "403 blocked" in rec.last_error
@@ -225,80 +255,6 @@ async def test_tracker_persists_across_runs():
     assert rec.total_attempts == 3
     assert rec.consecutive_failures == 3
     assert rec.status() == "down"
-
-
-@pytest.mark.asyncio
-async def test_browser_pagination_loops_when_max_pages_set():
-    """When source.config.max_pages > 1 and Tier 1 returns a full page, the
-    orchestrator drives multiple page fetches.
-
-    ``per_kw_max`` in the orchestrator is ``max(5, max_results_per_source // n_keywords)``.
-    With one keyword and ``max_results_per_source=5``, per_kw_max=5 — so the
-    stub must return 5 jobs per page to count as a "full page" and keep
-    looping until ``max_pages``.
-    """
-    tracker = SourceHealthTracker()
-    scrapling = _DummyScrapling(
-        jobs=[_raw_job(url=f"https://l/{i}") for i in range(5)],
-    )
-    src = _mock_browser_source("linkedin")
-    src.config = {"max_pages": 3}
-    orch = ScrapingOrchestrator(
-        adaptive_scraper=_DummyAdaptive(jobs=[]),
-        deduplicator=_DummyDedup(),
-        scrapling_fetcher=scrapling,
-        source_health=tracker,
-    )
-    await orch.scrape_batch(
-        keywords=["python"],
-        sources=[src],
-        max_results_per_source=5,
-    )
-    # Should have hit page 1, 2, 3 — full pages each time.
-    assert scrapling.calls == [1, 2, 3]
-
-
-@pytest.mark.asyncio
-async def test_browser_pagination_stops_early_on_short_page():
-    """A short page (fewer jobs than per_kw_max) terminates pagination."""
-    tracker = SourceHealthTracker()
-    # per_kw_max=5 (floor); only return 1 job → short page → stop after page 1.
-    scrapling = _DummyScrapling(jobs=[_raw_job(url="https://l/1")])
-    src = _mock_browser_source("linkedin")
-    src.config = {"max_pages": 3}
-    orch = ScrapingOrchestrator(
-        adaptive_scraper=_DummyAdaptive(jobs=[]),
-        deduplicator=_DummyDedup(),
-        scrapling_fetcher=scrapling,
-        source_health=tracker,
-    )
-    await orch.scrape_batch(
-        keywords=["python"],
-        sources=[src],
-        max_results_per_source=5,
-    )
-    assert scrapling.calls == [1]  # bailed after the first short page
-
-
-@pytest.mark.asyncio
-async def test_a_refusal_stops_the_source_without_another_browser():
-    from backend.scraping.scrapling_fetcher import SiteBlocked
-
-    tracker = SourceHealthTracker()
-    tier1 = _DummyScrapling(raise_exc=SiteBlocked("Glassdoor returned HTTP 403"))
-    tier2 = MagicMock()
-    orch = ScrapingOrchestrator(
-        scrapling_fetcher=tier1, adaptive_scraper=tier2,
-        deduplicator=_DummyDedup(), source_health=tracker,
-    )
-    await orch.scrape_batch(
-        keywords=["python", "rust"],
-        sources=[_mock_browser_source("glassdoor")],
-    )
-    assert tier1.calls == [1]  # no second keyword either
-    assert tier2.method_calls == []
-    rec = tracker.get("glassdoor")
-    assert rec.last_outcome == "error" and "HTTP 403" in rec.last_error
 
 
 @pytest.mark.parametrize("site,allowed", [

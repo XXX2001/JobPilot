@@ -4,7 +4,7 @@ import json
 import re
 import time
 import unicodedata
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 from backend.llm.base import LLMCallFailed, LLMJSONError, LLMRateLimitError
 
@@ -29,6 +29,9 @@ class Step:
     written: bool
     model: str
     latency_ms: int
+    # What the server counted for this answer, when it says so.
+    prompt_tokens: int | None = None
+    answer_tokens: int | None = None
 
 
 class FormModelError(RuntimeError):
@@ -632,12 +635,17 @@ PAGE_KINDS
 Operations and the value_source each one needs:
 - TYPE_TEXT: type into a field. value_source = the id of the fact whose value belongs there;
   written_answer only for an open question that needs prose. Never needs_owner or none.
+  A field with "prose": true (a motivation letter, a message to the employer, why this job)
+  is such a question: JobPilot writes its text from the CV. Choose TYPE_TEXT with
+  value_source written_answer for it, not ASK_OWNER, although no fact answers it.
 - SELECT: pick an option of a list. value_source = the id of the fact that proves this option.
 - CLICK on a radio button, checkbox, yes/no button or option: this gives an answer.
   value_source = the id of the fact that proves this answer.
 - CLICK that opens, closes or moves on: value_source = none.
 - ASK_OWNER: no fact answers this control. target = its number, never number:option.
   value_source = needs_owner. The control is left alone and the form goes on.
+  Not for a text field without "required": true that no fact answers: such a field stays
+  empty, so pass it by.
 - SCROLL (target scroll_down or scroll_up): more of the form may be there. value_source = none.
 - WAIT: only while the page is loading. DONE: see below. Both: target none, value_source none.
 
@@ -649,8 +657,10 @@ Rules:
 - Close a cookie banner first: refuse, or keep only necessary cookies, when that is offered.
 - Go through the visible fields from top to bottom, before moving on. Skip a field that already
   holds the right value.
-- Never press the control that sends the application. When every field is filled or left for the
-  owner and nothing more can be scrolled to, choose DONE.""".replace(
+- Never press the control that sends the application. When every field in sight is filled, left
+  for the owner or optional with no fact for it, choose DONE, also when the page can still
+  scroll: code then looks at the rest of the page itself and asks you again if a field is left.
+  Never scroll back to a part you have already gone through.""".replace(
     "PAGE_KINDS", "\n".join(f"    {name}: {meaning}" for name, meaning in _PAGE_KINDS.items())
 )
 
@@ -712,6 +722,8 @@ def build_question(snap, goal, facts, history, skipped, *, clean=lambda v: v):
                     targets.setdefault(operation, {})[target] = a
                     if operation not in element["operations"]:
                         element["operations"].append(operation)
+                    if operation == "TYPE_TEXT" and _prose(a):
+                        element["prose"] = True
         representative = owner if owner is not None else actions[0]
         if (owner is not None or representative.get("role") != "link") and not ADVANCE_PATTERN.search(
             representative["label"]
@@ -923,6 +935,9 @@ class ModelChain:
                 else:
                     self._invalid = 0
                     self._has_step, self._notified = True, False
+                    used = getattr(self._models[self._index], "last_usage", None)
+                    if used:
+                        result = replace(result, prompt_tokens=used[0], answer_tokens=used[1])
                     return result
             self._invalid += 1
             if self._invalid == 2:

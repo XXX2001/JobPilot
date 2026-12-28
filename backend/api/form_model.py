@@ -32,6 +32,7 @@ from backend.applier.harness.form_model import (
     parse_step,
 )
 from backend.applier.harness.marks import draw_marks
+from backend.browser import choices
 from backend.config import settings
 from backend.llm.base import LLMCallFailed, LLMJSONError, LLMRateLimitError
 from backend.models import FormModelSetting
@@ -71,6 +72,7 @@ WHAT_IS_SENT = {
     "local": [*_DATA_SENT, "Data goes to your configured server."],
     "claude": [*_DATA_SENT, "Data goes to Claude through your Claude account."],
 }
+_NOT_OFFERED = "The configured model is not offered by the server"
 _FAILURES = (LLMCallFailed, LLMRateLimitError, LLMJSONError, FormModelError, TimeoutError, OSError)
 
 _CLAUDE_REASONS = (
@@ -88,6 +90,42 @@ class FormInput(BaseModel):
     url: Annotated[str, StringConstraints(max_length=2048)] | None = None
     model: Annotated[str, StringConstraints(max_length=200)] | None = None
     plain_http_ok: bool = False
+
+
+class ModelsInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: Annotated[str, StringConstraints(max_length=2048)] | None = None
+    plain_http_ok: bool = False
+
+
+async def served(url: str, plain_http_ok: bool) -> tuple[list[str], str | None]:
+    """The model ids that the server at *url* reports, or why there are none."""
+    try:
+        client = form_models(FormModelConfig("local", url, "-", plain_http_ok))[0]
+        async with asyncio.timeout(4):
+            models = await client.served_models()
+    except ValueError as exc:
+        return [], str(exc)
+    except _FAILURES as exc:
+        return [], _failure(exc)
+    return models, None if models else "The server offers no model"
+
+
+def _now_filling(config, reachable, error, claude):
+    """Which model fills forms now, and what to warn about."""
+    if config.mode == "off":
+        return None, None
+    if config.mode == "claude":
+        return ("Claude (sonnet)" if claude else None), None
+    backup = config.mode == "auto" and claude
+    then = "Claude is filling the forms" if backup else "no model is filling the forms"
+    if not reachable:
+        what = ("does not offer the saved model" if error == _NOT_OFFERED else "is not answering")
+        return ("Claude (sonnet)" if backup else None), f"Your server {what}: {then}"
+    failed = choices.failed_form_test(config.url, config.model)
+    warning = f"Your server failed the form test: {failed}" if failed else None
+    return config.model, warning
 
 
 def _stored(row):
@@ -169,7 +207,7 @@ async def get_form_model(request: Request):
         try:
             reachable = await _offered(form_models(config)[0])
             if not reachable:
-                error = "The configured model is not offered by the server"
+                error = _NOT_OFFERED
         except ValueError as exc:
             reachable, error = False, str(exc)
         except _FAILURES as exc:
@@ -179,6 +217,7 @@ async def get_form_model(request: Request):
         if not available:
             error = "Claude is not installed"
     visible = _local_caller(request)
+    filling, warning = _now_filling(config, reachable, error, available)
     return {
         "mode": config.mode,
         "model": config.model,
@@ -190,6 +229,8 @@ async def get_form_model(request: Request):
         ),
         "reachable": reachable,
         "error": error,
+        "filling": filling,
+        "warning": warning,
         "claude_available": available,
         "what_is_sent": WHAT_IS_SENT,
         "url": config.url if visible else None,
@@ -203,6 +244,13 @@ async def get_form_model(request: Request):
 async def put_form_model(body: FormInput, request: Request, db: DBSession):
     row = await db.get(FormModelSetting, 1)
     config = _proposed(body, _stored(row))
+    if config.mode in {"auto", "local"}:
+        await db.close()  # The test can take a while.
+        failed = (await _try("local", form_models(config)[0]))["error"]
+        choices.remember_form_test(config.url, config.model, failed)
+        if failed and config.mode == "local":
+            raise HTTPException(422, f"Not saved: {failed}")
+        row = await db.get(FormModelSetting, 1)
     if row is None:
         row = FormModelSetting(id=1)
         db.add(row)
@@ -243,6 +291,50 @@ def _trial():
     return snap, facts, draw_marks(buffer.getvalue(), snap, scale=1)
 
 
+@router.post("/models")
+async def server_models(body: ModelsInput):
+    """The model ids of your server: of the typed address, or of the saved one."""
+    async with database.AsyncSessionLocal() as db:
+        saved = _stored(await db.get(FormModelSetting, 1))
+    url = saved.url if body.url is None else body.url
+    plain_http_ok = body.plain_http_ok or (body.url is None and saved.plain_http_ok)
+    problem = address_problem(url, plain_http_ok)
+    if problem:
+        raise HTTPException(422, problem)
+    models, error = await served(url, plain_http_ok)
+    return {"models": models, "error": error}
+
+
+async def _try(provider, client):
+    """One model on the invented page."""
+    snap, facts, image = _trial()
+    text, schema, targets = build_question(snap, "Fill the first name field", facts, [], set())
+    started = time.perf_counter()
+    error = None
+    try:
+        if provider == "local" and not await _offered(client):
+            error = _NOT_OFFERED
+        else:
+            async with asyncio.timeout(45):
+                answer = await client.complete_json(text, schema, image=image, timeout=45)
+            step = parse_step(answer, schema, targets, facts, client.model, 0)
+            if (
+                step.operation != "TYPE_TEXT"
+                or step.action != snap["actions"][0]
+                or step.fact_id != facts[0].id
+            ):
+                error = "The form model did not return the expected answer"
+    except _FAILURES as exc:
+        error = _failure(exc, provider)
+    return {
+        "provider": provider,
+        "model": client.model,
+        "ok": error is None,
+        "error": error,
+        "seconds": round(time.perf_counter() - started, 3),
+    }
+
+
 @router.post("/test")
 async def test_form_model(body: FormInput | None = None):
     async with database.AsyncSessionLocal() as db:
@@ -254,35 +346,9 @@ async def test_form_model(body: FormInput | None = None):
         clients = form_models(config)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
-    snap, facts, image = _trial()
-    text, schema, targets = build_question(snap, "Fill the first name field", facts, [], set())
     providers = ["local", "claude"] if config.mode == "auto" else [config.mode]
-    results = []
-    for provider, client in zip(providers, clients):
-        started = time.perf_counter()
-        error = None
-        try:
-            if provider == "local" and not await _offered(client):
-                error = "The configured model is not offered by the server"
-            else:
-                async with asyncio.timeout(45):
-                    answer = await client.complete_json(text, schema, image=image, timeout=45)
-                step = parse_step(answer, schema, targets, facts, client.model, 0)
-                if (
-                    step.operation != "TYPE_TEXT"
-                    or step.action != snap["actions"][0]
-                    or step.fact_id != facts[0].id
-                ):
-                    error = "The form model did not return the expected answer"
-        except _FAILURES as exc:
-            error = _failure(exc, provider)
-        results.append(
-            {
-                "provider": provider,
-                "model": client.model,
-                "ok": error is None,
-                "error": error,
-                "seconds": round(time.perf_counter() - started, 3),
-            }
-        )
+    results = [await _try(provider, client) for provider, client in zip(providers, clients)]
+    # Only about the saved choice: a try of another one says nothing about it.
+    if config.mode != "claude" and (config.url, config.model) == (saved.url, saved.model):
+        choices.remember_form_test(config.url, config.model, results[0]["error"])
     return {"ok": all(result["ok"] for result in results), "results": results}

@@ -35,6 +35,11 @@ def _tab(page) -> _Tab:
     return _tabs.setdefault(page, _Tab())
 
 
+def spent(page) -> float:
+    """The seconds of pauses this tab has had so far, for the trace of a form."""
+    return _tab(page).spent
+
+
 def paced(page) -> bool:
     return settings.INPUT_PACE > 0 and (
         _tab(page).spent < BUDGET_SHARE * settings.FORM_WORK_SECONDS)

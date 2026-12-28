@@ -1,5 +1,6 @@
 """Schemas that check the writing model's answers."""
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, field_validator
@@ -11,12 +12,26 @@ class LetterEdit(BaseModel):
 
 
 class CVReplacement(BaseModel):
+    # A model that is not held to the list answers with the heading of the CV itself.
     section: Literal["Profile", "Skills", "Additional Information"]
     original_text: str              # verbatim substring that must exist in the CV
     replacement_text: str           # the new text to substitute in
     reason: str                     # human-readable explanation
     job_requirement_matched: str    # which job requirement this addresses
     confidence: float               # 0.0–1.0; only apply if >= 0.7
+
+    @field_validator("section", mode="before")
+    @classmethod
+    def known_section(cls, v):
+        """Map the CV's own heading ("Technical Skills", "Profil") to one of the three names."""
+        if not isinstance(v, str) or v in ("Profile", "Skills", "Additional Information"):
+            return v
+        name = v.casefold()
+        if re.search(r"skill|comp[eé]tence|kenntnis|f[aä]higkeit|habilidad|competenc", name):
+            return "Skills"
+        if re.search(r"profil|summary|about|objecti|r[eé]sum[eé]|pr[eé]sentation|perfil", name):
+            return "Profile"
+        return "Additional Information"
 
     @field_validator("confidence")
     @classmethod

@@ -156,7 +156,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/llm/providers/__init__.py` | 1 | One client per model provider. |
 | `backend/llm/providers/anthropic_client.py` | 71 | Client for the Anthropic API. |
 | `backend/llm/providers/cli_agents.py` | 286 | Text generation through the owner's logged-in Claude Code and Codex CLIs. |
-| `backend/llm/providers/openai_compat.py` | 238 | Client for OpenAI-compatible servers. |
+| `backend/llm/providers/openai_compat.py` | 241 | Client for OpenAI-compatible servers. |
 
 ## backend/matching
 

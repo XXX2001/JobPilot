@@ -122,12 +122,13 @@ async def test_opposite_questions_use_two_facts(page):
 
 
 async def test_unknown_question_is_left_and_form_continues(page):
-    await content(page, '<label>Unknown<input></label><label>Known<input></label>' + SEND)
+    await content(page, '<label>Unknown<input required></label><label>Known<input></label>'
+                  + SEND)
     result = await run(page, [("ASK_OWNER", "Unknown", "needs_owner"),
                              ("TYPE_TEXT", "Known", "work")])
     assert await page.get_by_label("Known", exact=True).input_value() == "Yes"
     assert result.open_questions == [dict(question="Unknown", options=[], kind="fact",
-                                         required=False, settled=False)]
+                                         required=True, settled=False)]
     assert result.needs_you == ["Unknown"]
 
 
@@ -256,9 +257,11 @@ async def test_open_question_before_next(page, required):
                              ("CLICK", "Next", "none"), ("TYPE_TEXT", "Known", "work")],
                        notify=notify)
     assert bool(notices) == required
-    assert result.open_questions[0]['settled'] == required
     if required:
+        assert result.open_questions[0]['settled'] is True
         assert 'answer' in notices[0].lower() and 'question' in notices[0].lower()
+    else:  # An optional field that no fact answers stays empty and asks nobody.
+        assert result.open_questions == [] and result.needs_you == []
     assert await page.get_by_label('Known').input_value() == 'Yes'
 
 
@@ -614,7 +617,7 @@ async def test_old_required_question_does_not_block(page, state):
 
 async def test_owner_ask_history_and_full_label(page):
     label = 'Unknown question ' + 'with more detail ' * 8
-    await content(page, f'<label>{label}<input></label>' + SEND)
+    await content(page, f'<label>{label}<input required></label>' + SEND)
     model = ScriptedModel([("ASK_OWNER", label.strip()[:100], "needs_owner")])
     result = await run(page, models=[model])
     assert result.open_questions[0]['question'] == label.strip()
@@ -701,7 +704,8 @@ async def test_select_that_opens_a_page_keeps_its_answer(page):
 
 
 async def test_owner_sees_the_question_not_its_first_option(page):
-    await content(page, choice("Forklift licence?", "lift") + "<div><p>Shoe size</p><input></div>")
+    await content(page, choice("Forklift licence?", "lift")
+                  + "<div><p>Shoe size</p><input required></div>")
     result = await run(page, [("ASK_OWNER", "Yes", "needs_owner", "Forklift licence?"),
                               ("ASK_OWNER", "textbox", "needs_owner")])
     assert result.needs_you == ["Forklift licence?", "Shoe size"]

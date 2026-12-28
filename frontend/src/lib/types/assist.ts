@@ -121,6 +121,8 @@ export interface PrepareAnswer {
 	new: boolean;
 	/** A text by the model, not one of the owner's facts. */
 	written: boolean;
+	/** Which model wrote the text. */
+	model?: string | null;
 }
 export type HandoverKind = 'captcha' | 'signin' | 'press';
 export interface PrepareHandover {
@@ -154,6 +156,8 @@ export interface PrepareRequest {
 	handover?: PrepareHandover | null;
 	reason: string | null;
 	model: string | null;
+	/** Which CV went along: the adapted one, or the base CV and why. */
+	cv_note?: string | null;
 	steps: number;
 	seconds: number;
 	requested_at: string;
@@ -167,6 +171,23 @@ export interface PrepareRequest {
 	accepted_terms: string[];
 	questions: PrepareQuestion[];
 	answers: PrepareAnswer[];
+}
+/** One step of a form, from `/api/prepare/{id}/trace`. It never holds what a field got. */
+export interface TraceStep {
+	n: number;
+	t: string;
+	kind: string;
+	target: string;
+	result: string;
+	step?: number | null;
+	model?: string | null;
+	prompt_tokens?: number | null;
+	answer_tokens?: number | null;
+	model_s?: number | null;
+	pace_s?: number | null;
+	work_s?: number | null;
+	page_changed?: boolean | null;
+	value_len?: number | null;
 }
 export interface PreparePause {
 	reason: 'filling' | 'tabs' | 'daily_limit' | 'pace' | 'site_blocked' | 'form_model' | 'chrome' | 'autopilot' | 'hours' | 'signed_out';
@@ -194,6 +215,9 @@ export interface AutopilotStatus extends Record<AutopilotOption, boolean> {
 	confirmed_at: string | null;
 	daily_limit: number;
 	confirmation: Record<'enabled' | AutopilotOption, string[]>;
+	/** Jobs left for autopilot to pick, and jobs in "Maybe", which it never picks. */
+	apply_first?: number;
+	maybe?: number;
 }
 export interface AutopilotInput extends Record<AutopilotOption, boolean> {
 	enabled: boolean;

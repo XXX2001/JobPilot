@@ -763,15 +763,16 @@ def test_request_shape_and_private_fields(client):
         "id", "job_match_id", "job_id", "title", "company", "apply_url", "host", "status", "waiting_for",
         "handover", "reason", "model", "steps", "seconds", "requested_at", "started_at", "finished_at",
         "application_id", "application_status", "auto_picked", "accepted_terms", "questions",
-        "answers"}
+        "answers", "cv_note"}
     assert item["waiting_for"] == "signin"
     assert item["handover"] is None  # no phone link is open; a link never shows its secret here
     assert item["application_status"] == "awaiting_submission"
     assert [q["question"] for q in item["questions"]] == ["Start date?"]
     assert item["answers"] == [
-        {"question": "Remote?", "value": "Yes", "new": True, "written": False},
-        {"question": "Why us?", "value": "Robots.", "new": True, "written": True},
-        {"question": "First name", "value": "Mira", "new": False, "written": False},
+        {"question": "Remote?", "value": "Yes", "new": True, "written": False, "model": None},
+        {"question": "Why us?", "value": "Robots.", "new": True, "written": True, "model": None},
+        {"question": "First name", "value": "Mira", "new": False, "written": False,
+         "model": None},
     ]
     checked = client.post("/api/prepare/check").json()
     assert set(checked) == {"requests", "pause", "enabled", "checked"}

@@ -63,7 +63,8 @@ RULES:
   - Prioritise Skills reordering and adding one crucial skill the candidate can back up
   - For matches: suggest "Skills: reorder to put X first" or "Profile: emphasise X"
   - For gaps where the skill is crucial to the role AND the candidate has *related* experience: suggest "Skills: add X"
-  - For gaps with no related experience: suggest "Profile: add motivation to learn X" (never fabricate)
+  - For gaps with no related experience: suggest nothing. A CV never states a gap or a wish
+    to learn something; the letter does that (never fabricate)
   - NEVER suggest modifying Experience bullets — experience must stay intact
 
 ## Return JSON:
@@ -113,8 +114,8 @@ WHAT YOU MAY CHANGE (in priority order):
    to the job description is missing from the CV, you MAY add that ONE skill — but ONLY
    if the candidate's experience demonstrates they have used it. Do NOT add a skill just
    to fill gaps.
-2. Profile/Summary paragraph: small rephrasing to highlight matching strengths, or add
-   a brief motivation phrase for a missing requirement (e.g. "motivated to develop [skill]").
+2. Profile/Summary paragraph: small rephrasing to highlight matching strengths, with the
+   words and facts the CV already holds.
 
 WHAT YOU MUST LEAVE INTACT:
 - Experience section: do NOT modify any experience bullets, job titles, or descriptions.
@@ -122,6 +123,9 @@ WHAT YOU MUST LEAVE INTACT:
 
 WHAT YOU MUST NEVER DO:
 - Invent skills, certifications, experiences, or metrics not supported by the CV
+- State a gap, a wish or a motivation to learn something ("motivated to develop X"): a CV
+  says what the candidate has done. A missing requirement is left out of the CV.
+- Take a word from the job posting in its language when the CV is in another language
 - Add new bullet points or new rows
 - Introduce new LaTeX commands (\\textbf, \\textit, etc.) not already in that text
 - Change more than 3 things total
@@ -187,8 +191,8 @@ YOUR TASK: Produce at most 3 small replacements that address the critical gaps l
 WHAT YOU MAY CHANGE (in priority order):
 1. Skills row: REORDER items to put job-relevant skills first. If a gap skill is crucial \
    AND the candidate's experience demonstrates related work, you MAY add that ONE skill.
-2. Profile/Summary paragraph: small rephrasing to highlight matching strengths or add \
-   a brief motivation phrase for a missing requirement.
+2. Profile/Summary paragraph: small rephrasing to highlight matching strengths, with the \
+   words and facts the CV already holds.
 
 WHAT YOU MUST LEAVE INTACT:
 - Experience section bullets, job titles, descriptions
@@ -196,6 +200,7 @@ WHAT YOU MUST LEAVE INTACT:
 
 WHAT YOU MUST NEVER DO:
 - Invent skills or experiences not supported by the CV
+- State a gap, a wish or a motivation to learn something: a CV says what the candidate has done
 - Add new bullet points or rows
 - Introduce new LaTeX commands not already present
 - Change more than 3 things

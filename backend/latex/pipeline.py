@@ -27,6 +27,7 @@ class TailoredCV:
     pdf_path: Path
     diff: list["DiffEntry"]
     cv_tailored: bool = True  # False when LLM editing failed and base CV was used
+    note: str = ""  # why the CV is the base CV unchanged, when it is
 
 
 @dataclass
@@ -107,6 +108,7 @@ class CVPipeline:
 
         diff: list[DiffEntry] = []
         cv_tailored = False
+        note = "no writing model is set up" if self._cv_modifier is None else ""
 
         # 2-4. Analyze + modify
         if self._cv_modifier is not None and self._cv_applicator is not None:
@@ -141,9 +143,14 @@ class CVPipeline:
                     modifier_output = None
 
                 if modifier_output is not None:
-                    cv_tex, applied = self._cv_applicator.apply(
-                        cv_tex, modifier_output.replacements
-                    )
+                    if getattr(self._cv_applicator, "strict", False):
+                        cv_tex, applied = self._cv_applicator.apply(
+                            cv_tex, modifier_output.replacements, known=additional_context
+                        )
+                    else:
+                        cv_tex, applied = self._cv_applicator.apply(
+                            cv_tex, modifier_output.replacements
+                        )
                     diff = [
                         DiffEntry(
                             section=r.section,
@@ -154,11 +161,21 @@ class CVPipeline:
                         for r in applied
                     ]
                     cv_tailored = bool(diff)
+                    if not diff:
+                        refused = getattr(self._cv_applicator, "refused", None)
+                        note = (
+                            "; ".join(dict.fromkeys(refused)) if isinstance(refused, list)
+                            and refused else "the model proposed no usable edit"
+                        )
 
             except (LLMRateLimitError, LLMJSONError) as exc:
                 logger.warning("CV modifier LLM error (%s); using base CV unchanged.", exc)
                 cv_tex = dest_tex.read_text(encoding="utf-8")
                 diff = []
+                note = (
+                    "the writing model is over its limit" if isinstance(exc, LLMRateLimitError)
+                    else "the model's answer was not the JSON that was asked for"
+                )
             except Exception as exc:
                 logger.error(
                     "CV modifier unexpected failure (%s: %s); using base CV unchanged.",
@@ -166,6 +183,7 @@ class CVPipeline:
                 )
                 cv_tex = dest_tex.read_text(encoding="utf-8")
                 diff = []
+                note = f"the writing model failed ({type(exc).__name__})"
 
         base_tex = dest_tex.read_text(encoding="utf-8")
         dest_tex.write_text(cv_tex, encoding="utf-8")
@@ -177,6 +195,7 @@ class CVPipeline:
             logger.warning("Edited CV does not compile (%s); using base CV unchanged.", exc)
             dest_tex.write_text(base_tex, encoding="utf-8")
             diff, cv_tailored = [], False
+            note = "the edited CV did not compile"
             pdf_path = await self._compiler.compile(dest_tex, output_dir)
 
         return TailoredCV(
@@ -185,6 +204,7 @@ class CVPipeline:
             pdf_path=pdf_path,
             diff=diff,
             cv_tailored=cv_tailored,
+            note="" if cv_tailored else note or "the model proposed no usable edit",
         )
 
 

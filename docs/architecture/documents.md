@@ -57,13 +57,19 @@ The gate is code. The prompt rules are only instructions to the model.
 4. Text under an Experience, Education, Formation or Certifications heading, or between the `JOBPILOT:EXPERIENCE` markers, is never matched (`backend/latex/applicator.py#_protected`). A heading that mixes one of these with another word, such as Skills and Experience, is protected too.
 5. `backend/latex/escaping.py#fit_latex_edit` escapes new punctuation. It refuses an edit that adds a command the original text does not have, changes environments or comments, changes structural control symbols, or unbalances braces or table cells.
 
-A refused edit is skipped and logged. The others still apply. The answer schema accepts only the section labels Profile, Skills and Additional Information (`backend/llm/validators.py#CVReplacement`). The gate does not check that the matched text is in the labelled section, and it checks no facts.
+6. An edit that states a gap or a wish to learn ("motivated to develop X") is refused (`backend/latex/edit_checks.py#gap_statement`). A CV says what its owner has done; the gap is for the letter. The prompts no longer ask for such a phrase.
+7. An edit in another language than the CV is refused (`backend/latex/edit_checks.py#other_language`). The modifier is told the CV's language (`backend/llm/cv_modifier.py#language_rule`).
+8. Only for a CV that is attached without the owner reading it (`strict`, used by the prepare queue): an edit that adds a word, a short name or a number that the CV does not hold is refused (`backend/latex/edit_checks.py#new_terms`). Words are compared with the text that the CV shows and with the owner's additional context; the preamble and comments do not count. A number or a level such as "C1" must stand in the text that the edit replaces, or beside the same word elsewhere in the CV ("ISO 17025"). Such an edit can reorder, select and rephrase what the CV says. It cannot add a skill from the posting, and "4 years" cannot become "11 years".
 
-When the edited CV does not compile, the pipeline compiles the unchanged CV instead (`backend/latex/pipeline.py#CVPipeline.generate_tailored_cv`).
+A refused edit is skipped and logged by its length, never by its text, and its reason is kept (`refused` on `backend/latex/applicator.py#CVApplicator`). The others still apply. The answer schema names the section labels Profile, Skills and Additional Information; a heading of the CV itself, such as "Technical Skills", is mapped to one of them instead of rejecting the whole answer (`backend/llm/validators.py#CVReplacement.known_section`). The gate does not check that the matched text is in the labelled section.
+
+When the edited CV does not compile, the pipeline compiles the unchanged CV instead (`backend/latex/pipeline.py#CVPipeline.generate_tailored_cv`). Whenever the result is the base CV unchanged, `note` of `backend/latex/pipeline.py#TailoredCV` says why: the model's answer was not valid, every edit was refused (with the reasons), or the edited CV did not compile.
+
+The analysis reads up to 8,000 characters of the posting and 12,000 of the CV (`backend/llm/job_analyzer.py#DESCRIPTION_CHARS`); before, it read 2,000 and 3,000. A local model is sent the answer's JSON schema as the answer format, with a plain JSON object as the fallback for a server that refuses it (`backend/llm/providers/openai_compat.py#OpenAICompatClient.generate_json`).
 
 ### The cover letter
 
-`backend/latex/pipeline.py#LetterPipeline.generate_tailored_letter` copies the letter template and reads the paragraph between the `LETTER:PARA` comment markers (`backend/latex/parser.py#LaTeXParser.extract_sections`). `backend/llm/cv_editor.py#CVEditor.edit_letter` rewrites it from the title, company and the first 500 characters of the description. An edit that does not pass `backend/latex/escaping.py#fit_latex_edit` keeps the original paragraph. `backend/latex/injector.py#LaTeXInjector.inject_letter_edit` then writes the paragraph and replaces the `{company_name}` placeholder, also when the model fails. The name written is the one the model returns, else the job's company.
+`backend/latex/pipeline.py#LetterPipeline.generate_tailored_letter` copies the letter template and reads the paragraph between the `LETTER:PARA` comment markers (`backend/latex/parser.py#LaTeXParser.extract_sections`). `backend/llm/cv_editor.py#CVEditor.edit_letter` rewrites it from the title, company and up to 6,000 characters of the description (`backend/llm/cv_editor.py#CVEditor`). An edit that does not pass `backend/latex/escaping.py#fit_latex_edit` keeps the original paragraph. `backend/latex/injector.py#LaTeXInjector.inject_letter_edit` then writes the paragraph and replaces the `{company_name}` placeholder, also when the model fails. The name written is the one the model returns, else the job's company.
 
 The route `backend/api/documents.py#regenerate_letter` runs this inside the request and adds a new version. The "Write cover letter" button of a job page calls it, also for a first letter.
 
@@ -73,12 +79,26 @@ A regeneration is a row in a small job table, so it survives a restart. The row 
 
 1. `backend/api/documents.py#regenerate_documents` calls `backend/latex/regeneration.py#request_cv_regeneration`, which saves a `DocumentOperation` before the answer. An active operation for the match is returned again. Without `force`, an unchanged and still valid result is reused.
 2. `backend/latex/regeneration.py#schedule` runs it on a task with its own database session.
-3. `backend/latex/regeneration.py#run_operation` claims the row, runs the CV pipeline into a folder of its own, and adds the document and the success state in one commit.
+3. `backend/latex/regeneration.py#run_operation` claims the row, runs the CV pipeline into a folder of its own, and adds the document and the success state in one commit. When the PDF is the base CV unchanged, the operation succeeds and its `error` field says "not adapted:" with the reason.
 4. After a restart, `backend/latex/regeneration.py#resume_pending` puts running rows back to queued and runs them.
+
+### The CV of a prepared form
+
+Before the prepare queue fills a form, `backend/applier/tailor.py#choose_cv` decides which CV goes along:
+
+1. With "Adapt the CV to each job" off (`cv_tailoring_enabled` of the search settings, on by default), the base CV.
+2. When the match already has a valid adapted CV, that one, but only when every stored edit passes the strict gate against today's base CV and the page count is that of the base CV (`backend/applier/tailor.py#_passes_strict`). A CV that a batch made passed the lighter gate, so it is checked again here.
+3. Otherwise it runs `backend/latex/pipeline.py#CVPipeline.generate_tailored_cv` with a strict gate. With a form model the edits are written by the same models as the form, in the same order: the local model first, then Claude (`backend/llm/chain.py#WritingChain`, with a token limit and low reasoning for the local model). Without a form model, the app's writing model writes them.
+4. The adapted CV is stored as a new `TailoredDocument` and attached only when at least one edit passed the gate, the PDF compiled and is valid, and it has as many pages as the base CV.
+5. In every other case the base CV is attached.
+
+The request says which one in `cv_note`: "adapted CV attached: 2 edits by <model>", or "base CV attached:" with the reason (switched off, the model failed, every edit was refused and why, another page count). The queue then passes that choice to `_select_documents` as an explicit one, with the newest valid letter. A failure in any step means the base CV; it never stops the form.
+
+Measured with a local 30B model on an invented one-page CV: 9 seconds for the analysis and the edits, two edits, none refused.
 
 ### Which file is uploaded
 
-`backend/api/applications.py#_select_documents` picks the files of an application. With an explicit choice it takes exactly that choice. In that case a cover letter is attached only when it is named too. Without a choice it takes the newest valid CV and letter, and the base CV when no tailored CV is valid. The prepare queue and autopilot give no choice (`backend/applier/prepare.py#_fill`). Each tailored file passes `backend/latex/artifacts.py#validate_document`: same match, same type, a PDF that opens with at least one page, and the recorded SHA-256 hash. The base CV is compiled once per source content (`backend/latex/artifacts.py#ensure_base_cv_pdf`). The upload uses a read-only copy made for that attempt (`backend/latex/artifacts.py#pin_for_attempt`).
+`backend/api/applications.py#_select_documents` picks the files of an application. With an explicit choice it takes exactly that choice. In that case a cover letter is attached only when it is named too. Without a choice it takes the newest valid CV and letter, and the base CV when no tailored CV is valid. The prepare queue names its choice (see above); when no base CV is known it gives none. Each tailored file passes `backend/latex/artifacts.py#validate_document`: same match, same type, a PDF that opens with at least one page, and the recorded SHA-256 hash. The base CV is compiled once per source content (`backend/latex/artifacts.py#ensure_base_cv_pdf`). The upload uses a read-only copy made for that attempt (`backend/latex/artifacts.py#pin_for_attempt`). The copy of the CV is named `CV_<First>_<Last>.pdf` from the owner's name in ASCII letters (`backend/latex/artifacts.py#cv_file_name`), because the site shows the file name to the employer; without a usable name it keeps the name of its source. The CV and the letter of one attempt are in one folder, `data/attempts/<attempt>/`, which also holds the trace of the form.
 
 ### Upload of a base CV
 
@@ -112,6 +132,11 @@ All paths are under the data folder. The database keeps the paths, not the files
 - Only visible text changes. `backend/latex/applicator.py#_locate`; `tests/test_cv_applicator.py#test_only_visible_body_match_changes`.
 - A changed or missing file is never uploaded. `backend/latex/artifacts.py#validate_document`; `tests/test_document_selection.py#test_modified_or_removed_artifact_fails_before_submission`.
 - LaTeX source is never uploaded as a PDF. `backend/api/applications.py#_select_documents`; `tests/test_document_selection.py#test_legacy_request_never_passes_tex_source_as_pdf`.
+- An edit never states a gap or a wish to learn, and is never in another language than the CV. `backend/latex/applicator.py#CVApplicator.apply`; `tests/test_form_writing.py#test_an_edit_never_states_a_gap_or_a_wish_to_learn`, `tests/test_form_writing.py#test_an_edit_in_another_language_is_refused`.
+- A CV that nobody reads before it is attached gets no word or number that the CV does not hold. `backend/latex/edit_checks.py#new_terms`; `tests/test_form_writing.py#test_a_strict_applicator_refuses_what_the_cv_does_not_hold`.
+- An adapted CV with another page count is not attached. `backend/applier/tailor.py#choose_cv`; `tests/test_tailor.py#test_an_adapted_cv_with_another_page_count_is_not_attached`.
+- A refused edit means the base CV and its reason on the request. `tests/test_tailor.py#test_a_refused_edit_means_the_base_cv_and_its_reason`.
+- A regeneration that changed nothing says "not adapted". `backend/latex/regeneration.py#run_operation`; `tests/test_tailor.py#test_regeneration_says_when_the_cv_was_not_adapted`.
 - A failed regeneration keeps the previous version. `backend/latex/regeneration.py#run_operation`; `tests/test_document_regeneration.py#test_failed_regeneration_keeps_the_previous_pdf`.
 - One active regeneration per match. `backend/models/operation.py#DocumentOperation`; `tests/test_document_regeneration.py#test_duplicate_request_returns_the_active_operation`.
 
@@ -127,15 +152,19 @@ The tailoring switch, the base CV path and the base letter path are stored in th
 
 ## Tests
 
-`tests/test_latex_pipeline.py`, `tests/test_latex_parser.py`, `tests/test_latex_escaping.py`, `tests/test_cv_applicator.py`, `tests/test_cv_modifier.py`, `tests/test_job_analyzer.py`, `tests/test_job_context.py`, `tests/test_letter_injection.py`, `tests/test_document_selection.py`, `tests/test_document_regeneration.py`, `tests/test_documents_letter_regenerate.py`, `tests/test_compile_test_endpoint.py`, `tests/test_settings_cv_upload.py`, `tests/test_template_support_files.py`.
+`tests/test_latex_pipeline.py`, `tests/test_latex_parser.py`, `tests/test_latex_escaping.py`, `tests/test_cv_applicator.py`, `tests/test_cv_modifier.py`, `tests/test_job_analyzer.py`, `tests/test_job_context.py`, `tests/test_letter_injection.py`, `tests/test_document_selection.py`, `tests/test_document_regeneration.py`, `tests/test_documents_letter_regenerate.py`, `tests/test_compile_test_endpoint.py`, `tests/test_settings_cv_upload.py`, `tests/test_template_support_files.py`, `tests/test_form_writing.py`, `tests/test_tailor.py`.
 
 Models are faked. Several pipeline tests skip when Tectonic is not installed, and one applicator test also needs pdftotext.
 
 ## Known limits
 
+- The checks on an edit look at words, not at meaning (`backend/latex/edit_checks.py`). The gap check knows a list of wordings in English, French, German and Spanish. The language check needs a few common words to tell a language, so a single foreign word in a list of skills passes unless it has an accented letter in an English CV. The strict check compares word beginnings with the CV: a false claim made only of the CV's own words ("head of laboratory" when both words stand under Experience) passes, and a harmless new word is refused.
+- The strict check applies only to the prepare queue. A batch and a regeneration can still add one skill that the model judges backed by the experience; their result has a diff that the owner can read.
+- The page count compares the adapted PDF with the compiled base CV. It does not look at what moved inside a page.
 - The gate does not check whether new text is true. It knows a protected section by its heading only (`section`, `cvsection`, `rSection`); text under a custom heading command is not protected.
 - Regeneration reuses a result without looking at the profile: a change of the additional context needs `force` (`backend/latex/regeneration.py#_input_version`).
 - Regeneration does not use the stored fit assessment and does not read the tailoring switch.
+- An earlier adapted CV is checked again from its stored diff. What the diff does not hold (a change that an older version made without recording it) is not seen.
 - The only code found that creates a letter is the regeneration route. The Letters page offers it for matches that already have a letter.
 - A letter has no review diff and no durable operation.
 - Pinned upload copies are never deleted.

@@ -70,6 +70,16 @@ The mode (off, automatic, local only, Claude only), your server's address and th
 
 `APPLY_MIN_GAP_SECONDS` was removed; the two gap settings replace it.
 
+Stored in the database, set in Settings, not in the environment:
+
+| Where in Settings | Stored as | Default | Effect |
+|---|---|---|---|
+| Search, "Adapt the CV to each job" | `search_settings.cv_tailoring_enabled` | on | Before a form is filled, JobPilot adapts the CV to the job and attaches it when every check passed; otherwise it attaches the base CV and the request says why. Off: always the base CV. See [Documents](architecture/documents.md#the-cv-of-a-prepared-form) |
+| Profile, "How written texts refer to you" | `user_profile.text_voice` | avoid gendered forms | `feminine`, `masculine` or `neutral`, for every text JobPilot writes into a form |
+| Profile, "Write in the posting's language even below B2" | `user_profile.write_below_b2` | off | Off: below B2 in the posting's language, a text is written in English when your level there is B2 or higher, else in the language of your CV, and kept simple. Your levels are read from the stored answer "Languages and levels" and from your CV. See [Written texts](architecture/form-driver.md#written-texts) |
+
+A local form model writes texts and CV edits with a token limit and low reasoning effort (`chat_template_kwargs.reasoning_effort=low`). These are sent only to the server of the form model, never to a hosted provider. `LLM_DISABLE_THINKING` stays a separate switch for the generation model.
+
 ### Sites in your own session
 
 | Env var | Default | Effect |

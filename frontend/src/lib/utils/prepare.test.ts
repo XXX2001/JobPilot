@@ -16,7 +16,8 @@ import {
 	newAnswers,
 	reasonText,
 	refreshDelay,
-	shortlist
+	shortlist,
+	traceLine
 } from './prepare';
 
 function request(over: Partial<PrepareRequest> = {}): PrepareRequest {
@@ -167,6 +168,20 @@ describe('shortlist', () => {
 		];
 		expect(ids(shortlist(twins, { skipsMayHide: false, taken: new Set() }).apply)).toEqual([2]);
 		expect(ids(shortlist(twins, { skipsMayHide: false, taken: new Set([7]) }).apply)).toEqual([]);
+	});
+});
+
+describe('traceLine', () => {
+	it('says what a step did, without any value', () => {
+		expect(
+			traceLine({ n: 2, t: '', kind: 'fill', target: 'First name *', result: 'ok', value_len: 4, model: 'local', model_s: 3.35, prompt_tokens: 800, answer_tokens: 40, pace_s: 1.2, page_changed: true })
+		).toBe('Typed into First name * (4 characters; local 3.4 s, 800+40 tokens; paused 1.2 s)');
+		expect(traceLine({ n: 3, t: '', kind: 'scroll', target: 'Scroll up', result: 'ok', page_changed: false })).toBe(
+			'Scrolled Scroll up (the page did not change)'
+		);
+		expect(traceLine({ n: 9, t: '', kind: 'stop', target: '', result: 'no progress: 4 steps changed neither the page nor the form' })).toBe(
+			'Stopped: no progress: 4 steps changed neither the page nor the form'
+		);
 	});
 });
 

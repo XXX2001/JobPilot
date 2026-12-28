@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import logging
+import re
 from typing import Any, Type, TypeVar
 
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
@@ -74,13 +75,34 @@ def _form_error(error: Exception, timeout: float) -> Exception:
     return LLMCallFailed(type(error).__name__)
 
 
+def _usage(response) -> tuple[int | None, int | None] | None:
+    """Prompt and answer tokens as the server counted them, when it says so."""
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return None
+    return getattr(usage, "prompt_tokens", None), getattr(usage, "completion_tokens", None)
+
+
+# How a server says that it does not take a JSON schema as the answer format.
+_REFUSES_FORMAT = re.compile(r"\b4(?:00|04|22)\b|response_format|json_schema", re.I)
+#: A local reasoning model thinks at length before a short text unless it is told not to.
+LOW_REASONING = {"chat_template_kwargs": {"reasoning_effort": "low"}}
+
+
 class OpenAICompatClient:
     """Generation adapter for any OpenAI-compatible endpoint (OpenAI, DeepSeek, local)."""
+
+    #: ``generate_text`` and ``generate_json`` take ``max_tokens`` and ``low_reasoning``.
+    bounded = True
 
     def __init__(self, api_key: str | None = None, model: str | None = None,
                  base_url: str | None = None) -> None:
         self._model = model or settings.LLM_MODEL or _DEFAULT_MODEL
         self._base_url = base_url or settings.LLM_BASE_URL or None
+        #: (prompt tokens, answer tokens) of the last answer, or None.
+        self.last_usage: tuple[int | None, int | None] | None = None
+        # False once the server has refused a JSON schema as the answer format.
+        self._schema_format = True
         self._client = AsyncOpenAI(
             api_key=api_key or _resolve_key() or "not-needed",
             base_url=self._base_url,
@@ -111,10 +133,11 @@ class OpenAICompatClient:
                         response_format={"type": "json_schema", "json_schema": {
                             "name": "answer", "strict": True, "schema": schema,
                         }},
-                        extra_body={"chat_template_kwargs": {"reasoning_effort": "low"}},
+                        extra_body=LOW_REASONING,
                     )
             except Exception as exc:
                 raise _form_error(exc, timeout) from None
+        self.last_usage = _usage(response)
         choice = response.choices[0] if response.choices else None
         if choice is None or choice.message is None:
             raise LLMJSONError("Missing model answer")
@@ -141,33 +164,73 @@ class OpenAICompatClient:
         self, prompt: str, *,
         response_mime_type: str | None = None,
         response_schema: dict | None = None,
+        max_tokens: int | None = None,
+        low_reasoning: bool = False,
     ) -> str:
+        """Text for *prompt*.
+
+        *response_schema* asks the server to hold the answer to that JSON schema.
+        *max_tokens* bounds the answer and *low_reasoning* asks a local reasoning model for a
+        short chain of thought: without them such a model spends most of its time and tokens on
+        reasoning that nobody reads. Only the caller knows that the server is such a model, so
+        neither is sent unless asked for.
+        """
         kwargs: dict = {
             "model": self._model,
             "messages": [{"role": "user", "content": prompt}],
         }
-        if response_mime_type == "application/json":
+        if response_schema is not None:
+            kwargs["response_format"] = {"type": "json_schema", "json_schema": {
+                "name": "answer", "schema": response_schema,
+            }}
+        elif response_mime_type == "application/json":
             kwargs["response_format"] = {"type": "json_object"}
-        if settings.LLM_DISABLE_THINKING:
+        if max_tokens is not None:
+            kwargs["max_tokens"] = max_tokens
+        if low_reasoning:
+            kwargs["extra_body"] = LOW_REASONING
+        elif settings.LLM_DISABLE_THINKING:
             # Ask reasoning-capable servers (Qwen3/DeepSeek via llama.cpp/vLLM/
             # Ollama) to skip the chain-of-thought. Ignored by servers that
             # don't recognise the flag.
             kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
         try:
             resp = await self._client.chat.completions.create(**kwargs)
+            self.last_usage = _usage(resp)
             return resp.choices[0].message.content or ""
         except Exception as e:  # noqa: BLE001
             raise _wrap_error(
                 e, base_url=getattr(self, "_base_url", None), kind="generation"
             ) from e
 
-    async def generate_json(self, prompt: str, schema: Type[T]) -> T:
-        text = await self.generate_text(prompt, response_mime_type="application/json")
+    async def generate_json(
+        self, prompt: str, schema: Type[T], *,
+        max_tokens: int | None = None, low_reasoning: bool = False,
+    ) -> T:
+        """An answer that fits *schema*.
+
+        The schema itself is sent as the answer format, so that a server which holds answers to
+        a schema cannot return a value outside an allowed list. A server that refuses that
+        format is asked for a plain JSON object instead, and is not asked for a schema again.
+        """
+        limits: dict = {"max_tokens": max_tokens, "low_reasoning": low_reasoning}
+        text = ""
         try:
+            if self._schema_format:
+                try:
+                    text = await self.generate_text(
+                        prompt, response_schema=schema.model_json_schema(), **limits)
+                except LLMCallFailed as refused:
+                    if not _REFUSES_FORMAT.search(str(refused)):
+                        raise
+                    self._schema_format = False
+            if not self._schema_format:
+                text = await self.generate_text(
+                    prompt, response_mime_type="application/json", **limits)
             return schema.model_validate(parse_json_response(text))
         except Exception as first:  # noqa: BLE001
             try:
-                text2 = await self.generate_text(prompt)
+                text2 = await self.generate_text(prompt, **limits)
                 return schema.model_validate(parse_json_response(text2))
             except Exception as retry:  # noqa: BLE001
                 raise LLMJSONError(

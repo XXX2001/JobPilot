@@ -115,6 +115,10 @@ class ProfileOut(BaseModel):
     base_cv_path: Optional[str]
     base_letter_path: Optional[str]
     additional_info: Optional[dict]
+    #: How written texts refer to the owner; empty means "neutral": no gendered form.
+    text_voice: Optional[Literal["neutral", "feminine", "masculine"]] = None
+    #: Write in the language of the posting also when the owner's level in it is below B2.
+    write_below_b2: Optional[bool] = None
     created_at: datetime
     updated_at: datetime
 
@@ -130,6 +134,8 @@ class ProfileUpdate(BaseModel):
     base_cv_path: Optional[str] = None
     base_letter_path: Optional[str] = None
     additional_info: Optional[dict] = None
+    text_voice: Optional[Literal["neutral", "feminine", "masculine"]] = None
+    write_below_b2: Optional[bool] = None
 
 
 class SearchSettingsOut(BaseModel):

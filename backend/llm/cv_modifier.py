@@ -37,6 +37,19 @@ def _strip_preamble(cv_tex: str) -> str:
     return cv_tex
 
 
+def language_rule(cv_tex: str) -> str:
+    """One line that names the CV's language, when its common words tell it."""
+    from backend.latex.edit_checks import plain_text
+    from backend.llm import language
+
+    found = language.detect(plain_text(_strip_preamble(cv_tex)))
+    if found is None:
+        return ""
+    # It goes with the applicant's context: the fixed part of the prompt stays the same.
+    return (f"\nLanguage of the CV: {language.NAMES[found]}. Every replacement_text is in "
+            f"{language.NAMES[found]}, also when the job posting is in another language.")
+
+
 class CVModifier:
     """Single LLM call: full CV text + JobContext → CVModifierOutput (≤3 replacements)."""
 
@@ -64,7 +77,7 @@ class CVModifier:
         prompt = CV_MODIFIER_SKILL.format(
             job_context_md=context_md,
             cv_tex=body,
-            additional_context=clean_additional,
+            additional_context=clean_additional + language_rule(cv_tex),
         )
         raw = await self._client.generate_json(prompt, CVModifierOutput)
         # Enforce ≤3 cap and confidence threshold at the class boundary
@@ -103,7 +116,7 @@ class CVModifier:
             cv_tex=body,
             additional_context=sanitize_for_prompt(
                 additional_context or "None provided.", 2000, "additional_context"
-            ),
+            ) + language_rule(cv_tex),
         )
 
         raw = await self._client.generate_json(prompt, CVModifierOutput)

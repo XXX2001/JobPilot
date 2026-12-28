@@ -75,7 +75,11 @@ One tick (`backend/applier/prepare.py#prepare_tick`, scheduled every `PREPARE_TI
 4. With autopilot on and inside the active hours, it may park one old tab (`backend/applier/prepare.py#_park`) and pick new jobs (`backend/applier/autopilot.py#pick`).
 5. `backend/applier/prepare.py#plan_next` names the request that may start, or the reason why none does.
 6. It checks what every form needs: a form driver that is set up and the JobPilot Chrome, and in `local` mode that the server offers the model (`backend/applier/prepare.py#_obstacle`). If one is missing, the requests keep their place.
-7. It claims the row and runs the form (`backend/applier/prepare.py#_fill`). The mode is `auto` and unattended when autopilot is on and the form model mode is not `off`. Otherwise it is `assisted`.
+7. It claims the row and runs the form (`backend/applier/prepare.py#_fill`). The mode is `auto` and unattended when autopilot is on and the form model mode is not `off`. Otherwise it is `assisted`. Before the form opens, `backend/applier/tailor.py#choose_cv` decides which CV goes along and writes it on the request (`cv_note`); see [Documents](documents.md#the-cv-of-a-prepared-form).
+
+One tick fills one whole form, so the scheduler skips every tick in between. Its warning about that ("maximum number of running instances reached") is dropped for this job only (`backend/applier/prepare.py#_BusyTick`).
+
+While a form is being filled, the driver writes each step to the attempt's trace and keeps `steps` and `seconds` of the request up to date (see [The trace](form-driver.md#the-trace)). `GET /api/prepare/{id}/trace` (`backend/api/prepare.py#trace`) returns the steps, and the request card lists them under "What it did". The card also shows the CV note and, beside each written text, the model that wrote it.
 8. When nothing can start for a reason other than pace, it may send the daily summary (`backend/applier/prepare.py#_daily_alert`): at most once a day, between 8 and 21 o'clock, counts only, and only when the newest waiting form is at least 10 minutes old and newer than the last summary. It needs `NTFY_URL`.
 
 Queueing is refused (`backend/applier/prepare.py#_enqueue`) for no usable link, a site JobPilot does not open, a link that another active request already has, and a job or posting that already has an application. A job that is already in the queue keeps its request. A posting is compared by `backend/applier/prepare.py#posting_key`, which ignores tracking parts and a final `/apply`.
@@ -129,7 +133,7 @@ The buttons are `frontend/src/lib/components/SentButtons.svelte#confirm-submitte
 | Unattended forms | The queue may send, under the conditions below |
 | Active hours | Default 08:30 to 20:30. Each day starts 0 to 45 minutes late, drawn from the date (`backend/applier/autopilot.py#_day`) |
 | `accept_terms` | Ticks a required privacy notice or terms; sends forms that say that sending accepts them; lets a picked job create a site account |
-| `auto_pick` | Queues the jobs of "Apply first", best first, up to what the daily limit leaves (`backend/applier/autopilot.py#candidates`) |
+| `auto_pick` | Queues the jobs of "Apply first", best first, up to what the daily limit leaves (`backend/applier/autopilot.py#candidates`). It never picks from "Maybe". When it picks and nothing is left, `GET /api/autopilot` gives the counts (`backend/applier/autopilot.py#left_to_pick`) and the dashboard says so beside the autopilot state: "0 jobs in Apply first, N in Maybe" |
 | `send_written` | Sends texts that the form model wrote |
 | `site_profile` | Sends on LinkedIn, Indeed and Welcome to the Jungle, where the site's own profile goes along |
 | More waiting tabs, parking | See above |
@@ -241,6 +245,8 @@ A click that went through is written to the history (`backend/applier/autopilot.
 - A withdrawn option stops the click. Test: `tests/test_autopilot_send.py#test_a_permission_withdrawn_while_filling_stops_it`.
 - A changed page is not sent. Test: `tests/test_autopilot_send.py#test_a_page_that_changes_before_the_click_is_not_sent`.
 - No confirmation means no second send. Test: `tests/test_autopilot_send.py#test_no_confirmation_on_the_page_is_never_sent_again`.
+- A form that stopped for no progress is never sent by autopilot, also when it is ready (`backend/applier/harness/runner.py#_harness_apply`). Test: `tests/test_harness_finish.py#test_scrolling_up_and_down_stops_after_four_steps_and_goes_to_the_owner`.
+- The trace route reads only a folder that JobPilot named (`backend/api/prepare.py#trace`). Test: `tests/test_tailor.py#test_the_trace_route_reads_the_attempt_and_the_request_names_the_cv`.
 - A closed tab is not "Not sent" (`backend/applier/prepare.py#_confirmed`). Test: `tests/test_prepare.py#test_closed_tab_is_not_not_sent`.
 - A silent Chrome is not a closed tab (`backend/applier/prepare.py#_chrome_tab`). Test of what the queue does with that refusal: `tests/test_prepare.py#test_chrome_without_an_answer_is_not_a_closed_tab`.
 - The daily summary holds counts only. Test: `tests/test_autopilot.py#test_alerts_hold_counts_only`.
@@ -267,6 +273,7 @@ The options, the active hours and the pause are stored in `autopilot_settings`. 
 - `tests/test_autopilot.py`: permission, hours, picking, parking.
 - `tests/test_autopilot_send.py`: queue to click with local pages and a scripted model, no network.
 - `tests/test_autopilot_holds.py`, `tests/test_autopilot_answers.py`: what holds a form.
+- `tests/test_tailor.py`: the CV of a prepared form, the trace route, the counts for the dashboard.
 
 ## Known limits
 
@@ -278,6 +285,8 @@ The options, the active hours and the pause are stored in `autopilot_settings`. 
 - The handed-over page text is in memory; after a restart the queue cannot detect a confirmation in an old tab.
 - The queue's daily count and the engine's guard count different rows (`backend/applier/prepare.py#_used_today`, `backend/applier/daily_limit.py#DailyLimitGuard.used_today`). The queue can show the limit as reached while "Apply" still has slots.
 - `JOBPILOT_AUTO_SUBMIT_ENABLED` and autopilot are separate permissions; see [Apply engine](apply-engine.md).
+- The owner's label "want" on a job in "Maybe" does not make autopilot pick it: autopilot takes jobs from "Apply first" only. The dashboard says so; whether a label should move a job is the owner's decision (see `docs/work/form-finish-open-points.md`).
+- Attempt folders with their trace are never deleted.
 
 ## Related
 

@@ -218,8 +218,11 @@ async def note_accepted(request_id: int | None, accepted: list[str]) -> None:
 # ── Which jobs ────────────────────────────────────────────────────────────────
 
 
-async def _wanted(db) -> dict[int, int]:
-    """The matches in "Apply first" now, best first, each with its job."""
+async def _wanted(db, triage: str = "apply") -> dict[int, int]:
+    """The matches in "Apply first" now, best first, each with its job.
+
+    *triage* "maybe" gives the ones in "Maybe" the same way: autopilot never picks those.
+    """
     from backend.monitor.shortlist import criteria_hash
 
     search = (await db.scalars(select(SearchSettings).limit(1))).first()
@@ -233,7 +236,7 @@ async def _wanted(db) -> dict[int, int]:
         select(JobMatch.id, JobMatch.job_id)
         .join(Job, Job.id == JobMatch.job_id)
         .where(
-            JobMatch.triage == "apply", JobMatch.criteria_hash == digest,
+            JobMatch.triage == triage, JobMatch.criteria_hash == digest,
             JobMatch.job_id.not_in(unwanted),
             func.coalesce(Job.apply_url, Job.url, "") != "",
         )
@@ -242,18 +245,30 @@ async def _wanted(db) -> dict[int, int]:
     return {match_id: job_id for match_id, job_id in rows}
 
 
-async def candidates(db) -> list[int]:
-    """The best match of each wanted job that nobody has queued or applied to."""
+async def _untried(db, triage: str) -> dict[int, int]:
+    """Each job of that list which nobody has queued or applied to, with its best match."""
     tried = set(await db.scalars(select(JobMatch.job_id).where(or_(
         JobMatch.id.in_(select(PrepareRequest.job_match_id)),
         JobMatch.id.in_(select(Application.job_match_id)
                         .where(Application.job_match_id.is_not(None))),
     ))))
     best: dict[int, int] = {}
-    for match_id, job_id in (await _wanted(db)).items():
+    wanted = await _wanted(db) if triage == "apply" else await _wanted(db, triage)
+    for match_id, job_id in wanted.items():
         if job_id in tried:
             continue
         best.setdefault(job_id, match_id)
+    return best
+
+
+async def left_to_pick(db) -> tuple[int, int]:
+    """How many jobs are left in "Apply first" and in "Maybe", for the screen."""
+    return len(await _untried(db, "apply")), len(await _untried(db, "maybe"))
+
+
+async def candidates(db) -> list[int]:
+    """The best match of each wanted job that nobody has queued or applied to."""
+    best = await _untried(db, "apply")
     if not (paused := choices.paused_sites()):
         return list(best.values())
     # They take no room in the queue, so all of them would be queued while the owner is away.
@@ -291,6 +306,6 @@ async def pick(db, room: int) -> int:
 
 
 __all__ = [
-    "Autopilot", "CONFIRMATION", "OPTIONS", "before_click", "candidates", "load",
+    "Autopilot", "CONFIRMATION", "OPTIONS", "before_click", "candidates", "left_to_pick", "load",
     "may_press_send", "note_accepted", "note_pressed", "opens_at", "pick", "site_gap", "withdraw",
 ]

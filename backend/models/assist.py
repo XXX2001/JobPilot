@@ -132,6 +132,10 @@ class PrepareRequest(Base):
         JSON, nullable=False, default=list, server_default="[]"
     )
     target_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # The folder under data/attempts that holds what was attached and the trace of the steps.
+    attempt_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Which CV went along: the adapted one, or the base CV and why.
+    cv_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Queued by autopilot, not by the owner.
     auto_picked: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()

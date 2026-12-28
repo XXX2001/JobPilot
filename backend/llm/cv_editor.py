@@ -19,7 +19,8 @@ logger = logging.getLogger(__name__)
 class CVEditor:
     """High-level editor that orchestrates LLM prompts for CV tailoring."""
 
-    MAX_DESCRIPTION_CHARS = 500
+    # A whole posting of usual length: cut at 500, the letter never saw the requirements.
+    MAX_DESCRIPTION_CHARS = 6000
 
     def __init__(self, client: "LLMClient | None" = None) -> None:
         from backend.llm.factory import make_llm_client
@@ -54,7 +55,7 @@ class CVEditor:
             job_title=sanitize_for_prompt(job.title, 300, "title"),
             company=sanitize_for_prompt(job.company, 200, "company"),
             job_description_excerpt=sanitize_for_prompt(
-                self._excerpt(job.description), 500, "description"
+                self._excerpt(job.description), self.MAX_DESCRIPTION_CHARS + 1, "description"
             ),
             letter_content=letter_content,
         )

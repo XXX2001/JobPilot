@@ -575,6 +575,10 @@ class ApplicationEngine:
                     "Application may have been submitted to the remote site, "
                     "but recording it locally failed: "
                     f"{exc}. Check the job site before applying again."
+                    if possibly_submitted else
+                    # A form prepared for the owner, or a link opened for him: nothing was sent.
+                    "JobPilot sent nothing, and recording this attempt locally failed: "
+                    f"{exc}. You can try again."
                 )
                 return State.REMOTE_SUBMITTED_LOCAL_FAILED
 
@@ -615,16 +619,17 @@ class ApplicationEngine:
             """EH-03: record db_write_failed event (best-effort)."""
             # The normal db.commit() already failed, so we attempt a
             # new minimal write in a fresh implicit transaction.
+            # Manual mode reserves nothing: there is no application to hang the event on.
             try:
-                from backend.models.application import ApplicationEvent
+                if c.reserved_app_id is not None:
+                    from backend.models.application import ApplicationEvent
 
-                event = ApplicationEvent(
-                    application_id=c.reserved_app_id,
-                    event_type="db_write_failed",
-                    details=c.outcome_message,
-                )
-                c.db.add(event)
-                await c.db.commit()
+                    c.db.add(ApplicationEvent(
+                        application_id=c.reserved_app_id,
+                        event_type="db_write_failed",
+                        details=c.outcome_message,
+                    ))
+                    await c.db.commit()
             except Exception:
                 logger.exception(
                     "Could not persist db_write_failed event for job_match_id=%d",

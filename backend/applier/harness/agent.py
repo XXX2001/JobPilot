@@ -213,6 +213,12 @@ _READ_MORE = re.compile(
     r"\W*(?:(?:read|see|show|view|learn)\s+(?:more|less|all|details)|(?:en\s+)?(?:voir|lire|savoir|afficher)\s+"
     r"(?:plus|moins|la suite)|mehr\s+(?:anzeigen|lesen|erfahren)|weiterlesen)\W*", re.I
 )
+_UNFOLDS = re.compile(
+    r"\W*(?:(?:read|see|show)\s+more|(?:voir|lire|afficher)\s+(?:plus|la suite)|"
+    r"mehr\s+(?:anzeigen|lesen)|weiterlesen)\W*", re.I
+)
+MAX_UNFOLDS = 3
+_UNFOLD_WAIT_S = 0.3  # for a request that a script sends a moment after the press
 # Closing something accepts nothing; the other words above do.
 _CLOSE = re.compile(r"^(?:got it|close|dismiss|fermer|schließen)$", re.I)
 _APPLY = re.compile(r"\b(?:apply|postule[rz]?|bewerben|candidate[rz]?)\b", re.I)
@@ -407,6 +413,8 @@ class HarnessResult:
     left_unticked: list[str] = field(default_factory=list)
     step_words: list[str] = field(default_factory=list)  # what the pages say about sending
     unlisted: list[str] = field(default_factory=list)  # values that the page reader does not list
+    # Pictures of any step that are large enough for a sentence and have no words code can read.
+    pictures: list[str] = field(default_factory=list)
     # The page as the ready check found it, on and off the screen, and the typed values of
     # earlier steps.
     ready_markers: str = ""
@@ -582,6 +590,24 @@ def check_this_field(name):
     return f'the field "{name}" (the page interfered while JobPilot typed: check this field)'
 
 
+def _clip(text, limit=80):
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def typed_and_shown(typed, shown):
+    """What the owner reads beside the question of a field that the page changed."""
+    now = "the field is gone from the page" if shown is None else (
+        f'the page shows "{_clip(shown)}"' if shown else "the field is empty")
+    return f'JobPilot typed "{_clip(typed)}", {now}: check this field'
+
+
+def saved_question(entry):
+    """An open question as it is stored: the question the page asks, and why it is open."""
+    note = entry.get("note")
+    return f"{entry['question']} ({note})" if note else entry["question"]
+
+
 def human_pause(changed):
     """People do not act at a fixed pace; the pause also lets a new page finish loading."""
     median = 4 if changed else 1.4
@@ -738,6 +764,17 @@ async def _on_show(frame):
             return False
         frame = frame.parent_frame
     return True
+
+
+async def _left(frame, node, kind, value):
+    """What a field that JobPilot filled held when it left the page; None when nobody saw it."""
+    return await frame.evaluate("""([node,kind,value]) => {
+        const left=window.__jobpilotHarness?.left?.get(node);
+        if(!left || kind==='option') return null;
+        if(kind==='choice') return left.checked;
+        if(kind==='select') return left.selected===value;
+        return left.value;
+    }""", [node, kind, value])
 
 
 async def _shows(frame, node, kind, value):
@@ -984,6 +1021,12 @@ async def _check_ready(run):
                     else kind == 'choice' and a.get('role') in _CHOICE_ROLES
                     and value in _click_labels(a))]
             if not again:
+                # A script can change a value as its step leaves the page: what the field
+                # held when it went must still be what JobPilot gave.
+                left = await _left(frame, node, kind, value)
+                if left is not None and not (
+                        run.kept(value, left) if kind == 'fill' else left is True):
+                    _append_once(not_read_back, label)
                 continue
             states = [await _shows(frame, other, kind, value) for other in again]
             kept = any(run.kept(value, k) if kind == 'fill' else k is True for k in states)
@@ -1078,6 +1121,7 @@ class _Run:
     history: list = field(default_factory=list)
     excluded: set = field(default_factory=set)
     skipped_clicks: set = field(default_factory=set)
+    unfolded: set = field(default_factory=set)  # "Read more" pressed on a page without a form
     completion_scrolls: int = 0
     attached: set = field(default_factory=set)
     attached_names: dict = field(default_factory=dict)
@@ -1232,13 +1276,15 @@ class _Run:
     async def read_conditions(self):
         """Note what this step says about sending: at the end the step is gone."""
         try:
-            words, unlisted = await read_step(self.page)
+            read = await read_step(self.page)
         except PlaywrightError:
             return  # It is loading another page; the next look reads it.
-        for line in conditions(words):
+        for line in conditions(read.words):
             _append_once(self.result.step_words, line)
-        for name in unlisted:
+        for name in read.unlisted:
             _append_once(self.result.unlisted, name)
+        for name in read.pictures:
+            _append_once(self.result.pictures, name)
 
     def leave_offer(self, snap, action):
         """An optional box for news or a talent pool stays empty, and needs nobody."""
@@ -2468,11 +2514,19 @@ class _Run:
             and not _matches(action, SUBMIT_PATTERN) and _COOKIE_ACCEPT.search(label)):
             return None  # "Accept and continue" of a banner moves no form on.
         on_form = self.form_context(snap, decision)
+        identity = _identity(snap, action)
         if self.chain and self.account is None and not on_form and not action.get("submits") and (
             _READ_MORE.fullmatch(label)
         ):
-            return "skip"
-        identity = _identity(snap, action)
+            # It unfolds a part of the page, and the form may stand in that part. Each such
+            # control is pressed once, and a few of them at most: a posting has many.
+            # "Learn more" and "View all" lead to another page: only a button that unfolds.
+            if (not _UNFOLDS.fullmatch(label) or action.get("role") == "link"
+                    or action.get("opens_page") or identity in self.unfolded
+                    or len(self.unfolded) >= MAX_UNFOLDS):
+                return "skip"
+            self.unfolded.add(identity)
+            return None
         strict = _matches(action, _STRICT_SUBMIT) and (on_form or not self.opens_form(action))
         if on_form and not _advance_only(action):
             # Broad application verbs cannot hide behind an additional strict word
@@ -2641,8 +2695,21 @@ class _Run:
         value = (value or "").strip()[:1200]
         return value
 
-    async def check_field(self, snap, action, interrupted=None):
+    async def shown(self, snap, action):
+        """What a field holds now; None when it is gone."""
+        try:
+            return await snap["_frame_refs"][action["frame"]].evaluate(
+                "node => { const e=window.__jobpilotHarness?.nodes.get(node); "
+                "return e?.isConnected ? ('value' in e ? String(e.value) : e.innerText || '') "
+                ": null; }", action["node"])
+        except PlaywrightError:
+            return None
+
+    async def check_field(self, snap, action, interrupted=None, typed=None):
         """The page changed or stopped what JobPilot typed here: the owner looks at this field.
+
+        The open question keeps the question as the page asks it, with what was typed and
+        what the page shows: its name alone would not tell the owner why it waits for him.
 
         Nothing more is typed into it, the form is never reported ready, JobPilot does not
         press on from its step, and the other fields go on. The run stops when the page does
@@ -2661,6 +2728,9 @@ class _Run:
         self.excluded.add(identity)
         if self.chain:
             await self.leave_question(snap, action)
+            entry = self.questions.get(self.question_key(snap, action), (None, None, None))[2]
+            if entry is not None and typed is not None and "note" not in entry:
+                entry["note"] = typed_and_shown(typed, await self.shown(snap, action))
         else:
             _append_once(self.result.needs_you, action["label"])
         if name in self.result.interrupted:
@@ -2713,7 +2783,7 @@ class _Run:
                 try:
                     await act(self.page, snap, action, value)
                 except InputInterrupted as exc:
-                    return await self.check_field(snap, action, exc)
+                    return await self.check_field(snap, action, exc, typed=value)
                 executed = True
             if (typed := f"{action['frame']}:{action['node']}") in self.result.passed:
                 self.result.passed.remove(typed)
@@ -2734,7 +2804,7 @@ class _Run:
                     action["node"],
                 )
                 if not self.kept(value, accepted):
-                    return await self.check_field(snap, action)
+                    return await self.check_field(snap, action, typed=value)
                 await self.record_answer(snap, action, step, value)
             if source == "written":
                 _append_once(self.result.written, action["label"])
@@ -3080,6 +3150,14 @@ class _Run:
                         # Until a form appears, a press on a page without one may have sent
                         # something, whatever the button is called.
                         blind = self.account is None and not on_form and not cookies
+                        # "Read more" is the one press allowed there. It counts as harmless
+                        # only when the browser sent nothing at all while it was pressed.
+                        unfold = bool(self.chain) and blind and not doubted and (
+                            _identity(snap, action) in self.unfolded)
+                        requests = []
+
+                        def heard(request, requests=requests):
+                            requests.append(request)
                         # Preserve evidence for the runner's no-fallback-after-submit rule.
                         if action.get("submits") and not (self.chain and cookies) or (
                             self.chain and self.account is None and advancing
@@ -3129,9 +3207,16 @@ class _Run:
                         self.entered = None
                         if chosen or _answers(action) or _UPLOAD.search(action["full_label"]):
                             await self.note_input(snap, action)
+                        tabs = len(self.page.context.pages)
+                        if unfold:
+                            self.page.context.on("request", heard)
                         try:
                             await act(self.page, snap, action)
                             await self.drain_choosers()
+                            if unfold:
+                                await asyncio.sleep(_UNFOLD_WAIT_S)
+                                if not requests and len(self.page.context.pages) == tabs:
+                                    self.result.maybe_sent, self.press = False, None
                         except ChoiceRefused:
                             if self.chain:
                                 await self.ask_owner(snap, action)
@@ -3150,6 +3235,8 @@ class _Run:
                             raise
                         finally:
                             self.chooser_document = "cv"
+                            if unfold:
+                                self.page.context.remove_listener("request", heard)
                         if self.chain and _answers(action):
                             await self.record_answer(snap, action, step, _option_text(action))
                             chosen = _option_text(action)

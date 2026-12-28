@@ -95,28 +95,40 @@ class InputInterrupted(PlaywrightError):
     focus_taken = False  # Another control took the focus; it may stand in front of the field.
 
 
-async def enter_text(page, element, text, label=""):
+def _interrupted(label, focus_taken):
+    interrupted = InputInterrupted(
+        f"The page interfered while JobPilot filled the field \"{label}\". "
+        "Nothing more was typed: check this field")
+    interrupted.focus_taken = focus_taken
+    return interrupted
+
+
+async def enter_text(page, element, text, label="") -> bool:
     """Replace the text of the focused field, piece by piece, and stop at the first deviation.
 
     The last piece is checked like the others, so a text that goes in at once and a text that
     goes in letter by letter are judged alike. What the page does later is for the caller.
+
+    True when the whole text is in and the focus has left the field since: at once, that is
+    all that shows of something that took the focus in the middle of the text. A field that
+    passes the focus on by itself does the same, so the caller looks what stands in front.
     """
     done = ""
     for piece in pace.pieces(page, text):
         state = "focus" if not await _focused(element) else await element.evaluate(
             _INSERT, [done, piece, not done])
         if state == "full":
-            return  # Nothing is left to enter here; the caller compares what the field holds.
+            break  # Nothing is left to enter here; the caller compares what the field holds.
         if state != "ok":
             if not done and state in {"focus", "gone"}:
                 raise StalePage("Field changed before typing. Observe again.")
-            interrupted = InputInterrupted(
-                f"The page interfered while JobPilot filled the field \"{label}\". "
-                "Nothing more was typed: check this field")
-            interrupted.focus_taken = state == "focus"
-            raise interrupted
+            raise _interrupted(label, state == "focus")
         done += piece
         await pace.between_pieces(page, piece)
+    try:
+        return bool(done) and not await _focused(element)
+    except PlaywrightError:
+        return False  # The page went on to another document: there is no field to judge.
 
 
 async def kept_in_front(snap, action, wait=0.5) -> bool:
@@ -396,8 +408,12 @@ async def act(page, snap: dict, action: dict, text: str | None = None) -> bool |
                 await element.select_option(value=action["value"], timeout=1000)
             else:
                 await page.mouse.click(x, y, delay=pace.press_ms(page))
-                if kind == "fill":
-                    await enter_text(page, element, text, action.get("label", ""))
+                if kind == "fill" and await enter_text(
+                        page, element, text, action.get("label", "")) and await kept_in_front(
+                        snap, action):
+                    # Something took the focus and stands over the field: the owner's turn,
+                    # as when it comes in the middle of a text that goes in letter by letter.
+                    raise _interrupted(action.get("label", ""), True)
             await _settle(page, frame, action, old_url, old_frame_url)
             if kind == "click" and before["type"] in {"radio", "checkbox"}:
                 try:

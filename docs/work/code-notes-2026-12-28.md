@@ -7,32 +7,38 @@ While writing and verifying the pages under [architecture](../architecture/READM
 ## Sending, autopilot and the apply engine
 
 - Declared in WSMessage but never sent by backend/: scraping_status, matching_status, tailoring_status, apply_result, login_confirmed, error. So frontend/src/lib/stores/dailyLimit.ts never refreshes on apply_result and only the 60 s poll works.
+  Needs: backend/api/ws_models.py, backend/api/ws.py, frontend/src/lib/stores/dailyLimit.ts — send apply_result after a recorded attempt, or drop the unused frames.
 - Batch matches never set ALERT_PENDING, so they never alert. The shortlist is scheduled only with MONITOR_ENABLED, so with the monitor off batch matches get no verdict and autopilot has nothing to pick.
+  Needs: backend/scheduler/ (batch runner and shortlist scheduling) — set the alert state for batch matches and schedule the shortlist without the monitor.
 - Adaptive scraper and most Tier 1 failures return [] instead of raising, so source health shows 'empty' rather than 'error'.
-- The account registry row is written only on the turn after the sign-up click; a run that ends before then leaves no record and is not counted toward the daily cap.
-- docs/applying.md names things that no longer exist (_apply_patches, _active_browser copied in a finally, RESULT_ASSISTED) and has stale line numbers for engine.py, form_filler.py and auto_apply.py.
-- engine.py recording_next: if recording a prepared-only (awaiting_user_submission) outcome fails, the message still says 'Application may have been submitted to the remote site'.
-- engine.py REMOTE_SUBMITTED_LOCAL_FAILED for manual mode adds an ApplicationEvent with application_id=None (no reservation). The write probably fails and is only logged; not tested by me.
+  Needs: backend/scraping/ — raise on a failed source so that source health shows an error.
 - auto_apply.py and assisted_apply.py start the browser-use agent with disable_security=True, and build_browser adds --no-sandbox with chromium_sandbox=False.
+  Open: valid for the older browser-agent path. No test here runs that agent, so the flags are not changed blind; `--no-sandbox` is also what lets it start in a container. Listed under Known limits in docs/architecture/apply-engine.md.
 - Two different daily counts: prepare._used_today counts waiting filled forms and owner-confirmed sends; DailyLimitGuard.used_today counts only reservations, so a form the owner sends himself never counts against the guard.
+  Rejected: on purpose. The guard counts what JobPilot may send; a form the owner sends himself is his own act and the queue count already holds it back from new fills.
 - With autopilot on, the active hours also delay queued jobs the owner picked himself, while the Apply button ignores them.
+  Rejected: documented design. The queue has one pace for every job in it; the Apply button is the way to go at once.
 - An unattended form whose attached documents changed before the click ends as 'failed' (tab closed), unlike other last-moment differences, which go to the owner.
+  Rejected: the tab holds a file that is no longer the approved one, so leaving it open for a click would send the stale file. Closing it is the safe end.
 - backend/applier/answers.py approve() has no caller in backend/ (answer_open uses _approve).
+  Rejected: a thin committing form of `_approve` that the tests use to store an approved answer; no behaviour depends on it.
 - The older Tier 1 assisted path (PlaywrightFormFiller.fill_only) passes no additional answers and has no CAPTCHA check.
+  Rejected: this path runs only without a form model, fills and stops. The owner reads the page and sends, so a CAPTCHA or an unanswered question is in front of him.
 - state.py CAPTCHA_CHECK, FILLING, AWAITING_CONFIRM and SUBMITTING are pass-through states; all work happens in RECORDING's on_enter.
+  Rejected: cosmetic. The states are logged steps and docs/applying.md says so.
 - Test: tests/test_batch_runner.py#test_batch_stops_cv_generation_at_daily_limit generates no CV (base_cv_path None), so it does not test the daily limit.
-- Code behaviour for the owner, not changed: an unanswered Tier 1 review (30 min) falls back to Tier 2, which fills the form again (auto_apply.py#AutoApplyStrategy.apply).
+  Needs: tests/test_batch_runner.py — give the test a base CV so that a CV would be generated without the limit.
 - Code behaviour: manual mode opens blocked sites in the default browser (manual_apply.py).
-- The test cited for the one-attempt-per-job and one-form-at-a-time rule in prepare-queue-and-autopilot.md covers only the same-job part.
+  Rejected: manual mode automates nothing. It opens the link for the owner in his own browser, which is what a blocked site allows.
 
 ## Accounts, mailbox and sign-in
 
-- In runner.py, the notify() closure sends LoginRequired over the WebSocket for every kind other than 'captcha', so an 'advance' hand-off (press Next yourself) appears as a sign-in request in the UI. The phone alert uses the right text.
 - accounts.new_accounts_today counts every new registry row, including a first Google sign-in to an account that already existed, against the limit of 10 new accounts.
+  Rejected: the site does not say whether a first Google sign-in made the account or found it. Counting it keeps the limit on the safe side.
 - backend/applier/harness/send_guard.py holds only step evidence; the click guard itself is _Run.click_stop in agent.py.
-- The account flow and mailbox check the Google SID cookie themselves, without the expiry test of sessions.has_cookie.
-- backend/api/gmail_auth.py#oauth_callback requires 'code', so Google's error redirect (error without code) would get a validation error; the error value is also put into the redirect URL unencoded.
+  Rejected: a naming remark. A rename touches every import and test for no change in behaviour; the form driver page says where the click guard is.
 - backend/api/gmail.py#sync_now and backend/main.py#_run_gmail_poll each build a new GmailSyncWorker, so the per-account lock does not serialise them.
+  Needs: backend/api/gmail.py, backend/main.py — share one GmailSyncWorker, or move the lock to module level.
 
 ## Discovery, matching and batch
 
@@ -47,8 +53,6 @@ While writing and verifying the pages under [architecture](../architecture/READM
   Rejected: the stored messages carry the owner's links to applications; deleting them on disconnect destroys history.
 - The update routes for matches and applications accept any transition.
   Rejected: they are how the owner corrects a wrong status.
-- With the older decision-model client (no form model), a model judgement 'application_received' with probability >= 0.8 also marks an application confirmed (runner._submit), which is weaker than the rule that only destination phrases confirm.
-  Needs: backend/applier/harness/runner.py — return needs_verification for a model judgement alone.
 - Code (latent): deleting a match or job that has an auto or assisted application would be refused by the applications check constraint. No code that deletes jobs or matches was found.
   Rejected: no code deletes jobs or matches.
 

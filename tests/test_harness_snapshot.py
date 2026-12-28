@@ -937,6 +937,35 @@ async def test_match_option(options, value, expected):
     assert match_option(options, value) == expected
 
 
+@pytest.mark.parametrize("field", [
+    '<label class="required">Name<input></label>',
+    '<label>Name<input class="form-control required"></label>',
+    '<div class="form-group is-required"><label for=n>Name</label><input id=n></div>',
+    '<div class="field field--mandatory"><label for=n>Name</label><div><input id=n></div></div>',
+    '<div class="champ obligatoire"><label for=n>Name</label><input id=n></div>',
+    '<label class="Pflichtfeld" for=n>Name</label><input id=n>',
+])
+async def test_required_by_a_class_that_only_a_style_sheet_shows(page, field):
+    await page.set_content(
+        "<style>.required::after,.is-required label::after{content:'';border:2px solid red}"
+        f"</style><form>{field}<label>Nickname<input></label></form>")
+    fills = [a for a in (await observe(page))["actions"] if a["kind"] == "fill"]
+    assert [a["required"] for a in fills] == [True, False]
+
+
+@pytest.mark.parametrize("field", [
+    '<label class="not-required">Name<input></label>',
+    '<label class="optional required-note">Name<input></label>',
+    '<div class="required-fields"><label>Name<input></label><label>Other<input></label></div>',
+    '<form class="required"><label>Name<input></label><label>Other<input></label></form>',
+    '<label class="required">Name (optional)<input></label>',
+])
+async def test_a_class_that_does_not_mark_this_field_is_no_required_mark(page, field):
+    await page.set_content(field)
+    fills = [a for a in (await observe(page))["actions"] if a["kind"] == "fill"]
+    assert not any(a["required"] for a in fills)
+
+
 @pytest.mark.parametrize("star", ["*", '<span aria-hidden="true">*</span>',
                                   '<span class="star"></span>'])
 async def test_required_by_star(page, star):

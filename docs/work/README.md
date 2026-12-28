@@ -4,3 +4,4 @@ Open investigations and proposals. A page here does not describe shipped behavio
 
 - [Code notes from the documentation pass of 2026-12-28](code-notes-2026-12-28.md)
 - [Phone hand-over: open points](phone-handover-open-points.md)
+- [Open after the third safety round, 2026-12-28](safety-round3-open-2026-12-28.md)

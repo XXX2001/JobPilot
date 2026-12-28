@@ -6,6 +6,7 @@ feed is opened, only from the site or its application system. Gmail then marks i
 
 import asyncio
 import re
+import time
 import unicodedata
 from collections.abc import Collection
 from contextlib import suppress
@@ -169,15 +170,31 @@ def _application_verification_link(link: str) -> bool:
     return bool(_VERIFY_LINK.search(wording)) and _application_text(wording)
 
 
+def _systems(site_host: str, hosts: Collection[str] = ()) -> set[str]:
+    """The application systems that this application uses: of its site and the hosts it opened."""
+    return {_system(_registrable_domain(host)) for host in (site_host, *hosts) if host} - {""}
+
+
+def _of_application(domain: str, site_host: str, hosts: Collection[str] = ()) -> bool:
+    """Whether a registered domain is the application's own site or the system it uses.
+
+    Another known application system is a stranger here, like any other site.
+    """
+    return bool(domain) and (
+        domain == _registrable_domain(site_host) or _system(domain) in _systems(site_host, hosts))
+
+
 def pick_link(
-    links: list[str], site_host: str, sender_domain: str = "", named: Collection[str] = ()
+    links: list[str], site_host: str, sender_domain: str = "", named: Collection[str] = (),
+    hosts: Collection[str] = (),
 ) -> str | None:
     """Choose an HTTPS verification link, binding ATS links to their sender or tenant.
 
     ``named``: links whose text says that they verify, while their address may say nothing.
+    ``hosts``: the hosts this application opened; they tell which application system it uses.
     """
     site_domain = _registrable_domain(site_host)
-    sender_domain = _registrable_domain(sender_domain)
+    sender_system = _system(_registrable_domain(sender_domain))
     site_host = site_host.casefold().rstrip(".")
     for link in links:
         url = _http_url(link)
@@ -188,7 +205,10 @@ def pick_link(
         if not domain:
             continue
         if domain in ATS_MAIL_DOMAINS:
-            if domain != sender_domain and host != site_host:
+            # The system of this application, and sent by that system or to this very tenant.
+            # "myworkday.com" and "myworkdayjobs.com" are one system.
+            if not _of_application(domain, site_host, hosts) or (
+                    _system(domain) != sender_system and host != site_host):
                 continue
         elif domain != site_domain:
             continue
@@ -206,25 +226,38 @@ class LinkLeft(RuntimeError):
     """A verification link led away from the site; the text is the host it led to."""
 
 
-def _on_site(url: str, site_host: str) -> bool:
-    """Whether a page is on the site of the application or on a known application system."""
+def _on_site(url: str, site_host: str, hosts: Collection[str] = ()) -> bool:
+    """Whether a page is on the site of the application or on the application system it uses."""
     parsed = _http_url(url)
     if parsed is None or landed_on_blocked_site(url):
         return False
-    domain = _registrable_domain(parsed.hostname or "")
-    return bool(domain) and (
-        domain == _registrable_domain(site_host) or domain in ATS_MAIL_DOMAINS)
+    return _of_application(_registrable_domain(parsed.hostname or ""), site_host, hosts)
 
 
-async def follow_link(context: BrowserContext, link: str, site_host: str) -> None:
+_WINDOW_WAIT_S = 2.0  # for a window that the opened page opens to show where it leads
+
+
+async def follow_link(
+    context: BrowserContext, link: str, site_host: str, hosts: Collection[str] = ()
+) -> None:
     """Open a verification link in a tab of its own, and close that tab.
 
     The address of the link was checked; where it leads was not. Every page the tab asks
-    for, redirects included, must be on the site or a known application system: the first
-    one that is not is never requested, and LinkLeft tells the caller.
+    for, redirects included, must be on the site or on the application system that this
+    application uses: the first one that is not is never requested, and LinkLeft tells the
+    caller. A window that the page opens, or that such a window opens, is judged like a
+    redirect and closed in every case;
+    one that is elsewhere, or that shows no address, gives LinkLeft too.
     """
     page = await new_tab(context)
     left: list[str] = []
+    windows: list[Page] = []
+
+    def opened(window: Page) -> None:
+        windows.append(window)
+        window.on("popup", opened)  # A window can open a window of its own.
+
+    page.on("popup", opened)
     try:
         # As for the mailbox: Playwright routes see only the first request of a redirect chain.
         session = await context.new_cdp_session(page)
@@ -232,7 +265,7 @@ async def follow_link(context: BrowserContext, link: str, site_host: str) -> Non
 
         async def guard_navigation(event: dict[str, Any]) -> None:
             url = event["request"]["url"]
-            if event.get("frameId") == main_frame_id and not _on_site(url, site_host):
+            if event.get("frameId") == main_frame_id and not _on_site(url, site_host, hosts):
                 left.append(url)
                 method = "Fetch.failRequest"
                 params = {"requestId": event["requestId"], "errorReason": "Aborted"}
@@ -249,13 +282,43 @@ async def follow_link(context: BrowserContext, link: str, site_host: str) -> Non
         except PlaywrightError:
             if not left:
                 raise
-        if not left and not _on_site(page.url, site_host):
+        if not left and not _on_site(page.url, site_host, hosts):
             left.append(page.url)  # Where it ended, however it got there.
+        if not left:
+            # A page opens its window while it loads, or just after.
+            with suppress(PlaywrightError):
+                await page.wait_for_load_state("load", timeout=_WINDOW_WAIT_S * 1000)
+            await asyncio.sleep(0.2)
     finally:
         with suppress(PlaywrightError):
             await page.close()
+        for window in windows:  # The list grows while a window opens another one.
+            with suppress(PlaywrightError):
+                if window.url in {"", "about:blank"}:
+                    with suppress(PlaywrightError):
+                        await window.wait_for_url(
+                            lambda url: url not in {"", "about:blank"},
+                            wait_until="commit", timeout=_WINDOW_WAIT_S * 1000)
+                if not _on_site(window.url, site_host, hosts):
+                    left.append(window.url)
+                elif not left:
+                    # It may open a window of its own while it loads, or just after.
+                    with suppress(PlaywrightError):
+                        await window.wait_for_load_state("load", timeout=_WINDOW_WAIT_S * 1000)
+                    await asyncio.sleep(0.2)
+            with suppress(PlaywrightError):
+                await window.close()
     if left:
-        raise LinkLeft(urlsplit(left[0]).hostname or "another site")
+        raise LinkLeft(urlsplit(left[0]).hostname or "another window")
+
+
+async def google_session(context: BrowserContext) -> bool:
+    """Whether this Chrome holds a Google session cookie that has not run out."""
+    now = time.time()
+    return any(
+        cookie.get("name") == "SID" and cookie.get("value")
+        and not 0 <= cookie.get("expires", -1) <= now
+        for cookie in await context.cookies("https://mail.google.com"))
 
 
 def _gmail_url(link: str) -> bool:
@@ -309,8 +372,8 @@ def _system(domain: str) -> str:
     return _SAME_SYSTEM.get(name, name) if domain in ATS_MAIL_DOMAINS else ""
 
 
-def _in_summary(title: str, summary: str, site_host: str, sender_domain: str
-                ) -> Verification | None:
+def _in_summary(title: str, summary: str, site_host: str, sender_domain: str,
+                hosts: Collection[str] = ()) -> Verification | None:
     """The code or link that the feed shows. Gmail cuts a summary, so its end may be a part."""
     summary = summary.strip()
     if len(summary) >= _WHOLE_SUMMARY and not re.search(r"(?<![.…])[.!?]\s*$", summary):
@@ -319,15 +382,15 @@ def _in_summary(title: str, summary: str, site_host: str, sender_domain: str
         return Verification(code=code)
     links = [link.rstrip(".,;:!?)>\"'") for link in re.findall(r"https://\S+(?=\s)", summary)
              if "…" not in link and "..." not in link]
-    link = pick_link(links, site_host, sender_domain)
+    link = pick_link(links, site_host, sender_domain, hosts=hosts)
     return Verification(link=link) if link else None
 
 
-def _matching_messages(xml: str, since: datetime, site_host: str, company: str) -> list[_Message]:
+def _matching_messages(xml: str, since: datetime, site_host: str, company: str,
+                       hosts: Collection[str] = ()) -> list[_Message]:
     # Gmail gives whole seconds. Never a mail from before the sign-up: its code is another one.
     cutoff = _utc(since).replace(microsecond=0) - timedelta(seconds=1)
     feed = ElementTree.fromstring(xml)
-    site_domain = _registrable_domain(site_host)
     company_pattern = (
         re.compile(rf"(?<!\w){re.escape(company.strip())}(?!\w)", re.I) if company.strip() else None
     )
@@ -351,9 +414,9 @@ def _matching_messages(xml: str, since: datetime, site_host: str, company: str) 
         if _application_text(title + " " + summary):
             continue
         name = entry.findtext(f"{_ATOM}author/{_ATOM}name", "")
-        system, site_system = _system(sender_domain), _system(site_domain)
-        of_site = bool(site_domain) and site_domain == sender_domain or (
-            bool(system) and system == site_system)
+        # The site itself or the application system that this application uses. Any other
+        # sender, another application system included, is a stranger.
+        of_site = _of_application(sender_domain, site_host, hosts)
         named = bool(company_pattern
                      and (company_pattern.search(title) or company_pattern.search(name)))
         if not (of_site or named):
@@ -362,8 +425,8 @@ def _matching_messages(xml: str, since: datetime, site_host: str, company: str) 
         if message_id:
             matches.append(_Message(
                 message_id, received, sender_domain,
-                known=of_site or bool(system and not site_system), found=_in_summary(
-                    title, summary, site_host, sender_domain)))
+                known=of_site, found=_in_summary(
+                    title, summary, site_host, sender_domain, hosts)))
     return sorted(matches, key=lambda message: message.received, reverse=True)
 
 
@@ -473,6 +536,7 @@ async def _read_mail(
     candidates: dict[str, _Message],
     signed_out: asyncio.Event,
     account: int,
+    hosts: Collection[str] = (),
 ) -> Verification | None:
     for label in FEED_LABELS:
         try:
@@ -483,7 +547,8 @@ async def _read_mail(
             xml = await response.text()
             if not xml.strip():
                 continue
-            for message in _matching_messages(xml, since + _ahead(response), site_host, company):
+            for message in _matching_messages(
+                    xml, since + _ahead(response), site_host, company, hosts):
                 candidates[message.id] = replace(message, account=account)
         except (ElementTree.ParseError, PlaywrightError):
             continue
@@ -491,10 +556,11 @@ async def _read_mail(
     # Gmail removes opened messages from the unread feeds. Retain their IDs for this wait.
     for message in sorted(candidates.values(), key=lambda item: (item.known, item.received),
                           reverse=True):
+        if not message.known:
+            # A name alone, which any sender can write, opens no mail and gives no code or link.
+            continue
         if message.found:
             return message.found  # Nothing is opened, so the mail stays unread.
-        if not message.known:
-            continue  # A name alone, which any sender can write, opens no mail.
         try:
             response = await _gmail_goto(page, message.url, signed_out, wait_until="load")
             if response is None or response.status != 200:
@@ -516,7 +582,7 @@ async def _read_mail(
             anchors = [a for a in anchors if not _EXCLUDED_LINK.search(a["text"])]
             link = pick_link(
                 [a["href"] for a in anchors], site_host, message.sender_domain,
-                [a["href"] for a in anchors if _VERIFY_LINK.search(a["text"])])
+                [a["href"] for a in anchors if _VERIFY_LINK.search(a["text"])], hosts)
             if link:
                 return Verification(link=link)
         except PlaywrightError:
@@ -533,8 +599,12 @@ async def wait_for_verification(
     timeout_s: float = 300,
     poll_s: float = 10,
     email: str = "",
+    hosts: Collection[str] = (),
 ) -> Verification | None:
     """Poll unread mail in one owned background page; prefer a code to a safe link.
+
+    *hosts*: the hosts this application opened. With the site they tell which application
+    system it uses: only that system's mail is opened and only its links are followed.
 
     None when no mail came in time. SignInNeeded at once when the mailbox of *email* cannot
     be read: waiting would not help.
@@ -543,9 +613,9 @@ async def wait_for_verification(
     if timeout_s <= 0:
         return None
     # Without a session Gmail answers with a password box of Chrome, which blocks the tab.
-    if not any(c.get("name") == "SID" and c.get("value")
-               for c in await context.cookies("https://mail.google.com")):
+    if not await google_session(context):
         raise SignInNeeded(email)
+    hosts = tuple(hosts)  # As they are now: a page opened later says nothing about this mail.
     page: Page | None = None
     page_task: asyncio.Task[Page] | None = None
     candidates: dict[str, _Message] = {}
@@ -586,7 +656,8 @@ async def wait_for_verification(
                     account = await _find_account(owned_page, email, signed_out)
                 # Never a mailbox that is not known to be the applicant's.
                 result = None if account is None else await _read_mail(
-                    owned_page, since, site_host, company, candidates, signed_out, account
+                    owned_page, since, site_host, company, candidates, signed_out, account,
+                    hosts,
                 )
                 if result is not None:
                     return result

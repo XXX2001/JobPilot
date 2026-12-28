@@ -513,6 +513,94 @@ def conditions(texts: list[str]) -> list[str]:
 # state of every control, to see a late change.
 READ_PAGE = r"""() => {
     const c = window.__jobpilotHarness, words = [], values = [], hidden = [], state = [];
+    const pictures = [], rows = [], letters = t => /\p{L}{2}/u.test(t || '');
+    // A picture can hold a sentence when it is as large as a line of text, or as a stamp.
+    const large = r => r.width >= 150 && r.height >= 12 ||
+        r.width >= 40 && r.height >= 40 && r.width * r.height >= 10000;
+    // The name of a file ("IMG_2231.png") describes nothing.
+    const says = t => letters(t) && !/^\S+\.(?:png|jpe?g|gif|webp|svg|bmp|avif|tiff?)$/i.test(
+        t.trim());
+    const described = e => ['alt', 'aria-label', 'title'].some(a => says(e.getAttribute(a))) ||
+        (e.getAttribute('aria-labelledby') || '').split(/\s+/).some(id => id && says(
+            (e.getRootNode().getElementById?.(id) || document.getElementById(id))?.textContent));
+    const styled = style => /url\(/.test(style.backgroundImage) || /url\(/.test(style.content);
+    // What only eyes can read: a picture, a drawing or a film without words beside it in the
+    // code, and a picture that a style sheet draws on a box that says nothing itself. The
+    // text inside a canvas is for browsers that cannot draw: it does not describe the drawing.
+    const picture = e => {
+        const tag = e.tagName.toLowerCase();
+        const kind = ['img', 'canvas', 'video', 'object', 'embed'].includes(tag) ||
+            tag === 'input' && e.type === 'image' || e.getAttribute('role') === 'img' ? tag :
+            tag === 'svg' ? 'svg' : styled(getComputedStyle(e)) &&
+                !e.querySelector('input,select,textarea,button,a,img,svg,canvas,iframe')
+                ? 'background' : '';
+        const box = e.getBoundingClientRect();
+        if (kind && !described(e) && large(box) &&
+            (['img', 'canvas', 'video', 'object', 'embed', 'input'].includes(kind) ||
+             !letters(e.textContent)))
+            pictures.push(/([^\/?#]{1,40}\.[a-z]{3,4})(?:[?#]|$)/i.exec(
+                e.currentSrc || e.src || '')?.[1] || kind);
+        // The same on "::before" and "::after". Their own size counts when the style sheet
+        // gives one; otherwise the box does, when it says nothing itself.
+        for (const side of ['::before', '::after']) {
+            const style = getComputedStyle(e, side);
+            if (style.content === 'none' || !styled(style) || described(e)) continue;
+            const width = parseFloat(style.width), height = parseFloat(style.height);
+            if (width && height ? large({width, height}) : large(box) && !letters(e.textContent))
+                pictures.push('background');
+        }
+    };
+    // "Question" and "value" as two parts of one row: cells, a definition, or a box of two.
+    const said = n => (n.nodeType === 3 ? n.data : n.innerText || n.textContent || '')
+        .replace(/\s+/g, ' ').trim();
+    const reads = n => n.nodeType === 3 ||
+        !n.matches('label,button,a,option,select,script,style') &&
+        !n.querySelector('input,select,textarea,button,[contenteditable]');
+    const row = (a, b) => {
+        const asked = said(a).replace(/\s*:$/, ''), shown = said(b);
+        if (rows.length < 500 && asked && shown && asked.length <= 100 && shown.length <= 200 &&
+            reads(a) && reads(b)) rows.push([asked, shown]);
+    };
+    const pair = e => {
+        const parts = [...e.children];
+        if (e.tagName === 'DT') {
+            if (e.nextElementSibling?.tagName === 'DD') row(e, e.nextElementSibling);
+        } else if (e.tagName === 'TR') {
+            const cells = parts.filter(n => /^T[HD]$/.test(n.tagName));
+            if (cells.length === 2 || cells.length === 3) row(cells[0], cells[1]);
+        } else if (!/^(?:DL|TABLE|THEAD|TBODY|TFOOT|UL|OL|SELECT|SVG|HEAD|HTML)$/i
+                   .test(e.tagName)) {
+            const texts = [...e.childNodes].filter(n => n.nodeType === 3 && n.data.trim());
+            if (parts.length === 2 && !texts.length) row(parts[0], parts[1]);
+            if (parts.length === 1 && texts.length === 1 &&
+                parts[0].compareDocumentPosition(texts[0]) & Node.DOCUMENT_POSITION_FOLLOWING)
+                row(parts[0], texts[0]);
+        }
+    };
+    // The same without any box: a text, and the next text, with no field between them or
+    // right after them. A label and its hint stand before a field; a summary does not.
+    const sequence = () => {
+        const walker = document.createTreeWalker(document.body || document.documentElement, 5);
+        const items = [];
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            if (n.nodeType === 1) {
+                if (n.matches('input,select,textarea,[contenteditable]') && n.checkVisibility() &&
+                    !['hidden', 'submit', 'button', 'reset', 'image'].includes(n.type))
+                    items.push(null);
+            } else if (n.data.trim() && n.parentElement?.checkVisibility() &&
+                       !n.parentElement.closest('script,style,noscript,template,select,textarea,' +
+                                                'title,[contenteditable]'))
+                // The words of a button or a heading are neither a question nor its value.
+                items.push(n.parentElement.closest(
+                    'button,[role=button],h1,h2,h3,h4,h5,h6,[role=heading],legend') ? 0 :
+                    n.data.replace(/\s+/g, ' ').trim().replace(/\s*:$/, ''));
+        }
+        for (let i = 0; i + 1 < items.length && rows.length < 2000; i++) {
+            const [asked, shown, next] = items.slice(i, i + 3);
+            if (asked && shown && next !== null && asked.length <= 100 && shown.length <= 200)
+                rows.push([asked, shown, 1]);
+        }
+    };
     const seen = c ? c.seenValues ||= new WeakMap() : new WeakMap();
     const inPage = e => {
         const r = e.getBoundingClientRect();
@@ -567,6 +655,8 @@ READ_PAGE = r"""() => {
                         .test(a.name) || whole && !['class', 'style'].includes(a.name))
                     state.push([e.tagName, a.name, a.value]);
             if (!e.checkVisibility()) continue;
+            picture(e);
+            pair(e);
             for (const a of e.attributes) {
                 if (/^(?:title|alt|placeholder|aria-label|aria-description)$/.test(a.name) ||
                     /^data-.*(?:tip|title|text|content|label|hint|help|info|descr|message)/
@@ -602,8 +692,9 @@ READ_PAGE = r"""() => {
     if (document.body) {
         words.push(document.body.innerText || '', apart(document.body));
         read(document.body);
+        sequence();
     }
-    return {words: words.join('\n'), values, hidden, state};
+    return {words: words.join('\n'), values, hidden, state, pictures, rows};
 }"""
 # What a closed shadow root shows. The page keeps it from its own scripts; the browser does not.
 _CLOSED = r"""function () {
@@ -619,6 +710,11 @@ _CLOSED = r"""function () {
 class PageRead:
     words: list[str] = field(default_factory=list)  # of every frame
     unlisted: list[str] = field(default_factory=list)  # names of the values nobody was shown
+    # Pictures large enough to hold a sentence, with no words that code can read.
+    pictures: list[str] = field(default_factory=list)
+    # "Question" and "value" that the page shows as the two parts of one row, or as one text
+    # after the other (then with a third part).
+    rows: list[tuple] = field(default_factory=list)
     closed: bool = False  # something visible stands where JobPilot cannot read
     signature: str = ""
 
@@ -670,10 +766,9 @@ def _hidden_choice(name: str, value: str) -> bool:
     return _says_more(_normal(re.sub(r"[\W_]+", " ", text)))
 
 
-async def read_step(page) -> tuple[list[str], list[str]]:
-    """The words of every frame, and the names of the values nobody was shown."""
-    read = await _read(page)
-    return read.words, read.unlisted
+async def read_step(page) -> PageRead:
+    """The words of every frame, the names of the values nobody was shown, and the pictures."""
+    return await _read(page)
 
 
 # The boxes of a sign-up page: [label, ticked, required].
@@ -706,17 +801,35 @@ async def account_asks_more(page) -> list[str]:
             if not notice_only(s) and _says_more(_PROVES_ADDRESS.sub(" ", s))]
     return list(dict.fromkeys([
         *said, *read.unlisted, *(["a part of the page could not be read"] if read.closed else []),
+        *(f"a picture without a text description ({name})" for name in read.pictures),
         *(label for label, ticked, _ in boxes if ticked and not notice_only(label)),
     ]))
 
 
-def contradicts(texts: list[str], answers: list[tuple[str, str]], facts) -> list[str]:
-    """The lines "Question: value" of a summary that show another value than the owner's."""
+def contradicts(texts: list[str], answers: list[tuple[str, str]], facts, rows=()) -> list[str]:
+    """The lines "Question: value" of a summary that show another value than the owner's.
+
+    *rows*: a question and a value that the page shows as the two parts of one row, as a
+    summary in a table or a list does. A value that a script changed when its step left the
+    page shows only there.
+    """
     given = {" ".join(re.findall(r"\w+", _normal(asked))): value for asked, value in answers}
     found = []
-    for line in (line for text in texts for line in _lines(text)):
-        asked, colon, shown = line.partition(":")
-        if not colon or not shown.strip() or len(asked) > 100:
+    lines = [line for text in texts for line in _lines(text)]
+    shown_as = [(line, *line.partition(":")[::2]) for line in lines if ":" in line]
+    # "First name - Robert". A mark such as "*" or "(optional)" beside a label is no value.
+    shown_as += [(line, *parts) for line in lines if ":" not in line
+                 for parts in [re.split(r"\s[-–—]\s", line, maxsplit=1)]
+                 if len(parts) == 2 and _content(parts[1])]
+
+    def label(text):  # the next label of a list of labels, not the value of the one before
+        return " ".join(re.findall(r"\w+", _normal(text))) in given or any(
+            plain_identity(_MARK.sub(" ", _normal(text)), fact) for fact in facts)
+
+    shown_as += [(f"{asked}: {shown}", asked, shown) for asked, shown, *loose in rows
+                 if _content(shown) and not (loose and label(shown))]
+    for line, asked, shown in shown_as:
+        if not shown.strip() or len(asked) > 100:
             continue
         # "Location: Nantes" is mostly the place of the job.
         wanted = [fact.value for fact in facts if plain_identity(asked, fact)
@@ -735,6 +848,8 @@ async def _read(page) -> PageRead:
         [name for f in frames for name in [
             *f["values"], *(name or "a hidden field" for name, value in f["hidden"]
                             if _hidden_choice(name, value))]],
+        list(dict.fromkeys(name for f in frames for name in f["pictures"])),
+        [tuple(row) for f in frames for row in f["rows"]],
         signature=hashlib.sha256(json.dumps(
             [[frame.url, f] for frame, f in zip(page.frames, frames)]).encode()).hexdigest(),
     )
@@ -766,7 +881,7 @@ _PERSON = (
     r"kollege\w*)\b"
 )
 _ABOVE = r"""([node, person]) => {
-    const c = window.__jobpilotHarness, found = {inside: [], outside: []};
+    const c = window.__jobpilotHarness, found = {inside: [], outside: [], sentence: []};
     const plain = t => t.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const text = e => (e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim();
     const field = 'input:not([type=hidden]),select,textarea';
@@ -784,7 +899,60 @@ _ABOVE = r"""([node, person]) => {
     // The field's own hints, when they speak of another person.
     const hints = [e.placeholder, e.title, ...(e.getAttribute('aria-describedby') || '').split(/\s+/)
         .map(id => id && e.getRootNode().getElementById?.(id)?.textContent)];
-    for (const hint of hints) if (hint && RegExp(person).test(plain(hint))) add('inside', hint);
+    // Also a hint that is a sentence: it can say whom the field is about without a role.
+    for (const hint of hints)
+        if (hint && RegExp(person).test(plain(hint))) add('inside', hint);
+        else if (hint && hint.trim().split(/\s+/).length >= 4) add('sentence', hint);
+    // A text that is neither a title nor a label, such as "Whom should we call if something
+    // happens to you?". It counts for the fields after it, back to the nearest heading, and
+    // for the field before it when it stands in that field's own box, as a hint does. The
+    // label and the hints of another field are that field's.
+    const apart = 'script,style,noscript,template,option,select,textarea,nav,svg,' +
+        '[aria-hidden=true],[role=alert],[role=status],[aria-live],[role=radio],' +
+        '[role=checkbox],[role=option],[role=switch],[role=listbox],[role=combobox],' +
+        '[role=menu],[role=menuitem],[role=tab]';
+    const real = n => level(n) < 7 && n.checkVisibility() && !n.closest('nav');
+    const sentences = e => {
+        const mine = f => f === e || !!e.name && f.name === e.name && f.type === e.type &&
+            ['radio', 'checkbox'].includes(e.type);
+        const named = (e.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+            .map(id => e.getRootNode().getElementById?.(id)).filter(Boolean);
+        const counts = n => {
+            const p = n.parentElement;
+            if (!p || !/\p{L}{2}/u.test(n.data) || !p.checkVisibility() ||
+                p.closest(apart) || named.some(l => l.contains(p))) return false;
+            // A short text in a title is judged as a title, below.
+            const title = p.closest(titles);
+            if (title && text(title).length <= 200) return false;
+            // "Help" and "Edit" say nothing about the field; a sentence in a link can.
+            const press = p.closest('button,a,[role=button],[role=link]');
+            if (press && text(press).split(/\s+/).length < 4) return false;
+            const label = p.closest('label');
+            if (label && (label.control || label.querySelector(field))) return false;
+            for (let b = p; b; b = b.parentElement)
+                if (b.querySelector(field)) return b.contains(e);
+            return true;
+        };
+        // The field's own box: the largest one around it that holds no other field.
+        let box = e;
+        while (box.parentElement && !box.parentElement.matches('form,body,html') &&
+               [...box.parentElement.querySelectorAll(field)].every(mine))
+            box = box.parentElement;
+        const root = e.getRootNode();
+        const walker = document.createTreeWalker(root.documentElement || root, 5);
+        let before = [], passed = false;
+        const after = [];
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            if (n === e) { passed = true; continue; }
+            if (n.nodeType === 1) {
+                if (!passed) { if (real(n)) before = []; }
+                else if (!box.contains(n) || n.checkVisibility() &&
+                         (n.matches(titles) || n.matches(field) && !mine(n))) break;
+            } else if (passed ? counts(n) : n.data.trim()) (passed ? after : before).push(n);
+        }
+        for (const n of [...before.filter(counts).slice(-60), ...after.slice(0, 20)])
+            add('sentence', n.data);
+    };
     for (; e; e = e.getRootNode().host) {
         const root = e.getRootNode(), where = n => form && form.contains(n) ? 'inside' : 'outside';
         for (let p = e.parentElement; p; p = p.parentElement) {
@@ -796,6 +964,7 @@ _ABOVE = r"""([node, person]) => {
                     if (id) add(to, root.getElementById?.(id)?.textContent);
             }
         }
+        sentences(e);
         let above = 99;
         for (const t of [...root.querySelectorAll('*')].reverse()) {
             if (above <= 1) break;
@@ -803,11 +972,12 @@ _ABOVE = r"""([node, person]) => {
                 t.contains(e) || !t.checkVisibility() || t.querySelector(field) ||
                 t.closest('label,option,nav')) continue;
             const said = text(t);
-            if (!said || said.length > 200) continue;
+            if (!said) continue;
             // A short text about another person counts up to the next real heading.
             const other = !t.children.length && said.length <= 80 &&
                 RegExp(person).test(plain(said));
             if (other && above >= 7) { above = Math.min(above, level(t)); add(where(t), said); }
+            if (said.length > 200) continue;
             if (level(t) >= above || !t.matches(titles) || t.closest('button,a')) continue;
             if (['B', 'STRONG'].includes(t.tagName) && text(t.parentElement) !== said) continue;
             above = level(t);
@@ -819,7 +989,8 @@ _ABOVE = r"""([node, person]) => {
 
 
 async def titles_above(frame, node: int) -> dict[str, list[str]]:
-    """The headings and group names over a field: ``inside`` its form and ``outside`` of it."""
+    """What stands over a field: the headings and group names ``inside`` its form and
+    ``outside`` of it, and each ``sentence`` between the field and the nearest heading."""
     return await frame.evaluate(_ABOVE, [node, _PERSON])
 
 
@@ -842,6 +1013,15 @@ _NEUTRAL = frozenset(
     formular lebenslauf anschreiben unterlagen dokumente anlagen person ausbildung
     berufserfahrung sprachen kenntnisse verfugbarkeit pflichtfelder
     submit send now today let us get started tell interested join our team ready
+    fill provide following below above marked mark asterisk star indicates all mandatory optional
+    remplir renseigner suivant suivants dessous ci marques marque asterisque tous toutes requis
+    obligatoirement facultatif facultatifs merci
+    ausfullen folgenden markiert markierte stern sternchen alle pflicht pflichtfeld optional
+    freiwillig feld felder gekennzeichnet gekennzeichnete suivi suivis followed
+    yes no oui non ja nein
+    summary overview finish done confirmation recapitulatif validation envoi verification
+    zusammenfassung ubersicht abschluss prufung
+    von sur
     envoyer envoyez maintenant parlez nous rejoignez rejoindre equipe interesse
     absenden jetzt uber unser unserem team mitmachen
     """.split()
@@ -862,7 +1042,7 @@ def another_subject(titles: dict | None, question: str, fact_meaning: str, own: 
             other = _content(title) - (_content(own) if where == "outside" else frozenset())
             if re.search(_PERSON, _normal(title)) and re.search(_PERSON, " ".join(other)):
                 return True
-            if where == "inside" and any(
+            if where in {"inside", "sentence"} and any(
                 not word.isdigit() for word in _content(title) - known - _OWN_TITLES
             ):
                 return True
@@ -984,8 +1164,11 @@ def unproven(result, facts, own: str = "") -> list[str]:
     found = []
     for entry in result.answers_used:
         question, titles = entry["question"], entry.get("above") or {}
-        over = [title for said in titles.values() for title in said]
-        if private(question) or any(private(title) for title in titles.get("inside", ())):
+        over = [title for where, said in titles.items() if where != "sentence" for title in said]
+        sentences = titles.get("sentence", [])
+        if private(question) or any(
+            private(title) for title in (*titles.get("inside", ()), *sentences)
+        ):
             found.append(question)
             continue
         if entry.get("fact_id") is None:
@@ -995,8 +1178,12 @@ def unproven(result, facts, own: str = "") -> list[str]:
         if entry.get("new") or plain:
             sure = fact is not None and proven(question, entry["value"], fact) and (
                 not another_subject(titles, question, fact.meaning, own))
-        else:  # The owner approved it for these words, but not under another person's title.
-            sure = not another_subject({"outside": over}, question, "", own)
+        else:
+            # The owner approved it for these words, but not under another person's title, nor
+            # under a sentence that asks for something else.
+            sure = not another_subject(
+                {"outside": over, "sentence": sentences}, question,
+                fact.meaning if fact is not None else "", own)
         if not sure:
             found.append(question)
     for said in result.site_filled:

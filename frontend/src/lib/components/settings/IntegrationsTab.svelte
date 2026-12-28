@@ -1,5 +1,6 @@
 <script lang="ts">
 	import GmailConnectCard from '$lib/components/GmailConnectCard.svelte';
+	import MailboxTrackingCard from '$lib/components/MailboxTrackingCard.svelte';
 </script>
 
 <style>
@@ -16,4 +17,5 @@
 		<p class="text-sm text-muted-foreground">Connect external accounts to enrich JobPilot with your existing data.</p>
 	</div>
 	<GmailConnectCard />
+	<MailboxTrackingCard />
 </div>

@@ -746,6 +746,7 @@ async def _save_request(request_id, outcome, state):
                     {key: value for key, value in answer.items() if key != 'above'}
                     for answer in result.answers_used] if result else []
                 row.target_id = state.get('target_id')
+                row.reached_hosts = sorted(state.get('reached') or ()) or None
                 row.finished_at = naive_utc_now()
                 await db.commit()
         if result:
@@ -879,6 +880,8 @@ async def _harness_apply(
     result = None
     chain = None
     reached = set()
+    if state is not None:
+        state['reached'] = reached  # Saved with the request: mail of this system is its mail.
 
     def arrived(url):
         refuse_blocked_site(url)

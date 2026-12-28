@@ -44,6 +44,8 @@ REJECTION_PATTERNS = [
         r"\bregret(fully)? (to )?inform(ing)?\b",
         r"\bnot (the )?right fit\b",
         r"\bwon't be moving forward\b",
+        r"\b(?:decided|chosen|chose) not to (?:move forward|proceed|progress)\b",
+        r"\b(?:will not|won't|are not|not) be (?:proceeding|progressing|moving forward)\b",
     ]
 ]
 # An optional adverb follows the auxiliary, never "pas": "pas encore" is pending.
@@ -260,6 +262,77 @@ def about_an_application(
     )
 
 
+# The employer asks the applicant for something before it goes on.
+_INFO_REQUEST = re.compile(
+    r"\b(?:need|needs|require|requires|requesting|request|missing|provide|send us|submit|upload)\b"
+    r".{0,60}\b(?:additional|further|more|missing|following) (?:information|details|documents?)\b"
+    r"|\b(?:additional|further|more|missing) (?:information|details|documents?)\b.{0,40}"
+    r"\b(?:needed|required|requested)\b"
+    r"|\b(?:please|kindly) (?:complete|finish|fill (?:in|out))\b.{0,60}"
+    r"\b(?:application|assessment|questionnaire|form|test)\b"
+    r"|\b(?:please|kindly) take (?:the|our|this|a|an)\b.{0,40}"
+    r"\b(?:assessment|questionnaire|test)\b"
+    r"|\byour application is (?:incomplete|not (?:yet )?complete)\b"
+    r"|\b(?:complete|finish|finalise|finalize) your application\b"
+    r"|\b(?:fournir|transmettre|envoyer|adresser|joindre|besoin|manque|nécessite|demandons)\b"
+    r".{0,60}\b(?:informations?|pièces?|documents?|éléments?) (?:complémentaires?|manquante?s?"
+    r"|supplémentaires?)\b"
+    r"|\b(?:informations?|pièces?|documents?|éléments?) (?:complémentaires?|manquante?s?"
+    r"|supplémentaires?) (?:sont |est )?"
+    r"(?:nécessaires?|requis(?:e|es)?|demandée?s?|attendue?s?)\b"
+    r"|\b(?:merci|prions|invitons à|demandons) (?:de |d')(?:bien vouloir )?(?:compléter|fournir|"
+    r"nous (?:faire parvenir|transmettre|envoyer|adresser)|remplir|finaliser|passer)\b.{0,60}"
+    r"\b(?:candidature|dossier|profil|formulaire|questionnaire|test|évaluation|cv|"
+    r"informations?|documents?|pièces?|éléments?)\b"
+    r"|\bvotre (?:candidature|dossier) est incompl(?:ète|et)\b"
+    r"|\b(?:compléter|finaliser) votre (?:candidature|dossier|profil)\b",
+    re.IGNORECASE,
+)
+# "If you need more information, write to us" offers help, and "we will write if we need
+# more" asks for nothing yet.
+_OFFER_OF_HELP = re.compile(
+    r"\b(?:if|should|in case|once|when|whether) (?:you|we|they|it|any|further|more)\b"
+    r"|\bfor (?:more|further) (?:information|details)\b"
+    r"|\b(?:si|lorsque|quand|dès que) (?:vous|nous|des|d')|\ble cas échéant\b"
+    r"|\ben cas de (?:besoin|nécessité)\b"
+    r"|\bpour (?:toute|plus d'|de plus amples|tout) \w+", re.IGNORECASE,
+)
+# "We'd love to schedule a call": an invitation, when the mail is about an application.
+_ARRANGES_A_TALK = re.compile(
+    r"\b(?:schedule|set up|arrange|book|organi[sz]e|plan) (?:a|an|your|the|some)\b.{0,25}"
+    r"\b(?:call|interview|conversation|chat|meeting)\b", re.IGNORECASE,
+)
+# The employer or its system says that the application arrived.
+_CONFIRMATION = re.compile(
+    r"\b(?:we|we've|we have|has been|have) (?:successfully |now )?received your application\b"
+    r"|\bthank(?:s| you) for (?:applying|your application|submitting your application)\b"
+    r"|\byour application (?:has been|was|is) (?:successfully )?(?:received|submitted|sent)\b"
+    r"|\bapplication (?:received|submitted|confirmation)\b"
+    r"|\b(?:avons|ai) bien reçu votre (?:candidature|dossier)\b"
+    r"|\bvotre candidature (?:a|nous a) (?:bien )?été (?:reçue|enregistrée|envoyée|transmise|"
+    r"prise en compte)\b|\bvotre candidature nous est bien parvenue\b"
+    r"|\b(?:accusé de réception|confirmation) de (?:votre |ta )?candidature\b"
+    r"|\b(?:merci|remercions) (?:d'avoir postulé|pour votre candidature|de votre candidature)\b"
+    r"|\bcandidature (?:bien )?(?:reçue|enregistrée|envoyée)\b",
+    re.IGNORECASE,
+)
+# A preview that thanks and then turns: the decision is in the part that the list cuts off.
+_DECISION_FOLLOWS = re.compile(
+    r"\b(?:after careful|carefully) (?:consideration|review|reviewed|considered)\b"
+    r"|\b(?:however|unfortunately|malheureusement|toutefois|néanmoins|cependant)\b"
+    r"|\b(?:will not|won't|not be|unable to|no longer|regret|decided|chosen)\b"
+    r"|\bne (?:pouvons|sommes|donnerons|serons|pourrons)\b|\bn'(?:avons|est|a|ont) pas\b"
+    r"|\b(?:malgré|en dépit de) (?:l'intérêt|la qualité|tout l'intérêt)\b"
+    r"|\baprès (?:une )?(?:étude|examen|analyse) attenti(?:f|ve)\b",
+    re.IGNORECASE,
+)
+
+
+def job_advert(subject: Optional[str], snippet: Optional[str]) -> bool:
+    """Whether a mail offers jobs: an alert or a digest, not an answer to an application."""
+    return bool(_JOB_ADVERT.search(f"{subject or ''} ; {snippet or ''}"))
+
+
 _MAX_HEURISTIC_CONFIDENCE = 0.85
 
 
@@ -316,6 +389,14 @@ def classify(
         for sentence in sentences
     ) or about_application and _asks_for_a_talk(sentences):
         return "interview_invite", _MAX_HEURISTIC_CONFIDENCE, vendor
+
+    if _ARRANGES_A_TALK.search(blob) and (about_application or _EVIDENCE.search(blob)):
+        return "interview_invite", _MAX_HEURISTIC_CONFIDENCE, vendor
+    if any(_INFO_REQUEST.search(sentence) and not _OFFER_OF_HELP.search(sentence)
+           for sentence in sentences):
+        return "info_request", _MAX_HEURISTIC_CONFIDENCE, vendor
+    if _CONFIRMATION.search(blob) and not _DECISION_FOLLOWS.search(blob):
+        return "ats_ack", _MAX_HEURISTIC_CONFIDENCE, vendor
 
     if vendor is not None:
         return "ats_ack", 0.7, vendor

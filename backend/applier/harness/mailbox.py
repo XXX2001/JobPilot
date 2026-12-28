@@ -528,6 +528,35 @@ async def _gmail_goto(
     return response if _gmail_url(page.url) else None
 
 
+async def keep_on_gmail(context: BrowserContext, page: Page, signed_out: asyncio.Event) -> None:
+    """Abort every page that this tab asks for outside Gmail, before the request leaves.
+
+    Playwright routes only intercept the first request of an HTTP redirect chain. Chrome's
+    Fetch interception also guards every redirected document. A page of Google's sign-in
+    sets *signed_out*: it is never loaded, so nothing can be typed or clicked there.
+    """
+    session = await context.new_cdp_session(page)
+    frame_tree = await session.send("Page.getFrameTree")
+    main_frame_id = frame_tree["frameTree"]["frame"]["id"]
+
+    async def guard_navigation(event: dict[str, Any]) -> None:
+        url = event["request"]["url"]
+        if event.get("frameId") == main_frame_id and not _gmail_url(url):
+            parsed = _http_url(url)
+            if parsed and parsed.hostname == "accounts.google.com":
+                signed_out.set()
+            method = "Fetch.failRequest"
+            params = {"requestId": event["requestId"], "errorReason": "Aborted"}
+        else:
+            method = "Fetch.continueRequest"
+            params = {"requestId": event["requestId"]}
+        with suppress(PlaywrightError):
+            await session.send(method, params)
+
+    session.on("Fetch.requestPaused", guard_navigation)
+    await session.send("Fetch.enable", {"patterns": [{"resourceType": "Document"}]})
+
+
 async def _read_mail(
     page: Page,
     since: datetime,
@@ -629,28 +658,7 @@ async def wait_for_verification(
             page_task = asyncio.create_task(new_tab(context))
             owned_page: Page = await asyncio.shield(page_task)
             page = owned_page
-            # Playwright routes only intercept the first request of an HTTP redirect
-            # chain. Chrome's Fetch interception also guards every redirected document.
-            session = await context.new_cdp_session(owned_page)
-            frame_tree = await session.send("Page.getFrameTree")
-            main_frame_id = frame_tree["frameTree"]["frame"]["id"]
-
-            async def guard_navigation(event: dict[str, Any]) -> None:
-                url = event["request"]["url"]
-                if event.get("frameId") == main_frame_id and not _gmail_url(url):
-                    parsed = _http_url(url)
-                    if parsed and parsed.hostname == "accounts.google.com":
-                        signed_out.set()
-                    method = "Fetch.failRequest"
-                    params = {"requestId": event["requestId"], "errorReason": "Aborted"}
-                else:
-                    method = "Fetch.continueRequest"
-                    params = {"requestId": event["requestId"]}
-                with suppress(PlaywrightError):
-                    await session.send(method, params)
-
-            session.on("Fetch.requestPaused", guard_navigation)
-            await session.send("Fetch.enable", {"patterns": [{"resourceType": "Document"}]})
+            await keep_on_gmail(context, owned_page, signed_out)
             while True:
                 if account is None:
                     account = await _find_account(owned_page, email, signed_out)

@@ -421,6 +421,40 @@ def test_q01_removes_the_adzuna_source_and_keeps_its_jobs(tmp_path):
     assert [tuple(row) for row in jobs] == [(1, None), (2, 2)]
 
 
+def test_r05_allows_the_information_request_and_keeps_the_hosts_of_a_form(tmp_path):
+    from sqlalchemy import inspect
+    from sqlalchemy.exc import IntegrityError
+
+    db = tmp_path / "r05.db"
+    cfg = _alembic_config(f"sqlite+aiosqlite:///{db}")
+    command.upgrade(cfg, "q01_remove_adzuna_source")
+    eng = create_engine(f"sqlite:///{db}")
+    mail = (
+        "INSERT INTO gmail_messages (gmail_message_id, gmail_thread_id, account_email, "
+        "from_address, from_domain, received_at, created_at, category) VALUES "
+        "('{0}', '{0}', 'a@b.example', 'c@d.example', 'd.example', '2026-01-01', "
+        "'2026-01-01', '{1}')"
+    )
+    with eng.begin() as c:
+        c.execute(text(mail.format("m1", "ats_ack")))
+    with eng.connect() as c, pytest.raises(IntegrityError, match="ck_gmail_messages_category"):
+        c.execute(text(mail.format("m2", "info_request")))
+    command.upgrade(cfg, "head")
+    with eng.begin() as c:
+        c.execute(text(mail.format("m2", "info_request")))
+        assert "reached_hosts" in {col["name"] for col in inspect(c).get_columns("prepare_requests")}
+    with eng.connect() as c, pytest.raises(IntegrityError, match="ck_gmail_messages_category"):
+        c.execute(text(mail.format("m3", "invented")))
+    command.downgrade(cfg, "q01_remove_adzuna_source")
+    with eng.connect() as c:
+        kept = c.execute(text(
+            "SELECT gmail_message_id, category FROM gmail_messages ORDER BY 1")).all()
+        columns = {col["name"] for col in inspect(c).get_columns("prepare_requests")}
+    eng.dispose()
+    assert [tuple(row) for row in kept] == [("m1", "ats_ack"), ("m2", "unknown")]
+    assert "reached_hosts" not in columns
+
+
 def test_keys_of_a_removed_source_in_env_file_are_ignored(tmp_path, monkeypatch):
     """An old ``.env`` that still has the job-API keys must not stop the start."""
     from backend.config import Settings

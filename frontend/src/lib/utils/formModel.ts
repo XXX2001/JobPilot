@@ -79,6 +79,12 @@ export function connectionProblem(status: Pick<FormModelStatus, 'mode' | 'reacha
 	return status.error?.trim() || 'The form model could not be reached.';
 }
 
+/** The model to preselect among the ids of the server: the saved one, or the only one. */
+export function pickModel(models: string[], current: string): string {
+	if (models.includes(current)) return current;
+	return models.length === 1 ? models[0] : '';
+}
+
 export function errorText(error: unknown): string {
 	const generic = 'The request failed. Please try again.';
 	if (error instanceof ApiError) {

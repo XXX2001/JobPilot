@@ -55,7 +55,7 @@ async def note_state(site: str, state: str) -> None:
         await broadcast_status(gone(site) + ".")
         # Anyone who knows the ntfy topic can read an alert: it names no site.
         await notify_text("JobPilot: sign-in needed",
-                          "A job site signed you out. It is paused until you sign in again in "
-                          "the JobPilot Chrome.")
+                          "A job site signed you out. It is paused until you sign in again with "
+                          "./jobpilot setup.")
     elif state == "signed_in" and site in paused:
         choices.remember_paused(paused - {site})

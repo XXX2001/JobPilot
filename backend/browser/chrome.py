@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from weakref import WeakKeyDictionary, WeakSet
 
-from backend.browser import choices
+from backend.browser import bookmarks, choices
 
 if TYPE_CHECKING:
     from playwright.async_api import Browser, Page
@@ -282,6 +282,30 @@ def ensure_chrome_running(data_dir, port: int = 0, extra_args=(), timeout: float
         return _launch(data_dir, port, extra_args, timeout)
 
 
+def open_plain_window(data_dir, urls, bookmark: str = "") -> subprocess.Popen:
+    """The same profile in a Chrome with no remote-control port, for signing in by hand.
+
+    Google refuses a sign-in in a Chrome that a program can control. Nothing is attached to
+    this window and no automation flag is passed. It raises while another Chrome holds the
+    profile. The caller waits for the window to close.
+    """
+    data_dir = Path(data_dir).resolve()
+    _check_profile(data_dir)
+    with _one_start(data_dir):
+        if _active(data_dir) or my_chrome_pids(data_dir):
+            raise RuntimeError("The JobPilot Chrome is still open. Close its window, "
+                               "then run ./jobpilot setup again.")
+        _clear_stale_lock(data_dir)
+        (data_dir / "DevToolsActivePort").unlink(missing_ok=True)
+        if bookmark:
+            bookmarks.add_bookmark(data_dir, bookmark)
+        # Its own session: Ctrl+C in the terminal must not end it while you type.
+        return subprocess.Popen(
+            [CHROME, f"--user-data-dir={data_dir}", *urls], stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+        )
+
+
 def _check_profile(data_dir: Path) -> None:
     """The check of ``--chrome-profile``, again: the stored path or its folder may have changed."""
     try:
@@ -417,9 +441,21 @@ def my_chrome_pids(data_dir, *, main=False) -> list[int]:
     """Chrome processes on *this* data dir only (never the owner's); ``main``: no helpers."""
     data_dir, proc = Path(data_dir).resolve(), Path("/proc")
     if not proc.is_dir():
-        return []
+        return _lock_holder(data_dir)
     return [int(p.name) for p in proc.iterdir()
             if p.name.isdigit() and _uses(int(p.name), data_dir, main=main)]
+
+
+def _lock_holder(data_dir: Path) -> list[int]:
+    """Without /proc (macOS): the live process that the profile's SingletonLock names."""
+    try:
+        host, _, pid = os.readlink(data_dir / "SingletonLock").rpartition("-")
+        if host != socket.gethostname() or int(pid) <= 0:
+            return []
+        os.kill(int(pid), 0)
+    except (OSError, ValueError):
+        return []
+    return [int(pid)]
 
 
 def wait_gone(data_dir, timeout=15) -> bool:

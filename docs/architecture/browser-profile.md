@@ -75,11 +75,21 @@ JobPilot works in tabs it opens itself.
 - On your own tabs, `attach` adds a dialog listener that does nothing, so the dialog is not dismissed.
 - Callers close the tab they opened, never the attached context.
 
+### Plain sign-in window
+
+`backend/browser/chrome.py#open_plain_window` starts the same profile without a remote-control port,
+for `./jobpilot setup` (`scripts/launcher/main.py#setup`). Under the start lock it refuses when any
+Chrome still holds the profile, adds the bookmark (`backend/browser/bookmarks.py#add_bookmark`) and
+starts Chrome with the profile folder and the pages only. Nothing is attached to it and no program
+types or clicks there. While it runs, `ensure_chrome_running` refuses to start the controlled Chrome
+on that folder. Why and the steps: [Signing in](../browser.md#signing-in).
+`tests/test_plain_window.py`, `tests/test_launcher.py`.
+
 Other tab operations: the app tab (`backend/browser/chrome.py#show_app`), the sign-in tabs (`backend/api/browser.py#open_sign_in_pages`), and the filled forms that wait for you, found and closed by their tab identifier (`backend/applier/prepare.py#find_tab`, `backend/applier/prepare.py#close_tab`).
 
 ### Sessions
 
-`backend/browser/sessions.py#session_state` looks for one named cookie per site and checks only that it has not expired (`backend/browser/sessions.py#SESSION_COOKIES`). No cookie is known for Welcome to the Jungle. A missing Indeed cookie counts as unknown. When a site is found signed out, `backend/browser/sessions.py#note_state` pauses it and tells you once; a new sign-in ends the pause.
+`backend/browser/sessions.py#session_state` looks for one named cookie per site and checks only that it has not expired (`backend/browser/sessions.py#SESSION_COOKIES`). No cookie is known for Welcome to the Jungle. A missing Indeed cookie counts as unknown. The launcher and the app show those as "cannot be detected". When a site is found signed out, `backend/browser/sessions.py#note_state` pauses it and tells you once; a new sign-in ends the pause.
 
 ### Site switches and the effective rule
 

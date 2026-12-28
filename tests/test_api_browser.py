@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from starlette.testclient import TestClient
 
 from backend.api import browser
@@ -46,3 +47,45 @@ def test_show_app_opens_this_apps_page(test_app: TestClient, monkeypatch):
     assert seen == ["http://testserver"]
     monkeypatch.setattr(browser, "show_app", lambda url: False)
     assert test_app.post("/api/browser/show-app").status_code == 503
+
+
+def test_mailbox_of_forms_names_the_address_and_asks_gmail_once(test_app: TestClient, monkeypatch):
+    asked = []
+
+    async def mailbox(port, email):
+        asked.append(email)
+        return "other"
+
+    browser._mailbox_seen.clear()
+    monkeypatch.setattr(browser, "_mailbox", mailbox)
+    monkeypatch.setattr(browser, "running_endpoint", lambda: {"port": 1})
+    assert test_app.get("/api/browser/mailbox").json() == {"state": "unknown", "email": None}
+    profile = {"full_name": "Mira", "email": "mira@example.test"}
+    assert test_app.put("/api/settings/profile", json=profile).status_code == 200
+    expected = {"state": "other", "email": "mira@example.test"}
+    assert test_app.get("/api/browser/mailbox").json() == expected
+    assert test_app.get("/api/browser/mailbox").json() == expected
+    assert asked == ["mira@example.test"]
+
+
+@pytest.mark.parametrize("outcome,state", [(0, "same"), (None, "unknown"), ("other", "other")])
+async def test_mailbox_state_follows_the_mailbox_reader(monkeypatch, caplog, outcome, state):
+    from unittest.mock import AsyncMock
+
+    from backend.applier.harness import mailbox
+
+    async def find(page, email, signed_out):
+        if outcome == "other":
+            raise mailbox.SignInNeeded(email, other=True)
+        return outcome
+
+    page = AsyncMock()
+    monkeypatch.setattr("playwright.async_api.async_playwright", lambda: AsyncMock())
+    monkeypatch.setattr(browser, "attach", AsyncMock())
+    monkeypatch.setattr(browser, "new_tab", AsyncMock(return_value=page))
+    monkeypatch.setattr(mailbox, "google_session", AsyncMock(return_value=True))
+    monkeypatch.setattr(mailbox, "_find_account", find)
+    caplog.set_level("DEBUG")
+    assert await browser._mailbox(1, "mira@example.test") == state
+    page.close.assert_awaited_once()
+    assert "mira" not in caplog.text

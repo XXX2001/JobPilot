@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import urllib.request
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, StrictBool
 
+from backend.api.deps import DBSession
 from backend.applier.site_policy import site_of
 from backend.browser import choices, sessions
 from backend.browser.chrome import (
@@ -20,11 +22,13 @@ from backend.browser.chrome import (
     attach,
     chrome_dir,
     ensure_chrome_running,
+    new_tab,
     running_endpoint,
     show_app,
     signed_in_site_enabled,
 )
 from backend.config import settings
+from backend.models.user import UserProfile
 
 router = APIRouter(prefix="/api/browser", tags=["browser"], redirect_slashes=False)
 
@@ -91,6 +95,54 @@ async def _sessions(port: int) -> dict[str, str]:
             if found[site] == "signed_in":
                 await sessions.note_state(site, found[site])
         return found
+
+
+async def _mailbox(port: int, email: str) -> str:
+    """``same``, ``other`` or ``unknown``: the mail feeds name their account; no mail is opened."""
+    from playwright.async_api import async_playwright  # noqa: PLC0415 - heavy, rarely needed
+
+    from backend.applier.harness import mailbox
+
+    if not email:
+        return "unknown"
+    try:
+        async with async_playwright() as p, asyncio.timeout(30):
+            context = (await attach(p, f"http://127.0.0.1:{port}")).contexts[0]
+            if not await mailbox.google_session(context):
+                return "unknown"
+            page = await new_tab(context)
+            try:
+                # The same search that reading a code uses, so the answer is about that mailbox.
+                found = await mailbox._find_account(page, email, asyncio.Event())
+            finally:
+                await page.close()
+    except mailbox.SignInNeeded:
+        return "other"
+    except Exception:  # noqa: BLE001 - any doubt is "unknown"; the text may name an address
+        return "unknown"
+    return "unknown" if found is None else "same"
+
+
+# The answer for one address, kept for a while: the dashboard asks on every visit.
+_mailbox_seen: dict[str, tuple[float, str]] = {}
+_MAILBOX_KEEP_S = 600
+
+
+@router.get("/mailbox")
+async def mailbox_of_forms(db: DBSession):
+    """Whether forms give the address of the mailbox that JobPilot reads."""
+    profile = await db.get(UserProfile, 1)
+    email = (profile.email or "").strip() if profile else ""
+    await db.close()  # Gmail can take a while.
+    state = "unknown"
+    if email and (endpoint := await asyncio.to_thread(running_endpoint)):
+        at, state = _mailbox_seen.get(email, (0.0, "unknown"))
+        if not at or time.monotonic() - at > _MAILBOX_KEEP_S:
+            state = await _mailbox(endpoint["port"], email)
+            if state != "unknown":
+                _mailbox_seen.clear()
+                _mailbox_seen[email] = (time.monotonic(), state)
+    return {"state": state, "email": email or None}
 
 
 def _logged_in(found: dict[str, str]) -> dict[str, bool]:

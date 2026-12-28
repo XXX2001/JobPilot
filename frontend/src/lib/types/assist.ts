@@ -9,6 +9,8 @@ export interface FormModelStatus {
 	key_set: boolean;
 	reachable: boolean | null;
 	error: string | null;
+	filling: string | null;
+	warning: string | null;
 	claude_available: boolean;
 	what_is_sent: Record<FormMode, string[]>;
 	url: string | null;

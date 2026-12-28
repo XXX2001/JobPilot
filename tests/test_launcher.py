@@ -8,6 +8,7 @@ import os
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -61,19 +62,24 @@ os.execv(os.environ["TEST_PYTHON"], [os.environ["TEST_PYTHON"], *sys.argv[1:]])
         for name in ("backend/__init__.py", "backend/browser/__init__.py",
                      "backend/api/__init__.py"):
             (root / name).touch()
-        shutil.copy2(ROOT / "backend/browser/choices.py", root / "backend/browser/choices.py")
+        for name in ("choices.py", "account.py"):
+            shutil.copy2(ROOT / "backend/browser" / name, root / "backend/browser" / name)
         (root / "backend/api/browser.py").write_text('''
 from backend.browser.chrome import record
+LOGIN_PAGES = {s: "https://example.test/" + s for s in ("linkedin", "google", "indeed", "wttj")}
 async def _sessions(port):
     return {"google": "signed_in", "linkedin": "signed_out", "indeed": "unknown",
             "wttj": "unknown"}
+async def _mailbox(port, email):
+    record("mailbox")
+    return "other"
 def open_sign_in_pages(port, sites):
     record("sign_in_pages:" + ",".join(sorted(sites)))
     return sorted(sites)
 ''')
         shutil.copy2(ROOT / "backend/config.py", root / "backend/config.py")
         (root / "backend/browser/chrome.py").write_text('''
-import json, os, subprocess
+import json, os, shutil, subprocess, sys
 from pathlib import Path
 from backend.browser import choices
 def record(event):
@@ -99,7 +105,14 @@ def close_chrome(ws):
     assert ws == "ws://stub"
     record("close_chrome")
     if not os.environ.get("CHROME_STAYS"):
-        chrome_dir().rmdir()
+        shutil.rmtree(chrome_dir())
+def open_plain_window(data_dir, urls, bookmark=""):
+    assert not Path(data_dir).exists(), "the controlled Chrome is still open"
+    record("plain_window:" + ",".join(sorted(u.rsplit("/", 1)[1] for u in urls)))
+    record("bookmark:" + bookmark)
+    if os.environ.get("WINDOW_FAIL"):
+        raise RuntimeError("no window")
+    return subprocess.Popen([sys.executable, "-c", "pass"])
 def wait_gone(data_dir):
     record("wait_gone")
     return not os.environ.get("CHROME_STAYS")
@@ -442,7 +455,8 @@ def test_status_reports_browser_logins_and_decision_reachability(launcher):
     assert "Backend: running" in output
     assert "Chrome: running" in output
     assert "LinkedIn: signed in" in output and "Google: signed out" in output
-    assert "Welcome to the Jungle: unknown" in output and "Chrome profile: " in output
+    assert "cannot be detected for: Indeed, Welcome to the Jungle" in output
+    assert "Chrome profile: " in output
     assert "Decision model: reachable" in output
     launcher.ok("stop")
     assert "Decision model: unreachable" in launcher.ok("status")
@@ -942,10 +956,32 @@ def test_setup_opens_missing_sign_ins_without_the_backend(launcher):
     output = launcher.ok("setup")
     assert "Google: signed in" in output
     assert "LinkedIn: signed out" in output
-    assert "Welcome to the Jungle: unknown" in output
+    assert "cannot be detected for: Indeed, Welcome to the Jungle." in output
+    assert "unknown" not in output
     assert str(launcher.root / "data/jobpilot-chrome") in output
-    assert launcher.calls("sign_in_pages:indeed,linkedin,wttj")
+    assert launcher.calls("plain_window:indeed,linkedin,wttj")
+    assert launcher.calls(f"bookmark:http://127.0.0.1:{launcher.env['JOBPILOT_PORT']}/")
+    events = [json.loads(line)["event"] for line in launcher.events.read_text().splitlines()]
+    window = next(i for i, e in enumerate(events) if e.startswith("plain_window"))
+    assert "close_chrome" in events[:window] and "browser_endpoint" in events[window:]
     assert not launcher.calls("backend") and not launcher.pidfile.exists()
+
+
+def test_setup_stops_a_running_jobpilot_and_starts_it_again(launcher):
+    launcher.ok("start")
+    output = launcher.ok("setup")
+    assert "Backend: stopped" in output and "Starting JobPilot again" in output
+    assert len(launcher.calls("backend")) == 2 and launcher.pidfile.exists()
+
+
+def test_start_recovers_after_setup_died_at_the_window(launcher):
+    launcher.ok("start")
+    launcher.env["WINDOW_FAIL"] = "1"
+    result = launcher.run("setup")
+    assert result.returncode == 1 and "./jobpilot start" in result.stderr
+    del launcher.env["WINDOW_FAIL"]
+    launcher.ok("start")
+    assert launcher.pidfile.exists()
 
 
 def test_autopilot_is_for_one_start_only(launcher):
@@ -998,3 +1034,16 @@ def test_a_service_start_at_login_ignores_an_old_autopilot_request(service_launc
                    cwd=launcher.root, env=launcher.env, check=True)
     wait_for(lambda: len(launcher.calls("backend")) == 2)
     assert launcher.calls("backend")[1]["autopilot"] is None and not marker.exists()
+
+
+def test_setup_and_status_say_when_forms_give_another_address(launcher):
+    database = sqlite3.connect(launcher.root / "data/jobpilot.db")
+    database.execute("CREATE TABLE user_profile (id INTEGER PRIMARY KEY, email TEXT)")
+    database.execute("INSERT INTO user_profile VALUES (1, 'mira@example.test')")
+    database.commit()
+    database.close()
+    output = launcher.ok("setup")
+    assert "Forms give mira@example.test, but JobPilot reads the mailbox of another" in output
+    assert launcher.calls("mailbox")
+    # Without a backend nothing is read: the owner is asked to check.
+    assert "Check that it is the mailbox you signed in to" in launcher.ok("status")

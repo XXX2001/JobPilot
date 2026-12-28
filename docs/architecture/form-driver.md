@@ -253,7 +253,7 @@ The model chain moves to the next provider after a call failure or timeout (45 s
 Names only; values and defaults are in [config variables](../reference/generated/config-vars.md).
 
 - `DECISION_MODEL_URL`, `DECISION_MODEL_API_KEY`, `DECISION_MODEL_NAME`: the decision model.
-- `FORM_MODEL_API_KEY`: optional key of the local form model. Address and model name are stored in the database by Settings.
+- `FORM_MODEL_API_KEY`: optional key of the local form model. Address and model name are stored in the database by Settings. The card offers the model ids that the server reports, and saving tests the server's model (`backend/api/form_model.py#put_form_model`): local mode refuses a failing one, automatic mode saves it and warns on the card and the dashboard.
 - `HARNESS_MAX_ACTIONS`, `FORM_WORK_SECONDS`, `FORM_MODEL_CALLS`: the limits above.
 - `INPUT_PACE`: scales all delays; 0 removes them. Delays of one tab use at most 40 % of `FORM_WORK_SECONDS`.
 - `NTFY_URL`: phone alerts on hand-overs.

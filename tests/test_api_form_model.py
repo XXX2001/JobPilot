@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -92,7 +93,7 @@ def test_mistyped_ipv4_is_invalid_and_not_a_question(host):
 
 
 async def test_hidden_address_says_whether_it_uses_plain_http(test_app):
-    payload = {"mode": "local", "url": "http://example.test/v1", "model": "m",
+    payload = {"mode": "local", "url": "http://example.test/v1", "model": "test-model",
                "plain_http_ok": True}
     data = test_app.put("/api/form-model", json=payload).json()
     assert data["url"] is None and data["url_hidden"] and data["url_plain_http"]
@@ -349,3 +350,55 @@ def test_claude_output_is_not_repeated(test_app, fake_providers):
     text = test_app.post("/api/form-model/test", json={"mode": "claude"}).text
     assert "Claude is not signed in" in text
     assert "mira" not in text and "abc-invented" not in text
+
+
+def _save(app, mode, model):
+    body = {"mode": mode, "url": "https://example.test/v1", "model": model}
+    return app.put("/api/form-model", json=body)
+
+
+def test_local_mode_refuses_a_model_that_the_server_does_not_offer(test_app):
+    response = _save(test_app, "local", "wrong-name")
+    assert response.status_code == 422 and "not offered" in response.json()["detail"]
+    assert test_app.get("/api/form-model").json()["mode"] == "off"
+
+
+def test_local_mode_refuses_a_model_that_fails_the_test(test_app, fake_providers):
+    fake_providers[0].wrong_answer = True
+    assert _save(test_app, "local", "test-model").status_code == 422
+    assert test_app.get("/api/form-model").json()["mode"] == "off"
+
+
+def test_auto_mode_saves_an_unreachable_model_with_a_warning(test_app):
+    data = _save(test_app, "auto", "wrong-name").json()
+    assert data["mode"] == "auto" and data["filling"] == "Claude (sonnet)"
+    assert data["warning"] == (
+        "Your server does not offer the saved model: Claude is filling the forms")
+    assert test_app.get("/api/form-model").json()["warning"] == data["warning"]
+
+
+def test_auto_mode_warns_after_a_failed_test_of_an_offered_model(test_app, fake_providers):
+    fake_providers[0].wrong_answer = True
+    data = _save(test_app, "auto", "test-model").json()
+    assert data["warning"].startswith("Your server failed the form test")
+    assert test_app.post("/api/form-model/test", json={
+        "mode": "auto", "url": "https://other.example.test", "model": "test-model"}).status_code == 200
+    assert test_app.get("/api/form-model").json()["warning"] == data["warning"]
+    stored = json.loads((Path(settings.jobpilot_data_dir) / "choices.json").read_text())
+    assert stored["failed_form_test"]["model"] == "test-model"  # it survives a restart
+    fake_providers[0].wrong_answer = False
+    data = _save(test_app, "auto", "test-model").json()
+    assert data["warning"] is None and data["filling"] == "test-model"
+
+
+def test_models_of_the_typed_and_of_the_saved_address(test_app):
+    body = {"url": "https://example.test/v1"}
+    found = test_app.post("/api/form-model/models", json=body).json()
+    assert found == {"models": ["test-model"], "error": None}
+    assert test_app.post("/api/form-model/models", json={}).status_code == 422
+    _save(test_app, "local", "test-model")
+    assert test_app.post("/api/form-model/models", json={}).json() == found
+    bad = {"url": "http://example.test/v1"}
+    assert test_app.post("/api/form-model/models", json=bad).status_code == 422
+    listed = test_app.get("/api/settings/models?role=llm").json()
+    assert listed == {"base_url": None, "models": ["test-model"], "error": None}

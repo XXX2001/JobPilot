@@ -8,11 +8,13 @@ import fcntl
 import ipaddress
 import json
 import os
+import select
 import shutil
 import signal
 import socket
 import subprocess
 import sys
+import termios
 import time
 from collections import deque
 from contextlib import contextmanager
@@ -30,12 +32,12 @@ AUTOPILOT = DATA / ".autopilot-once"
 AUTOPILOT_S = 30  # The service starts within seconds; a later start is not the one asked for.
 SITE_NAMES = {"google": "Google", "linkedin": "LinkedIn", "indeed": "Indeed",
               "wttj": "Welcome to the Jungle"}
-SESSION_WORDS = {"signed_in": "signed in", "signed_out": "signed out",
-                 "unknown": "unknown, look at its tab"}
+SESSION_WORDS = {"signed_in": "signed in", "signed_out": "signed out"}
 HELP = """Usage: ./jobpilot setup | start | stop [--chrome] | status | logs | help
        ./jobpilot install-service | uninstall-service
 
-setup              Open the JobPilot Chrome on the sign-in pages. You sign in by hand, once.
+setup              Sign in by hand, in a plain Chrome window on the JobPilot profile. It
+                   stops JobPilot while that window is open and starts it again after.
 start              Start JobPilot and show it in the JobPilot Chrome.
 
 Options of start and setup. Both are remembered for every later command:
@@ -192,8 +194,14 @@ def show_choices() -> None:
 
 
 def print_sessions(found: dict[str, str]) -> None:
+    unseen = []
     for site, name in SITE_NAMES.items():
-        print(f"  {name}: {SESSION_WORDS.get(found.get(site), SESSION_WORDS['unknown'])}")
+        if word := SESSION_WORDS.get(found.get(site)):
+            print(f"  {name}: {word}")
+        else:
+            unseen.append(name)
+    if unseen:
+        print(f"  Sign-in cannot be detected for: {', '.join(unseen)}.")
 
 
 def show_sessions(port: int) -> dict[str, str]:
@@ -204,29 +212,115 @@ def show_sessions(port: int) -> dict[str, str]:
     return found
 
 
+@contextmanager
+def launcher_lock():
+    """One start, stop or setup step at a time."""
+    DATA.mkdir(parents=True, exist_ok=True)
+    # An advisory lock survives crashes without stale lock-file recovery, on both OSes.
+    # Keep the lock inode; deleting it would let simultaneous launchers lock different files.
+    with (DATA / ".launcher.lock").open("a") as lock:
+        # Python opens this close-on-exec: serve's exec releases the launcher lock.
+        assert not os.get_inheritable(lock.fileno())
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("JobPilot: waiting for the running start…", flush=True)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def start_again() -> None:
+    """``./jobpilot start`` without options, from a command that does not hold the lock."""
+    with launcher_lock():
+        use_service = service.installed(ROOT)
+        if not use_service:
+            start()
+    if use_service:
+        start_service()
+
+
+def wait_for_window(window: subprocess.Popen) -> None:
+    """Until the owner closes the plain window, or presses Enter."""
+    if sys.stdin.isatty():
+        print("Close that window when you are done (or press Enter here).", flush=True)
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)  # An Enter pressed earlier does not count.
+        while window.poll() is None:
+            if select.select([sys.stdin], [], [], 0.5)[0]:
+                sys.stdin.readline()
+                break
+    else:
+        print("Close that window when you are done.", flush=True)
+        window.wait()
+    if sys.platform == "darwin" and window.poll() is None:
+        print("Quitting that Chrome.")
+    if window.poll() is None:
+        window.terminate()  # Chrome ends as at logout and saves its cookies. Never killed.
+    try:
+        window.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        pass
+    if not browser().wait_gone(browser().chrome_dir()):
+        raise RuntimeError("Chrome still runs. Close its window, then run ./jobpilot start.")
+
+
+def show_mailbox(state: str = "unknown", port: int | None = None) -> None:
+    """Say whether forms give the address of the mailbox that JobPilot reads."""
+    from backend.api import browser as logins
+    from backend.browser import account
+
+    email = account.profile_email(settings().jobpilot_data_dir)
+    if email and port is not None:
+        state = asyncio.run(logins._mailbox(port, email))
+    if line := account.note(email, state):
+        print(line)
+
+
 def setup() -> None:
-    """Open the sign-in pages. Nothing is typed there and no account is created there."""
+    """Sign in by hand. Nothing is typed there and no account is created there."""
     from backend.api import browser as logins
 
     if not chrome_binary():
         raise RuntimeError("Chrome not found. Install Google Chrome and retry ./jobpilot setup.")
     show_choices()
-    port = browser().ensure_chrome_running(browser().chrome_dir())["port"]
+    chrome = browser()
+    was_running = bool(owned(read_record(), ROOT))
+    was_open = chrome.running_endpoint() is not None
+    port = chrome.ensure_chrome_running(chrome.chrome_dir())["port"]
     print("Sessions in this Chrome:")
     found = show_sessions(port)
-    missing = {site for site in SITE_NAMES if found.get(site) != "signed_in"}
-    opened = logins.open_sign_in_pages(port, missing)
-    if opened:
-        print("Opened: " + ", ".join(SITE_NAMES[site] for site in opened))
+    missing = [site for site in SITE_NAMES if found.get(site) != "signed_in"]
     if missing:
-        print("Sign in by hand in the JobPilot Chrome, once. JobPilot types no password there.")
-        print("With Google signed in, JobPilot can use it on employer sites and read their "
-              "emailed codes.")
-        if sys.stdin.isatty():
-            input("Press Enter when you are done, to check again. ")
-            show_sessions(port)
-        else:
-            print("Then run ./jobpilot setup again to check.")
+        print("To sign in, JobPilot and its Chrome are closed now and a plain Chrome window opens "
+              "on the same profile. No program can control that window.")
+        if (was_running or was_open) and sys.stdin.isatty():
+            input("Filled forms that wait in its tabs are lost. "
+                  "Press Enter to go on, or Ctrl+C to keep them. ")
+        with launcher_lock():
+            stop(close_browser=True)
+        try:
+            window = chrome.open_plain_window(
+                chrome.chrome_dir(), [logins.LOGIN_PAGES[site] for site in missing],
+                bookmark=f"http://127.0.0.1:{configured_port()}/")
+            print("Sign in there to: " + ", ".join(SITE_NAMES[site] for site in missing))
+            print("With Google signed in, JobPilot can use it on employer sites and read their "
+                  "emailed codes.")
+            wait_for_window(window)
+            if was_running:
+                print("Starting JobPilot again (without --autopilot).", flush=True)
+                start_again()
+                endpoint = chrome.running_endpoint()
+            else:
+                endpoint = chrome.ensure_chrome_running(chrome.chrome_dir())
+            if endpoint:
+                print("Sessions in this Chrome:")
+                show_sessions(endpoint["port"])
+                show_mailbox(port=endpoint["port"])
+        except BaseException:
+            print("JobPilot may be stopped. Close the sign-in window if it is open, "
+                  "then run ./jobpilot start.", file=sys.stderr)
+            raise
+    if not missing:
+        show_mailbox(port=port)
     print("Employer sites without Google sign-in need a job-site password: "
           "Settings, Sites can generate one.")
 
@@ -562,6 +656,13 @@ def status() -> None:
         print_sessions(login_status)
     else:
         print("Logins: unavailable (start the backend and JobPilot Chrome to check)")
+    state = "unknown"
+    if healthy and (payload := request(f"{url}/api/browser/mailbox", timeout=35)):
+        try:
+            state = json.loads(payload)["state"]
+        except (ValueError, KeyError, TypeError):
+            pass
+    show_mailbox(state)
     decision_url = settings().DECISION_MODEL_URL
     if not decision_url:
         print("Decision model: not configured (set DECISION_MODEL_URL in .env)")
@@ -607,18 +708,8 @@ def main() -> int:
             raise RuntimeError("No backend log yet. Run ./jobpilot start first.")
         os.execvp("tail", ["tail", "-n", "100", "-f", str(LOG)])
     options = parse_options(command, sys.argv[2:]) if command in ("start", "setup") else None
-    DATA.mkdir(parents=True, exist_ok=True)
     use_service = autopilot = False
-    # An advisory lock survives crashes without stale lock-file recovery, on both OSes.
-    # Keep the lock inode; deleting it would let simultaneous launchers lock different files.
-    with (DATA / ".launcher.lock").open("a") as lock:
-        # Python opens this close-on-exec: serve's exec releases the launcher lock.
-        assert not os.get_inheritable(lock.fileno())
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print("JobPilot: waiting for the running start…", flush=True)
-            fcntl.flock(lock, fcntl.LOCK_EX)
+    with launcher_lock():
         if options is not None:
             remember_options(options)
         if command == "start":

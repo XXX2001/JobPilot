@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { apiFetch } from '$lib/api';
 	import type { FormMode, FormModelStatus, FormModelTestResult } from '$lib/types/assist';
-	import { asksPlainHttp, canConfirm, connectionProblem, errorText, formBody, whatIsSent } from '$lib/utils/formModel';
+	import { asksPlainHttp, canConfirm, connectionProblem, errorText, formBody, pickModel, whatIsSent } from '$lib/utils/formModel';
 
 	let { dirty = $bindable(false) }: { dirty?: boolean } = $props();
 	const id = $props.id();
@@ -25,7 +25,33 @@
 	const shown = $derived(whatIsSent(mode, status?.what_is_sent));
 	const formState = $derived({ mode, shownFor, shown, url, keepsHiddenUrl, hiddenPlainHttp: Boolean(status?.url_plain_http), model, plainHttpOk });
 	const fields = $derived(JSON.stringify({ mode, url, model, plainHttpOk }));
-	const problem = $derived(status ? connectionProblem(status) : null);
+	const problem = $derived(status ? status.warning ?? connectionProblem(status) : null);
+	let models = $state<string[]>([]);
+	let modelsError = $state('');
+	let modelsFor = '';
+	const local = $derived(mode === 'auto' || mode === 'local');
+	// Also on a change of mode and after loading; a typed address is asked when its field is left.
+	$effect(() => { if (local) untrack(() => void loadModels()); });
+	async function loadModels() {
+		const kept = keepsHiddenUrl;
+		const address = url.trim();
+		if ((!kept && !address) || (asksPlainHttp(formState) && !plainHttpOk)) return;
+		const body = JSON.stringify({ ...(kept ? {} : { url: address }), plain_http_ok: plainHttpOk });
+		if (body === modelsFor) return;
+		modelsFor = body;
+		models = []; modelsError = '';
+		try {
+			const found = await apiFetch<{ models: string[]; error: string | null }>('/api/form-model/models', { method: 'POST', body });
+			if (body !== modelsFor) return;
+			models = found.models;
+			modelsError = found.error ?? '';
+			if (models.length) model = pickModel(models, model);
+		} catch (e) {
+			if (body === modelsFor) modelsError = errorText(e);
+		}
+		// A failed question is asked again next time.
+		if (body === modelsFor && !models.length) modelsFor = '';
+	}
 	$effect(() => { dirty = Boolean(status && fields !== baseline); });
 	$effect(() => { void fields; result = null; });
 	// Effects run after the disclosure for this selection has reached the DOM.
@@ -58,7 +84,7 @@
 			const body = JSON.stringify(formBody(formState));
 			if (action === 'save') {
 				accept(await apiFetch<FormModelStatus>('/api/form-model', { method: 'PUT', body }));
-				success = 'Form model confirmed and saved.';
+				success = status?.warning ? 'Saved, but see the warning above.' : 'Form model confirmed and saved.';
 			} else {
 				result = await apiFetch<FormModelTestResult>('/api/form-model/test', { method: 'POST', body });
 			}
@@ -105,17 +131,25 @@
 					<legend class="mb-3 text-sm font-medium">Your server</legend>
 					<div class="space-y-1.5">
 						<label for={`${id}-url`} class="text-sm font-medium">Server address</label>
-						<input id={`${id}-url`} type="text" inputmode="url" placeholder="https://models.example.test/v1" maxlength="2048" bind:value={url} oninput={() => { plainHttpOk = false; changed(); }} class={inputClass} />
+						<input id={`${id}-url`} type="text" inputmode="url" placeholder="https://models.example.test/v1" maxlength="2048" bind:value={url} oninput={() => { plainHttpOk = false; models = []; modelsFor = ''; changed(); }} onchange={loadModels} class={inputClass} />
 						{#if status.url_hidden}<p class="text-xs text-muted-foreground">An address is saved. It is shown only when you open JobPilot on its own computer. Leave this empty to keep it.</p>{/if}
 					</div>
 					<div class="space-y-1.5">
 						<label for={`${id}-model`} class="text-sm font-medium">Model name</label>
-						<input id={`${id}-model`} type="text" maxlength="200" bind:value={model} oninput={changed} class={inputClass} />
+						{#if models.length}
+							<select id={`${id}-model`} bind:value={model} onchange={changed} class={inputClass}>
+								<option value="" disabled>Choose a model of your server</option>
+								{#each models as name}<option value={name}>{name}</option>{/each}
+							</select>
+						{:else}
+							<input id={`${id}-model`} type="text" maxlength="200" bind:value={model} oninput={changed} class={inputClass} />
+							{#if modelsError}<p class="text-xs text-muted-foreground">The list of models could not be read: {modelsError}</p>{/if}
+						{/if}
 					</div>
 					<p class="text-xs text-muted-foreground">{status.key_set ? 'A key is set.' : 'No key is set.'} The key is read from FORM_MODEL_API_KEY in .env and is never shown here.</p>
 					{#if asksPlainHttp(formState)}
 						<label class="flex items-start gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
-							<input type="checkbox" bind:checked={plainHttpOk} onchange={changed} class="mt-1 accent-primary" />
+							<input type="checkbox" bind:checked={plainHttpOk} onchange={() => { changed(); void loadModels(); }} class="mt-1 accent-primary" />
 							<span>{keepsHiddenUrl ? 'The saved address uses plain HTTP outside a private encrypted network. Anyone on the way can read your form data, screenshots and answers. Send them anyway.' : 'This address uses plain HTTP outside a private encrypted network. Anyone on the way can read your form data, screenshots and answers. Send them anyway.'}</span>
 						</label>
 					{/if}

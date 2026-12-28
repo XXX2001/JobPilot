@@ -6,8 +6,6 @@ Every field of the settings class (`backend/config.py#Settings`). Each one is re
 
 | Name | Type | Default | Comment |
 |---|---|---|---|
-| `ADZUNA_APP_ID` | `str` | `''` | Credentials — all optional so the app can boot with, e.g., a local OpenAI-compatible model and no cloud keys at all. What each *configured* provider actually requires is enforced by ``validate_runtime_config()`` at startup (see backend/main.py), and the in-app onboarding surfaces the job-source keys. This is what lets a local-model user skip the LLM key. public app id (shown masked in UI but not a secret) |
-| `ADZUNA_APP_KEY` | `SecretStr` | secret, not shown |  |
 | `ANTHROPIC_API_KEY` | `SecretStr` | secret, not shown |  |
 | `APPLY_TIER1_ENABLED` | `bool` | `True` | Feature flag: enable Tier 1 Playwright direct filler (mirrors SCRAPLING_ENABLED) |
 | `APPLY_TIER2_MAX_STEPS` | `int` | `25` | Tier 2 (browser agent) caps per agent run. Past either one the run fails closed: nothing is recorded as applied. |

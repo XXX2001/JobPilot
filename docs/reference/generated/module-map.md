@@ -9,11 +9,11 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/__init__.py` | 10 |  |
-| `backend/config.py` | 363 | Settings from the environment and ``.env``, and the paths built from them. |
+| `backend/config.py` | 361 | Settings from the environment and ``.env``, and the paths built from them. |
 | `backend/database.py` | 157 | Database utilities for JobPilot. |
 | `backend/defaults.py` | 27 | Shared default values and length limits. |
 | `backend/logging_config.py` | 238 | Structured JSON logging configuration for JobPilot. |
-| `backend/main.py` | 656 | The FastAPI application: startup, middleware, routers, health and static files. |
+| `backend/main.py` | 646 | The FastAPI application: startup, middleware, routers, health and static files. |
 
 ## backend/api
 
@@ -34,11 +34,11 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/api/gmail.py` | 64 | Routes for the Gmail connection state and manual sync. |
 | `backend/api/gmail_auth.py` | 153 | Routes for connecting and disconnecting a Gmail account. |
 | `backend/api/handover.py` | 203 | The phone page: its setting, the link of a waiting tab, the page and its socket. |
-| `backend/api/jobs.py` | 249 | Routes for stored jobs, job search and scores. |
+| `backend/api/jobs.py` | 161 | Routes for stored jobs and scores. |
 | `backend/api/monitor.py` | 197 | Discovery monitor API: per-source poll status, pause/resume, add a source. |
 | `backend/api/prepare.py` | 221 | The prepare queue for the screens: pick jobs, see each form, check the filled tabs. |
 | `backend/api/queue.py` | 330 | Routes for the match queue and the batch search. |
-| `backend/api/settings.py` | 1086 | Routes for the profile, search settings and job sources. |
+| `backend/api/settings.py` | 1066 | Routes for the profile, search settings and job sources. |
 | `backend/api/shortlist.py` | 129 | Expose criteria and owner labels so missed wanted jobs remain visible. |
 | `backend/api/today.py` | 261 | GET /api/today — Today dashboard (nx-2). |
 | `backend/api/ws.py` | 223 | The WebSocket endpoint, the connected clients and the broadcasts to them. |
@@ -154,7 +154,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/matching/__init__.py` | 17 | Scoring of jobs against the owner's CV and filters. |
 | `backend/matching/cv_parser.py` | 110 | CV LaTeX parser: the gazetteer skills a CV names, tagged with where it names them. |
-| `backend/matching/filters.py` | 22 | The search filters that a job must pass. |
+| `backend/matching/filters.py` | 20 | The search filters that a job must pass. |
 | `backend/matching/fit_engine.py` | 78 | Fit Engine: gap severity from gazetteer coverage, and the CV modification decision. |
 | `backend/matching/gazetteer.py` | 241 | Curated bilingual skill gazetteer: exact/alias lookup over accent-folded tokens. |
 | `backend/matching/job_skills.py` | 209 | Skills a posting asks for, each with a criticality weight. |
@@ -185,7 +185,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/monitor/awake.py` | 38 | Suspend inhibition scoped to active work. |
 | `backend/monitor/linkedin_detail.py` | 122 | Read a LinkedIn job page in the owner's logged-in JobPilot Chrome. |
 | `backend/monitor/notify.py` | 88 | Monitor notifications: a ``new_match`` WebSocket frame plus one ntfy POST (spec D16). |
-| `backend/monitor/poller.py` | 353 | Monitor poller: one scheduler tick polls the sources that are due. |
+| `backend/monitor/poller.py` | 352 | Monitor poller: one scheduler tick polls the sources that are due. |
 | `backend/monitor/shortlist.py` | 515 | Judge full postings outside discovery, then alert only on fresh apply decisions. |
 | `backend/monitor/store.py` | 317 | Monitor store: one row per job, one match per job (spec D2, D3). |
 
@@ -194,7 +194,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/scheduler/__init__.py` | 3 | The batch search run. |
-| `backend/scheduler/batch_runner.py` | 650 | On-demand batch runner — orchestrates job scraping and CV pre-generation. |
+| `backend/scheduler/batch_runner.py` | 642 | On-demand batch runner — orchestrates job scraping and CV pre-generation. |
 
 ## backend/scraping
 
@@ -202,15 +202,14 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/scraping/__init__.py` | 3 | Job discovery from APIs and web pages for the batch search. |
 | `backend/scraping/adaptive_scraper.py` | 307 | Adaptive browser-use scraper that works on any website. |
-| `backend/scraping/adzuna_client.py` | 130 | Client for the Adzuna job search API. |
-| `backend/scraping/deduplicator.py` | 100 | Recognises the same job found twice and keeps the better link. |
+| `backend/scraping/deduplicator.py` | 101 | Recognises the same job found twice and keeps the better link. |
 | `backend/scraping/details.py` | 185 | Read public posting evidence without borrowing the owner's site credentials. |
 | `backend/scraping/html_text.py` | 25 | Convert visible job-description HTML to Markdown. |
 | `backend/scraping/json_utils.py` | 206 | Shared JSON extraction and job-parsing utilities for all scraper tiers. |
-| `backend/scraping/orchestrator.py` | 477 | Scraping orchestrator — coordinates all job sources for one batch. |
+| `backend/scraping/orchestrator.py` | 390 | Scraping orchestrator — coordinates all job sources for one batch. |
 | `backend/scraping/scrapling_fetcher.py` | 387 | Tier 1 scraper: logged-out plain HTTP fetch + single LLM call. |
 | `backend/scraping/session_manager.py` | 252 | Browser session manager — persists login state across scraping runs. |
-| `backend/scraping/site_prompts.py` | 711 | Site-specific prompt templates for the adaptive browser-use scraper. |
+| `backend/scraping/site_prompts.py` | 689 | Site-specific prompt templates for the adaptive browser-use scraper. |
 | `backend/scraping/source_health.py` | 159 | Per-source health tracker for the scraping subsystem. |
 
 ## backend/scraping/sources

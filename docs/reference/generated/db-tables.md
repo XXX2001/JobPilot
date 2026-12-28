@@ -493,3 +493,4 @@ In the order they apply.
 | 19 | `n01_form_model_shortlist` | `a01_job_site_accounts` | `alembic/versions/n01_form_model_shortlist.py` | Shortlist decisions, confirmed form configuration and the prepare queue. |
 | 20 | `o01_autopilot` | `n01_form_model_shortlist` | `alembic/versions/o01_autopilot.py` | Autopilot: the owner's confirmation, picked jobs and accepted notices. |
 | 21 | `p01_autopilot_site_profile` | `o01_autopilot` | `alembic/versions/p01_autopilot_site_profile.py` | Autopilot: the owner's permission to send with the profile of a job site. |
+| 22 | `q01_remove_adzuna_source` | `p01_autopilot_site_profile` | `alembic/versions/q01_remove_adzuna_source.py` | Remove the Adzuna job source. Jobs that pointed to it stay, without a source. |

@@ -61,7 +61,6 @@ Every HTTP and WebSocket (WS) route declared by a FastAPI decorator under `backe
 | POST | `/api/handover/link` | `backend/api/handover.py#link` | `backend.api.handover` |
 | GET | `/api/health` | `backend/main.py#health` | `backend.main` |
 | GET | `/api/jobs` | `backend/api/jobs.py#list_jobs` | `backend.api.jobs` |
-| POST | `/api/jobs/search` | `backend/api/jobs.py#search_jobs` | `backend.api.jobs` |
 | GET | `/api/jobs/{job_id}` | `backend/api/jobs.py#get_job` | `backend.api.jobs` |
 | GET | `/api/jobs/{job_id}/score` | `backend/api/jobs.py#get_job_score` | `backend.api.jobs` |
 | POST | `/api/monitor/refetch` | `backend/api/monitor.py#refetch` | `backend.api.monitor` |

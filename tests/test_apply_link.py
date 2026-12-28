@@ -5,7 +5,7 @@ from backend.scraping import deduplicator
 
 @pytest.mark.parametrize("host", [
     "linkedin.com", "www.linkedin.com", "fr.indeed.com", "glassdoor.co.uk",
-    "www.glassdoor.com.au", "glassdoor.co.za", "www.glassdoor.com.br", "google.com",
+    "www.glassdoor.com.au", "adzuna.co.za", "www.adzuna.com.br", "google.com",
     "www.google.com",
 ])
 def test_aggregator_hosts(host):
@@ -15,7 +15,7 @@ def test_aggregator_hosts(host):
 @pytest.mark.parametrize("url", [
     "https://notlinkedin.com/job", "https://linkedin.com.evil.test/job",
     "https://careers.google.com/job", "https://glassdoor.evil.test/job",
-    "https://[", "not a url", "",
+    "https://adzuna.evil.test/job", "https://[", "not a url", "",
 ])
 def test_other_and_malformed_hosts(url):
     assert not deduplicator.is_aggregator(url)

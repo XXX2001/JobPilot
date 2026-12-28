@@ -41,7 +41,7 @@ from backend.applier.daily_limit import quota_day_start, resolve_daily_limit
 from backend.applier.recorder import mark_submitted
 from backend.applier.site_policy import may_automate, owner_message, site_of
 from backend.applier.verification import PROBE_JS, classify_page
-from backend.browser import choices, chrome
+from backend.browser import choices, chrome, sessions
 from backend.config import settings
 from backend.models import (
     Application,
@@ -839,9 +839,10 @@ async def _tick(app) -> None:
 
 async def _room(db) -> int:
     """How many more jobs today's limit lets autopilot queue."""
-    queued = await db.scalar(
-        select(func.count(PrepareRequest.id)).where(PrepareRequest.status == "queued")
-    ) or 0
+    # What waits for the owner's sign-in does not start, so it takes no room.
+    paused = choices.paused_sites()
+    queued = sum(site_of(url) not in paused for url in await db.scalars(
+        select(PrepareRequest.apply_url).where(PrepareRequest.status == "queued")))
     return await resolve_daily_limit(db) - await _used_today(db) - queued
 
 
@@ -902,6 +903,8 @@ async def _fill(db, app, engine, request_id, match_id, apply_url) -> None:
             reason = result.message
             if result.status == RESULT_CANCELLED:
                 end = "queued"  # Not its turn after all, and nothing was opened.
+            elif result.status == RESULT_FAILED and _signed_out(apply_url, reason):
+                await _wait_for_sign_in(db, request_id)
     except ArtifactError as exc:
         reason = str(exc)
     except Exception as exc:  # noqa: BLE001 - the text could hold the owner's data
@@ -914,6 +917,24 @@ async def _fill(db, app, engine, request_id, match_id, apply_url) -> None:
         .where(PrepareRequest.id == request_id, PrepareRequest.status == "filling",
                PrepareRequest.started_at.is_(None))
         .values(status=end, reason=reason if end == "failed" else None)
+    )
+    await db.commit()
+
+
+def _signed_out(apply_url: str, message: str) -> bool:
+    """Whether the form stopped before any page, because the site's session is gone."""
+    site = site_of(apply_url)
+    return site in choices.paused_sites() and message.endswith(sessions.gone(site) + ".")
+
+
+async def _wait_for_sign_in(db, request_id: int) -> None:
+    """The job that found the session gone keeps its place, like the others of that site."""
+    await db.rollback()
+    await db.execute(
+        update(PrepareRequest)
+        .where(PrepareRequest.id == request_id, PrepareRequest.status == "failed")
+        .values(status="queued", reason=None, started_at=None, finished_at=None,
+                target_id=None, application_id=None)
     )
     await db.commit()
 

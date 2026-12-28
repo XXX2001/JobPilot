@@ -73,7 +73,7 @@ class RequestOut(BaseModel):
 class PauseOut(BaseModel):
     reason: Literal[
         "filling", "tabs", "daily_limit", "pace", "site_blocked", "form_model", "chrome",
-        "autopilot", "hours",
+        "autopilot", "hours", "signed_out",
     ]
     message: str
     until: datetime | None

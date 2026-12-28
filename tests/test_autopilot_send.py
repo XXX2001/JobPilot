@@ -109,7 +109,7 @@ async def test_a_ready_form_is_sent_once_and_needs_the_confirmation(auto):
     application, request = await auto.run(form(NAME))
     assert (application.status, application.confirmation_source) == ("applied", "destination")
     assert application.method == "auto" and request.status == "closed" and auto.clicks == 1
-    assert autopilot.SENDING in await events()
+    assert autopilot.PRESSED in await events()
 
 
 @pytest.mark.parametrize("option", [dict(enabled=False), dict(paused=True)])
@@ -139,7 +139,7 @@ async def test_a_form_that_is_not_ready_is_not_sent(auto):
     html = form(NAME, "<label>Shoe size <input required></label>")
     application, request = await auto.run(html, [*FILL, ("ASK_OWNER", "Shoe size", "needs_owner")])
     assert application.status == "awaiting_submission" and request.status == "needs_owner"
-    assert auto.clicks == 0 and autopilot.SENDING not in await events()
+    assert auto.clicks == 0 and autopilot.PRESSED not in await events()
 
 
 async def test_an_answer_the_owner_did_not_word_so_is_not_sent(auto):
@@ -202,7 +202,7 @@ async def test_a_notice_in_a_shadow_root_is_read_too(auto):
     text = ("<div id=host></div><script>host.attachShadow({mode: 'open'}).innerHTML = "
             "'<p>By sending this form you agree to receive job offers.</p>'</script>")
     _, request = await auto.run(form(NAME, more=text), accept_terms=True)
-    assert auto.clicks == 0 and "sending this form accepts something" in request.reason
+    assert auto.clicks == 0 and "read this on the page" in request.reason
 
 
 @pytest.mark.parametrize("allowed", [False, True])
@@ -213,7 +213,7 @@ async def test_a_notice_accepted_by_sending_needs_the_permission(auto, allowed):
     if allowed:
         assert "privacy policy" in application.accepted_terms[0]
     else:
-        assert "sending this form accepts something" in request.reason
+        assert "read this on the page" in request.reason
         assert application.accepted_terms is None
 
 
@@ -234,7 +234,7 @@ async def test_pause_between_filling_and_the_click_stops_it(auto, monkeypatch, v
     monkeypatch.setattr(runner, "_left_to_owner", then_paused)
     application, request = await auto.run(form(NAME))
     assert auto.clicks == 0 and application.status == "awaiting_submission"
-    assert words in request.reason and autopilot.SENDING not in await events()
+    assert words in request.reason and autopilot.PRESSED not in await events()
 
 
 async def test_a_permission_withdrawn_while_filling_stops_it(auto, monkeypatch):

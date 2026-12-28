@@ -76,7 +76,16 @@ from .send_guard import (
     watch_step,
 )
 from .snapshot import ADVANCE_PATTERN, SUBMIT_PATTERN, fresh, match_option, observe
-from .unattended import conditions, hides_more, optional_offer, read_page, required_terms
+from .unattended import (
+    account_asks_more,
+    conditions,
+    hides_more,
+    optional_offer,
+    read_step,
+    required_terms,
+    same_value,
+    titles_above,
+)
 
 _POLL_SECONDS = 5
 _MAX_REQUESTS = 120
@@ -395,6 +404,9 @@ class HarnessResult:
     # The page as the ready check found it, on and off the screen, and the typed values of
     # earlier steps.
     ready_markers: str = ""
+    # What stands above each value that the site filled in, by the text in site_filled.
+    above: dict[str, dict] = field(default_factory=dict)
+    page_signature: str = ""  # of the page that autopilot judged; the last look compares it
     passed: list[str] = field(default_factory=list)
 
 
@@ -857,7 +869,7 @@ async def _check_ready(run):
                     identity[2])
                 if chosen:
                     empty = False
-                    run.site_values[identity] = f'{label}: {chosen}', False
+                    await run.site_value(identity, f'{label}: {chosen}', False)
             if empty:
                 run.site_values.pop(identity, None)
                 missing_groups.add(key)
@@ -923,7 +935,7 @@ async def _check_ready(run):
                     item['required'] and item['first'] and item['prefilled']
                     and not run.states(item['value']))
                 if item['prefilled'] and not placeholder and identity not in run.read_back:
-                    run.site_values[identity] = f"{item['label']}: {item['value']}", False
+                    await run.site_value(identity, f"{item['label']}: {item['value']}", False)
                 if item['required'] and placeholder:
                     item['missing'] = True
             if item['unlisted'] and item['untouched']:
@@ -961,9 +973,9 @@ async def _check_ready(run):
             if not again:
                 continue
             states = [await _shows(frame, other, kind, value) for other in again]
-            kept = any(_kept(value, k) if kind == 'fill' else k is True for k in states)
+            kept = any(run.kept(value, k) if kind == 'fill' else k is True for k in states)
         elif kind == 'fill':
-            kept = _kept(value, kept)
+            kept = run.kept(value, kept)
         if not kept:
             _append_once(not_read_back, label)
             problems.append(identity)
@@ -1145,6 +1157,8 @@ class _Run:
         for action in snap['actions']:
             if not action.get('prefilled') or action.get('box') in snap['private_boxes']:
                 continue
+            if self.account is not None:
+                continue  # A sign-up page: its terms are kept apart, and it sends no application.
             identity = _identity(snap, action)
             if identity in self.read_back or identity in self.excluded:
                 continue
@@ -1154,7 +1168,8 @@ class _Run:
             ):
                 value = action.get('full_label') or action['label']
             if value:
-                self.site_values[identity] = f'{_name(action)}: {value}', identity in texts
+                await self.site_value(
+                    identity, f'{_name(action)}: {value}', identity in texts)
         self.result.site_filled = list(dict.fromkeys(
             value for value, _ in self.site_values.values()))
         if self.chain and self.account is None:
@@ -1174,10 +1189,31 @@ class _Run:
                 await self.read_conditions()
         return snap
 
+    def kept(self, value, shown):
+        """Nobody reviews an unattended form: what the page made of a value must be the value."""
+        return (same_value if self.unattended else _kept)(value, shown)
+
+    async def site_value(self, identity, text, counts):
+        self.site_values[identity] = text, counts
+        if self.unattended and text not in self.result.above:
+            try:
+                self.result.above[text] = await titles_above(identity[0], identity[2])
+            except PlaywrightError as exc:
+                raise StalePage('The page moved while it was read') from exc
+
+    async def judge_account_page(self):
+        """Without a review, an account may cost its terms and privacy notice, and nothing else."""
+        if self.unattended and (more := await account_asks_more(self.page)):
+            self.result.login_host = self.account_flow.clean(site_host(self.page.url))
+            self.result.login_note = self.account_flow.clean(
+                "read this on the page first: " + "; ".join(more)[:300])
+            raise HarnessBlocked("The sign-up page asks for more than its terms.",
+                                 result=self.result)
+
     async def read_conditions(self):
         """Note what this step says about sending: at the end the step is gone."""
         try:
-            words, unlisted = await read_page(self.page)
+            words, unlisted = await read_step(self.page)
         except PlaywrightError:
             return  # It is loading another page; the next look reads it.
         for line in conditions(words):
@@ -1429,6 +1465,14 @@ class _Run:
                          step.operation == "TYPE_TEXT" and plain_identity(question, fact)
                          or await self.approved(question, options, fact, value)
                      ))
+        if self.unattended:
+            try:
+                # An option can be drawn anywhere: its list stands under the title.
+                node = key[2] if isinstance(key[2], int) else action["node"]
+                entry["above"] = await titles_above(snap["_frame_refs"][action["frame"]], node)
+            except PlaywrightError:
+                # The choice opened another page: what stood above it is not known.
+                entry["above"] = {"inside": ["unknown"]}
         chosen = f"{question}: {value}" if step.operation != "TYPE_TEXT" else None
         if key in self.answers:
             index, old = self.answers[key]
@@ -2547,6 +2591,8 @@ class _Run:
                 "label": action["label"],
                 "value": value,
                 "source": source,
+                # Another page counts its fields from the start again.
+                "document": _identity(snap, action)[1],
             }
             self.remember(snap, action, value)
             await self.stop_if_sent()
@@ -2557,7 +2603,7 @@ class _Run:
                     "return e?.value || (e?.isContentEditable && e.innerText) || ''; }",
                     action["node"],
                 )
-                if not _kept(value, accepted):
+                if not self.kept(value, accepted):
                     self.result.typed.pop(f"{action['frame']}:{action['node']}", None)
                     self.filled_fields.discard(self.answer_key(snap, action))
                     await self.leave_question(snap, action)
@@ -2582,6 +2628,7 @@ class _Run:
                 if await self.account_flow.detect(self.page) is not None:
                     for frame in await _writable_frames(self.page):
                         self.allow_input(frame)
+                    await self.judge_account_page()
                 self.account, terms, changed = await self.account_flow.prepare(self.page)
                 self.result.login_host = (
                     self.account_flow.clean(site_host(self.page.url)) if self.account else ""

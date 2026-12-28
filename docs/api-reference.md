@@ -151,7 +151,7 @@ A `PATCH` that gives up an unresolved application also closes its tab.
 | Method | Path | Returns | Notes |
 |---|---|---|---|
 | GET | `/api/autopilot` | `AutopilotOut` | `on`, `source` (`off`, `settings`, `run`), `paused`, the options, the active hours, `daily_limit` and `confirmation` (the text for each part) |
-| PUT | `/api/autopilot` | `AutopilotOut` | `{enabled, accept_terms, auto_pick, send_written, active_from, active_until, confirm}`. **422** when it allows something new without `confirm: true`. Switching off also stops a run started with `JOBPILOT_AUTOPILOT` |
+| PUT | `/api/autopilot` | `AutopilotOut` | `{enabled, accept_terms, auto_pick, send_written, site_profile, active_from, active_until, confirm}`. **422** when it allows something new without `confirm: true`. Switching off also stops a run started with `JOBPILOT_AUTOPILOT` |
 | POST | `/api/autopilot/pause` | `AutopilotOut` | `{paused}`. Holds before the next send |
 
 ## Prepare queue — `/api/prepare`
@@ -163,7 +163,7 @@ A `PATCH` that gives up an unresolved application also closes its tab.
 | POST | `/api/prepare/check` | `CheckOut` | Read each waiting tab once. Adds `checked`: `{id, outcome}` with `confirmed`, `open`, `closed` or `unreadable` |
 | POST | `/api/prepare/{request_id}/close` | `RequestOut` | Take a request off the list and close its tab. **409** if the tab cannot be closed |
 
-A request has `id`, `job_match_id`, `title`, `company`, `apply_url`, `host`, `status` (`queued`, `filling`, `ready`, `needs_owner`, `failed`, `closed`), `waiting_for` (`signin`, `captcha`), `reason`, `model`, `steps`, `seconds`, `requested_at`, `started_at`, `finished_at`, `application_id`, `application_status`, `questions` and `answers` (`question`, `value`, `new`, `written`). `pause.reason` is `filling`, `tabs`, `daily_limit`, `pace`, `site_blocked`, `form_model` or `chrome`.
+A request has `id`, `job_match_id`, `title`, `company`, `apply_url`, `host`, `status` (`queued`, `filling`, `ready`, `needs_owner`, `failed`, `closed`), `waiting_for` (`signin`, `captcha`), `reason`, `model`, `steps`, `seconds`, `requested_at`, `started_at`, `finished_at`, `application_id`, `application_status`, `questions` and `answers` (`question`, `value`, `new`, `written`). `pause.reason` is `filling`, `tabs`, `daily_limit`, `pace`, `site_blocked`, `form_model`, `chrome`, `autopilot`, `hours` or `signed_out`.
 
 ## Shortlist — `/api/shortlist`
 

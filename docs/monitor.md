@@ -1,11 +1,13 @@
 # Discovery monitor — architecture
 
-The monitor finds new postings within minutes, stores each once, scores it and notifies the owner. It runs inside the app process on the app's APScheduler: no second process, no queue broker, no LLM in the poll path (spec D1). Design record: [spec](superpowers/specs/2026-11-14-monitor-redesign.md), [decision log](decisions-2026-11-14.md). Operator view (sources, status API, settings, measurements): [scraping.md](scraping.md#the-discovery-monitor).
+The monitor finds new postings within minutes, stores each once and scores it. The [shortlist](#shortlist) then sorts them and decides which one is worth a phone alert. It runs inside the app process on the app's APScheduler: no second process, no queue broker, no model in the poll path (spec D1). Design record: [decision log](decisions-2026-11-14.md). Operator view (sources, status API, settings, measurements): [scraping.md](scraping.md#the-discovery-monitor).
 
 | Module | Role |
 |---|---|
 | `backend/monitor/poller.py` | `monitor_tick`, `poll_source`, `next_due`, `rescore_stale`, the write lock |
 | `backend/monitor/store.py` | `upsert_discovered`, `match_new`, `rescore_all`, `raw_to_details` |
+| `backend/monitor/shortlist.py` | Fetches the full posting, judges it, sends the alerts |
+| `backend/monitor/awake.py` | `stay_awake` while a form is filled or the shortlist runs |
 | `backend/monitor/notify.py` | `notify_new_match` (WebSocket + ntfy), `notify_text` |
 | `backend/monitor/linkedin_detail.py` | Reads matched LinkedIn cards in the JobPilot Chrome ([browser.md](browser.md)) |
 | `backend/scraping/sources/` | One adapter per source, registered in `ADAPTERS` |
@@ -19,7 +21,7 @@ APScheduler "monitor_tick" (every MONITOR_TICK_SECONDS, max_instances=1, coalesc
   monitor_tick                                         poller.py:286
     due = enabled job_sources rows with config["adapter"] and next_poll_at NULL or past
     gather(poll_one(...)) under Semaphore(MONITOR_MAX_CONCURRENCY), one shared httpx client (20 s timeout)
-      poll_source(db, source, client, notify_new_match, notify_text)   poller.py:150
+      poll_source(db, source, client, notify_text)                     poller.py:159
         ADAPTERS[adapter](client, cfg, etag, last_scraped_at) -> PollResult      (no lock)
         async with _write_lock():
           upsert_discovered(db, source, result.jobs) -> newly inserted Job rows   store.py:43
@@ -28,8 +30,8 @@ APScheduler "monitor_tick" (every MONITOR_TICK_SECONDS, max_instances=1, coalesc
           first_polled_at, next_poll_at = next_due(...)
           commit
         not seeding: drop matches posted before first_polled_at (windowed adapters only)
-        linkedin_guest: _read_linkedin_pages(...)    (may rescore and drop some)  poller.py:238
-        notify each remaining match                  (failures logged, never raised)
+        linkedin_guest: _read_linkedin_pages(...)    (only when switched on; may rescore and drop some)
+        mark remaining matches for the shortlist's alert
 ```
 
 Each source gets its own `AsyncSession` (`poll_one`, `poller.py:305`). A failed poll rolls back as a whole; stored jobs are never touched by a failure.
@@ -49,6 +51,7 @@ The contract is in `backend/scraping/sources/base.py`:
 | `greenhouse` | whole board, `content=true` | `If-None-Match`, 304 → `not_modified` | — | never |
 | `ashby` | whole board | yes | — | never |
 | `smartrecruiters` | first 100 postings, no descriptions | yes | — | `totalFound > 100` |
+| `lever` | public postings API, with description, apply link and salary. `config`: `slug`, `region` (`global` or `eu`) | yes | — | see `sources/lever.py` |
 | `indeed` | one GraphQL POST, `sort: DATE`, `dateOnIndeed` ≥ N h | no | `_window_hours`: configured (2 h) widened to the gap since the last poll, 1–72 h (`indeed.py:94`) | 100 results (`LIMIT`) |
 | `linkedin_guest` | guest search fragment, `sortBy=DD`, ≤ 5 pages × 10 cards | no | `_window_seconds`: 2 × gap since the last poll, 1,800–86,400 s; seed = 86,400 s (`linkedin_guest.py:40`) | 5 full pages |
 
@@ -61,7 +64,7 @@ LinkedIn guest: a 3xx (the authwall), 403, 429 and 999 are `blocked`; any other 
 - success: `now + interval × U(0.8, 1.2)`;
 - failure: `now + min(interval × 2^min(fail_count, 20), 6 h)`.
 
-`interval_s` is `poll_interval_s`, else `DEFAULT_INTERVAL_S[adapter]` (boards 60 s, `linkedin_guest` 300 s, `indeed` 420 s), else 300 s (`poller.py:44`). A source is only looked at on a tick, so the real period is rounded up to the next tick.
+`interval_s` is `poll_interval_s`, else `DEFAULT_INTERVAL_S[adapter]` (boards including `lever` 60 s, `linkedin_guest` 300 s, `indeed` 420 s), else 300 s (`poller.py:44`). A source is only looked at on a tick, so the real period is rounded up to the next tick.
 
 On failure (`poller.py:205`): rollback, refresh the row, store `last_error` (500 chars). A `SourceError` of kind `auth` sets `enabled = False` and sends one "Source disabled" ntfy alert. It is not retried; `POST /api/monitor/sources/{id}/resume` turns it back on. Any other error increments `fail_count` and pushes `next_poll_at` back. Only adapters that call `classify_response` (the three boards and Indeed) can raise `auth`.
 
@@ -99,25 +102,41 @@ Filters come from `SearchSettings` through `_load_filters` (`poller.py:96`), the
 
 `first_polled_at` was added in m02 and backfilled from the earliest `first_seen_at` of the source's jobs.
 
+## Shortlist
+
+The `shortlist` job runs every `SHORTLIST_TICK_SECONDS` (120), only when `MONITOR_ENABLED=true`. It takes 5 matches per run, newest first.
+
+1. It fetches the full text and open state for SmartRecruiters, Greenhouse, Ashby and Lever postings. A closed posting becomes `closed`. A text shorter than 80 characters becomes `title_only`.
+2. A model judges the rest against your criteria (**Settings, Criteria**) and profile: `apply`, `maybe` or `skip`, with a reason, a quote from the posting and what is missing. A quote that is not in the posting, or an `apply` with missing requirements, turns the verdict into `maybe`. `skip` needs a criterion or profile point you gave; an unstated salary gives `maybe`.
+3. The model is the one confirmed under **Settings, Form model**, or your writing model while that is off.
+
+Changed criteria, and a changed or reposted posting, are judged again. Your own **want** or **reject** label is stored next to the verdict; `GET /api/shortlist/report` compares them.
+
 ## Notifications
 
-`notify_new_match(match, job, source_name)` (`notify.py:50`):
+`notify_new_match(match, job, source_name)` (`notify.py`) sends:
 
-- a `new_match` WebSocket frame (`broadcast_new_match`, `NewMatch` in `backend/api/ws_models.py`). The Today page prepends it (`frontend/src/lib/utils/newMatch.ts`);
-- one ntfy POST when `NTFY_URL` is set: "A new job looks suitable. Open JobPilot to read it." It names neither the job nor the employer and has no link, because anyone who knows the topic can read it.
+- a `new_match` WebSocket frame (`broadcast_new_match`). The Today page prepends it;
+- one ntfy POST when `NTFY_URL` is set: title "New match", text "A new job looks suitable. Open JobPilot to read it." It names neither the job nor the employer and has no link, because anyone who knows the topic can read it.
 
-`_post_ntfy` (`notify.py:23`) starts a task and returns: a slow ntfy never holds up the poll. `_send_ntfy` gives up after 5 s and never raises. The poller wraps every notify in `_safely` (`poller.py:278`), so a failed notification never undoes a committed poll.
+A phone alert goes out only for an `apply` verdict on a match that passed your filters and is less than 24 hours old. Without any model there are no new-match alerts; after one hour without one, a single message says that new matches are waiting.
+
+`_post_ntfy` starts a task and returns: a slow ntfy never holds up the poll. `_send_ntfy` gives up after 5 s and never raises, so a failed notification never undoes a committed poll.
+
+With the [installed service](configuration.md#service), a separate check also tells you when JobPilot does not answer or polling has stopped.
 
 ## LinkedIn page reading
+
+Off by default: it needs `LINKEDIN_READER_ENABLED=true` and `linkedin` in `SIGNED_IN_SITES`.
 
 Only for `linkedin_guest`, only after the poll is committed, and not during the seeding poll. `_read_linkedin_pages` (`poller.py:238`):
 
 1. Takes the new matches whose job has no description (cards).
 2. Calls `read_jobs(urls)` ([browser.md](browser.md#reading-linkedin-job-pages)). It returns `{}` when the JobPilot Chrome is not running or the cap is reached. Any exception is logged and the cards stay title-only.
 3. Under the write lock, for each card read: sets `apply_method`. If a description came back, stores it and rescores the match in place (`score`, `keyword_hits`, `score_basis`, `provisional`, `location_unverified`).
-4. Drops from the notification list a match whose page says closed, or whose new score is below `min_score`. The match stays in the queue as `new`; it is only not pushed.
+4. Drops from the alert candidates a match whose page says closed, or whose new score is below `min_score`. The match stays in the queue as `new`; it is only not pushed.
 
-At most 5 cards per poll are read (`MAX_PER_POLL`). Further cards are notified as title-only.
+At most 5 cards per poll are read (`MAX_PER_POLL`). Further cards stay title-only.
 
 ## Concurrency
 
@@ -155,6 +174,7 @@ The settings routes call it through `_rescore` (`settings.py:37`), which logs a 
 | `m02_city_dedup_first_polled` | Rehashes `dedup_hash` on the city only. Adds `job_sources.first_polled_at`, backfilled from the earliest stored job (else `last_scraped_at`). |
 | `m03_match_score_basis` | `job_matches.score_basis` (NULL on existing rows, so the next rescore recomputes them). |
 | `m04_match_score_flags` | `job_matches.provisional`, `location_unverified` (boolean, default false). |
+| `n01_form_model_shortlist` | Triage columns and owner label on `job_matches`, `search_settings.criteria`, and the form model, answers and prepare queue tables ([data-model.md](data-model.md)). |
 
 ## API
 
@@ -173,7 +193,7 @@ The Settings → Monitor tab (`frontend/src/lib/components/settings/MonitorTab.s
 
 ## Configuration and tests
 
-`MONITOR_ENABLED` (default false), `MONITOR_TICK_SECONDS` (30), `MONITOR_MAX_CONCURRENCY` (8), `NTFY_URL` (empty) are in `backend/config.py:103`. The job is only added when `MONITOR_ENABLED` is true (`backend/main.py:270`). Changes apply on restart.
+`MONITOR_ENABLED` (default false), `MONITOR_TICK_SECONDS` (30), `MONITOR_MAX_CONCURRENCY` (8), `NTFY_URL` (empty) and `SHORTLIST_TICK_SECONDS` (120) are in `backend/config.py`. The job is only added when `MONITOR_ENABLED` is true (`backend/main.py:270`). Changes apply on restart.
 
 `tests/conftest.py:50` sets `MONITOR_ENABLED=false` before the app is imported, so a developer `.env` that turns the monitor on never makes tests poll or push.
 
@@ -190,7 +210,6 @@ Each is marked `ponytail:` in the code. The shortcut is deliberate; the upgrade 
 | `notify.py:32` `_post_ntfy` | One task per push, unordered, unthrottled | A burst may hit an ntfy rate limit | A queue with a single sender |
 | `linkedin_detail.py:40` `_opened` | Daily page cap counted in memory | Resets on restart | Persist it |
 | `api/monitor.py:71` `_job_stats` | Seeding poll = the source's earliest `first_seen_at` | A source whose first poll found nothing loses its first real batch from the median | Use `job_sources.first_polled_at`. The column exists since m02, so this is now cheap |
-| `api/browser.py:23` `SESSION_COOKIES` | Login state checked for LinkedIn only | Indeed is never reported, and `POST /api/browser/open` opens its login page on every call | Add a site when its apply flow lands and its session cookie is checked |
 | `deduplicator.py:18` `dedup_key` | City = text before the first comma | Paris, France and Paris, Texas at one company merge; "Paris (75)" ≠ "Paris" | Normalise through a gazetteer |
 | `scripts/import_watchlist.py:63` | Country names from the orchestrator's small `LOCATION_TO_COUNTRY` table | Few cities per country | Use `backend/matching/data/countries.txt` / `cities.txt` (Phase 2 has landed) |
 
@@ -200,7 +219,7 @@ Matching-side shortcuts are listed in [modules/matching.md](modules/matching.md#
 
 - Hash-fallback merge of two postings of one source (see [Store and identity](#store-and-identity)).
 - LinkedIn guest returns at most 50 cards per window, and SmartRecruiters at most 100 postings. Beyond that the poll only logs a truncation warning. Indeed halves its window instead.
-- LinkedIn pages: at most 5 per poll and 80 per day. Cards past the cap are notified title-only. Seeded cards are never read.
+- LinkedIn pages, when switched on: at most 5 per poll and 80 per day. Cards past the cap stay title-only. Seeded cards are never read.
 - A match dropped after its LinkedIn page was read (closed, or below threshold) stays in the queue as `new`.
 - `rescore_all` touches `new` matches only. Applied, skipped and rejected matches keep their old score.
 - Sustained polling of the LinkedIn guest endpoint is measured only by the 2-hour soak ([scraping.md](scraping.md#measured)).

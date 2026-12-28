@@ -41,6 +41,12 @@ There is **no** `health.py` or `onboarding.py` module — the health probe is de
 | applications_export | `/api/applications` | applications | `backend/api/applications_export.py:25` |
 | applications | `/api/applications` | applications | `backend/api/applications.py:24` |
 | documents | `/api/documents` | documents | `backend/api/documents.py:24` |
+| browser | `/api/browser` | browser | `backend/api/browser.py` |
+| monitor | `/api/monitor` | monitor | `backend/api/monitor.py` |
+| shortlist | `/api/shortlist` | shortlist | `backend/api/shortlist.py` |
+| answers | `/api/answers` | answers | `backend/api/answers.py` |
+| form_model | `/api/form-model` | form-model | `backend/api/form_model.py` |
+| prepare | `/api/prepare` | prepare | `backend/api/prepare.py` |
 | settings | `/api/settings` | settings | `backend/api/settings.py:72` |
 | analytics | `/api/analytics` | analytics | `backend/api/analytics.py:17` |
 | gmail_auth | `/api/gmail` | gmail | `backend/api/gmail_auth.py:27` |
@@ -106,7 +112,9 @@ The queue holds tailored `Match` candidates awaiting review/apply.
 | GET | `/api/queue/{match_id}` | `QueueMatchOut` | One match |
 | PATCH | `/api/queue/{match_id}/skip` | `MatchStatusUpdateOut` | Skip a match |
 | PATCH | `/api/queue/{match_id}/status` | `MatchStatusUpdateOut` | Update match status |
-| POST | `/api/queue/{match_id}/enrich-description` | `EnrichmentResponse` | Fetch/enrich full job description |
+| POST | `/api/queue/{match_id}/enrich-description` | `EnrichmentResponse` | Fetch/enrich full job description. **502** when the site refuses the page |
+
+A queue match also carries `triage` (`apply`, `maybe`, `skip`, `title_only`, `closed` or null), `triage_reason`, `triage_quote`, `triage_missing`, `triage_model` and `owner_label`. The Today page hides `closed` jobs and groups the others by the verdict.
 
 ## Today — `/api/today`
 
@@ -129,10 +137,60 @@ Split across two routers (`applications_export.py` mounted first).
 | POST | `/api/applications/{application_id}/events` | `ApplicationEventOut` (201) | Append a status/event to the timeline |
 | POST | `/api/applications/{job_id}/review-decision` | `ReviewDecisionAck` | Approve (with `fields` corrections) or cancel the review awaiting a decision. Body: `review_id`, `revision`, `decision` (`approve`/`cancel`), `fields`, `idempotency_key`. **409** if no review is waiting, it is not the current revision, or it was already decided; an identical retry returns the original ack |
 | GET | `/api/applications/{job_id}/review-state` | _(dict)_ | Review state for a job |
-| POST | `/api/applications/{application_id}/confirm-submitted` | `ApplicationOut` | The user attests they submitted an `awaiting_submission` / `needs_verification` application → `applied` with `confirmation_source=user`; 409 for any other status |
-| POST | `/api/applications/{match_id}/apply` | `ApplicationResult` | Run the apply engine for a match (`method`: `manual`, `assisted`, `auto`). `auto` returns **409** unless `JOBPILOT_AUTO_SUBMIT_ENABLED=true` |
+| POST | `/api/applications/{application_id}/confirm-submitted` | `ApplicationOut` | **Sent**: you attest that an `awaiting_submission` or `needs_verification` application, or a `pending` one that is no longer running, was submitted → `applied` with `confirmation_source=user`; 409 otherwise |
+| POST | `/api/applications/{application_id}/not-sent` | `ApplicationOut` | **Not sent**: cancels the unresolved application, closes its tab and frees the job. **409** `{detail, can_confirm}` when the tab cannot be closed, seems to show a confirmation or is not known; with `can_confirm`, repeat with `?sure=true` |
+| POST | `/api/applications/{match_id}/apply` | `ApplicationResult` | Run the apply engine for a match (`method`: `manual`, `assisted`, `auto`). `auto` returns **409** unless `JOBPILOT_AUTO_SUBMIT_ENABLED=true`. **409** too when the job, or another listing with the same application link, has an unresolved or sent application |
 
 **Document selection on apply (W04).** The apply body accepts `cv_document_id` (a reviewed tailored CV of this match) **or** `use_base_cv: true`, plus an optional `letter_document_id`. With an explicit selection the engine receives read-only, attempt-owned copies of exactly those PDFs (`<data>/attempts/<id>/`, verified against the stored hash) and no letter unless one is named; each is checked against the match, the document type, the file on disk and its recorded `pdf_sha256`, and any mismatch returns **409** before anything is uploaded. The base CV is compiled from its `.tex` source into `cvs/base/<source-hash>/cv.pdf` and reused while the source is unchanged. Without a selection (legacy callers), the newest *valid* tailored CV/letter is used, else the compiled base CV; a `.tex` source or an unrelated `templates/*.pdf` is never uploaded.
+
+A `PATCH` that gives up an unresolved application also closes its tab.
+
+## Prepare queue — `/api/prepare`
+
+| Method | Path | Response model | Purpose |
+|---|---|---|---|
+| POST | `/api/prepare` | `QueueOut` | Queue 1 to 50 matches: `{match_ids, links}`, where `links` maps a match id to an employer's application link. All or none. **409** `{detail, match_ids, needs_link}`; 409 without a form model or decision model; 404; 422 |
+| GET | `/api/prepare` | `QueueOut` | `requests` that are not closed, `pause` (why no queued form starts now) and `enabled` |
+| POST | `/api/prepare/check` | `CheckOut` | Read each waiting tab once. Adds `checked`: `{id, outcome}` with `confirmed`, `open`, `closed` or `unreadable` |
+| POST | `/api/prepare/{request_id}/close` | `RequestOut` | Take a request off the list and close its tab. **409** if the tab cannot be closed |
+
+A request has `id`, `job_match_id`, `title`, `company`, `apply_url`, `host`, `status` (`queued`, `filling`, `ready`, `needs_owner`, `failed`, `closed`), `waiting_for` (`signin`, `captcha`), `reason`, `model`, `steps`, `seconds`, `requested_at`, `started_at`, `finished_at`, `application_id`, `application_status`, `questions` and `answers` (`question`, `value`, `new`, `written`). `pause.reason` is `filling`, `tabs`, `daily_limit`, `pace`, `site_blocked`, `form_model` or `chrome`.
+
+## Shortlist — `/api/shortlist`
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/shortlist/criteria` | Your criteria, or null |
+| PUT | `/api/shortlist/criteria` | Save `contracts`, `levels`, `regions` (up to 30 each), `technician_ok` (true, false or null) and `salary_floor`; records the time of confirmation |
+| PUT | `/api/shortlist/{match_id}/label` | `{"label": "want" \| "reject" \| null}` |
+| GET | `/api/shortlist/sample` | All `apply` and `maybe` jobs and the 20 highest-scored skips |
+| GET | `/api/shortlist/report` | `wanted_but_skipped`, `unwanted_but_kept`, `wanted_labelled`, `skips_may_hide` (true with at least 15 wanted labels and none skipped) |
+
+## Stored answers — `/api/answers`
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/answers` | All stored answers |
+| POST | `/api/answers` | Add one (201): `meaning`, `value`, `answer_class` (`fact`, `changes`, `company`, `written`), `language`, `company` |
+| PUT | `/api/answers/{answer_id}` | Replace one |
+| DELETE | `/api/answers/{answer_id}` | Remove one (204) |
+| GET | `/api/answers/open` | Questions that forms asked and no answer covers |
+| POST | `/api/answers/open/{question_id}` | `{value, remember, meaning, answer_class}` → `{"remembered": bool}`. Consent and sensitive answers are not stored |
+| GET | `/api/answers/starter` | Common questions, each with `answered` |
+
+A conflicting value gives 409. Invalid input gives 422 with only "Invalid request fields".
+
+## Form model — `/api/form-model`
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/form-model` | `mode`, `model`, `claude_model`, `confirmed_at`, `plain_http_ok`, `key_set`, `reachable`, `error`, `claude_available`, `what_is_sent`; `url` only to a caller on the same computer (else `url_hidden`), `url_plain_http` |
+| PUT | `/api/form-model` | `{mode, url, model, plain_http_ok}`; records the confirmation. 422 for a bad address or a missing model name |
+| POST | `/api/form-model/test` | Try the choice on an invented page: `{ok, results}` with `ok`, `error` and `seconds` for each model |
+
+## Browser — `/api/browser`
+
+`GET /status`, `POST /open`, `POST /show-app` and `GET /signed-in-sites`, see [browser.md](browser.md#api-and-setup-wizard). The monitor routes are in [monitor.md](monitor.md#api).
 
 ## Documents — `/api/documents`
 
@@ -248,6 +306,10 @@ Defined inline at `backend/main.py:335`. It actively pings the DB (`SELECT 1` th
 | `llm_key_set` | `bool` | LLM API key configured |
 | `tectonic_hint` | `str \| null` | install hint when tectonic missing |
 | `db_error_code` | `str \| null` | e.g. `"db_unreachable"` |
+| `monitor_enabled` | `bool` | `MONITOR_ENABLED` |
+| `last_poll_ok_at` | `datetime \| null` | Latest successful source poll |
+| `form_model_ok` | `bool \| null` | Null when the form model is off. Checks only that an address and model are set, or that `claude` is on PATH; it does not contact the server |
+| `form_model_error` | `str \| null` | `claude_not_found`, `local_model_not_set` or `settings_unreadable` |
 
 `tectonic` and `llm_key_set` are advisory only — their absence does **not** flip overall status.
 

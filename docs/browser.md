@@ -1,18 +1,18 @@
 # The JobPilot Chrome
 
-JobPilot drives one long-lived genuine Chrome on a profile of its own, `$DATA/jobpilot-chrome` (`$DATA` = `JOBPILOT_DATA_DIR`, default `./data`). The owner logs into job sites in that window once, by hand. Every component attaches to it over CDP and never launches a browser of its own while it runs. Design record: spec decisions D11–D14 ([spec](superpowers/specs/2026-11-14-monitor-redesign.md), [decision log](decisions-2026-11-14.md)). Proof scripts: `docs/superpowers/proofs/chrome/`.
+JobPilot drives one long-lived genuine Chrome on a profile of its own, `$DATA/jobpilot-chrome` (`$DATA` = `JOBPILOT_DATA_DIR`, default `./data`). You sign in there by hand, once. The form driver, the Tier 1 filler and the LinkedIn reader attach to it over CDP. The browser-use filler (Tier 2) never does. Design record: spec decisions D11–D14 ([decision log](decisions-2026-11-14.md)). Proof scripts: `docs/superpowers/proofs/chrome/`.
 
 | Module | Role |
 |---|---|
 | `jobpilot`, `scripts/launcher/main.py` | Native backend lifecycle and opening the app in JobPilot's Chrome |
 | `docker/supervisor.py` | Docker Chrome lifecycle, virtual display and noVNC |
 | `backend/browser/chrome.py` | Launch, find, attach, close |
-| `backend/api/browser.py` | `/api/browser/status`, `/api/browser/open` |
-| `backend/monitor/linkedin_detail.py` | Reads matched LinkedIn job pages in that Chrome |
+| `backend/api/browser.py` | `/api/browser/status`, `/api/browser/open`, `/api/browser/signed-in-sites` |
+| `backend/monitor/linkedin_detail.py` | Reads matched LinkedIn job pages in that Chrome. Off by default |
 | `backend/applier/form_filler.py` | Tier 1 apply. Attaches when the Chrome runs (`open_context`, commit `ad687bd`) |
-| `backend/applier/_strategy_common.py` | Tier 2 apply. Attaches to JobPilot's Chrome; no fallback browser in Docker |
-| `backend/applier/harness/runner.py` | Optional System One harness, first for ASSISTED and AUTO, using the same `open_context` |
-| `frontend/src/lib/components/SetupWizard.svelte` | Step 4 "Accounts" |
+| `backend/applier/_strategy_common.py` | Tier 2 apply. Always a browser of its own, so it cannot run in Docker |
+| `backend/applier/harness/runner.py` | The [form driver](applying.md#form-driver), used when a form model or `DECISION_MODEL_URL` is set, through `open_context` |
+| `frontend/src/lib/components/SetupWizard.svelte` | Step 6 "Accounts" |
 
 ## Why a dedicated data dir
 
@@ -32,7 +32,7 @@ opens or focuses the app tab. The launcher finds Google Chrome on `PATH` or in t
 macOS Applications directories. If the app tab cannot open, it prints the URL.
 
 Complete **You** on the welcome page and choose **Open sign-in pages** to sign in to
-Google and LinkedIn in this Chrome. `./jobpilot status` reports backend health,
+Google in this Chrome (LinkedIn too when `SIGNED_IN_SITES` names it). `./jobpilot status` reports backend health,
 Chrome and login state; `./jobpilot logs` follows the backend output.
 `./jobpilot stop` leaves Chrome running. `./jobpilot stop --chrome` also closes it
 cleanly through CDP, preserving the profile and logins for the next launch.
@@ -55,8 +55,8 @@ on host loopback only.
 
 **In Docker, no fallback browser is ever launched.** Endpoint discovery retries
 three one-second probes with pauses (up to roughly five seconds). If Chrome is
-still unavailable, `/api/browser/open` returns 503 and the application harness,
-Tier 1 and Tier 2 fail instead of launching a per-site browser. A supervised child
+still unavailable, `/api/browser/open` returns 503 and the form driver and
+Tier 1 fail instead of launching a per-site browser. Tier 2 does not run in Docker. A supervised child
 exit stops the other processes; if Chrome's sandbox cannot start, startup fails
 closed and never retries with the sandbox disabled. See the [Docker guide](docker.md)
 for setup, private remote access and sandbox troubleshooting.
@@ -78,12 +78,13 @@ for setup, private remote access and sandbox troubleshooting.
 | `--remote-debugging-port=0` | Chrome picks a free loopback port and writes it to `DevToolsActivePort` |
 | `--no-first-run`, `--no-default-browser-check` | No first-run dialogs |
 
-Never pass to the dedicated JobPilot Chrome (D12): `--enable-automation`, `--no-sandbox`, `--remote-allow-origins=*`, `--headless`, or browser-use's `disable_security=True`. browser-use attaches with `permissions=[]` and opens its own tab. Tasks close their page, never the context, because the context is the owner's session. `ensure_chrome_running` does not check `extra_args` against this list. Native callers (`show_app` and `POST /api/browser/open`) pass none.
+Never pass to the dedicated JobPilot Chrome (D12): `--enable-automation`, `--no-sandbox`, `--remote-allow-origins=*`, `--headless`, `--disable-blink-features=AutomationControlled`, or browser-use's `disable_security=True`. Nothing hides that the browser is automated. Tasks close their page, never the context, because the context is the owner's session. `ensure_chrome_running` does not check `extra_args` against this list. Native callers (`show_app` and `POST /api/browser/open`) pass none.
 
 Attaching (`attach()`) uses `no_defaults=True`, so your own tabs keep their dialogs and
 downloads. An open dialog box can keep Chrome from answering: JobPilot then stops after 10 s
 and asks you to close it. JobPilot's own tab comes from `new_tab()`; dialogs there are refused
 and reported while JobPilot drives, and left to you with `owner_answers()` or `hand_over()`.
+The new tab gets focus emulation, so forms can be filled while the window is covered or minimised.
 
 LinkedIn and Indeed are opened with your sign-in only when `SIGNED_IN_SITES` names them.
 It is empty by default, because both sites prohibit automation.
@@ -105,8 +106,9 @@ The CDP port listens on 127.0.0.1 without authentication. Any local process can 
 
 | Route | Behaviour |
 |---|---|
-| `GET /status` (`browser_status`) | `{"running": false, "logged_in": {}}` when the Chrome is not running. It never starts it. Otherwise `{"running": true, "logged_in": {"linkedin": bool, "google": bool}}` |
-| `POST /open` (`open_browser`) | `ensure_chrome_running(chrome_dir())` in a thread (503 if Chrome does not start). Then opens a tab (`PUT /json/new?<url>`) on each login page in `LOGIN_PAGES` (LinkedIn, Google/Gmail) whose site is not logged in. Needs the local session, like every POST under `/api` |
+| `GET /status` (`browser_status`) | `{"running": false, "logged_in": {}}` when the Chrome is not running. It never starts it. Otherwise `{"running": true, "logged_in": {"google": bool}}`, plus `"linkedin": bool` only when LinkedIn is switched on |
+| `POST /open` (`open_browser`) | `ensure_chrome_running(chrome_dir())` in a thread (503 if Chrome does not start). Then opens a tab (`PUT /json/new?<url>`) on each login page in `LOGIN_PAGES` whose site is not logged in: Google/Gmail, and LinkedIn when switched on. Needs the local session, like every POST under `/api` |
+| `GET /signed-in-sites` | `{"linkedin": bool, "indeed": bool}`, from `SIGNED_IN_SITES` |
 
 In Docker, both responses also include `view_url` from `JOBPILOT_CHROME_VIEW_URL`
 and `view_password_hint: "data/chrome-view.password"`, never the password itself.
@@ -115,9 +117,11 @@ it returns 503 if that Chrome is unavailable. It never calls the native launcher
 
 Login detection (`_logged_in` in `backend/api/browser.py`) attaches with Playwright and looks for a session cookie by name: `SESSION_COOKIES` checks LinkedIn's `li_at` at `https://www.linkedin.com` and Google's `SID` at `https://mail.google.com`. Indeed has no entry in either `LOGIN_PAGES` or `SESSION_COOKIES`, so `/open` does not open it and `/status` does not report it.
 
-The welcome page's first step ("You") and the setup wizard show Google and LinkedIn login state with "Open sign-in pages" (`POST /open`) and a refresh (`GET /status`). They tell the owner to sign in to Google and LinkedIn there once. In Docker the control becomes **Open the Chrome view**, opens missing sign-in tabs, and links to noVNC with the host password-file hint.
+The welcome page's first step ("You") and the setup wizard show the login state with "Open sign-in pages" (`POST /open`) and a refresh (`GET /status`). They ask for Google, and for LinkedIn only when it is switched on. In Docker the control becomes **Open the Chrome view**, opens missing sign-in tabs, and links to noVNC with the host password-file hint.
 
 ## Reading LinkedIn job pages
+
+This is off by default. It needs both `LINKEDIN_READER_ENABLED=true` and `linkedin` in `SIGNED_IN_SITES`. LinkedIn prohibits automation and may restrict your account.
 
 The logged-out guest search gives cards without a description (spec D7: discovery is always logged out). After a `linkedin_guest` poll is committed, the cards that matched are opened once each in the owner's logged-in Chrome, the way the owner would open them. Pages are only read for jobs that already matched, a few at a time. The caller is `_read_linkedin_pages` in the poller ([monitor.md](monitor.md#linkedin-page-reading)).
 
@@ -139,57 +143,27 @@ What the poller does with it:
 
 | Outcome | Stored | Notified |
 |---|---|---|
-| Chrome not running, cap spent, or reading raised | Card unchanged (title-only, `provisional`) | yes, as "title only" |
-| Page read, description found | `description`, `apply_method`, rescored match | yes, if not closed and the new score ≥ `min_score`. ntfy adds "Easy Apply" when it applies |
-| Page read, no description | `apply_method` only | yes, unless closed |
+| Chrome not running, cap spent, reading off, or reading raised | Card unchanged (title-only, `provisional`) | see [monitor.md](monitor.md#notifications) |
+| Page read, description found | `description`, `apply_method`, rescored match | same, if not closed and the new score ≥ `min_score` |
+| Page read, no description | `apply_method` only | same, unless closed |
 | Closed, or the new score is below `min_score` | as above. The match stays in the queue as `new` | no |
 | Seeding poll | Nothing read | nothing is notified on a seed |
 
 This is the only automated use of a logged-in account in discovery. It is bounded by the caps above, and it never searches or paginates while logged in.
 
-## Application harness
+## Form driver
 
-Set `DECISION_MODEL_URL` to enable the OpenJev/System One harness before Tier 1 and
-Tier 2 on every site, including multi-step applications. It opens its own tab through
-`open_context`, using the dedicated JobPilot Chrome when running. Only native
-installs can fall back to the existing per-site profile; Docker fails if its
-supervised Chrome is unavailable. No flag or patch hides that the browser is
-automated. It never closes an attached context. ASSISTED leaves the filled tab open
-for the owner, with lists of
-filled fields, generated answers and fields left empty. With a launched per-site
-browser, the harness keeps Playwright, the context and the page referenced in memory
-and leaves the connection running so the tab stays open for manual submission.
-These handles remain until the application process exits. With the attached JobPilot
-Chrome, it disconnects Playwright as before; the independently running Chrome and
-the owner's tab stay open.
+A confirmed form model (**Settings, Form model**) or `DECISION_MODEL_URL` turns on the form driver for every site. What it does, what it sends and what it leaves to you is in [applying.md](applying.md#form-driver).
 
-The harness fills stored profile values, including LinkedIn and additional answers,
-and attaches the selected PDFs. An optional writer answers free-text questions from
-the base CV and profile; unavailable facts or an unavailable writer leave the field
-for the owner. Login walls and captchas prompt an in-app hand-off and an ntfy notice
-when configured. Isolated job-site account forms use the account flow below.
+It opens its own tab through `open_context`, in the dedicated JobPilot Chrome when that runs. Only native installs can fall back to the existing per-site profile; Docker fails if its supervised Chrome is unavailable. It never closes an attached context. The filled tab stays open for you. With a launched per-site browser, the driver keeps Playwright, the context and the page in memory until the application process exits. With the attached JobPilot Chrome, it disconnects Playwright; Chrome and your tab stay open.
 
-AUTO remains disabled by default (`JOBPILOT_AUTO_SUBMIT_ENABLED=false`). When enabled,
-it requires owner approval; corrections trigger another review. Review keys identify
-the harness's frame and node, with labels in the review note. Cross-origin frame
-fields are read-only in this review. The approved submit control is clicked once;
-the destination must confirm submission, including confirmation inside an iframe.
-Another form step or an uncertain result becomes `needs_verification`, without retry.
-If the button cannot be clicked (covered or hidden) and the form is still there
-unchanged, nothing was sent and the owner gets a new review. If the page changed in the
-meantime, the owner may have sent the form, so the result is `needs_verification`.
+Fields below the fold are found by scrolling: first the panels that hold form fields (a modal, an inner pane), then the document. Lists of buttons outside a form are never scrolled to complete a form.
 
-Fields below the fold are found by scrolling: first the panels that hold form fields
-(a modal, an inner pane), then the document. Lists of buttons outside a form are never
-scrolled to complete a form.
-If no submit control is identified, the tab remains open for manual submission.
-
-Fallback to the existing tiers is allowed only when no `submits=True` control was
-clicked after typing. A failure without a usable click history also stops for
-verification. See [configuration](configuration.md#browser-decision-harness) for
-local and hosted endpoints and which data they receive.
+AUTO stays off by default (`JOBPILOT_AUTO_SUBMIT_ENABLED=false`). When you turn it on, a form that passes the ready check is shown for your approval; corrections trigger another review. Review keys identify the frame and node, with labels in the review note. Cross-origin frame fields are read-only in this review. The approved send control is clicked once; the destination must confirm, including a confirmation inside an iframe. Another form step or an uncertain result becomes `needs_verification`, without retry. If the button cannot be clicked (covered or hidden) and the form is still there unchanged, nothing was sent and you get a new review. If the page changed in the meantime, you may have sent the form, so the result is `needs_verification`.
 
 ## Job-site accounts
+
+Accounts are created only for a job you picked, while its form is being filled.
 
 Set your profile email and sign in to Google (Gmail) in the JobPilot Chrome from the
 welcome page's **You** step. When an isolated job-site account page offers **Sign in
@@ -211,7 +185,7 @@ Successful Google sign-in appears in **Settings → Job-site accounts** with met
 `google`, the profile email, and status `signed_in`. If Google cannot finish, the
 harness uses the site's password form when available; otherwise it reports
 **Sign-in needed on &lt;host&gt;** and leaves sign-in to the owner. Google account pages
-are never handled by the decision model.
+are never handled by a model.
 
 For the password flow, set the shared job-site password on the welcome page
 (`JOB_SITE_PASSWORD` is the environment fallback). Code fills password
@@ -227,12 +201,11 @@ Indeed, other sites requiring the owner's login, and Google's own hosts are
 excluded from this account flow; only the dedicated Google helper handles Google's
 sign-in screens.
 
-The Google fixtures cover local popup and same-tab flows. The owner-run live check
-against the FANUC/SuccessFactors posting is still pending.
+The Google fixtures cover local popup and same-tab flows. A live check against a real
+SuccessFactors posting is still pending.
 
 ## Not built
 
-- **Challenge pause and resume (D13).** The proofs (`proofs/chrome/challenge.py`: Cloudflare, Turnstile, hCaptcha, reCAPTCHA and login-wall detection; `t5_challenge.py`: pause, then resume once a second client clears it; `pacing.py`: log-normal delays, per-site gap and cap, backoff after a challenge) are not wired into the app. The existing `backend/applier/captcha_handler.py` (WebSocket notice, then poll until cleared or 300 s) predates this design. The LinkedIn reader stops at a wall and does not pause.
-- **Removing stored passwords and auto-login (D14).** `SiteCredential` and `BrowserSessionManager._attempt_auto_login` (`backend/scraping/session_manager.py:88`) are still there.
-- **Closing Chrome automatically when idle.** Native users can close it explicitly with `./jobpilot stop --chrome`.
+- **Resume after a CAPTCHA.** JobPilot asks you to complete it in the open tab. The [prepare queue](applying.md#prepare-queue) pauses that site. The older tiers use `backend/applier/captcha_handler.py` (WebSocket notice, then poll until cleared or 300 s).
+- **Closing Chrome automatically when idle.** Native users can close it with `./jobpilot stop --chrome`.
 - **Session check for sites other than LinkedIn and Google (Gmail).**

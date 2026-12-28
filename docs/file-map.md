@@ -1,6 +1,6 @@
 # File Map
 
-Every Python file in `backend/`, its single responsibility, what it imports from internally, and what imports it.
+The Python files in `backend/`, their single responsibility, what it imports from internally, and what imports it.
 
 | File | Responsibility | Depends on (internal) | Called by |
 |------|---------------|----------------------|-----------|
@@ -20,8 +20,27 @@ Every Python file in `backend/`, its single responsibility, what it imports from
 | `backend/api/applications_export.py` | CSV export endpoint (streaming). GET /api/applications/export?format=csv streams all applications via csv stdlib as StreamingResponse; 13 columns in spec order | `api.deps`, `models.application`, `models.job` | `main` |
 | `backend/api/ws.py` | WebSocket /ws endpoint; ConnectionManager (asyncio.Lock, UUID-keyed connections, register_handler, broadcast, send_to); broadcast_status() and broadcast_job_assessment() helpers | — | `main`, `scraping.orchestrator`, `scheduler.batch_runner`, `applier.form_filler`, `scraping.session_manager` |
 | `backend/api/ws_models.py` | Pydantic WS message schemas: ScrapingStatus, MatchingStatus, TailoringStatus, ApplyReview, ApplyResult, LoginRequired, LoginConfirmed, ErrorMessage (server→client); ConfirmSubmit, CancelApply, LoginDone, LoginCancel (client→server) | — | `api.ws`, `applier.form_filler`, `scraping.session_manager` |
-| `backend/applier/__init__.py` | Package marker (empty stub) | — | Python import system |
+| `backend/applier/__init__.py` | Result and application status names | — | `applier.*`, `api.*` |
 | `backend/applier/engine.py` | ApplicationEngine singleton: daily limit guard, per-job asyncio Event concurrency guard, strategy dispatch (Auto/Assisted/Manual), Application + ApplicationEvent DB persistence, signal_confirm/signal_cancel WS bridges | `applier.auto_apply`, `applier.assisted_apply`, `applier.manual_apply`, `applier.daily_limit`, `config`, `defaults`, `models.application`, `models.job` | `api.applications`, `main` |
+| `backend/applier/prepare.py` | Prepare queue: which form may be filled next (pace, waiting tabs, daily limit, site blocks), blocking applications, checking and closing tabs | `applier.engine`, `applier.harness.runner`, `applier.recorder`, `applier.site_policy`, `models.assist` | `applier.engine`, `api.prepare`, `api.applications`, `main` |
+| `backend/applier/answers.py` | Stored answers: what may be kept and when it may be reused | `models`, `applier.harness.form_model` | `api.answers`, `applier.harness.runner` |
+| `backend/applier/site_policy.py` | Which sites may be opened and may receive your details | `browser.chrome` | `applier.*` |
+| `backend/applier/state.py` | Statechart of the apply lifecycle | `applier` | `applier.engine` |
+| `backend/applier/recorder.py` | Writes the application and its event; `mark_submitted`; recovery of stale `pending` rows | `models.application`, `models.assist` | `applier.engine`, `applier.prepare`, `api.applications` |
+| `backend/applier/verification.py` | Destination evidence: only the page can confirm a submission | — | `applier.*` |
+| `backend/applier/_strategy_common.py` | Helpers of the browser-use tier; builds a browser of its own | `browser.chrome`, `config` | `applier.auto_apply`, `applier.assisted_apply` |
+| `backend/applier/harness/runner.py` | Form driver entry: chooses form or decision model, opens the tab, account and owner hand-offs, review | `applier.harness.*`, `browser.chrome`, `monitor.awake` | `applier.auto_apply`, `applier.assisted_apply` |
+| `backend/applier/harness/agent.py` | Observe, choose, act until owner review; ready check | `applier.harness.*` | `applier.harness.runner` |
+| `backend/applier/harness/form_config.py` | The confirmed form model choice, address check, providers | `llm.providers`, `models.assist` | `api.form_model`, `monitor.shortlist`, `applier.harness.runner` |
+| `backend/applier/harness/form_model.py` | The question to the form model, answer checks, what is left to you, model chain | `llm.base` | `applier.harness.agent` |
+| `backend/applier/harness/decide.py` | System One (decision model) requests | — | `applier.harness.agent` |
+| `backend/applier/harness/questions.py` | Instruction texts of the decision policy | — | `applier.harness.decide` |
+| `backend/applier/harness/snapshot.py`, `snapshot.js` | Frame-aware page observation and freshness checks | — | `applier.harness.agent` |
+| `backend/applier/harness/execute.py` | Acts only on observed controls | `applier.harness.snapshot` | `applier.harness.agent` |
+| `backend/applier/harness/marks.py` | Numbers the controls on the screenshot; blacks out private fields | — | `applier.harness.agent` |
+| `backend/applier/harness/send_guard.py` | Evidence that another form step follows | — | `applier.harness.agent` |
+| `backend/applier/harness/account_flow.py`, `accounts.py` | Job-site account and Google sign-in; encrypted registry | `browser.chrome`, `models.user` | `applier.harness.runner`, `api.settings` |
+| `backend/applier/harness/mailbox.py` | Reads verification mail in the JobPilot Chrome | `browser.chrome` | `applier.harness.account_flow` |
 | `backend/applier/auto_apply.py` | AutoApplyStrategy: Tier 1 PlaywrightFormFiller → Tier 2 browser-use agent fallback; ApplyReview WS broadcast; confirm/cancel event gate | `applier.form_filler`, `config`, `llm.factory` | `applier.engine` |
 | `backend/applier/assisted_apply.py` | AssistedApplyStrategy: Tier 1 PlaywrightFormFiller.fill_only() → Tier 2 browser-use agent fallback; browser left open for manual submission | `applier.form_filler`, `config`, `llm.factory` | `applier.engine` |
 | `backend/applier/manual_apply.py` | ManualApplyStrategy: opens apply_url in system browser via webbrowser.open(); ApplicationResult stub | — | `applier.engine` |
@@ -29,6 +48,13 @@ Every Python file in `backend/`, its single responsibility, what it imports from
 | `backend/applier/captcha_handler.py` | CAPTCHA detection and handling helpers for Playwright pages; _domain_key() for profile-dir naming | — | `applier.form_filler`, `applier.auto_apply` |
 | `backend/applier/daily_limit.py` | DailyLimitGuard: counts today's applied/pending rows; assert_can_apply() raises DailyLimitExceeded | `models.application` | `applier.engine`, `scheduler.batch_runner` |
 | `backend/applier/follow_up.py` | Lazy follow-up scanner. scan_overdue() inserts follow_up_due events for applied rows older than threshold_days with no existing event; idempotent; opens its own AsyncSessionLocal session | `database`, `models.application` | `main` (startup), `scheduler.batch_runner` |
+| `backend/api/prepare.py`, `shortlist.py`, `answers.py`, `form_model.py` | Routes of the prepare queue, shortlist, stored answers and form model ([API](api-reference.md)) | `applier.prepare`, `applier.answers`, `applier.harness.form_config`, `models` | `main` |
+| `backend/api/browser.py`, `monitor.py` | `/api/browser/*` and `/api/monitor/*` | `browser.chrome`, `models.job` | `main` |
+| `backend/browser/chrome.py` | The JobPilot Chrome: launch, attach, new tab, dialogs, close | `config` | `applier.*`, `monitor.linkedin_detail`, `api.browser` |
+| `backend/monitor/poller.py`, `store.py`, `notify.py`, `linkedin_detail.py` | Discovery monitor ([monitor.md](monitor.md)) | `scraping.sources`, `matching`, `models` | `main` |
+| `backend/monitor/shortlist.py` | Judges new postings and sends the alert for suitable ones | `scraping.details`, `applier.harness.form_config`, `llm.factory` | `main` |
+| `backend/monitor/awake.py` | Keeps the computer awake during active work | — | `monitor.shortlist`, `applier.harness.runner` |
+| `backend/models/assist.py` | ORM models: stored answers, wordings, open questions, prepare requests, form model setting | `models.base` | `applier.prepare`, `applier.answers`, `api.*` |
 | `backend/latex/__init__.py` | Package marker (empty stub) | — | Python import system |
 | `backend/latex/pipeline.py` | CVPipeline (JobAnalyzer → CVModifier → CVApplicator → Tectonic; per-job JobContext cache TTL 1h/max 100); LetterPipeline (LaTeXParser → CVEditor → LaTeXInjector → Tectonic); TailoredCV / TailoredLetter / DiffEntry dataclasses; generate_diff() legacy helper | `latex.compiler`, `latex.injector`, `latex.parser`, `llm.factory`, `models.schemas` | `scheduler.batch_runner`, `api.documents`, `main` |
 | `backend/latex/compiler.py` | LaTeXCompiler: async Tectonic subprocess wrapper; _find_tectonic() walks PATH then project bin/; LaTeXCompilationError | — (stdlib only) | `latex.pipeline`, `latex.validator` |
@@ -72,7 +98,9 @@ Every Python file in `backend/`, its single responsibility, what it imports from
 | `backend/scraping/scrapling_fetcher.py` | ScraplingFetcher (Tier 1): build search URL → one plain Fetcher request (`SiteBlocked` on refusal) → _clean_html (lxml+markdownify) → single LLM extraction call → parse RawJob list | `config`, `defaults`, `models.schemas`, `scraping.json_utils`, `scraping.site_prompts`, `llm.factory` | `scraping.orchestrator`, `api.queue` |
 | `backend/scraping/adaptive_scraper.py` | AdaptiveScraper (Tier 2): browser-use Agent loop (max 20 steps, 180 s timeout, 2 retries); scrape_job_listings() and scrape_job_details(); graceful empty-list fallback | `config`, `defaults`, `models.schemas`, `scraping.json_utils`, `scraping.site_prompts`, `utils.browser_path` | `scraping.orchestrator` |
 | `backend/scraping/adzuna_client.py` | AdzunaClient: httpx GET to Adzuna v1 REST API; JobFilters → query params; maps JSON → RawJob list; AdzunaAPIError | `config`, `matching.filters`, `models.schemas` | `scraping.orchestrator`, `api.jobs` |
-| `backend/scraping/session_manager.py` | BrowserSessionManager: get_or_create_session() (auto-login for linkedin/indeed using stored credentials; manual login WS flow for others; 10-min timeout); confirm_login()/cancel_login() WS signal receivers; list_sessions()/clear_session() | `config`, `models.user`, `database`, `scraping.site_prompts`, `api.ws`, `api.ws_models`, `utils.browser_path` | `scraping.orchestrator`, `api.settings`, `main` |
+| `backend/scraping/session_manager.py` | BrowserSessionManager: get_or_create_session() (manual login WS flow, 10-min timeout; never types a stored password); confirm_login()/cancel_login() WS signal receivers; list_sessions()/clear_session() | `config`, `models.user`, `database`, `scraping.site_prompts`, `api.ws`, `api.ws_models`, `utils.browser_path` | `scraping.orchestrator`, `api.settings`, `main` |
+| `backend/scraping/details.py` | Fetches a public posting's full text and open state without your sign-in | `scraping.sources`, `scraping.html_text` | `monitor.shortlist` |
+| `backend/scraping/sources/` | One adapter per monitor source (`greenhouse`, `ashby`, `smartrecruiters`, `lever`, `indeed`, `linkedin_guest`) | `models.schemas` | `monitor.poller`, `scripts/import_watchlist.py` |
 | `backend/scraping/html_text.py` | html_to_markdown(): job-description HTML without the parts a reader never sees | — (bs4, markdownify) | `scraping.sources.greenhouse`, `scraping.sources.indeed` |
 | `backend/scraping/deduplicator.py` | JobDeduplicator: MD5 hash of normalized (company, title, location); deduplicate() keeps longer description on collision; better_link() prefers an ATS link over an aggregator link | `models.schemas` | `scraping.orchestrator`, `api.jobs` |
 | `backend/scraping/site_prompts.py` | SITE_PROMPTS dict (browser-use agent prompts per site), SITE_CONFIGS dict (metadata/type/login flags per site), SITE_CONTENT_SELECTORS dict (Tier 1 CSS scoping), EXTRACTION_PROMPTS dict (Tier 1 parse-only prompts), format_prompt() | — | `scraping.orchestrator`, `scraping.scrapling_fetcher`, `scraping.adaptive_scraper`, `scraping.session_manager`, `api.settings`, `database` |
@@ -81,3 +109,5 @@ Every Python file in `backend/`, its single responsibility, what it imports from
 | `backend/security/sanitizer.py` | InputSanitizer: sanitize_for_prompt() (strip control and invisible chars, collapse whitespace, neutralise prompt syntax, log suspicious lines, truncate); wrap_untrusted(); sanitize_url() | `defaults` | `llm.job_analyzer`, `llm.cv_modifier`, `llm.cv_editor` |
 | `backend/utils/__init__.py` | Package marker (empty stub) | — | Python import system |
 | `backend/utils/browser_path.py` | get_chromium_executable(): resolves Chromium binary via patchright then playwright subprocess probe; cached after first call | — (stdlib only) | `scraping.adaptive_scraper`, `scraping.session_manager`, `applier.form_filler` |
+
+Scripts outside `backend/`: `scripts/launcher/service.py` (user service units), `scripts/launcher/check_alive.py` (the 15-minute check), `scripts/diagnostics/form_acceptance.py` (runs the form driver on invented employer forms).

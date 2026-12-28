@@ -5,7 +5,7 @@
 
 **A self-hostable, provider-agnostic AI assistant for the entire job-application cycle — discover, score, tailor, and apply, all on your own machine.**
 
-JobPilot is a single-user web app that discovers job listings from the sources you enable, scores how well each one fits your profile, tailors your LaTeX CV and cover letter for every match using the AI provider *you* choose (any OpenAI-compatible endpoint, a local model, or Anthropic), and walks you through applying — manually, semi-automatically, or fully automatically. It runs as one process: a FastAPI backend serves both the REST/WebSocket API and the compiled SvelteKit frontend, backed by a single SQLite database and the Tectonic LaTeX compiler. No authentication layer (so it listens on localhost only), no mandatory cloud. Data leaves your computer only for services you configure: the AI provider(s) for generation and the browser agent (which receive CV, profile and job text), the job-search sources you enable, the career sites you apply to, and Gmail if you connect it. Third-party library telemetry (browser-use/PostHog) is forced off at startup.
+JobPilot is a single-user web app that discovers job listings from the sources you enable, scores how well each one fits your profile, tailors your LaTeX CV and cover letter for every match using the AI provider *you* choose (any OpenAI-compatible endpoint, a local model, or Anthropic), and fills application forms that you check and send yourself. Automatic sending exists and is off by default. It runs as one process: a FastAPI backend serves both the REST/WebSocket API and the compiled SvelteKit frontend, backed by a single SQLite database and the Tectonic LaTeX compiler. No authentication layer (so it listens on localhost only), no mandatory cloud. Data leaves your computer only for services you configure: the AI provider(s) for generation and the browser agent (which receive CV, profile and job text), the form model you confirm (form pages, stored answers, profile, your CV source when a form asks an open question, and your CV text for the shortlist), the job-search sources you enable, the career sites you apply to, and Gmail if you connect it. Third-party library telemetry (browser-use/PostHog) is forced off at startup.
 
 ---
 
@@ -29,7 +29,7 @@ the backend on `127.0.0.1:8000` (or `JOBPILOT_PORT`), waits up to 60 seconds for
 `/api/health`, then opens the app in JobPilot's Chrome. Running it again reuses the
 backend and Chrome. A port conflict prints a fix; it does not stop another server.
 
-`status` reports backend health, Chrome and Google/LinkedIn login state. For a
+`status` reports backend health, Chrome and login state (Google; LinkedIn only when switched on). For a
 configured decision model at an IP address or `localhost`, it checks TCP
 reachability only, not authentication or inference; other hostnames are skipped.
 `logs` follows `data/logs/backend.out`. `stop` stops the launcher-owned backend and
@@ -37,9 +37,13 @@ leaves Chrome open; use `./jobpilot stop --chrome` to close it too, keeping its
 profile and logins.
 
 On the welcome page (`/onboarding`), complete **You**, including your name and
-email. Choose **Open sign-in pages** and sign in to **Google and LinkedIn in
-JobPilot's Chrome**, then refresh the login status. This applications browser uses
+email. Choose **Open sign-in pages** and sign in to **Google in
+JobPilot's Chrome** (LinkedIn too if `SIGNED_IN_SITES` names it), then refresh the login status. This applications browser uses
 its own profile at `data/jobpilot-chrome`; keep Chrome Sync off.
+
+On Linux, `./jobpilot install-service` runs JobPilot with your session and checks
+every 15 minutes that it works; `./jobpilot uninstall-service` removes it. See
+[Service](docs/configuration.md#service).
 
 To run `jobpilot` from any directory, create this symlink from the repository
 (ensure `~/.local/bin` exists and is on your `PATH`):
@@ -64,7 +68,7 @@ The app is at **http://127.0.0.1:8000**. The Chrome view is at
 **http://127.0.0.1:6080** — open [noVNC](http://127.0.0.1:6080/vnc.html?autoconnect=true)
 or choose **Open the Chrome view** in the app. Its password is in
 **`data/chrome-view.password` on the Docker host**. Complete **You** and sign in to
-Google and LinkedIn inside that Chrome view. Data and browser logins persist in
+Google inside that Chrome view. Data and browser logins persist in
 `./data` across container restarts.
 
 Choose a writer:
@@ -120,29 +124,26 @@ for Tailscale and the settings needed when using a private proxy.
 
 ## What it does
 
-An optional [OpenJev browser harness](docs/browser.md#application-harness) fills applications
-in the JobPilot Chrome before the existing apply tiers, including multi-step sites. Set
-`DECISION_MODEL_URL` to your local System One server or hosted Jev; [configuration](docs/configuration.md#browser-decision-harness)
-explains the endpoints and data sent. Stored profile values drive filling, while your
-configured writer (including logged-in Claude Code or Codex, without an API key) handles
-free-text answers from your CV. ASSISTED leaves the tab open and lists generated or
-unanswered fields. AUTO stays off by default and requires owner review before submission.
-
+- **Form filling** — choose a form model in **Settings, Form model**: off (default), automatic (your server first, then Claude), local only or Claude only. JobPilot fills the form in its own Chrome and leaves the tab open. Consent, signatures, sensitive questions, CAPTCHAs and unanswered questions are left to you. See [applying](docs/applying.md).
+- **Prepare queue** — pick several jobs; JobPilot fills them one at a time, with a pause between forms, at most 3 waiting tabs and your daily limit. You send each one and say **Sent** or **Not sent**.
+- **Shortlist** — with the monitor on, new postings are sorted into apply, maybe and skip against your criteria, with a reason and a quote.
+- **Stored answers** — answers you gave once are reused for the same question. Consent and sensitive answers are never stored.
 - **First-run onboarding wizard** (`/onboarding`) — guides you through API keys, CV upload, keywords, and your first batch.
-- **Discovery monitor** (optional, always on) — polls company boards (Greenhouse, Ashby, SmartRecruiters) and saved Indeed and LinkedIn searches on a short timer, logged out and with no AI model, and pushes each new match to your phone through ntfy. See [Getting started with the monitor](docs/getting-started-monitor.md).
+- **Discovery monitor** (optional, always on) — polls company boards (Greenhouse, Ashby, SmartRecruiters, Lever) and saved Indeed and LinkedIn searches on a short timer, logged out and with no AI model in the poll. A phone alert through ntfy goes out for a new job that the shortlist marks as apply. See [Getting started with the monitor](docs/getting-started-monitor.md).
 - **Batch job discovery** from API sources (Adzuna) and browser-scraped boards (LinkedIn, Indeed, Glassdoor, Welcome to the Jungle, Google Jobs) plus custom "lab" URLs, via a cheap-first tiered scraper.
 - **Match scoring** with a curated skill list and no AI model: hard filters (location, excluded keywords and companies), then how many of the posting's skills you have (required skills count more) and whether the title fits. A **"Why this score"** breakdown is on each job's detail page.
 - **Fit check** — compares the posting's skills with your CV's using the same skill list, and decides whether a CV even needs tailoring (skipping unnecessary LLM calls).
 - **AI CV tailoring** — surgical, safety-gated LaTeX replacements compiled to PDF via Tectonic.
 - **AI cover letters** — marker-delimited paragraph editing, viewable and regenerable.
 - **On-demand batch runs** with a **dry-run preview** (scrape + match only, nothing written to the database).
-- **Queue review** with three apply modes — **auto**, **assisted**, **manual** — driven by an explicit application state machine, with pre-submit editing of mis-filled form fields and a human confirm step over WebSocket.
+- **Apply modes** — **assisted** (fill, you send), **manual** (open the link) and **auto** (off by default; you approve before it sends), driven by an explicit application state machine.
 - **CV editor** (`/cv`) and **Letters view** (`/letters`) with one-click regeneration, plus a **template compile-test** button in Settings → Profile.
 - **Application tracker** (`/tracker`) for following each application's status, with CSV export and follow-up reminders.
-- **Gmail integration** (optional) — connect a mailbox read-only to surface and classify application-related correspondence.
+- **Gmail integration** (optional) — connect a mailbox read-only to surface and classify application-related correspondence, with a phone alert for an interview invitation or offer.
+- **LinkedIn and Indeed automation** is a switch of yours, off by default (`SIGNED_IN_SITES`). Both sites prohibit automation. Paste the employer's own application link instead.
 - **Provider-agnostic AI** — generation and the browser agent each select a provider independently in `.env`; switch any role without touching code.
 
-Everything stays on your machine. The only data leaving your computer goes to the AI and job-search APIs you configure, and to your ntfy server if you set one for notifications.
+Your database stays on your machine. Data leaves your computer for the AI and job-search services you configure, the form model you confirm, the career sites you apply to, Gmail if connected, and your ntfy server if set.
 
 ---
 
@@ -247,16 +248,16 @@ Start here for whole-system context, then dive into the subsystem you care about
 
 ### Subsystem & reference docs
 
-- [Multi-provider LLM](docs/llm-providers.md) — Documents JobPilot's provider-agnostic LLM layer: the LLMClient Protocol and neutral exceptions in backend/llm/base.py, the two factory functions (make_llm_client / make_browser_llm) in backend/llm/factory.py, and the OpenAI-compat/Anthropic adapters. It explains how each of the two roles (generation, browser agent) selects a provider via its *_PROVIDER env var, shows that all consumers (cv_editor, cv_modifier, job_analyzer, form_filler, both appliers, scrapling_fetcher, adaptive_scraper) inject a Protocol rather than hard-binding to a vendor, and covers provider-aware startup validation (Settings.validate_runtime_config). Includes a provider×role support matrix noting browser-use ships no ChatAnthropic.
+- [Multi-provider LLM](docs/llm-providers.md) — Documents JobPilot's provider-agnostic LLM layer: the LLMClient Protocol and neutral exceptions in backend/llm/base.py, the two factory functions (make_llm_client / make_browser_llm) in backend/llm/factory.py, the CLI, OpenAI-compatible and Anthropic adapters, and the separate form model. It explains how each of the two roles (generation, browser agent) selects a provider via its *_PROVIDER env var, shows that all consumers (cv_editor, cv_modifier, job_analyzer, form_filler, both appliers, scrapling_fetcher, adaptive_scraper) inject a Protocol rather than hard-binding to a vendor, and covers provider-aware startup validation (Settings.validate_runtime_config). Includes a provider×role support matrix noting browser-use ships no ChatAnthropic.
 - [Configuration reference](docs/configuration.md) — Provider, browser, server and integration settings. For Docker's generated credential-key persistence and current writer setup, see [Optional Docker setup](docs/docker.md).
 - [Deployment & install](docs/deployment.md) — Interactive setup scripts and guided installers. Use [Run it](#run-it) and [Optional Docker setup](docs/docker.md) for the current launcher, Compose requirements and security settings.
 - [Job scraping & sources](docs/scraping.md) — Documents JobPilot's scraping subsystem in backend/scraping/. The ScrapingOrchestrator runs a 3-phase batch pipeline (Phase 1 Adzuna API parallel, Phase 2 browser sources sequential with human-like delay, Phase 3 lab URLs parallel) then date-filters and dedupes. Phase 2 uses a cheap-first tiered strategy: Tier 1 ScraplingFetcher does an HTTP fetch (one plain request; a refusal stops the source) plus a single LLM extraction call over cleaned-and-truncated HTML, falling back to Tier 2 AdaptiveScraper (a browser-use Agent, max_steps capped, 2 retries) for the five TIER1_SITES or any site Tier 1 can't handle. Both tiers are now provider-agnostic via backend/llm/factory.py (make_llm_client for Tier 1, make_browser_llm for Tier 2), and Tier 1 is gated by the SCRAPLING_ENABLED flag wired in main.py. Supporting pieces cover BrowserSessionManager (persistent per-site login state + manual/auto login), JobDeduplicator (md5 of normalized company|title|location), in-memory SourceHealthTracker (ok/empty/error → healthy/degraded/down pills), shared json_utils parsing/sanitization, and site_prompts (prompts, selectors, domain maps, SITE_CONFIGS).
 - [Matching & fit scoring](docs/matching.md) — Documents backend/matching/: two scoring layers in JobPilot. JobMatcher (matcher.py) produces a 0-100 heuristic relevance score from JobDetails + JobFilters (keyword/location/experience/salary/recency weights, exclusion knockouts) to rank scraped jobs. The fit layer reads the CV's skills from a curated gazetteer (cv_parser.py, context-tagged SkillEntry) and the posting's skills with a criticality each (job_skills.py), then FitEngine.assess (fit_engine.py) turns their criticality-weighted coverage into a FitAssessment (severity, simulated ATS score, should_modify, gaps) with no model call. Covers the end-to-end scheduler orchestration in batch_runner.py.
-- [Auto / assisted / manual apply](docs/applying.md) — Documents JobPilot's application engine in backend/applier/: how ApplicationEngine.apply routes requests to AUTO/ASSISTED/MANUAL strategies, drives a hand-rolled Statechart FSM through the Reserved→CaptchaCheck→Filling→AwaitingConfirm→Submitting→Recording lifecycle with four terminal/compensation states, enforces an atomic daily limit via DailyLimitGuard.reserve_slot, and pauses for a human apply_review confirm/cancel/patch step over WebSocket. Covers the two-tier auto/assisted strategies (Tier-1 PlaywrightFormFiller single-LLM-call vs Tier-2 provider-agnostic browser-use agent via make_browser_llm), captcha_handler block detection and session persistence, ApplicationRecorder placeholder-update semantics, and the lazy follow_up scanner.
+- [Auto / assisted / manual apply](docs/applying.md) — Apply modes, the form driver and its form models, the ready check, what is left to you, the prepare queue with its pace, Sent / Not sent, sites, the older fillers, outcomes and the daily limit.
 - [CV & cover-letter generation](docs/documents.md) — Documents JobPilot's LLM document pipeline that turns a base LaTeX CV or cover-letter template plus a job posting into a tailored, Tectonic-compiled PDF. Covers the two pipelines in backend/latex/pipeline.py — CVPipeline (JobAnalyzer to CVModifier to CVApplicator, with an assessment-driven fast path and JobContext caching) and LetterPipeline (CVEditor to LaTeXInjector via JOBPILOT markers) — the structured-output validators, prompt design (prefix caching and injection defense), graceful degradation to the base document on LLM failure, Tectonic compilation with TECTONIC_TIMEOUT_SECONDS, and template resolution for bringing your own custom templates.
 - [Gmail integration](docs/gmail.md) — Documents JobPilot's Phase 1 Gmail integration: the read-only OAuth flow (start/callback/disconnect with an HMAC-signed CSRF state keyed on CREDENTIAL_KEY), Fernet-encrypted refresh-token storage in the GmailCredential model, the in-memory GmailTokenManager access-token cache, the GmailSyncWorker (history_id-driven backfill vs delta sync with per-account locking and unique-constraint dedup), the deterministic heuristic classifier (noise/rejection/offer/interview_invite/ats_ack/unknown with domain-only ATS vendor matching), and the APScheduler poll cron (_run_gmail_poll) wired in main.py's lifespan. Covers all GMAIL_* settings and the HTTP API surface with real file:line citations.
 - [HTTP & WebSocket API](docs/api-reference.md) — Reference for JobPilot's FastAPI HTTP surface and WebSocket protocol, derived from backend/api/ and backend/main.py. Enumerates all 11 router modules (jobs, queue, today, applications + applications_export, documents, settings, analytics, gmail_auth, gmail, correspondence) with per-module endpoint tables (method, path, response model, purpose), documents the minimal DI model (deps.py DBSession + app.state singletons read off request.app.state), the inline /api/health HealthOut schema with its 503-on-DB-failure behavior, the global exception handlers, and the /ws protocol (ConnectionManager dispatch, resume replay, and the full WSMessage server→client and ClientMessage client→server discriminated-union message types from ws_models.py).
-- [Data model & migrations](docs/data-model.md) — Documents JobPilot's persistence layer: the SQLAlchemy 2.0 entities under backend/models/ (jobs, job_matches, tailored_documents, applications, application_events, user_profile/search_settings, gmail_credentials/messages/correspondence, site_credentials, browser_sessions), their foreign keys and CASCADE/SET-NULL semantics, plus CHECK enums, unique natural keys, and covering indexes. Covers backend/database.py (async aiosqlite engine, WAL + foreign_keys PRAGMAs, AsyncSessionLocal, and init_db running alembic upgrade head with a three-case legacy-stamp reconciliation) and the linear nine-revision Alembic chain ending at t2b4_indexes. Notes SQLite is the only runtime database and that Postgres exists solely as a commented-out future path in docker-compose.yml.
+- [Data model & migrations](docs/data-model.md) — Documents JobPilot's persistence layer: the SQLAlchemy 2.0 entities under backend/models/ (jobs, job_matches, tailored_documents, applications, application_events, user_profile/search_settings, gmail_credentials/messages/correspondence, site_credentials, browser_sessions, stored answers, the prepare queue and the form model setting), their foreign keys and CASCADE/SET-NULL semantics, plus CHECK enums, unique natural keys, and covering indexes. Covers backend/database.py (async aiosqlite engine, WAL + foreign_keys PRAGMAs, AsyncSessionLocal, and init_db running alembic upgrade head with a three-case legacy-stamp reconciliation) and the linear Alembic chain ending at n01_form_model_shortlist. Notes SQLite is the only runtime database and that Postgres exists solely as a commented-out future path in docker-compose.yml.
 - [Frontend (Svelte)](docs/frontend.md) — Documents JobPilot's frontend/ SvelteKit 2 + Svelte 5 SPA: how it's built (npm ci && npm run build with adapter-static into frontend/build/) and served by FastAPI via the SPAStaticFiles mount in backend/main.py, the file-based routes (Today, Queue, Tracker, Inbox, CV, Letters, Settings, Analytics, Onboarding, jobs/[id]), the layout shell and key components, how it talks to the backend over REST (the single apiFetch helper) and the /ws WebSocket (singleton store with jittered reconnect and a typed discriminated-union protocol mirrored from backend/api/ws_models.py), and the four-step first-run onboarding wizard with its sessionStorage-guarded redirect gate.
 - [Development & contributing](docs/development.md) — Developer workflow guide for JobPilot: top-level repo layout (backend/, frontend/, tests/, alembic/, scripts/, docs/), local setup via uv sync + download_tectonic + npm build, and running the app through start.py. Documents the pytest suite (asyncio_mode=auto, conftest.py per-worker SQLite isolation keyed off PYTEST_XDIST_WORKER, the integration marker with auto-skip smoke tests), the quality gates and baselines (pytest, pyright 19/8 ceiling, ruff, svelte-check 0/0, vitest) enforced by .github/workflows/ci.yml, and quality tooling (ruff E/F/I, ad-hoc vulture, the .codegraph index, the local pre-commit credential guard). Links CONTRIBUTING.md and the other docs.
 
@@ -267,14 +268,14 @@ Start here for whole-system context, then dive into the subsystem you care about
 ```text
 backend/
   api/         FastAPI routers, dependency injection, WebSocket (ConnectionManager + ws_models)
-  applier/     Application engine: auto / assisted / manual strategies, Statechart FSM, daily-limit guard, recorder
+  applier/     Application engine: apply strategies, form driver (harness/), prepare queue, stored answers, daily-limit guard, recorder
   browser/     The JobPilot Chrome: one dedicated Chrome profile, attached to over CDP
   gmail/       Read-only Gmail OAuth, sync worker, heuristic classifier
   latex/       CV & cover-letter pipelines → Tectonic-compiled PDFs
   llm/         Provider-agnostic LLM layer: base Protocols, factory, OpenAI-compat/Anthropic adapters
   matching/    Gazetteer scoring + fit assessment (skills.txt, scorer, CVParser, FitEngine)
   models/      SQLAlchemy 2.0 entities
-  monitor/     Discovery monitor: poller, job store, ntfy/WebSocket notifications, LinkedIn page reader
+  monitor/     Discovery monitor: poller, job store, shortlist, ntfy/WebSocket notifications, LinkedIn page reader
   scheduler/   BatchRunner — on-demand end-to-end batch pipeline
   scraping/    Job sources: monitor adapters (sources/), batch orchestrator, tiered scraper, session manager, dedup
   config.py    Settings + provider-aware startup validation
@@ -335,10 +336,11 @@ If PowerShell blocks the script, run `Set-ExecutionPolicy -Scope Process Bypass`
 
 ## First-time setup (inside the app)
 
-1. Open the welcome page (`/onboarding`), complete **You**, and sign in to Google and LinkedIn in JobPilot's Chrome (through the Chrome view in Docker).
+1. Open the welcome page (`/onboarding`), complete **You**, and sign in to Google in JobPilot's Chrome (through the Chrome view in Docker).
 2. Upload your CV template (a `.tex` file)
 3. Set your job search preferences (location, keywords, etc.)
-4. Click **Refresh queue** to run your first job-discovery batch
+4. Run your first job-discovery batch (**Scan for Jobs** on the Queue page)
+5. In Settings, give your shortlist criteria and choose a form model
 
 For a full walkthrough of every feature, see the [user guide](docs/user-guide.md).
 
@@ -348,12 +350,12 @@ For a full walkthrough of every feature, see the [user guide](docs/user-guide.md
 
 JobPilot can find jobs in two ways:
 
-- **Batch mode** (the original way): you click **Refresh queue**, JobPilot scrapes the enabled boards once, partly with an AI model, and fills the queue.
-- **Monitor mode** (new, off by default): JobPilot polls its sources by itself, every minute for company boards and every few minutes for Indeed and LinkedIn searches. It uses plain web requests, logged out, with no AI model. Each new job is scored, and a good match is pushed to your phone through [ntfy](https://ntfy.sh) and shown live on the Today page.
+- **Batch mode** (the original way): you click **Scan for Jobs**, JobPilot scrapes the enabled boards once, partly with an AI model, and fills the queue.
+- **Monitor mode** (new, off by default): JobPilot polls its sources by itself, every minute for company boards and every few minutes for Indeed and LinkedIn searches. It uses plain web requests, logged out, with no AI model. Each new job is scored and shown live on the Today page. The shortlist then judges it, and a suitable one is announced on your phone through [ntfy](https://ntfy.sh).
 
 To turn the monitor on, set `MONITOR_ENABLED=true` (and `NTFY_URL` for phone pushes) in `.env` and restart. Then add sources: import a list of company boards with `scripts/import_watchlist.py`, or add a LinkedIn or Indeed search through the API. You can see and pause each source in **Settings → Monitor**.
 
-For LinkedIn, the search is polled logged out. Each matched job is then opened once in the **JobPilot Chrome** (its own profile in `data/jobpilot-chrome`, never your everyday Chrome) to read the full description. You log into LinkedIn there by hand, once. The native launcher starts this Chrome locally; Docker supervises its own Chrome, which you use through the Chrome view.
+LinkedIn searches are polled logged out and give job titles only. Reading the full LinkedIn job page in your own session is off by default: it needs `LINKEDIN_READER_ENABLED=true` and `linkedin` in `SIGNED_IN_SITES`.
 
 The step-by-step guide, including the risks of automated access to LinkedIn, is **[Getting started with the monitor](docs/getting-started-monitor.md)**.
 
@@ -373,7 +375,7 @@ Compose v2 features; the legacy `docker-compose` v1 binary is unsupported.
 
 ### Docker can't reach my local model (Ollama / llama.cpp / LM Studio)
 
-Inside a container, `localhost` is the container itself. Point `LLM_BASE_URL` (and `BROWSER_LLM_BASE_URL`) at `http://host.docker.internal:<port>/v1`. `docker-compose.yml` already maps `host.docker.internal`. If the model runs on another machine, use that machine's LAN IP, e.g. `http://192.168.1.50:8080/v1`.
+Inside a container, `localhost` is the container itself. Point `LLM_BASE_URL` (and `BROWSER_LLM_BASE_URL`) at `http://host.docker.internal:<port>/v1`. `docker-compose.yml` already maps `host.docker.internal`. If the model runs on another machine, use that machine's name or address, e.g. `http://<your-server>:8080/v1`.
 
 ### Stored credentials stop working after a Docker restart
 
@@ -460,7 +462,7 @@ JOBPILOT_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,http://loca
 
 # AI model settings (optional — sensible defaults per provider)
 LLM_MODEL=
-LLM_TIMEOUT_SECONDS=60
+LLM_TIMEOUT_SECONDS=180
 
 # Feature flags
 SCRAPLING_ENABLED=true

@@ -32,6 +32,8 @@ def test_a_required_notice_may_be_accepted(label):
     "I agree to the privacy policy and to receive job offers",
     "I accept the privacy policy and the transfer of my data to partners",
     "I accept that you keep my personal data for 24 months",
+    "I hereby confirm all statements and information in this application under the terms",
+    "I accept the processing of my data by any company under the privacy policy",
     "I accept the terms of employment",
     "I accept the conditions of the job",
     "I certify that the information is true and accept the privacy policy",
@@ -87,6 +89,10 @@ def test_a_notice_accepted_by_sending_is_found(text):
     "By submitting you agree to our privacy policy and\nMarketing Terms",
     "By submitting you accept our privacy policy. You also consent to receive calls.",
     "By applying you certify that your answers are true.",
+    "Your application constitutes consent to the sharing of your data with partners.",
+    "Votre candidature vaut acceptation de nos offres.",
+    "Ich versichere, dass meine Angaben wahr sind.",
+    "I agree to be contacted about other roles.",
     "Submission of this form constitutes acceptance of a background check.",
 ])
 def test_more_than_a_notice_by_sending_is_not_accepted(text):
@@ -98,7 +104,8 @@ def test_ordinary_page_text_accepts_nothing():
     assert u.accepted_by_sending([
         "Submit application\nThis site is protected by reCAPTCHA and the Google Privacy Policy "
         "and Terms of Service apply.\nBy clicking Accept you agree to the use of cookies.\n"
-        "Are you authorized to work in France?\nYou will send reports by e-mail."]) == []
+        "Once you apply, we will answer within a week.\nAre you authorized to work in France?\n"
+        "You will send reports by e-mail."]) == []
 
 
 @pytest.mark.parametrize("question, value, fact, expected", [
@@ -115,6 +122,14 @@ def test_ordinary_page_text_accepts_nothing():
     ("Are you not willing to relocate?", "Yes", Fact("a", "Willing to relocate", "Yes"), False),
     ("Willing to relocate", "No", Fact("a", "Willing to relocate", "Yes"), False),
     ("Relocation", "Yes, within Europe", Fact("a", "Relocation", "Yes"), False),
+    ("What is your current salary?", "45000", Fact("a", "Desired salary", "45000"), False),
+    ("Current salary", "45000", Fact("a", "Salary", "45000"), False),
+    ("Visa required?", "Yes", Fact("a", "Visa", "Yes"), False),
+    ("Visa (required)", "Yes", Fact("a", "Visa", "Yes"), True),
+    ("Years of experience with C++", "5", Fact("a", "Years of experience with C", "5"), False),
+    ("City", "Rabat", Fact("a", "City of birth", "Rabat"), False),
+    ("Phone", "1", Fact("a", "Emergency contact phone", "1"), False),
+    ("International experience", "2", Fact("a", "Internship experience", "2"), False),
     ("???", "Yes", Fact("a", "Relocation", "Yes"), False),
 ])
 def test_an_answer_is_proven_by_its_words(question, value, fact, expected):

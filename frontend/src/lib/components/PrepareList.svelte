@@ -326,7 +326,7 @@
 					</div>
 
 					{#if reason.text}<p class="break-words text-xs">{reason.text}</p>{/if}
-					{#if row.accepted_terms.length}
+					{#if row.accepted_terms?.length}
 						<p class="break-words text-xs">Accepted for you: {row.accepted_terms.join('; ')}</p>
 					{/if}
 					{#if row.waiting_for}

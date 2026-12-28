@@ -44,22 +44,22 @@ from . import accounts, mailbox
 from .account_flow import AccountFlow, account_page, site_host
 from .agent import (
     _CLEAR_SEND,
-    _LATER,
     _MAY_HAVE_SENT,
     HarnessBlocked,
     HarnessResult,
     _kept,
     build_goal,
     human_pause,
+    markers,
     profile_slots,
     run_harness,
 )
 from .decide import DecisionError, SystemOneClient, classify_page
 from .execute import act
 from .form_config import form_models, load_form_config
-from .form_model import _AGREES, ModelChain, _normal
+from .form_model import ModelChain
 from .snapshot import StalePage, fresh, observe
-from .unattended import accepted_by_sending, notice_only, unproven, written
+from .unattended import accepted_by_sending, notice_only, only_sends, read_page, unproven, written
 
 logger = logging.getLogger(__name__)
 _NOT_SENT = object()
@@ -414,16 +414,6 @@ async def _submit(
         return RESULT_NEEDS_VERIFICATION, f"Submission interrupted: {exc}"[:300]
 
 
-# All the words of a frame, not only those on the screen. A shadow root keeps its own.
-_PAGE_WORDS = """() => {
-    const shadows = root => [...root.querySelectorAll('*')].filter(e => e.shadowRoot).map(e =>
-        [...e.shadowRoot.childNodes].map(n => n.nodeType === 3 ? n.data :
-            n.nodeType === 1 && n.checkVisibility() ? n.innerText || '' : '').join('\\n') +
-        '\\n' + shadows(e.shadowRoot)).join('\\n');
-    return document.body ? document.body.innerText + '\\n' + shadows(document) : '';
-}"""
-
-
 async def _left_to_owner(page, result, facts, state, company) -> list[str]:
     """Why autopilot may not send a form that is ready. Notes what sending it accepts."""
     reasons = []
@@ -437,13 +427,17 @@ async def _left_to_owner(page, result, facts, state, company) -> list[str]:
         reasons.append("left for you: " + ", ".join(left))
     submit = result.submit_action
     label = f"{submit.get('full_label', '')} {submit.get('full_text', '')}"
-    if not _CLEAR_SEND.search(label) or _LATER.search(label) or re.search(_AGREES, _normal(label)):
+    if not _CLEAR_SEND.search(label) or not only_sends(label):
         reasons.append(f'look at the button "{submit["label"]}"')
     try:
-        shown = [await frame.evaluate(_PAGE_WORDS) for frame in page.frames]
+        shown, unlisted = await read_page(page)
     except Exception:  # noqa: BLE001 - an unread page may hold any condition
         return [*reasons, "a part of the page could not be read"]
-    accepted = accepted_by_sending(shown)
+    if hidden := list(dict.fromkeys([*result.unlisted, *unlisted])):
+        reasons.append("check what the page filled in: " + ", ".join(hidden)[:300])
+    # Also what an earlier step said.
+    boxes = [*result.accepted_terms, *result.left_unticked]
+    accepted = accepted_by_sending([*result.step_words, *shown], boxes)
     if accepted and not (
         state.accept_terms and all(notice_only(sentence, company) for sentence in accepted)
     ):
@@ -492,7 +486,7 @@ async def _review(
         bindings.pop(key, None)
         labels.pop(key, None)
     if gate is not None and (
-        snap["fingerprint"] != result.ready_fingerprint
+        markers(snap) != result.ready_markers
         or any(key in fields and not _kept(item["value"], fields[key])
                for key, item in result.typed.items())
     ):

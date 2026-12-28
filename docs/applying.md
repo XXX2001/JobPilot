@@ -278,10 +278,10 @@ Off by default. Switched on in **Settings → Autopilot**, the prepare queue als
 ### When a form is sent
 
 1. The [ready check](#ready-check) passes and nothing is left to you.
-2. Every answer comes from a stored fact, a stored answer or your CV (`harness/unattended.py`). A value the site filled in itself must match one of them.
-3. The words around the button and on the page accept nothing, or only what you allowed.
+2. Every answer comes from a stored fact, a stored answer or your CV (`harness/unattended.py`). The question must name the same thing as the fact: "City" is not answered by "City of birth". A value the site filled in itself must match one of them; a prefilled date, a slider or a hidden ticked box goes to you.
+3. The button only sends. No step of the form says that sending accepts, joins or declares something, except what you allowed.
 4. The checks between review and click pass: same documents, same button, same values, no invalid field. If the page changed, the form goes to you.
-5. Read again from the database just before the click: autopilot is on, the options still hold, the daily limit is not reached, the application is still being filled.
+5. Read again from the database just before the click: autopilot is on, the options still hold, the daily limit is not reached, the application is still being filled, and a job it picked is still in "Apply first".
 
 Otherwise the tab stays open for you and the queue goes on with other jobs. After the click, only a confirmation on the page makes it "sent". Anything else is `needs_verification` and is never tried again by itself. A restart during the send has the same result.
 
@@ -291,7 +291,7 @@ Otherwise the tab stays open for you and the queue goes on with other jobs. Afte
 | --- | --- |
 | Active hours | 08:30 to 20:30 local time. Each day starts up to 45 minutes later, drawn from the date |
 | Pause between two sites | `OTHER_HOST_GAP_SECONDS` plus up to half of it, drawn from the number of the last form |
-| Filled tabs waiting for you | `AUTOPILOT_TABS_MAX`, 6. When they are full, the tab that waited longest, at least 3 hours, is closed; its application stays unresolved until you say Sent or Not sent |
+| Filled tabs waiting for you | `AUTOPILOT_TABS_MAX`, 6. When they are full, the tab that waited longest, at least 3 hours, is closed; its application stays unresolved until you say Sent or Not sent. JobPilot cannot tell whether you are typing in that tab |
 
 The other limits of the [pace](#pace) stay the same. The hours only hold back the start of a form. Autopilot does not hide that the browser is automated.
 

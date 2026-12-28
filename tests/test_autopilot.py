@@ -114,6 +114,13 @@ def test_api_switches_off_a_run_started_with_autopilot(test_app: TestClient, mon
     assert off["on"] is False and off["paused"] is True
 
 
+def test_saving_an_option_during_such_a_run_does_not_stop_it(test_app: TestClient, monkeypatch):
+    monkeypatch.setattr(settings, "jobpilot_autopilot", True)
+    body = {"enabled": False, "accept_terms": True, "confirm": True}
+    saved = test_app.put("/api/autopilot", json=body).json()
+    assert saved["on"] is True and saved["accept_terms"] is True
+
+
 @pytest.mark.parametrize("hours", [
     ("20:00", "08:00"), ("08:00", "08:30"), ("8:00", "20:00"), ("08:00", "24:00"),
 ])
@@ -269,6 +276,7 @@ async def test_the_tab_that_waited_longest_is_closed_and_nothing_is_claimed(
 ):
     closed = AsyncMock(return_value=True)
     monkeypatch.setattr(prepare, "close_tab", closed)
+    monkeypatch.setattr(prepare, "_confirmed", AsyncMock(return_value="open"))
     first, *_ = await waiting(6, 4)
     await switch()
     await enqueue(await seed(link(1)))
@@ -282,6 +290,51 @@ async def test_the_tab_that_waited_longest_is_closed_and_nothing_is_claimed(
     async with AsyncSessionLocal() as db:
         await prepare.release_not_sent(db, await db.get(Application, parked.id))
     assert (await rows(Application))[0].status == "cancelled"
+
+
+async def test_a_tab_the_owner_closed_may_have_been_sent(queue, always, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(prepare, "_confirmed", AsyncMock(return_value="closed"))
+    monkeypatch.setattr(prepare, "close_tab", AsyncMock(return_value=True))
+    first, *_ = await waiting(6, 4)
+    await switch()
+    await queue.tick()
+    row = next(r for r in await rows() if r.id == first)
+    assert row.reason == prepare.PARKED_UNSURE
+    async with AsyncSessionLocal() as db:
+        with pytest.raises(prepare.Refused):
+            await prepare.release_not_sent(db, await db.get(Application, row.application_id))
+
+
+async def test_interrupted_forms_do_not_stop_autopilot_for_ever(
+    queue, always, monkeypatch  # noqa: F811
+):
+    monkeypatch.setattr(prepare, "close_tab", AsyncMock(return_value=True))
+    for number in range(6):
+        await ended(f"cut{number}.example", seconds_ago=3600 * 30, status="failed",
+                    application="needs_verification")
+    await switch()
+    await enqueue(await seed(link(1)))
+    await queue.tick()
+    assert queue.filled == [link(1)]
+    assert {a.status for a in await rows(Application)} >= {"needs_verification"}
+
+
+@pytest.mark.parametrize("change", [
+    dict(owner_label="reject"), dict(status="skipped"), dict(triage="closed"),
+    dict(triage="skip"), dict(criteria_hash="newer"),
+])
+async def test_a_picked_job_that_is_not_wanted_any_more_is_taken_back(
+    queue, always, change  # noqa: F811
+):
+    match = await judged(1, 90)
+    await switch(auto_pick=True)
+    async with AsyncSessionLocal() as db:
+        assert await autopilot.pick(db, 1) == 1
+        for name, value in change.items():
+            setattr(await db.get(JobMatch, match), name, value)
+        await db.commit()
+    await queue.tick()
+    assert queue.filled == [] and await rows() == []
 
 
 async def test_young_tabs_and_open_tabs_that_do_not_close_are_not_parked(

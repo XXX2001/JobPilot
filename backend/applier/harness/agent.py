@@ -76,7 +76,7 @@ from .send_guard import (
     watch_step,
 )
 from .snapshot import ADVANCE_PATTERN, SUBMIT_PATTERN, fresh, match_option, observe
-from .unattended import optional_offer, required_terms
+from .unattended import conditions, hides_more, optional_offer, read_page, required_terms
 
 _POLL_SECONDS = 5
 _MAX_REQUESTS = 120
@@ -390,9 +390,17 @@ class HarnessResult:
     accepted_by_sending: list[str] = field(default_factory=list)
     account_terms: list[str] = field(default_factory=list)
     left_unticked: list[str] = field(default_factory=list)
-    # The page as the ready check found it, and the typed values of earlier steps.
-    ready_fingerprint: str = ""
+    step_words: list[str] = field(default_factory=list)  # what the pages say about sending
+    unlisted: list[str] = field(default_factory=list)  # values that the page reader does not list
+    # The page as the ready check found it, on and off the screen, and the typed values of
+    # earlier steps.
+    ready_markers: str = ""
     passed: list[str] = field(default_factory=list)
+
+
+def markers(snap) -> str:
+    """Everything the page reader saw in each frame, also below the screen."""
+    return json.dumps([state and state["marker"] for state in snap["frames"]])
 
 
 class _LimitedClient:
@@ -1162,7 +1170,20 @@ class _Run:
                     await self.leave_question(snap, action)
                     if self.unattended:
                         self.leave_offer(snap, action)
+            if self.unattended and self.shows_form(snap):
+                await self.read_conditions()
         return snap
+
+    async def read_conditions(self):
+        """Note what this step says about sending: at the end the step is gone."""
+        try:
+            words, unlisted = await read_page(self.page)
+        except PlaywrightError:
+            return  # It is loading another page; the next look reads it.
+        for line in conditions(words):
+            _append_once(self.result.step_words, line)
+        for name in unlisted:
+            _append_once(self.result.unlisted, name)
 
     def leave_offer(self, snap, action):
         """An optional box for news or a talent pool stays empty, and needs nobody."""
@@ -1185,8 +1206,11 @@ class _Run:
             entry = self.questions.get(key, (None, None, None))[2]
             if entry is None or entry["settled"]:
                 continue
+            frame = snap["_frame_refs"][action["frame"]]
+            if await hides_more(frame, action, self.company):
+                continue
             await self.require_fresh(snap, action)
-            self.allow_input(snap["_frame_refs"][action["frame"]])
+            self.allow_input(frame)
             self.account_flow.application_started = True
             self.clicked_toggles.add(_identity(snap, action))
             await self.note_input(snap, action)
@@ -2418,7 +2442,7 @@ class _Run:
         if current['fingerprint'] != self.ready_snapshot['fingerprint']:
             raise StalePage('The page changed after the ready check')
         self.result.report = report
-        self.result.ready_fingerprint = current['fingerprint']
+        self.result.ready_markers = markers(current)
         self.result.form_gone = not self.shows_form(current) or bool(
             self.chain and self.in_doubt() and not self.own_fields())
         self.result.submit_action = next((a for a in current['actions'] if a['kind'] == 'click'

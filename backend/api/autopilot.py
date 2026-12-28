@@ -95,8 +95,12 @@ async def put_autopilot(body: AutopilotInput, db: DBSession):
         raise HTTPException(422, "The active hours must end at least one hour after they begin.")
     if body.enabled and not row.enabled:
         row.paused = False
-    elif not body.enabled and settings.jobpilot_autopilot:
-        row.paused = True  # This run was started with autopilot: "off" must still stop it.
+    elif not body.enabled and settings.jobpilot_autopilot and (start, end) == (
+        row.active_from, row.active_until
+    ) and all(getattr(body, name) == getattr(row, name) for name in autopilot.OPTIONS):
+        # This run was started with autopilot: "off" must still stop it. Saving an option of the
+        # run also says enabled=false, and does not mean that.
+        row.paused = True
     row.enabled = body.enabled
     for name in autopilot.OPTIONS:
         setattr(row, name, getattr(body, name))

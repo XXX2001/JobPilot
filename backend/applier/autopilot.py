@@ -37,9 +37,12 @@ SITE_GAP_SPREAD = 0.5  # up to half of the gap more
 CONFIRMATION = {
     "enabled": [
         "JobPilot fills and sends applications in your name, without showing them to you first.",
-        "It sends at most your daily limit of applications, and only during the active hours.",
+        "It sends at most your daily limit of applications, and starts forms only during the "
+        "active hours.",
         "It sends a form only when every required field is filled and each answer is one that you "
-        "stored or approved, or stands in your profile. Any other form stays open for you.",
+        "stored or approved, or stands in your profile. Any other form waits for you.",
+        f"It keeps at most {settings.AUTOPILOT_TABS_MAX} waiting forms open. When they "
+        "are full, it closes the oldest one after 3 hours and you start that form again.",
         "It attaches the newest CV that JobPilot made for the job, or your own CV, even when you "
         "have not looked at it.",
         "A sent application cannot be taken back. Pause stops JobPilot before the next one.",
@@ -155,6 +158,8 @@ async def before_click(
         state = await load(db)
         if not state.on:
             return "autopilot was paused or switched off"
+        if row.auto_picked and row.job_match_id not in await _wanted(db):
+            return "this job is not in \"Apply first\" any more"
         if accepted and not state.accept_terms:
             return "you no longer let JobPilot accept terms"
         if written and not state.send_written:
@@ -162,8 +167,7 @@ async def before_click(
         application = await db.get(Application, row.application_id, populate_existing=True)
         if application is None or application.status != STATUS_PENDING:
             return "this application has changed"
-        if accepted:
-            application.accepted_terms = list(accepted)
+        application.accepted_terms = list(accepted) or None
         db.add(ApplicationEvent(
             application_id=application.id, event_type=SENDING,
             details="Autopilot presses the button that sends, without a review.",
@@ -173,31 +177,24 @@ async def before_click(
 
 
 async def note_accepted(request_id: int | None, accepted: list[str]) -> None:
-    """Keep what was ticked, also when the owner sends the form himself."""
-    if not accepted:
-        return
+    """Keep what was ticked, also when the owner sends the form himself, and nothing else."""
     async with database.AsyncSessionLocal() as db:
         row = await db.get(PrepareRequest, request_id or 0)
         application = await db.get(Application, row.application_id or 0) if row else None
         if application is not None:
-            application.accepted_terms = list(accepted)
+            application.accepted_terms = list(accepted) or None
             await db.commit()
 
 
 # ── Which jobs ────────────────────────────────────────────────────────────────
 
 
-async def candidates(db) -> list[int]:
-    """Matches in "Apply first", best first, for jobs nobody has queued or applied to."""
+async def _wanted(db) -> dict[int, int]:
+    """The matches in "Apply first" now, best first, each with its job."""
     from backend.monitor.shortlist import criteria_hash
 
     search = (await db.scalars(select(SearchSettings).limit(1))).first()
     digest = criteria_hash(search.criteria or {} if search else {})
-    tried = select(JobMatch.job_id).where(or_(
-        JobMatch.id.in_(select(PrepareRequest.job_match_id)),
-        JobMatch.id.in_(select(Application.job_match_id)
-                        .where(Application.job_match_id.is_not(None))),
-    ))
     # One job can have several matches: an answer to any of them holds for the job.
     unwanted = select(JobMatch.job_id).where(or_(
         JobMatch.owner_label == "reject", JobMatch.triage == "closed",
@@ -208,15 +205,38 @@ async def candidates(db) -> list[int]:
         .join(Job, Job.id == JobMatch.job_id)
         .where(
             JobMatch.triage == "apply", JobMatch.criteria_hash == digest,
-            JobMatch.job_id.not_in(tried), JobMatch.job_id.not_in(unwanted),
+            JobMatch.job_id.not_in(unwanted),
             func.coalesce(Job.apply_url, Job.url, "") != "",
         )
         .order_by(JobMatch.score.desc(), JobMatch.id)
     )
+    return {match_id: job_id for match_id, job_id in rows}
+
+
+async def candidates(db) -> list[int]:
+    """The best match of each wanted job that nobody has queued or applied to."""
+    tried = set(await db.scalars(select(JobMatch.job_id).where(or_(
+        JobMatch.id.in_(select(PrepareRequest.job_match_id)),
+        JobMatch.id.in_(select(Application.job_match_id)
+                        .where(Application.job_match_id.is_not(None))),
+    ))))
     best: dict[int, int] = {}
-    for match_id, job_id in rows:
+    for match_id, job_id in (await _wanted(db)).items():
+        if job_id in tried:
+            continue
         best.setdefault(job_id, match_id)
     return list(best.values())
+
+
+async def withdraw(db) -> None:
+    """Take back the picked jobs that are not wanted any more. They may be picked again."""
+    rows = list(await db.scalars(select(PrepareRequest).where(
+        PrepareRequest.status == "queued", PrepareRequest.auto_picked)))
+    wanted = await _wanted(db) if rows else {}
+    for row in rows:
+        if row.job_match_id not in wanted:
+            await db.delete(row)
+    await db.commit()
 
 
 async def pick(db, room: int) -> int:
@@ -237,5 +257,5 @@ async def pick(db, room: int) -> int:
 
 __all__ = [
     "Autopilot", "CONFIRMATION", "OPTIONS", "before_click", "candidates", "load",
-    "may_press_send", "note_accepted", "opens_at", "pick", "site_gap",
+    "may_press_send", "note_accepted", "opens_at", "pick", "site_gap", "withdraw",
 ]

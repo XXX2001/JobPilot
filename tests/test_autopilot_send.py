@@ -302,6 +302,7 @@ async def test_an_account_for_a_picked_job_needs_the_terms_permission(
     enqueue = prepare.enqueue
     monkeypatch.setattr(prepare, "enqueue", lambda db, ids, links: enqueue(
         db, ids, links, auto_picked=picked))
+    monkeypatch.setattr(autopilot, "_wanted", AsyncMock(side_effect=lambda db: {auto.match: 1}))
     await auto.run(form(NAME), accept_terms=terms, auto_pick=True)
     assert seen[-1] == ("invented-1" if given else None)
 
@@ -385,3 +386,72 @@ async def test_a_captcha_goes_to_the_owner_and_blocks_the_site(auto):
     application, request = await auto.run(html)
     assert auto.clicks == 0 and application.status == "awaiting_submission"
     assert "CAPTCHA" in request.reason
+
+
+@pytest.mark.parametrize("html, option", [
+    # Joining something by sending, or by the button.
+    (form(NAME, "<p>By submitting this form you will receive our newsletter.</p>"), {}),
+    (form(NAME, "<p>By applying you join our talent pool.</p>"), {}),
+    (form(NAME, "<p>En envoyant ce formulaire, vous recevrez nos offres.</p>"), {}),
+    (form(NAME, "<p>Mit dem Absenden erhalten Sie unseren Newsletter.</p>"), {}),
+    (form(NAME).replace("Send application", "Submit application and join our talent pool"), {}),
+    (form(NAME).replace(
+        'id="submit"', 'id="submit" title="By clicking you agree to marketing"'), {}),
+    # A declaration without a box.
+    (form(NAME, "<p>I certify that the information above is true and complete.</p>"), {}),
+    (form(NAME, "<p>Je certifie sur l'honneur l'exactitude des informations.</p>"), {}),
+    # Boxes that ask for more than a notice, in their label or around it.
+    (form(NAME, "<label><input type=checkbox required> I consent to the processing of my personal "
+                "data for any purpose</label>"), dict(accept_terms=True)),
+    (form(NAME, '<label><input type=checkbox required aria-label="I accept the privacy policy"> '
+                "I accept the privacy policy and marketing</label>"), dict(accept_terms=True)),
+    (form(NAME, "<div><label><input type=checkbox required> I accept the privacy policy</label>"
+                "<p>This includes sharing your CV with partner companies.</p></div>"),
+     dict(accept_terms=True)),
+    # Values that nobody was shown.
+    (form(NAME, '<label>Start date <input type=date value="2020-01-01"></label>'), {}),
+    (form(NAME, "<label>Salary <input type=range value=70></label>"), {}),
+    (form(NAME, "<input type=checkbox name=newsletter checked style='display:none'>"
+                "<span>Send me the newsletter</span>"), {}),
+    (form(NAME, "<div style='position:relative'><input type=checkbox checked style='opacity:0;"
+                "position:absolute;width:1px;height:1px'><span>Send me news</span></div>"), {}),
+])
+async def test_what_the_page_adds_goes_to_the_owner(auto, html, option):
+    application, _ = await auto.run(html, **option)
+    assert auto.clicks == 0 and application.status == "awaiting_submission"
+    assert application.accepted_terms is None
+
+
+async def test_what_the_first_step_said_still_counts_at_the_last(auto):
+    html = STEPS.replace("<button type=button", "<p>By submitting this application you agree to "
+                         "receive marketing.</p><button type=button")
+    steps = [*FILL, ("CLICK", "Next", "none"), ("TYPE_TEXT", "Notice period", "answer_1")]
+    _, request = await auto.run(html, steps, facts=[("Notice period", "2 months")])
+    assert auto.clicks == 0 and "receive marketing" in request.reason
+
+
+async def test_a_change_below_the_screen_after_the_ready_check_is_seen(auto, monkeypatch):
+    left = runner._left_to_owner
+
+    async def changed(*args):
+        reasons = await left(*args)
+        await auto.tab.page.evaluate("news.checked = true")
+        return reasons
+
+    monkeypatch.setattr(runner, "_left_to_owner", changed)
+    await auto.run(form(NAME) + "<div style='height:2500px'></div>" + NEWS)
+    assert auto.clicks == 0
+
+
+async def test_terms_of_a_form_that_was_not_sent_are_not_recorded(auto, monkeypatch):
+    gate = autopilot.before_click
+
+    async def changed(*args, **kwargs):
+        reason = await gate(*args, **kwargs)
+        await auto.tab.page.evaluate("document.querySelector('input').value = 'Eve'")
+        return reason
+
+    monkeypatch.setattr(autopilot, "before_click", changed)
+    text = "<p>By sending this application you agree to our privacy policy.</p>"
+    application, _ = await auto.run(form(NAME, text), accept_terms=True)
+    assert auto.clicks == 0 and application.accepted_terms is None

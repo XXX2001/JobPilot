@@ -80,7 +80,7 @@ PARKED = (
     "it. Say Not sent to start it again."
 )
 PARKED_UNSURE = (
-    "This form may have been sent. JobPilot closed its tab to save memory. Look on the job site "
+    "This form may have been sent, and its tab is closed. Look on the job site "
     "or in your e-mail, then say whether it was sent."
 )
 #: A filled tab keeps its place at least this long before autopilot may close it.
@@ -269,7 +269,12 @@ async def _park(db) -> None:
     rows = list(await db.scalars(
         select(PrepareRequest)
         .outerjoin(Application, Application.id == PrepareRequest.application_id)
-        .where(PrepareRequest.status.in_(WAITING),
+        .where(or_(
+                   PrepareRequest.status.in_(WAITING),
+                   # A form that was interrupted holds a place too.
+                   and_(PrepareRequest.status == "failed",
+                        func.coalesce(PrepareRequest.reason, "").not_in((PARKED, PARKED_UNSURE)),
+                        Application.status.in_(UNRESOLVED_STATUSES))),
                PrepareRequest.finished_at <= naive_utc_now() - PARK_AFTER)
         # A form that may have been sent is the last one to lose its page.
         .order_by(Application.status == STATUS_NEEDS_VERIFICATION, PrepareRequest.finished_at)
@@ -278,7 +283,8 @@ async def _park(db) -> None:
         sent_perhaps = await db.scalar(
             select(Application.status).where(Application.id == row.application_id)
         ) == STATUS_NEEDS_VERIFICATION
-        if await _confirmed(db, row) == "confirmed":
+        seen = await _confirmed(db, row)
+        if seen == "confirmed":
             await _settle(db)
             await db.commit()
             return
@@ -287,7 +293,9 @@ async def _park(db) -> None:
         if not await close_tab(row.target_id):
             continue
         row.status, row.target_id = "failed", None
-        row.reason = PARKED if not sent_perhaps else PARKED_UNSURE
+        # A tab that was gone already may have been sent by the owner before he closed it.
+        sure = seen == "open" and not sent_perhaps
+        row.reason = PARKED if sure else PARKED_UNSURE
         await db.commit()
         return
 
@@ -799,6 +807,7 @@ async def _tick(app) -> None:
         await mark_interrupted(db)
         await _settle(db)
         await db.commit()
+        await autopilot.withdraw(db)
         auto = await autopilot.load(db)
         if auto.on and autopilot.opens_at(auto, naive_utc_now()) is None:
             await _park(db)

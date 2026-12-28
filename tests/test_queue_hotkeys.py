@@ -98,6 +98,8 @@ async def queue(browser, frontend_url):
             payload = state.forms
         elif path == "/api/browser/signed-in-sites":
             payload = {"linkedin": False, "indeed": False}
+        elif path == "/api/autopilot":
+            payload = {"on": False, "source": "off", "paused": False}
         elif path == "/api/settings/status":
             payload = {"auto_submit_enabled": True}
         elif path == "/api/queue/status":

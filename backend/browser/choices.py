@@ -118,6 +118,17 @@ def remember_phone_handover(on: bool, address: str) -> None:
     _write(phone_handover={"on": bool(on), "address": address})
 
 
+def mailbox_tracking() -> dict:
+    """The owner's switch for reading employers' replies in the JobPilot Chrome ("on"), and
+    how the reader got on: "last_attempt", "last_read" (ISO times, UTC) and "problem"."""
+    value = _read().get("mailbox_tracking")
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def remember_mailbox_tracking(**changes) -> None:
+    _write(mailbox_tracking=mailbox_tracking() | changes)
+
+
 def chrome_profile() -> Path | None:
     value = _read().get("chrome_profile")
     return Path(value) if isinstance(value, str) and value else None

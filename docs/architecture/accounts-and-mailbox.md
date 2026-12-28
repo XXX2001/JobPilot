@@ -90,7 +90,7 @@ The sign-up click itself writes a record with the status `attempted` (`backend/a
 After a sign-up whose page asks for a code or says to check the mail, `prepare` calls `backend/applier/harness/mailbox.py#wait_for_verification` once.
 
 1. It needs a Google session; without one it asks at once for a sign-in (`backend/applier/harness/mailbox.py#SignInNeeded`).
-2. It opens a background tab. Chrome's request interception aborts any main-document navigation that leaves `mail.google.com`.
+2. It opens a background tab. Chrome's request interception aborts any main-document navigation that leaves `mail.google.com` (`backend/applier/harness/mailbox.py#keep_on_gmail`).
 3. It finds the mailbox whose address is the applicant's among up to 6 Google accounts (`backend/applier/harness/mailbox.py#_find_account`). A mailbox it cannot name is not read.
 4. Every 10 seconds, for up to 5 minutes, it reads the unread feeds of the inbox, its tabs and spam (`backend/applier/harness/mailbox.py#FEED_LABELS`).
 5. `backend/applier/harness/mailbox.py#_matching_messages` keeps mails newer than the sign-up, by Google's clock, that come from the site's domain or from the application system that this application uses, or whose subject or sender name names the company. Mails that speak of a submitted application are dropped.
@@ -106,6 +106,10 @@ The code is typed like other text (`backend/applier/harness/account_flow.py#ente
 The link is opened in a tab of its own (`backend/applier/harness/mailbox.py#follow_link`). `pick_link` checked the address of the link, not where it leads. Chrome's request interception therefore checks every page that this tab asks for, each redirect included (`backend/applier/harness/mailbox.py#_on_site`). The page must be on the registered domain of the site or on the application system that this application uses, and not on a site that JobPilot does not open. Another application system does not pass. The first page that is not is refused before the request leaves the computer. The pages before it were opened. The tab is closed, nothing more is done there, and the sign-up goes to the owner with one sentence (`backend/applier/harness/mailbox.py#LinkLeft`). The address where the tab ends is checked the same way. A window that the page opens by itself, or that such a window opens, is checked like a redirect: its address must be on the site or its system. Every such window is closed, and one that is elsewhere sends the sign-up to the owner. When all pages pass, the tab is closed and the site page is reloaded.
 
 The owner sees one status sentence.
+
+### The other reader of this mailbox
+
+After an application is sent, a second reader can look at the same mailbox for the employer's reply (`backend/gmail/chrome_list.py#read_list`). It uses the same tab guard and the same search for the applicant's mailbox, reads the mail list only and opens no mail. It never runs while a form is filled, so the two readers are not in the Chrome at the same time. It is described in [gmail.md](gmail.md#replies-read-in-the-jobpilot-chrome).
 
 ### Sign-in state in the browser
 

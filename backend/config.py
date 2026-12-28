@@ -135,6 +135,10 @@ class Settings(BaseSettings):
     GMAIL_REDIRECT_URI: str = "http://localhost:8000/api/gmail/oauth/callback"
     GMAIL_BACKFILL_DAYS: int = 30
     GMAIL_POLL_INTERVAL_MINUTES: int = 5
+    # Replies read in the JobPilot Chrome's mailbox, without the Gmail connection. Off until
+    # the owner switches it on in Settings.
+    MAILBOX_POLL_INTERVAL_MINUTES: int = Field(default=30, ge=5)
+    MAILBOX_LOOKBACK_DAYS: int = Field(default=60, ge=1, le=365)
 
     # ── Discovery monitor ────────────────────────────────────────────────
     # Off by default: nothing polls until the owner turns it on.

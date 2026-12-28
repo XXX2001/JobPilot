@@ -35,6 +35,8 @@ except Exception:
 logger = logging.getLogger(__name__)
 
 _CONCURRENCY = 10
+# The whole alert: it names no sender and no subject, whichever source saw the mail.
+ALERT_TEXT = "An employer answered. Open your mail."
 _RETRY_DELAYS_S = (1.0, 4.0)
 
 
@@ -149,7 +151,7 @@ class GmailSyncWorker:
                 return
             alerted = True
             try:
-                await notify_text("JobPilot", "An employer answered. Open your mail.")
+                await notify_text("JobPilot", ALERT_TEXT)
             except Exception as exc:
                 logger.warning("Gmail alert failed: %s", type(exc).__name__)
 

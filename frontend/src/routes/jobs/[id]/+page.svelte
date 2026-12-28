@@ -53,7 +53,27 @@
 		received_at: string;
 		category: string | null;
 		category_confidence: number | null;
+		link_method?: string | null;
 	}
+
+	// What an attached mail looks like, and what JobPilot went by when it attached it itself.
+	const MAIL_KIND: Record<string, string> = {
+		interview_invite: 'interview invitation',
+		offer: 'offer',
+		rejection: 'rejection',
+		info_request: 'request for more information',
+		ats_ack: 'confirmation'
+	};
+	const MAIL_LINK: Record<string, string> = {
+		sender_domain: 'attached by JobPilot: sent from the site of the form, with the employer\'s name',
+		application_system:
+			'attached by JobPilot: sent by the application system or job board of the form, with the employer\'s name',
+		related_domain:
+			'attached by JobPilot: the sender\'s domain is named after the site of the form, which is not proof',
+		employer_domain:
+			'attached by JobPilot: the sender\'s domain is the employer\'s name, which is not proof',
+		thread: 'attached by JobPilot: same conversation as a mail on this application'
+	};
 
 	interface CorrespondenceThread {
 		application_id: number;
@@ -644,6 +664,16 @@
 							<p class="text-sm text-foreground font-medium">{m.subject ?? '(no subject)'}</p>
 							{#if m.snippet}
 								<p class="text-xs text-muted-foreground mt-1 line-clamp-2">{m.snippet}</p>
+							{/if}
+							{#if (m.category && MAIL_KIND[m.category]) || (m.link_method && MAIL_LINK[m.link_method])}
+								<p class="text-xs text-muted-foreground mt-2" data-testid="linked-mail-note">
+									{#if m.category && MAIL_KIND[m.category]}
+										<span class="font-medium text-foreground">Looks like: {MAIL_KIND[m.category]}</span>
+									{/if}
+									{#if m.link_method && MAIL_LINK[m.link_method]}
+										<span class="ml-1">({MAIL_LINK[m.link_method]})</span>
+									{/if}
+								</p>
 							{/if}
 						</li>
 					{/each}

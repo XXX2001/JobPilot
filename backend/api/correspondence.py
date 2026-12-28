@@ -29,6 +29,9 @@ class CorrespondenceItemOut(BaseModel):
     received_at: datetime
     category: Optional[str]
     category_confidence: Optional[float]
+    # How the mail came to its application: "manual" (the owner), or what the mailbox reader
+    # went by ("sender_domain", "application_system", "related_domain", "employer_domain", "thread").
+    link_method: Optional[str] = None
 
 
 class UnlinkedItemOut(CorrespondenceItemOut):
@@ -80,16 +83,20 @@ async def list_unlinked(db: DBSession) -> UnlinkedListOut:
 @router.get("/{application_id}", response_model=CorrespondenceThreadOut)
 async def list_for_application(application_id: int, db: DBSession) -> CorrespondenceThreadOut:
     stmt = (
-        select(GmailMessage)
+        select(GmailMessage, ApplicationCorrespondence.link_method)
         .join(ApplicationCorrespondence,
               ApplicationCorrespondence.message_id == GmailMessage.id)
         .where(ApplicationCorrespondence.application_id == application_id)
         .order_by(GmailMessage.received_at.asc())
     )
-    rows = (await db.execute(stmt)).scalars().all()
+    rows = (await db.execute(stmt)).all()
     return CorrespondenceThreadOut(
         application_id=application_id,
-        messages=[CorrespondenceItemOut.model_validate(r) for r in rows],
+        messages=[
+            CorrespondenceItemOut.model_validate(message).model_copy(
+                update={"link_method": method})
+            for message, method in rows
+        ],
     )
 
 

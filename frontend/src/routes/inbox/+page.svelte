@@ -55,6 +55,8 @@
 				return 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20';
 			case 'offer':
 				return 'bg-amber-500/10 text-amber-400 border-amber-500/20';
+			case 'info_request':
+				return 'bg-sky-500/10 text-sky-400 border-sky-500/20';
 			case 'ats_ack':
 				return 'bg-muted/40 text-muted-foreground border-border/50';
 			case 'recruiter_outreach':
@@ -66,6 +68,7 @@
 
 	function categoryLabel(cat: string | null): string {
 		if (!cat) return 'other';
+		if (cat === 'ats_ack') return 'confirmation';
 		return cat.replace(/_/g, ' ');
 	}
 </script>

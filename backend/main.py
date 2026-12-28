@@ -297,6 +297,14 @@ async def lifespan(app: FastAPI):
         scheduler = AsyncIOScheduler()
         _add_periodic(scheduler, "gmail_poll", lambda: (
             _run_gmail_poll, max(1, int(settings.GMAIL_POLL_INTERVAL_MINUTES)) * 60))
+
+        # Looks often, reads rarely: only when the owner switched it on and a read is due.
+        def _mailbox():
+            from backend.gmail.mailbox_tracking import TICK_SECONDS, mailbox_tick
+
+            return mailbox_tick, TICK_SECONDS
+
+        _add_periodic(scheduler, "mailbox_poll", _mailbox)
         if settings.MONITOR_ENABLED:
             def _monitor():
                 from backend.monitor.poller import monitor_tick

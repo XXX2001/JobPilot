@@ -266,6 +266,8 @@ All optional — leave empty to disable. Obtain client credentials at `console.c
 | `GMAIL_REDIRECT_URI` | `GMAIL_REDIRECT_URI` | `http://localhost:8000/api/gmail/oauth/callback` | Must match the registered redirect URI |
 | `GMAIL_BACKFILL_DAYS` | `GMAIL_BACKFILL_DAYS` | `30` | Days of history to backfill on first connect |
 | `GMAIL_POLL_INTERVAL_MINUTES` | `GMAIL_POLL_INTERVAL_MINUTES` | `5` | Polling cadence for new mail |
+| `MAILBOX_POLL_INTERVAL_MINUTES` | `MAILBOX_POLL_INTERVAL_MINUTES` | `30` | Least time between two reads of the mail list in the JobPilot Chrome (at least 5). Used only when the owner switched reply tracking on in Settings and no Gmail connection exists |
+| `MAILBOX_LOOKBACK_DAYS` | `MAILBOX_LOOKBACK_DAYS` | `60` | How long after it was sent an application is still watched for replies in that mailbox |
 
 `config.py:77-81`.
 

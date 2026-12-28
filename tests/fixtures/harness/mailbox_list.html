@@ -1,0 +1,72 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>__TITLE__</title>
+</head>
+<body>
+<!-- A local copy of the structure that the list reader expects of Gmail's mail list. It was
+     written from knowledge of that page; the live page was never loaded for it. -->
+<div id="shell"></div>
+<script>
+  // Rows by page number, as the test gives them. Gmail draws its list late: so does this.
+  const pages = __PAGES__;
+  const cell = text => {
+    const node = document.createElement('span');
+    node.textContent = text;
+    return node;
+  };
+  setTimeout(() => {
+    const found = /\/p(\d+)$/.exec(location.hash);
+    const rows = pages[found ? found[1] : '1'] || [];
+    const main = document.createElement('div');
+    main.setAttribute('role', 'main');
+    const table = document.createElement('table');
+    table.setAttribute('role', 'grid');
+    const body = document.createElement('tbody');
+    if (!rows.length) {
+      const empty = document.createElement('td');
+      empty.className = 'TC';
+      empty.textContent = 'No messages matched your search.';
+      body.appendChild(document.createElement('tr')).appendChild(empty);
+    }
+    for (const row of rows) {
+      const line = document.createElement('tr');
+      line.className = row.unread ? 'zA zE' : 'zA yO';
+      // Opening a mail is a click on its row: the reader must never cause one.
+      line.addEventListener('click', () => fetch('/mail/u/0/opened?th=' + row.thread));
+      const from = document.createElement('td');
+      from.className = 'yX';
+      for (const sender of row.senders) {
+        const span = cell(sender.name);
+        span.className = row.unread ? 'zF' : 'yP';
+        span.setAttribute('email', sender.address);
+        span.setAttribute('name', sender.name);
+        from.appendChild(span);
+      }
+      const about = document.createElement('td');
+      about.className = 'xY a4W';
+      const subject = document.createElement('span');
+      subject.className = 'bog';
+      const ids = cell(row.subject);
+      ids.className = 'bqe';
+      if (row.thread) ids.setAttribute('data-legacy-thread-id', row.thread);
+      if (row.message) ids.setAttribute('data-legacy-last-message-id', row.message);
+      subject.appendChild(ids);
+      const snippet = cell('\u00a0-\u00a0' + row.snippet);
+      snippet.className = 'y2';
+      if (row.subject !== null) about.appendChild(subject);
+      about.appendChild(snippet);
+      const when = document.createElement('td');
+      when.className = 'xW xY';
+      when.appendChild(cell('10:01'));
+      line.append(from, about, when);
+      body.appendChild(line);
+    }
+    table.appendChild(body);
+    main.appendChild(table);
+    document.getElementById('shell').appendChild(main);
+  }, 150);
+</script>
+</body>
+</html>

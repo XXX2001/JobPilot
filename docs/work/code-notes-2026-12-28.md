@@ -36,8 +36,6 @@ While writing and verifying the pages under [architecture](../architecture/READM
 
 ## Discovery, matching and batch
 
-- frontend/src/lib/components/StatusBar.svelte reads scraping_progress, matching_progress, tailoring_progress and error.data.message; the backend never sends these shapes (known TODO in the file).
-  Needs: frontend/src/lib/components/StatusBar.svelte — read the messages the backend sends (`status`), or drop the unsent shapes.
 - The batch path and backend/api/jobs.py#search_jobs store no source_id. search_jobs is a third way jobs enter the database (no match is created), and no file in frontend/src calls it.
   Rejected: `source_id` with `external_id` is the monitor's identity for a posting; setting it from the batch would change how the monitor refreshes and closes rows. Removing the unused search route changes the API.
 
@@ -45,12 +43,6 @@ While writing and verifying the pages under [architecture](../architecture/READM
 
 - backend/api/ws.py#broadcast_gmail_message_received never sets linked_application_id, so the toast in stores/websocket.ts always links to /inbox.
   Rejected: only the owner links mail, so a message that has just arrived has no linked application.
-- frontend/src/lib/api/gmail.ts read helpers use plain fetch without VITE_API_BASE_URL; GmailConnectCard.svelte navigates to a relative /api/gmail/oauth/start.
-  Needs: frontend/src/lib/api/gmail.ts and GmailConnectCard.svelte — use the API base URL.
-- backend/main.py#lifespan: any failure in the scheduler block removes all periodic jobs with only a warning, and the message names only the Gmail scheduler.
-  Needs: backend/main.py — isolate each periodic job and name the failed one in the warning.
-- The only code found that creates a cover letter is POST /api/documents/{match_id}/letter/regenerate, and the Letters page only lists matches that already have a letter, so a first letter seems unreachable from the UI.
-  Needs: frontend (queue or job page) — a button that calls the letter route for a match without a letter.
 - A revoked token is now shown as not connected. Disconnect keeps the stored messages.
   Rejected: the stored messages carry the owner's links to applications; deleting them on disconnect destroys history.
 - The update routes for matches and applications accept any transition.

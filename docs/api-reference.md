@@ -190,7 +190,7 @@ A conflicting value gives 409. Invalid input gives 422 with only "Invalid reques
 
 ## Browser — `/api/browser`
 
-`GET /status`, `POST /open`, `POST /show-app` and `GET /signed-in-sites`, see [browser.md](browser.md#api-and-setup-wizard). The monitor routes are in [monitor.md](monitor.md#api).
+`GET /status`, `POST /open`, `POST /show-app`, `GET /signed-in-sites` and `PUT /signed-in-sites` (the switches), see [browser.md](browser.md#api-and-setup-wizard). The monitor routes are in [monitor.md](monitor.md#api).
 
 ## Documents — `/api/documents`
 

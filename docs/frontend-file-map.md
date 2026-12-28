@@ -37,7 +37,8 @@ Generated files (`.svelte-kit/`, `node_modules/`) and config files (`app.html`, 
 | `components/EasterEggToast.svelte` | Auto-dismissing toast with emoji for milestones / fun messages | — | — |
 | `components/FloatingEmoji.svelte` | Animated floating emoji for empty states and error pages | — | — |
 | `components/SetupWizard.svelte` | Setup wizard: AI and keys, CV template, keywords, criteria, form model, accounts | `components/settings/{CriteriaTab,FormModelTab}`, `components/BrowserLogins` | `/api/settings/*`, `/api/shortlist/criteria`, `/api/form-model` |
-| `components/BrowserLogins.svelte` | Sign-in state of the JobPilot Chrome (Google; LinkedIn when switched on) | `lib/api` | `GET /api/browser/status`, `POST /api/browser/open` |
+| `components/BrowserLogins.svelte` | Sign-in state of the JobPilot Chrome, per site | `lib/api` | `GET /api/browser/status`, `POST /api/browser/open` |
+| `components/settings/SessionSites.svelte` | The three site switches and the job-site password | `lib/api` | `/api/browser/signed-in-sites`, `/api/settings/job-site-password` |
 | `components/ReadyStrip.svelte` | What is ready or missing, on the Today page | `lib/api` | `/api/browser/status`, `/api/monitor/status`, `/api/settings/status` |
 | `components/settings/CriteriaTab.svelte` | Shortlist criteria and what is sent to sort jobs | `lib/api`, `types/assist`, `utils/formModel` | `GET/PUT /api/shortlist/criteria` |
 | `components/settings/FormModelTab.svelte` | Form model mode, server, what is sent, confirmation and test | `lib/api`, `types/assist`, `utils/formModel` | `GET/PUT /api/form-model`, `POST /api/form-model/test` |

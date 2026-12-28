@@ -226,8 +226,8 @@ An answer you gave is used again only when it fits the question. An answer that 
 | Site | What JobPilot does |
 | --- | --- |
 | Employer sites and application systems | Fills the form, only for a job you picked |
-| LinkedIn, Indeed | Opens nothing of theirs in your session. Paste the employer's own application link. `SIGNED_IN_SITES=linkedin,indeed` switches this on per site; it is empty by default. Both sites prohibit automation and may restrict your account |
-| Welcome to the Jungle | Never opened to apply. The batch search may read its public listings; switch it off in **Settings, Sites** |
+| LinkedIn, Indeed | Off: opens nothing of theirs in your session; paste the employer's own link. On (`--sites` or Settings, Sites): opens the posting with your sign-in. An employer's link there is followed; their own form is filled step by step once it is open. Both sites prohibit automation and may restrict your account |
+| Welcome to the Jungle | The same switch. Off: not opened to apply. The batch search reads its public listings; switch that off in **Settings, Sites** |
 
 The same applies when a short link or redirect leads to one of these sites. JobPilot may create an employer account only while it fills a job you picked. It ticks the required terms, lists them in the review and leaves marketing unticked (see [browser.md](browser.md#job-site-accounts)).
 

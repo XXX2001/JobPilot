@@ -16,7 +16,7 @@ Off by default. Set `MONITOR_ENABLED=true` and restart: the app's APScheduler th
 1. Calls the adapter with the stored `etag` and `last_scraped_at`. A `304 Not Modified` ends the poll there.
 2. `upsert_discovered` stores the jobs. Identity is `(source, external_id)`, with `dedup_hash` as the cross-source fallback; a job already stored is not inserted again.
 3. `match_new` scores each new job with the owner's CV (or `my_skills.txt`) and search settings ([Matching](matching.md)) and creates one `new` match per job at or above `min_match_score`. A job has one match, ever.
-4. LinkedIn guest only, and only when LinkedIn reading is switched on (`LINKEDIN_READER_ENABLED` and `SIGNED_IN_SITES`; off by default): up to 5 matched cards are opened in your signed-in JobPilot Chrome, when it is running, to read the description and apply method, and are rescored ([browser.md](browser.md#reading-linkedin-job-pages)). A closed posting, or one that now scores under the threshold, stays in the queue but is not announced.
+4. LinkedIn guest only, and only when LinkedIn reading is switched on (`LINKEDIN_READER_ENABLED` and the switch in Settings, Sites; off by default): up to 5 matched cards are opened in your signed-in JobPilot Chrome, when it is running, to read the description and apply method, and are rescored ([browser.md](browser.md#reading-linkedin-job-pages)). A closed posting, or one that now scores under the threshold, stays in the queue but is not announced.
 5. Each new match is shown live on the Today page (a `new_match` WebSocket frame). The phone alert comes later, from the [shortlist](monitor.md#shortlist): only for a suitable job, with the title "New match" and no job name, employer or link.
 6. The source row records the outcome: `last_scraped_at`, `etag`, `fail_count`, `last_error`, `next_poll_at`. It is committed before step 4.
 
@@ -124,7 +124,7 @@ If no explicit API source is configured but Adzuna and keywords exist, the orche
 
 Sources with `type == "browser"` are processed one at a time (`orchestrator.py:205-364`) with randomized delays (`asyncio.sleep(random.uniform(1, 3))` between sites, 1-2 s between keyword searches) to avoid hammering servers. For each source:
 
-1. If the site `requires_login` (`SITE_CONFIGS`), a session manager is present and the site is allowed in your session (LinkedIn and Indeed only when `SIGNED_IN_SITES` names them), `session_mgr.get_or_create_session()` is invoked first. Without that, the search runs logged out.
+1. If the site `requires_login` (`SITE_CONFIGS`), a session manager is present and the site is not LinkedIn, Indeed or Welcome to the Jungle (their one session is in the JobPilot Chrome; the search reads them signed out), `session_mgr.get_or_create_session()` is invoked first. Without that, the search runs logged out.
 2. A prompt template is chosen: `source.prompt_template` if set, else `SITE_PROMPTS[source.name]`, else `SITE_PROMPTS["generic"]`.
 3. Keywords are searched **one at a time** (`orchestrator.py:245`) so combined queries don't over-narrow results; `per_kw_max` distributes the per-source budget across keywords (min 5 each).
 4. A pagination budget `max_pages` is read from `source.config` and hard-capped to 1-5 (`orchestrator.py:242-243`).
@@ -187,7 +187,7 @@ Any failure at any step returns `[]`, signaling the orchestrator to fall back to
 `adaptive_scraper.py:26`. A full [browser-use](https://github.com/browser-use/browser-use) `Agent` that navigates and extracts without hardcoded selectors — it works on any site, at the cost of many LLM calls. `scrape_job_listings()` (`adaptive_scraper.py:44`):
 
 - Builds the task prompt via `format_prompt(site, ...)` for known templates, or a best-effort `.format()` for custom user templates.
-- Launches a `Browser` with `headless=settings.jobpilot_scraper_headless`, optional `executable_path` from `get_chromium_executable()`, and an optional saved `storage_state` (login session; for LinkedIn and Indeed only when `SIGNED_IN_SITES` names them).
+- Launches a `Browser` with `headless=settings.jobpilot_scraper_headless`, optional `executable_path` from `get_chromium_executable()`, and an optional saved `storage_state` (login session; never for LinkedIn, Indeed and Welcome to the Jungle).
 - Runs the `Agent` with `max_steps=20` under a 180 s `asyncio.wait_for`, with **2 attempts** and exponential backoff. The browser is always `stop()`-ed in `finally`.
 - Parses the agent result through `_parse_agent_result()` (handles `final_result()`, `extracted_content`, or raw string) → `json_utils`.
 

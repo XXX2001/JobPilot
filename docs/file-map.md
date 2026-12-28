@@ -38,6 +38,8 @@ The Python files in `backend/`, their single responsibility, what it imports fro
 | `backend/applier/harness/snapshot.py`, `snapshot.js` | Frame-aware page observation and freshness checks | — | `applier.harness.agent` |
 | `backend/applier/harness/execute.py` | Acts only on observed controls | `applier.harness.snapshot` | `applier.harness.agent` |
 | `backend/applier/harness/marks.py` | Numbers the controls on the screenshot; blacks out private fields | — | `applier.harness.agent` |
+| `backend/applier/harness/pace.py` | Pauses for typing, mouse, scrolling and reading | `config` | `applier.harness.execute`, `applier.harness.site_entry` |
+| `backend/applier/harness/site_entry.py` | Opens the form behind the LinkedIn or Indeed apply button. Not called yet | `applier.harness.agent` | — |
 | `backend/applier/harness/send_guard.py` | Evidence that another form step follows | — | `applier.harness.agent` |
 | `backend/applier/harness/account_flow.py`, `accounts.py` | Job-site account and Google sign-in; encrypted registry | `browser.chrome`, `models.user` | `applier.harness.runner`, `api.settings` |
 | `backend/applier/harness/mailbox.py` | Reads verification mail in the JobPilot Chrome | `browser.chrome` | `applier.harness.account_flow` |
@@ -50,6 +52,8 @@ The Python files in `backend/`, their single responsibility, what it imports fro
 | `backend/applier/follow_up.py` | Lazy follow-up scanner. scan_overdue() inserts follow_up_due events for applied rows older than threshold_days with no existing event; idempotent; opens its own AsyncSessionLocal session | `database`, `models.application` | `main` (startup), `scheduler.batch_runner` |
 | `backend/api/prepare.py`, `shortlist.py`, `answers.py`, `form_model.py` | Routes of the prepare queue, shortlist, stored answers and form model ([API](api-reference.md)) | `applier.prepare`, `applier.answers`, `applier.harness.form_config`, `models` | `main` |
 | `backend/api/browser.py`, `monitor.py` | `/api/browser/*` and `/api/monitor/*` | `browser.chrome`, `models.job` | `main` |
+| `backend/browser/choices.py` | Remembered profile folder and site switches | `config` | `browser.chrome`, `api.browser`, `scripts/launcher` |
+| `backend/browser/sessions.py` | Sign-in state per site, pause when signed out | `browser.choices` | `browser.chrome`, `api.browser`, `monitor.linkedin_detail` |
 | `backend/browser/chrome.py` | The JobPilot Chrome: launch, attach, new tab, dialogs, close | `config` | `applier.*`, `monitor.linkedin_detail`, `api.browser` |
 | `backend/monitor/poller.py`, `store.py`, `notify.py`, `linkedin_detail.py` | Discovery monitor ([monitor.md](monitor.md)) | `scraping.sources`, `matching`, `models` | `main` |
 | `backend/monitor/shortlist.py` | Judges new postings and sends the alert for suitable ones | `scraping.details`, `applier.harness.form_config`, `llm.factory` | `main` |

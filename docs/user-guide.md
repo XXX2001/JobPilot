@@ -69,7 +69,7 @@ JobPilot fills one form at a time, keeps at most 3 filled tabs waiting, pauses b
 
 With a form model, consent boxes, signatures, sensitive questions, CAPTCHAs and questions without a stored answer are yours. One exception: the required terms of an employer account that JobPilot creates are ticked and listed for you. See [what is left to you](applying.md#what-is-always-left-to-you).
 
-JobPilot does not open LinkedIn or Indeed with your sign-in unless you switch that on with `SIGNED_IN_SITES`. Both sites prohibit automation. Paste the employer's own application link instead. Welcome to the Jungle is never opened to apply.
+JobPilot does not open LinkedIn, Indeed or Welcome to the Jungle with your sign-in unless you switch the site on in **Settings, Sites** or with `./jobpilot start --sites`. LinkedIn and Indeed prohibit automation and may restrict or close your account. While a site is off, paste the employer's own application link.
 
 ### The review modal (Auto only)
 

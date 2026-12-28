@@ -49,8 +49,13 @@ async def note_state(site: str, state: str) -> None:
     if state == "signed_out" and site not in paused:
         choices.remember_paused(paused | {site})
         logger.warning("%s", gone(site))
+        from backend.api.ws import broadcast_status
         from backend.monitor.notify import notify_text
 
-        await notify_text("JobPilot: sign-in needed", gone(site) + ".")
+        await broadcast_status(gone(site) + ".")
+        # Anyone who knows the ntfy topic can read an alert: it names no site.
+        await notify_text("JobPilot: sign-in needed",
+                          "A job site signed you out. It is paused until you sign in again in "
+                          "the JobPilot Chrome.")
     elif state == "signed_in" and site in paused:
         choices.remember_paused(paused - {site})

@@ -127,7 +127,7 @@ With the [installed service](configuration.md#service), a separate check also te
 
 ## LinkedIn page reading
 
-Off by default: it needs `LINKEDIN_READER_ENABLED=true` and `linkedin` in `SIGNED_IN_SITES`.
+Off by default: it needs `LINKEDIN_READER_ENABLED=true` and LinkedIn switched on in Settings, Sites.
 
 Only for `linkedin_guest`, only after the poll is committed, and not during the seeding poll. `_read_linkedin_pages` (`poller.py:238`):
 

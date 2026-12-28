@@ -60,6 +60,7 @@ The mode (off, automatic, local only, Claude only), your server's address and th
 |---|---|---|
 | `FORM_MODEL_API_KEY` | empty | Optional key of your own model server. Read from the environment only, never from the database |
 | `FORM_WORK_SECONDS` | `900` | Longest work on one form. Your waiting time does not count |
+| `INPUT_PACE` | `1` | Pace of typing, mouse and scrolling: `0` has no pauses, `3` is slowest. The pauses of one form use at most 40 % of `FORM_WORK_SECONDS` |
 | `FORM_MODEL_CALLS` | `90` | Model calls for one form; 10 are kept for the end |
 | `HARNESS_MAX_ACTIONS` | `60` | Actions on one form |
 | `WAITING_TABS_MAX` | `3` | Filled forms that may wait for you |
@@ -73,7 +74,7 @@ The mode (off, automatic, local only, Claude only), your server's address and th
 
 | Env var | Default | Effect |
 |---|---|---|
-| `SIGNED_IN_SITES` | empty | `linkedin`, `indeed` or `linkedin,indeed`: JobPilot may open these sites with your sign-in. Any other value stops startup. Both sites prohibit automation and may restrict your account |
+| `SIGNED_IN_SITES` | empty | `linkedin`, `indeed`, `wttj`, comma separated: JobPilot may open these sites with your sign-in. Any other value stops startup. A choice made with `--sites` or in Settings, Sites replaces it. LinkedIn and Indeed prohibit automation and may restrict your account |
 | `LINKEDIN_READER_ENABLED` | `false` | Read matched LinkedIn job pages in the JobPilot Chrome. Also needs `linkedin` in `SIGNED_IN_SITES` |
 
 ### Decision model (older setup)
@@ -240,7 +241,8 @@ Some behaviour is set by files in the data directory (`JOBPILOT_DATA_DIR`, defau
 |---|---|
 | `my_skills.txt` | Your skills, one per line (`name \| alias \| alias`). When it lists at least one skill, jobs are scored against it instead of the skills read from the CV. Read and replace it with `GET` / `PUT /api/settings/skills`. Example: `scripts/defaults/my_skills.example.txt`. See [Matching](matching.md#your-own-skill-files-data-directory) |
 | `skills.txt` | Optional. Replaces the bundled skill vocabulary (`backend/matching/data/skills.txt`) |
-| `jobpilot-chrome/` | The JobPilot Chrome's own profile, where your manual job-site logins are kept. Created by `POST /api/browser/open`. Never your everyday Chrome profile. Requires Google Chrome (`google-chrome` on the PATH) |
+| `jobpilot-chrome/` | The JobPilot Chrome's own profile, where your sign-ins are kept, unless `--chrome-profile` chose another folder. Never your everyday Chrome profile. Requires Google Chrome (`google-chrome` on the PATH) |
+| `choices.json` | What you chose with `--chrome-profile`, `--sites` or the switches in Settings, and which sites are paused because you are signed out. Delete it to return to `.env` and the default profile |
 | `.session_secret` | Per-installation key. Every POST/PUT/PATCH/DELETE under `/api` must send it, as the `jobpilot_session` cookie (the web app does this) or the `X-JobPilot-Session` header (for `curl` and scripts). Created on first start |
 
 ---

@@ -4,6 +4,20 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## Sites and accounts — 2026-12-28
+
+- **`./jobpilot setup`** opens the sign-in pages of Google, LinkedIn, Indeed and Welcome to the Jungle
+  in JobPilot's own Chrome and says where a session is present. You sign in by hand, once.
+- **`./jobpilot start --chrome-profile PATH --sites LIST --autopilot`.** The first two are remembered.
+- **One switch per site** in Settings, Sites, now also for Welcome to the Jungle. LinkedIn and Indeed
+  prohibit automation and may restrict your account.
+- **Forms are filled at a person's pace** (`INPUT_PACE`).
+- **One account per employer site.** Settings can generate the shared password.
+- **Emailed codes** are read from the mailbox of your own address, spam included. When a Google
+  sign-in is missing you are told at once.
+- **One lasting Chrome.** A run starts it when needed, its tabs open behind yours, a crash no longer
+  blocks it, and a site you are signed out of is paused instead of failing for each job.
+
 ## Queue screens — 2026-12-28
 
 Open JobPilot, tick the jobs worth applying to, press Prepare, and come back to filled forms.

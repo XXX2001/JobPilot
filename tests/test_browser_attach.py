@@ -84,7 +84,7 @@ async def test_a_lost_session_pauses_the_site_and_is_told_once(monkeypatch, tmp_
     for _ in range(3):
         with pytest.raises(BlockedSite, match="LinkedIn is paused.*jobpilot setup"):
             await run("linkedin_com")
-    assert told.await_count == 1 and "secret" not in str(told.await_args)
+    assert told.await_count == 1 and "LinkedIn" not in str(told.await_args)
     await run("jobs_example_com")
     await run("fr_indeed_com")  # not known, so never paused
     await run("linkedin_com", "li_at")

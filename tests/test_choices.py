@@ -1,5 +1,6 @@
 """The owner's remembered Chrome profile and sites: one rule, one file, no everyday profile."""
 
+import socket
 from pathlib import Path
 
 import pytest
@@ -126,3 +127,35 @@ def test_a_damaged_file_switches_the_sites_off_and_is_kept(home, text):
     if text == "{broken":
         choices.remember_sites(["wttj"])
         assert file.with_suffix(".old.json").read_text() == text
+
+
+@pytest.fixture
+def foreign(home, monkeypatch):
+    """A profile the owner browses with, named in choices.json without any check."""
+    other = home / "work-chrome"
+    (other / "Default").mkdir(parents=True)
+    (other / "Local State").write_text("{}")
+    (other / "SingletonLock").symlink_to(f"{socket.gethostname()}-999999999")
+    other.chmod(0o755)
+    choices.remember_profile(other)
+    monkeypatch.setattr(chrome.subprocess, "Popen", lambda *a, **k: pytest.fail("Chrome started"))
+    return other
+
+
+def test_a_foreign_profile_in_the_file_is_not_changed_asked_or_started(home, foreign, monkeypatch):
+    monkeypatch.setattr(chrome, "_active", lambda _: pytest.fail("another Chrome was asked"))
+    before = sorted(home.rglob("*"))
+    assert chrome.running_endpoint() is None
+    with pytest.raises(RuntimeError, match="another Chrome profile.*changed nothing"):
+        chrome.ensure_chrome_running(chrome.chrome_dir())
+    assert not chrome.show_app("http://127.0.0.1:8000")
+    assert sorted(home.rglob("*")) == before and foreign.stat().st_mode & 0o777 == 0o755
+
+
+async def test_the_owner_is_told_that_the_profile_is_refused(home, foreign):
+    from fastapi import HTTPException
+
+    from backend.api import browser
+
+    with pytest.raises(HTTPException, match="another Chrome profile"):
+        await browser.open_browser()

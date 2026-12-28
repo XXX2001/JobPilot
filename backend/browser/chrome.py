@@ -257,15 +257,25 @@ def ensure_chrome_running(data_dir, port: int = 0, extra_args=(), timeout: float
             return ep | {"reused": True}
         raise RuntimeError(CONTAINER_CHROME_UNAVAILABLE)
     data_dir = Path(data_dir).resolve()
-    if choices.is_everyday_profile(data_dir):
-        raise RuntimeError(f"{data_dir}: {choices.EVERYDAY_PROFILE}")
+    _check_profile(data_dir)  # Before the first file is written there or beside it.
     if ep := _active(data_dir):
         return ep | {"reused": True}
     data_dir.parent.mkdir(parents=True, exist_ok=True)
     with _one_start(data_dir):  # A run, the launcher and the app can ask at the same moment.
         if ep := _active(data_dir):
             return ep | {"reused": True}
+        _check_profile(data_dir)
         return _launch(data_dir, port, extra_args, timeout)
+
+
+def _check_profile(data_dir: Path) -> None:
+    """The check of ``--chrome-profile``, again: the stored path or its folder may have changed."""
+    try:
+        choices.check_profile(data_dir)
+    except ValueError as exc:
+        raise RuntimeError(
+            f"{exc} JobPilot changed nothing there and started no Chrome. Choose the folder "
+            "with ./jobpilot start --chrome-profile PATH") from None
 
 
 @contextmanager
@@ -324,25 +334,43 @@ def close_chrome(ws: str) -> None:
 
 
 def _clear_stale_lock(data_dir: Path) -> None:
-    """Remove what a dead Chrome left in the profile; refuse when a live one uses it."""
+    """Remove what a dead Chrome left in the profile; in any doubt leave it and tell the owner."""
     if not Path("/proc").is_dir():
         return  # Nobody can tell here whether that Chrome lives: Chrome checks it itself.
     lock = data_dir / "SingletonLock"
-    pids = my_chrome_pids(data_dir, main=True)
-    if lock.is_symlink():  # target is "<host>-<pid>"
-        # The process number is not asked: after a power cut any program can have it.
-        host = os.readlink(lock).rpartition("-")[0]
-        if not pids and host and host != socket.gethostname():
+    if pids := my_chrome_pids(data_dir, main=True):
+        raise RuntimeError(
+            f"Chrome pid {pids[0]} owns {data_dir} without a debug port; close it first"
+        )
+    if os.path.lexists(lock):
+        # Its target is "<host>-<pid>": Chrome decides by it too.
+        host, _, pid = (os.readlink(lock) if lock.is_symlink() else "").rpartition("-")
+        if not host or not pid.isdecimal():
+            raise RuntimeError(f"{lock} does not name its Chrome. Close every Chrome that uses "
+                               "this folder, delete this file and try again")
+        if host != socket.gethostname():
             raise RuntimeError(
                 f"{data_dir} was last used by a Chrome on {host}. If none runs there now, "
                 f"delete {lock} and try again"
             )
-    if pids:
-        raise RuntimeError(
-            f"Chrome pid {pids[0]} owns {data_dir} without a debug port; close it first"
-        )
+        if _alive(int(pid)):
+            raise RuntimeError(
+                f"{lock} names process {pid}, and that process runs. If it is a Chrome, close it "
+                f"first. If it is another program, delete {lock} and try again"
+            )
     for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
         (data_dir / name).unlink(missing_ok=True)
+
+
+def _alive(pid: int) -> bool:
+    """Whether this process runs. One that ended stays a zombie until its parent reads its end."""
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text(errors="replace").rpartition(")")[2].split()[0]
+    except FileNotFoundError:
+        return False
+    except (OSError, IndexError):
+        return True
+    return state not in {"Z", "X"}
 
 
 def _uses(pid: int, data_dir: Path, *, main=False) -> bool:
@@ -357,9 +385,18 @@ def _uses(pid: int, data_dir: Path, *, main=False) -> bool:
         return False
     if main and "--type=" in words:
         return False
-    # Chrome rewrites its command line with spaces between the words.
     found = re.search(r"--user-data-dir=([^\0]+?)(?=\0| --|\s*$)", words)
-    return bool(found) and (folder / found[1]).resolve() == data_dir
+    if not found:
+        return False
+    # Chrome rewrites its command line with spaces between the words, and a page address can
+    # follow the folder: the longest part that is a folder counts.
+    whole = named = found[1]
+    while not (folder / named).is_dir():
+        if " " not in named:
+            named = whole
+            break
+        named = named.rpartition(" ")[0]
+    return (folder / named).resolve() == data_dir
 
 
 def my_chrome_pids(data_dir, *, main=False) -> list[int]:
@@ -401,8 +438,13 @@ def running_endpoint() -> dict | None:
     attempts = 3 if settings.JOBPILOT_CHROME_VIEW_URL else 1
     for attempt in range(attempts):
         profile = chrome_dir()
-        # The chosen folder may have become a link to another one since it was checked.
-        if not choices.is_everyday_profile(profile) and (endpoint := _active(profile)):
+        try:
+            if not settings.JOBPILOT_CHROME_VIEW_URL:
+                choices.check_profile(profile)  # It may have changed since it was chosen.
+        except ValueError as exc:
+            logger.warning("The chosen Chrome profile is not used: %s", exc)
+            return None
+        if endpoint := _active(profile):
             return endpoint
         if attempt < attempts - 1:
             time.sleep(1)
@@ -470,5 +512,6 @@ def show_app(app_url: str) -> bool:
         request = urllib.request.Request(target, method="GET" if mine else "PUT")
         urllib.request.urlopen(request, timeout=5).read()
         return True
-    except Exception:  # noqa: BLE001 - no Chrome, no display: not fatal
+    except Exception as exc:  # noqa: BLE001 - no Chrome, no display: not fatal
+        logger.warning("The JobPilot Chrome could not show the app: %s", exc)
         return False

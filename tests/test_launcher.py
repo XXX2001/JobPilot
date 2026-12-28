@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import shutil
@@ -970,3 +971,30 @@ def test_service_gets_autopilot_for_one_start_only(service_launcher):
     launcher.env["BACKEND_FAIL"] = "1"
     assert launcher.run("start", "--autopilot").returncode == 1
     assert not marker.exists()
+
+
+@pytest.mark.parametrize("age,expected", [(0, True), (31, False), (86400, False), (-60, False)])
+def test_an_autopilot_request_left_by_a_killed_launcher_expires(
+        tmp_path, monkeypatch, age, expected):
+    monkeypatch.syspath_prepend(str(ROOT / "scripts/launcher"))
+    main = importlib.import_module("main")
+    marker = tmp_path / ".autopilot-once"
+    monkeypatch.setattr(main, "AUTOPILOT", marker)
+    marker.write_text(str(time.time() - age))
+    assert main.autopilot_asked() is expected
+    assert not marker.exists() and not main.autopilot_asked()
+    marker.touch()  # The empty file of an earlier version has no time.
+    assert not main.autopilot_asked() and not marker.exists()
+
+
+def test_a_service_start_at_login_ignores_an_old_autopilot_request(service_launcher):
+    launcher = service_launcher
+    wait_for(lambda: launcher.calls("backend"))
+    launcher.ok("stop")
+    marker = launcher.root / "data/.autopilot-once"
+    marker.write_text(str(time.time() - 3600))
+    # A stand-in of the sandbox, not the systemctl of this computer.
+    subprocess.run([launcher.bin / "systemctl", "--user", "start", "jobpilot.service"],
+                   cwd=launcher.root, env=launcher.env, check=True)
+    wait_for(lambda: len(launcher.calls("backend")) == 2)
+    assert launcher.calls("backend")[1]["autopilot"] is None and not marker.exists()

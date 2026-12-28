@@ -7,7 +7,7 @@ import pytest_asyncio
 from playwright.async_api import async_playwright
 
 from backend.applier.harness import pace
-from backend.applier.harness.execute import act
+from backend.applier.harness.execute import InputInterrupted, act
 from backend.applier.harness.snapshot import StalePage, observe
 from backend.config import settings
 
@@ -51,13 +51,52 @@ async def value(page, selector="#a"):
     return await page.locator(selector).input_value()
 
 
-async def test_a_short_text_is_typed_key_by_key_over_the_old_one(page):
-    await page.set_content(FORM + """<script>window.keys=[];a.value='Lyon';
-        a.addEventListener('keydown', e => keys.push(e.key))</script>""")
+async def test_a_short_text_replaces_the_old_one_sign_by_sign_without_any_key(page):
+    await page.set_content(FORM + """<script>window.keys=0;window.inputs=0;a.value='Lyon';
+        addEventListener('keydown', () => keys++, true);
+        a.addEventListener('input', () => inputs++)</script>""")
     await fill(page, "City", "Orléans 45")
     assert await value(page) == "Orléans 45"
-    keys = await page.evaluate("keys")
-    assert "O" in keys and "5" in keys and len(keys) >= 10
+    assert await page.evaluate("[keys, inputs]") == [0, 10]
+
+
+ACTIVE = """<form onsubmit="window.sent++;return false"><label>Address <input id="a"></label>
+<label>Country <select id="s"><option>Choose</option><option>France</option><option>Peru</option>
+<option>Denmark</option><option>1 other</option></select></label>
+<label><input type="checkbox" id="c"> Marketing</label><label>Other <input id="o"></label>
+<button id="b">Send</button></form><script>window.sent=0; window.stray=0;
+for (const e of [s, c, o, b]) e.addEventListener('keydown', () => stray++);
+let armed=false; a.addEventListener('input', () => { if (armed) return; armed=true;
+  setTimeout(() => %s.focus(), %d); });</script>"""
+
+
+@pytest.mark.parametrize("target", ["s", "c", "o", "b"])
+@pytest.mark.parametrize("delay", [0, 3, 11, 40])
+async def test_a_control_that_takes_the_focus_is_never_changed(page, target, delay):
+    text = "12 rue de la Paix 75002 Paris"
+    await page.set_content(ACTIVE % (target, delay))
+    with pytest.raises(InputInterrupted, match='"Address"'):
+        await fill(page, "Address", text)
+    entered = await value(page)
+    assert text.startswith(entered) and entered != text
+    assert await page.evaluate("[sent, stray, c.checked, s.value, o.value]") == [
+        0, 0, False, "Choose", ""]
+
+
+async def test_a_focus_lost_before_the_first_sign_is_observed_again(page):
+    await page.set_content(FORM + """<script>a.value='Lyon';
+        a.addEventListener('focus', () => b.focus())</script>""")
+    with pytest.raises(StalePage):
+        await fill(page, "City", "Orléans")
+    assert await value(page) == "Lyon" and await value(page, "#b") == ""
+
+
+async def test_a_field_whose_text_the_page_changes_stops_the_input(page):
+    await page.set_content(FORM + """<script>let n=0; a.addEventListener('input', () => {
+        if (++n === 3) a.value='Paris, France'; })</script>""")
+    with pytest.raises(InputInterrupted):
+        await fill(page, "City", "Orléans")
+    assert await value(page) == "Paris, France"
 
 
 async def test_no_delay_when_switched_off(page, monkeypatch):
@@ -92,21 +131,15 @@ async def test_a_focus_taken_by_the_page_never_sends_text_to_another_field(page)
     # Jumps to the next field after two characters, as date and code fields do.
     await page.set_content(FORM + """<script>a.maxLength=2;
         a.addEventListener('input', () => { if (a.value.length >= 2) b.focus(); })</script>""")
-    await fill(page, "City", "12/2026")
+    with pytest.raises(InputInterrupted):
+        await fill(page, "City", "12/2026")
     assert await value(page) == "12" and await value(page, "#b") == ""
 
 
-async def test_a_focus_lost_once_is_repaired(page):
-    await page.set_content(FORM + """<script>let once=true;
-        a.addEventListener('input', () => { if (once) { once=false; a.blur(); } })</script>""")
-    await fill(page, "City", "Orléans")
-    assert await value(page) == "Orléans" and await value(page, "#b") == ""
-
-
-async def test_a_field_replaced_while_typing_is_observed_again(page):
+async def test_a_field_replaced_while_typing_stops_the_input(page):
     await page.set_content(FORM + """<script>a.addEventListener('input', () => {
         const n=a.cloneNode(); n.value=''; a.replaceWith(n); n.focus(); })</script>""")
-    with pytest.raises(StalePage):
+    with pytest.raises(InputInterrupted):
         await fill(page, "City", "Orléans")
     assert await value(page, "#b") == ""
 
@@ -116,9 +149,25 @@ async def test_focus_that_leaves_a_frame_is_seen(page):
         <iframe srcdoc="<label>Inside <input id=in oninput='parent.out.focus()'></label>"
         style="width:500px;height:200px"></iframe>""")
     await page.frames[1].wait_for_selector("#in")
-    await fill(page, "Inside", "Orléans")
+    with pytest.raises(InputInterrupted):
+        await fill(page, "Inside", "Orléans")
     assert await value(page, "#out") == ""
-    assert await page.frames[1].locator("#in").input_value() == "Orléans"
+
+
+async def test_a_text_of_exactly_the_length_that_moves_on_is_complete(page):
+    await page.set_content(FORM + """<script>a.maxLength=6;
+        a.addEventListener('input', () => { if (a.value.length >= 6) b.focus(); })</script>""")
+    await fill(page, "City", "482913")
+    assert await value(page) == "482913" and await value(page, "#b") == ""
+
+
+async def test_number_and_rich_text_fields(page):
+    await page.set_content("""<label>Years <input id="n" type="number" step="any"></label>
+        <div id="r" role="textbox" contenteditable aria-label="Letter"><p>old</p></div>""")
+    await fill(page, "Years", "-3.5")
+    assert await value(page, "#n") == "-3.5"
+    await fill(page, "Letter", "Dear all,\n\nHello  you.")
+    assert (await page.locator("#r").inner_text()).split() == ["Dear", "all,", "Hello", "you."]
 
 
 async def test_masks_maxlength_and_suggestions(page):

@@ -1,4 +1,8 @@
-"""Read verification mail through the existing Chrome session, without clicking mail."""
+"""Read verification mail through the existing Chrome session, without clicking mail.
+
+The unread feed is read first and changes nothing. A message whose code or link is not in the
+feed is opened, only from the site or its application system. Gmail then marks it as read.
+"""
 
 import asyncio
 import re
@@ -74,6 +78,9 @@ _NON_CODE_LABEL = re.compile(
     r"order)(?:\s+(?:is|est|number|no\.?))?\s*[:#=.-]?\s*$",
     re.I,
 )
+# Shorter summaries are taken as whole mails (assumed: Gmail documents no length).
+_WHOLE_SUMMARY = 60
+_CUT_END = re.compile(rf"(?:(?<!\w)[0-9A-Z]+(?:\s|{_DASH}|…|\.)*)+$")
 _DURATION = re.compile(r"\s*(?:minutes?|hours?|jours?|heures?|days?|stunden?)\b", re.I)
 _APPLICATION_VERB = (
     r"(sav|enregistr|submit|soumettr|envoy|sen[dt]|valid|confirm|complet|"
@@ -223,6 +230,8 @@ class _Message:
     received: datetime
     sender_domain: str
     account: int = 0  # position of the Google account in this Chrome
+    known: bool = False  # sent by the site or its application system: it may be opened
+    found: Verification | None = None  # what the feed itself already shows
 
     @property
     def url(self) -> str:
@@ -249,6 +258,25 @@ def _message_id(entry: ElementTree.Element) -> str | None:
     return format(int(match[1]), "x") if match else None
 
 
+def _system(domain: str) -> str:
+    """The application system of a domain: "myworkdayjobs.com" and "myworkday.com" are one."""
+    return domain.split(".")[0].removesuffix("jobs") if domain in ATS_MAIL_DOMAINS else ""
+
+
+def _in_summary(title: str, summary: str, site_host: str, sender_domain: str
+                ) -> Verification | None:
+    """The code or link that the feed shows. Gmail cuts a summary, so its end may be a part."""
+    summary = summary.strip()
+    if len(summary) >= _WHOLE_SUMMARY and not re.search(r"(?<![.…])[.!?]\s*$", summary):
+        summary = _CUT_END.sub("", summary)
+    if code := extract_code(f"{title}\n{summary}"):
+        return Verification(code=code)
+    links = [link.rstrip(".,;:!?)>\"'") for link in re.findall(r"https://\S+(?=\s)", summary)
+             if "…" not in link and "..." not in link]
+    link = pick_link(links, site_host, sender_domain)
+    return Verification(link=link) if link else None
+
+
 def _matching_messages(xml: str, since: datetime, site_host: str, company: str) -> list[_Message]:
     # Gmail gives whole seconds. Never a mail from before the sign-up: its code is another one.
     cutoff = _utc(since).replace(microsecond=0) - timedelta(seconds=1)
@@ -273,24 +301,24 @@ def _matching_messages(xml: str, since: datetime, site_host: str, company: str) 
             _registrable_domain(sender.rsplit("@", 1)[-1].strip()) if "@" in sender else ""
         )
         title = entry.findtext(f"{_ATOM}title", "")
-        if _application_text(title + " " + entry.findtext(f"{_ATOM}summary", "")):
+        summary = entry.findtext(f"{_ATOM}summary", "")
+        if _application_text(title + " " + summary):
             continue
         name = entry.findtext(f"{_ATOM}author/{_ATOM}name", "")
-        if not (
-            (site_domain and site_domain == sender_domain)
-            or (company_pattern and (company_pattern.search(title) or company_pattern.search(name)))
-        ):
+        system, site_system = _system(sender_domain), _system(site_domain)
+        of_site = bool(site_domain) and site_domain == sender_domain or (
+            bool(system) and system == site_system)
+        named = bool(company_pattern
+                     and (company_pattern.search(title) or company_pattern.search(name)))
+        if not (of_site or named):
             continue
         message_id = _message_id(entry)
         if message_id:
-            matches.append(_Message(message_id, received, sender_domain))
+            matches.append(_Message(
+                message_id, received, sender_domain,
+                known=of_site or bool(system and not site_system), found=_in_summary(
+                    title, summary, site_host, sender_domain)))
     return sorted(matches, key=lambda message: message.received, reverse=True)
-
-
-def _newest_message(xml: str, since: datetime, site_host: str, company: str) -> str | None:
-    """Return the newest print URL; polling itself tries every matching message."""
-    messages = _matching_messages(xml, since, site_host, company)
-    return messages[0].url if messages else None
 
 
 class _SignedOut(Exception):
@@ -415,7 +443,12 @@ async def _read_mail(
             continue
 
     # Gmail removes opened messages from the unread feeds. Retain their IDs for this wait.
-    for message in sorted(candidates.values(), key=lambda item: item.received, reverse=True):
+    for message in sorted(candidates.values(), key=lambda item: (item.known, item.received),
+                          reverse=True):
+        if message.found:
+            return message.found  # Nothing is opened, so the mail stays unread.
+        if not message.known:
+            continue  # A name alone, which any sender can write, opens no mail.
         try:
             response = await _gmail_goto(page, message.url, signed_out, wait_until="load")
             if response is None or response.status != 200:

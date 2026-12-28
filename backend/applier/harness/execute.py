@@ -5,7 +5,6 @@ https://github.com/browser-use/jev-ultrafast
 """
 
 import asyncio
-import sys
 from pathlib import Path
 
 from playwright.async_api import Error as PlaywrightError
@@ -57,30 +56,60 @@ async def _focused(element):
     return True
 
 
-async def _select_all(page, element):
-    if not await _focused(element):
-        raise StalePage("Field changed during focus. Observe again.")
-    await page.keyboard.press("Meta+A" if sys.platform == "darwin" else "Control+A")
-    if not await _focused(element):
-        raise StalePage("Field changed during selection. Observe again.")
+# Checks the focus and inserts in one step of the page, so nothing can take the focus between.
+# No key is pressed: a button, a box or a list ignores inserted text, and here it cannot even
+# reach another field. A page may set its own separators, case and length limit, nothing else.
+_INSERT = """async (e, [before, piece, first]) => {
+    const input = 'value' in e, root = e.getRootNode();
+    const plain = s => s.replace(/\\s+/g, ' ').trim();
+    const marks = s => s.replace(/[^\\p{L}\\p{N}]/gu, '').toLocaleLowerCase();
+    const limit = e.maxLength >= 0 ? e.maxLength : Infinity;
+    const holds = text => {
+        if (e.type === 'number' && !e.value) return true;  // The browser refuses it: read later.
+        const shown = input ? e.value : e.innerText;
+        const full = shown.length >= limit;
+        return [plain, marks].some(f => f(shown) === f(text.slice(0, limit)) ||
+            full && f(shown) && f(text).startsWith(f(shown)));
+    };
+    if (!e.isConnected || ['password','hidden','file'].includes(e.type) || e.readOnly ||
+        e.matches(':disabled')) return 'gone';
+    if (!first && !holds(before)) return 'changed';
+    if (!first && input && e.value.length >= limit) return 'full';
+    if (first && root.activeElement === e) {
+        if (input) e.select(); else getSelection().selectAllChildren(e);
+        await new Promise(resolve => setTimeout(resolve));  // Editors read the selection later.
+    }
+    if (!e.isConnected) return 'gone';
+    if (root.activeElement !== e) return 'focus';
+    if (!e.ownerDocument.execCommand('insertText', false, piece) &&
+        !(input && e.value.length >= limit)) return 'refused';
+    await new Promise(resolve => setTimeout(resolve));
+    return holds(before + piece) ? 'ok' : 'replaced';
+}"""
 
 
-async def _type(page, element, action, text):
-    """Type into the focused field, checking before every piece that it still has the focus."""
-    await _select_all(page, element)
-    for number, piece in enumerate(pace.pieces(page, text)):
-        if number and not await _focused(element):
-            # The page took the focus, for example at the end of a short field. Enter the
-            # whole text once in this field, never the rest of it in another one.
-            await page.mouse.click(*await _point(element, action))
-            await _select_all(page, element)
-            await page.keyboard.insert_text(text)
-            return
-        # Enter would send the form and Tab leave the field: those are inserted, not pressed.
-        if len(piece) == 1 and piece.isprintable() and pace.paced(page):
-            await page.keyboard.type(piece)
-        else:
-            await page.keyboard.insert_text(piece)
+class InputInterrupted(PlaywrightError):
+    """The page interfered while a field was filled: it may hold a part of its text."""
+
+
+async def enter_text(page, element, text, label=""):
+    """Replace the text of the focused field, piece by piece, and stop at the first deviation.
+
+    A field that got the whole text and shows another one is for the caller: it asks the owner.
+    """
+    done, pieces = "", pace.pieces(page, text)
+    for number, piece in enumerate(pieces, 1):
+        state = "focus" if not await _focused(element) else await element.evaluate(
+            _INSERT, [done, piece, not done])
+        if state == "full" or state == "replaced" and number == len(pieces):
+            return  # Nothing is left to enter here; the caller compares what the field holds.
+        if state != "ok":
+            if not done and state in {"focus", "gone"}:
+                raise StalePage("Field changed before typing. Observe again.")
+            raise InputInterrupted(
+                f"The page interfered while JobPilot filled the field \"{label}\". "
+                "Nothing more was typed: check this field")
+        done += piece
         await pace.between_pieces(page, piece)
 
 
@@ -338,7 +367,7 @@ async def act(page, snap: dict, action: dict, text: str | None = None) -> bool |
             else:
                 await page.mouse.click(x, y, delay=pace.press_ms(page))
                 if kind == "fill":
-                    await _type(page, element, action, text)
+                    await enter_text(page, element, text, action.get("label", ""))
             await _settle(page, frame, action, old_url, old_frame_url)
             if kind == "click" and before["type"] in {"radio", "checkbox"}:
                 try:

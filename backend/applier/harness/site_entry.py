@@ -5,29 +5,43 @@ On these two it opens a form of several steps that ends with its own "Submit" bu
 """
 
 import asyncio
+import re
+from contextlib import suppress
 
 from playwright.async_api import Error as PlaywrightError
 
-from backend.applier.site_policy import may_automate, refuse_blocked_site, site_of
+from backend.applier.site_policy import BlockedSite, may_automate, refuse_blocked_site, site_of
 
 from . import pace
 from .agent import HarnessBlocked, HarnessResult
 
-# (buttons, words the button must have, what shows that the form is open)
+# Fields of the page around the form, such as the job search, are not the application.
+_FIELD = (":is(input:not([type=hidden]), select, textarea, progress, [role=progressbar])"
+          ":not(:is(header, nav, [role=search]) *)")
+# A chat window is a dialog with a form too: the title or a progress bar tells them apart.
+_DIALOG = ("[role=dialog]:has(:is(h1, h2, h3):text-matches('apply|postuler|candidat|bewerb', "
+           f"'i'), progress, [role=progressbar]) {_FIELD}")
+# (buttons, words the button must have, address of the site's form when it has one of its own)
 _ENTRY = {
     "linkedin": (
         "button.jobs-apply-button",
         r"easy apply|candidature simplifiée|einfach\w* bewerb",
-        "[role=dialog] :is(form, input, select, progress, [role=progressbar])",
+        None,
     ),
     "indeed": (
         "#indeedApplyButton, button[id^='indeedApply'], .ia-IndeedApplyButton button",
         r"apply|postuler|bewerb",
-        "form :is(input, select, textarea), main [role=progressbar]",
+        re.compile(r"^https://smartapply\.indeed\.com/|/indeedapply/"),
     ),
 }
 _ELSEWHERE = r"company site|site de l['’]entreprise|unternehmens(?:web)?s(?:e)?ite"
 _OPEN_S = 10
+
+
+async def _form_open(page, address) -> bool:
+    """Whether the application form itself is shown, not only some form of the page."""
+    own_page = address is not None and address.search(page.url.partition("?")[0])
+    return bool(await page.locator(_FIELD if own_page else _DIALOG).locator("visible=true").count())
 
 
 async def open_site_form(page, arrived=None) -> bool:
@@ -35,8 +49,8 @@ async def open_site_form(page, arrived=None) -> bool:
     site = site_of(page.url)
     if site not in _ENTRY or not may_automate(page.url):
         return False
-    selector, words, form = _ENTRY[site]
-    if await page.locator(form).locator("visible=true").count():
+    selector, words, address = _ENTRY[site]
+    if await _form_open(page, address):
         return False
     button = None
     for candidate in await page.locator(selector).locator("visible=true").all():
@@ -66,24 +80,26 @@ async def open_site_form(page, arrived=None) -> bool:
             if popups and popups[0].url.startswith("http"):
                 # JobPilot works in one tab: show the form there.
                 target = popups[0].url
+                await popups.pop(0).close()
                 refuse_blocked_site(target)
                 if site_of(target) != site:
                     break
-                await popups[0].close()
-                popups.clear()
                 await page.goto(target, wait_until="domcontentloaded", timeout=20_000)
             try:
-                if await page.locator(form).locator("visible=true").count():
+                if await _form_open(page, address):
                     refuse_blocked_site(page.url)
                     if arrived and page.url != before:
                         arrived(page.url)
                     return True
             except PlaywrightError:
                 continue  # The page is changing now.
-    except PlaywrightError as exc:
-        raise _doubt() from exc
+    except (PlaywrightError, BlockedSite) as exc:
+        raise _doubt() from exc  # The press counts, also when it led to a site not used.
     finally:
         page.remove_listener("popup", opened)
+        for tab in popups:
+            with suppress(PlaywrightError):
+                await tab.close()
     raise _doubt()
 
 

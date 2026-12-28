@@ -27,6 +27,7 @@ DATA = ROOT / "data"
 PIDFILE = DATA / "jobpilot.pid"
 LOG = DATA / "logs/backend.out"
 AUTOPILOT = DATA / ".autopilot-once"
+AUTOPILOT_S = 30  # The service starts within seconds; a later start is not the one asked for.
 SITE_NAMES = {"google": "Google", "linkedin": "LinkedIn", "indeed": "Indeed",
               "wttj": "Welcome to the Jungle"}
 SESSION_WORDS = {"signed_in": "signed in", "signed_out": "signed out",
@@ -179,7 +180,12 @@ def remember_options(options: argparse.Namespace) -> None:
 
 def show_choices() -> None:
     sites = [SITE_NAMES[site] for site in remembered().signed_in_sites()]
-    print(f"Chrome profile: {Path(browser().chrome_dir()).resolve()}")
+    profile = Path(browser().chrome_dir()).resolve()
+    print(f"Chrome profile: {profile}")
+    try:
+        remembered().check_profile(profile)
+    except ValueError as exc:
+        print(f"This profile is not used: {exc}")
     print(f"Sites JobPilot may use with your sign-in: {', '.join(sites) or 'none'}")
 
 
@@ -253,6 +259,10 @@ def show_app(url: str) -> None:
             print("Chrome could not open the app; open the URL below in your browser.")
     except Exception:
         print("Chrome could not open the app; open the URL below in your browser.")
+    try:
+        remembered().check_profile(browser().chrome_dir())
+    except ValueError as exc:
+        print(f"The JobPilot Chrome was not started: {exc}")
     print(f"JobPilot: {url}")
 
 
@@ -278,6 +288,19 @@ def write_record(record: dict) -> None:
     temporary.replace(PIDFILE)
 
 
+def autopilot_asked() -> bool:
+    """Whether this start was asked for with --autopilot. The request is used up here.
+
+    It also expires, so that one left by a killed launcher does not count at the next login.
+    """
+    try:
+        asked = float(AUTOPILOT.read_text())
+    except (OSError, ValueError):
+        asked = 0.0
+    AUTOPILOT.unlink(missing_ok=True)
+    return 0 <= time.time() - asked < AUTOPILOT_S
+
+
 def serve() -> int:
     record = read_record()
     if owned(record, ROOT):
@@ -291,9 +314,7 @@ def serve() -> int:
             "--host", "127.0.0.1", "--port", str(port)]
     env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
     env.update(JOBPILOT_HOST="127.0.0.1", JOBPILOT_PORT=str(port))
-    if AUTOPILOT.exists():
-        # Used up here: a restart after a crash or at the next login is without autopilot.
-        AUTOPILOT.unlink()
+    if autopilot_asked():
         env["JOBPILOT_AUTOPILOT"] = "true"
     local_bin = str(Path.home() / ".local/bin")
     path = env.get("PATH", "")
@@ -330,7 +351,8 @@ def start_service(autopilot: bool = False) -> None:
     service.systemctl("reset-failed", "jobpilot.service", check=False)
     try:
         if autopilot:
-            AUTOPILOT.touch()  # systemd passes no environment on: serve() reads this file
+            # systemd passes no environment on: serve() reads this file.
+            AUTOPILOT.write_text(str(time.time()))
         else:
             AUTOPILOT.unlink(missing_ok=True)
         service.systemctl("start", "jobpilot.service")

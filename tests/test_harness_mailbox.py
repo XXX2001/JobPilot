@@ -16,7 +16,7 @@ from playwright.async_api import async_playwright
 from backend.applier.harness.mailbox import (
     FEED_LABELS,
     SignInNeeded,
-    _newest_message,
+    _matching_messages,
     _registrable_domain,
     extract_code,
     pick_link,
@@ -212,7 +212,7 @@ def feed_entry(
     *,
     title="Acme verification",
     summary="",
-    email="",
+    email="noreply@acme.com",
     name="Recruiting",
     issued="2026-11-15T10:01:00Z",
     modified=None,
@@ -268,7 +268,8 @@ async def test_wait_times_out_and_polls_again(mailbox):
 @pytest.mark.asyncio(loop_scope="module")
 @pytest.mark.parametrize("source", ["title", "name", "email"])
 async def test_wait_matches_domain_or_company_case_insensitively(mailbox, source):
-    fields = {"title": "", "summary": "", "email": "", "name": ""}
+    fields = {"title": "", "summary": "", "email": "no-reply@us.greenhouse-mail.greenhouse.io",
+              "name": ""}
     fields[source] = "sender@MAIL.ACME.COM" if source == "email" else "Verification for aCmE"
     mailbox[2][FEED] = ("application/atom+xml", feed_entry(**fields))
     result = await poll(mailbox)
@@ -305,9 +306,9 @@ async def test_wait_accepts_modified_fallback_and_timezone_offsets(mailbox, fiel
         {"url": "https://mail.google.com/mail/feed/atom"},
         {"title": "", "email": "acme.com@evil.example"},
         {"title": "", "email": "sender@acme.com.evil.example"},
-        {"title": "", "summary": "Acme verification sender@acme.com"},
+        {"title": "", "summary": "Acme verification sender@acme.com", "email": ""},
         {"title": "", "email": "sender@fakeacme.com"},
-        {"title": "Acmeish verification"},
+        {"title": "Acmeish verification", "email": ""},
     ],
 )
 async def test_wait_ignores_unusable_or_unrelated_entries(mailbox, fields):
@@ -421,6 +422,11 @@ async def test_wait_closes_page_on_cancellation(mailbox):
     assert context.pages == [owner_page]
 
 
+def _newest_message(xml, since, site_host, company):
+    messages = _matching_messages(xml, since, site_host, company)
+    return messages[0].url if messages else None
+
+
 def print_url(message_id):
     return f"https://mail.google.com/mail/u/0/?view=pt&search=all&th={message_id}"
 
@@ -470,6 +476,55 @@ def test_invalid_feed_ids_are_ignored(message_id):
         _newest_message(feed_entry(url=None, message_id=message_id), SINCE, "jobs.acme.com", "Acme")
         is None
     )
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("feed", FEEDS)
+@pytest.mark.parametrize("email,host", [
+    ("deals@shop.example", "jobs.acme.com"), ("", "jobs.acme.com"),
+    ("no-reply@greenhouse.io", "acme.teamtailor.com"),  # Not the system of this site.
+])
+async def test_a_mail_that_only_names_the_company_is_never_opened(mailbox, feed, email, host):
+    mailbox[2][FEED] = ("application/atom+xml", (FIXTURES / "mailbox_empty.xml").read_text())
+    mailbox[2][feed] = ("application/atom+xml", feed_entry(
+        email=email, name="Acme", summary="Welcome to Acme"))
+    assert await poll(mailbox, timeout_s=1.5, site_host=host) is None
+    assert MESSAGE not in mailbox[3]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("email", ["noreply@acme.com", "mailer@relay.example"])
+@pytest.mark.parametrize("fields,expected", [
+    ({"title": "Acme", "summary": "Your verification code is 482913"}, "482913"),
+    ({"title": "Acme: 482 913 is your verification code"}, "482913"),
+    ({"title": "Acme", "summary": "Please confirm at https://acme.com/verify?t=1 to go on"},
+     "https://acme.com/verify?t=1"),
+])
+async def test_a_code_or_link_in_the_feed_opens_no_mail(mailbox, email, fields, expected):
+    mailbox[2][FEED] = ("application/atom+xml", feed_entry(email=email, **fields))
+    result = await poll(mailbox)
+    assert (result.code or result.link) == expected
+    assert mailbox[3] == FEEDS
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("end", [
+    "Your verification code is 0043", "Your verification code is 0 0 4 3",
+    "Your verification code is 0043 …", "Your verification code is 0043...",
+    "Please confirm at https://acme.com/verify?token=ab", "https://acme.com/verify?token=ab…",
+])
+async def test_a_summary_cut_inside_the_code_or_link_is_not_used(mailbox, end):
+    mailbox[2][FEED] = ("application/atom+xml", feed_entry(
+        title="Acme", summary="Thank you for creating an account with us, we are glad. " + end))
+    assert (await poll(mailbox)).code == "004321"
+    assert mailbox[3] == [*FEEDS, MESSAGE]
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_workday_sends_from_its_other_domain(mailbox):
+    mailbox[2][FEED] = ("application/atom+xml", feed_entry(
+        title="Verify your account", email="acme@myworkday.com"))
+    assert (await poll(mailbox, site_host="acme.wd3.myworkdayjobs.com")).code == "004321"
 
 
 @pytest.mark.asyncio(loop_scope="module")

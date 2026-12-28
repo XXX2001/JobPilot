@@ -67,9 +67,9 @@ for setup, private remote access and sandbox troubleshooting.
 
 `ensure_chrome_running(data_dir, port=0, extra_args=(), timeout=20)` (`chrome.py:48`) returns `{"port", "ws", "version", "reused", "pid"?}` and is idempotent:
 
-1. Refuses the default profile.
+1. Applies the whole check of `--chrome-profile` (`choices.check_profile`), each time: an everyday profile, a folder inside another profile, or a folder with files and without JobPilot's marker is refused before anything is written, removed or started, and the message says why. `running_endpoint` applies it too.
 2. `_active(data_dir)` (`chrome.py:32`) reads `DevToolsActivePort` in the data dir and probes `http://127.0.0.1:<port>/json/version`. The WebSocket path must match the file, so a stale file or a port reused by another process is not mistaken for this Chrome. If it is live: `reused: True`.
-3. If a Chrome process runs on this dir without a debug port: `RuntimeError` ("close it first"). Otherwise the `Singleton*` files of a dead Chrome are removed. A lock written on another computer is left, with a message.
+3. If a Chrome process runs on this dir without a debug port: `RuntimeError` ("close it first"). Otherwise `SingletonLock` decides, as in Chrome: it names a computer and a process. Only when that process is dead on this computer are the `Singleton*` files removed. A lock of another computer, of a live process (also when a new program got the old number) or without a name is left, with a message.
 4. Creates the dir with mode 700, removes a stale `DevToolsActivePort`, and starts `/usr/bin/google-chrome --user-data-dir=<dir> <FLAGS> <extra_args> about:blank` in its own session (`start_new_session=True`), so Chrome outlives the app. Output goes to `$DATA/jobpilot-chrome.chrome.log`.
 5. Polls `_active` every 0.2 s until the endpoint is up. `RuntimeError` if Chrome exits, `TimeoutError` after `timeout`.
 
@@ -218,9 +218,13 @@ A refused sign-in goes to you; it never opens a second account.
 **Emailed codes and links** (`harness/mailbox.py`). JobPilot reads Gmail in a tab of its own and
 closes it afterwards. It looks at the unread mail of the inbox, its tabs and spam for up to 5
 minutes, in the mailbox whose address is the applicant's, also when several Google accounts are
-signed in; a mailbox it cannot name is not read. Mail from before the sign-up is never used, and Google's clock decides. A link is opened
-only when it belongs to the site or to its application system. Gmail marks a mail that was opened
-as read; JobPilot changes nothing else there. You are told in one sentence what happened: code
+signed in; a mailbox it cannot name is not read. Mail from before the sign-up is never used, and
+Google's clock decides. The code or link is taken from the list of unread mail when it is there:
+nothing is opened then. **A verification mail that JobPilot has to open becomes read in Gmail**;
+JobPilot changes nothing else there. It opens a mail only when the sender's domain is the site's
+or that of its application system. A mail that only names the company is never opened, in spam or
+elsewhere. A link is followed only when it belongs to the site or to its application system. The
+code is entered like any other text, without a key press. You are told in one sentence what happened: code
 read, link opened, no mail, or that a Google sign-in is needed.
 
 The Google fixtures cover local popup and same-tab flows. A live check against a real

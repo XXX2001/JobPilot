@@ -197,6 +197,7 @@ async def owner_chrome(tmp_path, monkeypatch):
     downloads = tmp_path / "downloads"
     downloads.mkdir()
     (profile / "Default").mkdir(parents=True)
+    (profile / chrome.choices.MARKER).touch()
     (profile / "Default" / "Preferences").write_text(json.dumps({
         "download": {"default_directory": str(downloads), "prompt_for_download": False},
     }))
@@ -539,21 +540,69 @@ needs_proc = pytest.mark.skipif(not Path("/proc/self/cmdline").exists(), reason=
 
 
 @needs_proc
-def test_crashed_chrome_does_not_block_a_new_one(tmp_path, monkeypatch):
-    monkeypatch.setattr(chrome, "CHROME", "false")
+@pytest.mark.parametrize("zombie", [False, True])
+def test_crashed_chrome_does_not_block_a_new_one(tmp_path, monkeypatch, zombie):
+    (tmp_path / chrome.choices.MARKER).touch()
     lock = tmp_path / "SingletonLock"
-    # After a power cut the number of the old Chrome belongs to another program: to this one.
-    lock.symlink_to(f"{socket.gethostname()}-{os.getpid()}")
+    dead = subprocess.Popen(["true"])
+    if zombie:  # Nobody has read its end yet.
+        while chrome._alive(dead.pid):
+            time.sleep(0.01)
+    else:
+        dead.wait()
+    monkeypatch.setattr(chrome, "CHROME", "false")
+    lock.symlink_to(f"{socket.gethostname()}-{dead.pid}")
     (tmp_path / "SingletonSocket").symlink_to("/tmp/gone/SingletonSocket")
     (tmp_path / "DevToolsActivePort").write_text("1\n/devtools/browser/old")
     with pytest.raises(RuntimeError, match="Chrome exited"):  # it was started; "false" ends at once
         chrome.ensure_chrome_running(tmp_path)
     assert not lock.is_symlink() and not (tmp_path / "SingletonSocket").is_symlink()
+    dead.wait()
+
+
+@needs_proc
+@pytest.mark.parametrize("target", ["live", "no-number", "", "file"])
+def test_a_doubtful_lock_stays_and_the_owner_is_told(tmp_path, monkeypatch, target):
+    monkeypatch.setattr(chrome.subprocess, "Popen", lambda *a, **k: pytest.fail("Chrome started"))
+    (tmp_path / chrome.choices.MARKER).touch()
+    lock = tmp_path / "SingletonLock"
+    if target == "file":
+        lock.touch()
+    else:  # A live program that shows no profile in its command: this one.
+        lock.symlink_to(f"{socket.gethostname()}-{os.getpid()}" if target == "live"
+                        else target or "nothing")
+    with pytest.raises(RuntimeError, match="SingletonLock"):
+        chrome.ensure_chrome_running(tmp_path)
+    assert os.path.lexists(lock)
+
+
+@needs_proc
+@pytest.mark.parametrize("name", ["profile", "my profile"])
+def test_a_chrome_opened_on_a_page_is_seen_as_live(tmp_path, name):
+    """Chrome shows its command as one text: the page follows the folder after a space."""
+    profile = tmp_path / name
+    profile.mkdir()
+    lock = profile / "SingletonLock"
+    live = subprocess.Popen(
+        [f"chrome --user-data-dir={profile} https://example.org/", "30"], executable="sleep")
+    try:
+        lock.symlink_to(f"{socket.gethostname()}-{live.pid}")
+        while not chrome.my_chrome_pids(profile, main=True):
+            assert live.poll() is None
+            time.sleep(0.01)
+        assert not chrome.my_chrome_pids(tmp_path / "my") and not chrome.my_chrome_pids(tmp_path)
+        with pytest.raises(RuntimeError, match="close it first"):
+            chrome._clear_stale_lock(profile)
+        assert lock.is_symlink()
+    finally:
+        live.kill()
+        live.wait()
 
 
 @needs_proc
 def test_the_lock_of_a_live_chrome_is_never_removed(tmp_path, monkeypatch):
     monkeypatch.setattr(chrome, "CHROME", "false")
+    (tmp_path / chrome.choices.MARKER).touch()
     lock = tmp_path / "SingletonLock"
     live = subprocess.Popen(
         [sys.executable, "-c", "input()", f"--user-data-dir={tmp_path}"], stdin=subprocess.PIPE)

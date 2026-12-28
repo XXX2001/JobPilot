@@ -124,6 +124,7 @@ def test_running_endpoint_retries_container_version_probe(monkeypatch, tmp_path,
 def test_native_endpoint_remains_a_single_probe(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "JOBPILOT_CHROME_VIEW_URL", "")
     monkeypatch.setattr(chrome, "chrome_dir", lambda: tmp_path)
+    (tmp_path / chrome.choices.MARKER).touch()
     (tmp_path / "DevToolsActivePort").write_text("9222\n/devtools/browser/test\n")
     probe = MagicMock(return_value=None)
     monkeypatch.setattr(chrome, "_probe", probe)

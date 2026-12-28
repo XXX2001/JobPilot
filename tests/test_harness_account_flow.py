@@ -16,6 +16,7 @@ from playwright.async_api import Error as PlaywrightError
 
 from backend.applier.harness import account_flow, accounts, agent, mailbox
 from backend.applier.harness.account_flow import AccountFlow, account_page, fill_passwords
+from backend.config import settings
 from backend.scraping.site_prompts import SITE_CONFIGS
 from tests.test_harness_agent import FIXTURES, PROFILE, ScriptedClient, run, step
 
@@ -2570,3 +2571,31 @@ async def test_google_click_needs_the_same_checked_document_without_password(pag
     await page.goto("https://accounts.google.com/password")  # a new document: no stamp
     fresh = await page.locator("button").element_handle()
     assert not await fresh.evaluate(account_flow._GOOGLE_SAME_STEP_JS, "a1")
+
+
+CODE = """<form onsubmit="window.sent=true;return false"><label>Verification code
+    <input id="code" name="code" value="old"></label><button id="go">Verify</button></form>
+    <script>window.keys=0; addEventListener('keydown', () => keys++, true)</script>"""
+
+
+async def test_an_emailed_code_is_entered_without_keys(browser, monkeypatch):
+    monkeypatch.setattr(settings, "INPUT_PACE", 0.05)
+    page = await browser.new_page()
+    await page.set_content(CODE)
+    await account_flow.enter_code(page, page.locator("#code"), "482913")
+    assert await page.locator("#code").input_value() == "482913"
+    assert await page.evaluate("[keys, window.sent]") == [0, None]
+    await page.close()
+
+
+async def test_an_interrupted_code_goes_to_the_owner(browser, monkeypatch):
+    monkeypatch.setattr(settings, "INPUT_PACE", 0.05)
+    page = await browser.new_page()
+    await page.set_content(CODE + """<script>code.addEventListener('input', () => {
+        if (code.value.length === 2) go.focus(); })</script>""")
+    with pytest.raises(account_flow.AccountHandoff, match="Check the code field") as stopped:
+        await account_flow.enter_code(page, page.locator("#code"), "482913")
+    assert "482913" not in str(stopped.value)
+    assert await page.locator("#code").input_value() == "48"
+    assert await page.evaluate("[keys, window.sent]") == [0, None]
+    await page.close()

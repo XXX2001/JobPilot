@@ -20,6 +20,8 @@ from backend.browser.chrome import new_tab
 from backend.scraping.site_prompts import SITE_CONFIGS
 
 from . import accounts, mailbox
+from .execute import enter_text
+from .snapshot import StalePage
 
 logger = logging.getLogger(__name__)
 
@@ -646,6 +648,21 @@ async def fill_passwords(page: Page, password: str) -> int:
     return count
 
 
+async def enter_code(page: Page, field, code: str) -> None:
+    """Enter an emailed code as any other text: no key, and a stop when the page interferes."""
+    element = await field.element_handle(timeout=1500)
+    try:
+        await element.focus()
+        await enter_text(page, element, code)
+        if re.sub(r"\W", "", await element.input_value()) != re.sub(r"\W", "", code):
+            raise StalePage("The field shows something else.")
+    except (PlaywrightError, StalePage):
+        raise AccountHandoff("The code of the confirmation e-mail was not fully entered. "
+                             "Check the code field in the open tab") from None
+    finally:
+        await element.dispose()
+
+
 async def tick_required_terms(page: Page) -> list[str]:
     chosen = []
     if not account_allowed(page.url):
@@ -1076,7 +1093,7 @@ class AccountFlow:
                     for frame in await _writable_frames(page):
                         for control in await frame.locator("input:visible").all():
                             if await control.evaluate(_CODE_JS):
-                                await control.fill(verification.code, timeout=1500)
+                                await enter_code(page, control, verification.code)
                                 self.verified = True
                                 await _tell("JobPilot read the code in the confirmation e-mail "
                                             f"of {site_host(self.login_url)} and entered it.")

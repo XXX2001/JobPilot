@@ -81,6 +81,7 @@
 	<h2 class="text-xl font-semibold font-heading">Sign-ins and password for employer sites</h2>
 	{#if active}<BrowserLogins />{/if}
 	<p class="text-sm text-muted-foreground">Where an employer's site has no Google sign-in, JobPilot creates one account there with your email address and this password.</p>
+	<p class="text-sm text-muted-foreground">To finish a sign-up, JobPilot looks for the code or link among your unread Gmail messages. If the list does not show it, JobPilot opens the message from that site, and Gmail then marks it as read.</p>
 	{#if password?.set}
 		<p role="status" class="text-sm">Job-site password: saved. <a href="/onboarding" class="text-primary hover:underline">Replace it</a></p>
 	{:else if password}

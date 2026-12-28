@@ -142,20 +142,8 @@ def enable(monkeypatch, *sites):
     monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", sites)
 
 
-@pytest.fixture
-def entry(monkeypatch):
-    """The runner with its missing line: open the site's own form after the offsite links."""
-    follow = runner._follow_offsite_apply
-
-    async def with_entry(page, arrived=None):
-        await follow(page, arrived)
-        await open_site_form(page, arrived)
-
-    monkeypatch.setattr(runner, "_follow_offsite_apply", with_entry)
-
-
 async def test_linkedin_easy_apply_is_filled_up_to_its_submit_button(
-        tab, tmp_path, monkeypatch, entry):
+        tab, tmp_path, monkeypatch):
     enable(monkeypatch, "linkedin")
     tab.pages["www.linkedin.com"] = "linkedin.html"
     result, _, page = await apply(tab, tmp_path, "https://www.linkedin.com/jobs/view/1")
@@ -168,7 +156,7 @@ async def test_linkedin_easy_apply_is_filled_up_to_its_submit_button(
 
 
 async def test_indeed_form_on_its_other_host_is_filled_up_to_its_submit_button(
-        tab, tmp_path, monkeypatch, entry):
+        tab, tmp_path, monkeypatch):
     enable(monkeypatch, "indeed")
     tab.pages.update({"fr.indeed.com": "indeed.html",
                       "smartapply.indeed.com": "indeed_apply.html"})
@@ -252,6 +240,34 @@ async def test_a_press_that_opens_no_form_is_never_reported_as_not_sent(tab, mon
     assert stopped.value.result.maybe_sent
 
 
+async def test_a_chat_window_is_not_taken_for_the_form(tab, monkeypatch):
+    enable(monkeypatch, "linkedin")
+    chat = ('<aside role="dialog"><h2>Messaging</h2><form><textarea></textarea></form></aside>')
+    tab.pages["www.linkedin.com"] = (SITES / "linkedin.html").read_text(
+        encoding="utf-8").replace("<main>", chat + "<main>")
+    page = await tab.context.new_page()
+    await page.goto("https://www.linkedin.com/jobs/view/1")
+    assert await open_site_form(page)
+    assert await page.get_by_role("heading", name="Apply to Example").is_visible()
+    assert not await open_site_form(page)  # Open already: not pressed again.
+
+
+@pytest.mark.parametrize("target", [
+    "https://jobs.example.com/apply", "https://www.linkedin.com/jobs/view/1", "about:blank"])
+async def test_a_tab_on_another_site_is_closed_and_the_press_reported(
+        tab, tmp_path, monkeypatch, target):
+    enable(monkeypatch, "indeed")
+    monkeypatch.setattr("backend.applier.harness.site_entry._OPEN_S", 2)
+    tab.pages.update({
+        "fr.indeed.com": "<h1>Engineer</h1><button id=indeedApplyButton "
+                         f"onclick=\"window.pressed=1;window.open('{target}')\">Apply now</button>",
+        "jobs.example.com": "<form><input></form>", "www.linkedin.com": "<form><input></form>"})
+    result, _, page = await apply(tab, tmp_path, "https://fr.indeed.com/viewjob?jk=1")
+    assert result.status == "needs_verification", result
+    assert urlsplit(page.url).hostname == "fr.indeed.com" and await page.evaluate("pressed")
+    assert len(tab.context.pages) == 1
+
+
 async def test_a_form_in_a_new_tab_is_opened_in_the_working_tab(tab, monkeypatch):
     enable(monkeypatch, "indeed")
     tab.pages.update({
@@ -323,3 +339,19 @@ async def test_a_site_that_demands_an_account_gets_one_and_the_run_reaches_the_f
     assert row.method == "password" and row.email == APPLICANT["email"]
     assert row.status == "verified" and password not in repr((result, run, row))
     assert wait.await_count == 1
+
+
+async def test_an_interrupted_field_is_named_and_nothing_more_is_entered(
+        tab, tmp_path, monkeypatch):
+    """A late banner takes the focus while the second field is filled at a person's pace."""
+    monkeypatch.setattr(settings, "INPUT_PACE", 0.05)
+    tab.pages["careers.example.com"] = FIELDS + """<label><input type=checkbox id=ads> Marketing
+        </label><script>const city=document.querySelectorAll('form input')[1]; let n=0;
+        city.addEventListener('input', () => { if (++n===3) ads.focus(); })</script>"""
+    result, run, page = await apply(tab, tmp_path, EMPLOYER + "/jobs/1")
+    assert result.status == "awaiting_user_submission"
+    assert 'the field "City"' in result.message and "check this field" in result.message
+    assert await page.locator("form input:not([type=file])").evaluate_all(
+        "es => es.map(e => e.value)") == ["Inès", "Nan"]
+    assert not await page.locator("#ads").is_checked()
+    assert await page.evaluate("window.sent") is None

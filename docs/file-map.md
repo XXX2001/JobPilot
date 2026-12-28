@@ -41,7 +41,7 @@ The Python files in `backend/`, their single responsibility, what it imports fro
 | `backend/applier/harness/execute.py` | Acts only on observed controls | `applier.harness.snapshot` | `applier.harness.agent` |
 | `backend/applier/harness/marks.py` | Numbers the controls on the screenshot; blacks out private fields | — | `applier.harness.agent` |
 | `backend/applier/harness/pace.py` | Pauses for typing, mouse, scrolling and reading | `config` | `applier.harness.execute`, `applier.harness.site_entry` |
-| `backend/applier/harness/site_entry.py` | Opens the form behind the LinkedIn or Indeed apply button. Not called yet | `applier.harness.agent` | — |
+| `backend/applier/harness/site_entry.py` | Opens the form behind the LinkedIn or Indeed apply button | `applier.harness.agent` | `applier.harness.runner` |
 | `backend/applier/harness/send_guard.py` | Evidence that another form step follows | — | `applier.harness.agent` |
 | `backend/applier/harness/account_flow.py`, `accounts.py` | Job-site account and Google sign-in; encrypted registry | `browser.chrome`, `models.user` | `applier.harness.runner`, `api.settings` |
 | `backend/applier/harness/mailbox.py` | Reads verification mail in the JobPilot Chrome | `browser.chrome` | `applier.harness.account_flow` |

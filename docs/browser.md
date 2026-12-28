@@ -235,6 +235,39 @@ read, link opened, no mail, or that a Google sign-in is needed.
 The Google fixtures cover local popup and same-tab flows. A live check against a real
 SuccessFactors posting is still pending.
 
+## From your phone
+
+A form can wait for you: a CAPTCHA, a sign-in, or a button that only you may press. You can do that step in the tab of the JobPilot Chrome, or from your phone. How it is built: [Phone hand-over](architecture/phone-handover.md).
+
+The phone page controls a browser that is signed in to your accounts. It is off until you switch it on. A link works for 15 minutes, for one tab, and ends when you press Done. Whoever has the link and can reach its address can use that tab until then.
+
+### Switch it on
+
+1. Open **Settings → Autopilot → Your turn, from your phone**.
+2. Tick "Make a link when a form waits for me".
+3. Choose how the phone reaches JobPilot, then save:
+
+| Way | What you do | Where the link opens |
+|---|---|---|
+| Nothing | Leave the address empty | On this computer only. The link starts with `http://127.0.0.1:8000` |
+| `tailscale serve` | Run `tailscale serve 8000` on the computer (see `tailscale serve --help` for the background form). Tailscale prints an address such as `https://laptop.example.ts.net`. Enter that address | On every device of your tailnet |
+
+JobPilot keeps listening on `127.0.0.1` and changes nothing on your computer or network. `tailscale serve` needs HTTPS certificates switched on in your tailnet; Tailscale asks for it the first time. Do not use `tailscale funnel` for this port: it publishes the same address on the internet.
+
+The address must be HTTPS on a name that ends in `.ts.net`, or a loopback or Tailscale address. Any other address is refused.
+
+### When a form waits
+
+1. The form in "JobPilot fills these" shows what waits and the link. With `NTFY_URL` set, the alert on your phone carries the same link; whoever can read that ntfy topic gets it too.
+2. Open the link. The page shows the tab.
+3. Choose what your finger does: **Tap and drag** acts in the tab, **Scroll** scrolls it, **Move view** moves the picture. **+** and **−** change the size of the picture. To type, tap the field in the picture, write in the text box and press **Type**.
+4. Do the step yourself. JobPilot and its models do nothing in the tab while you are there.
+5. Press **Done**. JobPilot reads the page again and goes on. If the step is not finished, it asks again with a new link.
+
+If you do the step at the computer before you open the link, JobPilot goes on by itself as before.
+
+The page has no address bar and no command for another tab, cannot upload or download, and does not use the clipboard of the computer. A link of the site still does what it does in Chrome: it can take the tab to another address or open another tab, which the phone does not show. A dialog box of the site is not shown: close it in the JobPilot Chrome.
+
 ## Not built
 
 - **Resume after a CAPTCHA.** JobPilot asks you to complete it in the open tab. The [prepare queue](applying.md#prepare-queue) pauses that site. The older tiers use `backend/applier/captcha_handler.py` (WebSocket notice, then poll until cleared or 300 s).

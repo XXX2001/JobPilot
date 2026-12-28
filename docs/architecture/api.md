@@ -130,6 +130,8 @@ An unknown type is logged and ignored. The handlers are a registry: `backend/api
 1. Every HTTP request and WebSocket handshake needs a `Host` that is a loopback name (the computer itself), a host of an allowed origin, or a configured extra host.
 2. `POST`, `PUT`, `PATCH`, `DELETE` under `/api`, and every `/ws` handshake, also need: an `Origin` that is absent, allowed or the same as the host; no `Sec-Fetch-Site: cross-site`; and the session secret, as the `jobpilot_session` cookie or the `X-JobPilot-Session` header.
 
+`/handover` and its socket `/handover/ws` skip both checks and have their own: see [Phone hand-over](phone-handover.md#who-is-served).
+
 The secret is created once by `backend/api/access.py#load_or_create_secret` and stored in the data folder with mode 0600. `GET` routes need no session. Any local program can ask `/api/session` for the cookie, so the boundary stops hostile web pages, not hostile local programs.
 
 Loopback rules:

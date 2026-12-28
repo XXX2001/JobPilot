@@ -107,7 +107,7 @@ jobpilot.pid                   launcher process record
 .launcher.lock, .autopilot-once
 alive.json                     watchdog "already alerted" state
 .session_secret                local session secret
-choices.json, choices.old.json remembered profile, sites, paused sites
+choices.json, choices.old.json remembered profile, sites, paused sites, phone page
 jobpilot-chrome/               Chrome profile
 jobpilot-chrome.chrome.log, .jobpilot-chrome.start
 cvs/  letters/  templates/     documents

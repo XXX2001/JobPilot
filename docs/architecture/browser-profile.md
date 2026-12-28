@@ -13,7 +13,7 @@ JobPilot drives one long-lived Google Chrome on a profile folder of its own and 
 | File | What it holds | The rule it must keep |
 |---|---|---|
 | `backend/browser/chrome.py` | Launch, find, attach, tabs, dialogs, close, lock handling | Change nothing in a folder that fails the profile check |
-| `backend/browser/choices.py` | Remembered profile folder, site switches, paused sites; profile checks | A file that cannot be read switches every site off |
+| `backend/browser/choices.py` | Remembered profile folder, site switches, paused sites, the [phone page](phone-handover.md) setting; profile checks | A file that cannot be read switches every site off |
 | `backend/browser/sessions.py` | Signed in, signed out or unknown, per site | Read cookie names and expiry only |
 | `backend/api/browser.py` | `/api/browser` routes, sign-in pages | A status read never starts Chrome |
 | `backend/applier/site_policy.py` | Which sites a link may lead to | Lookalike domains are not the real site |

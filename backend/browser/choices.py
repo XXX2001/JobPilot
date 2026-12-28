@@ -1,4 +1,4 @@
-"""The owner's remembered choices: the Chrome profile and the sites JobPilot may use.
+"""The owner's remembered choices: the Chrome profile, the sites JobPilot may use, the phone page.
 
 ``./jobpilot start`` and Settings write them to one file in the data folder; .env is never
 written. A remembered choice replaces the value from .env, and the last choice wins.
@@ -103,6 +103,19 @@ def paused_sites() -> set[str]:
 
 def remember_paused(sites) -> None:
     _write(paused=sorted(sites))
+
+
+def phone_handover() -> tuple[bool, str]:
+    """Whether the owner switched the phone page on, and the address its links start with."""
+    value = _read().get("phone_handover")
+    if not isinstance(value, dict):
+        return False, ""
+    chosen = value.get("address")
+    return value.get("on") is True, chosen if isinstance(chosen, str) else ""
+
+
+def remember_phone_handover(on: bool, address: str) -> None:
+    _write(phone_handover={"on": bool(on), "address": address})
 
 
 def chrome_profile() -> Path | None:

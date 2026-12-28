@@ -85,6 +85,7 @@ The diagram shows the main calls, not every import. Each file is listed in the [
 | [apply engine](apply-engine.md) | apply modes, state machine, outcomes |
 | [prepare queue and autopilot](prepare-queue-and-autopilot.md) | queue states, pace, sending without the owner |
 | [form driver](form-driver.md) | reading and filling a form |
+| [phone hand-over](phone-handover.md) | the owner's turn in a waiting tab, from a phone |
 | [accounts and mailbox](accounts-and-mailbox.md) | site accounts, sign-in, mail codes |
 | [Gmail](gmail.md) | Gmail connection and reply classification |
 | [security](security.md) | access boundary, secrets, what leaves the computer |

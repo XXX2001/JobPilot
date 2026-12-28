@@ -30,6 +30,7 @@ JobPilot is a local app for one person. It has no user accounts and no remote ac
 1. The `Host` header must be a loopback name, the host of an allowed origin, or a name from `JOBPILOT_ALLOWED_HOSTS`. This blocks DNS rebinding, where a web page points its own name at your computer.
 2. A request that changes state (POST, PUT, PATCH, DELETE under `/api`) and every WebSocket needs the session secret, as a cookie or the `X-JobPilot-Session` header. It must not come from an unknown `Origin` or be marked cross-site.
 3. The secret is created once and kept in a file of mode 600 in the data folder (`backend/api/access.py#load_or_create_secret`). The route `/api/session` sets it as an HttpOnly, SameSite=Strict cookie (`backend/main.py#establish_session`).
+4. `/handover` and its socket `/handover/ws` are the one exception (`backend/api/access.py#PHONE_PATHS`): the page for the owner's phone has no cookie and may be asked for under the tailnet name the owner chose. Who is served, and what the link protects, is on [Phone hand-over](phone-handover.md#who-is-served).
 
 Cross-origin resource sharing (CORS) is limited to `JOBPILOT_ALLOWED_ORIGINS`. The launcher and service bind `127.0.0.1`; Compose publishes on `127.0.0.1` only.
 
@@ -71,7 +72,7 @@ Job pages and mail are data written by strangers. `backend/security/sanitizer.py
 | Decision model (`DECISION_MODEL_URL`) | Form driver without a form model | Profile values, job details, page text and recent actions |
 | Writing model (Claude or Codex program, OpenAI-compatible or Anthropic API) | CV and letter generation, CV import, description enrichment, web page extraction, older fillers, free-text answers without a form model, shortlist when the form model is off | Job text and your CV or CV body; the import sends the text of your PDF; page extraction sends page content; fillers send form content and your details |
 | Browser-agent model (`BROWSER_LLM_*`) | Older browser-agent filler | Page content and your details |
-| ntfy (`NTFY_URL`) | Alerts | Short texts: new match, sign-in needed, CAPTCHA, your click needed, employer answered, waiting form counts, model outage, watchdog state, and "Source disabled" with the source name and the error detail |
+| ntfy (`NTFY_URL`) | Alerts | With the [phone page](phone-handover.md) on: the link of a waiting tab. Short texts: new match, sign-in needed, CAPTCHA, your click needed, employer answered, waiting form counts, model outage, watchdog state, and "Source disabled" with the source name and the error detail |
 | Gmail API | Mailbox connected | Read-only access; JobPilot asks for headers and the snippet and classifies them locally (`backend/gmail/sync.py#GmailSyncWorker`) |
 | Gmail in the JobPilot Chrome | Account sign-up needs a code or link | JobPilot reads unread mail in your signed-in mailbox; a mail that it opens becomes read (`backend/applier/harness/mailbox.py#wait_for_verification`) |
 | Google sign-in | Employer site offers it | The account you are signed in with; JobPilot types nothing on Google pages |

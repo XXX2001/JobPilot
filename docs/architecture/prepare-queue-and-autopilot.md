@@ -155,7 +155,7 @@ All of these must hold. If one fails before the click, the form waits for the ow
 | A required notice box is ticked only with `accept_terms`, and only when its words and what stands beside it ask for nothing more | `backend/applier/harness/agent.py#_Run.accept_required_terms`, `backend/applier/harness/unattended.py#required_terms`, `backend/applier/harness/unattended.py#hides_more` |
 | A site account for a picked job is created only with `accept_terms`, by password or by Google | `backend/applier/harness/runner.py#_harness_apply`, `backend/applier/harness/account_flow.py#AccountFlow.prepare` |
 | A sign-up page that asks for more than terms stops the form | `backend/applier/harness/agent.py#_Run.judge_account_page` |
-| A CAPTCHA, a sign-in or a press by the owner is waited for 60 seconds, not longer | `backend/applier/harness/runner.py#UNATTENDED_WAIT_S` |
+| A CAPTCHA, a sign-in or a press by the owner is waited for 60 seconds, not longer. With a [phone link](phone-handover.md) the wait lasts as long as the link | `backend/applier/harness/runner.py#UNATTENDED_WAIT_S`, `backend/applier/harness/agent.py#_Run.owner_wait_s` |
 
 #### 3. After filling
 

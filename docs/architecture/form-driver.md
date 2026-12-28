@@ -142,8 +142,9 @@ A script can send a form from any input. The driver keeps two flags, `clicked_su
 
 ### Hand-overs
 
-- **Sign-in or CAPTCHA** (`backend/applier/harness/agent.py#_Run.handoff`): the owner is notified, and the loop polls every 5 seconds. It goes on when the page changes, or gives up after 600 seconds (60 unattended). On the decision model path a CAPTCHA or block page that `backend/applier/captcha_handler.py#check_and_handle_captcha` detects is waited for there, for at most 300 seconds, and the loop then goes on.
+- **Sign-in or CAPTCHA** (`backend/applier/harness/agent.py#_Run.handoff`, `backend/applier/harness/agent.py#_Run.owner_handoff`): the owner is notified, and the loop polls every 5 seconds. It goes on when the page changes, or gives up after 600 seconds (60 unattended). On the decision model path a CAPTCHA or block page that `backend/applier/captcha_handler.py#check_and_handle_captcha` detects is waited for there, for at most 300 seconds, and the loop then goes on.
 - **Advance button** (`backend/applier/harness/agent.py#_Run.owner_advance`): the owner presses it in the tab, and the loop goes on when the step changes.
+- **From a phone**: when the owner switched it on, each of the two waits above gets a link to a page that shows the tab and passes the owner's input on. The wait then lasts as long as the link and ends with the owner's Done. Owner: [Phone hand-over](phone-handover.md).
 - **Questions**: `ASK_OWNER` does not wait. The question is collected, the rest of the form is filled, and open questions are stored for Settings (`backend/applier/answers.py#save_open`).
 
 ### Review and the send click
@@ -291,6 +292,7 @@ The tests use local Chromium, invented pages and scripted model answers. None co
 ## Related
 
 - [Accounts and mailbox](accounts-and-mailbox.md)
+- [Phone hand-over](phone-handover.md)
 - [Auto, assisted and manual apply](../applying.md)
 - [The JobPilot Chrome](../browser.md)
 - Decisions: [2026-12-27](../decisions-2026-12-27.md), [2026-12-28](../decisions-2026-12-28.md), [sites](../decisions-2026-12-28-sites.md)

@@ -89,5 +89,7 @@ export function errorText(error: unknown): string {
 		} catch { /* Non-JSON errors have no safe detail to show. */ }
 		return generic;
 	}
+	// `fetch` throws a TypeError, worded by the browser, when no answer comes.
+	if (error instanceof TypeError) return 'JobPilot does not answer. Check that it is running, then try again.';
 	return error instanceof Error ? error.message : generic;
 }

@@ -15,7 +15,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { apiFetch } from './api';
+import { apiFetch, resetSession } from './api';
 
 type CapturedCall = {
 	url: string;
@@ -150,6 +150,24 @@ describe('apiFetch — Content-Type handling', () => {
 });
 
 describe('apiFetch session (W07)', () => {
+	it('asks for the session again after the server refused it once', async () => {
+		resetSession();
+		const answers = [503, 200, 200];
+		const asked: string[] = [];
+		const original = globalThis.fetch;
+		globalThis.fetch = vi.fn(async (input: Request | string | URL) => {
+			asked.push(String(input));
+			return new Response('{}', { status: answers.shift() });
+		}) as typeof fetch;
+		try {
+			await expect(apiFetch('/api/x', { method: 'POST' })).rejects.toThrow('503');
+			await expect(apiFetch('/api/x', { method: 'POST' })).resolves.toEqual({});
+		} finally {
+			globalThis.fetch = original;
+			resetSession();
+		}
+		expect(asked).toEqual(['/api/session', '/api/session', '/api/x'].map((p) => expect.stringContaining(p)));
+	});
 	it('establishes the session before a command and retries once on 401', async () => {
 		const seen: string[] = [];
 		let first = true;

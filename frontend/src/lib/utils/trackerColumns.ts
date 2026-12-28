@@ -15,9 +15,13 @@ export function columnFor(status: string): string {
 	return 'to_submit';
 }
 
-/** Rows the user can confirm with "Mark submitted" (POST .../confirm-submitted). */
+/**
+ * Rows for which the user says "Sent" or "Not sent" (UNRESOLVED_STATUSES in backend/applier).
+ * `pending` is one whose outcome could not be recorded; the server refuses it while JobPilot
+ * still works on it.
+ */
 export function needsUserAction(status: string): boolean {
-	return status === 'awaiting_submission' || status === 'needs_verification';
+	return ['awaiting_submission', 'needs_verification', 'pending'].includes(status);
 }
 
 /** Status a card takes when dropped on a column. */

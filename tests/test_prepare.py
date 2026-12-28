@@ -711,13 +711,27 @@ def test_job_without_an_employer_link_answers_409(client):
         assert reply.json() == {
             "detail": f"JobPilot does not open {name}. Paste the employer's application link.",
             "match_ids": [match_id],
+            "needs_link": True,
         }
-    assert client.get("/api/prepare").json() == {"requests": [], "pause": None}
+    assert client.get("/api/prepare").json() == {"requests": [], "pause": None, "enabled": True}
     reply = client.post("/api/prepare", json={
         "match_ids": [linkedin], "links": {str(linkedin): link(7)}})
     assert reply.status_code == 200
     assert [(r["job_match_id"], r["apply_url"]) for r in reply.json()["requests"]] == [
         (linkedin, link(7))]
+    # A twin through the same link can be solved with a link; an application already sent cannot.
+    twin, sent = asyncio.run(seed(link(7), link(8)))
+
+    async def add_sent():
+        async with AsyncSessionLocal() as db:
+            db.add(Application(job_match_id=sent, method="assisted", status="applied"))
+            await db.commit()
+
+    asyncio.run(add_sent())
+    for match_id, needs_link in ((twin, True), (sent, False)):
+        reply = client.post("/api/prepare", json={"match_ids": [match_id]})
+        assert reply.status_code == 409 and reply.json()["match_ids"] == [match_id]
+        assert reply.json()["needs_link"] is needs_link
 
 
 def test_request_shape_and_private_fields(client):
@@ -735,22 +749,34 @@ def test_request_shape_and_private_fields(client):
                 host="site1.example", status="needs_owner", target_id="SECRET-TAB",
                 reason="Sign-in needed on site1.example",
                 new_answers=[{"question": "Remote?", "value": "Yes", "fact_id": "answer_1",
-                              "options": ["Yes", "No"], "new": True}]))
+                              "options": ["Yes", "No"], "new": True},
+                             {"question": "Why us?", "value": "Robots.", "fact_id": None,
+                              "options": [], "new": True},
+                             {"question": "First name", "value": "Mira", "fact_id": "first_name",
+                              "options": [], "new": False}]))
             await db.commit()
 
     asyncio.run(fill())
     body = client.get("/api/prepare").json()
     (item,) = body["requests"]
     assert set(item) == {
-        "id", "job_match_id", "title", "company", "apply_url", "host", "status", "waiting_for",
+        "id", "job_match_id", "job_id", "title", "company", "apply_url", "host", "status", "waiting_for",
         "reason", "model", "steps", "seconds", "requested_at", "started_at", "finished_at",
-        "application_id", "application_status", "questions", "new_answers"}
+        "application_id", "application_status", "questions", "answers"}
     assert item["waiting_for"] == "signin"
     assert item["application_status"] == "awaiting_submission"
     assert [q["question"] for q in item["questions"]] == ["Start date?"]
-    assert item["new_answers"] == [{"question": "Remote?", "value": "Yes", "written": False}]
+    assert item["answers"] == [
+        {"question": "Remote?", "value": "Yes", "new": True, "written": False},
+        {"question": "Why us?", "value": "Robots.", "new": True, "written": True},
+        {"question": "First name", "value": "Mira", "new": False, "written": False},
+    ]
     checked = client.post("/api/prepare/check").json()
-    assert set(checked) == {"requests", "pause", "checked"}
+    assert set(checked) == {"requests", "pause", "enabled", "checked"}
+
+    assert client.post(f"/api/prepare/{item['id']}/close").status_code == 200
+    client.post("/api/prepare/check")
+    assert asyncio.run(rows())[0].new_answers == []  # nothing private stays behind
 
 
 def test_not_sent_route(client):

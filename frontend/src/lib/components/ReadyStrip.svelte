@@ -2,6 +2,9 @@
 	import { onMount } from 'svelte';
 	import { apiFetch } from '$lib/api';
 	import type { BrowserStatus, SetupStatus } from '$lib/types/api';
+	import type { PrepareQueue } from '$lib/types/assist';
+	import { groupRequests } from '$lib/utils/prepare';
+	import { needsUserAction } from '$lib/utils/trackerColumns';
 
 	// "Am I ready to apply?" at a glance: each item is done, or names the one thing to do.
 	type Item = { label: string; ok: boolean; hint: string; href?: string };
@@ -9,13 +12,26 @@
 	let busy = $state(true);
 	let error = $state('');
 	let signedIn = $state(false);
+	let forms = $state('');
 
 	async function load() {
-		const [browser, monitor, setup] = await Promise.all([
+		const [browser, monitor, setup, queue] = await Promise.all([
 			apiFetch<BrowserStatus>('/api/browser/status'),
 			apiFetch<{ enabled: boolean; sources: unknown[] }>('/api/monitor/status'),
-			apiFetch<SetupStatus>('/api/settings/status')
+			apiFetch<SetupStatus>('/api/settings/status'),
+			// Without it only the two chips about forms are missing.
+			apiFetch<PrepareQueue>('/api/prepare').catch(() => null)
 		]);
+		const { ready, questions, signin, failed } = groupRequests(queue?.requests ?? []);
+		// A form that stopped may still have been sent: only the owner can tell.
+		const unclear = failed.filter((row) => needsUserAction(row.application_status ?? ''));
+		const toFinish = questions.length + signin.length + unclear.length;
+		forms = [
+			ready.length ? `${ready.length} ready to send` : '',
+			toFinish ? `${toFinish} to finish` : ''
+		]
+			.filter(Boolean)
+			.join(', ');
 		// LinkedIn is listed by the server only when the owner switched it on.
 		const linkedin = 'linkedin' in browser.logged_in;
 		signedIn =
@@ -53,6 +69,16 @@
 				hint: 'Log in to Claude Code or Codex',
 				href: '/settings'
 			},
+			...(queue
+				? [
+						{
+							label: 'Form model',
+							ok: queue.enabled !== false,
+							hint: 'Choose a form model',
+							href: '/settings?tab=form-model'
+						}
+					]
+				: []),
 			{ label: 'CV', ok: setup.base_cv_uploaded, hint: 'Upload your CV', href: '/cv' }
 		];
 	}
@@ -79,6 +105,14 @@
 	<p role="status" class="text-muted-foreground mb-6 text-xs">Checking…</p>
 {:else if items.length || error}
 	<div class="mb-6 flex flex-wrap gap-2" aria-label="Setup status">
+		{#if forms}
+			<a
+				href="/queue"
+				class="border-primary/50 bg-primary/10 text-primary hover:bg-primary/20 rounded-full border px-3 py-1 text-xs font-medium"
+			>
+				Forms: {forms} →
+			</a>
+		{/if}
 		{#each items as item}
 			{#if item.ok}
 				<span

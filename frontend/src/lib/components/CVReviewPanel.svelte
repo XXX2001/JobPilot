@@ -16,6 +16,7 @@
 	import { onMount, onDestroy } from 'svelte';
 	import type { QueueMatch, DiffEntry } from '$lib/types/api';
 	import { applyRequestBody, type ReviewedDocuments } from '$lib/utils/documentSelection';
+	import { errorText } from '$lib/utils/formModel';
 	import { describeApplyResult, type ApplyResultLike } from '$lib/utils/applyOutcome';
 
 	type ApplyMode = 'auto' | 'manual' | 'skip';
@@ -179,8 +180,8 @@
 				});
 				const outcome = describeApplyResult(res);
 				results.push({ matchId: match.id, ok: outcome.ok, msg: `${match.job.title} — ${outcome.text}` });
-			} catch (e: any) {
-				results.push({ matchId: match.id, ok: false, msg: e.message ?? 'Failed' });
+			} catch (e) {
+				results.push({ matchId: match.id, ok: false, msg: `${match.job.title} — ${errorText(e)}` });
 			}
 		}
 

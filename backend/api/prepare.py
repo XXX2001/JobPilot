@@ -37,15 +37,17 @@ class QuestionOut(BaseModel):
     kind: Literal["fact", "consent", "sensitive"]
 
 
-class NewAnswerOut(BaseModel):
+class AnswerOut(BaseModel):
     question: str
     value: str
+    new: bool  # not approved by the owner for these words yet
     written: bool  # a text by the model, not one of the owner's facts
 
 
 class RequestOut(BaseModel):
     id: int
     job_match_id: int
+    job_id: int  # one job can have several matches
     title: str
     company: str
     apply_url: str
@@ -63,7 +65,7 @@ class RequestOut(BaseModel):
     application_id: int | None
     application_status: str | None
     questions: list[QuestionOut]
-    new_answers: list[NewAnswerOut]
+    answers: list[AnswerOut]
 
 
 class PauseOut(BaseModel):
@@ -77,6 +79,7 @@ class PauseOut(BaseModel):
 class QueueOut(BaseModel):
     requests: list[RequestOut]
     pause: PauseOut | None  # why no queued form starts now
+    enabled: bool  # a form model is chosen; without one nothing can be prepared
 
 
 class CheckedOut(BaseModel):
@@ -90,7 +93,7 @@ class CheckOut(QueueOut):
 
 async def _output(db, *conditions) -> list[RequestOut]:
     rows = (await db.execute(
-        select(PrepareRequest, Job.title, Job.company, Application.status)
+        select(PrepareRequest, Job.id, Job.title, Job.company, Application.status)
         .join(JobMatch, JobMatch.id == PrepareRequest.job_match_id)
         .join(Job, Job.id == JobMatch.job_id)
         .outerjoin(Application, Application.id == PrepareRequest.application_id)
@@ -117,32 +120,37 @@ async def _output(db, *conditions) -> list[RequestOut]:
                 "id", "job_match_id", "apply_url", "host", "status", "reason", "model", "steps",
                 "seconds", "requested_at", "started_at", "finished_at", "application_id",
             )},
+            job_id=job_id,
             title=title,
             company=company,
             application_status=application_status,
             waiting_for=prepare.waiting_for(row),
             questions=[] if row.status in ("queued", "closed")
             else questions.get(row.job_match_id, []),
-            new_answers=[
-                NewAnswerOut(
+            answers=[
+                AnswerOut(
                     question=str(answer.get("question") or ""),
                     value=str(answer.get("value") or ""),
+                    new=bool(answer.get("new", True)),
                     written=answer.get("fact_id") is None,
                 )
                 for answer in row.new_answers or []
             ],
         )
-        for row, title, company, application_status in rows
+        for row, job_id, title, company, application_status in rows
     ]
 
 
 async def _queue(db) -> dict:
+    from backend.applier.harness.form_config import form_driver_enabled
+
     pause = await prepare.pause_now(db)
     return {
         "requests": await _output(db, PrepareRequest.status != "closed"),
         "pause": pause and PauseOut(
             reason=pause.reason, message=pause.message, until=pause.until  # type: ignore[arg-type]
         ),
+        "enabled": await form_driver_enabled(),
     }
 
 
@@ -156,7 +164,10 @@ async def add_requests(body: PrepareInput, db: DBSession):
     try:
         await prepare.enqueue(db, body.match_ids, body.links)
     except prepare.Refused as exc:
-        return JSONResponse({"detail": str(exc), "match_ids": exc.match_ids}, status_code=409)
+        return JSONResponse(
+            {"detail": str(exc), "match_ids": exc.match_ids, "needs_link": exc.needs_link},
+            status_code=409,
+        )
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from None
     except ValueError:

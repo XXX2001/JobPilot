@@ -6,6 +6,7 @@
 	import type { Application, ApplicationEvent } from '$lib/types/api';
 	import FloatingEmoji from '$lib/components/FloatingEmoji.svelte';
 	import EasterEggToast from '$lib/components/EasterEggToast.svelte';
+	import { errorText } from '$lib/utils/formModel';
 	import { getEmptyState, getRejectionMilestone } from '$lib/utils/easterEggs';
 
 	let applications = $state<Application[]>([]);
@@ -17,34 +18,43 @@
 	const appEmptyMessage = $derived(applications.length === 0 ? getEmptyState('applications') : '');
 	let milestoneToast = $state<{ message: string; emoji: string; isSpecial: boolean } | null>(null);
 
+	/** Every application: an old one can still wait for "Sent" or "Not sent". */
+	async function loadAll(): Promise<Application[]> {
+		const all = new Map<number, Application>();
+		for (let skip = 0; ; skip += 200) {
+			const page = await apiFetch<{ applications: Application[]; total: number }>(
+				`/api/applications?limit=200&skip=${skip}`
+			);
+			for (const application of page.applications ?? []) all.set(application.id, application);
+			if (!page.applications?.length || skip + 200 >= page.total) return [...all.values()];
+		}
+	}
+
 	async function load() {
 		loading = true;
 		error = '';
 		try {
 			const [allData, fuData] = await Promise.all([
-				apiFetch<{ applications: Application[]; total: number }>('/api/applications'),
+				loadAll(),
 				apiFetch<{ applications: Application[]; total: number }>(
 					'/api/applications?needs_follow_up=true'
 				)
 			]);
-			applications = allData.applications ?? [];
+			applications = allData;
 			followUpApplications = fuData.applications ?? [];
-		} catch (e: any) {
-			error = e.message ?? 'Failed to load applications';
+		} catch (e) {
+			error = errorText(e);
 		} finally {
 			loading = false;
 		}
 	}
 
-	async function handleConfirm(e: CustomEvent<{ id: number }>) {
-		try {
-			const updated = await apiFetch<Application>(`/api/applications/${e.detail.id}/confirm-submitted`, {
-				method: 'POST'
-			});
-			applications = applications.map((a) => (a.id === updated.id ? { ...a, ...updated } : a));
-		} catch (err: any) {
-			error = err.message ?? 'Failed to confirm submission';
-		}
+	/** The owner said "Sent" or "Not sent". */
+	function handleResolved(e: CustomEvent<{ application: Application }>) {
+		const updated = e.detail.application;
+		const merge = (a: Application) => (a.id === updated.id ? { ...a, ...updated } : a);
+		applications = applications.map(merge);
+		followUpApplications = followUpApplications.map(merge);
 	}
 
 	async function handleUpdate(e: CustomEvent<{ id: number; status: string }>) {
@@ -66,8 +76,8 @@
 					milestoneToast = milestone;
 				}
 			}
-		} catch (err: any) {
-			error = err.message ?? 'Failed to update status';
+		} catch (err) {
+			error = errorText(err);
 			load(); // revert by reloading
 		}
 	}
@@ -100,8 +110,8 @@
 			if (event_type === 'follow_up') {
 				load();
 			}
-		} catch (err: any) {
-			error = err.message ?? 'Failed to add event';
+		} catch (err) {
+			error = errorText(err);
 		}
 	}
 
@@ -204,7 +214,7 @@
 				{applications}
 				on:update={handleUpdate}
 				on:addEvent={handleAddEvent}
-				on:confirm={handleConfirm}
+				on:resolved={handleResolved}
 			/>
 		</div>
 	{/if}
@@ -230,7 +240,7 @@
 				applications={followUpApplications}
 				on:update={handleUpdate}
 				on:addEvent={handleAddEvent}
-				on:confirm={handleConfirm}
+				on:resolved={handleResolved}
 			/>
 		</div>
 	{/if}

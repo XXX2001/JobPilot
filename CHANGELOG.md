@@ -4,10 +4,40 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## Queue screens — 2026-12-28
+
+Open JobPilot, tick the jobs worth applying to, press Prepare, and come back to filled forms.
+
+- **The queue shows the judgement first.** "Apply first", "Worth a look" and "Probably not", in the
+  same order as Today, each job with the reason, a quotation and what is missing. Jobs JobPilot
+  would skip stay in view until you have marked 15 good matches and it skipped none of them. Press
+  Yes or No at "Good match?" to correct it; Today follows your answer too. Skip, and an answer that
+  moves a job, can be undone. A job found by two searches is one row. Closed postings and jobs you
+  refused are behind a link.
+- **Prepare takes the ticked jobs.** A LinkedIn or Indeed job asks for the employer's link when you
+  tick it. A job that cannot be prepared says why, and one press prepares the others.
+- **"Waiting for you" lists what each form needs:** the questions it left open, the new answers to
+  check, a sign-in or a CAPTCHA. The known answers are folded. An answer you save there is stored
+  for the next forms. Consent and sensitive questions are named, to be answered in the tab only.
+- **"Sent" and "Not sent" are always your click,** in the queue and in the tracker, also for old
+  applications. When you come back to JobPilot it reads the waiting tabs once and marks an
+  application as sent only when the site confirms it. After "Not sent", or when a form stopped, one
+  press prepares the job again, with the same link or another one.
+- **The filled answers of a form are deleted** soon after it leaves the list.
+- **The queue says why it waits,** with the time of the next form on your clock.
+- New keys on the queue: `x` ticks the focused job, `p` prepares the ticked ones. "Review & Apply"
+  takes the ticked jobs, or all of them when none is ticked.
+- The menu becomes a row of icons on a phone. The tracker loads every application, not the last 50.
+- A new match on Today goes to "Apply first", where a reload shows it, and not by its score alone.
+- Errors in the queue and the tracker are sentences, no longer raw data.
+- A JobPilot Chrome that crashed no longer keeps a new one from starting until JobPilot restarts.
+- The form model screen says that your stored CV, with your contact details, is sent when a form asks
+  an open question.
+
 ## Prepare queue (backend) — 2026-12-28
 
 Pick several jobs and JobPilot fills their forms one after the other, in its own Chrome. Each filled
-form stays open for you to check and send. The screens for it come next.
+form stays open for you to check and send.
 
 - **You always press Send.** Nothing starts for a job you did not pick, and never two forms at once.
 - **At most three filled forms wait for you.** Between two forms JobPilot waits 8 to 12 minutes on

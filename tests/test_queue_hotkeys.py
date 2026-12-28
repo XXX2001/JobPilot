@@ -58,11 +58,13 @@ async def browser(frontend_url):
 async def queue(browser, frontend_url):
     page = await browser.new_page(viewport={"width": 1280, "height": 900})
     state = SimpleNamespace(
-        page=page, url=frontend_url, writes=[], release_review=asyncio.Event()
+        page=page, url=frontend_url, writes=[], release_review=asyncio.Event(),
+        forms={}, refuse=None,
     )
     matches = [
         {
             "id": job_id,
+            "job_id": job_id,
             "score": 90,
             "job": {
                 "id": job_id,
@@ -87,8 +89,15 @@ async def queue(browser, frontend_url):
             return
         if request.method != "GET":
             state.writes.append((request.method, path, request.post_data_json))
+        if path == "/api/prepare" and request.method == "POST" and state.refuse:
+            await route.fulfill(status=409, json=state.refuse)
+            return
         if path == "/api/queue":
             payload = {"matches": matches, "total": len(matches)}
+        elif path == "/api/prepare":
+            payload = state.forms
+        elif path == "/api/browser/signed-in-sites":
+            payload = {"linkedin": False, "indeed": False}
         elif path == "/api/settings/status":
             payload = {"auto_submit_enabled": True}
         elif path == "/api/queue/status":
@@ -107,6 +116,7 @@ async def queue(browser, frontend_url):
             payload = {}
         await route.fulfill(json=payload)
 
+    state.matches = matches
     await page.route("**/*", route_request)
     await page.route_web_socket("**/*", lambda ws: None)
     try:
@@ -234,3 +244,87 @@ async def test_confirmation_blocks_keys_and_help_escape(queue, review):
     method, path, body = queue.writes[0]
     assert (method, path) == ("POST", "/api/applications/101/review-decision")
     assert body["decision"] == "cancel"
+
+
+ON = {"requests": [], "pause": None, "enabled": True}
+
+
+async def test_tick_and_prepare_by_keyboard(queue):
+    queue.forms = ON
+    await open_queue(queue)
+    page = queue.page
+    await page.keyboard.press("p")  # Nothing is ticked: nothing happens.
+    await settle_keys(page)
+    assert queue.writes == []
+    for key in "jxjxkx":  # tick 101, tick 102, untick 101
+        await page.keyboard.press(key)
+    await expect(page.get_by_role("button", name="Prepare (1)")).to_be_visible()
+    # Review & Apply takes the ticked jobs.
+    await expect(page.get_by_role("button", name="Review & Apply (1) →")).to_be_visible()
+    await page.keyboard.press("p")
+    await expect(page.get_by_role("button", name="Prepare (1)")).to_have_count(0)
+    assert queue.writes == [("POST", "/api/prepare", {"match_ids": [102], "links": {}})]
+
+
+async def test_linkedin_job_asks_for_the_link_before_prepare(queue):
+    queue.forms = ON
+    queue.matches[0]["job"]["url"] = "https://www.linkedin.com/jobs/view/1"
+    await open_queue(queue)
+    page = queue.page
+    await page.get_by_role("checkbox", name="Pick Example role 101").check()
+    field = page.get_by_label("Employer's application link")
+    await expect(field).to_be_visible()
+    await page.get_by_role("button", name="Prepare (1)").click()
+    await expect(field).to_be_focused()
+    assert queue.writes == []
+    await field.fill("https://careers.example.invalid/1")
+    queue.refuse = {"detail": "Another picked job has the same application link.",
+                    "match_ids": [101], "needs_link": True}
+    await page.get_by_role("button", name="Prepare (1)").click()
+    # A refusal is shown at its job, as text, and the tick stays.
+    await expect(page.locator("#job-101")).to_contain_text("has the same application link.")
+    await expect(page.get_by_text("API error")).to_have_count(0)
+    queue.refuse = None
+    await page.get_by_role("button", name="Prepare (1)").click()
+    await expect(page.get_by_role("button", name="Prepare (1)")).to_have_count(0)
+    assert queue.writes[-1][2] == {
+        "match_ids": [101], "links": {"101": "https://careers.example.invalid/1"}}
+
+
+async def test_enter_in_an_answer_saves_only_the_answer(queue):
+    question = {"id": 7, "question": "Notice period?", "options": [], "kind": "fact"}
+    private = {"id": 8, "question": "I accept the terms", "options": [], "kind": "consent"}
+    queue.forms = {**ON, "requests": [{
+        "id": 1, "job_match_id": 900, "title": "Invented form", "company": "Example",
+        "apply_url": "https://example.invalid/apply", "host": "example.invalid",
+        "status": "needs_owner", "waiting_for": None, "reason": None, "model": None, "steps": 1,
+        "seconds": 1, "requested_at": "2026-12-28T08:00:00", "started_at": None,
+        "finished_at": None, "application_id": 3, "application_status": "awaiting_submission",
+        "questions": [question, private], "answers": [],
+    }]}
+    await open_queue(queue)
+    page = queue.page
+    await expect(page.get_by_text("I accept the terms")).to_be_visible()
+    await expect(page.get_by_label("I accept the terms")).to_have_count(0)
+    await page.get_by_label("Notice period?", exact=True).fill("sax")
+    await page.keyboard.press("Enter")
+    await expect(page.get_by_text("This form does not get what you save here")).to_be_visible()
+    await settle_keys(page)
+    await expect(page.get_by_text("Reviewing 1 of")).to_have_count(0)
+    # No class goes with it unless the owner chose one.
+    assert [write for write in queue.writes if write[1].startswith("/api/answers")] == [
+        ("POST", "/api/answers/open/7", {"value": "sax", "remember": True})]
+
+
+async def test_without_a_form_model_the_page_says_so_and_stays_useful(queue):
+    queue.forms = {**ON, "enabled": False}
+    await open_queue(queue)
+    page = queue.page
+    await expect(page.get_by_role("link", name="Choose one in Settings")).to_have_attribute(
+        "href", "/settings?tab=form-model")
+    for key in "jxp":
+        await page.keyboard.press(key)
+    await settle_keys(page)
+    assert queue.writes == []
+    await page.keyboard.press("Enter")
+    await expect(page.get_by_text("Reviewing 1 of 1")).to_be_visible()

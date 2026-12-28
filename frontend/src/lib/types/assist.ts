@@ -107,3 +107,57 @@ export interface ShortlistReport {
 	wanted_labelled: number;
 	skips_may_hide: boolean;
 }
+
+export interface PrepareQuestion {
+	id: number;
+	question: string;
+	options: string[];
+	kind: 'fact' | 'consent' | 'sensitive';
+}
+export interface PrepareAnswer {
+	question: string;
+	value: string;
+	/** Not approved by the owner for these words yet. */
+	new: boolean;
+	/** A text by the model, not one of the owner's facts. */
+	written: boolean;
+}
+export interface PrepareRequest {
+	id: number;
+	job_match_id: number;
+	/** One job can have several matches. */
+	job_id: number;
+	title: string;
+	company: string;
+	apply_url: string;
+	host: string;
+	status: 'queued' | 'filling' | 'ready' | 'needs_owner' | 'failed' | 'closed';
+	waiting_for: 'signin' | 'captcha' | null;
+	reason: string | null;
+	model: string | null;
+	steps: number;
+	seconds: number;
+	requested_at: string;
+	started_at: string | null;
+	finished_at: string | null;
+	application_id: number | null;
+	application_status: string | null;
+	questions: PrepareQuestion[];
+	answers: PrepareAnswer[];
+}
+export interface PreparePause {
+	reason: 'filling' | 'tabs' | 'daily_limit' | 'pace' | 'site_blocked' | 'form_model' | 'chrome';
+	message: string;
+	/** Naive UTC: read it with `localTime`. */
+	until: string | null;
+}
+export interface PrepareQueue {
+	requests: PrepareRequest[];
+	pause: PreparePause | null;
+	enabled: boolean;
+}
+export interface PrepareCheck extends PrepareQueue {
+	checked: { id: number; outcome: 'confirmed' | 'open' | 'closed' | 'unreadable' }[];
+}
+/** `/api/browser/signed-in-sites`: which sites JobPilot may open in the owner's session. */
+export type SignedInSites = Partial<Record<'linkedin' | 'indeed', boolean>>;

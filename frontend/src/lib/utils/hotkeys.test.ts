@@ -55,6 +55,24 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
+describe('focused controls', () => {
+	it('leaves a key alone that the control has used', () => {
+		const enter = bind('Enter');
+		press('Enter', { defaultPrevented: true });
+		expect(enter).not.toHaveBeenCalled();
+	});
+
+	it('works after a tick, but keeps Enter and Space for the checkbox', () => {
+		const prepare = bind('p');
+		const enter = bind('Enter');
+		focused = Object.assign(new InputStub(), { type: 'checkbox' });
+		press('p');
+		press('Enter');
+		expect(prepare).toHaveBeenCalledOnce();
+		expect(enter).not.toHaveBeenCalled();
+	});
+});
+
 describe('route dispatch', () => {
 	it('uses the current route, supports global bindings and deregisters', () => {
 		const home = bind('j', '/');

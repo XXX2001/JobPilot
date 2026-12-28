@@ -11,7 +11,9 @@ let session: Promise<void> | null = null;
 export function ensureSession(): Promise<void> {
 	session ??= fetch(BASE + '/api/session', { credentials: 'include' }).then(
 		(r) => {
-			if (!r.ok) throw new Error(`session ${r.status}`);
+			if (r.ok) return;
+			session = null;
+			throw new ApiError(r.status, '');
 		},
 		(e) => {
 			session = null;

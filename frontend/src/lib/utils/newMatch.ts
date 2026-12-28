@@ -6,26 +6,17 @@
 import type { MatchBrief, NewMatchesSection } from '$lib/types/today';
 import type { NewMatchMsg } from '$lib/types/ws';
 
-type Bucket = 'high_confidence' | 'worth_reviewing' | 'skipped';
-
-/** Same thresholds as `GET /api/today` (backend/api/today.py). */
-function bucketFor(score: number): Bucket {
-	if (score >= 80) return 'high_confidence';
-	if (score >= 60) return 'worth_reviewing';
-	return 'skipped';
-}
-
 /**
- * Return the section with the match prepended to its score bucket. A match
- * already listed (the page loaded it, or the frame was replayed) changes nothing.
+ * Return the section with the match where `GET /api/today` lists it. The server sends a frame
+ * only for a job the shortlist judged "apply" (backend/monitor/shortlist.py), and that
+ * judgement wins over the score: the match goes to the first group, in the order of the scores.
  */
-export function prependNewMatch(
+export function addNewMatch(
 	section: NewMatchesSection,
 	msg: NewMatchMsg,
 	now: Date = new Date()
 ): NewMatchesSection {
-	const listed = [...section.high_confidence, ...section.worth_reviewing, ...section.skipped];
-	if (listed.some((m) => m.id === msg.match_id)) return section;
+	if (section.high_confidence.some((m) => m.id === msg.match_id)) return section;
 
 	const brief: MatchBrief = {
 		id: msg.match_id,
@@ -36,6 +27,17 @@ export function prependNewMatch(
 		job_title: msg.title,
 		company: msg.company
 	};
-	const bucket = bucketFor(msg.score);
-	return { ...section, [bucket]: [brief, ...section[bucket]], total: section.total + 1 };
+	// The page may list it in another group, from before the shortlist read the posting.
+	const others = (rows: MatchBrief[]) =>
+		rows.some((m) => m.id === msg.match_id) ? rows.filter((m) => m.id !== msg.match_id) : rows;
+	const worth_reviewing = others(section.worth_reviewing);
+	const skipped = others(section.skipped);
+	const known = worth_reviewing !== section.worth_reviewing || skipped !== section.skipped;
+	return {
+		...section,
+		high_confidence: [brief, ...section.high_confidence].sort((a, b) => b.score - a.score),
+		worth_reviewing,
+		skipped,
+		total: section.total + (known ? 0 : 1)
+	};
 }

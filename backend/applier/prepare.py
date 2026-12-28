@@ -87,10 +87,12 @@ class Refused(Exception):
     """The owner's request cannot be done now; the message is for the owner."""
 
     def __init__(
-        self, message: str, match_ids: list[int] | None = None, *, can_confirm: bool = False
+        self, message: str, match_ids: list[int] | None = None, *, can_confirm: bool = False,
+        needs_link: bool = False,
     ):
         super().__init__(message)
         self.match_ids = match_ids or []
+        self.needs_link = needs_link  # another application link would solve it
         self.can_confirm = can_confirm  # the owner may insist after a look at the tab
 
 
@@ -154,13 +156,10 @@ async def blocking_application(db, match_id: int, apply_url: str = "") -> Applic
 def blocked_message(application: Application) -> str:
     if application.status in UNRESOLVED_STATUSES:
         return (
-            f"Application {application.id} for this job is {application.status!r}. Check it on the "
-            "job site and say in JobPilot whether it was sent before applying again."
+            "An earlier application to this job is still open. Look on the job site, then say in "
+            "JobPilot whether it was sent before applying again."
         )
-    return (
-        f"Application {application.id} to this job, or through the same link, was already sent "
-        f"({application.status!r})."
-    )
+    return "An application to this job, or through the same link, was already sent."
 
 
 # ── Pace ──────────────────────────────────────────────────────────────────────
@@ -274,6 +273,12 @@ async def _settle(db) -> None:
         ))
         .values(status="closed")
     )
+    # No screen shows the answers of a closed request again, and they can be private.
+    await db.execute(
+        update(PrepareRequest)
+        .where(PrepareRequest.status == "closed", PrepareRequest.new_answers != [])
+        .values(new_answers=[])
+    )
 
 
 async def plan_next(db, now: datetime) -> tuple[PrepareRequest | None, Pause | None]:
@@ -333,7 +338,7 @@ async def _enqueue(db, match_ids, links):
         .where(PrepareRequest.status.in_(ACTIVE))
     )
     active = [(row, job_id) for row, job_id in active_rows]
-    result, refused = [], {}
+    result, refused, without_link = [], {}, set()
     for match_id in match_ids:
         found = (await db.execute(
             select(JobMatch, Job).join(Job, Job.id == JobMatch.job_id)
@@ -353,10 +358,13 @@ async def _enqueue(db, match_ids, links):
             continue
         if not url:
             refused.setdefault(NO_LINK, []).append(match_id)
+            without_link.add(match_id)
         elif not may_automate(url):
             refused.setdefault(owner_message(url), []).append(match_id)
+            without_link.add(match_id)
         elif any(posting_key(row.apply_url) == posting_key(url) for row, _ in active):
             refused.setdefault(SAME_LINK, []).append(match_id)
+            without_link.add(match_id)
         elif (application := await blocking_application(db, match_id, url)) is not None:
             refused.setdefault(blocked_message(application), []).append(match_id)
         else:
@@ -367,7 +375,7 @@ async def _enqueue(db, match_ids, links):
             result.append(row)
     if refused:
         message, ids = next(iter(refused.items()))
-        raise Refused(message, ids)
+        raise Refused(message, ids, needs_link=ids[0] in without_link)
     await db.commit()
     return result
 

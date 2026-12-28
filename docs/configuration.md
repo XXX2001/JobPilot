@@ -206,7 +206,9 @@ Model names are configured via `LLM_MODEL` for API generation, `LLM_CLI_MODEL` f
 | `MONITOR_ENABLED` | `MONITOR_ENABLED` | `false` | Schedules the monitor tick. Off: nothing polls |
 | `MONITOR_TICK_SECONDS` | `MONITOR_TICK_SECONDS` | `30` | Seconds between ticks; each tick polls the sources that are due |
 | `MONITOR_MAX_CONCURRENCY` | `MONITOR_MAX_CONCURRENCY` | `8` | Sources polled at the same time within a tick |
-| `APPLY_MIN_GAP_SECONDS` | `90` | Minimum pause between two automatic applications on the same site; the real pause is 1 to 2.5 times this. `0` disables it |
+| `SAME_HOST_GAP_SECONDS` | `SAME_HOST_GAP_SECONDS` | `480,720` | Shortest and longest pause between two forms on the same site, in seconds; the real one is drawn between them. Also after a restart |
+| `OTHER_HOST_GAP_SECONDS` | `OTHER_HOST_GAP_SECONDS` | `90` | Pause between two forms on different sites |
+| `WAITING_TABS_MAX` | `WAITING_TABS_MAX` | `3` | Filled forms that may wait for you. The next one starts after you sent one, or said that you do not send it |
 | `APPLY_TIER2_MAX_STEPS` | `25` | Step cap for one run of the browser agent; past it the run stops without submitting |
 | `APPLY_TIER2_TIMEOUT_SECONDS` | `300` | Time cap for one run of the browser agent |
 | `NTFY_URL` | `NTFY_URL` | empty | ntfy topic URL (`https://ntfy.sh/<topic>` or a self-hosted server) for new-match and source-disabled notifications. Empty: no outbound notification; new matches still reach the web app over the WebSocket. The topic name is the only protection: anyone who knows it can read the pushes |

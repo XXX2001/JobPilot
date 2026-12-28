@@ -88,6 +88,7 @@ class AssistedApplyStrategy:
         cv_pdf: Path | None = None,
         letter_pdf: Path | None = None,
         on_browser: Callable[[Any], None] | None = None,
+        request_id: int | None = None,
         linkedin_url: str = "",
         job_id: int | None = None,
         cancel_event=None,
@@ -121,6 +122,7 @@ class AssistedApplyStrategy:
                 cancel_event=cancel_event,
                 on_review=self._on_review, on_get_patches=self._on_get_patches,
                 on_browser=on_browser,
+                request_id=request_id,
             )
             if result is not None:
                 return result

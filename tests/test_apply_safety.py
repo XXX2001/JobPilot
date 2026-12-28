@@ -255,8 +255,7 @@ async def test_same_job_through_two_match_ids_is_applied_once():
 
     assert calls == [first]
     assert duplicate.status == "cancelled" and "in progress" in duplicate.message
-    (released,) = await _applications(second)
-    assert released.status == "cancelled" and released.quota_reserved_at is None
+    assert await _applications(second) == []  # refused before it took a slot
     assert engine._in_flight_jobs == set()  # the job can be applied to again later
 
 
@@ -503,7 +502,8 @@ async def test_concurrent_applies_do_not_share_a_browser_handle(monkeypatch):
         auto, "build_browser", lambda _kw, _state, *, apply_url: browsers[apply_url]
     )
     monkeypatch.setattr(settings, "APPLY_TIER1_ENABLED", False)
-    engine = ApplicationEngine(daily_limit=10)
+    engine, other = ApplicationEngine(daily_limit=10), ApplicationEngine(daily_limit=10)
+    other._auto = engine._auto  # one engine fills one form at a time; the strategy is shared
 
     def db():
         session = AsyncMock()
@@ -512,7 +512,7 @@ async def test_concurrent_applies_do_not_share_a_browser_handle(monkeypatch):
         return session
 
     async def run(match_id, url):
-        return await engine.apply(
+        return await (engine if match_id == 1 else other).apply(
             job_match_id=match_id, mode=ApplyMode.AUTO, db=db(), apply_url=url
         )
 
@@ -558,20 +558,24 @@ async def test_tier1_prompt_falls_back_to_markdown_without_an_inventory(probe):
     assert "Email" in await PlaywrightFormFiller(llm_client=MagicMock())._form_content(page)
 
 
-async def test_automatic_applications_on_one_site_are_spaced(monkeypatch):
-    from backend.applier.engine import ApplicationEngine
-    from backend.config import settings
+async def test_forms_are_spaced_from_the_database():
+    """A new engine, as after a restart, still knows when the last form ended."""
+    from datetime import timedelta
 
-    slept: list[float] = []
+    from backend.applier.prepare import Refused
+    from backend.models import PrepareRequest
 
-    async def sleep(seconds: float) -> None:
-        slept.append(seconds)
-
-    monkeypatch.setattr(settings, "APPLY_MIN_GAP_SECONDS", 90.0)
-    monkeypatch.setattr("backend.applier.engine.asyncio.sleep", sleep)
+    (match_id,) = await _seed_job()
     engine = ApplicationEngine()
-    await engine._pace("https://jobs.example.com/a")  # first one starts at once
-    await engine._pace("https://other.example.org/b")  # another site is independent
-    assert slept == []
-    await engine._pace("https://jobs.example.com/c")
-    assert len(slept) == 1 and 85 <= slept[0] <= 225
+    await engine._pace("https://jobs.example.com/a")  # the first one starts at once
+    async with AsyncSessionLocal() as db:
+        ended = naive_utc_now() - timedelta(seconds=100)
+        db.add(PrepareRequest(
+            job_match_id=match_id, apply_url="https://jobs.example.com/a",
+            host="jobs.example.com", status="closed", started_at=ended, finished_at=ended,
+        ))
+        await db.commit()
+    engine = ApplicationEngine()
+    await engine._pace("https://other.example.org/b")  # another site: 90 s are over
+    with pytest.raises(Refused, match="next form on this site can start at"):
+        await engine._pace("https://jobs.example.com/c")

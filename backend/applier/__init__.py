@@ -90,6 +90,18 @@ POSSIBLY_SUBMITTED_STATUSES: frozenset[str] = SUCCESS_STATUSES | {
     STATUS_REJECTED,
 }
 
+#: The owner has not said yet whether these were sent. ``pending`` outside a running attempt
+#: is a tracker entry, or a result that could not be recorded.
+UNRESOLVED_STATUSES: frozenset[str] = frozenset({
+    STATUS_PENDING,
+    STATUS_AWAITING_SUBMISSION,
+    STATUS_NEEDS_VERIFICATION,
+})
+
+#: While a job has an application in one of these, no second attempt may start: the first was
+#: sent, or a filled form of it can still be sent. The daily limit does not use this set.
+BLOCKS_NEW_ATTEMPT: frozenset[str] = POSSIBLY_SUBMITTED_STATUSES | UNRESOLVED_STATUSES
+
 #: Strategy-outcome strings that mean the engine should mark the row as
 #: a successful application when persisting (i.e. set ``applied_at`` and
 #: flip ``JobMatch.status`` to ``"applied"``).
@@ -176,6 +188,8 @@ __all__ = [
     "STATUS_OFFER",
     "STATUS_REJECTED",
     "POSSIBLY_SUBMITTED_STATUSES",
+    "UNRESOLVED_STATUSES",
+    "BLOCKS_NEW_ATTEMPT",
     "normalize_result_status",
     "warn_if_legacy_status",
 ]

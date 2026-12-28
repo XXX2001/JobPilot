@@ -21,6 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.applier import (
     ApplicationRecordError,
+    POSSIBLY_SUBMITTED_STATUSES,
+    STATUS_NEEDS_VERIFICATION,
     RESULT_AWAITING_USER,
     RESULT_CANCELLED,
     RESULT_NEEDS_VERIFICATION,
@@ -30,6 +32,7 @@ from backend.applier import (
 from backend.utils.time import utc_now
 
 logger = logging.getLogger(__name__)
+_SAID_SENT = POSSIBLY_SUBMITTED_STATUSES - {STATUS_NEEDS_VERIFICATION}
 
 
 class ApplicationRecorder:
@@ -99,6 +102,13 @@ class ApplicationRecorder:
                         "reserved daily-limit placeholder vanished before record "
                         "(concurrent DB modification?)"
                     )
+                if app.status in _SAID_SENT:
+                    # The owner said "sent" in the tracker while the form was being filled.
+                    db.add(ApplicationEvent(
+                        application_id=app.id, event_type=result_status, details=result_message
+                    ))
+                    await db.commit()
+                    return
                 app.method = result_method
                 app.status = persisted_status
                 app.applied_at = applied_at_value
@@ -181,7 +191,7 @@ class ApplicationRecorder:
 
             stmt = select(Application).where(Application.id == reserved_app_id)
             app = (await db.execute(stmt)).scalar_one_or_none()
-            if app is not None:
+            if app is not None and app.status not in _SAID_SENT:
                 app.status = RESULT_CANCELLED
                 app.applied_at = None
                 app.quota_reserved_at = None
@@ -192,6 +202,48 @@ class ApplicationRecorder:
             )
             await db.rollback()
             raise
+
+
+async def mark_submitted(
+    db: AsyncSession, application_id: int, *, source: str, evidence: str | None = None
+) -> bool:
+    """Turn an application that waits for its outcome into ``applied``. The caller commits.
+
+    *source* is ``destination`` (the page confirmed it) or ``user`` (the owner said so).
+    False when the application was resolved in the meantime.
+    """
+    from sqlalchemy import select, update
+
+    from backend.applier import STATUS_APPLIED, UNRESOLVED_STATUSES
+    from backend.models.application import Application, ApplicationEvent
+    from backend.models.assist import PrepareRequest
+    from backend.models.job import JobMatch
+
+    values = {"status": STATUS_APPLIED, "applied_at": utc_now(), "confirmation_source": source}
+    if evidence:
+        values["confirmation_evidence"] = evidence
+    changed = await db.execute(
+        update(Application)
+        .where(Application.id == application_id, Application.status.in_(UNRESOLVED_STATUSES))
+        .values(**values)
+    )
+    if not changed.rowcount:  # type: ignore[attr-defined]
+        return False
+    db.add(ApplicationEvent(
+        application_id=application_id, event_type="applied",
+        details=evidence or "Confirmed submitted by the user",
+    ))
+    await db.execute(
+        update(JobMatch)
+        .where(JobMatch.id == select(Application.job_match_id)
+               .where(Application.id == application_id).scalar_subquery())
+        .values(status="applied")
+    )
+    await db.execute(
+        update(PrepareRequest).where(PrepareRequest.application_id == application_id)
+        .values(status="closed")
+    )
+    return True
 
 
 async def sweep_stale_pending(db: AsyncSession) -> int:
@@ -206,7 +258,7 @@ async def sweep_stale_pending(db: AsyncSession) -> int:
     """
     from sqlalchemy import select
 
-    from backend.applier import STATUS_NEEDS_VERIFICATION, STATUS_PENDING
+    from backend.applier import STATUS_PENDING
     from backend.models.application import Application, ApplicationEvent
     from backend.models.job import JobMatch
 
@@ -239,4 +291,4 @@ async def sweep_stale_pending(db: AsyncSession) -> int:
     return len(rows)
 
 
-__all__ = ["ApplicationRecorder", "sweep_stale_pending"]
+__all__ = ["ApplicationRecorder", "mark_submitted", "sweep_stale_pending"]

@@ -4,6 +4,30 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## Prepare queue (backend) — 2026-12-28
+
+Pick several jobs and JobPilot fills their forms one after the other, in its own Chrome. Each filled
+form stays open for you to check and send. The screens for it come next.
+
+- **You always press Send.** Nothing starts for a job you did not pick, and never two forms at once.
+- **At most three filled forms wait for you.** Between two forms JobPilot waits 8 to 12 minutes on
+  the same site and 90 seconds otherwise. A site that asks for a CAPTCHA or refuses the page is left
+  alone for 15 minutes, then 30, up to a day. All of this, and the daily limit, is read from the
+  database, so a restart does not shorten it. `APPLY_MIN_GAP_SECONDS` is no longer used.
+- **No second form for the same job.** While an application may have been sent, or its filled form
+  can still be sent, no new attempt starts, also through a second listing with the same application link. "Apply"
+  follows the same rules, and tells you when the next form can start.
+- **"Not sent" gives the job back** after JobPilot has closed the old tab. If the tab cannot be
+  closed, it says so; if it seems to show a confirmation, or is not known, it asks you to look first. A tab you closed is no proof of anything:
+  JobPilot asks.
+- **When the form model or Chrome does not answer, the picked jobs keep their place** instead of
+  failing one after the other.
+- **After a restart in the middle of a form, that form is not started again.** It is listed as
+  interrupted.
+- **LinkedIn and Indeed jobs ask for the employer's link** unless you switched the site on.
+- **Phone alerts name no site and no employer.** One summary a day ("3 forms ready, 2 questions");
+  sign-ins and CAPTCHAs at once.
+
 ## Form model, third part: ready check, settings, acceptance — 2026-12-27
 
 Specification: [`docs/superpowers/specs/2026-12-27-form-model-design.md`](docs/superpowers/specs/2026-12-27-form-model-design.md).

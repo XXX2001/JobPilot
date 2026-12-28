@@ -10,28 +10,29 @@ unchanged.
 from __future__ import annotations
 
 import asyncio
-import random
 from collections import OrderedDict
 import uuid
 import logging
+from datetime import timezone
 from enum import Enum
+from functools import partial
 from pathlib import Path
 from typing import Any, Optional, cast
-from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.applier import RESULT_CANCELLED, RESULT_CONFIRMED, RESULT_FAILED, RESULT_NEEDS_VERIFICATION
+from backend.applier import prepare, RESULT_CANCELLED, RESULT_CONFIRMED, RESULT_FAILED, RESULT_NEEDS_VERIFICATION
 from backend.applier.assisted_apply import AssistedApplyStrategy
 from backend.applier.auto_apply import AutoApplyStrategy
 from backend.applier.daily_limit import DailyLimitExceeded, DailyLimitGuard
 from backend.applier.manual_apply import ApplicationResult, ManualApplyStrategy
-from backend.utils.time import utc_now
+from backend.utils.time import naive_utc_now, utc_now
 from backend.applier.recorder import ApplicationRecorder
 from backend.applier.state import ApplyContext, State, Statechart, Transition
 from backend.config import settings
+from backend.database import AsyncSessionLocal
 from backend.defaults import MAX_LEN_ADDITIONAL_ANSWERS, MAX_LEN_EMAIL, MAX_LEN_LOCATION, MAX_LEN_PHONE
 
 logger = logging.getLogger(__name__)
@@ -99,9 +100,8 @@ class ApplicationEngine:
         # Jobs with a live attempt. Keyed on the job, not the match: one job
         # reachable through two match ids must not be applied to twice.
         self._in_flight_jobs: set[tuple[str, int]] = set()
-        # host -> loop time before which the next automatic application must not start.
-        # ponytail: in memory, so a restart forgets the pause; persist if that matters.
-        self._next_auto_start: dict[str, float] = {}
+        # Held while JobPilot works on a form: never two at once.
+        self._form_lock = asyncio.Lock()
         # T4a: guard the re-entrancy check (read-then-write of the events
         # dicts) so two concurrent apply() calls for the same job_match_id
         # cannot both pass the membership check before either one inserts.
@@ -238,19 +238,39 @@ class ApplicationEngine:
     #  Main entry point                                                    #
     # ------------------------------------------------------------------ #
 
-    async def _pace(self, apply_url: str) -> None:
-        """Space automatic applications on one site the way a person would."""
-        gap = settings.APPLY_MIN_GAP_SECONDS
-        host = (urlparse(apply_url).hostname or "").lower()
-        if gap <= 0 or not host:
-            return
-        loop = asyncio.get_running_loop()
-        start = max(loop.time(), self._next_auto_start.get(host, 0.0))
-        # Claimed before sleeping: two applications queued together wait in turn.
-        self._next_auto_start[host] = start + gap * random.uniform(1.0, 2.5)
-        if start > loop.time():
-            logger.info("Pacing: next application on %s in %.0f s", host, start - loop.time())
-            await asyncio.sleep(start - loop.time())
+    @property
+    def busy(self) -> bool:
+        """Whether an attempt runs now, also one that waits for its turn."""
+        return bool(self._in_flight_jobs)
+
+    async def _pace(
+        self, apply_url: str, *, cancel: asyncio.Event | None = None, exclude: int | None = None
+    ) -> None:
+        """Space the forms the way a person would; the times come from the database.
+
+        Waits the short gap between two sites. A longer one would keep the owner's click
+        hanging for minutes, so it is refused with the time from which it works.
+        """
+        async with AsyncSessionLocal() as db:
+            start, blocked = await prepare.next_start(
+                db, prepare.host_of(apply_url), exclude=exclude
+            )
+        wait = (start - naive_utc_now()).total_seconds()
+        if wait > max(settings.OTHER_HOST_GAP_SECONDS, 0):
+            at = start.replace(tzinfo=timezone.utc).astimezone().strftime("%d/%m %H:%M")
+            raise prepare.Refused(
+                f"This site asked for a CAPTCHA or refused the page. JobPilot waits until {at}."
+                if blocked else
+                f"The next form on this site can start at {at}. "
+                "Use Prepare: JobPilot then waits for you."
+            )
+        if wait > 0:
+            logger.info("Pacing: next form in %.0f s", wait)
+            try:
+                await asyncio.wait_for((cancel or asyncio.Event()).wait(), wait)
+            except asyncio.TimeoutError:
+                return
+            raise prepare.Refused("Cancelled by user.")
 
     async def apply(
         self,
@@ -261,12 +281,73 @@ class ApplicationEngine:
         applicant: Optional[ApplicantInfo] = None,
         cv_pdf: Optional[Path] = None,
         letter_pdf: Optional[Path] = None,
+        request_id: int | None = None,
     ) -> ApplicationResult:
-        """Apply to the job identified by *job_match_id* using *mode*."""
+        """Apply to the job identified by *job_match_id* using *mode*.
 
-        if applicant is None:
-            applicant = ApplicantInfo()
+        *request_id*: the prepare request this form belongs to. Without one, a form that
+        JobPilot fills gets its own, so that pace and waiting tabs count it too.
+        """
 
+        def refused(message: str) -> ApplicationResult:
+            return ApplicationResult(status=RESULT_CANCELLED, method=mode.value, message=message)
+
+        # ── Guard against concurrent apply for the same job ────────────
+        # T4a: serialise the membership-check + insert under
+        # ``_registry_lock`` so two concurrent calls cannot both pass the
+        # check before either one inserts. ``asyncio.Lock`` is cheap and
+        # uncontended in the normal single-request case.
+        job_key = await self._job_key(db, job_match_id)
+        async with self._registry_lock:
+            if job_match_id in self._confirm_events or job_key in self._in_flight_jobs:
+                return refused(f"Job {job_match_id} already has an application in progress.")
+            self._in_flight_jobs.add(job_key)
+            self._confirm_events[job_match_id] = asyncio.Event()
+            self._cancel_events[job_match_id] = asyncio.Event()
+
+        # From here on this call owns ``job_key``; the ``finally`` below gives it back.
+        run = partial(
+            self._attempt, job_match_id, mode, db, apply_url, applicant or ApplicantInfo(),
+            cv_pdf, letter_pdf, request_id,
+        )
+        try:
+            if mode == ApplyMode.MANUAL:  # JobPilot only opens the link: no form, no pace.
+                await prepare.check_start(job_match_id, apply_url, fills=False)
+                return await run()
+            if self._form_lock.locked():
+                return refused(
+                    "JobPilot is filling another form. Use Prepare: this job then waits its turn."
+                )
+            async with self._form_lock:
+                await prepare.check_start(job_match_id, apply_url)
+                await self._pace(
+                    apply_url, cancel=self._cancel_events[job_match_id], exclude=request_id
+                )
+                # The owner may have applied during the wait.
+                await prepare.check_start(job_match_id, apply_url)
+                return await run()
+        except prepare.Refused as exc:
+            return refused(str(exc))
+        finally:
+            self._confirm_events.pop(job_match_id, None)
+            self._cancel_events.pop(job_match_id, None)
+            self._pending_reviews.pop(job_match_id, None)
+            self._pending_patches.pop(job_match_id, None)
+            self._reservations.pop(job_match_id, None)
+            self._in_flight_jobs.discard(job_key)
+
+    async def _attempt(
+        self,
+        job_match_id: int,
+        mode: ApplyMode,
+        db: AsyncSession,
+        apply_url: str,
+        applicant: ApplicantInfo,
+        cv_pdf: Optional[Path],
+        letter_pdf: Optional[Path],
+        request_id: int | None,
+    ) -> ApplicationResult:
+        """One attempt, from the reservation to its recorded outcome."""
         # ── Daily-limit reservation (non-MANUAL only) ───────────────────
         reserved_app_id: Optional[int] = None
         if mode != ApplyMode.MANUAL:
@@ -285,44 +366,16 @@ class ApplicationEngine:
             except DailyLimitExceeded as exc:
                 logger.warning("Daily limit exceeded: %s", exc)
                 return ApplicationResult(
-                    status=RESULT_CANCELLED,
-                    method=mode.value,
-                    message=str(exc),
+                    status=RESULT_CANCELLED, method=mode.value, message=str(exc)
                 )
-
-        # ── Guard against concurrent apply for the same job ────────────
-        # T4a: serialise the membership-check + insert under
-        # ``_registry_lock`` so two concurrent calls cannot both pass the
-        # check before either one inserts. ``asyncio.Lock`` is cheap and
-        # uncontended in the normal single-request case.
-        job_key = await self._job_key(db, job_match_id)
-        already_in_flight = False
-        async with self._registry_lock:
-            if job_match_id in self._confirm_events or job_key in self._in_flight_jobs:
-                already_in_flight = True
-            else:
-                self._in_flight_jobs.add(job_key)
-                self._confirm_events[job_match_id] = asyncio.Event()
-                self._cancel_events[job_match_id] = asyncio.Event()
-
-        if already_in_flight:
-            if reserved_app_id is not None:
-                try:
-                    await self._recorder.release_reserved_slot(db, reserved_app_id)
-                except Exception:
-                    pass  # Already logged inside the helper.
-            return ApplicationResult(
-                status=RESULT_CANCELLED,
-                method=mode.value,
-                message=f"Job {job_match_id} already has an application in progress.",
-            )
-        # From here on this call owns ``job_key``; the ``finally`` below gives it back.
-
-        if reserved_app_id is not None:
             self._reservations[job_match_id] = reserved_app_id
-
-        if mode == ApplyMode.AUTO:
-            await self._pace(apply_url)
+            try:
+                request_id = await prepare.begin(
+                    job_match_id, apply_url, request_id, reserved_app_id
+                )
+            except Exception:
+                await self._recorder.release_reserved_slot(db, reserved_app_id)
+                raise
 
         # ── Build FSM context ───────────────────────────────────────────
         ctx = ApplyContext(
@@ -341,6 +394,7 @@ class ApplicationEngine:
                 "cv_pdf": cv_pdf,
                 "letter_pdf": letter_pdf,
                 "mode": mode,
+                "request_id": request_id,
             },
         )
 
@@ -350,7 +404,7 @@ class ApplicationEngine:
 
         try:
             status, method, message = await chart.run(ctx)
-        except BaseException:
+        except BaseException as exc:
             # Abnormal exit (incl. asyncio.CancelledError, which the FSM's
             # ``except Exception`` does NOT catch) bypasses the terminal
             # compensation, so close the live browser here before propagating.
@@ -362,14 +416,11 @@ class ApplicationEngine:
                     await ctx.browser.stop()
                 except Exception:
                     pass
+            if request_id is not None and isinstance(exc, Exception):
+                await prepare.finish(request_id, RESULT_FAILED, "JobPilot stopped.")
             raise
-        finally:
-            self._confirm_events.pop(job_match_id, None)
-            self._cancel_events.pop(job_match_id, None)
-            self._pending_reviews.pop(job_match_id, None)
-            self._pending_patches.pop(job_match_id, None)
-            self._reservations.pop(job_match_id, None)
-            self._in_flight_jobs.discard(job_key)
+        if request_id is not None:
+            await prepare.finish(request_id, status, message or "")
 
         sr = ctx.strategy_result
         extra = (
@@ -645,6 +696,7 @@ class ApplicationEngine:
                 confirm_event=ctx.confirm_event,
                 cancel_event=ctx.cancel_event,
                 on_browser=on_browser,
+                request_id=ctx.extras.get("request_id"),
             )
         if mode == ApplyMode.ASSISTED:
             return await self._assisted.apply(
@@ -660,6 +712,7 @@ class ApplicationEngine:
                 cv_pdf=cv_pdf,
                 letter_pdf=letter_pdf,
                 on_browser=on_browser,
+                request_id=ctx.extras.get("request_id"),
             )
         # MANUAL — no browser.
         return await self._manual.apply(

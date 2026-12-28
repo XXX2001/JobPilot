@@ -209,7 +209,8 @@ async def wait_for_captcha_resolution(
     try:  # the owner may be away from the page: push to the phone too
         from backend.monitor.notify import notify_text
 
-        await notify_text("Captcha: your turn", f"Solve the check on {site} in the JobPilot window")
+        # No site name: it often is the employer's.
+        await notify_text("Captcha: your turn", "Solve the check in the JobPilot window")
     except Exception:  # noqa: BLE001 - a push that fails must not stop the wait
         logger.warning("Captcha push failed", exc_info=True)
 

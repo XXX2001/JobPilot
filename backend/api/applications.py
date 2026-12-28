@@ -6,18 +6,21 @@ from pathlib import Path
 from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import exists, func, select
 
 from backend.api.deps import DBSession
 from backend.applier import (
+    BLOCKS_NEW_ATTEMPT,
     LEGACY_APPLIED_ALIASES,
-    POSSIBLY_SUBMITTED_STATUSES,
     STATUS_APPLIED,
-    STATUS_AWAITING_SUBMISSION,
-    STATUS_NEEDS_VERIFICATION,
+    STATUS_PENDING,
+    UNRESOLVED_STATUSES,
+    prepare,
 )
 from backend.applier.manual_apply import ApplicationResult
+from backend.applier.recorder import mark_submitted
 from backend.config import DATA_DIR
 from backend.utils.time import utc_now
 from backend.models.application import Application, ApplicationEvent
@@ -317,6 +320,11 @@ async def update_application(application_id: int, body: UpdateApplicationRequest
     if app is None:
         raise HTTPException(status_code=404, detail=f"Application {application_id} not found")
 
+    given_up = (
+        body.status is not None
+        and app.status in UNRESOLVED_STATUSES
+        and body.status not in BLOCKS_NEW_ATTEMPT
+    )
     if body.status is not None:
         if body.status == STATUS_APPLIED and app.status != STATUS_APPLIED:
             # Marking a row applied by hand is a user attestation (W06).
@@ -333,6 +341,8 @@ async def update_application(application_id: int, body: UpdateApplicationRequest
     await db.commit()
     await db.refresh(app)
     logger.info("Updated application id=%d status=%s", app.id, app.status)
+    if given_up:
+        await prepare.close_tabs_of(db, app.id)
 
     # Fetch job data for response
     job = None
@@ -364,30 +374,50 @@ async def update_application(application_id: int, body: UpdateApplicationRequest
     return out
 
 
+async def _unresolved(application_id: int, db, request: Request) -> Application:
+    app = await db.get(Application, application_id)
+    if app is None:
+        raise HTTPException(status_code=404, detail=f"Application {application_id} not found")
+    engine = getattr(request.app.state, "apply_engine", None)
+    if app.status == STATUS_PENDING and engine and engine.reservation_for(app.job_match_id) == app.id:
+        raise HTTPException(status_code=409, detail="JobPilot is still working on this application.")
+    if app.status not in UNRESOLVED_STATUSES:
+        raise HTTPException(
+            status_code=409, detail=f"Application {application_id} is {app.status!r}; nothing to confirm."
+        )
+    return app
+
+
 @router.post("/{application_id}/confirm-submitted", response_model=ApplicationOut)
-async def confirm_submitted(application_id: int, db: DBSession):
+async def confirm_submitted(application_id: int, db: DBSession, request: Request):
     """The user attests they submitted a prepared or unverified application (W06).
 
     Only ``awaiting_submission`` / ``needs_verification`` rows can be
     confirmed; the result is ``applied`` with ``confirmation_source='user'``,
     distinct from destination-verified submissions.
     """
-    app = await db.get(Application, application_id)
-    if app is None:
-        raise HTTPException(status_code=404, detail=f"Application {application_id} not found")
-    if app.status not in (STATUS_AWAITING_SUBMISSION, STATUS_NEEDS_VERIFICATION):
-        raise HTTPException(
-            status_code=409, detail=f"Application {application_id} is {app.status!r}; nothing to confirm."
-        )
-    app.status = STATUS_APPLIED
-    app.applied_at = utc_now()
-    app.confirmation_source = "user"
-    db.add(ApplicationEvent(application_id=app.id, event_type="applied", details="Confirmed submitted by the user"))
-    if app.job_match_id is not None:
-        match = await db.get(JobMatch, app.job_match_id)
-        if match is not None:
-            match.status = "applied"
+    await _unresolved(application_id, db, request)
+    if not await mark_submitted(db, application_id, source="user"):
+        raise HTTPException(status_code=409, detail="This application has changed. Reload the page.")
     await db.commit()
+    return await get_application(application_id, db)
+
+
+@router.post("/{application_id}/not-sent", response_model=ApplicationOut)
+async def not_sent(
+    application_id: int, db: DBSession, request: Request, sure: bool = Query(False)
+):
+    """The user says that a prepared or unverified application was not sent.
+
+    It becomes ``cancelled``, its filled tab is closed and the job may be prepared again.
+    409 when the tab cannot be closed, seems to show a confirmation, or is not known. With
+    ``can_confirm`` in the answer, the same call with ``?sure=true`` goes through.
+    """
+    app = await _unresolved(application_id, db, request)
+    try:
+        await prepare.release_not_sent(db, app, sure=sure)
+    except prepare.Refused as exc:
+        return JSONResponse({"detail": str(exc), "can_confirm": exc.can_confirm}, status_code=409)
     return await get_application(application_id, db)
 
 
@@ -609,63 +639,13 @@ async def decide_review(
     return ReviewDecisionAck(**ack)
 
 
-@router.post("/{match_id}/apply", status_code=200, response_model=ApplicationResult)
-async def apply_to_job(
-    match_id: int, body: ApplyRequest, db: DBSession, request: Request
-) -> ApplicationResult:
-    """Trigger an application for a job match via auto / assisted / manual strategy."""
+async def application_inputs(match_id: int, body: ApplyRequest, db, request):
+    """The applicant, the CV and the letter for one attempt, also for the prepare queue.
+
+    Raises :class:`ArtifactError` with a user-facing reason.
+    """
+    from backend.applier.engine import ApplicantInfo
     from backend.models.user import UserProfile
-
-    try:
-        from backend.applier.engine import (  # noqa: PLC0415
-            ApplicantInfo,
-            ApplicationEngine,
-            ApplyMode,
-        )
-    except ImportError:
-        raise HTTPException(status_code=503, detail="ApplicationEngine not available")
-
-    engine: ApplicationEngine | None = getattr(request.app.state, "apply_engine", None)
-    if engine is None:
-        raise HTTPException(status_code=503, detail="ApplicationEngine not initialised")
-
-    try:
-        mode = ApplyMode(body.method)
-    except ValueError:
-        raise HTTPException(status_code=422, detail=f"Invalid apply method: {body.method!r}")
-
-    # No replay of a job that was, or may have been, submitted (review C2).
-    replay = (
-        await db.execute(
-            select(Application.id, Application.status)
-            .join(JobMatch, Application.job_match_id == JobMatch.id)
-            .where(
-                JobMatch.job_id == select(JobMatch.job_id).where(JobMatch.id == match_id).scalar_subquery(),
-                Application.status.in_(POSSIBLY_SUBMITTED_STATUSES),
-            )
-            .limit(1)
-        )
-    ).first()
-    if replay is not None:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Application {replay.id} for this job is {replay.status!r}. Check it on the job site "
-                "and resolve it in the tracker before applying again."
-            ),
-        )
-
-    from backend.config import settings as app_settings
-
-    if mode == ApplyMode.AUTO and not app_settings.jobpilot_auto_submit_enabled:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                "Automatic submission is disabled: JobPilot cannot yet verify that a "
-                "site accepted an application. Use the assisted method (prefill, then "
-                "you submit) or set JOBPILOT_AUTO_SUBMIT_ENABLED=true to accept the risk."
-            ),
-        )
 
     # ── Auto-populate applicant info from UserProfile when not provided ──
     profile = (
@@ -730,6 +710,66 @@ async def apply_to_job(
         if changed:
             additional_answers = _json2.dumps(answers_dict)
 
+    applicant = ApplicantInfo(
+        full_name=full_name,
+        email=email,
+        phone=phone,
+        location=location,
+        linkedin_url=(profile.linkedin_url if profile else "") or "",
+        additional_answers_json=additional_answers,
+    )
+
+    cv_pdf, letter_pdf = await _select_documents(
+        match_id=match_id, body=body, profile=profile, db=db, request=request
+    )
+    await db.commit()  # persists hashes pinned on first use of legacy rows
+
+    if cv_pdf:
+        logger.info("Resolved cv_pdf=%s for match_id=%d", cv_pdf, match_id)
+    if letter_pdf:
+        logger.info("Resolved letter_pdf=%s for match_id=%d", letter_pdf, match_id)
+    return applicant, cv_pdf, letter_pdf
+
+
+@router.post("/{match_id}/apply", status_code=200, response_model=ApplicationResult)
+async def apply_to_job(
+    match_id: int, body: ApplyRequest, db: DBSession, request: Request
+) -> ApplicationResult:
+    """Trigger an application for a job match via auto / assisted / manual strategy."""
+    try:
+        from backend.applier.engine import (  # noqa: PLC0415
+            ApplicationEngine,
+            ApplyMode,
+        )
+    except ImportError:
+        raise HTTPException(status_code=503, detail="ApplicationEngine not available")
+
+    engine: ApplicationEngine | None = getattr(request.app.state, "apply_engine", None)
+    if engine is None:
+        raise HTTPException(status_code=503, detail="ApplicationEngine not initialised")
+
+    try:
+        mode = ApplyMode(body.method)
+    except ValueError:
+        raise HTTPException(status_code=422, detail=f"Invalid apply method: {body.method!r}")
+
+    # No replay of a job that was sent, or that a filled form can still send (review C2).
+    replay = await prepare.blocking_application(db, match_id, body.apply_url)
+    if replay is not None:
+        raise HTTPException(status_code=409, detail=prepare.blocked_message(replay))
+
+    from backend.config import settings as app_settings
+
+    if mode == ApplyMode.AUTO and not app_settings.jobpilot_auto_submit_enabled:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Automatic submission is disabled: JobPilot cannot yet verify that a "
+                "site accepted an application. Use the assisted method (prefill, then "
+                "you submit) or set JOBPILOT_AUTO_SUBMIT_ENABLED=true to accept the risk."
+            ),
+        )
+
     # Resolve apply_url from the job if not provided in the request body
     apply_url = body.apply_url
     if not apply_url:
@@ -742,29 +782,12 @@ async def apply_to_job(
         if not apply_url:
             logger.warning("No apply_url found for match_id=%d", match_id)
 
-    applicant = ApplicantInfo(
-        full_name=full_name,
-        email=email,
-        phone=phone,
-        location=location,
-        linkedin_url=(profile.linkedin_url if profile else "") or "",
-        additional_answers_json=additional_answers,
-    )
-
     from backend.latex.artifacts import ArtifactError
 
     try:
-        cv_pdf, letter_pdf = await _select_documents(
-            match_id=match_id, body=body, profile=profile, db=db, request=request
-        )
+        applicant, cv_pdf, letter_pdf = await application_inputs(match_id, body, db, request)
     except ArtifactError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
-    await db.commit()  # persists hashes pinned on first use of legacy rows
-
-    if cv_pdf:
-        logger.info("Resolved cv_pdf=%s for match_id=%d", cv_pdf, match_id)
-    if letter_pdf:
-        logger.info("Resolved letter_pdf=%s for match_id=%d", letter_pdf, match_id)
 
     result = await engine.apply(
         job_match_id=match_id,

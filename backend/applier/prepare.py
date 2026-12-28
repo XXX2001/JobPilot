@@ -1,14 +1,891 @@
-"""Prepare queue entry points for Task 13."""
+"""The prepare queue: which form may be filled next, and what becomes of each filled tab.
+
+Every form JobPilot fills has a ``prepare_requests`` row, also one started with "Apply".
+The pace, the waiting tabs and the blocked sites are read from these rows, so a restart
+forgets none of them. Nothing here sends an application or starts a job nobody asked for.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import random
+import re
+import time
+import urllib.request
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Literal
+from urllib.parse import parse_qsl, urlencode, urlsplit
+
+from sqlalchemy import and_, func, or_, select, update
+
+from backend import database
+from backend.applier import (
+    BLOCKS_NEW_ATTEMPT,
+    POSSIBLY_SUBMITTED_STATUSES,
+    RESULT_AWAITING_USER,
+    RESULT_CANCELLED,
+    RESULT_CONFIRMED,
+    RESULT_FAILED,
+    RESULT_NEEDS_VERIFICATION,
+    STATUS_NEEDS_VERIFICATION,
+    UNRESOLVED_STATUSES,
+)
+from backend.applier.daily_limit import quota_day_start, resolve_daily_limit
+from backend.applier.recorder import mark_submitted
+from backend.applier.site_policy import may_automate, owner_message
+from backend.applier.verification import PROBE_JS, classify_page
+from backend.browser import chrome
+from backend.config import settings
+from backend.models import (
+    Application,
+    ApplicationEvent,
+    Job,
+    JobMatch,
+    OpenQuestion,
+    PrepareRequest,
+)
+from backend.security.sanitizer import sanitize_url
+from backend.utils.time import naive_utc_now
+
+logger = logging.getLogger(__name__)
+
+ACTIVE = ("queued", "filling", "ready", "needs_owner")
+WAITING = ("ready", "needs_owner")
+#: Application events: a site answered with a CAPTCHA or a refusal; the daily alert went out.
+SITE_BLOCKED, DAILY_ALERT = "site_blocked", "daily_alert"
+BLOCK_PAUSE = timedelta(minutes=15)
+BLOCK_PAUSE_MAX = timedelta(hours=24)
+NO_LINK = "This job has no application link. Paste the employer's application link."
+SAME_LINK = (
+    "Another picked job has the same application link. Leave this one out, or paste its own link."
+)
+TAB_UNKNOWN = (
+    "JobPilot does not know the tab of this form. Close it yourself, then confirm Not sent."
+)
+TAB_CONFIRMS = (
+    "The tab seems to show a confirmation. Look at it, then press Sent, or confirm Not sent."
+)
+CHROME_SILENT = (
+    "The JobPilot Chrome does not answer. Close any open dialog box there, then try again."
+)
+TAB_OPEN = "JobPilot could not close the filled tab. Close it in the JobPilot Chrome, then try again."
+
+# The page text of each tab when JobPilot handed it over. A confirmation counts only when it
+# was not there before. After a restart there is no such text, and the owner is asked instead.
+_handed_over: dict[str, str] = {}
+# Why the last tick could not begin although a request was due; the requests keep their place.
+_stopped: "Pause | None" = None
+_alert_after = 0.0
 
 
-async def prepare_tick() -> None:
-    """Task 13 will prepare one queued form, respecting pace and waiting-tab limits."""
+class Refused(Exception):
+    """The owner's request cannot be done now; the message is for the owner."""
+
+    def __init__(
+        self, message: str, match_ids: list[int] | None = None, *, can_confirm: bool = False
+    ):
+        super().__init__(message)
+        self.match_ids = match_ids or []
+        self.can_confirm = can_confirm  # the owner may insist after a look at the tab
+
+
+@dataclass(frozen=True)
+class Pause:
+    """Why no form starts now, for the owner."""
+
+    reason: str
+    message: str
+    until: datetime | None = None
+
+
+# ── Which posting, which site ─────────────────────────────────────────────────
+
+
+def host_of(url: str) -> str:
+    return (urlsplit(url).hostname or "").lower().removeprefix("www.")
+
+
+def posting_key(url: str) -> str:
+    """The same form behind two links: tracking parts and a final /apply do not count."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:  # A broken link in the database is only equal to itself.
+        return url
+    # One Greenhouse posting has several addresses, also on the employer's own site.
+    number = dict(parse_qsl(parts.query)).get("gh_jid")
+    if not number and host_of(url).endswith("greenhouse.io"):
+        found = re.search(r"/jobs/(\d+)", parts.path)
+        number = found and found[1]
+    if number:
+        return f"greenhouse:{number}"
+    query = [
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if not re.match(r"utm_|gh_src$|lever-|source$|src$|ref$|trk$|fbclid$|gclid$", key.lower())
+    ]
+    path = re.sub(r"/(?:apply|application)$", "", parts.path.rstrip("/"))
+    return f"{host_of(url)}{path}?{urlencode(sorted(query))}#{parts.fragment}"
+
+
+async def blocking_application(db, match_id: int, apply_url: str = "") -> Application | None:
+    """An application to this job, or to the same link, that was or could still be sent."""
+    job_id = await db.scalar(select(JobMatch.job_id).where(JobMatch.id == match_id))
+    key = posting_key(apply_url) if apply_url else ""
+    rows = await db.execute(
+        select(Application, JobMatch.job_id, Job.apply_url, Job.url, PrepareRequest.apply_url)
+        .join(JobMatch, JobMatch.id == Application.job_match_id)
+        .join(Job, Job.id == JobMatch.job_id)
+        .outerjoin(PrepareRequest, PrepareRequest.application_id == Application.id)
+        .where(Application.status.in_(BLOCKS_NEW_ATTEMPT))
+        .order_by(Application.id.desc())
+    )
+    for application, other_job, job_link, posting, used in rows:
+        link = used or job_link or posting
+        if other_job == job_id or key and link and posting_key(link) == key:
+            return application
     return None
 
 
-async def mark_interrupted(db) -> int:
-    """Task 13: requests left "filling" by a restart become "failed" with reason "interrupted".
+def blocked_message(application: Application) -> str:
+    if application.status in UNRESOLVED_STATUSES:
+        return (
+            f"Application {application.id} for this job is {application.status!r}. Check it on the "
+            "job site and say in JobPilot whether it was sent before applying again."
+        )
+    return (
+        f"Application {application.id} to this job, or through the same link, was already sent "
+        f"({application.status!r})."
+    )
 
-    Commits itself; never releases an application. Returns the number changed.
+
+# ── Pace ──────────────────────────────────────────────────────────────────────
+
+
+async def next_start(db, host: str, *, exclude: int | None = None) -> tuple[datetime, bool]:
+    """When a form on *host* may start (naive UTC), and whether the site blocked JobPilot."""
+    ended = func.coalesce(PrepareRequest.finished_at, PrepareRequest.started_at)
+    begun = (
+        select(PrepareRequest, ended.label("ended"), Application.status.label("application"))
+        .outerjoin(Application, Application.id == PrepareRequest.application_id)
+        .where(PrepareRequest.started_at.is_not(None), PrepareRequest.id != (exclude or 0))
+        .order_by(ended.desc(), PrepareRequest.id.desc())
+    )
+    start, blocked = datetime.min, False
+    last = (await db.execute(begun.limit(1))).first()
+    if last:
+        start = last.ended + timedelta(seconds=settings.OTHER_HOST_GAP_SECONDS)
+    rows = (await db.execute(begun.where(PrepareRequest.host == host).limit(20))).all()
+    if not rows:
+        return start, blocked
+    # Drawn from the row's number: every look, also after a restart, gives the same gap.
+    gap = random.Random(rows[0].PrepareRequest.id).uniform(*settings.SAME_HOST_GAP_SECONDS)
+    start = max(start, rows[0].ended + timedelta(seconds=gap))
+    refusals = {
+        application_id: at
+        for application_id, at in await db.execute(
+            select(ApplicationEvent.application_id, func.max(ApplicationEvent.event_date))
+            .where(
+                ApplicationEvent.event_type == SITE_BLOCKED,
+                ApplicationEvent.application_id.in_(
+                    [row.PrepareRequest.application_id for row in rows]
+                ),
+            )
+            .group_by(ApplicationEvent.application_id)
+        )
+    }
+    count, latest = 0, None
+    for row in rows:
+        at = refusals.get(row.PrepareRequest.application_id)
+        if at is not None:
+            count, latest = count + 1, latest or max(at, row.ended)
+        elif row.PrepareRequest.status != "failed" and row.application != "cancelled":
+            break  # A form that went through ends the series; a failed or stopped one does not.
+    if latest is not None:
+        until = latest + min(BLOCK_PAUSE * 2 ** (count - 1), BLOCK_PAUSE_MAX)
+        blocked = until > start
+        start = max(start, until)
+    return start, blocked
+
+
+async def note_blocked(request_id: int) -> None:
+    """The site asked for a CAPTCHA or refused the page: pause this host."""
+    async with database.AsyncSessionLocal() as db:
+        row = await db.get(PrepareRequest, request_id)
+        if row is not None and row.application_id is not None:
+            db.add(ApplicationEvent(
+                application_id=row.application_id, event_type=SITE_BLOCKED,
+                details="The site asked for a CAPTCHA or refused the page.",
+            ))
+            await db.commit()
+
+
+async def waiting_tabs(db) -> int:
+    """Filled tabs the owner has not dealt with, also those of a form cut off by a restart."""
+    return await db.scalar(
+        select(func.count(PrepareRequest.id))
+        .outerjoin(Application, Application.id == PrepareRequest.application_id)
+        .where(or_(
+            PrepareRequest.status.in_(WAITING),
+            and_(PrepareRequest.status == "failed",
+                 Application.status.in_(UNRESOLVED_STATUSES)),
+        ))
+    ) or 0
+
+
+def _tabs_message() -> str:
+    return (
+        f"{settings.WAITING_TABS_MAX} filled forms are waiting for you. "
+        "Send one, or say that you do not send it, and the next one starts."
+    )
+
+
+async def _used_today(db) -> int:
+    """Applications of today: sent, possibly sent, or filled and waiting to be sent."""
+    day = quota_day_start()
+    return await db.scalar(
+        select(func.count(Application.id)).where(
+            Application.method != "manual",
+            Application.status.in_(BLOCKS_NEW_ATTEMPT),
+            or_(Application.created_at >= day, Application.applied_at >= day,
+                Application.quota_reserved_at >= day),
+        )
+    ) or 0
+
+
+async def _settle(db) -> None:
+    """Close the requests whose application the owner has resolved elsewhere, as in the tracker.
+
+    Always the first statement of a change: its write lock makes the reads after it safe.
     """
-    return 0
+    resolved = select(Application.id).where(Application.status.not_in(UNRESOLVED_STATUSES))
+    sent = select(Application.id).where(
+        Application.status.in_(POSSIBLY_SUBMITTED_STATUSES - {STATUS_NEEDS_VERIFICATION})
+    )
+    await db.execute(
+        update(PrepareRequest)
+        .where(or_(
+            and_(PrepareRequest.status.in_(WAITING), PrepareRequest.application_id.in_(resolved)),
+            and_(PrepareRequest.status == "failed", PrepareRequest.application_id.in_(sent)),
+        ))
+        .values(status="closed")
+    )
+
+
+async def plan_next(db, now: datetime) -> tuple[PrepareRequest | None, Pause | None]:
+    """The request whose form may start now, or why none does. (None, None): nothing queued."""
+    queued = list(await db.scalars(
+        select(PrepareRequest).where(PrepareRequest.status == "queued")
+        .order_by(PrepareRequest.requested_at, PrepareRequest.id)
+    ))
+    if not queued:
+        return None, None
+    if await db.scalar(select(PrepareRequest.id).where(PrepareRequest.status == "filling")):
+        return None, Pause("filling", "JobPilot is filling a form.")
+    if await waiting_tabs(db) >= settings.WAITING_TABS_MAX:
+        return None, Pause("tabs", _tabs_message())
+    limit = await resolve_daily_limit(db)
+    if await _used_today(db) >= limit:
+        return None, Pause(
+            "daily_limit", f"Today's limit of {limit} applications is reached.",
+            quota_day_start() + timedelta(days=1),
+        )
+    starts = {}
+    for row in queued:
+        if row.host not in starts:
+            starts[row.host] = await next_start(db, row.host)
+        if starts[row.host][0] <= now:
+            return row, None
+    until, blocked = min(starts.values())
+    if blocked:
+        return None, Pause(
+            "site_blocked", "The site asked for a CAPTCHA or refused the page. JobPilot waits.",
+            until,
+        )
+    return None, Pause("pace", "JobPilot waits between two forms, as a person would.", until)
+
+
+async def next_request(db, now: datetime) -> PrepareRequest | None:
+    return (await plan_next(db, now))[0]
+
+
+# ── The owner's requests ──────────────────────────────────────────────────────
+
+
+async def enqueue(db, match_ids: list[int], links: dict[int, str]) -> list[PrepareRequest]:
+    """Queue the jobs the owner picked: all of them, or none and a :class:`Refused`."""
+    await _settle(db)
+    try:
+        return await _enqueue(db, list(dict.fromkeys(match_ids)), links)
+    except BaseException:
+        await db.rollback()
+        raise
+
+
+async def _enqueue(db, match_ids, links):
+    active_rows = await db.execute(
+        select(PrepareRequest, JobMatch.job_id)
+        .join(JobMatch, JobMatch.id == PrepareRequest.job_match_id)
+        .where(PrepareRequest.status.in_(ACTIVE))
+    )
+    active = [(row, job_id) for row, job_id in active_rows]
+    result, refused = [], {}
+    for match_id in match_ids:
+        found = (await db.execute(
+            select(JobMatch, Job).join(Job, Job.id == JobMatch.job_id)
+            .where(JobMatch.id == match_id)
+        )).first()
+        if found is None:
+            raise LookupError(f"Match {match_id} not found")
+        job = found[1]
+        given = (links.get(match_id) or "").strip()
+        url = sanitize_url(given or job.apply_url or job.url or "")
+        same = next((row for row, job_id in active if job_id == job.id), None)
+        if same is not None:
+            if same.status == "queued" and given and url and may_automate(url):
+                same.apply_url, same.host = url, host_of(url)
+            if same not in result:
+                result.append(same)
+            continue
+        if not url:
+            refused.setdefault(NO_LINK, []).append(match_id)
+        elif not may_automate(url):
+            refused.setdefault(owner_message(url), []).append(match_id)
+        elif any(posting_key(row.apply_url) == posting_key(url) for row, _ in active):
+            refused.setdefault(SAME_LINK, []).append(match_id)
+        elif (application := await blocking_application(db, match_id, url)) is not None:
+            refused.setdefault(blocked_message(application), []).append(match_id)
+        else:
+            await _drop_failed(db, job.id)
+            row = PrepareRequest(job_match_id=match_id, apply_url=url, host=host_of(url))
+            db.add(row)
+            active.append((row, job.id))
+            result.append(row)
+    if refused:
+        message, ids = next(iter(refused.items()))
+        raise Refused(message, ids)
+    await db.commit()
+    return result
+
+
+async def _drop_failed(db, job_id: int) -> None:
+    matches = select(JobMatch.id).where(JobMatch.job_id == job_id)
+    await db.execute(
+        update(PrepareRequest)
+        .where(PrepareRequest.status == "failed", PrepareRequest.job_match_id.in_(matches))
+        .values(status="closed")
+    )
+
+
+async def close(db, row: PrepareRequest, engine) -> None:
+    """Take the request off the list, with its tab. The application keeps its state."""
+    changes = update(PrepareRequest).where(
+        PrepareRequest.id == row.id, PrepareRequest.status == row.status
+    )
+    if row.status == "filling":
+        # A form that has started stops at its next step and ends its own row.
+        engine.signal_cancel(row.job_match_id)
+        changes = changes.where(PrepareRequest.started_at.is_(None))
+    elif row.status in (*WAITING, "failed"):
+        if await _confirmed(db, row) == "confirmed":
+            return
+        if not await close_tab(row.target_id):
+            raise Refused(TAB_OPEN)
+    await db.execute(changes.values(status="closed"))
+    await db.commit()
+
+
+async def release_not_sent(db, application: Application, *, sure: bool = False) -> None:
+    """The owner says that this application was not sent: a new attempt becomes possible.
+
+    *sure*: he has looked at the tab after a :class:`Refused` that ``can_confirm``.
+    """
+    requests = list(await db.scalars(
+        select(PrepareRequest).where(PrepareRequest.application_id == application.id)
+    ))
+    known = [row for row in requests if row.target_id]
+    if not known and application.method != "manual" and not sure:
+        raise Refused(TAB_UNKNOWN, can_confirm=True)
+    for row in known:
+        if not sure and await _looks_sent(row.target_id):
+            raise Refused(TAB_CONFIRMS, can_confirm=True)
+        # Left open, the old filled form could be sent beside the new one.
+        if not await close_tab(row.target_id):
+            raise Refused(TAB_OPEN)
+    changed = await db.execute(
+        update(Application)
+        .where(Application.id == application.id, Application.status.in_(UNRESOLVED_STATUSES))
+        .values(status="cancelled", applied_at=None, quota_reserved_at=None)
+    )
+    if not changed.rowcount:
+        await db.rollback()
+        raise Refused("This application has changed. Reload the page.")
+    db.add(ApplicationEvent(
+        application_id=application.id, event_type="cancelled", details="Not sent, says the user"
+    ))
+    await db.execute(
+        update(PrepareRequest).where(PrepareRequest.application_id == application.id)
+        .values(status="closed")
+    )
+    await db.execute(
+        update(JobMatch)
+        .where(JobMatch.id == application.job_match_id, JobMatch.status == "applying")
+        .values(status="new")
+    )
+    await db.commit()
+
+
+# ── Tabs ──────────────────────────────────────────────────────────────────────
+
+
+class _Tab:
+    """One tab of the JobPilot Chrome, reached alone: the owner's other tabs are not touched."""
+
+    def __init__(self, port: int, target: dict):
+        self.base, self.id = f"http://127.0.0.1:{port}/json", target["id"]
+        self.ws = target["webSocketDebuggerUrl"]
+
+    async def evaluate(self, script: str):
+        from websockets.asyncio.client import connect
+
+        async with asyncio.timeout(5):
+            async with connect(self.ws, max_size=None) as connection:
+                await connection.send(json.dumps({
+                    "id": 1, "method": "Runtime.evaluate",
+                    "params": {"expression": f"({script})()", "returnByValue": True},
+                }))
+                return json.loads(await connection.recv())["result"]["result"]["value"]
+
+    async def close(self) -> None:
+        await asyncio.to_thread(_get, f"{self.base}/close/{self.id}")
+
+
+def _get(url: str) -> bytes:
+    with urllib.request.urlopen(url, timeout=5) as response:
+        return response.read()
+
+
+def _chrome_tab(target_id: str) -> _Tab | None:
+    endpoint = chrome.running_endpoint()
+    if endpoint is None:
+        if Path("/proc").is_dir() and chrome.my_chrome_pids(chrome.chrome_dir()):
+            raise Refused(CHROME_SILENT)
+        return None
+    try:
+        targets = json.loads(_get(f"http://127.0.0.1:{endpoint['port']}/json/list"))
+    except (OSError, ValueError) as exc:
+        raise Refused(CHROME_SILENT) from exc
+    target = next((item for item in targets if item.get("id") == target_id), None)
+    return _Tab(endpoint["port"], target) if target else None
+
+
+async def find_tab(target_id: str | None):
+    """The open tab, or None when it is closed. Refused when Chrome gives no answer."""
+    from backend.applier.harness.runner import OWN_TABS
+
+    if not target_id:
+        return None
+    page = OWN_TABS.get(target_id)
+    if page is not None:
+        return None if page.is_closed() else page
+    return await asyncio.to_thread(_chrome_tab, target_id)
+
+
+async def close_tab(target_id: str | None) -> bool:
+    """Whether the tab is gone now."""
+    try:
+        tab = await find_tab(target_id)
+        if tab is None:
+            return True
+        async with asyncio.timeout(10):
+            await tab.close()
+        for _ in range(10):
+            if await find_tab(target_id) is None:
+                _handed_over.pop(target_id or "", None)
+                return True
+            await asyncio.sleep(0.2)
+    except Exception as exc:  # noqa: BLE001 - an unknown tab counts as open
+        logger.warning("Could not close a filled tab: %s", type(exc).__name__)
+    return False
+
+
+async def _probe(tab) -> dict:
+    async with asyncio.timeout(5):
+        raw = await tab.evaluate(PROBE_JS)
+    return json.loads(raw) if isinstance(raw, str) else raw
+
+
+async def _looks_sent(target_id: str | None) -> bool:
+    """Whether the tab has the words of a confirmation. Enough to ask, not to decide."""
+    try:
+        tab = await find_tab(target_id)
+        page = await _probe(tab) if tab is not None else {}
+    except Exception:  # noqa: BLE001 - closing the tab will tell
+        return False
+    return not page.get("form") and classify_page(
+        text=str(page.get("text", "")), invalid_count=0, url=""
+    ).outcome == "confirmed"
+
+
+async def close_tabs_of(db, application_id: int) -> None:
+    """The tracker gave this application up: its filled form must not stay open."""
+    for target_id in list(await db.scalars(
+        select(PrepareRequest.target_id).where(PrepareRequest.application_id == application_id)
+    )):
+        await close_tab(target_id)
+
+
+async def _confirmed(db, row: PrepareRequest) -> str:
+    """Read the tab once: confirmed, open, closed or unreadable. Only the first changes a state."""
+    target = row.target_id
+    if not target:
+        return "unreadable"
+    try:
+        tab = await find_tab(target)
+        if tab is None:
+            return "closed"  # No proof of anything: the owner may have sent it first.
+        page = await _probe(tab)
+    except Exception:  # noqa: BLE001 - an open dialog, or a page that is loading
+        return "unreadable"
+    before = _handed_over.get(target)
+    if before is None or page.get("form") or page.get("invalid"):
+        return "open"
+    check = classify_page(
+        text=str(page.get("text", "")), invalid_count=0, url=str(page.get("url", "")),
+        before_text=before,
+    )
+    if check.outcome != "confirmed" or row.application_id is None:
+        return "open"
+    if not await mark_submitted(
+        db, row.application_id, source="destination", evidence=check.evidence
+    ):
+        await db.rollback()
+        return "open"
+    await db.commit()
+    return "confirmed"
+
+
+async def check_waiting(db) -> list[dict]:
+    """Read each waiting tab once, when the owner comes back to JobPilot."""
+    await _settle(db)
+    await db.commit()
+    rows = list(await db.scalars(
+        select(PrepareRequest)
+        .outerjoin(Application, Application.id == PrepareRequest.application_id)
+        .where(or_(PrepareRequest.status.in_(WAITING), and_(
+            PrepareRequest.status == "failed", Application.status.in_(UNRESOLVED_STATUSES))))
+        .order_by(PrepareRequest.id)
+    ))
+    return [{"id": row.id, "outcome": await _confirmed(db, row)} for row in rows]
+
+
+# ── The engine's side ─────────────────────────────────────────────────────────
+
+
+async def check_start(match_id: int, apply_url: str, *, fills: bool = True) -> None:
+    """Raise :class:`Refused` when this job, or one more filled tab, must not start.
+
+    The engine asks while it owns the job: the check of a route can be overtaken.
+    """
+    async with database.AsyncSessionLocal() as db:
+        await _settle(db)
+        await db.commit()
+        earlier = await blocking_application(db, match_id, apply_url)
+        if earlier is not None:
+            raise Refused(blocked_message(earlier))
+        if fills and apply_url and not may_automate(apply_url):
+            raise Refused(owner_message(apply_url))
+        if fills and await waiting_tabs(db) >= settings.WAITING_TABS_MAX:
+            raise Refused(_tabs_message())
+
+
+async def begin(
+    match_id: int, apply_url: str, request_id: int | None, application_id: int
+) -> int | None:
+    """Mark this form as started, whoever asked for it. The engine holds the form lock.
+
+    None for a match that is not in the database. Raises :class:`Refused` when it must not start.
+    """
+    async with database.AsyncSessionLocal() as db:
+        await _settle(db)
+        job_id = await db.scalar(select(JobMatch.job_id).where(JobMatch.id == match_id))
+        if job_id is None:
+            return None
+        matches = select(JobMatch.id).where(JobMatch.job_id == job_id)
+        rows = list(await db.scalars(
+            select(PrepareRequest).where(PrepareRequest.job_match_id.in_(matches))
+        ))
+        # "Apply" on a job that waits in the queue takes its place there.
+        row = next((r for r in rows if r.status in ACTIVE), None)
+        if row is None and request_id is None:
+            row = PrepareRequest(
+                job_match_id=match_id, apply_url=apply_url, host=host_of(apply_url))
+            db.add(row)
+        elif (
+            row is None
+            or row.status != ("queued" if request_id is None else "filling")
+            or request_id not in (None, row.id)
+        ):
+            raise Refused("This job is already being prepared, or was taken off the list.")
+        old_tabs = [
+            old.target_id for old in await db.scalars(
+                select(PrepareRequest).where(PrepareRequest.target_id.is_not(None)))
+            if old is not row and (
+                old in rows or posting_key(old.apply_url) == posting_key(apply_url))
+        ]
+        row.job_match_id, row.apply_url, row.host = match_id, apply_url, host_of(apply_url)
+        row.status, row.started_at, row.finished_at = "filling", naive_utc_now(), None
+        row.reason = row.target_id = None
+        row.application_id = application_id
+        await _drop_failed(db, job_id)
+        # The questions of an earlier attempt do not belong to this one.
+        await db.execute(
+            update(OpenQuestion)
+            .where(OpenQuestion.job_match_id.in_(matches), OpenQuestion.status == "open")
+            .values(status="dropped")
+        )
+        await db.commit()  # A slow Chrome must not hold the database.
+        for target_id in old_tabs:
+            if not await close_tab(target_id):
+                row.status, row.reason = "failed", TAB_OPEN
+                row.finished_at = naive_utc_now()
+                await db.commit()
+                raise Refused(TAB_OPEN)
+        return row.id
+
+
+def waiting_for(row: PrepareRequest) -> Literal["signin", "captcha"] | None:
+    """What the owner does first in the tab. The words are the form driver's own."""
+    if row.status == "needs_owner" and "Sign-in needed on " in (row.reason or ""):
+        return "signin"
+    if row.status == "needs_owner" and "Complete the CAPTCHA in the open tab." in (
+        row.reason or ""
+    ):
+        return "captcha"
+    return None
+
+
+async def finish(request_id: int, status: str, message: str) -> None:
+    """Give the request its end state; the form driver may have written a finer one."""
+    async with database.AsyncSessionLocal() as db:
+        row = await db.get(PrepareRequest, request_id)
+        if row is None:
+            return
+        if row.status == "filling" or status == RESULT_FAILED:
+            row.status = {
+                RESULT_AWAITING_USER: "needs_owner",
+                RESULT_NEEDS_VERIFICATION: "needs_owner",
+                RESULT_CONFIRMED: "closed",
+                RESULT_CANCELLED: "closed",
+            }.get(status, "failed")
+            row.reason = message
+            row.finished_at = row.finished_at or naive_utc_now()
+            await db.commit()
+        target_id = row.target_id
+        # Behind a sign-in or a CAPTCHA the form has not been seen yet: the page after it can
+        # list other applications.
+        seen = row.status in WAITING and waiting_for(row) is None
+    if seen and target_id:
+        try:
+            tab = await find_tab(target_id)
+            page = await _probe(tab) if tab is not None else {}
+            if page.get("form"):
+                _handed_over[target_id] = str(page.get("text", ""))
+        except Exception as exc:  # noqa: BLE001 - the owner is asked instead
+            logger.info("Could not read the tab handed over: %s", type(exc).__name__)
+
+
+# ── Background work ───────────────────────────────────────────────────────────
+
+
+async def prepare_tick() -> None:
+    """Fill one form if one may start. Failures never escape into the scheduler."""
+    from backend.main import app
+
+    try:
+        await _tick(app)
+    except Exception as exc:  # noqa: BLE001 - the text could hold the owner's data
+        logger.warning("Prepare queue: tick could not finish: %s", type(exc).__name__)
+
+
+async def _tick(app) -> None:
+    global _stopped
+    engine = getattr(app.state, "apply_engine", None)
+    if engine is None or engine.busy:
+        return
+    async with database.AsyncSessionLocal() as db:
+        # No form runs now: a row that still says so lost its end to a failed write.
+        await mark_interrupted(db)
+        await _settle(db)
+        await db.commit()
+        row, pause = await plan_next(db, naive_utc_now())
+        if row is not None:
+            pause = _stopped = await _obstacle()
+        if row is None or pause is not None:
+            if pause is None or pause.reason != "pace":
+                await _daily_alert(db)
+            return
+        # Two ticks, or the owner's Close at this moment: only one of them gets the row.
+        claimed = await db.execute(
+            update(PrepareRequest)
+            .where(PrepareRequest.id == row.id, PrepareRequest.status == "queued")
+            .values(status="filling", started_at=None)
+        )
+        await db.commit()
+        if claimed.rowcount:  # type: ignore[attr-defined]
+            await db.refresh(row)  # The owner may have changed the link in the meantime.
+            await _fill(db, app, engine, row.id, row.job_match_id, row.apply_url)
+
+
+async def _obstacle() -> Pause | None:
+    """What every form needs. Without it the requests keep their place instead of failing."""
+    from backend.applier.harness.form_config import (
+        form_driver_enabled,
+        form_models,
+        load_form_config,
+    )
+
+    if not await form_driver_enabled():
+        return Pause("form_model", "Choose a form model in Settings first.")
+    config = await load_form_config()
+    if config.mode == "local":  # In "auto", Claude takes over.
+        try:
+            local = form_models(config)[0]
+            try:
+                async with asyncio.timeout(20):
+                    offered = config.model in await local.served_models()
+            finally:
+                await local._client.close()
+        except Exception:  # noqa: BLE001 - the text can hold the server's address
+            offered = False
+        if not offered:
+            return Pause("form_model", "The local form model does not answer. JobPilot tries again.")
+    try:
+        await asyncio.to_thread(chrome.ensure_chrome_running, chrome.chrome_dir())
+    except Exception as exc:  # noqa: BLE001 - the text holds a path
+        logger.warning("Prepare queue: no JobPilot Chrome: %s", type(exc).__name__)
+        return Pause("chrome", "The JobPilot Chrome could not be started. JobPilot tries again.")
+    return None
+
+
+async def _fill(db, app, engine, request_id, match_id, apply_url) -> None:
+    from backend.api.applications import ApplyRequest, application_inputs
+    from backend.applier.engine import ApplyMode
+    from backend.latex.artifacts import ArtifactError
+
+    end, reason = "failed", ""
+    try:
+        application = await blocking_application(db, match_id, apply_url)
+        if application is not None:
+            reason = blocked_message(application)
+        else:
+            applicant, cv_pdf, letter_pdf = await application_inputs(
+                match_id, ApplyRequest(method="assisted"), db, SimpleNamespace(app=app)
+            )
+            result = await engine.apply(
+                job_match_id=match_id, mode=ApplyMode.ASSISTED, db=db, apply_url=apply_url,
+                applicant=applicant, cv_pdf=cv_pdf, letter_pdf=letter_pdf, request_id=request_id,
+            )
+            reason = result.message
+            if result.status == RESULT_CANCELLED:
+                end = "queued"  # Not its turn after all, and nothing was opened.
+    except ArtifactError as exc:
+        reason = str(exc)
+    except Exception as exc:  # noqa: BLE001 - the text could hold the owner's data
+        logger.warning("Prepare queue: a form could not start: %s", type(exc).__name__)
+        reason = "JobPilot could not start this form. Try again."
+    # Only a form that never started is still "filling" without a start time.
+    await db.rollback()
+    await db.execute(
+        update(PrepareRequest)
+        .where(PrepareRequest.id == request_id, PrepareRequest.status == "filling",
+               PrepareRequest.started_at.is_(None))
+        .values(status=end, reason=reason if end == "failed" else None)
+    )
+    await db.commit()
+
+
+async def pause_now(db) -> Pause | None:
+    """Why the queue stands still, for the screen."""
+    from backend.applier.harness.form_config import form_driver_enabled
+
+    row, pause = await plan_next(db, naive_utc_now())
+    if row is not None and not await form_driver_enabled():
+        return Pause("form_model", "Choose a form model in Settings first.")
+    return _stopped if row is not None else pause
+
+
+def _count(number: int, one: str, many: str) -> list[str]:
+    return [f"{number} {one if number == 1 else many}"] if number else []
+
+
+async def _daily_alert(db) -> None:
+    """One summary a day, in the daytime, and only when something new waits. Counts, no names."""
+    from backend.monitor.notify import notify_text
+
+    global _alert_after
+    local = datetime.now().astimezone()
+    if not settings.NTFY_URL or not 8 <= local.hour < 21 or time.monotonic() < _alert_after:
+        return
+    midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    last = await db.scalar(
+        select(func.max(ApplicationEvent.event_date))
+        .where(ApplicationEvent.event_type == DAILY_ALERT)
+    )
+    if last is not None and last >= midnight.astimezone(timezone.utc).replace(tzinfo=None):
+        return
+    waiting = list(await db.scalars(
+        select(PrepareRequest)
+        .where(PrepareRequest.status.in_(WAITING), PrepareRequest.application_id.is_not(None))
+        .order_by(PrepareRequest.finished_at.desc())
+    ))
+    newest = waiting[0].finished_at if waiting else None
+    # Ten minutes: an owner who sits at the screen needs no message.
+    if newest is None or newest > naive_utc_now() - timedelta(minutes=10) or (
+        last is not None and newest <= last
+    ):
+        return
+    questions = await db.scalar(
+        select(func.count(OpenQuestion.id)).where(
+            OpenQuestion.status == "open",
+            OpenQuestion.job_match_id.in_([row.job_match_id for row in waiting]),
+        )
+    ) or 0
+    ready = sum(row.status == "ready" for row in waiting)
+    text = ", ".join(
+        _count(ready, "form ready", "forms ready")
+        + _count(len(waiting) - ready, "form to finish", "forms to finish")
+        + _count(questions, "question", "questions")
+    )
+    if await notify_text("JobPilot", text, wait=True) is not False:
+        db.add(ApplicationEvent(
+            application_id=waiting[0].application_id, event_type=DAILY_ALERT, details=text
+        ))
+        await db.commit()
+    else:
+        _alert_after = time.monotonic() + 600
+
+
+async def mark_interrupted(db) -> int:
+    """Requests left "filling" by a restart become "failed". Commits; releases no application.
+
+    Nothing starts them again: the owner decides, after a look at the job site.
+    """
+    changed = await db.execute(
+        update(PrepareRequest).where(PrepareRequest.status == "filling")
+        .values(status="failed", reason="interrupted", finished_at=naive_utc_now())
+    )
+    await db.commit()
+    return changed.rowcount  # type: ignore[attr-defined]
+
+
+__all__ = [
+    "Pause", "Refused", "begin", "blocking_application", "check_start", "check_waiting",
+    "close", "enqueue",
+    "finish", "mark_interrupted", "next_request", "next_start", "pause_now", "prepare_tick",
+    "release_not_sent",
+]

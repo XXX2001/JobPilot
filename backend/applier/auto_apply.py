@@ -105,8 +105,11 @@ class AutoApplyStrategy:
         on_browser: Callable[[Any], None] | None = None,
         request_id: int | None = None,
         linkedin_url: str = "",
+        unattended: bool = False,
     ) -> ApplicationResult:
         """Run fill + review + submit with the configured driver.
+
+        *unattended*: autopilot's own checks replace the wait for the owner's review.
 
         *on_browser* receives this run's live Tier-2 browser (per run, never
         strategy state: concurrent applies must not see each other's handle).
@@ -141,9 +144,16 @@ class AutoApplyStrategy:
                 on_browser=on_browser,
                 request_id=request_id,
                 confirm_event=confirm_event,
+                unattended=unattended,
             )
             if result is not None:
                 return result
+            return ApplicationResult(
+                status=RESULT_FAILED, method="auto", message=FORM_MODEL_STOPPED,
+                next_action_url=apply_url,
+            )
+
+        if unattended:  # The tiers below wait for a review that nobody gives.
             return ApplicationResult(
                 status=RESULT_FAILED, method="auto", message=FORM_MODEL_STOPPED,
                 next_action_url=apply_url,

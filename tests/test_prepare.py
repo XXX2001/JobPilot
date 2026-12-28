@@ -762,7 +762,8 @@ def test_request_shape_and_private_fields(client):
     assert set(item) == {
         "id", "job_match_id", "job_id", "title", "company", "apply_url", "host", "status", "waiting_for",
         "reason", "model", "steps", "seconds", "requested_at", "started_at", "finished_at",
-        "application_id", "application_status", "questions", "answers"}
+        "application_id", "application_status", "auto_picked", "accepted_terms", "questions",
+        "answers"}
     assert item["waiting_for"] == "signin"
     assert item["application_status"] == "awaiting_submission"
     assert [q["question"] for q in item["questions"]] == ["Start date?"]

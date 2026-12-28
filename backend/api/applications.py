@@ -19,6 +19,7 @@ from backend.applier import (
     UNRESOLVED_STATUSES,
     prepare,
 )
+from backend.applier import autopilot
 from backend.applier.manual_apply import ApplicationResult
 from backend.applier.recorder import mark_submitted
 from backend.config import DATA_DIR
@@ -57,6 +58,8 @@ class ApplicationOut(BaseModel):
     # W06: "destination" | "user" | "legacy_unknown" for applied rows.
     confirmation_source: Optional[str] = None
     confirmation_evidence: Optional[str] = None
+    # The notices and terms that JobPilot accepted for the owner, in the words of the page.
+    accepted_terms: Optional[list[str]] = None
     events: list[ApplicationEventOut] = []
     # Denormalized job fields for display
     job_title: Optional[str] = None
@@ -758,15 +761,14 @@ async def apply_to_job(
     if replay is not None:
         raise HTTPException(status_code=409, detail=prepare.blocked_message(replay))
 
-    from backend.config import settings as app_settings
-
-    if mode == ApplyMode.AUTO and not app_settings.jobpilot_auto_submit_enabled:
+    if mode == ApplyMode.AUTO and not await autopilot.may_press_send(db):
         raise HTTPException(
             status_code=409,
             detail=(
                 "Automatic submission is disabled: JobPilot cannot yet verify that a "
                 "site accepted an application. Use the assisted method (prefill, then "
-                "you submit) or set JOBPILOT_AUTO_SUBMIT_ENABLED=true to accept the risk."
+                "you submit), switch autopilot on in Settings, or set "
+                "JOBPILOT_AUTO_SUBMIT_ENABLED=true to accept the risk."
             ),
         )
 

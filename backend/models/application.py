@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import (
+    JSON,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -64,6 +65,10 @@ class Application(Base):
     # evidence, explicit user attestation, or legacy (pre-W06, unproven).
     confirmation_source: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     confirmation_evidence: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # The words of each notice or condition that autopilot accepted for the owner.
+    accepted_terms: Mapped[Optional[list]] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
     error_log: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=naive_utc_now, index=True)
     last_correspondence_at: Mapped[Optional[datetime]] = mapped_column(

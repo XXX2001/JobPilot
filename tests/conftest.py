@@ -56,6 +56,9 @@ os.environ["SIGNED_IN_SITES"] = ""
 os.environ["FORM_WORK_SECONDS"] = "900"
 os.environ["FORM_MODEL_CALLS"] = "90"
 os.environ["WAITING_TABS_MAX"] = "3"
+os.environ["AUTOPILOT_TABS_MAX"] = "6"
+os.environ["JOBPILOT_AUTOPILOT"] = "false"
+os.environ["JOBPILOT_AUTO_SUBMIT_ENABLED"] = "false"
 os.environ["SAME_HOST_GAP_SECONDS"] = "480,720"
 os.environ["OTHER_HOST_GAP_SECONDS"] = "90"
 os.environ["SHORTLIST_TICK_SECONDS"] = "86400"
@@ -107,6 +110,7 @@ _WIPE_ORDER: tuple[str, ...] = (
     "open_questions",
     "prepare_requests",
     "form_model_settings",
+    "autopilot_settings",
     "application_correspondence",
     "application_events",
     "applications",

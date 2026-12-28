@@ -140,7 +140,13 @@ async def test_no_download_and_no_file_chooser(tab, browser):
     await press(found, {"x": 60, "y": 270})  # the download link
     await press(found, {"x": 80, "y": 312})  # the file input
     await until(lambda: len(choosers) == 1 and len(downloads) == 1)
-    assert await downloads[0].failure() == "canceled"
+    # Cancelled, or deleted when the small file was complete before the cancel arrived.
+    await until(lambda: not found.stopping)
+    try:
+        kept = None if await downloads[0].failure() == "canceled" else await downloads[0].path()
+    except Exception:  # noqa: BLE001 - Playwright knows a deleted file no more
+        kept = None
+    assert kept is None or not Path(kept).exists()
     assert not run.choosers and await tab.locator("#cv").input_value() == ""
 
     # Only this tab, and only while the link works: other downloads are the owner's.

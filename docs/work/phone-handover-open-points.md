@@ -23,7 +23,6 @@ What the first version of the [phone hand-over](../architecture/phone-handover.m
 - **The alert carries the link.** Everyone who reads the ntfy topic of `NTFY_URL` gets the link. They still need a path to the address. A private topic or a self-hosted server is the owner's choice.
 - **The count of wrong links.** It is kept for each asker, and an asker is the connection's address plus the `X-Forwarded-For` text (`backend/api/handover.py#_asker`). A program on this computer can invent that text and reach the limit for everyone (`backend/applier/handover.py#WRONG_MAX_ALL`), which refuses the owner's link for a minute. Such a program can already do more harm than that.
 - **Who is served, behind uvicorn's defaults.** The server takes the connection's address from `X-Forwarded-For` when the connection comes from loopback. Both checks of the rule then read the forwarded address, and a request passes only when it is private. A connection from elsewhere keeps its true address. The result is the same as without that default.
-- **A download is cancelled after it begins** (`backend/applier/handover.py#Handover._stop_download`). A very small file can be complete before the cancel arrives.
 
 ## After the merge
 

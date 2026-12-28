@@ -183,7 +183,7 @@ The tests use local Chromium and one invented page whose "CAPTCHA" is a checkbox
 - In Docker the connection comes from the container network, so the page is refused. Use the Chrome view there.
 - A dialog box that the page opens is not in the picture, and the tab gives no picture while it is open. The phone page says so; the dialog is closed in the JobPilot Chrome.
 - A press on a file input does nothing during the wait, also for an owner at the computer.
-- A download is cancelled after it has begun: a very small file can be complete first. If Chrome refuses the commands, downloads stay allowed and a warning is logged.
+- A download is cancelled after it has begun. A very small file can be complete first; its file is then deleted (`backend/applier/handover.py#Handover._drop_download`). If Chrome refuses the commands, downloads stay allowed and a warning is logged.
 - The browser of the phone keeps the opened link in its history. It opens nothing after Done or after 15 minutes; a link that opens only once is not built.
 - A window or tab that the site opens (for example a sign-in in a new window) cannot be seen or reached from the phone, and JobPilot does not close it.
 - Chrome, not JobPilot, decides what a pressed key does in the page. Keys with Control, Alt or Meta are not sent; whether one of the listed keys alone can make Chrome leave the page is not established.

@@ -180,6 +180,10 @@ class Handover:
                 del _live[self.page]
             if self.session is not None:
                 asyncio.ensure_future(self._release())
+            try:
+                self.page.remove_listener("download", self._drop_download)
+            except Exception:  # noqa: BLE001 - the tab is closed
+                pass
 
     def finish(self) -> None:
         self.done.set()
@@ -217,6 +221,7 @@ class Handover:
                     self.context_id = info["targetInfo"].get("browserContextId")
                     await session.send("Page.enable")
                     session.on("Page.downloadWillBegin", self._stop_download)
+                    self.page.on("download", self._drop_download)
                 except Exception as exc:  # noqa: BLE001 - the picture and the input still work
                     logger.warning(
                         "Downloads are not stopped during a hand-over: %s", type(exc).__name__
@@ -233,6 +238,20 @@ class Handover:
         if isinstance(event, dict) and event.get("guid"):
             self.stopping.add(task := asyncio.ensure_future(self._cancel(event["guid"])))
             task.add_done_callback(self.stopping.discard)
+
+    def _drop_download(self, download) -> None:
+        """A small file can be complete before the cancel arrives: its file is deleted."""
+        if self.live:
+            self.stopping.add(task := asyncio.ensure_future(self._delete(download)))
+            task.add_done_callback(self.stopping.discard)
+
+    async def _delete(self, download) -> None:
+        try:
+            async with asyncio.timeout(CDP_TIMEOUT_S):
+                await download.cancel()  # does nothing when it is complete
+                await download.delete()
+        except Exception as exc:  # noqa: BLE001 - the tab is closed
+            logger.warning("A download during a hand-over was not deleted: %s", type(exc).__name__)
 
     async def _cancel(self, guid: str) -> None:
         try:

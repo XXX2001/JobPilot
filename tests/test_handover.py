@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import time
+from concurrent.futures import CancelledError
 
 import pytest
 from starlette.testclient import TestClient
@@ -166,6 +167,7 @@ def test_another_web_page_cannot_open_the_socket(on):
     found = start()
     for origin, opens in (("https://attacker.example", False), ("http://localhost:8000", True),
                           ("null", False)):
+        opened = False
         try:
             with local().websocket_connect(
                 "/handover/ws", headers={"Origin": origin, "Host": "localhost:8000"}
@@ -174,6 +176,8 @@ def test_another_web_page_cannot_open_the_socket(on):
                 opened = socket.receive_json()["t"] == "hello"
         except WebSocketDisconnect:
             opened = False
+        except CancelledError:  # the test client closing a socket that still sends pictures
+            pass
         assert opened is opens, origin
 
 

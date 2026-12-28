@@ -183,6 +183,10 @@ class AutopilotSetting(Base):
     send_written: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )
+    # On LinkedIn, Indeed and Welcome to the Jungle the site's own profile goes along.
+    site_profile: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Local time, "HH:MM".
     active_from: Mapped[str] = mapped_column(

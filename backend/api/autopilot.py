@@ -30,6 +30,7 @@ class AutopilotInput(BaseModel):
     accept_terms: bool = False
     auto_pick: bool = False
     send_written: bool = False
+    site_profile: bool = False
     active_from: Clock | None = None
     active_until: Clock | None = None
     #: The owner has read what each newly switched-on part does.
@@ -49,6 +50,7 @@ class AutopilotOut(BaseModel):
     accept_terms: bool
     auto_pick: bool
     send_written: bool
+    site_profile: bool
     active_from: str
     active_until: str
     confirmed_at: datetime | None

@@ -1,17 +1,22 @@
 """What autopilot may accept, leave out and send without the owner.
 
-Everything here is a list of what is allowed. A word, an answer or a sentence that is not known
-leaves the form to the owner.
+A form that waits for the owner without need is accepted; one that is sent without him is not.
+So any word of the page about money, news, sharing, checks or agreement holds the form, unless it
+belongs to a required notice that he allowed.
 """
 
+import hashlib
+import json
 import re
+import unicodedata
+from dataclasses import dataclass, field
+
+from playwright.async_api import Error as PlaywrightError
 
 from .account_flow import OPT_IN_WORDS
 from .form_model import (
     _AGREES,
-    _COOKIE,
     _LEGAL,
-    _MORE_THAN_COOKIES,
     Fact,
     _normal,
     _owner_control,
@@ -37,9 +42,20 @@ _NOTICE = re.compile(
     r"\bpersonenbezogene\w*\s+daten\b"
 )
 _ACCEPTS = re.compile(
-    r"\b(?:agree|accept|acknowledge|consent|understand|understood|read|reviewed|confirm|"
-    r"accepte|accepter|acceptez|consens|consentez|reconnais|reconnaissez|lu|connaissance|autorise|confirme|"
+    r"\b(?:agree|accept|acknowledge|consent|understand|understood|read|reviewed|"
+    r"accepte|accepter|acceptez|consens|consentez|reconnais|reconnaissez|lu|connaissance|autorise|"
     r"akzeptiere|akzeptieren|stimme|gelesen|kenntnis|einverstanden|willige)\b"
+)
+# "I confirm the personal data in this application" is a declaration: the notice must be about
+# what is done with the data.
+_OWN_DATA = re.compile(
+    r"\bpersonal data\b|\bdonnees (?:a caractere )?personnel(?:les)?\b|"
+    r"\bpersonenbezogene\w*\s+daten\b"
+)
+_HANDLING = re.compile(
+    r"\b(?:process(?:ing|ed)?|collection|use|protection|privacy|policy|policies|notices?|terms|"
+    r"gdpr|traitement|traite\w*|utilisation|politiques?|confidentialite|rgpd|charte|mentions|"
+    r"verarbeit\w*|datenschutz\w*|dsgvo|agb|nutzungsbedingungen)\b"
 )
 # Every other word stops it: "share", "partners", "years", "true" and "not" ask for more, or for
 # something else, than the notice of this application.
@@ -95,6 +111,7 @@ def notice_only(text: str, company: str = "") -> bool:
     words = re.findall(r"\w+", text)
     return bool(
         _NOTICE.search(text) and _ACCEPTS.search(text)
+        and (not _OWN_DATA.search(text) or _HANDLING.search(text))
         and all(word in _WORDS or _COMPOUND.fullmatch(word) for word in words)
         and owner_only(text) != "sensitive"
     )
@@ -163,11 +180,16 @@ def required_terms(action: dict, company: str) -> str | None:
     return None
 
 
+# LinkedIn's box to follow the company's page.
+_FOLLOW = re.compile(r"\W*(?:follow|suivre|.*\bfolgen)\b")
+
+
 def optional_offer(action: dict) -> str | None:
-    """The words of an optional box for news or a talent pool: it stays empty."""
-    if _box(action) and not action.get("required") and OPT_IN_WORDS.search(_words(action)) and (
-        owner_only(_words(action)) != "sensitive"
-    ):
+    """The words of an optional box for news, a talent pool or a page to follow: it stays empty."""
+    words = _words(action)
+    if _box(action) and not action.get("required") and (
+        OPT_IN_WORDS.search(words) or _FOLLOW.match(_normal(words))
+    ) and owner_only(words) != "sensitive":
         return _words(action)
     return None
 
@@ -175,17 +197,22 @@ def optional_offer(action: dict) -> str | None:
 # ── What sending itself accepts ───────────────────────────────────────────────
 
 _BY_SENDING = re.compile(
-    r"\b(?:submission|l'envoi|absenden|by\s+(?:\w+\s+){0,2}(?:submitting|sending|applying|clicking|pressing|continuing|proceeding|"
+    r"\b(?:submission|l'envoi|absenden|by\s+(?:\w+\s+){0,2}(?:submitting|sending|applying|"
+    r"clicking|pressing|continuing|proceeding|"
     r"completing|providing|using|selecting|tapping)|"
     r"(?:when|if|once|before)\s+you\s+(?:submit|send|apply|click|press)|"
-    r"(?:submitting|sending|clicking|pressing|applying)\s+(?:\w+\s+){0,5}(?:means|constitutes|implies|"
+    r"(?:submitting|sending|clicking|pressing|applying)\s+(?:\w+\s+){0,5}(?:means|constitutes|"
+    r"implies|"
     r"confirms|indicates)|"
-    r"en\s+(?:envoyant|soumettant|postulant|validant|cliquant|transmettant|deposant|appuyant|continuant)|"
-    r"(?:mit|durch)\s+(?:\w+\s+){0,4}(?:absend\w*|send\w*|klick\w*|abschick\w*|einreich\w*|anklick\w*|"
+    r"en\s+(?:envoyant|soumettant|postulant|validant|cliquant|transmettant|deposant|appuyant|"
+    r"continuant)|"
+    r"(?:mit|durch)\s+(?:\w+\s+){0,4}(?:absend\w*|send\w*|klick\w*|abschick\w*|einreich\w*|"
+    r"anklick\w*|"
     r"ubermitt\w*|bewerbung|bestatig\w*))\b"
 )
 _YOU_AGREE = re.compile(
-    r"\b(?:you|vous)\s+(?:\w+\s+){0,3}(?:agree|accept|consent|acknowledge|authori[sz]e|certify|declare|"
+    r"\b(?:you|vous)\s+(?:\w+\s+){0,3}(?:agree|accept|consent|acknowledge|authori[sz]e|certify|"
+    r"declare|"
     r"acceptez|consentez|autorisez|reconnaissez|certifiez|declarez|attestez)\b|"
     r"\b(?:akzeptieren|stimmen|willigen|erklaren|bestatigen)\s+sie\b"
 )
@@ -214,13 +241,141 @@ def _sentences(text: str) -> list[str]:
 
 
 def _agreement(sentence: str) -> bool:
-    if _COOKIE.search(sentence) and not _MORE_THAN_COOKIES.search(sentence):
-        return False
     if _BY_DOING.search(sentence) or _I_DECLARE.search(sentence):
         return True
     return bool(_YOU_AGREE.search(sentence) or _BY_SENDING.search(sentence) and (
         re.search(_AGREES, sentence) or _LEGAL.search(sentence)
         or OPT_IN_WORDS.search(sentence)))
+
+
+# Single words, on purpose too many of them: the owner looks when one of them stands on the page.
+_VOCABULARY = re.compile(
+    r"\b(?:"
+    # money
+    r"fees?|pay|pays|paid|paying|payments?|payable|payers?|charge[ds]?|charging|bill(?:ed|ing)|"
+    r"invoic\w*|prices?|pricing|costs?|purchas\w*|refund\w*|deposits?|debit\w*|credits?|"
+    r"(?:bank|saved|payment|visa|your) cards?|due (?:today|now)|checkout|instal?lments?|"
+    r"frais|payer|payez|payant\w*|paiements?|payees?|factur\w*|prelev\w*|cout\w*|tarif\w*|prix|"
+    r"rembours\w*|cartes? (?:bancaires?|bleues?|de paiement)|euros?|"
+    r"kosten\w*|gebuhr\w*|zahlung\w*|zahlbar|zahlen sie|bezahl\w*|kostenpflichtig\w*|preise?|"
+    r"abgebucht|abbuch\w*|belast\w*|rechnung\w*|kreditkarte\w*|erstatt\w*|"
+    # subscription and news
+    r"subscri\w*|unsubscri\w*|sign(?:s|ed|ing)? (?:\w+ )?up|enrol\w*|opt(?:s|ed|ing)?[ -]?(?:in|"
+    r"out)|"
+    r"memberships?|members?|mailing\w*|newsletters?|news|alerts?|updates|notif\w*|"
+    r"follow (?:us|our)|keep (?:me|you) \w+|stay in touch|registers? you|abonn\w*|desabonn\w*|"
+    r"inscri(?:t|te|ts|vons|vez)|alertes?|actualites|lettres? d'information|tenir informe\w*|"
+    r"angemeldet|anmeldung|benachrichtig\w*|neuigkeiten|informiert|"
+    # marketing
+    r"marketing|promot\w*|advert\w*|sponsor\w*|offers|sms|whatsapp|prospect\w*|demarch\w*|"
+    r"publicit\w*|promotion\w*|(?:nos|des|les|vos) offres|sollicit\w*|werbung|werbe\w*|angebote\w*|"
+    # talent pool
+    r"talents?|\w*pools?|communit\w*|communaute\w*|databases?|viviers?|cvtheque\w*|"
+    r"future (?:roles|jobs|positions|opportunit\w*|openings|vacancies)|futur\w* (?:offres|"
+    r"opportunites|postes)|"
+    r"other (?:roles|jobs|positions|opportunit\w*|openings|vacancies)|autres (?:offres|postes|"
+    r"opportunites)|"
+    r"on file|retain\w*|retention|conserv\w*|talentnetzwerk\w*|bewerberdatenbank|aufbewahr\w*|"
+    r"gespeichert|"
+    # sharing
+    r"shar(?:e|es|ed|ing)|partners?|partner\w*|third[ -]part\w*|agency|agencies|affiliat\w*|"
+    r"subsidiar\w*|group companies|transfer\w*|forward(?:s|ed|ing)|disclos\w*|pass(?:es|"
+    r"ed)? (?:\w+ )?on|"
+    r"sells?|sold|brokers?|partag\w*|partenaires?|partenariat\w*|tiers|tierces?|filiales?|"
+    r"transmis\w*|transmet(?:tons|trons|tra|tent)|communiquees?|communiques|cede\w*|"
+    r"weitergabe|weitergeb\w*|weitergegeben|weitergeleitet|weiterleit\w*|geteilt|teilen|"
+    r"dritte[nr]?|"
+    r"ubermittelt|ubermitteln|ubermittlung|ubertrag\w*|tochtergesellschaft\w*|"
+    # checks
+    r"background|screening|screened|vetting|criminal\w*|checks|(?:reference|identity|security|"
+    r"credit|"
+    r"employment) check|verif\w*|drug tests?|solvency|antecedents?|casier|solvabilite|enquetes?|"
+    r"hintergrund\w*|uberpruf\w*|bonitat\w*|schufa|fuhrungszeugnis|"
+    # authorisation
+    r"authori[sz]\w*|permission|permit(?:s|ted|ting)?|allow (?:us|the)|mandates?|on (?:your|"
+    r"my) behalf|"
+    r"in (?:your|my) name|power of attorney|autoris\w*|mandat\w*|en votre nom|ermachtig\w*|"
+    r"bevollmacht\w*|genehmig\w*|in ihrem namen|"
+    # declaration
+    r"declar\w*|certif(?:y|ies|ied|ying|ie|iez|ient|ier|iant)|attest\w*|affirm\w*|swear|warrant\w*|"
+    r"guarantee\w*|truthful\w*|accurate|accuracy|true|confirm(?:s|ed|ing)?|perjury|signatures?|"
+    r"signed|"
+    r"garanti\w*|honneur|exactitude|exactes?|veridique\w*|sinceres?|confirme[rz]?|soussigne\w*|"
+    r"erklar\w*|bestatig\w*|versicher\w*|wahrheit\w*|richtigkeit|unterschr\w*|"
+    # agreement
+    r"agree\w*|accept\w*|acknowledg\w*|consent\w*|approv\w*|waiv\w*|bound|binding|obligat\w*|"
+    r"subject to|understood|understand that|constitut\w*|accord|approuv\w*|engage[rz]?|renonc\w*|"
+    r"reconnai\w*|obligations?|consens|akzept\w*|zustimm\w*|stimm(?:e|en|st|t)|einwillig\w*|"
+    r"willig\w*|"
+    r"einverstand\w*|vereinbar\w*|verzicht\w*|verpflicht\w*|verbindlich\w*"
+    r")\b"
+)
+# An amount of money, but not a salary; and a part of what the owner will earn.
+_AMOUNT = re.compile(
+    r"(?:[€$£]|\b(?:eur|usd|gbp|chf))\s?\d|\d\s?(?:[€$£]|(?:eur|usd|gbp|chf|dollars?|pounds?)\b)"
+)
+_PART_OF = re.compile(
+    r"(?:%|\bper ?cent|\bpour ?cent|\bprozent) (?:of|de|du|des|d'|ihre\w*|vo[nm])\b"
+)
+_SALARY = re.compile(r"\b(?:salar\w*|salaires?|remuneration|gehalt\w*|compensation|wages?)\b")
+# The question whether somebody may work in a country, and the site's own "Share" button.
+_WORK_PERMIT = re.compile(
+    r"\b(?:(?:legally )?authori[sz]ed to work|work authori[sz]ation|autorisee? a travailler|"
+    r"autorisation de travail)\b"
+)
+_SHARE_BUTTON = re.compile(
+    r"\W*(?:share|partager|teilen)(?: (?:this|cette|diese\w*) (?:job|offer|page|offre|stelle|"
+    r"seite))?\W*"
+)
+
+
+def _says_more(sentence: str) -> bool:
+    if _SHARE_BUTTON.fullmatch(sentence):
+        return False
+    sentence = _WORK_PERMIT.sub(" ", sentence)
+    return bool(
+        _VOCABULARY.search(sentence) or _agreement(sentence) or _PART_OF.search(sentence)
+        or _AMOUNT.search(sentence) and not _SALARY.search(sentence)
+    )
+
+
+# A document or profile that the site holds already.
+_PAPERS = (
+    r"resumes?|cvs?|curriculum|cover letters?|documents?|files?|attachments?|fichiers?|dossiers?|"
+    r"lettres? de motivation|pieces? jointes?|lebenslauf\w*|anschreiben|dokument\w*|unterlagen|"
+    r"dateien?"
+)
+_KEPT_THERE = (
+    r"stored|saved|existing|previous\w*|earlier|already|older?|default|on file|selected|"
+    r"(?:re-?)?used?|"
+    r"using|with (?:your|my)|sent|sends|will send|receives?|gets?|sees?|shows?|cop(?:y|ies)|"
+    r"included|"
+    r"attached|from your|we have|enregistr\w*|existant\w*|precedent\w*|deja|utilis\w*|envoyee?s?|"
+    r"enverr\w*|recevr\w*|recoi\w*|verra\w*|jointe?s?|copie|avec (?:votre|mon)|selectionne\w*|"
+    r"vorhanden\w*|hinterlegt\w*|gespeichert\w*|bisherig\w*|bereits|verwende\w*|erhalt\w*|gesendet|"
+    r"ausgewahlt\w*|kopie|mit (?:ihrem|meinem|deinem)"
+)
+
+
+def _both(one: str, other: str) -> re.Pattern:
+    return re.compile(rf"\b(?:{one})\b.*\b(?:{other})\b|\b(?:{other})\b.*\b(?:{one})\b")
+
+
+_KEPT_PAPER, _KEPT_PROFILE = _both(_PAPERS, _KEPT_THERE), _both(r"profil\w*", _KEPT_THERE)
+_FILE_NAME = re.compile(r"[\w)\]…]\.(?:pdf|docx?|odt|rtf|pages|txt)\b", re.I)
+
+
+def _kept_there(line: str, files, profile: bool) -> bool:
+    """Whether a line speaks of a document or profile of the site, not of what JobPilot attached.
+
+    *profile*: the owner allowed the site's profile to go with the application.
+    """
+    for name in files:
+        line = re.sub(re.escape(name), " ", line, flags=re.I)
+    return bool(_FILE_NAME.search(line)) or any(
+        _KEPT_PAPER.search(sentence) or not profile and _KEPT_PROFILE.search(sentence)
+        for sentence in _sentences(line)
+    )
 
 
 # A sentence that runs on over the next line, as a link in a block of its own makes it do.
@@ -231,47 +386,83 @@ _RUNS_ON = re.compile(
 
 
 def _lines(text: str) -> list[str]:
+    # A soft hyphen or a joiner inside a word shows nothing and would hide the word.
+    text = "".join(c for c in text if unicodedata.category(c) != "Cf")
     return [" ".join(line.split()) for line in _RUNS_ON.sub(" ", text).splitlines()]
 
 
-def accepted_by_sending(texts: list[str], boxes: list[str] | tuple = ()) -> list[str]:
-    """The sentences of a page that make sending the form an agreement, or declare something.
-
-    *boxes*: the words of the boxes already dealt with. They stand on the page as well.
-    """
+def _without(lines: list[str], boxes) -> list[str]:
+    """The lines without the words of the *boxes* already dealt with."""
     # Only as a text of their own: "... and marketing" after them is another agreement.
     known = [re.compile(re.escape(" ".join(box.split())) + r"(?=\s*(?:$|[.;!?*A-ZÀ-ÖØ-Þ]))")
              for box in boxes if box.strip()]
-    found: list[str] = []
-    for text in texts:
-        for line in _lines(text):
-            for box in known:
-                line = box.sub(". ", line)
-            found += [s for s in _sentences(line) if _agreement(s) and s not in found]
-    return found
+    for box in known:
+        lines = [box.sub(". ", line) for line in lines]
+    return lines
+
+
+def accepted_by_sending(texts: list[str], boxes: list[str] | tuple = ()) -> list[str]:
+    """The sentences of a page that may bind, cost or enrol the owner when the form is sent.
+
+    *boxes*: the words of the boxes already dealt with. They stand on the page as well.
+    """
+    return list(dict.fromkeys(
+        sentence for text in texts for line in _without(_lines(text), boxes)
+        for sentence in _sentences(line) if _says_more(sentence)
+    ))
+
+
+def kept_by_the_site(texts: list[str], files=(), *, profile: bool = False) -> list[str]:
+    """The lines that say that a document or a profile of the site goes with the application."""
+    return list(dict.fromkeys(
+        line for text in texts for line in _lines(text) if _kept_there(line, files, profile)))
 
 
 def conditions(texts: list[str]) -> list[str]:
-    """The lines of a step that say something about sending, as they stand there."""
-    return [line for text in texts for line in _lines(text) if accepted_by_sending([line])]
+    """The lines of a step that the owner may have to read, as they stand there."""
+    return [line for text in texts for line in _lines(text)
+            if accepted_by_sending([line]) or _kept_there(line, (), False)]
 
 
 # ── What the page shows ───────────────────────────────────────────────────────
 
-# All the words of a frame, not only those on the screen, and the values nobody was shown: a
-# date or a slider, which the page reader does not list, and a ticked box that it did not find.
+# All the words of a frame, not only those on the screen; the values nobody was shown; and the
+# state of every control, to see a late change.
 READ_PAGE = r"""() => {
-    const c = window.__jobpilotHarness, words = [], values = [];
+    const c = window.__jobpilotHarness, words = [], values = [], hidden = [], state = [];
+    const seen = c ? c.seenValues ||= new WeakMap() : new WeakMap();
+    const inPage = e => {
+        const r = e.getBoundingClientRect();
+        return r.width > 2 && r.height > 2 && r.right + scrollX > 0 && r.bottom + scrollY > 0;
+    };
     const listed = e => {
         if (!c) return true;
         const at = c.anchor(e);
-        if (c.visible(at) && at.getBoundingClientRect().width > 2) return true;
+        if (c.visible(at) && inPage(at)) return true;
         const around = e.closest(
             '[role=checkbox],[role=radio],[role=switch],[role=option],button,label');
-        return !!around && c.visible(around);
+        return !!around && c.visible(around) && inPage(around);
     };
     const named = e => [...(e.labels || [])].map(l => l.innerText.trim()).join(' ') ||
-        e.ariaLabel || e.name || e.id || 'a hidden choice';
+        e.ariaLabel || e.name || e.id || 'a hidden field';
+    const control = e => {
+        const choice = ['checkbox', 'radio'].includes(e.type);
+        const secret = e.type === 'password';
+        state.push([e.tagName, e.type, e.name, e.id, e.disabled, e.getAttribute('form'),
+                    choice && e.checked, secret ? e.value.length : e.value,
+                    e.tagName === 'SELECT' ? [...e.selectedOptions].map(o => o.label) : 0]);
+        if (e.matches(':disabled') || ['submit', 'button', 'reset', 'image', 'file', 'password']
+            .includes(e.type)) return;
+        if (e.type === 'hidden') { hidden.push([e.name || e.id, e.value.slice(0, 200)]); return; }
+        if (choice) { if (e.checked && !listed(e)) values.push(named(e)); return; }
+        if (['date', 'month', 'week', 'time', 'datetime-local', 'range'].includes(e.type)) {
+            if (e.value && e.checkVisibility()) values.push(named(e));
+            return;
+        }
+        // A field out of sight that was never shown with this value, nor filled by JobPilot.
+        if (listed(e)) seen.set(e, e.value);
+        else if (e.value && !c?.touched.has(e) && seen.get(e) !== e.value) values.push(named(e));
+    };
     const read = root => {
         for (const e of root.querySelectorAll('*')) {
             if (e.shadowRoot) {
@@ -280,29 +471,243 @@ READ_PAGE = r"""() => {
                         n.nodeType === 1 && n.checkVisibility() ? n.innerText || '' : '');
                 read(e.shadowRoot);
             }
-            if (e.tagName === 'INPUT' && !e.matches(':disabled')) {
-                if (['checkbox', 'radio'].includes(e.type) ? e.checked && !listed(e) :
-                    e.value && ['date', 'month', 'week', 'time', 'datetime-local', 'range']
-                        .includes(e.type) && e.checkVisibility()) values.push(named(e));
-            }
+            if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName)) control(e);
+            const form = ['FORM', 'BUTTON', 'IFRAME'].includes(e.tagName);
+            for (const a of e.attributes)
+                if (a.name.startsWith('on') || form && !['class', 'style'].includes(a.name))
+                    state.push([e.tagName, a.name, a.value]);
             if (!e.checkVisibility()) continue;
-            if (e.title) words.push(e.title);
-            if (e.tagName === 'DETAILS' && !e.open) words.push(e.textContent);
+            for (const a of e.attributes) {
+                if (/^(?:title|alt|placeholder|aria-label|aria-description)$/.test(a.name) ||
+                    /^data-.*(?:tip|title|text|content|label|hint|help|info|descr|message)/
+                        .test(a.name) && /\w\s+\w/.test(a.value)) words.push(a.value);
+                if (/^aria-(?:describedby|details|labelledby|errormessage)$/.test(a.name))
+                    for (const id of a.value.split(/\s+/))
+                        words.push((e.getRootNode().getElementById?.(id) ||
+                                    document.getElementById(id))?.textContent || '');
+            }
+            if (e.tagName === 'DETAILS' && !e.open || e.tagName.toLowerCase() === 'svg')
+                words.push(e.textContent);
+            if (e.matches('[aria-selected=true]:not([role=tab]),[aria-checked=true],' +
+                          '[aria-pressed=true]') && e.innerText?.length <= 200)
+                words.push('Selected: ' + e.innerText.replace(/\s+/g, ' '));
             for (const side of ['::before', '::after']) {
                 const text = getComputedStyle(e, side).content;
                 if (/^".*\w{3}/.test(text)) words.push(text.slice(1, -1));
             }
         }
     };
-    if (document.body) { words.push(document.body.innerText); read(document.body); }
-    return {words: words.join('\n'), values};
+    // innerText runs a word into the button beside it: "newsletterSend".
+    const apart = n => {
+        if (n.nodeType === 3) return n.data.replace(/\s+/g, ' ');
+        if (n.nodeType !== 1 || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(n.tagName) ||
+            !n.checkVisibility()) return '';
+        const said = [...n.childNodes].map(apart).join('');
+        return /^(?:inline|contents)$/.test(getComputedStyle(n).display) && n.tagName !== 'BR' ?
+            said : '\n' + said + '\n';
+    };
+    if (document.body) {
+        words.push(document.body.innerText || '', apart(document.body));
+        read(document.body);
+    }
+    return {words: words.join('\n'), values, hidden, state};
+}"""
+# What a closed shadow root shows. The page keeps it from its own scripts; the browser does not.
+_CLOSED = r"""function () {
+    const shows = n => n.nodeType === 3 ? !!n.data.trim() : n.nodeType === 1 &&
+        !['STYLE', 'SCRIPT', 'SLOT', 'TEMPLATE'].includes(n.tagName) && n.checkVisibility() &&
+        (n.matches('input,select,textarea,button,img,svg,canvas,iframe') ||
+         [...n.childNodes].some(shows));
+    return !!this.host?.checkVisibility() && [...this.childNodes].some(shows);
 }"""
 
 
-async def read_page(page) -> tuple[list[str], list[str]]:
+@dataclass
+class PageRead:
+    words: list[str] = field(default_factory=list)  # of every frame
+    unlisted: list[str] = field(default_factory=list)  # names of the values nobody was shown
+    closed: bool = False  # something visible stands where JobPilot cannot read
+    signature: str = ""
+
+
+def _closed_roots(node: dict):
+    stack = [node]
+    while stack:
+        node = stack.pop()
+        for root in node.get("shadowRoots", ()):
+            if root.get("shadowRootType") == "closed":
+                yield root["backendNodeId"]
+        stack += [*node.get("shadowRoots", ()), *node.get("children", ())]
+        if inner := node.get("contentDocument"):
+            stack.append(inner)
+
+
+async def _shows_closed(page) -> bool:
+    """Whether a closed shadow root shows something, in any frame."""
+    for frame in page.frames:
+        try:
+            session = await page.context.new_cdp_session(
+                page if frame is page.main_frame else frame)
+        except PlaywrightError:
+            if frame is page.main_frame:
+                raise
+            continue  # It shares the process of its page, whose tree holds it.
+        try:
+            tree = await session.send("DOM.getDocument", {"depth": -1, "pierce": True})
+            for node in _closed_roots(tree["root"]):
+                found = await session.send("DOM.resolveNode", {"backendNodeId": node})
+                said = await session.send("Runtime.callFunctionOn", {
+                    "functionDeclaration": _CLOSED, "returnByValue": True,
+                    "objectId": found["object"]["objectId"]})
+                if said["result"].get("value") is not False:
+                    return True
+        finally:
+            await session.detach()
+    return False
+
+
+def _hidden_choice(name: str, value: str) -> bool:
+    """Whether a hidden field says yes to something the page does not show."""
+    if value.strip().casefold() in {"", "0", "false", "no", "off", "null", "none"}:
+        return False
+    text = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", f"{name} {value}")
+    return _says_more(_normal(re.sub(r"[\W_]+", " ", text)))
+
+
+async def read_step(page) -> tuple[list[str], list[str]]:
     """The words of every frame, and the names of the values nobody was shown."""
+    read = await _read(page)
+    return read.words, read.unlisted
+
+
+async def _read(page) -> PageRead:
     frames = [await frame.evaluate(READ_PAGE) for frame in page.frames]
-    return [f["words"] for f in frames], [name for f in frames for name in f["values"]]
+    return PageRead(
+        [f["words"] for f in frames],
+        [name for f in frames for name in [
+            *f["values"], *(name or "a hidden field" for name, value in f["hidden"]
+                            if _hidden_choice(name, value))]],
+        signature=hashlib.sha256(json.dumps(
+            [[frame.url, f] for frame, f in zip(page.frames, frames)]).encode()).hexdigest(),
+    )
+
+
+async def read_page(page) -> PageRead:
+    """Everything the page says and holds. The last look before the click compares it all."""
+    read = await _read(page)
+    read.closed = await _shows_closed(page)
+    return read
+
+
+# ── What stands above a field ─────────────────────────────────────────────────
+
+# Another person, or a role that another person has.
+_PERSON = (
+    r"\b(?:emergency|in case of|next of kin|refere\w*|references?|managers?|supervisors?|boss|"
+    r"parents?|"
+    r"spouses?|husband|wife|guardians?|relatives?|colleagues?|friends?|mother|father|child|"
+    r"children|"
+    r"dependants?|dependents?|contact persons?|recruiters?|beneficiar\w*|"
+    r"urgence|referents?|responsables?|superieurs?|conjoint\w*|epoux|epouse|mari|femme|tuteur\w*|"
+    r"tutrice|mere|pere|proches?|enfants?|collegues?|personnes? a (?:contacter|prevenir)|"
+    r"parraine\w*|"
+    r"notfall\w*|referenz\w*|vorgesetzte\w*|eltern\w*|ehepartner\w*|ehegatt\w*|ehefrau|ehemann|"
+    r"partner|angehorige\w*|kontaktperson\w*|ansprechpartner\w*|vormund|mutter|vater|kind\w*|"
+    r"kollege\w*)\b"
+)
+_ABOVE = r"""([node, person]) => {
+    const c = window.__jobpilotHarness, found = {inside: [], outside: []};
+    const plain = t => t.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const text = e => (e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim();
+    const field = 'input:not([type=hidden]),select,textarea';
+    const titles = 'h1,h2,h3,h4,h5,h6,[role=heading],legend,[class*=title i],[class*=heading i],' +
+        '[class*=header i],[class*=legend i],[id*=title i],[id*=heading i],b,strong,dt';
+    const level = e => /^H\d$/.test(e.tagName) ? +e.tagName[1] :
+        e.getAttribute('role') === 'heading' ? +(e.getAttribute('aria-level') || 2) : 7;
+    const add = (where, said) => {
+        said = said?.replace(/\s+/g, ' ').trim();
+        if (said && !found[where].includes(said)) found[where].push(said.slice(0, 200));
+    };
+    let e = c.nodes.get(node);
+    if (!e?.isConnected) return {inside: ['unknown'], outside: []};
+    const form = e.form || c.closest(e, 'form');
+    for (; e; e = e.getRootNode().host) {
+        const root = e.getRootNode(), where = n => form && form.contains(n) ? 'inside' : 'outside';
+        for (let p = e.parentElement; p; p = p.parentElement) {
+            const to = where(p) === 'inside' && p !== form ? 'inside' : 'outside';
+            if (p.tagName === 'FIELDSET') add(to, p.querySelector(':scope > legend')?.innerText);
+            if (p.matches('[role],section,article,fieldset,form,dialog')) {
+                add(to, p.getAttribute('aria-label'));
+                for (const id of (p.getAttribute('aria-labelledby') || '').split(/\s+/))
+                    if (id) add(to, root.getElementById?.(id)?.textContent);
+            }
+        }
+        let above = 99;
+        for (const t of [...root.querySelectorAll('*')].reverse()) {
+            if (above <= 1) break;
+            if (!(t.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING) ||
+                t.contains(e) || !t.checkVisibility() || t.querySelector(field) ||
+                t.closest('label,button,a,option,nav')) continue;
+            const said = text(t);
+            if (!said || said.length > 200 || level(t) >= above) continue;
+            const named = t.matches(titles) || !t.children.length && said.length <= 80 &&
+                RegExp(person).test(plain(said));
+            if (!named) continue;
+            if (['B', 'STRONG'].includes(t.tagName) && text(t.parentElement) !== said) continue;
+            above = level(t);
+            add(where(t), said);
+        }
+    }
+    return found;
+}"""
+
+
+async def titles_above(frame, node: int) -> dict[str, list[str]]:
+    """The headings and group names over a field: ``inside`` its form and ``outside`` of it."""
+    return await frame.evaluate(_ABOVE, [node, _PERSON])
+
+
+# Headings that only say that the applicant's own details or some questions follow.
+_NEUTRAL = frozenset(
+    """
+    personal contact info information informations details detail data about yourself me profile
+    basic general additional further other more question questions section step part page
+    application apply applying applicant candidate job position role resume cv upload document
+    documents attachment attachments cover letter add answer these from employer review identity
+    address phone email mail name required field fields form start complete here work experience
+    professional education skill skills language languages availability motivation
+    coordonnee coordonnees personnelle personnelles personnel generale generales complementaire
+    complementaires supplementaire supplementaires etape candidature postuler candidat formulaire
+    identite adresse telephone propos moi poste emploi offre document piece pieces jointe jointes
+    lettre experience experiences professionnelle professionnelles formation competence
+    competences langue langues disponibilite champ champs obligatoire obligatoires
+    personliche personlichen angabe angaben daten kontakt kontaktdaten kontaktinformationen
+    allgemeine zusatzliche weitere frage fragen schritt bewerbung bewerber bewerben stelle
+    formular lebenslauf anschreiben unterlagen dokumente anlagen person ausbildung
+    berufserfahrung sprachen kenntnisse verfugbarkeit pflichtfelder
+    """.split()
+)
+
+
+def another_subject(titles: dict | None, question: str, fact_meaning: str, own: str) -> bool:
+    """Whether a heading says that the field is not about the applicant, or not about this.
+
+    *own*: the title of the job and its company, which many pages repeat above the form.
+    """
+    if not titles:
+        return False
+    known = _content(own) | _content(question) | _content(fact_meaning)
+    for where, said in titles.items():
+        for title in said:
+            # "Project manager" above the form is the job. Within the form it is a person.
+            other = _content(title) - (_content(own) if where == "outside" else frozenset())
+            if re.search(_PERSON, _normal(title)) and re.search(_PERSON, " ".join(other)):
+                return True
+            if where == "inside" and any(
+                not word.isdigit() for word in _content(title) - known - _OWN_TITLES
+            ):
+                return True
+    return False
 
 
 # ── The button ────────────────────────────────────────────────────────────────
@@ -362,13 +767,16 @@ def _truth(text: str) -> bool | None:
     return True if word in _YES else False if word in _NO else None
 
 
+_OWN_TITLES = frozenset(word for title in _NEUTRAL for word in _content(title))
+
+
 def proven(question: str, value: str, fact: Fact) -> bool:
     """Whether a fact gives this very answer to this very question, without any judgement.
 
     The form model matched them. Here its choice counts only when the words agree as well: the
     value is the value of the fact, and the question names the same thing, no more and no less.
     """
-    if plain_identity(question, fact):
+    if plain_identity(_MARK.sub(" ", _normal(question)), fact):
         return _normal(value) == _normal(fact.value)
     asked, known = _content(question), _content(fact.meaning)
     if not asked or asked != known:
@@ -379,21 +787,58 @@ def proven(question: str, value: str, fact: Fact) -> bool:
     return match_option([value], fact.value) == 0
 
 
-def unproven(result, facts) -> list[str]:
-    """The questions whose answer the owner has not given in these words."""
+# These identify a person, or open an account in his name: always the owner's.
+_PRIVATE = re.compile(
+    r"\b(?:birth\w*|born|nationalit\w*|citizen\w*|social (?:security|insurance)|ssn|"
+    r"national (?:id\w*|insurance)|(?:id|identity|identification|insurance|account|licen[cs]e|"
+    r"personal|permit|visa) (?:cards?|numbers?|no|documents?)|passports?|iban|bic|swift|sort code|"
+    r"routing number|bank\w*|tax\w*|tin|"
+    r"naissance|nee?(?: le| a|\(e\))|citoyennete|securite sociale|nir|"
+    r"numero (?:de |d')?(?:secu\w*|identi\w*|piece|carte|compte|fiscal\w*|titre)|"
+    r"(?:piece|carte)s? (?:d'identite|nationale)|passeports?|rib|bancaires?|banques?|fisca\w*|"
+    r"impots?|"
+    r"titres? de sejour|"
+    r"geburt\w*|geboren|staatsangehorig\w*|staatsburger\w*|sozialversicherung\w*|"
+    r"rentenversicherung\w*|\w*versicherungsnummer|personalausweis\w*|\w*ausweis\w*|reisepass\w*|"
+    r"konto\w*|steuer\w*|aufenthaltstitel\w*)\b"
+)
+
+
+def private(question: str) -> bool:
+    return bool(_PRIVATE.search(_normal(question))) or owner_only(question) == "sensitive"
+
+
+def unproven(result, facts, own: str = "") -> list[str]:
+    """The questions whose answer the owner has to look at.
+
+    *own*: the title of the job and its company.
+    """
     by_id = {fact.id: fact for fact in facts}
     found = []
     for entry in result.answers_used:
-        if not entry.get("new") or entry.get("fact_id") is None:
-            continue  # approved before, or a text: that has its own permission
+        question, titles = entry["question"], entry.get("above") or {}
+        over = [title for said in titles.values() for title in said]
+        if private(question) or any(private(title) for title in titles.get("inside", ())):
+            found.append(question)
+            continue
+        if entry.get("fact_id") is None:
+            continue  # a text: that has its own permission
         fact = by_id.get(entry["fact_id"])
-        if fact is None or not proven(entry["question"], entry["value"], fact):
-            found.append(entry["question"])
+        plain = fact is not None and plain_identity(_MARK.sub(" ", _normal(question)), fact)
+        if entry.get("new") or plain:
+            sure = fact is not None and proven(question, entry["value"], fact) and (
+                not another_subject(titles, question, fact.meaning, own))
+        else:  # The owner approved it for these words, but not under another person's title.
+            sure = not another_subject({"outside": over}, question, "", own)
+        if not sure:
+            found.append(question)
     for said in result.site_filled:
         # "Label: value", as the page came. A country chosen by the site is an answer too.
-        if not any(
+        titles = getattr(result, "above", {}).get(said)
+        if private(said.rsplit(": ", 1)[0]) or not any(
             said.casefold().endswith(f": {fact.value}".casefold())
-            and proven(said[: -len(fact.value) - 2], fact.value, fact) for fact in facts
+            and proven(asked := said[: -len(fact.value) - 2], fact.value, fact)
+            and not another_subject(titles, asked, fact.meaning, own) for fact in facts
         ):
             found.append(said.rsplit(": ", 1)[0])
     return list(dict.fromkeys(found))
@@ -403,5 +848,6 @@ def written(result) -> list[str]:
     return [entry["question"] for entry in result.answers_used if entry.get("fact_id") is None]
 
 
-__all__ = ["accepted_by_sending", "conditions", "hides_more", "notice_only", "only_sends",
-           "optional_offer", "proven", "read_page", "required_terms", "unproven", "written"]
+__all__ = ["PageRead", "accepted_by_sending", "conditions", "hides_more", "kept_by_the_site",
+           "notice_only", "only_sends", "optional_offer", "private", "proven", "read_page",
+           "read_step", "required_terms", "titles_above", "unproven", "written"]

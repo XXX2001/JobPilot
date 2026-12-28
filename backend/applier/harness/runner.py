@@ -29,9 +29,12 @@ from backend.applier.site_policy import (
     BlockedSite,
     may_type_here,
     refuse_blocked_site,
+    site_of,
 )
 from backend.applier.verification import page_text, verify_page
+from backend.browser.choices import SITES
 from backend.browser.chrome import DIALOG_OPEN, dialog_left_open, owner_answers
+from backend.browser.sessions import NAMES
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.latex.artifacts import resolve_base_source, sha256_file
@@ -40,19 +43,19 @@ from backend.models.assist import PrepareRequest
 from backend.monitor.awake import stay_awake
 from backend.utils.time import naive_utc_now
 
-from . import accounts, mailbox
+from . import accounts, mailbox, pace
 from .account_flow import AccountFlow, account_page, site_host
 from .agent import (
     _CLEAR_SEND,
     _MAY_HAVE_SENT,
     HarnessBlocked,
     HarnessResult,
-    _kept,
     build_goal,
     human_pause,
     markers,
     profile_slots,
     run_harness,
+    same_value,
 )
 from .decide import DecisionError, SystemOneClient, classify_page
 from .execute import act
@@ -60,7 +63,15 @@ from .form_config import form_models, load_form_config
 from .form_model import ModelChain
 from .site_entry import open_site_form
 from .snapshot import StalePage, fresh, observe
-from .unattended import accepted_by_sending, notice_only, only_sends, read_page, unproven, written
+from .unattended import (
+    accepted_by_sending,
+    kept_by_the_site,
+    notice_only,
+    only_sends,
+    read_page,
+    unproven,
+    written,
+)
 
 logger = logging.getLogger(__name__)
 _NOT_SENT = object()
@@ -368,6 +379,7 @@ async def _still_unsent(page, snap, action, bindings, reviewed):
 
 async def _submit(
     page, snap, action, *, bindings, reviewed, clean=lambda value: value, chain=None,
+    pressed=None,
 ):
     """Every outcome after dispatch is final, including a click that raises."""
     from playwright.async_api import TimeoutError as PlaywrightTimeoutError
@@ -393,6 +405,8 @@ async def _submit(
                 "The submit button could not be clicked; nothing was sent. "
                 "Review and approve again."
             )
+        if pressed is not None:
+            await pressed()
         try:
             await page.wait_for_load_state("networkidle", timeout=10_000)
         except PlaywrightTimeoutError:
@@ -415,10 +429,22 @@ async def _submit(
         return RESULT_NEEDS_VERIFICATION, f"Submission interrupted: {exc}"[:300]
 
 
-async def _left_to_owner(page, result, facts, state, company) -> list[str]:
-    """Why autopilot may not send a form that is ready. Notes what sending it accepts."""
+async def _left_to_owner(
+    page, result, facts, state, company, title="", site="", files=(),
+) -> list[str]:
+    """Why autopilot may not send a form that is ready. Notes what sending it accepts.
+
+    *site*: the job site whose stored profile goes with the application, if it is one.
+    *files*: the names of the documents JobPilot attached.
+    """
     reasons = []
-    if questions := unproven(result, facts):
+    if site and not state.site_profile:
+        reasons.append(f"your {NAMES[site]} profile goes with this application")
+    if result.account_terms and not (
+        state.accept_terms and all(notice_only(term, company) for term in result.account_terms)
+    ):
+        reasons.append("the new account accepted terms: " + ", ".join(result.account_terms)[:300])
+    if questions := unproven(result, facts, f"{title} {company}"):
         reasons.append("check these answers: " + ", ".join(questions))
     texts = written(result)
     if texts and not state.send_written:
@@ -431,18 +457,26 @@ async def _left_to_owner(page, result, facts, state, company) -> list[str]:
     if not _CLEAR_SEND.search(label) or not only_sends(label):
         reasons.append(f'look at the button "{submit["label"]}"')
     try:
-        shown, unlisted = await read_page(page)
+        read = await read_page(page)
     except Exception:  # noqa: BLE001 - an unread page may hold any condition
         return [*reasons, "a part of the page could not be read"]
-    if hidden := list(dict.fromkeys([*result.unlisted, *unlisted])):
+    if read.closed:
+        reasons.append("a part of the page could not be read")
+    result.page_signature = read.signature
+    if hidden := list(dict.fromkeys([*result.unlisted, *read.unlisted])):
         reasons.append("check what the page filled in: " + ", ".join(hidden)[:300])
     # Also what an earlier step said.
     boxes = [*result.accepted_terms, *result.left_unticked]
-    accepted = accepted_by_sending([*result.step_words, *shown], boxes)
+    texts = [*result.step_words, *read.words]
+    if kept := kept_by_the_site(texts, files, profile=bool(site and state.site_profile)):
+        reasons.append("the site sends a document or profile it holds: " + "; ".join(kept)[:300])
+    accepted = accepted_by_sending(texts, boxes)
     if accepted and not (
         state.accept_terms and all(notice_only(sentence, company) for sentence in accepted)
     ):
-        reasons.append("sending this form accepts something: " + "; ".join(accepted)[:500])
+        # Only the words beside a permitted notice: the owner looks for these.
+        reasons.append("read this on the page: " + "; ".join(
+            s for s in accepted if not (state.accept_terms and notice_only(s, company)))[:500])
     elif not reasons:
         result.accepted_by_sending = accepted
     return reasons
@@ -450,7 +484,7 @@ async def _left_to_owner(page, result, facts, state, company) -> list[str]:
 
 async def _review(
     page, result, *, job_id, documents, confirm_event, cancel_event, on_review, on_get_patches,
-    clean=lambda value: value, chain=None, gate=None,
+    clean=lambda value: value, chain=None, gate=None, pressed=None,
 ):
     """Check the filled form again and press the button that sends it, once.
 
@@ -470,12 +504,14 @@ async def _review(
             "The submit control changed; review and submit in the open tab.",
         )
     submit_identity = _identity(snap, submit)
-    bindings, labels = {}, {}
+    bindings, labels, here = {}, {}, {}
     for key, item in result.typed.items():
         index, node = map(int, key.split(":"))
-        if index < len(snap["frames"]) and snap["frames"][index] is not None:
+        if index < len(snap["frames"]) and snap["frames"][index] is not None and (
+            item.get("document") in (None, snap["frames"][index]["page_key"][0])
+        ):
             bindings[key] = _identity(snap, {"frame": index, "node": node})
-            labels[key] = item["label"]
+            labels[key], here[key] = item["label"], item["value"]
     # Also offer fields left empty, so the owner can supply missing facts.
     for action in snap["actions"]:
         if action["kind"] == "fill":
@@ -488,8 +524,7 @@ async def _review(
         labels.pop(key, None)
     if gate is not None and (
         markers(snap) != result.ready_markers
-        or any(key in fields and not _kept(item["value"], fields[key])
-               for key, item in result.typed.items())
+        or any(key in fields and not same_value(value, fields[key]) for key, value in here.items())
     ):
         return RESULT_AWAITING_USER, PAGE_CHANGED
     read_only = {key for key, (frame, _, _) in bindings.items() if _read_only(page, frame)}
@@ -609,12 +644,20 @@ async def _review(
         if cancel_event.is_set():
             return RESULT_CANCELLED, "Cancelled by user."
         if gate is not None:
+            # Whatever takes time comes first, so that the click follows the last look at once.
+            await pace.read(page, snap.get("text", ""))
+            if box := action.get("box"):
+                await pace.move_mouse(page, box[0] + box[2] / 2, box[1] + box[3] / 2)
             if stopped := await gate():
                 return RESULT_AWAITING_USER, f"JobPilot did not send this form: {stopped}."
-            if not await fresh(page, snap, action) or await _read_back(bindings) != current:
+            if (
+                not await fresh(page, snap, action) or await _read_back(bindings) != current
+                or (await read_page(page)).signature != result.page_signature
+            ):
                 return RESULT_AWAITING_USER, PAGE_CHANGED
         status, message = await _submit(
-            page, snap, action, bindings=bindings, reviewed=current, clean=clean, chain=chain
+            page, snap, action, bindings=bindings, reviewed=current, clean=clean, chain=chain,
+            pressed=pressed,
         )
         if status is _NOT_SENT:
             fields, note = await _read_back(bindings), message
@@ -691,7 +734,9 @@ async def _save_request(request_id, outcome, state):
                 row.steps = result.steps if result else 0
                 row.seconds = result.work_seconds if result else 0
                 # All of them, each with its own "new": the screen folds the known ones.
-                row.new_answers = list(result.answers_used) if result else []
+                row.new_answers = [
+                    {key: value for key, value in answer.items() if key != 'above'}
+                    for answer in result.answers_used] if result else []
                 row.target_id = state.get('target_id')
                 row.finished_at = naive_utc_now()
                 await db.commit()
@@ -1081,8 +1126,10 @@ async def _harness_apply(
         if not for_owner and not unattended:
             async with AsyncSessionLocal() as db:
                 for_owner = not await autopilot.may_press_send(db)
+        site = next((s for s in (site_of(page.url), site_of(apply_url)) if s in SITES), "")
         reasons = [] if for_owner or not unattended else await _left_to_owner(
-            page, result, facts, auto, company)
+            page, result, facts, auto, company, title, site,
+            [path.name for path in documents.values()])
         if for_owner or reasons:
             keep_open = True
             held = f"JobPilot did not send it by itself: {'; '.join(reasons)}. " if reasons else ""
@@ -1098,7 +1145,11 @@ async def _harness_apply(
         texts = bool(written(result))
 
         async def gate():
-            return await autopilot.before_click(request_id, accepted=accepted, written=texts)
+            return await autopilot.before_click(
+                request_id, accepted=accepted, written=texts, site_profile=bool(site))
+
+        async def pressed():
+            await autopilot.note_pressed(request_id)
 
         status, evidence = await _review(
             page,
@@ -1112,6 +1163,7 @@ async def _harness_apply(
             clean=account_flow.clean,
             chain=chain,
             gate=gate if unattended else None,
+            pressed=pressed if unattended else None,
         )
         evidence = f"{evidence} {dialog_note(page)}".rstrip()
         keep_open = status in {RESULT_AWAITING_USER, RESULT_NEEDS_VERIFICATION}

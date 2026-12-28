@@ -212,7 +212,7 @@ One exception: when JobPilot creates an employer account, it ticks the required 
 ### Known limits
 
 - A required mark that exists only as a CSS class name is not seen.
-- Fields inside a closed shadow root are not read.
+- Fields inside a closed shadow root are not read. Autopilot does not send a page that shows one.
 - A form that is reached only through "Read more" is not opened.
 
 The driver was tested on invented forms served on the local computer (`scripts/diagnostics/form_acceptance.py`, 25 forms in English, French and German). Those tests say nothing about real employer sites.
@@ -272,18 +272,36 @@ Off by default. Switched on in **Settings → Autopilot**, the prepare queue als
 | Accept required privacy notices and terms | The required boxes are ticked, and forms that say "by sending you accept" are sent. The words are kept with the application (`accepted_terms`) |
 | Pick jobs from "Apply first" | The best jobs are queued up to the daily limit left. Never the other groups, a job you applied to or refused, a closed one, or one without a usable link |
 | Send texts the form model wrote | Open questions such as a motivation. Without it these forms wait for you |
+| Send on LinkedIn, Indeed and Welcome to the Jungle | The profile you keep on that site goes with the application, as it is there. JobPilot does not check it. Without it, forms on these sites are filled and wait for you |
 
 `JOBPILOT_AUTOPILOT=true` switches on none of the options that you did not confirm.
 
 ### When a form is sent
 
 1. The [ready check](#ready-check) passes and nothing is left to you.
-2. Every answer comes from a stored fact, a stored answer or your CV (`harness/unattended.py`). The question must name the same thing as the fact: "City" is not answered by "City of birth". A value the site filled in itself must match one of them; a prefilled date, a slider or a hidden ticked box goes to you.
-3. The button only sends. No step of the form says that sending accepts, joins or declares something, except what you allowed.
-4. The checks between review and click pass: same documents, same button, same values, no invalid field. If the page changed, the form goes to you.
-5. Read again from the database just before the click: autopilot is on, the options still hold, the daily limit is not reached, the application is still being filled, and a job it picked is still in "Apply first".
+2. Every answer comes from a stored fact, a stored answer or your CV (`harness/unattended.py`). The question must name the same thing as the fact: "City" is not answered by "City of birth". The title above the field counts too: your name is not sent under "Emergency contact" or "Referee", nor under a title inside the form that JobPilot does not know. A value the site filled in itself must match one of them; a prefilled date, a slider, a hidden value or a hidden ticked box goes to you.
+3. The answer is not one that identifies you: date or place of birth, nationality, passport, identity, social security or tax number, bank details. These are always yours, also when you stored them.
+4. The field shows exactly what JobPilot typed. Only spaces and the writing of a phone number may differ.
+5. The button only sends, and no step of the page contains a word about money, subscriptions, marketing, a talent pool, sharing, background checks, authorisation, declarations or agreement. The words of a required notice pass when you allowed them, and so do those of an optional box that JobPilot left empty. The list is generous on purpose: it also stops harmless pages.
+6. The page does not say that a document or profile it already holds goes along, and shows no file name other than that of the document JobPilot attached.
+7. Every part of the page can be read. A closed shadow root that shows something holds the form.
+8. The checks between review and click pass: same documents, same button, same values, no invalid field.
+9. Read again from the database: autopilot is on, the options still hold, the daily limit is not reached, the application is still being filled, and a job it picked is still in "Apply first".
+10. Last, the whole page is read again and must be the page of points 1 to 7: its words, every field with the hidden ones, and what its forms do. Then JobPilot clicks.
 
-Otherwise the tab stays open for you and the queue goes on with other jobs. After the click, only a confirmation on the page makes it "sent". Anything else is `needs_verification` and is never tried again by itself. A restart during the send has the same result.
+Otherwise the tab stays open for you and the queue goes on with other jobs. After the click, only a confirmation on the page makes it "sent". Anything else is `needs_verification` and is never tried again by itself. The history gets "Autopilot pressed the button that sends" after the click, never before. A restart during the send has the same result.
+
+### New accounts and lost sign-ins
+
+With "Accept required privacy notices and terms", JobPilot may create the account that an employer's site asks for, and the form then goes on. Without it, a job that JobPilot picked gets no account. A job you queued gets one, but its form waits for you, because the account accepted terms. All jobs share one limit of 10 new accounts a day.
+
+When a site has signed you out, its jobs stay in the queue, also the one that found it out. They take no room from other jobs, no more jobs of that site are picked, and the queue page says what to do.
+
+### What autopilot does not see
+
+- Text inside a picture without a description, or on a canvas.
+- A change that scripts make to their own code after the page was read.
+- Words that are not on its list. It knows English, French and German.
 
 ### Pace of autopilot
 

@@ -1,0 +1,609 @@
+"""Pages that autopilot must leave to the owner, from the queue to the click.
+
+Each of them was sent once: a critic ran them against the first version.
+"""
+
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from urllib.parse import urlsplit
+
+import pytest
+
+from backend.applier import autopilot, prepare
+from backend.applier.engine import ApplicantInfo
+from backend.applier.harness import account_flow, accounts, runner
+from backend.applier.harness import unattended as u
+from backend.applier.harness.agent import same_value
+from backend.applier.harness.form_model import Fact
+from backend.browser import choices, sessions
+from backend.config import settings
+from backend.database import AsyncSessionLocal
+from backend.models import (
+    Application,
+    AutopilotSetting,
+    FormModelSetting,
+    PrepareRequest,
+    SearchSettings,
+    UserProfile,
+)
+from backend.utils.time import naive_utc_now
+from tests.test_autopilot_send import FILL, NAME, auto, events, form  # noqa: F401
+from tests.test_harness_runner import browser, offline, tab  # noqa: F401
+from tests.test_prepare import rows, seed
+from tests.test_site_forms import APPLICANT, SITES, WORK, YEARS, Model, fa
+
+pytestmark = pytest.mark.asyncio(loop_scope="module")
+
+
+# ── Words of the page ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("text", [
+    "A non-refundable application fee of 25 EUR will be charged to your saved card.",
+    "Total due today: 25.00 EUR.",
+    "Application: 25 €",
+    "Terms of the paid placement service (15 % of your first salary)",
+    "We keep 15 % of your first salary.",
+    "Submitting your application subscribes you to our newsletter.",
+    "Your application signs you up for job alerts.",
+    "We will add you to our talent community and send you news about Example.",
+    "Applicants agree to receive marketing e-mails from Example and its partners.",
+    "Your CV will be shared with our partner companies and recruitment agencies.",
+    "All applicants are subject to a credit and criminal background check, authorised by this "
+    "application.",
+    "Sending = consent to marketing.",
+    "The candidate certifies that the information provided is accurate and complete.",
+    "Des frais de dossier de 30 € seront prélevés lors de la validation de la candidature.",
+    "Votre candidature sera conservée dans notre vivier et partagée avec nos filiales.",
+    "Vous serez inscrit à notre lettre d'information.",
+    "Vos antécédents seront vérifiés.",
+    "Le candidat déclare que ses réponses sont exactes.",
+    "Ihre Bewerbung wird an unsere Partnerunternehmen weitergegeben.",
+    "Für die Bewerbung wird eine Gebühr berechnet.",
+    "Sie werden für unseren Newsletter angemeldet.",
+    "Wir führen eine Bonitätsprüfung durch.",
+    "Der Bewerber bestätigt die Richtigkeit seiner Angaben.",
+    "By clicking Accept you agree to the use of cookies.",
+    "news\u00adletter",
+])
+def test_a_word_that_may_bind_the_owner_holds_the_form(text):
+    found = u.accepted_by_sending([text])
+    assert found and not all(u.notice_only(sentence) for sentence in found)
+    assert u.conditions([text]) == [" ".join(text.replace("\u00ad", "").split())]
+
+
+@pytest.mark.parametrize("text", [
+    "Send application", "Submit your application", "Postuler à cette offre", "Jetzt bewerben",
+    "Step 1 of 3", "Thank you for your interest in Example.", "Salary: 40,000 EUR a year",
+    "Are you authorised to work in the European Union?", "Upload your resume", "Share this job",
+    "Be sure to include an updated resume", "The employer sees your answers.",
+    "This site is protected by reCAPTCHA and the Google Privacy Policy and Terms of Service apply.",
+])
+def test_the_ordinary_words_of_a_form_do_not(text):
+    assert u.conditions([text]) == []
+
+
+@pytest.mark.parametrize("text, more", [
+    ("We will send the resume stored in your profile: old_cv_2019.pdf", True),
+    ("old_cv_2019.pdf", True), ("robin_cv.pdf", False),
+    ("Your previous cover letter will be used.", True),
+    ("Le CV enregistré sera envoyé.", True),
+    ("Ihr gespeicherter Lebenslauf wird verwendet.", True),
+])
+def test_a_document_that_jobpilot_did_not_attach_holds_the_form(text, more):
+    for allowed in (False, True):  # the permission for a profile is none for a document
+        assert bool(u.kept_by_the_site([text], ["robin_cv.pdf"], profile=allowed)) is more
+
+
+def test_the_copy_of_a_profile_needs_the_permission_for_it():
+    text = "The employer will also receive a copy of your profile."
+    assert u.kept_by_the_site([text]) and not u.kept_by_the_site([text], profile=True)
+    assert not u.kept_by_the_site(["LinkedIn profile URL"])
+
+
+@pytest.mark.parametrize("text", [
+    "I confirm the personal data in this application",
+    "Je confirme les données personnelles de cette candidature",
+    "I accept the personal data in this application",
+    "I acknowledge that my personal data is complete",
+])
+def test_a_declaration_of_facts_is_no_notice(text):
+    assert not u.notice_only(text)
+
+
+def test_terms_of_the_service_stay_a_notice():
+    assert u.notice_only("I accept the general conditions of the service")
+    assert u.notice_only("I confirm that I have read the privacy policy")
+
+
+@pytest.mark.parametrize("shown, same", [
+    ("Ada", True), (" Ada ", True), ("Ada-Marie Smith (also known as Bob)", False),
+    ("ADA", False), ("Ada.", False), ("", False),
+])
+def test_the_value_shown_is_the_value_typed(shown, same):
+    assert same_value("Ada", shown) is same
+
+
+def test_a_phone_number_may_be_formatted_and_nothing_else():
+    assert same_value("+33612345678", "+33 6 12 34 56 78")
+    assert same_value("+33612345678", "06 12 34 56 78")
+    assert not same_value("+33612345678", "06 12 34 56 78 Bob")
+    assert not same_value("+33612345678", "06 12 34 56 79")
+    assert not same_value("40000", "40,000")
+
+
+@pytest.mark.parametrize("question", [
+    "Date of birth", "Place of birth", "Nationality", "Citizenship", "Social security number",
+    "National insurance number", "ID card number", "Passport", "Bank account", "IBAN", "Tax number",
+    "Date de naissance", "Lieu de naissance", "Nationalité", "Numéro de sécurité sociale",
+    "Numéro de carte d'identité", "Passeport", "RIB", "Numéro fiscal",
+    "Geburtsdatum", "Geburtsort", "Staatsangehörigkeit", "Sozialversicherungsnummer",
+    "Personalausweisnummer", "Reisepass", "Kontonummer", "Steuernummer",
+])
+@pytest.mark.parametrize("new", [True, False])
+def test_what_identifies_a_person_is_always_the_owners(question, new):
+    fact = Fact("a", question, "x")
+    result = SimpleNamespace(site_filled=[f"{question}: x"], answers_used=[
+        dict(question=question, value="x", fact_id="a", new=new)])
+    assert u.unproven(result, [fact]) == [question]
+    result.site_filled = []
+    assert u.unproven(result, [fact]) == [question]
+
+
+@pytest.mark.parametrize("question", ["Salary expectation", "Notice period", "Work permit for France"])
+def test_other_stored_answers_go(question):
+    result = SimpleNamespace(site_filled=[], answers_used=[
+        dict(question=question, value="x", fact_id="a", new=True)])
+    assert u.unproven(result, [Fact("a", question, "x")]) == []
+
+
+@pytest.mark.parametrize("inside, outside, held", [
+    (["Contact info"], ["Engineer"], False), (["Personal information"], ["Engineer"], False),
+    (["Coordonnées"], [], False), (["Persönliche Angaben"], [], False),
+    ([], ["Example is hiring"], False), ([], ["Project Manager at Example"], False),
+    (["Emergency contact"], [], True), ([], ["Emergency contact"], True),
+    (["Reference 1"], [], True), (["Your manager"], [], True), (["Previous employer"], [], True),
+    (["Personne à contacter en cas d'urgence"], [], True), (["Conjoint"], [], True),
+    (["Notfallkontakt"], [], True), (["Angaben zum Vorgesetzten"], [], True),
+])
+@pytest.mark.parametrize("new", [True, False])
+def test_the_title_above_a_field_is_part_of_its_question(inside, outside, held, new):
+    result = SimpleNamespace(site_filled=["Email: a@example.com"], answers_used=[
+        dict(question="Full name", value="Ada", fact_id="n", new=new,
+             above=dict(inside=inside, outside=outside))],
+        above={"Email: a@example.com": dict(inside=inside, outside=outside)})
+    facts = [Fact("n", "Full name", "Ada"), Fact("e", "Email", "a@example.com")]
+    found = u.unproven(result, facts, "Project Manager Example")
+    assert found == (["Full name", "Email"] if held else [])
+
+
+# ── Whole pages ───────────────────────────────────────────────────────────────
+
+MARKETING = "you agree to receive marketing e-mails"
+
+
+def shadow(html, mode="closed"):
+    return f"<div id=h></div><script>h.attachShadow({{mode:'{mode}'}}).innerHTML='{html}'</script>"
+
+
+def under(title):
+    return (f"{title}<label>Full name <input required></label>"
+            "<label>E-mail <input required></label>")
+
+
+OTHER = [*FILL, ("TYPE_TEXT", "Full name", "profile_full_name"),
+         ("TYPE_TEXT", "E-mail", "profile_email")]
+
+
+@pytest.mark.parametrize("html, reason", [
+    # What the page says, wherever it stands.
+    (form(NAME, "<p>Total due today: 25.00 EUR.</p>"), "read this on the page"),
+    (form(NAME, more="<p>We add you to our talent community.</p>"), "read this on the page"),
+    (form(NAME, "<span>newsletter</span>"), "read this on the page"),
+    (form(NAME, f'<img alt="By sending {MARKETING}" width=300 height=40 '
+                'src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">'), "read this on the page"),
+    (form(NAME, f'<input disabled placeholder="By sending {MARKETING}">'), "read this on the page"),
+    (form(NAME, f"<svg width=600 height=30><text y=20>By sending {MARKETING}</text></svg>"),
+     "read this on the page"),
+    (form(NAME).replace('id="submit"', f'id="submit" data-tooltip="By sending {MARKETING}"'),
+     "read this on the page"),
+    (form(NAME, f"<p id=d hidden>By sending {MARKETING}</p>").replace(
+        'id="submit"', 'id="submit" aria-describedby="d"'), "read this on the page"),
+    (form(NAME, '<p><a href="/terms">Terms of the paid placement service</a></p>'),
+     "read this on the page"),
+    # What it holds and does not show.
+    (form(NAME, '<input type=hidden name=newsletter_optin value=1>'), "newsletter_optin"),
+    (form(NAME, '<label style="position:absolute;left:-9999px">Salary <input value=1></label>'),
+     "check what the page filled in: Salary"),
+    (form(NAME, '<label style="display:none">Salary <input value=1></label>'),
+     "check what the page filled in"),
+    (form(NAME, more=shadow(f"<p>By sending {MARKETING}</p>")), "could not be read"),
+    (form(NAME, more=shadow("<label><input type=checkbox checked> Newsletter</label>")),
+     "could not be read"),
+    (form(NAME, more=shadow("<div id=i></div>", "open").replace(
+        "</script>", ";h.shadowRoot.getElementById(`i`).attachShadow({mode:`closed`}).innerHTML="
+        "`<p>Terms</p>`</script>")), "could not be read"),
+    # Documents of the site.
+    (form(NAME, '<h3>Resume</h3><div aria-selected="true">old_cv_2019.pdf</div>'), "it holds"),
+    (form(NAME, '<h3>Files</h3><div aria-selected="true">My resume from May</div>'), "it holds"),
+    (form(NAME, "<p>We will send the resume stored in your profile.</p>"), "it holds"),
+])
+async def test_the_page_goes_to_the_owner(auto, html, reason):  # noqa: F811
+    application, request = await auto.run(html)
+    assert auto.clicks == 0 and application.status == "awaiting_submission"
+    assert reason in request.reason
+
+
+@pytest.mark.parametrize("title", [
+    "<h3>Emergency contact</h3>", "<div class=section-title>Referee</div>",
+    "<p>Votre conjoint</p>", "<h3>Notfallkontakt</h3>", "<h3>Previous employer</h3>",
+])
+async def test_the_owners_own_name_is_not_sent_for_another_person(auto, title):  # noqa: F811
+    _, request = await auto.run(form(NAME, under(title)), OTHER)
+    assert auto.clicks == 0
+    assert "check these answers: Full name, E-mail" in request.reason
+
+
+async def test_under_a_plain_title_the_same_fields_are_sent(auto):  # noqa: F811
+    _, request = await auto.run(form("<h2>Contact</h2>", NAME, under("<h3>Your details</h3>")), OTHER)
+    assert auto.clicks == 1, request.reason
+
+
+async def test_a_private_fact_with_the_same_words_waits_for_the_owner(auto):  # noqa: F811
+    html = form(NAME, "<label>Date of birth <input required></label>")
+    _, request = await auto.run(html, [*FILL, ("TYPE_TEXT", "Date of birth", "answer_1")],
+                                facts=[("Date of birth", "1990-01-01")])
+    assert auto.clicks == 0 and "check these answers: Date of birth" in request.reason
+
+
+async def test_a_stored_salary_is_sent(auto):  # noqa: F811
+    html = form(NAME, "<label>Salary expectation <input required></label>")
+    _, request = await auto.run(html, [*FILL, ("TYPE_TEXT", "Salary expectation", "answer_1")],
+                                facts=[("Salary expectation", "40000")])
+    assert auto.clicks == 1, request.reason
+
+
+async def test_a_value_the_page_changed_is_not_sent(auto):  # noqa: F811
+    html = form('<label>First name <input required onblur="if (!this.value.includes(`Bob`)) '
+                'this.value += `-Marie Smith (also known as Bob)`"></label>')
+    await auto.run(html)
+    assert auto.clicks == 0
+
+
+async def test_an_ordinary_hidden_field_and_a_step_behind_do_not_hold(auto):  # noqa: F811
+    from tests.test_autopilot_send import STEPS
+
+    html = STEPS.replace("<form ", "<form id=f ").replace(
+        "<div id=two", "<input type=hidden name=csrf_token value=a1b2><div id=two")
+    steps = [*FILL, ("CLICK", "Next", "none"), ("TYPE_TEXT", "Notice period", "answer_1")]
+    _, request = await auto.run(html, steps, facts=[("Notice period", "2 months")])
+    assert auto.clicks == 1, request.reason
+
+
+# ── The last look, and the history ────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("script", [
+    f"document.body.insertAdjacentHTML('beforeend', '<p>By sending {MARKETING}.</p>')",
+    "document.body.insertAdjacentHTML('beforeend', '<p>Hello</p>')",
+    "document.querySelector('form').insertAdjacentHTML('beforeend', "
+    "'<input type=hidden name=optin value=1>')",
+    "document.querySelector('form').setAttribute('onsubmit', 'event.preventDefault()')",
+    "document.querySelector('form').action = '/elsewhere'",
+])
+async def test_the_last_look_sees_the_whole_page(auto, monkeypatch, script):  # noqa: F811
+    original = autopilot.before_click
+
+    async def meanwhile(*args, **kwargs):
+        said = await original(*args, **kwargs)
+        await auto.tab.page.evaluate(script)
+        return said
+
+    monkeypatch.setattr(autopilot, "before_click", meanwhile)
+    _, request = await auto.run(form(NAME))
+    assert auto.clicks == 0 and "changed after the last check" in request.reason
+    assert not any("autopilot" in name for name in await events())  # no click, none in the history
+
+
+async def test_the_history_names_the_click_after_it(auto, monkeypatch):  # noqa: F811
+    noted = []
+    original = autopilot.note_pressed
+
+    async def note(request_id):
+        noted.append(len(auto.tab.clicks))
+        await original(request_id)
+
+    monkeypatch.setattr(autopilot, "note_pressed", note)
+    await auto.run(form(NAME))
+    assert noted == [1] and (await events()).count(autopilot.PRESSED) == 1
+
+
+async def test_a_history_that_cannot_be_written_does_not_change_the_outcome(monkeypatch):
+    monkeypatch.setattr(autopilot.database, "AsyncSessionLocal", lambda: 1 / 0)
+    await autopilot.note_pressed(1)
+
+
+# ── Sites with a stored profile ───────────────────────────────────────────────
+
+CV = fa.CV_NAME
+FOLLOW = (' id="follow" checked>', ' id="follow">')
+LINKEDIN, INDEED = "https://www.linkedin.com/jobs/view/1", "https://fr.indeed.com/viewjob?jk=1"
+
+
+class Applicant(Model):
+    """Names the button that sends when nothing else is left."""
+
+    async def complete_json(self, prompt, schema, **kwargs):
+        answer = await super().complete_json(prompt, schema, **kwargs)
+        if answer["operation"] == "DONE":
+            for element in fa._page_of(prompt)["elements"]:
+                if (element.get("label") or "").startswith("Submit") and (
+                    "CLICK" in element.get("operations", ())
+                ):
+                    return {"page_kind": "application_form", "operation": "CLICK",
+                            "target": element["index"], "value_source": "none"}
+        return answer
+
+
+@pytest.fixture
+def site(auto, monkeypatch, tmp_path):  # noqa: F811
+    """Queue one job of a site and run it, with a copy of the site's pages."""
+    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", choices.SITES)
+    monkeypatch.setattr("backend.applier.harness.site_entry._OPEN_S", 1)
+    pages, pressed = {}, []
+
+    async def serve(route):
+        url = urlsplit(route.request.url)
+        body = pages.get((url.hostname, url.path)) or pages.get(url.hostname)
+        await (route.fulfill(content_type="text/html; charset=utf-8", body=body) if body
+               else route.abort())
+
+    async def run(url, model=Applicant, cv=True, picked=False, **options):
+        page = auto.tab.page
+        await page.context.route("https://**/*", serve)
+        await page.expose_function("notePress", lambda text: pressed.append(text))
+        await page.add_init_script(
+            "document.addEventListener('click', e => { const b = e.target.closest?.('button'); "
+            "if (b) window.notePress(b.innerText.trim()); }, true)")
+        path = tmp_path / CV
+        path.write_bytes(b"%PDF-1.4 invented applicant")
+        monkeypatch.setattr("backend.api.applications.application_inputs", AsyncMock(return_value=(
+            ApplicantInfo(full_name=APPLICANT["full_name"], email=APPLICANT["email"],
+                          phone=APPLICANT["phone"], location=APPLICANT["city"], linkedin_url="",
+                          additional_answers_json="{}"), path if cv else None, None)))
+        monkeypatch.setattr(runner, "form_models", lambda config: [model()])
+        (match,) = await seed(url)
+        monkeypatch.setattr(autopilot, "_wanted", AsyncMock(return_value={match: 1}))
+        async with AsyncSessionLocal() as db:
+            # A saved job-site password has made the row already.
+            profile = await db.get(UserProfile, 1) or UserProfile(id=1)
+            profile.full_name, profile.email = APPLICANT["full_name"], APPLICANT["email"]
+            profile.phone, profile.location = APPLICANT["phone"], APPLICANT["city"]
+            profile.additional_info = {
+                YEARS: "6", "How many years of professional experience do you have?": "6",
+                WORK: "Yes", "Are you authorised to work in the European Union?": "Yes",
+                "Phone country code": "France (+33)"}
+            db.add(profile)
+            db.add(FormModelSetting(id=1, mode="claude", confirmed_at=naive_utc_now()))
+            db.add(AutopilotSetting(id=1, enabled=True, **options))
+            await db.commit()
+            await prepare.enqueue(db, [match], {}, auto_picked=picked)
+        async with asyncio.timeout(90):
+            await auto.tick()
+        (request,) = await rows()
+        return request, (await rows(Application))[0]
+
+    return SimpleNamespace(run=run, pages=pages, pressed=pressed)
+
+
+class Exact(Applicant):
+    """Gives the answers that the owner stored in the very words of these questions."""
+
+    async def complete_json(self, prompt, schema, **kwargs):
+        from tests.test_site_forms import extra
+
+        answer = await super().complete_json(prompt, schema, **kwargs)
+        for short, whole in (
+            (YEARS, "How many years of professional experience do you have?"),
+            (WORK, "Are you authorised to work in the European Union?"),
+        ):
+            if answer["value_source"] == extra(short):
+                answer["value_source"] = extra(whole)
+        return answer
+
+
+def linkedin(*changes):
+    html = (SITES / "linkedin.html").read_text(encoding="utf-8")
+    for old, new in changes:
+        assert old in html
+        html = html.replace(old, new)
+    return html
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+async def test_linkedin_is_sent_only_with_the_permission_for_its_profile(site, allowed):
+    site.pages["www.linkedin.com"] = linkedin(FOLLOW)
+    request, application = await site.run(LINKEDIN, Exact, site_profile=allowed)
+    assert site.pressed[:4] == ["Easy Apply", "Next", "Next", "Review"]
+    if allowed:
+        assert site.pressed[-1] == "Submit application", request.reason
+        assert application.status in {"applied", "needs_verification"}
+        assert autopilot.PRESSED in await events()
+    else:
+        assert "Submit application" not in site.pressed
+        assert application.status == "awaiting_submission"
+        assert "your LinkedIn profile goes with this application" in request.reason
+
+
+@pytest.mark.parametrize("change", [
+    FOLLOW[::-1],  # LinkedIn ticks "Follow" itself: the owner's
+    ("<p>The employer will also", "<p>Resume: old_cv_2019.pdf</p><p>The employer will also"),
+])
+async def test_linkedin_with_something_more_is_held_with_the_permission_too(site, change):
+    site.pages["www.linkedin.com"] = linkedin(*([FOLLOW] if change[0] not in FOLLOW else []),
+                                              *([change] if change[0] not in FOLLOW else []))
+    await site.run(LINKEDIN, Exact, site_profile=True)
+    assert "Submit application" not in site.pressed
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+async def test_indeed_is_sent_only_with_the_permission_for_its_profile(site, allowed):
+    site.pages.update({
+        "fr.indeed.com": (SITES / "indeed.html").read_text(encoding="utf-8"),
+        "smartapply.indeed.com": (SITES / "indeed_apply.html").read_text(encoding="utf-8")})
+    request, application = await site.run(INDEED, Exact, site_profile=allowed, send_written=True)
+    assert ("Submit your application" in site.pressed) is allowed, request.reason
+    assert allowed or "your Indeed profile goes with this application" in request.reason
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+async def test_an_easy_apply_that_opens_no_form_is_never_sent_again(site, auto, allowed):  # noqa: F811
+    site.pages["www.linkedin.com"] = linkedin((
+        "onclick = () => show(0);", "onclick = () => { document.querySelector('main').innerHTML = "
+        "'<h2>Application sent</h2>'; };"))
+    request, application = await site.run(LINKEDIN, Exact, site_profile=allowed)
+    assert application.status == "needs_verification" and request.status == "needs_owner"
+    await auto.tick()
+    assert site.pressed == ["Easy Apply"] and autopilot.PRESSED not in await events()
+
+
+async def test_the_permission_for_the_profile_is_read_again_before_the_click():
+    (match,) = await seed(LINKEDIN)
+    async with AsyncSessionLocal() as db:
+        db.add(AutopilotSetting(id=1, enabled=True))
+        application = Application(job_match_id=match, method="auto", status="pending",
+                                  applied_at=naive_utc_now(), quota_reserved_at=naive_utc_now())
+        db.add(application)
+        await db.flush()
+        request = PrepareRequest(job_match_id=match, application_id=application.id,
+                                 apply_url=LINKEDIN, host="linkedin.com", status="filling")
+        db.add(request)
+        await db.commit()
+    said = await autopilot.before_click(request.id, accepted=[], written=False, site_profile=True)
+    assert "profile" in said
+
+
+# ── An account on the way to the form ─────────────────────────────────────────
+
+EMPLOYER = "https://careers.example.com"
+FIELDS = ('<h1>Engineer</h1><form onsubmit="event.preventDefault();'
+          "document.body.innerHTML='<p>Thank you for applying!</p>'\">"
+          "<label>First name<input required></label><label>City<input></label>"
+          '<button id="submit">Submit application</button></form>')
+
+
+class SignUp(Applicant):
+    async def complete_json(self, prompt, schema, **kwargs):
+        page = fa._page_of(prompt)
+        if urlsplit(page["url"]).path not in {"/signup", "/verify"}:
+            return await super().complete_json(prompt, schema, **kwargs)
+        step = "DONE", "none", "none"
+        for element in page["elements"]:
+            allowed, label = element.get("operations", ()), element.get("label") or ""
+            if label.startswith("Email") and not element.get("value") and "TYPE_TEXT" in allowed:
+                step = "TYPE_TEXT", element["index"], "profile_email"
+                break
+            if label in {"Create account", "Vérifier"} and "CLICK" in allowed:
+                step = "CLICK", element["index"], "none"
+        return {"page_kind": "login_wall", "operation": step[0], "target": step[1],
+                "value_source": step[2]}
+
+
+@pytest.mark.parametrize("picked, terms, created, sent", [
+    (False, True, True, True), (True, True, True, True),
+    (False, False, True, False), (True, False, False, False),
+])
+async def test_an_account_and_then_the_form(
+    site, auto, monkeypatch, picked, terms, created, sent  # noqa: F811
+):
+    assert await accounts.generate_job_site_password()
+    harness = SITES.parent / "harness"
+    site.pages.update({("careers.example.com", path): body for path, body in {
+        "/jobs/1": '<h1>Engineer</h1><a href="/signup">Apply now</a>',
+        "/signup": (harness / "account_signup.html").read_text(encoding="utf-8").replace(
+            "location.href='/application'", "location.href='/verify'").replace(
+            "Créer un compte", "Create account"),
+        "/verify": (harness / "account_verify_code.html").read_text(encoding="utf-8"),
+        "/application": FIELDS}.items()})
+    monkeypatch.setattr(account_flow.mailbox, "wait_for_verification", AsyncMock(
+        return_value=account_flow.mailbox.Verification(code="482913")))
+    request, application = await site.run(
+        EMPLOYER + "/jobs/1", SignUp, cv=False, picked=picked, auto_pick=True, accept_terms=terms)
+    assert bool(await accounts.list_accounts()) is created
+    assert (application.status == "applied") is sent, request.reason
+    if sent:
+        assert application.accepted_terms == ["J'accepte les conditions et la confidentialité"]
+    elif created:
+        assert "the new account accepted terms" in request.reason
+
+
+def test_the_limit_of_new_accounts_is_the_one_the_owner_reads():
+    assert f"at most {account_flow.MAX_NEW_ACCOUNTS_PER_DAY} new accounts a day" in " ".join(
+        autopilot.CONFIRMATION["auto_pick"])
+
+
+# ── A site that signed the owner out ──────────────────────────────────────────
+
+
+async def test_jobs_of_a_signed_out_site_take_no_room_and_no_more_are_picked(monkeypatch):
+    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", ("linkedin",))
+    ids = await seed(*(f"https://www.linkedin.com/jobs/view/{n}" for n in range(1, 5)),
+                     "https://jobs.example.com/apply")
+    async with AsyncSessionLocal() as db:
+        db.add(SearchSettings(id=1, keywords={}, daily_limit=3))
+        db.add(AutopilotSetting(id=1, enabled=True, auto_pick=True))
+        await db.commit()
+        for match in ids[:3]:
+            await prepare.enqueue(db, [match], {}, auto_picked=True)
+        assert await prepare._room(db) == 0
+        choices.remember_paused({"linkedin"})
+        assert await prepare._room(db) == 3
+        monkeypatch.setattr(autopilot, "_wanted", AsyncMock(
+            return_value={match: n for n, match in enumerate(ids)}))
+        assert await autopilot.pick(db, await prepare._room(db)) == 1
+    assert [row.job_match_id for row in await rows()] == [*ids[:3], ids[4]]
+
+
+async def test_the_job_that_finds_the_sign_out_waits_like_the_others(auto, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", ("linkedin",))
+    monkeypatch.setattr("backend.api.ws.manager.broadcast", AsyncMock())
+    monkeypatch.setattr("backend.monitor.notify.notify_text", AsyncMock())
+    from backend.applier.site_policy import BlockedSite
+
+    async def signed_out(*args, **kwargs):
+        await sessions.note_state("linkedin", "signed_out")
+        raise BlockedSite(sessions.gone("linkedin") + ".")
+
+    monkeypatch.setattr("backend.browser.chrome.open_context", signed_out)
+    monkeypatch.setattr(runner, "form_models", lambda config: [Applicant()])
+    (match,) = await seed(LINKEDIN)
+    async with AsyncSessionLocal() as db:
+        db.add(FormModelSetting(id=1, mode="claude", confirmed_at=naive_utc_now()))
+        db.add(AutopilotSetting(id=1, enabled=True))
+        await db.commit()
+        await prepare.enqueue(db, [match], {})
+    await auto.tick()
+    (request,) = await rows()
+    assert (request.status, request.reason, request.started_at) == ("queued", None, None)
+    async with AsyncSessionLocal() as db:
+        assert (await prepare.plan_next(db, naive_utc_now()))[1].reason == "signed_out"
+        choices.remember_paused(set())
+        found, pause = await prepare.plan_next(db, naive_utc_now())
+    assert found is not None and found.id == request.id, pause
+
+
+def test_the_queue_answers_for_every_reason_to_wait(test_app, monkeypatch):
+    import re
+
+    source = Path(prepare.__file__).read_text(encoding="utf-8")
+    reasons = set(re.findall(r'Pause\(\s*"(\w+)"', source))
+    assert {"signed_out", "pace", "hours"} <= reasons
+    types = (Path(__file__).parents[1] / "frontend/src/lib/types/assist.ts").read_text()
+    for reason in sorted(reasons):
+        monkeypatch.setattr(prepare, "pause_now", AsyncMock(
+            return_value=prepare.Pause(reason, "Because.")))
+        answer = test_app.get("/api/prepare")
+        assert answer.status_code == 200 and answer.json()["pause"]["reason"] == reason
+        assert f"'{reason}'" in types

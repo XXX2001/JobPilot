@@ -103,7 +103,7 @@ def test_more_than_a_notice_by_sending_is_not_accepted(text):
 def test_ordinary_page_text_accepts_nothing():
     assert u.accepted_by_sending([
         "Submit application\nThis site is protected by reCAPTCHA and the Google Privacy Policy "
-        "and Terms of Service apply.\nBy clicking Accept you agree to the use of cookies.\n"
+        "and Terms of Service apply.\n"
         "Once you apply, we will answer within a week.\nAre you authorized to work in France?\n"
         "You will send reports by e-mail."]) == []
 

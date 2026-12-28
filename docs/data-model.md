@@ -78,7 +78,7 @@ All entities and their tables:
 | `AnswerWording` | `answer_wordings` | FK `answer_id` (CASCADE); a question wording and its options for which the answer was approved, with `chosen_option` and `fact_value`. Unique per (answer, wording, options) | [`assist.py`](../backend/models/assist.py) |
 | `OpenQuestion` | `open_questions` | FK `job_match_id` (CASCADE); `question`, `options`, `kind` (CHECK: fact/consent/sensitive), `status` (CHECK: open/answered/dropped) | [`assist.py`](../backend/models/assist.py) |
 | `PrepareRequest` | `prepare_requests` | FK `job_match_id` (CASCADE), `application_id` (SET NULL); `apply_url`, `host`, `status` (CHECK: queued/filling/ready/needs_owner/failed/closed), `reason`, `model`, `steps`, `seconds`, `auto_picked` (queued by autopilot), `new_answers` (the answers used, each marked new or known), `target_id` (the tab), times. One active row per match | [`assist.py`](../backend/models/assist.py) |
-| `AutopilotSetting` | `autopilot_settings` | One row (`id` 1): `enabled`, `paused`, `accept_terms`, `auto_pick`, `send_written`, `active_from`, `active_until`, `confirmed_at` |
+| `AutopilotSetting` | `autopilot_settings` | One row (`id` 1): `enabled`, `paused`, `accept_terms`, `auto_pick`, `send_written`, `site_profile`, `active_from`, `active_until`, `confirmed_at` |
 | `FormModelSetting` | `form_model_settings` | Singleton (`id` 1); `mode` (CHECK: off/auto/local/claude), `url`, `model`, `confirmed_at`, `plain_http_ok`. No key is stored | [`assist.py`](../backend/models/assist.py) |
 | `BrowserSession` | `browser_sessions` | `site_name` unique; `storage_state_path`, `expires_at` (Playwright auth state) | [`session.py:12`](../backend/models/session.py) |
 
@@ -161,8 +161,9 @@ async engine (`async_engine_from_config` + `NullPool`,
 | `a01_job_site_accounts` | Account columns on `site_credentials`; `user_profile.encrypted_job_site_password`. | `m04_match_score_flags` |
 | `n01_form_model_shortlist` | Triage columns and owner label on `job_matches`, `search_settings.criteria`, and the tables `stored_answers`, `answer_wordings`, `open_questions`, `prepare_requests`, `form_model_settings`. Can run again after an interrupted upgrade. | `a01_job_site_accounts` |
 | `o01_autopilot` | `applications.accepted_terms`, `prepare_requests.auto_picked` and the table `autopilot_settings`. Can run again after an interrupted upgrade. | `n01_form_model_shortlist` |
+| `p01_autopilot_site_profile` | `autopilot_settings.site_profile`, off. Can run again after an interrupted upgrade. | `o01_autopilot` |
 
-`o01_autopilot` is the current **head**. `e3a1f2b8c9d7` is significant: it is the stamp point used
+`p01_autopilot_site_profile` is the current **head**. `e3a1f2b8c9d7` is significant: it is the stamp point used
 by `_alembic_upgrade_head()` for legacy `create_all` databases, so they only run the idempotent
 catch-up migration (`e5a65a3427cf`) onward.
 

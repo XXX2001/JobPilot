@@ -364,12 +364,34 @@ def test_o01_keeps_the_queue_and_starts_with_autopilot_off(tmp_path):
         assert conn.execute(text("SELECT accepted_terms FROM applications")).scalar() is None
         conn.execute(text("INSERT INTO autopilot_settings (id) VALUES (1)"))
         assert conn.execute(text(
-            "SELECT enabled, paused, accept_terms, auto_pick, send_written, active_from, "
-            "active_until FROM autopilot_settings")).one() == (0, 0, 0, 0, 0, "08:30", "20:30")
+            "SELECT enabled, paused, accept_terms, auto_pick, send_written, site_profile, "
+            "active_from, active_until FROM autopilot_settings")).one() == (
+            0, 0, 0, 0, 0, 0, "08:30", "20:30")
     command.downgrade(cfg, "n01_form_model_shortlist")
     with eng.connect() as conn:
         assert conn.execute(text("SELECT status FROM prepare_requests")).scalar() == "ready"
         assert conn.execute(text("SELECT status FROM applications")).scalar() == (
             "awaiting_submission")
         assert conn.execute(text("PRAGMA foreign_key_check")).all() == []
+    eng.dispose()
+
+
+def test_p01_keeps_a_confirmed_autopilot_and_does_not_allow_the_site_profile(tmp_path):
+    db = tmp_path / "profile.db"
+    cfg = _alembic_config(f"sqlite+aiosqlite:///{db}")
+    command.upgrade(cfg, "o01_autopilot")
+    eng = create_engine(f"sqlite:///{db}")
+    with eng.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO autopilot_settings (id, enabled, auto_pick) VALUES (1, 1, 1)"))
+    command.upgrade(cfg, "head")
+    with eng.connect() as conn:
+        assert conn.execute(text(
+            "SELECT enabled, auto_pick, site_profile FROM autopilot_settings")).one() == (1, 1, 0)
+    command.downgrade(cfg, "o01_autopilot")
+    with eng.connect() as conn:
+        assert conn.execute(text("SELECT enabled, auto_pick FROM autopilot_settings")).one() == (
+            1, 1)
+        columns = {row[1] for row in conn.execute(text("PRAGMA table_info(autopilot_settings)"))}
+    assert "site_profile" not in columns
     eng.dispose()

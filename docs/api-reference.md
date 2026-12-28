@@ -151,7 +151,7 @@ A `PATCH` that gives up an unresolved application also closes its tab.
 | Method | Path | Returns | Notes |
 |---|---|---|---|
 | GET | `/api/autopilot` | `AutopilotOut` | `on`, `source` (`off`, `settings`, `run`), `paused`, the options, the active hours, `daily_limit` and `confirmation` (the text for each part) |
-| PUT | `/api/autopilot` | `AutopilotOut` | `{enabled, accept_terms, auto_pick, send_written, active_from, active_until, confirm}`. **422** when it allows something new without `confirm: true`. Switching off also stops a run started with `JOBPILOT_AUTOPILOT` |
+| PUT | `/api/autopilot` | `AutopilotOut` | `{enabled, accept_terms, auto_pick, send_written, site_profile, active_from, active_until, confirm}`. **422** when it allows something new without `confirm: true`. Switching off also stops a run started with `JOBPILOT_AUTOPILOT` |
 | POST | `/api/autopilot/pause` | `AutopilotOut` | `{paused}`. Holds before the next send |
 
 ## Prepare queue — `/api/prepare`

@@ -3,7 +3,8 @@ import type { AutopilotInput, AutopilotOption, AutopilotStatus } from '$lib/type
 export const OPTIONS: [AutopilotOption, string][] = [
 	['accept_terms', 'Accept required privacy notices and terms'],
 	['auto_pick', 'Pick jobs from "Apply first" by itself'],
-	['send_written', 'Send texts the form model wrote']
+	['send_written', 'Send texts the form model wrote'],
+	['site_profile', 'Send on LinkedIn, Indeed and Welcome to the Jungle, with my profile there']
 ];
 
 export type AutopilotForm = Omit<AutopilotInput, 'confirm'>;
@@ -14,6 +15,7 @@ export const formOf = (status: AutopilotStatus): AutopilotForm => ({
 	accept_terms: status.accept_terms,
 	auto_pick: status.auto_pick,
 	send_written: status.send_written,
+	site_profile: status.site_profile,
 	active_from: status.active_from,
 	active_until: status.active_until
 });
@@ -21,7 +23,7 @@ export const formOf = (status: AutopilotStatus): AutopilotForm => ({
 /** What this form allows that is not allowed yet: each needs the owner's yes. */
 export function newlyAllowed(form: AutopilotForm, status: AutopilotStatus): ('enabled' | AutopilotOption)[] {
 	const saved = formOf(status);
-	return (['enabled', 'accept_terms', 'auto_pick', 'send_written'] as const).filter(
+	return (['enabled', 'accept_terms', 'auto_pick', 'send_written', 'site_profile'] as const).filter(
 		(name) => form[name] && !saved[name]
 	);
 }

@@ -8,6 +8,7 @@ Autopilot is on when the owner confirmed it in Settings, or for one run with
 
 from __future__ import annotations
 
+import logging
 import random
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
@@ -18,6 +19,8 @@ from sqlalchemy import func, or_, select
 from backend import database
 from backend.applier import STATUS_PENDING
 from backend.applier.daily_limit import DailyLimitExceeded, DailyLimitGuard
+from backend.applier.site_policy import site_of
+from backend.browser import choices
 from backend.config import settings
 from backend.models import (
     Application,
@@ -29,8 +32,9 @@ from backend.models import (
     SearchSettings,
 )
 
-#: Application event: autopilot is about to press the button that sends.
-SENDING = "autopilot_sending"
+#: Application event: autopilot pressed the button that sends.
+PRESSED = "autopilot_pressed"
+logger = logging.getLogger(__name__)
 START_SPREAD_MINUTES = 45
 SITE_GAP_SPREAD = 0.5  # up to half of the gap more
 
@@ -57,15 +61,22 @@ CONFIRMATION = {
     "auto_pick": [
         'JobPilot takes jobs from "Apply first" by itself, best first, up to your daily limit.',
         "When an employer's site needs an account, JobPilot may create one with your e-mail "
-        "address and job-site password. It does this for a job it picked only when it may also "
-        "accept required terms; otherwise the sign-in waits for you.",
+        "address and job-site password, at most 10 new accounts a day. It does this for a job it "
+        "picked only when it may also accept required terms; otherwise the sign-in waits for you.",
     ],
     "send_written": [
         "JobPilot sends texts that the form model wrote from your CV and profile, for open "
         "questions such as a motivation. You see them only after they are sent.",
     ],
+    "site_profile": [
+        "JobPilot sends applications on LinkedIn, Indeed and Welcome to the Jungle. The profile "
+        "you keep on that site goes to the employer with the application, as it is there. "
+        "JobPilot does not read or check it.",
+        "A form there that would send a document other than the one JobPilot attached still waits "
+        "for you.",
+    ],
 }
-OPTIONS = ("accept_terms", "auto_pick", "send_written")
+OPTIONS = ("accept_terms", "auto_pick", "send_written", "site_profile")
 
 
 @dataclass(frozen=True)
@@ -75,6 +86,7 @@ class Autopilot:
     accept_terms: bool = False
     auto_pick: bool = False
     send_written: bool = False
+    site_profile: bool = False
     active_from: str = "08:30"
     active_until: str = "20:30"
 
@@ -96,7 +108,7 @@ async def load(db) -> Autopilot:
     if row is None:
         return Autopilot(source)
     return Autopilot(source, row.paused, row.accept_terms, row.auto_pick, row.send_written,
-                     row.active_from, row.active_until)
+                     row.site_profile, row.active_from, row.active_until)
 
 
 async def may_press_send(db) -> bool:
@@ -140,9 +152,9 @@ def site_gap(request_id: int) -> float:
 
 
 async def before_click(
-    request_id: int | None, *, accepted: list[str], written: bool
+    request_id: int | None, *, accepted: list[str], written: bool, site_profile: bool = False
 ) -> str:
-    """Why this form may not be sent now, or "" after noting that it is about to be.
+    """Why this form may not be sent now, or "".
 
     Read from the database at the last moment: the owner may have paused, switched an option off
     or answered for this application while the form was being filled.
@@ -164,16 +176,29 @@ async def before_click(
             return "you no longer let JobPilot accept terms"
         if written and not state.send_written:
             return "you no longer let JobPilot send texts it wrote"
+        if site_profile and not state.site_profile:
+            return "you do not let JobPilot send your profile on this site"
         application = await db.get(Application, row.application_id, populate_existing=True)
         if application is None or application.status != STATUS_PENDING:
             return "this application has changed"
         application.accepted_terms = list(accepted) or None
-        db.add(ApplicationEvent(
-            application_id=application.id, event_type=SENDING,
-            details="Autopilot presses the button that sends, without a review.",
-        ))
         await db.commit()
     return ""
+
+
+async def note_pressed(request_id: int | None) -> None:
+    """Write the click into the history, after it. Whether the site took it is another matter."""
+    try:
+        async with database.AsyncSessionLocal() as db:
+            row = await db.get(PrepareRequest, request_id or 0)
+            if row is not None and row.application_id is not None:
+                db.add(ApplicationEvent(
+                    application_id=row.application_id, event_type=PRESSED,
+                    details="Autopilot pressed the button that sends, without a review.",
+                ))
+                await db.commit()
+    except Exception as exc:  # noqa: BLE001 - the click has happened: its outcome counts
+        logger.warning("Could not note the click of autopilot: %s", type(exc).__name__)
 
 
 async def note_accepted(request_id: int | None, accepted: list[str]) -> None:
@@ -225,7 +250,13 @@ async def candidates(db) -> list[int]:
         if job_id in tried:
             continue
         best.setdefault(job_id, match_id)
-    return list(best.values())
+    if not (paused := choices.paused_sites()):
+        return list(best.values())
+    # They take no room in the queue, so all of them would be queued while the owner is away.
+    links = {match_id: link for match_id, link in await db.execute(
+        select(JobMatch.id, func.coalesce(Job.apply_url, Job.url))
+        .join(Job, Job.id == JobMatch.job_id).where(JobMatch.id.in_(best.values())))}
+    return [match_id for match_id in best.values() if site_of(links[match_id]) not in paused]
 
 
 async def withdraw(db) -> None:
@@ -257,5 +288,5 @@ async def pick(db, room: int) -> int:
 
 __all__ = [
     "Autopilot", "CONFIRMATION", "OPTIONS", "before_click", "candidates", "load",
-    "may_press_send", "note_accepted", "opens_at", "pick", "site_gap", "withdraw",
+    "may_press_send", "note_accepted", "note_pressed", "opens_at", "pick", "site_gap", "withdraw",
 ]

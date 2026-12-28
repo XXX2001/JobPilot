@@ -150,7 +150,7 @@ export interface PrepareRequest {
 	answers: PrepareAnswer[];
 }
 export interface PreparePause {
-	reason: 'filling' | 'tabs' | 'daily_limit' | 'pace' | 'site_blocked' | 'form_model' | 'chrome' | 'autopilot' | 'hours';
+	reason: 'filling' | 'tabs' | 'daily_limit' | 'pace' | 'site_blocked' | 'form_model' | 'chrome' | 'autopilot' | 'hours' | 'signed_out';
 	message: string;
 	/** Naive UTC: read it with `localTime`. */
 	until: string | null;
@@ -163,7 +163,7 @@ export interface PrepareQueue {
 export interface PrepareCheck extends PrepareQueue {
 	checked: { id: number; outcome: 'confirmed' | 'open' | 'closed' | 'unreadable' }[];
 }
-export type AutopilotOption = 'accept_terms' | 'auto_pick' | 'send_written';
+export type AutopilotOption = 'accept_terms' | 'auto_pick' | 'send_written' | 'site_profile';
 export interface AutopilotStatus extends Record<AutopilotOption, boolean> {
 	/** JobPilot sends without a review now. */
 	on: boolean;

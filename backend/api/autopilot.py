@@ -56,6 +56,9 @@ class AutopilotOut(BaseModel):
     confirmed_at: datetime | None
     daily_limit: int
     confirmation: dict[str, list[str]]  # what each part does, to show before the owner confirms
+    #: Jobs left for autopilot to pick, and jobs in "Maybe", which it never picks.
+    apply_first: int = 0
+    maybe: int = 0
 
 
 async def _row(db) -> AutopilotSetting:
@@ -70,7 +73,9 @@ async def _row(db) -> AutopilotSetting:
 async def _output(db) -> AutopilotOut:
     state = await autopilot.load(db)
     row = await db.get(AutopilotSetting, 1)
+    apply_first, maybe = await autopilot.left_to_pick(db) if state.picks else (0, 0)
     return AutopilotOut(
+        apply_first=apply_first, maybe=maybe,
         on=state.on, source=state.source, paused=state.paused,
         **{name: getattr(state, name) for name in autopilot.OPTIONS},
         active_from=state.active_from, active_until=state.active_until,

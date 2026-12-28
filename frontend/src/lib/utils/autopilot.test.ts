@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AutopilotStatus } from '$lib/types/assist';
-import { disclosure, formOf, newlyAllowed, stateText } from './autopilot';
+import { disclosure, formOf, newlyAllowed, pickHint, stateText } from './autopilot';
 
 const status = (overrides: Partial<AutopilotStatus> = {}): AutopilotStatus => ({
 	on: false, source: 'off', paused: false, accept_terms: false, auto_pick: false, send_written: false, site_profile: false,
@@ -27,6 +27,15 @@ describe('autopilot', () => {
 		expect(disclosure(['enabled', 'auto_pick'], status())).toEqual(['Sends.', 'Picks.']);
 		const cut = status({ confirmation: { ...status().confirmation, auto_pick: [] } });
 		expect(disclosure(['enabled', 'auto_pick'], cut)).toBeNull();
+	});
+	it('says when it picks jobs itself and has none to pick', () => {
+		const picking = { source: 'settings' as const, on: true, auto_pick: true };
+		expect(pickHint(status({ ...picking, apply_first: 0, maybe: 4 }))).toContain('0 jobs in Apply first, 4 in Maybe');
+		expect(pickHint(status({ ...picking, apply_first: 0, maybe: 0 }))).toContain('nothing to pick');
+		expect(pickHint(status({ ...picking, apply_first: 2, maybe: 4 }))).toBe('');
+		// The owner picks, or autopilot is paused: nothing to say.
+		expect(pickHint(status({ source: 'settings', on: true, apply_first: 0, maybe: 4 }))).toBe('');
+		expect(pickHint(status({ ...picking, on: false, paused: true, maybe: 4 }))).toBe('');
 	});
 	it('says plainly whether JobPilot sends', () => {
 		expect(stateText(status())).toContain('you send every form yourself');

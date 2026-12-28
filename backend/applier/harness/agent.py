@@ -9,6 +9,7 @@ import json
 import logging
 import random
 import re
+import sys
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, contextmanager
@@ -43,11 +44,13 @@ from .account_flow import (
 )
 from .decide import Decision, DecisionError, RequestTooLong, classify_page, decide, pick_slot
 from .execute import ChoiceRefused, InputInterrupted, StalePage, act, attach, kept_in_front
+from . import pace
 from .form_model import (
     CallLimit,
     Fact,
     FormModelError,
     ModelChain,
+    Step,
     _about_cookies,
     _answers,
     _group,
@@ -79,6 +82,7 @@ from .send_guard import (
     watch_step,
 )
 from .snapshot import ADVANCE_PATTERN, SUBMIT_PATTERN, fresh, match_option, observe
+from .trace import StepTrace
 from .unattended import (
     account_asks_more,
     conditions,
@@ -96,6 +100,9 @@ _MAX_REQUESTS = 120
 MAX_COMPLETION_SCROLLS = 20
 #: A page that changes or stops what is typed into this many fields of a form is the owner's.
 MAX_INTERRUPTED_FIELDS = 3
+#: Steps in a row that change neither the page nor what JobPilot holds, before the owner gets it.
+MAX_IDLE_STEPS = 4
+NO_PROGRESS = "no progress"
 HANDOFF_TIMEOUT_S = 600
 _LAST_READ_S = 10
 _LINK_ENDED_POLLS = 4  # reads of the page after a phone link has ended
@@ -425,6 +432,8 @@ class HarnessResult:
     passed: list[str] = field(default_factory=list)
     # Fields where the page changed or stopped what JobPilot typed: such a form is never ready.
     interrupted: list[str] = field(default_factory=list)
+    # The steps in a row that changed nothing when the run was stopped for that; 0 otherwise.
+    no_progress: int = 0
 
 
 def markers(snap) -> str:
@@ -607,6 +616,62 @@ def saved_question(entry):
     """An open question as it is stored: the question the page asks, and why it is open."""
     note = entry.get("note")
     return f"{entry['question']} ({note})" if note else entry["question"]
+
+
+def _target(action):
+    """The name of a step's control for the trace: never the answer that was given."""
+    if action is None:
+        return ""
+    if action["kind"] == "select":
+        return action["label"].split(" → ")[0]
+    if action["kind"] == "click" and (
+            action.get("role") in {"radio", "option", "menuitemradio"} or _answers(action)):
+        return _question(action) or action.get("nearby") or "choice"
+    if action["kind"] == "click" and action.get("role") in {"combobox", "listbox"}:
+        return _question(action) or "list"  # A drawn list is often named by what it holds.
+    return action.get("label", "")
+
+
+def _given_value(action, text):
+    """What a step put into the page, for its length alone."""
+    if text is not None:
+        return text
+    if action["kind"] == "select" or action["kind"] == "click" and (
+            action.get("role") in {"radio", "option", "menuitemradio"} or _answers(action)):
+        return _option_text(action)
+    return None
+
+
+# The page without where it is scrolled to: its address, its words and what its fields hold.
+# A sentence that makes every field of a form required, in English, French and German.
+_ALL_REQUIRED = (
+    r"(?:tous les champs|all (?:the )?fields|every field|alle felder|champs ci-dessous|"
+    r"champs suivants|fields below|following fields)[^*]{0,80}"
+    r"(?:obligatoire|required|mandatory|compulsory|pflicht|erforderlich)"
+)
+
+_PAGE_MARK = r"""() => {
+    const parts=[location.href, document.title];
+    let depth=window.scrollY;
+    const read=root=>{
+        for(const e of root.querySelectorAll('*')) {
+            if(e.shadowRoot) { parts.push(e.shadowRoot.textContent||''); read(e.shadowRoot); }
+            // A form in a panel that scrolls by itself moves the panel, not the window.
+            if(e.scrollTop>0 && !e.matches('textarea,input,select')) depth+=e.scrollTop;
+            if(!e.matches('input,textarea,select')) continue;
+            parts.push(e.type, e.disabled ? 'd' : '',
+                e.type==='checkbox' || e.type==='radio' ? String(e.checked) :
+                e.type==='file' ? String(e.files.length) : String(e.value));
+        }
+    };
+    read(document);
+    parts.push(document.body ? document.body.innerText : '',
+        String(document.querySelectorAll('*').length));
+    let hash=0;
+    for(const part of parts) for(let i=0;i<part.length;i++)
+        hash=(Math.imul(hash,31)+part.charCodeAt(i))|0;
+    return [parts.length, hash, Math.round(depth)];
+}"""
 
 
 def human_pause(changed):
@@ -1178,6 +1243,18 @@ class _Run:
     #: Makes the phone link of a wait (page, kind); None when the owner has it switched off.
     open_phone: Callable[[Page, str], Awaitable[Handover | None]] | None = None
     phone: Handover | None = None  # the link of the wait that is going on
+    left_optional: dict = field(default_factory=dict)  # optional empty fields no fact answers
+    text_model: str = ""  # the model that wrote the last text, when the writer says it
+    idle: int = 0  # steps in a row that changed neither the page nor what JobPilot holds
+    halted: bool = False  # stopped for no progress: code ends the form without the model
+    deepest: dict = field(default_factory=dict)  # how far down each frame has been scrolled
+    seen: set = field(default_factory=set)  # every control that an observation has shown
+    mark: tuple | None = None  # the page and the run as the last step left them
+    acted: bool = False  # a step was chosen since the mark was taken
+    trace: StepTrace | None = None
+    last_step: Step | None = None  # the model's answer behind the step being noted
+    pause_seconds: float = 0  # pauses of a person's pace since the last noted step
+    pace_mark: float = 0
 
     def allow_input(self, frame):
         self.note_arrival()
@@ -1406,11 +1483,113 @@ class _Run:
             if member.get("node") is not None and self.question_key(snap, member) == key:
                 self.skipped.add(control_key(snap, member))
 
-    async def ask_owner(self, snap, action):
+    async def optional_empty(self, snap, action):
+        """Whether this is an empty field that the page does not require and no fact answers.
+
+        Such a field stays empty and needs nobody: only a text field or a list, never a box, a
+        yes/no choice or anything that only the owner may answer.
+        """
+        if not self.chain or self.account is not None:
+            return False
+        key = self.question_key(snap, action)
+        if key in self.questions:
+            return False
+        members = [a for a in snap["actions"] if a.get("node") is not None
+                   and self.question_key(snap, a) == key]
+        if not any(a["kind"] in {"fill", "select"} for a in members) or any(
+            a.get("required") or a.get("invalid") or a.get("submits") or _owner_control(a)
+            or a.get("role") in _CHOICE_ROLES or _identity(snap, a) in self.read_back
+            for a in members
+        ):
+            return False
+        frame = snap["_frame_refs"][action["frame"]]
+        try:
+            required = await frame.evaluate(
+                r"""([nodes, all]) => { const c=window.__jobpilotHarness;
+                    // "All fields below are mandatory", with no word about a mark.
+                    const text=document.body ? document.body.innerText : '';
+                    if(text.split(/[.!?\n]+/).some(s => new RegExp(all,'i').test(s) &&
+                        !/\*|ast[ée]ris|marqu|marked|signal|suivi|\bstars?\b|stern|gekennzeichnet/i.test(s)))
+                        return true;
+                    return nodes.some(node => { const e=c?.nodes.get(node);
+                        if(!e?.isConnected || c.required(e) || e.matches(':invalid')) return true;
+                        // A mark drawn as a picture in the field's own label cannot be read.
+                        const named=[...(e.labels||[]), e.closest('label'),
+                            ...(e.getAttribute('aria-labelledby')||'').split(/\s+/)
+                                .map(id => id && document.getElementById(id))].filter(Boolean);
+                        return named.some(l => l.querySelector('img,svg,i[class]')); }); }""",
+                [[a["node"] for a in members], _ALL_REQUIRED])
+        except PlaywrightError:
+            return False
+        return not required and await self.unanswered(snap, action) is True
+
+    async def ask_owner(self, snap, action, *, no_fact=False):
+        """Leave a question to the owner.
+
+        `no_fact`: the model itself found no fact for it. Only then may an optional empty field
+        stay empty without a question; a value that code refused still goes to the owner.
+        """
+        if no_fact and await self.optional_empty(snap, action):
+            key = self.question_key(snap, action)
+            self.left_optional[key] = _name(action)
+            for member in snap["actions"]:
+                if member.get("node") is not None and self.question_key(snap, member) == key:
+                    self.skipped.add(control_key(snap, member))
+            self.result.steps += 1
+            self.history.append(dict(kind="ask", action=f"Left empty (optional): {action['label']}",
+                                     skipped=True, page_changed=None))
+            await self.note("leave", _name(action).removeprefix("Open "),
+                            "left empty: optional, no stored value")
+            return
         await self.leave_question(snap, action)
         self.result.steps += 1
         self.history.append(dict(kind="ask", action=f"Left for the owner: {action['label']}",
                                  skipped=True, page_changed=None))
+        await self.note("ask", _target(action).removeprefix("Open "), "left for the owner")
+
+    async def note(self, kind, target="", result="ok", *, value=None, changed=None):
+        """One line of the trace: what the step was, never what it entered."""
+        if self.trace is None:
+            return
+        step, self.last_step = self.last_step, None
+        spent = pace.spent(self.page)
+        paced, self.pace_mark = spent - self.pace_mark + self.pause_seconds, spent
+        self.pause_seconds = 0
+        await self.trace.add(
+            kind, target, result,
+            step=self.result.steps,
+            value_len=len(value) if value is not None else None,
+            model=step.model if step else None,
+            prompt_tokens=step.prompt_tokens if step else None,
+            answer_tokens=step.answer_tokens if step else None,
+            model_s=round(step.latency_ms / 1000, 2) if step else None,
+            pace_s=round(paced, 2),
+            work_s=round(max(0, time.monotonic() - self.started_at - self.off_seconds), 1),
+            page_changed=changed,
+        )
+
+    async def progress_mark(self, snap):
+        """The page without its scroll position, and what JobPilot holds of this form."""
+        pages = []
+        for index, frame in enumerate(snap["_frame_refs"]):
+            try:
+                count, digest, scrolled = await frame.evaluate(_PAGE_MARK)
+            except PlaywrightError:
+                pages.append(None)  # It is loading: that is a change.
+                continue
+            pages.append((count, digest))
+            # Scrolling into a part never shown before is progress; going back over it is not.
+            self.deepest[index] = max(self.deepest.get(index, 0), scrolled)
+        self.seen.update(_identity(snap, a) for a in snap["actions"] if a.get("node") is not None)
+        result = self.result
+        return (tuple(pages), tuple(sorted(self.deepest.items())), len(self.seen),
+                self.page.url, len(self.page.context.pages),
+                tuple((key, len(item.get("value", ""))) for key, item in result.typed.items()),
+                tuple(result.uploads), len(result.answers_used), len(result.chosen),
+                tuple(bool(q.get("settled")) for q in result.open_questions),
+                len(self.skipped), len(self.left_optional), len(self.excluded),
+                len(self.skipped_clicks), len(result.interrupted), len(result.accepted_terms),
+                self.account is not None, getattr(self.chain, "position", None))
 
     def answer_key(self, snap, action):
         # Several boxes of one question can all be ticked.
@@ -1531,6 +1710,8 @@ class _Run:
                          step.operation == "TYPE_TEXT" and plain_identity(question, fact)
                          or await self.approved(question, options, fact, value)
                      ))
+        if step.written and self.text_model:
+            entry["model"] = self.text_model
         if self.unattended:
             try:
                 # An option can be drawn anywhere: its list stands under the title.
@@ -1869,7 +2050,9 @@ class _Run:
             pass  # The page is changing now.
         if self.pause:
             with self.off_clock():
-                await asyncio.sleep(max(0, self.pause(self.advance_pause or key != self.last_page)))
+                seconds = max(0, self.pause(self.advance_pause or key != self.last_page))
+                self.pause_seconds += seconds
+                await asyncio.sleep(seconds)
         self.paused_step, self.last_page = self.result.steps, key
         self.advance_pause = False
         self.note_arrival()
@@ -1987,6 +2170,7 @@ class _Run:
             self.history.append(
                 {"action": candidate["label"], "kind": "upload", "page_changed": True}
             )
+            await self.note("upload", kind, "attached", changed=True)
             changed = True
             snap = await self.observation()
 
@@ -2072,6 +2256,8 @@ class _Run:
 
     async def owner_handoff(self, kind, note, phone):
         self.entered = None
+        self.idle, self.mark, self.acted = 0, None, False  # The owner's turn is no idle step.
+        await self.note("owner", "sign-in" if kind == "login_wall" else "captcha", "waiting")
         # With a phone link the end of the wait is read from the page, never asked of a model.
         plain = self.chain or phone is not None
         baseline = self.handoff_key(await self.observation()) if plain else None
@@ -2253,6 +2439,8 @@ class _Run:
         self.result.clicked_submit = True
         self.result.report = None  # Of an earlier check.
         self.entered = None
+        self.idle, self.mark, self.acted = 0, None, False  # The owner's turn is no idle step.
+        await self.note("owner", _target(action), "waiting for the owner's press")
         identity = _identity(snap, action)
         with self.owner_time():
             initialized = False
@@ -2445,6 +2633,7 @@ class _Run:
             return False
         self.paused_step = -1
         self.completion_scrolls += 1
+        await self.note("scroll", "Scroll down", "looked for more of the form", changed=True)
         return True
 
     def advances(self, action):
@@ -2614,8 +2803,12 @@ class _Run:
             ) for a in snap["actions"]
         ))
 
-    async def finish(self, snap, decision, stop="ready", action=None):
-        """The result for the owner, or None when the run goes on."""
+    async def finish(self, snap, decision, stop="ready", action=None, last=False):
+        """The result for the owner, or None when the run goes on.
+
+        *last*: the run made no progress, so a form that is not ready goes to the owner now,
+        without another try at its open fields.
+        """
         if self.chain and stop == "ready" and await self.next_button(snap) is not None and (
                 not await self.empty_required(snap)):
             self.going_on = True
@@ -2634,7 +2827,8 @@ class _Run:
         self.result.submit_action = next((a for a in current['actions'] if a['kind'] == 'click'
                                          and _identity(current, a) == identity), None)
         problems = frozenset(self.problems)
-        if self.chain and not report.ready and problems and problems != self.last_problems:
+        if (self.chain and not report.ready and problems and problems != self.last_problems
+                and not last):
             self.last_problems = problems
             for identity in problems:
                 self.excluded.discard(identity)
@@ -2649,9 +2843,14 @@ class _Run:
                 ("changed after filling", report.not_read_back)) if labels]
             self.history.append(dict(kind='check', action='Not finished. ' + '; '.join(named),
                                      skipped=True, page_changed=None))
+            await self.note("check", "Ready check", "not finished: " + ", ".join(
+                f"{len(labels)} {word}" for word, labels in (
+                    ("still empty", report.missing), ("not valid", report.invalid),
+                    ("changed after filling", report.not_read_back)) if labels))
             return None
         self.result.stop = ('needs_owner'
                             if self.chain and not report.ready and stop == 'ready' else stop)
+        await self.note("check", "Ready check", "ready" if report.ready else "not ready")
         return self.result
 
     def submit_for_done(self, snap, decision):
@@ -2693,6 +2892,8 @@ class _Run:
         with self.off_clock():
             value = await self.writer(field_data)
         self.charge(time.monotonic() - started - (self.writer_failed_seconds() - failed))
+        model = getattr(self.writer, "model", "")
+        self.text_model = model if isinstance(model, str) else ""
         value = (value or "").strip()[:1200]
         return value
 
@@ -2857,6 +3058,8 @@ class _Run:
                 if previous is not None:
                     changed = snap["fingerprint"] != previous
                     self.history[-1]["page_changed"] = changed
+                    if self.trace is not None:
+                        self.trace.page_changed(changed)
                     if not changed and self.history[-1].get("click_id") is not None:
                         # An "Open <field>" click that changed nothing is not offered again (live
                         # OpenJev repeated "Open City" on a combobox that opens only on typing);
@@ -2897,6 +3100,30 @@ class _Run:
                 if await self.accept_required_terms(snap):
                     stale = unchanged = 0
                     continue
+                # Scrolling up and down changes what is on the screen, not the form: steps that
+                # leave the page and the run as they were are counted apart from the screen.
+                mark = await self.progress_mark(snap)
+                if mark != self.mark:
+                    self.mark, self.idle = mark, 0
+                    if self.acted:  # A step of the model changed something: the halt is over.
+                        self.result.no_progress, self.halted = 0, False
+                elif self.acted:
+                    self.idle += 1
+                self.acted = False
+                if self.account is not None:
+                    self.idle = 0  # An account page has its own rules and its own limits.
+                if self.chain and self.account is None and self.idle >= MAX_IDLE_STEPS:
+                    self.idle = 0
+                    await self.note("stop", "", f"{NO_PROGRESS}: {MAX_IDLE_STEPS} steps changed "
+                                    "neither the page nor the form")
+                    # The same halt twice, or a page that is no form: nothing more to try.
+                    if self.result.no_progress or last_decision is None or (
+                            not self.form_context(snap, last_decision)):
+                        raise HarnessStuck(
+                            f"No progress: {MAX_IDLE_STEPS} steps in a row changed nothing")
+                    # From here code goes on as after DONE, without the model: it looks at the
+                    # rest of the page and ends with the ready check. It presses nothing.
+                    self.result.no_progress, self.halted = MAX_IDLE_STEPS, True
                 if self.account_flow.google_failed:
                     for candidate in snap["actions"]:
                         if candidate["kind"] == "click" and await google_click(snap, candidate):
@@ -2919,10 +3146,13 @@ class _Run:
                         "After leaving this account form, resume the application goal: " + self.goal
                     )
                 step = None
-                if self.going_on and self.account is None and last_decision is not None:
+                if (self.going_on or self.halted) and self.account is None and (
+                        last_decision is not None):
                     decision = replace(last_decision, operation="DONE", action=None)
                 elif self.chain:
                     decision, step = await self.model_decision(snap, offered, decision_goal, image)
+                    self.last_step = step
+                    self.acted = True
                 else:
                     decision = await decide(self.client, offered, decision_goal, self.history)
                 action = decision.action
@@ -2970,10 +3200,13 @@ class _Run:
                         continue
                     self.going_on = False
                     # What is empty here cannot be seen any more after the next step.
-                    advance = await self.next_button(snap) if self.chain and (
+                    # After a halt, code presses nothing that the model did not ask for.
+                    advance = await self.next_button(snap) if self.chain and not self.halted and (
                         not await self.empty_required(snap)) else None
                     if advance is None:
-                        finished = await self.finish(snap, decision)
+                        # After a halt for no progress, a form that is not ready is the owner's.
+                        finished = await self.finish(snap, decision, last=self.halted)
+                        self.halted = False
                         if finished is not None:
                             return finished
                         stale = unchanged = 0
@@ -3001,7 +3234,8 @@ class _Run:
                 if action is None or action not in offered["actions"]:
                     raise DecisionError("Decision has no observed target")
                 if decision.operation == "ASK_OWNER":
-                    await self.ask_owner(snap, action)
+                    await self.ask_owner(snap, action, no_fact=(
+                        step is not None and step.operation == "ASK_OWNER"))
                     previous = None
                     continue
                 text = None
@@ -3329,6 +3563,8 @@ class _Run:
                         else None,
                     }
                 )
+                await self.note(action["kind"], _target(action), "skipped" if skipped else "ok",
+                                value=None if skipped else _given_value(action, text))
                 previous = snap["fingerprint"]
                 stale = 0
             except PlaywrightError:
@@ -3371,6 +3607,7 @@ async def run_harness(
     company: str = "",
     handoff_s: float | None = None,
     open_phone: Callable[[Page, str], Awaitable[Handover | None]] | None = None,
+    trace: StepTrace | None = None,
 ) -> HarnessResult:
     """Consume and close the decision client; leave the caller's page and context open.
 
@@ -3403,8 +3640,10 @@ async def run_harness(
         company=company,
         handoff_s=handoff_s,
         open_phone=open_phone,
+        trace=trace,
     )
     tasks = []
+    ended = "stopped"
 
     async def bounded_run():
         # Keep the timeout in the worker task so handoff can restore it during
@@ -3418,13 +3657,16 @@ async def run_harness(
         try:
             page.on("filechooser", run.filechooser)
             if cancel_event is None:
-                return await bounded_run()
+                result = await bounded_run()
+                ended = result.stop
+                return result
             work = asyncio.create_task(bounded_run())
             cancelled = asyncio.create_task(cancel_event.wait())
             tasks = [work, cancelled]
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             if cancelled in done:
                 raise HarnessBlocked("Application cancelled")
+            ended = work.result().stop
             return work.result()
         finally:
             page.remove_listener("filechooser", run.filechooser)
@@ -3435,10 +3677,12 @@ async def run_harness(
             if client is not None:
                 await client.aclose()
     except RequestTooLong as exc:
+        ended = "the request to the model is too long"
         raise HarnessBlocked(
             "Decision request is still too long after shrinking", result=run.result
         ) from exc
     except TimeoutError as exc:
+        ended = "work time limit reached"
         raise HarnessStuck("Harness wall-clock time limit reached", result=run.result) from exc
     except HarnessBlocked as exc:
         if account_flow.clean(str(exc)) != str(exc):
@@ -3455,6 +3699,17 @@ async def run_harness(
         raise HarnessBlocked(safe, result=run.result) from exc
     finally:
         run.result.work_seconds = max(0, time.monotonic() - run.started_at - run.off_seconds)
+        if trace is not None:
+            # The class of an error only: its text can hold what the page or the owner wrote.
+            failure = sys.exc_info()[1]
+            if failure is not None and ended == "stopped":
+                ended = "stopped: " + (
+                    str(failure) if isinstance(failure, HarnessStuck) else type(failure).__name__)
+            try:
+                await asyncio.shield(run.note("end", "", ended))
+                await asyncio.shield(trace.flush())
+            except Exception:  # noqa: BLE001 - the end of the trace stops nothing
+                pass
         if run.result.report is not None:
             report = run.result.report
             run.result.report = replace(report, missing=account_flow.clean(report.missing),

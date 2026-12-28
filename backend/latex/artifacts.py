@@ -13,7 +13,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import shutil
+import unicodedata
 import uuid
 from pathlib import Path
 from typing import Awaitable, Callable, Optional
@@ -152,20 +154,49 @@ def diff_to_json(tailored) -> list | None:
         return None
 
 
-def pin_for_attempt(path: Path, expected_sha256: str, data_dir: Path) -> Path:
+def cv_file_name(full_name: str | None) -> str | None:
+    """``CV_<First>_<Last>.pdf`` in plain ASCII letters, or None without a usable name.
+
+    The employer sees the name of the uploaded file: it says whose CV it is, not ``cv.pdf``.
+    """
+    plain = unicodedata.normalize("NFKD", full_name or "").encode("ascii", "ignore").decode()
+    words = [word for word in re.split(r"[^A-Za-z0-9-]+", plain) if word.strip("-")]
+    if not words:
+        return None
+    return ("CV_" + "_".join(words))[:80] + ".pdf"
+
+
+def pin_for_attempt(
+    path: Path,
+    expected_sha256: str,
+    data_dir: Path,
+    *,
+    name: str | None = None,
+    folder: Path | None = None,
+) -> Path:
     """Copy a selected PDF into an attempt-owned, read-only file (review I6).
 
     The copy is verified against the hash the selection was validated with,
     so the bytes uploaded are exactly the reviewed bytes even if the source
     file is overwritten later (e.g. by a same-day batch re-run).
+
+    *name* is the file name of the copy, which the site shows to the employer. *folder* is the
+    folder of an attempt that already holds a document, so that one folder keeps all of them.
     """
     # ponytail: attempt copies accumulate until retention lands (W15).
-    dest_dir = data_dir / "attempts" / uuid.uuid4().hex[:12]
-    dest_dir.mkdir(parents=True)
-    dest = dest_dir / path.name
+    dest_dir, new = folder, folder is None
+    if dest_dir is None:
+        dest_dir = data_dir / "attempts" / uuid.uuid4().hex[:12]
+        dest_dir.mkdir(parents=True)
+    dest = dest_dir / (name or path.name)
+    if dest.exists():
+        dest = dest_dir / f"{dest.stem}-{uuid.uuid4().hex[:4]}{dest.suffix}"
     shutil.copyfile(path, dest)
     if sha256_file(dest) != expected_sha256:
-        shutil.rmtree(dest_dir, ignore_errors=True)
+        if new:
+            shutil.rmtree(dest_dir, ignore_errors=True)
+        else:
+            dest.unlink(missing_ok=True)
         raise ArtifactError("The selected document changed while the application was being prepared; review it again.")
     dest.chmod(0o444)
     return dest

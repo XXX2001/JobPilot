@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import JSON, CheckConstraint, DateTime, Integer, String
+from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.models.base import Base
@@ -28,6 +28,10 @@ class UserProfile(Base):
     additional_info: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     last_dashboard_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     encrypted_job_site_password: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    # How written texts refer to the owner: "feminine", "masculine" or "neutral" (also when empty).
+    text_voice: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    # Write in the language of the posting also when the owner's level in it is below B2.
+    write_below_b2: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=naive_utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=naive_utc_now)
 

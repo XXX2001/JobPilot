@@ -34,6 +34,18 @@ export function disclosure(names: ('enabled' | AutopilotOption)[], status: Autop
 	return texts.some((lines) => !lines.length) ? null : texts.flat();
 }
 
+/**
+ * Autopilot picks jobs itself and has none left to pick. It takes them from "Apply first" only,
+ * so the jobs in "Maybe" wait for the owner.
+ */
+export function pickHint(status: AutopilotStatus): string {
+	if (!status.on || !status.auto_pick || (status.apply_first ?? 0) > 0) return '';
+	const maybe = status.maybe ?? 0;
+	return maybe
+		? `0 jobs in Apply first, ${maybe} in Maybe: autopilot picks only from Apply first, so prepare the Maybe jobs you want yourself.`
+		: '0 jobs in Apply first: autopilot has nothing to pick until the next search.';
+}
+
 /** One line about what autopilot does now. */
 export function stateText(status: AutopilotStatus): string {
 	if (status.source === 'off') return 'Autopilot is off: you send every form yourself.';

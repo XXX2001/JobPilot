@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Postuler : Technicien d'essais matériaux F/H | Exemple Analyses</title>
+<!-- An invented employer. The structure is that of a one-page recruiting form: fields named by
+     their placeholder only, a phone widget with a country list drawn over an icon, a file drop
+     zone with a hidden input, a required letter box that scrolls inside, three optional link
+     fields with an icon button each, and one button that sends. -->
+<style>
+  body { margin: 0; font: 15px/1.4 sans-serif; color: #223; }
+  .top { display: flex; justify-content: flex-end; padding: 6px 24px; background: #eef; }
+  .top ul { display: flex; gap: 12px; list-style: none; margin: 0; padding: 0; }
+  header.brand { padding: 20px 24px; border-bottom: 1px solid #ccd; }
+  header.brand h2 { margin: 8px 0 0; font-size: 15px; font-weight: normal; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 0 24px; }
+  .job { display: flex; justify-content: space-between; align-items: center; padding: 14px 0; }
+  .job button { width: 30px; height: 30px; border-radius: 15px; border: 1px solid #99a; }
+  h1 { font-size: 24px; margin: 6px 0; }
+  ul.facts { display: flex; gap: 18px; list-style: none; padding: 0; margin: 0 0 22px; }
+  .row { display: flex; gap: 16px; margin-bottom: 16px; }
+  .row > div { flex: 1; }
+  .input-wrapper { display: flex; border: 1px solid #99a; border-radius: 4px; background: #fff; }
+  .input-wrapper input { flex: 1; border: 0; padding: 14px 12px; font: inherit; min-width: 0;
+    background: transparent; }
+  .input-icon-wrapper { width: 44px; border: 0; background: #dde; }
+  .PhoneInput { display: flex; align-items: center; flex: 1; }
+  .PhoneInputCountry { position: relative; display: flex; align-items: center; padding: 0 10px; }
+  .PhoneInputCountrySelect { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0;
+    border: 0; cursor: pointer; }
+  .PhoneInputCountryIcon { width: 24px; height: 16px; background: #ccd; }
+  .PhoneInputCountrySelectArrow { width: 6px; height: 6px; margin-left: 6px;
+    border-right: 1px solid; border-bottom: 1px solid; transform: rotate(45deg); }
+  .drop { border: 2px dashed #99a; border-radius: 6px; padding: 34px 12px; text-align: center;
+    margin-bottom: 24px; cursor: pointer; }
+  .part { margin-bottom: 24px; }
+  label { display: block; margin-bottom: 8px; font-weight: 600; }
+  textarea { box-sizing: border-box; width: 100%; height: 150px; padding: 10px; font: inherit;
+    border: 1px solid #99a; border-radius: 4px; resize: none; }
+  .links .component-input { margin-bottom: 12px; }
+  .send { text-align: center; padding: 10px 0 40px; }
+  .send button { padding: 14px 60px; font: inherit; border: 0; border-radius: 24px;
+    background: #124; color: #fff; }
+  footer { background: #eef; padding: 28px 24px 60px; display: flex; gap: 40px; }
+</style>
+</head>
+<body>
+<div id="__next"><main>
+  <div class="top"><ul>
+    <li><a href="https://employer.example/" target="_blank" rel="noreferrer">Site</a></li>
+    <li><a href="https://social.example/exemple-analyses" target="_blank" rel="noreferrer">Réseau</a></li>
+  </ul></div>
+  <header class="brand">
+    <a href="/fr/company/exemple-analyses/"><strong>EXEMPLE ANALYSES</strong></a>
+    <section><h2><p>LABORATOIRE D'ESSAIS ET DE CONTRÔLES</p></h2></section>
+  </header>
+  <div class="wrap">
+    <section>
+      <header>
+        <div class="job">
+          <a href="/fr/company/exemple-analyses/">Retour aux offres</a>
+          <div><p>Partager sur :</p><div>
+            <button aria-label="Share on X" type="button"></button>
+            <button aria-label="Share on Facebook" type="button"></button>
+            <button aria-label="Share on LinkedIn" type="button"></button>
+            <button aria-label="Share by email" type="button"></button>
+          </div></div>
+        </div>
+        <h1>Technicien d'essais matériaux F/H</h1>
+        <ul class="facts"><li><p>Lyon, 69007</p></li><li><p>CDI</p></li><li><p>01/02/2027</p></li>
+          <li><p>26000€- 32000€</p></li></ul>
+      </header>
+      <form novalidate onsubmit="window.sent=(window.sent||0)+1;return false">
+        <div class="part">
+          <div class="row">
+            <div class="component-input"><div class="mainInput"><div class="input-wrapper">
+              <input type="text" id="firstname" name="firstname" placeholder="Prénom *">
+            </div></div></div>
+            <div class="component-input"><div class="mainInput"><div class="input-wrapper">
+              <input type="text" id="lastname" name="lastname" placeholder="Nom *">
+            </div></div></div>
+          </div>
+          <div class="row">
+            <div class="component-input"><div class="mainInput"><div class="input-wrapper">
+              <input type="text" id="email" name="email" placeholder="E-mail*">
+            </div></div></div>
+            <div class="component-input"><div class="mainInput"><div class="input-wrapper">
+              <div class="PhoneInput">
+                <div class="PhoneInputCountry">
+                  <select aria-label="Phone number country" class="PhoneInputCountrySelect">
+                    <option value="ZZ">International</option>
+                    <option value="AT">Austria</option><option value="BE">Belgium</option>
+                    <option value="CA">Canada</option><option value="DK">Denmark</option>
+                    <option value="FI">Finland</option><option value="FR">France</option>
+                    <option value="DE">Germany</option><option value="GR">Greece</option>
+                    <option value="IE">Ireland</option><option value="IT">Italy</option>
+                    <option value="LU">Luxembourg</option><option value="NL">Netherlands</option>
+                    <option value="NO">Norway</option><option value="PL">Poland</option>
+                    <option value="PT">Portugal</option><option value="ES">Spain</option>
+                    <option value="SE">Sweden</option><option value="CH">Switzerland</option>
+                    <option value="GB">United Kingdom</option>
+                    <option value="US">United States</option>
+                  </select>
+                  <div class="PhoneInputCountryIcon"></div>
+                  <div class="PhoneInputCountrySelectArrow"></div>
+                </div>
+                <input type="tel" autocomplete="tel" placeholder="Téléphone" class="PhoneInputInput">
+              </div>
+            </div></div></div>
+          </div>
+          <div role="presentation" tabindex="0" class="drop">
+            <div>
+              <input type="file" multiple tabindex="-1"
+                accept="application/pdf,.pdf,application/msword,.doc,.docx"
+                style="border:0;clip:rect(0,0,0,0);clip-path:inset(50%);height:1px;margin:0 -1px -1px 0;overflow:hidden;padding:0;position:absolute;width:1px;white-space:nowrap">
+              <div class="shown"><span class="icon"></span><span id="file-name"></span><span></span>
+                <span id="file-hint">Cliquez ici pour déposer votre CV*</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="part">
+          <div class="component-textarea"><div>
+            <label>Lettre de motivation *</label>
+            <textarea aria-labelledby="comment-label" id="comment" name="comment" required
+              placeholder="Ajouter une lettre de motivation et toutes les informations que vous souhaitez partager."></textarea>
+          </div></div>
+          <div class="links">
+            <label>Liens utiles</label>
+            <div>
+              <div class="component-input"><div class="mainInput"><div class="input-wrapper">
+                <button class="input-icon-wrapper" type="button"></button>
+                <input type="text" id="linkedin" name="linkedin" placeholder="Linkedin" value="">
+              </div></div></div>
+              <div class="component-input"><div class="mainInput"><div class="input-wrapper">
+                <button class="input-icon-wrapper" type="button"></button>
+                <input type="text" id="github" name="github" placeholder="Github" value="">
+              </div></div></div>
+              <div class="component-input"><div class="mainInput"><div class="input-wrapper">
+                <button class="input-icon-wrapper" type="button"></button>
+                <input type="text" id="other" name="other" placeholder="Autre" value="">
+              </div></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="send"><div class="component-button"><button type="submit">Postuler</button></div></div>
+      </form>
+    </section>
+  </div>
+  <footer><div>Annonces gérées par Exemple Recrutement</div>
+    <div><a href="https://data.example/candidate" target="_blank">Obtenir ses données</a></div>
+    <div><a href="#">Politique de confidentialité candidats</a></div></footer>
+</main></div>
+<p aria-live="assertive" role="alert"
+  style="border:0;clip:rect(0,0,0,0);height:1px;margin:-1px;overflow:hidden;padding:0;position:absolute;width:1px;white-space:nowrap"></p>
+<script>
+  window.sent = 0;
+  const drop = document.querySelector('.drop'), file = drop.querySelector('input');
+  drop.addEventListener('click', e => { if (e.target !== file) file.click(); });
+  file.addEventListener('change', () => {
+    document.getElementById('file-name').textContent = file.files[0] ? file.files[0].name : '';
+    document.getElementById('file-hint').textContent = file.files[0]
+      ? 'Cliquez ici pour changer votre fichier*' : 'Cliquez ici pour déposer votre CV*';
+  });
+  // The phone widget writes the number its own way once a country is known.
+  const tel = document.querySelector('.PhoneInputInput');
+  const country = document.querySelector('.PhoneInputCountrySelect');
+  const codes = {FR: '+33', GR: '+30', DE: '+49', BE: '+32', GB: '+44', ES: '+34', IT: '+39'};
+  tel.addEventListener('blur', () => {
+    const digits = tel.value.replace(/[^\d+]/g, '');
+    const found = Object.entries(codes).find(([, code]) => digits.startsWith(code));
+    if (found) country.value = found[0];
+  });
+</script>
+</body>
+</html>

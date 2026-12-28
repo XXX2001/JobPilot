@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { apiFetch } from '$lib/api';
 	import type { AutopilotStatus } from '$lib/types/assist';
-	import { stateText } from '$lib/utils/autopilot';
+	import { pickHint, stateText } from '$lib/utils/autopilot';
 	import { errorText } from '$lib/utils/formModel';
 
 	/** Says that JobPilot sends by itself, with the way to stop it. Hidden while it is off. */
@@ -38,6 +38,9 @@
 					{status.paused ? 'Resume' : 'Pause'}
 				</button>
 			</div>
+			{#if pickHint(status)}
+				<p class="mt-1 break-words text-amber-600 dark:text-amber-400">{pickHint(status)}</p>
+			{/if}
 		{/if}
 		{#if error}<p role="alert" class="break-words text-red-600 dark:text-red-400">{error}</p>{/if}
 	</div>

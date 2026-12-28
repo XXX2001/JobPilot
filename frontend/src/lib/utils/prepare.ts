@@ -2,7 +2,7 @@
 
 import { ApiError } from '$lib/api';
 import type { QueueMatch } from '$lib/types/api';
-import type { PrepareAnswer, PrepareRequest, SignedInSites } from '$lib/types/assist';
+import type { PrepareAnswer, PrepareRequest, SignedInSites, TraceStep } from '$lib/types/assist';
 
 // ── The forms ────────────────────────────────────────────────────────────────
 
@@ -32,6 +32,39 @@ export const newAnswers = (request: PrepareRequest): PrepareAnswer[] =>
 	request.answers.filter((answer) => answer.new);
 export const knownAnswers = (request: PrepareRequest): PrepareAnswer[] =>
 	request.answers.filter((answer) => !answer.new);
+
+const KINDS: Record<string, string> = {
+	fill: 'Typed into',
+	select: 'Chose in',
+	click: 'Pressed',
+	scroll: 'Scrolled',
+	wait: 'Waited',
+	upload: 'Attached',
+	write: 'Wrote a text for',
+	ask: 'Left for you',
+	leave: 'Left empty',
+	check: 'Checked the form',
+	owner: 'Waited for you',
+	cv: 'CV',
+	stop: 'Stopped',
+	end: 'End'
+};
+
+/** One step of a form in words: what it did, to what, and what the model took for it. */
+export function traceLine(step: TraceStep): string {
+	const head = [KINDS[step.kind] ?? step.kind, step.target].filter(Boolean).join(' ');
+	const said = step.result && step.result !== 'ok' ? `: ${step.result}` : '';
+	const notes: string[] = [];
+	if (step.value_len != null) notes.push(`${step.value_len} characters`);
+	if (step.model) {
+		const tokens =
+			step.answer_tokens != null ? `, ${step.prompt_tokens ?? '?'}+${step.answer_tokens} tokens` : '';
+		notes.push(`${step.model}${step.model_s != null ? ` ${step.model_s.toFixed(1)} s` : ''}${tokens}`);
+	}
+	if (step.pace_s) notes.push(`paused ${step.pace_s.toFixed(1)} s`);
+	if (step.page_changed === false) notes.push('the page did not change');
+	return `${head}${said}${notes.length ? ` (${notes.join('; ')})` : ''}`;
+}
 
 const QUESTIONS = 'questions for you: ';
 

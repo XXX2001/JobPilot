@@ -15,7 +15,8 @@ RESULT = {
     "type": "result", "is_error": False, "result": "hello", "structured_output": {"answer": 4},
     "duration_api_ms": 900, "num_turns": 2, "total_cost_usd": 0.0125,
     "usage": {"input_tokens": 3, "cache_creation_input_tokens": 40,
-              "cache_read_input_tokens": 4000, "output_tokens": 56},
+              "cache_read_input_tokens": 4000, "output_tokens": 56,
+              "output_tokens_details": {"thinking_tokens": 12}},
     "modelUsage": {"claude-sonnet-x": {"inputTokens": 3}},
 }
 
@@ -53,6 +54,7 @@ async def test_a_text_call_is_recorded_with_its_purpose_and_counts(folder, claud
     assert (line["input_tokens"], line["cache_write_tokens"], line["cache_read_tokens"],
             line["output_tokens"]) == (3, 40, 4000, 56)
     assert line["cost_usd"] == 0.0125 and line["turns"] == 2 and line["api_ms"] == 900
+    assert line["thinking_tokens"] == 12
     assert client.last_usage == (4043, 56)
     # Numbers and labels only.
     assert "secret" not in json.dumps(line) and "hello" not in json.dumps(line)

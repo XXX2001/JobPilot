@@ -54,6 +54,8 @@ def claude_numbers(result: dict | None) -> dict:
         "cache_write_tokens": used.get("cache_creation_input_tokens"),
         "cache_read_tokens": used.get("cache_read_input_tokens"),
         "output_tokens": used.get("output_tokens"),
+        # Part of the output tokens: what the model reasoned before it answered.
+        "thinking_tokens": (used.get("output_tokens_details") or {}).get("thinking_tokens"),
         # What the call would cost at list price; a subscription is not billed per call.
         "cost_usd": result.get("total_cost_usd"),
         "api_ms": result.get("duration_api_ms"),

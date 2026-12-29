@@ -1129,7 +1129,13 @@ async def _harness_apply(
         refuse_blocked_site(page.url)  # A redirect alone does not make its host a known one.
         await _follow_offsite_apply(page, arrived)
         # LinkedIn and Indeed keep their form behind the posting's own apply button.
-        await open_site_form(page, arrived)
+        try:
+            if await open_site_form(page, arrived):
+                await trace.add("entry", "the site's apply button", "form opened")
+        except HarnessBlocked:
+            await trace.add("entry", "the site's apply button", "pressed, no form seen")
+            await trace.flush()
+            raise
 
         async def notify(kind, message):
             from backend.api.ws import manager

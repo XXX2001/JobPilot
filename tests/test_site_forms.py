@@ -138,6 +138,14 @@ async def apply(tab, tmp_path, url):
     return result, saved.get("result"), tab.context.pages[-1]
 
 
+def last_trace():
+    """The steps of the attempt that ran last."""
+    newest = max((Path(settings.jobpilot_data_dir) / "attempts").glob("*/steps.jsonl"),
+                 key=lambda path: path.stat().st_mtime)
+    return [(step["kind"], step["result"]) for step in map(json.loads,
+                                                         newest.read_text().splitlines())]
+
+
 def enable(monkeypatch, *sites):
     monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", sites)
 
@@ -153,6 +161,7 @@ async def test_linkedin_easy_apply_is_filled_up_to_its_submit_button(
     assert await page.get_by_role("button", name="Submit application").is_visible()
     assert await page.evaluate("sent") is None
     assert result.status == "awaiting_user_submission"
+    assert ("entry", "form opened") in last_trace()
 
 
 async def test_indeed_form_on_its_other_host_is_filled_up_to_its_submit_button(
@@ -285,6 +294,7 @@ async def test_a_tab_on_another_site_is_closed_and_the_press_reported(
     result, _, page = await apply(tab, tmp_path, "https://fr.indeed.com/viewjob?jk=1")
     assert result.status == "needs_verification", result
     assert urlsplit(page.url).hostname == "fr.indeed.com" and await page.evaluate("pressed")
+    assert last_trace()[-1] == ("entry", "pressed, no form seen")
     assert len(tab.context.pages) == 1
 
 

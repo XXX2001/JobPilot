@@ -149,7 +149,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/llm/job_context.py` | 62 | JobContext — structured output of the job analysis LLM call. |
 | `backend/llm/language.py` | 152 | Which language a text is in, which level the owner has in it, and which language to write in. |
 | `backend/llm/prompts.py` | 251 | Prompt texts for the writing model. |
-| `backend/llm/usage.py` | 171 | A record of every model call: when, for what, how long, how many tokens. |
+| `backend/llm/usage.py` | 175 | A record of every model call: when, for what, how long, how many tokens. |
 | `backend/llm/validators.py` | 53 | Schemas that check the writing model's answers. |
 
 ## backend/llm/providers

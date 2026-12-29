@@ -17,6 +17,7 @@ helpers used by the positional method and its tests.
 from __future__ import annotations
 
 import re
+from typing import TypeGuard
 
 # Known reCAPTCHA v2 categories, mapped to the noun phrase used in the question.
 # A blind suffix-stripping heuristic is not used: it would mangle 'buses' ->
@@ -198,7 +199,7 @@ def ensemble_prob(positive: float, negative: float) -> float:
 
 
 # ── boxes method: region coverage per tile ───────────────────────────────────
-def _finite(value: object) -> bool:
+def _finite(value: object) -> TypeGuard[float]:
     return (
         isinstance(value, (int, float))
         and not isinstance(value, bool)
@@ -222,7 +223,12 @@ def tile_overlaps(boxes: list[dict], dim: int, pad_tiles: float = 0.0) -> list[f
     for box in boxes:
         top_raw, bottom_raw = box.get("top"), box.get("bottom")
         left_raw, right_raw = box.get("left"), box.get("right")
-        if not all(_finite(v) for v in (top_raw, bottom_raw, left_raw, right_raw)):
+        if (
+            not _finite(top_raw)
+            or not _finite(bottom_raw)
+            or not _finite(left_raw)
+            or not _finite(right_raw)
+        ):
             continue
         top = max(0.0, min(top_raw, bottom_raw) - amount)
         bottom = min(1.0, max(top_raw, bottom_raw) + amount)

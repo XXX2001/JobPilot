@@ -100,12 +100,12 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/applier/recaptcha_inpage/__init__.py` | 55 | In-page reCAPTCHA v2 solver. |
 | `backend/applier/recaptcha_inpage/crops.py` | 43 | Split a grid screenshot into per-tile crops (Python port of Captain's |
-| `backend/applier/recaptcha_inpage/decisions.py` | 408 | Decision-model client (Python port of Captain's ``core/model/decisions.ts``). |
-| `backend/applier/recaptcha_inpage/dom.py` | 478 | reCAPTCHA v2 widget DOM access (Python port of Captain's ``dom.ts`` plus the |
+| `backend/applier/recaptcha_inpage/decisions.py` | 409 | Decision-model client (Python port of Captain's ``core/model/decisions.ts``). |
+| `backend/applier/recaptcha_inpage/dom.py` | 488 | reCAPTCHA v2 widget DOM access (Python port of Captain's ``dom.ts`` plus the |
 | `backend/applier/recaptcha_inpage/humanize.py` | 70 | Humanised mouse input (Python port of the pointer parts of Captain's |
 | `backend/applier/recaptcha_inpage/solve_tiles.py` | 287 | Turn one challenge grid image into a per-tile click list (Python port of |
 | `backend/applier/recaptcha_inpage/solver.py` | 545 | In-page reCAPTCHA v2 solve loop (Python port of Captain's ``solve.ts`` + |
-| `backend/applier/recaptcha_inpage/tiles.py` | 248 | Pure tile helpers (Python port of the pure parts of Captain's ``tiles.ts``). |
+| `backend/applier/recaptcha_inpage/tiles.py` | 254 | Pure tile helpers (Python port of the pure parts of Captain's ``tiles.ts``). |
 | `backend/applier/recaptcha_inpage/widget.py` | 256 | What the widget's own XHR responses and visible text say (Python port of |
 
 ## backend/browser

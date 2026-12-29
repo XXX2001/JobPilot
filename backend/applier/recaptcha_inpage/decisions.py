@@ -115,7 +115,7 @@ def at_least_min_side(image: bytes | str, *, min_side: int = MIN_SIDE) -> str:
     if short == 0 or short >= min_side:
         return data_url
     scale = min_side / short
-    resized = im.resize((round(width * scale), round(height * scale)), Image.LANCZOS)
+    resized = im.resize((round(width * scale), round(height * scale)), Image.Resampling.LANCZOS)
     buffer = io.BytesIO()
     resized.save(buffer, format="PNG")
     return to_data_url(buffer.getvalue(), "image/png")
@@ -207,7 +207,8 @@ def parse_answer(raw: Any) -> dict[str, Any]:
         out = []
         for entry in boxes:
             b = entry if isinstance(entry, dict) else {}
-            rect = b.get("box") if isinstance(b.get("box"), dict) else {}
+            box_val = b.get("box")
+            rect = box_val if isinstance(box_val, dict) else {}
             out.append(
                 {
                     "top": _num(rect.get("top")) or 0.0,
@@ -341,7 +342,7 @@ async def decide(
     url = _endpoint(model_url)
     # Every image is scaled up to MIN_SIDE before the request, the way the model
     # was benchmarked; a raw ~100 px tile crop would be out of distribution.
-    scaled = [at_least_min_side(img) for img in state_images]
+    scaled: list[bytes | str] = [at_least_min_side(img) for img in state_images]
     body = request_body(model, scaled, questions, state)
     max_attempts = max(1, attempts)
 

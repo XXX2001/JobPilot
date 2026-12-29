@@ -355,11 +355,21 @@ async def tile_boxes(frame: Frame) -> list[dict[str, Any]]:
 
 
 async def verify_box(frame: Frame) -> dict[str, float] | None:
-    return await frame.locator(VERIFY_BUTTON).bounding_box()
+    box = await frame.locator(VERIFY_BUTTON).bounding_box()
+    return (
+        {"x": box["x"], "y": box["y"], "width": box["width"], "height": box["height"]}
+        if box
+        else None
+    )
 
 
 async def reload_box(frame: Frame) -> dict[str, float] | None:
-    return await frame.locator(RELOAD_BUTTON).bounding_box()
+    box = await frame.locator(RELOAD_BUTTON).bounding_box()
+    return (
+        {"x": box["x"], "y": box["y"], "width": box["width"], "height": box["height"]}
+        if box
+        else None
+    )
 
 
 _CLICK_SELECTOR_JS = (

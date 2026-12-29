@@ -117,6 +117,7 @@ Every HTTP and WebSocket (WS) route declared by a FastAPI decorator under `backe
 | GET | `/api/shortlist/sample` | `backend/api/shortlist.py#get_sample` | `backend.api.shortlist` |
 | PUT | `/api/shortlist/{match_id}/label` | `backend/api/shortlist.py#put_label` | `backend.api.shortlist` |
 | GET | `/api/today` | `backend/api/today.py#get_today` | `backend.api.today` |
+| GET | `/api/usage` | `backend/api/usage.py#read_usage` | `backend.api.usage` |
 | GET | `/handover` | `backend/api/handover.py#page` | `backend.api.handover` |
 | WS | `/handover/ws` | `backend/api/handover.py#view` | `backend.api.handover` |
 | WS | `/ws` | `backend/api/ws.py#websocket_endpoint` | `backend.api.ws` |

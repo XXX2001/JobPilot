@@ -246,7 +246,11 @@ A job board accepts few signed-out requests. These settings keep JobPilot inside
 | `BOARD_BACKOFF_MAX_SECONDS` | `BOARD_BACKOFF_MAX_SECONDS` | `86400` | Longest silence after repeated refusals |
 | `SEARCH_TICK_SECONDS` | `SEARCH_TICK_SECONDS` | `30` | How often the search plan looks for a request it may send. A tick sends at most one request per site, and most ticks send none |
 | `SEARCH_REPEAT_HOURS` | `SEARCH_REPEAT_HOURS` | `0` | Starts a finished search cycle again by itself after this many hours. `0`: a cycle starts only when you press "Scan for Jobs" |
-| `ENRICH_DAILY_MAX` | `ENRICH_DAILY_MAX` | `50` | Posting pages asked for per day to read descriptions, best title first. Reading also stops while three times your daily application limit of described jobs wait for you |
+| `ENRICH_DAILY_MAX` | `ENRICH_DAILY_MAX` | `50` | Posting pages asked for signed out per day to read descriptions, best title first. Reading also stops while three times your daily application limit of described jobs wait for you |
+| `CHROME_READ_GAP_SECONDS` | `CHROME_READ_GAP_SECONDS` | `120,300` | Shortest and longest wait, in seconds, between two posting pages read in the signed-in JobPilot Chrome. Only for a site that you allowed JobPilot to use with your sign-in. Each wait is drawn at random between the two |
+| `CHROME_READ_DAILY` | `CHROME_READ_DAILY` | `150` | Posting pages read in the signed-in JobPilot Chrome per site and day (UTC). `0` switches that reader off: posting pages are then asked for signed out |
+
+After a refusal the gap of `BOARD_GAP_SECONDS` is doubled for that site, up to one hour, and comes back by a small step with each accepted request. The numbers are fixed in code: see [the request budget](architecture/job-discovery.md#the-request-budget).
 
 Applied on restart. With the defaults, 12 keywords in 2 places are 24 searches on one board: about 4 hours, and about 8 hours while a description is read between every two searches. Lowering the gap brings the refusal back: about 6 requests in 15 minutes were refused in a measurement on LinkedIn on 2026-12-28, for more than 40 minutes. See [job discovery](architecture/job-discovery.md#the-request-budget).
 

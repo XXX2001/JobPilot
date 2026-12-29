@@ -719,8 +719,9 @@
   const visibleText = e => (e.innerText??e.textContent).trim();
   // A link that may accept something, or that opens another page and does nothing else.
   const accepting=/agree|accept|consent|allow|autoris|akzept|zustimm|einverst|^\W*(?:ok|okay|yes|oui|ja)\b/i;
-  const opens = e => e.tagName==='A' && /^https?:/.test(e.href) && !e.hasAttribute('download') &&
-    e.href.split('#')[0]!==location.href.split('#')[0] &&
+  const leads = e => e.tagName==='A' && /^https?:/.test(e.href) && !e.hasAttribute('download') &&
+    e.href.split('#')[0]!==location.href.split('#')[0];
+  const opens = e => leads(e) &&
     !e.onclick && !e.onmousedown && !e.onmouseup && !e.onpointerdown;
   const placeholder=new RegExp('^(?:(?:please )?(?:select|choose)|(?:veuillez )?(?:s[ée]lectionne|choisi)|'+
     '(?:bitte )?(?:aus)?w[äa]hlen)|^[-–—]+$|(?:\\.\\.\\.|…)$','i');
@@ -776,7 +777,9 @@
       // A link stays a link when the page gives it the role of a button (live: "Apply" on a
       // job page was <a href role="button">): what a press does is the link's, not the role's.
       ...(['link','tab'].includes(rname) || rname==='button' && e.tagName==='A'
-        ? {opens_page:opens(e)} : {})};
+        ? {opens_page:opens(e)} : {}),
+      // Where a link leads, also when a script of the page runs on its press.
+      ...(leads(e) ? {link_to:e.href} : {})};
     if (isChoice) {
       // Every answer to one question shares the group, with or without a question text.
       const head=runHead(e);

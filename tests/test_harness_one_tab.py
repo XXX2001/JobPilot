@@ -71,14 +71,33 @@ BUTTON_LINK = '<a href="https://form.invalid/apply" role="button">Apply</a>'
     # Still the owner's: a button that is no link may send a stored profile at once.
     ('<button type="button" onclick="location.href=`https://form.invalid/apply`">Apply</button>',
      False),
-    # A link with a script of its own is no plain link.
-    (BUTTON_LINK.replace("<a ", '<a onclick="sent++" '), False),
+    # A link with a script of its own: its address is opened, and the script does not run
+    # (seen live: the page's framework puts one on every link).
+    (BUTTON_LINK.replace("<a ", '<a onclick="sent++" '), True),
+    (BUTTON_LINK.replace("<a ", '<a onclick="sent++" ').replace(' role="button"', ""), True),
+    # Words of a stored profile: one press may send it, by a script or by the address.
+    (BUTTON_LINK.replace("<a ", '<a onclick="sent++" ').replace(">Apply<", ">Easy Apply<"),
+     False),
+    # Another word than "apply": what it sends is not known.
+    (BUTTON_LINK.replace("<a ", '<a onclick="sent++" ').replace(">Apply<", ">Submit<"), False),
+    # A script and no address of another page.
+    ('<a href="#" role="button" onclick="window.pressed=1">Apply</a>', False),
 ])
 async def test_a_link_with_the_role_of_a_button_opens_the_form(page, control, opened):  # noqa: F811
     """Seen live 2026-12-29: autopilot stopped after nine seconds at "Apply" on a job page
     without a field. The control was a link to the form's page with role="button"."""
     await portal(page, control)
-    steps = [("CLICK", "Apply", "none"), ("TYPE_TEXT", "Known", "known")]
+    name = next(n for n in ("Easy Apply", "Submit", "Apply") if f">{n}<" in control)
+    steps = [("CLICK", name, "none"), ("TYPE_TEXT", "Known", "known")]
     result = await run(page, models=[Posting(steps if opened else steps[:1])])
     assert (page.url == "https://form.invalid/apply") is opened
     assert len(result.typed) == (1 if opened else 0), result
+    assert not await page.evaluate("window.pressed || 0")
+
+
+async def test_on_a_form_the_address_of_apply_is_not_opened(page):  # noqa: F811
+    """There "Apply" sends what was filled in: it stays the owner's press."""
+    await portal(page, "<form><label>Known<input></label></form>"
+                 + BUTTON_LINK.replace("<a ", '<a onclick="sent++" '))
+    result = await run(page, [("TYPE_TEXT", "Known", "known"), ("CLICK", "Apply", "none")])
+    assert page.url == "https://portal.invalid/offre" and len(result.typed) == 1

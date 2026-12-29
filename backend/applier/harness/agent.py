@@ -1313,6 +1313,8 @@ class _Run:
     choosers: list = field(default_factory=list)
     #: Upload buttons that JobPilot pressed itself, and the names of the files that went in.
     pressed_uploads: set = field(default_factory=set)
+    #: Addresses of "Apply" links that were opened instead of pressed.
+    followed: set = field(default_factory=set)
     own_files: set = field(default_factory=set)
     clicked_toggles: set = field(default_factory=set)
     accepted_links: dict = field(default_factory=dict)  # where the links of an accepted box led
@@ -3070,6 +3072,38 @@ class _Run:
         return bool(self.chain and self.account is None and action.get("opens_page")
                     and _matches(action, _APPLY))
 
+    async def follow_link(self, snap, action):
+        """Open the form by the address of an "Apply" link that the owner would have to press.
+
+        On a page without fields, "Apply" is pressed only when it is a plain link: a script on
+        the press could send a stored profile. Seen live 2026-12-29: on the job page of a large
+        applicant system that control is a link to the form's page, and the page's framework
+        puts a script on every link. Its address is opened instead, in the same tab: that is
+        what a plain link does, and no script of the page runs. Once for an address.
+        """
+        address = action.get("link_to")
+        if not (
+            self.chain and self.account is None and address and address not in self.followed
+            and not action.get("submit_type") and not self.form_context(snap)
+            and _matches(action, _APPLY) and not _matches(action, _STORED_PROFILE)
+            and not about_cookies(action)
+        ):
+            return False
+        self.followed.add(address)
+        await self.require_fresh(snap, action)
+        self.check_limits()
+        self.arrival_host = site_host(self.page.url)
+        try:
+            await self.page.goto(address, wait_until="domcontentloaded")
+        except PlaywrightError:
+            return False  # The owner's press, as before.
+        await self.stop_if_sent()
+        self.result.steps += 1
+        self.history.append({"action": action["label"], "kind": "click", "page_changed": True})
+        await self.note("entry", action["label"], "opened by the address of the link",
+                        changed=True)
+        return True
+
     async def click_stop(self, snap, decision):
         action = decision.action
         label = action["full_label"].strip()
@@ -3750,6 +3784,11 @@ class _Run:
                         "skip" if self.account and await opt_in_click(snap, action)
                         else await self.click_stop(snap, decision)
                     )
+                    if stop == "submit_point" and refusal is None and await self.follow_link(
+                            snap, action):
+                        stale = unchanged = 0
+                        previous = None
+                        continue
                     if self.chain and self.account is None and action.get("submits") and (
                         not self.advances(action) and _answers(action)
                     ):

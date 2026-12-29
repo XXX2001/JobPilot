@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable, Collection
-from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Generic, TypeVar
@@ -33,7 +32,7 @@ from backend.applier.harness.mailbox import (
     google_session,
     keep_on_gmail,
 )
-from backend.browser.chrome import new_tab
+from backend.browser.quiet import own_tab
 from backend.utils.time import naive_utc_now
 
 MAX_PAGES = 3  # pages of the search that one read may load
@@ -236,16 +235,12 @@ async def read_list(
     # Without a session Gmail answers with a password box of Chrome, which blocks the tab.
     if not await google_session(context):
         raise NotReadable("signed_out")
-    page: Page | None = None
-    page_task: asyncio.Task[Page] | None = None
     signed_out = asyncio.Event()
     result: ListRead[T] = ListRead(kept=[])
     try:
-        async with asyncio.timeout(READ_TIMEOUT_S):
-            # As in the verification reader: the page is closed also when this is cancelled.
-            page_task = asyncio.create_task(new_tab(context))
-            owned: Page = await asyncio.shield(page_task)
-            page = owned
+        # The tab is closed whatever happens, also when this read is cancelled or runs out
+        # of time.
+        async with asyncio.timeout(READ_TIMEOUT_S), own_tab(context) as owned:
             await keep_on_gmail(context, owned, signed_out)
             account = None
             if applicant:
@@ -287,11 +282,4 @@ async def read_list(
         raise NotReadable("signed_out") from None
     except (TimeoutError, PlaywrightError):
         raise NotReadable("no_answer") from None
-    finally:
-        if page is None and page_task is not None:
-            with suppress(PlaywrightError, asyncio.CancelledError):
-                page = await asyncio.shield(page_task)
-        if page is not None:
-            with suppress(PlaywrightError):
-                await page.close()
     return result

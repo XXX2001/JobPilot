@@ -71,6 +71,7 @@ from .decide import DecisionError, SystemOneClient
 from .execute import act
 from .form_config import form_models, load_form_config
 from .form_model import ModelChain
+from .phone import wrong_under
 from .site_entry import open_site_form, site_button
 from .snapshot import StalePage, fresh, observe
 from .trace import StepTrace
@@ -84,6 +85,7 @@ from .unattended import (
     read_page,
     same_value,
     unproven,
+    unproven_countries,
     written,
 )
 
@@ -519,13 +521,15 @@ async def _left_to_owner(
     if not _CLEAR_SEND.search(label) or not only_sends(label):
         reasons.append(f'look at the button "{submit["label"]}"')
     try:
-        read = await read_page(page)
+        read = await read_page(page, facts)
     except Exception:  # noqa: BLE001 - an unread page may hold any condition
         return [*reasons, "a part of the page could not be read"]
     if read.closed:
         reasons.append("a part of the page could not be read")
     result.page_signature = read.signature
-    if hidden := list(dict.fromkeys([*result.unlisted, *read.unlisted])):
+    # The country of a phone widget counts as it was last seen, on this page or an earlier one.
+    countries = unproven_countries({**result.countries, **read.countries})
+    if hidden := list(dict.fromkeys([*result.unlisted, *read.unlisted, *countries])):
         reasons.append("check what the page filled in: " + ", ".join(hidden)[:300])
     # Words in a picture are words that nobody read: code cannot say what they ask.
     if pictures := list(dict.fromkeys([*result.pictures, *read.pictures])):
@@ -592,6 +596,11 @@ async def _review(
     for key in set(result.passed) - set(fields):
         bindings.pop(key, None)
         labels.pop(key, None)
+    # A phone number beside a dialling code of another country would be sent as another number.
+    for key, value in here.items():
+        if key in fields and (wrong := await wrong_under(
+                bindings[key][0], bindings[key][2], value, fields[key])):
+            return RESULT_AWAITING_USER, f'Check the field "{labels[key]}": {wrong}.'
     if gate is not None and (
         markers(snap) != result.ready_markers
         or any(key in fields and not same_value(value, fields[key]) for key, value in here.items())
@@ -659,6 +668,11 @@ async def _review(
                 except Exception:
                     failed.append(key)
             fields = await _read_back(bindings)
+            # A corrected phone number is judged like one that JobPilot typed.
+            for key, value in patches.items():
+                if key in fields and key in bindings and (wrong := await wrong_under(
+                        bindings[key][0], bindings[key][2], value, fields[key])):
+                    return RESULT_AWAITING_USER, f'Check the field "{labels[key]}": {wrong}.'
             failed.extend(k for k, v in patches.items() if fields.get(k) != v and k not in failed)
             note = (
                 f"Corrections could not be applied: {', '.join(failed)}."

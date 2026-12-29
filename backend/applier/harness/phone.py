@@ -1,0 +1,309 @@
+"""A phone number beside a dialling code that the page shows.
+
+Some phone fields stand with a button or a list that shows a dialling code, such as "+33".
+The number that is sent is then that code and what the field holds. A stored number of another
+country, typed as it is stored, would be sent under the wrong code.
+"""
+
+import asyncio
+import re
+
+import phonenumbers
+from playwright.async_api import Error as PlaywrightError
+
+_NUMBER = r"\+?[\d\s()./-]+"
+
+
+def is_number(text: str) -> bool:
+    """Whether a value is written as a phone number, and not as a date."""
+    text = text.strip()
+    if re.fullmatch(r"\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[-./]\d{1,2}[-./]\d{2,4}", text):
+        return False
+    return bool(re.fullmatch(_NUMBER, text)) and len(re.sub(r"\D", "", text)) >= 7
+
+
+def abroad(text: str):
+    """A number written with its country, as "+33 ..." or "0033 ...", else None."""
+    text = re.sub(r"^00", "+", text.strip())
+    # "+44 (0)20 ...": the "(0)" is dialled at home only.
+    text = re.sub(r"^(\+\d{1,3})\s*\(0\)", r"\1 ", text)
+    if not text.startswith("+") or not re.fullmatch(_NUMBER, text):
+        return None
+    try:
+        return phonenumbers.parse(text, None)
+    except phonenumbers.NumberParseException:
+        return None
+
+
+def _whole(number) -> str:
+    """The digits of a number as they are dialled from abroad, without the "+"."""
+    return f"{number.country_code}{phonenumbers.national_significant_number(number)}"
+
+
+def fits(code: str, number) -> bool:
+    """Whether a dialling code that a page shows is the code of the country of *number*.
+
+    "+1 876" is not: it holds digits of the number, and nothing says how the page joins them.
+    """
+    return code == str(number.country_code)
+
+
+def national(number) -> str:
+    """The digits of a number after its dialling code, without the "0" of a call at home."""
+    return phonenumbers.national_significant_number(number)
+
+
+# The helpers of the scripts below. A dialling code is "+" and up to three digits, and no
+# number goes on after it: "France (+33)" shows one, "+33 1 99 00 12 34" is a number. With
+# the digits of an area after it, as "+1 876", it is read whole, and is the code of no country.
+_HELPERS = r"""
+    const plain = t => (t || '').normalize('NFKC');
+    const CODE = /(?<![\w+])\+ ?(\d{1,3}(?:[ -]?\d{1,4})?)(?![\s-]?\d)/g;
+    const codes = t => [...plain(t).matchAll(CODE)].map(m => m[1].replace(/\D/g, ''));
+    // A text that is a code and little else: "+33", "(+33)", "FR +33".
+    const bare = t => codes(t).length === 1 &&
+        !/\d/.test(plain(t).replace(CODE, '')) &&
+        plain(t).replace(CODE, '').replace(/[\s()\[\]]/g, '').length <= 3;
+    const list = '[role=dialog],[role=listbox],[role=menu],dialog,datalist,select';
+    const up = e => e.parentElement || e.getRootNode().host || null;
+    const own = e => [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join(' ');
+    // What shows a dialling code in a box around the field. Each as [code, whether a reader
+    // sees it as text beside the field, the control that shows it].
+    const within = (box, e) => {
+        const found = [];
+        for (const k of [box, ...box.querySelectorAll('*')]) {
+            if (k === e || k.contains(e) && k !== box || !k.checkVisibility() ||
+                k.closest('[role=listbox],[role=option],[role=menu],datalist,option')) continue;
+            const marked = () => codes([k.getAttribute('aria-label'), k.title,
+                                        k.getAttribute('alt')].filter(Boolean).join(' '));
+            if (k.tagName === 'SELECT') {
+                const chosen = k.selectedOptions[0];
+                for (const code of new Set(codes(`${chosen?.label || ''} ${k.value}`)))
+                    found.push([code, true, k]);
+            } else if (k.matches('button,[role=button],[role=combobox]:not(input)')) {
+                const seen = codes(k.innerText);
+                for (const code of new Set(seen)) found.push([code, true, k]);
+                if (!seen.length) for (const code of new Set(marked()))
+                    found.push([code, false, k]);
+            } else if (k.closest('button,[role=button],[role=combobox]:not(input),select')) {
+                continue;  // The words of a control were read with the control.
+            } else if (k.matches('input') && (k.readOnly || k.disabled) && bare(k.value)) {
+                found.push([codes(k.value)[0], true, null]);
+            } else if (bare(own(k))) {
+                // In a label it is a hint about the number, not the start of it.
+                found.push([codes(own(k))[0], !k.closest('label,legend'), null]);
+            } else for (const code of new Set(marked())) found.push([code, false, null]);
+        }
+        return found;
+    };
+    // The nearest box around the field that shows a code: at most six levels up, inside
+    // the form, and not past a box that holds another phone field or a whole part of a form.
+    const fields = 'input:not([type=hidden],[type=checkbox],[type=radio],[type=submit],' +
+        '[type=button],[type=reset],[type=image],[type=file]),textarea,select,[contenteditable]';
+    const shows = e => {
+        let box = e;
+        for (let i = 0; i < 6; i++) {
+            const next = up(box);
+            if (!next || next.matches('form,body,html')) break;
+            const others = [...next.querySelectorAll(fields)].filter(f =>
+                f !== e && f.checkVisibility() && !f.closest(list));
+            if (others.some(f => f.type === 'tel') || others.length > 3) break;
+            box = next;
+            const found = within(box, e);
+            if (found.length) return found;
+        }
+        return [];
+    };
+"""
+_BESIDE = f"""node => {{{_HELPERS}
+    const e = window.__jobpilotHarness?.nodes.get(node);
+    // Only a field that takes a number as text: no date, no list, no editor.
+    if (!e?.isConnected || !e.matches('input') || !['tel', 'text'].includes(e.type)) return null;
+    const found = shows(e);
+    return found.length ? {{codes: [...new Set(found.map(f => f[0]))],
+                           seen: found.some(f => f[1])}} : null;
+}}"""
+# The one control that shows the code, when it opens a list of countries. Never a control
+# that may send the form or leave the page: a list says that it is one.
+_CONTROL = f"""node => {{{_HELPERS}
+    const e = window.__jobpilotHarness?.nodes.get(node);
+    const controls = e?.isConnected ? [...new Set(shows(e).map(f => f[2]).filter(Boolean))] : [];
+    const k = controls.length === 1 ? controls[0] : null;
+    if (!k || k.matches(':disabled') || k.getAttribute('aria-disabled') === 'true') return null;
+    if (k.tagName === 'SELECT') return k.multiple ? null : k;
+    const opens = /^(?:listbox|dialog|menu|tree|grid|true)$/.test(
+        k.getAttribute('aria-haspopup') || '') || k.hasAttribute('aria-expanded') ||
+        k.getAttribute('role') === 'combobox';
+    if (!opens || k.tagName === 'BUTTON' && k.type !== 'button' && k.form ||
+        k.closest('a[href]') || !bare(k.innerText.replace(/\\p{{L}}+/gu, ' ')))
+        return null;
+    return k;
+}}"""
+# The entry of the opened list that carries the dialling code, and the country when several do.
+_ENTRY = f"""([k, country, region]) => {{{_HELPERS}
+    const root = k.tagName === 'SELECT' ? k :
+        (k.getAttribute('aria-controls') || '').split(/\\s+/).map(id => id &&
+            (k.getRootNode().getElementById?.(id) || document.getElementById(id)))
+            .find(Boolean) || k.parentElement;
+    const carries = o => codes(o.tagName === 'OPTION' ? `${{o.label}} ${{o.value}}` :
+        o.innerText).includes(country) || o.getAttribute('data-dial-code') === country;
+    const iso = o => (o.getAttribute('data-country-code') || o.getAttribute('data-country') ||
+        (/^[A-Za-z]{{2}}$/.test(o.getAttribute('value') || '') ? o.getAttribute('value') : '')
+        ).toLowerCase();
+    const named = o => iso(o) === region || !iso(o) && RegExp(
+        `(?:^|[-_])${{region}}$`, 'i').test(o.id);
+    let entries = [...root.querySelectorAll('option,[role=option]')].filter(o =>
+        (o.tagName === 'OPTION' || o.checkVisibility()) && !o.disabled &&
+        o.getAttribute('aria-disabled') !== 'true' && carries(o));
+    if (entries.length > 1) entries = entries.filter(named);
+    // An entry that names another country is not the one, also when it is the only one.
+    return entries.length === 1 && (!iso(entries[0]) || iso(entries[0]) === region) ?
+        entries[0] : null;
+}}"""
+_NODE = """k => { for (const [node, e] of window.__jobpilotHarness.nodes) if (e === k) return node;
+    return null; }"""
+
+
+async def code_beside(frame, node) -> tuple[str, bool] | None:
+    """The dialling code that the page shows beside a field, and whether it stands there as text.
+
+    None without one. An empty code when the box shows several: then nothing says which counts.
+    """
+    found = await frame.evaluate(_BESIDE, node)
+    if not found:
+        return None
+    return (found["codes"][0] if len(found["codes"]) == 1 else ""), found["seen"]
+
+
+def under_code(code: str, shown: str, stored: str, seen: bool = True) -> bool | None:
+    """Whether a field beside the dialling code *code* holds the *stored* number.
+
+    The code must be the start of the number: "+33" beside the digits of a Greek number makes
+    a French number of them. After a code that stands there as text (*seen*), the field holds
+    the rest of the number, with or without the "0" of a call at home. Beside a code that is
+    only in a label or a title, it may also hold the whole number with its "+". None when the
+    stored number has no country: then nothing can be compared.
+    """
+    number = abroad(stored)
+    if number is None:
+        return None
+    if not fits(code, number):
+        return False
+    shown, digits = " ".join(shown.split()), re.sub(r"\D", "", shown)
+    if not re.fullmatch(_NUMBER, shown):
+        return False
+    if shown.startswith(("+", "00")):
+        return not seen and digits[2 if shown.startswith("00") else 0:] == _whole(number)
+    usual = phonenumbers.format_number(number, phonenumbers.PhoneNumberFormat.NATIONAL)
+    return digits in {national(number), re.sub(r"\D", "", usual)}
+
+
+def _said(stored: str) -> str:
+    return " ".join(stored.split())
+
+
+def wrong_country(code: str, stored: str) -> str:
+    """What the owner reads about a phone field that stands under another country."""
+    shows = f"the country code +{code}" if code else "several country codes"
+    return (f"the page shows {shows} beside this field, and the stored number is "
+            f"{_said(stored)}: choose the country of the number and check the field")
+
+
+def no_country(code: str, stored: str) -> str:
+    """What the owner reads about a number without its country beside a dialling code."""
+    shows = f"the country code +{code}" if code else "several country codes"
+    return (f"the page shows {shows} beside this field, and the stored number {_said(stored)} "
+            "has no country code: fill this field, and store the number with its country code")
+
+
+def _dropped(shown: str, stored: str) -> str:
+    return (f'the field holds "{_said(shown)}" and the stored number is {_said(stored)}: the '
+            'page dropped the "+" of the country code, check the field and its country')
+
+
+async def wrong_under(frame, node, value: str, shown: str) -> str | None:
+    """Why a phone field does not hold the number *value*, else None.
+
+    Beside a dialling code, the field must hold the number under the code of its own country,
+    and a number stored without its country proves nothing there. Anywhere, the digits of the
+    whole number without their "+" are not the number: the page reads them as a number of its
+    own country. Everything else is judged by what the field shows alone.
+    """
+    if not is_number(value):
+        return None
+    try:
+        beside = await code_beside(frame, node)
+    except PlaywrightError:
+        return "the page could not be read beside this field: check the field"
+    number = abroad(value)
+    if beside is None:
+        text = shown.strip()
+        if number is None or text.startswith(("+", "00")) or re.sub(
+                r"\D", "", text) != _whole(number):
+            return None
+        return _dropped(shown, value)
+    if number is None:
+        return no_country(beside[0], value)
+    return None if under_code(beside[0], shown, value, beside[1]) else wrong_country(
+        beside[0], value)
+
+
+async def choose_country(page, frame, node, number) -> tuple[bool, int | None]:
+    """Choose the country of *number* in the list that stands with a phone field.
+
+    The control that shows the code is opened, and the one entry that carries the code of the
+    number is chosen: by its country when several countries share the code. True only when
+    the page then shows that code beside the field. With it, the control as the page reader
+    numbers it, when it does.
+    """
+    country = str(number.country_code)
+    region = (phonenumbers.region_code_for_number(number) or "").lower()
+    target = [country, region]
+    try:
+        control = (await frame.evaluate_handle(_CONTROL, node)).as_element()
+        if control is None or not region:
+            return False, None
+        listed = await control.evaluate(_NODE)
+        await control.evaluate("e => window.__jobpilotHarness.touched.add(e)")
+        if await control.evaluate("e => e.tagName === 'SELECT'"):
+            entry = (await frame.evaluate_handle(_ENTRY, [control, *target])).as_element()
+            if entry is None:
+                return False, listed
+            await control.select_option(index=await entry.evaluate("o => o.index"), timeout=1000)
+        else:
+            await control.click(timeout=2000)
+            entry = None
+            for _ in range(10):
+                entry = (await frame.evaluate_handle(_ENTRY, [control, *target])).as_element()
+                if entry is not None:
+                    break
+                await asyncio.sleep(0.1)
+            if entry is None:
+                await _close(page, control)
+                return False, listed
+            await entry.scroll_into_view_if_needed(timeout=2000)
+            await entry.click(timeout=2000)
+        for _ in range(10):
+            beside = await code_beside(frame, node)
+            if beside and beside[1] and fits(beside[0], number):
+                return True, listed
+            await asyncio.sleep(0.1)
+    except PlaywrightError:
+        return False, None
+    return False, listed
+
+
+async def _close(page, control):
+    """Close a list that was opened: by the control that opened it, else by the key.
+
+    Never the key inside a dialog: there it would close the form with the list.
+    """
+    if await control.evaluate("e => e.getAttribute('aria-expanded') === 'true'"):
+        await control.click(timeout=2000)
+    elif not await control.evaluate(
+            "e => !!e.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')"):
+        await page.keyboard.press("Escape")
+
+
+__all__ = ["abroad", "choose_country", "code_beside", "fits", "is_number", "national",
+           "no_country", "under_code", "wrong_country", "wrong_under"]

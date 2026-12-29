@@ -12,6 +12,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urlsplit
 
+import phonenumbers
 from playwright.async_api import Error as PlaywrightError
 from tld import get_fld
 
@@ -31,6 +32,7 @@ from .form_model import (
     statement,
     ticks_all,
 )
+from .phone import abroad
 from .snapshot import match_option
 
 # ── Required terms ────────────────────────────────────────────────────────────
@@ -779,15 +781,95 @@ _PART_OF = re.compile(
     r"(?:%|\bper ?cent|\bpour ?cent|\bprozent) (?:of|de|du|des|d'|ihre\w*|vo[nm])\b"
 )
 _SALARY = re.compile(r"\b(?:salar\w*|salaires?|remuneration|gehalt\w*|compensation|wages?)\b")
-# The question whether somebody may work in a country, and the site's own "Share" button.
+# The question whether somebody may work in a country.
 _WORK_PERMIT = re.compile(
     r"\b(?:(?:legally )?authori[sz]ed to work|work authori[sz]ation|autorisee? a travailler|"
     r"autorisation de travail)\b"
 )
-_SHARE_BUTTON = re.compile(
-    r"\W*(?:share|partager|teilen)(?: (?:this|cette|diese\w*) (?:job|offer|page|offre|stelle|"
-    r"seite))?\W*"
+# The site's own "Share" buttons: they post the job, and nothing of the applicant, where the
+# visitor says. Only the bare button, and nothing else.
+_THIS_JOB = r"(?: (?:this|cette|diese\w*) (?:job|offer|page|offre|stelle|seite))?"
+_SHARE_BUTTON = re.compile(rf"\W*(?:share|partager|teilen){_THIS_JOB}\W*")
+# Among the words of a page, also the button that names its network or e-mail.
+_NETWORK = (
+    r"x|twitter|facebook|linkedin|xing|viadeo|whatsapp|telegram|messenger|bluesky|mastodon|"
+    r"threads|reddit|pinterest|e[- ]?mail|mail|courriel"
 )
+_SHARE_ON = re.compile(
+    rf"\W*(?:(?:share|partager|teilen){_THIS_JOB}"
+    rf" (?:on|by|via|sur|par|auf|per|uber|bei) (?:{_NETWORK})|"
+    rf"(?:diese\w* (?:stelle|seite) )?(?:auf|per|via|uber|bei) (?:{_NETWORK}) teilen)\W*"
+)
+# "Share on:" over these buttons is their heading: a line of its own, on a page that has
+# such a button. A line that ends in ":" would run into the next one. The same words with
+# anything after them on their line are a sentence.
+_SHARE_HEADING = re.compile(
+    rf"\W*(?:share{_THIS_JOB} (?:on|by|via)|partager{_THIS_JOB} (?:sur|par|via)|"
+    rf"(?:diese\w* (?:stelle|seite) )?teilen (?:auf|per|via|uber|bei))\s*:\W*"
+)
+# What a field invites the applicant to tell the reader of the form: "Add anything else you
+# want to share". The sentence begins as an invitation and ends with these words: "... to
+# share with our partners" names another reader, and "Our clients receive the information
+# you wish to share" invites nobody.
+_INVITES = re.compile(
+    r"\W*(?:(?:please|feel free to|you (?:can|may)|merci d[e']|veuillez|vous pouvez|"
+    r"n'hesitez pas a|bitte|hier konnen sie|sie konnen) ?)?(?:"
+    r"add|attach|include|enter|write|describe|provide|tell us|list|mention|upload|paste|"
+    r"ajoute[rz]|joindre|joignez|indique[rz]|precise[rz]|decri(?:re|vez)|ecri(?:re|vez)|"
+    r"mentionne[rz]|saisi(?:r|ssez)|insere[rz]|renseigne[rz]|"
+    r"fugen sie|beschreiben sie|nennen sie|geben sie|schreiben sie|erganzen sie)\b"
+)
+# Or the sentence is these words and no more: "Any other information you wish to share?".
+_NO_MORE = re.compile(
+    r"\W*(?:(?:is there|any other|any additional|other|additional|further|autres?|"
+    r"toute? autre|toutes? les autres|sonstige[sr]?|weitere|zusatzliche) )?"
+)
+_OWN_SHARING = [re.compile(pattern + r"(?=\W*$)") for pattern in (
+    r"\b(information|details|anything|everything|something|whatever|documents?|links?)"
+    r"(?: else)?(?: that| which)? you (?:wish|want|would like|'d like) to share(?: with us)?",
+    r"\b(informations?|elements?|documents?|tout ce|ce) que vous "
+    r"(?:souhaitez|voulez|souhaiteriez|aimeriez|desirez) partager(?: avec nous)?",
+    r"\b(informationen|angaben|dokumente|unterlagen|alles|etwas)(?: hinzu)?,? (?:die|was) sie "
+    r"(?:gerne? )?(?:mit uns )?teilen (?:mochten|wollen)",
+)]
+# A pay range that stands alone on its line: two amounts of at least 1,000, the lower one
+# first and the higher one at most three times as much, with at most the period and "gross".
+# Less is an hourly rate or a price; a wider range is no pay; and one amount, or any other
+# word beside the two, says too little about what the money is for.
+_MONEY = r"[€$£]|eur(?:os?)?|usd|gbp|chf|dollars?|pounds?"
+_SUM = (
+    rf"(?:(?:{_MONEY})\s?)?(\d{{1,3}}(?:[ .,']\d{{3}})+|\d+)(?:[.,]\d\d)?\s?(k)?"
+    rf"\s?(?:{_MONEY})?"
+)
+_PAY_RANGE = re.compile(
+    rf"[^\w*+]*(?:(?:from|between|de|entre|von|zwischen) )?({_SUM})\s?(?:-|to|and|a|et|bis|und)\s?"
+    rf"({_SUM})(?: ?(?:gross|brut|brutto))?"
+    r"(?: ?(?:(?:/|per|a|par|pro|im) ?(?:year|annum|month|an|annee|mois|jahr|monat)|"
+    r"yearly|annually|monthly|annuels?|mensuels?|jahrlich|monatlich))?"
+    r"(?: ?(?:gross|brut|brutto))?[^\w*+]*"
+)
+# What money is owed for. A range that stands under or over such a word has a name.
+_OWED = re.compile(
+    r"\b(?:penalt\w+|fines?|fees?|tuition|deposits?|prices?|costs?|charges?|payments?|payable|"
+    r"(?:you|must|to) pay|owe[ds]?|due|amount|invoice\w*|"
+    r"amendes?|penalites?|frais|caution|depots?|prix|couts?|tarifs?|devez|doit|payer|paiement\w*|"
+    r"redevances?|montant|factur\w+|"
+    r"strafen?|\w*gebuhr\w*|kaution|preise?|kosten|\w*zahl\w+|betrag|schulgeld|rechnung\w*)\b"
+)
+
+
+def _pay_range(line: str) -> bool:
+    """Whether a line is nothing but the range of a salary."""
+    found = _PAY_RANGE.fullmatch(_dashes(_normal(line)))
+    if not found:
+        return False
+    first, low, low_k, second, high, high_k = found.groups()
+    if not re.search(_MONEY, first + second):
+        return False
+    low, high = (int(re.sub(r"\D", "", figure)) for figure in (low, high))
+    # "25-35 k€": the thousand stands once, for both.
+    low, high = low * (1000 if low_k or high_k else 1), high * (1000 if high_k else 1)
+    return 1000 <= low < high <= 3 * low
 
 
 # A second field for the same address, and the title of a legend about required fields.
@@ -803,8 +885,23 @@ def _says_more(sentence: str) -> bool:
         return False
     sentence = _TWICE.sub(" ", _WORK_PERMIT.sub(" ", sentence))
     # "Opt-in" and "third-party" are the same words with any dash, or none.
-    dashed = re.sub(r"[\u2010-\u2015\u2212]", "-", sentence)
+    dashed = _dashes(sentence)
     return any(_flagged(form) for form in {dashed, dashed.replace("-", " ")})
+
+
+def _dashes(text: str) -> str:
+    return re.sub(r"[\u2010-\u2015\u2212]", "-", text)
+
+
+def _binds(sentence: str) -> bool:
+    """Whether a sentence among the words of a page may bind, cost or enrol the owner."""
+    if _SHARE_ON.fullmatch(_dashes(sentence)):
+        return False
+    for own in _OWN_SHARING:
+        found = own.search(sentence)
+        if found and (_INVITES.match(sentence) or _NO_MORE.fullmatch(sentence[:found.start()])):
+            sentence = sentence[:found.start()] + found[1]
+    return _says_more(sentence)
 
 
 def _flagged(sentence: str) -> bool:
@@ -913,12 +1010,40 @@ def accepted_by_sending(texts: list[str], boxes: list[str] | tuple = ()) -> list
 
     *boxes*: the words of the boxes already dealt with. They stand on the page as well.
     """
-    # All the lines in a row: an answer stands under its question, in one text or the next.
-    lines = [line for text in texts for line in _lines(text)]
     return list(dict.fromkeys(
-        sentence for line in _without(lines, boxes)
-        for sentence in _sentences(line) if _says_more(sentence)
+        sentence for line in _read_lines(texts, boxes)
+        for sentence in _sentences(line) if _binds(sentence)
     ))
+
+
+def _read_lines(texts: list[str], boxes=()) -> list[str]:
+    """The lines of a page as they are judged.
+
+    Without the heading of its share buttons, and without a pay range that stands alone. A
+    range under or over a word for money that is owed is joined to that word: it has a name.
+    """
+    def plain(line):
+        return _dashes(_normal(" ".join(line.split())))
+
+    buttons = any(_SHARE_ON.fullmatch(plain(line)) for text in texts for line in text.splitlines())
+    shown = []
+    for text in texts:
+        if buttons:
+            text = "\n".join("." if _SHARE_HEADING.fullmatch(plain(line)) else line
+                             for line in text.splitlines())
+        shown.extend(_lines(text))
+    # All the lines in a row: an answer stands under its question, in one text or the next.
+    lines = [line for line in _without(shown, boxes) if line]
+    read = []
+    for at, line in enumerate(lines):
+        if _pay_range(line):
+            named = [other for other in (*lines[max(0, at - 1):at], *lines[at + 1:at + 2])
+                     if _OWED.search(_normal(other))]
+            if not named:
+                continue
+            line = f"{named[0]} {line}"
+        read.append(line)
+    return read
 
 
 def kept_by_the_site(texts: list[str], files=(), *, profile: bool = False) -> list[str]:
@@ -929,16 +1054,13 @@ def kept_by_the_site(texts: list[str], files=(), *, profile: bool = False) -> li
 
 def conditions(texts: list[str]) -> list[str]:
     """The lines of a step that the owner may have to read, as they stand there."""
-    found = []
-    for text in texts:
-        above = ""
-        for line in _lines(text):
-            if accepted_by_sending([line]) or _kept_there(line, (), False):
-                # "I agree" alone says nothing without its question: both are kept.
-                alone = above and _AFFIRMS.fullmatch(_normal(line))
-                found.append(f"{above}\n{line}" if alone else line)
-            if line.strip():
-                above = line
+    found, above = [], ""
+    for line in _read_lines(texts):
+        if any(_binds(sentence) for sentence in _sentences(line)) or _kept_there(line, (), False):
+            # "I agree" alone says nothing without its question: both are kept.
+            alone = above and _AFFIRMS.fullmatch(_normal(line))
+            found.append(f"{above}\n{line}" if alone else line)
+        above = line
     return found
 
 
@@ -949,6 +1071,8 @@ def conditions(texts: list[str]) -> list[str]:
 READ_PAGE = r"""() => {
     const c = window.__jobpilotHarness, words = [], values = [], hidden = [], state = [];
     const pictures = [], rows = [], letters = t => /\p{L}{2}/u.test(t || '');
+    const countries = [], above = [], filled = [];
+    let fields = 0;
     // A picture can hold a sentence when it is as large as a line of text, or as a stamp.
     const large = r => r.width >= 150 && r.height >= 12 ||
         r.width >= 40 && r.height >= 40 && r.width * r.height >= 10000;
@@ -962,6 +1086,34 @@ READ_PAGE = r"""() => {
     // What only eyes can read: a picture, a drawing or a film without words beside it in the
     // code, and a picture that a style sheet draws on a box that says nothing itself. The
     // text inside a canvas is for browsers that cannot draw: it does not describe the drawing.
+    // Decoration: a picture that only the style sheet draws, on a box in the head of the
+    // page. No field stands before it in the code, shown or not, and it is not in a form, a
+    // dialog, a group of fields or a note, where the conditions of a form stand. It is
+    // nothing to press, it names no field, and it does not float over the page. Where it is
+    // drawn counts as well: whether it lies clear of the form is known at the end.
+    const elsewhere = 'form,dialog,fieldset,details,[role=dialog],[role=alertdialog],' +
+        '[role=form],[role=group],[role=radiogroup],[role=alert],[role=status],[role=note],' +
+        '[role=tooltip],[popover],a,button,label,summary,[role=button],[role=link],' +
+        '[onclick],[tabindex]';
+    const floats = e => {
+        for (let p = e; p; p = p.parentElement)
+            if (getComputedStyle(p).position !== 'static' &&
+                getComputedStyle(p).position !== 'relative') return true;
+        return false;
+    };
+    const fillable = 'input,select,textarea,iframe,[contenteditable],[role=textbox],' +
+        '[role=combobox],[role=listbox],[role=searchbox],[role=checkbox],[role=switch],' +
+        '[role=radio],[role=slider],[role=spinbutton]';
+    const field = e => e.matches(fillable) &&
+        !['hidden', 'submit', 'button', 'reset', 'image'].includes(e.type);
+    // Drawn above the first field and over no field or form: a style sheet can move a box
+    // from the head of the code onto the form, or under it.
+    const clear = r => filled.length > 0 && r.top <= Math.min(...filled.map(f => f.top)) &&
+        [...filled, ...[...document.forms].filter(f => f.checkVisibility())
+            .map(f => f.getBoundingClientRect())].every(f =>
+            r.right <= f.left || f.right <= r.left || r.bottom <= f.top || f.bottom <= r.top);
+    const decoration = e => !fields && e.getRootNode() === document && !e.closest(elsewhere) &&
+        !floats(e);
     const picture = e => {
         const tag = e.tagName.toLowerCase();
         const kind = ['img', 'canvas', 'video', 'object', 'embed'].includes(tag) ||
@@ -973,8 +1125,9 @@ READ_PAGE = r"""() => {
         if (kind && !described(e) && large(box) &&
             (['img', 'canvas', 'video', 'object', 'embed', 'input'].includes(kind) ||
              !letters(e.textContent)))
-            pictures.push(/([^\/?#]{1,40}\.[a-z]{3,4})(?:[?#]|$)/i.exec(
-                e.currentSrc || e.src || '')?.[1] || kind);
+            (kind === 'background' && decoration(e) ? above : pictures).push([
+                /([^\/?#]{1,40}\.[a-z]{3,4})(?:[?#]|$)/i.exec(
+                    e.currentSrc || e.src || '')?.[1] || kind, box]);
         // The same on "::before" and "::after". Their own size counts when the style sheet
         // gives one; otherwise the box does, when it says nothing itself.
         for (const side of ['::before', '::after']) {
@@ -982,7 +1135,12 @@ READ_PAGE = r"""() => {
             if (style.content === 'none' || !styled(style) || described(e)) continue;
             const width = parseFloat(style.width), height = parseFloat(style.height);
             if (width && height ? large({width, height}) : large(box) && !letters(e.textContent))
-                pictures.push('background');
+                // "::after" of a box around the form is drawn below the form, and one that
+                // is placed by itself is drawn where its box is not.
+                (e.getAttribute('role') !== 'img' && decoration(e) &&
+                 style.position === 'static' && style.transform === 'none' &&
+                 !e.querySelector(fillable + ',form') ? above : pictures).push(
+                    ['background', box]);
         }
     };
     // "Question" and "value" as two parts of one row: cells, a definition, or a box of two.
@@ -1051,6 +1209,42 @@ READ_PAGE = r"""() => {
     };
     const named = e => [...(e.labels || [])].map(l => l.innerText.trim()).join(' ') ||
         e.ariaLabel || e.name || e.id || 'a hidden field';
+    // The list of countries of a phone widget: it stands with one phone field, and with no
+    // other control, in a box at most three levels above it. Who chose the country is not
+    // known here; whether it is the country of the number that JobPilot typed is judged later.
+    const controls = 'input,select,textarea,button,iframe,[contenteditable],[role=checkbox],' +
+        '[role=switch],[role=radio],[role=textbox],[role=combobox],[role=listbox],' +
+        '[role=button],[role=option]';
+    const country = e => {
+        if (!c || e.tagName !== 'SELECT' || e.multiple) return null;
+        let box = e.parentElement;
+        for (let i = 0; box && i < 2 && !box.querySelector('input[type=tel]'); i++)
+            box = box.parentElement;
+        const held = box ? [...box.querySelectorAll(controls)] : [];
+        const phone = held.find(f => f.matches('input[type=tel]'));
+        if (held.length !== 2 || !phone || !held.includes(e)) return null;
+        // Its own words, without those of its entries.
+        const own = l => {
+            const copy = l.cloneNode(true);
+            for (const n of copy.querySelectorAll('select,script,style')) n.remove();
+            return copy.textContent;
+        };
+        const name = ([...(e.labels || [])].map(own).join(' ') || e.ariaLabel || e.name ||
+            e.id || '').replace(/\s+/g, ' ').trim();
+        c.lists ||= new WeakMap();
+        if (!c.lists.has(e))
+            c.lists.set(e, `${performance.timeOrigin}:${c.listCount = (c.listCount || 0) + 1}`);
+        // A list of countries: twenty entries or more, written as countries or as codes.
+        const entries = [...e.options].filter(o => o.value), share = test =>
+            entries.filter(test).length >= 0.9 * entries.length;
+        const whole = entries.length >= 20 && (
+            share(o => /^[A-Za-z]{2}$/.test(o.value)) ||
+            share(o => /(?<![\w+])\+ ?\d{1,3}(?!\d)/.test(`${o.value} ${o.label}`)));
+        return [c.lists.get(e), name || 'a hidden field', e.value,
+                e.selectedOptions[0]?.label || '', phone.value,
+                whole && c.touched.has(phone) && !phone.matches(':disabled') &&
+                    !phone.readOnly && listed(phone)];
+    };
     const control = e => {
         const choice = ['checkbox', 'radio'].includes(e.type);
         const secret = e.type === 'password';
@@ -1069,7 +1263,10 @@ READ_PAGE = r"""() => {
         }
         // A field out of sight that was never shown with this value, nor filled by JobPilot.
         if (listed(e)) seen.set(e, e.value);
-        else if (e.value && !c?.touched.has(e) && seen.get(e) !== e.value) values.push(named(e));
+        else if (e.value && !c?.touched.has(e) && seen.get(e) !== e.value) {
+            const list = country(e);
+            if (list) countries.push(list); else values.push(named(e));
+        }
     };
     const read = root => {
         for (const e of root.querySelectorAll('*')) {
@@ -1089,7 +1286,11 @@ READ_PAGE = r"""() => {
                 if (/^(?:on.*|href|src|srcdoc|form.*|action|method|target|type|name|for)$/
                         .test(a.name) || whole && !['class', 'style'].includes(a.name))
                     state.push([e.tagName, a.name, a.value]);
+            // What a person can fill in, shown or not: a step that is hidden now stood
+            // before what follows it. A frame may hold a form.
+            if (field(e)) fields++;
             if (!e.checkVisibility()) continue;
+            if (field(e)) filled.push(e.getBoundingClientRect());
             picture(e);
             pair(e);
             for (const a of e.attributes) {
@@ -1129,7 +1330,11 @@ READ_PAGE = r"""() => {
         read(document.body);
         sequence();
     }
-    return {words: words.join('\n'), values, hidden, state, pictures, rows};
+    // A banner with no field after it is not the head of a form, and one that is drawn on
+    // the form or under it is not in the head of the page.
+    pictures.push(...above.filter(([, box]) => !clear(box)));
+    return {words: words.join('\n'), values, hidden, state,
+            pictures: pictures.map(([name]) => name), rows, countries};
 }"""
 # What a closed shadow root shows. The page keeps it from its own scripts; the browser does not.
 _CLOSED = r"""function () {
@@ -1145,6 +1350,9 @@ _CLOSED = r"""function () {
 class PageRead:
     words: list[str] = field(default_factory=list)  # of every frame
     unlisted: list[str] = field(default_factory=list)  # names of the values nobody was shown
+    # The country lists of phone widgets among them, each by a key of its own: its name, and
+    # whether it is the country of the number that JobPilot typed beside it.
+    countries: dict[str, tuple[str, bool]] = field(default_factory=dict)
     # Pictures large enough to hold a sentence, with no words that code can read.
     pictures: list[str] = field(default_factory=list)
     # "Question" and "value" that the page shows as the two parts of one row, or as one text
@@ -1201,9 +1409,9 @@ def _hidden_choice(name: str, value: str) -> bool:
     return _says_more(_normal(re.sub(r"[\W_]+", " ", text)))
 
 
-async def read_step(page) -> PageRead:
+async def read_step(page, facts=()) -> PageRead:
     """The words of every frame, the names of the values nobody was shown, and the pictures."""
-    return await _read(page)
+    return await _read(page, facts)
 
 
 # The boxes of a sign-up page: [label, ticked, required].
@@ -1235,7 +1443,8 @@ async def account_asks_more(page) -> list[str]:
     said = [s for s in accepted_by_sending(read.words, left)
             if not notice_only(s) and _says_more(_PROVES_ADDRESS.sub(" ", s))]
     return list(dict.fromkeys([
-        *said, *read.unlisted, *(["a part of the page could not be read"] if read.closed else []),
+        *said, *read.unlisted, *unproven_countries(read.countries),
+        *(["a part of the page could not be read"] if read.closed else []),
         *(f"a picture without a text description ({name})" for name in read.pictures),
         *(label for label, ticked, _ in boxes if ticked and not notice_only(label)),
     ]))
@@ -1276,13 +1485,68 @@ def contradicts(texts: list[str], answers: list[tuple[str, str]], facts, rows=()
     return list(dict.fromkeys(found))
 
 
-async def _read(page) -> PageRead:
+# What the country list of a phone widget is called, and nothing else.
+_PHONE_LIST = frozenset(
+    """
+    phone telephone mobile number country code dial dialling dialing calling prefix
+    pays indicatif telephonique numero prefixe du de le la
+    land landesvorwahl landervorwahl vorwahl telefon telefonnummer mobilnummer handynummer der
+    """.split()
+)
+_PHONE = r"\+?[\d\s()./-]+"
+
+
+def country_of_phone(name: str, value: str, label: str, shown: str, facts) -> bool:
+    """Whether a list beside a phone field shows the country of a stored number that the
+    field holds.
+
+    A phone widget sets this list by itself when a number is typed. Nobody chose it, and it
+    adds nothing to the number: its *value* is the country of the number as an ISO code, or
+    its *value* or *label* gives the dialling code. *shown* is what the phone field holds.
+    A number stored without its country proves none.
+    """
+    words = re.findall(r"[^\W\d_]+", _normal(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name)))
+    if not words or not all(word in _PHONE_LIST for word in words):
+        return False
+    if len(label) > 60 or _says_more(_normal(label)) or not re.fullmatch(_PHONE, shown.strip()):
+        return False
+    for fact in facts:
+        number = abroad(fact.value)
+        region = phonenumbers.region_code_for_number(number) if number is not None else None
+        if number is None or not region:
+            continue
+        # "+49", or "Germany (+49)": one code with its "+", not a row number.
+        code, said = [str(number.country_code)], [
+            re.findall(r"(?<![\w+])\+ ?(\d{1,3})(?!\d)", text) for text in (value, label)]
+        if re.fullmatch(r"[A-Za-z]{2}", value.strip()):
+            same = value.strip().upper() == region and said[1] in ([], code)
+        else:
+            same = (said[0] or said[1]) == code and said[1] in ([], code)
+        if not same:
+            continue
+        try:
+            typed = phonenumbers.parse(re.sub(r"^00", "+", shown.strip()), region)
+        except phonenumbers.NumberParseException:
+            continue
+        if phonenumbers.is_number_match(typed, number) == phonenumbers.MatchType.EXACT_MATCH:
+            return True
+    return False
+
+
+def unproven_countries(countries: dict) -> list[str]:
+    """The names of the country lists that are not proven by the number beside them."""
+    return list(dict.fromkeys(name for name, proven in countries.values() if not proven))
+
+
+async def _read(page, facts=()) -> PageRead:
     frames = [await frame.evaluate(READ_PAGE) for frame in page.frames]
     return PageRead(
         [f["words"] for f in frames],
         [name for f in frames for name in [
             *f["values"], *(name or "a hidden field" for name, value in f["hidden"]
                             if _hidden_choice(name, value))]],
+        {key: (name, typed and country_of_phone(name, value, label, shown, facts))
+         for f in frames for key, name, value, label, shown, typed in f["countries"]},
         list(dict.fromkeys(name for f in frames for name in f["pictures"])),
         [tuple(row) for f in frames for row in f["rows"]],
         signature=hashlib.sha256(json.dumps(
@@ -1290,9 +1554,12 @@ async def _read(page) -> PageRead:
     )
 
 
-async def read_page(page) -> PageRead:
-    """Everything the page says and holds. The last look before the click compares it all."""
-    read = await _read(page)
+async def read_page(page, facts=()) -> PageRead:
+    """Everything the page says and holds. The last look before the click compares it all.
+
+    *facts*: the stored facts. A phone number among them proves the country of its widget.
+    """
+    read = await _read(page, facts)
     read.closed = await _shows_closed(page)
     return read
 
@@ -1640,4 +1907,5 @@ def written(result) -> list[str]:
 __all__ = ["PageRead", "accepted_by_sending", "account_asks_more", "conditions", "contradicts",
            "hides_more", "kept_by_the_site", "kept_words", "linked_names",
            "notice_only", "only_sends", "optional_offer", "page_texts", "private", "proven",
-           "read_page", "read_step", "required_terms", "titles_above", "unproven", "written"]
+           "read_page", "read_step", "required_terms", "titles_above", "unproven",
+           "unproven_countries", "written"]

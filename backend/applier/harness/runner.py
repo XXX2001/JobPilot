@@ -43,7 +43,8 @@ from backend.browser.sessions import NAMES
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.latex.artifacts import resolve_base_source, sha256_file
-from backend.llm.chain import WritingChain
+from backend.latex.letter_file import make_letter_file
+from backend.llm.chain import LETTER_TOKENS, TEXT_TOKENS, WritingChain
 from backend.llm.factory import make_llm_client
 from backend.models.assist import PrepareRequest
 from backend.monitor.awake import stay_awake
@@ -58,6 +59,7 @@ from .agent import (
     NO_PROGRESS,
     HarnessBlocked,
     HarnessResult,
+    PostingClosed,
     build_goal,
     check_this_field,
     human_pause,
@@ -70,10 +72,11 @@ from .decide import DecisionError, SystemOneClient
 from .execute import act
 from .form_config import form_models, load_form_config
 from .form_model import ModelChain
+from .phone import wrong_under
 from .site_entry import open_site_form, site_button
 from .snapshot import StalePage, fresh, observe
 from .trace import StepTrace
-from .writing import clip, writing_prompt
+from .writing import TEXT_CHARS, clip, writing_prompt
 from .unattended import (
     accepted_by_sending,
     contradicts,
@@ -83,6 +86,7 @@ from .unattended import (
     read_page,
     same_value,
     unproven,
+    unproven_countries,
     written,
 )
 
@@ -94,6 +98,9 @@ PAGE_CHANGED = (
 )
 #: Unattended, a page that waits for the owner goes to him after this time, and the queue goes on.
 UNATTENDED_WAIT_S = 60
+#: How long the page is read again for its confirmation after a send, and how often.
+CONFIRMATION_WAIT_S = 20.0
+_CONFIRMATION_LOOK_S = 0.5
 
 # LinkedIn wraps offsite apply links ("Apply on company website") in a redirect page.
 _LINKEDIN_OFFSITE_APPLY = """() => {
@@ -482,6 +489,14 @@ async def _submit(
         except PlaywrightTimeoutError:
             pass  # A slow destination still needs verification.
         check = await verify_page(page, before_url=snap["url"], before_text=before_text)
+        # A page that sends in the background shows its answer a moment later (live
+        # 2026-12-29: a one-page form went to its "success" address after this first look,
+        # and a sent application was recorded as "check the site").
+        waited = 0.0
+        while check.outcome == "unknown" and waited < CONFIRMATION_WAIT_S:
+            await asyncio.sleep(_CONFIRMATION_LOOK_S)
+            waited += _CONFIRMATION_LOOK_S
+            check = await verify_page(page, before_url=snap["url"], before_text=before_text)
         if check.outcome == "confirmed":
             return RESULT_CONFIRMED, check.evidence
         # Only what code reads on the page confirms a send; no model's judgement does.
@@ -518,13 +533,15 @@ async def _left_to_owner(
     if not _CLEAR_SEND.search(label) or not only_sends(label):
         reasons.append(f'look at the button "{submit["label"]}"')
     try:
-        read = await read_page(page)
+        read = await read_page(page, facts)
     except Exception:  # noqa: BLE001 - an unread page may hold any condition
         return [*reasons, "a part of the page could not be read"]
     if read.closed:
         reasons.append("a part of the page could not be read")
     result.page_signature = read.signature
-    if hidden := list(dict.fromkeys([*result.unlisted, *read.unlisted])):
+    # The country of a phone widget counts as it was last seen, on this page or an earlier one.
+    countries = unproven_countries({**result.countries, **read.countries})
+    if hidden := list(dict.fromkeys([*result.unlisted, *read.unlisted, *countries])):
         reasons.append("check what the page filled in: " + ", ".join(hidden)[:300])
     # Words in a picture are words that nobody read: code cannot say what they ask.
     if pictures := list(dict.fromkeys([*result.pictures, *read.pictures])):
@@ -591,6 +608,11 @@ async def _review(
     for key in set(result.passed) - set(fields):
         bindings.pop(key, None)
         labels.pop(key, None)
+    # A phone number beside a dialling code of another country would be sent as another number.
+    for key, value in here.items():
+        if key in fields and (wrong := await wrong_under(
+                bindings[key][0], bindings[key][2], value, fields[key])):
+            return RESULT_AWAITING_USER, f'Check the field "{labels[key]}": {wrong}.'
     if gate is not None and (
         markers(snap) != result.ready_markers
         or any(key in fields and not same_value(value, fields[key]) for key, value in here.items())
@@ -658,6 +680,11 @@ async def _review(
                 except Exception:
                     failed.append(key)
             fields = await _read_back(bindings)
+            # A corrected phone number is judged like one that JobPilot typed.
+            for key, value in patches.items():
+                if key in fields and key in bindings and (wrong := await wrong_under(
+                        bindings[key][0], bindings[key][2], value, fields[key])):
+                    return RESULT_AWAITING_USER, f'Check the field "{labels[key]}": {wrong}.'
             failed.extend(k for k, v in patches.items() if fields.get(k) != v and k not in failed)
             note = (
                 f"Corrections could not be applied: {', '.join(failed)}."
@@ -794,6 +821,31 @@ def _put_in(result):
     return bool(result is not None and (
         result.typed or result.chosen or result.uploads or result.open_questions
         or result.interrupted))
+
+
+#: The evidence of a result that ended because the employer's page says the job is gone.
+POSTING_CLOSED = "posting_closed"
+
+
+async def _mark_closed(match_id) -> None:
+    """The job leaves "Apply first" and "Maybe", as when the monitor finds its posting closed."""
+    from sqlalchemy import select, update
+
+    from backend.models.job import JobMatch
+    from backend.monitor.poller import CLOSED_REASON
+
+    if match_id is None:
+        return
+    try:
+        async with AsyncSessionLocal() as db:
+            job = select(JobMatch.job_id).where(JobMatch.id == match_id).scalar_subquery()
+            await db.execute(
+                update(JobMatch)
+                .where(JobMatch.job_id == job, JobMatch.status == "new")
+                .values(triage="closed", triage_reason=CLOSED_REASON))
+            await db.commit()
+    except Exception as exc:  # noqa: BLE001 — the run's own result does not depend on it
+        logger.warning("Could not mark the job as closed: %s", type(exc).__name__)
 
 
 async def _save_request(request_id, outcome, state):
@@ -1056,7 +1108,10 @@ async def _harness_apply(
         else:
 
             async def writer(field):
+                # A letter that goes along as a file may be longer than a typed text.
+                as_file = bool(field.get("file"))
                 prompt = writing_prompt(
+                    letter_file=as_file,
                     question=field["label"],
                     page_text=field.get("page_text", ""),
                     title=title,
@@ -1070,7 +1125,9 @@ async def _harness_apply(
                 try:
                     with usage.purpose("form text"):
                         if chain:
-                            answer = (await writing.generate_text(prompt) or "").strip()
+                            answer = (await writing.generate_text(
+                                prompt, max_tokens=LETTER_TOKENS if as_file else TEXT_TOKENS,
+                            ) or "").strip()
                         else:
                             answer = (await llm.generate_text(prompt) or "").strip()
                 except Exception as exc:
@@ -1085,7 +1142,9 @@ async def _harness_apply(
                     ("i don't have", "i do not have", "i cannot", "je ne dispose pas", "as an ai")
                 ):
                     answer = ""
-                answer = clip(answer)  # The form takes no more: end on a sentence, not in a word.
+                # The form takes no more: end on a sentence, not in a word. A letter file is
+                # never cut: one that is too long gives no file.
+                answer = answer if as_file else clip(answer, TEXT_CHARS)
                 if chain:
                     used = writing.usage or (None, None)
                     setattr(writer, "model", writing.model if answer else "")
@@ -1098,6 +1157,13 @@ async def _harness_apply(
                 return answer
 
             setattr(writer, "model", "")
+
+        async def letter_file(text):
+            """The written letter as a one-page PDF in the attempt's folder, beside the CV."""
+            return await make_letter_file(
+                text, folder=folder, full_name=applicant.full_name or "",
+                email=applicant.email or "", phone=applicant.phone or "",
+                city=applicant.location or "", company=company)
 
         profile_dir = (
             Path(settings.jobpilot_data_dir) / "browser_profiles" / site_profile_key(apply_url)
@@ -1198,6 +1264,7 @@ async def _harness_apply(
             open_phone=lambda tab, kind: handover.start(
                 tab, kind, request_id=(state or {}).get("wanted")),
             trace=trace,
+            letter_file=letter_file if writer is not None else None,
         )
         if await dialog_left_open(page):
             keep_open = True
@@ -1323,6 +1390,15 @@ async def _harness_apply(
         if cancel_event is not None and cancel_event.is_set():
             return ApplicationResult(
                 status=RESULT_CANCELLED, method=mode, message="Cancelled by user."
+            )
+        if isinstance(exc, PostingClosed) and not _put_in(partial):
+            await _mark_closed(job_id)
+            return ApplicationResult(
+                status=RESULT_FAILED, method=mode, next_action_url=apply_url,
+                evidence=POSTING_CLOSED,
+                message=account_flow.clean(
+                    "The employer's page says that this job is no longer open: "
+                    f"\"{exc.sentence[:200]}\" Nothing was sent, and the job leaves your lists."),
             )
         host = getattr(partial, "login_host", "")
         if not host and page is not None and not page.is_closed():

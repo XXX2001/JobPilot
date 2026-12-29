@@ -1272,7 +1272,9 @@ async def test_google_challenges_return_false_without_typing_or_clicking(page, s
 async def test_google_popup_close_without_site_change_is_failure(page, monkeypatch):
     await google_session(page)
     await page.goto(URL + "/google?nochange")
-    monkeypatch.setattr(account_flow, "_GOOGLE_FINISH_TIMEOUT_S", 0.8, raising=False)
+    # The whole popup flow (account, consent, close) must fit in this time: with 0.8 s the
+    # popup was still open on a slow machine, and the count below failed in CI (2026-12-29).
+    monkeypatch.setattr(account_flow, "_GOOGLE_FINISH_TIMEOUT_S", 4.0, raising=False)
     assert callable(getattr(account_flow, "google_sign_in", None))
     assert not await account_flow.google_sign_in(page, PROFILE[1])
     assert len(page.context.pages) == 1

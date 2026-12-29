@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 TEXT_TOKENS = 700  # a text of 1,200 characters needs about 350
+LETTER_TOKENS = 1400  # a letter of 2,400 characters, sent as a file, needs about 700
 JSON_TOKENS = 3000  # a job context, or three CV edits that each quote the text they replace
 
 
@@ -79,10 +80,12 @@ class WritingChain:
             return answer
         raise LLMCallFailed("no model wrote: " + ("; ".join(self.failures) or "none was asked"))
 
-    async def generate_text(self, prompt: str, **_ignored) -> str:
+    async def generate_text(
+        self, prompt: str, *, max_tokens: int = TEXT_TOKENS, **_ignored
+    ) -> str:
         text = self._clean(prompt)
         return await self._ask(lambda model, limits: model.generate_text(text, **limits),
-                               TEXT_TOKENS)
+                               max_tokens)
 
     async def generate_json(self, prompt: str, schema: Type[T]) -> T:
         text = self._clean(prompt)

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -21,6 +22,7 @@ from backend.models import (
     ApplicationEvent,
     AutopilotSetting,
     FormModelSetting,
+    JobMatch,
     OpenQuestion,
     PrepareRequest,
     StoredAnswer,
@@ -246,6 +248,40 @@ async def checked(page):
         "all => all.map(e => e.checked)")
 
 
+@pytest.mark.parametrize("wait, status", [(5.0, "applied"), (0.2, "needs_verification")])
+async def test_a_confirmation_that_comes_a_moment_after_the_send_is_waited_for(
+    auto, monkeypatch, wait, status
+):
+    """Seen live 2026-12-29: the form sent in the background and showed "success" later.
+    The application was sent and was recorded as one to check."""
+    late = ("<form onsubmit=\"event.preventDefault(); setTimeout(() => { "
+            "document.body.innerHTML = '<p>Merci, votre candidature a bien été prise en "
+            "compte</p>' }, 1200)\">" + NAME + SEND + "</form>")
+    monkeypatch.setattr(runner, "CONFIRMATION_WAIT_S", wait)
+    application, request = await auto.run(late)
+    assert application.status == status and auto.clicks == 1, request.reason
+
+
+async def test_a_job_that_the_employer_closed_leaves_the_lists(auto):
+    """Seen live 2026-12-29: the employer's page said that the job was gone. The request
+    asked the owner to try again, and the job stayed in "Apply first"."""
+    gone = "<h1>Emplois</h1><p>Nous n'avons pas réussi à trouver cette offre</p>"
+    application, request = await auto.run(gone, [("WAIT", "error")])
+    assert request.status == "failed" and "no longer open" in request.reason, request.reason
+    assert "Nothing was sent" in request.reason and "trouver cette offre" in request.reason
+    (match,) = await rows(JobMatch)
+    assert match.triage == "closed" and auto.clicks == 0
+    assert application.status == "cancelled"
+
+
+def accepted_in_trace():
+    """What the trace of the newest attempt says was accepted in the owner's name."""
+    newest = max((Path(settings.jobpilot_data_dir) / "attempts").glob("*/steps.jsonl"),
+                 key=lambda path: path.stat().st_mtime)
+    steps = [json.loads(line) for line in newest.read_text().splitlines()]
+    return [(step["target"], step["result"]) for step in steps if step["kind"] == "accept"]
+
+
 async def test_the_one_yes_to_the_terms_of_who_runs_the_form_is_given_and_recorded(auto):
     page, answers = auto.tab.page, []
     await page.expose_function("recordAnswers", lambda values: answers.append(values))
@@ -260,6 +296,50 @@ async def test_the_one_yes_to_the_terms_of_who_runs_the_form_is_given_and_record
     assert application.accepted_terms == [
         f"{TERMS_WORDS} Oui (CGU: {FR_TERMS}, Politique de confidentialité: {FR_PRIVACY})"]
     assert answers == [[True, False, False]]
+    # What was accepted in the owner's name has a line of its own in the trace.
+    assert accepted_in_trace() == [
+        (TERMS_WORDS.replace("EXAMPLE", "[value]"), "accepted for the owner")]
+
+
+#: What a page made of components does after a choice: the question is drawn again, the
+#: answer kept. The control that was pressed is no longer in the page.
+DRAWN_AGAIN = """<script>document.addEventListener('change', event => {
+  const old = event.target.closest('fieldset'); if (!old) return;
+  setTimeout(() => { const twin = old.cloneNode(true);
+    old.querySelectorAll('input').forEach((e, at) => {
+      twin.querySelectorAll('input')[at].checked = e.checked; });
+    old.replaceWith(twin); }, 400);
+}, true)</script>"""
+
+
+async def test_a_question_drawn_again_after_the_yes_is_not_asked_a_second_time(auto):
+    """Seen live 2026-12-29: the accepted question came back as open and as filled by the site."""
+    html = form(NAME, asked(TERMS, "Oui")) + DRAWN_AGAIN
+    application, request = await auto.run(html, accept_terms=True)
+    assert application.status == "applied" and auto.clicks == 1, request.reason
+    assert application.accepted_terms == [
+        f"{TERMS_WORDS} Oui (CGU: {FR_TERMS}, Politique de confidentialité: {FR_PRIVACY})"]
+    assert await rows(OpenQuestion) == []
+
+
+async def test_a_question_drawn_again_without_its_answer_is_the_owners(auto):
+    html = form(NAME, asked(TERMS, "Oui")) + DRAWN_AGAIN.replace("= e.checked", "= false")
+    application, request = await auto.run(html, accept_terms=True)
+    assert application.status != "applied" and auto.clicks == 0, request.reason
+    # Pressed once: a box that the page unticks again is not pressed a second time.
+    assert len(accepted_in_trace()) == 1
+    await asyncio.sleep(0.6)
+    assert await checked(auto.tab.page) == [False]
+
+
+async def test_a_question_drawn_again_with_another_link_is_the_owners(auto):
+    swapped = DRAWN_AGAIN.replace(
+        "old.replaceWith(twin);",
+        "twin.querySelectorAll('a')[0].href = 'https://example.com/fr/other'; "
+        "old.replaceWith(twin);")
+    application, request = await auto.run(form(NAME, asked(TERMS, "Oui")) + swapped,
+                                          accept_terms=True)
+    assert application.status != "applied" and auto.clicks == 0, request.reason
 
 
 @pytest.mark.parametrize("question, answer, kept", [

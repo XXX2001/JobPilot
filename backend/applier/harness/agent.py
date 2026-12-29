@@ -23,6 +23,7 @@ from backend.applier import verification
 from backend.applier.captcha_handler import check_and_handle_captcha
 from backend.applier.handover import Handover
 from backend.browser.chrome import owner_answers
+from backend.latex.letter_file import LetterError
 
 from .account_flow import (
     OPT_IN_WORDS,
@@ -45,6 +46,17 @@ from .account_flow import (
 from .decide import Decision, DecisionError, RequestTooLong, classify_page, decide, pick_slot
 from .execute import ChoiceRefused, InputInterrupted, StalePage, act, attach, kept_in_front
 from . import pace
+from .phone import (
+    abroad,
+    choose_country,
+    code_beside,
+    fits,
+    is_number,
+    national,
+    no_country,
+    wrong_country,
+    wrong_under,
+)
 from .form_model import (
     CallLimit,
     Fact,
@@ -129,6 +141,40 @@ _ADVANCE_WORD = re.compile(
 )
 _LETTER = re.compile(rf"\b(?:{_LETTER_WORDS})\b", re.I)
 _CV = re.compile(rf"\b(?:{_CV_WORDS})\b", re.I)
+# A button that opens the file chooser, where the page has no file input: its short name
+# starts with what it does. "Télécharger" is left out: it also names a download.
+_UPLOAD_BUTTON = re.compile(
+    r"^\W*(?:upload|attach|add|import|browse|téléverser|importer|joindre|ajouter|charger|"
+    r"déposer|parcourir|hochladen|anhängen|hinzufügen)\b.{0,30}$", re.I)
+# The name of a stored file, as a list of files to choose from shows it.
+_FILE_NAME = re.compile(r".{1,120}\.(?:pdf|docx?|rtf|odt)", re.I)
+#: How long the page gets to show a file that went in through its upload button.
+_UPLOAD_SHOWN_S = 8.0
+# What JobPilot may write a letter for: an upload whose words are one of these phrases and,
+# beside it, only words that say nothing about the document. Any other word ("manuscrite",
+# "signed", "et RIB", "Zeugnisse") leaves the upload to the owner.
+_LETTER_PHRASE = re.compile(
+    r"lettre (?:motivation|candidature|accompagnement)|coverletter|"
+    r"(?:cover|covering|motivation|motivational|application) letter|"
+    r"letter (?:motivation|application)|"
+    r"(?:motivations|bewerbungs)?anschreiben|(?:motivations|bewerbungs)schreiben"
+)
+_SAYS_NOTHING = frozenset(
+    "a an and as the your my of to in or here only please "
+    "upload attach add choose select browse drag drop click file files field "
+    "required mandatory optional format formats accepted allowed size max maximum mb kb gb "
+    "pdf doc docx odt rtf "
+    "la le les l un une de d du des votre vos ma mon ta ton au en ou ici pour et uniquement "
+    "seulement veuillez merci svp "
+    "joindre joignez ajouter ajoutez téléverser téléversez télécharger téléchargez déposer "
+    "déposez importer importez glisser glissez sélectionner sélectionnez choisir choisissez "
+    "cliquer cliquez parcourir fichier fichiers champ "
+    "obligatoire requis requise facultatif facultative optionnel optionnelle "
+    "acceptés accepté autorisés taille maximale maximal mo ko go "
+    "das die der ein eine ihr ihre ihren dein deine als im oder hier nur bitte zum und "
+    "hochladen anhängen hinzufügen auswählen durchsuchen ziehen klicken ablegen datei dateien "
+    "pflichtfeld pflicht erforderlich freiwillig maximale input attachment document".split()
+)
 # "Next month" of a calendar and "Continue with Google" open no further part of the form.
 _ASIDE = re.compile(
     r"\b(?:months?|mois|monate?|years?|slides?|images?|photos?|jobs?|google|linkedin|indeed|facebook|"
@@ -258,6 +304,7 @@ _SEARCH_FIELD = re.compile(
 _UPLOAD_TARGET = """e => ({
     label: window.__jobpilotHarness?.guard(e, true)?.[2] || '',
     submits: !!window.__jobpilotHarness?.guard(e, true)?.[14],
+    required: !!window.__jobpilotHarness?.required?.(e),
     name: e.name || '', input_id: e.id || '', accept: e.accept || '',
     nearby_text: e.parentElement?.innerText || ''
 })"""
@@ -313,6 +360,17 @@ class HarnessBlocked(RuntimeError):
     def __init__(self, message, *, result=None):
         super().__init__(message)
         self.result = result
+
+
+class PostingClosed(HarnessBlocked):
+    """The employer's page says that the job is no longer open; this run put nothing in.
+
+    Two readings agree: the form model saw no application form, and code found the sentence.
+    """
+
+    def __init__(self, sentence, *, result=None):
+        super().__init__("the page says that the job is no longer open", result=result)
+        self.sentence = sentence
 
 
 class HarnessStuck(HarnessBlocked):
@@ -424,6 +482,8 @@ class HarnessResult:
     left_unticked: list[str] = field(default_factory=list)
     step_words: list[str] = field(default_factory=list)  # what the pages say about sending
     unlisted: list[str] = field(default_factory=list)  # values that the page reader does not list
+    # The country lists of phone widgets, as each was last seen: see PageRead.countries.
+    countries: dict[str, tuple[str, bool]] = field(default_factory=dict)
     # Pictures of any step that are large enough for a sentence and have no words code can read.
     pictures: list[str] = field(default_factory=list)
     # The page as the ready check found it, on and off the screen, and the typed values of
@@ -464,7 +524,8 @@ def _identity(snap, action):
     return (snap["_frame_refs"][index], snap["frames"][index]["page_key"][0], action["node"])
 
 
-def _document(target, documents, *, default=False, single_upload=False):
+def _upload_hint(target):
+    """The words that say which document an upload wants: its own, else those beside it."""
     named = " ".join(target.get(key, "") for key in ("full_label", "label")).strip()
     own = " ".join((named, target.get("name", ""), target.get("input_id", ""))).strip()
     around = target.get("nearby_text", "").strip()
@@ -473,6 +534,11 @@ def _document(target, documents, *, default=False, single_upload=False):
     says = {w for w in re.findall(r"[^\W\d_]{4,}", own.casefold()) if w not in _FILE_WORDS}
     if around and not named and not says and not _CV.search(hint):
         hint = around  # "x9f6" says nothing; the words beside the input do.
+    return hint
+
+
+def _document(target, documents, *, default=False, single_upload=False):
+    hint = _upload_hint(target)
     letter, cv = bool(_LETTER.search(hint)), bool(_CV.search(hint))
     if letter and cv:
         return None  # Shared nearby text does not identify either input.
@@ -491,6 +557,25 @@ def _document(target, documents, *, default=False, single_upload=False):
     else:
         return None
     return kind if documents.get(kind) else None
+
+
+def _letter_alone(target):
+    """Whether an upload asks for a letter of motivation, for nothing else, and takes a PDF.
+
+    Stricter than `_document`: a letter that the owner gave goes where the owner's words fit,
+    a letter that JobPilot wrote goes only where exactly that is asked. The words are those of
+    the label when there is one, else those `_document` reads. An unknown word means no.
+    """
+    hint, accept = _upload_hint(target), target.get("accept", "").strip()
+    named = " ".join(target.get(key, "") for key in ("full_label", "label")).strip()
+    words = re.findall(r"[^\W\d_]+", (named or hint).casefold())
+    asked = " ".join(word for word in words if word not in _SAYS_NOTHING)
+    # A label that the reader gives twice (its own and the full one) names the letter twice.
+    return bool(
+        re.fullmatch(rf"(?:(?:{_LETTER_PHRASE.pattern})(?: |$))+", asked)
+        and not _CV.search(hint)
+        and (not accept or re.search(r"pdf|\*/\*|application/\*", accept, re.I))
+    )
 
 
 def _append_once(items, value):
@@ -549,6 +634,19 @@ def _kept(value, shown):
     return typed in shown if typed else bool(shown)
 
 
+async def _close_quietly(tab):
+    try:
+        await tab.close()
+    except PlaywrightError:
+        pass  # It is closed already.
+
+
+def _links(action):
+    """The links of a control, as words and addresses."""
+    return sorted((str(link.get("text", "")), str(link.get("href", "")))
+                  for link in action.get("links") or ())
+
+
 def _click_labels(action):
     return (action["full_label"].strip(), action.get("full_text", "").strip())
 
@@ -598,9 +696,13 @@ def _name(action):
     return label
 
 
-def check_this_field(name):
-    """What the owner reads about a field where the page changed or stopped what was typed."""
-    return f'the field "{name}" (the page interfered while JobPilot typed: check this field)'
+def check_this_field(name, why=None):
+    """What the owner reads about a field where the page changed or stopped what was typed.
+
+    *why*: what is wrong there, when it is something else.
+    """
+    return f'the field "{name}" ' + (
+        f"({why})" if why else "(the page interfered while JobPilot typed: check this field)")
 
 
 def _clip(text, limit=80):
@@ -958,7 +1060,9 @@ async def _check_ready(run):
             elif not attached and await identity[0].evaluate("""node => {
                 const c=window.__jobpilotHarness; return c.required(c.nodes.get(node));
             }""", identity[2]):
-                _append_once(missing, action['label'])
+                why = run.letter_refused if _letter_alone(target) else ''
+                _append_once(missing, action['label'] + (
+                    f' (JobPilot attached no letter of its own: {why})' if why else ''))
                 named.add(identity)
             continue
         if covered:
@@ -1082,7 +1186,7 @@ async def _check_ready(run):
         frame, document, node = identity
         if documents.get(frame) != document:
             continue
-        kept = await _shows(frame, node, kind, value)
+        kept, wrong = await _shows(frame, node, kind, value), None
         if kept == 'gone':
             # An earlier step, or the site drew the field again: then the new one must agree.
             again = [] if identity in run.passed else [
@@ -1099,12 +1203,22 @@ async def _check_ready(run):
                         run.kept(value, left) if kind == 'fill' else left is True):
                     _append_once(not_read_back, label)
                 continue
-            states = [await _shows(frame, other, kind, value) for other in again]
-            kept = any(run.kept(value, k) if kind == 'fill' else k is True for k in states)
+            states = [(other, await _shows(frame, other, kind, value)) for other in again]
+            kept = False
+            for other, state in states:
+                if kind != 'fill':
+                    kept = state is True
+                elif run.kept(value, state):
+                    wrong = await wrong_under(frame, other, value, state)
+                    kept = not wrong
+                if kept:
+                    break
         elif kind == 'fill':
-            kept = run.kept(value, kept)
+            # A number beside a dialling code is the number only under its own code.
+            wrong = await wrong_under(frame, node, value, kept) if run.kept(value, kept) else None
+            kept = run.kept(value, kept) and not wrong
         if not kept:
-            _append_once(not_read_back, label)
+            _append_once(not_read_back, f'{label} ({wrong})' if wrong else label)
             problems.append(identity)
     for text in await run.complaints(readings, named):
         _append_once(invalid, text)
@@ -1112,7 +1226,7 @@ async def _check_ready(run):
         if not question.get('settled'):
             _append_once(missing, question['question'])
     for name in run.result.interrupted:
-        _append_once(missing, check_this_field(name))
+        _append_once(missing, check_this_field(name, run.why.get(name)))
     if await captcha_open(run.page):
         _append_once(missing, 'CAPTCHA')
     if not shown:
@@ -1197,7 +1311,17 @@ class _Run:
     attached: set = field(default_factory=set)
     attached_names: dict = field(default_factory=dict)
     choosers: list = field(default_factory=list)
+    #: Upload buttons that JobPilot pressed itself, and the names of the files that went in.
+    pressed_uploads: set = field(default_factory=set)
+    #: Addresses of "Apply" links that were opened instead of pressed.
+    followed: set = field(default_factory=set)
+    own_files: set = field(default_factory=set)
     clicked_toggles: set = field(default_factory=set)
+    accepted_links: dict = field(default_factory=dict)  # where the links of an accepted box led
+    accepted_once: set = field(default_factory=set)  # the boxes pressed, by what they say
+    popups: list = field(default_factory=list)  # (tab, when) for every tab this page opened
+    watching_popups: bool = False
+    pressed_when: float = 0  # when JobPilot last pressed a control of the form model's choice
     chose_field: bool = False
     chooser_document: str | None = "cv"
     timeout: asyncio.Timeout | None = None
@@ -1205,6 +1329,11 @@ class _Run:
     facts: Sequence[Fact] = ()
     may_type: Callable[[str], bool] = lambda url: True
     skipped: set = field(default_factory=set)
+    # Why a field is left to the owner, by its name, when the page did not interfere there.
+    why: dict = field(default_factory=dict)
+    # The phone fields whose country JobPilot chose once: a page that puts its own back is
+    # not asked again.
+    countries_chosen: set = field(default_factory=set)
     questions: dict = field(default_factory=dict)
     answers: dict = field(default_factory=dict)
     blocking: list = field(default_factory=list)  # required questions the owner answers first
@@ -1257,6 +1386,10 @@ class _Run:
     mark: tuple | None = None  # the page and the run as the last step left them
     acted: bool = False  # a step was chosen since the mark was taken
     trace: StepTrace | None = None
+    #: Typesets a written letter (its text) to a file: an object with `path` and `text`.
+    letter_file: Callable[[str], Awaitable] | None = None
+    wrote_letter: bool = False  # the letter document is one that JobPilot wrote on this form
+    letter_refused: str = ""  # why JobPilot wrote no letter file; it is tried once on a form
     last_step: Step | None = None  # the model's answer behind the step being noted
     pause_seconds: float = 0  # pauses of a person's pace since the last noted step
     pace_mark: float = 0
@@ -1298,6 +1431,8 @@ class _Run:
                 identity = frame, snap['frames'][index]['page_key'][0], node
                 self.excluded.add(identity)
                 self.skipped_clicks.add(identity)
+        self.keep_redrawn(snap)
+        self.keep_own_files(snap)
         # A text field is listed twice: to type in, and to open.
         texts = {_identity(snap, a) for a in snap['actions'] if a['kind'] == 'fill'}
         for action in snap['actions']:
@@ -1335,6 +1470,49 @@ class _Run:
                 await self.read_conditions()
         return snap
 
+    def keep_redrawn(self, snap):
+        """A choice of JobPilot that the page drew again is still that choice.
+
+        A page made of components replaces a question after a choice (live: the element of a
+        radio was another one a moment after the click). The new element is the old control
+        when the old one is gone and exactly one control of the same document has its role,
+        its name and its words, and shows the choice. Drawn again without the choice, it is a
+        new question.
+        """
+        shown = {_identity(snap, a): a for a in snap["actions"] if a.get("node") is not None}
+        for old, (kind, value, name) in list(self.read_back.items()):
+            if kind != "choice" or old in shown or len(old) != 3:
+                continue
+            twins = [
+                (identity, a) for identity, a in shown.items()
+                if identity[:2] == old[:2] and identity not in self.read_back
+                and identity not in self.excluded
+                and a.get("role") in _CHOICE_ROLES and a.get("checked") == "true"
+                and _name(a) == name and value in _click_labels(a)
+            ]
+            if len(twins) != 1:
+                continue
+            new, action = twins[0]
+            if old in self.accepted_links and self.accepted_links[old] != _links(action):
+                continue  # Other links than those accepted: a new question.
+            if old in self.accepted_links:
+                self.accepted_links[new] = self.accepted_links[old]
+            self.read_back[new] = self.read_back.pop(old)
+            if old in self.clicked_toggles:
+                self.clicked_toggles.add(new)
+            for key, identity in list(self.answer_nodes.items()):
+                if identity == old:
+                    del self.answer_nodes[key]
+                    self.answer_nodes[self.answer_key(snap, action)] = new
+                    if key in self.filled_fields:
+                        self.filled_fields.add(self.answer_key(snap, action))
+                    if key in self.answers:
+                        self.answers.setdefault(self.answer_key(snap, action), self.answers[key])
+            for key, (seen, asked, entry) in list(self.questions.items()):
+                if asked is not None and _identity(seen, asked) == old:
+                    self.questions.setdefault(self.question_key(snap, action),
+                                              (snap, action, entry))
+
     def kept(self, value, shown):
         """Nobody reviews an unattended form: what the page made of a value must be the value."""
         return (same_value if self.unattended else _kept)(value, shown)
@@ -1359,13 +1537,15 @@ class _Run:
     async def read_conditions(self):
         """Note what this step says about sending: at the end the step is gone."""
         try:
-            read = await read_step(self.page)
+            read = await read_step(self.page, self.facts)
         except PlaywrightError:
             return  # It is loading another page; the next look reads it.
         for line in conditions(read.words):
             _append_once(self.result.step_words, line)
         for name in read.unlisted:
             _append_once(self.result.unlisted, name)
+        # A widget sets its country when the number is typed: the last look at it counts.
+        self.result.countries.update(read.countries)
         for name in read.pictures:
             _append_once(self.result.pictures, name)
 
@@ -1386,6 +1566,10 @@ class _Run:
             words = action.get("node") is not None and required_terms(action, self.company)
             if not words or _identity(snap, action) in self.clicked_toggles:
                 continue
+            # One press per box: a box that comes back unticked after it is the owner's.
+            said = (action.get("role"), _name(action), *_click_labels(action), *_links(action))
+            if said in self.accepted_once:
+                continue
             key = self.question_key(snap, action)
             entry = self.questions.get(key, (None, None, None))[2]
             if entry is None or entry["settled"]:
@@ -1397,6 +1581,8 @@ class _Run:
             self.allow_input(frame)
             self.account_flow.application_started = True
             self.clicked_toggles.add(_identity(snap, action))
+            self.accepted_links[_identity(snap, action)] = _links(action)
+            self.accepted_once.add(said)
             await self.note_input(snap, action)
             self.result.clicked += 1
             self.chose_field = True
@@ -1410,6 +1596,7 @@ class _Run:
                 _append_once(self.result.accepted_shown, text)
             self.remember(snap, action, _option_text(action))
             entry["settled"] = True
+            await self.note("accept", entry["question"], "accepted for the owner")
             if await self.left_page(snap, action):
                 self.result.clicked_submit = True
             await self.stop_if_sent()
@@ -2046,9 +2233,50 @@ class _Run:
                 self.arrived(self.page.url)
             self.arrival_host = None
 
+    def watch_popups(self):
+        if not self.watching_popups:
+            self.watching_popups = True
+            self.page.on("popup", lambda tab: self.popups.append((tab, time.monotonic())))
+
+    async def one_tab(self):
+        """A form stays in its own tab: what a press opened in another tab is opened here.
+
+        A job page often opens the employer's form in a new tab (live 2026-12-29: the press
+        was repeated, two tabs were left open, and the run stopped). The tab that came within
+        ten seconds of JobPilot's own press is closed and its address is opened in this tab,
+        so that every rule for arriving on a page holds. Any other tab is left alone: the
+        owner may have opened it.
+        """
+        self.watch_popups()
+        opened, self.popups = self.popups, []
+        mine = [tab for tab, when in opened if 0 <= when - self.pressed_when <= 10]
+        for tab in mine[1:]:
+            await _close_quietly(tab)
+        if not mine:
+            return
+        tab = mine[0]
+        address = ""
+        for _ in range(30):
+            address = "" if tab.is_closed() else tab.url
+            if address.startswith(("http://", "https://")) or tab.is_closed():
+                break
+            await asyncio.sleep(0.1)
+        await _close_quietly(tab)
+        if not address.startswith(("http://", "https://")):
+            return
+        try:
+            await self.page.goto(address, wait_until="domcontentloaded", timeout=30_000)
+        except PlaywrightError:
+            return  # The page did not load: the next look sees where this tab stands.
+        await self.note("entry", "the page that the press opened in another tab",
+                        "opened in this tab")
+
     async def before_read(self):
+        self.watch_popups()
         self.note_arrival()
         if self.paused_step == self.result.steps:
+            await self.one_tab()
+            self.note_arrival()
             return
         key = self.page.url, None
         try:
@@ -2062,6 +2290,7 @@ class _Run:
                 await asyncio.sleep(seconds)
         self.paused_step, self.last_page = self.result.steps, key
         self.advance_pause = False
+        await self.one_tab()
         self.note_arrival()
 
     async def cookie_refusal(self, snap, action):
@@ -2108,7 +2337,7 @@ class _Run:
     async def answer_chooser(self, chooser, opening_document):
         target = await chooser.element.evaluate(_UPLOAD_TARGET)
         # The opening control is a better fallback than a shared parent's text.
-        kind = _document({**target, "nearby_text": ""}, self.documents, default=opening_document)
+        kind = self.document_for({**target, "nearby_text": ""}, default=opening_document)
         if await self.account_flow.detect(self.page) is None:
             self.account_flow.application_started = True
         self.allow_input(await chooser.element.owner_frame())
@@ -2143,10 +2372,70 @@ class _Run:
                 self.attached.add(_identity(snap, upload))
                 _append_once(self.result.needs_you, upload["label"])
                 continue
-            kind = _document(target, self.documents, single_upload=len(snap["uploads"]) == 1)
+            kind = self.document_for(target, single_upload=len(snap["uploads"]) == 1)
+            if kind is None and self.writes_letter(target):
+                kind = "letter"
             if kind:
                 pending.append((upload, kind))
         return pending
+
+    def document_for(self, target, **how):
+        """The document that an upload gets, of those at hand."""
+        kind = _document(target, self.documents, **how)
+        if kind == "letter" and self.wrote_letter and not _letter_alone(target):
+            return None  # What JobPilot wrote goes only where a letter alone is asked.
+        return kind
+
+    def writes_letter(self, target):
+        """Whether JobPilot writes the letter this upload asks for: the page requires it, none
+        was given, a model can write one, and no earlier try on this form failed. A letter
+        upload that the page does not require stays empty, as an optional field without a
+        fact does."""
+        return bool(
+            self.letter_file is not None and self.writer is not None
+            and not self.documents.get("letter") and not self.letter_refused
+            and target.get("required") and _letter_alone(target)
+        )
+
+    async def write_letter(self, snap, upload):
+        """Write the letter that an upload asks for and make it the letter document.
+
+        It is a written text like one typed into a field: the owner reads it in the report, and
+        autopilot sends it only with the permission for texts. Without a text, or without a
+        valid one-page file of it, the reason is kept and the upload stays for the owner.
+        """
+        label = self.account_flow.clean(upload["label"])
+        made, text = None, await self.written_text(snap, upload, file=True)
+        if not text:
+            self.letter_refused = "the CV and profile did not give a text"
+        else:
+            assert self.letter_file is not None
+            try:
+                made = await self.letter_file(text)
+            except Exception as exc:  # noqa: BLE001 - no letter file never stops a form
+                self.letter_refused = (
+                    isinstance(exc, LetterError) and str(exc)) or "the file could not be made"
+                logger.warning("No letter file: %s", type(exc).__name__)
+        if made is None:
+            await self.note("write", label, f"no letter file: {self.letter_refused}")
+            return
+        # The page shows the name of the file beside this label, never the text: with the name
+        # in the question, a summary line "label: file name" is not read as another answer.
+        entry: dict = dict(question=f"{label} (file {made.path.name})", options=[],
+                           value=made.text, fact_id=None, new=True, file=made.path.name)
+        if self.text_model:
+            entry["model"] = self.text_model
+        if self.unattended:
+            try:
+                entry["above"] = await titles_above(
+                    snap["_frame_refs"][upload["frame"]], upload["node"])
+            except PlaywrightError:
+                entry["above"] = {"inside": ["unknown"]}
+        # The text is on record before the file can be attached: never one without the other.
+        self.result.answers_used.append(entry)
+        _append_once(self.result.written, label)
+        self.documents["letter"], self.wrote_letter = made.path, True
+        await self.note("write", label, "letter file made", value=made.text)
 
     async def upload_documents(self, snap):
         changed = False
@@ -2156,6 +2445,12 @@ class _Run:
                 return changed
             candidate, kind = pending[0]
             self.check_limits()
+            if kind not in self.documents:
+                # The page had the time of a model call to change: it is read again, and so is
+                # the list of what to attach, with the letter in it or without.
+                await self.write_letter(snap, candidate)
+                changed, snap = True, await self.observation()
+                continue
             if await self.account_flow.detect(self.page) is None:
                 self.account_flow.application_started = True
             self.allow_input(snap["_frame_refs"][candidate["frame"]])
@@ -2180,6 +2475,100 @@ class _Run:
             await self.note("upload", kind, "attached", changed=True)
             changed = True
             snap = await self.observation()
+
+    async def upload_by_button(self, snap):
+        """Attach a document through the page's own upload button, where no file input is.
+
+        Seen live 2026-12-29: the CV step of a job board's own form offers the files that the
+        site stores and a button "Upload resume"; the page holds no file input. The CV of this
+        job never went in, and the site's choice was left to the owner. The button is pressed
+        by code, as a file input is filled by code: only on a form, only for a document that is
+        at hand and not attached yet, only when exactly one button asks for it, and once.
+        """
+        if not self.form_context(snap):
+            return False
+        for kind, words, other in (("cv", _CV, _LETTER), ("letter", _LETTER, _CV)):
+            if kind not in self.documents or kind in self.result.uploads:
+                continue
+            buttons = [
+                a for a in snap["actions"]
+                if a["kind"] == "click" and a.get("role") == "button" and a.get("node") is not None
+                and not a.get("submits") and not a.get("opens_page") and not self.sends(a)
+                and _UPLOAD_BUTTON.search(a["full_label"]) and words.search(a["full_label"])
+                and not other.search(a["full_label"])
+            ]
+            if len(buttons) != 1 or _identity(snap, buttons[0]) in self.pressed_uploads:
+                continue
+            action = buttons[0]
+            self.pressed_uploads.add(_identity(snap, action))
+            self.check_limits()
+            await self.require_fresh(snap, action)
+            name = self.documents[kind].name
+            self.chooser_document = kind
+            try:
+                self.pressed_when = time.monotonic()
+                await act(self.page, snap, action)
+                for _ in range(20):  # The chooser opens a moment after the press.
+                    if self.choosers:
+                        break
+                    await asyncio.sleep(0.1)
+                await self.drain_choosers()
+            finally:
+                self.chooser_document = "cv"
+            await self.stop_if_sent()
+            self.result.steps += 1
+            self.history.append({"action": action["label"], "kind": "upload", "page_changed": True})
+            if kind not in self.result.uploads:
+                await self.note("upload", kind, "the button opened no file chooser")
+                return True
+            self.uploaded_at = time.monotonic()
+            shown = False
+            for _ in range(int(_UPLOAD_SHOWN_S / 0.25)):
+                shown = await self.page.main_frame.evaluate(
+                    "name => document.body.innerText.includes(name) || [...document."
+                    "querySelectorAll('[aria-label]')].some(e => e.ariaLabel === name)", name)
+                if shown:
+                    break
+                await asyncio.sleep(0.25)
+            if shown:
+                self.own_files.add(name)
+            await self.note("upload", kind, "attached through the page's button" if shown else
+                            "given to the page's button; the page does not show it", changed=True)
+            return True
+        return False
+
+    def keep_own_files(self, snap):
+        """A list of stored files is settled once the file JobPilot uploaded is the chosen one.
+
+        The other files of the list are the site's, not a question for the form model, and the
+        chosen one is no value "filled by the site". With another file chosen, or two, nothing
+        is claimed and the list stays as any choice that the site made.
+        """
+        if not self.own_files:
+            return
+        files = [a for a in snap["actions"] if a.get("node") is not None
+                 and a.get("role") in _CHOICE_ROLES and any(
+                     _FILE_NAME.fullmatch(label.strip()) for label in _click_labels(a))]
+        chosen = [a for a in files if a.get("checked") == "true"]
+        if len(chosen) != 1 or not self.own_files & {
+                label.strip() for label in _click_labels(chosen[0])}:
+            return
+        names = {label.strip() for a in files for label in _click_labels(a)}
+        for action in snap["actions"]:
+            if action.get("node") is None or action["kind"] != "click":
+                continue
+            identity = _identity(snap, action)
+            if action in files:
+                self.excluded.add(identity)
+                self.skipped_clicks.add(identity)
+                self.site_values.pop(identity, None)
+            elif any(name in action.get("full_label", "") for name in names):
+                self.skipped_clicks.add(identity)  # The card of a file, or its download link.
+        own = _identity(snap, chosen[0])
+        if own not in self.read_back:
+            value = next(label.strip() for label in _click_labels(chosen[0])
+                         if label.strip() in self.own_files)
+            self.read_back[own] = "choice", value, _name(chosen[0])
 
     def charge(self, seconds):
         """Count the useful part of a model call; a provider that failed costs no work time."""
@@ -2683,6 +3072,38 @@ class _Run:
         return bool(self.chain and self.account is None and action.get("opens_page")
                     and _matches(action, _APPLY))
 
+    async def follow_link(self, snap, action):
+        """Open the form by the address of an "Apply" link that the owner would have to press.
+
+        On a page without fields, "Apply" is pressed only when it is a plain link: a script on
+        the press could send a stored profile. Seen live 2026-12-29: on the job page of a large
+        applicant system that control is a link to the form's page, and the page's framework
+        puts a script on every link. Its address is opened instead, in the same tab: that is
+        what a plain link does, and no script of the page runs. Once for an address.
+        """
+        address = action.get("link_to")
+        if not (
+            self.chain and self.account is None and address and address not in self.followed
+            and not action.get("submit_type") and not self.form_context(snap)
+            and _matches(action, _APPLY) and not _matches(action, _STORED_PROFILE)
+            and not about_cookies(action)
+        ):
+            return False
+        self.followed.add(address)
+        await self.require_fresh(snap, action)
+        self.check_limits()
+        self.arrival_host = site_host(self.page.url)
+        try:
+            await self.page.goto(address, wait_until="domcontentloaded")
+        except PlaywrightError:
+            return False  # The owner's press, as before.
+        await self.stop_if_sent()
+        self.result.steps += 1
+        self.history.append({"action": action["label"], "kind": "click", "page_changed": True})
+        await self.note("entry", action["label"], "opened by the address of the link",
+                        changed=True)
+        return True
+
     async def click_stop(self, snap, decision):
         action = decision.action
         label = action["full_label"].strip()
@@ -2880,7 +3301,8 @@ class _Run:
         ]
         return candidates[0] if len(candidates) == 1 else None
 
-    async def written_text(self, snap, action):
+    async def written_text(self, snap, action, *, file=False):
+        """The text for a field, or with *file* the longer text of a letter sent as a file."""
         if self.writer is None:
             return ""
         frame_text = self.account_flow.clean(snap["frames"][action["frame"]]["text"])
@@ -2895,6 +3317,7 @@ class _Run:
                 "goal": self.goal,
                 "job_id": self.job_id,
                 "profile": {key: value for key, (_, value) in self.slots.items() if value},
+                **({"file": True} if file else {}),
             }
         )
         with self.off_clock():
@@ -2902,7 +3325,9 @@ class _Run:
         self.charge(time.monotonic() - started - (self.writer_failed_seconds() - failed))
         model = getattr(self.writer, "model", "")
         self.text_model = model if isinstance(model, str) else ""
-        value = (value or "").strip()[:1200]
+        # A letter file is not cut here: one that is too long gives no file.
+        value = (value or "").strip()
+        value = value if file else value[:1200]
         return value
 
     async def shown(self, snap, action):
@@ -2915,11 +3340,55 @@ class _Run:
         except PlaywrightError:
             return None
 
-    async def check_field(self, snap, action, interrupted=None, typed=None):
+    async def country_chosen(self, snap, action, number) -> bool:
+        """Choose the country of a stored phone number in the list beside its field.
+
+        Once for a field, and never on a sign-up page. The list is opened by code: for the
+        model its button is an unknown control, and a click on it is skipped.
+        """
+        name, frame = _name(action), snap["_frame_refs"][action["frame"]]
+        if self.account is not None or name in self.countries_chosen:
+            return False
+        self.countries_chosen.add(name)
+        self.allow_input(frame)
+        chosen, control = await choose_country(self.page, frame, action["node"], number)
+        await self.stop_if_sent()
+        if control is not None:
+            # The list is JobPilot's from here on: no value of the site, nothing for the model.
+            identity = frame, _identity(snap, action)[1], control
+            self.site_values.pop(identity, None)
+            self.excluded.add(identity)
+            self.result.site_filled = list(dict.fromkeys(
+                value for value, _ in self.site_values.values()))
+        if chosen:
+            await self.note("click", f"Country of {name}")
+        return chosen
+
+    async def recheck_phones(self, snap):
+        """Before a step is left: each phone number still stands under the code of its country.
+
+        The field loses the focus first, as it does when the button is pressed: a widget may
+        set its country then, and a step that is gone cannot be read again.
+        """
+        fields = {_identity(snap, a): a for a in snap["actions"] if a["kind"] == "fill"}
+        for identity, (kind, value, name) in list(self.read_back.items()):
+            action = fields.get(identity)
+            if kind != "fill" or action is None or not is_number(value):
+                continue
+            frame, _, node = identity
+            await frame.evaluate("() => { const e=document.activeElement; "
+                                 "if (e?.matches('input,textarea')) e.blur(); }")
+            await asyncio.sleep(0.1)
+            shown = await self.shown(snap, action) or ""
+            if wrong := await wrong_under(frame, node, value, shown):
+                await self.check_field(snap, action, typed=value, note=wrong)
+
+    async def check_field(self, snap, action, interrupted=None, typed=None, note=None):
         """The page changed or stopped what JobPilot typed here: the owner looks at this field.
 
         The open question keeps the question as the page asks it, with what was typed and
         what the page shows: its name alone would not tell the owner why it waits for him.
+        *note* says it instead, when something else is wrong with the field.
 
         Nothing more is typed into it, the form is never reported ready, JobPilot does not
         press on from its step, and the other fields go on. The run stops when the page does
@@ -2929,8 +3398,9 @@ class _Run:
         name = _name(action)
         if self.account is not None:
             raise AccountHandoff(
-                f'The page changed what JobPilot typed into the field "{name}". '
-                "Check it and complete sign-in in the open tab")
+                (f'Check the field "{name}": {note}. Then' if note else
+                 f'The page changed what JobPilot typed into the field "{name}". Check it and')
+                + " complete sign-in in the open tab")
         identity = _identity(snap, action)
         self.result.typed.pop(f"{action['frame']}:{action['node']}", None)
         self.filled_fields.discard(self.answer_key(snap, action))
@@ -2939,14 +3409,16 @@ class _Run:
         if self.chain:
             await self.leave_question(snap, action)
             entry = self.questions.get(self.question_key(snap, action), (None, None, None))[2]
-            if entry is not None and typed is not None and "note" not in entry:
-                entry["note"] = typed_and_shown(typed, await self.shown(snap, action))
+            if entry is not None and (typed is not None or note) and "note" not in entry:
+                entry["note"] = note or typed_and_shown(typed, await self.shown(snap, action))
         else:
             _append_once(self.result.needs_you, action["label"])
         if name in self.result.interrupted:
             return None, False  # The page drew the field again: it is the same field.
         self.result.interrupted.append(name)
-        self.to_check.append(dict(question=check_this_field(name), settled=False))
+        if note:
+            self.why[name] = note
+        self.to_check.append(dict(question=check_this_field(name, note), settled=False))
         if interrupted is not None:
             await self.stop_if_sent()
         if len(self.result.interrupted) >= MAX_INTERRUPTED_FIELDS:
@@ -2985,13 +3457,28 @@ class _Run:
         elif self.account is None and _name(action) in self.result.interrupted:
             return await self.check_field(snap, action)  # Drawn again: still the owner's.
         else:
-            if action.get("current_value", action.get("value", "")) != value:
+            frame, text = snap["_frame_refs"][action["frame"]], value
+            number = abroad(value)
+            beside = await code_beside(frame, action["node"]) if is_number(value) else None
+            if beside and number is None:
+                # Nothing says that the number is one of the country that the page shows.
+                return await self.check_field(snap, action, note=no_country(beside[0], value))
+            if number is not None and beside and beside[1]:
+                # The page shows a dialling code as text beside the field: the field goes on
+                # after that code. Under another country's code the number would be another.
+                if not fits(beside[0], number):
+                    if await self.country_chosen(snap, action, number):
+                        raise StalePage("The country of the phone number was chosen")
+                    return await self.check_field(
+                        snap, action, note=wrong_country(beside[0], value))
+                text = national(number)
+            if action.get("current_value", action.get("value", "")) != text:
                 if await self.account_flow.detect(self.page) is None:
                     self.account_flow.application_started = True
-                self.allow_input(snap["_frame_refs"][action["frame"]])
+                self.allow_input(frame)
                 await self.note_input(snap, action)
                 try:
-                    await act(self.page, snap, action, value)
+                    await act(self.page, snap, action, text)
                 except InputInterrupted as exc:
                     return await self.check_field(snap, action, exc, typed=value)
                 executed = True
@@ -3006,15 +3493,21 @@ class _Run:
             }
             self.remember(snap, action, value)
             await self.stop_if_sent()
-            if step is not None:
-                frame = snap["_frame_refs"][action["frame"]]
+            if step is not None or is_number(value):
                 accepted = await frame.evaluate(
                     "node => { const e=window.__jobpilotHarness?.nodes.get(node); "
                     "return e?.value || (e?.isContentEditable && e.innerText) || ''; }",
                     action["node"],
                 )
-                if not self.kept(value, accepted):
-                    return await self.check_field(snap, action, typed=value)
+                wrong = await wrong_under(frame, action["node"], value, accepted)
+                if wrong:
+                    # A widget may set its country a moment after the number went in.
+                    await asyncio.sleep(0.3)
+                    accepted = await self.shown(snap, action) or ""
+                    wrong = await wrong_under(frame, action["node"], value, accepted)
+                if wrong or step is not None and not self.kept(value, accepted):
+                    return await self.check_field(snap, action, typed=value, note=wrong)
+            if step is not None:
                 await self.record_answer(snap, action, step, value)
             if source == "written":
                 _append_once(self.result.written, action["label"])
@@ -3140,6 +3633,9 @@ class _Run:
                     if await self.upload_documents(snap):
                         snap = await self.observation()
                         stale = unchanged = 0
+                if self.chain and self.account is None and await self.upload_by_button(snap):
+                    snap = await self.observation()
+                    stale = unchanged = 0
                 offered, image = self.offered(snap), None
                 if self.chain and not self.going_on:
                     snap, offered, image = await self.picture(snap)
@@ -3195,6 +3691,13 @@ class _Run:
                     self.result.stop = "already_received"
                     return self.result
                 on_form = self.form_context(snap, decision)
+                if (not fillable and not on_form and not self.account
+                        and not self.result.clicked_submit and not self.result.maybe_sent
+                        and (decision.page_kind == "error" or decision.operation == "DONE")):
+                    said = verification.closed_posting(await verification.page_text(self.page))
+                    if said:
+                        await self.note("closed", said[:80], "the job is no longer open")
+                        raise PostingClosed(said)
                 if not self.chain and on_form and await self.upload_documents(snap):
                     stale, unchanged = 0, 0
                     continue  # Upload events may have changed fields or navigated; decide again.
@@ -3281,6 +3784,11 @@ class _Run:
                         "skip" if self.account and await opt_in_click(snap, action)
                         else await self.click_stop(snap, decision)
                     )
+                    if stop == "submit_point" and refusal is None and await self.follow_link(
+                            snap, action):
+                        stale = unchanged = 0
+                        previous = None
+                        continue
                     if self.chain and self.account is None and action.get("submits") and (
                         not self.advances(action) and _answers(action)
                     ):
@@ -3300,6 +3808,8 @@ class _Run:
                         previous = None
                         continue
                     self.blocking = []
+                    if self.advances(action) and refusal is None and self.account is None:
+                        await self.recheck_phones(snap)
                     if self.advances(action) and refusal is None:
                         # A field the page changed keeps its step for the owner, like a question.
                         self.blocking = [e for e in self.to_check if not e["settled"]] + (
@@ -3454,6 +3964,7 @@ class _Run:
                         if unfold:
                             self.page.context.on("request", heard)
                         try:
+                            self.pressed_when = time.monotonic()
                             await act(self.page, snap, action)
                             await self.drain_choosers()
                             if unfold:
@@ -3548,6 +4059,7 @@ class _Run:
                     choosing = self.chain and action["kind"] == "select"
                     # Read before the choice: it may replace the page.
                     data = await self.question_data(snap, action) if choosing else None
+                    self.pressed_when = time.monotonic()
                     await act(self.page, snap, action)
                     if choosing and await self.selection_kept(snap, action):
                         await self.record_answer(snap, action, step, _option_text(action), data)
@@ -3616,10 +4128,13 @@ async def run_harness(
     handoff_s: float | None = None,
     open_phone: Callable[[Page, str], Awaitable[Handover | None]] | None = None,
     trace: StepTrace | None = None,
+    letter_file: Callable[[str], Awaitable] | None = None,
 ) -> HarnessResult:
     """Consume and close the decision client; leave the caller's page and context open.
 
     ``known`` tells whether the owner approved an answer before (question, options, fact, value).
+    ``letter_file`` typesets a letter that the writer wrote for an upload; it adds the file to
+    ``documents``, which stays the caller's own dictionary.
     """
     account_flow = account_flow or AccountFlow(
         password=None, email=slots.get("email", ("", ""))[1], company=""
@@ -3649,6 +4164,7 @@ async def run_harness(
         handoff_s=handoff_s,
         open_phone=open_phone,
         trace=trace,
+        letter_file=letter_file,
     )
     tasks = []
     ended = "stopped"

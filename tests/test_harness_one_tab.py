@@ -1,0 +1,103 @@
+"""A press that opens another tab: the form goes on in its own tab."""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.test_harness_facts import (  # noqa: F401
+    ScriptedModel,
+    browser,
+    page,
+    run,
+    short_handoffs,
+)
+
+pytestmark = pytest.mark.asyncio(loop_scope="module")
+
+FORM = ("<script>window.sent=0</script><title>Apply</title>"
+        "<form><label>Known<input></label></form>")
+LINK = '<a href="https://form.invalid/apply" target="_blank">Postuler sur le site employeur</a>'
+STEPS = [("CLICK", "Postuler sur le site employeur", "none"), ("TYPE_TEXT", "Known", "known")]
+
+
+class Posting(ScriptedModel):
+    """The first page is a posting, as the model of a real run says."""
+
+    async def complete_json(self, *args, **kwargs):
+        answer = await super().complete_json(*args, **kwargs)
+        return answer if len(self.pages) > 1 else {**answer, "page_kind": "job_description"}
+
+
+async def portal(page, control):  # noqa: F811
+    """A job page on one site and the employer's form on another. Nothing leaves the machine:
+    every request of the page and of the tabs it opens is answered here."""
+    await page.unroute("**/*")  # The fixture's rule is for one tab; this one is for all.
+    await page.context.route("**/*", lambda route: route.fulfill(
+        content_type="text/html; charset=utf-8",
+        body=FORM if "form.invalid" in route.request.url else
+        "<script>window.sent=0</script><h1>Technicien de laboratoire</h1>" + control))
+    await page.goto("https://portal.invalid/offre")
+
+
+@pytest.mark.parametrize("control", [LINK, LINK.replace("<a ", '<a rel="noopener" ')])
+async def test_a_form_that_opens_in_another_tab_is_filled_in_this_one(page, control):  # noqa: F811
+    """Seen live 2026-12-29: the press was repeated, two tabs stayed open, the run stopped."""
+    await portal(page, control)
+    result = await run(page, models=[Posting(STEPS)])
+    assert page.url == "https://form.invalid/apply"
+    assert len(page.context.pages) == 1
+    assert len(result.typed) == 1 and result.stop == "ready", result
+
+
+async def test_a_tab_that_jobpilot_did_not_open_is_left_alone(page):  # noqa: F811
+    """The owner may open a tab from the form, for example the privacy policy."""
+    await portal(page, LINK)
+    async with page.expect_popup() as opened:
+        await page.evaluate("window.open('https://form.invalid/policy')")
+    other = await opened.value
+    await page.goto("https://form.invalid/apply")
+    result = await run(page, [("TYPE_TEXT", "Known", "known")])
+    assert not other.is_closed() and page.url == "https://form.invalid/apply"
+    assert len(result.typed) == 1
+    await other.close()
+
+
+#: A link that the page calls a button, as the job page of a large applicant system does.
+BUTTON_LINK = '<a href="https://form.invalid/apply" role="button">Apply</a>'
+
+
+@pytest.mark.parametrize("control, opened", [
+    (BUTTON_LINK, True),
+    # Still the owner's: a button that is no link may send a stored profile at once.
+    ('<button type="button" onclick="location.href=`https://form.invalid/apply`">Apply</button>',
+     False),
+    # A link with a script of its own: its address is opened, and the script does not run
+    # (seen live: the page's framework puts one on every link).
+    (BUTTON_LINK.replace("<a ", '<a onclick="sent++" '), True),
+    (BUTTON_LINK.replace("<a ", '<a onclick="sent++" ').replace(' role="button"', ""), True),
+    # Words of a stored profile: one press may send it, by a script or by the address.
+    (BUTTON_LINK.replace("<a ", '<a onclick="sent++" ').replace(">Apply<", ">Easy Apply<"),
+     False),
+    # Another word than "apply": what it sends is not known.
+    (BUTTON_LINK.replace("<a ", '<a onclick="sent++" ').replace(">Apply<", ">Submit<"), False),
+    # A script and no address of another page.
+    ('<a href="#" role="button" onclick="window.pressed=1">Apply</a>', False),
+])
+async def test_a_link_with_the_role_of_a_button_opens_the_form(page, control, opened):  # noqa: F811
+    """Seen live 2026-12-29: autopilot stopped after nine seconds at "Apply" on a job page
+    without a field. The control was a link to the form's page with role="button"."""
+    await portal(page, control)
+    name = next(n for n in ("Easy Apply", "Submit", "Apply") if f">{n}<" in control)
+    steps = [("CLICK", name, "none"), ("TYPE_TEXT", "Known", "known")]
+    result = await run(page, models=[Posting(steps if opened else steps[:1])])
+    assert (page.url == "https://form.invalid/apply") is opened
+    assert len(result.typed) == (1 if opened else 0), result
+    assert not await page.evaluate("window.pressed || 0")
+
+
+async def test_on_a_form_the_address_of_apply_is_not_opened(page):  # noqa: F811
+    """There "Apply" sends what was filled in: it stays the owner's press."""
+    await portal(page, "<form><label>Known<input></label></form>"
+                 + BUTTON_LINK.replace("<a ", '<a onclick="sent++" '))
+    result = await run(page, [("TYPE_TEXT", "Known", "known"), ("CLICK", "Apply", "none")])
+    assert page.url == "https://portal.invalid/offre" and len(result.typed) == 1

@@ -66,8 +66,9 @@ CONFIRMATION = {
         "picked only when it may also accept required terms; otherwise the sign-in waits for you.",
     ],
     "send_written": [
-        "JobPilot sends texts that the form model wrote from your CV and profile, for open "
-        "questions such as a motivation. You see them only after they are sent.",
+        "JobPilot sends texts that the form model wrote from your CV and profile: answers to "
+        "open questions such as a motivation, and the cover letter where a form asks for it as a "
+        "file. You see them only after they are sent.",
     ],
     "site_profile": [
         "JobPilot sends applications on LinkedIn, Indeed and Welcome to the Jungle. The profile "

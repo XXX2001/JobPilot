@@ -170,7 +170,7 @@ async def test_a_complete_form_is_ready_with_its_optional_fields_empty(page, tmp
 
 
 async def test_a_page_that_scrolls_with_an_animation_is_ready_too(page, tmp_path):
-    """Live, careers.flatchr.io: the page sets `scroll-behavior: smooth` on its root.
+    """Live, a hosted careers page: the page sets `scroll-behavior: smooth` on its root.
 
     The ready check went back to the top of the page with a scroll that the page then drew
     over half a second, read the page while it moved, and took that for a page that changed.

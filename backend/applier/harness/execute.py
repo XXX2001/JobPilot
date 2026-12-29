@@ -402,20 +402,24 @@ async def _settle(page, frame, action, old_url, old_frame_url):
 # page is the form itself, whatever dialog it opens later: the send check reads all of it, also
 # after the page drew its fields again or went on to another document.
 _WORKED_OUTSIDE = weakref.WeakSet()
-_OUTSIDE = """e => {
+_OUTSIDE = """([e, any]) => {
     const field = 'input:not([type=button]):not([type=submit]):not([type=reset])' +
         ':not([type=image]),textarea,select,[contenteditable],[role=checkbox],[role=switch],' +
         '[role=radio],[role=textbox],[role=combobox],[role=listbox],label';
-    if (!e.closest(field)) return false;
+    if (!e.isConnected || !any && !e.closest(field)) return false;
     for (let p = e; p; p = p.parentNode || p.host)
         if (p.nodeType === 1 && p.matches('dialog:modal')) return false;
     return true;
 }"""
 
 
-async def note_work(page, element) -> None:
-    """Remember a tab on which a field outside every modal dialog is filled or chosen."""
-    if await element.evaluate(_OUTSIDE):
+async def note_work(page, element, answer: bool = False) -> None:
+    """Remember a tab on which a field outside every modal dialog is filled or chosen.
+
+    *answer*: the press of this element answers a question or uploads a file, whatever the
+    element is (a button "Yes", a button that opens the file chooser).
+    """
+    if await element.evaluate("(e, any) => (" + _OUTSIDE + ")([e, any])", answer):
         _WORKED_OUTSIDE.add(page)
 
 
@@ -424,7 +428,9 @@ def worked_outside(page) -> bool:
     return page in _WORKED_OUTSIDE
 
 
-async def act(page, snap: dict, action: dict, text: str | None = None) -> bool | None:
+async def act(
+    page, snap: dict, action: dict, text: str | None = None, *, answer: bool = False,
+) -> bool | None:
     if action not in snap["actions"]:
         raise StalePage("Page changed since this decision. Observe again.")
     if action["kind"] != "wait":
@@ -444,7 +450,7 @@ async def act(page, snap: dict, action: dict, text: str | None = None) -> bool |
         element = await _element(snap, action)
         try:
             x, y = await _reach(page, snap, element, action)
-            await note_work(page, element)
+            await note_work(page, element, answer)
             before = await element.evaluate("""e => {
                 window.__jobpilotHarness.touched.add(e);
                 return {type:e.tagName==='INPUT' ? e.type : '',checked:e.checked};

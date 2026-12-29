@@ -1060,8 +1060,8 @@ async def test_account_submit_evidence_prevents_fallback(monkeypatch, tab, strat
     if failure == "during_click":
         act = agent.act
 
-        async def failing_act(page, snap, action, text=None):
-            await act(page, snap, action, text)
+        async def failing_act(page, snap, action, text=None, **how):
+            await act(page, snap, action, text, **how)
             if action["kind"] == "click":
                 raise RuntimeError("settling failed")
 

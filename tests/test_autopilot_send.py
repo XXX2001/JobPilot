@@ -289,12 +289,18 @@ async def test_the_form_behind_its_confirming_dialog_is_read_like_any_form(auto,
     assert "Left unticked: Follow Invented Robotics" not in request.reason or "Follow" not in reason
 
 
-async def test_a_box_with_a_link_that_a_page_drawn_again_ticks_again_is_not_sent(auto):
-    """Proven by a fourth review: sent ticked, and reported as left unticked."""
+# Named by its `aria-label` for the page reader, and by its label in the page.
+NAMED = ('<input type="checkbox" id="follow" checked aria-label="Subscribe to our newsletter">'
+         '<label for="follow">E-mail</label>')
+
+
+@pytest.mark.parametrize("box", [LINKED, NAMED])
+async def test_a_box_with_a_link_that_a_page_drawn_again_ticks_again_is_not_sent(auto, box):
+    """Proven by a fourth and a fifth review: sent ticked, and reported as left unticked."""
     boxes = await sent_with(auto, "follow")
     html = confirmed(AGAIN + "document.getElementById('follow').checked = true")
     assert FOLLOW in html
-    application, request = await auto.run(html.replace(FOLLOW, LINKED), NEXT)
+    application, request = await auto.run(html.replace(FOLLOW, box), NEXT)
     assert boxes == [] and auto.clicks == 0 and application.status != "applied"
     assert "Left unticked" not in request.reason
 

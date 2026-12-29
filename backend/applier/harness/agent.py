@@ -44,7 +44,15 @@ from .account_flow import (
     site_host,
 )
 from .decide import Decision, DecisionError, RequestTooLong, classify_page, decide, pick_slot
-from .execute import ChoiceRefused, InputInterrupted, StalePage, act, attach, kept_in_front
+from .execute import (
+    ChoiceRefused,
+    InputInterrupted,
+    StalePage,
+    act,
+    attach,
+    kept_in_front,
+    note_work,
+)
 from . import pace
 from .phone import (
     abroad,
@@ -527,6 +535,8 @@ class HarnessResult:
     outside_lists: list[str] = field(default_factory=list)
     step_words: list[str] = field(default_factory=list)  # what the pages say about sending
     unlisted: list[str] = field(default_factory=list)  # values that the page reader does not list
+    # What a step said beside the notice of its job site.
+    beside_notice: list[str] = field(default_factory=list)
     stored_files: list[str] = field(default_factory=list)  # of the lists that are settled
     # The country lists of phone widgets, as each was last seen: see PageRead.countries.
     countries: dict[str, tuple[str, bool]] = field(default_factory=dict)
@@ -1366,7 +1376,8 @@ class _Run:
     # The list of stored files as it stood when JobPilot pressed the upload button: its
     # choices, and the names of those that the site had chosen.
     listed_at_upload: set = field(default_factory=set)
-    chosen_at_upload: set = field(default_factory=set)
+    # Where a stored file was seen chosen out of sight: by name, the choices that showed it.
+    unlisted_at: dict = field(default_factory=dict)
     clicked_toggles: set = field(default_factory=set)
     unticked: set = field(default_factory=set)  # the offers that came ticked and were unticked
     accepted_links: dict = field(default_factory=dict)  # where the links of an accepted box led
@@ -1600,6 +1611,11 @@ class _Run:
             _append_once(self.result.outside_lists, name)
         for name in read.unlisted:
             _append_once(self.result.unlisted, name)
+        for frame, document, node, name in read.unlisted_files:
+            self.unlisted_at.setdefault(name, set()).add((frame, document, node))
+        # The notice of a job site is the last thing that a step says, on every step.
+        for piece in read.beside_notice or ():
+            _append_once(self.result.beside_notice, piece)
         # A widget sets its country when the number is typed: the last look at it counts.
         self.result.countries.update(read.countries)
         for name in read.pictures:
@@ -2450,6 +2466,9 @@ class _Run:
         self.allow_input(await chooser.element.owner_frame())
         if target["submits"]:
             raise HarnessBlocked("Attaching a file sends this form: attach it yourself")
+        # A file input that stands in the page; one that a script made for the press stands
+        # nowhere, and the press of its button counted already.
+        await note_work(self.page, chooser.element)
         await chooser.set_files(self.documents[kind] if kind else [], timeout=1000)
         if kind is None:
             raise HarnessBlocked("No document available for the file chooser")
@@ -2634,11 +2653,10 @@ class _Run:
                     document = snap["frames"][index]["page_key"][0]
                     self.listed_at_upload |= {
                         (self.page.main_frame, document, entry["node"]) for entry in listed}
-            self.chosen_at_upload |= {entry["name"] for entry in listed if entry["checked"]}
             self.chooser_document = kind
             try:
                 self.pressed_when = time.monotonic()
-                await act(self.page, snap, action)
+                await act(self.page, snap, action, answer=True)  # an upload is work on the form
                 for _ in range(20):  # The chooser opens a moment after the press.
                     if self.choosers:
                         break
@@ -2719,8 +2737,10 @@ class _Run:
             for name in sorted(names):
                 _append_once(self.result.stored_files, name)
             # The file that the site had chosen there was counted as a value nobody was
-            # shown, while the list stood so.
-            was = names & self.chosen_at_upload
+            # shown, while the list stood so: only where every choice that showed it so was
+            # one of that list. The same name chosen in another list stays what it was.
+            was = {name for name in names if self.unlisted_at.get(name)
+                   and self.unlisted_at[name] <= self.listed_at_upload}
             self.result.unlisted[:] = [n for n in self.result.unlisted if n not in was]
             own = frame, state["page_key"][0], chosen[0]["node"]
             if own not in self.read_back:
@@ -4127,7 +4147,10 @@ class _Run:
                             self.page.context.on("request", heard)
                         try:
                             self.pressed_when = time.monotonic()
-                            await act(self.page, snap, action)
+                            # A press that answers or uploads is work on the form.
+                            await act(self.page, snap, action, answer=bool(
+                                chosen or _answers(action)
+                                or _UPLOAD.search(action["full_label"])))
                             await self.drain_choosers()
                             if unfold:
                                 await asyncio.sleep(_UNFOLD_WAIT_S)

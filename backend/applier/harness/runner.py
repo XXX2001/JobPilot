@@ -79,12 +79,12 @@ from .trace import StepTrace
 from .writing import TEXT_CHARS, clip, writing_prompt
 from .unattended import (
     accepted_by_sending,
-    after_notice,
     contradicts,
     kept_by_the_site,
     names_outside_lists,
     notice_only,
     only_sends,
+    own_page,
     read_page,
     same_value,
     site_notice,
@@ -546,7 +546,7 @@ async def _left_to_owner(
         reasons.append("a part of the page could not be read")
     result.page_signature = read.signature
     # A box that was left or made empty is read once more, in the page: it can tick it again.
-    if again := ticked_again(result.left_unticked, read.ticked):
+    if again := ticked_again(result.left_unticked, [*read.ticked, *read.ticked_also]):
         for words in again:
             result.left_unticked.remove(words)
         reasons.append("the page ticked this again: " + ", ".join(again)[:300])
@@ -580,11 +580,15 @@ async def _left_to_owner(
     # The job site's own notice of what it keeps, word for word: under both permissions of
     # the owner it is accepted, and shown to him as such.
     # Only on a page of that site itself, not on an employer's form that is reached from it.
-    noticed = bool(site and site_of(page.url) == site and state.site_profile
+    noticed = bool(site and own_page(page.url) == site and state.site_profile
                    and state.accept_terms)
     notice = list(dict.fromkeys(line for line in kept if noticed and site_notice(line, site)))
-    # It is accepted as the last thing that the form says: what follows continues it.
-    more = after_notice(read.said, site) if notice else []
+    # It is accepted as the last thing that the form says, on this step and on each one
+    # before it: what follows it or is drawn beside it continues it.
+    shown = read.beside_notice
+    more = list(dict.fromkeys([*result.beside_notice, *(
+        shown if shown is not None else ["the notice of the site, which is not shown as a text"]
+    )])) if notice else []
     result.kept_by_site = [] if more else notice
     if kept := [line for line in kept if line not in result.kept_by_site]:
         reasons.append("the site sends a document or profile it holds: " + "; ".join(kept)[:300])

@@ -6,12 +6,21 @@ from __future__ import annotations
 
 import pytest
 
-from backend.applier.harness import execute
+from backend.applier.harness import agent, execute
 from backend.applier.harness import unattended as u
 from backend.applier.harness.snapshot import observe
 from tests.test_harness_facts import browser, page  # noqa: F401
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
+
+
+@pytest.fixture(autouse=True)
+def on_a_site_that_was_read_live(monkeypatch):
+    """These pages stand for the own form of a job site whose dialog was read live."""
+    monkeypatch.setattr(u, "dialog_form", lambda url: True)
+
+
+DIALOG_FORM = u.dialog_form  # as it is, before the fixture above
 
 BEHIND = (
     "<header><p>Reactivate Premium: 50% Off</p></header>"
@@ -56,7 +65,11 @@ async def test_a_field_of_the_dialogs_form_that_stands_behind_it_is_read(page): 
     hidden = '<input type="hidden" form="f" name="newsletter_optin" value="yes">'
     await page.set_content(with_dialog(behind=BEHIND + hidden))
     assert (await u.read_page(page)).unlisted == ["newsletter_optin"]
+    # Without it a script may still send it: it says yes behind the dialog.
     await page.set_content(with_dialog(behind=BEHIND + hidden.replace(' form="f"', "")))
+    assert (await u.read_page(page)).unlisted == ["newsletter_optin (hidden behind the dialog)"]
+    await page.set_content(with_dialog(
+        behind=BEHIND + '<input type="hidden" name="lang" value="en">'))
     assert (await u.read_page(page)).unlisted == []
 
 
@@ -170,6 +183,15 @@ def test_what_the_site_says_it_keeps_holds_the_form(line):
     ("Recevoir les informations sur l'offre d'emploi par e-mail", False),
     ("Send me job alerts", True), ("Recevoir des alertes emploi", True),
     ("Send me job alerts and news about this job", False),
+    # Proven by a fifth review: news from the employer may be the answer to the application.
+    ("Send me news from the employer by e-mail", False),
+    ("Follow up with me by e-mail with news from the company", False),
+    ("Recevoir les offres de l'entreprise par e-mail", False),
+    ("Keep me updated with news from the employer", False),
+    ("Notify me by email with news from the company", False),
+    ("Neuigkeiten von Example erhalten", False), ("Send me company updates", False),
+    ("Recevoir les offres d'emploi par e-mail", True),
+    ("Subscribe to the newsletter of Example", True),
 ])
 def test_only_a_box_that_adds_something_is_unticked(label, unticks):
     box = {"kind": "click", "role": "checkbox", "checked": "true", "group_size": 1,
@@ -635,6 +657,10 @@ async def test_a_list_behind_the_dialog_does_not_pay_for_a_name_in_the_dialog(pa
     "Ihr Profil wird an Partner weitergegeben.",
     "Your responses are shared with third parties.",
     "Your name, photo and mobile number are passed on to partner agencies.",
+    # Proven by a fifth review: without "your".
+    "The information you provide will be shared with our partner companies and agencies.",
+    "All personal data collected here is transferred to our partner companies.",
+    "Les informations que vous fournissez sont transmises à nos partenaires.",
 ])
 def test_a_line_about_what_is_the_applicants_counts_behind_the_dialog(line):
     assert u.about_applying([line]) == [line]
@@ -693,23 +719,65 @@ async def test_a_box_that_is_ticked_behind_the_dialog_is_a_value_nobody_was_show
     assert read.unlisted == [f"{label} (ticked behind the dialog)"]
 
 
-SHOWN_NOTICE = (
-    "Review your application\nApplication powered by LinkedIn. Your answers and resume will be "
-    "saved to simplify future applications and personalize your experience.  about how "
-    "LinkedIn uses your data in AI-Assisted features that connect hirers and job seekers. "
+NOTICE_SHOWN = (
+    "<p>Application powered by LinkedIn. Your answers and resume will be saved to simplify "
+    "future applications and personalize your experience. <a href='/help/'>Learn more</a> about "
+    "how LinkedIn uses your data in AI-Assisted features that connect hirers and job seekers. "
+    "<a href='/legal/'>Notice of Employment Rights</a></p>"
 )
+MORE = "Hiring teams of all LinkedIn customers can view them for five years."
 
 
-def test_nothing_but_the_notice_follows_the_notice_of_the_site():
-    """Without its links, as the page shows it in so many words."""
-    assert u.after_notice([SHOWN_NOTICE], "linkedin") == []
-    assert u.after_notice(["Step 4", SHOWN_NOTICE + "\n\n"], "linkedin") == []
-    more = "Hiring teams of all LinkedIn customers can view them for five years."
-    assert u.after_notice([SHOWN_NOTICE + "\n" + more], "linkedin") == [more.lower().rstrip(".")]
-    assert u.after_notice([SHOWN_NOTICE + " " + more], "linkedin") == [more.lower().rstrip(".")]
-    # Not shown as a text, and on another site.
-    assert u.after_notice(["Review your application"], "linkedin")
-    assert u.after_notice([SHOWN_NOTICE], "indeed")
+def reviewed(after="", before="", style=""):
+    """The last step of a job site's form, with its notice at the end."""
+    return with_dialog(
+        f"<style>{style}</style><h3>Review your application</h3><p>Email address</p>{before}"
+        f"<input type='checkbox' id='follow'><label for='follow'>Follow Example</label>"
+        f"<div id='notice'>{NOTICE_SHOWN}</div>{after}"
+        "<footer><button>Back</button><button>Submit application</button></footer>")
+
+
+@pytest.fixture
+def on_linkedin(monkeypatch):
+    monkeypatch.setattr(u, "own_page", lambda url: "linkedin")
+
+
+@pytest.mark.parametrize("html, beside", [
+    (reviewed(), []),
+    # A sentence after it, in a block of its own or in the block of the notice.
+    (reviewed(after=f"<p>{MORE}</p>"), [MORE]),
+    (reviewed().replace("Rights</a></p>", f"Rights</a> {MORE}</p>"), [MORE]),
+    # As the name of a link, as a label of no field, and drawn by a style sheet.
+    (reviewed(after=f"<p><a href='/x'>{MORE}</a></p>"), [MORE]),
+    (reviewed(after=f"<label>{MORE}</label>"), [MORE]),
+    (reviewed(style=f"#notice::after {{ content: '{MORE}' }}"), [MORE]),
+    # Before it in the code, and drawn under it.
+    (reviewed(before=f"<p id='late'>{MORE}</p>",
+              style="form, dialog { display: flex; flex-direction: column } #late { order: 9 }"
+                    " #notice { order: 8 } footer { order: 10 }"), [MORE]),
+    # The label of a field is its name; a part of the notice once more is beside the notice.
+    (reviewed(after="<label>City <input></label>"), []),
+    (reviewed(after="<p>Notice of Employment Rights</p>"), ["Notice of Employment Rights"]),
+])
+async def test_nothing_but_the_notice_stands_beside_the_notice_of_the_site(
+    page, on_linkedin, html, beside  # noqa: F811
+):
+    await page.set_content(html)
+    assert (await u.read_page(page)).beside_notice == beside
+
+
+async def test_what_a_frame_says_beside_the_notice_counts(page, on_linkedin):  # noqa: F811
+    await page.set_content(reviewed(after=f'<iframe srcdoc="<p>{MORE}</p>"></iframe>'))
+    await page.frames[-1].wait_for_load_state()
+    assert (await u.read_page(page)).beside_notice == [MORE]
+
+
+async def test_a_notice_that_is_not_shown_or_of_another_site_is_none(page, monkeypatch):  # noqa: F811
+    await page.set_content(reviewed())
+    assert (await u.read_page(page)).beside_notice is None  # no page of that job site
+    monkeypatch.setattr(u, "own_page", lambda url: "linkedin")
+    await page.set_content(reviewed().replace(NOTICE_SHOWN, "<p>Thank you.</p>"))
+    assert (await u.read_page(page)).beside_notice is None
 
 
 def test_a_count_under_a_line_that_gives_it_to_the_applicant_is_what_he_gets():
@@ -717,7 +785,13 @@ def test_a_count_under_a_line_that_gives_it_to_the_applicant_is_what_he_gets():
     assert u.accepted_by_sending(given) == ["every week you get by e-mail: 5 alerts"]
     assert u.conditions(given) == ["Every week you get by e-mail\n5 alerts"]
     assert u.accepted_by_sending(["Vous recevez chaque semaine\n3 alertes"])
+    # Proven by a fifth review: two lines above it, and how it comes.
+    assert u.accepted_by_sending(["On Mondays by e-mail\n5 alerts"])
+    assert u.accepted_by_sending(["Every week you get\nBy post\n5 alerts"])
+    kept = u.conditions(["Good luck.\nEvery week you get\nBy post\n5 alerts"])
+    assert kept == ["Every week you get\nBy post\n5 alerts"] and u.accepted_by_sending(kept)
     for counter in ("Apply to Example\n1 notification", "1/4 pages\n1 notification",
+                    "Apply to Example\n1/4 pages\n1 notification",
                     "Your job application progress is at 33 percent.\n1 notification"):
         assert not u.accepted_by_sending([counter]) and not u.conditions([counter])
 
@@ -732,3 +806,143 @@ async def test_a_sign_up_in_a_modal_dialog_is_asked_for_what_stands_behind_it(
         behind="<p>By creating an account you agree to receive marketing e-mails.</p>",
         opened=opened))
     assert bool(await u.account_asks_more(page)) is asks
+
+
+# ── Proven by a fifth review ─────────────────────────────────────────────────
+
+def test_only_the_own_form_of_a_job_site_that_was_read_live_is_a_dialog_form():
+    assert DIALOG_FORM("https://www.linkedin.com/jobs/view/1/")
+    assert u.own_page("https://fr.linkedin.com/jobs/view/1/") == "linkedin"
+    for url in ("https://jobs.example.com/apply", "https://fr.indeed.com/viewjob?jk=1",
+                "https://linkedin.example.com/apply", "https://notlinkedin.com/apply",
+                "http://www.linkedin.com/jobs/view/1/", "about:blank"):
+        assert not DIALOG_FORM(url)
+
+
+async def test_on_every_other_site_a_page_with_a_modal_dialog_is_read_whole(
+    page, monkeypatch  # noqa: F811
+):
+    hidden = '<input type="hidden" name="marketing_consent" value="yes">'
+    await page.set_content(with_dialog(behind=BEHIND + hidden + "<p>You join our talent pool.</p>"))
+    assert "talent pool" not in await words(page)
+    monkeypatch.setattr(u, "dialog_form", DIALOG_FORM)
+    read = await u.read_page(page)
+    assert "talent pool" in "\n".join(read.words) and "Premium" in "\n".join(read.words)
+    assert read.unlisted == ["marketing_consent"] and not read.behind
+
+
+async def test_a_press_that_answers_or_uploads_outside_the_dialog_makes_the_page_the_form(
+    page  # noqa: F811
+):
+    await page.set_content("<button id='yes'>Yes</button>"
+                           + with_dialog(inside=FORM + "<button id='in'>Yes</button>"))
+    await execute.note_work(page, await page.query_selector("#yes"))
+    await execute.note_work(page, await page.query_selector("#in"), True)
+    assert not execute.worked_outside(page)
+    await execute.note_work(page, await page.query_selector("#yes"), True)
+    assert execute.worked_outside(page)
+
+
+SUBSCRIBES = "We subscribe you to the newsletter and marketing e-mails."
+
+
+@pytest.mark.parametrize("block, kept", [
+    (f"<h4>When you apply</h4><ul><li>{SUBSCRIBES}</li></ul>", True),
+    (f"<p>When you apply:</p><ul><li>We keep you posted.</li><li>We wish you luck.</li>"
+     f"<li>{SUBSCRIBES}</li></ul>", True),
+    (f"<h4>Your profile</h4><p>Good to know.</p><p>{SUBSCRIBES}</p>", True),
+    (f"<table><tr><th>By applying</th><td>{SUBSCRIBES}</td></tr></table>", True),
+    # A heading below it in rank does not end its block; one of its rank does.
+    (f"<h3>When you apply</h3><h4>News</h4><p>{SUBSCRIBES}</p>", True),
+    (f"<h4>When you apply</h4><p>Good luck.</p><h4>Our news</h4><p>{SUBSCRIBES}</p>", False),
+    (f"<h4>When you apply</h4><p>Good luck.</p><h2>Our news</h2><p>{SUBSCRIBES}</p>", False),
+    (f"<h4>Our news</h4><p>{SUBSCRIBES}</p><p>Good luck when you apply.</p>", False),
+])
+async def test_what_stands_under_a_heading_about_applying_is_judged_with_it(
+    page, block, kept  # noqa: F811
+):
+    await page.set_content(with_dialog(behind=f"{BEHIND}<main>{block}</main><h2>Jobs</h2>"
+                                              "<p>Engineer</p>"))
+    read = await u.read_page(page)
+    assert (SUBSCRIBES in read.beyond) is kept
+    assert bool(u.accepted_by_sending(read.beyond)) is kept
+    assert "Engineer" not in read.beyond and "\ue004" not in "\n".join(read.beyond)
+
+
+def test_the_buttons_of_a_sites_own_page_bear_no_mark():
+    assert u.about_applying(["Tailor my resume\nMy jobs\nMy Network\nShow my profile"]) == []
+
+
+CHOSEN_IN_A_LIST = "Share my profile with all employers and partners"
+
+
+@pytest.mark.parametrize("control", [
+    f"<div role='listbox' aria-label='Who sees me'><div role='option' aria-selected='true'>"
+    f"{CHOSEN_IN_A_LIST}</div><div role='option'>Nobody</div></div>",
+    f"<div role='menu'><div role='menuitemradio' aria-checked='true'>{CHOSEN_IN_A_LIST}</div>"
+    "</div>",
+])
+async def test_an_entry_of_a_list_that_is_chosen_behind_the_dialog_is_judged(
+    page, control  # noqa: F811
+):
+    await page.set_content(with_dialog(behind=f"<footer>{control}</footer>"))
+    read = await u.read_page(page)
+    assert any(CHOSEN_IN_A_LIST in line for line in read.chosen_behind)
+    assert u.accepted_by_sending(read.beyond)
+
+
+async def test_a_frame_behind_the_dialog_is_read_as_the_page_behind_it_is(page):  # noqa: F811
+    inner = (
+        "<fieldset><legend>Who sees me</legend><label><input type=radio name=v checked> "
+        f"{CHOSEN_IN_A_LIST}</label></fieldset><label><input type=checkbox checked> Call me"
+        "</label><input type=hidden name=marketing_consent value=yes>"
+        f"<h4>When you apply</h4><p>{SUBSCRIBES}</p><p><a href=/x>Premium</a></p>")
+    await page.set_content(with_dialog(behind=f'{BEHIND}<iframe srcdoc="{inner}"></iframe>'))
+    await page.frames[-1].wait_for_load_state()
+    read = await u.read_page(page)
+    assert f"Who sees me: {CHOSEN_IN_A_LIST}" in read.beyond and SUBSCRIBES in read.beyond
+    assert read.unlisted == ["Call me (ticked behind the dialog)",
+                             "marketing_consent (hidden behind the dialog)"]
+    assert "Who sees me" not in "\n".join(read.words)
+
+
+async def test_a_box_that_is_ticked_is_read_by_every_name_it_has(page):  # noqa: F811
+    """The page reader names a box by its `aria-label`, the page by its label."""
+    await page.set_content("<input type='checkbox' id='f' checked aria-label='Subscribe to our "
+                           "newsletter'><label for='f'>E-mail</label>")
+    read = await u.read_page(page)
+    assert read.ticked == ["E-mail"]
+    assert not u.ticked_again(["Subscribe to our newsletter"], read.ticked)
+    assert u.ticked_again(["Subscribe to our newsletter"], [*read.ticked, *read.ticked_also])
+
+
+@pytest.mark.parametrize("other", [
+    # The letter that is set, and one other file to change it for, in a box of their own.
+    "<section><h4>Cover letter</h4><p>CV_2024.pdf</p><h4>Change it</h4>"
+    + cards(["CV_2024.pdf"], "letter") + "</section>",
+    # A caption in the card of another file.
+    '<div class="card"><p>Cover letter</p><p>CV_2024.pdf</p><span>CV_2023.pdf</span>'
+    '<input type="radio" name="letter" aria-label="CV_2023.pdf"></div>',
+])
+async def test_a_box_that_names_a_file_twice_or_two_files_is_no_entry_of_a_list(
+    page, other  # noqa: F811
+):
+    await page.set_content(with_dialog(
+        inside=f"<fieldset>{cards(['CV_2024.pdf', 'my_cv.pdf'], 'cv', 'my_cv.pdf')}</fieldset>"
+               f"{other}" + FORM))
+    read = await u.read_page(page)
+    assert "cv_2024.pdf" in u.names_outside_lists(read.words, read.listed)
+
+
+async def test_a_stored_file_chosen_out_of_sight_is_known_by_its_choice(page):  # noqa: F811
+    await page.set_content(
+        "<div style='position:absolute;left:-9999px'>"
+        + cards(["CV_Old.pdf", "CV_2023.pdf"], "letter", "CV_Old.pdf") + "</div>" + FORM)
+    await observe(page)
+    read = await u.read_page(page)
+    assert read.unlisted == ["CV_Old.pdf"]
+    [(frame, document, node, name)] = read.unlisted_files
+    files = await page.evaluate(agent._STORED_FILES)
+    assert (frame, name) == (page.main_frame, "CV_Old.pdf")
+    assert node == next(entry["node"] for entry in files if entry["checked"])
+    assert document == await page.evaluate("performance.timeOrigin")

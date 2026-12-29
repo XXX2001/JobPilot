@@ -742,6 +742,15 @@ async def test_the_notice_of_the_site_needs_its_permission_still_at_the_click(
     assert ("Submit application" in site.pressed) is quiet, request.reason
 
 
+BOTH = {"site_profile": True, "accept_terms": True}
+MORE = "Hiring teams of all LinkedIn customers can view them for five years."
+NOTICE_P = (
+    "<p>Application powered by LinkedIn. Your answers and resume will be saved to simplify "
+    "future applications and personalize your experience. <a href='/help/'>Learn more</a> about "
+    "how LinkedIn uses your data in AI-Assisted features that connect hirers and job seekers. "
+    "<a href='/legal/'>Notice of Employment Rights</a></p>")
+
+
 @pytest.mark.parametrize("change, options", [
     # Without the permission for required notices.
     (None, {"site_profile": True, "accept_terms": False}),
@@ -754,6 +763,17 @@ async def test_the_notice_of_the_site_needs_its_permission_still_at_the_click(
     # Proven by a fourth review: a sentence more in a paragraph of its own, after the notice.
     (("EXTRA = ''", "EXTRA = '<p>Hiring teams of all LinkedIn customers can view them for five "
       "years.</p>'"), {"site_profile": True, "accept_terms": True}),
+    # Proven by a fifth review: as the name of a link, as a label of no field, drawn by a
+    # style sheet, in a frame, and before the notice in the code but drawn under it.
+    (("EXTRA = ''", f"EXTRA = '<p><a href=\"/x\">{MORE}</a></p>'"), BOTH),
+    (("EXTRA = ''", f"EXTRA = '<label>{MORE}</label>'"), BOTH),
+    ((".hide{", f"#steps form::after{{content:\"{MORE}\"}} .hide{{"), BOTH),
+    (("EXTRA = ''", f"EXTRA = '<iframe srcdoc=\"<p>{MORE}</p>\"></iframe>'"), BOTH),
+    (('<div id="steps"><form>', '<div id="steps"><form style="display:flex;flex-direction:'
+      f'column-reverse"><p>{MORE}</p>'), BOTH),
+    # On an earlier step, after the same notice there.
+    (('<input id="phone" type="text" required>`',
+      f'<input id="phone" type="text" required>{NOTICE_P}<p>{MORE}</p>`'), BOTH),
 ])
 async def test_the_notice_of_the_site_holds_the_form_unless_it_is_allowed_as_it_stands(
     site, change, options
@@ -764,6 +784,15 @@ async def test_the_notice_of_the_site_holds_the_form_unless_it_is_allowed_as_it_
     assert "application powered by" in request.reason.lower() or (
         "your answers and resume will be" in request.reason.lower())
     assert "Notice of the site, accepted" not in request.reason
+
+
+async def test_the_notice_on_an_earlier_step_as_well_is_still_the_notice(site):
+    site.pages["www.linkedin.com"] = modal(
+        ('<input id="phone" type="text" required>`',
+         f'<input id="phone" type="text" required>{NOTICE_P}`'))
+    request, application = await site.run(LINKEDIN, Exact, **BOTH)
+    assert site.pressed[-2] == "Submit application", request.reason
+    assert application.status in {"applied", "needs_verification"}
 
 
 @pytest.mark.parametrize("change, reason", [
@@ -829,6 +858,45 @@ async def test_the_notice_of_the_site_holds_the_form_unless_it_is_allowed_as_it_
       "checked style=\"position:absolute;left:-9999px\">'"), "CV_2024.pdf"),
     # The site drops the upload, and a stored file of the same name stays the chosen one.
     (("IGNORES = false", "IGNORES = true"), "CV_Old_Example.pdf"),
+    # Proven by a fifth review. Behind the dialog: a hidden field that says yes ...
+    (("<footer>", "<footer><form id='store' action='/apply'><input type='hidden' name='job_id' "
+      "value='1'><input type='hidden' name='marketing_consent' value='yes'></form>"),
+     "marketing_consent (hidden behind the dialog)"),
+    # ... what is chosen in a frame, in a list and in a menu ...
+    (("<footer>", "<footer><iframe srcdoc=\"<fieldset><legend>Who can see my profile</legend>"
+      "<label><input type=radio name=v checked> Share my profile with all employers and "
+      "partners</label></fieldset>\"></iframe>"), "employers and partners"),
+    (("<footer>", "<footer><div role='listbox'><div role='option' aria-selected='true'>Share "
+      "my profile with all employers and partners</div><div role='option'>Nobody</div></div>"),
+     "employers and partners"),
+    (("<footer>", "<footer><div role='menuitemradio' aria-checked='true'>Share my CV with all "
+      "employers and partners</div>"), "employers and partners"),
+    # ... what stands under a heading about applying or about what is the applicant's ...
+    (("<footer>", "<footer><h4>When you apply</h4><ul><li>We subscribe you to the newsletter "
+      "and marketing e-mails.</li></ul>"), "newsletter"),
+    (("<footer>", "<footer><p>When you apply:</p><ul><li>We keep you posted.</li><li>We wish "
+      "you luck.</li><li>We subscribe you to the newsletter and marketing e-mails.</li></ul>"),
+     "newsletter"),
+    (("<footer>", "<footer><h4>Your profile</h4><p>Shared with all recruiters and partner "
+      "companies</p>"), "partner companies"),
+    # ... and what is the applicant's without "your".
+    (("<footer>", "<footer><p>The information you provide will be shared with our partner "
+      "companies and recruitment agencies.</p>"), "partner companies"),
+    (("<footer>", "<footer><p>All personal data collected here is transferred to our partner "
+      "companies.</p>"), "partner companies"),
+    # A box that holds the name of a file twice is no entry of a list.
+    (('<button type="button" id="up">', "<section><h4>Cover letter</h4><p>CV_2024.pdf</p>"
+      "<h4>Change it</h4>${card('CV_2024.pdf', '3/16/2026', false).replaceAll("
+      "'name=\"resume\"', 'name=\"letter\"')}</section>" '<button type="button" id="up">'),
+     "CV_2024.pdf"),
+    # The file that the list of the CV had chosen is chosen in another list, out of sight.
+    (("<h3>Contact info</h3>", '<div style="position:absolute;left:-9999px"><input type="radio"'
+      ' name="letter" aria-label="CV_Old_Example.pdf" checked><input type="radio" name="letter"'
+      ' aria-label="CV_2024.pdf"></div><h3>Contact info</h3>'), "CV_Old_Example.pdf"),
+    # A count two lines under what gives it, and under how it comes.
+    (("STEP3 = ''", "STEP3 = '<p>Every week you get</p><p>By post</p><p>5 alerts</p>'"),
+     "5 alerts"),
+    (("STEP3 = ''", "STEP3 = '<p>On Mondays by e-mail</p><p>5 alerts</p>'"), "5 alerts"),
 ])
 async def test_a_form_in_a_modal_dialog_is_held_over_what_stands_in_it(site, change, reason):
     site.pages["www.linkedin.com"] = modal(QUIET, change)
@@ -881,8 +949,8 @@ async def test_a_condition_behind_the_dialog_is_kept_when_a_later_step_takes_it_
 
 async def test_the_notice_of_a_job_site_does_not_pass_on_another_site(site, monkeypatch):
     """An employer's form that is reached from the job site is not the site's own form."""
-    known = runner.site_of
-    monkeypatch.setattr(runner, "site_of", lambda url: (
+    known = runner.own_page
+    monkeypatch.setattr(runner, "own_page", lambda url: (
         "" if urlsplit(url).path.endswith("/apply/") else known(url)))
     site.pages["www.linkedin.com"] = modal()
     request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)

@@ -148,6 +148,32 @@ _UPLOAD_BUTTON = re.compile(
     r"déposer|parcourir|hochladen|anhängen|hinzufügen)\b.{0,30}$", re.I)
 # The name of a stored file, as a list of files to choose from shows it.
 _FILE_NAME = re.compile(r".{1,120}\.(?:pdf|docx?|rtf|odt)", re.I)
+# The choices of a page that are named by a file, each with its number for the page reader.
+_STORED_FILES = r"""() => { const c = window.__jobpilotHarness; if (!c) return [];
+    const number = e => { if (!c.ids.has(e)) c.ids.set(e, c.next++);
+        const n = c.ids.get(e); c.nodes.set(n, e); return n; };
+    const name = e => (e.getAttribute('aria-label') ||
+        [...(e.labels || [])].map(l => l.innerText).join(' ') || '').replace(/\s+/g, ' ').trim();
+    return [...document.querySelectorAll(
+        'input[type=radio],input[type=checkbox],[role=radio],[role=checkbox]')]
+        .filter(e => /^.{1,120}\.(?:pdf|docx?|rtf|odt)$/i.test(name(e)))
+        .map(e => ({node: number(e), name: name(e),
+            checked: e.checked === true || e.getAttribute('aria-checked') === 'true'})); }"""
+# The one button of a frame that uploads a document, brought into view: the page reader lists
+# only what is on screen, and such a button may stand under the visible part of a scrolling box.
+_REVEAL_UPLOAD = r"""([verb, word, other]) => {
+    const [v, w, o] = [verb, word, other].map(s => new RegExp(s, 'i'));
+    const label = e => (e.getAttribute('aria-label') || e.innerText || '')
+        .replace(/\s+/g, ' ').trim();
+    const found = [...document.querySelectorAll('button,[role=button]')].filter(e =>
+        e.offsetWidth && e.offsetHeight && !e.disabled && e.getAttribute('aria-disabled') !== 'true'
+        && v.test(label(e)) && w.test(label(e)) && !o.test(label(e)));
+    if (found.length !== 1) return false;
+    const r = found[0].getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const top = document.elementFromPoint(x, y);
+    if (top && (top === found[0] || found[0].contains(top))) return false;  // already in sight
+    found[0].scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'});
+    return true; }"""
 #: How long the page gets to show a file that went in through its upload button.
 _UPLOAD_SHOWN_S = 8.0
 # What JobPilot may write a letter for: an upload whose words are one of these phrases and,
@@ -1313,6 +1339,7 @@ class _Run:
     choosers: list = field(default_factory=list)
     #: Upload buttons that JobPilot pressed itself, and the names of the files that went in.
     pressed_uploads: set = field(default_factory=set)
+    revealed_uploads: set = field(default_factory=set)
     #: Addresses of "Apply" links that were opened instead of pressed.
     followed: set = field(default_factory=set)
     own_files: set = field(default_factory=set)
@@ -1432,7 +1459,7 @@ class _Run:
                 self.excluded.add(identity)
                 self.skipped_clicks.add(identity)
         self.keep_redrawn(snap)
-        self.keep_own_files(snap)
+        await self.keep_own_files(snap)
         # A text field is listed twice: to type in, and to open.
         texts = {_identity(snap, a) for a in snap['actions'] if a['kind'] == 'fill'}
         for action in snap['actions']:
@@ -2497,6 +2524,18 @@ class _Run:
                 and _UPLOAD_BUTTON.search(a["full_label"]) and words.search(a["full_label"])
                 and not other.search(a["full_label"])
             ]
+            if not buttons and kind not in self.revealed_uploads:
+                # Looked for once in the page itself; the next look lists it, if it is there.
+                self.revealed_uploads.add(kind)
+                for index, frame in enumerate(snap["_frame_refs"]):
+                    if snap["frames"][index] is None:
+                        continue
+                    try:
+                        wanted = [_UPLOAD_BUTTON.pattern, words.pattern, other.pattern]
+                        if await frame.evaluate(_REVEAL_UPLOAD, wanted):
+                            return True
+                    except PlaywrightError:
+                        continue
             if len(buttons) != 1 or _identity(snap, buttons[0]) in self.pressed_uploads:
                 continue
             action = buttons[0]
@@ -2537,38 +2576,48 @@ class _Run:
             return True
         return False
 
-    def keep_own_files(self, snap):
+    async def keep_own_files(self, snap):
         """A list of stored files is settled once the file JobPilot uploaded is the chosen one.
 
         The other files of the list are the site's, not a question for the form model, and the
         chosen one is no value "filled by the site". With another file chosen, or two, nothing
-        is claimed and the list stays as any choice that the site made.
+        is claimed and the list stays as any choice that the site made. The list is read in the
+        page: it may stand in a scrolling box, with the chosen file out of sight.
         """
         if not self.own_files:
             return
-        files = [a for a in snap["actions"] if a.get("node") is not None
-                 and a.get("role") in _CHOICE_ROLES and any(
-                     _FILE_NAME.fullmatch(label.strip()) for label in _click_labels(a))]
-        chosen = [a for a in files if a.get("checked") == "true"]
-        if len(chosen) != 1 or not self.own_files & {
-                label.strip() for label in _click_labels(chosen[0])}:
-            return
-        names = {label.strip() for a in files for label in _click_labels(a)}
-        for action in snap["actions"]:
-            if action.get("node") is None or action["kind"] != "click":
+        for index, frame in enumerate(snap["_frame_refs"]):
+            state = snap["frames"][index]
+            if state is None:
                 continue
-            identity = _identity(snap, action)
-            if action in files:
+            try:
+                files = await frame.evaluate(_STORED_FILES)
+            except PlaywrightError:
+                continue  # It is loading another page; the freshness checks see that.
+            chosen = [entry for entry in files if entry["checked"]]
+            if len(chosen) != 1 or chosen[0]["name"] not in self.own_files:
+                continue
+            names = {entry["name"] for entry in files}
+            listed = set()
+            for entry in files:
+                identity = frame, state["page_key"][0], entry["node"]
+                listed.add(identity)
                 self.excluded.add(identity)
                 self.skipped_clicks.add(identity)
                 self.site_values.pop(identity, None)
-            elif any(name in action.get("full_label", "") for name in names):
-                self.skipped_clicks.add(identity)  # The card of a file, or its download link.
-        own = _identity(snap, chosen[0])
-        if own not in self.read_back:
-            value = next(label.strip() for label in _click_labels(chosen[0])
-                         if label.strip() in self.own_files)
-            self.read_back[own] = "choice", value, _name(chosen[0])
+            for action in snap["actions"]:
+                if action.get("node") is None or action["kind"] != "click" or (
+                        action["frame"] != index):
+                    continue
+                identity = _identity(snap, action)
+                if identity not in listed and any(
+                        name in action.get("full_label", "") for name in names):
+                    self.skipped_clicks.add(identity)  # The card of a file, or its download link.
+            own = frame, state["page_key"][0], chosen[0]["node"]
+            if own not in self.read_back:
+                self.read_back[own] = "choice", chosen[0]["name"], chosen[0]["name"]
+            self.result.site_filled = list(dict.fromkeys(
+                value for value, _ in self.site_values.values()))
 
     def charge(self, seconds):
         """Count the useful part of a model call; a provider that failed costs no work time."""
@@ -3633,7 +3682,11 @@ class _Run:
                     if await self.upload_documents(snap):
                         snap = await self.observation()
                         stale = unchanged = 0
-                if self.chain and self.account is None and await self.upload_by_button(snap):
+                # Two documents, and a pass may only bring a hidden button into view.
+                for _ in range(4):
+                    if not (self.chain and self.account is None
+                            and await self.upload_by_button(snap)):
+                        break
                     snap = await self.observation()
                     stale = unchanged = 0
                 offered, image = self.offered(snap), None

@@ -154,3 +154,40 @@ async def test_a_file_input_is_used_and_the_button_is_left_alone(page, cv):  # n
     result = await run(page, [], documents={"cv": cv})
     assert result.uploads == ["cv"] and await page.evaluate("choosers") == 0
     assert await page.evaluate("document.getElementById('real').files[0].name") == cv.name
+
+
+async def test_an_upload_button_below_the_visible_part_of_its_box_is_brought_into_view(
+    page,  # noqa: F811
+    cv,
+):
+    """Seen live 2026-12-29: seven stored files filled a scrolling box and the button stood
+    under its visible part. The page reader lists what can be pressed where it stands, so the
+    button was not listed, the form model pressed "Next", and the CV of the job never went in.
+    """
+    html = step(letter=False).replace(
+        '<fieldset role="radiogroup">',
+        '<div id="box" style="overflow:auto"><fieldset role="radiogroup">',
+    ).replace(
+        "<label>Known<input></label>",
+        "</div><button type=\"button\" onclick=\"document.getElementById('box').innerHTML="
+        "'<label>Known<input></label>'\">Next</button>",
+    )
+    await page.set_content(html)
+    # The box ends just above the button: the stored files show, the button does not.
+    assert await page.evaluate("""() => { const b = document.getElementById('up'),
+        box = document.getElementById('box'), top = e => e.getBoundingClientRect().top;
+        box.style.height = (top(b) - top(box) - 4) + 'px';
+        return box.contains(b) && top(b) > box.getBoundingClientRect().bottom; }""")
+    result = await run(page, [("CLICK", "Next", "none")], documents={"cv": cv})
+    assert result.uploads == ["cv"] and await page.evaluate("got") == {"up": cv.name}
+
+
+async def test_a_list_of_stored_files_in_a_scrolling_box_is_read_whole(page, cv):  # noqa: F811
+    """The chosen file may stand out of sight: the list is read in the page, not on screen."""
+    html = step().replace(
+        '<fieldset role="radiogroup">',
+        '<div id="box" style="height:150px;overflow:auto"><fieldset role="radiogroup">',
+    ).replace("<h3>Cover letter</h3>", "</div><h3>Cover letter</h3>")
+    await page.set_content(html)
+    result = await run(page, [], documents={"cv": cv})
+    assert result.uploads == ["cv"] and result.site_filled == []

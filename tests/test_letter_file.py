@@ -4,6 +4,8 @@ Invented people only. Tectonic runs with what it has cached; without it those te
 """
 
 import re
+import shutil
+import subprocess
 from datetime import date
 from pathlib import Path
 
@@ -14,6 +16,9 @@ from backend.latex import letter_file
 from backend.latex.artifacts import cv_file_name, letter_file_name
 from backend.latex.compiler import LaTeXCompilationError, LaTeXCompiler
 from backend.latex.letter_file import (
+    _BREAK as BREAK,
+)
+from backend.latex.letter_file import (
     LETTER_CHARS,
     LetterError,
     letter_date,
@@ -21,6 +26,7 @@ from backend.latex.letter_file import (
     make_letter_file,
     signed,
     tex_text,
+    whole,
 )
 from tests.latex_offline import offline_tectonic
 from tests.pdfs import real_pdf
@@ -52,7 +58,7 @@ HOSTILE = (
 ALLOWED = {
     "documentclass", "usepackage", "pagestyle", "setlength", "parindent", "parskip",
     "baselineskip", "raggedright", "tracinglostchars", "begin", "end", "vspace", "hfill",
-    "textwidth", "textbf", "newline", "allowbreak", "textbackslash", "textasciicircum",
+    "textwidth", "textbf", "newline", "penalty", "textbackslash", "textasciicircum",
     "textasciitilde", "textquotedbl", "setmainfont",
 }  # fmt: skip
 
@@ -92,7 +98,7 @@ def test_each_special_character_is_shown_and_none_keeps_its_meaning():
     for raw in (HOSTILE, "\\" * 7, "{" * 5, "}" * 5, "%\n%", "\\\n\\"):
         left = re.sub(
             r"\\(?:[&%$#_{}]|textbackslash\{\}|textasciicircum\{\}|textasciitilde\{\}"
-            r"|textquotedbl\{\}|allowbreak\{\})",
+            r"|textquotedbl\{\}|penalty200\{\})",
             "",
             tex_text(raw),
         )
@@ -111,9 +117,17 @@ def test_spaces_and_marks_that_a_font_lacks_are_made_plain():
 def test_a_long_run_without_a_space_may_break_and_a_word_may_not():
     assert tex_text("anticonstitutionnellement") == "anticonstitutionnellement"
     run = tex_text("https://example.org/" + "a" * 60)
-    assert run.count(r"\allowbreak{}") == 7 and run.replace(r"\allowbreak{}", "").endswith("a" * 60)
+    assert run.count(BREAK) == 7 and run.replace(BREAK, "").endswith("a" * 60)
     # An escape is never cut in two.
-    assert r"\textbackslash{}" * 40 == tex_text("\\" * 40).replace(r"\allowbreak{}", "")
+    assert r"\textbackslash{}" * 40 == tex_text("\\" * 40).replace(BREAK, "")
+    # In the narrow box of the employer a shorter run may break, and no space holds a line.
+    assert tex_text("Bundesverwaltungsamt") == "Bundesverwaltungsamt"
+    assert tex_text("Bundesverwaltungsamt", narrow=True) == BREAK.join(
+        ("Bundesv", "erwaltu", "ngsamt")
+    )
+    assert tex_text("Exemple\u00a0Analyses", narrow=True) == "Exemple Analyses"
+    source = letter_source("Bonjour,", company="A" * 20, full_name="B" * 20, email="c" * 20)
+    assert source.count(BREAK) == 6
 
 
 @pytest.mark.parametrize("where", ["text", "full_name", "email", "phone", "city", "company"])
@@ -178,6 +192,22 @@ def test_the_letter_is_signed_once():
     text = "Je suis Ines Caradec.\n\nVoici ma lettre.\n\nCordialement,"
     assert signed(text, "Ines Caradec").endswith("Cordialement,\nInes Caradec")
     assert signed("Cordialement,", "") == "Cordialement,"
+    # A part of a word is not the name, and neither is a short word of any closing.
+    assert signed("Les Marines,\nCordialement,", "Ines Caradec").endswith("\nInes Caradec")
+    assert signed("Dans l'attente de votre réponse,", "Jo De Smet").endswith("\nJo De Smet")
+    assert signed("I can start in an instant.\nRegards,", "Li An").endswith("\nLi An")
+    assert signed("Regards,\nLi An", "Li An").count("Li An") == 1
+    assert signed("Cordialement,\nJo De Smet", "Jo De Smet").count("Smet") == 1
+
+
+@pytest.mark.parametrize("text, said", [
+    ("Madame,\n\nUne phrase entière.\n\nCordialement,\nInes Caradec", True),
+    ("Madame,\n\nUne phrase entière.\n\nCordialement", True),
+    ("Madame,\n\n" + "Une phrase qui finit. " * 6, True),
+    ("Madame,\n\n" + "Une phrase qui ne finit pas " * 6 + "et qui s'arrête au milieu d'un", False),
+])  # fmt: skip
+def test_a_text_that_was_cut_off_is_told_from_one_that_ends(text, said):
+    assert whole(text) is said
 
 
 @pytest.mark.parametrize("name, code, said", [
@@ -238,7 +268,7 @@ def two_pages() -> bytes:
 
 
 async def test_a_valid_page_lands_in_the_folder_read_only(folder, monkeypatch):
-    monkeypatch.setattr(letter_file, "wide_font", lambda: None)
+    monkeypatch.setattr(letter_file, "wide_fonts", list)
     compiler = Fake(real_pdf("letter"))
     made = await make_letter_file(LETTER, folder=folder, **OWNER, day=DAY, compiler=compiler)
     assert made.path == folder / "Lettre_de_motivation_Ines_Caradec.pdf"
@@ -250,7 +280,8 @@ async def test_a_valid_page_lands_in_the_folder_read_only(folder, monkeypatch):
 
 
 @pytest.mark.parametrize("content, reason", [
-    (LaTeXCompilationError("Tectonic exited 1"), "the letter did not compile"),
+    (LaTeXCompilationError("Tectonic exited 1:\nerror: halted"), "the letter did not compile"),
+    (LaTeXCompilationError("Tectonic not found. Run a script."), "Tectonic could not be run"),
     (b"%PDF-1.4 broken", "the letter is not a valid PDF"),
     (b"<html>not a pdf</html>", "the letter is not a valid PDF"),
     (two_pages(), "the letter needs 2 pages"),
@@ -261,8 +292,21 @@ async def test_no_file_and_a_reason(folder, content, reason):
     assert list(folder.iterdir()) == []
 
 
+@pytest.mark.parametrize("text, reason", [
+    ("Madame,\n\n" + "Une phrase entière. " * 130, r"too long for one page \(2,[0-9]{3} char"),
+    ("Madame,\n\n" + "Une phrase qui ne finit pas " * 6 + "et", "stops in the middle of a sent"),
+], ids=["too long", "cut off"])  # fmt: skip
+async def test_a_text_that_is_too_long_or_cut_off_is_no_letter_and_is_not_shortened(
+    folder, text, reason
+):
+    compiler = Fake(real_pdf())
+    with pytest.raises(LetterError, match=reason):
+        await make_letter_file(text, folder=folder, **OWNER, day=DAY, compiler=compiler)
+    assert list(folder.iterdir()) == [] and compiler.sources == []
+
+
 async def test_two_pages_are_tried_once_more_in_a_smaller_size(folder, monkeypatch):
-    monkeypatch.setattr(letter_file, "wide_font", lambda: None)
+    monkeypatch.setattr(letter_file, "wide_fonts", list)
     compiler = Fake(two_pages(), real_pdf("small"))
     made = await make_letter_file(LETTER, folder=folder, **OWNER, day=DAY, compiler=compiler)
     assert made.path.read_bytes() == real_pdf("small")
@@ -271,12 +315,15 @@ async def test_two_pages_are_tried_once_more_in_a_smaller_size(folder, monkeypat
 
 
 async def test_a_text_the_first_font_cannot_show_is_tried_in_the_wide_one(folder, monkeypatch):
-    font = ("/fonts/", "Wide", ".ttf", "*-Bold")
-    monkeypatch.setattr(letter_file, "wide_font", lambda: font)
-    compiler = Fake(LaTeXCompilationError("missing character"), real_pdf("wide"))
+    fonts = [("/fonts/", "Wide", ".ttf", "*-Bold"), ("/fonts/", "Wider", ".otf", "*Bold")]
+    monkeypatch.setattr(letter_file, "wide_fonts", lambda: fonts)
+    failed = LaTeXCompilationError("Tectonic exited 1:\nerror: halted")
+    compiler = Fake(failed, failed, real_pdf("wide"))
     await make_letter_file(LETTER, folder=folder, **OWNER, day=DAY, compiler=compiler)
     assert "fontspec" not in compiler.sources[0]
     assert r"\setmainfont{Wide}[Path=/fonts/,Extension=.ttf" in compiler.sources[1]
+    # Each font found is tried: the second may hold what the first lacks.
+    assert r"\setmainfont{Wider}[Path=/fonts/,Extension=.otf" in compiler.sources[2]
 
 
 @pytest.mark.parametrize("text", ["", "   \n\n ", "\u200b\ufeff", None])
@@ -300,7 +347,7 @@ async def test_a_letter_is_one_page_with_the_sender_the_date_and_the_employer(te
         assert part in shown, part
     assert shown.index("ines.caradec@example.org") < shown.index("Exemple Analyses")
     assert shown.index("29 décembre") < shown.index("Madame, Monsieur")
-    assert "--untrusted" in tectonic.read_text().split() and "--only-cached" not in LETTER
+    assert "--untrusted" in tectonic.read_text().split()
     assert [path.name for path in folder.iterdir()] == [made.path.name]
 
 
@@ -347,9 +394,34 @@ async def test_a_very_long_word_stays_on_the_page(tectonic, folder):
     assert max(len(line) for line in lines) < 110 and sum("WWWW" in line for line in lines) >= 5
 
 
+@pytest.mark.parametrize("over", [
+    dict(company="INTERNATIONALEVERWALTUNGSGMBHX"),
+    dict(company="W" * 30),
+    dict(company="Société BUNDESVERWALTUNGSGESELLSCHAFTEN SAS"),
+    dict(company="\u00a0".join(["Société"] * 8)),
+    dict(full_name="W" * 30 + " Caradec"),
+    dict(email="w" * 60 + "@example.org"),
+    dict(city="Saint-Remy-en-Bouzemont-Saint-Genest-et-Isson"),
+])  # fmt: skip
+async def test_a_long_name_stays_inside_the_margins(tectonic, folder, over):
+    if shutil.which("pdftotext") is None:
+        pytest.skip("pdftotext is not installed")
+    made = await make_letter_file(LETTER, folder=folder, **{**OWNER, **over}, day=DAY)
+    assert len(PdfReader(made.path).pages) == 1
+    boxes = subprocess.run(
+        ["pdftotext", "-bbox", str(made.path), "-"], capture_output=True, text=True, check=True
+    ).stdout
+    (width,) = re.findall(r'<page width="([\d.]+)"', boxes)
+    edges = [(float(left), float(right)) for left, right in re.findall(
+        r'<word xMin="([\d.-]+)" yMin="[\d.-]+" xMax="([\d.-]+)"', boxes)]  # fmt: skip
+    # 2.5 cm on each side are 70.9 points.
+    assert len(edges) > 50 and min(left for left, _ in edges) >= 70
+    assert max(right for _, right in edges) <= float(width) - 70
+
+
 async def test_greek_letters_are_shown_or_no_file_is_made(tectonic, folder, monkeypatch):
     text = "Αγαπητοί κύριοι,\n\nΕίμαι τεχνικός δοκιμών στην Αθήνα.\n\nΜε εκτίμηση,\nInes Caradec"
-    if letter_file.wide_font() is not None:
+    if letter_file.wide_fonts():
         made = await make_letter_file(text, folder=folder, **OWNER, day=DAY)
         shown = page_text(made.path)
         assert len(PdfReader(made.path).pages) == 1
@@ -358,7 +430,7 @@ async def test_greek_letters_are_shown_or_no_file_is_made(tectonic, folder, monk
         made.path.chmod(0o644)
         made.path.unlink()
     # Without a font that holds them, a page with holes is not made.
-    monkeypatch.setattr(letter_file, "wide_font", lambda: None)
+    monkeypatch.setattr(letter_file, "wide_fonts", list)
     with pytest.raises(LetterError, match="did not compile"):
         await make_letter_file(text, folder=folder, **OWNER, day=DAY)
     assert list(folder.iterdir()) == []
@@ -381,7 +453,7 @@ async def test_the_longest_text_fits_one_page_and_a_much_longer_one_is_refused(t
     made = await make_letter_file(text, folder=folder, **OWNER, day=DAY)
     assert len(PdfReader(made.path).pages) == 1
     assert squeezed(sentence) * 3 in squeezed(page_text(made.path))
-    with pytest.raises(LetterError, match="the letter needs 2 pages"):
+    with pytest.raises(LetterError, match="too long for one page"):
         await make_letter_file(text + "\n\n" + sentence * 30, folder=folder, **OWNER, day=DAY)
     assert [path.name for path in folder.iterdir()] == [made.path.name]
 

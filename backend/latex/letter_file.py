@@ -33,7 +33,8 @@ logger = logging.getLogger(__name__)
 #: 2,200 characters in French. Measured with this template, under the sender, the employer and
 #: the date: one A4 page holds about 3,200 characters in five paragraphs at 11 points in the
 #: default font, and 2,800 in the wider fallback font. 2,400 leaves a quarter of the page for
-#: short lines and more paragraphs. A text that still needs a second page is not attached.
+#: short lines and more paragraphs. A longer text is not cut: it gives no file, and so does a
+#: text that still needs a second page.
 LETTER_CHARS = 2400
 #: What the writer is asked for. The margin up to `LETTER_CHARS` is the one a typed text has.
 LETTER_ASKED = 2000
@@ -42,9 +43,17 @@ SIZES = (11, 10)
 #: A run of this many characters without a space may break anywhere: an address, a long word.
 _LONG_WORD = 30
 _PIECE = 10
+#: The same in the narrow box of the employer and in the sender block.
+_LONG_NAME = 14
+_NAME_PIECE = 7
+#: Where such a run may break. A space is the cheaper place, so a word that fits stays whole.
+_BREAK = "\\penalty200{}"
+#: A last line that is longer than this and has no end mark is a text that was cut off.
+_CUT_LINE = 80
+_ENDS = '.!?…:;,»”’")]'
 
 #: Fonts with Greek and Cyrillic letters, by file, for a text that the default font (Latin
-#: Modern, part of every Tectonic installation) cannot show. The first one found is used.
+#: Modern, part of every Tectonic installation) cannot show. Those found are tried in turn.
 WIDE_FONTS = (
     ("/usr/share/fonts/truetype/dejavu/", "DejaVuSerif", ".ttf", "*-Bold"),
     ("/usr/share/fonts/truetype/freefont/", "FreeSerif", ".ttf", "*Bold"),
@@ -106,6 +115,11 @@ _TEMPLATE = r"""\documentclass[<<SIZE>>pt,a4paper]{article}
 """
 
 
+#: Every value is escaped, so what stops a compile is a character that the font lacks. Tectonic
+#: does not say so in its message, and the reason must not claim more than is known.
+NOT_COMPILED = "the letter did not compile (often a character no font here shows)"
+
+
 class LetterError(Exception):
     """No letter file was made. The message goes to the owner and holds no part of the text."""
 
@@ -131,18 +145,23 @@ def _clean(text: str) -> str:
     )
 
 
-def tex_text(value: str) -> str:
+def tex_text(value: str, *, narrow: bool = False) -> str:
     """One line of data as LaTeX source that shows it and can do nothing else.
 
-    A long run without a space may break anywhere, so that it stays on the page. The usual
+    A long run without a space may break anywhere, so that it stays on the page; with *narrow*
+    a shorter run already may, and a space that must not break is an ordinary one. The usual
     typography of TeX still applies to what is shown: "--" is a dash, "<<" a guillemet, and a
     straight apostrophe a curly one.
     """
+    value = _clean(value).replace("\n", " ")
+    if narrow:
+        value = re.sub("[\u00a0\u202f\u2007\u2009]", " ", value)
+    long, piece = (_LONG_NAME, _NAME_PIECE) if narrow else (_LONG_WORD, _PIECE)
     words = []
-    for word in _clean(value).replace("\n", " ").split(" "):
-        step = _PIECE if len(word) > _LONG_WORD else max(len(word), 1)
+    for word in value.split(" "):
+        step = piece if len(word) > long else max(len(word), 1)
         pieces = [_escaped(word[at : at + step]) for at in range(0, len(word), step)]
-        words.append("\\allowbreak{}".join(pieces))
+        words.append(_BREAK.join(pieces))
     return " ".join(word for word in words if word)
 
 
@@ -156,9 +175,9 @@ def _escaped(piece: str) -> str:
     return "".join(done)
 
 
-def _lines(lines: list[str]) -> str:
+def _lines(lines: list[str], *, narrow: bool = False) -> str:
     """Lines under each other. The braces keep a first "[" or "*" from being read as an option."""
-    shown = [line for line in map(tex_text, lines) if line]
+    shown = [line for line in (tex_text(line, narrow=narrow) for line in lines) if line]
     return "\\newline{}\n".join("{}" + line for line in shown)
 
 
@@ -198,9 +217,20 @@ def signed(text: str, full_name: str) -> str:
     if not name:
         return text
     last = " ".join(text.split("\n")[-2:]).casefold()
-    if any(part.casefold() in last for part in name.split() if len(part) > 1):
+    ends = set(re.findall(r"[^\W\d_]+", last))
+    # The first or the last name as a whole word. "de" and "an" are in any closing, and so is
+    # "Marines" for a first name "Ines": a short part counts only with the whole name.
+    parts = [part.casefold() for part in re.findall(r"[^\W\d_]+", name)]
+    told = [part for part in (parts[:1] + parts[-1:]) if len(part) > 2]
+    if any(part in ends for part in told) or (not told and name.casefold() in last):
         return text
     return f"{text}\n{name}"
+
+
+def whole(text: str) -> bool:
+    """Whether the text ends where its writer meant: not in the middle of a long line."""
+    last = text.strip().split("\n")[-1].strip()
+    return len(last) <= _CUT_LINE or last[-1] in _ENDS
 
 
 def _font(font: tuple[str, str, str, str] | None) -> str:
@@ -214,13 +244,14 @@ def _font(font: tuple[str, str, str, str] | None) -> str:
     )
 
 
-def wide_font() -> tuple[str, str, str, str] | None:
-    """A font of this machine that holds Greek and Cyrillic letters, if there is one."""
+def wide_fonts() -> list[tuple[str, str, str, str]]:
+    """The fonts of this machine that hold Greek and Cyrillic letters."""
+    found = []
     for folder, regular, extension, bold in WIDE_FONTS:
         files = [Path(folder) / f"{name.replace('*', regular)}{extension}" for name in ("*", bold)]
         if all(path.is_file() for path in files):
-            return folder, regular, extension, bold
-    return None
+            found.append((folder, regular, extension, bold))
+    return found
 
 
 def letter_source(
@@ -237,13 +268,16 @@ def letter_source(
     font: tuple[str, str, str, str] | None = None,
 ) -> str:
     """The LaTeX source of the letter. Every argument but *size* and *font* is data."""
-    name = tex_text(full_name)
-    sender = [f"\\textbf{{{name}}}" if name else "", *map(tex_text, (city, phone, email))]
+    name = tex_text(full_name, narrow=True)
+    sender = [
+        f"\\textbf{{{name}}}" if name else "",
+        *(tex_text(line, narrow=True) for line in (city, phone, email)),
+    ]
     parts = {
         "SIZE": str(int(size)),
         "FONT": _font(font),
         "SENDER": "\\newline{}\n".join("{}" + line for line in sender if line),
-        "RECIPIENT": _lines([company, letter_date(day or date.today(), code, city)]),
+        "RECIPIENT": _lines([company, letter_date(day or date.today(), code, city)], narrow=True),
         "BODY": _body(text),
     }
     # In one pass over the template: a value that holds "<<BODY>>" stays what it is.
@@ -270,13 +304,19 @@ async def make_letter_file(
 ) -> LetterFile:
     """Typeset *text* to a one-page PDF in *folder*, named for the employer to read.
 
-    Raises `LetterError` when there is no text, when it does not compile (also when it holds a
-    character that no font here can show), when it needs more than one page, or when the result
-    is not a valid PDF. Then *folder* holds nothing of it.
+    Raises `LetterError` when there is no text, when it is longer than `LETTER_CHARS` or was
+    cut off, when it does not compile (also when it holds a character that no font here can
+    show), when it needs more than one page, or when the result is not a valid PDF. Then
+    *folder* holds nothing of it. The text is never shortened: a cut letter has no closing.
     """
-    text = signed(_clean(text or "").strip(), full_name)
+    text = _clean(text or "").strip()
     if not text:
         raise LetterError("no text was written")
+    if len(text) > LETTER_CHARS:
+        raise LetterError(f"the text is too long for one page ({len(text):,} characters)")
+    if not whole(text):
+        raise LetterError("the text stops in the middle of a sentence")
+    text = signed(text, full_name)
     code = language.detect(text)
     parts = dict(
         full_name=full_name,
@@ -311,11 +351,11 @@ async def _typeset(
 ) -> tuple[Path, str]:
     """Compile until one page comes out: the PDF and its hash.
 
-    The default font first, in each size. The wide font only when the default one does not
+    The default font first, in each size. A wide font only when the one before does not
     compile, which is what a character it lacks does.
     """
-    source, reason = build / "letter.tex", "the letter did not compile"
-    for font in dict.fromkeys((None, wide_font())):
+    source, reason = build / "letter.tex", NOT_COMPILED
+    for font in (None, *wide_fonts()):
         for size in SIZES:
             (build / "letter.pdf").unlink(missing_ok=True)
             source.write_text(letter_source(text, size=size, font=font, **parts), encoding="utf-8")
@@ -325,7 +365,9 @@ async def _typeset(
                 raise LetterError("the letter took too long to compile") from exc
             except LaTeXCompilationError as exc:
                 logger.warning("The letter did not compile: %s", type(exc).__name__)
-                reason = "the letter did not compile"
+                if not str(exc).startswith("Tectonic exited"):
+                    raise LetterError("Tectonic could not be run") from exc
+                reason = NOT_COMPILED
                 break  # Another size changes nothing: another font may.
             digest = pdf_sha256(pdf)
             if digest is None:

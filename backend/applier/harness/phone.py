@@ -11,7 +11,7 @@ import re
 import phonenumbers
 from playwright.async_api import Error as PlaywrightError
 
-from .execute import StalePage, press
+from .execute import StalePage, note_work, press
 
 _NUMBER = r"\+?[\d\s()./-]+"
 
@@ -268,6 +268,7 @@ async def choose_country(page, frame, node, number) -> tuple[bool, int | None]:
             return False, None
         listed = await control.evaluate(_NODE)
         await control.evaluate("e => window.__jobpilotHarness.touched.add(e)")
+        await note_work(frame.page, control)
         if await control.evaluate("e => e.tagName === 'SELECT'"):
             entry = (await frame.evaluate_handle(_ENTRY, [control, *target])).as_element()
             if entry is None:

@@ -1363,6 +1363,10 @@ class _Run:
     #: Addresses of "Apply" links that were opened instead of pressed.
     followed: set = field(default_factory=set)
     own_files: set = field(default_factory=set)
+    # The list of stored files as it stood when JobPilot pressed the upload button: its
+    # choices, and the names of those that the site had chosen.
+    listed_at_upload: set = field(default_factory=set)
+    chosen_at_upload: set = field(default_factory=set)
     clicked_toggles: set = field(default_factory=set)
     unticked: set = field(default_factory=set)  # the offers that came ticked and were unticked
     accepted_links: dict = field(default_factory=dict)  # where the links of an accepted box led
@@ -1588,7 +1592,8 @@ class _Run:
             read = await read_step(self.page, self.facts)
         except PlaywrightError:
             return  # It is loading another page; the next look reads it.
-        for line in conditions(read.words):
+        # Also what stands behind a modal dialog and is judged: the next step may not show it.
+        for line in conditions([*read.words, *read.beyond]):
             _append_once(self.result.step_words, line)
         # A file name that a step shows outside a list of stored files is no entry of one.
         for name in names_outside_lists(read.words, read.listed):
@@ -2623,6 +2628,13 @@ class _Run:
             # where the page lists stored files, the upload must add an entry to that list.
             before = await self.page.main_frame.evaluate(_NAMED_HERE, name)
             listed = await self.page.main_frame.evaluate(_STORED_FILES)
+            if self.page.main_frame in snap["_frame_refs"]:
+                index = snap["_frame_refs"].index(self.page.main_frame)
+                if snap["frames"][index] is not None:
+                    document = snap["frames"][index]["page_key"][0]
+                    self.listed_at_upload |= {
+                        (self.page.main_frame, document, entry["node"]) for entry in listed}
+            self.chosen_at_upload |= {entry["name"] for entry in listed if entry["checked"]}
             self.chooser_document = kind
             try:
                 self.pressed_when = time.monotonic()
@@ -2698,13 +2710,18 @@ class _Run:
                         name in action.get("full_label", "") for name in names):
                     self.skipped_clicks.add(identity)  # The card of a file, or its download link.
             # The site may draw the list again: what an element of before showed went with it.
+            # Only a choice of the list as it stood at the upload: a file that the site chose
+            # in another list, on this step or an earlier one, stays the site's choice.
             for identity, (value, _) in list(self.site_values.items()):
-                if any(value == f"{name}: {name}" for name in names):
+                if identity in self.listed_at_upload and any(
+                        value == f"{name}: {name}" for name in names):
                     self.site_values.pop(identity)
             for name in sorted(names):
                 _append_once(self.result.stored_files, name)
-            # Their choices were counted as values nobody was shown, while the list stood so.
-            self.result.unlisted[:] = [n for n in self.result.unlisted if n not in names]
+            # The file that the site had chosen there was counted as a value nobody was
+            # shown, while the list stood so.
+            was = names & self.chosen_at_upload
+            self.result.unlisted[:] = [n for n in self.result.unlisted if n not in was]
             own = frame, state["page_key"][0], chosen[0]["node"]
             if own not in self.read_back:
                 self.read_back[own] = "choice", chosen[0]["name"], chosen[0]["name"]

@@ -751,13 +751,16 @@ async def test_the_notice_of_the_site_needs_its_permission_still_at_the_click(
      {"site_profile": True, "accept_terms": True}),
     (("AI-Assisted features", "AI-Assisted features and in advertising"),
      {"site_profile": True, "accept_terms": True}),
+    # Proven by a fourth review: a sentence more in a paragraph of its own, after the notice.
+    (("EXTRA = ''", "EXTRA = '<p>Hiring teams of all LinkedIn customers can view them for five "
+      "years.</p>'"), {"site_profile": True, "accept_terms": True}),
 ])
 async def test_the_notice_of_the_site_holds_the_form_unless_it_is_allowed_as_it_stands(
     site, change, options
 ):
     site.pages["www.linkedin.com"] = modal(*([change] if change else []))
     request, _ = await site.run(LINKEDIN, Exact, **options)
-    assert "Submit application" not in site.pressed
+    assert "Submit application" not in site.pressed, request.reason
     assert "application powered by" in request.reason.lower() or (
         "your answers and resume will be" in request.reason.lower())
     assert "Notice of the site, accepted" not in request.reason
@@ -795,6 +798,20 @@ async def test_the_notice_of_the_site_holds_the_form_unless_it_is_allowed_as_it_
       "Daten an Partner zu.</p>"), "weitergabe"),
     (("<footer>", "<footer><label><input type='checkbox' checked> Share my CV with "
       "recruiters</label>"), "recruiters"),
+    # Proven by a fourth review: what is the applicant's, without a word for applying.
+    (("<footer>", "<footer><p>Your profile will be shared with our partner companies.</p>"),
+     "partner companies"),
+    (("<footer>", "<footer><p>Your contact info will be shared with recruitment agencies and "
+      "other employers.</p>"), "recruitment agencies"),
+    # A box that is ticked behind the dialog, whatever its words, and what is chosen there.
+    (("<footer>", "<footer><label><input type='checkbox' checked> Make my profile searchable"
+      "</label>"), "Make my profile searchable (ticked behind the dialog)"),
+    (("<footer>", "<footer><fieldset><legend>Who can see my profile</legend><label><input "
+      "type='radio' name='v' checked> Share my profile with all employers and partners</label>"
+      "<label><input type='radio' name='v'> Nobody</label></fieldset>"),
+     "employers and partners"),
+    # A count under a line that gives it to the applicant.
+    (("STEP3 = ''", "STEP3 = '<p>Every week you get by e-mail</p><p>5 alerts</p>'"), "5 alerts"),
     # A stored file under a caption of its own, on a later step.
     (("STEP3 = ''", "STEP3 = '<p>Cover letter</p><p>CV_2024.pdf</p>'"), "CV_2024.pdf"),
     # Proven by a review: with a sign or an unseen character at its name.
@@ -818,6 +835,59 @@ async def test_a_form_in_a_modal_dialog_is_held_over_what_stands_in_it(site, cha
     request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
     assert "Submit application" not in site.pressed
     assert reason in request.reason
+
+
+LETTERS = (  # a second list of stored files, with the radio buttons of another group
+    "${[['CV_2024.pdf', '3/16/2026'], ['Letter_2023.pdf', '1/1/2026']].map(([n, d]) => "
+    "card(n, d, n === PICKED).replaceAll('name=\"resume\"', 'name=\"letter\"')).join('')}")
+BEHIND_LIST = (
+    '<main><h2>My documents</h2><div><div class="card"><span>CV_2024.pdf</span><input '
+    'type="radio" name="doc" aria-label="CV_2024.pdf"></div><div class="card"><span>CV_2023.pdf'
+    '</span><input type="radio" name="doc" aria-label="CV_2023.pdf"></div></div>')
+
+
+@pytest.mark.parametrize("changes", [
+    # A step before the list of the CV: the site chose a stored file as the cover letter.
+    [("<h3>Contact info</h3>", "<h3>Cover letter</h3>"
+      + LETTERS.replace("PICKED", "'CV_2024.pdf'") + "<h3>Contact info</h3>")],
+    # On the step of the CV, under a caption: a stored file, and a second list after it.
+    [('<button type="button" id="up">', "<h3>Cover letter</h3><p>CV_2024.pdf</p><p>Other files"
+      "</p>" + LETTERS.replace("PICKED", "''") + '<button type="button" id="up">')],
+    # A list behind the dialog, and the same name under a caption in the dialog.
+    [("<main>", BEHIND_LIST), ("STEP3 = ''", "STEP3 = '<h4>Cover letter</h4><p>CV_2024.pdf</p>'")],
+])
+async def test_another_list_of_stored_files_is_not_settled_with_the_list_of_the_cv(
+    site, changes
+):
+    """Proven by a fourth review: each of these went out with a stored file as the letter."""
+    site.pages["www.linkedin.com"] = modal(QUIET, *changes)
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert "Submit application" not in site.pressed, request.reason
+    assert "CV_2024.pdf" in request.reason
+
+
+async def test_a_condition_behind_the_dialog_is_kept_when_a_later_step_takes_it_away(site):
+    """Proven by a fourth review: it stood there while the form was filled."""
+    site.pages["www.linkedin.com"] = modal(
+        QUIET,
+        ("<footer>", "<footer><p id='cond'>When you apply, your CV is shared with our partners."
+                     "</p>"),
+        ("function show(n) {", "function show(n) { if (n === 3) document.getElementById("
+                               "'cond')?.remove();"))
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert "Submit application" not in site.pressed
+    assert "shared with our partners" in request.reason.lower()
+
+
+async def test_the_notice_of_a_job_site_does_not_pass_on_another_site(site, monkeypatch):
+    """An employer's form that is reached from the job site is not the site's own form."""
+    known = runner.site_of
+    monkeypatch.setattr(runner, "site_of", lambda url: (
+        "" if urlsplit(url).path.endswith("/apply/") else known(url)))
+    site.pages["www.linkedin.com"] = modal()
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert "Submit application" not in site.pressed
+    assert "the site sends a document or profile it holds" in request.reason
 
 
 @pytest.mark.parametrize("stored, changes", [

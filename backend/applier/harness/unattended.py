@@ -19,6 +19,7 @@ from tld import get_fld
 from backend.applier.site_policy import unwrap_linkedin_redirect
 
 from .account_flow import OPT_IN_WORDS
+from .execute import worked_outside
 from .form_model import (
     _AGREES,
     _LEGAL,
@@ -660,23 +661,32 @@ _OWN_APPLICATION = re.compile(
 
 # ... and it says nothing else: every word of the box is one of these, or of the employer's
 # name. "weekly instead of daily", "when the employer replies", "the offer letter" and "the
-# instructions on this page" are words that are not here, and such a box is the owner's.
+# instructions on this page" are words that are not here, and such a box is the owner's. One
+# job and one offer are not here either ("news about this job", "your job offer", "l'offre"):
+# they may be the job that the owner applies for and the offer that he is made. A job stands
+# only as the kind of the alerts or openings that are sent (`_JOB_KIND`).
 _OFFER_WORDS = frozenset("""
     yes please i would like want wish agree to follow subscribe sign me up send keep informed
     updated posted receive add join notify email emails e mail mails the a an our your their
-    its this company companys employer employers newsletter newsletters job jobs alert alerts
-    marketing promotional promotions offers news updates update page pages on linkedin stay
+    its this company companys employer employers newsletter newsletters jobs alert alerts
+    marketing promotional promotions news updates update page pages on linkedin stay
     date with about for from and or of by in via talent pool community network similar new
     latest openings opportunities vacancies career careers events also at us them s
     oui je souhaite veux desire accepte de j suivre m abonner abonnez moi recevoir tenez
     informe informee ajoutez rejoindre inscrivez la le les l une un des du au aux lettre d
-    information informations alerte alertes emploi emplois offre offres actualite actualites
+    information informations alerte alertes emplois offres actualite actualites
     entreprise societe par courriel et ou sur pour rester vivier talents notre nos votre vos
     leur leurs similaires nouvelles nouveautes
     ja ich mochte bitte den die das dem der des abonnieren erhalten folgen beitreten angebote
     neuigkeiten stellenangebote jobalarm talentpool unternehmensseite auf laufenden bleiben
     und oder per zu von uber unternehmen unternehmens seite ahnliche
 """.split())
+
+
+_JOB_KIND = re.compile(
+    r"\bjob (?=(?:alerts?|openings|opportunities|vacancies)\b)|"
+    r"(?<=\boffres )d ?' ?emplois?\b|(?<=\balerte )(?:d ?' ?)?emplois?\b|"
+    r"(?<=\balertes )(?:d ?' ?)?emplois?\b")
 
 
 def ticked_offer(action: dict, company: str = "") -> str | None:
@@ -691,17 +701,18 @@ def ticked_offer(action: dict, company: str = "") -> str | None:
     known = _OFFER_WORDS | set(re.findall(r"[^\W\d_]+", _normal(company)))
     return words if words and _ADDS.match(text) and _OFFERED.search(text) and not (
         _LESS.search(text) or _OWN_APPLICATION.search(text) or re.search(r"\d", text)
-    ) and all(word in known for word in re.findall(r"[^\W\d_]+", text)) else None
+    ) and all(word in known for word in re.findall(
+        r"[^\W\d_]+", _JOB_KIND.sub("", text))) else None
 
 
 def ticked_again(left: list[str], ticked: list[str]) -> list[str]:
     """The boxes that were left or made empty and that the page shows ticked."""
-    def plain(words):
-        return " ".join(_normal(words).split())
+    def plain(words):  # the page reader and the page space a label in two ways: letters only
+        return re.sub(r"[\W_]+", "", _normal(words))
 
     shown = [plain(label) for label in ticked if plain(label)]
     return [words for words in left if any(
-        plain(words) == label or min(len(label), len(plain(words))) >= 6 and (
+        plain(words) == label or min(len(label), len(plain(words))) >= 5 and (
             label in plain(words) or plain(words) in label)
         for label in shown)]
 
@@ -1191,7 +1202,7 @@ def accepted_by_sending(texts: list[str], boxes: list[str] | tuple = ()) -> list
                 found.append(sentence)
             # Under a line that ends in ordering or buying stands what is ordered; and a
             # sentence in which the applicant orders or buys says so itself.
-            elif _ORDERS.search(_normal(above)):
+            elif _ORDERS.search(_normal(above)) or _given(sentence, above):
                 found.append(f"{_normal(above)}: {sentence}")
             elif _YOU_ORDER.search(sentence):
                 found.append(sentence)
@@ -1207,6 +1218,18 @@ _ORDERS = re.compile(
 _YOU_ORDER = re.compile(
     r"\b(?:you|vous|sie|du) (?:\w+ ){0,2}?(?:order|buy|purchase|subscribe to|commandez|achetez|"
     r"souscrivez|bestellen|bestellst|kaufen|kaufst)\b")
+# A line that gives something to the applicant, or says how often: a count under it is what
+# he gets ("Every week you get by e-mail" / "5 alerts"), not a counter of the site's page.
+_YOU_GET = re.compile(
+    r"\b(?:you|vous|sie|du|every|each|per|daily|weekly|monthly|chaque|tous les|toutes les|"
+    r"par (?:jour|semaine|mois)|quotidien\w*|hebdomadaire\w*|mensuel\w*|jede\w*|"
+    r"pro (?:tag|woche|monat)|taglich|wochentlich|monatlich)\b")
+
+
+def _given(sentence: str, above: str) -> bool:
+    return bool(_COUNT.fullmatch(sentence) and _YOU_GET.search(_normal(above)))
+
+
 # A word for applying or for sending the form.
 _APPLYING = re.compile(
     r"\b(?:appl(?:y|ies|ied|ying|ications?|icants?)|submit\w*|submission\w*|send(?:s|ing)?|sent|"
@@ -1221,7 +1244,9 @@ _YOURS = re.compile(
     r"(?:[\w-]+\s+){0,2}?(?:cv|resume|curriculum|lebenslauf|data|donnees|daten|answers|"
     r"reponses|antworten|information\w*|details|coordonnees|angaben|documents?|unterlagen|"
     r"application|candidature|bewerbung\w*|consent|consentement|einwilligung|e-?mail|"
-    r"phone|telephone|telefon\w*|card|carte|karte|account|compte|konto)\b")
+    r"phone|telephone|telefon\w*|card|carte|karte|account|compte|konto|"
+    r"profiles?|profils?|infos?|responses|names?|noms?|namen?|photos?|fotos?|numbers?|numeros?|"
+    r"nummer|mobile|dossiers?|contacts?|kontakt\w*|address(?:es)?|adresses?|adressen?)\b")
 
 
 def about_applying(texts: list[str]) -> list[str]:
@@ -1309,12 +1334,37 @@ def site_notice(line: str, site: str) -> bool:
     return bool(sentences) and all(sentence in allowed for sentence in sentences)
 
 
+def after_notice(said: list[str], site: str) -> list[str]:
+    """What the form says after the notice of its job site, in so many words.
+
+    *said*: the shown text of each frame, without the names of what can be pressed. The
+    notice is accepted as the last thing that the form says: a sentence after it ("... can
+    view them for five years") continues it, whatever its words. A part of a sentence of the
+    notice is still the notice: a link inside it is a name, and is left out of *said*.
+    """
+    def letters(text):
+        return re.sub(r"[\W_]+", "", text)
+
+    allowed = letters(_normal(SITE_NOTICES.get(site, "")))
+    found, more = False, []
+    for text in said:
+        parts = [part for line in _lines(text) for part in _sentences(line) if letters(part)]
+        start = next((at for at, part in enumerate(parts)
+                      if len(letters(part)) >= 20 and letters(part) in allowed), None)
+        if start is None:
+            continue
+        found = True
+        more += [part for part in parts[start + 1:] if letters(part) not in allowed]
+    return more if found else ["the notice of the site, which is not shown as a text"]
+
+
 def conditions(texts: list[str]) -> list[str]:
     """The lines of a step that the owner may have to read, as they stand there."""
     found, above = [], ""
     for line in _read_lines(texts):
         # What stands under a line that ends in ordering is what is ordered.
-        ordered = bool(above and _ORDERS.search(_normal(above)))
+        ordered = bool(above and (_ORDERS.search(_normal(above)) or any(
+            _given(sentence, above) for sentence in _sentences(line))))
         if ordered or any(_binds(sentence) or _YOU_ORDER.search(sentence)
                           for sentence in _sentences(line)) or _kept_there(line, (), False):
             # "I agree" alone says nothing without its question: both are kept.
@@ -1328,11 +1378,11 @@ def conditions(texts: list[str]) -> list[str]:
 
 # All the words of a frame, not only those on the screen; the values nobody was shown; and the
 # state of every control, to see a late change.
-READ_PAGE = r"""() => {
+READ_PAGE = r"""whole => {
     const c = window.__jobpilotHarness, words = [], values = [], hidden = [], state = [];
     const pictures = [], rows = [], letters = t => /\p{L}{2}/u.test(t || '');
     const countries = [], above = [], filled = [], stored = [], ticked = [], done = new Set();
-    const tickedBack = [];
+    const tickedBack = [], chosenBack = [];
     let fields = 0;
     // Where the words of an element go: to the page's words, or to those behind a modal
     // dialog; and beside that to the words of a list of stored files, when it stands in one.
@@ -1478,6 +1528,21 @@ READ_PAGE = r"""() => {
                           document.getElementById(id))?.innerText || '').join(' ').trim();
     const named = e => [...(e.labels || [])].map(l => l.innerText.trim()).join(' ') ||
         labelled(e) || e.ariaLabel || e.name || e.id || 'a hidden field';
+    // A choice with the question of its group before it: "Yes" alone says nothing.
+    const under = (e, words) => {
+        const group = e.closest('fieldset,[role=radiogroup],[role=group]');
+        // A list by its own words, without those of its entries.
+        const bare = l => {
+            const copy = l.cloneNode(true);
+            for (const n of copy.querySelectorAll('select,script,style')) n.remove();
+            return copy.textContent;
+        };
+        const asked = group && (group.querySelector('legend')?.innerText || labelled(group) ||
+            group.ariaLabel) || e.tagName === 'SELECT' && (
+            [...(e.labels || [])].map(bare).join(' ') || labelled(e) || e.ariaLabel) || '';
+        return [asked, words].map(t => (t || '').replace(/\s+/g, ' ').trim()).filter(Boolean)
+            .join(': ');
+    };
     // The list of countries of a phone widget: it stands with one phone field, and with no
     // other control, in a box at most three levels above it. Who chose the country is not
     // known here; whether it is the country of the number that JobPilot typed is judged later.
@@ -1530,6 +1595,10 @@ READ_PAGE = r"""() => {
         // What is ticked is read everywhere: a script may send a box from behind a dialog.
         if (e.type === 'checkbox' && e.checked) (ticked.push(named(e)),
                                                  back && tickedBack.push(named(e)));
+        // What is chosen behind a dialog is judged by its words, under those of its group.
+        if (back && e.type === 'radio' && e.checked) chosenBack.push(under(e, named(e)));
+        if (back && e.tagName === 'SELECT')
+            for (const o of e.selectedOptions) chosenBack.push(under(e, o.label));
         if (back) return;  // behind a dialog only its state counts beyond that
         if (!choice && !secret && e.type !== 'hidden' && e.checkVisibility() &&
             (e.matches(':disabled') || e.readOnly)) say(String(e.value));
@@ -1571,6 +1640,8 @@ READ_PAGE = r"""() => {
                 ticked.push(labelled(e) || e.ariaLabel || e.innerText || '');
                 if (back) tickedBack.push(ticked.at(-1));
             }
+            if (back && e.matches('[role=radio][aria-checked=true],[aria-pressed=true]'))
+                chosenBack.push(under(e, labelled(e) || e.ariaLabel || e.innerText || ''));
             const whole = ['FORM', 'BUTTON', 'IFRAME'].includes(e.tagName);
             // Behind a dialog a link or a picture may change as it likes; a form may not.
             for (const a of back && e.tagName !== 'FORM' ? [] : e.attributes)
@@ -1658,14 +1729,20 @@ READ_PAGE = r"""() => {
                          'input[type=radio],input[type=checkbox],[role=radio],[role=checkbox]'))
         if (/^.{1,120}\.(?:pdf|docx?|rtf|odt)$/i.test(named_by(e)))
             groups.set(e.getRootNode(), [...(groups.get(e.getRootNode()) || []), e]);
-    const lists = [...groups.values()].map(group => {
-        let box = group[0];
-        while (box && group.length > 1 && !group.every(e => box.contains(e)))
+    // Each entry by itself: the largest box around one choice that holds no other choice. A
+    // caption between two entries, or between two lists, is no entry of a list.
+    const entry = (e, group) => {
+        let box = e;
+        while (box.parentElement && !group.some(o => o !== e && box.parentElement.contains(o)))
             box = box.parentElement;
-        return box;
-    // A list that is not shown says nothing that the page's words could be counted against.
-    }).filter(box => box && box.checkVisibility());
-    for (const list of lists) stored.push(list.innerText || '', apart(list));
+        return group.length > 1 ? box : e;
+    };
+    // An entry that is not shown says nothing that the page's words could be counted against.
+    // A box with `display: contents` has no box of its own and shows what is in it.
+    const drawn = box => box.checkVisibility() ||
+        getComputedStyle(box).display === 'contents' && [...box.children].some(drawn);
+    let lists = [...groups.values()].flatMap(group => group.map(e => entry(e, group)))
+        .filter(drawn);
     // A form in a modal dialog: the browser lets nobody press or fill what stands outside
     // it. Only a dialog that the browser itself holds modal, and only one: with two, or
     // with a box that merely calls itself a dialog, all is read as one page.
@@ -1682,17 +1759,24 @@ READ_PAGE = r"""() => {
     const onTop = e => tops.some(top => inside(e, top));
     // A page on which JobPilot filled, chose or unticked something behind the dialog is the
     // form itself, and the dialog a step of it ("Ready? Submit"): all is read as one page.
-    const worked = tops.length && deep(document, FIELDS).some(
-        e => !onTop(e) && c?.touched.has(e));
+    // *whole*: it did so on this tab before; the page may have drawn its fields again since.
+    const worked = tops.length && (whole || deep(document, FIELDS).some(
+        e => !onTop(e) && c?.touched.has(e)));
+    // A list behind the dialog is not of the form: it does not pay for a name in the dialog.
+    if (tops.length && !worked) lists = lists.filter(onTop);
+    for (const list of lists) stored.push(list.innerText || '', apart(list));
+    // What is read says in so many words, in its order: for what follows a notice.
+    let spoken = '';
     if (!tops.length || worked) {
         if (document.body) {
             words.push(document.body.innerText || '', apart(document.body));
             read(document.body);
             sequence(document.body);
-            shown = prose(document.body);  // for a frame that stands behind a dialog above
+            shown = spoken = prose(document.body);  // for a frame behind a dialog above
         }
     } else {
         narrowed = true;
+        spoken = tops.map(prose).join('\n');
         const forms = new Set();
         for (const top of tops) {
             // The dialog itself as well: its own name, and what a style sheet draws on it.
@@ -1736,6 +1820,7 @@ READ_PAGE = r"""() => {
     pictures.push(...above.filter(([, box]) => !clear(box)));
     return {words: words.join('\n'), values, hidden, state, behind: behind.join('\n'),
             listed: stored.join('\n'), ticked, tickedBehind: tickedBack, shown, narrowed,
+            chosenBehind: chosenBack, said: spoken,
             pictures: pictures.map(([name]) => name), rows, countries};
 }"""
 # What a closed shadow root shows. The page keeps it from its own scripts; the browser does not.
@@ -1770,18 +1855,26 @@ class PageRead:
     # press, and the words of the boxes that are ticked there.
     shown_behind: list[str] = field(default_factory=list)
     ticked_behind: list[str] = field(default_factory=list)
+    # What is chosen there in another way (a radio button, a pressed switch, an entry of a
+    # list), each under the question of its group.
+    chosen_behind: list[str] = field(default_factory=list)
+    # What is read says in so many words, frame by frame, without the names of what can be
+    # pressed or chosen.
+    said: list[str] = field(default_factory=list)
     signature: str = ""
 
     @property
     def beyond(self) -> list[str]:
         """What stands behind a modal dialog and is judged as the words of the form are.
 
-        A box that is ticked there, in full. A line that may speak of the form or of the
-        applicant, wherever it stands there. And a line that is shown there in so many words
-        (no name of a link, a button or a choice) and names a price that is no pay.
+        A line that may speak of the form or of the applicant, wherever it stands there. A
+        line that is shown there in so many words (no name of a link, a button or a choice)
+        and names a price that is no pay. And what is chosen there, by its words. A box that
+        is ticked there is not judged by its words: it is a value that nobody was shown
+        (`unlisted`).
         """
         return list(dict.fromkeys([
-            *self.ticked_behind, *about_applying(self.behind), *priced(self.shown_behind)]))
+            *about_applying(self.behind), *priced(self.shown_behind), *self.chosen_behind]))
 
 
 def _closed_roots(node: dict):
@@ -1862,7 +1955,7 @@ async def account_asks_more(page) -> list[str]:
     boxes = [box for frame in page.frames for box in await frame.evaluate(_BOXES)]
     left = [label for label, ticked, required in boxes if notice_only(label)
             or not ticked and not required and _only_offers(label)]
-    said = [s for s in accepted_by_sending(read.words, left)
+    said = [s for s in accepted_by_sending([*read.words, *read.beyond], left)
             if not notice_only(s) and _says_more(_PROVES_ADDRESS.sub(" ", s))]
     return list(dict.fromkeys([
         *said, *read.unlisted, *unproven_countries(read.countries),
@@ -1994,14 +2087,22 @@ async def _behind_a_dialog(frame) -> bool:
 
 
 async def _read(page, facts=()) -> PageRead:
-    read = [(frame, await _behind_a_dialog(frame), await frame.evaluate(READ_PAGE))
-            for frame in page.frames]
+    # On a tab where JobPilot worked outside every modal dialog, nothing counts as behind one.
+    whole = worked_outside(page)
+    read = [(frame, not whole and await _behind_a_dialog(frame),
+             await frame.evaluate(READ_PAGE, whole)) for frame in page.frames]
     frames = [f for _, behind, f in read if not behind]
+    marked = [label for _, back, f in read
+              for label in (f["ticked"] if back else f["tickedBehind"])]
+    chosen = [label for _, back, f in read for label in f["chosenBehind"] if label]
     return PageRead(
         [f["words"] for f in frames],
-        [name for f in frames for name in [
+        [*(name for f in frames for name in [
             *f["values"], *(name or "a hidden field" for name, value in f["hidden"]
-                            if _hidden_choice(name, value))]],
+                            if _hidden_choice(name, value))]),
+         # A box that is ticked behind a modal dialog: nobody ticked it in this form.
+         *(f"{' '.join(label.split())[:80] or 'a box'} (ticked behind the dialog)"
+           for label in marked)],
         {key: (name, typed and country_of_phone(name, value, label, shown, facts))
          for f in frames for key, name, value, label, shown, typed in f["countries"]},
         list(dict.fromkeys(name for f in frames for name in f["pictures"])),
@@ -2014,9 +2115,9 @@ async def _read(page, facts=()) -> PageRead:
         ticked=[label for _, _, f in read for label in f["ticked"]],
         shown_behind=(shown := [
             f["shown"] for _, back, f in read if (back or f["narrowed"]) and f["shown"].strip()]),
-        ticked_behind=(marked := [
-            label for _, back, f in read
-            for label in (f["ticked"] if back else f["tickedBehind"])]),
+        ticked_behind=marked,
+        chosen_behind=chosen,
+        said=[f["said"] for f in frames if f["said"].strip()],
         # What stands behind the dialog may change as it likes, a frame there as well: its
         # menus and counters do. What it says that the owner would have to read may not, nor
         # may its fields or what is ticked there.
@@ -2383,7 +2484,8 @@ def written(result) -> list[str]:
     return [entry["question"] for entry in result.answers_used if entry.get("fact_id") is None]
 
 
-__all__ = ["PageRead", "accepted_by_sending", "account_asks_more", "conditions", "contradicts",
+__all__ = ["PageRead", "accepted_by_sending", "account_asks_more", "after_notice", "conditions",
+           "contradicts",
            "hides_more", "kept_by_the_site", "kept_words", "linked_names",
            "notice_only", "only_sends", "optional_offer", "page_texts", "private", "proven",
            "read_page", "read_step", "required_terms", "titles_above", "unproven",

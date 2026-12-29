@@ -247,6 +247,10 @@ def confirmed(onopen="", inside=CITY):
 
 
 NEXT = [*FILL, ("CLICK", "Next", "none"), ("TYPE_TEXT", "E-mail", "profile_email")]
+# The page replaces its form by a copy: the fields that JobPilot filled are gone.
+AGAIN = "const p = document.getElementById('page'); p.replaceWith(p.cloneNode(true)); "
+LINKED = ('<label><input type="checkbox" id="follow" checked> Subscribe to our '
+          '<a href="#n">newsletter</a>.</label>')
 
 
 async def test_a_form_whose_last_step_is_a_modal_dialog_is_sent(auto):
@@ -268,6 +272,14 @@ async def test_a_form_whose_last_step_is_a_modal_dialog_is_sent(auto):
      "type=checkbox checked> Share my CV with partner companies</label>')", "partner companies"),
     ("document.getElementById('page').insertAdjacentHTML('beforeend', "
      "'<p>Resume: old_cv_2019.pdf</p>')", "old_cv_2019.pdf"),
+    # Proven by a fourth review: the page draws its form again when the dialog opens.
+    (AGAIN + "document.getElementById('page').insertAdjacentHTML('beforeend', "
+     "'<input type=hidden name=marketing_consent value=yes>')", "marketing_consent"),
+    (AGAIN + "document.getElementById('page').insertAdjacentHTML('beforeend', "
+     "'<p>You join our talent pool and receive marketing messages.</p>')", "talent pool"),
+    # The step with the fields is gone: a summary stands behind the dialog, with another name.
+    ("document.querySelector('#page input[type=text], #page input:not([type])').closest('label')"
+     ".outerHTML = '<p>First name: Robert</p>'", "the page shows another answer"),
 ])
 async def test_the_form_behind_its_confirming_dialog_is_read_like_any_form(auto, onopen, reason):
     boxes = await sent_with(auto, "follow")
@@ -277,7 +289,19 @@ async def test_the_form_behind_its_confirming_dialog_is_read_like_any_form(auto,
     assert "Left unticked: Follow Invented Robotics" not in request.reason or "Follow" not in reason
 
 
+async def test_a_box_with_a_link_that_a_page_drawn_again_ticks_again_is_not_sent(auto):
+    """Proven by a fourth review: sent ticked, and reported as left unticked."""
+    boxes = await sent_with(auto, "follow")
+    html = confirmed(AGAIN + "document.getElementById('follow').checked = true")
+    assert FOLLOW in html
+    application, request = await auto.run(html.replace(FOLLOW, LINKED), NEXT)
+    assert boxes == [] and auto.clicks == 0 and application.status != "applied"
+    assert "Left unticked" not in request.reason
+
+
 @pytest.mark.parametrize("label", [
+    "Send me news about this job", "Receive offers from this employer by email",
+    "Recevoir votre offre d'emploi par e-mail",
     "Receive job alerts weekly instead of daily", "Newsletter seltener erhalten",
     "Follow the company page anonymously", "Receive the offer letter by e-mail",
     "Receive alerts when the employer replies", "Send me news about this position",

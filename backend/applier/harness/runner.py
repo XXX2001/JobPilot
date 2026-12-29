@@ -79,14 +79,15 @@ from .trace import StepTrace
 from .writing import TEXT_CHARS, clip, writing_prompt
 from .unattended import (
     accepted_by_sending,
+    after_notice,
     contradicts,
     kept_by_the_site,
     names_outside_lists,
-    site_notice,
     notice_only,
     only_sends,
     read_page,
     same_value,
+    site_notice,
     ticked_again,
     unproven,
     unproven_countries,
@@ -578,11 +579,17 @@ async def _left_to_owner(
     ]
     # The job site's own notice of what it keeps, word for word: under both permissions of
     # the owner it is accepted, and shown to him as such.
-    noticed = bool(site and state.site_profile and state.accept_terms)
-    result.kept_by_site = list(dict.fromkeys(
-        line for line in kept if noticed and site_notice(line, site)))
+    # Only on a page of that site itself, not on an employer's form that is reached from it.
+    noticed = bool(site and site_of(page.url) == site and state.site_profile
+                   and state.accept_terms)
+    notice = list(dict.fromkeys(line for line in kept if noticed and site_notice(line, site)))
+    # It is accepted as the last thing that the form says: what follows continues it.
+    more = after_notice(read.said, site) if notice else []
+    result.kept_by_site = [] if more else notice
     if kept := [line for line in kept if line not in result.kept_by_site]:
         reasons.append("the site sends a document or profile it holds: " + "; ".join(kept)[:300])
+    if more:
+        reasons.append("after the notice of the site stands: " + "; ".join(more)[:300])
     if other := contradicts(
         read.words, [(a["question"], a["value"]) for a in result.answers_used], facts, read.rows
     ):

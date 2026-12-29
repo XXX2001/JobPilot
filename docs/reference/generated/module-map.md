@@ -76,7 +76,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/__init__.py` | 1 | Code-owned browser observations and actions for the OpenJev harness. |
 | `backend/applier/harness/account_flow.py` | 1174 | Code-owned account preparation; no secret enters the decision model. |
 | `backend/applier/harness/accounts.py` | 204 | Encrypted job-site credentials and the password-free account registry. |
-| `backend/applier/harness/agent.py` | 3823 | Observe, choose, and execute bounded application steps up to owner review. |
+| `backend/applier/harness/agent.py` | 3854 | Observe, choose, and execute bounded application steps up to owner review. |
 | `backend/applier/harness/decide.py` | 305 | System One requests and validated, code-owned browser decisions. |
 | `backend/applier/harness/execute.py` | 457 | Execute only observed DOM targets through async Playwright. |
 | `backend/applier/harness/form_config.py` | 117 | Load the owner's confirmed form model selection for each use. |
@@ -85,7 +85,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/marks.py` | 110 | Add shared control numbers without hiding the controls themselves. |
 | `backend/applier/harness/pace.py` | 121 | A person's pace for typing, the mouse, scrolling and reading. |
 | `backend/applier/harness/questions.py` | 45 | Instructions for the dynamic operation/element policy and the text helper. |
-| `backend/applier/harness/runner.py` | 1422 | Run the browser harness before the existing application tiers, with owner review. |
+| `backend/applier/harness/runner.py` | 1423 | Run the browser harness before the existing application tiers, with owner review. |
 | `backend/applier/harness/send_guard.py` | 520 | Visible step evidence and progress during an owner's advance click. |
 | `backend/applier/harness/site_entry.py` | 123 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
 | `backend/applier/harness/snapshot.py` | 330 | Frame-aware DOM snapshots and semantic freshness checks. |
@@ -130,7 +130,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/latex/edit_checks.py` | 147 | Checks on one edit of a CV that code can make without a model. |
 | `backend/latex/escaping.py` | 124 | Escape prose and fit edits to the LaTeX structure of their source span. |
 | `backend/latex/injector.py` | 53 | Writes edited sections back into LaTeX sources. |
-| `backend/latex/letter_file.py` | 338 | A cover letter that JobPilot wrote, typeset to a one-page PDF. |
+| `backend/latex/letter_file.py` | 380 | A cover letter that JobPilot wrote, typeset to a one-page PDF. |
 | `backend/latex/parser.py` | 77 | Finds the editable sections of a LaTeX document. |
 | `backend/latex/pipeline.py` | 298 | Builds the CV and letter for one job. |
 | `backend/latex/regeneration.py` | 279 | Durable CV regeneration (W05 / F09). |

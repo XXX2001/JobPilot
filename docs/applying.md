@@ -187,7 +187,7 @@ The model gets a numbered list of the controls, a screenshot with the same numbe
 - No screenshot is taken on account, code, sign-in or mail pages.
 - Personal data is typed only on the host of your apply link, a host reached from it by the posting's apply button, or a known application system.
 - One form has at most `FORM_MODEL_CALLS` model calls (90), `HARNESS_MAX_ACTIONS` actions (60) and `FORM_WORK_SECONDS` of work (900). Your waiting time does not count.
-- A form that asks for the cover letter as a file gets one when the application has no letter: JobPilot writes it like a written answer, from your CV and profile, and attaches it as a one-page PDF with your name, contact details, the date and the employer's name above the text. You read the whole text on the request, marked as new. If no text or no valid page comes out, the field stays yours and the request says why. Details: [form driver](architecture/form-driver.md#a-letter-asked-as-a-file).
+- A form that requires the cover letter as a file gets one when the application has no letter: JobPilot writes it like a written answer, from your CV and profile, and attaches it as a one-page PDF with your name, contact details, the date and the employer's name above the text. You read the whole text on the request, marked as new. An optional letter field stays empty. If no text or no valid page comes out, the field stays yours and the request says why. Details: [form driver](architecture/form-driver.md#a-letter-asked-as-a-file).
 
 ### Send guard
 

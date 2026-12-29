@@ -140,7 +140,8 @@ def _proposed(body, saved):
         body.mode,
         saved.url if body.url is None else body.url,
         saved.model if body.model is None else body.model.strip(),
-        body.plain_http_ok,
+        # The permission belongs to the saved address: a change of mode alone keeps it.
+        body.plain_http_ok or (body.url is None and saved.plain_http_ok),
     )
     if body.url is not None or config.mode in {"auto", "local"}:
         problem = address_problem(config.url, config.plain_http_ok)

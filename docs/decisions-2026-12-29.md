@@ -15,6 +15,16 @@ What changed after the first live applications with Claude as the only form mode
 | A form in a native `<dialog>` counts as a dialog | LinkedIn's form has no `role="dialog"` |
 | The site's apply button is written into the trace | A stop at that button left an empty trace |
 | The screen says when autopilot starts the next form | The start of a day is drawn up to 45 minutes after the hour the owner set, and nothing said so |
+| A form that asks for the cover letter as a file gets a letter that JobPilot writes | A real form with two required files, CV and letter, stopped at the letter. A letter document needs a letter template, and an owner who uploaded only a CV has none |
+| The letter file is written by the writer of the text fields | One set of rules for every text that goes to an employer: only the CV and the profile, the language, the voice, the gap. One purpose in the usage record |
+| A letter file may hold 2,400 characters; the writer is asked for 2,000 | The 1,000 characters of a typed text are for typing. One page holds about 3,200 characters at 11 points under the letterhead, so 2,400 leaves a quarter of the page for short lines |
+| The letter is typeset with a template of JobPilot, not of the owner | It must work for an owner who has no letter template, and its source must hold nothing that JobPilot did not write or escape |
+| Every value in the letter's source is escaped character by character | Tectonic reads and writes any file that a command names, with or without `--untrusted`. Only a source without commands from the text is safe |
+| A character that the font lacks stops the compile | The other choice is a letter with holes that nobody sees before the employer |
+| The letter file counts as a written text | The owner reads the text in the report, and autopilot sends it only with "Send texts the form model wrote". The sentence of that option now names the letter file |
+| A written letter goes only to a field that asks for a letter alone and takes a PDF | A letter in a field for a diploma or for "other documents" is worse than an empty field. The rule for a letter that the owner gave is unchanged |
+| An optional letter file is written too | The model is already told to write every open text field, required or not. A file field follows the same rule |
+| One try per form | A second call costs a model call and gives the owner two different letters to read |
 
 ## Measurements
 

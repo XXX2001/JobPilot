@@ -677,6 +677,11 @@ async def _review(
                 except Exception:
                     failed.append(key)
             fields = await _read_back(bindings)
+            # A corrected phone number is judged like one that JobPilot typed.
+            for key, value in patches.items():
+                if key in fields and key in bindings and (wrong := await wrong_under(
+                        bindings[key][0], bindings[key][2], value, fields[key])):
+                    return RESULT_AWAITING_USER, f'Check the field "{labels[key]}": {wrong}.'
             failed.extend(k for k, v in patches.items() if fields.get(k) != v and k not in failed)
             note = (
                 f"Corrections could not be applied: {', '.join(failed)}."

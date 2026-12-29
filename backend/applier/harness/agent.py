@@ -45,7 +45,17 @@ from .account_flow import (
 from .decide import Decision, DecisionError, RequestTooLong, classify_page, decide, pick_slot
 from .execute import ChoiceRefused, InputInterrupted, StalePage, act, attach, kept_in_front
 from . import pace
-from .phone import abroad, choose_country, code_beside, national, wrong_country, wrong_under
+from .phone import (
+    abroad,
+    choose_country,
+    code_beside,
+    fits,
+    is_number,
+    national,
+    no_country,
+    wrong_country,
+    wrong_under,
+)
 from .form_model import (
     CallLimit,
     Fact,
@@ -1221,6 +1231,9 @@ class _Run:
     skipped: set = field(default_factory=set)
     # Why a field is left to the owner, by its name, when the page did not interfere there.
     why: dict = field(default_factory=dict)
+    # The phone fields whose country JobPilot chose once: a page that puts its own back is
+    # not asked again.
+    countries_chosen: set = field(default_factory=set)
     questions: dict = field(default_factory=dict)
     answers: dict = field(default_factory=dict)
     blocking: list = field(default_factory=list)  # required questions the owner answers first
@@ -2931,6 +2944,49 @@ class _Run:
         except PlaywrightError:
             return None
 
+    async def country_chosen(self, snap, action, number) -> bool:
+        """Choose the country of a stored phone number in the list beside its field.
+
+        Once for a field, and never on a sign-up page. The list is opened by code: for the
+        model its button is an unknown control, and a click on it is skipped.
+        """
+        name, frame = _name(action), snap["_frame_refs"][action["frame"]]
+        if self.account is not None or name in self.countries_chosen:
+            return False
+        self.countries_chosen.add(name)
+        self.allow_input(frame)
+        chosen, control = await choose_country(self.page, frame, action["node"], number)
+        await self.stop_if_sent()
+        if control is not None:
+            # The list is JobPilot's from here on: no value of the site, nothing for the model.
+            identity = frame, _identity(snap, action)[1], control
+            self.site_values.pop(identity, None)
+            self.excluded.add(identity)
+            self.result.site_filled = list(dict.fromkeys(
+                value for value, _ in self.site_values.values()))
+        if chosen:
+            await self.note("click", f"Country of {name}")
+        return chosen
+
+    async def recheck_phones(self, snap):
+        """Before a step is left: each phone number still stands under the code of its country.
+
+        The field loses the focus first, as it does when the button is pressed: a widget may
+        set its country then, and a step that is gone cannot be read again.
+        """
+        fields = {_identity(snap, a): a for a in snap["actions"] if a["kind"] == "fill"}
+        for identity, (kind, value, name) in list(self.read_back.items()):
+            action = fields.get(identity)
+            if kind != "fill" or action is None or not is_number(value):
+                continue
+            frame, _, node = identity
+            await frame.evaluate("() => { const e=document.activeElement; "
+                                 "if (e?.matches('input,textarea')) e.blur(); }")
+            await asyncio.sleep(0.1)
+            shown = await self.shown(snap, action) or ""
+            if wrong := await wrong_under(frame, node, value, shown):
+                await self.check_field(snap, action, typed=value, note=wrong)
+
     async def check_field(self, snap, action, interrupted=None, typed=None, note=None):
         """The page changed or stopped what JobPilot typed here: the owner looks at this field.
 
@@ -2946,8 +3002,9 @@ class _Run:
         name = _name(action)
         if self.account is not None:
             raise AccountHandoff(
-                f'The page changed what JobPilot typed into the field "{name}". '
-                "Check it and complete sign-in in the open tab")
+                (f'Check the field "{name}": {note}. Then' if note else
+                 f'The page changed what JobPilot typed into the field "{name}". Check it and')
+                + " complete sign-in in the open tab")
         identity = _identity(snap, action)
         self.result.typed.pop(f"{action['frame']}:{action['node']}", None)
         self.filled_fields.discard(self.answer_key(snap, action))
@@ -3006,14 +3063,15 @@ class _Run:
         else:
             frame, text = snap["_frame_refs"][action["frame"]], value
             number = abroad(value)
-            beside = await code_beside(frame, action["node"]) if number is not None else None
+            beside = await code_beside(frame, action["node"]) if is_number(value) else None
+            if beside and number is None:
+                # Nothing says that the number is one of the country that the page shows.
+                return await self.check_field(snap, action, note=no_country(beside[0], value))
             if number is not None and beside and beside[1]:
                 # The page shows a dialling code as text beside the field: the field goes on
                 # after that code. Under another country's code the number would be another.
-                if beside[0] != str(number.country_code):
-                    self.allow_input(frame)
-                    if await choose_country(self.page, frame, action["node"], number):
-                        await self.note("click", f"Country of {_name(action)}")
+                if not fits(beside[0], number):
+                    if await self.country_chosen(snap, action, number):
                         raise StalePage("The country of the phone number was chosen")
                     return await self.check_field(
                         snap, action, note=wrong_country(beside[0], value))
@@ -3039,7 +3097,7 @@ class _Run:
             }
             self.remember(snap, action, value)
             await self.stop_if_sent()
-            if step is not None:
+            if step is not None or is_number(value):
                 accepted = await frame.evaluate(
                     "node => { const e=window.__jobpilotHarness?.nodes.get(node); "
                     "return e?.value || (e?.isContentEditable && e.innerText) || ''; }",
@@ -3051,8 +3109,9 @@ class _Run:
                     await asyncio.sleep(0.3)
                     accepted = await self.shown(snap, action) or ""
                     wrong = await wrong_under(frame, action["node"], value, accepted)
-                if wrong or not self.kept(value, accepted):
+                if wrong or step is not None and not self.kept(value, accepted):
                     return await self.check_field(snap, action, typed=value, note=wrong)
+            if step is not None:
                 await self.record_answer(snap, action, step, value)
             if source == "written":
                 _append_once(self.result.written, action["label"])
@@ -3338,6 +3397,8 @@ class _Run:
                         previous = None
                         continue
                     self.blocking = []
+                    if self.advances(action) and refusal is None and self.account is None:
+                        await self.recheck_phones(snap)
                     if self.advances(action) and refusal is None:
                         # A field the page changed keeps its step for the owner, like a question.
                         self.blocking = [e for e in self.to_check if not e["settled"]] + (

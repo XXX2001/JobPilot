@@ -383,25 +383,43 @@ _WORK_PERMIT = re.compile(
     r"autorisation de travail)\b"
 )
 # The site's own "Share" buttons: they post the job, and nothing of the applicant, where the
-# visitor says. Only the bare button, or the button with a network or e-mail, and nothing else.
+# visitor says. Only the bare button, and nothing else.
+_THIS_JOB = r"(?: (?:this|cette|diese\w*) (?:job|offer|page|offre|stelle|seite))?"
+_SHARE_BUTTON = re.compile(rf"\W*(?:share|partager|teilen){_THIS_JOB}\W*")
+# Among the words of a page, also the button that names its network or e-mail.
 _NETWORK = (
     r"x|twitter|facebook|linkedin|xing|viadeo|whatsapp|telegram|messenger|bluesky|mastodon|"
     r"threads|reddit|pinterest|e[- ]?mail|mail|courriel"
 )
-_THIS_JOB = r"(?: (?:this|cette|diese\w*) (?:job|offer|page|offre|stelle|seite))?"
-_SHARE_BUTTON = re.compile(
+_SHARE_ON = re.compile(
     rf"\W*(?:(?:share|partager|teilen){_THIS_JOB}"
-    rf"(?: (?:on|by|via|sur|par|auf|per|uber|bei) (?:{_NETWORK}))?|"
+    rf" (?:on|by|via|sur|par|auf|per|uber|bei) (?:{_NETWORK})|"
     rf"(?:diese\w* (?:stelle|seite) )?(?:auf|per|via|uber|bei) (?:{_NETWORK}) teilen)\W*"
 )
-# "Share on:" over these buttons is their heading. A line that ends in ":" runs into the next
-# one, so the heading goes and what follows it is judged as any other sentence.
+# "Share on:" over these buttons is their heading: a line of its own, on a page that has
+# such a button. A line that ends in ":" would run into the next one. The same words with
+# anything after them on their line are a sentence.
 _SHARE_HEADING = re.compile(
-    rf"^\W*(?:share{_THIS_JOB} (?:on|by|via)|partager{_THIS_JOB} (?:sur|par|via)|"
-    rf"(?:diese\w* (?:stelle|seite) )?teilen (?:auf|per|via|uber|bei))\s*:"
+    rf"\W*(?:share{_THIS_JOB} (?:on|by|via)|partager{_THIS_JOB} (?:sur|par|via)|"
+    rf"(?:diese\w* (?:stelle|seite) )?teilen (?:auf|per|via|uber|bei))\s*:\W*"
 )
-# What the applicant chooses to tell the reader of the form: "anything else you want to share".
-# Only at the end of a sentence: "... to share with our partners" names another reader.
+# What a field invites the applicant to tell the reader of the form: "Add anything else you
+# want to share". The sentence begins as an invitation and ends with these words: "... to
+# share with our partners" names another reader, and "Our clients receive the information
+# you wish to share" invites nobody.
+_INVITES = re.compile(
+    r"\W*(?:(?:please|feel free to|you (?:can|may)|merci d[e']|veuillez|vous pouvez|"
+    r"n'hesitez pas a|bitte|hier konnen sie|sie konnen) ?)?(?:"
+    r"add|attach|include|enter|write|describe|provide|tell us|list|mention|upload|paste|"
+    r"ajoute[rz]|joindre|joignez|indique[rz]|precise[rz]|decri(?:re|vez)|ecri(?:re|vez)|"
+    r"mentionne[rz]|saisi(?:r|ssez)|insere[rz]|renseigne[rz]|"
+    r"fugen sie|beschreiben sie|nennen sie|geben sie|schreiben sie|erganzen sie)\b"
+)
+# Or the sentence is these words and no more: "Any other information you wish to share?".
+_NO_MORE = re.compile(
+    r"\W*(?:(?:is there|any other|any additional|other|additional|further|autres?|"
+    r"toute? autre|toutes? les autres|sonstige[sr]?|weitere|zusatzliche) )?"
+)
 _OWN_SHARING = [re.compile(pattern + r"(?=\W*$)") for pattern in (
     r"\b(information|details|anything|everything|something|whatever|documents?|links?)"
     r"(?: else)?(?: that| which)? you (?:wish|want|would like|'d like) to share(?: with us)?",
@@ -420,17 +438,25 @@ _SUM = (
     rf"\s?(?:{_MONEY})?"
 )
 _PAY_RANGE = re.compile(
-    rf"\W*(?:(?:from|between|de|entre|von|zwischen) )?({_SUM})\s?(?:-|to|and|a|et|bis|und)\s?"
+    rf"[^\w*+]*(?:(?:from|between|de|entre|von|zwischen) )?({_SUM})\s?(?:-|to|and|a|et|bis|und)\s?"
     rf"({_SUM})(?: ?(?:gross|brut|brutto))?"
     r"(?: ?(?:(?:/|per|a|par|pro|im) ?(?:year|annum|month|an|annee|mois|jahr|monat)|"
     r"yearly|annually|monthly|annuels?|mensuels?|jahrlich|monatlich))?"
-    r"(?: ?(?:gross|brut|brutto))?\W*"
+    r"(?: ?(?:gross|brut|brutto))?[^\w*+]*"
+)
+# What money is owed for. A range that stands under or over such a word has a name.
+_OWED = re.compile(
+    r"\b(?:penalt\w+|fines?|fees?|tuition|deposits?|prices?|costs?|charges?|payments?|payable|"
+    r"(?:you|must|to) pay|owe[ds]?|due|amount|invoice\w*|"
+    r"amendes?|penalites?|frais|caution|depots?|prix|couts?|tarifs?|devez|doit|payer|paiement\w*|"
+    r"redevances?|montant|factur\w+|"
+    r"strafen?|\w*gebuhr\w*|kaution|preise?|kosten|\w*zahl\w+|betrag|schulgeld|rechnung\w*)\b"
 )
 
 
 def _pay_range(line: str) -> bool:
     """Whether a line is nothing but the range of a salary."""
-    found = _PAY_RANGE.fullmatch(re.sub(r"[\u2010-\u2015\u2212]", "-", _normal(line)))
+    found = _PAY_RANGE.fullmatch(_dashes(_normal(line)))
     if not found:
         return False
     first, low, low_k, second, high, high_k = found.groups()
@@ -451,14 +477,27 @@ _TWICE = re.compile(
 
 
 def _says_more(sentence: str) -> bool:
-    # "Opt-in" and "third-party" are the same words with any dash, or none.
-    dashed = _SHARE_HEADING.sub(" ", re.sub(r"[\u2010-\u2015\u2212]", "-", sentence))
-    if _SHARE_BUTTON.fullmatch(dashed):
+    if _SHARE_BUTTON.fullmatch(sentence):
         return False
-    dashed = _TWICE.sub(" ", _WORK_PERMIT.sub(" ", dashed))
-    for own in _OWN_SHARING:
-        dashed = own.sub(r"\1", dashed)
+    sentence = _TWICE.sub(" ", _WORK_PERMIT.sub(" ", sentence))
+    # "Opt-in" and "third-party" are the same words with any dash, or none.
+    dashed = _dashes(sentence)
     return any(_flagged(form) for form in {dashed, dashed.replace("-", " ")})
+
+
+def _dashes(text: str) -> str:
+    return re.sub(r"[\u2010-\u2015\u2212]", "-", text)
+
+
+def _binds(sentence: str) -> bool:
+    """Whether a sentence among the words of a page may bind, cost or enrol the owner."""
+    if _SHARE_ON.fullmatch(_dashes(sentence)):
+        return False
+    for own in _OWN_SHARING:
+        found = own.search(sentence)
+        if found and (_INVITES.match(sentence) or _NO_MORE.fullmatch(sentence[:found.start()])):
+            sentence = sentence[:found.start()] + found[1]
+    return _says_more(sentence)
 
 
 def _flagged(sentence: str) -> bool:
@@ -548,9 +587,36 @@ def accepted_by_sending(texts: list[str], boxes: list[str] | tuple = ()) -> list
     *boxes*: the words of the boxes already dealt with. They stand on the page as well.
     """
     return list(dict.fromkeys(
-        sentence for text in texts for line in _without(_lines(text), boxes)
-        if not _pay_range(line) for sentence in _sentences(line) if _says_more(sentence)
+        sentence for line in _read_lines(texts, boxes)
+        for sentence in _sentences(line) if _binds(sentence)
     ))
+
+
+def _read_lines(texts: list[str], boxes=()) -> list[str]:
+    """The lines of a page as they are judged.
+
+    Without the heading of its share buttons, and without a pay range that stands alone. A
+    range under or over a word for money that is owed is joined to that word: it has a name.
+    """
+    def plain(line):
+        return _dashes(_normal(" ".join(line.split())))
+
+    buttons = any(_SHARE_ON.fullmatch(plain(line)) for text in texts for line in text.splitlines())
+    read = []
+    for text in texts:
+        if buttons:
+            text = "\n".join("." if _SHARE_HEADING.fullmatch(plain(line)) else line
+                             for line in text.splitlines())
+        lines = [line for line in _without(_lines(text), boxes) if line]
+        for at, line in enumerate(lines):
+            if _pay_range(line):
+                named = [other for other in (*lines[max(0, at - 1):at], *lines[at + 1:at + 2])
+                         if _OWED.search(_normal(other))]
+                if not named:
+                    continue
+                line = f"{named[0]} {line}"
+            read.append(line)
+    return read
 
 
 def kept_by_the_site(texts: list[str], files=(), *, profile: bool = False) -> list[str]:
@@ -561,8 +627,9 @@ def kept_by_the_site(texts: list[str], files=(), *, profile: bool = False) -> li
 
 def conditions(texts: list[str]) -> list[str]:
     """The lines of a step that the owner may have to read, as they stand there."""
-    return [line for text in texts for line in _lines(text)
-            if accepted_by_sending([line]) or _kept_there(line, (), False)]
+    return [line for line in _read_lines(texts)
+            if any(_binds(sentence) for sentence in _sentences(line))
+            or _kept_there(line, (), False)]
 
 
 # ── What the page shows ───────────────────────────────────────────────────────
@@ -572,7 +639,7 @@ def conditions(texts: list[str]) -> list[str]:
 READ_PAGE = r"""() => {
     const c = window.__jobpilotHarness, words = [], values = [], hidden = [], state = [];
     const pictures = [], rows = [], letters = t => /\p{L}{2}/u.test(t || '');
-    const countries = [], above = [];
+    const countries = [], above = [], filled = [];
     let fields = 0;
     // A picture can hold a sentence when it is as large as a line of text, or as a stamp.
     const large = r => r.width >= 150 && r.height >= 12 ||
@@ -588,11 +655,13 @@ READ_PAGE = r"""() => {
     // code, and a picture that a style sheet draws on a box that says nothing itself. The
     // text inside a canvas is for browsers that cannot draw: it does not describe the drawing.
     // Decoration: a picture that only the style sheet draws, on a box in the head of the
-    // page. No field stands before it, and it is not in a form, a dialog or a group of
-    // fields, where the conditions of a form stand. It is nothing to press, it names no
-    // field, and it does not float over the page. Whether a field follows is known at the end.
-    const elsewhere = 'form,dialog,fieldset,[role=dialog],[role=alertdialog],[role=form],' +
-        '[role=group],[role=radiogroup],a,button,label,summary,[role=button],[role=link],' +
+    // page. No field stands before it in the code, shown or not, and it is not in a form, a
+    // dialog, a group of fields or a note, where the conditions of a form stand. It is
+    // nothing to press, it names no field, and it does not float over the page. Where it is
+    // drawn counts as well: whether it lies clear of the form is known at the end.
+    const elsewhere = 'form,dialog,fieldset,details,[role=dialog],[role=alertdialog],' +
+        '[role=form],[role=group],[role=radiogroup],[role=alert],[role=status],[role=note],' +
+        '[role=tooltip],[popover],a,button,label,summary,[role=button],[role=link],' +
         '[onclick],[tabindex]';
     const floats = e => {
         for (let p = e; p; p = p.parentElement)
@@ -601,7 +670,16 @@ READ_PAGE = r"""() => {
         return false;
     };
     const fillable = 'input,select,textarea,iframe,[contenteditable],[role=textbox],' +
-        '[role=combobox],[role=listbox]';
+        '[role=combobox],[role=listbox],[role=searchbox],[role=checkbox],[role=switch],' +
+        '[role=radio],[role=slider],[role=spinbutton]';
+    const field = e => e.matches(fillable) &&
+        !['hidden', 'submit', 'button', 'reset', 'image'].includes(e.type);
+    // Drawn above the first field and over no field or form: a style sheet can move a box
+    // from the head of the code onto the form, or under it.
+    const clear = r => filled.length > 0 && r.top <= Math.min(...filled.map(f => f.top)) &&
+        [...filled, ...[...document.forms].filter(f => f.checkVisibility())
+            .map(f => f.getBoundingClientRect())].every(f =>
+            r.right <= f.left || f.right <= r.left || r.bottom <= f.top || f.bottom <= r.top);
     const decoration = e => !fields && e.getRootNode() === document && !e.closest(elsewhere) &&
         !floats(e);
     const picture = e => {
@@ -615,9 +693,9 @@ READ_PAGE = r"""() => {
         if (kind && !described(e) && large(box) &&
             (['img', 'canvas', 'video', 'object', 'embed', 'input'].includes(kind) ||
              !letters(e.textContent)))
-            (kind === 'background' && decoration(e) ? above : pictures).push(
+            (kind === 'background' && decoration(e) ? above : pictures).push([
                 /([^\/?#]{1,40}\.[a-z]{3,4})(?:[?#]|$)/i.exec(
-                    e.currentSrc || e.src || '')?.[1] || kind);
+                    e.currentSrc || e.src || '')?.[1] || kind, box]);
         // The same on "::before" and "::after". Their own size counts when the style sheet
         // gives one; otherwise the box does, when it says nothing itself.
         for (const side of ['::before', '::after']) {
@@ -625,9 +703,12 @@ READ_PAGE = r"""() => {
             if (style.content === 'none' || !styled(style) || described(e)) continue;
             const width = parseFloat(style.width), height = parseFloat(style.height);
             if (width && height ? large({width, height}) : large(box) && !letters(e.textContent))
-                // "::after" of a box around the form is drawn below the form.
+                // "::after" of a box around the form is drawn below the form, and one that
+                // is placed by itself is drawn where its box is not.
                 (e.getAttribute('role') !== 'img' && decoration(e) &&
-                 !e.querySelector(fillable + ',form') ? above : pictures).push('background');
+                 style.position === 'static' && style.transform === 'none' &&
+                 !e.querySelector(fillable + ',form') ? above : pictures).push(
+                    ['background', box]);
         }
     };
     // "Question" and "value" as two parts of one row: cells, a definition, or a box of two.
@@ -721,10 +802,16 @@ READ_PAGE = r"""() => {
         c.lists ||= new WeakMap();
         if (!c.lists.has(e))
             c.lists.set(e, `${performance.timeOrigin}:${c.listCount = (c.listCount || 0) + 1}`);
+        // A list of countries: twenty entries or more, written as countries or as codes.
+        const entries = [...e.options].filter(o => o.value), share = test =>
+            entries.filter(test).length >= 0.9 * entries.length;
+        const whole = entries.length >= 20 && (
+            share(o => /^[A-Za-z]{2}$/.test(o.value)) ||
+            share(o => /(?<![\w+])\+ ?\d{1,3}(?!\d)/.test(`${o.value} ${o.label}`)));
         return [c.lists.get(e), name || 'a hidden field', e.value,
                 e.selectedOptions[0]?.label || '', phone.value,
-                c.touched.has(phone) && !phone.matches(':disabled') && !phone.readOnly &&
-                    listed(phone)];
+                whole && c.touched.has(phone) && !phone.matches(':disabled') &&
+                    !phone.readOnly && listed(phone)];
     };
     const control = e => {
         const choice = ['checkbox', 'radio'].includes(e.type);
@@ -767,11 +854,11 @@ READ_PAGE = r"""() => {
                 if (/^(?:on.*|href|src|srcdoc|form.*|action|method|target|type|name|for)$/
                         .test(a.name) || whole && !['class', 'style'].includes(a.name))
                     state.push([e.tagName, a.name, a.value]);
+            // What a person can fill in, shown or not: a step that is hidden now stood
+            // before what follows it. A frame may hold a form.
+            if (field(e)) fields++;
             if (!e.checkVisibility()) continue;
-            // What a person can fill in, also when it is drawn where nobody sees it. A frame
-            // may hold a form.
-            if (e.matches(fillable) &&
-                !['hidden', 'submit', 'button', 'reset', 'image'].includes(e.type)) fields++;
+            if (field(e)) filled.push(e.getBoundingClientRect());
             picture(e);
             pair(e);
             for (const a of e.attributes) {
@@ -811,9 +898,11 @@ READ_PAGE = r"""() => {
         read(document.body);
         sequence();
     }
-    // A banner with no field after it is not the head of a form.
-    if (!fields) pictures.push(...above);
-    return {words: words.join('\n'), values, hidden, state, pictures, rows, countries};
+    // A banner with no field after it is not the head of a form, and one that is drawn on
+    // the form or under it is not in the head of the page.
+    pictures.push(...above.filter(([, box]) => !clear(box)));
+    return {words: words.join('\n'), values, hidden, state,
+            pictures: pictures.map(([name]) => name), rows, countries};
 }"""
 # What a closed shadow root shows. The page keeps it from its own scripts; the browser does not.
 _CLOSED = r"""function () {

@@ -47,15 +47,17 @@ def claude_numbers(result: dict | None) -> dict:
     """The counts in the result object that the Claude CLI prints at the end of a call."""
     if not isinstance(result, dict):
         return {}
-    used = result.get("usage") if isinstance(result.get("usage"), dict) else {}
-    models = result.get("modelUsage") if isinstance(result.get("modelUsage"), dict) else {}
+    raw_used, raw_models = result.get("usage"), result.get("modelUsage")
+    used: dict = raw_used if isinstance(raw_used, dict) else {}
+    models: dict = raw_models if isinstance(raw_models, dict) else {}
+    details = used.get("output_tokens_details")
     numbers = {
         "input_tokens": used.get("input_tokens"),
         "cache_write_tokens": used.get("cache_creation_input_tokens"),
         "cache_read_tokens": used.get("cache_read_input_tokens"),
         "output_tokens": used.get("output_tokens"),
         # Part of the output tokens: what the model reasoned before it answered.
-        "thinking_tokens": (used.get("output_tokens_details") or {}).get("thinking_tokens"),
+        "thinking_tokens": details.get("thinking_tokens") if isinstance(details, dict) else None,
         # What the call would cost at list price; a subscription is not billed per call.
         "cost_usd": result.get("total_cost_usd"),
         "api_ms": result.get("duration_api_ms"),

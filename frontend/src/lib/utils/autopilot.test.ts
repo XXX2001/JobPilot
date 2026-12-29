@@ -41,5 +41,7 @@ describe('autopilot', () => {
 		expect(stateText(status())).toContain('you send every form yourself');
 		expect(stateText(status({ source: 'settings', on: true }))).toContain('at most 10 a day');
 		expect(stateText(status({ source: 'run', paused: true }))).toContain('sends nothing by itself');
+		expect(stateText(status({ source: 'settings', on: true, opens_at: '2026-12-29T07:38:24' }), (utc) => utc.slice(11, 16)))
+			.toBe('Autopilot is on, outside its active hours: it starts the next form at 07:38.');
 	});
 });

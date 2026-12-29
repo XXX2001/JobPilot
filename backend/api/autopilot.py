@@ -59,6 +59,8 @@ class AutopilotOut(BaseModel):
     #: Jobs left for autopilot to pick, and jobs in "Maybe", which it never picks.
     apply_first: int = 0
     maybe: int = 0
+    #: While it is on and outside its active hours: when it starts forms again (UTC).
+    opens_at: datetime | None = None
 
 
 async def _row(db) -> AutopilotSetting:
@@ -81,6 +83,7 @@ async def _output(db) -> AutopilotOut:
         active_from=state.active_from, active_until=state.active_until,
         confirmed_at=row.confirmed_at if row else None,
         daily_limit=await resolve_daily_limit(db), confirmation=autopilot.CONFIRMATION,
+        opens_at=autopilot.opens_at(state, naive_utc_now()) if state.on else None,
     )
 
 

@@ -46,11 +46,19 @@ export function pickHint(status: AutopilotStatus): string {
 		: '0 jobs in Apply first: autopilot has nothing to pick until the next search.';
 }
 
+/** The local clock time of a moment the server gives in UTC without a zone. */
+export function localClock(utc: string): string {
+	const moment = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(utc) ? utc : utc + 'Z');
+	return moment.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
 /** One line about what autopilot does now. */
-export function stateText(status: AutopilotStatus): string {
+export function stateText(status: AutopilotStatus, clock: (utc: string) => string = localClock): string {
 	if (status.source === 'off') return 'Autopilot is off: you send every form yourself.';
 	const run = status.source === 'run' ? ' for this run' : '';
 	if (status.paused) return `Autopilot is paused${run}: JobPilot sends nothing by itself.`;
+	// The start of a day is drawn up to 45 minutes after "active from", so the hour alone does not say it.
+	if (status.opens_at) return `Autopilot is on${run}, outside its active hours: it starts the next form at ${clock(status.opens_at)}.`;
 	return `Autopilot is on${run}: JobPilot sends ready forms by itself, at most ${status.daily_limit} a day.`;
 }
 

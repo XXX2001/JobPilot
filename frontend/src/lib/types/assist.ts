@@ -220,6 +220,8 @@ export interface AutopilotStatus extends Record<AutopilotOption, boolean> {
 	/** Jobs left for autopilot to pick, and jobs in "Maybe", which it never picks. */
 	apply_first?: number;
 	maybe?: number;
+	/** While it is on and outside its active hours: when it starts forms again (UTC, no zone). */
+	opens_at?: string | null;
 }
 export interface AutopilotInput extends Record<AutopilotOption, boolean> {
 	enabled: boolean;

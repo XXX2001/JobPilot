@@ -129,6 +129,21 @@ def test_api_refuses_odd_hours(test_app: TestClient, hours):
     assert test_app.put("/api/autopilot", json=body).status_code == 422
 
 
+def test_api_says_when_the_next_form_starts_outside_the_active_hours(
+        test_app: TestClient, monkeypatch):
+    from datetime import datetime
+
+    from backend.applier import autopilot
+
+    later = datetime(2026, 12, 29, 7, 38, 24)
+    monkeypatch.setattr(autopilot, "opens_at", lambda state, now: later)
+    assert test_app.get("/api/autopilot").json()["opens_at"] is None  # Off: nothing starts.
+    on = test_app.put("/api/autopilot", json={"enabled": True, "confirm": True}).json()
+    assert on["opens_at"] == "2026-12-29T07:38:24"
+    monkeypatch.setattr(autopilot, "opens_at", lambda state, now: None)
+    assert test_app.get("/api/autopilot").json()["opens_at"] is None
+
+
 # ── Hours and pace ────────────────────────────────────────────────────────────
 
 

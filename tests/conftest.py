@@ -169,6 +169,15 @@ def _reset_db_between_tests():
 
 
 @pytest.fixture(autouse=True)
+def _short_wait_for_a_confirmation(monkeypatch):
+    """After a send, the page is read again for 20 s; a test page answers at once or never."""
+    from backend.applier.harness import runner
+
+    monkeypatch.setattr(runner, "CONFIRMATION_WAIT_S", 0.2)
+    monkeypatch.setattr(runner, "_CONFIRMATION_LOOK_S", 0.1)
+
+
+@pytest.fixture(autouse=True)
 def _no_chrome_for_runs(monkeypatch):
     """An apply run starts the JobPilot Chrome: never on the desktop of whoever runs tests."""
     from backend.browser import chrome

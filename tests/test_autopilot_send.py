@@ -247,6 +247,20 @@ async def checked(page):
         "all => all.map(e => e.checked)")
 
 
+@pytest.mark.parametrize("wait, status", [(5.0, "applied"), (0.2, "needs_verification")])
+async def test_a_confirmation_that_comes_a_moment_after_the_send_is_waited_for(
+    auto, monkeypatch, wait, status
+):
+    """Seen live 2026-12-29: the form sent in the background and showed "success" later.
+    The application was sent and was recorded as one to check."""
+    late = ("<form onsubmit=\"event.preventDefault(); setTimeout(() => { "
+            "document.body.innerHTML = '<p>Merci, votre candidature a bien été prise en "
+            "compte</p>' }, 1200)\">" + NAME + SEND + "</form>")
+    monkeypatch.setattr(runner, "CONFIRMATION_WAIT_S", wait)
+    application, request = await auto.run(late)
+    assert application.status == status and auto.clicks == 1, request.reason
+
+
 def accepted_in_trace():
     """What the trace of the newest attempt says was accepted in the owner's name."""
     newest = max((Path(settings.jobpilot_data_dir) / "attempts").glob("*/steps.jsonl"),

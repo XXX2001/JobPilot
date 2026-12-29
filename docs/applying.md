@@ -74,7 +74,7 @@ Opening a link, pre-filling a form, clicking submit and an agent saying "done" a
 | --- | --- | --- |
 | `confirmed` | `applied`, `confirmation_source=destination` | The destination page showed a confirmation (`backend/applier/verification.py`); the matched text and URL are stored in `confirmation_evidence`. A phrase with a failure word near it ("not successfully submitted", "an error occurred") or one already on the page before the click is `needs_verification` instead. |
 | `awaiting_user_submission` | `awaiting_submission` | Manual opened the link / assisted pre-filled the form; the user submits. `next_action_url` carries the link (also when no browser could be opened). |
-| `needs_verification` | `needs_verification` | Submit was clicked (or the submit agent was interrupted) but no confirmation was seen. Never retried automatically; counts against the daily cap. |
+| `needs_verification` | `needs_verification` | Submit was clicked (or the submit agent was interrupted) but no confirmation was seen. The form driver reads the page again every half second for up to 20 s after its click (`backend/applier/harness/runner.py#_submit`), because a form that sends in the background confirms a moment later. Never retried automatically; counts against the daily cap. |
 | `failed` | `cancelled` (the quota slot is released; the reason is not kept on the application) | Only when nothing can have been submitted — e.g. the page did not navigate and still shows invalid fields after the click. Validation-looking text alone, or invalid fields after navigating, is `needs_verification`. |
 | `cancelled` | `cancelled` | Cancelled before submission. |
 

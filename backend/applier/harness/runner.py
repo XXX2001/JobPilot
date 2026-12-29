@@ -97,6 +97,9 @@ PAGE_CHANGED = (
 )
 #: Unattended, a page that waits for the owner goes to him after this time, and the queue goes on.
 UNATTENDED_WAIT_S = 60
+#: How long the page is read again for its confirmation after a send, and how often.
+CONFIRMATION_WAIT_S = 20.0
+_CONFIRMATION_LOOK_S = 0.5
 
 # LinkedIn wraps offsite apply links ("Apply on company website") in a redirect page.
 _LINKEDIN_OFFSITE_APPLY = """() => {
@@ -485,6 +488,14 @@ async def _submit(
         except PlaywrightTimeoutError:
             pass  # A slow destination still needs verification.
         check = await verify_page(page, before_url=snap["url"], before_text=before_text)
+        # A page that sends in the background shows its answer a moment later (live
+        # 2026-12-29: a one-page form went to its "success" address after this first look,
+        # and a sent application was recorded as "check the site").
+        waited = 0.0
+        while check.outcome == "unknown" and waited < CONFIRMATION_WAIT_S:
+            await asyncio.sleep(_CONFIRMATION_LOOK_S)
+            waited += _CONFIRMATION_LOOK_S
+            check = await verify_page(page, before_url=snap["url"], before_text=before_text)
         if check.outcome == "confirmed":
             return RESULT_CONFIRMED, check.evidence
         # Only what code reads on the page confirms a send; no model's judgement does.

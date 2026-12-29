@@ -86,18 +86,25 @@
   const anchor = e => shown(e) ? e : labelAnchor(e)||e;
   const children = e => e.tagName==='SLOT' ? e.assignedNodes({flatten:true}) :
     (e.shadowRoot||e).childNodes;
-  const name = (e,seen=new Set()) => {
+  const name = (e,seen=new Set(),inside=false) => {
     if (!e || seen.has(e)) return '';
     seen.add(e);
+    const content = () => e.tagName==='INPUT' ? '' : [...children(e)].map(n=>
+      n.nodeType===3 ? n.textContent :
+      n.nodeType===1 && n.getAttribute('aria-hidden')!=='true' ? name(n,seen,true) : '').join(' ').trim();
+    // A link inside a sentence whose own name is its address ("Open https://…") is read as
+    // the page shows it: the sentence is what the owner reads. Any other name says what the
+    // link is, and stays.
+    const shownText=inside && e.matches('a[href]') && !e.hasAttribute('aria-labelledby') &&
+      /\bhttps?:\/\//i.test(e.getAttribute('aria-label')||'') ? content() : '';
+    if (/\p{L}/u.test(shownText)) return shownText;
     const referenced=(e.getAttribute('aria-labelledby')||'').split(/\s+/)
       .map(id=>name(e.getRootNode().getElementById?.(id)||document.getElementById(id),seen))
       .filter(Boolean).join(' ');
     return referenced || e.getAttribute('aria-label') ||
       [...(e.labels||[])].map(l=>name(l,seen)).filter(Boolean).join(' ') ||
       (['button','submit','reset'].includes(e.type) ? e.value : '') || e.getAttribute('alt') ||
-      (e.tagName==='INPUT' ? '' : [...children(e)].map(n=>
-        n.nodeType===3 ? n.textContent :
-        n.nodeType===1 && n.getAttribute('aria-hidden')!=='true' ? name(n,seen) : '').join(' ').trim()) ||
+      shownText || content() ||
       e.getAttribute('title') || e.getAttribute('placeholder') || '';
   };
   const clip = value => value.replace(/\s+/g,' ').trim().slice(0,limits.label_chars);
@@ -331,13 +338,22 @@
     return options.get(e);
   };
   const findOption = e => {
-    if (e.tagName!=='INPUT' || !['radio','checkbox'].includes(e.type) || clean(name(e))) return null;
+    if (e.tagName!=='INPUT' || !['radio','checkbox'].includes(e.type)) return null;
+    // A choice that carries the name of its question says beside it which answer it is: the
+    // words beside it are its own, and its name is the question. The name is the question
+    // when the title before the group says the same, or when another answer has it too.
+    const asked=clean(name(e)), refs=asked ? references(e,'aria-labelledby') : [];
+    if (asked && !(refs.length && e.type==='radio' && (titleBefore(e,asked) ||
+        radioSet(e).some(c=>c!==e &&
+          c.getAttribute('aria-labelledby')===e.getAttribute('aria-labelledby'))))) return null;
     for (let p=parent(e); p && !p.matches('td,th,tr,fieldset,form,body,[role="group"],[role="radiogroup"]');
         p=parent(p)) {
       if (allControls.some(c=>c!==e && p.contains(c))) break;
+      if (refs.some(r=>r.contains(p) || p.contains(r))) break;
       const text=textWithoutControls(p);
-      if (text) return text.length<=200 ? {text,box:p} : null;
+      if (text) return text.length<=200 ? {text,box:p,asked} : null;
     }
+    if (asked) return null;
     const first=[...children(parent(e))].find(n=>n.nodeType===1 || clean(n.textContent||''));
     if (first?.nodeType!==1 || !first.matches(selector)) return null;
     let text='';
@@ -444,6 +460,9 @@
         list.getAttribute('aria-label') || list.getAttribute('title')) || (owner ? name(owner) : '');
       return {text,sources:[],skipped};
     }
+    const own=option(e);
+    if (own?.asked) return {text:own.asked,mark:titleBefore(e,own.asked),
+      sources:references(e,'aria-labelledby'),skipped};
     for (let p=parent(e); p; p=parent(p)) {
       let candidate;
       if (p.matches('fieldset,[role="group"],[role="radiogroup"]')) {
@@ -467,6 +486,37 @@
         sources:[],skipped};
     }
     return {text:'',sources:[],skipped};
+  };
+  // The title drawn before a group of choices, when it repeats their question: with or
+  // without a mark, and the mark counts.
+  const titleNode = e => {
+    const group=closest(e,'fieldset,[role="group"],[role="radiogroup"]');
+    const title=group && sibling(group,'previousSibling');
+    return title && title.nodeType===1 && !query(title,'input,select,textarea,button').length ?
+      title : null;
+  };
+  const titleBefore = (e,asked) => {
+    const title=titleNode(e);
+    if (!title) return '';
+    const bare=text=>text.replace(/\s+/g,''), said=bare(title.textContent);
+    const rest=said.slice(bare(asked).length);
+    return said.startsWith(bare(asked)) && (!rest || markOnly.test(rest)) ?
+      clean(title.textContent) : '';
+  };
+  // The pages that the words of a choice link to, and what each link says besides the words
+  // it shows: its name for a reader, its tooltip, its description. One more than the 20 that
+  // anybody judges, so that a longer list is seen.
+  const linksOf = (e,ctx) => {
+    const links=[...new Set([e,...(e.labels||[]),...references(e,'aria-labelledby'),
+      ...ctx.sources,...(option(e)?.box ? [option(e).box] : []),
+      ...(ctx.mark && option(e)?.asked ? [titleNode(e)] : [])].flatMap(n=>query(n,'a[href]')))]
+      .map(a=>({text:clean(a.textContent),href:a.href,
+        said:[a.getAttribute('aria-label')||'',a.getAttribute('title')||'',
+          ...references(a,'aria-describedby').map(n=>n.textContent)].map(clean).filter(Boolean)}));
+    // The title before a group repeats the links of its question: each one is listed once.
+    const seen=new Set();
+    return links.filter(link=>!seen.has(JSON.stringify(link)) && seen.add(JSON.stringify(link)))
+      .slice(0,21);
   };
   const columnName = e => {
     const cell=closest(e,'td,th'), table=cell && closest(cell,'table');
@@ -707,7 +757,7 @@
     if (!rname || !nonempty(r)) continue;
     if (rname==='gridcell' && e.querySelector('button,[role="button"]')) continue;
     const point=cache.refused.has(e) ? null : cache.clickPoint(e);
-    const full_label=clean(name(e)) || option(e)?.text || '';
+    const full_label=option(e)?.asked ? option(e).text : clean(name(e)) || option(e)?.text || '';
     const label=full_label || (choice(e) ? columnName(e) : '') || rname;
     const isChoice=choice(e) || yesNo(e);
     const ctx=field(e) || yesNo(e) || rname.startsWith('menuitem') ? context(e) : {text:'',sources:[],skipped:[]};
@@ -729,6 +779,8 @@
       const head=runHead(e);
       base.group=identity(head);
       base.group_size=allControls.filter(c=>(choice(c) || yesNo(c)) && runHead(c)===head).length;
+      const links=choice(e) ? linksOf(e,ctx) : [];
+      if (links.length) base.links=links;
     }
     if (field(e)) {
       base.full_nearby=nearby(e,ctx);

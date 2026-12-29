@@ -130,6 +130,13 @@ class Settings(BaseSettings):
     ENRICH_DAILY_MAX: int = 50
     # Start the search plan again this many hours after it finished; 0 = only on request.
     SEARCH_REPEAT_HOURS: float = 0
+    # ── Posting pages read in the signed-in JobPilot Chrome (backend/scraping/chrome_reader.py)
+    # Only for a site the owner allowed JobPilot to use with their sign-in, and only while
+    # that Chrome runs, is signed in and is not busy with a form. The wait between two reads
+    # is drawn between the two values, in seconds. At the first sign that the site objects
+    # (a sign-in or check page, HTTP 429 or 999) nothing is read there for 24 hours.
+    CHROME_READ_GAP_SECONDS: Annotated[tuple[int, int], NoDecode] = (120, 300)
+    CHROME_READ_DAILY: int = Field(default=150, ge=0)  # per site and day
     # Feature flag: enable Tier 1 Playwright direct filler (mirrors SCRAPLING_ENABLED)
     APPLY_TIER1_ENABLED: bool = True
     # Tier 2 (browser agent) caps per agent run. Past either one the run fails
@@ -188,7 +195,9 @@ class Settings(BaseSettings):
             return sites
         return value
 
-    @field_validator("SAME_HOST_GAP_SECONDS", "BOARD_GAP_SECONDS", mode="before")
+    @field_validator(
+        "SAME_HOST_GAP_SECONDS", "BOARD_GAP_SECONDS", "CHROME_READ_GAP_SECONDS", mode="before"
+    )
     @classmethod
     def parse_same_host_gap(cls, value, info):
         if isinstance(value, str):
@@ -196,7 +205,7 @@ class Settings(BaseSettings):
             return value.split(",") if value.strip() else default
         return value
 
-    @field_validator("SAME_HOST_GAP_SECONDS", "BOARD_GAP_SECONDS")
+    @field_validator("SAME_HOST_GAP_SECONDS", "BOARD_GAP_SECONDS", "CHROME_READ_GAP_SECONDS")
     @classmethod
     def validate_same_host_gap(cls, value, info):
         low, high = value

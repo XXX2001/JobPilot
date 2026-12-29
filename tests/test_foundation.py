@@ -221,6 +221,22 @@ def test_invalid_gap_refused(monkeypatch, value):
         Settings(_env_file=None)
 
 
+def test_the_signed_in_reads_have_their_own_gap_and_daily_number(monkeypatch):
+    for name in ("CHROME_READ_GAP_SECONDS", "CHROME_READ_DAILY"):
+        monkeypatch.delenv(name, raising=False)
+    config = Settings(_env_file=None)
+    assert (config.CHROME_READ_GAP_SECONDS, config.CHROME_READ_DAILY) == ((120, 300), 150)
+    monkeypatch.setenv("CHROME_READ_GAP_SECONDS", " ")
+    assert Settings(_env_file=None).CHROME_READ_GAP_SECONDS == (120, 300)  # its own default
+    monkeypatch.setenv("CHROME_READ_GAP_SECONDS", "60,90")
+    monkeypatch.setenv("CHROME_READ_DAILY", "0")  # the switch: no read in the Chrome
+    config = Settings(_env_file=None)
+    assert (config.CHROME_READ_GAP_SECONDS, config.CHROME_READ_DAILY) == ((60, 90), 0)
+    monkeypatch.setenv("CHROME_READ_GAP_SECONDS", "300,120")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
 @pytest.mark.parametrize("sequence", [tuple, list])
 def test_settings_accept_python_sequences(sequence):
     config = Settings(

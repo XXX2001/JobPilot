@@ -208,9 +208,14 @@ async def lifespan(app: FastAPI):
         # The job boards: one request at a time, inside each site's request budget.
         search_plan = None
         if scrapling is not None:
+            from backend.scraping.chrome_reader import ChromePostings
             from backend.scraping.plan import PacedSearch
 
-            search_plan = PacedSearch(scrapling, health=orchestrator.source_health)
+            # Posting pages of a site the owner allowed are read in the signed-in JobPilot
+            # Chrome, while it runs and no form has it.
+            search_plan = PacedSearch(
+                scrapling, health=orchestrator.source_health, chrome=ChromePostings(app)
+            )
 
         batch_runner = BatchRunner(
             scraper=orchestrator,

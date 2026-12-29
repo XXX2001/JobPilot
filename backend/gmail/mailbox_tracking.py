@@ -10,21 +10,20 @@ Off until the owner switches it on. Idle while the Gmail connection exists.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 import unicodedata
-from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from backend.applier import handover
 from backend.applier.harness.mailbox import _registrable_domain, _system
 from backend.applier.site_policy import _GENUINE
-from backend.browser import choices, chrome
+from backend.browser import choices
+from backend.browser.quiet import HANDED_OVER_MINUTES, busy, handed_over, until_stopped
+from backend.browser.quiet import running_chrome as _chrome
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.gmail.chrome_list import NotReadable, Row, read_list
@@ -72,9 +71,6 @@ _AFTER_A_SYSTEM = frozenset(
 )
 # Mail may leave just before the application is recorded as sent, never long before.
 _BEFORE_SENDING = timedelta(hours=1)
-# A form left to the owner keeps the Chrome theirs for this long; the tab can stay open for
-# days after it, and the reader's tab opens behind theirs.
-HANDED_OVER_MINUTES = 15
 # After a read that a form interrupted, or a Chrome that could not be reached.
 _RETRY_MINUTES = 5
 _BUSY_POLL_S = 0.5
@@ -509,28 +505,8 @@ async def store(kept: Kept, account_email: str) -> Stored | None:
 # ── When a read may run ───────────────────────────────────────────────────────
 
 
-def busy(app) -> bool:
-    """Whether a form is being filled, waits for its turn or is in the owner's hands now.
-
-    The engine counts a form from its start to its end, the wait for the owner's sign-in,
-    CAPTCHA or press included. A phone link is the owner acting in a tab.
-    """
-    engine = getattr(app.state, "apply_engine", None)
-    return bool(engine is not None and engine.busy) or handover.any_live()
-
-
-async def handed_over(db, now: datetime) -> bool:
-    """Whether a form was left to the owner a moment ago: they are likely in that tab."""
-    from backend.applier.prepare import WAITING
-
-    since = now - timedelta(minutes=HANDED_OVER_MINUTES)
-    return (
-        await db.scalar(
-            select(PrepareRequest.id)
-            .where(PrepareRequest.status.in_(WAITING), PrepareRequest.finished_at >= since)
-            .limit(1)
-        )
-    ) is not None
+# Whether the Chrome is free for a read (``busy``, ``handed_over``) is decided in
+# ``backend/browser/quiet.py``, for this reader and for the posting reader alike.
 
 
 def _time(value) -> datetime | None:
@@ -568,24 +544,6 @@ async def api_connected(db) -> bool:
     ) is not None
 
 
-@asynccontextmanager
-async def _chrome():
-    """The running JobPilot Chrome, or None. It is never started for this."""
-    endpoint = await asyncio.to_thread(chrome.running_endpoint)
-    if endpoint is None:
-        yield None
-        return
-    from playwright.async_api import async_playwright  # noqa: PLC0415 - heavy, rarely needed
-
-    async with async_playwright() as playwright:
-        try:
-            browser = await chrome.attach(playwright, f"http://127.0.0.1:{endpoint['port']}")
-        except chrome.AttachBlocked:
-            yield None
-            return
-        yield browser.contexts[0] if browser.contexts else None
-
-
 class _FormStarted(Exception):
     pass
 
@@ -600,21 +558,18 @@ def _on() -> bool:
 
 async def _read_unless_busy(app, context, **arguments):
     """Read the list, and give the Chrome back at once when a form starts meanwhile."""
-    read = asyncio.create_task(read_list(context, **arguments))
-    try:
-        while True:
-            done, _ = await asyncio.wait({read}, timeout=_BUSY_POLL_S)
-            if done:
-                return read.result()
-            if busy(app):
-                raise _FormStarted
-            if not _on():
-                raise _SwitchedOff  # The owner's word holds at once.
-    finally:
-        if not read.done():
-            read.cancel()
-            with suppress(asyncio.CancelledError, NotReadable):
-                await read  # Its tab is closed before anybody else goes on.
+
+    def stop() -> BaseException | None:
+        if busy(app):
+            return _FormStarted()
+        if not _on():
+            return _SwitchedOff()  # The owner's word holds at once.
+        return None
+
+    # Its tab is closed before anybody else goes on.
+    return await until_stopped(
+        read_list(context, **arguments), stop, poll_s=_BUSY_POLL_S, expected=(NotReadable,)
+    )
 
 
 async def mailbox_tick() -> None:

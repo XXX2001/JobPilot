@@ -239,7 +239,8 @@ async def test_the_button_is_known_by_its_name_whatever_its_class(tab, monkeypat
         "<a href='/jobs/view/2'>Easy Apply: another posting</a>"
         "<button class='g1zjsn g1zkfn' aria-label='Easy Apply to this job' "
         "onclick=\"window.pressed=1;document.body.insertAdjacentHTML('beforeend', "
-        "'<div role=dialog><h2>Apply to Example</h2><input></div>')\"><svg></svg>"
+        "'<dialog open aria-labelledby=h><h2 id=h>Apply to Example</h2><progress></progress>"
+        "<input></dialog>')\"><svg></svg>"
         "<span>Easy Apply</span></button>")
     page = await tab.context.new_page()
     await page.goto("https://www.linkedin.com/jobs/view/1")

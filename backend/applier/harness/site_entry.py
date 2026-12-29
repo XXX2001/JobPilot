@@ -19,7 +19,8 @@ from .agent import HarnessBlocked, HarnessResult
 _FIELD = (":is(input:not([type=hidden]), select, textarea, progress, [role=progressbar])"
           ":not(:is(header, nav, [role=search]) *)")
 # A chat window is a dialog with a form too: the title or a progress bar tells them apart.
-_DIALOG = ("[role=dialog]:has(:is(h1, h2, h3):text-matches('apply|postuler|candidat|bewerb', "
+# LinkedIn's form is a native <dialog> without a role (live 2026-12-29).
+_DIALOG = (":is([role=dialog], dialog):has(:is(h1, h2, h3):text-matches('apply|postuler|candidat|bewerb', "
            f"'i'), progress, [role=progressbar]) {_FIELD}")
 # (buttons, words the button must have, address of the site's form when it has one of its own)
 _ENTRY = {

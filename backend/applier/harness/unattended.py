@@ -624,6 +624,13 @@ def optional_offer(action: dict) -> str | None:
     return None
 
 
+def ticked_offer(action: dict) -> str | None:
+    """The words of an optional box for news or a page to follow that came ticked."""
+    if action.get("checked") != "true":
+        return None
+    return optional_offer({**action, "checked": "false"})
+
+
 # ── What sending itself accepts ───────────────────────────────────────────────
 
 _BY_SENDING = re.compile(

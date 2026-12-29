@@ -656,13 +656,19 @@ async def test_linkedin_is_sent_only_with_the_permission_for_its_profile(site, a
         assert "your LinkedIn profile goes with this application" in request.reason
 
 
-@pytest.mark.parametrize("change", [
-    FOLLOW[::-1],  # LinkedIn ticks "Follow" itself: the owner's
-    ("<p>The employer will also", "<p>Resume: old_cv_2019.pdf</p><p>The employer will also"),
-])
-async def test_linkedin_with_something_more_is_held_with_the_permission_too(site, change):
-    site.pages["www.linkedin.com"] = linkedin(*([FOLLOW] if change[0] not in FOLLOW else []),
-                                              *([change] if change[0] not in FOLLOW else []))
+async def test_linkedin_follow_that_came_ticked_is_unticked_and_the_form_is_sent(site):
+    """LinkedIn ticks "Follow <company>" itself on every form. It was the owner's until
+    2026-12-29, so no form of that site could be sent; an optional offer stays empty."""
+    site.pages["www.linkedin.com"] = linkedin()
+    request, application = await site.run(LINKEDIN, Exact, site_profile=True)
+    assert site.pressed[-1] == "Submit application", request.reason
+    assert application.status in {"applied", "needs_verification"}
+    assert "Left unticked: Follow" in request.reason
+
+
+async def test_linkedin_with_something_more_is_held_with_the_permission_too(site):
+    site.pages["www.linkedin.com"] = linkedin(FOLLOW, (
+        "<p>The employer will also", "<p>Resume: old_cv_2019.pdf</p><p>The employer will also"))
     await site.run(LINKEDIN, Exact, site_profile=True)
     assert "Submit application" not in site.pressed
 

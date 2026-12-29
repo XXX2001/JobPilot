@@ -200,6 +200,29 @@ async def test_a_required_notice_is_ticked_with_permission_and_recorded(auto):
     assert boxes == [[True, False]]
 
 
+FOLLOW = ('<label><input type="checkbox" id="follow" checked> '
+          "Follow Example to stay up to date with their page</label>")
+
+
+async def test_an_offer_that_came_ticked_is_unticked_and_the_form_is_sent(auto):
+    """Seen live 2026-12-29: a form that was complete waited for the owner over this box."""
+    page, boxes = auto.tab.page, []
+    await page.expose_function("recordFollow", lambda value: boxes.append(value))
+    await page.add_init_script(
+        "window.addEventListener('submit', () => window.recordFollow("
+        "document.getElementById('follow')?.checked), true)")
+    application, request = await auto.run(form(NAME, FOLLOW))
+    assert application.status == "applied" and auto.clicks == 1
+    assert boxes == [False]
+    assert "Left unticked: Follow Example to stay up to date with their page" in request.reason
+
+
+async def test_a_ticked_box_that_is_no_offer_stays_as_the_site_set_it(auto):
+    kept = '<label><input type="checkbox" id="follow" checked> Keep my CV for two years</label>'
+    await auto.run(form(NAME, kept))
+    assert await auto.tab.page.locator("#follow").is_checked()
+
+
 async def test_without_permission_the_notice_is_the_owners(auto):
     application, _ = await auto.run(form(NAME, NOTICE))
     assert auto.clicks == 0 and application.accepted_terms is None

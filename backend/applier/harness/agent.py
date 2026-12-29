@@ -105,6 +105,7 @@ from .unattended import (
     read_step,
     required_terms,
     same_value,
+    ticked_offer,
     titles_above,
 )
 
@@ -1584,6 +1585,42 @@ class _Run:
         if offer := optional_offer(action):
             entry["settled"] = True
             _append_once(self.result.left_unticked, offer)
+
+    async def untick_offers(self, snap):
+        """An optional offer that came ticked is unticked, once: it stays empty.
+
+        Seen live 2026-12-29: "Follow <company> to stay up to date with their page" came ticked
+        on the last step of a job board's form, and the form, complete otherwise, waited for the
+        owner. A box that JobPilot or the form model pressed is not touched again.
+        """
+        if not (self.unattended and self.chain) or self.account is not None:
+            return False
+        for action in snap["actions"]:
+            words = action.get("node") is not None and ticked_offer(action)
+            if not words or (identity := _identity(snap, action)) in self.clicked_toggles:
+                continue
+            await self.require_fresh(snap, action)
+            self.check_limits()
+            self.allow_input(snap["_frame_refs"][action["frame"]])
+            self.account_flow.application_started = True
+            self.clicked_toggles.add(identity)
+            await self.note_input(snap, action)
+            self.result.clicked += 1
+            try:
+                await act(self.page, snap, action)
+            except ChoiceRefused:
+                return True  # Still ticked: the owner's.
+            self.site_values.pop(identity, None)
+            self.result.site_filled = list(dict.fromkeys(
+                value for value, _ in self.site_values.values()))
+            _append_once(self.result.left_unticked, words)
+            await self.note("leave", words, "unticked: it came ticked")
+            await self.stop_if_sent()
+            self.result.steps += 1
+            self.history.append(dict(kind="click", action=action["label"], text=None,
+                                     page_changed=None, skipped=False, click_id=None))
+            return True
+        return False
 
     async def accept_required_terms(self, snap):
         """Tick one required notice, when the owner allowed it. Whether a box was ticked."""
@@ -3647,7 +3684,7 @@ class _Run:
                             continue
                         if unchanged >= 3:
                             raise HarnessStuck("Three unchanged steps made no progress")
-                if await self.accept_required_terms(snap):
+                if await self.accept_required_terms(snap) or await self.untick_offers(snap):
                     stale = unchanged = 0
                     continue
                 # Scrolling up and down changes what is on the screen, not the form: steps that

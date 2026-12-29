@@ -353,6 +353,17 @@ class HarnessBlocked(RuntimeError):
         self.result = result
 
 
+class PostingClosed(HarnessBlocked):
+    """The employer's page says that the job is no longer open; this run put nothing in.
+
+    Two readings agree: the form model saw no application form, and code found the sentence.
+    """
+
+    def __init__(self, sentence, *, result=None):
+        super().__init__("the page says that the job is no longer open", result=result)
+        self.sentence = sentence
+
+
 class HarnessStuck(HarnessBlocked):
     """The harness exhausted a progress, action, request, or time limit."""
 
@@ -3536,6 +3547,13 @@ class _Run:
                     self.result.stop = "already_received"
                     return self.result
                 on_form = self.form_context(snap, decision)
+                if (not fillable and not on_form and not self.account
+                        and not self.result.clicked_submit and not self.result.maybe_sent
+                        and (decision.page_kind == "error" or decision.operation == "DONE")):
+                    said = verification.closed_posting(await verification.page_text(self.page))
+                    if said:
+                        await self.note("closed", said[:80], "the job is no longer open")
+                        raise PostingClosed(said)
                 if not self.chain and on_form and await self.upload_documents(snap):
                     stale, unchanged = 0, 0
                     continue  # Upload events may have changed fields or navigated; decide again.

@@ -72,6 +72,7 @@ What changed after the first live applications with Claude as the only form mode
 | A form stays in its own tab. The tab that a press of JobPilot opened within ten seconds is closed and its address is opened in the form's tab | A job page opened the employer's form in a new tab. The press was repeated, two tabs stayed open in the owner's window, and the run stopped with "two steps without effect". In one tab, every rule for arriving on a page holds as before |
 | A tab that JobPilot's press did not open is left alone | The owner may open one from the form, for example the privacy policy |
 | After a send, the page is read again every half second for up to 20 s until it confirms | A real one-page form sent in the background and went to its "success" address after the single look. A sent application was recorded as "check the site" |
+| A job that the employer's page calls closed ends as "no longer open" and gets the shortlist verdict `closed`; it needs the model's reading (no form) and a sentence found by code that names the job | A portal led to the employer's page of a job that was gone. The request said "the form model stopped, try again" and the job stayed in "Apply first". A model's reading alone would close live jobs on any odd page |
 
 ## Measurements
 

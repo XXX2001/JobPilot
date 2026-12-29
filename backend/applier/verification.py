@@ -81,6 +81,41 @@ _STRICT_ANNOUNCED = re.compile(
     r"^[\s»«\"“”'’]*(?:si|wenn|falls|s['’]affiche(?:ra)?|apparaît(?:ra)?|erscheint|wird)\b",
     re.IGNORECASE,
 )
+# The employer's page says that the job itself is gone. Every wording names the job, so that
+# a missing page of another kind (a broken link, a site in maintenance) is not read as closed.
+_JOB = r"(?:job|position|posting|vacancy|role|opening|offer|listing)"
+_OFFRE = r"(?:offre|annonce|poste|candidature)"
+_STELLE = r"(?:stelle|stellenanzeige|stellenausschreibung|position|ausschreibung)"
+_CLOSED_POSTING = re.compile(
+    rf"\b(?:this|the)\s+{_JOB}\s+(?:is|has\s+been|was)\s+(?:no\s+longer\s+(?:available|open|active|"
+    rf"online|accepting\s+applications)|closed|filled|expired|removed|archived)\b"
+    rf"|\b{_JOB}\s+(?:is\s+)?no\s+longer\s+(?:available|exists|open)\b"
+    r"|\bno\s+longer\s+accepting\s+applications\b"
+    rf"|\b(?:could\s*n[o']t|can\s*no?['t]*t|unable\s+to|did\s*n[o']t)\s+find\s+(?:this|that|the)\s+{_JOB}\b"
+    rf"|\b(?:cette|l')\s*{_OFFRE}\s+(?:n'est\s+plus\s+(?:disponible|en\s+ligne|active|ouverte|"
+    rf"d'actualité|accessible)|n'existe\s+(?:plus|pas)|a\s+été\s+(?:pourvue?|clôturée?|retirée?|"
+    rf"supprimée?|archivée?)|est\s+(?:pourvue?|clôturée?|expirée?|fermée?|terminée?|archivée?))"
+    rf"|\bce\s+poste\s+(?:a\s+été|est)\s+pourvu\b"
+    rf"|\bn'avons\s+pas\s+(?:réussi\s+à\s+trouver|trouvé|pu\s+trouver)\s+(?:cette|l')\s*{_OFFRE}\b"
+    rf"|\b{_OFFRE}\s+(?:introuvable|expirée?|clôturée?|pourvue?)\b"
+    r"|\bn'accept(?:e|ons)\s+plus\s+de\s+candidatures?\b"
+    rf"|\b(?:diese|die)\s+{_STELLE}\s+(?:ist|wurde)\s+(?:nicht\s+mehr\s+(?:verfügbar|online|aktiv|"
+    rf"vakant|ausgeschrieben)|(?:bereits\s+)?besetzt|geschlossen|abgelaufen|deaktiviert)"
+    rf"|\b{_STELLE}\s+(?:ist\s+)?nicht\s+mehr\s+verfügbar\b",
+    re.IGNORECASE,
+)
+
+
+def closed_posting(text: str | None) -> str | None:
+    """The sentence in which the page says that the job is no longer open, if it says so."""
+    plain = (text or "").replace("’", "'")
+    for line in plain.splitlines():
+        line = " ".join(line.split())
+        if len(line) <= 300 and _CLOSED_POSTING.search(line):
+            return line
+    return None
+
+
 _INCOMPLETE = re.compile(
     r"\b(?:compléter|finaliser|terminer|remplir)\s+(?:votre|la|le)\s+(?:candidature|formulaire|dossier)\b"
     r"|\bbitte\s+(?:ergänzen|vervollständigen|ausfüllen|füllen)\b"

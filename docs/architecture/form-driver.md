@@ -183,7 +183,7 @@ Each run writes `data/attempts/<attempt>/steps.jsonl`, one JSON object per line 
 | Field | Meaning |
 | --- | --- |
 | `n`, `t` | Line number and UTC time |
-| `kind` | `cv`, `entry`, `upload`, `fill`, `select`, `click`, `scroll`, `wait`, `write`, `accept`, `ask`, `leave`, `check`, `owner`, `stop`, `end` |
+| `kind` | `cv`, `entry`, `upload`, `fill`, `select`, `click`, `scroll`, `wait`, `write`, `accept`, `closed`, `ask`, `leave`, `check`, `owner`, `stop`, `end` |
 | `target`, `result` | The name of the control and what happened, at most 80 characters each |
 | `step` | The loop's step count |
 | `value_len` | Length of what was entered, chosen or written. The value itself is never stored |
@@ -279,11 +279,16 @@ The loop can also end with `waiting_for` set to `captcha` or `permission`, with 
 | Review: a document changed, or no stable state after 5 rounds | `failed` | No |
 | Exception after a possible send, or of unknown effect | `needs_verification` | Yes, if the tab exists |
 | Exception on a sign-in page or while waiting for the owner | `awaiting_user_submission` | Yes |
+| The employer's page says that the job is no longer open, and nothing was entered (`backend/applier/harness/agent.py#PostingClosed`) | `failed`, evidence `posting_closed`; the job's matches get the shortlist verdict `closed` (`backend/applier/harness/runner.py#_mark_closed`) | No |
 | Exception with work already in the tab | `awaiting_user_submission` | Yes |
 | Exception before anything was entered, or a blocked site | `failed` | Yes once the loop has started |
 | A dialog blocks attaching to Chrome, or the model selection is unusable | `failed` | No tab is kept |
 
 `backend/applier/harness/runner.py#_save_request` writes the matching state of the prepare queue row: `ready`, `needs_owner`, `closed` or `failed`.
+
+### A job that is gone
+
+A portal or a job board can lead to the employer's page of a job that was closed since. The loop ends as `PostingClosed` when two readings agree and this run entered nothing: the form model sees no application form (page kind `error`, or `DONE` outside a form), and code finds on the page a sentence that says that the job itself is gone (`backend/applier/verification.py#closed_posting`, French, English and German). Every wording names the job, so "page not found" or a site in maintenance is not read as closed and stops as before. The request says what the page says, the tab is closed, and the job leaves "Apply first" and "Maybe" as when the monitor finds its posting closed.
 
 ### Limits
 

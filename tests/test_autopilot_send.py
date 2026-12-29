@@ -22,6 +22,7 @@ from backend.models import (
     ApplicationEvent,
     AutopilotSetting,
     FormModelSetting,
+    JobMatch,
     OpenQuestion,
     PrepareRequest,
     StoredAnswer,
@@ -259,6 +260,18 @@ async def test_a_confirmation_that_comes_a_moment_after_the_send_is_waited_for(
     monkeypatch.setattr(runner, "CONFIRMATION_WAIT_S", wait)
     application, request = await auto.run(late)
     assert application.status == status and auto.clicks == 1, request.reason
+
+
+async def test_a_job_that_the_employer_closed_leaves_the_lists(auto):
+    """Seen live 2026-12-29: the employer's page said that the job was gone. The request
+    asked the owner to try again, and the job stayed in "Apply first"."""
+    gone = "<h1>Emplois</h1><p>Nous n'avons pas réussi à trouver cette offre</p>"
+    application, request = await auto.run(gone, [("WAIT", "error")])
+    assert request.status == "failed" and "no longer open" in request.reason, request.reason
+    assert "Nothing was sent" in request.reason and "trouver cette offre" in request.reason
+    (match,) = await rows(JobMatch)
+    assert match.triage == "closed" and auto.clicks == 0
+    assert application.status == "cancelled"
 
 
 def accepted_in_trace():

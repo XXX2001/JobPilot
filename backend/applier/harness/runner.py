@@ -59,6 +59,7 @@ from .agent import (
     NO_PROGRESS,
     HarnessBlocked,
     HarnessResult,
+    PostingClosed,
     build_goal,
     check_this_field,
     human_pause,
@@ -822,6 +823,31 @@ def _put_in(result):
         or result.interrupted))
 
 
+#: The evidence of a result that ended because the employer's page says the job is gone.
+POSTING_CLOSED = "posting_closed"
+
+
+async def _mark_closed(match_id) -> None:
+    """The job leaves "Apply first" and "Maybe", as when the monitor finds its posting closed."""
+    from sqlalchemy import select, update
+
+    from backend.models.job import JobMatch
+    from backend.monitor.poller import CLOSED_REASON
+
+    if match_id is None:
+        return
+    try:
+        async with AsyncSessionLocal() as db:
+            job = select(JobMatch.job_id).where(JobMatch.id == match_id).scalar_subquery()
+            await db.execute(
+                update(JobMatch)
+                .where(JobMatch.job_id == job, JobMatch.status == "new")
+                .values(triage="closed", triage_reason=CLOSED_REASON))
+            await db.commit()
+    except Exception as exc:  # noqa: BLE001 — the run's own result does not depend on it
+        logger.warning("Could not mark the job as closed: %s", type(exc).__name__)
+
+
 async def _save_request(request_id, outcome, state):
     if request_id is None:
         return
@@ -1364,6 +1390,15 @@ async def _harness_apply(
         if cancel_event is not None and cancel_event.is_set():
             return ApplicationResult(
                 status=RESULT_CANCELLED, method=mode, message="Cancelled by user."
+            )
+        if isinstance(exc, PostingClosed) and not _put_in(partial):
+            await _mark_closed(job_id)
+            return ApplicationResult(
+                status=RESULT_FAILED, method=mode, next_action_url=apply_url,
+                evidence=POSTING_CLOSED,
+                message=account_flow.clean(
+                    "The employer's page says that this job is no longer open: "
+                    f"\"{exc.sentence[:200]}\" Nothing was sent, and the job leaves your lists."),
             )
         host = getattr(partial, "login_host", "")
         if not host and page is not None and not page.is_closed():

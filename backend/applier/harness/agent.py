@@ -614,6 +614,12 @@ def _kept(value, shown):
     return typed in shown if typed else bool(shown)
 
 
+def _links(action):
+    """The links of a control, as words and addresses."""
+    return sorted((str(link.get("text", "")), str(link.get("href", "")))
+                  for link in action.get("links") or ())
+
+
 def _click_labels(action):
     return (action["full_label"].strip(), action.get("full_text", "").strip())
 
@@ -1279,6 +1285,7 @@ class _Run:
     attached_names: dict = field(default_factory=dict)
     choosers: list = field(default_factory=list)
     clicked_toggles: set = field(default_factory=set)
+    accepted_links: dict = field(default_factory=dict)  # where the links of an accepted box led
     chose_field: bool = False
     chooser_document: str | None = "cv"
     timeout: asyncio.Timeout | None = None
@@ -1388,6 +1395,7 @@ class _Run:
                 identity = frame, snap['frames'][index]['page_key'][0], node
                 self.excluded.add(identity)
                 self.skipped_clicks.add(identity)
+        self.keep_redrawn(snap)
         # A text field is listed twice: to type in, and to open.
         texts = {_identity(snap, a) for a in snap['actions'] if a['kind'] == 'fill'}
         for action in snap['actions']:
@@ -1424,6 +1432,49 @@ class _Run:
             if self.unattended and self.shows_form(snap):
                 await self.read_conditions()
         return snap
+
+    def keep_redrawn(self, snap):
+        """A choice of JobPilot that the page drew again is still that choice.
+
+        A page made of components replaces a question after a choice (live: the element of a
+        radio was another one a moment after the click). The new element is the old control
+        when the old one is gone and exactly one control of the same document has its role,
+        its name and its words, and shows the choice. Drawn again without the choice, it is a
+        new question.
+        """
+        shown = {_identity(snap, a): a for a in snap["actions"] if a.get("node") is not None}
+        for old, (kind, value, name) in list(self.read_back.items()):
+            if kind != "choice" or old in shown or len(old) != 3:
+                continue
+            twins = [
+                (identity, a) for identity, a in shown.items()
+                if identity[:2] == old[:2] and identity not in self.read_back
+                and identity not in self.excluded
+                and a.get("role") in _CHOICE_ROLES and a.get("checked") == "true"
+                and _name(a) == name and value in _click_labels(a)
+            ]
+            if len(twins) != 1:
+                continue
+            new, action = twins[0]
+            if old in self.accepted_links and self.accepted_links[old] != _links(action):
+                continue  # Other links than those accepted: a new question.
+            if old in self.accepted_links:
+                self.accepted_links[new] = self.accepted_links[old]
+            self.read_back[new] = self.read_back.pop(old)
+            if old in self.clicked_toggles:
+                self.clicked_toggles.add(new)
+            for key, identity in list(self.answer_nodes.items()):
+                if identity == old:
+                    del self.answer_nodes[key]
+                    self.answer_nodes[self.answer_key(snap, action)] = new
+                    if key in self.filled_fields:
+                        self.filled_fields.add(self.answer_key(snap, action))
+                    if key in self.answers:
+                        self.answers.setdefault(self.answer_key(snap, action), self.answers[key])
+            for key, (seen, asked, entry) in list(self.questions.items()):
+                if asked is not None and _identity(seen, asked) == old:
+                    self.questions.setdefault(self.question_key(snap, action),
+                                              (snap, action, entry))
 
     def kept(self, value, shown):
         """Nobody reviews an unattended form: what the page made of a value must be the value."""
@@ -1489,6 +1540,7 @@ class _Run:
             self.allow_input(frame)
             self.account_flow.application_started = True
             self.clicked_toggles.add(_identity(snap, action))
+            self.accepted_links[_identity(snap, action)] = _links(action)
             await self.note_input(snap, action)
             self.result.clicked += 1
             self.chose_field = True

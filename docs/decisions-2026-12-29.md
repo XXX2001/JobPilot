@@ -62,6 +62,9 @@ What changed after the first live applications with Claude as the only form mode
 | A list that stays open is closed by its own button. The Escape key is pressed only outside a dialog | Escape closes a form that stands in a dialog |
 | When the country cannot be chosen, nothing is typed, and the owner reads the code on the page and the stored number | A wrong number must never be sent; a field left empty costs a click |
 | The same question is asked after typing, before an advance button is pressed, in the ready check, before the review or the send, and for a correction of the owner | A widget may change its country after the number is in. Before an advance the field loses the focus first, as it does in the press: a step that is gone cannot be read again |
+| A choice of JobPilot that the page draws again is still that choice, when the old control is gone and exactly one control of the same document has its role, its name and its words and shows the choice | A real multi-step form replaced the element of a radio a moment after the click. The accepted question came back as an open question and as a value filled by the site, so the form could never be ready |
+| A box drawn again without the choice, or with another link than the one accepted, is a new question for the owner | The acceptance was given for the words and the links that were read |
+| The sender's place and date stand a free line under the employer in a written letter | Directly under the employer's name, the sender's city read as the employer's address |
 
 ## Measurements
 

@@ -262,6 +262,44 @@ async def test_the_one_yes_to_the_terms_of_who_runs_the_form_is_given_and_record
     assert answers == [[True, False, False]]
 
 
+#: What a page made of components does after a choice: the question is drawn again, the
+#: answer kept. The control that was pressed is no longer in the page.
+DRAWN_AGAIN = """<script>document.addEventListener('change', event => {
+  const old = event.target.closest('fieldset'); if (!old) return;
+  setTimeout(() => { const twin = old.cloneNode(true);
+    old.querySelectorAll('input').forEach((e, at) => {
+      twin.querySelectorAll('input')[at].checked = e.checked; });
+    old.replaceWith(twin); }, 400);
+}, true)</script>"""
+
+
+async def test_a_question_drawn_again_after_the_yes_is_not_asked_a_second_time(auto):
+    """Seen live 2026-12-29: the accepted question came back as open and as filled by the site."""
+    html = form(NAME, asked(TERMS, "Oui")) + DRAWN_AGAIN
+    application, request = await auto.run(html, accept_terms=True)
+    assert application.status == "applied" and auto.clicks == 1, request.reason
+    assert application.accepted_terms == [
+        f"{TERMS_WORDS} Oui (CGU: {FR_TERMS}, Politique de confidentialité: {FR_PRIVACY})"]
+    assert await rows(OpenQuestion) == []
+
+
+async def test_a_question_drawn_again_without_its_answer_is_the_owners(auto):
+    html = form(NAME, asked(TERMS, "Oui")) + DRAWN_AGAIN.replace("= e.checked", "= false")
+    application, request = await auto.run(html, accept_terms=True)
+    assert application.status != "applied" and auto.clicks == 0, request.reason
+    assert await checked(auto.tab.page) == [False]
+
+
+async def test_a_question_drawn_again_with_another_link_is_the_owners(auto):
+    swapped = DRAWN_AGAIN.replace(
+        "old.replaceWith(twin);",
+        "twin.querySelectorAll('a')[0].href = 'https://example.com/fr/other'; "
+        "old.replaceWith(twin);")
+    application, request = await auto.run(form(NAME, asked(TERMS, "Oui")) + swapped,
+                                          accept_terms=True)
+    assert application.status != "applied" and auto.clicks == 0, request.reason
+
+
 @pytest.mark.parametrize("question, answer, kept", [
     ("Do you agree to the " + linked("Terms", "https://example.com/terms") + " and the "
      + linked("Privacy Policy", "https://example.com/privacy") + " of EXAMPLE?", "Yes",

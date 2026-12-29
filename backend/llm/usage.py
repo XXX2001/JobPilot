@@ -8,6 +8,7 @@ provider writes the line with :func:`record` once the call has ended, also when 
 from __future__ import annotations
 
 import json
+import math
 import logging
 import threading
 from collections.abc import Iterator
@@ -96,7 +97,10 @@ def record(
         line["error"] = str(error)[:60]
     if image:
         line["image"] = True
-    line.update({key: value for key, value in numbers.items() if value is not None})
+    # A count is a number or it is left out: a server, or a test double, may give anything.
+    line.update({key: value for key, value in numbers.items()
+                 if isinstance(value, (int, float, str)) and not isinstance(value, bool)
+                 and (isinstance(value, str) or math.isfinite(value))})
     try:
         folder = _folder()
         with _lock:
@@ -104,7 +108,7 @@ def record(
             path = folder / f"calls-{line['t'][:7]}.jsonl"
             with path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
-    except OSError as exc:
+    except Exception as exc:  # noqa: BLE001 - the record is a by-product of the call
         logger.warning("Could not record a model call: %s", type(exc).__name__)
 
 

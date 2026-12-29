@@ -323,8 +323,10 @@ async def test_openai_wait_for_lock_is_outside_timeout():
     async with server() as (client, requests):
         lock = one_at_a_time(("openai", str(client._client.base_url)))
         async with lock:
-            task = asyncio.create_task(client.complete_json("First name", SCHEMA, timeout=0.1))
-            await asyncio.sleep(0.15)
+            # The wait is longer than the limit; the limit leaves room for a first request,
+            # which took more than 0.1 s when this test ran alone.
+            task = asyncio.create_task(client.complete_json("First name", SCHEMA, timeout=1))
+            await asyncio.sleep(1.2)
             assert not task.done() and requests == []
         assert await task == {"answer": "Mira"}
 

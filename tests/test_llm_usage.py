@@ -149,6 +149,15 @@ def test_a_record_that_cannot_be_written_does_not_fail_the_call(tmp_path, monkey
     usage.record(provider="claude", model="sonnet", seconds=1, ok=True)
 
 
+def test_a_count_that_is_no_number_is_left_out_and_fails_nothing(folder):
+    """CI: a test double gave its token counts as objects, and the text call failed on them."""
+    usage.record(provider="openai-compatible", model="m", seconds=1, ok=True,
+                 input_tokens=object(), output_tokens=float("nan"), cost_usd=True, turns=2)
+    (line,) = usage.read(datetime(2000, 1, 1, tzinfo=timezone.utc))
+    assert line["turns"] == 2
+    assert not {"input_tokens", "output_tokens", "cost_usd"} & set(line)
+
+
 async def test_claude_gets_a_short_system_prompt_and_no_prompt_cache(folder, tmp_path, monkeypatch):
     """Measured 2026-12-29: 11,000 tokens a form step with the assistant's prompt, 7,800 so."""
     from backend.llm.providers.cli_agents import CLAUDE_SYSTEM

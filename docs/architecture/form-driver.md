@@ -164,7 +164,7 @@ Each run writes `data/attempts/<attempt>/steps.jsonl`, one JSON object per line 
 | Field | Meaning |
 | --- | --- |
 | `n`, `t` | Line number and UTC time |
-| `kind` | `cv`, `upload`, `fill`, `select`, `click`, `scroll`, `wait`, `write`, `ask`, `leave`, `check`, `owner`, `stop`, `end` |
+| `kind` | `cv`, `entry`, `upload`, `fill`, `select`, `click`, `scroll`, `wait`, `write`, `ask`, `leave`, `check`, `owner`, `stop`, `end` |
 | `target`, `result` | The name of the control and what happened, at most 80 characters each |
 | `step` | The loop's step count |
 | `value_len` | Length of what was entered, chosen or written. The value itself is never stored |

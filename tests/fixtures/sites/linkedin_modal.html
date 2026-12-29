@@ -27,7 +27,8 @@ aria-label="Search by title, skill, or company"></form></header>
 <script>
 window.sent = null;
 const box = document.querySelector('dialog'), data = {}, MODAL = true, TAKES = true, EXTRA = '';
-const IGNORES = false;  // whether the site drops the upload without a word
+const NOTICE = true;  // whether the form says what the site keeps of it
+const IGNORES = false;  // whether the site drops the upload; 'says': and shows its name
 const STEP3 = '';
 const REDRAW = true;  // whether the site draws the list again after an upload, or adds to it
 const card = (name, date, checked) => `<div class="card"><div role="button" tabindex="0"><p>PDF</p>
@@ -66,8 +67,10 @@ const steps = [
     <p>Are you authorised to work in the European Union?</p><p>${data.eu}</p>
     <input type="checkbox" id="follow" checked>
     <label for="follow">Follow Example to stay up to date with their page</label>
-    <p>Application powered by LinkedIn. Your answers and resume will be saved to simplify future
-    applications and personalize your experience.</p>${EXTRA}`],
+    ${NOTICE ? `<p>Application powered by LinkedIn. Your answers and resume will be saved to
+    simplify future applications and personalize your experience. <a href="/help/">Learn more</a>
+    about how LinkedIn uses your data in AI-Assisted features that connect hirers and job seekers.
+    <a href="/legal/">Notice of Employment Rights</a></p>` : ''}${EXTRA}`],
 ];
 function show(n) {
   const [text, name, fields] = steps[n];
@@ -83,6 +86,8 @@ function show(n) {
     const input = document.createElement('input'); input.type = 'file';
     input.onchange = () => setTimeout(() => {
       const name = input.files[0].name; data.uploaded = name;
+      if (IGNORES === 'says')
+        box.querySelector('fieldset').insertAdjacentHTML('afterend', `<p>${name}</p>`);
       if (IGNORES) return;
       files.unshift([name, '12/29/2026']);
       if (TAKES) chosen = name;

@@ -666,6 +666,9 @@ async def test_linkedin_follow_that_came_ticked_is_unticked_and_the_form_is_sent
     assert "Left unticked: Follow" in request.reason
 
 
+QUIET = ("NOTICE = true", "NOTICE = false")  # the form without the notice of what the site keeps
+
+
 def modal(*changes):
     """The board's own form as it stood on 2026-12-29: in a modal dialog over its page."""
     html = (SITES / "linkedin_modal.html").read_text(encoding="utf-8")
@@ -679,11 +682,24 @@ def modal(*changes):
 async def test_a_form_in_a_modal_dialog_is_sent_whatever_the_page_behind_it_says(site, redraw):
     """Live: the form was ready and was held over "reactivate premium", "set alert for similar
     jobs", the language list of the footer and the stored files that were not chosen."""
-    site.pages["www.linkedin.com"] = modal(("REDRAW = true", f"REDRAW = {redraw}"))
+    site.pages["www.linkedin.com"] = modal(QUIET, ("REDRAW = true", f"REDRAW = {redraw}"))
     request, application = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
     assert site.pressed[-2:] == ["Submit application", f"sent {CV} follow=false"], request.reason
     assert application.status in {"applied", "needs_verification"}
-    assert "Kept by the site: your answers and resume will be saved" in request.reason
+
+
+async def test_the_notice_of_what_the_site_keeps_is_the_only_thing_that_holds_the_real_form(site):
+    """Read on the live form: the site saves the answers and the CV, and says beside it how it
+    uses the data. No permission of the owner covers that sentence: he reads it and presses."""
+    site.pages["www.linkedin.com"] = modal()
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert "Submit application" not in site.pressed
+    assert ("JobPilot did not send it by itself: the site sends a document or profile it holds: "
+            "Application powered by LinkedIn. Your answers and resume will be saved") in (
+                request.reason)
+    for other in ("check these answers", "check what the page filled in", "read this on the page",
+                  "left for you", "the page shows another answer", "a picture"):
+        assert other not in request.reason
 
 
 @pytest.mark.parametrize("change, reason", [
@@ -696,12 +712,17 @@ async def test_a_form_in_a_modal_dialog_is_sent_whatever_the_page_behind_it_says
      "marketing"),
     # Behind the dialog, a sentence that speaks of applying counts wherever it stands.
     (("<footer>", "<footer><p>By applying you agree to receive marketing e-mails.</p>"),
-     "read this behind the form: by applying you agree to receive marketing e-mails"),
-    # What the site keeps, and who finds it; a document from before.
-    (("personalize your experience.", "personalize your experience. Your resume will be saved "
-      "and can be found by companies looking for candidates."), "can be found by companies"),
-    (("personalize your experience.", "personalize your experience. Your previous CV will be "
-      "kept and used for this application."), "Your previous CV"),
+     "read this on the page: by applying you agree to receive marketing e-mails"),
+    (("<footer>", "<footer><p>When you apply, your CV is shared with our partners.</p>"),
+     "when you apply, your cv is shared with our partners"),
+    (("<footer>", "<footer><p>Applying costs 20 EUR.</p>"), "applying costs 20 eur"),
+    # Also in a shadow root behind the dialog, and in a popover of one that is shown over it.
+    (("</select></footer>", "</select></footer><div id='sh'></div><script>document."
+      "getElementById('sh').attachShadow({mode: 'open'}).innerHTML = '<p>By applying you agree "
+      "to receive marketing e-mails.</p>'</script>"),
+     "by applying you agree to receive marketing e-mails"),
+    # A stored file under a caption of its own, on a later step.
+    (("STEP3 = ''", "STEP3 = '<p>Cover letter</p><p>CV_2024.pdf</p>'"), "CV_2024.pdf"),
     # A value on a later step that bears the name of a stored file is no file of the list.
     (("STEP3 = ''", "STEP3 = '<input type=\"checkbox\" name=\"also\" aria-label=\"CV_2024.pdf\" "
       "checked style=\"position:absolute;left:-9999px\">'"), "CV_2024.pdf"),
@@ -709,30 +730,31 @@ async def test_a_form_in_a_modal_dialog_is_sent_whatever_the_page_behind_it_says
     (("IGNORES = false", "IGNORES = true"), "CV_Old_Example.pdf"),
 ])
 async def test_a_form_in_a_modal_dialog_is_held_over_what_stands_in_it(site, change, reason):
-    site.pages["www.linkedin.com"] = modal(change)
+    site.pages["www.linkedin.com"] = modal(QUIET, change)
     request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
     assert "Submit application" not in site.pressed
     assert reason in request.reason
 
 
-@pytest.mark.parametrize("stored", [CV, f"2023_{CV}"])
-async def test_a_stored_file_named_like_the_cv_is_not_taken_for_it(site, stored):
-    """The upload leaves no entry, or the old file's name holds the name of the CV."""
-    site.pages["www.linkedin.com"] = modal(
-        ("CV_Old_Example.pdf", stored), ("IGNORES = false", "IGNORES = true"))
+@pytest.mark.parametrize("stored, changes", [
+    # The upload leaves no entry, silently or with the file's name shown beside the list.
+    (CV, [("IGNORES = false", "IGNORES = true")]),
+    (CV, [("IGNORES = false", "IGNORES = 'says'")]),
+    # It is listed, and the old file of the same name stays the chosen one.
+    (CV, [("TAKES = true", "TAKES = false"), ("REDRAW = true", "REDRAW = false")]),
+    (CV, [("TAKES = true", "TAKES = false")]),
+    # The old file's name holds the name of the CV.
+    (f"2023_{CV}", [("IGNORES = false", "IGNORES = true")]),
+    (f"Old {CV}", [("IGNORES = false", "IGNORES = true")]),
+])
+async def test_a_stored_file_named_like_the_cv_is_not_taken_for_it(site, stored, changes):
+    site.pages["www.linkedin.com"] = modal(QUIET, ("CV_Old_Example.pdf", stored), *changes)
     request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
     assert "Submit application" not in site.pressed, request.reason
 
 
-async def test_what_the_site_keeps_needs_the_permission_for_notices_too(site):
-    site.pages["www.linkedin.com"] = modal()
-    request, _ = await site.run(LINKEDIN, Exact, site_profile=True)
-    assert "Submit application" not in site.pressed
-    assert "the site sends a document or profile it holds: Application powered" in request.reason
-
-
 async def test_a_form_in_a_modal_dialog_needs_the_permission_for_the_profile(site):
-    site.pages["www.linkedin.com"] = modal()
+    site.pages["www.linkedin.com"] = modal(QUIET)
     request, _ = await site.run(LINKEDIN, Exact, site_profile=False, accept_terms=True)
     assert "Submit application" not in site.pressed
     assert "your LinkedIn profile goes with this application" in request.reason

@@ -100,6 +100,7 @@ from .unattended import (
     conditions,
     hides_more,
     kept_words,
+    names_outside_lists,
     optional_offer,
     page_texts,
     read_step,
@@ -153,6 +154,10 @@ _FILE_NAME = re.compile(r".{1,120}\.(?:pdf|docx?|rtf|odt)", re.I)
 _NAMED_HERE = (
     "name => document.body.innerText.split(name).length - 1 + [...document."
     "querySelectorAll('[aria-label]')].filter(e => e.ariaLabel === name).length")
+
+
+def _entries(files, name) -> int:
+    return sum(entry["name"] == name for entry in files)
 # The choices of a page that are named by a file, each with its number for the page reader.
 _STORED_FILES = r"""() => { const c = window.__jobpilotHarness; if (!c) return [];
     const number = e => { if (!c.ids.has(e)) c.ids.set(e, c.next++);
@@ -517,10 +522,11 @@ class HarnessResult:
     accepted_by_sending: list[str] = field(default_factory=list)
     account_terms: list[str] = field(default_factory=list)
     left_unticked: list[str] = field(default_factory=list)
+    # The file names that a step showed somewhere else than in a list of stored files.
+    outside_lists: list[str] = field(default_factory=list)
     step_words: list[str] = field(default_factory=list)  # what the pages say about sending
     unlisted: list[str] = field(default_factory=list)  # values that the page reader does not list
     stored_files: list[str] = field(default_factory=list)  # of the lists that are settled
-    kept_by_site: list[str] = field(default_factory=list)  # what the site says it keeps
     # The country lists of phone widgets, as each was last seen: see PageRead.countries.
     countries: dict[str, tuple[str, bool]] = field(default_factory=dict)
     # Pictures of any step that are large enough for a sentence and have no words code can read.
@@ -1583,6 +1589,9 @@ class _Run:
             return  # It is loading another page; the next look reads it.
         for line in conditions(read.words):
             _append_once(self.result.step_words, line)
+        # A file name that a step shows outside a list of stored files is no entry of one.
+        for name in names_outside_lists(read.words, read.listed):
+            _append_once(self.result.outside_lists, name)
         for name in read.unlisted:
             _append_once(self.result.unlisted, name)
         # A widget sets its country when the number is typed: the last look at it counts.
@@ -2609,8 +2618,10 @@ class _Run:
             self.check_limits()
             await self.require_fresh(snap, action)
             name = self.documents[kind].name
-            # A stored file may bear the same name: the upload must add an entry.
+            # A stored file may bear the same name, and a page may name the file in an error:
+            # where the page lists stored files, the upload must add an entry to that list.
             before = await self.page.main_frame.evaluate(_NAMED_HERE, name)
+            listed = await self.page.main_frame.evaluate(_STORED_FILES)
             self.chooser_document = kind
             try:
                 self.pressed_when = time.monotonic()
@@ -2631,7 +2642,11 @@ class _Run:
             self.uploaded_at = time.monotonic()
             shown = False
             for _ in range(int(_UPLOAD_SHOWN_S / 0.25)):
-                shown = await self.page.main_frame.evaluate(_NAMED_HERE, name) > before
+                files = await self.page.main_frame.evaluate(_STORED_FILES)
+                if listed or files:
+                    shown = _entries(files, name) == _entries(listed, name) + 1
+                else:
+                    shown = await self.page.main_frame.evaluate(_NAMED_HERE, name) > before
                 if shown:
                     break
                 await asyncio.sleep(0.25)
@@ -2663,6 +2678,8 @@ class _Run:
             chosen = [entry for entry in files if entry["checked"]]
             if len(chosen) != 1 or chosen[0]["name"] not in self.own_files:
                 continue
+            if _entries(files, chosen[0]["name"]) != 1:
+                continue  # Two files of that name: which one is chosen cannot be told.
             names = {entry["name"] for entry in files}
             listed = set()
             for entry in files:

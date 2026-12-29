@@ -76,10 +76,6 @@ CONFIRMATION = {
         "JobPilot does not read or check it.",
         "A form there that would send a document other than the one JobPilot attached still waits "
         "for you.",
-        "Where the site says that it will save your answers and your CV for your later "
-        "applications, and nothing more, the form is sent as well if you also let JobPilot "
-        "accept required privacy notices. The review lists that sentence under \"Kept by the "
-        "site\".",
     ],
 }
 OPTIONS = ("accept_terms", "auto_pick", "send_written", "site_profile")

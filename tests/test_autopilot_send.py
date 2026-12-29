@@ -256,10 +256,12 @@ async def test_an_offer_ticked_again_while_the_form_is_filled_is_handed_over_by_
     assert "Left unticked" not in request.reason
 
 
+@pytest.mark.parametrize("spacer", ["", "<div style='height:3000px'></div>"])
 async def test_an_offer_ticked_again_after_the_last_look_is_read_back_before_the_send(
-    auto, monkeypatch
+    auto, monkeypatch, spacer
 ):
-    """Between the driver's last look and the send check nobody else reads the box."""
+    """Between the driver's last look and the send check nobody else reads the box. It is
+    read in the page: with the button on screen the box may stand far above it."""
     boxes, real = await sent_with(auto, "follow"), runner.read_page
 
     async def ticked_before_the_check(page, facts=()):
@@ -267,7 +269,7 @@ async def test_an_offer_ticked_again_after_the_last_look_is_read_back_before_the
         return await real(page, facts)
 
     monkeypatch.setattr(runner, "read_page", ticked_before_the_check)
-    application, request = await auto.run(form(NAME, FOLLOW))
+    application, request = await auto.run(form(NAME, FOLLOW, spacer))
     assert boxes == [] and auto.clicks == 0 and application.status != "applied"
     assert "the page ticked this again: Follow Example" in request.reason
     assert "Left unticked: Follow Example" not in request.reason
@@ -276,6 +278,7 @@ async def test_an_offer_ticked_again_after_the_last_look_is_read_back_before_the
 @pytest.mark.parametrize("words", [
     "Opt me out of marketing emails", "Turn off job alerts",
     "Follow the status of my application by e-mail",
+    "Receive fewer marketing emails", "Follow our code of conduct",
 ])
 async def test_a_ticked_box_that_takes_nothing_on_stays_ticked(auto, words):
     """Unticking it would enrol the owner, or take the news of the application away."""

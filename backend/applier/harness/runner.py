@@ -78,16 +78,16 @@ from .snapshot import StalePage, fresh, observe
 from .trace import StepTrace
 from .writing import TEXT_CHARS, clip, writing_prompt
 from .unattended import (
+    about_applying,
     accepted_by_sending,
-    agreed_behind,
     contradicts,
     kept_by_the_site,
+    names_outside_lists,
     notice_only,
     only_sends,
-    optional_offer,
     read_page,
     same_value,
-    saved_by_the_site,
+    ticked_again,
     unproven,
     unproven_countries,
     written,
@@ -367,7 +367,6 @@ def _summary(result):
             ("Filled by the site", result.site_filled),
             *([("Accepted for you", accepted)] if accepted else []),
             *([("Left unticked", result.left_unticked)] if result.left_unticked else []),
-            *([("Kept by the site", result.kept_by_site)] if result.kept_by_site else []),
             ("New answers to check", [f"{a['question']}: {a['value']}"
                                       for a in result.answers_used if a.get('new')]),
         )
@@ -543,19 +542,11 @@ async def _left_to_owner(
     if read.closed:
         reasons.append("a part of the page could not be read")
     result.page_signature = read.signature
-    # A box that was left or made empty is read once more: a page can tick it again.
-    if result.left_unticked:
-        try:
-            shown = (await observe(page))["actions"]
-        except Exception:  # noqa: BLE001 - what cannot be read back is not known to be empty
-            return [*reasons, "a part of the page could not be read"]
-        offers = [optional_offer({**action, "checked": "false"})
-                  for action in shown if action.get("checked") == "true"]
-        if again := list(dict.fromkeys(
-                words for words in offers if words and words in result.left_unticked)):
-            for words in again:
-                result.left_unticked.remove(words)
-            reasons.append("the page ticked this again: " + ", ".join(again)[:300])
+    # A box that was left or made empty is read once more, in the page: it can tick it again.
+    if again := ticked_again(result.left_unticked, read.ticked):
+        for words in again:
+            result.left_unticked.remove(words)
+        reasons.append("the page ticked this again: " + ", ".join(again)[:300])
     # The country of a phone widget counts as it was last seen, on this page or an earlier one.
     countries = unproven_countries({**result.countries, **read.countries})
     # JobPilot's own file is a choice of a list of stored files only where such a list was
@@ -571,14 +562,16 @@ async def _left_to_owner(
             "a picture on the page has no text description, read it: " + ", ".join(pictures)[:300])
     # Also what an earlier step said.
     boxes = [*result.accepted_terms, *result.accepted_shown, *result.left_unticked]
-    texts = [*result.step_words, *read.words]
     with_profile = bool(site and state.site_profile)
-    # What the site says it keeps is a notice of the site: both permissions are needed.
-    keeps = with_profile and state.accept_terms
+    # Behind a modal dialog, what speaks of applying is judged as the form's own words are.
+    beyond = about_applying(read.behind)
+    texts = [*result.step_words, *read.words, *beyond]
+    # A stored file is an entry of a list only where no page showed its name elsewhere.
+    outside = {*result.outside_lists, *names_outside_lists(read.words, read.listed)}
     if kept := [
         *kept_by_the_site(result.step_words, files, profile=with_profile,
-                          listed=result.stored_files, keeps=keeps),
-        *kept_by_the_site(read.words, files, profile=with_profile, keeps=keeps),
+                          listed=result.stored_files, outside=outside),
+        *kept_by_the_site([*read.words, *beyond], files, profile=with_profile),
     ]:
         reasons.append("the site sends a document or profile it holds: " + "; ".join(kept)[:300])
     if other := contradicts(
@@ -594,11 +587,6 @@ async def _left_to_owner(
             s for s in accepted if not (state.accept_terms and notice_only(s, company)))[:500])
     elif not reasons:
         result.accepted_by_sending = accepted
-    # Behind a modal dialog: only what speaks of applying or sending.
-    if beyond := agreed_behind(read.behind):
-        reasons.append("read this behind the form: " + "; ".join(beyond)[:300])
-    # Under the owner's permissions, and shown to him as such.
-    result.kept_by_site = saved_by_the_site(texts) if keeps else []
     return reasons
 
 
@@ -1362,8 +1350,7 @@ async def _harness_apply(
                     f"{held}{_owner_message(result)} {dialog_note(page)}".rstrip()
                 ),
             )
-        # What the site says it keeps is a notice too: withdrawn permission holds the click.
-        accepted = [*result.accepted_terms, *result.accepted_by_sending, *result.kept_by_site]
+        accepted = [*result.accepted_terms, *result.accepted_by_sending]
         texts = bool(written(result))
 
         async def gate():

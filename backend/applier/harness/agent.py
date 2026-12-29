@@ -1340,7 +1340,7 @@ class _Run:
     choosers: list = field(default_factory=list)
     #: Upload buttons that JobPilot pressed itself, and the names of the files that went in.
     pressed_uploads: set = field(default_factory=set)
-    revealed_uploads: set = field(default_factory=set)
+    revealed_uploads: list = field(default_factory=list)
     #: Addresses of "Apply" links that were opened instead of pressed.
     followed: set = field(default_factory=set)
     own_files: set = field(default_factory=set)
@@ -2561,15 +2561,16 @@ class _Run:
                 and _UPLOAD_BUTTON.search(a["full_label"]) and words.search(a["full_label"])
                 and not other.search(a["full_label"])
             ]
-            if not buttons and kind not in self.revealed_uploads:
-                # Looked for once in the page itself; the next look lists it, if it is there.
-                self.revealed_uploads.add(kind)
+            if not buttons and self.revealed_uploads.count(kind) < 2:
+                # Looked for in the page itself, at every look: the step of the files may come
+                # late in the form. Scrolled to at most twice; the next look lists it.
                 for index, frame in enumerate(snap["_frame_refs"]):
                     if snap["frames"][index] is None:
                         continue
                     try:
                         wanted = [_UPLOAD_BUTTON.pattern, words.pattern, other.pattern]
                         if await frame.evaluate(_REVEAL_UPLOAD, wanted):
+                            self.revealed_uploads.append(kind)
                             return True
                     except PlaywrightError:
                         continue

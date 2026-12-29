@@ -232,9 +232,11 @@ class PacedSearch:
                 match_id, path = readings.get(host, (0, ""))
                 try:
                     # Its own budget: the signed-out request of this tick is a search.
-                    if path == IN_CHROME and await self._read_in_chrome(match_id) == "away":
-                        # No Chrome after all, or it is signed out: nothing was opened.
-                        path = AFTER_SEARCHES if signed_out else ""
+                    if path == IN_CHROME:
+                        ended = await self._read_in_chrome(match_id)
+                        # No Chrome after all, it is signed out, or a form took it:
+                        # nothing was opened.
+                        path = AFTER_SEARCHES if signed_out and ended in ("away", "busy") else ""
                 except budget.BudgetWait:
                     pass  # another caller was first: nothing was opened
                 except Exception as exc:  # noqa: BLE001 - one site must not stop the others
@@ -408,11 +410,12 @@ class PacedSearch:
         """How a posting page of this site is read now, or None when none is read now.
 
         In the signed-in Chrome when the owner allowed it for the site and that Chrome can
-        be used. While that reader only waits (its own pace, a form in the Chrome), no
-        posting page is asked for signed out: its turn comes. When it cannot be used (no
-        Chrome, not signed in, stopped after an objection), posting pages are asked for
-        signed out, after the searches. Where the owner did not allow it, the two take
-        turns as before. ``signed_out``: the day's signed-out posting pages are not used up.
+        be used. While that reader only waits for its own pace (the wait between two reads,
+        the day's number), no posting page is asked for signed out: its turn comes. When it
+        cannot be used (a form has the Chrome, no Chrome, not signed in, stopped after an
+        objection), posting pages are asked for signed out, after the searches. Where the
+        owner did not allow it, the two take turns as before. ``signed_out``: the day's
+        signed-out posting pages are not used up.
         """
         state = await self.chrome.state(url) if self.chrome is not None else chrome_reader.OFF
         if state == chrome_reader.READY:
@@ -421,7 +424,7 @@ class PacedSearch:
             return None
         if not signed_out or await budget.waits(host) is not None:
             return None
-        return AFTER_SEARCHES if state == chrome_reader.AWAY else TAKING_TURNS
+        return TAKING_TURNS if state == chrome_reader.OFF else AFTER_SEARCHES
 
     async def _next_readings(self, signed_out: bool = True) -> dict[str, tuple[int, str]]:
         """Per site whose posting pages can be read now, the match whose description is
@@ -475,8 +478,9 @@ class PacedSearch:
             if saved:
                 await self._say(f"Description read in the JobPilot Chrome: {job.title[:60]}.")
         elif outcome.kind == "no_answer":
-            # The page did not load: not a try of this posting, but others go first.
-            await self._save_reading(match_id, None, None, tried=False)
+            # The page did not load: not a try of this posting, but others go first. A
+            # failure of the reader itself is a try, so that one posting is not opened for ever.
+            await self._save_reading(match_id, None, None, tried=outcome.tried)
         elif outcome.kind == "no_text":
             await self._save_reading(match_id, None, None)
         elif outcome.kind == "objection":
@@ -492,7 +496,7 @@ class PacedSearch:
                 f"{name} showed {outcome.note} in the JobPilot Chrome: no posting is read "
                 f"there before {until}."
             )
-        # "busy" and "away": nothing was opened. The next tick looks again.
+        # "busy" and "away": nothing was opened. "cut": a form started during the read.
         return outcome.kind
 
     async def _read_posting(self, match_id: int) -> None:
@@ -554,8 +558,11 @@ class PacedSearch:
                 return False
             match.enrich_tries += 1 if tried else 0
             match.enriched_at = naive_utc_now()
-            if apply_method and (
-                not job.apply_url or job.apply_url == job.url or is_aggregator(job.apply_url)
+            # Only where nothing is known yet: what another reader concluded is kept.
+            if (
+                apply_method
+                and (job.apply_method or "unknown") == "unknown"
+                and (not job.apply_url or job.apply_url == job.url or is_aggregator(job.apply_url))
             ):
                 job.apply_method = apply_method
             stored = False
@@ -610,10 +617,11 @@ class PacedSearch:
             signed_out_today < settings.ENRICH_DAILY_MAX
         )
         tomorrow = datetime.combine(now.date() + timedelta(days=1), datetime.min.time())
+        form = self.chrome is not None and await self.chrome.held_by_a_form()
 
         def in_chrome(name: str, host: str) -> tuple[bool, str]:
-            """(whether this site's posting pages are read in the signed-in Chrome, what to
-            say about that reader). Moves ``next_at`` to its next read."""
+            """(whether this site's posting pages are read in the signed-in Chrome now, what
+            to say about that reader). Moves ``next_at`` to its next read."""
             if self.chrome is None or not self.chrome.allowed(f"https://{host}/"):
                 return False, ""
             reads = budgets.get(budget.signed_in_key(host))
@@ -624,6 +632,14 @@ class PacedSearch:
                     f"{name} showed {reads.last_note or 'a refusal'} in the JobPilot Chrome: "
                     f"no posting is read there before {_local(stopped)}"
                 )
+            away = self.chrome.away(f"https://{host}/")
+            if away is not None and away[1] is not None:
+                # A stop that the budget row does not hold yet.
+                return False, f"{name} {away[0]}: no posting is read there before {_local(away[1])}"
+            if away is not None or form:
+                why = away[0] if away is not None else "a form has the JobPilot Chrome"
+                waiting = host in reading_hosts and not enough
+                return False, f"{name} postings are asked for signed out: {why}" if waiting else ""
             if host not in reading_hosts or enough:
                 return True, ""
             text, until = f"{name} postings are read in the JobPilot Chrome", None

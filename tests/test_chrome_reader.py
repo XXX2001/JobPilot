@@ -26,7 +26,7 @@ from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.models.job import HostBudget
 from backend.scraping import budget, chrome_reader
-from backend.scraping.chrome_reader import ChromePostings, NoAnswer, Objection, read_page
+from backend.scraping.chrome_reader import ChromePostings, Gone, NoAnswer, Objection, read_page
 
 FIXTURE = (Path(__file__).parent / "fixtures/boards/linkedin_member_posting.html").read_text()
 SITE = "https://www.linkedin.com"
@@ -35,7 +35,7 @@ KEY = "linkedin.com#signed-in"
 SESSION = {
     "name": "li_at",
     "value": "fixture",
-    "domain": ".linkedin.com",
+    "domain": ".www.linkedin.com",
     "path": "/",
     "secure": True,
 }
@@ -88,9 +88,9 @@ async def site(browser, monkeypatch):
     await context.close()
 
 
-async def read(site, url: str = POSTING):
+async def read(site, url: str = POSTING, seen: list[str] | None = None):
     try:
-        return await read_page(site.context, url, "linkedin")
+        return await read_page(site.context, url, "linkedin", seen)
     finally:
         # Its own tab is closed, whatever happened; the owner's tab was not touched. The
         # page was only asked for: nothing was sent to it.
@@ -110,11 +110,14 @@ async def test_the_posting_is_read_and_the_tab_is_closed(site):
 
 @pytest.mark.asyncio(loop_scope="module")
 async def test_a_description_that_the_page_draws_late_is_waited_for(site):
-    late = FIXTURE.replace('data-testid="expandable-text-box"', 'data-late="box"').replace(
+    # The company's own text box is drawn first; the description comes later. The first
+    # box of the page is not the sign that the description is there.
+    late = FIXTURE.replace('data-testid="expandable-text-box"', 'data-late="box"', 1).replace(
         "</body>",
-        "<script>setTimeout(() => document.querySelectorAll('[data-late]').forEach(e => "
-        "e.setAttribute('data-testid', 'expandable-text-box')), 700)</script></body>",
+        "<script>setTimeout(() => document.querySelector('[data-late]')"
+        ".setAttribute('data-testid', 'expandable-text-box'), 1500)</script></body>",
     )
+    assert late.count('data-testid="expandable-text-box"') == 1
     site.pages[POSTING] = ("text/html", late)
     assert (await read(site)).text.endswith("#robotics")
 
@@ -132,11 +135,14 @@ async def test_a_description_that_the_page_draws_late_is_waited_for(site):
 @pytest.mark.asyncio(loop_scope="module")
 async def test_a_sign_in_or_check_page_is_an_objection_and_is_never_loaded(site, path, note):
     site.pages[POSTING] = (302, SITE + path)
+    seen: list[str] = []
     with pytest.raises(Objection) as objection:
-        await read(site)
+        await read(site, seen=seen)
+    # The page it leads to is refused before the request leaves: there is nothing to act
+    # on. In this browser a page that was let through would fail to load, which is "no
+    # answer", not an objection.
     assert objection.value.note == note
-    # The page it leads to is refused before the request leaves: there is nothing to act on.
-    assert [url for _method, url in site.requests] == [POSTING]
+    assert seen == [note]  # known before the tab is closed
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -206,8 +212,10 @@ def shown_at(path: str) -> tuple[str, str]:
 async def test_a_page_that_is_not_the_posting_is_not_read(site):
     # A posting that is gone, a page without a description, another posting, another page
     # that holds a description: none of them is the text of the posting that was asked for.
-    site.pages[POSTING] = (404, "<title>Not found</title>")
-    assert await read(site) is None
+    for status in (404, 410):
+        site.pages[POSTING] = (status, "<title>Not found</title>")
+        with pytest.raises(Gone):
+            await read(site)
     site.pages[POSTING] = ("text/html", NO_TEXT)
     assert await read(site) is None
     site.pages[POSTING] = shown_at("/jobs/view/4100000002/")
@@ -216,14 +224,14 @@ async def test_a_page_that_is_not_the_posting_is_not_read(site):
     assert await read(site) is None
     site.pages[POSTING] = shown_at("/jobs/view/4100000001/?refId=x")  # the posting itself
     assert (await read(site)).text.endswith("#robotics")
-    assert [url for _method, url in site.requests] == [POSTING] * 5
+    assert [url for _method, url in site.requests] == [POSTING] * 6
 
 
 @pytest.mark.asyncio(loop_scope="module")
 async def test_a_posting_that_leads_to_another_site_is_not_followed(site):
+    # Refused by the reader: a page that was let through would be "no answer" here.
     site.pages[POSTING] = (302, "https://careers.example-robots.example/jobs/42")
     assert await read(site) is None
-    assert [url for _method, url in site.requests] == [POSTING]
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -335,16 +343,93 @@ async def test_a_form_that_starts_during_a_read_gets_the_chrome_back(site, reade
     starting = asyncio.create_task(a_form_starts())
     outcome = await asyncio.wait_for(reader.read(POSTING), 10)
     await starting
-    assert outcome.kind == "busy" and only_the_owners_tab(site)
+    assert outcome.kind == "cut" and only_the_owners_tab(site)
     row = await budget_row()
     assert row.blocked_until is None and row.last_note == "a form started"
-    assert await reader.state(POSTING) == chrome_reader.WAIT
+    assert await reader.state(POSTING) == chrome_reader.WAIT  # the wait between two reads
     # While the form has the Chrome, nothing is opened at all.
     requests = len(site.requests)
     reader.app.state.apply_engine.busy = True
     async with AsyncSessionLocal() as db:
         await db.delete(await db.get(HostBudget, KEY))
         await db.commit()
-    assert await reader.state(POSTING) == chrome_reader.WAIT
+    assert await reader.state(POSTING) == chrome_reader.BUSY
     assert (await reader.read(POSTING)).kind == "busy"
     assert len(site.requests) == requests and await budget_row() is None
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_read_is_not_started_once_a_form_has_the_chrome():
+    started = []
+
+    async def a_read():
+        started.append(True)
+
+    with pytest.raises(KeyError):
+        await chrome_reader.quiet.until_stopped(a_read(), lambda: KeyError("a form"))
+    assert started == []
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_form_left_to_the_owner_a_moment_ago_keeps_the_chrome_theirs(
+    site, reader, monkeypatch
+):
+    monkeypatch.setattr(chrome_reader.quiet, "handed_over", AsyncMock(return_value=True))
+    assert await reader.state(POSTING) == chrome_reader.BUSY
+    assert (await reader.read(POSTING)).kind == "busy"  # also when it is asked all the same
+    assert site.requests == [] and await budget_row() is None and only_the_owners_tab(site)
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_an_objection_found_just_before_a_form_starts_still_stops_the_reader(
+    site, reader, monkeypatch
+):
+    monkeypatch.setattr(chrome_reader.quiet, "BUSY_POLL_S", 0.05)
+
+    async def a_read_that_is_cut_while_its_tab_closes(context, url, site_name, seen):
+        seen.append("a check page")  # found; the tab is still closing when the form starts
+        reader.app.state.apply_engine.busy = True
+        await asyncio.sleep(5)
+        raise Objection("a check page")
+
+    monkeypatch.setattr(chrome_reader, "read_page", a_read_that_is_cut_while_its_tab_closes)
+    outcome = await asyncio.wait_for(reader.read(POSTING), 3)
+    assert (outcome.kind, outcome.note) == ("objection", "a check page")
+    assert (await budget_row()).blocked_until - budget._now() > timedelta(hours=23, minutes=59)
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_posting_stored_with_a_country_host_is_opened_where_the_session_is(site, reader):
+    # The session cookie belongs to the main host. On the country host the owner would be
+    # signed out, and the public page there asks to sign in.
+    stored = (
+        "https://fr.linkedin.com/jobs/view/robotics-engineer-at-example-robots-4100000001?trk=x"
+    )
+    assert await reader.state(stored) == chrome_reader.READY
+    outcome = await reader.read(stored)
+    assert outcome.kind == "read" and outcome.posting.text.endswith("#robotics")
+    assert [url for _method, url in site.requests] == [POSTING]
+    # An address that is not a posting is not for this reader.
+    results = f"{SITE}/jobs/search-results/?currentJobId=4100000001"
+    assert await reader.state(results) == chrome_reader.OFF
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_postings_that_are_gone_do_not_stop_the_reader_and_unknown_pages_do(
+    site, reader, monkeypatch
+):
+    monkeypatch.setattr(settings, "CHROME_READ_GAP_SECONDS", (0, 0))
+    for status in (404, 410, 404):
+        site.pages[POSTING] = (status, "<title>Not found</title>")
+        outcome = await reader.read(POSTING)
+        assert (outcome.kind, outcome.tried) == ("no_text", True)
+    row = await budget_row()
+    assert row.blocked_until is None and row.last_note == "gone"
+    assert await reader.state(POSTING) == chrome_reader.READY
+    # A page at the posting's address without a description, twice in a row: the layout
+    # changed, or the site shows a notice that the reader does not know.
+    site.pages[POSTING] = ("text/html", NO_TEXT)
+    assert (await reader.read(POSTING)).kind == "no_text"
+    outcome = await reader.read(POSTING)
+    assert (outcome.kind, outcome.note) == ("objection", "pages without a description")
+    assert await reader.state(POSTING) == chrome_reader.AWAY

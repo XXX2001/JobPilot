@@ -102,7 +102,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/browser/bookmarks.py` | 66 | The "JobPilot" bookmark of the JobPilot profile. Edit only while no Chrome uses the profile. |
 | `backend/browser/choices.py` | 211 | The owner's remembered choices: the Chrome profile, the sites JobPilot may use, the phone page. |
 | `backend/browser/chrome.py` | 567 | One long-lived genuine Chrome on a dedicated profile, attached to over CDP. |
-| `backend/browser/quiet.py` | 166 | Use the JobPilot Chrome for a read of JobPilot's own, without getting in a form's way. |
+| `backend/browser/quiet.py` | 173 | Use the JobPilot Chrome for a read of JobPilot's own, without getting in a form's way. |
 | `backend/browser/sessions.py` | 61 | Whether the JobPilot Chrome holds a session for a site. Cookie values are never kept. |
 
 ## backend/gmail
@@ -199,7 +199,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/monitor/awake.py` | 38 | Suspend inhibition scoped to active work. |
 | `backend/monitor/linkedin_detail.py` | 122 | Read a LinkedIn job page in the owner's logged-in JobPilot Chrome. |
 | `backend/monitor/notify.py` | 88 | Monitor notifications: a ``new_match`` WebSocket frame plus one ntfy POST (spec D16). |
-| `backend/monitor/poller.py` | 352 | Monitor poller: one scheduler tick polls the sources that are due. |
+| `backend/monitor/poller.py` | 358 | Monitor poller: one scheduler tick polls the sources that are due. |
 | `backend/monitor/shortlist.py` | 512 | Judge full postings outside discovery, then alert only on fresh apply decisions. |
 | `backend/monitor/store.py` | 317 | Monitor store: one row per job, one match per job (spec D2, D3). |
 
@@ -216,15 +216,15 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/scraping/__init__.py` | 3 | Job discovery from APIs and web pages for the batch search. |
 | `backend/scraping/adaptive_scraper.py` | 307 | Adaptive browser-use scraper that works on any website. |
-| `backend/scraping/boards.py` | 262 | Read the pages of job boards whose structure is regular, in code. |
+| `backend/scraping/boards.py` | 303 | Read the pages of job boards whose structure is regular, in code. |
 | `backend/scraping/budget.py` | 455 | One request budget per job site, for signed-out page requests. |
-| `backend/scraping/chrome_reader.py` | 337 | Read a posting page in the signed-in JobPilot Chrome, the way the owner would open it. |
+| `backend/scraping/chrome_reader.py` | 437 | Read a posting page in the signed-in JobPilot Chrome, the way the owner would open it. |
 | `backend/scraping/deduplicator.py` | 101 | Recognises the same job found twice and keeps the better link. |
 | `backend/scraping/details.py` | 185 | Read public posting evidence without borrowing the owner's site credentials. |
 | `backend/scraping/html_text.py` | 25 | Convert visible job-description HTML to Markdown. |
 | `backend/scraping/json_utils.py` | 206 | Shared JSON extraction and job-parsing utilities for all scraper tiers. |
 | `backend/scraping/orchestrator.py` | 335 | Scraping orchestrator — the sources one batch run searches at once. |
-| `backend/scraping/plan.py` | 861 | The paced search of the job boards. |
+| `backend/scraping/plan.py` | 877 | The paced search of the job boards. |
 | `backend/scraping/scrapling_fetcher.py` | 432 | Signed-out page reader for the job boards: one plain HTTP request, then code or a model. |
 | `backend/scraping/session_manager.py` | 252 | Browser session manager — persists login state across scraping runs. |
 | `backend/scraping/site_prompts.py` | 690 | Site-specific prompt templates for the adaptive browser-use scraper. |

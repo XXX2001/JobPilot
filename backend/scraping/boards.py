@@ -144,6 +144,13 @@ class MemberPosting:
 _TEXT_BOX = "@data-testid='expandable-text-box'"
 _MORE_BUTTON = "@data-testid='expandable-text-button'"
 _COMPANY_BLOCK = "starts-with(@componentkey, 'JobDetails_AboutTheCompany')"
+# The same two, for a script in the page: whether the description is drawn yet.
+MEMBER_TEXT_BOX_CSS = {
+    "linkedin": (
+        '[data-testid="expandable-text-box"]',
+        '[componentkey^="JobDetails_AboutTheCompany"]',
+    )
+}
 # LinkedIn sends a member to another site through this address, with the target in ``url``.
 _LEAVES_LINKEDIN = "/safety/go"
 
@@ -181,9 +188,16 @@ def _linkedin_member_posting(page: str) -> MemberPosting | None:
     text = re.sub(r"[ \t]+\n", "\n", text)  # a line break of the page, not of Markdown
     text = re.sub(r"\n{3,}", "\n\n", text)
     text = sanitize_for_prompt(text, MAX_LEN_DESCRIPTION, "description").strip()
-    links = boxes[0].xpath("preceding::a[@href]/@href")
+    # The employer's form is behind a button: a link with an icon, before the description.
+    # A plain link in a text there says nothing about how to apply.
+    links = boxes[0].xpath("preceding::a[@href][.//svg]/@href")
     external = any(_leaves_linkedin(str(href)) for href in links)
     return MemberPosting(text, "external" if external else "")
+
+
+def _linkedin_member_address(url: str) -> str | None:
+    found = _JOB_ID.search(urlsplit(url).path + "/")
+    return LINKEDIN_POSTING.format(found.group(1)) if found else None
 
 
 _CARD_READERS: dict[str, Callable[[str, str], list[RawJob] | None]] = {
@@ -193,6 +207,7 @@ _POSTING_READERS: dict[str, Callable[[str], str | None]] = {"linkedin": _linkedi
 _MEMBER_POSTING_READERS: dict[str, Callable[[str], MemberPosting | None]] = {
     "linkedin": _linkedin_member_posting,
 }
+_MEMBER_ADDRESSES: dict[str, Callable[[str], str | None]] = {"linkedin": _linkedin_member_address}
 # Cards on a full search page: a shorter page is the last one.
 PAGE_SIZE = {"linkedin": 25}
 
@@ -249,6 +264,21 @@ def read_posting(site: str | None, page: str) -> str | None:
     return reader(page) if reader else None
 
 
+def member_posting_url(url: str) -> str | None:
+    """The address at which a signed-in member opens this posting, or None when the link
+    is not a posting of a board with such a reader.
+
+    A stored link can name a country host of the board or carry the title before the
+    number. The owner's session belongs to the main host, so the posting is opened there,
+    by its number.
+    """
+    try:
+        address = _MEMBER_ADDRESSES.get(site_of(url) or "")
+        return address(url) if address else None
+    except ValueError:
+        return None
+
+
 def read_member_posting(site: str | None, page: str) -> MemberPosting | None:
     """The posting on a page of the signed-in JobPilot Chrome, or None when the page does
     not show a description where the reader knows it."""
@@ -257,6 +287,17 @@ def read_member_posting(site: str | None, page: str) -> MemberPosting | None:
 
 
 __all__ = [
-    "PACED_SITES", "PAGE_SIZE", "MemberPosting", "has_card_reader", "has_member_reader",
-    "is_paced", "is_wall", "read_cards", "read_member_posting", "read_posting", "site_of",
+    "MEMBER_TEXT_BOX_CSS",
+    "PACED_SITES",
+    "PAGE_SIZE",
+    "MemberPosting",
+    "has_card_reader",
+    "has_member_reader",
+    "is_paced",
+    "is_wall",
+    "member_posting_url",
+    "read_cards",
+    "read_member_posting",
+    "read_posting",
+    "site_of",
 ]

@@ -139,6 +139,31 @@ def test_how_to_apply_is_stored_only_when_the_page_links_to_the_employer_s_form(
         "url=https%3A%2F%2Fwww%2Elinkedin%2Ecom%2Fjobs%2Fview%2F4100000001%2Fapply%2F",
     )
     assert boards.read_member_posting("linkedin", inside).apply_method == ""
+    # A plain link in a text before the description is not a button: it says nothing.
+    plain = html[:start] + html[end:]
+    plain = plain.replace(
+        "<h2",
+        '<p><a href="https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fexample-robots'
+        '%2Eexample%2F">example-robots.example</a></p><h2',
+        1,
+    )
+    assert "safety/go" in plain.split("expandable-text-box")[0]
+    assert boards.read_member_posting("linkedin", plain).apply_method == ""
+
+
+@pytest.mark.parametrize("url, address", [
+    ("https://www.linkedin.com/jobs/view/4100000001/", "https://www.linkedin.com/jobs/view/4100000001/"),
+    # The owner's session is on the main host: a country host and a title are dropped.
+    ("https://fr.linkedin.com/jobs/view/robotics-engineer-at-example-robots-4100000001?refId=x",
+     "https://www.linkedin.com/jobs/view/4100000001/"),
+    # Not a posting, or not a board with a reader for the signed-in page.
+    ("https://www.linkedin.com/jobs/search-results/?currentJobId=4100000001", None),
+    ("https://www.linkedin.com/login", None),
+    ("https://www.indeed.com/viewjob?jk=1", None),
+    ("not an address", None),
+])
+def test_a_posting_is_opened_on_the_main_host_by_its_number(url, address):
+    assert boards.member_posting_url(url) == address
 
 
 def test_a_page_without_the_description_box_is_not_read_as_a_signed_in_posting():

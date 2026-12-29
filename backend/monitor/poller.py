@@ -36,6 +36,7 @@ from backend.monitor.store import (
     upsert_discovered,
 )
 from backend.scheduler.batch_runner import _extract_json_list
+from backend.scraping import budget
 from backend.scraping.deduplicator import is_aggregator
 from backend.scraping.sources import ADAPTERS, SourceError
 from backend.utils.time import naive_utc_now
@@ -266,6 +267,11 @@ async def _read_linkedin_pages(
     Without the Chrome (not running, logged out) the cards stay as they are.
     """
     if not settings.LINKEDIN_READER_ENABLED or not signed_in_site_enabled("linkedin"):
+        return
+    # After the site objected to a signed-in read, no reader opens it for a day
+    # (backend/scraping/chrome_reader.py).
+    stopped = await budget.waits(budget.signed_in_key("linkedin.com"))
+    if stopped is not None and stopped.kind == "refused":
         return
     cards = [(m, j) for m, j in created if not (j.description or "").strip()]
     try:

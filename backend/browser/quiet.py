@@ -1,9 +1,9 @@
 """Use the JobPilot Chrome for a read of JobPilot's own, without getting in a form's way.
 
-The Chrome belongs to the owner and to the forms. A reader (the mail list, a posting page)
-is never the reason it starts. It opens one tab of its own, only while no form is filled or
-waits for the owner, gives the Chrome back at once when a form starts, and closes its tab
-whatever happens. Every reader goes through the helpers of this module.
+The Chrome belongs to the owner and to the forms. A reader (the mail list, a posting page of
+the search plan) is never the reason it starts. It opens one tab of its own, only while no
+form is filled or waits for the owner, ends within a moment when a form starts, and closes
+its tab whatever happens. The two readers named above go through the helpers of this module.
 """
 
 from __future__ import annotations
@@ -133,11 +133,18 @@ async def until_stopped(
     poll_s: float = BUSY_POLL_S,
     expected: tuple[type[BaseException], ...] = (),
 ) -> T:
-    """Run a read, and end it at once when *stop* returns an exception, which is raised.
+    """Run a read, and end it when *stop* returns an exception, which is raised.
 
-    The read is cancelled and waited for first, so its tab is closed before anybody else
-    goes on. *expected*: what the read may raise while it is being cancelled.
+    *stop* is asked before the read starts and then every *poll_s*. The read is cancelled
+    and waited for before this returns, so its tab is closed by then. Nobody waits for
+    that: a form that starts goes on at once, with the reader's tab behind its own for at
+    most *poll_s* and the time to close it. *expected*: what the read may raise while it
+    is being cancelled.
     """
+    reason = stop()
+    if reason is not None:
+        read.close()  # never started: nothing was opened
+        raise reason
     task = asyncio.create_task(read)
     try:
         while True:

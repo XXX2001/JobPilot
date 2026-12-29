@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Candidature : Technicien d'essais matériaux F/H | Exemple Analyses</title>
+<!-- An invented employer. The structure is that of a recruiting form that asks for two files:
+     each has a label with a star, a hidden input and a drop zone whose text says nothing about
+     the document. The zone shows the name of the file once it is chosen. -->
+<style>
+  body { margin: 0; font: 15px/1.4 sans-serif; color: #223; }
+  main { max-width: 720px; margin: 0 auto; padding: 24px; }
+  h1 { font-size: 22px; }
+  .field { margin-bottom: 18px; }
+  label { display: block; margin-bottom: 6px; font-weight: 600; }
+  input[type=text], input[type=email] { box-sizing: border-box; width: 100%; padding: 10px;
+    font: inherit; border: 1px solid #99a; border-radius: 4px; }
+  .zone { position: relative; border: 2px dashed #99a; border-radius: 6px; padding: 22px 12px;
+    text-align: center; cursor: pointer; }
+  .zone input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0;
+    clip: rect(0, 0, 0, 0); }
+  .zone p { margin: 2px 0; color: #556; }
+  .chosen { font-weight: 600; color: #124; }
+  .send { text-align: center; padding: 10px 0 40px; }
+  .send button { padding: 12px 48px; font: inherit; border: 0; border-radius: 22px;
+    background: #124; color: #fff; }
+</style>
+</head>
+<body>
+<main>
+  <p><strong>EXEMPLE ANALYSES</strong> · Laboratoire d'essais et de contrôles</p>
+  <h1>Technicien d'essais matériaux F/H</h1>
+  <p>Lyon · CDI</p>
+  <form novalidate onsubmit="window.sent=(window.sent||0)+1;return false">
+    <div class="field"><label for="firstname">Prénom*</label>
+      <input type="text" id="firstname" name="firstname" required></div>
+    <div class="field"><label for="lastname">Nom*</label>
+      <input type="text" id="lastname" name="lastname" required></div>
+    <div class="field"><label for="email">E-mail*</label>
+      <input type="email" id="email" name="email" required></div>
+    <div class="field" id="cv-field"><label for="upload-1">CV*</label>
+      <div class="zone">
+        <input type="file" id="upload-1" name="files[0]" accept=".pdf,.doc,.docx" required>
+        <p>Glissez votre fichier ici</p>
+        <p>ou cliquez pour parcourir · .pdf, .doc, .docx</p>
+        <p class="chosen"></p>
+      </div></div>
+    <div class="field" id="letter-field"><label for="upload-2">Lettre de motivation*</label>
+      <div class="zone">
+        <input type="file" id="upload-2" name="files[1]" accept=".pdf,.doc,.docx" required>
+        <p>Glissez votre fichier ici</p>
+        <p>ou cliquez pour parcourir · .pdf, .doc, .docx</p>
+        <p class="chosen"></p>
+      </div></div>
+    <div class="send"><button type="submit">Envoyer ma candidature</button></div>
+  </form>
+</main>
+<script>
+  window.sent = 0;
+  document.addEventListener('change', event => {
+    const input = event.target;
+    if (input.type !== 'file') return;
+    input.closest('.zone').querySelector('.chosen').textContent =
+      [...input.files].map(file => file.name).join(', ');
+  });
+</script>
+</body>
+</html>

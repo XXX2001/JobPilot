@@ -23,6 +23,7 @@ from backend.applier import verification
 from backend.applier.captcha_handler import check_and_handle_captcha
 from backend.applier.handover import Handover
 from backend.browser.chrome import owner_answers
+from backend.latex.letter_file import LETTER_CHARS, LetterError
 
 from .account_flow import (
     OPT_IN_WORDS,
@@ -127,6 +128,17 @@ _ADVANCE_WORD = re.compile(
 )
 _LETTER = re.compile(rf"\b(?:{_LETTER_WORDS})\b", re.I)
 _CV = re.compile(rf"\b(?:{_CV_WORDS})\b", re.I)
+# An upload that names one of these wants another document than a letter of motivation, or
+# several documents in one place. JobPilot writes no letter for it.
+_NOT_A_LETTER = re.compile(
+    r"\b(?:recomm\w*|r[ée]f[ée]ren[cz]\w*|empfehlung\w*|dipl[oôó]m\w*|degrees?|transcripts?|"
+    r"relevés?|bulletins?|zeugnis\w*|certifi\w*|zertifikat\w*|attestations?|bescheinigung\w*|"
+    r"portfolio|book|photos?|fotos?|pictures?|images?|bild(?:er)?|vid[ée]os?|audio|"
+    r"permis|licen[cs]es?|passports?|passeports?|identit\w*|ausweis\w*|justificati\w*|"
+    r"others?|autres?|andere\w*|sonstige\w*|additional|supplementary|supplémentaires?|"
+    r"complémentaires?|weitere\w*|further|samples?|échantillons?|arbeitsproben?|"
+    r"pièces|unterlagen|anlagen|attachments)\b", re.I
+)
 # "Next month" of a calendar and "Continue with Google" open no further part of the form.
 _ASIDE = re.compile(
     r"\b(?:months?|mois|monate?|years?|slides?|images?|photos?|jobs?|google|linkedin|indeed|facebook|"
@@ -461,7 +473,8 @@ def _identity(snap, action):
     return (snap["_frame_refs"][index], snap["frames"][index]["page_key"][0], action["node"])
 
 
-def _document(target, documents, *, default=False, single_upload=False):
+def _upload_hint(target):
+    """The words that say which document an upload wants: its own, else those beside it."""
     named = " ".join(target.get(key, "") for key in ("full_label", "label")).strip()
     own = " ".join((named, target.get("name", ""), target.get("input_id", ""))).strip()
     around = target.get("nearby_text", "").strip()
@@ -470,6 +483,11 @@ def _document(target, documents, *, default=False, single_upload=False):
     says = {w for w in re.findall(r"[^\W\d_]{4,}", own.casefold()) if w not in _FILE_WORDS}
     if around and not named and not says and not _CV.search(hint):
         hint = around  # "x9f6" says nothing; the words beside the input do.
+    return hint
+
+
+def _document(target, documents, *, default=False, single_upload=False):
+    hint = _upload_hint(target)
     letter, cv = bool(_LETTER.search(hint)), bool(_CV.search(hint))
     if letter and cv:
         return None  # Shared nearby text does not identify either input.
@@ -488,6 +506,19 @@ def _document(target, documents, *, default=False, single_upload=False):
     else:
         return None
     return kind if documents.get(kind) else None
+
+
+def _letter_alone(target):
+    """Whether an upload asks for a letter of motivation, for nothing else, and takes a PDF.
+
+    Stricter than `_document`: a letter that the owner gave goes where the owner's words fit,
+    a letter that JobPilot wrote goes only where exactly that is asked.
+    """
+    hint, accept = _upload_hint(target), target.get("accept", "").strip()
+    return bool(
+        _LETTER.search(hint) and not _CV.search(hint) and not _NOT_A_LETTER.search(hint)
+        and (not accept or re.search(r"pdf|\*/\*|application/\*", accept, re.I))
+    )
 
 
 def _append_once(items, value):
@@ -955,7 +986,9 @@ async def _check_ready(run):
             elif not attached and await identity[0].evaluate("""node => {
                 const c=window.__jobpilotHarness; return c.required(c.nodes.get(node));
             }""", identity[2]):
-                _append_once(missing, action['label'])
+                why = run.letter_refused if _letter_alone(target) else ''
+                _append_once(missing, action['label'] + (
+                    f' (JobPilot attached no letter of its own: {why})' if why else ''))
                 named.add(identity)
             continue
         if covered:
@@ -1254,6 +1287,10 @@ class _Run:
     mark: tuple | None = None  # the page and the run as the last step left them
     acted: bool = False  # a step was chosen since the mark was taken
     trace: StepTrace | None = None
+    #: Typesets a written letter (its text) to a file: an object with `path` and `text`.
+    letter_file: Callable[[str], Awaitable] | None = None
+    wrote_letter: bool = False  # the letter document is one that JobPilot wrote on this form
+    letter_refused: str = ""  # why JobPilot wrote no letter file; it is tried once on a form
     last_step: Step | None = None  # the model's answer behind the step being noted
     pause_seconds: float = 0  # pauses of a person's pace since the last noted step
     pace_mark: float = 0
@@ -2139,9 +2176,61 @@ class _Run:
                 _append_once(self.result.needs_you, upload["label"])
                 continue
             kind = _document(target, self.documents, single_upload=len(snap["uploads"]) == 1)
+            if kind == "letter" and self.wrote_letter and not _letter_alone(target):
+                kind = None  # What JobPilot wrote goes only where a letter alone is asked.
+            if kind is None and self.writes_letter(target):
+                kind = "letter"
             if kind:
                 pending.append((upload, kind))
         return pending
+
+    def writes_letter(self, target):
+        """Whether JobPilot writes the letter this upload asks for: none was given, a model
+        can write one, and no earlier try on this form failed."""
+        return (
+            self.letter_file is not None and self.writer is not None
+            and "letter" not in self.documents and not self.letter_refused
+            and _letter_alone(target)
+        )
+
+    async def write_letter(self, snap, upload):
+        """Write the letter that an upload asks for and make it the letter document.
+
+        It is a written text like one typed into a field: the owner reads it in the report, and
+        autopilot sends it only with the permission for texts. Without a text, or without a
+        valid one-page file of it, the reason is kept and the upload stays for the owner.
+        """
+        label = self.account_flow.clean(upload["label"])
+        made, text = None, await self.written_text(snap, upload, file=True)
+        if not text:
+            self.letter_refused = "the CV and profile did not give a text"
+        else:
+            assert self.letter_file is not None
+            try:
+                made = await self.letter_file(text)
+            except Exception as exc:  # noqa: BLE001 - no letter file never stops a form
+                self.letter_refused = (
+                    str(exc) if isinstance(exc, LetterError) else "the file could not be made")
+                logger.warning("No letter file: %s", type(exc).__name__)
+        if made is None:
+            await self.note("write", label, f"no letter file: {self.letter_refused}")
+            return
+        self.documents["letter"], self.wrote_letter = made.path, True
+        # The page shows the name of the file beside this label, never the text: with the name
+        # in the question, a summary line "label: file name" is not read as another answer.
+        entry: dict = dict(question=f"{label} (file {made.path.name})", options=[],
+                           value=made.text, fact_id=None, new=True, file=made.path.name)
+        if self.text_model:
+            entry["model"] = self.text_model
+        if self.unattended:
+            try:
+                entry["above"] = await titles_above(
+                    snap["_frame_refs"][upload["frame"]], upload["node"])
+            except PlaywrightError:
+                entry["above"] = {"inside": ["unknown"]}
+        self.result.answers_used.append(entry)
+        _append_once(self.result.written, label)
+        await self.note("write", label, "letter file made", value=made.text)
 
     async def upload_documents(self, snap):
         changed = False
@@ -2151,6 +2240,12 @@ class _Run:
                 return changed
             candidate, kind = pending[0]
             self.check_limits()
+            if kind not in self.documents:
+                # The page had the time of a model call to change: it is read again, and so is
+                # the list of what to attach, with the letter in it or without.
+                await self.write_letter(snap, candidate)
+                changed, snap = True, await self.observation()
+                continue
             if await self.account_flow.detect(self.page) is None:
                 self.account_flow.application_started = True
             self.allow_input(snap["_frame_refs"][candidate["frame"]])
@@ -2875,7 +2970,8 @@ class _Run:
         ]
         return candidates[0] if len(candidates) == 1 else None
 
-    async def written_text(self, snap, action):
+    async def written_text(self, snap, action, *, file=False):
+        """The text for a field, or with *file* the longer text of a letter sent as a file."""
         if self.writer is None:
             return ""
         frame_text = self.account_flow.clean(snap["frames"][action["frame"]]["text"])
@@ -2890,6 +2986,7 @@ class _Run:
                 "goal": self.goal,
                 "job_id": self.job_id,
                 "profile": {key: value for key, (_, value) in self.slots.items() if value},
+                **({"file": True} if file else {}),
             }
         )
         with self.off_clock():
@@ -2897,7 +2994,7 @@ class _Run:
         self.charge(time.monotonic() - started - (self.writer_failed_seconds() - failed))
         model = getattr(self.writer, "model", "")
         self.text_model = model if isinstance(model, str) else ""
-        value = (value or "").strip()[:1200]
+        value = (value or "").strip()[: LETTER_CHARS if file else 1200]
         return value
 
     async def shown(self, snap, action):
@@ -3611,10 +3708,13 @@ async def run_harness(
     handoff_s: float | None = None,
     open_phone: Callable[[Page, str], Awaitable[Handover | None]] | None = None,
     trace: StepTrace | None = None,
+    letter_file: Callable[[str], Awaitable] | None = None,
 ) -> HarnessResult:
     """Consume and close the decision client; leave the caller's page and context open.
 
     ``known`` tells whether the owner approved an answer before (question, options, fact, value).
+    ``letter_file`` typesets a letter that the writer wrote for an upload; it adds the file to
+    ``documents``, which stays the caller's own dictionary.
     """
     account_flow = account_flow or AccountFlow(
         password=None, email=slots.get("email", ("", ""))[1], company=""
@@ -3644,6 +3744,7 @@ async def run_harness(
         handoff_s=handoff_s,
         open_phone=open_phone,
         trace=trace,
+        letter_file=letter_file,
     )
     tasks = []
     ended = "stopped"

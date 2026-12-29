@@ -614,6 +614,13 @@ def _kept(value, shown):
     return typed in shown if typed else bool(shown)
 
 
+async def _close_quietly(tab):
+    try:
+        await tab.close()
+    except PlaywrightError:
+        pass  # It is closed already.
+
+
 def _links(action):
     """The links of a control, as words and addresses."""
     return sorted((str(link.get("text", "")), str(link.get("href", "")))
@@ -1287,6 +1294,9 @@ class _Run:
     clicked_toggles: set = field(default_factory=set)
     accepted_links: dict = field(default_factory=dict)  # where the links of an accepted box led
     accepted_once: set = field(default_factory=set)  # the boxes pressed, by what they say
+    popups: list = field(default_factory=list)  # (tab, when) for every tab this page opened
+    watching_popups: bool = False
+    pressed_when: float = 0  # when JobPilot last pressed a control of the form model's choice
     chose_field: bool = False
     chooser_document: str | None = "cv"
     timeout: asyncio.Timeout | None = None
@@ -2197,9 +2207,50 @@ class _Run:
                 self.arrived(self.page.url)
             self.arrival_host = None
 
+    def watch_popups(self):
+        if not self.watching_popups:
+            self.watching_popups = True
+            self.page.on("popup", lambda tab: self.popups.append((tab, time.monotonic())))
+
+    async def one_tab(self):
+        """A form stays in its own tab: what a press opened in another tab is opened here.
+
+        A job page often opens the employer's form in a new tab (live 2026-12-29: the press
+        was repeated, two tabs were left open, and the run stopped). The tab that came within
+        ten seconds of JobPilot's own press is closed and its address is opened in this tab,
+        so that every rule for arriving on a page holds. Any other tab is left alone: the
+        owner may have opened it.
+        """
+        self.watch_popups()
+        opened, self.popups = self.popups, []
+        mine = [tab for tab, when in opened if 0 <= when - self.pressed_when <= 10]
+        for tab in mine[1:]:
+            await _close_quietly(tab)
+        if not mine:
+            return
+        tab = mine[0]
+        address = ""
+        for _ in range(30):
+            address = "" if tab.is_closed() else tab.url
+            if address.startswith(("http://", "https://")) or tab.is_closed():
+                break
+            await asyncio.sleep(0.1)
+        await _close_quietly(tab)
+        if not address.startswith(("http://", "https://")):
+            return
+        try:
+            await self.page.goto(address, wait_until="domcontentloaded", timeout=30_000)
+        except PlaywrightError:
+            return  # The page did not load: the next look sees where this tab stands.
+        await self.note("entry", "the page that the press opened in another tab",
+                        "opened in this tab")
+
     async def before_read(self):
+        self.watch_popups()
         self.note_arrival()
         if self.paused_step == self.result.steps:
+            await self.one_tab()
+            self.note_arrival()
             return
         key = self.page.url, None
         try:
@@ -2213,6 +2264,7 @@ class _Run:
                 await asyncio.sleep(seconds)
         self.paused_step, self.last_page = self.result.steps, key
         self.advance_pause = False
+        await self.one_tab()
         self.note_arrival()
 
     async def cookie_refusal(self, snap, action):
@@ -3745,6 +3797,7 @@ class _Run:
                         if unfold:
                             self.page.context.on("request", heard)
                         try:
+                            self.pressed_when = time.monotonic()
                             await act(self.page, snap, action)
                             await self.drain_choosers()
                             if unfold:
@@ -3839,6 +3892,7 @@ class _Run:
                     choosing = self.chain and action["kind"] == "select"
                     # Read before the choice: it may replace the page.
                     data = await self.question_data(snap, action) if choosing else None
+                    self.pressed_when = time.monotonic()
                     await act(self.page, snap, action)
                     if choosing and await self.selection_kept(snap, action):
                         await self.record_answer(snap, action, step, _option_text(action), data)

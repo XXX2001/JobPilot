@@ -69,6 +69,8 @@ What changed after the first live applications with Claude as the only form mode
 | A country list that the driver opened and could not use is closed again | It stood over the form for the rest of the run |
 | What autopilot accepts in the owner's name is a line of the trace (`accept`) | The trace of a real form had no line for it, and the cause of a question that came back could not be read from it |
 | A box is pressed once, by what it says and where its links lead. When the page draws it again unticked, it is the owner's | A page that put the box back was pressed again at every look |
+| A form stays in its own tab. The tab that a press of JobPilot opened within ten seconds is closed and its address is opened in the form's tab | A job page opened the employer's form in a new tab. The press was repeated, two tabs stayed open in the owner's window, and the run stopped with "two steps without effect". In one tab, every rule for arriving on a page holds as before |
+| A tab that JobPilot's press did not open is left alone | The owner may open one from the form, for example the privacy policy |
 
 ## Measurements
 

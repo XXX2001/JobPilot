@@ -82,6 +82,7 @@ from .unattended import (
     read_page,
     same_value,
     unproven,
+    unproven_countries,
     written,
 )
 
@@ -528,13 +529,15 @@ async def _left_to_owner(
     if not _CLEAR_SEND.search(label) or not only_sends(label):
         reasons.append(f'look at the button "{submit["label"]}"')
     try:
-        read = await read_page(page)
+        read = await read_page(page, facts)
     except Exception:  # noqa: BLE001 - an unread page may hold any condition
         return [*reasons, "a part of the page could not be read"]
     if read.closed:
         reasons.append("a part of the page could not be read")
     result.page_signature = read.signature
-    if hidden := list(dict.fromkeys([*result.unlisted, *read.unlisted])):
+    # The country of a phone widget counts as it was last seen, on this page or an earlier one.
+    countries = unproven_countries({**result.countries, **read.countries})
+    if hidden := list(dict.fromkeys([*result.unlisted, *read.unlisted, *countries])):
         reasons.append("check what the page filled in: " + ", ".join(hidden)[:300])
     # Words in a picture are words that nobody read: code cannot say what they ask.
     if pictures := list(dict.fromkeys([*result.pictures, *read.pictures])):

@@ -421,6 +421,8 @@ class HarnessResult:
     left_unticked: list[str] = field(default_factory=list)
     step_words: list[str] = field(default_factory=list)  # what the pages say about sending
     unlisted: list[str] = field(default_factory=list)  # values that the page reader does not list
+    # The country lists of phone widgets, as each was last seen: see PageRead.countries.
+    countries: dict[str, tuple[str, bool]] = field(default_factory=dict)
     # Pictures of any step that are large enough for a sentence and have no words code can read.
     pictures: list[str] = field(default_factory=list)
     # The page as the ready check found it, on and off the screen, and the typed values of
@@ -1356,13 +1358,15 @@ class _Run:
     async def read_conditions(self):
         """Note what this step says about sending: at the end the step is gone."""
         try:
-            read = await read_step(self.page)
+            read = await read_step(self.page, self.facts)
         except PlaywrightError:
             return  # It is loading another page; the next look reads it.
         for line in conditions(read.words):
             _append_once(self.result.step_words, line)
         for name in read.unlisted:
             _append_once(self.result.unlisted, name)
+        # A widget sets its country when the number is typed: the last look at it counts.
+        self.result.countries.update(read.countries)
         for name in read.pictures:
             _append_once(self.result.pictures, name)
 

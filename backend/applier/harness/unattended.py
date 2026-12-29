@@ -658,14 +658,40 @@ _OWN_APPLICATION = re.compile(
     r"\beinstellungs\w+")
 
 
-def ticked_offer(action: dict) -> str | None:
-    """The words of an optional box for news or a page to follow that came ticked."""
+# ... and it says nothing else: every word of the box is one of these, or of the employer's
+# name. "weekly instead of daily", "when the employer replies", "the offer letter" and "the
+# instructions on this page" are words that are not here, and such a box is the owner's.
+_OFFER_WORDS = frozenset("""
+    yes please i would like want wish agree to follow subscribe sign me up send keep informed
+    updated posted receive add join notify email emails e mail mails the a an our your their
+    its this company companys employer employers newsletter newsletters job jobs alert alerts
+    marketing promotional promotions offers news updates update page pages on linkedin stay
+    date with about for from and or of by in via talent pool community network similar new
+    latest openings opportunities vacancies career careers events also at us them s
+    oui je souhaite veux desire accepte de j suivre m abonner abonnez moi recevoir tenez
+    informe informee ajoutez rejoindre inscrivez la le les l une un des du au aux lettre d
+    information informations alerte alertes emploi emplois offre offres actualite actualites
+    entreprise societe par courriel et ou sur pour rester vivier talents notre nos votre vos
+    leur leurs similaires nouvelles nouveautes
+    ja ich mochte bitte den die das dem der des abonnieren erhalten folgen beitreten angebote
+    neuigkeiten stellenangebote jobalarm talentpool unternehmensseite auf laufenden bleiben
+    und oder per zu von uber unternehmen unternehmens seite ahnliche
+""".split())
+
+
+def ticked_offer(action: dict, company: str = "") -> str | None:
+    """The words of an optional box for news or a page to follow that came ticked.
+
+    *company*: the employer. Its name may stand in the box ("Follow Example ...").
+    """
     if action.get("checked") != "true":
         return None
     words = optional_offer({**action, "checked": "false"})
     text = _normal(words or "")
+    known = _OFFER_WORDS | set(re.findall(r"[^\W\d_]+", _normal(company)))
     return words if words and _ADDS.match(text) and _OFFERED.search(text) and not (
-        _LESS.search(text) or _OWN_APPLICATION.search(text)) else None
+        _LESS.search(text) or _OWN_APPLICATION.search(text) or re.search(r"\d", text)
+    ) and all(word in known for word in re.findall(r"[^\W\d_]+", text)) else None
 
 
 def ticked_again(left: list[str], ticked: list[str]) -> list[str]:
@@ -675,7 +701,7 @@ def ticked_again(left: list[str], ticked: list[str]) -> list[str]:
 
     shown = [plain(label) for label in ticked if plain(label)]
     return [words for words in left if any(
-        plain(words) == label or min(len(label), len(plain(words))) >= 12 and (
+        plain(words) == label or min(len(label), len(plain(words))) >= 6 and (
             label in plain(words) or plain(words) in label)
         for label in shown)]
 
@@ -898,11 +924,14 @@ _SUM = (
     rf"(?:(?:{_MONEY})\s?)?(\d{{1,3}}(?:[ .,']\d{{3}})+|\d+)(?:[.,]\d\d)?\s?(k)?"
     rf"\s?(?:{_MONEY})?"
 )
-_PAY_RANGE = re.compile(
-    rf"[^\w*+]*(?:(?:from|between|de|entre|von|zwischen) )?({_SUM})\s?(?:-|to|and|a|et|bis|und)\s?"
-    rf"({_SUM})(?: ?(?:gross|brut|brutto))?"
-    r"(?: ?(?:(?:/|per|a|par|pro|im) ?(?:year|annum|month|an|annee|mois|jahr|monat)|"
+# "per year", also after each of the two amounts ("$90K/yr - $120K/yr", seen on job boards).
+_PER = (
+    r"(?: ?(?:(?:/|per|a|par|pro|im) ?(?:year|yr|annum|month|mo|an|annee|mois|jahr|monat)|"
     r"yearly|annually|monthly|annuels?|mensuels?|jahrlich|monatlich))?"
+)
+_PAY_RANGE = re.compile(
+    rf"[^\w*+]*(?:(?:from|between|de|entre|von|zwischen) )?({_SUM}){_PER}"
+    rf"\s?(?:-|to|and|a|et|bis|und)\s?({_SUM})(?: ?(?:gross|brut|brutto))?{_PER}"
     r"(?: ?(?:gross|brut|brutto))?[^\w*+]*"
 )
 # What money is owed for. A range that stands under or over such a word has a name.
@@ -1046,39 +1075,55 @@ def names_outside_lists(words: list[str], listed: list[str]) -> list[str]:
     *listed*: what the lists themselves say. A name that the page shows more often than its
     lists do stands outside one of them: as a caption, in a sentence, on another step.
     """
-    whole, inside = "\n".join(words).casefold(), "\n".join(listed).casefold()
+    whole, inside = _as_read("\n".join(words)), _as_read("\n".join(listed))
     return sorted({
-        name for name in map(str.casefold, _NAME_TOKEN.findall("\n".join(words)))
-        if whole.count(name) > inside.count(name)
+        # A sign before the name (a paper clip, a tick, a quote) is not of the name.
+        name for name in (re.sub(r"^\W+", "", token) for token in _NAME_TOKEN.findall(whole))
+        if name and whole.count(name) > inside.count(name)
     })
 
 
-def _without_own(line: str, files) -> str:
-    """The line without the names of JobPilot's own files, where they stand as such."""
+def _as_read(text: str) -> str:
+    """A text without the characters that nobody sees (a zero-width space, a soft hyphen)."""
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf").casefold()
+
+
+def _without_own(line: str, files, stored=()) -> str:
+    """The line without the names of JobPilot's own files, where they stand as such.
+
+    *stored*: the names of the files that the site listed as stored. One that ends with the
+    name of an own file ("New cv.pdf", "2023-03-16 cv.pdf") is that stored file, where it stands.
+    """
+    longer = [other.casefold() for other in stored]
     for name in files:
         kept, at = "", 0
         for found in _whole_name(name).finditer(line):
             before = line[at:found.start()]
             # Back to the file name before it on the line, if there is one.
             label = _FILE_NAME.split(before)[-1] if _FILE_NAME.search(before) else before
-            own = _BEFORE_OWN.fullmatch(_normal(label))
+            upto = line[:found.end()].casefold()
+            own = _BEFORE_OWN.fullmatch(_normal(label)) and not any(
+                len(other) > len(name) and other.endswith(name.casefold())
+                and upto.endswith(other) for other in longer)
             kept += before + (" " if own else found[0])
             at = found.end()
         line = kept + line[at:]
     return line
 
 
-def _kept_there(line: str, files, profile: bool, listed=(), outside=()) -> bool:
+def _kept_there(line: str, files, profile: bool, listed=(), outside=(), stored=()) -> bool:
     """Whether a line speaks of a document or profile of the site, not of what JobPilot attached.
 
     *profile*: the owner allowed the site's profile to go with the application.
     *listed*: the files of a list of stored files in which JobPilot's own file is the chosen one;
     *outside*: the file names that a page showed somewhere else than in such a list.
+    *stored*: the names of all the files that the site listed as stored.
     """
-    line = _without_own(line, files)
+    line = _without_own(line, files, [*listed, *stored])
     # A file of a list that is settled: only as an entry of that list, with nothing said.
     for name in listed:
-        if not any(loose in name.casefold() for loose in outside) and _LIST_ENTRY.fullmatch(
+        if not any(loose in _as_read(name) or _as_read(name) in loose
+                   for loose in outside) and _LIST_ENTRY.fullmatch(
                 _normal(_whole_name(name).sub(" ", line))):
             return False
     # Also what the site says it keeps for later ("your resume will be saved ..."): what it
@@ -1139,12 +1184,29 @@ def accepted_by_sending(texts: list[str], boxes: list[str] | tuple = ()) -> list
 
     *boxes*: the words of the boxes already dealt with. They stand on the page as well.
     """
-    return list(dict.fromkeys(
-        sentence for line in _read_lines(texts, boxes)
-        for sentence in _sentences(line) if _binds(sentence)
-    ))
+    found, above = [], ""
+    for line in _read_lines(texts, boxes):
+        for sentence in _sentences(line):
+            if _binds(sentence):
+                found.append(sentence)
+            # Under a line that ends in ordering or buying stands what is ordered; and a
+            # sentence in which the applicant orders or buys says so itself.
+            elif _ORDERS.search(_normal(above)):
+                found.append(f"{_normal(above)}: {sentence}")
+            elif _YOU_ORDER.search(sentence):
+                found.append(sentence)
+        above = line
+    return list(dict.fromkeys(found))
 
 
+# A line that leaves open what is ordered: "With your application you order", "Vous achetez :".
+_ORDERS = re.compile(
+    r"\b(?:orders?|ordering|buy(?:s|ing)?|purchas(?:e|es|ing)|pay(?:s|ing)?(?: for)?|"
+    r"subscribe(?:s)? to|book(?:s|ing)?|commande[zr]?|achete[zr]?|paye[zr]?|souscrivez|"
+    r"reserve[zr]?|bestell(?:en|st|t)|kauf(?:en|st|t)|buch(?:en|st|t)|zahl(?:en|st|t))\W*$")
+_YOU_ORDER = re.compile(
+    r"\b(?:you|vous|sie|du) (?:\w+ ){0,2}?(?:order|buy|purchase|subscribe to|commandez|achetez|"
+    r"souscrivez|bestellen|bestellst|kaufen|kaufst)\b")
 # A word for applying or for sending the form.
 _APPLYING = re.compile(
     r"\b(?:appl(?:y|ies|ied|ying|ications?|icants?)|submit\w*|submission\w*|send(?:s|ing)?|sent|"
@@ -1153,15 +1215,29 @@ _APPLYING = re.compile(
     r"(?:this|the) form|ce formulaire|dieses formular)\b")
 
 
-def about_applying(texts: list[str]) -> list[str]:
-    """The lines behind a modal dialog that speak of applying or of sending the form.
+# What belongs to the applicant: papers, answers, data.
+_YOURS = re.compile(
+    r"\b(?:your|votre|vos|ihre?[nmrs]?|deine?[nmrs]?)\s+"
+    r"(?:[\w-]+\s+){0,2}?(?:cv|resume|curriculum|lebenslauf|data|donnees|daten|answers|"
+    r"reponses|antworten|information\w*|details|coordonnees|angaben|documents?|unterlagen|"
+    r"application|candidature|bewerbung\w*|consent|consentement|einwilligung|e-?mail|"
+    r"phone|telephone|telefon\w*|card|carte|karte|account|compte|konto)\b")
 
-    The menus, offers and lists of the site's page are nothing that the form sends. A line such
-    as "When you apply, your CV is shared with ..." speaks of the form wherever it stands: it
-    is judged as a line of the form is.
+
+def about_applying(texts: list[str]) -> list[str]:
+    """The lines behind a modal dialog that may speak of the form or of the applicant.
+
+    For what is not shown there, and for the names of its links, buttons and choices: the
+    menus and offers of the site's page are nothing that the form sends. A line that speaks of
+    applying or of sending ("When you apply, your CV is shared with ..."), an agreement ("By
+    continuing you accept ...") and a line about the applicant's papers or data are judged as
+    lines of the form are. What is shown there in so many words is judged in full
+    (`PageRead.beyond`).
     """
     return list(dict.fromkeys(
-        line for text in texts for line in _lines(text) if _APPLYING.search(_normal(line))))
+        line for text in texts for line in _lines(text)
+        if _APPLYING.search(_normal(line)) or _YOURS.search(_normal(line))
+        or any(_agreement(sentence) for sentence in _sentences(line))))
 
 
 def _read_lines(texts: list[str], boxes=()) -> list[str]:
@@ -1194,26 +1270,55 @@ def _read_lines(texts: list[str], boxes=()) -> list[str]:
     return read
 
 
+def priced(texts: list[str]) -> list[str]:
+    """The lines that name a price and no pay ("We charge 20 EUR to the card on file")."""
+    return list(dict.fromkeys(
+        line for line in _read_lines(texts)
+        if any(_AMOUNT.search(sentence) and _binds(sentence) for sentence in _sentences(line))))
+
+
 def kept_by_the_site(
-    texts: list[str], files=(), *, profile: bool = False, listed=(), outside=()
+    texts: list[str], files=(), *, profile: bool = False, listed=(), outside=(), stored=()
 ) -> list[str]:
     """The lines that say that a document or a profile of the site goes with the application.
 
     *listed*: the files of a list of stored files in which JobPilot's own file is the chosen one.
     *outside*: the file names that a page showed somewhere else than in such a list.
+    *stored*: the names of all the files that the site listed as stored.
     """
     return list(dict.fromkeys(
         line for text in texts for line in _lines(text)
-        if _kept_there(line, files, profile, listed, outside)))
+        if _kept_there(line, files, profile, listed, outside, stored)))
+
+
+# The notice of a job site on its own form, as it was read there on 2026-12-29. The owner
+# allows it word for word: a line passes only when each of its sentences is one of these.
+SITE_NOTICES = {
+    "linkedin": (
+        "Application powered by LinkedIn. Your answers and resume will be saved to simplify "
+        "future applications and personalize your experience. Learn more about how LinkedIn "
+        "uses your data in AI-Assisted features that connect hirers and job seekers. Notice of "
+        "Employment Rights"
+    ),
+}
+
+
+def site_notice(line: str, site: str) -> bool:
+    """Whether a line is the notice of this job site on its own form, and nothing else."""
+    allowed, sentences = set(_sentences(SITE_NOTICES.get(site, ""))), _sentences(line)
+    return bool(sentences) and all(sentence in allowed for sentence in sentences)
 
 
 def conditions(texts: list[str]) -> list[str]:
     """The lines of a step that the owner may have to read, as they stand there."""
     found, above = [], ""
     for line in _read_lines(texts):
-        if any(_binds(sentence) for sentence in _sentences(line)) or _kept_there(line, (), False):
+        # What stands under a line that ends in ordering is what is ordered.
+        ordered = bool(above and _ORDERS.search(_normal(above)))
+        if ordered or any(_binds(sentence) or _YOU_ORDER.search(sentence)
+                          for sentence in _sentences(line)) or _kept_there(line, (), False):
             # "I agree" alone says nothing without its question: both are kept.
-            alone = above and _AFFIRMS.fullmatch(_normal(line))
+            alone = above and (ordered or _AFFIRMS.fullmatch(_normal(line)))
             found.append(f"{above}\n{line}" if alone else line)
         above = line
     return found
@@ -1227,6 +1332,7 @@ READ_PAGE = r"""() => {
     const c = window.__jobpilotHarness, words = [], values = [], hidden = [], state = [];
     const pictures = [], rows = [], letters = t => /\p{L}{2}/u.test(t || '');
     const countries = [], above = [], filled = [], stored = [], ticked = [], done = new Set();
+    const tickedBack = [];
     let fields = 0;
     // Where the words of an element go: to the page's words, or to those behind a modal
     // dialog; and beside that to the words of a list of stored files, when it stands in one.
@@ -1366,8 +1472,12 @@ READ_PAGE = r"""() => {
             '[role=checkbox],[role=radio],[role=switch],[role=option],button,label');
         return !!around && c.visible(around) && inPage(around);
     };
+    // The words of the elements that name this one (aria-labelledby).
+    const labelled = e => (e.getAttribute('aria-labelledby') || '').split(/\s+/)
+        .map(id => id && (e.getRootNode().getElementById?.(id) ||
+                          document.getElementById(id))?.innerText || '').join(' ').trim();
     const named = e => [...(e.labels || [])].map(l => l.innerText.trim()).join(' ') ||
-        e.ariaLabel || e.name || e.id || 'a hidden field';
+        labelled(e) || e.ariaLabel || e.name || e.id || 'a hidden field';
     // The list of countries of a phone widget: it stands with one phone field, and with no
     // other control, in a box at most three levels above it. Who chose the country is not
     // known here; whether it is the country of the number that JobPilot typed is judged later.
@@ -1415,9 +1525,12 @@ READ_PAGE = r"""() => {
         const choice = ['checkbox', 'radio'].includes(e.type);
         const secret = e.type === 'password';
         mark(e);
-        if (back || done.has(e)) return;  // behind a dialog only its state counts
+        if (done.has(e)) return;
         done.add(e);
-        if (e.type === 'checkbox' && e.checked) ticked.push(named(e));
+        // What is ticked is read everywhere: a script may send a box from behind a dialog.
+        if (e.type === 'checkbox' && e.checked) (ticked.push(named(e)),
+                                                 back && tickedBack.push(named(e)));
+        if (back) return;  // behind a dialog only its state counts beyond that
         if (!choice && !secret && e.type !== 'hidden' && e.checkVisibility() &&
             (e.matches(':disabled') || e.readOnly)) say(String(e.value));
         if (e.matches(':disabled') || ['submit', 'button', 'reset', 'image', 'file', 'password']
@@ -1453,9 +1566,11 @@ READ_PAGE = r"""() => {
             else if (!back && e.isContentEditable && !e.parentElement?.isContentEditable &&
                      e.getAttribute('contenteditable') !== 'true' && e.innerText.trim())
                 values.push(e.ariaLabel || e.id || 'a text field');
-            if (!back && e.matches('[role=checkbox],[role=switch]') &&
-                e.getAttribute('aria-checked') === 'true')
-                ticked.push(e.ariaLabel || e.innerText || '');
+            if (e.matches('[role=checkbox],[role=switch]') &&
+                e.getAttribute('aria-checked') === 'true') {
+                ticked.push(labelled(e) || e.ariaLabel || e.innerText || '');
+                if (back) tickedBack.push(ticked.at(-1));
+            }
             const whole = ['FORM', 'BUTTON', 'IFRAME'].includes(e.tagName);
             // Behind a dialog a link or a picture may change as it likes; a form may not.
             for (const a of back && e.tagName !== 'FORM' ? [] : e.attributes)
@@ -1504,7 +1619,29 @@ READ_PAGE = r"""() => {
         return /^(?:inline|contents)$/.test(getComputedStyle(n).display) && n.tagName !== 'BR' ?
             said : '\n' + said + '\n';
     };
+    // What a page says in so many words: the text that is shown, without the names of what
+    // can be pressed or chosen. Behind a modal dialog nobody can press those.
+    const NAMES = 'a,button,select,option,summary,label,nav,[role=button],[role=link],' +
+        '[role=menuitem],[role=tab],[role=option],[role=switch],[role=checkbox],[role=radio],' +
+        '[role=navigation]';
+    // Read from the top down: a box with `display: contents` has no box of its own and
+    // still shows what is in it (seen live: the site's page stands in such boxes).
+    const prose = n => {
+        if (n.nodeType === 3) return n.data.replace(/\s+/g, ' ');
+        if (n.nodeType !== 1 || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(n.tagName) ||
+            skip && skip(n) || n.matches(NAMES)) return '';
+        const style = getComputedStyle(n);
+        if (style.display === 'none' || style.contentVisibility === 'hidden') return '';
+        const seen = style.visibility === 'visible';
+        const said = [...(n.shadowRoot?.childNodes || []), ...n.childNodes]
+            .map(c => c.nodeType === 3 && !seen ? '' : prose(c)).join('');
+        return /^(?:inline|contents)$/.test(style.display) && n.tagName !== 'BR' ?
+            said : '\n' + said + '\n';
+    };
     // Every element of the page, also inside the shadow roots that scripts can read.
+    const FIELDS = 'input:not([type=button]):not([type=submit]):not([type=reset])' +
+        ':not([type=image]),textarea,select,[contenteditable],[role=checkbox],[role=switch],' +
+        '[role=radio],[role=textbox],[role=combobox],[role=listbox]';
     const deep = (root, selector, found = []) => {
         for (const e of root.querySelectorAll('*')) {
             if (e.matches(selector)) found.push(e);
@@ -1526,28 +1663,36 @@ READ_PAGE = r"""() => {
         while (box && group.length > 1 && !group.every(e => box.contains(e)))
             box = box.parentElement;
         return box;
-    }).filter(Boolean);
+    // A list that is not shown says nothing that the page's words could be counted against.
+    }).filter(box => box && box.checkVisibility());
     for (const list of lists) stored.push(list.innerText || '', apart(list));
     // A form in a modal dialog: the browser lets nobody press or fill what stands outside
     // it. Only a dialog that the browser itself holds modal, and only one: with two, or
     // with a box that merely calls itself a dialog, all is read as one page.
     const modals = deep(document, 'dialog').filter(d => d.matches(':modal'));
     const behind = [];
-    if (modals.length !== 1) {
+    let shown = '', narrowed = false;
+    // What stands on top: the dialog, and a popover that is shown over it.
+    const inside = (e, top) => {
+        for (let p = e; p; p = p.parentNode || p.host) if (p === top) return true;
+        return false;
+    };
+    const tops = modals.length !== 1 ? [] : [modals[0], ...deep(document, ':popover-open')
+        .filter(p => !inside(p, modals[0]))];
+    const onTop = e => tops.some(top => inside(e, top));
+    // A page on which JobPilot filled, chose or unticked something behind the dialog is the
+    // form itself, and the dialog a step of it ("Ready? Submit"): all is read as one page.
+    const worked = tops.length && deep(document, FIELDS).some(
+        e => !onTop(e) && c?.touched.has(e));
+    if (!tops.length || worked) {
         if (document.body) {
             words.push(document.body.innerText || '', apart(document.body));
             read(document.body);
             sequence(document.body);
+            shown = prose(document.body);  // for a frame that stands behind a dialog above
         }
     } else {
-        // What stands on top: the dialog, and a popover that is shown over it.
-        const inside = (e, top) => {
-            for (let p = e; p; p = p.parentNode || p.host) if (p === top) return true;
-            return false;
-        };
-        const tops = [modals[0], ...deep(document, ':popover-open')
-            .filter(p => !inside(p, modals[0]))];
-        const onTop = e => tops.some(top => inside(e, top));
+        narrowed = true;
         const forms = new Set();
         for (const top of tops) {
             // The dialog itself as well: its own name, and what a style sheet draws on it.
@@ -1580,6 +1725,7 @@ READ_PAGE = r"""() => {
         if (document.body) {
             behind.push(apart(document.body));
             read(document.body);
+            shown = prose(document.body);
         }
         out = words;
         back = false;
@@ -1589,7 +1735,7 @@ READ_PAGE = r"""() => {
     // the form or under it is not in the head of the page.
     pictures.push(...above.filter(([, box]) => !clear(box)));
     return {words: words.join('\n'), values, hidden, state, behind: behind.join('\n'),
-            listed: stored.join('\n'), ticked,
+            listed: stored.join('\n'), ticked, tickedBehind: tickedBack, shown, narrowed,
             pictures: pictures.map(([name]) => name), rows, countries};
 }"""
 # What a closed shadow root shows. The page keeps it from its own scripts; the browser does not.
@@ -1620,7 +1766,22 @@ class PageRead:
     # What the lists of stored files say, and the words of the boxes that are ticked.
     listed: list[str] = field(default_factory=list)
     ticked: list[str] = field(default_factory=list)
+    # Behind a modal dialog: the lines that are shown there and are no name of something to
+    # press, and the words of the boxes that are ticked there.
+    shown_behind: list[str] = field(default_factory=list)
+    ticked_behind: list[str] = field(default_factory=list)
     signature: str = ""
+
+    @property
+    def beyond(self) -> list[str]:
+        """What stands behind a modal dialog and is judged as the words of the form are.
+
+        A box that is ticked there, in full. A line that may speak of the form or of the
+        applicant, wherever it stands there. And a line that is shown there in so many words
+        (no name of a link, a button or a choice) and names a price that is no pay.
+        """
+        return list(dict.fromkeys([
+            *self.ticked_behind, *about_applying(self.behind), *priced(self.shown_behind)]))
 
 
 def _closed_roots(node: dict):
@@ -1804,9 +1965,16 @@ def unproven_countries(countries: dict) -> list[str]:
 _BEHIND = """e => { const modals = [...e.ownerDocument.querySelectorAll('dialog')]
     .filter(d => d.matches(':modal'));
     if (modals.length !== 1) return false;
-    for (let p = e; p; p = p.parentNode || p.host)
-        if (p === modals[0] || p.matches?.(':popover-open')) return false;
-    return true; }"""
+    const on = n => { for (let p = n; p; p = p.parentNode || p.host)
+        if (p === modals[0] || p.matches?.(':popover-open')) return true;
+        return false; };
+    if (on(e)) return false;
+    // Where JobPilot worked behind the dialog, the page is the form: all of it is read.
+    const touched = e.ownerDocument.defaultView.__jobpilotHarness?.touched;
+    const worked = root => [...root.querySelectorAll('*')].some(n =>
+        n.shadowRoot && worked(n.shadowRoot) || touched?.has(n) && !on(n) &&
+        !n.matches('button,a,[type=button],[type=submit],[type=reset],[type=image]'));
+    return !worked(e.ownerDocument); }"""
 
 
 async def _behind_a_dialog(frame) -> bool:
@@ -1842,12 +2010,19 @@ async def _read(page, facts=()) -> PageRead:
             text for _, back, f in read
             for text in ([f["words"], f["behind"]] if back else [f["behind"]]) if text]),
         listed=[f["listed"] for f in frames if f["listed"]],
-        ticked=[label for f in frames for label in f["ticked"]],
+        # What is ticked is read in every frame: a script may send a box from anywhere.
+        ticked=[label for _, _, f in read for label in f["ticked"]],
+        shown_behind=(shown := [
+            f["shown"] for _, back, f in read if (back or f["narrowed"]) and f["shown"].strip()]),
+        ticked_behind=(marked := [
+            label for _, back, f in read
+            for label in (f["ticked"] if back else f["tickedBehind"])]),
         # What stands behind the dialog may change as it likes, a frame there as well: its
-        # menus and counters do. What it says about applying may not, nor may its fields.
+        # menus and counters do. What it says that the owner would have to read may not, nor
+        # may its fields or what is ticked there.
         signature=hashlib.sha256(json.dumps([
-            *([frame.url, {**f, "behind": ""}] for frame, back, f in read if not back),
-            about_applying(behind),
+            *([frame.url, {**f, "behind": "", "shown": ""}] for frame, back, f in read if not back),
+            about_applying(behind), priced(shown), marked,
         ]).encode()).hexdigest(),
     )
 

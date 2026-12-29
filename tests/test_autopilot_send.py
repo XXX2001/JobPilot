@@ -201,7 +201,7 @@ async def test_a_required_notice_is_ticked_with_permission_and_recorded(auto):
 
 
 FOLLOW = ('<label><input type="checkbox" id="follow" checked> '
-          "Follow Example to stay up to date with their page</label>")
+          "Follow Invented Robotics to stay up to date with their page</label>")
 
 
 async def test_an_offer_that_came_ticked_is_unticked_and_the_form_is_sent(auto):
@@ -214,7 +214,8 @@ async def test_an_offer_that_came_ticked_is_unticked_and_the_form_is_sent(auto):
     application, request = await auto.run(form(NAME, FOLLOW))
     assert application.status == "applied" and auto.clicks == 1
     assert boxes == [False]
-    assert "Left unticked: Follow Example to stay up to date with their page" in request.reason
+    assert "Left unticked: Follow Invented Robotics to stay up to date with their page" in (
+        request.reason)
 
 
 async def sent_with(auto, box):
@@ -227,6 +228,70 @@ async def sent_with(auto, box):
     return boxes
 
 
+CITY = ('<form onsubmit="event.preventDefault()"><label>E-mail <input name="email" required>'
+        "</label></form>")
+
+
+def confirmed(onopen="", inside=CITY):
+    """A form on the page whose "Next" opens a modal dialog, and the dialog's button sends it."""
+    return (
+        '<form id="page" onsubmit="event.preventDefault(); '
+        "document.body.innerHTML='<p>Thank you for applying!</p>'\">"
+        f'<p id="bar">Step 1 of 3</p>{NAME}{FOLLOW}<button type="button" id="go">Next</button>'
+        f'</form><dialog id="d"><h2>Ready?</h2><p>Step 3 of 3</p>{inside}'
+        '<button type="button" id="submit" onclick="'
+        "document.getElementById('page').requestSubmit()\">Submit application</button></dialog>"
+        "<script>document.getElementById('go').onclick = () => { "
+        "document.getElementById('bar').remove(); "
+        f"document.getElementById('d').showModal(); {onopen} }}</script>")
+
+
+NEXT = [*FILL, ("CLICK", "Next", "none"), ("TYPE_TEXT", "E-mail", "profile_email")]
+
+
+async def test_a_form_whose_last_step_is_a_modal_dialog_is_sent(auto):
+    boxes = await sent_with(auto, "follow")
+    application, request = await auto.run(confirmed(), NEXT)
+    assert application.status == "applied" and boxes == [False], request.reason
+
+
+@pytest.mark.parametrize("onopen, reason", [
+    # Proven by a review: all of these were sent, the box ticked and reported as left unticked.
+    ("document.getElementById('follow').checked = true", "Follow Invented Robotics"),
+    ("setTimeout(() => { document.getElementById('follow').checked = true }, 500)",
+     "Follow Invented Robotics"),
+    ("document.getElementById('page').insertAdjacentHTML('beforeend', "
+     "'<input type=hidden name=marketing_consent value=yes>')", "marketing_consent"),
+    ("document.getElementById('page').insertAdjacentHTML('beforeend', "
+     "'<p>Your CV will be shared with our partner companies.</p>')", "partner companies"),
+    ("document.getElementById('page').insertAdjacentHTML('beforeend', '<label><input "
+     "type=checkbox checked> Share my CV with partner companies</label>')", "partner companies"),
+    ("document.getElementById('page').insertAdjacentHTML('beforeend', "
+     "'<p>Resume: old_cv_2019.pdf</p>')", "old_cv_2019.pdf"),
+])
+async def test_the_form_behind_its_confirming_dialog_is_read_like_any_form(auto, onopen, reason):
+    boxes = await sent_with(auto, "follow")
+    application, request = await auto.run(confirmed(onopen), NEXT)
+    assert boxes == [] and auto.clicks == 0 and application.status != "applied"
+    assert reason in request.reason
+    assert "Left unticked: Follow Invented Robotics" not in request.reason or "Follow" not in reason
+
+
+@pytest.mark.parametrize("label", [
+    "Receive job alerts weekly instead of daily", "Newsletter seltener erhalten",
+    "Follow the company page anonymously", "Receive the offer letter by e-mail",
+    "Receive alerts when the employer replies", "Send me news about this position",
+    "Follow the instructions on this page",
+])
+async def test_a_ticked_box_with_a_word_the_rule_does_not_know_stays_ticked(auto, label):
+    """Proven by a review: each of these was unticked, and the form sent without it."""
+    boxes = await sent_with(auto, "follow")
+    box = f'<label><input type="checkbox" id="follow" checked> {label}</label>'
+    application, request = await auto.run(form(NAME, box))
+    assert boxes in ([], [True]), request.reason
+    assert "Left unticked" not in request.reason
+
+
 @pytest.mark.parametrize("delay", [0, 400, 1500])
 async def test_an_offer_that_the_page_ticks_again_is_never_sent_ticked(auto, delay):
     """It goes to the owner, and it is not reported as left unticked."""
@@ -237,11 +302,11 @@ async def test_an_offer_that_the_page_ticks_again_is_never_sent_ticked(auto, del
     assert boxes in ([], [False])
     if not boxes:
         assert auto.clicks == 0 and application.status != "applied"
-        assert "Follow Example" in request.reason
-        assert "Left unticked: Follow Example" not in request.reason
+        assert "Follow Invented Robotics" in request.reason
+        assert "Left unticked: Follow Invented Robotics" not in request.reason
     assert delay == 1500 or not boxes  # only a tick after the send is too late to be seen
     if delay == 0:  # seen by the form driver at its next look
-        assert "questions for you: Follow Example" in request.reason
+        assert "questions for you: Follow Invented Robotics" in request.reason
 
 
 async def test_an_offer_ticked_again_while_the_form_is_filled_is_handed_over_by_the_driver(auto):
@@ -271,8 +336,8 @@ async def test_an_offer_ticked_again_after_the_last_look_is_read_back_before_the
     monkeypatch.setattr(runner, "read_page", ticked_before_the_check)
     application, request = await auto.run(form(NAME, FOLLOW, spacer))
     assert boxes == [] and auto.clicks == 0 and application.status != "applied"
-    assert "the page ticked this again: Follow Example" in request.reason
-    assert "Left unticked: Follow Example" not in request.reason
+    assert "the page ticked this again: Follow Invented Robotics" in request.reason
+    assert "Left unticked: Follow Invented Robotics" not in request.reason
 
 
 @pytest.mark.parametrize("words", [

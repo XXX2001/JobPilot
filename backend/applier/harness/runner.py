@@ -78,11 +78,11 @@ from .snapshot import StalePage, fresh, observe
 from .trace import StepTrace
 from .writing import TEXT_CHARS, clip, writing_prompt
 from .unattended import (
-    about_applying,
     accepted_by_sending,
     contradicts,
     kept_by_the_site,
     names_outside_lists,
+    site_notice,
     notice_only,
     only_sends,
     read_page,
@@ -367,6 +367,8 @@ def _summary(result):
             ("Filled by the site", result.site_filled),
             *([("Accepted for you", accepted)] if accepted else []),
             *([("Left unticked", result.left_unticked)] if result.left_unticked else []),
+            *([("Notice of the site, accepted", result.kept_by_site)]
+              if result.kept_by_site else []),
             ("New answers to check", [f"{a['question']}: {a['value']}"
                                       for a in result.answers_used if a.get('new')]),
         )
@@ -564,15 +566,22 @@ async def _left_to_owner(
     boxes = [*result.accepted_terms, *result.accepted_shown, *result.left_unticked]
     with_profile = bool(site and state.site_profile)
     # Behind a modal dialog, what speaks of applying is judged as the form's own words are.
-    beyond = about_applying(read.behind)
+    beyond = read.beyond
     texts = [*result.step_words, *read.words, *beyond]
     # A stored file is an entry of a list only where no page showed its name elsewhere.
     outside = {*result.outside_lists, *names_outside_lists(read.words, read.listed)}
-    if kept := [
+    kept = [
         *kept_by_the_site(result.step_words, files, profile=with_profile,
                           listed=result.stored_files, outside=outside),
-        *kept_by_the_site([*read.words, *beyond], files, profile=with_profile),
-    ]:
+        *kept_by_the_site([*read.words, *beyond], files, profile=with_profile,
+                          stored=result.stored_files),
+    ]
+    # The job site's own notice of what it keeps, word for word: under both permissions of
+    # the owner it is accepted, and shown to him as such.
+    noticed = bool(site and state.site_profile and state.accept_terms)
+    result.kept_by_site = list(dict.fromkeys(
+        line for line in kept if noticed and site_notice(line, site)))
+    if kept := [line for line in kept if line not in result.kept_by_site]:
         reasons.append("the site sends a document or profile it holds: " + "; ".join(kept)[:300])
     if other := contradicts(
         read.words, [(a["question"], a["value"]) for a in result.answers_used], facts, read.rows
@@ -898,7 +907,7 @@ async def _save_request(request_id, outcome, state):
             # What sending accepts counts only when JobPilot may have sent the form.
             await autopilot.note_accepted(request_id, [
                 *result.account_terms, *result.accepted_terms,
-                *(result.accepted_by_sending if outcome.status in {
+                *([*result.accepted_by_sending, *result.kept_by_site] if outcome.status in {
                     RESULT_CONFIRMED, RESULT_NEEDS_VERIFICATION} else []),
             ])
     except Exception as exc:
@@ -1350,7 +1359,8 @@ async def _harness_apply(
                     f"{held}{_owner_message(result)} {dialog_note(page)}".rstrip()
                 ),
             )
-        accepted = [*result.accepted_terms, *result.accepted_by_sending]
+        # The site's notice is accepted too: withdrawn permission holds the click.
+        accepted = [*result.accepted_terms, *result.accepted_by_sending, *result.kept_by_site]
         texts = bool(written(result))
 
         async def gate():

@@ -76,6 +76,11 @@ CONFIRMATION = {
         "JobPilot does not read or check it.",
         "A form there that would send a document other than the one JobPilot attached still waits "
         "for you.",
+        "If you also let JobPilot accept required privacy notices, it accepts this notice of "
+        "LinkedIn's own form for you, word for word, and sends the form: \"Your answers and "
+        "resume will be saved to simplify future applications and personalize your experience. "
+        "Learn more about how LinkedIn uses your data in AI-Assisted features that connect "
+        "hirers and job seekers.\" A notice with other words waits for you.",
     ],
 }
 OPTIONS = ("accept_terms", "auto_pick", "send_written", "site_profile")

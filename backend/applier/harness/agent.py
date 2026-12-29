@@ -523,6 +523,7 @@ class HarnessResult:
     account_terms: list[str] = field(default_factory=list)
     left_unticked: list[str] = field(default_factory=list)
     # The file names that a step showed somewhere else than in a list of stored files.
+    kept_by_site: list[str] = field(default_factory=list)  # the site's notice, accepted
     outside_lists: list[str] = field(default_factory=list)
     step_words: list[str] = field(default_factory=list)  # what the pages say about sending
     unlisted: list[str] = field(default_factory=list)  # values that the page reader does not list
@@ -1618,7 +1619,7 @@ class _Run:
         if not (self.unattended and self.chain) or self.account is not None:
             return False
         for action in snap["actions"]:
-            words = action.get("node") is not None and ticked_offer(action)
+            words = action.get("node") is not None and ticked_offer(action, self.company)
             if not words:
                 continue
             identity = _identity(snap, action)

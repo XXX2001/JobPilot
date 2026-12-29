@@ -142,11 +142,73 @@ def test_what_the_site_says_it_keeps_holds_the_form(line):
     ("Follow our code of conduct", False), ("Follow the safety rules", False),
     # Nothing in it says that it adds something.
     ("Newsletter and job alerts", False),
+    ("Recevoir les offres d'emploi par e-mail", True), ("Newsletter abonnieren", True),
+    ("Add me to your talent pool", True),
+    # A word that the rule does not know leaves the box to the owner: less often, another way,
+    # news of his own application or offer, an undertaking, a list that keeps mail away.
+    ("Receive job alerts weekly instead of daily", False), ("Newsletter seltener erhalten", False),
+    ("Follow the company page anonymously", False), ("Receive the offer letter by e-mail", False),
+    ("Receive alerts when the employer replies", False),
+    ("Send me news about this position", False), ("Follow the instructions on this page", False),
+    ("Add me to the marketing blacklist", False),
+    ("Add me to the marketing opposition list", False),
+    ("Join the Robinson list against marketing", False),
+    ("Recevoir la newsletter plus rarement", False),
+    ("Recevoir une alerte quand l'employeur répond", False),
+    ("Recevoir les offres d'embauche par e-mail", False),
+    ("Suivre les consignes de cette page", False), ("Receive news about my candidature", False),
+    ("Neuigkeiten zu dieser Stelle erhalten", False), ("Send me 3 job alerts a day", False),
+    # Another name than the employer's.
+    ("Follow Contoso to stay up to date with their page", False),
 ])
 def test_only_a_box_that_adds_something_is_unticked(label, unticks):
     box = {"kind": "click", "role": "checkbox", "checked": "true", "group_size": 1,
            "full_label": label, "label": label}
-    assert bool(u.ticked_offer(box)) is unticks
+    assert bool(u.ticked_offer(box, "Example GmbH")) is unticks
+
+
+@pytest.mark.parametrize("shown", [
+    "CV_\u200b2024.pdf", "CV_\u00ad2024.pdf", "\U0001f4ceCV_2024.pdf", "\u2713CV_2024.pdf",
+    "\u201cCV_2024.pdf\u201d", "(CV_2024.pdf)", "\ue900CV_2024.pdf",
+])
+def test_a_sign_or_an_unseen_character_at_a_name_does_not_hide_it(shown):
+    listed = ["CV_2024.pdf\nmy_cv.pdf"]
+    outside = u.names_outside_lists([*listed, f"Cover letter\n{shown}"], listed)
+    assert outside == ["cv_2024.pdf"]
+    assert u.kept_by_the_site([shown], ["my_cv.pdf"], listed=["CV_2024.pdf"], outside=outside)
+    assert not u.kept_by_the_site(["CV_2024.pdf"], ["my_cv.pdf"], listed=["CV_2024.pdf"])
+
+
+@pytest.mark.parametrize("line, own", [
+    ("Resume: my_cv.pdf", True), ("New my_cv.pdf", False), ("CV my_cv.pdf", False),
+    ("Letter my_cv.pdf", False), ("2023-03-16 my_cv.pdf", False),
+])
+def test_a_stored_file_whose_name_ends_with_the_own_name_is_that_stored_file(line, own):
+    stored = ["my_cv.pdf", "New my_cv.pdf", "CV my_cv.pdf", "Letter my_cv.pdf",
+              "2023-03-16 my_cv.pdf"]
+    assert (not u.kept_by_the_site([line], ["my_cv.pdf"], stored=stored)) is own
+
+
+NOTICE = (
+    "Application powered by LinkedIn. Your answers and resume will be saved to simplify future "
+    "applications and personalize your experience. Learn more about how LinkedIn uses your data "
+    "in AI-Assisted features that connect hirers and job seekers. Notice of Employment Rights")
+
+
+@pytest.mark.parametrize("line, site, passes", [
+    (NOTICE, "linkedin", True),
+    (NOTICE.split(". Learn")[0] + ".", "linkedin", True),  # a part of it, word for word
+    (NOTICE, "indeed", False), (NOTICE, "", False),
+    (NOTICE.replace("saved", "shared"), "linkedin", False),
+    (NOTICE + " Hiring teams can view it.", "linkedin", False),
+    (NOTICE.replace("AI-Assisted features", "AI-Assisted features and advertising"),
+     "linkedin", False),
+    ("Your resume will be saved for future applications.", "linkedin", False),
+    ("", "linkedin", False),
+])
+def test_the_notice_of_a_job_site_passes_word_for_word_only(line, site, passes):
+    assert u.site_notice(line, site) is passes
+    assert u.kept_by_the_site([NOTICE], profile=True) == [NOTICE]  # held without the permission
 
 
 def test_a_stored_file_is_excused_only_as_an_entry_of_its_list():
@@ -247,6 +309,70 @@ async def test_what_stands_behind_the_dialog_is_kept_for_what_it_says_about_appl
     assert u.about_applying((await u.read_page(page)).behind) == []
 
 
+@pytest.mark.parametrize("line", [
+    "By continuing you accept our terms and agree to receive marketing e-mails.",
+    "Your CV will be shared with our partner companies and recruitment agencies.",
+    "En validant, vous acceptez de recevoir nos offres et celles de nos partenaires.",
+    "Mit dem Klick auf den Button stimmen Sie der Weitergabe Ihrer Daten an Partner zu.",
+    "When you apply\nWe charge 20 EUR to your saved card.",
+])
+def test_a_line_behind_the_dialog_binds_without_a_word_for_applying(line):
+    kept = u.about_applying([f"Reactivate Premium\n{line}\nSet alert for similar jobs"])
+    assert kept == u._lines(line)
+    assert u.accepted_by_sending(kept) or u.kept_by_the_site(kept, profile=True)
+
+
+def test_what_stands_under_a_line_that_ends_in_ordering_is_what_is_ordered():
+    assert "with your application you order: 12 messages" in u.accepted_by_sending(
+        ["With your application you order\n12 messages"])
+    kept = u.conditions(["Step 3\nWith your application you order\n12 messages\nBack"])
+    assert kept and u.accepted_by_sending(kept)
+    assert u.accepted_by_sending(["Vous commandez\nUn accompagnement"])
+    # A title and its line come as one line where nothing ends the title.
+    assert u.accepted_by_sending(["With your application you order 12 messages"])
+    # Seen on the live form: the count of the site's messages under the title of the dialog.
+    for above in ("Messages", "Apply to Example", "Submit application"):
+        assert not u.accepted_by_sending([f"{above}\n1 notification"])
+
+
+SHOWN = (
+    "<main><p>We charge 20 EUR to the card on file.</p>"
+    "<p>Job search smarter with Premium.</p><p>Example is hiring a robotics engineer.</p>"
+    "<p>1,100 EUR/month - 1,600 EUR/month</p><p>$90K/yr - $120K/yr</p><p>Promoted by hirer</p>"
+    '<a href="/p">Premium for 9 EUR</a><button type="button">Tailor my resume</button>'
+    '<div style="display:contents"><p>Costs 5 EUR more.</p></div>'
+    '<p hidden>Costs 7 EUR.</p><p style="visibility:hidden">Costs 8 EUR.</p>'
+    '<label><input type="checkbox" checked> Share my CV with recruiters</label>'
+    '<label><input type="checkbox"> Share my profile with agencies</label></main>'
+)
+
+
+async def test_behind_the_dialog_a_shown_price_and_a_ticked_box_are_judged(page):  # noqa: F811
+    """A price in a line that is shown, also in a box without a box of its own; no pay, no
+    name of a link, nothing that is not shown. And what is ticked there, in full."""
+    await page.set_content(with_dialog(behind=BEHIND + SHOWN))
+    read = await u.read_page(page)
+    assert read.beyond == ["Share my CV with recruiters", "We charge 20 EUR to the card on file.",
+                           "Costs 5 EUR more."]
+    assert read.ticked_behind == ["Share my CV with recruiters"]
+    assert len(u.accepted_by_sending(read.beyond)) == 3
+
+
+async def test_a_price_or_a_ticked_box_that_comes_behind_the_dialog_changes_the_last_look(
+    page  # noqa: F811
+):
+    await page.set_content(with_dialog(behind=BEHIND + "<main><p id='n'>3 views</p>"
+                                       "<input type='checkbox' id='b' aria-label='Remote'></main>"))
+    before = (await u.read_page(page)).signature
+    await page.evaluate("document.getElementById('n').textContent = '4 views'")
+    assert (await u.read_page(page)).signature == before
+    await page.evaluate("document.getElementById('n').textContent = 'We charge 20 EUR.'")
+    priced = (await u.read_page(page)).signature
+    assert priced != before
+    await page.evaluate("document.getElementById('b').checked = true")
+    assert (await u.read_page(page)).signature != priced
+
+
 def test_only_what_speaks_of_applying_counts_behind_the_dialog():
     lines = ["Reactivate Premium: 50% Off", "Set alert for similar jobs", "3 new notifications",
              "Applying costs 20 EUR.", "Si vous postulez, vos données sont transmises.",
@@ -345,3 +471,71 @@ async def test_a_title_behind_the_dialog_does_not_stand_above_a_field_in_it(page
     said = " ".join([*above["inside"], *above["outside"], *above["sentence"]])
     assert ("Emergency contact" in said) is not modal
     assert ("Whom should we call" in said) is not modal
+
+
+PAGE_FORM = (
+    '<form id="p" onsubmit="event.preventDefault()"><label>First name <input id="first"></label>'
+    '<label><input type="checkbox" id="follow" checked> Follow Example for news</label>'
+    "<p>Your CV will be shared with our partner companies.</p></form>"
+)
+CONFIRM = "<h2>Ready?</h2><button type='button'>Submit application</button>"
+
+
+async def test_a_page_on_which_jobpilot_worked_behind_the_dialog_is_read_whole(page):  # noqa: F811
+    """Proven by a review: the form is the page, "Next" opens a dialog whose button sends it."""
+    await page.set_content(with_dialog(inside=CONFIRM, behind=BEHIND + PAGE_FORM))
+    await observe(page)
+    # Not worked on: the dialog alone is the form, and what is ticked behind it is still read.
+    read = await u.read_page(page)
+    assert "partner companies" not in "\n".join(read.words)
+    assert read.ticked == ["Follow Example for news"]
+    await page.evaluate("window.__jobpilotHarness.touched.add(document.getElementById('first'))")
+    read = await u.read_page(page)
+    assert "partner companies" in "\n".join(read.words) and "Premium" in "\n".join(read.words)
+    assert read.behind == []
+
+
+async def test_a_button_pressed_behind_the_dialog_does_not_make_the_page_the_form(page):  # noqa: F811
+    opener = '<button id="open" type="button">Easy Apply</button>'
+    await page.set_content(with_dialog(behind=BEHIND + opener))
+    await observe(page)
+    await page.evaluate("window.__jobpilotHarness.touched.add(document.getElementById('open'))")
+    assert "Premium" not in await words(page)
+
+
+async def test_a_frame_behind_the_dialog_is_read_where_jobpilot_worked_behind_it(page):  # noqa: F811
+    frame = '<iframe srcdoc="<p>We share your data with partners.</p>"></iframe>'
+    await page.set_content(with_dialog(inside=CONFIRM, behind=BEHIND + PAGE_FORM + frame))
+    while len(page.frames) < 2:
+        await page.wait_for_timeout(50)
+    await observe(page)
+    assert "share your data" not in await words(page)
+    await page.evaluate("window.__jobpilotHarness.touched.add(document.getElementById('first'))")
+    assert "share your data" in await words(page)
+
+
+@pytest.mark.parametrize("box", [
+    '<span id="n">Follow Example for news</span>'
+    '<input type="checkbox" aria-labelledby="n" checked>',
+    '<span id="n">Follow Example for news</span>'
+    '<span role="switch" aria-checked="true" aria-labelledby="n"></span>',
+])
+async def test_a_ticked_box_named_by_another_element_is_read_by_that_name(page, box):  # noqa: F811
+    await page.set_content(with_dialog(inside=FORM.replace("<button>", box + "<button>")))
+    assert (await u.read_page(page)).ticked == ["Follow Example for news"]
+    assert u.ticked_again(["Follow Example for news"], ["Follow Example for news"])
+    assert u.ticked_again(["Updates\nE-mail"], ["E-mail"])  # a short name under a title
+
+
+async def test_a_list_of_stored_files_that_is_not_shown_counts_for_nothing(page):  # noqa: F811
+    """Proven by a review: a hidden list that names each file twice hid a caption."""
+    cards = "".join(
+        f'<label><input type="radio" name="r" aria-label="{name}"{mark}>{name}</label>'
+        f"<span>{name}</span>"
+        for name, mark in (("CV_2024.pdf", ""), ("my_cv.pdf", " checked")))
+    for style, listed in (("", True), (' style="display:none"', False)):
+        await page.set_content(with_dialog(
+            inside=f"<div{style}>{cards}</div><p>Cover letter</p><p>CV_2024.pdf</p>" + FORM))
+        read = await u.read_page(page)
+        assert bool(read.listed) is listed
+        assert u.names_outside_lists(read.words, read.listed) == ["cv_2024.pdf"]

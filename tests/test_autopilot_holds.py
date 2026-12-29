@@ -688,18 +688,79 @@ async def test_a_form_in_a_modal_dialog_is_sent_whatever_the_page_behind_it_says
     assert application.status in {"applied", "needs_verification"}
 
 
-async def test_the_notice_of_what_the_site_keeps_is_the_only_thing_that_holds_the_real_form(site):
-    """Read on the live form: the site saves the answers and the CV, and says beside it how it
-    uses the data. No permission of the owner covers that sentence: he reads it and presses."""
+SAVED = "Your answers and resume will be saved to simplify future applications"
+
+
+async def test_the_real_form_is_sent_and_its_notice_is_recorded_as_accepted(site):
+    """The owner allowed the site's profile and its required notices: the notice of the site's
+    own form, read on the live form on 2026-12-29, is accepted word for word."""
     site.pages["www.linkedin.com"] = modal()
+    request, application = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert site.pressed[-2:] == ["Submit application", f"sent {CV} follow=false"], request.reason
+    assert application.status in {"applied", "needs_verification"}
+    assert f"Notice of the site, accepted: Application powered by LinkedIn. {SAVED}" in (
+        request.reason)
+    assert any(SAVED in words for words in application.accepted_terms)
+
+
+async def test_a_stored_file_shown_only_at_the_last_look_is_not_taken_for_the_cv(
+    site, monkeypatch
+):
+    """The page of the send names a stored file that ends with the name of the CV."""
+    original = runner._left_to_owner
+
+    async def late(page, *args, **kwargs):
+        await page.evaluate(
+            "name => document.querySelector('dialog')"
+            ".insertAdjacentHTML('beforeend', `<p>Documents.</p><p>${name}</p>`)", f"New {CV}")
+        return await original(page, *args, **kwargs)
+
+    monkeypatch.setattr(runner, "_left_to_owner", late)
+    site.pages["www.linkedin.com"] = modal(QUIET, ("CV_Old_Example.pdf", f"New {CV}"))
     request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
     assert "Submit application" not in site.pressed
-    assert ("JobPilot did not send it by itself: the site sends a document or profile it holds: "
-            "Application powered by LinkedIn. Your answers and resume will be saved") in (
-                request.reason)
-    for other in ("check these answers", "check what the page filled in", "read this on the page",
-                  "left for you", "the page shows another answer", "a picture"):
-        assert other not in request.reason
+    assert f"the site sends a document or profile it holds: New {CV}" in request.reason, (
+        request.reason)
+
+
+@pytest.mark.parametrize("quiet", [False, True])
+async def test_the_notice_of_the_site_needs_its_permission_still_at_the_click(
+    site, monkeypatch, quiet
+):
+    """Withdrawn between the check and the click: only a form without the notice is sent."""
+    original = autopilot.before_click
+
+    async def withdrawn(*args, **kwargs):
+        async with AsyncSessionLocal() as db:
+            (await db.get(AutopilotSetting, 1)).accept_terms = False
+            await db.commit()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(autopilot, "before_click", withdrawn)
+    site.pages["www.linkedin.com"] = modal(*([QUIET] if quiet else []))
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert ("Submit application" in site.pressed) is quiet, request.reason
+
+
+@pytest.mark.parametrize("change, options", [
+    # Without the permission for required notices.
+    (None, {"site_profile": True, "accept_terms": False}),
+    # Another word in it, one sentence more, and the notice as a part of a longer line.
+    (("will be saved to", "will be shared to"), {"site_profile": True, "accept_terms": True}),
+    (("job seekers.", "job seekers. Hiring teams can view it."),
+     {"site_profile": True, "accept_terms": True}),
+    (("AI-Assisted features", "AI-Assisted features and in advertising"),
+     {"site_profile": True, "accept_terms": True}),
+])
+async def test_the_notice_of_the_site_holds_the_form_unless_it_is_allowed_as_it_stands(
+    site, change, options
+):
+    site.pages["www.linkedin.com"] = modal(*([change] if change else []))
+    request, _ = await site.run(LINKEDIN, Exact, **options)
+    assert "Submit application" not in site.pressed
+    assert "application powered by" in request.reason.lower() or (
+        "your answers and resume will be" in request.reason.lower())
+    assert "Notice of the site, accepted" not in request.reason
 
 
 @pytest.mark.parametrize("change, reason", [
@@ -721,8 +782,31 @@ async def test_the_notice_of_what_the_site_keeps_is_the_only_thing_that_holds_th
       "getElementById('sh').attachShadow({mode: 'open'}).innerHTML = '<p>By applying you agree "
       "to receive marketing e-mails.</p>'</script>"),
      "by applying you agree to receive marketing e-mails"),
+    # Proven by a review: these bind the owner without a word for applying.
+    (("<footer>", "<footer><p>By continuing you accept our terms and agree to receive "
+      "marketing e-mails.</p>"), "marketing"),
+    (("<footer>", "<footer><p>Your CV will be shared with our partner companies and "
+      "recruitment agencies.</p>"), "partner companies"),
+    (("<footer>", "<footer><h4>When you apply</h4><p>We charge 20 EUR to your saved card.</p>"),
+     "20 eur"),
+    (("<footer>", "<footer><p>En validant, vous acceptez de recevoir nos offres et celles de "
+      "nos partenaires.</p>"), "partenaires"),
+    (("<footer>", "<footer><p>Mit dem Klick auf den Button stimmen Sie der Weitergabe Ihrer "
+      "Daten an Partner zu.</p>"), "weitergabe"),
+    (("<footer>", "<footer><label><input type='checkbox' checked> Share my CV with "
+      "recruiters</label>"), "recruiters"),
     # A stored file under a caption of its own, on a later step.
     (("STEP3 = ''", "STEP3 = '<p>Cover letter</p><p>CV_2024.pdf</p>'"), "CV_2024.pdf"),
+    # Proven by a review: with a sign or an unseen character at its name.
+    (("STEP3 = ''", "STEP3 = '<p>Cover letter</p><p>CV_\u200b2024.pdf</p>'"), "2024.pdf"),
+    (("STEP3 = ''", "STEP3 = '<p>Cover letter</p><p>CV_&shy;2024.pdf</p>'"), "2024.pdf"),
+    (("STEP3 = ''", "STEP3 = '<p>Cover letter</p><p>\U0001f4ceCV_2024.pdf</p>'"), "CV_2024.pdf"),
+    (("STEP3 = ''", "STEP3 = '<p>Also attached</p><p>\u2713CV_2024.pdf</p>'"), "CV_2024.pdf"),
+    # Another file than JobPilot's own, by one word before the name.
+    (("STEP3 = ''", f"STEP3 = '<h4>Cover letter</h4><p>Old {CV}</p>'"), f"Old {CV}"),
+    # A count under a line about applying.
+    (("STEP3 = ''", "STEP3 = '<h4>With your application you order</h4><p>12 messages</p>'"),
+     "12 messages"),
     # A value on a later step that bears the name of a stored file is no file of the list.
     (("STEP3 = ''", "STEP3 = '<input type=\"checkbox\" name=\"also\" aria-label=\"CV_2024.pdf\" "
       "checked style=\"position:absolute;left:-9999px\">'"), "CV_2024.pdf"),
@@ -746,6 +830,10 @@ async def test_a_form_in_a_modal_dialog_is_held_over_what_stands_in_it(site, cha
     # The old file's name holds the name of the CV.
     (f"2023_{CV}", [("IGNORES = false", "IGNORES = true")]),
     (f"Old {CV}", [("IGNORES = false", "IGNORES = true")]),
+    # Proven by a review: the upload is taken, and the last step shows another stored file
+    # whose name ends with the name of the CV.
+    *((f"{word} {CV}", [("STEP3 = ''", f"STEP3 = '<h4>Cover letter</h4><p>{word} {CV}</p>'")])
+      for word in ("New", "CV", "Letter", "2023-03-16")),
 ])
 async def test_a_stored_file_named_like_the_cv_is_not_taken_for_it(site, stored, changes):
     site.pages["www.linkedin.com"] = modal(QUIET, ("CV_Old_Example.pdf", stored), *changes)

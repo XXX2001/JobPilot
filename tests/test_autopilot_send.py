@@ -1,6 +1,7 @@
 """Autopilot from the queue to the click: local pages, a scripted model, no network."""
 
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -28,6 +29,7 @@ from backend.models import (
 from backend.utils.time import naive_utc_now
 from tests.test_harness_facts import ScriptedModel
 from tests.test_harness_runner import browser, offline, tab  # noqa: F401
+from tests.test_harness_snapshot import TERMS, TERMS_WORDS, asked, linked
 from tests.test_prepare import rows, seed
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -231,6 +233,263 @@ async def test_a_notice_accepted_by_sending_needs_the_permission(auto, allowed):
     else:
         assert "read this on the page" in request.reason
         assert application.accepted_terms is None
+
+
+# ── A required question whose one answer is "yes" ─────────────────────────────
+
+FR_TERMS = "https://example.com/fr/terms"
+FR_PRIVACY = "https://example.com/fr/privacy-policy"
+
+
+async def checked(page):
+    return await page.locator("input[type=radio]").evaluate_all(
+        "all => all.map(e => e.checked)")
+
+
+async def test_the_one_yes_to_the_terms_of_who_runs_the_form_is_given_and_recorded(auto):
+    page, answers = auto.tab.page, []
+    await page.expose_function("recordAnswers", lambda values: answers.append(values))
+    await page.add_init_script(
+        "window.addEventListener('submit', () => window.recordAnswers("
+        "[...document.querySelectorAll('input[type=radio]')].map(e => e.checked)), true)")
+    html = form(NAME, asked(TERMS, "Oui"), asked("Travail de nuit ?", "Oui", "Non", name="n",
+                                                 mark=""))
+    application, request = await auto.run(html, accept_terms=True)
+    assert application.status == "applied" and auto.clicks == 1, request.reason
+    # The words as the page shows them, the answer, and where the links lead.
+    assert application.accepted_terms == [
+        f"{TERMS_WORDS} Oui (CGU: {FR_TERMS}, Politique de confidentialité: {FR_PRIVACY})"]
+    assert answers == [[True, False, False]]
+
+
+@pytest.mark.parametrize("question, answer, kept", [
+    ("Do you agree to the " + linked("Terms", "https://example.com/terms") + " and the "
+     + linked("Privacy Policy", "https://example.com/privacy") + " of EXAMPLE?", "Yes",
+     "Do you agree to the Terms and the Privacy Policy of EXAMPLE? Yes "
+     "(Terms: https://example.com/terms, Privacy Policy: https://example.com/privacy)"),
+    ("Sind Sie mit den " + linked("AGB", "https://example.com/de/agb") + " und der "
+     + linked("Datenschutzerklärung", "https://example.com/de/datenschutz")
+     + " von EXAMPLE einverstanden?", "Ja",
+     "Sind Sie mit den AGB und der Datenschutzerklärung von EXAMPLE einverstanden? Ja "
+     "(AGB: https://example.com/de/agb, Datenschutzerklärung: https://example.com/de/datenschutz)"),
+])
+async def test_the_same_question_in_english_and_german(auto, question, answer, kept):
+    application, request = await auto.run(form(NAME, asked(question, answer)), accept_terms=True)
+    assert application.status == "applied" and auto.clicks == 1, request.reason
+    assert application.accepted_terms == [kept]
+
+
+@pytest.mark.parametrize("markup", [
+    # Alone in its step, under the heading of the step.
+    "<h3>Questions supplémentaires</h3>" + asked(TERMS, "Oui"),
+    # The name of the party in a tag of its own: the reader puts a space before the "?".
+    asked(TERMS.replace("de EXAMPLE?", "de <b>EXAMPLE</b>?"), "Oui"),
+    # A link that says how it opens, in the language of the site.
+    asked(TERMS.replace('aria-label="Open ', 'aria-label="Ouvrir '), "Oui"),
+    asked(TERMS.replace(' target="_blank"', ' title="Opens in a new window"'), "Oui"),
+    # A title that names the notice, and the acceptance as the one answer.
+    asked(linked("Terms", "https://example.com/terms") + " and "
+          + linked("Privacy Policy", "https://example.com/privacy") + " of EXAMPLE", "I agree"),
+    # What stands after the question asks nothing.
+    asked(TERMS, "Oui") + "<p>* Champ obligatoire</p>",
+    asked(TERMS, "Oui").replace("</fieldset>", '<div id="error-q"></div></fieldset>'),
+    # The next field has a question of its own.
+    asked(TERMS, "Oui") + asked("Travail de nuit ?", "Non merci", "Oui", name="n", mark=""),
+])
+async def test_the_one_yes_is_given_where_the_page_says_no_more(auto, markup):
+    application, request = await auto.run(form(markup), [], accept_terms=True)
+    assert application.status == "applied" and auto.clicks == 1, request.reason
+    assert len(application.accepted_terms) == 1
+
+
+async def test_without_permission_the_question_is_the_owners_and_reads_like_the_page(auto):
+    application, _ = await auto.run(form(NAME, asked(TERMS, "Oui")))
+    assert auto.clicks == 0 and application.accepted_terms is None
+    assert await checked(auto.tab.page) == [False]
+    (question,) = await rows(OpenQuestion)
+    assert (question.question, question.options, question.kind) == (
+        TERMS_WORDS, ["Oui"], "consent")
+
+
+PARTNERS = ("Êtes-vous d'accord avec les " + linked("CGU", FR_TERMS)
+            + " de EXAMPLE et le partage de vos données avec nos partenaires ?")
+
+
+def renamed(markup):
+    """The same question, whose second answer belongs to another set of radio buttons."""
+    head, _, tail = markup.rpartition('name="radio-q"')
+    return head + 'name="radio-other"' + tail
+
+
+@pytest.mark.parametrize("markup", [
+    # Two answers, or another one than a plain yes: a question.
+    asked(TERMS, "Oui", "Non"),
+    renamed(asked(TERMS, "Oui", "Non")),
+    asked(TERMS, "Non"),
+    asked(TERMS, "OK"),
+    # Not required.
+    asked(TERMS, "Oui", mark=""),
+    # One "yes" that also shares data, orders news, joins a talent pool, or declares.
+    asked(PARTNERS, "Oui"),
+    asked("Êtes-vous d'accord avec les " + linked("CGU", FR_TERMS)
+          + " de EXAMPLE et pour recevoir notre newsletter ?", "Oui"),
+    asked("Êtes-vous d'accord avec les " + linked("CGU", FR_TERMS)
+          + " de EXAMPLE et pour rejoindre notre vivier de talents ?", "Oui"),
+    asked("Je certifie l'exactitude de mes réponses et j'accepte les "
+          + linked("CGU", FR_TERMS) + " de EXAMPLE", "Oui"),
+    # The words of the question form about something else.
+    asked("Do you agree to relocate?", "Yes"),
+    asked("Êtes-vous d'accord pour que vos données soient transmises à nos partenaires ?", "Oui"),
+    # A name that no link leads to: not in the address, in its path, or without any link.
+    asked(TERMS.replace("EXAMPLE", "TALENTIA"), "Oui"),
+    asked("Êtes-vous d'accord avec les " + linked("CGU", "https://example.com/talentia/terms")
+          + " de TALENTIA ?", "Oui"),
+    asked("Êtes-vous d'accord avec les CGU et la Politique de confidentialité de EXAMPLE ?",
+          "Oui"),
+    # What the page shows beside the question, and a title that says more than the name.
+    asked(TERMS, "Oui") + "<p>Vous recevrez aussi notre newsletter.</p>",
+    asked(TERMS, "Oui").replace(" *</p>", " et le partage de vos données ? *</p>", 1),
+    asked(TERMS, "Oui").replace("<p>Oui</p>", "<p>Oui</p><p>y compris nos partenaires</p>"),
+    # A link that tells a reader more than it shows.
+    asked(TERMS.replace("Open " + FR_TERMS, "CGU et offres de nos partenaires"), "Oui"),
+    # Another answer that is no radio button: in the group, right after it, or the next field.
+    asked(TERMS, "Oui").replace("</fieldset>", '<button type="button">Non</button></fieldset>'),
+    asked(TERMS, "Oui") + '<span onclick="1">Non</span>',
+    asked(TERMS, "Oui") + '<div role="button" tabindex="0">Non</div>',
+    asked(TERMS, "Oui") + "<select><option>Oui<option>Non</select>",
+    asked(TERMS, "Oui") + '<div><input type="radio" name="other" id="o"><label for="o">Non'
+                          "</label></div>",
+    # Words that only the page shows: a tooltip, a style sheet, a description, a sentence.
+    asked(TERMS, "Oui").replace('<div id="q">', '<div id="q" title="et la revente de votre CV">'),
+    "<style>#q::after{content:' et la revente de votre CV'}</style>" + asked(TERMS, "Oui"),
+    asked(TERMS, "Oui").replace('aria-labelledby="q"', 'aria-labelledby="q" aria-describedby="d"')
+    + '<p id="d" hidden>et la revente de votre CV</p>',
+    asked(TERMS, "Oui") + "<p>Votre réponse vaut engagement de mobilité géographique.</p>",
+    asked(TERMS, "Oui").replace("<div><p>", '<div><p title="et la revente de votre CV">', 1),
+    # The same, said with the words of a notice alone, and a declaration among them.
+    asked(TERMS, "Oui") + "<p>et l'utilisation de vos données personnelles pour les finalités "
+                          "de nos services</p>",
+    asked(TERMS, "Oui").replace(
+        "<p>Oui</p>", "<p>Oui</p><p>Je confirme les données personnelles de cette candidature</p>"),
+    # Another answer in other words than "Non", with nothing between.
+    asked(TERMS, "Oui") + '<div><input type="radio" name="other" id="o"><label for="o">'
+                          "Je refuse</label></div>",
+    asked(TERMS, "Oui") + '<button type="button">Non merci</button>',
+    asked(TERMS, "Oui") + '<button type="button" aria-label="Decline"><i></i></button>',
+    # The same inside a shadow root.
+    "<div id=host></div><script>document.getElementById('host').attachShadow({mode:'open'})"
+    ".innerHTML=" + json.dumps(
+        asked(TERMS, "Oui") + '<div><div><input id="o" type="radio" name="other">'
+        '<label for="o"></label></div><div><p>Non</p></div></div>') + "</script>",
+    # The title that the owner sees leads elsewhere than the name that a reader hears.
+    asked(TERMS, "Oui").replace(
+        "<p>" + TERMS, "<p>" + TERMS.replace(linked("CGU", FR_TERMS),
+                                             linked("CGU", "https://talentia.com/terms")), 1),
+    # A name that only the address makes one, where it is what is asked.
+    asked("Do you agree to the " + linked("Terms", "https://sale.com/terms")
+          + " and the Sale of your personal data?", "Yes"),
+    asked("Do you consent to the use of your personal data by EXAMPLE under the "
+          + linked("privacy policy", "https://example.com/privacy") + "?", "Yes"),
+])
+async def test_any_other_question_with_a_yes_stays_the_owners(auto, markup):
+    application, request = await auto.run(form(NAME, markup), accept_terms=True)
+    assert auto.clicks == 0 and application.status == "awaiting_submission", request.reason
+    assert application.accepted_terms is None
+    assert not any(await checked(auto.tab.page))
+
+
+async def test_a_box_names_who_runs_its_linked_pages_and_keeps_where_they_lead(auto):
+    box = ('<label><input type="checkbox" id="notice" required> I accept the '
+           '<a href="https://example.com/terms">Terms of Use</a> and the '
+           '<a href="https://example.com/privacy">Privacy Policy</a> of EXAMPLE</label>')
+    application, request = await auto.run(form(NAME, box), accept_terms=True)
+    assert application.status == "applied" and auto.clicks == 1, request.reason
+    assert application.accepted_terms == [
+        "I accept the Terms of Use and the Privacy Policy of EXAMPLE "
+        "(Terms of Use: https://example.com/terms, Privacy Policy: https://example.com/privacy)"]
+
+
+# ── The notice of a small form: the data of this application, used for it ─────
+
+USED = "J'accepte que mes données soient utilisées par l'entreprise pour traiter ma candidature"
+
+
+def required_box(words):
+    return f'<label><input type="checkbox" id="x" required> {words}</label>'
+
+
+@pytest.mark.parametrize("words", [
+    USED + ".",
+    "I agree that my data is used by the company to process my application",
+    "Ich bin damit einverstanden, dass meine Daten zur Bearbeitung meiner Bewerbung verwendet "
+    "werden",
+])
+async def test_a_box_for_the_data_of_this_application_is_ticked_and_recorded(auto, words):
+    application, request = await auto.run(form(NAME, required_box(words)), accept_terms=True)
+    assert application.status == "applied" and auto.clicks == 1, request.reason
+    assert application.accepted_terms == [words]
+
+
+async def test_the_box_for_the_data_under_a_heading_and_with_a_hint_is_ticked(auto):
+    block = ("<fieldset><legend>Protection des données</legend>" + required_box(USED + ".")
+             + "<p>Champ obligatoire</p></fieldset>")
+    application, request = await auto.run(form(NAME, block), accept_terms=True)
+    assert application.status == "applied" and auto.clicks == 1, request.reason
+    assert application.accepted_terms == ["Protection des données " + USED + "."]
+
+
+@pytest.mark.parametrize("words", [
+    USED + " et pour me proposer d'autres offres.",
+    "I agree that my data is used by the company to process my application and shared with "
+    "partners",
+    USED + " pendant 2 ans dans notre vivier.",
+    "J'accepte que mes données soient utilisées par l'entreprise à des fins de prospection.",
+    USED + " et pour les services de la société",
+    "I agree that my data is used by the company and by recruiting services to process my "
+    "application",
+])
+async def test_a_box_for_more_than_this_application_is_the_owners(auto, words):
+    application, _ = await auto.run(form(NAME, required_box(words)), accept_terms=True)
+    assert auto.clicks == 0 and application.accepted_terms is None
+    assert not await auto.tab.page.locator("#x").is_checked()
+
+
+async def test_without_permission_the_box_for_the_data_is_the_owners(auto):
+    application, _ = await auto.run(form(NAME, required_box(USED + ".")))
+    assert auto.clicks == 0 and application.accepted_terms is None
+    assert not await auto.tab.page.locator("#x").is_checked()
+
+
+@pytest.mark.parametrize("link", [
+    '<a href="https://example.com/privacy" aria-label="privacy policy and marketing terms">'
+    "privacy policy</a>",
+    '<a href="https://example.com/privacy" aria-labelledby="h">privacy policy</a>'
+    '<span id="h" hidden>privacy policy and resale of my CV</span>',
+    '<a href="https://example.com/privacy" aria-describedby="h">privacy policy</a>'
+    '<span id="h" hidden>and resale of my CV</span>',
+    '<a href="https://sale.com/terms">Terms</a> and the Sale of my personal data',
+    "privacy policy " + "".join(
+        f'<a href="https://example.com/{n}">page {n}</a> ' for n in range(21)),
+    '<a href="https://example.com/privacy" title="and the newsletter">privacy policy</a>',
+    '<a href="https://talentia.com/privacy">privacy policy</a> of EXAMPLE',
+])
+async def test_a_box_whose_link_says_more_or_leads_elsewhere_is_the_owners(auto, link):
+    box = f'<label><input type="checkbox" id="x" required> I accept the {link}</label>'
+    application, _ = await auto.run(form(NAME, box), accept_terms=True)
+    assert auto.clicks == 0 and application.accepted_terms is None
+    assert not await auto.tab.page.locator("#x").is_checked()
+
+
+@pytest.mark.parametrize("link", [
+    '<a href="https://example.com/privacy" title="Opens in a new window">privacy policy</a>',
+    '<a href="https://example.com/privacy" title="Privacy policy of Example">privacy policy</a>',
+])
+async def test_a_box_whose_link_says_how_it_opens_or_what_it_is_stays_a_notice(auto, link):
+    box = f'<label><input type="checkbox" id="x" required> I accept the {link}</label>'
+    application, request = await auto.run(form(NAME, box), accept_terms=True)
+    assert application.status == "applied" and auto.clicks == 1, request.reason
+    assert application.accepted_terms == [
+        "I accept the privacy policy (privacy policy: https://example.com/privacy)"]
 
 
 # ── Between the last check and the click ──────────────────────────────────────

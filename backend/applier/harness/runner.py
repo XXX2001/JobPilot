@@ -34,6 +34,7 @@ from backend.applier.site_policy import (
     may_type_here,
     refuse_blocked_site,
     site_of,
+    unwrap_linkedin_redirect,
 )
 from backend.applier.verification import page_text, verify_page
 from backend.browser.choices import SITES
@@ -101,17 +102,6 @@ _LINKEDIN_OFFSITE_APPLY = """() => {
         /apply|postul|candidat/i.test(e.innerText + ' ' + (e.getAttribute('aria-label') || '')));
     return a ? a.href : null;
 }"""
-
-
-def unwrap_linkedin_redirect(href: str) -> str | None:
-    """The target of a LinkedIn safety/redirect link, if it is an http(s) URL off LinkedIn."""
-    from urllib.parse import parse_qs
-
-    target = (parse_qs(urlsplit(href).query).get("url") or [""])[0]
-    host = (urlsplit(target).hostname or "").lower()
-    if urlsplit(target).scheme not in ("http", "https") or not host:
-        return None
-    return None if host == "linkedin.com" or host.endswith(".linkedin.com") else target
 
 
 # A posting page's link to its application form: the whole link text is an apply verb.
@@ -541,7 +531,7 @@ async def _left_to_owner(
         reasons.append(
             "a picture on the page has no text description, read it: " + ", ".join(pictures)[:300])
     # Also what an earlier step said.
-    boxes = [*result.accepted_terms, *result.left_unticked]
+    boxes = [*result.accepted_terms, *result.accepted_shown, *result.left_unticked]
     texts = [*result.step_words, *read.words]
     if kept := kept_by_the_site(texts, files, profile=bool(site and state.site_profile)):
         reasons.append("the site sends a document or profile it holds: " + "; ".join(kept)[:300])

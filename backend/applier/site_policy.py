@@ -2,7 +2,7 @@
 
 import re
 from typing import Literal
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from backend.browser.chrome import signed_in_site_enabled
 from backend.scraping.site_prompts import INDEED_DOMAINS
@@ -71,6 +71,15 @@ def site_of(url: str) -> Site:
     if labels & {"welcometothejungle", "wttj"}:
         return "wttj"
     return "other"
+
+
+def unwrap_linkedin_redirect(href: str) -> str | None:
+    """The target of a LinkedIn safety/redirect link, if it is an http(s) URL off LinkedIn."""
+    target = (parse_qs(urlsplit(href).query).get("url") or [""])[0]
+    host = (urlsplit(target).hostname or "").lower()
+    if urlsplit(target).scheme not in ("http", "https") or not host:
+        return None
+    return None if host == "linkedin.com" or host.endswith(".linkedin.com") else target
 
 
 def may_automate(url: str) -> bool:

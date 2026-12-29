@@ -3,7 +3,7 @@
      ("/apply/"), the form in a dialog that the browser holds modal, the site's page behind it,
      stored files with an upload button and no file input, and a step counter. -->
 <style>dialog{width:560px;max-height:520px;padding:0;border:1px solid}
-#steps{height:260px;overflow:auto;padding:8px} footer.bar{padding:8px;border-top:1px solid}
+#steps{height:200px;overflow:auto;padding:8px} footer.bar{padding:8px;border-top:1px solid}
 .hide{position:absolute;width:1px;height:1px;overflow:hidden} .card{padding:10px;border:1px solid;margin:6px 0}
 </style>
 <header><nav><a href="/feed/">Home</a> <a href="/jobs/">Jobs</a>
@@ -27,6 +27,8 @@ aria-label="Search by title, skill, or company"></form></header>
 <script>
 window.sent = null;
 const box = document.querySelector('dialog'), data = {}, MODAL = true, TAKES = true, EXTRA = '';
+const IGNORES = false;  // whether the site drops the upload without a word
+const STEP3 = '';
 const REDRAW = true;  // whether the site draws the list again after an upload, or adds to it
 const card = (name, date, checked) => `<div class="card"><div role="button" tabindex="0"><p>PDF</p>
   <p><span>${name}</span></p><p>${date}</p></div>
@@ -53,7 +55,7 @@ const steps = [
     <input id="years" type="text" required>
     <fieldset><legend>Are you authorised to work in the European Union?*</legend>
     <input type="radio" name="eu" id="y" value="Yes" required><label for="y">Yes</label>
-    <input type="radio" name="eu" id="n" value="No"><label for="n">No</label></fieldset>`],
+    <input type="radio" name="eu" id="n" value="No"><label for="n">No</label></fieldset>${STEP3}`],
   ['Submit application', 'Submit application', () => `<h3>Review your application</h3>
     <p>The employer will also receive a copy of your profile</p>
     <h4>Contact info</h4><p>Email address</p><p>${data.mail}</p>
@@ -81,6 +83,7 @@ function show(n) {
     const input = document.createElement('input'); input.type = 'file';
     input.onchange = () => setTimeout(() => {
       const name = input.files[0].name; data.uploaded = name;
+      if (IGNORES) return;
       files.unshift([name, '12/29/2026']);
       if (TAKES) chosen = name;
       if (REDRAW) return show(n);

@@ -104,17 +104,159 @@ SAVED = ("Your answers and resume will be saved to simplify future applications 
          "personalize your experience.")
 
 
-@pytest.mark.parametrize("line, with_profile, kept", [
-    (SAVED, True, False),
-    (SAVED, False, True),  # without the owner's permission for the site's profile
-    ("Vos réponses et votre CV seront enregistrés pour vos prochaines candidatures.", True, False),
-    ("Ihr Lebenslauf wird gespeichert.", True, False),
-    # A document from before, or one that goes somewhere: never.
-    ("Your resume is stored on file and will be sent to the employer.", True, True),
-    ("We will use your saved resume.", True, True),
-    ("Your resume will be saved and shared with our partners.", True, True),
-    ("Your stored CV will be forwarded to the employer.", True, True),
+@pytest.mark.parametrize("line, allowed, passes", [
+    (SAVED, True, True),
+    (SAVED, False, False),  # without the owner's permissions
+    ("Vos réponses et votre CV seront enregistrés pour vos prochaines candidatures.", True, True),
+    # Nothing says "for later applications".
+    ("Your resume will be saved.", True, False),
+    # A document from before, or one that somebody gets, finds or uses: never.
+    ("Your resume is stored on file and will be sent to the employer.", True, False),
+    ("We will use your saved resume for future applications.", True, False),
+    ("Your resume will be saved for future applications and shared with our partners.", True,
+     False),
+    ("Your resume will be saved for future applications and can be found by companies.", True,
+     False),
+    ("Your resume will be saved for future applications and made searchable by hiring managers.",
+     True, False),
+    ("Your previous CV will be stored and used for future applications.", True, False),
+    ("Your existing resume will be saved and attached to future applications.", True, False),
+    ("Your resume will be saved for future applications and used to train our AI models.", True,
+     False),
+    ("Votre CV sera enregistré pour vos prochaines candidatures et proposé aux entreprises.",
+     True, False),
 ])
-def test_what_the_site_keeps_for_later_passes_only_with_the_profile(line, with_profile, kept):
-    assert bool(u.kept_by_the_site([line], profile=with_profile)) is kept
-    assert bool(u.saved_by_the_site([line])) is (not kept or line == SAVED)
+def test_what_the_site_keeps_passes_only_as_that_and_with_permission(line, allowed, passes):
+    held = u.kept_by_the_site([line], keeps=allowed) or u.accepted_by_sending([line])
+    assert bool(held) is not passes
+    assert bool(u.saved_by_the_site([line])) is (passes or line == SAVED)
+
+
+@pytest.mark.parametrize("label, unticks", [
+    ("Follow Example to stay up to date with their page", True),
+    ("Subscribe to the newsletter", True),
+    ("Send me the newsletter and job alerts", True),
+    ("Suivre Example pour rester informé", True),
+    # Unticking these would enrol the owner, or take the news of the application away.
+    ("Opt me out of marketing emails", False), ("Turn off job alerts", False),
+    ("Exclude me from marketing emails", False), ("Disable job alerts", False),
+    ("Pause job alerts", False), ("Decline marketing emails", False),
+    ("Remove me from the talent pool", False), ("Hide my profile from the talent community", False),
+    ("Désactiver les alertes emploi", False), ("Arrêter de recevoir la newsletter", False),
+    ("Me retirer du vivier de talents", False), ("Do not send me the newsletter", False),
+    ("Follow the status of my application by e-mail", False),
+    ("Suivre ma candidature par e-mail", False),
+    ("Receive updates about my application status by SMS", False),
+    # Nothing in it says that it adds something.
+    ("Newsletter and job alerts", False),
+])
+def test_only_a_box_that_adds_something_is_unticked(label, unticks):
+    box = {"kind": "click", "role": "checkbox", "checked": "true", "group_size": 1,
+           "full_label": label, "label": label}
+    assert bool(u.ticked_offer(box)) is unticks
+
+
+def test_a_stored_file_is_excused_only_as_an_entry_of_its_list():
+    lines = ["PDF CV_2024.pdf 3/16/2026", "Download CV_2024.pdf", "CV_2024.pdf 120 KB",
+             "Also attached: CV_2024.pdf", "2023_my_cv.pdf", "my_cv.pdf"]
+    assert u.kept_by_the_site(lines, ["my_cv.pdf"], listed=["CV_2024.pdf"]) == [
+        "Also attached: CV_2024.pdf", "2023_my_cv.pdf"]
+
+
+async def test_the_dialog_itself_is_read(page):  # noqa: F811
+    """Its own name and what a style sheet draws on it are not among its descendants."""
+    drawn = ('<style>dialog::before{content:"By applying you agree to receive marketing '
+             'e-mails.";display:block}</style>')
+    await page.set_content(with_dialog(behind=drawn))
+    assert "agree to receive marketing" in await words(page)
+    await page.set_content(with_dialog().replace(
+        "<dialog id='d'>", "<dialog id='d' aria-label='You join our talent pool'>"))
+    assert "talent pool" in await words(page)
+
+
+async def test_a_form_behind_the_dialog_that_a_control_in_it_belongs_to_is_read(page):  # noqa: F811
+    outer = '<form id="f"><input type="hidden" name="newsletter_optin" value="yes"></form>'
+    inner = '<label>First name <input form="f"></label><button form="f">Send</button>'
+    await page.set_content(with_dialog(inside=inner, behind=BEHIND + outer))
+    assert (await u.read_page(page)).unlisted == ["newsletter_optin"]
+
+
+async def test_a_frame_in_a_shadow_root_of_the_dialog_is_read(page):  # noqa: F811
+    await page.set_content(with_dialog(inside=FORM + "<div id='host'></div>") + """<script>
+        document.getElementById('host').attachShadow({mode: 'open'}).innerHTML =
+            '<iframe srcdoc="<p>By applying you join our talent pool</p>"></iframe>';</script>""")
+    for _ in range(50):
+        if len(page.frames) == 2:
+            break
+        await page.wait_for_timeout(100)
+    await page.frames[1].wait_for_load_state()
+    assert "talent pool" in await words(page)
+
+
+async def test_a_frame_in_a_frame_behind_the_dialog_is_behind_it(page):  # noqa: F811
+    inner = "&lt;iframe srcdoc=&quot;&lt;p&gt;Subscribe to our newsletter&lt;/p&gt;&quot;&gt;"
+    await page.set_content(with_dialog(
+        behind=BEHIND + f'<iframe srcdoc="<p>Outer</p>{inner}&lt;/iframe&gt;"></iframe>'))
+    await page.wait_for_function(
+        "window.frames.length === 1 && window.frames[0].frames.length === 1")
+    for frame in page.frames[1:]:
+        await frame.wait_for_load_state()
+    read = await u.read_page(page)
+    assert "newsletter" not in "\n".join(read.words) and "newsletter" in "\n".join(read.behind)
+
+
+async def test_a_popover_shown_over_the_dialog_is_read(page):  # noqa: F811
+    await page.set_content(with_dialog(
+        behind=BEHIND + "<div id='p' popover='manual'>You also join our talent pool</div>")
+        + "<script>document.getElementById('p').showPopover()</script>")
+    assert "talent pool" in await words(page)
+
+
+async def test_what_stands_behind_the_dialog_is_kept_for_what_it_says_about_applying(page):  # noqa: F811
+    behind = BEHIND + "<p>By applying you agree to receive marketing e-mails.</p>"
+    await page.set_content(with_dialog(behind=behind))
+    read = await u.read_page(page)
+    assert u.agreed_behind(read.behind) == ["by applying you agree to receive marketing e-mails"]
+    assert not u.accepted_by_sending(read.words)
+    await page.set_content(with_dialog())
+    assert u.agreed_behind((await u.read_page(page)).behind) == []
+
+
+async def test_a_control_behind_the_dialog_counts_for_the_last_look(page):  # noqa: F811
+    """What it holds may change what a script of the page sends."""
+    await page.set_content(with_dialog(
+        behind=BEHIND + '<form action="/a"><input type="hidden" id="h" value="1"></form>'))
+    first = (await u.read_page(page)).signature
+    assert (await u.read_page(page)).signature == first
+    await page.evaluate("document.getElementById('h').value = '2'")
+    second = (await u.read_page(page)).signature
+    assert second != first
+    await page.evaluate("document.forms[0].action = '/b'")
+    assert (await u.read_page(page)).signature != second
+
+
+@pytest.mark.parametrize("html, listed", [
+    (with_dialog(), False),
+    (with_dialog(opened="show()"), True),
+    (with_dialog(tag="div role='dialog' aria-modal='true'", opened="hidden = false"), True),
+    (with_dialog() + "<dialog id='e'><p>Sure?</p></dialog>"
+     "<script>document.getElementById('e').showModal()</script>", True),
+])
+async def test_the_page_reader_reads_what_stands_behind_only_without_one_modal_dialog(
+    page, html, listed  # noqa: F811
+):
+    await page.set_content(html)
+    assert ("Premium" in (await observe(page))["text"]) is listed
+
+
+@pytest.mark.parametrize("modal", [True, False])
+async def test_a_title_behind_the_dialog_does_not_stand_above_a_field_in_it(page, modal):  # noqa: F811
+    behind = ("<h2>Emergency contact</h2>"
+              "<p>Whom should we call if something happens to you at work?</p>")
+    await page.set_content(with_dialog(behind=behind, opened="showModal()" if modal else "show()"))
+    snap = await observe(page)
+    first = next(a for a in snap["actions"] if a.get("full_label") == "First name")
+    above = await u.titles_above(page.main_frame, first["node"])
+    said = " ".join([*above["inside"], *above["outside"], *above["sentence"]])
+    assert ("Emergency contact" in said) is not modal
+    assert ("Whom should we call" in said) is not modal

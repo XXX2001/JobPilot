@@ -588,13 +588,22 @@ def required_terms(action: dict, company: str) -> str | None:
 
 # LinkedIn's box to follow the company's page.
 _FOLLOW = re.compile(r"\W*(?:follow|suivre|.*\bfolgen)\b")
+# News of the application itself is no offer: the owner wants to hear of it.
+_OWN_APPLICATION = re.compile(
+    r"\b(?:my|this|your|the) (?:job )?application\b|\bapplication status\b|"
+    r"\b(?:ma|ta|votre|cette|la) candidature\b|\b(?:mein|ihr|dein|dies|di)e[rn]? bewerbung\b")
 
 
 # An empty "I do not want the newsletter" orders it, and a label may say more than its offer.
 _REFUSES = re.compile(
     r"\b(?:not|no|never|without|unless|except|opt(?:ing)?[ -]?out|unsubscri\w*|stop|refuse|object|"
     r"n|ne|pas|sans|sauf|jamais|refuse[rz]?|oppose|desabonn\w*|desinscri\w*|"
-    r"nicht|keine?[nrms]?|nie|ohne|abmelden|abbestell\w*|widersprech\w*)\b|n't\b"
+    r"nicht|keine?[nrms]?|nie|ohne|abmelden|abbestell\w*|widersprech\w*|"
+    r"opt (?:me |us )?out|turn(?:ing)? off|switch(?:ing)? off|exclude\w*|disabl\w+|paus\w+|"
+    r"declin\w+|remov\w+|hid(?:e|ing)|deactivat\w+|mut(?:e|ing)|cancel\w*|block\w*|"
+    r"desactiv\w+|arret\w+|retir\w+|exclu\w+|masqu\w+|supprim\w+|annul\w+|bloqu\w+|"
+    r"deaktivier\w+|ausschlie\w+|pausier\w+|entfern\w+|ablehn\w+|verberg\w+|ausblend\w+|"
+    r"stumm\w*|kundig\w+|sperr\w+)\b|n't\b"
 )
 _EVERYONE = re.compile(
     r"\b(?:applicants?|apply|applying|candidats?|postul\w*|bewerber\w*|all|tous|toutes|alle)\b")
@@ -611,6 +620,7 @@ def _only_offers(words: str) -> bool:
     return bool(
         (OPT_IN_WORDS.search(words) or _FOLLOW.match(text)) and len(said) <= 1
         and not _REFUSES.search(text) and not _EVERYONE.search(text)
+        and not _OWN_APPLICATION.search(text)
         and not any(_COSTS.search(s) or _AMOUNT.search(s) for s in said)
         and owner_only(words) != "sensitive"
     )
@@ -624,11 +634,23 @@ def optional_offer(action: dict) -> str | None:
     return None
 
 
+_ADDS = re.compile(
+    r"\W*(?:yes,? |oui,? |ja,? )?(?:please |i (?:would like|want|wish|agree) to |"
+    r"je (?:souhaite|veux|desire|accepte de) |j'accepte de |ich mochte |bitte )?"
+    r"(?:follow|subscribe|sign me up|send me|keep me (?:informed|updated|posted)|receive|"
+    r"add me|join|notify me|e-?mail me|suivre|m'abonner|abonnez-moi|recevoir|"
+    r"tenez-moi inform\w*|ajoutez-moi|rejoindre|inscrivez-moi)\b|"
+    r".*\b(?:folgen|abonnieren|erhalten|beitreten)\W*$")
+
+
 def ticked_offer(action: dict) -> str | None:
     """The words of an optional box for news or a page to follow that came ticked."""
     if action.get("checked") != "true":
         return None
-    return optional_offer({**action, "checked": "false"})
+    words = optional_offer({**action, "checked": "false"})
+    # A press of JobPilot must be sure of what it takes away: the box says in so many words
+    # that it adds something.
+    return words if words and _ADDS.match(_normal(words)) else None
 
 
 # ── What sending itself accepts ───────────────────────────────────────────────
@@ -956,28 +978,51 @@ def _both(one: str, other: str) -> re.Pattern:
     return re.compile(rf"\b(?:{one})\b.*\b(?:{other})\b|\b(?:{other})\b.*\b(?:{one})\b")
 
 
-# What the site keeps of this application for later ones, in the owner's account there. It
-# speaks of what is sent now, not of a document from before, and of no sending.
+# What the site keeps of this application for later ones, in the owner's account there: the
+# whole sentence says that what is sent now will be saved, for later applications, and
+# nothing of a document from before, of anybody who gets or finds it, or of another use.
 _SAVES = re.compile(
-    r"\b(?:will be (?:saved|stored|kept)|ser(?:a|ont) (?:enregistre\w*|conserve\w*|sauvegarde\w*)|"
-    r"w(?:ird|erden) gespeichert)\b")
-_GOES = re.compile(
-    r"\b(?:sen[dt]s?|sending|shar\w+|forward\w*|envo\w+|transm\w+|partag\w+|send\w+|gesendet|"
-    r"weiter\w+|teil\w+|ubermitt\w+)\b")
+    r"\b(?:will be (?:saved|stored)|ser(?:a|ont) (?:enregistre\w*|sauvegarde\w*))\b")
+_FOR_LATER = re.compile(
+    r"\b(?:future|later|next|upcoming|prochaines|futures|ulterieures) "
+    r"(?:job )?(?:applications|candidatures)\b")
+_MORE_THAN_SAVED = re.compile(
+    r"\b(?:existing|previous\w*|earlier|already|old(?:er)?|default|on file|selected|"
+    r"(?:re-?)?used?|using|sen[dt]s?|sending|receiv\w+|gets?|sees?|shows?|shown|cop(?:y|ies)|"
+    r"includ\w+|attach\w+|shar\w+|forward\w+|found|find\w*|search\w+|display\w+|public\w*|"
+    r"visible|availab\w+|train\w*|submit\w+|propos\w+|contact\w*|recruit\w+|compan\w+|"
+    r"employer\w*|partner\w*|third|market\w+|existant\w*|precedent\w*|ancien\w*|deja|"
+    r"utilis\w+|envo\w+|recev\w+|recoi\w+|joint\w*|partag\w+|transm\w+|trouv\w+|"
+    r"recherch\w+|affich\w+|entreprise\w*|employeur\w*|recrut\w+|partenaire\w*|tiers)\b")
 _KEPT_PAPER, _KEPT_PROFILE = _both(_PAPERS, _KEPT_THERE), _both(r"profil\w*", _KEPT_THERE)
 _OLD_PAPER = _both(_PAPERS, _THE_OLD_ONE)
 _FILE_NAME = re.compile(r"[\w)\]…]\.(?:pdf|docx?|odt|rtf|pages|txt)\b", re.I)
 
 
-def _kept_there(line: str, files, profile: bool) -> bool:
+def _whole_name(name: str) -> re.Pattern:
+    # "cv.pdf" is not found inside "2023_cv.pdf".
+    return re.compile(rf"(?<![\w.\-]){re.escape(name)}(?![\w\-])", re.I)
+
+
+# What a list of files shows beside a name: its kind, a date, a size, "Download".
+_LIST_ENTRY = re.compile(
+    r"(?:[\W\d]|\b(?:pdf|docx?|odt|rtf|[km]b|ko|mo|download|telecharger|télécharger|"
+    r"herunterladen)\b)*", re.I)
+
+
+def _kept_there(line: str, files, profile: bool, listed=(), keeps: bool = False) -> bool:
     """Whether a line speaks of a document or profile of the site, not of what JobPilot attached.
 
     *profile*: the owner allowed the site's profile to go with the application.
     """
     for name in files:
-        line = re.sub(re.escape(name), " ", line, flags=re.I)
+        line = _whole_name(name).sub(" ", line)
+    # A file of a list that is settled: only as an entry of that list, with nothing said.
+    for name in listed:
+        if _LIST_ENTRY.fullmatch(_whole_name(name).sub(" ", line)):
+            return False
     return bool(_FILE_NAME.search(line)) or any(
-        _KEPT_PAPER.search(sentence) and not (profile and _saves(sentence))
+        _KEPT_PAPER.search(sentence) and not (keeps and _saves(sentence))
         or _OLD_PAPER.search(sentence) and not _ASKS_FOR.match(sentence)
         or not profile and _KEPT_PROFILE.search(sentence)
         for sentence in _sentences(line)
@@ -985,7 +1030,8 @@ def _kept_there(line: str, files, profile: bool) -> bool:
 
 
 def _saves(sentence: str) -> bool:
-    return bool(_SAVES.search(sentence) and not _GOES.search(sentence))
+    return bool(_SAVES.search(sentence) and _FOR_LATER.search(sentence)
+                and not _MORE_THAN_SAVED.search(sentence))
 
 
 def saved_by_the_site(texts: list[str]) -> list[str]:
@@ -1049,6 +1095,17 @@ def accepted_by_sending(texts: list[str], boxes: list[str] | tuple = ()) -> list
     ))
 
 
+def agreed_behind(texts: list[str]) -> list[str]:
+    """The sentences behind a modal dialog that say what applying or sending accepts.
+
+    The menus, offers and lists of the site's page are nothing that the form sends. A sentence
+    such as "By applying you agree to ..." speaks of the form wherever it stands.
+    """
+    return list(dict.fromkeys(
+        sentence for text in texts for line in _lines(text)
+        for sentence in _sentences(line) if _agreement(sentence)))
+
+
 def _read_lines(texts: list[str], boxes=()) -> list[str]:
     """The lines of a page as they are judged.
 
@@ -1079,10 +1136,17 @@ def _read_lines(texts: list[str], boxes=()) -> list[str]:
     return read
 
 
-def kept_by_the_site(texts: list[str], files=(), *, profile: bool = False) -> list[str]:
-    """The lines that say that a document or a profile of the site goes with the application."""
+def kept_by_the_site(
+    texts: list[str], files=(), *, profile: bool = False, listed=(), keeps: bool = False
+) -> list[str]:
+    """The lines that say that a document or a profile of the site goes with the application.
+
+    *listed*: the files of a list of stored files in which JobPilot's own file is the chosen one.
+    *keeps*: the owner allowed what the site says it keeps for later applications.
+    """
     return list(dict.fromkeys(
-        line for text in texts for line in _lines(text) if _kept_there(line, files, profile)))
+        line for text in texts for line in _lines(text)
+        if _kept_there(line, files, profile, listed, keeps)))
 
 
 def conditions(texts: list[str]) -> list[str]:
@@ -1278,12 +1342,17 @@ READ_PAGE = r"""() => {
                 whole && c.touched.has(phone) && !phone.matches(':disabled') &&
                     !phone.readOnly && listed(phone)];
     };
+    // What a control holds, for the last look before the click.
+    const mark = e => {
+        const choice = ['checkbox', 'radio'].includes(e.type);
+        state.push([e.tagName, e.type, e.name, e.id, e.disabled, e.getAttribute('form'),
+                    choice && e.checked, e.type === 'password' ? e.value.length : e.value,
+                    e.tagName === 'SELECT' ? [...e.selectedOptions].map(o => o.label) : 0]);
+    };
     const control = e => {
         const choice = ['checkbox', 'radio'].includes(e.type);
         const secret = e.type === 'password';
-        state.push([e.tagName, e.type, e.name, e.id, e.disabled, e.getAttribute('form'),
-                    choice && e.checked, secret ? e.value.length : e.value,
-                    e.tagName === 'SELECT' ? [...e.selectedOptions].map(o => o.label) : 0]);
+        mark(e);
         if (!choice && !secret && e.type !== 'hidden' && e.checkVisibility() &&
             (e.matches(':disabled') || e.readOnly)) words.push(String(e.value));
         if (e.matches(':disabled') || ['submit', 'button', 'reset', 'image', 'file', 'password']
@@ -1301,8 +1370,9 @@ READ_PAGE = r"""() => {
             if (list) countries.push(list); else values.push(named(e));
         }
     };
-    const read = root => {
-        for (const e of root.querySelectorAll('*')) {
+    const read = (root, itself) => {
+        for (const e of itself ? [root, ...root.querySelectorAll('*')]
+                               : root.querySelectorAll('*')) {
             if (e.shadowRoot) {
                 for (const n of e.shadowRoot.childNodes)
                     words.push(n.nodeType === 3 ? n.data :
@@ -1359,25 +1429,62 @@ READ_PAGE = r"""() => {
             said : '\n' + said + '\n';
     };
     // A form in a modal dialog: the browser lets nobody press or fill what stands outside
-    // it, so the dialog is what is read. Only a dialog that the browser itself holds modal,
-    // and only one: with two, or with a box that merely calls itself a dialog, all is read.
+    // it. Only a dialog that the browser itself holds modal, and only one: with two, or
+    // with a box that merely calls itself a dialog, all is read as one page.
     const modals = [...document.querySelectorAll('dialog')].filter(d => d.matches(':modal'));
-    const top = modals.length === 1 ? modals[0] : document.body;
-    if (top) {
-        words.push(top.innerText || '', apart(top));
-        read(top);
-        // A field of one of its forms that stands elsewhere is sent with it.
-        if (top !== document.body)
-            for (const form of new Set([top.closest('form'), ...top.querySelectorAll('form')]))
-                for (const e of form?.elements || [])
-                    if (!top.contains(e) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName))
-                        control(e);
-        sequence(top);
+    const behind = [];
+    if (modals.length !== 1) {
+        if (document.body) {
+            words.push(document.body.innerText || '', apart(document.body));
+            read(document.body);
+            sequence(document.body);
+        }
+    } else {
+        // What stands on top: the dialog, and a popover that is shown over it.
+        const inside = (e, top) => {
+            for (let p = e; p; p = p.parentNode || p.host) if (p === top) return true;
+            return false;
+        };
+        const tops = [modals[0], ...[...document.querySelectorAll(':popover-open')]
+            .filter(p => !inside(p, modals[0]))];
+        const onTop = e => tops.some(top => inside(e, top));
+        const forms = new Set();
+        for (const top of tops) {
+            // The dialog itself as well: its own name, and what a style sheet draws on it.
+            words.push(top.innerText || '', apart(top));
+            read(top, true);
+            sequence(top);
+            forms.add(top.closest('form'));
+            for (const e of top.querySelectorAll('*')) {
+                if (e.tagName === 'FORM') forms.add(e);
+                else if (e.form) forms.add(e.form);  // tied to a form anywhere in the page
+            }
+        }
+        // A form that a control on top belongs to is sent whole, wherever it stands.
+        const sent = new Set();
+        for (const form of forms) {
+            if (!form) continue;
+            if (!onTop(form))
+                for (const a of form.attributes) state.push(['FORM', a.name, a.value]);
+            for (const e of form.elements)
+                if (!onTop(e) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName)) {
+                    sent.add(e);
+                    control(e);
+                }
+        }
+        // Behind it: shown, and not to be pressed. Its words are kept apart, for what they
+        // say about applying; what its controls and forms hold counts for the last look.
+        if (document.body) behind.push(document.body.innerText || '', apart(document.body));
+        for (const e of document.querySelectorAll('input,textarea,select,form'))
+            if (!onTop(e) && !sent.has(e) && !forms.has(e)) {
+                if (e.tagName !== 'FORM') mark(e);
+                else for (const a of e.attributes) state.push(['FORM', a.name, a.value]);
+            }
     }
     // A banner with no field after it is not the head of a form, and one that is drawn on
     // the form or under it is not in the head of the page.
     pictures.push(...above.filter(([, box]) => !clear(box)));
-    return {words: words.join('\n'), values, hidden, state,
+    return {words: words.join('\n'), values, hidden, state, behind: behind.join('\n'),
             pictures: pictures.map(([name]) => name), rows, countries};
 }"""
 # What a closed shadow root shows. The page keeps it from its own scripts; the browser does not.
@@ -1403,6 +1510,8 @@ class PageRead:
     # after the other (then with a third part).
     rows: list[tuple] = field(default_factory=list)
     closed: bool = False  # something visible stands where JobPilot cannot read
+    # The words that stand behind a modal dialog, of the page and of the frames there.
+    behind: list[str] = field(default_factory=list)
     signature: str = ""
 
 
@@ -1582,9 +1691,14 @@ def unproven_countries(countries: dict) -> list[str]:
     return list(dict.fromkeys(name for name, proven in countries.values() if not proven))
 
 
-# Whether a frame stands outside the one modal dialog of the page that holds it.
+# Whether a frame stands outside the one modal dialog of the page that holds it, and in no
+# popover that is shown over it. A shadow root is crossed like any box.
 _BEHIND = """e => { const modals = [...e.ownerDocument.querySelectorAll('dialog')]
-    .filter(d => d.matches(':modal')); return modals.length === 1 && !modals[0].contains(e); }"""
+    .filter(d => d.matches(':modal'));
+    if (modals.length !== 1) return false;
+    for (let p = e; p; p = p.parentNode || p.host)
+        if (p === modals[0] || p.matches?.(':popover-open')) return false;
+    return true; }"""
 
 
 async def _behind_a_dialog(frame) -> bool:
@@ -1604,8 +1718,9 @@ async def _behind_a_dialog(frame) -> bool:
 
 
 async def _read(page, facts=()) -> PageRead:
-    shown = [frame for frame in page.frames if not await _behind_a_dialog(frame)]
-    frames = [await frame.evaluate(READ_PAGE) for frame in shown]
+    read = [(frame, await _behind_a_dialog(frame), await frame.evaluate(READ_PAGE))
+            for frame in page.frames]
+    frames = [f for _, behind, f in read if not behind]
     return PageRead(
         [f["words"] for f in frames],
         [name for f in frames for name in [
@@ -1615,8 +1730,11 @@ async def _read(page, facts=()) -> PageRead:
          for f in frames for key, name, value, label, shown, typed in f["countries"]},
         list(dict.fromkeys(name for f in frames for name in f["pictures"])),
         [tuple(row) for f in frames for row in f["rows"]],
+        behind=[text for _, behind, f in read
+                for text in ([f["words"], f["behind"]] if behind else [f["behind"]]) if text],
+        # A frame behind the dialog is no part of the form: it may change as it likes.
         signature=hashlib.sha256(json.dumps(
-            [[frame.url, f] for frame, f in zip(shown, frames)]).encode()).hexdigest(),
+            [[frame.url, f] for frame, behind, f in read if not behind]).encode()).hexdigest(),
     )
 
 
@@ -1679,7 +1797,13 @@ _ABOVE = r"""([node, person]) => {
         '[aria-hidden=true],[role=alert],[role=status],[aria-live],[role=radio],' +
         '[role=checkbox],[role=option],[role=switch],[role=listbox],[role=combobox],' +
         '[role=menu],[role=menuitem],[role=tab]';
-    const real = n => level(n) < 7 && n.checkVisibility() && !n.closest('nav');
+    const modals = [...document.querySelectorAll('dialog')].filter(d => d.matches(':modal'));
+    const behind = n => {
+        if (modals.length !== 1) return false;
+        for (let p = n; p; p = p.parentNode || p.host) if (p === modals[0]) return false;
+        return true;
+    };
+    const real = n => level(n) < 7 && n.checkVisibility() && !n.closest('nav') && !behind(n);
     const sentences = e => {
         const mine = f => f === e || !!e.name && f.name === e.name && f.type === e.type &&
             ['radio', 'checkbox'].includes(e.type);
@@ -1687,7 +1811,7 @@ _ABOVE = r"""([node, person]) => {
             .map(id => e.getRootNode().getElementById?.(id)).filter(Boolean);
         const counts = n => {
             const p = n.parentElement;
-            if (!p || !/\p{L}{2}/u.test(n.data) || !p.checkVisibility() ||
+            if (!p || !/\p{L}{2}/u.test(n.data) || !p.checkVisibility() || behind(p) ||
                 p.closest(apart) || named.some(l => l.contains(p))) return false;
             // A short text in a title is judged as a title, below.
             const title = p.closest(titles);
@@ -1738,7 +1862,7 @@ _ABOVE = r"""([node, person]) => {
             if (above <= 1) break;
             if (!(t.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING) ||
                 t.contains(e) || !t.checkVisibility() || t.querySelector(field) ||
-                t.closest('label,option,nav')) continue;
+                t.closest('label,option,nav') || behind(t)) continue;
             const said = text(t);
             if (!said) continue;
             // A short text about another person counts up to the next real heading.

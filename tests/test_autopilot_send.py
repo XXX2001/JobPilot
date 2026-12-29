@@ -217,6 +217,83 @@ async def test_an_offer_that_came_ticked_is_unticked_and_the_form_is_sent(auto):
     assert "Left unticked: Follow Example to stay up to date with their page" in request.reason
 
 
+async def sent_with(auto, box):
+    """Record what the box holds when the form is sent; [] while the form waits."""
+    boxes = []
+    await auto.tab.page.expose_function("recordBox", lambda value: boxes.append(value))
+    await auto.tab.page.add_init_script(
+        "window.addEventListener('submit', () => window.recordBox("
+        f"document.getElementById('{box}')?.checked), true)")
+    return boxes
+
+
+@pytest.mark.parametrize("delay", [0, 400, 1500])
+async def test_an_offer_that_the_page_ticks_again_is_never_sent_ticked(auto, delay):
+    """It goes to the owner, and it is not reported as left unticked."""
+    boxes = await sent_with(auto, "follow")
+    again = ("<script>document.getElementById('follow').addEventListener('change', e => "
+             f"setTimeout(() => {{ e.target.checked = true; }}, {delay}), {{once: true}})</script>")
+    application, request = await auto.run(form(NAME, FOLLOW, more=again))
+    assert boxes in ([], [False])
+    if not boxes:
+        assert auto.clicks == 0 and application.status != "applied"
+        assert "Follow Example" in request.reason
+        assert "Left unticked: Follow Example" not in request.reason
+    assert delay == 1500 or not boxes  # only a tick after the send is too late to be seen
+    if delay == 0:  # seen by the form driver at its next look
+        assert "questions for you: Follow Example" in request.reason
+
+
+async def test_an_offer_ticked_again_while_the_form_is_filled_is_handed_over_by_the_driver(auto):
+    again = ("<script>document.getElementById('follow').addEventListener('change', e => "
+             "setTimeout(() => { e.target.checked = true; }, 150), {once: true})</script>")
+    _, request = await auto.run(form(NAME, FOLLOW, more=again))
+    newest = max((Path(settings.jobpilot_data_dir) / "attempts").glob("*/steps.jsonl"),
+                 key=lambda path: path.stat().st_mtime)
+    steps = [json.loads(line) for line in newest.read_text().splitlines()]
+    assert [step["result"] for step in steps if step["kind"] == "leave"] == [
+        "unticked: it came ticked", "the page ticked it again: left to the owner"]
+    assert "Left unticked" not in request.reason
+
+
+async def test_an_offer_ticked_again_after_the_last_look_is_read_back_before_the_send(
+    auto, monkeypatch
+):
+    """Between the driver's last look and the send check nobody else reads the box."""
+    boxes, real = await sent_with(auto, "follow"), runner.read_page
+
+    async def ticked_before_the_check(page, facts=()):
+        await page.evaluate("document.getElementById('follow').checked = true")
+        return await real(page, facts)
+
+    monkeypatch.setattr(runner, "read_page", ticked_before_the_check)
+    application, request = await auto.run(form(NAME, FOLLOW))
+    assert boxes == [] and auto.clicks == 0 and application.status != "applied"
+    assert "the page ticked this again: Follow Example" in request.reason
+    assert "Left unticked: Follow Example" not in request.reason
+
+
+@pytest.mark.parametrize("words", [
+    "Opt me out of marketing emails", "Turn off job alerts",
+    "Follow the status of my application by e-mail",
+])
+async def test_a_ticked_box_that_takes_nothing_on_stays_ticked(auto, words):
+    """Unticking it would enrol the owner, or take the news of the application away."""
+    boxes = await sent_with(auto, "follow")
+    kept = f'<label><input type="checkbox" id="follow" checked> {words}</label>'
+    _, request = await auto.run(form(NAME, kept))
+    assert boxes == [True] or await auto.tab.page.locator("#follow").is_checked()
+    assert "unticked" not in (request.reason or "").lower()
+
+
+async def test_a_press_of_the_model_on_an_offer_is_not_carried_out(auto):
+    """So no box that the model ticked can be among those that JobPilot unticks."""
+    boxes = await sent_with(auto, "news")
+    steps = [*FILL, ("CLICK", "Send me the newsletter and job alerts", "none")]
+    application, _ = await auto.run(form(NAME, NEWS), steps)
+    assert application.status == "applied" and boxes == [False]
+
+
 async def test_a_ticked_box_that_is_no_offer_stays_as_the_site_set_it(auto):
     kept = '<label><input type="checkbox" id="follow" checked> Keep my CV for two years</label>'
     await auto.run(form(NAME, kept))

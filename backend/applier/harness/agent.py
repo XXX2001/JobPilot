@@ -149,6 +149,10 @@ _UPLOAD_BUTTON = re.compile(
     r"déposer|parcourir|hochladen|anhängen|hinzufügen)\b.{0,30}$", re.I)
 # The name of a stored file, as a list of files to choose from shows it.
 _FILE_NAME = re.compile(r".{1,120}\.(?:pdf|docx?|rtf|odt)", re.I)
+# How often a page names a file: in its words, and as the name of an element.
+_NAMED_HERE = (
+    "name => document.body.innerText.split(name).length - 1 + [...document."
+    "querySelectorAll('[aria-label]')].filter(e => e.ariaLabel === name).length")
 # The choices of a page that are named by a file, each with its number for the page reader.
 _STORED_FILES = r"""() => { const c = window.__jobpilotHarness; if (!c) return [];
     const number = e => { if (!c.ids.has(e)) c.ids.set(e, c.next++);
@@ -166,9 +170,15 @@ _REVEAL_UPLOAD = r"""([verb, word, other]) => {
     const [v, w, o] = [verb, word, other].map(s => new RegExp(s, 'i'));
     const label = e => (e.getAttribute('aria-label') || e.innerText || '')
         .replace(/\s+/g, ' ').trim();
+    const modals = [...document.querySelectorAll('dialog')].filter(d => d.matches(':modal'));
+    const behind = e => {
+        if (modals.length !== 1) return false;
+        for (let p = e; p; p = p.parentNode || p.host) if (p === modals[0]) return false;
+        return true;
+    };
     const found = [...document.querySelectorAll('button,[role=button]')].filter(e =>
         e.offsetWidth && e.offsetHeight && !e.disabled && e.getAttribute('aria-disabled') !== 'true'
-        && v.test(label(e)) && w.test(label(e)) && !o.test(label(e)));
+        && !behind(e) && v.test(label(e)) && w.test(label(e)) && !o.test(label(e)));
     if (found.length !== 1) return false;
     const r = found[0].getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
     const top = document.elementFromPoint(x, y);
@@ -1347,6 +1357,7 @@ class _Run:
     followed: set = field(default_factory=set)
     own_files: set = field(default_factory=set)
     clicked_toggles: set = field(default_factory=set)
+    unticked: set = field(default_factory=set)  # the offers that came ticked and were unticked
     accepted_links: dict = field(default_factory=dict)  # where the links of an accepted box led
     accepted_once: set = field(default_factory=set)  # the boxes pressed, by what they say
     popups: list = field(default_factory=list)  # (tab, when) for every tab this page opened
@@ -1599,13 +1610,28 @@ class _Run:
             return False
         for action in snap["actions"]:
             words = action.get("node") is not None and ticked_offer(action)
-            if not words or (identity := _identity(snap, action)) in self.clicked_toggles:
+            if not words:
+                continue
+            identity = _identity(snap, action)
+            if identity in self.unticked:
+                # The page ticked it again: it is not "left unticked", and it is the owner's.
+                if words in self.result.left_unticked:
+                    self.result.left_unticked.remove(words)
+                    entry = self.questions.get(
+                        self.question_key(snap, action), (None, None, None))[2]
+                    if entry is not None:
+                        entry["settled"] = False
+                    _append_once(self.result.needs_you, words)
+                    await self.note("leave", words, "the page ticked it again: left to the owner")
+                continue
+            if identity in self.clicked_toggles:
                 continue
             await self.require_fresh(snap, action)
             self.check_limits()
             self.allow_input(snap["_frame_refs"][action["frame"]])
             self.account_flow.application_started = True
             self.clicked_toggles.add(identity)
+            self.unticked.add(identity)
             await self.note_input(snap, action)
             self.result.clicked += 1
             try:
@@ -2583,6 +2609,8 @@ class _Run:
             self.check_limits()
             await self.require_fresh(snap, action)
             name = self.documents[kind].name
+            # A stored file may bear the same name: the upload must add an entry.
+            before = await self.page.main_frame.evaluate(_NAMED_HERE, name)
             self.chooser_document = kind
             try:
                 self.pressed_when = time.monotonic()
@@ -2603,9 +2631,7 @@ class _Run:
             self.uploaded_at = time.monotonic()
             shown = False
             for _ in range(int(_UPLOAD_SHOWN_S / 0.25)):
-                shown = await self.page.main_frame.evaluate(
-                    "name => document.body.innerText.includes(name) || [...document."
-                    "querySelectorAll('[aria-label]')].some(e => e.ariaLabel === name)", name)
+                shown = await self.page.main_frame.evaluate(_NAMED_HERE, name) > before
                 if shown:
                     break
                 await asyncio.sleep(0.25)
@@ -2659,6 +2685,8 @@ class _Run:
                     self.site_values.pop(identity)
             for name in sorted(names):
                 _append_once(self.result.stored_files, name)
+            # Their choices were counted as values nobody was shown, while the list stood so.
+            self.result.unlisted[:] = [n for n in self.result.unlisted if n not in names]
             own = frame, state["page_key"][0], chosen[0]["node"]
             if own not in self.read_back:
                 self.read_back[own] = "choice", chosen[0]["name"], chosen[0]["name"]

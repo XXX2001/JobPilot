@@ -23,7 +23,7 @@ from backend.applier import verification
 from backend.applier.captcha_handler import check_and_handle_captcha
 from backend.applier.handover import Handover
 from backend.browser.chrome import owner_answers
-from backend.latex.letter_file import LETTER_CHARS, LetterError
+from backend.latex.letter_file import LetterError
 
 from .account_flow import (
     OPT_IN_WORDS,
@@ -128,16 +128,30 @@ _ADVANCE_WORD = re.compile(
 )
 _LETTER = re.compile(rf"\b(?:{_LETTER_WORDS})\b", re.I)
 _CV = re.compile(rf"\b(?:{_CV_WORDS})\b", re.I)
-# An upload that names one of these wants another document than a letter of motivation, or
-# several documents in one place. JobPilot writes no letter for it.
-_NOT_A_LETTER = re.compile(
-    r"\b(?:recomm\w*|r[ée]f[ée]ren[cz]\w*|empfehlung\w*|dipl[oôó]m\w*|degrees?|transcripts?|"
-    r"relevés?|bulletins?|zeugnis\w*|certifi\w*|zertifikat\w*|attestations?|bescheinigung\w*|"
-    r"portfolio|book|photos?|fotos?|pictures?|images?|bild(?:er)?|vid[ée]os?|audio|"
-    r"permis|licen[cs]es?|passports?|passeports?|identit\w*|ausweis\w*|justificati\w*|"
-    r"others?|autres?|andere\w*|sonstige\w*|additional|supplementary|supplémentaires?|"
-    r"complémentaires?|weitere\w*|further|samples?|échantillons?|arbeitsproben?|"
-    r"pièces|unterlagen|anlagen|attachments)\b", re.I
+# What JobPilot may write a letter for: an upload whose words are one of these phrases and,
+# beside it, only words that say nothing about the document. Any other word ("manuscrite",
+# "signed", "et RIB", "Zeugnisse") leaves the upload to the owner.
+_LETTER_PHRASE = re.compile(
+    r"lettre (?:motivation|candidature|accompagnement)|coverletter|"
+    r"(?:cover|covering|motivation|motivational|application) letter|"
+    r"letter (?:motivation|application)|"
+    r"(?:motivations|bewerbungs)?anschreiben|(?:motivations|bewerbungs)schreiben"
+)
+_SAYS_NOTHING = frozenset(
+    "a an and as the your my of to in or here only please "
+    "upload attach add choose select browse drag drop click file files field "
+    "required mandatory optional format formats accepted allowed size max maximum mb kb gb "
+    "pdf doc docx odt rtf "
+    "la le les l un une de d du des votre vos ma mon ta ton au en ou ici pour et uniquement "
+    "seulement veuillez merci svp "
+    "joindre joignez ajouter ajoutez téléverser téléversez télécharger téléchargez déposer "
+    "déposez importer importez glisser glissez sélectionner sélectionnez choisir choisissez "
+    "cliquer cliquez parcourir fichier fichiers champ "
+    "obligatoire requis requise facultatif facultative optionnel optionnelle "
+    "acceptés accepté autorisés taille maximale maximal mo ko go "
+    "das die der ein eine ihr ihre ihren dein deine als im oder hier nur bitte zum und "
+    "hochladen anhängen hinzufügen auswählen durchsuchen ziehen klicken ablegen datei dateien "
+    "pflichtfeld pflicht erforderlich freiwillig maximale input attachment document".split()
 )
 # "Next month" of a calendar and "Continue with Google" open no further part of the form.
 _ASIDE = re.compile(
@@ -268,6 +282,7 @@ _SEARCH_FIELD = re.compile(
 _UPLOAD_TARGET = """e => ({
     label: window.__jobpilotHarness?.guard(e, true)?.[2] || '',
     submits: !!window.__jobpilotHarness?.guard(e, true)?.[14],
+    required: !!window.__jobpilotHarness?.required?.(e),
     name: e.name || '', input_id: e.id || '', accept: e.accept || '',
     nearby_text: e.parentElement?.innerText || ''
 })"""
@@ -512,11 +527,17 @@ def _letter_alone(target):
     """Whether an upload asks for a letter of motivation, for nothing else, and takes a PDF.
 
     Stricter than `_document`: a letter that the owner gave goes where the owner's words fit,
-    a letter that JobPilot wrote goes only where exactly that is asked.
+    a letter that JobPilot wrote goes only where exactly that is asked. The words are those of
+    the label when there is one, else those `_document` reads. An unknown word means no.
     """
     hint, accept = _upload_hint(target), target.get("accept", "").strip()
+    named = " ".join(target.get(key, "") for key in ("full_label", "label")).strip()
+    words = re.findall(r"[^\W\d_]+", (named or hint).casefold())
+    asked = " ".join(word for word in words if word not in _SAYS_NOTHING)
+    # A label that the reader gives twice (its own and the full one) names the letter twice.
     return bool(
-        _LETTER.search(hint) and not _CV.search(hint) and not _NOT_A_LETTER.search(hint)
+        re.fullmatch(rf"(?:(?:{_LETTER_PHRASE.pattern})(?: |$))+", asked)
+        and not _CV.search(hint)
         and (not accept or re.search(r"pdf|\*/\*|application/\*", accept, re.I))
     )
 
@@ -2140,7 +2161,7 @@ class _Run:
     async def answer_chooser(self, chooser, opening_document):
         target = await chooser.element.evaluate(_UPLOAD_TARGET)
         # The opening control is a better fallback than a shared parent's text.
-        kind = _document({**target, "nearby_text": ""}, self.documents, default=opening_document)
+        kind = self.document_for({**target, "nearby_text": ""}, default=opening_document)
         if await self.account_flow.detect(self.page) is None:
             self.account_flow.application_started = True
         self.allow_input(await chooser.element.owner_frame())
@@ -2175,22 +2196,29 @@ class _Run:
                 self.attached.add(_identity(snap, upload))
                 _append_once(self.result.needs_you, upload["label"])
                 continue
-            kind = _document(target, self.documents, single_upload=len(snap["uploads"]) == 1)
-            if kind == "letter" and self.wrote_letter and not _letter_alone(target):
-                kind = None  # What JobPilot wrote goes only where a letter alone is asked.
+            kind = self.document_for(target, single_upload=len(snap["uploads"]) == 1)
             if kind is None and self.writes_letter(target):
                 kind = "letter"
             if kind:
                 pending.append((upload, kind))
         return pending
 
+    def document_for(self, target, **how):
+        """The document that an upload gets, of those at hand."""
+        kind = _document(target, self.documents, **how)
+        if kind == "letter" and self.wrote_letter and not _letter_alone(target):
+            return None  # What JobPilot wrote goes only where a letter alone is asked.
+        return kind
+
     def writes_letter(self, target):
-        """Whether JobPilot writes the letter this upload asks for: none was given, a model
-        can write one, and no earlier try on this form failed."""
-        return (
+        """Whether JobPilot writes the letter this upload asks for: the page requires it, none
+        was given, a model can write one, and no earlier try on this form failed. A letter
+        upload that the page does not require stays empty, as an optional field without a
+        fact does."""
+        return bool(
             self.letter_file is not None and self.writer is not None
             and not self.documents.get("letter") and not self.letter_refused
-            and _letter_alone(target)
+            and target.get("required") and _letter_alone(target)
         )
 
     async def write_letter(self, snap, upload):
@@ -2215,7 +2243,6 @@ class _Run:
         if made is None:
             await self.note("write", label, f"no letter file: {self.letter_refused}")
             return
-        self.documents["letter"], self.wrote_letter = made.path, True
         # The page shows the name of the file beside this label, never the text: with the name
         # in the question, a summary line "label: file name" is not read as another answer.
         entry: dict = dict(question=f"{label} (file {made.path.name})", options=[],
@@ -2228,8 +2255,10 @@ class _Run:
                     snap["_frame_refs"][upload["frame"]], upload["node"])
             except PlaywrightError:
                 entry["above"] = {"inside": ["unknown"]}
+        # The text is on record before the file can be attached: never one without the other.
         self.result.answers_used.append(entry)
         _append_once(self.result.written, label)
+        self.documents["letter"], self.wrote_letter = made.path, True
         await self.note("write", label, "letter file made", value=made.text)
 
     async def upload_documents(self, snap):
@@ -2994,7 +3023,9 @@ class _Run:
         self.charge(time.monotonic() - started - (self.writer_failed_seconds() - failed))
         model = getattr(self.writer, "model", "")
         self.text_model = model if isinstance(model, str) else ""
-        value = (value or "").strip()[: LETTER_CHARS if file else 1200]
+        # A letter file is not cut here: one that is too long gives no file.
+        value = (value or "").strip()
+        value = value if file else value[:1200]
         return value
 
     async def shown(self, snap, action):

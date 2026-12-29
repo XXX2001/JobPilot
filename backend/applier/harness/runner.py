@@ -42,7 +42,7 @@ from backend.browser.sessions import NAMES
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.latex.artifacts import resolve_base_source, sha256_file
-from backend.latex.letter_file import LETTER_CHARS, make_letter_file
+from backend.latex.letter_file import make_letter_file
 from backend.llm.chain import LETTER_TOKENS, TEXT_TOKENS, WritingChain
 from backend.llm.factory import make_llm_client
 from backend.models.assist import PrepareRequest
@@ -1101,8 +1101,9 @@ async def _harness_apply(
                     ("i don't have", "i do not have", "i cannot", "je ne dispose pas", "as an ai")
                 ):
                     answer = ""
-                # The form, or one page, takes no more: end on a sentence, not in a word.
-                answer = clip(answer, LETTER_CHARS if as_file else TEXT_CHARS)
+                # The form takes no more: end on a sentence, not in a word. A letter file is
+                # never cut: one that is too long gives no file.
+                answer = answer if as_file else clip(answer, TEXT_CHARS)
                 if chain:
                     used = writing.usage or (None, None)
                     setattr(writer, "model", writing.model if answer else "")

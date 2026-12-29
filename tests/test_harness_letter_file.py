@@ -19,7 +19,7 @@ from backend.applier.harness.form_model import Fact, ModelChain
 from backend.applier.harness.runner import _owner_message, _summary
 from backend.applier.harness.trace import StepTrace
 from backend.latex.artifacts import pdf_sha256, pin_for_attempt
-from backend.latex.letter_file import LETTER_CHARS, LetterError, LetterFile, make_letter_file
+from backend.latex.letter_file import LetterError, LetterFile, make_letter_file
 from tests.latex_offline import offline_tectonic
 from tests.pdfs import real_pdf
 
@@ -295,26 +295,56 @@ async def test_a_letter_that_is_no_valid_page_is_not_attached(page, tmp_path, fa
 
 async def test_a_text_that_needs_two_pages_is_not_attached(page, tmp_path, monkeypatch):
     offline_tectonic(monkeypatch, tmp_path / "tectonic")
-    run = Run(tmp_path, text="Une ligne de la lettre.\n" * 400, maker="tectonic")
+    run = Run(tmp_path, text="Une ligne.\n" * 90, maker="tectonic")
     result = await run.go(page)
-    assert len(run.made[0]) <= LETTER_CHARS  # the longest text a file takes
     assert result.stop == "needs_owner" and run.files["upload-2"] == []
     assert "the letter needs 2 pages" in result.report.missing[0]
     assert sorted(path.name for path in run.folder.iterdir()) == ["CV_Ines_Caradec.pdf"]
 
 
-async def test_an_optional_letter_file_is_written_like_an_optional_letter_field(page, tmp_path):
-    """The model is told to write every open text field, required or not: so is the file."""
+@pytest.mark.parametrize("text, reason", [
+    (LETTER + "\n\n" + "Une phrase de plus, entière. " * 80, "the text is too long for one page"),
+    (LETTER + "\n\n" + "Une phrase qui ne finit pas " * 5 + "et", "the text stops in the middle"),
+], ids=["too long", "cut off"])  # fmt: skip
+async def test_a_text_that_is_too_long_or_cut_off_is_not_shortened_and_not_attached(
+    page, tmp_path, text, reason
+):
+    """The real typesetting refuses it before any compile: a cut letter has no closing."""
+    run = Run(tmp_path, text=text, maker="tectonic")
+    result = await run.go(page)
+    assert run.made == [text.strip()] and len(run.asked) == 1  # nothing was cut on the way
+    assert result.stop == "needs_owner" and run.files["upload-2"] == []
+    assert reason in result.report.missing[0]
+    assert unattended.written(result) == [] and "letter" not in run.documents
+    assert sorted(path.name for path in run.folder.iterdir()) == ["CV_Ines_Caradec.pdf"]
+
+
+async def test_an_optional_letter_file_stays_empty_like_an_optional_field(page, tmp_path):
+    """No model is asked and nothing is written: the form is ready as it was before."""
+    assert agent._letter_alone({"label": "Lettre de motivation (facultatif)", "accept": ".pdf"})
     run = Run(tmp_path)
     result = await run.go(page, OPTIONAL)
-    assert result.stop == "ready" and run.files["upload-2"] == [NAME]
-    assert run.asked[0]["label"] == "Lettre de motivation (facultatif)"
-    assert len(unattended.written(result)) == 1
-
-    # Not written: optional, it stops nothing and nobody is asked.
-    run = Run(tmp_path / "second", text="")
-    result = await run.go(page, OPTIONAL)
     assert result.stop == "ready" and result.report.missing == [] and run.files["upload-2"] == []
+    assert run.asked == [] and run.made == [] and "letter" not in run.documents
+    assert unattended.written(result) == [] and result.written == []
+    assert not [line for line in run.lines if line["kind"] == "write"]
+
+    # A letter that the owner gave still goes there.
+    given = tmp_path / "Lettre_Ines.pdf"
+    given.write_bytes(real_pdf("the owner's letter"))
+    run = Run(tmp_path / "second", letter=given)
+    result = await run.go(page, OPTIONAL)
+    assert result.stop == "ready" and run.files["upload-2"] == ["Lettre_Ines.pdf"]
+
+
+async def test_a_letter_that_only_a_star_requires_is_written(page, tmp_path):
+    starred = FIXTURE.replace(
+        'name="files[1]" accept=".pdf,.doc,.docx" required', 'name="files[1]" accept=".pdf"'
+    )
+    assert starred != FIXTURE
+    run = Run(tmp_path)
+    result = await run.go(page, starred)
+    assert result.stop == "ready" and run.files["upload-2"] == [NAME] and len(run.asked) == 1
 
 
 async def test_a_letter_the_owner_gave_is_attached_and_none_is_written(page, tmp_path):
@@ -390,54 +420,96 @@ async def test_the_written_letter_goes_only_where_a_letter_is_asked(page, tmp_pa
 async def test_two_fields_that_ask_for_the_letter_get_one_text(page, tmp_path):
     twice = FIXTURE.replace(
         '<div class="send">',
-        '<div class="field"><label for="upload-3">Lettre de motivation (copie)*</label>'
+        '<div class="field"><label for="upload-3">Lettre de motivation (PDF)*</label>'
         '<div class="zone"><input type="file" id="upload-3" name="files[2]" accept=".pdf" required>'
+        '<p class="chosen"></p></div></div>'
+        # Once it is written, an optional field that asks for exactly it gets it too.
+        '<div class="field"><label for="upload-4">Cover letter (optional)</label>'
+        '<div class="zone"><input type="file" id="upload-4" name="files[3]" accept=".pdf">'
         '<p class="chosen"></p></div></div><div class="send">',
     )
     run = Run(tmp_path)
     result = await run.go(page, twice)
     assert result.stop == "ready"
-    assert run.files["upload-2"] == [NAME] and run.files["upload-3"] == [NAME]
+    assert run.files["upload-2"] == run.files["upload-3"] == run.files["upload-4"] == [NAME]
     # One call, one file, one text to read.
     assert len(run.asked) == 1 and len(run.made) == 1 and len(unattended.written(result)) == 1
     assert sorted(path.name for path in run.folder.iterdir()) == ["CV_Ines_Caradec.pdf", NAME]
 
 
-@pytest.mark.parametrize("label, accept, writes", [
-    ("Lettre de motivation*", ".pdf,.doc,.docx", True),
-    ("Lettre de motivation", "", True),
-    ("Cover letter", "application/pdf", True),
-    ("Anschreiben", "application/*", True),
-    ("Motivationsschreiben (PDF)", ".pdf", True),
-    ("Cover letter (optional)", ".pdf", True),
-    # It takes no PDF.
-    ("Lettre de motivation*", ".docx,.doc", False),
-    ("Lettre de motivation*", "image/*", False),
-    ("Vidéo de motivation", "video/*", False),
-    # Another document, or several in one place.
-    ("Lettre de recommandation", ".pdf", False),
-    ("Letter of recommendation / reference", ".pdf", False),
-    ("Diplômes et lettre de motivation", ".pdf", False),
-    ("Autre document (lettre de motivation, diplôme…)", ".pdf", False),
-    ("Other documents: cover letter, certificates", ".pdf", False),
-    ("Weitere Unterlagen (Anschreiben, Zeugnisse)", ".pdf", False),
-    ("CV et lettre de motivation", ".pdf", False),
-    ("Resume / cover letter", ".pdf", False),
-    ("Portfolio", ".pdf", False),
-    ("Relevé de notes", ".pdf", False),
-    ("Transcript", ".pdf", False),
-    ("Pièces jointes", ".pdf", False),
-    ("CV*", ".pdf", False),
-    ("Votre document", ".pdf", False),
-    ("", ".pdf", False),
-])  # fmt: skip
-async def test_which_upload_gets_a_written_letter(label, accept, writes):
-    target = dict(label=label, name="files[1]", input_id="upload-2", accept=accept,
-                  nearby_text="Glissez votre fichier ici")  # fmt: skip
+LETTERS = [
+    "Lettre de motivation*", "Lettre de motivation", "Votre lettre de motivation *",
+    "Lettre de motivation (PDF, 2 Mo max)", "Lettre de motivation (facultatif)",
+    "Lettre de motivation (obligatoire) – format PDF uniquement",
+    "Joindre une lettre de motivation", "Lettre d'accompagnement", "Lettre de candidature",
+    "Lettre de motivation* Glissez votre fichier ici ou cliquez pour parcourir · .pdf, .doc, .docx",
+    "Cover letter", "Cover Letter (optional)", "Upload your cover letter", "Covering letter",
+    "Motivation letter", "Letter of motivation", "Application letter",
+    "Anschreiben", "Anschreiben hochladen", "Motivationsschreiben (PDF) *", "Bewerbungsschreiben",
+]  # fmt: skip
+NOT_LETTERS = [
+    # Another letter.
+    "Lettre de recommandation", "Letter of recommendation / reference", "Lettre de démission*",
+    "Lettre d'engagement", "Lettre d'offre signée", "Lettre de garant", "Lettre d'admission",
+    "Lettre de l'employeur actuel", "Lettre d'intention", "Offer letter", "Resignation letter",
+    "Recommendation letter", "Convention de stage ou lettre de l'établissement",
+    # A letter that JobPilot cannot make as asked.
+    "Lettre de motivation manuscrite*", "Signed cover letter", "Cover letter template",
+    "Lettre de motivation en anglais", "Lettre de motivation ou vidéo de présentation",
+    # Another document that shares a word.
+    "Cover page*", "Cover sheet", "Cover", "Cover photo", "Questionnaire de motivation*",
+    "Test de motivation", "Dossier de motivation", "Vidéo de motivation", "Motivation", "Lettre",
+    # A letter and something else in one place.
+    "Diplômes et lettre de motivation", "Autre document (lettre de motivation, diplôme…)",
+    "Other documents: cover letter, certificates", "Weitere Unterlagen (Anschreiben, Zeugnisse)",
+    "Lettre de motivation + titre de séjour", "Lettre de motivation et RIB",
+    "Lettre de motivation / pièce jointe", "Lettre de motivation et annexes",
+    "Cover letter and work permit", "Cover letter and ID", "Anschreiben und Arbeitszeugnisse*",
+    "Anschreiben und Bewerbungsunterlagen", "Motivationsschreiben und Notenspiegel",
+    "Anschreiben und Führungszeugnis", "CV et lettre de motivation", "Resume / cover letter",
+    # No letter at all, or a sentence about one.
+    "Portfolio", "Relevé de notes", "Transcript", "Pièces jointes", "CV*", "Votre document", "",
+    "Joindre un fichier\nNe joignez pas de lettre de motivation, elle ne sera pas lue.",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("label", LETTERS + NOT_LETTERS)
+async def test_which_upload_gets_a_written_letter(label):
+    writes = label in LETTERS
+    target = dict(label=label, name="files[1]", input_id="upload-2", accept=".pdf,.doc,.docx",
+                  nearby_text="Glissez votre fichier ici", required=True)  # fmt: skip
     assert agent._letter_alone(target) is writes
+    # The reader gives the label twice when the field has a longer name.
+    assert agent._letter_alone({**target, "full_label": label}) is writes
     # The words beside an input without a name of its own count as before.
-    beside = dict(label="", name="", input_id="x9f6", accept=accept, nearby_text=label)
+    beside = dict(label="", name="", input_id="x9f6", accept="", nearby_text=label)
     assert agent._letter_alone(beside) is writes
+    # A field that takes no PDF gets none.
+    for accept in (".docx,.doc", "image/*", "video/*"):
+        assert not agent._letter_alone({**target, "accept": accept})
+    for accept in ("", "application/pdf", "application/*", "*/*"):
+        assert agent._letter_alone({**target, "accept": accept}) is writes
+
+
+async def test_the_name_of_an_input_does_not_overrule_its_label():
+    assert not agent._letter_alone({"label": "Titre de séjour", "name": "lettre_motivation"})
+    assert not agent._letter_alone({"label": "Lettre de motivation", "name": "cv"})
+    # Without a label, the name is all there is.
+    assert agent._letter_alone({"name": "lettre_motivation"})
+    assert agent._letter_alone({"name": "coverLetter", "input_id": "cover_letter"})
+    assert not agent._letter_alone({"name": "letter"})
+
+
+async def test_a_written_letter_is_given_to_no_other_field_whatever_asks():
+    """The same rule for a file chooser as for an input in the page."""
+    from types import SimpleNamespace
+
+    letter, other = {"label": "Lettre de motivation"}, {"label": "Lettre de recommandation"}
+    for wrote, wanted in ((True, None), (False, "letter")):
+        run = SimpleNamespace(documents={"letter": Path("letter.pdf")}, wrote_letter=wrote)
+        assert agent._Run.document_for(run, letter) == "letter"
+        assert agent._Run.document_for(run, other) == wanted
+        assert agent._Run.document_for(run, {"label": ""}, default="letter") == wanted
 
 
 async def test_the_file_name_beside_the_label_is_not_another_answer():

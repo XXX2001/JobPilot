@@ -130,10 +130,20 @@ async def test_no_letter_from_the_writer_is_never_sent(auto, letters, monkeypatc
     assert await auto.tab.page.locator("#chosen").inner_text() == ""
 
 
+async def test_an_optional_letter_file_changes_nothing_for_autopilot(auto, letters):  # noqa: F811
+    """No text is written for it, so the form is sent without the permission for texts."""
+    optional = LETTER.replace("motivation*", "motivation (facultatif)").replace(" required>", ">")
+    assert optional != LETTER and "required" not in optional
+    application, request = await auto.run(form(NAME, optional))
+    assert auto.clicks == 1 and application.status == "applied", request.reason
+    assert [a for a in request.new_answers or [] if a.get("fact_id") is None] == []
+    assert sorted(path.name for path in attempt(request).iterdir()) == ["steps.jsonl"]
+
+
 # ── The writer of the runner ────────────────────────────────────────────────────────────────
 
 
-async def test_the_writer_gives_a_file_a_longer_text_under_the_same_rules(monkeypatch, tab):  # noqa: F811
+async def test_the_writer_is_asked_for_a_longer_text_for_a_file_and_never_cuts_it(monkeypatch, tab):  # noqa: F811
     first = await configured_chain(monkeypatch)
     first.bounded = True
     asked, lengths = [], []
@@ -170,8 +180,10 @@ async def test_the_writer_gives_a_file_a_longer_text_under_the_same_rules(monkey
         typed = await writer({"label": "Why us?", "page_text": ""})
         filed = await writer({"label": "Lettre de motivation*", "page_text": "", "file": True})
         lengths.extend([len(typed), len(filed), 0])
-        assert len(typed) <= TEXT_CHARS < len(filed) <= LETTER_CHARS
-        assert typed.endswith("care.") and filed.endswith("care.")
+        # A typed text is cut at the end of a sentence. A letter file never is: the typesetting
+        # refuses one that is too long, and a cut letter would have no closing.
+        assert len(typed) <= TEXT_CHARS and typed.endswith("care.")
+        assert filed == long.strip() and len(filed) > LETTER_CHARS
         assert await kwargs["letter_file"]("the text") == "the file"
         first.generate_text = AsyncMock(return_value="NONE")
         assert await writer({"label": "Lettre de motivation*", "file": True}) == ""

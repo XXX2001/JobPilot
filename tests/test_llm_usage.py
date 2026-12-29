@@ -145,3 +145,55 @@ def test_a_record_that_cannot_be_written_does_not_fail_the_call(tmp_path, monkey
     blocked.write_text("")
     monkeypatch.setattr(usage, "_folder", lambda: blocked / "usage")
     usage.record(provider="claude", model="sonnet", seconds=1, ok=True)
+
+
+async def test_claude_gets_a_short_system_prompt_and_no_prompt_cache(folder, tmp_path, monkeypatch):
+    """Measured 2026-12-29: 11,000 tokens a form step with the assistant's prompt, 7,800 so."""
+    from backend.llm.providers.cli_agents import CLAUDE_SYSTEM
+
+    seen = tmp_path / "seen.json"
+    executable = tmp_path / "claude"
+    executable.write_text(
+        f"#!{sys.executable}\nimport json, os, sys\nsys.stdin.read()\n"
+        f"open({str(seen)!r}, 'a').write(json.dumps({{'argv': sys.argv[1:], "
+        "'cache': os.environ.get('DISABLE_PROMPT_CACHING')}) + '\\n')\n"
+        f"print({json.dumps(RESULT)!r})\n")
+    executable.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    client = ClaudeCLIClient("sonnet")
+    await client.generate_text("x")
+    await client.complete_json("page", {"type": "object"})
+    await client.complete_json("page", {"type": "object"}, system="Fill in the form.")
+    calls = [json.loads(raw) for raw in seen.read_text().splitlines()]
+    assert [call["cache"] for call in calls] == ["1", "1", "1"]
+    prompts = [call["argv"][call["argv"].index("--system-prompt") + 1] for call in calls]
+    assert prompts == [CLAUDE_SYSTEM, CLAUDE_SYSTEM, "Fill in the form."]
+
+
+async def test_the_form_gives_its_instructions_apart_only_to_a_client_that_takes_them():
+    from backend.applier.harness import form_model
+
+    class Client:
+        model = "m"
+
+        def __init__(self, takes):
+            self.takes_system, self.calls = takes, []
+
+        async def complete_json(self, text, schema, image=None, timeout=45, **more):
+            self.calls.append((text, more))
+            return {"page_kind": "application_form", "operation": "DONE", "target": "none",
+                    "value_source": "none"}
+
+    snap = {"url": "https://jobs.example.com", "title": "t", "text": "", "actions": []}
+    for takes in (True, False):
+        client = Client(takes)
+        chain = form_model.ModelChain([client], max_calls=20)
+        await chain.step(snap, "apply", [], [], None)
+        text, _, _ = form_model.build_question(snap, "apply", [], [], set())
+        sent, more = client.calls[0]
+        if takes:
+            assert more == {"system": form_model._INSTRUCTIONS} and sent.startswith("Goal: ")
+            assert form_model._INSTRUCTIONS not in sent
+            assert form_model._INSTRUCTIONS + "\n\n" + sent == text
+        else:
+            assert more == {} and sent == text

@@ -666,6 +666,49 @@ async def test_linkedin_follow_that_came_ticked_is_unticked_and_the_form_is_sent
     assert "Left unticked: Follow" in request.reason
 
 
+def modal(*changes):
+    """The board's own form as it stood on 2026-12-29: in a modal dialog over its page."""
+    html = (SITES / "linkedin_modal.html").read_text(encoding="utf-8")
+    for old, new in changes:
+        assert old in html
+        html = html.replace(old, new)
+    return html
+
+
+@pytest.mark.parametrize("redraw", ["true", "false"])
+async def test_a_form_in_a_modal_dialog_is_sent_whatever_the_page_behind_it_says(site, redraw):
+    """Live: the form was ready and was held over "reactivate premium", "set alert for similar
+    jobs", the language list of the footer and the stored files that were not chosen."""
+    site.pages["www.linkedin.com"] = modal(("REDRAW = true", f"REDRAW = {redraw}"))
+    request, application = await site.run(LINKEDIN, Exact, site_profile=True)
+    assert site.pressed[-2:] == ["Submit application", f"sent {CV} follow=false"], request.reason
+    assert application.status in {"applied", "needs_verification"}
+    assert "Kept by the site: your answers and resume will be saved" in request.reason
+
+
+@pytest.mark.parametrize("change, reason", [
+    # Not held modal by the browser: the page behind it can be pressed, and is read.
+    (("MODAL = true", "MODAL = false"), "premium"),
+    # The upload is listed and the old file stays the chosen one.
+    (("TAKES = true", "TAKES = false"), "CV_Old_Example.pdf"),
+    # The same words inside the dialog.
+    (("EXTRA = ''", "EXTRA = '<p>By applying you agree to receive marketing e-mails.</p>'"),
+     "marketing"),
+])
+async def test_a_form_in_a_modal_dialog_is_held_over_what_stands_in_it(site, change, reason):
+    site.pages["www.linkedin.com"] = modal(change)
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=True)
+    assert "Submit application" not in site.pressed
+    assert reason in request.reason
+
+
+async def test_a_form_in_a_modal_dialog_needs_the_permission_for_the_profile(site):
+    site.pages["www.linkedin.com"] = modal()
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=False)
+    assert "Submit application" not in site.pressed
+    assert "your LinkedIn profile goes with this application" in request.reason
+
+
 async def test_linkedin_with_something_more_is_held_with_the_permission_too(site):
     site.pages["www.linkedin.com"] = linkedin(FOLLOW, (
         "<p>The employer will also", "<p>Resume: old_cv_2019.pdf</p><p>The employer will also"))

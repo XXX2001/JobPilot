@@ -900,9 +900,16 @@ def _dashes(text: str) -> str:
     return re.sub(r"[\u2010-\u2015\u2212]", "-", text)
 
 
+# A count says how many there are; it offers none ("1 notification", the hidden heading of a
+# site's own messages inside its form).
+_COUNT = re.compile(
+    r"\d+ (?:new |nouvelles? |neue )?(?:notifications?|alerts?|alertes?|messages?|"
+    r"benachrichtigung(?:en)?|nachricht(?:en)?)(?: total)?")
+
+
 def _binds(sentence: str) -> bool:
     """Whether a sentence among the words of a page may bind, cost or enrol the owner."""
-    if _SHARE_ON.fullmatch(_dashes(sentence)):
+    if _SHARE_ON.fullmatch(_dashes(sentence)) or _COUNT.fullmatch(sentence):
         return False
     for own in _OWN_SHARING:
         found = own.search(sentence)
@@ -949,6 +956,14 @@ def _both(one: str, other: str) -> re.Pattern:
     return re.compile(rf"\b(?:{one})\b.*\b(?:{other})\b|\b(?:{other})\b.*\b(?:{one})\b")
 
 
+# What the site keeps of this application for later ones, in the owner's account there. It
+# speaks of what is sent now, not of a document from before, and of no sending.
+_SAVES = re.compile(
+    r"\b(?:will be (?:saved|stored|kept)|ser(?:a|ont) (?:enregistre\w*|conserve\w*|sauvegarde\w*)|"
+    r"w(?:ird|erden) gespeichert)\b")
+_GOES = re.compile(
+    r"\b(?:sen[dt]s?|sending|shar\w+|forward\w*|envo\w+|transm\w+|partag\w+|send\w+|gesendet|"
+    r"weiter\w+|teil\w+|ubermitt\w+)\b")
 _KEPT_PAPER, _KEPT_PROFILE = _both(_PAPERS, _KEPT_THERE), _both(r"profil\w*", _KEPT_THERE)
 _OLD_PAPER = _both(_PAPERS, _THE_OLD_ONE)
 _FILE_NAME = re.compile(r"[\w)\]…]\.(?:pdf|docx?|odt|rtf|pages|txt)\b", re.I)
@@ -962,11 +977,22 @@ def _kept_there(line: str, files, profile: bool) -> bool:
     for name in files:
         line = re.sub(re.escape(name), " ", line, flags=re.I)
     return bool(_FILE_NAME.search(line)) or any(
-        _KEPT_PAPER.search(sentence)
+        _KEPT_PAPER.search(sentence) and not (profile and _saves(sentence))
         or _OLD_PAPER.search(sentence) and not _ASKS_FOR.match(sentence)
         or not profile and _KEPT_PROFILE.search(sentence)
         for sentence in _sentences(line)
     )
+
+
+def _saves(sentence: str) -> bool:
+    return bool(_SAVES.search(sentence) and not _GOES.search(sentence))
+
+
+def saved_by_the_site(texts: list[str]) -> list[str]:
+    """The sentences that say that the site keeps what is sent now, for later applications."""
+    return list(dict.fromkeys(
+        sentence for text in texts for line in _lines(text) for sentence in _sentences(line)
+        if _KEPT_PAPER.search(sentence) and _saves(sentence)))
 
 
 # A sentence that runs on over the next line, as a link in a block of its own makes it do.
@@ -1179,8 +1205,8 @@ READ_PAGE = r"""() => {
     };
     // The same without any box: a text, and the next text, with no field between them or
     // right after them. A label and its hint stand before a field; a summary does not.
-    const sequence = () => {
-        const walker = document.createTreeWalker(document.body || document.documentElement, 5);
+    const sequence = root => {
+        const walker = document.createTreeWalker(root, 5);
         const items = [];
         for (let n = walker.nextNode(); n; n = walker.nextNode()) {
             if (n.nodeType === 1) {
@@ -1332,10 +1358,21 @@ READ_PAGE = r"""() => {
         return /^(?:inline|contents)$/.test(getComputedStyle(n).display) && n.tagName !== 'BR' ?
             said : '\n' + said + '\n';
     };
-    if (document.body) {
-        words.push(document.body.innerText || '', apart(document.body));
-        read(document.body);
-        sequence();
+    // A form in a modal dialog: the browser lets nobody press or fill what stands outside
+    // it, so the dialog is what is read. Only a dialog that the browser itself holds modal,
+    // and only one: with two, or with a box that merely calls itself a dialog, all is read.
+    const modals = [...document.querySelectorAll('dialog')].filter(d => d.matches(':modal'));
+    const top = modals.length === 1 ? modals[0] : document.body;
+    if (top) {
+        words.push(top.innerText || '', apart(top));
+        read(top);
+        // A field of one of its forms that stands elsewhere is sent with it.
+        if (top !== document.body)
+            for (const form of new Set([top.closest('form'), ...top.querySelectorAll('form')]))
+                for (const e of form?.elements || [])
+                    if (!top.contains(e) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName))
+                        control(e);
+        sequence(top);
     }
     // A banner with no field after it is not the head of a form, and one that is drawn on
     // the form or under it is not in the head of the page.
@@ -1545,8 +1582,30 @@ def unproven_countries(countries: dict) -> list[str]:
     return list(dict.fromkeys(name for name, proven in countries.values() if not proven))
 
 
+# Whether a frame stands outside the one modal dialog of the page that holds it.
+_BEHIND = """e => { const modals = [...e.ownerDocument.querySelectorAll('dialog')]
+    .filter(d => d.matches(':modal')); return modals.length === 1 && !modals[0].contains(e); }"""
+
+
+async def _behind_a_dialog(frame) -> bool:
+    """Whether a modal dialog of a page above keeps everybody out of this frame."""
+    while frame.parent_frame is not None:
+        try:
+            element = await frame.frame_element()
+            try:
+                if await element.evaluate(_BEHIND):
+                    return True
+            finally:
+                await element.dispose()
+        except PlaywrightError:
+            return False  # It is gone or not reachable: it is read like any frame.
+        frame = frame.parent_frame
+    return False
+
+
 async def _read(page, facts=()) -> PageRead:
-    frames = [await frame.evaluate(READ_PAGE) for frame in page.frames]
+    shown = [frame for frame in page.frames if not await _behind_a_dialog(frame)]
+    frames = [await frame.evaluate(READ_PAGE) for frame in shown]
     return PageRead(
         [f["words"] for f in frames],
         [name for f in frames for name in [
@@ -1557,7 +1616,7 @@ async def _read(page, facts=()) -> PageRead:
         list(dict.fromkeys(name for f in frames for name in f["pictures"])),
         [tuple(row) for f in frames for row in f["rows"]],
         signature=hashlib.sha256(json.dumps(
-            [[frame.url, f] for frame, f in zip(page.frames, frames)]).encode()).hexdigest(),
+            [[frame.url, f] for frame, f in zip(shown, frames)]).encode()).hexdigest(),
     )
 
 

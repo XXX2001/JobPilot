@@ -293,6 +293,12 @@ Off by default. Switched on in **Settings → Autopilot**, the prepare queue als
 9. Read again from the database: autopilot is on, the options still hold, the daily limit is not reached, the application is still being filled, and a job it picked is still in "Apply first".
 10. Last, the whole page is read again and must be the page of points 1 to 7: its words, every field with the hidden ones, and what its forms do. Then JobPilot clicks.
 
+**A form in a dialog.** Some sites show the form in a dialog over their own page, with their menu, their offers and the job text behind it. When the browser itself holds that dialog modal (a `<dialog>` opened with `showModal()`), nobody can press or fill what stands outside it. "The page" in points 5 to 7 and 10 is then the dialog: its words, its fields, the fields of its forms that stand elsewhere, and the frames in it. A box that only calls itself a dialog, a dialog that is open without being modal, and two modal dialogs at once change nothing: the whole page is read.
+
+**Stored files on a job site.** When the site lists files it holds and the file JobPilot uploaded is the chosen one, the other files of the list are not counted as documents that go along. On the page of the send only JobPilot's own files pass: a stored file named there as the résumé holds the form.
+
+**What the site keeps.** With "Send on LinkedIn, Indeed and Welcome to the Jungle, with my profile there", a sentence that says the site will save your answers and résumé for later applications passes, and the review lists it under "Kept by the site". Without that option it holds the form. A sentence about a document from before, or one that is sent or shared, never passes.
+
 Otherwise the tab stays open for you and the queue goes on with other jobs. After the click, only a confirmation on the page makes it "sent". Anything else is `needs_verification` and is never tried again by itself. The history gets "Autopilot pressed the button that sends" after the click, never before. A restart during the send has the same result.
 
 ### New accounts and lost sign-ins

@@ -48,7 +48,14 @@
     return null;
   };
   const safe = e => !['password','file','hidden'].includes(e.type);
-  const visible = e => !closest(e,'[aria-hidden="true"],[inert]') &&
+  // The browser lets nobody press or fill what stands outside a dialog that it holds modal.
+  const modals=[...document.querySelectorAll('dialog')].filter(d=>d.matches(':modal'));
+  const behind = e => {
+    if (modals.length!==1) return false;
+    for (let p=e; p; p=p.parentNode||p.host) if (p===modals[0]) return false;
+    return true;
+  };
+  const visible = e => !closest(e,'[aria-hidden="true"],[inert]') && !behind(e) &&
     e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
   // Styled forms often hide the native control by clipping it. Text keeps the wider `visible`.
   const shown = e => {

@@ -509,6 +509,8 @@ class HarnessResult:
     left_unticked: list[str] = field(default_factory=list)
     step_words: list[str] = field(default_factory=list)  # what the pages say about sending
     unlisted: list[str] = field(default_factory=list)  # values that the page reader does not list
+    stored_files: list[str] = field(default_factory=list)  # of the lists that are settled
+    kept_by_site: list[str] = field(default_factory=list)  # what the site says it keeps
     # The country lists of phone widgets, as each was last seen: see PageRead.countries.
     countries: dict[str, tuple[str, bool]] = field(default_factory=dict)
     # Pictures of any step that are large enough for a sentence and have no words code can read.
@@ -2651,6 +2653,12 @@ class _Run:
                 if identity not in listed and any(
                         name in action.get("full_label", "") for name in names):
                     self.skipped_clicks.add(identity)  # The card of a file, or its download link.
+            # The site may draw the list again: what an element of before showed went with it.
+            for identity, (value, _) in list(self.site_values.items()):
+                if any(value == f"{name}: {name}" for name in names):
+                    self.site_values.pop(identity)
+            for name in sorted(names):
+                _append_once(self.result.stored_files, name)
             own = frame, state["page_key"][0], chosen[0]["node"]
             if own not in self.read_back:
                 self.read_back[own] = "choice", chosen[0]["name"], chosen[0]["name"]

@@ -10,7 +10,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import select
 
-from backend.applier import autopilot, prepare
+from backend.applier import autopilot, prepare, site_policy
 from backend.applier.engine import ApplicantInfo, ApplicationEngine
 from backend.applier.harness import agent, runner
 from backend.applier.recorder import sweep_stale_pending
@@ -253,10 +253,29 @@ LINKED = ('<label><input type="checkbox" id="follow" checked> Subscribe to our '
           '<a href="#n">newsletter</a>.</label>')
 
 
-async def test_a_form_whose_last_step_is_a_modal_dialog_is_sent(auto):
+@pytest.fixture
+def by_dialog(monkeypatch):
+    """The pages of this test stand for a job site whose form is read by its dialog."""
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: True)
+
+
+async def test_a_form_whose_last_step_is_a_modal_dialog_is_sent(auto, by_dialog):
     boxes = await sent_with(auto, "follow")
     application, request = await auto.run(confirmed(), NEXT)
     assert application.status == "applied" and boxes == [False], request.reason
+
+
+@pytest.mark.parametrize("onopen", ["", "document.getElementById('page').insertAdjacentHTML("
+                                        "'beforeend', '<div role=radiogroup aria-label=Visa><div "
+                                        "role=radio tabindex=0 aria-checked=true>No</div></div>')"])
+async def test_on_a_site_that_was_not_read_live_a_modal_dialog_changes_nothing(auto, onopen):
+    """Proven by a sixth review: there the page reader hid what stood behind the dialog, and
+    an answer that the site gave there went out. Now every page of such a site is read and
+    listed as before: the fields under the dialog are covered, and the form waits."""
+    boxes = await sent_with(auto, "follow")
+    application, request = await auto.run(confirmed(onopen), NEXT)
+    assert boxes == [] and auto.clicks == 0 and application.status != "applied"
+    assert "covered" in request.reason
 
 
 @pytest.mark.parametrize("onopen, reason", [
@@ -281,12 +300,17 @@ async def test_a_form_whose_last_step_is_a_modal_dialog_is_sent(auto):
     ("document.querySelector('#page input[type=text], #page input:not([type])').closest('label')"
      ".outerHTML = '<p>First name: Robert</p>'", "the page shows another answer"),
 ])
-async def test_the_form_behind_its_confirming_dialog_is_read_like_any_form(auto, onopen, reason):
+async def test_the_form_behind_its_confirming_dialog_is_read_like_any_form(
+    auto, by_dialog, onopen, reason
+):
     boxes = await sent_with(auto, "follow")
     application, request = await auto.run(confirmed(onopen), NEXT)
     assert boxes == [] and auto.clicks == 0 and application.status != "applied"
     assert reason in request.reason
-    assert "Left unticked: Follow Invented Robotics" not in request.reason or "Follow" not in reason
+    # A box that is ticked after the check is held by the last look; the report is of before.
+    late = "changed after the last check" in request.reason
+    assert late or "Left unticked: Follow Invented Robotics" not in request.reason or (
+        "Follow" not in reason)
 
 
 # Named by its `aria-label` for the page reader, and by its label in the page.
@@ -295,7 +319,9 @@ NAMED = ('<input type="checkbox" id="follow" checked aria-label="Subscribe to ou
 
 
 @pytest.mark.parametrize("box", [LINKED, NAMED])
-async def test_a_box_with_a_link_that_a_page_drawn_again_ticks_again_is_not_sent(auto, box):
+async def test_a_box_with_a_link_that_a_page_drawn_again_ticks_again_is_not_sent(
+    auto, by_dialog, box
+):
     """Proven by a fourth and a fifth review: sent ticked, and reported as left unticked."""
     boxes = await sent_with(auto, "follow")
     html = confirmed(AGAIN + "document.getElementById('follow').checked = true")

@@ -19,7 +19,7 @@ from pathlib import Path
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 
-from backend.applier import verification
+from backend.applier import site_policy, verification
 from backend.applier.captcha_handler import check_and_handle_captcha
 from backend.applier.handover import Handover
 from backend.browser.chrome import owner_answers
@@ -176,16 +176,19 @@ _STORED_FILES = r"""() => { const c = window.__jobpilotHarness; if (!c) return [
         'input[type=radio],input[type=checkbox],[role=radio],[role=checkbox]')]
         .filter(e => /^.{1,120}\.(?:pdf|docx?|rtf|odt)$/i.test(name(e)))
         .map(e => ({node: number(e), name: name(e),
+            // The set of choices it is one of: the name of its radio buttons, or its group.
+            group: e.name || e.closest('[role=radiogroup],fieldset')?.getAttribute('aria-label')
+                || '',
             checked: e.checked === true || e.getAttribute('aria-checked') === 'true'})); }"""
 # The one button of a frame that uploads a document, brought into view: the page reader lists
 # only what is on screen, and such a button may stand under the visible part of a scrolling box.
-_REVEAL_UPLOAD = r"""([verb, word, other]) => {
+_REVEAL_UPLOAD = r"""([verb, word, other, byDialog]) => {
     const [v, w, o] = [verb, word, other].map(s => new RegExp(s, 'i'));
     const label = e => (e.getAttribute('aria-label') || e.innerText || '')
         .replace(/\s+/g, ' ').trim();
     const modals = [...document.querySelectorAll('dialog')].filter(d => d.matches(':modal'));
     const behind = e => {
-        if (modals.length !== 1) return false;
+        if (!byDialog || modals.length !== 1) return false;
         for (let p = e; p; p = p.parentNode || p.host) if (p === modals[0]) return false;
         return true;
     };
@@ -538,6 +541,10 @@ class HarnessResult:
     # What a step said beside the notice of its job site.
     beside_notice: list[str] = field(default_factory=list)
     stored_files: list[str] = field(default_factory=list)  # of the lists that are settled
+    # Each entry of such a list, as an element of a page; and where each value that nobody
+    # was shown stood as a choice of a stored file. JobPilot's own file is excused there only.
+    own_entries: set = field(default_factory=set)
+    unlisted_at: dict = field(default_factory=dict)
     # The country lists of phone widgets, as each was last seen: see PageRead.countries.
     countries: dict[str, tuple[str, bool]] = field(default_factory=dict)
     # Pictures of any step that are large enough for a sentence and have no words code can read.
@@ -1373,6 +1380,10 @@ class _Run:
     #: Addresses of "Apply" links that were opened instead of pressed.
     followed: set = field(default_factory=set)
     own_files: set = field(default_factory=set)
+    # The sets of choices that an upload of JobPilot went to: the first list that is settled
+    # after an upload. A list of another set that shows the same name later is another list.
+    own_lists: set = field(default_factory=set)
+    await_list: bool = False
     # The list of stored files as it stood when JobPilot pressed the upload button: its
     # choices, and the names of those that the site had chosen.
     listed_at_upload: set = field(default_factory=set)
@@ -1613,6 +1624,7 @@ class _Run:
             _append_once(self.result.unlisted, name)
         for frame, document, node, name in read.unlisted_files:
             self.unlisted_at.setdefault(name, set()).add((frame, document, node))
+            self.result.unlisted_at.setdefault(name, set()).add((frame, document, node))
         # The notice of a job site is the last thing that a step says, on every step.
         for piece in read.beside_notice or ():
             _append_once(self.result.beside_notice, piece)
@@ -2631,7 +2643,8 @@ class _Run:
                         continue
                     try:
                         wanted = [_UPLOAD_BUTTON.pattern, words.pattern, other.pattern]
-                        if await frame.evaluate(_REVEAL_UPLOAD, wanted):
+                        if await frame.evaluate(
+                                _REVEAL_UPLOAD, [*wanted, site_policy.by_dialog(frame)]):
                             self.revealed_uploads.append(kind)
                             return True
                     except PlaywrightError:
@@ -2683,6 +2696,7 @@ class _Run:
                 await asyncio.sleep(0.25)
             if shown:
                 self.own_files.add(name)
+                self.await_list = True
             await self.note("upload", kind, "attached through the page's button" if shown else
                             "given to the page's button; the page does not show it", changed=True)
             return True
@@ -2711,6 +2725,12 @@ class _Run:
                 continue
             if _entries(files, chosen[0]["name"]) != 1:
                 continue  # Two files of that name: which one is chosen cannot be told.
+            group = frame, chosen[0]["group"]
+            if self.await_list:
+                self.own_lists.add(group)
+                self.await_list = False
+            elif group not in self.own_lists:
+                continue  # Not the list that the upload went to.
             names = {entry["name"] for entry in files}
             listed = set()
             for entry in files:
@@ -2736,6 +2756,7 @@ class _Run:
                     self.site_values.pop(identity)
             for name in sorted(names):
                 _append_once(self.result.stored_files, name)
+            self.result.own_entries |= listed
             # The file that the site had chosen there was counted as a value nobody was
             # shown, while the list stood so: only where every choice that showed it so was
             # one of that list. The same name chosen in another list stays what it was.

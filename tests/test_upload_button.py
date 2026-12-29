@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 
+from backend.applier import site_policy
 from tests.test_harness_facts import (  # noqa: F401
     ScriptedModel,
     browser,
@@ -238,8 +239,11 @@ async def test_an_upload_button_that_does_not_come_into_view_is_scrolled_to_twic
     assert await page.evaluate("reveals") == 2
 
 
-async def test_an_upload_button_behind_a_modal_dialog_is_not_looked_for(page, cv):  # noqa: F811
+async def test_an_upload_button_behind_a_modal_dialog_is_not_looked_for(
+    page, cv, monkeypatch  # noqa: F811
+):
     """Nobody can press what stands behind it: it is no part of the form that is open."""
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: True)
     await page.set_content(
         boxed(step(letter=False)) + COUNT
         + "<dialog id='d'><form><label>First name <input></label><button>Send</button></form>"

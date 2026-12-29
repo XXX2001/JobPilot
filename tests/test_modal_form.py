@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pytest
 
+from backend.applier import site_policy
 from backend.applier.harness import agent, execute
 from backend.applier.harness import unattended as u
 from backend.applier.harness.snapshot import observe
@@ -17,10 +18,10 @@ pytestmark = pytest.mark.asyncio(loop_scope="module")
 @pytest.fixture(autouse=True)
 def on_a_site_that_was_read_live(monkeypatch):
     """These pages stand for the own form of a job site whose dialog was read live."""
-    monkeypatch.setattr(u, "dialog_form", lambda url: True)
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: True)
 
 
-DIALOG_FORM = u.dialog_form  # as it is, before the fixture above
+DIALOG_FORM = site_policy.dialog_form  # as it is, before the fixture above
 
 BEHIND = (
     "<header><p>Reactivate Premium: 50% Off</p></header>"
@@ -825,7 +826,7 @@ async def test_on_every_other_site_a_page_with_a_modal_dialog_is_read_whole(
     hidden = '<input type="hidden" name="marketing_consent" value="yes">'
     await page.set_content(with_dialog(behind=BEHIND + hidden + "<p>You join our talent pool.</p>"))
     assert "talent pool" not in await words(page)
-    monkeypatch.setattr(u, "dialog_form", DIALOG_FORM)
+    monkeypatch.setattr(site_policy, "dialog_form", DIALOG_FORM)
     read = await u.read_page(page)
     assert "talent pool" in "\n".join(read.words) and "Premium" in "\n".join(read.words)
     assert read.unlisted == ["marketing_consent"] and not read.behind
@@ -946,3 +947,59 @@ async def test_a_stored_file_chosen_out_of_sight_is_known_by_its_choice(page):  
     assert (frame, name) == (page.main_frame, "CV_Old.pdf")
     assert node == next(entry["node"] for entry in files if entry["checked"])
     assert document == await page.evaluate("performance.timeOrigin")
+
+
+# ── Proven by a sixth review: on a site that was not read live ──────────────────
+
+async def test_on_another_site_a_modal_dialog_hides_nothing_from_the_page_reader(
+    page, monkeypatch  # noqa: F811
+):
+    """There a choice that the site made behind the dialog went out unseen, and a field in
+    the dialog lost the heading of the page: "Emergency contact", then "First name"."""
+    monkeypatch.setattr(site_policy, "dialog_form", DIALOG_FORM)
+    await page.set_content(with_dialog(behind=(
+        "<h2>Emergency contact</h2><div role='radiogroup' aria-label='Do you need a visa?'>"
+        "<div role='radio' tabindex='0' aria-checked='true'>No</div></div>")))
+    snap = await observe(page)
+    assert "Emergency contact" in snap["text"]
+    assert [c["label"] for c in snap["covered"]] == ["No"]  # seen, and under the dialog
+    first = next(a for a in snap["actions"] if a.get("full_label") == "First name")
+    above = await u.titles_above(page.main_frame, first["node"])
+    assert "Emergency contact" in " ".join(
+        [*above["inside"], *above["outside"], *above["sentence"]])
+
+
+@pytest.mark.parametrize("host, whole", [("www.linkedin.com", True), ("jobs.example.com", True)])
+async def test_a_frame_of_another_site_is_read_whole_on_a_page_of_the_site(
+    page, monkeypatch, host, whole  # noqa: F811
+):
+    """An employer's frame with a dialog of its own: what stands behind that dialog is read
+    as the words of the form, also where the page around it is the site's own."""
+    monkeypatch.setattr(site_policy, "dialog_form", DIALOG_FORM)
+    inner = ("<p>We subscribe you to the newsletter and marketing e-mails.</p><dialog id='d'>"
+             + FORM + "</dialog><script>document.getElementById('d').showModal()</script>")
+
+    async def serve(route):
+        own = "careers.example.com" not in route.request.url
+        await route.fulfill(content_type="text/html", body=(
+            "<p>A job</p><iframe src='https://careers.example.com/f'></iframe>" if own else inner))
+
+    await page.route("**/*", serve)
+    await page.goto(f"https://{host}/x")
+    frame = page.frames[1]
+    await frame.wait_for_selector("dialog[open]")
+    assert site_policy.by_dialog(page.main_frame) is (host == "www.linkedin.com")
+    assert not site_policy.by_dialog(frame)
+    read = await u.read_page(page)
+    assert ("subscribe" in " ".join(read.words)) is whole and not read.behind
+
+
+async def test_a_frame_without_an_address_is_of_the_page_that_holds_it(page, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: url.startswith("https://www."))
+
+    async def serve(route):
+        await route.fulfill(content_type="text/html", body="<iframe srcdoc='<p>x</p>'></iframe>")
+
+    await page.route("**/*", serve)
+    await page.goto("https://www.example.com/x")
+    assert site_policy.by_dialog(page.frames[1])

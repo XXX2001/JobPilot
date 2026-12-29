@@ -49,9 +49,10 @@
   };
   const safe = e => !['password','file','hidden'].includes(e.type);
   // The browser lets nobody press or fill what stands outside a dialog that it holds modal.
+  // Only on a page that is read by its dialog (`site_policy.py#by_dialog`).
   const modals=[...document.querySelectorAll('dialog')].filter(d=>d.matches(':modal'));
   const behind = e => {
-    if (modals.length!==1) return false;
+    if (!limits.byDialog || modals.length!==1) return false;
     for (let p=e; p; p=p.parentNode||p.host) if (p===modals[0]) return false;
     return true;
   };

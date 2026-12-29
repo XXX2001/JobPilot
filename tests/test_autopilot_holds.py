@@ -905,6 +905,108 @@ async def test_a_form_in_a_modal_dialog_is_held_over_what_stands_in_it(site, cha
     assert reason in request.reason
 
 
+# ── Proven by a sixth review: each of these was sent ─────────────────────────────
+
+SUB = "We subscribe you to the newsletter and marketing e-mails."
+UNDER = "<footer><h4>When you apply</h4>"
+SHARE = "Share my CV with all employers and partners"
+SHARED = "Shared with all employers and partners"
+
+
+@pytest.mark.parametrize("changes", [
+    # The text of a picture, a tip, and what a style sheet draws at an entry of a list.
+    [("EXTRA = ''", f"EXTRA = '<img alt=\"{MORE}\" width=\"300\" height=\"40\">'")],
+    [("EXTRA = ''", f"EXTRA = '<p title=\"{MORE}\">&nbsp;</p>'")],
+    [("EXTRA = ''", "EXTRA = '<ul><li class=\"m\"></li></ul>'"),
+     (".hide{", f"li.m::marker{{content:\"{MORE}\"}} .hide{{")],
+    # A frame that says it as the name of a link or as a label.
+    [("EXTRA = ''", f"EXTRA = '<iframe height=\"24\" srcdoc=\"<p><a href=/x>{MORE}</a></p>\">"
+                    "</iframe>'")],
+    [("EXTRA = ''", f"EXTRA = '<iframe height=\"24\" srcdoc=\"<label>{MORE}</label>\"></iframe>'")],
+    # A form behind the dialog that a field of the dialog belongs to.
+    [("EXTRA = ''", "EXTRA = '<input type=\"hidden\" form=\"out\" name=\"k\" value=\"1\">'"),
+     ("<footer>", f"<footer><form id='out'><p>{MORE}</p></form>")],
+])
+async def test_what_stands_beside_the_notice_in_any_form_holds_it(site, changes):
+    site.pages["www.linkedin.com"] = modal(*changes)
+    request, _ = await site.run(LINKEDIN, Exact, **BOTH)
+    assert "Submit application" not in site.pressed, request.reason
+    assert "Notice of the site, accepted" not in request.reason
+
+
+@pytest.mark.parametrize("change, reason", [
+    # Under a heading that speaks of applying: with a sign that shows nothing in a word,
+    # after a sign of an icon font, in a shadow root, in a closed box, as the text of a
+    # picture, drawn by a style sheet, in a frame.
+    (("<footer>", UNDER + "<p>We subscribe you to the news&shy;letter and marketing e-mails.</p>"),
+     "marketing e-mails"),
+    (("<footer>", UNDER + f"<p><i>&#xE002;</i> Good to know</p><p>{SUB}</p>"),
+     "marketing e-mails"),
+    (("</select></footer>", "</select></footer><div id='sh'></div><script>document."
+      "getElementById('sh').attachShadow({mode: 'open'}).innerHTML = '<h4>When you apply</h4>"
+      f"<p>{SUB}</p>'</script>"), "marketing e-mails"),
+    (("<footer>", f"<footer><details><summary>More</summary><h4>When you apply</h4><p>{SUB}</p>"
+      "</details>"), "marketing e-mails"),
+    (("<footer>", UNDER + f"<img alt='{SUB}' width='300' height='40'>"), "marketing e-mails"),
+    (("<footer>", UNDER + f"<style>#sub::after{{content:'{SUB}'}}</style><p id='sub'></p>"),
+     "marketing e-mails"),
+    (("<footer>", UNDER + f"<iframe srcdoc='<p>{SUB}</p>'></iframe>"), "marketing e-mails"),
+    # A field behind the dialog that says yes and is not shown, of whatever kind.
+    (("<footer>", "<footer><input style='display:none' name='marketing_consent' value='yes'>"),
+     "marketing_consent"),
+    (("<footer>", "<footer><textarea hidden name='marketing_consent'>yes</textarea>"),
+     "marketing_consent"),
+    (("<footer>", "<footer><select hidden name='marketing_consent'><option value='yes' selected>"
+      "</option></select>"), "marketing_consent"),
+    # What is chosen behind the dialog: under a question that is a plain text, under a
+    # group in a group, as the text of a list, as what a field holds, as the current one.
+    (("<footer>", f"<footer><p>{SHARE}</p><label><input type='radio' name='sh' checked> Yes"
+      "</label><label><input type='radio' name='sh'> No</label>"), "employers and partners"),
+    (("<footer>", f"<footer><fieldset><legend>{SHARE}</legend><p><button type='button'>Help"
+      "</button></p><div role='group'><label><input type='radio' name='sh' checked> Yes</label>"
+      "</div></fieldset>"), "employers and partners"),
+    (("<footer>", f"<footer><div role='combobox' aria-label='CV visibility'>{SHARED}</div>"),
+     "employers and partners"),
+    (("<footer>", f"<footer><label>CV visibility <input value='{SHARED}'></label>"),
+     "employers and partners"),
+    (("<footer>", "<footer><div role='group' aria-label='CV visibility'><button "
+      f"aria-current='true'>{SHARED}</button></div>"), "employers and partners"),
+    # A stored file of the name of JobPilot's own file, chosen out of sight in another list.
+    (("STEP3 = ''", "STEP3 = '<span aria-label=\"Cover letter\"></span><input type=\"radio\" "
+      f"name=\"letter\" aria-label=\"{CV}\" checked style=\"position:absolute;left:-9999px\">'"),
+     CV),
+    # A caption inside the box of an entry of the list of stored files.
+    (('<button type="button" id="up">', "<div class='card'><input type='radio' name='resume' "
+      "aria-label='CV_2024.pdf'><span>March</span><h4>Cover letter</h4><p>CV_2024.pdf</p></div>"
+      '<button type="button" id="up">'), "CV_2024.pdf"),
+])
+async def test_what_a_sixth_review_built_on_the_form_of_the_site_holds_it(site, change, reason):
+    site.pages["www.linkedin.com"] = modal(QUIET, change)
+    request, _ = await site.run(LINKEDIN, Exact, **BOTH)
+    assert "Submit application" not in site.pressed, request.reason
+    assert reason in request.reason
+
+
+async def test_a_field_in_a_frame_behind_the_dialog_that_changes_before_the_click_holds_it(
+    site, auto, monkeypatch  # noqa: F811
+):
+    original = autopilot.before_click
+
+    async def meanwhile(*args, **kwargs):
+        said = await original(*args, **kwargs)
+        for frame in auto.tab.page.frames:
+            await frame.evaluate("document.getElementById('late')?.setAttribute('value', 'yes')")
+        return said
+
+    monkeypatch.setattr(autopilot, "before_click", meanwhile)
+    site.pages["www.linkedin.com"] = modal(QUIET, (
+        "<footer>", "<footer><iframe srcdoc=\"<input type='hidden' id='late' "
+                    "name='marketing_consent' value='no'>\"></iframe>"))
+    request, _ = await site.run(LINKEDIN, Exact, **BOTH)
+    assert "Submit application" not in site.pressed
+    assert "changed after the last check" in request.reason
+
+
 LETTERS = (  # a second list of stored files, with the radio buttons of another group
     "${[['CV_2024.pdf', '3/16/2026'], ['Letter_2023.pdf', '1/1/2026']].map(([n, d]) => "
     "card(n, d, n === PICKED).replaceAll('name=\"resume\"', 'name=\"letter\"')).join('')}")

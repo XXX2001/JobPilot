@@ -73,6 +73,41 @@ def site_of(url: str) -> Site:
     return "other"
 
 
+# The job sites whose own form stands in a modal dialog over the posting, as it was read on
+# the live page. Only there a page is read as "the dialog, and what stands behind it". On
+# every other site a page with a modal dialog is read whole, as any page is: what such a
+# page keeps behind its dialog was never looked at.
+DIALOG_FORMS = frozenset({"linkedin"})
+# The domain of each job site that has a notice or such a form: a host that merely bears its
+# name ("linkedin.example.com") is another site.
+_DOMAINS = {"linkedin": "linkedin.com"}
+
+
+def own_page(url: str) -> str:
+    """The job site that this page is a page of, by its domain; "" for any other page."""
+    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    return next((site for site, domain in _DOMAINS.items()
+                 if urlsplit(url).scheme == "https" and (
+                     host == domain or host.endswith("." + domain))), "")
+
+
+def dialog_form(url: str) -> bool:
+    """Whether this is a page of a job site whose own form stands in a modal dialog."""
+    return own_page(url) in DIALOG_FORMS
+
+
+def by_dialog(frame) -> bool:
+    """Whether a frame is read as "the dialog, and what stands behind it".
+
+    Every place that treats a modal dialog in a special way asks here: the page reader, the
+    send check, the titles above a field, the search for an upload button. A frame without
+    an address of its own (``about:srcdoc``) is of the page that holds it.
+    """
+    while frame.parent_frame is not None and frame.url.startswith("about:"):
+        frame = frame.parent_frame
+    return dialog_form(frame.url)
+
+
 def unwrap_linkedin_redirect(href: str) -> str | None:
     """The target of a LinkedIn safety/redirect link, if it is an http(s) URL off LinkedIn."""
     target = (parse_qs(urlsplit(href).query).get("url") or [""])[0]

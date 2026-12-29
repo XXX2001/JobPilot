@@ -554,9 +554,18 @@ async def _left_to_owner(
     countries = unproven_countries({**result.countries, **read.countries})
     # JobPilot's own file is a choice of a list of stored files only where such a list was
     # settled: the upload added an entry there, and that entry is the chosen one.
+    # Not by its name: only where each choice that showed it so is an entry of such a list.
     mine = set(files) if result.stored_files else set()
+    at_end: dict = {}
+    for frame, document, node, name in read.unlisted_files:
+        at_end.setdefault(name, set()).add((frame, document, node))
+
+    def own(name, where) -> bool:
+        return name in mine and bool(where) and where <= result.own_entries
+
     if hidden := list(dict.fromkeys([
-        *(name for name in (*result.unlisted, *read.unlisted) if name not in mine), *countries,
+        *(name for name in result.unlisted if not own(name, result.unlisted_at.get(name))),
+        *(name for name in read.unlisted if not own(name, at_end.get(name))), *countries,
     ])):
         reasons.append("check what the page filled in: " + ", ".join(hidden)[:300])
     # Words in a picture are words that nobody read: code cannot say what they ask.

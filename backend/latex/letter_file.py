@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+import phonenumbers
+
 from backend.latex.artifacts import ArtifactError, letter_file_name, pdf_sha256, pin_for_attempt
 from backend.latex.compiler import LaTeXCompilationError, LaTeXCompiler, LaTeXCompileTimeout
 from backend.latex.escaping import escape_latex
@@ -254,6 +256,24 @@ def wide_fonts() -> list[tuple[str, str, str, str]]:
     return found
 
 
+def phone_as_written(phone: str) -> str:
+    """A number stored in one run with its country code, grouped as its country writes it.
+
+    "+306005550199" reads badly in the head of a letter. A number that its owner grouped, or
+    one without a country code, stays as it is.
+    """
+    text = phone.strip()
+    if not re.fullmatch(r"\+\d{8,15}", text):
+        return text
+    try:
+        number = phonenumbers.parse(text, None)
+    except phonenumbers.NumberParseException:
+        return text
+    if not phonenumbers.is_possible_number(number):
+        return text
+    return phonenumbers.format_number(number, phonenumbers.PhoneNumberFormat.INTERNATIONAL)
+
+
 def letter_source(
     text: str,
     *,
@@ -271,7 +291,7 @@ def letter_source(
     name = tex_text(full_name, narrow=True)
     sender = [
         f"\\textbf{{{name}}}" if name else "",
-        *(tex_text(line, narrow=True) for line in (city, phone, email)),
+        *(tex_text(line, narrow=True) for line in (city, phone_as_written(phone), email)),
     ]
     parts = {
         "SIZE": str(int(size)),

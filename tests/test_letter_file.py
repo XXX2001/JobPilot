@@ -105,6 +105,22 @@ def test_each_special_character_is_shown_and_none_keeps_its_meaning():
         assert not re.search(r"[\\{}$&#^_~%]", left), raw
 
 
+@pytest.mark.parametrize("stored, written", [
+    ("+306005550199", "+30 600 555 0199"),  # seen live: one run of digits in the head
+    ("+33639981234", "+33 6 39 98 12 34"),
+    ("+33 6 39 98 12 34", "+33 6 39 98 12 34"),  # grouped by its owner: kept
+    ("0639981234", "0639981234"),  # no country code: kept
+    ("+3", "+3"),
+    ("", ""),
+])
+def test_a_phone_number_stored_in_one_run_is_grouped_in_the_head(stored, written):
+    from backend.latex.letter_file import phone_as_written
+
+    assert phone_as_written(stored) == written
+    if written:
+        assert written in letter_source("Bonjour,", phone=stored)
+
+
 def test_spaces_and_marks_that_a_font_lacks_are_made_plain():
     # French typography: a no-break space before ":" and a narrow one before "?".
     assert tex_text("Objet\u00a0: essais\u202f?") == r"Objet~: essais\,?"

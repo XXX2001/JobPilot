@@ -67,6 +67,8 @@ What changed after the first live applications with Claude as the only form mode
 | The sender's place and date stand a free line under the employer in a written letter | Directly under the employer's name, the sender's city read as the employer's address |
 | The country list is pressed like every other control: brought into view at once, hit-tested, pressed at its coordinates. No wait for the page to draw a frame | On a real form the browser's own click waited for a still element and gave up after 2 s, and the list stayed open over the form. A window behind another one draws no frames |
 | A country list that the driver opened and could not use is closed again | It stood over the form for the rest of the run |
+| What autopilot accepts in the owner's name is a line of the trace (`accept`) | The trace of a real form had no line for it, and the cause of a question that came back could not be read from it |
+| A box is pressed once, by what it says and where its links lead. When the page draws it again unticked, it is the owner's | A page that put the box back was pressed again at every look |
 
 ## Measurements
 

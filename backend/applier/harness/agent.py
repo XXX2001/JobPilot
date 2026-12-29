@@ -1286,6 +1286,7 @@ class _Run:
     choosers: list = field(default_factory=list)
     clicked_toggles: set = field(default_factory=set)
     accepted_links: dict = field(default_factory=dict)  # where the links of an accepted box led
+    accepted_once: set = field(default_factory=set)  # the boxes pressed, by what they say
     chose_field: bool = False
     chooser_document: str | None = "cv"
     timeout: asyncio.Timeout | None = None
@@ -1529,6 +1530,10 @@ class _Run:
             words = action.get("node") is not None and required_terms(action, self.company)
             if not words or _identity(snap, action) in self.clicked_toggles:
                 continue
+            # One press per box: a box that comes back unticked after it is the owner's.
+            said = (action.get("role"), _name(action), *_click_labels(action), *_links(action))
+            if said in self.accepted_once:
+                continue
             key = self.question_key(snap, action)
             entry = self.questions.get(key, (None, None, None))[2]
             if entry is None or entry["settled"]:
@@ -1541,6 +1546,7 @@ class _Run:
             self.account_flow.application_started = True
             self.clicked_toggles.add(_identity(snap, action))
             self.accepted_links[_identity(snap, action)] = _links(action)
+            self.accepted_once.add(said)
             await self.note_input(snap, action)
             self.result.clicked += 1
             self.chose_field = True
@@ -1554,6 +1560,7 @@ class _Run:
                 _append_once(self.result.accepted_shown, text)
             self.remember(snap, action, _option_text(action))
             entry["settled"] = True
+            await self.note("accept", entry["question"], "accepted for the owner")
             if await self.left_page(snap, action):
                 self.result.clicked_submit = True
             await self.stop_if_sent()

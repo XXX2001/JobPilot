@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -246,6 +247,14 @@ async def checked(page):
         "all => all.map(e => e.checked)")
 
 
+def accepted_in_trace():
+    """What the trace of the newest attempt says was accepted in the owner's name."""
+    newest = max((Path(settings.jobpilot_data_dir) / "attempts").glob("*/steps.jsonl"),
+                 key=lambda path: path.stat().st_mtime)
+    steps = [json.loads(line) for line in newest.read_text().splitlines()]
+    return [(step["target"], step["result"]) for step in steps if step["kind"] == "accept"]
+
+
 async def test_the_one_yes_to_the_terms_of_who_runs_the_form_is_given_and_recorded(auto):
     page, answers = auto.tab.page, []
     await page.expose_function("recordAnswers", lambda values: answers.append(values))
@@ -260,6 +269,9 @@ async def test_the_one_yes_to_the_terms_of_who_runs_the_form_is_given_and_record
     assert application.accepted_terms == [
         f"{TERMS_WORDS} Oui (CGU: {FR_TERMS}, Politique de confidentialité: {FR_PRIVACY})"]
     assert answers == [[True, False, False]]
+    # What was accepted in the owner's name has a line of its own in the trace.
+    assert accepted_in_trace() == [
+        (TERMS_WORDS.replace("EXAMPLE", "[value]"), "accepted for the owner")]
 
 
 #: What a page made of components does after a choice: the question is drawn again, the
@@ -287,6 +299,9 @@ async def test_a_question_drawn_again_without_its_answer_is_the_owners(auto):
     html = form(NAME, asked(TERMS, "Oui")) + DRAWN_AGAIN.replace("= e.checked", "= false")
     application, request = await auto.run(html, accept_terms=True)
     assert application.status != "applied" and auto.clicks == 0, request.reason
+    # Pressed once: a box that the page unticks again is not pressed a second time.
+    assert len(accepted_in_trace()) == 1
+    await asyncio.sleep(0.6)
     assert await checked(auto.tab.page) == [False]
 
 

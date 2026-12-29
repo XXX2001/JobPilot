@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from backend import database
+from backend.llm import usage
 from backend.api.answers import PrivateValidationRoute
 from backend.api.deps import DBSession
 from backend.applier.harness.form_config import (
@@ -316,7 +317,8 @@ async def _try(provider, client):
             error = _NOT_OFFERED
         else:
             async with asyncio.timeout(45):
-                answer = await client.complete_json(text, schema, image=image, timeout=45)
+                with usage.purpose("connection test"):
+                    answer = await client.complete_json(text, schema, image=image, timeout=45)
             step = parse_step(answer, schema, targets, facts, client.model, 0)
             if (
                 step.operation != "TYPE_TEXT"

@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import logging
 
+from backend.llm import usage
 from backend.llm.base import LLMClient
 
 logger = logging.getLogger(__name__)
@@ -106,7 +107,8 @@ async def convert_to_latex(cv_text: str, template_tex: str, client: LLMClient) -
     # Bound the input so a huge CV can't blow the context window.
     cv_text = cv_text[:12_000]
     prompt = _CONVERT_PROMPT.format(template=template_tex, cv_text=cv_text)
-    raw = await client.generate_text(prompt)
+    with usage.purpose("cv import"):
+        raw = await client.generate_text(prompt)
     tex = _strip_to_document(raw)
     # Sanity: the conversion must still be the resume-class template.
     if "\\begin{document}" not in tex:

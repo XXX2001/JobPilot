@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from backend.llm import usage
 from backend.applier import (
     RESULT_AWAITING_USER,
     RESULT_CANCELLED,
@@ -1077,10 +1078,11 @@ async def _harness_apply(
                 )
                 setattr(writer, "model", "")
                 try:
-                    if chain:
-                        answer = (await writing.generate_text(prompt) or "").strip()
-                    else:
-                        answer = (await llm.generate_text(prompt) or "").strip()
+                    with usage.purpose("form text"):
+                        if chain:
+                            answer = (await writing.generate_text(prompt) or "").strip()
+                        else:
+                            answer = (await llm.generate_text(prompt) or "").strip()
                 except Exception as exc:
                     if chain:
                         logger.warning('Form writer failed: %s', type(exc).__name__)

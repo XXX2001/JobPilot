@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 import httpx
 from sqlalchemy import and_, func, or_, select
 
+from backend.llm import usage
 from backend.applier.harness.form_config import form_models, load_form_config
 from backend.config import settings
 from backend.database import AsyncSessionLocal
@@ -125,7 +126,8 @@ async def judge(model, posting: str, title: str, criteria: dict, profile: str) -
         f"Not given: {json.dumps(absent)}\nProfile: {profile}\nPosting:\n"
         + wrap_untrusted(text, "posting")
     )
-    answer = await model.complete_json(prompt, schema, timeout=JUDGE_TIMEOUT_S)
+    with usage.purpose("shortlist"):
+        answer = await model.complete_json(prompt, schema, timeout=JUDGE_TIMEOUT_S)
     if (not isinstance(answer, dict) or set(answer) != set(properties)
             or any(not isinstance(answer.get(key), str)
                    for key in ("quote", "reason", "decision", "skip_because"))

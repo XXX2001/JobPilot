@@ -414,15 +414,17 @@ _PROBE_TIMEOUT_S = 45.0
 
 
 async def _probe_generation() -> ProbeResult:
+    from backend.llm import usage
     from backend.llm.factory import make_llm_client
 
     t0 = time.monotonic()
     try:
         client = make_llm_client()
-        reply = await asyncio.wait_for(
-            client.generate_text("Reply with the single word: OK"),
-            timeout=_PROBE_TIMEOUT_S,
-        )
+        with usage.purpose("connection test"):
+            reply = await asyncio.wait_for(
+                client.generate_text("Reply with the single word: OK"),
+                timeout=_PROBE_TIMEOUT_S,
+            )
         dt = int((time.monotonic() - t0) * 1000)
         return ProbeResult(
             ok=bool(reply.strip()),

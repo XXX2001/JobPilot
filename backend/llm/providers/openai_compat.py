@@ -7,12 +7,14 @@ import base64
 import json
 import logging
 import re
+import time
 from typing import Any, Type, TypeVar
 
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 from pydantic import BaseModel
 
 from backend.config import settings
+from backend.llm import usage
 from backend.llm.base import (
     LLMCallFailed,
     LLMJSONError,
@@ -116,6 +118,14 @@ class OpenAICompatClient:
     def model(self) -> str:
         return self._model
 
+    def _record(self, began: float, response, *, error: str = "", image: bool = False) -> None:
+        used = _usage(response) if response is not None else None
+        usage.record(
+            provider="openai-compatible", model=getattr(self, "_model", ""),
+            seconds=time.monotonic() - began, ok=response is not None, error=error, image=image,
+            input_tokens=used[0] if used else None, output_tokens=used[1] if used else None,
+        )
+
     async def complete_json(
         self, text: str, schema: dict, image: bytes | None = None, timeout: float = 45
     ) -> dict:
@@ -126,6 +136,7 @@ class OpenAICompatClient:
                 "url": "data:image/png;base64," + base64.b64encode(image).decode("ascii"),
             }})
         async with one_at_a_time(("openai", str(self._client.base_url))):
+            began = time.monotonic()
             try:
                 async with asyncio.timeout(timeout):
                     response = await self._client.with_options(
@@ -139,7 +150,9 @@ class OpenAICompatClient:
                         extra_body=LOW_REASONING,
                     )
             except Exception as exc:
+                self._record(began, None, error=type(exc).__name__, image=image is not None)
                 raise _form_error(exc, timeout) from None
+            self._record(began, response, image=image is not None)
         self.last_usage = _usage(response)
         choice = response.choices[0] if response.choices else None
         if choice is None or choice.message is None:
@@ -197,11 +210,14 @@ class OpenAICompatClient:
             # Ollama) to skip the chain-of-thought. Ignored by servers that
             # don't recognise the flag.
             kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
+        began = time.monotonic()
         try:
             resp = await self._client.chat.completions.create(**kwargs)
+            self._record(began, resp)
             self.last_usage = _usage(resp)
             return resp.choices[0].message.content or ""
         except Exception as e:  # noqa: BLE001
+            self._record(began, None, error=type(e).__name__)
             raise _wrap_error(
                 e, base_url=getattr(self, "_base_url", None), kind="generation"
             ) from e

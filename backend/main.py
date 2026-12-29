@@ -420,6 +420,7 @@ try:
     import backend.api.handover as handover
     import backend.api.prepare as prepare
     import backend.api.today as today  # type: ignore
+    import backend.api.usage as usage_api
     import backend.api.ws as ws  # type: ignore
 
     app.include_router(jobs.router)
@@ -430,6 +431,7 @@ try:
     app.include_router(form_model.router)
     app.include_router(prepare.router)
     app.include_router(autopilot.router)
+    app.include_router(usage_api.router)
     app.include_router(handover.router)
     app.include_router(handover.phone)
     # Export router first so /export is not shadowed by /{id} on applications router

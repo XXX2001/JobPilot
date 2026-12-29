@@ -6,6 +6,7 @@ import time
 import unicodedata
 from dataclasses import asdict, dataclass, replace
 
+from backend.llm import usage
 from backend.llm.base import LLMCallFailed, LLMJSONError, LLMRateLimitError
 
 from .decide import _PAGE_KINDS, PAGE_TEXT_CHARS, _action_space
@@ -908,9 +909,10 @@ class ModelChain:
             self._calls += 1
             started = time.perf_counter()
             try:
-                answer = await self._models[self._index].complete_json(
-                    prompt, schema, image=image, timeout=45
-                )
+                with usage.purpose("form step"):
+                    answer = await self._models[self._index].complete_json(
+                        prompt, schema, image=image, timeout=45
+                    )
             except (LLMCallFailed, LLMRateLimitError, TimeoutError, OSError) as exc:
                 reason = str(exc) or (
                     "timed out" if isinstance(exc, TimeoutError) else type(exc).__name__

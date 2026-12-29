@@ -479,6 +479,7 @@ def test_optional_offers_stay_empty_and_other_boxes_go_to_the_owner():
     assert u.optional_offer(box("I accept the privacy policy", required=False)) is None
     ticked = box("Subscribe to the newsletter", required=False, checked="true")
     assert u.optional_offer(ticked) is None
+    assert u.ticked_offer(ticked) and u.ticked_offer({**ticked, "required": True}) is None
     # A question with one "yes" is settled only as a required notice.
     assert u.optional_offer(yes("Subscribe to the newsletter?", "Yes", required=False)) is None
 

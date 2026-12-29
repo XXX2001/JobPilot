@@ -30,7 +30,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/api/correspondence.py` | 162 | Routes for the mail linked to applications. |
 | `backend/api/deps.py` | 21 | Shared dependencies of the routes. |
 | `backend/api/documents.py` | 418 | Routes for tailored CVs, letters and CV templates. |
-| `backend/api/form_model.py` | 356 | Routes for choosing and testing the form model. |
+| `backend/api/form_model.py` | 357 | Routes for choosing and testing the form model. |
 | `backend/api/gmail.py` | 96 | Routes for the Gmail connection state and manual sync. |
 | `backend/api/gmail_auth.py` | 153 | Routes for connecting and disconnecting a Gmail account. |
 | `backend/api/handover.py` | 203 | The phone page: its setting, the link of a waiting tab, the page and its socket. |
@@ -64,7 +64,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/manual_apply.py` | 87 | Manual apply strategy — just open the URL in the user's browser. |
 | `backend/applier/prepare.py` | 1051 | The prepare queue: which form may be filled next, and what becomes of each filled tab. |
 | `backend/applier/recorder.py` | 294 | ApplicationRecorder — extracted from engine._record_application. |
-| `backend/applier/site_policy.py` | 125 | Which sites may be opened and receive the owner's application details. |
+| `backend/applier/site_policy.py` | 134 | Which sites may be opened and receive the owner's application details. |
 | `backend/applier/state.py` | 246 | Apply-flow finite state machine. |
 | `backend/applier/tailor.py` | 248 | Which CV goes with a form of the prepare queue: one adapted to the job, or the base CV. |
 | `backend/applier/verification.py` | 232 | Destination evidence for a submission (W06 / F02). |
@@ -76,7 +76,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/__init__.py` | 1 | Code-owned browser observations and actions for the OpenJev harness. |
 | `backend/applier/harness/account_flow.py` | 1174 | Code-owned account preparation; no secret enters the decision model. |
 | `backend/applier/harness/accounts.py` | 204 | Encrypted job-site credentials and the password-free account registry. |
-| `backend/applier/harness/agent.py` | 3722 | Observe, choose, and execute bounded application steps up to owner review. |
+| `backend/applier/harness/agent.py` | 3727 | Observe, choose, and execute bounded application steps up to owner review. |
 | `backend/applier/harness/decide.py` | 305 | System One requests and validated, code-owned browser decisions. |
 | `backend/applier/harness/execute.py` | 457 | Execute only observed DOM targets through async Playwright. |
 | `backend/applier/harness/form_config.py` | 117 | Load the owner's confirmed form model selection for each use. |
@@ -85,12 +85,12 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/marks.py` | 110 | Add shared control numbers without hiding the controls themselves. |
 | `backend/applier/harness/pace.py` | 121 | A person's pace for typing, the mouse, scrolling and reading. |
 | `backend/applier/harness/questions.py` | 45 | Instructions for the dynamic operation/element policy and the text helper. |
-| `backend/applier/harness/runner.py` | 1407 | Run the browser harness before the existing application tiers, with owner review. |
+| `backend/applier/harness/runner.py` | 1397 | Run the browser harness before the existing application tiers, with owner review. |
 | `backend/applier/harness/send_guard.py` | 520 | Visible step evidence and progress during an owner's advance click. |
 | `backend/applier/harness/site_entry.py` | 123 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
 | `backend/applier/harness/snapshot.py` | 330 | Frame-aware DOM snapshots and semantic freshness checks. |
 | `backend/applier/harness/trace.py` | 92 | One line for each step of a form, so that a run can be read afterwards. |
-| `backend/applier/harness/unattended.py` | 1208 | What autopilot may accept, leave out and send without the owner. |
+| `backend/applier/harness/unattended.py` | 1643 | What autopilot may accept, leave out and send without the owner. |
 | `backend/applier/harness/writing.py` | 137 | The prompt for a text that JobPilot writes into a form: a letter or an open answer. |
 
 ## backend/browser

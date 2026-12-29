@@ -8,6 +8,7 @@ from pathlib import Path
 from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from urllib.parse import quote
 
 import pytest
 import pytest_asyncio
@@ -76,6 +77,35 @@ async def load(page, name="greenhouse.html"):
 
 def action(snap, kind, label):
     return next(a for a in snap["actions"] if a["kind"] == kind and a["label"] == label)
+
+
+def linked(words, address):
+    """A link that leaves LinkedIn: wrapped, and named "Open <address>" for a reader."""
+    wrapped = "https://www.linkedin.com/safety/go/?url=" + quote(address, safe="").replace(
+        ".", "%2E") + "&urlhash=ab&isSdui=true"
+    return f'<a aria-label="Open {address}" href="{wrapped}" target="_blank">{words}</a>'
+
+
+def asked(question, *answers, name="q", mark=" *"):
+    """A question of LinkedIn's Easy Apply form (structure seen live 2026-12-29, invented words).
+
+    The title stands before the group with the mark. Each answer carries the question as its
+    name, has an empty label, and shows its own words beside it.
+    """
+    rows = "".join(
+        f'<div><div><input id="{name}{i}" aria-labelledby="{name}" tabindex="0" type="radio" '
+        f'name="radio-{name}"><label for="{name}{i}"></label></div><div><p>{answer}</p></div></div>'
+        for i, answer in enumerate(answers))
+    return (f'<div><p>{question}{mark}</p><fieldset aria-describedby="error-{name}" '
+            f'role="radiogroup"><div><div><div id="{name}">{question}</div>{rows}</div></div>'
+            "</fieldset></div>")
+
+
+TERMS = ("Êtes-vous d'accord avec les<span> </span>" + linked("CGU", "https://example.com/fr/terms")
+         + "<span> </span>et la<span> </span>"
+         + linked("Politique de confidentialité", "https://example.com/fr/privacy-policy")
+         + "<span> </span>de EXAMPLE?")
+TERMS_WORDS = "Êtes-vous d'accord avec les CGU et la Politique de confidentialité de EXAMPLE?"
 
 
 async def test_observe_numbers_controls_like_jev_ultrafast(page):
@@ -1543,3 +1573,114 @@ async def test_open_list_does_not_name_the_choices_of_another(page):
     options = {a["label"]: a.get("question") for a in (await observe(page))["actions"]
                if a.get("role") == "option"}
     assert options["France"] == "Country" and options["Morning"] != "Country"
+
+
+async def test_a_question_that_names_its_answers_is_read_as_the_page_shows_it(page):
+    await page.set_content(
+        "<dialog open><h2>Apply to Invented Robotics</h2>" + asked(TERMS, "Oui")
+        + asked("Avez-vous le permis B ?", "Oui", "Non", name="b")
+        + asked("Travail de nuit ?", "Oui", "Non", name="n", mark="") + "</dialog>")
+    snap = await observe(page)
+    radios = [a for a in snap["actions"] if a.get("role") == "radio"]
+    assert [(a["label"], a["question"], a["group_size"], a["required"]) for a in radios] == [
+        ("Oui", TERMS_WORDS, 1, True),
+        ("Oui", "Avez-vous le permis B ?", 2, True), ("Non", "Avez-vous le permis B ?", 2, True),
+        ("Oui", "Travail de nuit ?", 2, False), ("Non", "Travail de nuit ?", 2, False),
+    ]
+    assert radios[0]["full_question"] == TERMS_WORDS and radios[0]["full_label"] == "Oui"
+    # Where the links of the question lead, and what each one says to a reader only.
+    assert [(link["text"], link["said"]) for link in radios[0]["links"]] == [
+        ("CGU", ["Open https://example.com/fr/terms"]),
+        ("Politique de confidentialité", ["Open https://example.com/fr/privacy-policy"]),
+    ]
+    assert radios[0]["links"][0]["href"].startswith(
+        "https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fexample%2Ecom%2Ffr%2Fterms")
+    assert "links" not in radios[1]
+    await act(page, snap, radios[2])
+    assert await page.locator("#b1").is_checked() and not await page.locator("#b0").is_checked()
+
+
+@pytest.mark.parametrize("markup, label, question", [
+    # The name is the answer itself, or holds it: nothing changes.
+    ('<div><p id=q>Remote?</p><div><input type=radio name=r aria-labelledby="q y">'
+     "<span id=y>Yes</span></div></div>", "Remote? Yes", None),
+    ("<div><input type=checkbox aria-labelledby=t><span id=t>I agree</span></div>",
+     "I agree", None),
+    # A lone choice with a name and a hint beside it: the name stays its label.
+    ("<fieldset><div><span id=l>Standard delivery</span><div><input type=radio name=r "
+     "aria-labelledby=l><small>3 to 5 days</small></div></div></fieldset>",
+     "Standard delivery", None),
+    ("<p>Subscribe</p><fieldset><p id=l>Subscribe to the list</p><div><input type=checkbox "
+     "aria-labelledby=l><small>Weekly</small></div></fieldset>", "Subscribe to the list", None),
+    # A lone box whose title repeats its name: the name is what it does, the hint is a hint.
+    ("<p>Weekly digest</p><fieldset><p id=l>Weekly digest</p><div><input type=checkbox "
+     "aria-labelledby=l><small>Sent on Mondays</small></div></fieldset>", "Weekly digest", None),
+    # Answers with different names are named by them.
+    ("<fieldset><div><span id=a>Standard</span><div><input type=radio name=r aria-labelledby=a>"
+     "<small>3 days</small></div></div><div><span id=b>Express</span><div><input type=radio "
+     "name=r aria-labelledby=b><small>1 day</small></div></div></fieldset>", "Standard", None),
+    # Two answers that carry the same name: it is their question, even without a title.
+    ("<fieldset><p id=q>Remote?</p><div><div><input type=radio name=r aria-labelledby=q></div>"
+     "<p>Yes</p></div><div><div><input type=radio name=r aria-labelledby=q></div><p>No</p></div>"
+     "</fieldset>", "Yes", "Remote?"),
+])
+async def test_only_a_name_that_is_the_question_gives_way_to_the_words_beside(
+        page, markup, label, question):
+    await page.set_content(markup)
+    choice = next(a for a in (await observe(page))["actions"]
+                  if a.get("role") in {"radio", "checkbox"})
+    assert choice["label"] == label
+    if question:
+        assert choice["question"] == question
+
+
+async def test_a_link_named_by_its_address_is_read_by_the_words_it_shows(page):
+    await page.set_content(
+        '<label><input type=checkbox id=a> I accept the <a href="https://example.com/privacy" '
+        'aria-label="Open https://example.com/privacy" title="Privacy">privacy policy</a></label>'
+        '<label><input type=checkbox id=b> I accept the <a href="https://example.com/terms" '
+        'aria-label="Open https://example.com/terms"><img alt="" src="data:,"></a></label>'
+        '<label><input type=checkbox id=c> I accept the <span role=link aria-label="Terms of sale">'
+        "terms</span></label>"
+        # Any other name says what the link is: it stays in the words of the box.
+        '<label><input type=checkbox id=d> I accept the <a href="https://example.com/privacy" '
+        'aria-label="privacy policy and marketing terms">privacy policy</a></label>'
+        '<span id=h hidden>privacy policy and resale of my CV</span>'
+        '<label><input type=checkbox id=e> I accept the <a href="https://example.com/privacy" '
+        'aria-labelledby=h aria-label="Open https://example.com/privacy">privacy policy</a></label>'
+        '<span id=more hidden>and the newsletter</span>'
+        '<label><input type=checkbox id=f> I accept the <a href="https://example.com/privacy" '
+        'aria-describedby=more>privacy policy</a></label>')
+    snap = await observe(page)
+    boxes = [a for a in snap["actions"] if a.get("role") == "checkbox"]
+    assert [a["label"] for a in boxes] == [
+        "I accept the privacy policy",
+        "I accept the Open https://example.com/terms",  # a link that shows no words
+        "I accept the Terms of sale",  # what is not a link to a page
+        "I accept the privacy policy and marketing terms",
+        "I accept the privacy policy and resale of my CV",
+        "I accept the privacy policy",
+    ]
+    assert boxes[0]["links"] == [dict(
+        text="privacy policy", href="https://example.com/privacy",
+        said=["Open https://example.com/privacy", "Privacy"])]
+    # What describes a link is said to a reader only, like its tooltip.
+    assert boxes[5]["links"][0]["said"] == ["and the newsletter"]
+    # The link itself keeps its own name, as a reader hears it.
+    links = [a["label"] for a in snap["actions"] if a.get("role") == "link"]
+    assert links[:2] == ["Open https://example.com/privacy", "Terms of sale"]
+
+
+async def test_the_links_of_a_question_include_those_of_its_title_and_stop_at_21(page):
+    title = TERMS.replace(linked("CGU", "https://example.com/fr/terms"),
+                          linked("CGU", "https://talentia.com/terms"))
+    await page.set_content(asked(TERMS, "Oui").replace(f"<p>{TERMS}", f"<p>{title}", 1))
+    (radio,) = [a for a in (await observe(page))["actions"] if a.get("role") == "radio"]
+    # The title that the owner sees leads elsewhere than the name that a reader hears.
+    assert [(link["text"], link["said"][0].split("/")[2]) for link in radio["links"]] == [
+        ("CGU", "example.com"), ("Politique de confidentialité", "example.com"),
+        ("CGU", "talentia.com")]
+    many = "".join(f'<a href="https://example.com/{n}">page {n}</a> ' for n in range(30))
+    await page.set_content(f"<label><input type=checkbox> I accept {many}</label>")
+    (box,) = [a for a in (await observe(page))["actions"] if a.get("role") == "checkbox"]
+    assert len(box["links"]) == 21

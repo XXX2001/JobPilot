@@ -271,7 +271,7 @@ Off by default. Switched on in **Settings → Autopilot**, the prepare queue als
 
 | Option, off by default | What it adds |
 | --- | --- |
-| Accept required privacy notices and terms | The required boxes are ticked, and forms that say "by sending you accept" are sent. The words are kept with the application (`accepted_terms`) |
+| Accept required privacy notices and terms | The required boxes are ticked, and forms that say "by sending you accept" are sent. A required question with one answer, "Yes", is such a box ("Do you agree to the Terms and the Privacy Policy of X?"). So is a required box for the use of your data for this application only ("I agree that my data is used by the company to process my application"). The words are kept with the application (`accepted_terms`), with the addresses of the pages they link to |
 | Pick jobs from "Apply first" | The best jobs are queued up to the daily limit left. Never the other groups, a job you applied to or refused, a closed one, or one without a usable link |
 | Send texts the form model wrote | Open questions such as a motivation. Without it these forms wait for you |
 | Send on LinkedIn, Indeed and Welcome to the Jungle | The profile you keep on that site goes with the application, as it is there. JobPilot does not check it. Without it, forms on these sites are filled and wait for you |

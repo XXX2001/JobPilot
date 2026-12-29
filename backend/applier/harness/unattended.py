@@ -10,13 +10,18 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.async_api import Error as PlaywrightError
+from tld import get_fld
+
+from backend.applier.site_policy import unwrap_linkedin_redirect
 
 from .account_flow import OPT_IN_WORDS
 from .form_model import (
     _AGREES,
     _LEGAL,
+    _YES_NO,
     Fact,
     _normal,
     _owner_control,
@@ -41,10 +46,63 @@ _NOTICE = re.compile(
     r"\bdatenschutz\w*\b|\bnutzungsbedingungen\b|\bagb\b|\bgeschaftsbedingungen\b|"
     r"\bpersonenbezogene\w*\s+daten\b"
 )
+# The same notice in the words of a small form: "I agree that my data is used by the company
+# to process my application". The whole sentence must be this one: the applicant's own data,
+# used or processed, by nobody or by the employer, for this one application, and then the end.
+# No word of it is free elsewhere, so nothing can be joined to it: another purpose, another
+# party, a duration.
+_DATA_EN = r"my (?:personal )?data"
+_DATA_FR = r"mes donnees(?: personnelles| a caractere personnel)?"
+_DATA_DE = r"(?:meine|meiner) (?:personenbezogenen? )?daten"
+_FOR_EN = (
+    r"(?:to process|in order to process|for|for the processing of|for the purposes? of|"
+    r"for the purposes? of processing|in the context of) (?:my|this|the) (?:job )?application"
+)
+_FOR_FR = (
+    r"(?:pour traiter|afin de traiter|pour le traitement de|dans le cadre de|aux fins de|"
+    r"aux fins du traitement de|pour) (?:ma|cette|la) candidature"
+)
+_FOR_DE = (
+    r"(?:zur bearbeitung|fur die bearbeitung|zum zwecke? der bearbeitung|fur|im rahmen) "
+    r"(?:meiner|dieser|der|meine|diese|die) bewerbung"
+)
+
+
+def _for_application(company: str) -> re.Pattern:
+    name = rf"|{re.escape(company)}" if company else ""
+    en = rf"(?:the company|the employer{name})"
+    fr = rf"(?:l'entreprise|la societe|l'employeur{name})"
+    de = rf"(?:das unternehmen|den arbeitgeber{name})"
+    forms = (
+        # English
+        rf"i (?:hereby )?(?:agree|accept|consent|acknowledge|understand)(?: that| to)? "
+        rf"(?:{_DATA_EN} (?:is|are|will be|may be|can be|being) (?:used|processed)(?: by {en})?"
+        rf"|{en} (?:uses|processes|will use|will process|may use|may process) {_DATA_EN}"
+        rf"|the (?:use|processing) of {_DATA_EN}(?: by {en})?) {_FOR_EN}",
+        # French
+        rf"(?:j'accepte|j'autorise|je consens a ce) que "
+        rf"(?:{_DATA_FR} soient (?:utilisees|traitees)(?: par {fr})?"
+        rf"|{fr} (?:utilise|traite) {_DATA_FR}) {_FOR_FR}",
+        rf"(?:(?:j'accepte|j'autorise) (?:l'utilisation|le traitement)"
+        rf"|je consens (?:a l'utilisation|au traitement)) de {_DATA_FR}"
+        rf"(?: par {fr})? {_FOR_FR}",
+        rf"j'autorise {fr} a (?:utiliser|traiter) {_DATA_FR} {_FOR_FR}",
+        # German
+        rf"(?:ich bin (?:damit )?einverstanden|ich stimme zu|ich willige ein),? dass {_DATA_DE}"
+        rf"(?: (?:durch {de}|vom unternehmen|vom arbeitgeber))? {_FOR_DE} "
+        rf"(?:verwendet|verarbeitet|genutzt) werden",
+        rf"ich bin mit der (?:verarbeitung|verwendung|nutzung) {_DATA_DE}"
+        rf"(?: durch {de})? {_FOR_DE} einverstanden",
+        rf"ich stimme der (?:verarbeitung|verwendung|nutzung) {_DATA_DE}"
+        rf"(?: durch {de})? {_FOR_DE} zu",
+    )
+    return re.compile(rf"\W*(?:{'|'.join(forms)})\W*")
+
+
 _ACCEPTS = re.compile(
     r"\b(?:agree|accept|acknowledge|consent|understand|understood|read|reviewed|"
     r"accepte|accepter|acceptez|consens|consentez|reconnais|reconnaissez|lu|connaissance|autorise|"
-    r"akzeptiere|akzeptieren|stimme|gelesen|kenntnis|einverstanden|willige)\b"
+    r"akzeptiere|akzeptieren|stimme|stimmen|gelesen|kenntnis|einverstanden|willige)\b"
 )
 # "I confirm the personal data in this application" is a declaration: the notice must be about
 # what is done with the data.
@@ -100,13 +158,64 @@ _JOB_APPLICANT = re.compile(r"\bjob (?=(?:applicants?|candidates?|applications?)
 _MORE_ASKED = re.compile(
     r"certif|attest|honou?r|honneur|declar|erklare|versicher|signature|unterschr|\bsign\b"
 )
+# The same acceptance as a question. Its words are free only in these forms: "accord de
+# confidentialité" is a contract, and "do you" or "sind Sie" before anything else asks a fact.
+_ASKS = (
+    (re.compile(r"\betes[- ]vous d'accord avec\b"), "vous acceptez"),
+    (re.compile(r"\bdo you (?=(?:agree|accept|consent)\b)"), "you "),
+    (re.compile(r"\bsind sie (?=.*\beinverstanden\b)"), "sie "),
+)
 
 
-def notice_only(text: str, company: str = "") -> bool:
-    """Whether a text does nothing but accept a privacy notice or terms."""
-    text = _normal(text)
-    if name := _normal(company).strip():
+# What a notice is called, right before "of NAME" and right after "NAME" or "NAME's".
+_NOUN_BEFORE = (
+    r"(?:terms(?:\s+and\s+conditions)?(?:\s+of\s+(?:use|service))?|conditions(?:\s+of\s+use)?|"
+    r"polic(?:y|ies)|notices?|statement|cgu|conditions\s+g[ée]n[ée]rales(?:\s+d['’]utilisation)?|"
+    r"conditions\s+d['’]utilisation|confidentialit[ée]|protection\s+des\s+donn[ée]es|"
+    r"mentions\s+l[ée]gales|charte|agb|nutzungsbedingungen|gesch[äa]ftsbedingungen|"
+    r"datenschutz\w*)"
+)
+_NOUN_AFTER = (
+    r"(?:terms|conditions|(?:privacy|data\s+protection)\s+(?:policy|notice|statement)|cgu|agb|"
+    r"nutzungsbedingungen|datenschutz\w*)\b"
+)
+
+
+def _named(text: str, names) -> str:
+    """The text without the *names*, where each says whose notice it is.
+
+    "the Terms of NAME", "les CGU de NAME", "d'NAME", "die AGB von NAME", "NAME's Terms" and
+    "the NAME Terms", with a capital letter. Anywhere else the word may be what is asked, or
+    who else receives the data: "the Sale of my data", "data used by NAME", "the purposes of
+    NAME", "NAME's services".
+    """
+    for name in names:
+        word = re.escape(name)
+        text = re.sub(
+            rf"(?<![\w.@/-])(?:({_NOUN_BEFORE}\s+(?:(?:of|de|du|von)\s+|d['’]))({word})"
+            rf"(?![\w@/-]|\.\w)(?=(?:\s+(\S))?)|({word})(?:['’]s)?(?=[\s-]+{_NOUN_AFTER}))",
+            # "Example Hiring" after "of" is another name, or another matter.
+            lambda found: (found.group(1) or "") + " "
+            if (found.group(2) or found.group(4))[0].isupper()
+            and not (found.group(3) or "").isupper() else found.group(),
+            text, flags=re.IGNORECASE)
+    return text
+
+
+def notice_only(text: str, company: str = "", names=()) -> bool:
+    """Whether a text does nothing but accept a privacy notice or terms.
+
+    *names*: who runs the pages that the text links to. The notice or terms are theirs, so their
+    name may stand in it like the employer's.
+    """
+    text = _normal(_named(text, names))
+    name = _normal(company).strip()
+    if _for_application(name).fullmatch(text):
+        return owner_only(text) != "sensitive"
+    if name:
         text = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", " ", text)
+    for form, plain in _ASKS:
+        text = form.sub(plain, text)
     text = _PHRASES.sub("privacy", _JOB_APPLICANT.sub("", text))
     words = re.findall(r"\w+", text)
     return bool(
@@ -117,20 +226,184 @@ def notice_only(text: str, company: str = "") -> bool:
     )
 
 
+# A heading names a matter. With one of these words it would carry on into the box under it.
+_CARRIES_ON = frozenset("et and und ou or oder pour for fur par by durch avec with mit".split())
+
+
+def _plain_heading(text: str) -> bool:
+    """A heading over a box that says nothing of its own: "Data protection"."""
+    words = re.findall(r"\w+", _normal(text))
+    return bool(words) and all(word in _WORDS and word not in _CARRIES_ON for word in words)
+
+
 def _words(action: dict) -> str:
     label = action.get("full_label") or action.get("label", "")
     question = _question(action)
     return " ".join(part for part in (question, label) if part).strip()
 
 
-def _box(action: dict) -> bool:
+def _box(action: dict, roles=frozenset({"checkbox", "switch"})) -> bool:
     """A box of its own, not yet ticked, that does nothing else."""
     return (
-        action.get("kind") == "click" and action.get("role") in {"checkbox", "switch"}
+        action.get("kind") == "click" and action.get("role") in roles
         and action.get("checked") == "false" and not action.get("submits")
         and (action.get("group_size") == 1 or statement(action)) and not ticks_all(action)
         and _owner_control(action) == "consent"
     )
+
+
+# The one answer of a question that asks for an acceptance: a plain yes in the three languages
+# of the forms, or the acceptance in the first person. "OK", "Accept all" and "I confirm" are
+# not in it: they are said of cookies, of several boxes and of facts.
+_AFFIRMS = re.compile(r"\W*(?:oui|yes|ja|j'accepte|i agree|ich stimme zu)\W*")
+
+
+def _only_yes(action: dict) -> bool:
+    """A question with one answer, a plain yes: a box whose words are the question."""
+    label = action.get("full_label") or action.get("label", "")
+    return (
+        _box(action, frozenset({"radio", "checkbox", "switch"}))
+        and action.get("group_size") == 1 and bool(_question(action))
+        and bool(_AFFIRMS.fullmatch(_normal(label)))
+    )
+
+
+# ── The pages that the words of a box link to ─────────────────────────────────
+
+_ADDRESS = re.compile(r"\bhttps?://[^\s<>\"']+")
+
+
+def _target(href: str) -> str:
+    """Where a link leads, without what follows the path. LinkedIn wraps the links that leave it."""
+    try:
+        url = urlsplit(href)
+        host = (url.hostname or "").lower()
+        if (host == "linkedin.com" or host.endswith(".linkedin.com")) and re.fullmatch(
+                r"/(?:safety/go|redir/redirect)/?", url.path):
+            if len(parse_qs(url.query).get("url") or ()) != 1:
+                return ""  # Nobody can say which of two targets the wrapper follows.
+            url = urlsplit(unwrap_linkedin_redirect(href) or href)
+        if url.scheme not in {"http", "https"} or not url.hostname:
+            return ""
+        # A parameter of the path (";jsessionid=…") belongs to the visit, like the query.
+        return f"{url.scheme}://{url.hostname.lower()}{url.path.split(';', 1)[0]}"[:200]
+    except ValueError:
+        return ""
+
+
+def _site(address: str) -> str:
+    return get_fld(address, fail_silently=True) or ""
+
+
+_MAX_LINKS = 20  # the page reader lists one more, so that a longer list is seen
+
+
+def _links(action: dict) -> list[tuple[str, str]]:
+    """(the words of a link, where it leads) for each link in the words of a box."""
+    return list(dict.fromkeys(
+        (" ".join(link.get("text", "").split()), _target(link.get("href", "")))
+        for link in action.get("links") or ()
+    ))
+
+
+# Beside "terms", these say what the terms are about, or deny: they are not who wrote them.
+_NOT_A_NAME = frozenset(
+    """
+    employment work working job hire hiring engagement contract sale sales business trade
+    payment reference appointment placement internship arbitration assignment exclusivity
+    representation offer probation salary bonus referral special additional commercial loan
+    freelance overtime noncompete future other all any group clients not never without
+    emploi embauche travail contrat vente paiement stage mission pas sans
+    arbeit vertrag verkauf anstellung zahlung probezeit zusatz praktikum kunden konzern nicht
+    kein keine ohne
+    """.split()
+)
+
+
+def linked_names(action: dict) -> tuple[str, ...]:
+    """Who runs the pages that the words of a box link to: "example" for app.example.com.
+
+    The address says it, not the page: a name that no link leads to stays a word like any other.
+    A name that a word list of this module knows is a word, not a name: "partners", "sale".
+    """
+    if len(action.get("links") or ()) > _MAX_LINKS:
+        return ()
+    names = (_site(target).split(".", 1)[0] for _, target in _links(action))
+    return tuple(dict.fromkeys(
+        name for name in names
+        if name and name not in _WORDS and name not in _NOT_A_NAME and name not in _YES_NO
+        and not (OPT_IN_WORDS.search(name) or _MORE_ASKED.search(name)
+                 or _MORE_BESIDE.search(name) or owner_only(name) or _says_more(name))
+    ))
+
+
+# What the name of a link for a reader, or its tooltip, may say besides the words of the notice.
+_OPENS = frozenset(
+    """
+    open opens opening link external view see pdf new window tab
+    ouvrir ouvre ouverture s lien externe voir consulter lire nouvelle nouvel fenetre onglet
+    offnen offnet geoffnet wird sich externer ansehen neuen neuem neues einem fenster
+    """.split()
+)
+
+
+def _link_says_more(link: dict, company: str = "", names=()) -> bool:
+    """Whether a link tells a reader more than the words it shows and its own address.
+
+    Its name for a reader, its tooltip and its description stand in no label. Each may hold
+    the address of the page it leads to, the words the link shows, the words of a notice and
+    what is said of a link that opens ("Open https://…", "opens in a new window").
+    """
+    shown = set(re.findall(r"\w+", _normal(link.get("text", ""))))
+    site = _site(_target(link.get("href", "")))
+    for said in link.get("said") or ():
+        if any(not site or _site(address) != site for address in _ADDRESS.findall(said)):
+            return True  # It names another place than the one it leads to.
+        text = _normal(_named(_ADDRESS.sub(" ", said), names))
+        if name := _normal(company).strip():
+            text = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", " ", text)
+        if not all(word in shown or word in _WORDS or word in _OPENS or _COMPOUND.fullmatch(word)
+                   for word in re.findall(r"\w+", text)):
+            return True
+    return False
+
+
+def _two_places(action: dict) -> bool:
+    """Whether the same words of a link lead to two sites: one is shown, the other is read."""
+    sites: dict[str, set[str]] = {}
+    for text, target in _links(action):
+        if text:
+            sites.setdefault(text, set()).add(_site(target))
+    return any(len(found) > 1 for found in sites.values())
+
+
+def _unshown(action: dict) -> bool:
+    """Whether a link shows words that the words of the box do not hold."""
+    def bare(text):
+        return re.sub(r"\s+", "", _normal(text))
+
+    words = bare(_words(action))
+    return any(bare(text) not in words for text, _ in _links(action))
+
+
+def kept_words(action: dict, words: str) -> str:
+    """The words of an accepted box with the pages they link to, as the application keeps them."""
+    links = [f"{text}: {target}" if text else target for text, target in _links(action) if target]
+    return f"{words} ({', '.join(dict.fromkeys(links))})" if links else words
+
+
+def page_texts(action: dict) -> list[str]:
+    """The texts of a box as they stand on the page: its words, its question alone, and its
+    statement alone when it stands under a heading.
+
+    For the one answer of a question, the pair "question, new line, answer" instead: a page
+    may show "I agree" on a line of its own under the question, and "I agree" anywhere else
+    is another agreement.
+    """
+    label = action.get("full_label") or action.get("label", "")
+    question = _question(action)
+    alone = f"{question}\n{label}" if _only_yes(action) else label if question else ""
+    return [text for text in dict.fromkeys((_words(action), question, alone)) if text.strip()]
 
 
 # Beside a box, these say that it asks for more than a notice.
@@ -140,38 +413,169 @@ _MORE_BESIDE = re.compile(
     r"weitergabe|weitergegeben|partnern?|dritten?|ubermittl\w*|ebenfalls|auch|kontaktier\w*)\b"
 )
 # The visible labels, the text of the smallest box around, and what comes right after it.
-_BESIDE = """node => {
+# For the one "yes" of a question (*yes*), the box is its group. Its words are then also those
+# of the title before the group, of what names and describes the answer, their tooltips and
+# what a style sheet draws there; and the next control after the group may be another answer.
+_BESIDE = """([node, yes]) => {
     const e = window.__jobpilotHarness.nodes.get(node), field = 'input,select,textarea,button';
+    const control = field + ',[role=button],[role=radio],[role=checkbox],[role=switch],' +
+        '[role=option],[role=listbox],[role=combobox],[contenteditable]';
+    const root = e.getRootNode(), byId = id => id && root.getElementById ?
+        root.getElementById(id) : null;
+    const refs = (n, attr) => (n.getAttribute(attr) || '').split(/\\s+/).map(byId).filter(Boolean);
     const holds = n => n.nodeType === 1 && (n.matches(field) || n.querySelector(field));
     const labels = [...(e.labels || [])].map(l => l.innerText);
-    let box = e.closest('label') || e;
-    while (box.parentElement && box.parentElement !== document.body &&
+    const group = yes ? e.closest('fieldset,[role=group],[role=radiogroup]') : null;
+    let box = group || e.closest('label') || e;
+    while (!group && box.parentElement && box.parentElement !== document.body &&
            [...box.parentElement.querySelectorAll(field)].every(f => f === e || e.contains(f)))
         box = box.parentElement;
+    // What comes right after: up to the next field, and for a group also after each box
+    // around it that holds no other field.
     const after = [];
-    for (let n = box.nextSibling; n && !holds(n); n = n.nextSibling)
-        after.push(n.nodeType === 3 ? n.data : n.innerText || '');
+    for (let level = box; ; level = level.parentElement) {
+        for (let n = level.nextSibling; n && !holds(n); n = n.nextSibling)
+            after.push(n.nodeType === 3 ? n.data : n.innerText || '');
+        const up = level.parentElement;
+        if (!group || !up || up === document.body ||
+            ![...up.querySelectorAll(field)].every(f => box.contains(f))) break;
+    }
     const titles = [e, ...(e.labels || [])].map(l => l.title || '');
-    return {labels: [...labels, ...titles, box.innerText || ''], after: after.join(' ')};
+    const shown = [...labels, ...titles, box.innerText || ''];
+    if (!yes) return {labels: shown, after: after.join(' ')};
+    const named = refs(e, 'aria-labelledby');
+    let title = group && group.previousSibling;
+    while (title && (title.nodeType === 8 || title.nodeType === 3 && !title.data.trim()))
+        title = title.previousSibling;
+    const heading = title && title.nodeType === 1 && !holds(title) ? title : null;
+    const before = heading ? heading.innerText || '' :
+        title && title.nodeType === 3 ? title.data : '';
+    const parts = [box, ...named, ...(e.labels || []), ...(heading ? [heading] : [])]
+        .flatMap(n => [n, ...n.querySelectorAll('*')]);
+    const drawn = parts.flatMap(n => ['::before', '::after'].map(
+        side => getComputedStyle(n, side).content))
+        .filter(text => !['none', 'normal'].includes(text) && /\\p{L}{2}/u.test(text));
+    // A link is judged with its address: see the links of the action.
+    const tips = parts.filter(n => !n.matches('a[href]')).map(n => n.title || '');
+    const described = refs(e, 'aria-describedby').map(n => n.textContent);
+    const others = [...(group || box.parentElement || box).querySelectorAll(
+        group ? control : 'input[type=radio],input[type=checkbox],[role=radio],[role=checkbox],' +
+        '[role=switch]')].filter(c => c !== e && c.type !== 'hidden').length;
+    const following = [...root.querySelectorAll(control)].find(c => c.type !== 'hidden' &&
+        !box.contains(c) && (box.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING));
+    let next = null;
+    if (following) {
+        const range = document.createRange();
+        range.setStartAfter(box); range.setEndBefore(following);
+        const said = n => [n.getAttribute('aria-label') || '', n.title || '', n.alt || '',
+            ...refs(n, 'aria-labelledby').map(r => r.textContent)];
+        let own = following.tagName === 'SELECT' ? [...following.options].map(o => o.label) :
+            [following.innerText || '', ...[...(following.labels || [])].map(l => l.innerText),
+             ...said(following), ...[...following.querySelectorAll('[aria-label],[title],[alt]')]
+                .flatMap(said),
+             ['button', 'submit', 'image'].includes(following.type) ? following.value || '' : ''];
+        for (let p = following.parentElement, up = 0; p && up < 3 && !own.some(t => t.trim());
+             p = p.parentElement, up++) own = [p.innerText || ''];
+        next = {between: range.toString(), own, answer: following.matches(
+            'input[type=radio],select,[role=radio],[role=option],[role=listbox],[role=combobox]')};
+    }
+    return {labels: [...shown, ...named.map(n => n.innerText || ''), ...tips, ...described,
+                     ...drawn, before],
+            after: after.join(' '), others, next};
 }"""
+
+# A line that says only that an answer is needed asks for nothing.
+_NEEDED = re.compile(
+    r"\W*(?:(?:this |ce )?(?:field |champ )?(?:is |est )?(?:required|mandatory|obligatoire|requis)|"
+    r"pflichtfeld|erforderlich|please make a selection|veuillez effectuer une selection|"
+    r"bitte treffen sie eine auswahl)\W*"
+)
+# After a lone "yes" with nothing between: a control that says no, or puts the answer off.
+_DECLINES = re.compile(
+    r"\b(?:no|non|nein|not|pas|nicht|kein\w*|refus\w*|declin\w*|disagree|ablehn\w*|lehne|skip|"
+    r"ignor\w*|passer|later|plus tard|spater|uberspringen)\b"
+)
+_JOINS = frozenset({"ou", "or", "oder"})
 
 
 async def hides_more(frame, action: dict, company: str) -> bool:
     """Whether the page shows more at this box than the name it gives to a reader."""
-    beside = await frame.evaluate(_BESIDE, action["node"])
+    yes = _only_yes(action)
+    beside = await frame.evaluate(_BESIDE, [action["node"], yes])
     after = _normal(beside["after"])
+    names = linked_names(action)
+    label = action.get("full_label") or action.get("label", "")
+
+    def bare(text):
+        return re.sub(r"[\s*]+", "", _normal(text))
+
+    asked = bare(_question(action))
+
+    def more(text):
+        lines = [line for line in text.splitlines() if not _NEEDED.fullmatch(_normal(line))]
+        text = "\n".join(lines)
+        if not re.search(r"\w", text):
+            return False
+        if not yes:
+            if notice_only(text, company, names):
+                return False
+            # Under a heading that says nothing of its own ("Data protection"), the box may
+            # be the whole notice. What comes after its words is never left out.
+            at = next((n for n, line in enumerate(lines) if bare(line) == bare(label)), 0)
+            return not (at and _plain_heading(" ".join(lines[:at]))
+                        and notice_only("\n".join(lines[at:]), company, names))
+        # The plain yes stands beside its question, on a line of its own. Each other line is
+        # judged without the question: its words would hide a declaration ("I confirm the
+        # personal data in this application"). With the answer, a title may be the acceptance
+        # itself ("Privacy policy", "I agree").
+        rest = "\n".join(line for line in lines if bare(line) != asked
+                         and not _AFFIRMS.fullmatch(_normal(line)))
+        return bool(re.search(r"\w", rest)) and not any(
+            notice_only(words, company, names)
+            for words in (rest, f"{_named(rest, names)} {label}"))
+
+    following = beside.get("next") if yes else None
+    if following and any(
+            word not in _JOINS for word in re.findall(r"\w+", _normal(following["between"]))):
+        following = None  # It has a question of its own.
     return bool(
-        any(re.search(r"\w", text) and not notice_only(text, company)
-            for text in beside["labels"])
+        any(more(text) for text in beside["labels"])
         or OPT_IN_WORDS.search(after) or _MORE_ASKED.search(after) or _MORE_BESIDE.search(after)
+        # A "yes" is the one answer only when nothing else can be chosen in its group, nothing
+        # is said right after it, and no other answer follows it without a question of its own:
+        # a choice of the same kind, or anything that says no.
+        or yes and (
+            beside["others"] or more(beside["after"])
+            or following and (following["answer"] or any(
+                _normal(text).strip(" .!*") in _YES_NO or _DECLINES.search(_normal(text))
+                for text in following["own"]))
+        )
     )
 
 
 def required_terms(action: dict, company: str) -> str | None:
-    """The words of a required box that only accepts the notice or terms, else None."""
+    """The words of a required box that only accepts the notice or terms, else None.
+
+    A required question whose one answer is a plain yes is such a box: its words are the
+    question. With two answers, or another one, it is a question for the owner.
+    """
     around = action.get("full_nearby") or action.get("nearby", "")
+    names = linked_names(action)
+    judged = [_words(action)] if _box(action) else []
+    if judged and _plain_heading(_question(action)):
+        # Under a heading that says nothing of its own ("Data protection"), the box alone.
+        judged.append(action.get("full_label") or action.get("label", ""))
+    if _only_yes(action):
+        # The question, or a title with the acceptance as its one answer. A name ends with
+        # the question: the answer is no part of it.
+        label = action.get("full_label") or action.get("label", "")
+        judged = [_question(action), f"{_named(_question(action), names)} {label}"]
     if (
-        _box(action) and action.get("required") and notice_only(_words(action), company)
+        action.get("required")
+        and any(notice_only(text, company, names) for text in judged)
+        and len(action.get("links") or ()) <= _MAX_LINKS
+        and not _two_places(action) and not _unshown(action)
+        and not any(_link_says_more(link, company, names) for link in action.get("links") or ())
         and not OPT_IN_WORDS.search(_words(action))
         # What stands around the box may ask for more than its label says.
         and not OPT_IN_WORDS.search(around) and not _MORE_ASKED.search(_normal(around))
@@ -474,11 +878,31 @@ def _lines(text: str) -> list[str]:
     return [" ".join(line.split()) for line in _RUNS_ON.sub(" ", text).splitlines()]
 
 
+def _as_shown(words: str) -> str:
+    # The page reader puts a space where an inline element ends: "of <b>Example</b>?".
+    return r"\s*".join(map(re.escape, re.findall(r"\w+|[^\w\s]", words)))
+
+
 def _without(lines: list[str], boxes) -> list[str]:
     """The lines without the words of the *boxes* already dealt with."""
+    lines = list(lines)
+    # An answer counts only right under its own question, or right after it on its line.
+    for box in boxes:
+        question, _, answer = box.partition("\n")
+        if not (question.strip() and answer.strip()):
+            continue
+        asked = re.compile(_as_shown(question) + r"[\s*:]*")
+        given = re.compile(_as_shown(answer) + r"[\s.]*")
+        both = re.compile(asked.pattern + given.pattern)
+        above = ""
+        for at, line in enumerate(lines):
+            if given.fullmatch(line) and asked.fullmatch(above) or both.fullmatch(line):
+                lines[at] = ""
+            if line.strip():
+                above = line
     # Only as a text of their own: "... and marketing" after them is another agreement.
-    known = [re.compile(re.escape(" ".join(box.split())) + r"(?=\s*(?:$|[.;!?*A-ZÀ-ÖØ-Þ]))")
-             for box in boxes if box.strip()]
+    known = [re.compile(_as_shown(box) + r"(?=\s*(?:$|[.:;!?*A-ZÀ-ÖØ-Þ]))")
+             for box in boxes if box.strip() and "\n" not in box]
     for box in known:
         lines = [box.sub(". ", line) for line in lines]
     return lines
@@ -489,8 +913,10 @@ def accepted_by_sending(texts: list[str], boxes: list[str] | tuple = ()) -> list
 
     *boxes*: the words of the boxes already dealt with. They stand on the page as well.
     """
+    # All the lines in a row: an answer stands under its question, in one text or the next.
+    lines = [line for text in texts for line in _lines(text)]
     return list(dict.fromkeys(
-        sentence for text in texts for line in _without(_lines(text), boxes)
+        sentence for line in _without(lines, boxes)
         for sentence in _sentences(line) if _says_more(sentence)
     ))
 
@@ -503,8 +929,17 @@ def kept_by_the_site(texts: list[str], files=(), *, profile: bool = False) -> li
 
 def conditions(texts: list[str]) -> list[str]:
     """The lines of a step that the owner may have to read, as they stand there."""
-    return [line for text in texts for line in _lines(text)
-            if accepted_by_sending([line]) or _kept_there(line, (), False)]
+    found = []
+    for text in texts:
+        above = ""
+        for line in _lines(text):
+            if accepted_by_sending([line]) or _kept_there(line, (), False):
+                # "I agree" alone says nothing without its question: both are kept.
+                alone = above and _AFFIRMS.fullmatch(_normal(line))
+                found.append(f"{above}\n{line}" if alone else line)
+            if line.strip():
+                above = line
+    return found
 
 
 # ── What the page shows ───────────────────────────────────────────────────────
@@ -1203,6 +1638,6 @@ def written(result) -> list[str]:
 
 
 __all__ = ["PageRead", "accepted_by_sending", "account_asks_more", "conditions", "contradicts",
-           "hides_more", "kept_by_the_site",
-           "notice_only", "only_sends", "optional_offer", "private", "proven", "read_page",
-           "read_step", "required_terms", "titles_above", "unproven", "written"]
+           "hides_more", "kept_by_the_site", "kept_words", "linked_names",
+           "notice_only", "only_sends", "optional_offer", "page_texts", "private", "proven",
+           "read_page", "read_step", "required_terms", "titles_above", "unproven", "written"]

@@ -13,6 +13,11 @@ What changed after the first live applications with Claude as the only form mode
 | The effort of Claude is not lowered | Measured: about 120 reasoning tokens a step at the default, about 100 at `low`. The gain is below the noise |
 | LinkedIn's apply button is found by its name, not by its class | The class `jobs-apply-button` is gone from the posting page. The name is what the owner reads |
 | A form in a native `<dialog>` counts as a dialog | LinkedIn's form has no `role="dialog"` |
+| The ready check goes back to the top of the page at once, never with a drawn scroll | A page with `scroll-behavior: smooth` draws a plain scroll over half a second. The check read the page while it moved, took it for a page that changed, and the form never ended |
+| A written letter ends with the applicant's name | The first live letter ended on "Kind regards," |
+| The sentence about a missing requirement says what the applicant has, with its true length | The first live letter began it with "I do not have 2 to 3 years of experience". It was true and it was the worst way to say it |
+| A change of the form-model mode keeps the plain-HTTP permission of the saved address | Going to Claude and back lost it, and the local server was then refused. The permission is for an address, and the address had not changed |
+| Posting pages are read in the signed-in JobPilot Chrome, at a pace of their own | Signed out, the site refused 2 of 4 posting pages in one night, and a job without its text cannot be judged. Reasons and limits: [job discovery](architecture/job-discovery.md) |
 | The site's apply button is written into the trace | A stop at that button left an empty trace |
 | The screen says when autopilot starts the next form | The start of a day is drawn up to 45 minutes after the hour the owner set, and nothing said so |
 
@@ -27,6 +32,8 @@ One form step, with a screenshot, on a prompt of the size of a real step. List p
 | Instructions as system prompt, cache off | 7,760 | 0.018 USD | 3.3 |
 
 A real LinkedIn form of three pages after the change: 7 calls, 4,200 to 6,000 tokens read and 215 to 670 written per call, 2.5 to 6.3 s per call, 0.09 USD in all.
+
+A real one-page form on an employer's site, from the adapted CV to "ready": 1 job analysis and 1 CV edit (about 10 s and 5,400 tokens read each), 9 form steps, 1 letter (4,976 tokens read), 65 s of work, about 0.19 USD.
 
 ## Known limits
 

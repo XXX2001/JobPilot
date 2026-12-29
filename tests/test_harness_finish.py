@@ -169,6 +169,20 @@ async def test_a_complete_form_is_ready_with_its_optional_fields_empty(page, tmp
     assert lines[-1]["kind"] == "end" and lines[-1]["result"] == "ready"
 
 
+async def test_a_page_that_scrolls_with_an_animation_is_ready_too(page, tmp_path):
+    """Live, careers.flatchr.io: the page sets `scroll-behavior: smooth` on its root.
+
+    The ready check went back to the top of the page with a scroll that the page then drew
+    over half a second, read the page while it moved, and took that for a page that changed.
+    """
+    await page.add_style_tag(content="html { scroll-behavior: smooth }")
+    model = Filler()
+    result, lines = await run(page, model, tmp_path)
+    assert result.stop == "ready" and result.report.ready, [line["result"] for line in lines]
+    assert result.no_progress == 0
+    assert model.calls <= 8 and result.steps <= 8
+
+
 async def test_optional_fields_that_the_model_leaves_to_the_owner_do_not_block(page, tmp_path):
     result, lines = await run(page, Filler(ask=OPTIONAL), tmp_path)
     assert result.stop == "ready" and result.report.ready

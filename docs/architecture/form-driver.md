@@ -286,6 +286,10 @@ The loop can also end with `waiting_for` set to `captcha` or `permission`, with 
 
 `backend/applier/harness/runner.py#_save_request` writes the matching state of the prepare queue row: `ready`, `needs_owner`, `closed` or `failed`.
 
+### "Apply" on a page without fields
+
+A job page often shows no field, only a control named "Apply" or "Postuler". It may open the form, or it may send a stored profile at once, and no list of words tells the two apart (`backend/applier/harness/agent.py#_Run.may_send_profile`). JobPilot presses it only when it is a link to another page: an `<a>` with an http(s) address other than the page's own, without `download` and without a script of its own (`backend/applier/harness/snapshot.js`, `opens_page`). The role that the page gives the link does not count: `<a href role="button">` is such a link (seen on the job page of a large applicant system, where autopilot stopped after nine seconds). A `<button>`, and a link with a script of its own, stay the owner's press.
+
 ### A document through the page's upload button
 
 Some forms hold no file input: a button opens the file chooser, and the step lists the files that the site stores (seen on the CV step of a job board's own form). `backend/applier/harness/agent.py#_Run.upload_by_button` presses that button by code, as `upload_documents` fills a file input by code. All of these must hold: the page is a form by its fields; the document (CV or letter) is at hand and not attached yet; exactly one button names it, with a short name that starts with an upload word and without a word of the other document; the button does not send. It is pressed once. The file chooser is answered by `answer_chooser`, as for a press of the form model. JobPilot then waits up to 8 s for the page to show the file's name.

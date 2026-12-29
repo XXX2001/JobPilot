@@ -60,3 +60,25 @@ async def test_a_tab_that_jobpilot_did_not_open_is_left_alone(page):  # noqa: F8
     assert not other.is_closed() and page.url == "https://form.invalid/apply"
     assert len(result.typed) == 1
     await other.close()
+
+
+#: A link that the page calls a button, as the job page of a large applicant system does.
+BUTTON_LINK = '<a href="https://form.invalid/apply" role="button">Apply</a>'
+
+
+@pytest.mark.parametrize("control, opened", [
+    (BUTTON_LINK, True),
+    # Still the owner's: a button that is no link may send a stored profile at once.
+    ('<button type="button" onclick="location.href=`https://form.invalid/apply`">Apply</button>',
+     False),
+    # A link with a script of its own is no plain link.
+    (BUTTON_LINK.replace("<a ", '<a onclick="sent++" '), False),
+])
+async def test_a_link_with_the_role_of_a_button_opens_the_form(page, control, opened):  # noqa: F811
+    """Seen live 2026-12-29: autopilot stopped after nine seconds at "Apply" on a job page
+    without a field. The control was a link to the form's page with role="button"."""
+    await portal(page, control)
+    steps = [("CLICK", "Apply", "none"), ("TYPE_TEXT", "Known", "known")]
+    result = await run(page, models=[Posting(steps if opened else steps[:1])])
+    assert (page.url == "https://form.invalid/apply") is opened
+    assert len(result.typed) == (1 if opened else 0), result

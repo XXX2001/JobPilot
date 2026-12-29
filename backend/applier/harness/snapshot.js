@@ -773,7 +773,10 @@
       ...(ctx.text ? {question:clip(ctx.text),full_question:clean(ctx.text)} : {}),
       ...(e.tagName==='TEXTAREA' || e.isContentEditable ? {multiline:true} : {}),
       ...(rname==='button' || rname==='link' && accepting.test(full_label) ? surround(e) : {}),
-      ...(['link','tab'].includes(rname) ? {opens_page:opens(e)} : {})};
+      // A link stays a link when the page gives it the role of a button (live: "Apply" on a
+      // job page was <a href role="button">): what a press does is the link's, not the role's.
+      ...(['link','tab'].includes(rname) || rname==='button' && e.tagName==='A'
+        ? {opens_page:opens(e)} : {})};
     if (isChoice) {
       // Every answer to one question shares the group, with or without a question text.
       const head=runHead(e);

@@ -229,6 +229,25 @@ async def test_other_apply_buttons_are_not_pressed(tab, monkeypatch, url, enable
     assert await page.evaluate("window.pressed") is None
 
 
+async def test_the_button_is_known_by_its_name_whatever_its_class(tab, monkeypatch):
+    """Live 2026-12-29: LinkedIn's posting has no "jobs-apply-button" class any more."""
+    enable(monkeypatch, "linkedin")
+    monkeypatch.setattr("backend.applier.harness.site_entry._OPEN_S", 1)
+    tab.pages["www.linkedin.com"] = (
+        "<button class=x1 aria-label='Save the job' onclick='window.saved=1'>Save</button>"
+        "<button class=x2 aria-label='Easy Apply to this job' disabled>Easy Apply</button>"
+        "<a href='/jobs/view/2'>Easy Apply: another posting</a>"
+        "<button class='g1zjsn g1zkfn' aria-label='Easy Apply to this job' "
+        "onclick=\"window.pressed=1;document.body.insertAdjacentHTML('beforeend', "
+        "'<div role=dialog><h2>Apply to Example</h2><input></div>')\"><svg></svg>"
+        "<span>Easy Apply</span></button>")
+    page = await tab.context.new_page()
+    await page.goto("https://www.linkedin.com/jobs/view/1")
+    assert await open_site_form(page)
+    assert await page.evaluate("window.pressed") == 1
+    assert await page.evaluate("window.saved") is None
+
+
 async def test_a_press_that_opens_no_form_is_never_reported_as_not_sent(tab, monkeypatch):
     enable(monkeypatch, "linkedin")
     monkeypatch.setattr("backend.applier.harness.site_entry._OPEN_S", 1)

@@ -69,7 +69,7 @@ from .decide import DecisionError, SystemOneClient
 from .execute import act
 from .form_config import form_models, load_form_config
 from .form_model import ModelChain
-from .site_entry import open_site_form
+from .site_entry import open_site_form, site_button
 from .snapshot import StalePage, fresh, observe
 from .trace import StepTrace
 from .writing import clip, writing_prompt
@@ -167,7 +167,7 @@ async def _follow_offsite_apply(page, arrived=None) -> None:
         href = None
         for _ in range(8):  # the top card renders after domcontentloaded
             href = await page.evaluate(_LINKEDIN_OFFSITE_APPLY)
-            if href or await page.locator("button.jobs-apply-button").count():
+            if href or await site_button(page) is not None:
                 break
             await page.wait_for_timeout(1000)
         target = unwrap_linkedin_redirect(href) if href else None

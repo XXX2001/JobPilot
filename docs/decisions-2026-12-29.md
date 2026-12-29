@@ -73,6 +73,7 @@ What changed after the first live applications with Claude as the only form mode
 | A tab that JobPilot's press did not open is left alone | The owner may open one from the form, for example the privacy policy |
 | After a send, the page is read again every half second for up to 20 s until it confirms | A real one-page form sent in the background and went to its "success" address after the single look. A sent application was recorded as "check the site" |
 | A job that the employer's page calls closed ends as "no longer open" and gets the shortlist verdict `closed`; it needs the model's reading (no form) and a sentence found by code that names the job | A portal led to the employer's page of a job that was gone. The request said "the form model stopped, try again" and the job stayed in "Apply first". A model's reading alone would close live jobs on any odd page |
+| Where a form has no file input, JobPilot presses the page's own upload button for a document at hand (one button, on a form, once), and a list of stored files is settled only when the uploaded file is the chosen one | On the CV step of a job board's own form the adapted CV never went in: the step offers stored files and a button, the form model asked the owner which file to take, and the site's own file would have been sent. "Télécharger" is not an upload word here: it also names a download |
 
 ## Measurements
 

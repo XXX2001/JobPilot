@@ -141,6 +141,15 @@ _ADVANCE_WORD = re.compile(
 )
 _LETTER = re.compile(rf"\b(?:{_LETTER_WORDS})\b", re.I)
 _CV = re.compile(rf"\b(?:{_CV_WORDS})\b", re.I)
+# A button that opens the file chooser, where the page has no file input: its short name
+# starts with what it does. "Télécharger" is left out: it also names a download.
+_UPLOAD_BUTTON = re.compile(
+    r"^\W*(?:upload|attach|add|import|browse|téléverser|importer|joindre|ajouter|charger|"
+    r"déposer|parcourir|hochladen|anhängen|hinzufügen)\b.{0,30}$", re.I)
+# The name of a stored file, as a list of files to choose from shows it.
+_FILE_NAME = re.compile(r".{1,120}\.(?:pdf|docx?|rtf|odt)", re.I)
+#: How long the page gets to show a file that went in through its upload button.
+_UPLOAD_SHOWN_S = 8.0
 # What JobPilot may write a letter for: an upload whose words are one of these phrases and,
 # beside it, only words that say nothing about the document. Any other word ("manuscrite",
 # "signed", "et RIB", "Zeugnisse") leaves the upload to the owner.
@@ -1302,6 +1311,9 @@ class _Run:
     attached: set = field(default_factory=set)
     attached_names: dict = field(default_factory=dict)
     choosers: list = field(default_factory=list)
+    #: Upload buttons that JobPilot pressed itself, and the names of the files that went in.
+    pressed_uploads: set = field(default_factory=set)
+    own_files: set = field(default_factory=set)
     clicked_toggles: set = field(default_factory=set)
     accepted_links: dict = field(default_factory=dict)  # where the links of an accepted box led
     accepted_once: set = field(default_factory=set)  # the boxes pressed, by what they say
@@ -1418,6 +1430,7 @@ class _Run:
                 self.excluded.add(identity)
                 self.skipped_clicks.add(identity)
         self.keep_redrawn(snap)
+        self.keep_own_files(snap)
         # A text field is listed twice: to type in, and to open.
         texts = {_identity(snap, a) for a in snap['actions'] if a['kind'] == 'fill'}
         for action in snap['actions']:
@@ -2461,6 +2474,100 @@ class _Run:
             changed = True
             snap = await self.observation()
 
+    async def upload_by_button(self, snap):
+        """Attach a document through the page's own upload button, where no file input is.
+
+        Seen live 2026-12-29: the CV step of a job board's own form offers the files that the
+        site stores and a button "Upload resume"; the page holds no file input. The CV of this
+        job never went in, and the site's choice was left to the owner. The button is pressed
+        by code, as a file input is filled by code: only on a form, only for a document that is
+        at hand and not attached yet, only when exactly one button asks for it, and once.
+        """
+        if not self.form_context(snap):
+            return False
+        for kind, words, other in (("cv", _CV, _LETTER), ("letter", _LETTER, _CV)):
+            if kind not in self.documents or kind in self.result.uploads:
+                continue
+            buttons = [
+                a for a in snap["actions"]
+                if a["kind"] == "click" and a.get("role") == "button" and a.get("node") is not None
+                and not a.get("submits") and not a.get("opens_page") and not self.sends(a)
+                and _UPLOAD_BUTTON.search(a["full_label"]) and words.search(a["full_label"])
+                and not other.search(a["full_label"])
+            ]
+            if len(buttons) != 1 or _identity(snap, buttons[0]) in self.pressed_uploads:
+                continue
+            action = buttons[0]
+            self.pressed_uploads.add(_identity(snap, action))
+            self.check_limits()
+            await self.require_fresh(snap, action)
+            name = self.documents[kind].name
+            self.chooser_document = kind
+            try:
+                self.pressed_when = time.monotonic()
+                await act(self.page, snap, action)
+                for _ in range(20):  # The chooser opens a moment after the press.
+                    if self.choosers:
+                        break
+                    await asyncio.sleep(0.1)
+                await self.drain_choosers()
+            finally:
+                self.chooser_document = "cv"
+            await self.stop_if_sent()
+            self.result.steps += 1
+            self.history.append({"action": action["label"], "kind": "upload", "page_changed": True})
+            if kind not in self.result.uploads:
+                await self.note("upload", kind, "the button opened no file chooser")
+                return True
+            self.uploaded_at = time.monotonic()
+            shown = False
+            for _ in range(int(_UPLOAD_SHOWN_S / 0.25)):
+                shown = await self.page.main_frame.evaluate(
+                    "name => document.body.innerText.includes(name) || [...document."
+                    "querySelectorAll('[aria-label]')].some(e => e.ariaLabel === name)", name)
+                if shown:
+                    break
+                await asyncio.sleep(0.25)
+            if shown:
+                self.own_files.add(name)
+            await self.note("upload", kind, "attached through the page's button" if shown else
+                            "given to the page's button; the page does not show it", changed=True)
+            return True
+        return False
+
+    def keep_own_files(self, snap):
+        """A list of stored files is settled once the file JobPilot uploaded is the chosen one.
+
+        The other files of the list are the site's, not a question for the form model, and the
+        chosen one is no value "filled by the site". With another file chosen, or two, nothing
+        is claimed and the list stays as any choice that the site made.
+        """
+        if not self.own_files:
+            return
+        files = [a for a in snap["actions"] if a.get("node") is not None
+                 and a.get("role") in _CHOICE_ROLES and any(
+                     _FILE_NAME.fullmatch(label.strip()) for label in _click_labels(a))]
+        chosen = [a for a in files if a.get("checked") == "true"]
+        if len(chosen) != 1 or not self.own_files & {
+                label.strip() for label in _click_labels(chosen[0])}:
+            return
+        names = {label.strip() for a in files for label in _click_labels(a)}
+        for action in snap["actions"]:
+            if action.get("node") is None or action["kind"] != "click":
+                continue
+            identity = _identity(snap, action)
+            if action in files:
+                self.excluded.add(identity)
+                self.skipped_clicks.add(identity)
+                self.site_values.pop(identity, None)
+            elif any(name in action.get("full_label", "") for name in names):
+                self.skipped_clicks.add(identity)  # The card of a file, or its download link.
+        own = _identity(snap, chosen[0])
+        if own not in self.read_back:
+            value = next(label.strip() for label in _click_labels(chosen[0])
+                         if label.strip() in self.own_files)
+            self.read_back[own] = "choice", value, _name(chosen[0])
+
     def charge(self, seconds):
         """Count the useful part of a model call; a provider that failed costs no work time."""
         self.off_seconds -= seconds
@@ -3492,6 +3599,9 @@ class _Run:
                     if await self.upload_documents(snap):
                         snap = await self.observation()
                         stale = unchanged = 0
+                if self.chain and self.account is None and await self.upload_by_button(snap):
+                    snap = await self.observation()
+                    stale = unchanged = 0
                 offered, image = self.offered(snap), None
                 if self.chain and not self.going_on:
                     snap, offered, image = await self.picture(snap)

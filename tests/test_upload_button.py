@@ -1,0 +1,156 @@
+"""A step that offers stored files and a button that opens the file chooser, with no file
+input in the page (seen live 2026-12-29 on the CV step of a job board's own form)."""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.test_harness_facts import (  # noqa: F401
+    ScriptedModel,
+    browser,
+    page,
+    run,
+    short_handoffs,
+)
+
+pytestmark = pytest.mark.asyncio(loop_scope="module")
+
+
+def card(name, checked=False, n=0):
+    return (
+        '<div><div><div><div role="button" tabindex="0"><div><div><p>PDF</p></div><div><div><div>'
+        f"<p><span>{name}</span></p></div></div><p>7/9/2026</p></div></div></div>"
+        f'<a tabindex="0" href="https://files.invalid/{n}" target="_blank">'
+        f'<svg role="img" aria-label="Download {name}"></svg></a></div>'
+        f'<div><div aria-label="{name}"><input id="r{n}" aria-label="{name}" tabindex="0" '
+        f'type="radio" {"checked" if checked else ""} name="stored"><label for="r{n}"></label>'
+        "</div></div></div></div>"
+    )
+
+
+def step(*, takes=True, letter=True):
+    """The step as the site draws it; `takes`: whether the upload ends as the chosen file."""
+    return (
+        "<script>window.sent=0</script><h2>Apply to Example</h2>"
+        "<form onsubmit='sent++;return false'><h3>Resume*</h3>"
+        "<p>Select or upload a resume in DOC, DOCX, or PDF format that is less than 2MB</p>"
+        '<fieldset role="radiogroup"><div><div id="uploaded"></div><div>'
+        + card("CV_OLD.pdf", True, 1) + card("Older-cv.pdf", False, 2)
+        + '</div></div></fieldset><button type="button" id="up">Upload resume</button>'
+        + ("<h3>Cover letter</h3><p>Be sure to include an updated cover letter</p>"
+           '<button type="button" id="upl">Upload cover letter</button>' if letter else "")
+        + "<label>Known<input></label></form><script>const CARD = " + repr(card("NAME", True, 9))
+        + """;
+        window.choosers = 0; window.got = {};
+        for (const [id, list] of [['up', 'uploaded'], ['upl', null]]) {
+          const b = document.getElementById(id); if (!b) continue;
+          b.onclick = () => { const i = document.createElement('input'); i.type = 'file';
+            window.choosers++;
+            i.onchange = () => setTimeout(() => { got[id] = i.files[0].name;
+              if (!list || !TAKES) return;
+              const old = document.querySelector('input[type=radio]:checked');
+              document.getElementById(list).innerHTML = CARD.replaceAll('NAME', i.files[0].name);
+              if (TAKES === 'listed') old.checked = true;  // shown, and the old one stays chosen
+            }, 300);
+            i.click(); }; }
+        </script>""".replace("TAKES", {True: "true", False: "false"}.get(takes, repr(takes)))
+    )
+
+
+@pytest.fixture
+def cv(tmp_path):
+    path = tmp_path / "CV_Ada_Example.pdf"
+    path.write_bytes(b"%PDF-1.4\n%%EOF\n")
+    return path
+
+
+async def test_the_cv_of_this_job_goes_in_through_the_upload_button(page, cv):  # noqa: F811
+    """Seen live: no upload line in the trace, and "Filled by the site: <a stored file>"."""
+    await page.set_content(step())
+    model = ScriptedModel([])
+    result = await run(page, models=[model], documents={"cv": cv})
+    assert result.uploads == ["cv"] and result.stop == "ready"
+    assert await page.evaluate(
+        "document.querySelector('input[type=radio]:checked').ariaLabel") == cv.name
+    assert result.site_filled == [] and not result.open_questions
+    assert await page.evaluate("choosers") == 1
+    # The stored files are no question for the form model, before or after.
+    assert all("pdf" not in e["label"].lower() for seen in model.pages for e in seen["elements"])
+
+
+async def test_a_page_that_keeps_its_own_file_leaves_the_choice_to_the_owner(page, cv):  # noqa: F811
+    """The file was given, the page did not choose it: nothing is claimed."""
+    await page.set_content(step(takes=False))
+    result = await run(page, [], documents={"cv": cv})
+    assert await page.evaluate("choosers") == 1  # pressed once, not at every look
+    assert result.site_filled == ["CV_OLD.pdf: CV_OLD.pdf"]
+
+
+async def test_a_file_that_is_listed_and_not_chosen_leaves_the_choice_to_the_owner(
+    page, cv  # noqa: F811
+):
+    await page.set_content(step(takes="listed"))
+    result = await run(page, [], documents={"cv": cv})
+    assert cv.name in await page.inner_text("body")
+    assert result.site_filled == ["CV_OLD.pdf: CV_OLD.pdf"]
+
+
+async def test_a_button_that_opens_no_chooser_is_pressed_once(page, cv):  # noqa: F811
+    await page.set_content(step().replace(
+        '<button type="button" id="up">Upload resume</button>',
+        '<button type="button" onclick="window.presses=(window.presses||0)+1">Upload resume'
+        "</button>"))
+    result = await run(page, [], documents={"cv": cv})
+    assert await page.evaluate("presses") == 1 and result.uploads == []
+
+
+async def test_a_letter_at_hand_goes_in_through_its_own_button(page, cv, tmp_path):  # noqa: F811
+    letter = tmp_path / "Letter_Ada_Example.pdf"
+    letter.write_bytes(b"%PDF-1.4\n%%EOF\n")
+    await page.set_content(step())
+    result = await run(page, [],
+                       documents={"cv": cv, "letter": letter})
+    assert sorted(result.uploads) == ["cv", "letter"]
+    assert await page.evaluate("got") == {"up": cv.name, "upl": letter.name}
+
+
+async def test_without_a_letter_at_hand_the_letter_button_is_left_alone(page, cv):  # noqa: F811
+    await page.set_content(step())
+    await run(page, [], documents={"cv": cv})
+    assert await page.evaluate("got") == {"up": cv.name}
+
+
+@pytest.mark.parametrize("change", [
+    # Two buttons ask for the CV: which one is the form's is not known.
+    lambda html: html.replace("<h3>Cover letter</h3>",
+                              '<button type="button" onclick="choosers++">Upload CV</button>'),
+    # The button also sends.
+    lambda html: html.replace(">Upload resume<", ">Upload resume and apply<"),
+    # A download, by its word.
+    lambda html: html.replace(">Upload resume<", ">Télécharger le CV<"),
+])
+async def test_a_button_that_is_not_plainly_the_upload_is_not_pressed_by_code(
+    page, cv, change  # noqa: F811
+):
+    await page.set_content(change(step()))
+    result = await run(page, [], documents={"cv": cv})
+    assert await page.evaluate("choosers") == 0 and result.uploads == []
+
+
+async def test_a_page_that_is_no_form_gets_no_press(page, cv):  # noqa: F811
+    """"Upload resume" on a profile page changes the profile, not an application."""
+    await page.set_content(
+        "<script>window.sent=0;window.choosers=0</script><h1>Your profile</h1>"
+        '<button type="button" onclick="choosers++">Upload resume</button>')
+    result = await run(page, [], documents={"cv": cv})
+    assert await page.evaluate("choosers") == 0 and result.uploads == []
+
+
+async def test_a_file_input_is_used_and_the_button_is_left_alone(page, cv):  # noqa: F811
+    await page.set_content(step().replace(
+        '<button type="button" id="up">Upload resume</button>',
+        '<label>Resume<input type="file" id="real"></label>'
+        '<button type="button" onclick="choosers++">Upload resume</button>'))
+    result = await run(page, [], documents={"cv": cv})
+    assert result.uploads == ["cv"] and await page.evaluate("choosers") == 0
+    assert await page.evaluate("document.getElementById('real').files[0].name") == cv.name

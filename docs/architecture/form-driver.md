@@ -286,6 +286,12 @@ The loop can also end with `waiting_for` set to `captcha` or `permission`, with 
 
 `backend/applier/harness/runner.py#_save_request` writes the matching state of the prepare queue row: `ready`, `needs_owner`, `closed` or `failed`.
 
+### A document through the page's upload button
+
+Some forms hold no file input: a button opens the file chooser, and the step lists the files that the site stores (seen on the CV step of a job board's own form). `backend/applier/harness/agent.py#_Run.upload_by_button` presses that button by code, as `upload_documents` fills a file input by code. All of these must hold: the page is a form by its fields; the document (CV or letter) is at hand and not attached yet; exactly one button names it, with a short name that starts with an upload word and without a word of the other document; the button does not send. It is pressed once. The file chooser is answered by `answer_chooser`, as for a press of the form model. JobPilot then waits up to 8 s for the page to show the file's name.
+
+`_Run.keep_own_files` settles the list of stored files: when exactly one file of the list is chosen and it is the file that JobPilot uploaded, the list is no question for the form model, the chosen file is not a value "filled by the site", and the ready check reads the choice back like any choice of JobPilot. When the page keeps another file chosen, nothing is claimed: the site's choice stays a value for the owner. A letter is never written for a button (see Known limits).
+
 ### A job that is gone
 
 A portal or a job board can lead to the employer's page of a job that was closed since. The loop ends as `PostingClosed` when two readings agree and this run entered nothing: the form model sees no application form (page kind `error`, or `DONE` outside a form), and code finds on the page a sentence that says that the job itself is gone (`backend/applier/verification.py#closed_posting`, French, English and German). Every wording names the job, so "page not found" or a site in maintenance is not read as closed and stops as before. The request says what the page says, the tab is closed, and the job leaves "Apply first" and "Maybe" as when the monitor finds its posting closed.

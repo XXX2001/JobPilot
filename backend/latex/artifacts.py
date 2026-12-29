@@ -159,11 +159,26 @@ def cv_file_name(full_name: str | None) -> str | None:
 
     The employer sees the name of the uploaded file: it says whose CV it is, not ``cv.pdf``.
     """
-    plain = unicodedata.normalize("NFKD", full_name or "").encode("ascii", "ignore").decode()
-    words = [word for word in re.split(r"[^A-Za-z0-9-]+", plain) if word.strip("-")]
+    words = _name_words(full_name)
     if not words:
         return None
     return ("CV_" + "_".join(words))[:80] + ".pdf"
+
+
+def _name_words(full_name: str | None) -> list[str]:
+    """The words of a name in ASCII letters, digits and hyphens: nothing a path could use."""
+    plain = unicodedata.normalize("NFKD", full_name or "").encode("ascii", "ignore").decode()
+    return [word for word in re.split(r"[^A-Za-z0-9-]+", plain) if word.strip("-")]
+
+
+def letter_file_name(full_name: str | None, language: str | None = None) -> str:
+    """``Lettre_de_motivation_<First>_<Last>.pdf`` for a French letter, else ``Cover_letter_…``.
+
+    The employer sees this name beside the CV's. Plain ASCII; without a usable name, the kind
+    of document alone.
+    """
+    kind = "Lettre_de_motivation" if language == "fr" else "Cover_letter"
+    return "_".join([kind, *_name_words(full_name)])[:80] + ".pdf"
 
 
 def pin_for_attempt(

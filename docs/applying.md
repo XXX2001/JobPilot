@@ -187,6 +187,7 @@ The model gets a numbered list of the controls, a screenshot with the same numbe
 - No screenshot is taken on account, code, sign-in or mail pages.
 - Personal data is typed only on the host of your apply link, a host reached from it by the posting's apply button, or a known application system.
 - One form has at most `FORM_MODEL_CALLS` model calls (90), `HARNESS_MAX_ACTIONS` actions (60) and `FORM_WORK_SECONDS` of work (900). Your waiting time does not count.
+- A form that requires the cover letter as a file gets one when the application has no letter: JobPilot writes it like a written answer, from your CV and profile, and attaches it as a one-page PDF with your name, contact details, the date and the employer's name above the text. You read the whole text on the request, marked as new. An optional letter field stays empty. If no text or no valid page comes out, the field stays yours and the request says why. Details: [form driver](architecture/form-driver.md#a-letter-asked-as-a-file).
 
 ### Send guard
 
@@ -273,7 +274,7 @@ Off by default. Switched on in **Settings → Autopilot**, the prepare queue als
 | --- | --- |
 | Accept required privacy notices and terms | The required boxes are ticked, and forms that say "by sending you accept" are sent. A required question with one answer, "Yes", is such a box ("Do you agree to the Terms and the Privacy Policy of X?"). So is a required box for the use of your data for this application only ("I agree that my data is used by the company to process my application"). The words are kept with the application (`accepted_terms`), with the addresses of the pages they link to |
 | Pick jobs from "Apply first" | The best jobs are queued up to the daily limit left. Never the other groups, a job you applied to or refused, a closed one, or one without a usable link |
-| Send texts the form model wrote | Open questions such as a motivation. Without it these forms wait for you |
+| Send texts the form model wrote | Open questions such as a motivation, and a cover letter that JobPilot wrote because the form asks for it as a file. Without it these forms wait for you |
 | Send on LinkedIn, Indeed and Welcome to the Jungle | The profile you keep on that site goes with the application, as it is there. JobPilot does not check it. Without it, forms on these sites are filled and wait for you |
 
 `JOBPILOT_AUTOPILOT=true` switches on none of the options that you did not confirm.

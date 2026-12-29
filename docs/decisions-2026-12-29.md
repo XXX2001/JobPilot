@@ -20,6 +20,17 @@ What changed after the first live applications with Claude as the only form mode
 | Posting pages are read in the signed-in JobPilot Chrome, at a pace of their own | Signed out, the site refused 2 of 4 posting pages in one night, and a job without its text cannot be judged. Reasons and limits: [job discovery](architecture/job-discovery.md) |
 | The site's apply button is written into the trace | A stop at that button left an empty trace |
 | The screen says when autopilot starts the next form | The start of a day is drawn up to 45 minutes after the hour the owner set, and nothing said so |
+| A form that asks for the cover letter as a file gets a letter that JobPilot writes | A real form with two required files, CV and letter, stopped at the letter. A letter document needs a letter template, and an owner who uploaded only a CV has none |
+| The letter file is written by the writer of the text fields | One set of rules for every text that goes to an employer: only the CV and the profile, the language, the voice, the gap. One purpose in the usage record |
+| A letter file may hold 2,400 characters; the writer is asked for 2,000 | The 1,000 characters of a typed text are for typing. One page holds about 3,200 characters at 11 points under the letterhead, so 2,400 leaves a quarter of the page for short lines |
+| A letter that is too long or cut off gives no file; it is never shortened | A typed answer can end on an earlier sentence. A letter cut there has no closing, and the name would stand under a sentence of the body |
+| The letter is typeset with a template of JobPilot, not of the owner | It must work for an owner who has no letter template, and its source must hold nothing that JobPilot did not write or escape |
+| Every value in the letter's source is escaped character by character | Tectonic reads and writes any file that a command names, with or without `--untrusted`. Only a source without commands from the text is safe |
+| A character that the font lacks stops the compile | The other choice is a letter with holes that nobody sees before the employer |
+| The letter file counts as a written text | The owner reads the text in the report, and autopilot sends it only with "Send texts the form model wrote". The sentence of that option now names the letter file |
+| A written letter goes only to a field that asks for a letter alone and takes a PDF: a known phrase, and beside it only words that say nothing | A letter in a field for a diploma, a resignation letter or a "cover page" is worse than an empty field. A list of words to refuse missed these; with a list of words to accept, an unknown word leaves the field to the owner. The rule for a letter that the owner gave is unchanged |
+| An optional letter file stays empty | Many forms have an optional letter upload. Writing there would hold each of them for the owner, or send a letter nobody asked for, and cost a model call. The prompt lets the model pass by an optional text field, so that the driver writes optional letters today is not established |
+| One try per form | A second call costs a model call and gives the owner two different letters to read |
 
 ## Measurements
 

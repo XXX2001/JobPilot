@@ -17,6 +17,7 @@ The module copies the owner's base LaTeX CV or letter, asks the writing model fo
 | `backend/latex/escaping.py` | Escaping and the structure check of one edit | A change that breaks the LaTeX structure is refused |
 | `backend/latex/parser.py`, `backend/latex/injector.py` | Comment markers, used by the letter | A missing paragraph leaves the text as it is |
 | `backend/latex/compiler.py` | `LaTeXCompiler`, the Tectonic subprocess | Time-limited; a failure raises |
+| `backend/latex/letter_file.py` | The letter that the form driver wrote, as a one-page PDF | No value brings a command into the source |
 | `backend/latex/artifacts.py` | Path resolution, hashes, selection checks | The selected document is the uploaded document |
 | `backend/latex/regeneration.py` | Durable CV regeneration | A new row appears only with a valid PDF |
 | `backend/latex/support_files.py` | Copy of class, style, image and font files | Top level of the template folder only |
@@ -73,6 +74,26 @@ The analysis reads up to 8,000 characters of the posting and 12,000 of the CV (`
 
 The route `backend/api/documents.py#regenerate_letter` runs this inside the request and adds a new version. The "Write cover letter" button of a job page calls it, also for a first letter.
 
+### A letter that the form driver wrote
+
+A form can ask for the cover letter as a file when the application has no letter document ([form driver](form-driver.md#a-letter-asked-as-a-file)). `backend/latex/letter_file.py#make_letter_file` then typesets the text that the form's writing model wrote. It uses a template of its own (`_TEMPLATE` in that file), not the owner's letter template:
+
+- the sender block: name, town, phone and e-mail address of the stored profile;
+- the employer's name, and under it the place and the date in the language of the letter (`backend/latex/letter_file.py#letter_date`; a language the word lists do not know gets the ISO date);
+- the text as it was written: greeting, paragraphs, closing. When its last two lines do not hold a part of the applicant's name, the name is added as the last line (`backend/latex/letter_file.py#signed`).
+
+**Every value is data.** The text, the name, the contact details and the employer's name go through `backend/latex/letter_file.py#tex_text`. It escapes each of the ten characters that LaTeX gives a meaning to (`backend/latex/escaping.py#escape_latex`), so no value can hold a command, open a group, start a comment or spell a backslash as `^^5c`. It drops control characters and marks that show nothing, writes a no-break space as LaTeX does, and lets a run of more than 30 characters without a space break anywhere. In the sender block and in the narrow box of the employer a run of more than 14 characters may break, so a long name stays inside the margins. Each line starts with an empty group, so a first `[` or `*` is not read as an option. The template is filled in one pass, so a value that holds the name of a template part stays text.
+
+This matters because Tectonic does not protect the files of the machine. Measured with Tectonic 0.15.0: it never runs a program (`\write18` is off), but a command in the source reads any file with `\input` and writes any file with `\openout`, with or without `--untrusted`. The letter is compiled with `--untrusted` (`backend/latex/compiler.py#LaTeXCompiler.compile`), which keeps program execution off whatever other options say; the escaping is what keeps files safe.
+
+**One page, every character shown.** The template sets `\tracinglostchars=3`: a character that the font does not hold stops the compile instead of leaving a hole. The default font is Latin Modern, which is part of Tectonic's format. When the text does not compile in it, the font files found in `backend/latex/letter_file.py#WIDE_FONTS` are tried in turn (DejaVu Serif, FreeSerif, Liberation Serif, Times New Roman): these hold Greek and Cyrillic letters. One character that none of them holds, in the text or in a name, gives no file; Tectonic's message does not name the cause, so the reason says "did not compile (often a character no font here shows)". The text is set at 11 points, and at 10 points when 11 gives two pages. The result must be a valid PDF of exactly one page.
+
+Measured with this template: one A4 page holds about 3,200 characters in five paragraphs at 11 points in Latin Modern, and 2,800 in DejaVu Serif. The longest text is 2,400 characters (`backend/latex/letter_file.py#LETTER_CHARS`); the writer is asked for 2,000. A longer text is not shortened, because a cut letter has no closing: it gives no file. Neither does a text that stops in the middle of a sentence (`backend/latex/letter_file.py#whole`), which is what a model does at its token limit. A compile takes about half a second.
+
+**The file.** It is compiled in a hidden folder inside the attempt's folder, then copied with `backend/latex/artifacts.py#pin_for_attempt` to `data/attempts/<attempt>/` as a read-only file. The employer sees its name: `Lettre_de_motivation_<First>_<Last>.pdf` for a letter in French, `Cover_letter_<First>_<Last>.pdf` for any other language, in ASCII letters, digits and hyphens (`backend/latex/artifacts.py#letter_file_name`). The build folder is removed. The letter is not a `TailoredDocument`: it belongs to one attempt, and its text is kept with the request.
+
+When no file can be made, `backend/latex/letter_file.py#LetterError` says why in words that hold no part of the text: no text, too long, cut off, did not compile, needs 2 pages, not a valid PDF, took too long, Tectonic could not be run. Nothing is left in the folder.
+
 ### Regeneration of a CV
 
 A regeneration is a row in a small job table, so it survives a restart. The row moves `queued`, `running`, then `succeeded` or `failed`.
@@ -98,7 +119,7 @@ Measured with a local 30B model on an invented one-page CV: 9 seconds for the an
 
 ### Which file is uploaded
 
-`backend/api/applications.py#_select_documents` picks the files of an application. With an explicit choice it takes exactly that choice. In that case a cover letter is attached only when it is named too. Without a choice it takes the newest valid CV and letter, and the base CV when no tailored CV is valid. The prepare queue names its choice (see above); when no base CV is known it gives none. Each tailored file passes `backend/latex/artifacts.py#validate_document`: same match, same type, a PDF that opens with at least one page, and the recorded SHA-256 hash. The base CV is compiled once per source content (`backend/latex/artifacts.py#ensure_base_cv_pdf`). The upload uses a read-only copy made for that attempt (`backend/latex/artifacts.py#pin_for_attempt`). The copy of the CV is named `CV_<First>_<Last>.pdf` from the owner's name in ASCII letters (`backend/latex/artifacts.py#cv_file_name`), because the site shows the file name to the employer; without a usable name it keeps the name of its source. The CV and the letter of one attempt are in one folder, `data/attempts/<attempt>/`, which also holds the trace of the form.
+`backend/api/applications.py#_select_documents` picks the files of an application. With an explicit choice it takes exactly that choice. In that case a cover letter is attached only when it is named too. Without a choice it takes the newest valid CV and letter, and the base CV when no tailored CV is valid. The prepare queue names its choice (see above); when no base CV is known it gives none. Each tailored file passes `backend/latex/artifacts.py#validate_document`: same match, same type, a PDF that opens with at least one page, and the recorded SHA-256 hash. The base CV is compiled once per source content (`backend/latex/artifacts.py#ensure_base_cv_pdf`). The upload uses a read-only copy made for that attempt (`backend/latex/artifacts.py#pin_for_attempt`). The copy of the CV is named `CV_<First>_<Last>.pdf` from the owner's name in ASCII letters (`backend/latex/artifacts.py#cv_file_name`), because the site shows the file name to the employer; without a usable name it keeps the name of its source. The CV and the letter of one attempt are in one folder, `data/attempts/<attempt>/`, which also holds the trace of the form. A letter that the form driver wrote for a file field is made in that folder directly and is no selection: see [A letter that the form driver wrote](#a-letter-that-the-form-driver-wrote).
 
 ### Upload of a base CV
 
@@ -115,7 +136,7 @@ All paths are under the data folder. The database keeps the paths, not the files
 | cvs/ *match and title* / op*N* | Regenerated CVs |
 | cvs/base/ *source hash* | The compiled base CV |
 | letters/ *match and title* / *random id* | Cover letters: letter.tex, letter.pdf |
-| attempts/ *random id* | The pinned copy of each upload |
+| attempts/ *random id* | The pinned copy of each upload, the letter written for a form, the trace of the form |
 
 ## Interfaces
 
@@ -136,6 +157,12 @@ All paths are under the data folder. The database keeps the paths, not the files
 - A CV that nobody reads before it is attached gets no word or number that the CV does not hold. `backend/latex/edit_checks.py#new_terms`; `tests/test_form_writing.py#test_a_strict_applicator_refuses_what_the_cv_does_not_hold`.
 - An adapted CV with another page count is not attached. `backend/applier/tailor.py#choose_cv`; `tests/test_tailor.py#test_an_adapted_cv_with_another_page_count_is_not_attached`.
 - A refused edit means the base CV and its reason on the request. `tests/test_tailor.py#test_a_refused_edit_means_the_base_cv_and_its_reason`.
+- No value brings a command into a written letter. `backend/latex/letter_file.py#tex_text`; `tests/test_letter_file.py#test_no_value_brings_a_command_into_the_source`, `tests/test_letter_file.py#test_hostile_text_is_a_harmless_page_that_shows_it` (the second needs Tectonic).
+- A written letter is never shortened. `backend/latex/letter_file.py#make_letter_file`; `tests/test_letter_file.py#test_a_text_that_is_too_long_or_cut_off_is_no_letter_and_is_not_shortened`.
+- A long name stays inside the margins. `backend/latex/letter_file.py#tex_text`; `tests/test_letter_file.py#test_a_long_name_stays_inside_the_margins` (needs Tectonic and pdftotext).
+- A written letter is one valid page or no file. `backend/latex/letter_file.py#make_letter_file`; `tests/test_letter_file.py#test_no_file_and_a_reason`, `tests/test_letter_file.py#test_the_longest_text_fits_one_page_and_a_much_longer_one_is_refused`.
+- A character that no font here shows gives no file, not a hole. `tests/test_letter_file.py#test_greek_letters_are_shown_or_no_file_is_made`, `tests/test_letter_file.py#test_no_font_shows_it_then_no_file`.
+- The name of a written letter is plain ASCII. `backend/latex/artifacts.py#letter_file_name`; `tests/test_letter_file.py#test_the_file_name_is_plain_and_says_what_the_file_is`.
 - A regeneration that changed nothing says "not adapted". `backend/latex/regeneration.py#run_operation`; `tests/test_tailor.py#test_regeneration_says_when_the_cv_was_not_adapted`.
 - A failed regeneration keeps the previous version. `backend/latex/regeneration.py#run_operation`; `tests/test_document_regeneration.py#test_failed_regeneration_keeps_the_previous_pdf`.
 - One active regeneration per match. `backend/models/operation.py#DocumentOperation`; `tests/test_document_regeneration.py#test_duplicate_request_returns_the_active_operation`.
@@ -152,9 +179,9 @@ The tailoring switch, the base CV path and the base letter path are stored in th
 
 ## Tests
 
-`tests/test_latex_pipeline.py`, `tests/test_latex_parser.py`, `tests/test_latex_escaping.py`, `tests/test_cv_applicator.py`, `tests/test_cv_modifier.py`, `tests/test_job_analyzer.py`, `tests/test_job_context.py`, `tests/test_letter_injection.py`, `tests/test_document_selection.py`, `tests/test_document_regeneration.py`, `tests/test_documents_letter_regenerate.py`, `tests/test_compile_test_endpoint.py`, `tests/test_settings_cv_upload.py`, `tests/test_template_support_files.py`, `tests/test_form_writing.py`, `tests/test_tailor.py`.
+`tests/test_latex_pipeline.py`, `tests/test_latex_parser.py`, `tests/test_latex_escaping.py`, `tests/test_cv_applicator.py`, `tests/test_cv_modifier.py`, `tests/test_job_analyzer.py`, `tests/test_job_context.py`, `tests/test_letter_injection.py`, `tests/test_document_selection.py`, `tests/test_document_regeneration.py`, `tests/test_documents_letter_regenerate.py`, `tests/test_compile_test_endpoint.py`, `tests/test_settings_cv_upload.py`, `tests/test_template_support_files.py`, `tests/test_form_writing.py`, `tests/test_tailor.py`, `tests/test_letter_file.py`.
 
-Models are faked. Several pipeline tests skip when Tectonic is not installed, and one applicator test also needs pdftotext.
+Models are faked. Several pipeline tests skip when Tectonic is not installed, and one applicator test also needs pdftotext. The tests of the written letter run Tectonic with `--only-cached` (`tests/latex_offline.py#offline_tectonic`), so they send no request; they skip when Tectonic is missing or has not cached the files of the letter template. The CI workflow installs no Tectonic, so there these tests skip: CI checks the source of a letter (no value brings a command into it) and the driver with a stand-in page, not a compiled page. The compiled checks (a hostile text reads no file, one page, the fonts, the margins) run on a machine with Tectonic.
 
 ## Known limits
 
@@ -165,7 +192,10 @@ Models are faked. Several pipeline tests skip when Tectonic is not installed, an
 - Regeneration reuses a result without looking at the profile: a change of the additional context needs `force` (`backend/latex/regeneration.py#_input_version`).
 - Regeneration does not use the stored fit assessment and does not read the tailoring switch.
 - An earlier adapted CV is checked again from its stored diff. What the diff does not hold (a change that an older version made without recording it) is not seen.
-- The only code found that creates a letter is the regeneration route. The Letters page offers it for matches that already have a letter.
+- The only code found that creates a letter document (`TailoredDocument`) is the regeneration route. The Letters page offers it for matches that already have a letter. A letter that the form driver writes for a file field is a file of its attempt only.
+- A written letter in Greek or Cyrillic letters needs one of the fonts of `backend/latex/letter_file.py#WIDE_FONTS` on the machine. The Linux paths were tried with DejaVu Serif; the macOS and Windows paths are not established. Other scripts (Chinese, Arabic, emoji) give no file.
+- TeX's usual typography applies to a written letter: `--` is shown as a dash, `<<` as a guillemet and a straight apostrophe as a curly one. A straight double quote stays straight.
+- Which files Tectonic has to fetch for the first written letter on a new machine is not established. On the machine of the tests its cache held them all.
 - A letter has no review diff and no durable operation.
 - Pinned upload copies are never deleted.
 - Whether Tectonic needs the network for a template is not established.

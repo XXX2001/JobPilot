@@ -43,7 +43,8 @@ from backend.browser.sessions import NAMES
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.latex.artifacts import resolve_base_source, sha256_file
-from backend.llm.chain import WritingChain
+from backend.latex.letter_file import make_letter_file
+from backend.llm.chain import LETTER_TOKENS, TEXT_TOKENS, WritingChain
 from backend.llm.factory import make_llm_client
 from backend.models.assist import PrepareRequest
 from backend.monitor.awake import stay_awake
@@ -73,7 +74,7 @@ from .form_model import ModelChain
 from .site_entry import open_site_form, site_button
 from .snapshot import StalePage, fresh, observe
 from .trace import StepTrace
-from .writing import clip, writing_prompt
+from .writing import TEXT_CHARS, clip, writing_prompt
 from .unattended import (
     accepted_by_sending,
     contradicts,
@@ -1056,7 +1057,10 @@ async def _harness_apply(
         else:
 
             async def writer(field):
+                # A letter that goes along as a file may be longer than a typed text.
+                as_file = bool(field.get("file"))
                 prompt = writing_prompt(
+                    letter_file=as_file,
                     question=field["label"],
                     page_text=field.get("page_text", ""),
                     title=title,
@@ -1070,7 +1074,9 @@ async def _harness_apply(
                 try:
                     with usage.purpose("form text"):
                         if chain:
-                            answer = (await writing.generate_text(prompt) or "").strip()
+                            answer = (await writing.generate_text(
+                                prompt, max_tokens=LETTER_TOKENS if as_file else TEXT_TOKENS,
+                            ) or "").strip()
                         else:
                             answer = (await llm.generate_text(prompt) or "").strip()
                 except Exception as exc:
@@ -1085,7 +1091,9 @@ async def _harness_apply(
                     ("i don't have", "i do not have", "i cannot", "je ne dispose pas", "as an ai")
                 ):
                     answer = ""
-                answer = clip(answer)  # The form takes no more: end on a sentence, not in a word.
+                # The form takes no more: end on a sentence, not in a word. A letter file is
+                # never cut: one that is too long gives no file.
+                answer = answer if as_file else clip(answer, TEXT_CHARS)
                 if chain:
                     used = writing.usage or (None, None)
                     setattr(writer, "model", writing.model if answer else "")
@@ -1098,6 +1106,13 @@ async def _harness_apply(
                 return answer
 
             setattr(writer, "model", "")
+
+        async def letter_file(text):
+            """The written letter as a one-page PDF in the attempt's folder, beside the CV."""
+            return await make_letter_file(
+                text, folder=folder, full_name=applicant.full_name or "",
+                email=applicant.email or "", phone=applicant.phone or "",
+                city=applicant.location or "", company=company)
 
         profile_dir = (
             Path(settings.jobpilot_data_dir) / "browser_profiles" / site_profile_key(apply_url)
@@ -1198,6 +1213,7 @@ async def _harness_apply(
             open_phone=lambda tab, kind: handover.start(
                 tab, kind, request_id=(state or {}).get("wanted")),
             trace=trace,
+            letter_file=letter_file if writer is not None else None,
         )
         if await dialog_left_open(page):
             keep_open = True

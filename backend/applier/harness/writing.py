@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 
+from backend.latex.letter_file import LETTER_ASKED
 from backend.llm import language
 from backend.security.sanitizer import sanitize_for_prompt, wrap_untrusted
 
@@ -77,8 +78,13 @@ def writing_prompt(
     below_b2: bool = False,
     triage_reason: str = "",
     triage_missing: list[str] | tuple[str, ...] = (),
+    letter_file: bool = False,
 ) -> str:
-    """Everything the writing model gets for one text. Only the CV and the facts are true."""
+    """Everything the writing model gets for one text. Only the CV and the facts are true.
+
+    *letter_file*: the text is a cover letter that JobPilot attaches as a one-page file. It may
+    be longer than a typed text, and it is always a letter.
+    """
     wanted, simple = written_language(question, page_text, cv_text, facts, below_b2=below_b2)
     if wanted is None:
         tongue = "Write in the language of the question."
@@ -118,9 +124,18 @@ def writing_prompt(
         )
     posting = wrap_untrusted(json.dumps({"job_title": title, "company": company},
                                         ensure_ascii=False), "job")
-    return (
+    task = (
         "Answer only from the CV and profile below, in at most 1,000 characters, in whole "
-        "sentences. For a letter: no letterhead, no name or address block, no subject line and "
+        "sentences. For a letter: no letterhead"
+    ) if not letter_file else (
+        "Write the cover letter of this application, only from the CV and profile below, in at "
+        f"most {LETTER_ASKED:,} characters, in whole sentences. It is sent as a one-page file: "
+        "the applicant's name and contact details, the place, the date and the employer's name "
+        "are printed above your text. Write three or four paragraphs with an empty line "
+        "between them, as plain text without formatting marks. No letterhead"
+    )
+    return (
+        f"{task}, no name or address block, no subject line and "
         "no date; begin with the greeting and end with a short closing formula and, on the "
         "line after it, the applicant's first and last name when the profile holds them. "
         "Never state a skill, a degree, a certificate, a tool, a number of years or an "

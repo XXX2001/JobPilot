@@ -48,12 +48,18 @@ class LaTeXCompiler:
 
         return None
 
-    async def compile(self, tex_path: Path, output_dir: Path | None = None) -> Path:
+    async def compile(
+        self, tex_path: Path, output_dir: Path | None = None, *, untrusted: bool = False
+    ) -> Path:
         """Compile a .tex file using Tectonic.
 
         Args:
             tex_path: Path to the .tex file to compile.
             output_dir: Directory to write the PDF. Defaults to tex_path's parent.
+            untrusted: The source holds text that nobody read (a letter that a model wrote).
+                Tectonic then refuses every feature it knows to be insecure, whatever its
+                other options say. It still reads and writes files that a command names:
+                such a source must hold no command that comes from the text.
 
         Returns:
             Path to the compiled PDF file.
@@ -72,7 +78,8 @@ class LaTeXCompiler:
 
         output_dir.mkdir(parents=True, exist_ok=True)
 
-        cmd = [tectonic, "--outdir", str(output_dir), str(tex_path)]
+        cmd = [tectonic, *(["--untrusted"] if untrusted else []),
+               "--outdir", str(output_dir), str(tex_path)]
         logger.info("Compiling %s with tectonic -> %s", tex_path.name, output_dir)
 
         from backend.config import settings

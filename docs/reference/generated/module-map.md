@@ -9,7 +9,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/__init__.py` | 10 |  |
-| `backend/config.py` | 393 | Settings from the environment and ``.env``, and the paths built from them. |
+| `backend/config.py` | 449 | Settings from the environment and ``.env``, and the paths built from them. |
 | `backend/database.py` | 157 | Database utilities for JobPilot. |
 | `backend/defaults.py` | 27 | Shared default values and length limits. |
 | `backend/logging_config.py` | 238 | Structured JSON logging configuration for JobPilot. |
@@ -55,7 +55,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/assisted_apply.py` | 374 | Assisted apply with the form driver, or the older tiers when it is off. |
 | `backend/applier/auto_apply.py` | 730 | Auto apply with the form driver, or the older two-tier flow when it is off. |
 | `backend/applier/autopilot.py` | 317 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
-| `backend/applier/captcha_handler.py` | 278 | CAPTCHA and Cloudflare block detection + manual-pause handler. |
+| `backend/applier/captcha_handler.py` | 353 | CAPTCHA and Cloudflare block detection + manual-pause handler. |
 | `backend/applier/daily_limit.py` | 216 | Daily application limit enforcement. |
 | `backend/applier/engine.py` | 743 | Application engine — routes apply requests to the right strategy. |
 | `backend/applier/follow_up.py` | 111 | Follow-up reminder scanner. |
@@ -93,6 +93,20 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/trace.py` | 92 | One line for each step of a form, so that a run can be read afterwards. |
 | `backend/applier/harness/unattended.py` | 2727 | What autopilot may accept, leave out and send without the owner. |
 | `backend/applier/harness/writing.py` | 152 | The prompt for a text that JobPilot writes into a form: a letter or an open answer. |
+
+## backend/applier/recaptcha_inpage
+
+| File | Lines | Summary |
+|---|---|---|
+| `backend/applier/recaptcha_inpage/__init__.py` | 55 | In-page reCAPTCHA v2 solver. |
+| `backend/applier/recaptcha_inpage/crops.py` | 43 | Split a grid screenshot into per-tile crops (Python port of Captain's |
+| `backend/applier/recaptcha_inpage/decisions.py` | 408 | Decision-model client (Python port of Captain's ``core/model/decisions.ts``). |
+| `backend/applier/recaptcha_inpage/dom.py` | 478 | reCAPTCHA v2 widget DOM access (Python port of Captain's ``dom.ts`` plus the |
+| `backend/applier/recaptcha_inpage/humanize.py` | 70 | Humanised mouse input (Python port of the pointer parts of Captain's |
+| `backend/applier/recaptcha_inpage/solve_tiles.py` | 287 | Turn one challenge grid image into a per-tile click list (Python port of |
+| `backend/applier/recaptcha_inpage/solver.py` | 545 | In-page reCAPTCHA v2 solve loop (Python port of Captain's ``solve.ts`` + |
+| `backend/applier/recaptcha_inpage/tiles.py` | 248 | Pure tile helpers (Python port of the pure parts of Captain's ``tiles.ts``). |
+| `backend/applier/recaptcha_inpage/widget.py` | 256 | What the widget's own XHR responses and visible text say (Python port of |
 
 ## backend/browser
 

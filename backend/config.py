@@ -1,5 +1,6 @@
 """Settings from the environment and ``.env``, and the paths built from them."""
 
+import logging
 import re
 import shutil
 import sys
@@ -13,6 +14,8 @@ from pydantic_settings import (
     NoDecode,
     SettingsConfigDict,  # type: ignore
 )
+
+logger = logging.getLogger(__name__)
 
 
 class Settings(BaseSettings):
@@ -68,10 +71,10 @@ class Settings(BaseSettings):
     # Generation. "openai" means ANY OpenAI-compatible endpoint — hosted
     # OpenAI, a local server (Ollama, LM Studio, vLLM, llama.cpp), or any other
     # vendor exposing an OpenAI-compatible endpoint, selected with LLM_BASE_URL.
-    LLM_PROVIDER: str = "auto"          # auto | claude | codex | openai | anthropic
-    LLM_MODEL: str = ""                 # provider default if empty
-    LLM_CLI_MODEL: str = ""             # Claude: sonnet; Codex: its configured default
-    LLM_BASE_URL: str = ""              # openai-compatible/local, e.g. http://localhost:11434/v1
+    LLM_PROVIDER: str = "auto"  # auto | claude | codex | openai | anthropic
+    LLM_MODEL: str = ""  # provider default if empty
+    LLM_CLI_MODEL: str = ""  # Claude: sonnet; Codex: its configured default
+    LLM_BASE_URL: str = ""  # openai-compatible/local, e.g. http://localhost:11434/v1
     LLM_API_KEY: SecretStr = SecretStr("")
     # Reasoning models (Qwen3, DeepSeek-R1, …) emit a long chain-of-thought
     # before the answer, which can make a single CV-tailoring call take 100s+.
@@ -176,6 +179,56 @@ class Settings(BaseSettings):
     # 1 = a person's pace for typing, mouse, scrolling and reading; 0 = no delays.
     INPUT_PACE: float = Field(default=1.0, ge=0, le=3)
 
+    # ── In-page captcha solver (backend/applier/recaptcha_inpage/) ──────────
+    # A reCAPTCHA v2 block gets an automated first attempt, solved inside
+    # JobPilot's own browser page, before the human-wait fallback. No second
+    # browser and no external solver service: a decision model is asked which
+    # image tiles hold the target and the widget is driven in place. Default ON,
+    # but guarded at runtime by a fast reachability pre-check — when the model
+    # server is unreachable the block goes straight to the human path with no
+    # hang. This flag is the kill switch: set it False to make the behaviour
+    # human-only, contacting nothing. Cloudflare and hCaptcha always go to the
+    # human path (the in-page solver handles only reCAPTCHA v2).
+    captcha_solver_enabled: bool = True
+    # The decision model's OpenRouter-compatible base URL; its
+    # ``/api/v1/decisions`` endpoint classifies the challenge tiles. Empty
+    # disables the solver (there is nothing to call), so the block goes to the
+    # human path.
+    captcha_model_url: str = ""
+    # The model name sent in each request.
+    captcha_model_name: str = "d1-2B"
+    # Optional bearer token for the model server; a loopback server needs none.
+    captcha_model_api_key: SecretStr = SecretStr("")
+    # Per-request model timeout (seconds). The first inference on a cold GPU is
+    # slow, so this is generous; it is not the whole-solve budget.
+    captcha_model_timeout_seconds: float = 30.0
+    # Timeout (seconds) for the fast reachability pre-check made before a solve.
+    captcha_model_health_timeout_seconds: float = 2.0
+    # Caps on one solve: how many challenge rounds to attempt, and the humanised
+    # input pace (0 = no delays, higher = slower and more human).
+    captcha_max_rounds: int = 8
+    captcha_solver_pace: float = 0.05
+    # The decision method for a 3x3 grid. "perTile" (one request per cropped
+    # tile) is the default: it was the only method to solve the live widget in
+    # testing, because a clean upscaled single tile is the easiest task for the
+    # model. "positional" (one request, cheapest) and "ensemble" (two framings
+    # per tile, averaged) are alternatives that cost fewer model calls but did
+    # not solve. The 4x4 "squares" variant is always a region question ("boxes").
+    captcha_method: str = "perTile"
+    captcha_method_4x4: str = "boxes"
+    # The uncertainty band: a tile whose probability lands in [low, high] is
+    # re-asked on its own as a clean cropped tile, and that answer decides.
+    captcha_band_low: float = 0.35
+    captcha_band_high: float = 0.65
+    # Click a tile when its deciding probability reaches this threshold.
+    captcha_tile_threshold: float = 0.5
+    # boxes method: the share of a tile a region must cover to click it, and how
+    # far a region is grown first (as a share of a tile) to catch edge tiles.
+    captcha_min_overlap: float = 0.05
+    captcha_box_pad: float = 0.1
+    # How many per-tile model requests run at once (perTile and the band re-ask).
+    captcha_per_tile_concurrency: int = 16
+
     @field_validator("FORM_MODEL_API_KEY", mode="before")
     @classmethod
     def empty_form_model_key(cls, value):
@@ -243,7 +296,9 @@ class Settings(BaseSettings):
         for cli in ("claude", "codex"):
             if shutil.which(cli):
                 return cli
-        if any(self.is_configured(name) for name in ("LLM_BASE_URL", "LLM_API_KEY", "OPENAI_API_KEY")):
+        if any(
+            self.is_configured(name) for name in ("LLM_BASE_URL", "LLM_API_KEY", "OPENAI_API_KEY")
+        ):
             return "openai"
         if self.is_configured("ANTHROPIC_API_KEY"):
             return "anthropic"
@@ -256,7 +311,8 @@ class Settings(BaseSettings):
             return shutil.which(provider) is not None
         if provider == "openai":
             return any(
-                self.is_configured(name) for name in ("LLM_BASE_URL", "LLM_API_KEY", "OPENAI_API_KEY")
+                self.is_configured(name)
+                for name in ("LLM_BASE_URL", "LLM_API_KEY", "OPENAI_API_KEY")
             )
         if provider == "anthropic":
             return self.is_configured("LLM_API_KEY") or self.is_configured("ANTHROPIC_API_KEY")
@@ -286,7 +342,9 @@ class Settings(BaseSettings):
 
         gen = (self.LLM_PROVIDER or "auto").lower()
         if gen not in _VALID_GEN:
-            problems.append(f"LLM_PROVIDER={gen!r} must be one of auto|claude|codex|openai|anthropic.")
+            problems.append(
+                f"LLM_PROVIDER={gen!r} must be one of auto|claude|codex|openai|anthropic."
+            )
         elif gen in ("claude", "codex") and not shutil.which(gen):
             problems.append(f"LLM_PROVIDER={gen} requires {gen} on PATH.")
         elif gen == "openai" and not _openai_compatible_ok("LLM_BASE_URL", "LLM_API_KEY"):
@@ -329,22 +387,20 @@ def _load_settings() -> "Settings":
     try:
         return Settings()
     except ValidationError as exc:
-        missing = sorted({
-            ".".join(str(p) for p in e.get("loc", ()))
-            for e in exc.errors()
-            if e.get("type") == "missing"
-        })
+        missing = sorted(
+            {
+                ".".join(str(p) for p in e.get("loc", ()))
+                for e in exc.errors()
+                if e.get("type") == "missing"
+            }
+        )
         sys.stderr.write("\nJobPilot configuration error\n")
         sys.stderr.write("─" * 32 + "\n")
         if missing:
-            sys.stderr.write(
-                "The following required environment variables are not set:\n"
-            )
+            sys.stderr.write("The following required environment variables are not set:\n")
             for name in missing:
                 sys.stderr.write(f"  • {name}\n")
-            sys.stderr.write(
-                "\nCopy .env.example to .env and fill them in, then re-run.\n"
-            )
+            sys.stderr.write("\nCopy .env.example to .env and fill them in, then re-run.\n")
         else:
             sys.stderr.write(f"{exc}\n")
         sys.exit(1)

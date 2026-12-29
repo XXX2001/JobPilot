@@ -11,7 +11,7 @@
 | Understand the system | [system overview](architecture/README.md) |
 | Change the code | [development](development.md), [code review](code-review.md), [documentation rules](CLAUDE.md) |
 | Look up exact details | [reference](reference/README.md) |
-| Know why it is so | decisions: [2026-11-14](decisions-2026-11-14.md), [2026-12-27](decisions-2026-12-27.md), [2026-12-28](decisions-2026-12-28.md), [2026-12-28, sites](decisions-2026-12-28-sites.md), [2026-12-29](decisions-2026-12-29.md) |
+| Know why it is so | decisions: [2026-11-14](decisions-2026-11-14.md), [2026-12-27](decisions-2026-12-27.md), [2026-12-28](decisions-2026-12-28.md), [2026-12-28, sites](decisions-2026-12-28-sites.md), [2026-12-29](decisions-2026-12-29.md), [2026-12-29, captcha](decisions-2026-12-29-captcha.md) |
 | See open problems and proposals | [work](work/README.md) |
 | Read history | [archive](archive/README.md) |
 

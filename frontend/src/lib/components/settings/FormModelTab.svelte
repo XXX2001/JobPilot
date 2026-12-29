@@ -2,6 +2,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { apiFetch } from '$lib/api';
 	import type { FormMode, FormModelStatus, FormModelTestResult } from '$lib/types/assist';
+	import ModelUse from './ModelUse.svelte';
 	import { asksPlainHttp, canConfirm, connectionProblem, errorText, formBody, pickModel, whatIsSent } from '$lib/utils/formModel';
 
 	let { dirty = $bindable(false) }: { dirty?: boolean } = $props();
@@ -174,4 +175,5 @@
 			</div>
 		{/if}
 	</form>
+	<div class="mt-6"><ModelUse /></div>
 {/if}

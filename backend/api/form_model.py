@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from backend import database
+from backend.llm import usage
 from backend.api.answers import PrivateValidationRoute
 from backend.api.deps import DBSession
 from backend.applier.harness.form_config import (
@@ -139,7 +140,8 @@ def _proposed(body, saved):
         body.mode,
         saved.url if body.url is None else body.url,
         saved.model if body.model is None else body.model.strip(),
-        body.plain_http_ok,
+        # The permission belongs to the saved address: a change of mode alone keeps it.
+        body.plain_http_ok or (body.url is None and saved.plain_http_ok),
     )
     if body.url is not None or config.mode in {"auto", "local"}:
         problem = address_problem(config.url, config.plain_http_ok)
@@ -316,7 +318,8 @@ async def _try(provider, client):
             error = _NOT_OFFERED
         else:
             async with asyncio.timeout(45):
-                answer = await client.complete_json(text, schema, image=image, timeout=45)
+                with usage.purpose("connection test"):
+                    answer = await client.complete_json(text, schema, image=image, timeout=45)
             step = parse_step(answer, schema, targets, facts, client.model, 0)
             if (
                 step.operation != "TYPE_TEXT"

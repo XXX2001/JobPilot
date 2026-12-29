@@ -19,6 +19,8 @@ Every field of the settings class (`backend/config.py#Settings`). Each one is re
 | `BROWSER_LLM_BASE_URL` | `str` | `''` |  |
 | `BROWSER_LLM_MODEL` | `str` | `''` |  |
 | `BROWSER_LLM_PROVIDER` | `str` | `'openai'` | Browser agent: an OpenAI-compatible endpoint, or "anthropic" with BROWSER_LLM_BASE_URL. openai \| anthropic |
+| `CHROME_READ_DAILY` | `int` | `150` (ge=0) | per site and day |
+| `CHROME_READ_GAP_SECONDS` | `tuple[int, int]` | `(120, 300)` | Posting pages read in the signed-in JobPilot Chrome (backend/scraping/chrome_reader.py) Only for a site the owner allowed JobPilot to use with their sign-in, and only while that Chrome runs, is signed in and is not busy with a form. The wait between two reads is drawn between the two values, in seconds. At the first sign that the site objects (a sign-in or check page, HTTP 429 or 999) nothing is read there for 24 hours. |
 | `CREDENTIAL_KEY` | `SecretStr` | secret, not shown | Fernet key for encrypting stored credentials |
 | `DECISION_MODEL_API_KEY` | `SecretStr` | secret, not shown |  |
 | `DECISION_MODEL_NAME` | `str` | `'jev-latest'` |  |

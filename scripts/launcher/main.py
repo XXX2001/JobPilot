@@ -622,6 +622,20 @@ def stop(close_browser: bool) -> None:
             print("Chrome: stopped")
 
 
+def usage_line(today: dict) -> str:
+    """Today's model calls in one line; the cost is the list price, not a bill."""
+    if not today.get("calls"):
+        return "Model calls today: none"
+    read = sum(today.get(key) or 0 for key in (
+        "input_tokens", "cache_write_tokens", "cache_read_tokens"))
+    failed = f", {today['failed']} failed" if today.get("failed") else ""
+    return (
+        f"Model calls today: {today['calls']}{failed}; {read:,} tokens read, "
+        f"{today.get('output_tokens') or 0:,} written; {today.get('seconds') or 0:.0f} s; "
+        f"${today.get('cost_usd') or 0:.2f} at list price"
+    )
+
+
 def status() -> None:
     show_choices()
     if service.installed(ROOT):
@@ -663,6 +677,11 @@ def status() -> None:
         except (ValueError, KeyError, TypeError):
             pass
     show_mailbox(state)
+    if healthy and (payload := request(f"{url}/api/usage?days=1&recent=0", timeout=5)):
+        try:
+            print(usage_line(json.loads(payload)["today"]))
+        except (ValueError, KeyError, TypeError):
+            pass
     decision_url = settings().DECISION_MODEL_URL
     if not decision_url:
         print("Decision model: not configured (set DECISION_MODEL_URL in .env)")

@@ -17,6 +17,7 @@ JobPilot uses large language models (LLMs) in separate roles, each with its own 
 | `backend/llm/providers/openai_compat.py` | Any OpenAI-compatible server | Form errors name no address and no data |
 | `backend/llm/providers/anthropic_client.py` | Anthropic Messages API | Text in, text out |
 | `backend/llm/providers/cli_agents.py` | The `claude` and `codex` programs | No tools for Claude, read-only for Codex, prompt on stdin |
+| `backend/llm/usage.py` | The record of model calls and its totals | Numbers and labels only: no prompt, no answer |
 | `backend/llm/prompts.py` | CV, job analysis and letter prompts | Fixed text first, per-job text last |
 | `backend/llm/job_analyzer.py`, `backend/llm/cv_modifier.py`, `backend/llm/cv_editor.py` | The three writing tasks | See [documents.md](documents.md) |
 | `backend/llm/job_context.py`, `backend/llm/validators.py` | Typed model answers | Invalid answers fail validation |
@@ -61,6 +62,8 @@ The letter pipeline catches these errors and keeps the base paragraph ([document
 - `backend/llm/providers/anthropic_client.py#AnthropicClient`: default model `claude-haiku-4-5-20251001`, at most 4096 output tokens. It asks for JSON with a system instruction and does not retry a bad answer.
 - `backend/llm/providers/cli_agents.py#ClaudeCLIClient` and `backend/llm/providers/cli_agents.py#CodexCLIClient`: run the owner's signed-in command-line program as a subprocess. Claude runs with no tools, no setting sources and no session persistence. Its form and shortlist calls run in a temporary folder; its text calls run in the server's working folder. Codex runs read-only in a temporary folder, without the user's configuration and with browser features disabled. `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `LLM_API_KEY`, `BROWSER_LLM_API_KEY` and `PYTHONPATH` are removed from the child environment (`backend/llm/providers/cli_agents.py#_run_cli`).
 
+Claude is called with a short system prompt of JobPilot (`backend/llm/providers/cli_agents.py#CLAUDE_SYSTEM`) in place of the system prompt of the coding assistant, and with the prompt cache off (`backend/llm/providers/cli_agents.py#_CLAUDE_ENV`). A form step gives its fixed instructions as that system prompt (`backend/applier/harness/form_model.py#ModelChain.step`); the local server gets them at the head of its one message, as before. The reasons and the measurements are in [decisions of 2026-12-29](../decisions-2026-12-29.md).
+
 `complete_json` is a second, stricter method used for forms and the shortlist, on the local server and Claude clients: one request, a JSON schema, an optional screenshot, no retry. A lock per provider lets one such request run at a time (`backend/llm/providers/cli_agents.py#one_at_a_time`). Waiting for the lock is not part of the time limit.
 
 ### Timeouts and limits
@@ -93,11 +96,22 @@ The form chain changes to the next model after a call failure, after two invalid
 
 The prompts in `backend/llm/prompts.py` keep the fixed text first so that a provider can cache the prefix.
 
+### The record of calls
+
+Each call to Claude or to an OpenAI-compatible server writes one line to `data/usage/calls-YYYY-MM.jsonl` when it ends, also when it failed or the caller gave up (`backend/llm/usage.py#record`). A line holds the time, the purpose, the provider, the model, the seconds, whether it succeeded and, when the provider reports them, the tokens read (new, written to the cache, read from the cache), the tokens written, the reasoning tokens, the turns and the list price. It never holds a prompt or an answer.
+
+The caller names the purpose with `backend/llm/usage.py#purpose`; the innermost name counts. The names in use are `form step`, `form text`, `cv edit`, `job context`, `letter edit`, `shortlist`, `search page`, `posting text`, `cv import` and `connection test`; a call outside any of them is `other`.
+
+`backend/llm/usage.py#summary` adds the lines up for today, per purpose and per model today, and per day. A day is a UTC day. The list price is what Claude reports for the tokens of the call. It is not a bill: a Claude plan is not charged per call.
+
+The Anthropic API adapter and the `codex` program do not record their calls.
+
 ## Interfaces
 
 - Offers `LLMClient` to the document, scraping, apply and shortlist code, and a browser-use chat object to the browser agent. For `anthropic`, the browser role needs an OpenAI-compatible address, because it uses the OpenAI class of browser-use.
 - Routes: the form model page under `/api/form-model` (read, save, test) and the connection test in settings. See [api-routes.md](../reference/generated/api-routes.md). The test of the form model sends invented facts only (`backend/api/form_model.py#test_form_model`).
 - What is sent in each form mode is listed in `backend/api/form_model.py#WHAT_IS_SENT`.
+- `GET /api/usage` gives the totals of the record of calls (`backend/api/usage.py#read_usage`). Settings → Form model shows them (`frontend/src/lib/components/settings/ModelUse.svelte`), and `./jobpilot status` prints today's line (`scripts/launcher/main.py#usage_line`).
 
 ## Rules
 
@@ -105,6 +119,7 @@ The prompts in `backend/llm/prompts.py` keep the fixed text first so that a prov
 - A hosted key is never sent to the form server. `backend/applier/harness/form_config.py#form_models`; `tests/test_api_form_model.py#test_hosted_key_never_passed`.
 - Errors of the form calls (`complete_json`, `served_models`) name no address and no data. `backend/llm/providers/openai_compat.py#_form_error`; `tests/test_llm_images.py#test_errors_are_private_and_not_retried`. A `generate_text` error of the same client does name the address; the form writer logs only its type (`backend/applier/harness/runner.py#_harness_apply`).
 - The command-line programs do not get the writing or browser model keys. `backend/llm/providers/cli_agents.py#_run_cli`; `tests/test_cli_agents.py#test_child_env_has_no_pythonpath_or_api_keys`.
+- The record of calls holds no prompt and no answer, and a record that cannot be written fails no call. `backend/llm/usage.py#record`; `tests/test_llm_usage.py#test_a_text_call_is_recorded_with_its_purpose_and_counts`, `tests/test_llm_usage.py#test_a_record_that_cannot_be_written_does_not_fail_the_call`.
 - A startup without any writing model still works. `backend/main.py#_UnavailableWritingClient`; `tests/test_cli_agents.py#test_lifespan_without_writing_model_keeps_services_available`.
 - An explicit provider that lacks its program, address or key stops the startup. `backend/config.py#Settings.validate_runtime_config`. A bad browser configuration only warns.
 - Fixed prompt text comes before per-job text. `backend/llm/prompts.py`; `tests/test_prompts.py#test_no_variable_placeholder_precedes_invariant_data`.
@@ -129,7 +144,7 @@ The form model mode, address and name are in the database, not in the environmen
 
 ## Tests
 
-`tests/test_llm_base.py`, `tests/test_llm_config.py`, `tests/test_llm_factory.py`, `tests/test_llm_images.py`, `tests/test_cli_agents.py`, `tests/test_openai_compat.py`, `tests/test_anthropic_client.py`, `tests/test_prompts.py`, `tests/test_api_form_model.py`, `tests/test_form_model.py`, `tests/test_factory_wiring.py`, `tests/test_browser_llm_wiring.py`, `tests/test_provider_smoke.py`. Transports and subprocesses are faked. `tests/test_local_provider_smoke.py` needs a local server and skips without one.
+`tests/test_llm_base.py`, `tests/test_llm_config.py`, `tests/test_llm_factory.py`, `tests/test_llm_images.py`, `tests/test_llm_usage.py`, `tests/test_cli_agents.py`, `tests/test_openai_compat.py`, `tests/test_anthropic_client.py`, `tests/test_prompts.py`, `tests/test_api_form_model.py`, `tests/test_form_model.py`, `tests/test_factory_wiring.py`, `tests/test_browser_llm_wiring.py`, `tests/test_provider_smoke.py`. Transports and subprocesses are faked. `tests/test_local_provider_smoke.py` needs a local server and skips without one.
 
 ## Known limits
 
@@ -137,6 +152,8 @@ The form model mode, address and name are in the database, not in the environmen
 - The writing, browser and decision settings come from the environment; only the form model can be changed in the app.
 - The decision endpoint does not record where an answer comes from, so autopilot does not use it for unattended sending (`backend/applier/prepare.py#_fill`).
 - Whether a given local server honours the reasoning flags is not established.
+- The record of calls has no limit: nothing stops the calls when a day's use is high.
+- The record is never shortened. One month is one file.
 
 ## Related
 

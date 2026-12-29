@@ -5,6 +5,7 @@ import logging
 import re
 from typing import TYPE_CHECKING
 
+from backend.llm import usage
 from backend.llm.job_context import JobContext
 
 if TYPE_CHECKING:
@@ -79,7 +80,8 @@ class CVModifier:
             cv_tex=body,
             additional_context=clean_additional + language_rule(cv_tex),
         )
-        raw = await self._client.generate_json(prompt, CVModifierOutput)
+        with usage.purpose("cv edit"):
+            raw = await self._client.generate_json(prompt, CVModifierOutput)
         # Enforce ≤3 cap and confidence threshold at the class boundary
         return CVModifierOutput(replacements=raw.top_three())
 
@@ -119,5 +121,6 @@ class CVModifier:
             ) + language_rule(cv_tex),
         )
 
-        raw = await self._client.generate_json(prompt, CVModifierOutput)
+        with usage.purpose("cv edit"):
+            raw = await self._client.generate_json(prompt, CVModifierOutput)
         return CVModifierOutput(replacements=raw.top_three())

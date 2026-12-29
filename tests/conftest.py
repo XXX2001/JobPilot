@@ -56,6 +56,7 @@ os.environ["SIGNED_IN_SITES"] = ""
 os.environ["INPUT_PACE"] = "0"
 # Tests that need the pace of board requests set it themselves.
 os.environ["BOARD_GAP_SECONDS"] = "0,0"
+os.environ["CHROME_READ_GAP_SECONDS"] = "0,0"
 os.environ["SEARCH_REPEAT_HOURS"] = "0"
 os.environ["SEARCH_TICK_SECONDS"] = "86400"
 os.environ["FORM_WORK_SECONDS"] = "900"

@@ -121,6 +121,18 @@ def test_plain_http_needs_second_yes(test_app):
     )
 
 
+def test_a_change_of_mode_keeps_the_yes_of_the_saved_address(test_app):
+    """Live: going to Claude and back lost the permission, and the local server was refused."""
+    payload = {"mode": "local", "url": "http://example.test/v1", "model": "test-model"}
+    assert test_app.put(
+        "/api/form-model", json={**payload, "plain_http_ok": True}).status_code == 200
+    assert test_app.put("/api/form-model", json={"mode": "claude"}).status_code == 200
+    assert test_app.put("/api/form-model", json={"mode": "local"}).status_code == 200
+    # The yes was for that address: another one needs its own.
+    other = {**payload, "url": "http://other.test/v1"}
+    assert test_app.put("/api/form-model", json=other).status_code == 422
+
+
 async def test_mode_stays_off_until_put(test_app):
     async with database.AsyncSessionLocal() as db:
         db.add(FormModelSetting(mode="local", url="https://example.test/v1", model="test-model"))

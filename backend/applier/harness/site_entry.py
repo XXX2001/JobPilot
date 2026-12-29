@@ -19,12 +19,14 @@ from .agent import HarnessBlocked, HarnessResult
 _FIELD = (":is(input:not([type=hidden]), select, textarea, progress, [role=progressbar])"
           ":not(:is(header, nav, [role=search]) *)")
 # A chat window is a dialog with a form too: the title or a progress bar tells them apart.
-_DIALOG = ("[role=dialog]:has(:is(h1, h2, h3):text-matches('apply|postuler|candidat|bewerb', "
+# LinkedIn's form is a native <dialog> without a role (live 2026-12-29).
+_DIALOG = (":is([role=dialog], dialog):has(:is(h1, h2, h3):text-matches('apply|postuler|candidat|bewerb', "
            f"'i'), progress, [role=progressbar]) {_FIELD}")
 # (buttons, words the button must have, address of the site's form when it has one of its own)
 _ENTRY = {
     "linkedin": (
-        "button.jobs-apply-button",
+        # LinkedIn's class names change with each interface: the button is known by its name.
+        "button",
         r"easy apply|candidature simplifiée|einfach\w* bewerb",
         None,
     ),
@@ -44,24 +46,35 @@ async def _form_open(page, address) -> bool:
     return bool(await page.locator(_FIELD if own_page else _DIALOG).locator("visible=true").count())
 
 
+async def site_button(page):
+    """The site's own apply button on this page, or None: visible, enabled, named as such."""
+    site = site_of(page.url)
+    if site not in _ENTRY:
+        return None
+    selector, words, _ = _ENTRY[site]
+    for candidate in await page.locator(selector).locator("visible=true").all():
+        try:
+            named = await candidate.evaluate(
+                "(e, [yes, no]) => { const name = (e.getAttribute('aria-label') || '') + ' ' "
+                "+ e.innerText; return RegExp(yes,'i').test(name) && !RegExp(no,'i').test(name) }",
+                [words, _ELSEWHERE],
+            )
+            if named and await candidate.is_enabled():
+                return candidate
+        except PlaywrightError:
+            continue  # The page drew this part again: the next one is looked at.
+    return None
+
+
 async def open_site_form(page, arrived=None) -> bool:
     """Press the site's own apply button; False when there is none or a form is open already."""
     site = site_of(page.url)
     if site not in _ENTRY or not may_automate(page.url):
         return False
-    selector, words, address = _ENTRY[site]
+    address = _ENTRY[site][2]
     if await _form_open(page, address):
         return False
-    button = None
-    for candidate in await page.locator(selector).locator("visible=true").all():
-        name = await candidate.evaluate(
-            "e => (e.getAttribute('aria-label') || '') + ' ' + e.innerText")
-        if await candidate.evaluate(
-            "(e, [name, yes, no]) => RegExp(yes,'i').test(name) && !RegExp(no,'i').test(name)",
-            [name, words, _ELSEWHERE],
-        ) and await candidate.is_enabled():
-            button = candidate
-            break
+    button = await site_button(page)
     if button is None:
         return False
     before, popups = page.url, []

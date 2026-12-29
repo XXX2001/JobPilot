@@ -87,7 +87,9 @@ from .unattended import (
     account_asks_more,
     conditions,
     hides_more,
+    kept_words,
     optional_offer,
+    page_texts,
     read_step,
     required_terms,
     same_value,
@@ -416,6 +418,7 @@ class HarnessResult:
     work_seconds: float = 0
     # Without the owner: the notices ticked for him, and the offers left empty.
     accepted_terms: list[str] = field(default_factory=list)
+    accepted_shown: list[str] = field(default_factory=list)  # the same as they stand on the page
     accepted_by_sending: list[str] = field(default_factory=list)
     account_terms: list[str] = field(default_factory=list)
     left_unticked: list[str] = field(default_factory=list)
@@ -885,14 +888,16 @@ async def _check_ready(run):
             if box and box['width'] > 100 and box['height'] > 30:
                 raise StalePage('A frame is unreadable during the ready check')
     for frame in documents:
+        # At once: a page with `scroll-behavior: smooth` draws a plain scroll over half a second,
+        # and what is read meanwhile looks like a page that changed.
         await frame.evaluate("""() => {
             const top=root=>{for(const e of root.querySelectorAll('*')) {
                 if(e.scrollHeight>e.clientHeight && (e.shadowRoot ||
                     e.querySelector('input,textarea,select,button,iframe,[role]')))
-                    e.scrollTop=0;
+                    e.scrollTo({top:0,behavior:'instant'});
                 if(e.shadowRoot) top(e.shadowRoot);
             }};
-            top(document); window.scrollTo(0,0);
+            top(document); window.scrollTo({top:0,left:0,behavior:'instant'});
         }""")
     shown = False
     for _ in range(31):
@@ -1400,7 +1405,9 @@ class _Run:
             except ChoiceRefused:
                 return True  # Still open: the owner's.
             # Before anything else can fail: this was accepted in his name.
-            _append_once(self.result.accepted_terms, words)
+            _append_once(self.result.accepted_terms, kept_words(action, words))
+            for text in page_texts(action):
+                _append_once(self.result.accepted_shown, text)
             self.remember(snap, action, _option_text(action))
             entry["settled"] = True
             if await self.left_page(snap, action):
@@ -2836,7 +2843,8 @@ class _Run:
             frame, document, node = self.problems[0]
             await frame.evaluate("""([document,node]) => {
                 if(performance.timeOrigin!==document) return;
-                window.__jobpilotHarness?.nodes.get(node)?.scrollIntoView({block:'center'});
+                window.__jobpilotHarness?.nodes.get(node)?.scrollIntoView(
+                    {block:'center',behavior:'instant'});
             }""", [document, node])
             named = [f"{word}: {', '.join(labels)}" for word, labels in (
                 ("still empty", report.missing), ("not valid", report.invalid),

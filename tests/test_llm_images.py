@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from backend.llm.base import LLMCallFailed, LLMJSONError, LLMRateLimitError
-from backend.llm.providers.cli_agents import ClaudeCLIClient
+from backend.llm.providers.cli_agents import CLAUDE_SYSTEM, ClaudeCLIClient
 from backend.llm.providers.openai_compat import OpenAICompatClient
 
 SCHEMA = {
@@ -235,6 +235,8 @@ async def test_claude_argv_stdin_image_and_empty_cwd(fake_cli):
         "--no-session-persistence",
         "--model",
         "test-model",
+        "--system-prompt",
+        CLAUDE_SYSTEM,
         "--json-schema",
         json.dumps(SCHEMA, separators=(",", ":")),
     ]
@@ -321,8 +323,10 @@ async def test_openai_wait_for_lock_is_outside_timeout():
     async with server() as (client, requests):
         lock = one_at_a_time(("openai", str(client._client.base_url)))
         async with lock:
-            task = asyncio.create_task(client.complete_json("First name", SCHEMA, timeout=0.1))
-            await asyncio.sleep(0.15)
+            # The wait is longer than the limit; the limit leaves room for a first request,
+            # which took more than 0.1 s when this test ran alone.
+            task = asyncio.create_task(client.complete_json("First name", SCHEMA, timeout=1))
+            await asyncio.sleep(1.2)
             assert not task.done() and requests == []
         assert await task == {"answer": "Mira"}
 

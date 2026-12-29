@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from backend.llm import usage
 from backend.applier import (
     RESULT_AWAITING_USER,
     RESULT_CANCELLED,
@@ -33,6 +34,7 @@ from backend.applier.site_policy import (
     may_type_here,
     refuse_blocked_site,
     site_of,
+    unwrap_linkedin_redirect,
 )
 from backend.applier.verification import page_text, verify_page
 from backend.browser.choices import SITES
@@ -68,7 +70,7 @@ from .decide import DecisionError, SystemOneClient
 from .execute import act
 from .form_config import form_models, load_form_config
 from .form_model import ModelChain
-from .site_entry import open_site_form
+from .site_entry import open_site_form, site_button
 from .snapshot import StalePage, fresh, observe
 from .trace import StepTrace
 from .writing import clip, writing_prompt
@@ -100,17 +102,6 @@ _LINKEDIN_OFFSITE_APPLY = """() => {
         /apply|postul|candidat/i.test(e.innerText + ' ' + (e.getAttribute('aria-label') || '')));
     return a ? a.href : null;
 }"""
-
-
-def unwrap_linkedin_redirect(href: str) -> str | None:
-    """The target of a LinkedIn safety/redirect link, if it is an http(s) URL off LinkedIn."""
-    from urllib.parse import parse_qs
-
-    target = (parse_qs(urlsplit(href).query).get("url") or [""])[0]
-    host = (urlsplit(target).hostname or "").lower()
-    if urlsplit(target).scheme not in ("http", "https") or not host:
-        return None
-    return None if host == "linkedin.com" or host.endswith(".linkedin.com") else target
 
 
 # A posting page's link to its application form: the whole link text is an apply verb.
@@ -166,7 +157,7 @@ async def _follow_offsite_apply(page, arrived=None) -> None:
         href = None
         for _ in range(8):  # the top card renders after domcontentloaded
             href = await page.evaluate(_LINKEDIN_OFFSITE_APPLY)
-            if href or await page.locator("button.jobs-apply-button").count():
+            if href or await site_button(page) is not None:
                 break
             await page.wait_for_timeout(1000)
         target = unwrap_linkedin_redirect(href) if href else None
@@ -540,7 +531,7 @@ async def _left_to_owner(
         reasons.append(
             "a picture on the page has no text description, read it: " + ", ".join(pictures)[:300])
     # Also what an earlier step said.
-    boxes = [*result.accepted_terms, *result.left_unticked]
+    boxes = [*result.accepted_terms, *result.accepted_shown, *result.left_unticked]
     texts = [*result.step_words, *read.words]
     if kept := kept_by_the_site(texts, files, profile=bool(site and state.site_profile)):
         reasons.append("the site sends a document or profile it holds: " + "; ".join(kept)[:300])
@@ -1077,10 +1068,11 @@ async def _harness_apply(
                 )
                 setattr(writer, "model", "")
                 try:
-                    if chain:
-                        answer = (await writing.generate_text(prompt) or "").strip()
-                    else:
-                        answer = (await llm.generate_text(prompt) or "").strip()
+                    with usage.purpose("form text"):
+                        if chain:
+                            answer = (await writing.generate_text(prompt) or "").strip()
+                        else:
+                            answer = (await llm.generate_text(prompt) or "").strip()
                 except Exception as exc:
                     if chain:
                         logger.warning('Form writer failed: %s', type(exc).__name__)
@@ -1127,7 +1119,13 @@ async def _harness_apply(
         refuse_blocked_site(page.url)  # A redirect alone does not make its host a known one.
         await _follow_offsite_apply(page, arrived)
         # LinkedIn and Indeed keep their form behind the posting's own apply button.
-        await open_site_form(page, arrived)
+        try:
+            if await open_site_form(page, arrived):
+                await trace.add("entry", "the site's apply button", "form opened")
+        except HarnessBlocked:
+            await trace.add("entry", "the site's apply button", "pressed, no form seen")
+            await trace.flush()
+            raise
 
         async def notify(kind, message):
             from backend.api.ws import manager

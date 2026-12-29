@@ -32,7 +32,7 @@ How Gmail reacts to a background tab that loads the full page every 30 minutes i
 - The Inbox does not suggest an application for a kept row without one.
 - A link that JobPilot made cannot be removed from the job page; the route exists (`backend/api/correspondence.py#unlink`).
 - The Settings card has no "read now" button, by design: the rhythm is the only way a read starts.
-- A filled form that waits for the owner counts as "in the owner's hands" for 15 minutes only (`backend/gmail/mailbox_tracking.py#HANDED_OVER_MINUTES`). After that the reader may open its background tab while the owner is in that form. Whether the owner is in a tab right now is not known to JobPilot.
+- A filled form that waits for the owner counts as "in the owner's hands" for 15 minutes only (`backend/browser/quiet.py#HANDED_OVER_MINUTES`). After that the reader may open its background tab while the owner is in that form. Whether the owner is in a tab right now is not known to JobPilot.
 - A row whose newest sender is the owner is skipped. A reply that arrived and was answered between two reads is therefore not tracked. An owner who sends from an alias that is not the profile's address is not recognised as the owner; whether the list then shows their own words is not checked on Gmail.
 - A read sees at most 3 pages of the search (`backend/gmail/chrome_list.py#MAX_PAGES`). In a busy mailbox the first read does not reach back to the oldest application; the log says so with a count.
 - When Gmail's feed fails once, the first mailbox is read and the card can say "this mailbox is not the address on your applications" until the next good read.

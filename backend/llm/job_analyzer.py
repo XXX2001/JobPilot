@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 
+from backend.llm import usage
 from backend.llm.cv_modifier import _strip_preamble
 from backend.llm.job_context import JobContext
 from backend.llm.prompts import JOB_ANALYZER_PROMPT
@@ -37,4 +38,5 @@ class JobAnalyzer:
             job_description=job_description,
             cv_content=cv_text,
         )
-        return await self._client.generate_json(prompt, JobContext)
+        with usage.purpose("job context"):
+            return await self._client.generate_json(prompt, JobContext)

@@ -208,9 +208,14 @@ async def lifespan(app: FastAPI):
         # The job boards: one request at a time, inside each site's request budget.
         search_plan = None
         if scrapling is not None:
+            from backend.scraping.chrome_reader import ChromePostings
             from backend.scraping.plan import PacedSearch
 
-            search_plan = PacedSearch(scrapling, health=orchestrator.source_health)
+            # Posting pages of a site the owner allowed are read in the signed-in JobPilot
+            # Chrome, while it runs and no form has it.
+            search_plan = PacedSearch(
+                scrapling, health=orchestrator.source_health, chrome=ChromePostings(app)
+            )
 
         batch_runner = BatchRunner(
             scraper=orchestrator,
@@ -420,6 +425,7 @@ try:
     import backend.api.handover as handover
     import backend.api.prepare as prepare
     import backend.api.today as today  # type: ignore
+    import backend.api.usage as usage_api
     import backend.api.ws as ws  # type: ignore
 
     app.include_router(jobs.router)
@@ -430,6 +436,7 @@ try:
     app.include_router(form_model.router)
     app.include_router(prepare.router)
     app.include_router(autopilot.router)
+    app.include_router(usage_api.router)
     app.include_router(handover.router)
     app.include_router(handover.phone)
     # Export router first so /export is not shadowed by /{id} on applications router

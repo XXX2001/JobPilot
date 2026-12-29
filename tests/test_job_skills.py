@@ -208,8 +208,20 @@ def test_trailing_hash_is_part_of_the_skill(g):
 
 @pytest.mark.parametrize("unit", ["Python, Docker, Kubernetes, ROS 2, ", "C++ "])
 def test_one_keyword_stuffed_line_is_linear(g, unit):
-    description = (unit * 20000)[:20000]  # the sources' MAX_DESCRIPTION, on one line
-    start = time.perf_counter()
-    skills = extract_job_skills("Dev", description, g)
-    assert time.perf_counter() - start < 0.5  # was 1.5 s and 3.6 s
-    assert skills
+    """Four times the text takes about four times the work, not sixteen times.
+
+    Measured as the processor time of this process, the best of three: a wall-clock limit
+    failed on a busy test machine (0.63 s for a limit of 0.5 s) although nothing had changed.
+    """
+
+    def cost(size):
+        description, best = (unit * size)[:size], float("inf")
+        for _ in range(3):
+            start = time.process_time()
+            assert extract_job_skills("Dev", description, g)
+            best = min(best, time.process_time() - start)
+        return best
+
+    short, whole = cost(5000), cost(20000)  # 20000: the sources' MAX_DESCRIPTION, on one line
+    # Linear: 4 times. The old quadratic code: 16 times (1.5 s and 3.6 s for the whole line).
+    assert whole < 8 * short + 0.02, (short, whole)

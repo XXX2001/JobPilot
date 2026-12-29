@@ -653,3 +653,27 @@ async def test_linkedin_reader_also_needs_site_opt_in(monkeypatch):
     monkeypatch.setattr(poller.settings, "LINKEDIN_READER_ENABLED", True)
     monkeypatch.setattr(poller.settings, "SIGNED_IN_SITES", ())
     await test_linkedin_reader_is_off_by_default(monkeypatch)
+
+
+async def test_linkedin_reader_opens_nothing_for_a_day_after_the_site_objected(monkeypatch):
+    from backend.scraping import budget
+
+    monkeypatch.setattr(poller.settings, "LINKEDIN_READER_ENABLED", True)
+    monkeypatch.setattr(poller, "signed_in_site_enabled", lambda site: site == "linkedin")
+    reader = AsyncMock(return_value={})
+    monkeypatch.setattr(poller, "read_jobs", reader)
+    monkeypatch.setitem(ADAPTERS, "linkedin_guest", AsyncMock(side_effect=[
+        PollResult(jobs=[raw_job("li-1", "Robotics Engineer")]),
+        PollResult(jobs=[raw_job("li-2", "Robotics Software Engineer")]),
+    ]))
+    async with AsyncSessionLocal() as db:
+        src = await add_source(db, config={"adapter": "linkedin_guest"}, last_scraped_at=NOW)
+        await poll_source(db, src, board_client(), AsyncMock())
+        assert reader.await_count == 1  # both switches are on and nothing objected
+        # The posting reader of the search plan was shown a check page in the Chrome.
+        ticket = await budget.reserve(
+            "https://www.linkedin.com/jobs/view/1/", "enrich", signed_in=True
+        )
+        await budget.settle(ticket, refused=True, note="a check page")
+        await poll_source(db, src, board_client(), AsyncMock())
+    assert reader.await_count == 1

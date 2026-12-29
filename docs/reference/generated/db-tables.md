@@ -228,6 +228,7 @@ Model: `backend/models/job.py#HostBudget`
 | `block_kind` | `String` | yes |  |
 | `last_kind` | `String` | yes |  |
 | `last_note` | `String` | yes |  |
+| `gap_factor` | `Float` | no |  |
 | `boot_id` | `String` | yes |  |
 | `mono_at` | `Float` | yes |  |
 | `mono_wait` | `Float` | yes |  |
@@ -551,3 +552,4 @@ In the order they apply.
 | 23 | `r01_paced_search` | `q01_remove_adzuna_source` | `alembic/versions/r01_paced_search.py` | Paced board search: a request budget per site, the search plan, and the title rank. |
 | 24 | `r05_mailbox_tracking` | `r01_paced_search` | `alembic/versions/r05_mailbox_tracking.py` | Replies read in the JobPilot Chrome: a mail category, and the hosts a form went through. |
 | 25 | `r07_form_trace_and_voice` | `r05_mailbox_tracking` | `alembic/versions/r07_form_trace_and_voice.py` | Forms: where a run's trace is, which CV went along, and how written texts refer to the owner. |
+| 26 | `r08_adaptive_gap` | `r07_form_trace_and_voice` | `alembic/versions/r08_adaptive_gap.py` | Request budget: the gap between two requests to a site widens after a refusal. |

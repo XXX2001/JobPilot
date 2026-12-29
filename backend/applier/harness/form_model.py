@@ -6,6 +6,7 @@ import time
 import unicodedata
 from dataclasses import asdict, dataclass, replace
 
+from backend.llm import usage
 from backend.llm.base import LLMCallFailed, LLMJSONError, LLMRateLimitError
 
 from .decide import _PAGE_KINDS, PAGE_TEXT_CHARS, _action_space
@@ -908,9 +909,21 @@ class ModelChain:
             self._calls += 1
             started = time.perf_counter()
             try:
-                answer = await self._models[self._index].complete_json(
-                    prompt, schema, image=image, timeout=45
-                )
+                model = self._models[self._index]
+                # The instructions are the same at every step. A client that takes them apart
+                # from the page gets them so: Claude then reads them in place of the system
+                # prompt of its coding assistant, which is four times as long.
+                system, _, rest = prompt.partition("\n\nGoal: ")
+                apart = getattr(model, "takes_system", False) and system == _INSTRUCTIONS and rest
+                with usage.purpose("form step"):
+                    if apart:
+                        answer = await model.complete_json(
+                            "Goal: " + rest, schema, image=image, timeout=45, system=system
+                        )
+                    else:
+                        answer = await model.complete_json(
+                            prompt, schema, image=image, timeout=45
+                        )
             except (LLMCallFailed, LLMRateLimitError, TimeoutError, OSError) as exc:
                 reason = str(exc) or (
                     "timed out" if isinstance(exc, TimeoutError) else type(exc).__name__

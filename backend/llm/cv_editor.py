@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
+from backend.llm import usage
 from backend.latex.escaping import fit_latex_edit
 from backend.latex.parser import LaTeXSections
 from backend.llm.base import LLMClient, LLMJSONError
@@ -61,7 +62,8 @@ class CVEditor:
         )
 
         try:
-            edit = await self._client.generate_json(prompt, LetterEdit)
+            with usage.purpose("letter edit"):
+                edit = await self._client.generate_json(prompt, LetterEdit)
         except LLMJSONError as exc:
             logger.warning("LLM JSON error for letter edit: %s", exc)
             raise

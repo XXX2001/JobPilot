@@ -16,6 +16,7 @@ from html import unescape
 from typing import TYPE_CHECKING
 from urllib.parse import quote_plus, urlsplit
 
+from backend.llm import usage
 from backend.defaults import MAX_LEN_DESCRIPTION, MAX_SCRAPLING_CONTENT_CHARS
 from backend.models.schemas import RawJob
 from backend.scraping import boards, budget
@@ -161,7 +162,8 @@ class ScraplingFetcher:
             "If the page holds no job description, return an empty answer.\n\n"
             f"Page content:\n{cleaned[:20000]}"
         )
-        answer = (await self._llm.generate_text(prompt) or "").strip()
+        with usage.purpose("posting text"):
+            answer = (await self._llm.generate_text(prompt) or "").strip()
         return sanitize_for_prompt(answer, MAX_LEN_DESCRIPTION, "description").strip()
 
     async def fetch_page(
@@ -418,7 +420,8 @@ class ScraplingFetcher:
         prompt_template = EXTRACTION_PROMPTS.get(site) or EXTRACTION_PROMPTS["default"]
         prompt = prompt_template.format(cleaned_content=cleaned_content)
         logger.debug("[Tier 1] extraction prompt length: %d chars — site=%s", len(prompt), site)
-        return await self._llm.generate_text(prompt)
+        with usage.purpose("search page"):
+            return await self._llm.generate_text(prompt)
 
     def _parse_and_sanitize(self, raw_text: str, source_url: str = "") -> list[RawJob]:
         """Parse LLM output into RawJob list. Kept as public method for testability."""

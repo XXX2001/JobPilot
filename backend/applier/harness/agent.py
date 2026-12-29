@@ -2189,7 +2189,7 @@ class _Run:
         can write one, and no earlier try on this form failed."""
         return (
             self.letter_file is not None and self.writer is not None
-            and "letter" not in self.documents and not self.letter_refused
+            and not self.documents.get("letter") and not self.letter_refused
             and _letter_alone(target)
         )
 
@@ -2210,7 +2210,7 @@ class _Run:
                 made = await self.letter_file(text)
             except Exception as exc:  # noqa: BLE001 - no letter file never stops a form
                 self.letter_refused = (
-                    str(exc) if isinstance(exc, LetterError) else "the file could not be made")
+                    isinstance(exc, LetterError) and str(exc)) or "the file could not be made"
                 logger.warning("No letter file: %s", type(exc).__name__)
         if made is None:
             await self.note("write", label, f"no letter file: {self.letter_refused}")

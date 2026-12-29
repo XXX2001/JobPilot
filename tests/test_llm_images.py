@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from backend.llm.base import LLMCallFailed, LLMJSONError, LLMRateLimitError
-from backend.llm.providers.cli_agents import ClaudeCLIClient
+from backend.llm.providers.cli_agents import CLAUDE_SYSTEM, ClaudeCLIClient
 from backend.llm.providers.openai_compat import OpenAICompatClient
 
 SCHEMA = {
@@ -235,6 +235,8 @@ async def test_claude_argv_stdin_image_and_empty_cwd(fake_cli):
         "--no-session-persistence",
         "--model",
         "test-model",
+        "--system-prompt",
+        CLAUDE_SYSTEM,
         "--json-schema",
         json.dumps(SCHEMA, separators=(",", ":")),
     ]

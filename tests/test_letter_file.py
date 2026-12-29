@@ -351,6 +351,25 @@ async def test_a_letter_is_one_page_with_the_sender_the_date_and_the_employer(te
     assert [path.name for path in folder.iterdir()] == [made.path.name]
 
 
+async def test_the_place_of_the_sender_does_not_read_as_the_address_of_the_employer(
+    tectonic, folder
+):
+    """Seen live 2026-12-29: "Athens, 29 December 2026" directly under a French employer."""
+    if shutil.which("pdftotext") is None:
+        pytest.skip("pdftotext is not installed")
+    made = await make_letter_file(LETTER, folder=folder, **OWNER, day=DAY)
+    boxes = subprocess.run(
+        ["pdftotext", "-bbox", str(made.path), "-"], capture_output=True, text=True, check=True
+    ).stdout
+    tops = {word: float(top) for top, word in re.findall(
+        r'<word xMin="[\d.-]+" yMin="([\d.-]+)" xMax="[\d.-]+" yMax="[\d.-]+">([^<]+)<', boxes)}
+    line = tops["ines.caradec@example.org"] - tops["+33"]
+    assert line > 5
+    # A free line between the employer and the date, as between two blocks of an address.
+    assert tops["décembre"] - tops["Analyses"] > 1.6 * line
+    assert tops["Madame,"] - tops["décembre"] > 1.6 * line
+
+
 async def test_hostile_text_is_a_harmless_page_that_shows_it(tectonic, folder, tmp_path):
     secret = tmp_path / "secret.txt"
     secret.write_text("CANARY-7731-NOT-FOR-THE-EMPLOYER\n", encoding="utf-8")

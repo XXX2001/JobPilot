@@ -130,7 +130,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/latex/edit_checks.py` | 147 | Checks on one edit of a CV that code can make without a model. |
 | `backend/latex/escaping.py` | 124 | Escape prose and fit edits to the LaTeX structure of their source span. |
 | `backend/latex/injector.py` | 53 | Writes edited sections back into LaTeX sources. |
-| `backend/latex/letter_file.py` | 380 | A cover letter that JobPilot wrote, typeset to a one-page PDF. |
+| `backend/latex/letter_file.py` | 386 | A cover letter that JobPilot wrote, typeset to a one-page PDF. |
 | `backend/latex/parser.py` | 77 | Finds the editable sections of a LaTeX document. |
 | `backend/latex/pipeline.py` | 298 | Builds the CV and letter for one job. |
 | `backend/latex/regeneration.py` | 279 | Durable CV regeneration (W05 / F09). |

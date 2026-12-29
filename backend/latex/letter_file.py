@@ -277,7 +277,13 @@ def letter_source(
         "SIZE": str(int(size)),
         "FONT": _font(font),
         "SENDER": "\\newline{}\n".join("{}" + line for line in sender if line),
-        "RECIPIENT": _lines([company, letter_date(day or date.today(), code, city)], narrow=True),
+        # A free line between the two: the place is the sender's, not the employer's address.
+        "RECIPIENT": "\n\n\\vspace{\\baselineskip}\n".join(
+            block for block in (
+                _lines([company], narrow=True),
+                _lines([letter_date(day or date.today(), code, city)], narrow=True),
+            ) if block
+        ),
         "BODY": _body(text),
     }
     # In one pass over the template: a value that holds "<<BODY>>" stays what it is.

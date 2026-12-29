@@ -64,6 +64,22 @@ Every field of the settings class (`backend/config.py#Settings`). Each one is re
 | `SIGNED_IN_SITES` | `tuple[str, ...]` | `()` | Sites JobPilot may open in the owner's session ("linkedin,indeed,wttj"). LinkedIn and Indeed prohibit automation and may restrict the account, so none by default. A choice made with "./jobpilot start --sites" or in Settings replaces it: browser/choices.py. |
 | `TECTONIC_TIMEOUT_SECONDS` | `float` | `60.0` | Timeouts (seconds) — fail loudly instead of hanging forever. (Field name already maps to the env var; no need for a deprecated env=.) |
 | `WAITING_TABS_MAX` | `int` | `3` |  |
+| `captcha_band_high` | `float` | `0.65` |  |
+| `captcha_band_low` | `float` | `0.35` | The uncertainty band: a tile whose probability lands in [low, high] is re-asked on its own as a clean cropped tile, and that answer decides. |
+| `captcha_box_pad` | `float` | `0.1` |  |
+| `captcha_max_rounds` | `int` | `8` | Caps on one solve: how many challenge rounds to attempt, and the humanised input pace (0 = no delays, higher = slower and more human). |
+| `captcha_method_4x4` | `str` | `'boxes'` |  |
+| `captcha_method` | `str` | `'perTile'` | The decision method for a 3x3 grid. "perTile" (one request per cropped tile) is the default: it was the only method to solve the live widget in testing, because a clean upscaled single tile is the easiest task for the model. "positional" (one request, cheapest) and "ensemble" (two framings per tile, averaged) are alternatives that cost fewer model calls but did not solve. The 4x4 "squares" variant is always a region question ("boxes"). |
+| `captcha_min_overlap` | `float` | `0.05` | boxes method: the share of a tile a region must cover to click it, and how far a region is grown first (as a share of a tile) to catch edge tiles. |
+| `captcha_model_api_key` | `SecretStr` | secret, not shown | Optional bearer token for the model server; a loopback server needs none. |
+| `captcha_model_health_timeout_seconds` | `float` | `2.0` | Timeout (seconds) for the fast reachability pre-check made before a solve. |
+| `captcha_model_name` | `str` | `'d1-2B'` | The model name sent in each request. |
+| `captcha_model_timeout_seconds` | `float` | `30.0` | Per-request model timeout (seconds). The first inference on a cold GPU is slow, so this is generous; it is not the whole-solve budget. |
+| `captcha_model_url` | `str` | `''` | The decision model's OpenRouter-compatible base URL; its ``/api/v1/decisions`` endpoint classifies the challenge tiles. Empty disables the solver (there is nothing to call), so the block goes to the human path. |
+| `captcha_per_tile_concurrency` | `int` | `16` | How many per-tile model requests run at once (perTile and the band re-ask). |
+| `captcha_solver_enabled` | `bool` | `True` | In-page captcha solver (backend/applier/recaptcha_inpage/) A reCAPTCHA v2 block gets an automated first attempt, solved inside JobPilot's own browser page, before the human-wait fallback. No second browser and no external solver service: a decision model is asked which image tiles hold the target and the widget is driven in place. Default ON, but guarded at runtime by a fast reachability pre-check — when the model server is unreachable the block goes straight to the human path with no hang. This flag is the kill switch: set it False to make the behaviour human-only, contacting nothing. Cloudflare and hCaptcha always go to the human path (the in-page solver handles only reCAPTCHA v2). |
+| `captcha_solver_pace` | `float` | `0.05` |  |
+| `captcha_tile_threshold` | `float` | `0.5` | Click a tile when its deciding probability reaches this threshold. |
 | `jobpilot_allowed_hosts` | `str` | `''` | W07: extra Host names accepted besides loopback and the allowed origins' hosts (comma-separated). Needed only behind a local reverse proxy. |
 | `jobpilot_allowed_origins` | `str` | `'http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000'` | Comma-separated list of allowed CORS origins. Default = local dev hosts. |
 | `jobpilot_apply_headless` | `bool` | `False` | Tier-2 apply uses a *visible* browser by default so the user can watch and intervene (logins, captchas). Set true for native servers without a display. Docker apply runs always attach to the supervised Chrome on its Xvfb display. |

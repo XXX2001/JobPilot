@@ -220,9 +220,7 @@ async def wait_for_captcha_resolution(
         # poll interval and do not require the user to solve the captcha
         # first.
         if cancel_event is not None and cancel_event.is_set():
-            logger.info(
-                "Captcha wait cancelled by user on %s after %.1fs", site, elapsed
-            )
+            logger.info("Captcha wait cancelled by user on %s after %.1fs", site, elapsed)
             await ws_manager.broadcast(CaptchaResolved(job_id=job_id))
             return False
 
@@ -255,6 +253,77 @@ async def wait_for_captcha_resolution(
     return False
 
 
+async def _has_recaptcha(page) -> bool:
+    """True when a reCAPTCHA v2 widget is on the page — the only kind the in-page
+    solver handles. Cloudflare and hCaptcha blocks go to the human path."""
+    for selector in (".g-recaptcha", "iframe[src*='recaptcha']", 'iframe[title="reCAPTCHA"]'):
+        try:
+            element = await page.query_selector(selector)
+            if element and await element.is_visible():
+                return True
+        except Exception:
+            continue
+    return False
+
+
+async def _try_inpage_solve(page, job_id: int | None = None) -> bool:
+    """Attempt an automated in-page reCAPTCHA solve. Returns True only on a real
+    token; never raises, so any failure falls through to the human wait.
+
+    A fast reachability pre-check means a down model host returns at once instead
+    of paying the per-request solve timeout.
+    """
+    try:
+        if not await _has_recaptcha(page):
+            return False
+        from backend.applier.recaptcha_inpage import model_reachable, solve_recaptcha_in_page
+
+        if not await model_reachable(
+            _settings.captcha_model_url,
+            timeout_s=_settings.captcha_model_health_timeout_seconds,
+        ):
+            logger.info("Captcha model unreachable (pre-check); using the human path")
+            return False
+
+        token = await solve_recaptcha_in_page(
+            page,
+            model_url=_settings.captcha_model_url,
+            model_name=_settings.captcha_model_name,
+            api_key=_settings.captcha_model_api_key.get_secret_value(),
+            model_timeout_s=_settings.captcha_model_timeout_seconds,
+            max_rounds=_settings.captcha_max_rounds,
+            pace=_settings.captcha_solver_pace,
+            method=_settings.captcha_method,
+            method_4x4=_settings.captcha_method_4x4,
+            band_low=_settings.captcha_band_low,
+            band_high=_settings.captcha_band_high,
+            tile_threshold=_settings.captcha_tile_threshold,
+            min_overlap=_settings.captcha_min_overlap,
+            box_pad=_settings.captcha_box_pad,
+            per_tile_concurrency=_settings.captcha_per_tile_concurrency,
+            logger=logger,
+        )
+    except Exception:  # noqa: BLE001 - never let the solver break the human path
+        logger.warning("In-page captcha solve raised; falling back to human", exc_info=True)
+        return False
+    if not token:
+        return False
+    # Solved: mirror the human success path — announce resolved + persist.
+    try:
+        from backend.api.ws import manager as ws_manager
+        from backend.api.ws_models import CaptchaResolved
+
+        await ws_manager.broadcast(CaptchaResolved(job_id=job_id))
+    except ImportError:
+        logger.warning("WS manager not available for CAPTCHA notification")
+    await save_session(page)
+    logger.info(
+        "reCAPTCHA on %s solved automatically in-page",
+        urlparse(page.url).hostname or "unknown",
+    )
+    return True
+
+
 async def check_and_handle_captcha(
     page,
     job_id: int | None = None,
@@ -271,8 +340,14 @@ async def check_and_handle_captcha(
     if await detect_any_block(page):
         from backend.browser.chrome import owner_answers
 
+        # In-page-first: try to solve a reCAPTCHA automatically inside JobPilot's
+        # own page before pausing for the human. Gated on the flag so that, when
+        # off (or with no model configured), the path below is exactly today's.
+        if _settings.captcha_solver_enabled and _settings.captcha_model_url:
+            if await _try_inpage_solve(page, job_id=job_id):
+                return True
+            # Could not solve automatically: fall through to the human wait below.
+
         with owner_answers(page):
-            return await wait_for_captcha_resolution(
-                page, job_id=job_id, cancel_event=cancel_event
-            )
+            return await wait_for_captcha_resolution(page, job_id=job_id, cancel_event=cancel_event)
     return False

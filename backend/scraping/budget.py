@@ -5,6 +5,13 @@ Search pages and posting pages of a site share it. A request needs a grant
 random spread between two requests, a daily count, and a longer wait after a refusal. Its
 state is a row of ``host_budgets``, so it holds across runs and restarts.
 
+Nobody knows how many requests a site accepts, so the wait adapts: each refusal doubles it,
+and each accepted request brings it back a little (``gap_factor``).
+
+Posting pages read in the signed-in JobPilot Chrome have a budget of their own, in a second
+row per site (``signed_in_key``): its own wait and daily count, and one long stop when the
+site objects. It does not adapt: after an objection nothing is read there for a day.
+
 The pace exists to stay inside what a site accepts. Nothing here hides a request: when a site
 refuses, JobPilot stops asking it and waits.
 """
@@ -36,6 +43,19 @@ logger = logging.getLogger(__name__)
 
 # A Retry-After longer than this is taken as this.
 MAX_RETRY_AFTER_S = 7 * 86400
+# The adapting wait. A refusal multiplies the wait between two requests by GAP_GROWTH; the
+# widened wait is never longer than MAX_ADAPTED_GAP_S, or than the configured wait when that
+# is longer. Each accepted request takes GAP_STEP off the factor, down to 1: a single
+# refusal is forgotten after 1 / GAP_STEP = 50 accepted requests, about two search cycles.
+# The step is small on purpose: the pace comes back to the one that was refused only
+# slowly, so a site with a fixed limit refuses rarely (docs/architecture/job-discovery.md).
+GAP_GROWTH = 2.0
+GAP_STEP = 0.02
+MAX_ADAPTED_GAP_S = 3600.0
+# The key of a site's signed-in reads is the site's key with this after it.
+SIGNED_IN = "#signed-in"
+# After the site objected to a signed-in read, none is made for this long.
+SIGNED_IN_STOP_S = 86400.0
 # Second-level names that are part of a public suffix ("indeed.co.uk").
 _SUFFIX_PARTS = frozenset({"co", "com", "org", "net", "gov", "ac", "edu"})
 _rng = random.Random()
@@ -54,11 +74,14 @@ _BOOT_ID = _boot_id()
 
 
 class BudgetWait(RuntimeError):
-    """The site may not be asked now. ``until`` is the earliest time to try again (naive UTC)."""
+    """The site may not be asked now. ``until`` is the earliest time to try again (naive UTC).
 
-    def __init__(self, host: str, until: datetime, reason: str) -> None:
+    ``kind`` says why, for code: ``refused``, ``gap``, ``daily`` or ``busy``.
+    """
+
+    def __init__(self, host: str, until: datetime, reason: str, kind: str = "gap") -> None:
         super().__init__(f"{host}: {reason}")
-        self.host, self.until, self.reason = host, until, reason
+        self.host, self.until, self.reason, self.kind = host, until, reason, kind
         # Read when raised, on the budget's own clock.
         self.seconds = max(0.0, (until - _now()).total_seconds())
 
@@ -111,9 +134,49 @@ def site_key(url: str) -> str:
     return ".".join(parts[-keep:])
 
 
-def _gap_range() -> tuple[float, float]:
+def signed_in_key(url_or_host: str) -> str:
+    """The key of the budget for posting pages of this site read in the signed-in Chrome."""
+    host = site_key(url_or_host) if "://" in url_or_host else url_or_host
+    return host if host.endswith(SIGNED_IN) else host + SIGNED_IN
+
+
+@dataclass(frozen=True)
+class _Pace:
+    """The limits of one budget row."""
+
+    low: float  # the wait between two requests is drawn between low and high, in seconds
+    high: float
+    daily: int
+    backoff: float  # the first silence after a refusal without Retry-After
+    backoff_max: float
+    adapts: bool  # whether refusals widen the wait between two requests
+
+    @property
+    def factor_max(self) -> float:
+        """The largest factor: the widened wait stays inside MAX_ADAPTED_GAP_S."""
+        if not self.adapts or self.high <= 0:
+            return 1.0
+        return max(1.0, MAX_ADAPTED_GAP_S / self.high)
+
+
+def _pace(host: str) -> _Pace:
+    if host.endswith(SIGNED_IN):
+        low, high = settings.CHROME_READ_GAP_SECONDS
+        return _Pace(
+            float(low), float(high), settings.CHROME_READ_DAILY,
+            SIGNED_IN_STOP_S, SIGNED_IN_STOP_S, adapts=False,
+        )
     low, high = settings.BOARD_GAP_SECONDS
-    return float(low), float(high)
+    return _Pace(
+        float(low), float(high), settings.BOARD_DAILY_REQUESTS,
+        float(settings.BOARD_BACKOFF_SECONDS), float(settings.BOARD_BACKOFF_MAX_SECONDS),
+        adapts=True,
+    )
+
+
+def _factor(row: HostBudget, pace: _Pace) -> float:
+    """The row's factor, inside its limits whatever is stored or configured now."""
+    return min(max(float(row.gap_factor or 1.0), 1.0), pace.factor_max)
 
 
 def retry_after_seconds(headers, now: datetime | None = None) -> float | None:
@@ -146,7 +209,10 @@ def _repair_clock(row: HostBudget, now: datetime) -> bool:
     """A stored time further ahead than any wait this module sets means that the clock was
     set back. Start again from now, so that the site is neither asked early nor left alone
     for ever. Returns True when the row was changed."""
-    high = timedelta(seconds=_gap_range()[1])
+    pace = _pace(row.host)
+    # The longest wait a grant can have set: the factor was one step larger before the
+    # last accepted answer.
+    high = timedelta(seconds=pace.high * min(_factor(row, pace) + GAP_STEP, pace.factor_max))
     slack = timedelta(seconds=60)
     changed = False
     if row.last_request_at is not None and row.last_request_at > now + slack:
@@ -164,20 +230,22 @@ def _repair_clock(row: HostBudget, now: datetime) -> bool:
 def _refusal(row: HostBudget, now: datetime) -> BudgetWait | None:
     """Why ``row`` allows no request at ``now``, or None."""
     if row.blocked_until is not None and row.blocked_until > now:
-        return BudgetWait(row.host, row.blocked_until, f"refused ({row.last_note or 'refusal'})")
+        return BudgetWait(
+            row.host, row.blocked_until, f"refused ({row.last_note or 'refusal'})", "refused"
+        )
     if row.next_allowed_at is not None and row.next_allowed_at > now:
         return BudgetWait(row.host, row.next_allowed_at, "the wait between two requests")
     if row.boot_id == _BOOT_ID and row.mono_at is not None:
         # The wall clock says "now" before the time has passed: it was moved forward.
         left = (row.mono_wait or 0.0) - (_monotonic() - row.mono_at)
         if left > 0:
-            reason = "the wait between two requests"
+            reason, kind = "the wait between two requests", "gap"
             if row.blocked_until is not None:  # the last answer was a refusal
-                reason = f"refused ({row.last_note or 'refusal'})"
-            return BudgetWait(row.host, now + timedelta(seconds=left), reason)
-    if row.day == now.date() and row.day_count >= settings.BOARD_DAILY_REQUESTS:
+                reason, kind = f"refused ({row.last_note or 'refusal'})", "refused"
+            return BudgetWait(row.host, now + timedelta(seconds=left), reason, kind)
+    if row.day == now.date() and row.day_count >= _pace(row.host).daily:
         tomorrow = datetime.combine(now.date() + timedelta(days=1), datetime.min.time())
-        return BudgetWait(row.host, tomorrow, "the daily number of requests is reached")
+        return BudgetWait(row.host, tomorrow, "the daily number of requests is reached", "daily")
     return None
 
 
@@ -200,17 +268,20 @@ async def waits(url_or_host: str) -> BudgetWait | None:
             row = await _load(db, host, create=False)
         except OperationalError:
             await db.rollback()
-            return BudgetWait(host, _now(), "the budget is in use")
+            return BudgetWait(host, _now(), "the budget is in use", "busy")
         return None if row is None else _refusal(row, _now())
 
 
-async def reserve(url: str, kind: str = "search") -> Ticket:
+async def reserve(url: str, kind: str = "search", *, signed_in: bool = False) -> Ticket:
     """Grant one request to the site of ``url`` or raise :class:`BudgetWait`.
 
     The grant is written before the request leaves, with the next allowed time, so a second
     caller, another run or a restart finds it. ``kind`` is ``search`` or ``enrich``.
+    ``signed_in``: the page is read in the signed-in JobPilot Chrome, which has a budget of
+    its own (:func:`signed_in_key`).
     """
-    host = site_key(url)
+    host = signed_in_key(url) if signed_in else site_key(url)
+    pace = _pace(host)
     async with _locks.setdefault(host, asyncio.Lock()), AsyncSessionLocal() as db:
         try:
             row = await _load(db, host, create=True)
@@ -219,8 +290,9 @@ async def reserve(url: str, kind: str = "search") -> Ticket:
             refusal = _refusal(row, now)
             if refusal is not None:
                 raise refusal
-            low, high = _gap_range()
-            gap = _rng.uniform(low, high)
+            low = pace.low
+            # Refusals have widened the wait by the row's factor.
+            gap = _rng.uniform(pace.low, pace.high) * _factor(row, pace)
             same_day = row.day == now.date()
             # Only the writer that read this revision gets the request.
             granted = await db.execute(
@@ -243,12 +315,14 @@ async def reserve(url: str, kind: str = "search") -> Ticket:
             )
             if getattr(granted, "rowcount", 0) != 1:
                 await db.rollback()
-                raise BudgetWait(host, now + timedelta(seconds=low), "another request was first")
+                raise BudgetWait(
+                    host, now + timedelta(seconds=low), "another request was first", "busy"
+                )
             await db.commit()
         except OperationalError as exc:  # another writer holds the database
             await db.rollback()
             raise BudgetWait(
-                host, _now() + timedelta(seconds=_gap_range()[0]), "the budget is in use"
+                host, _now() + timedelta(seconds=pace.low), "the budget is in use", "busy"
             ) from exc
         return Ticket(host, gap, kind)
 
@@ -270,7 +344,12 @@ async def settle(
     same kind of request ends the doubling: a search page that is accepted does not forgive
     a refused posting page, and a request without an answer (``answered=False``) forgives
     nothing.
+
+    A refusal also doubles the wait between two later requests to the site, up to
+    ``MAX_ADAPTED_GAP_S``; each accepted answer, of either kind, narrows it by a small step.
+    A site's signed-in reads do not adapt: an objection stops them for ``SIGNED_IN_STOP_S``.
     """
+    pace = _pace(ticket.host)
     async with _locks.setdefault(ticket.host, asyncio.Lock()), AsyncSessionLocal() as db:
         row = await _load(db, ticket.host, create=True)
         assert row is not None
@@ -283,10 +362,10 @@ async def settle(
         if refused:
             repeats = row.block_count
             # Never shorter than a minute or than the gap, whatever the setting says.
-            base = max(float(settings.BOARD_BACKOFF_SECONDS), _gap_range()[1], 60.0)
-            ceiling = max(float(settings.BOARD_BACKOFF_MAX_SECONDS), base)
+            base = max(pace.backoff, pace.high, 60.0)
+            ceiling = max(pace.backoff_max, base)
             if retry_after is not None and repeats == 0:
-                wait = max(retry_after, _gap_range()[1])
+                wait = max(retry_after, pace.high)
             else:
                 doubled = base * 2 ** min(repeats - (retry_after is not None), 20)
                 wait = max(retry_after or 0.0, min(doubled, ceiling))
@@ -294,6 +373,7 @@ async def settle(
             row.blocked_until, row.block_seconds = until, int(wait) + 1
             row.block_count, row.block_kind = repeats + 1, ticket.kind
             row.mono_wait = max(wait, ticket.gap)  # the refusal also holds on the other clock
+            row.gap_factor = min(_factor(row, pace) * GAP_GROWTH, pace.factor_max)
             logger.warning(
                 "%s refused a request (%s): no request before %s UTC",
                 ticket.host,
@@ -304,6 +384,7 @@ async def settle(
             row.blocked_until = None
             if row.block_kind in (None, ticket.kind):
                 row.block_count, row.block_seconds, row.block_kind = 0, 0, None
+            row.gap_factor = max(1.0, _factor(row, pace) - GAP_STEP)
         await db.commit()
         return until
 
@@ -335,12 +416,15 @@ async def charge(ticket: Ticket, final_url: str) -> None:
 
 
 async def enriched_today() -> int:
-    """Posting pages read today, over all sites."""
+    """Posting pages asked for today with signed-out requests, over all sites."""
     async with AsyncSessionLocal() as db:
         rows = (
             (
                 await db.execute(
-                    select(HostBudget.day_enriched).where(HostBudget.day == _now().date())
+                    select(HostBudget.day_enriched).where(
+                        HostBudget.day == _now().date(),
+                        HostBudget.host.not_like("%" + SIGNED_IN),
+                    )
                 )
             )
             .scalars()
@@ -356,6 +440,7 @@ async def snapshot() -> list[HostBudget]:
 
 
 __all__ = [
+    "SIGNED_IN",
     "BudgetWait",
     "Ticket",
     "charge",
@@ -363,6 +448,7 @@ __all__ = [
     "reserve",
     "retry_after_seconds",
     "settle",
+    "signed_in_key",
     "site_key",
     "snapshot",
     "waits",

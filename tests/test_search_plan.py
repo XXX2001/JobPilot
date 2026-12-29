@@ -297,7 +297,7 @@ async def test_a_refusal_stops_the_site_and_no_search_is_lost(searches_only, clo
 
     board.pages["/jobs/search/"] = titles_page(["Robotics Engineer"])
     for _ in range(4):
-        clock.pass_time(421)
+        clock.pass_time(841)  # after the refusal the site is asked half as often
         await paced.tick()
     # The refused search went behind the others and was fetched too.
     assert len(set(board.paths)) == 3 and board.paths[-1] == refused
@@ -332,9 +332,9 @@ async def test_refused_posting_pages_slow_no_search_use_no_try_and_wait_longer_e
     status = await paced.status()
     assert "refused a request (HTTP 429)" in status.text and status.to_read > 0
     clock.pass_time(3600)
-    for _ in range(2):  # the two other searches go first, one per gap
+    for _ in range(2):  # the two other searches go first, one per gap, now twice as long
         await paced.tick()
-        clock.pass_time(421)
+        clock.pass_time(841)
     assert sum("/jobs/search/" in path for path in board.paths) == 3
     assert not any(i.pending for i in await items())
     await paced.tick()  # then a posting page again: refused, and the wait has doubled

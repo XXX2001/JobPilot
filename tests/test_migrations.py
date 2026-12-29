@@ -528,6 +528,53 @@ def test_r05_allows_the_information_request_and_keeps_the_hosts_of_a_form(tmp_pa
     assert "reached_hosts" not in columns
 
 
+def test_r08_starts_every_site_at_the_pace_of_before_and_can_run_twice(tmp_path):
+    from sqlalchemy import inspect
+
+    db = tmp_path / "r08.db"
+    cfg = _alembic_config(f"sqlite+aiosqlite:///{db}")
+    command.upgrade(cfg, "r07_form_trace_and_voice")
+    eng = create_engine(f"sqlite:///{db}")
+    budget = (
+        "SELECT host, revision, day_count, day_enriched, block_seconds, block_count, "
+        "block_kind, last_note FROM host_budgets ORDER BY host"
+    )
+    with eng.begin() as c:
+        c.execute(text(
+            "INSERT INTO host_budgets (host, revision, day_count, day_enriched, block_seconds, "
+            "block_count, block_kind, last_note) VALUES "
+            "('linkedin.com', 7, 12, 3, 7201, 1, 'enrich', 'HTTP 429'), "
+            "('indeed.com', 1, 1, 0, 0, 0, NULL, 'HTTP 200')"
+        ))
+        before = [tuple(r) for r in c.execute(text(budget))]
+    command.upgrade(cfg, "r08_adaptive_gap")
+    with eng.connect() as c:
+        factors = c.execute(text("SELECT host, gap_factor FROM host_budgets ORDER BY host")).all()
+        assert [tuple(r) for r in factors] == [("indeed.com", 1.0), ("linkedin.com", 1.0)]
+        assert [tuple(r) for r in c.execute(text(budget))] == before
+
+    # An upgrade interrupted before the revision was recorded runs again without harm, and
+    # keeps a factor that was stored meanwhile.
+    with eng.begin() as c:
+        c.execute(text("UPDATE alembic_version SET version_num = 'r07_form_trace_and_voice'"))
+        c.execute(text("UPDATE host_budgets SET gap_factor = 2.5 WHERE host = 'linkedin.com'"))
+    command.upgrade(cfg, "r08_adaptive_gap")
+    with eng.connect() as c:
+        assert c.execute(text(
+            "SELECT gap_factor FROM host_budgets WHERE host = 'linkedin.com'")).scalar() == 2.5
+        # A row written without the column gets the pace of before.
+        c.execute(text("INSERT INTO host_budgets (host) VALUES ('glassdoor.com')"))
+        assert c.execute(text(
+            "SELECT gap_factor FROM host_budgets WHERE host = 'glassdoor.com'")).scalar() == 1.0
+
+    command.downgrade(cfg, "r07_form_trace_and_voice")
+    with eng.connect() as c:
+        columns = {col["name"] for col in inspect(c).get_columns("host_budgets")}
+        kept = [tuple(r) for r in c.execute(text(budget))]
+    eng.dispose()
+    assert "gap_factor" not in columns and kept == before
+
+
 def test_keys_of_a_removed_source_in_env_file_are_ignored(tmp_path, monkeypatch):
     """An old ``.env`` that still has the job-API keys must not stop the start."""
     from backend.config import Settings

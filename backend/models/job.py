@@ -184,7 +184,11 @@ class JobMatch(Base):
 
 
 class HostBudget(Base):
-    """What one job site was asked, signed out, and when it may be asked again."""
+    """What one job site was asked and when it may be asked again.
+
+    ``host`` is the site for signed-out requests, and the site followed by ``#signed-in``
+    for posting pages read in the signed-in JobPilot Chrome.
+    """
 
     __tablename__ = "host_budgets"
 
@@ -209,6 +213,11 @@ class HostBudget(Base):
     block_kind: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     last_kind: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     last_note: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    # The gap between two requests is multiplied by this: a refusal doubles it, an accepted
+    # request brings it back towards 1 by a small step (``backend/scraping/budget.py``).
+    gap_factor: Mapped[float] = mapped_column(
+        Float, nullable=False, default=1.0, server_default="1"
+    )
     # The same wait on the clock that cannot be set: seconds since this boot, and the boot.
     boot_id: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     mono_at: Mapped[Optional[float]] = mapped_column(Float, nullable=True)

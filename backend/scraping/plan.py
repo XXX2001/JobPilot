@@ -6,6 +6,10 @@ A scheduler tick sends at most one request per site, and only when the site's re
 the posting page of the best-ranked match that has no description yet. Both kinds share the
 budget and take turns. What was fetched and when is kept, so a restart or a refusal loses
 nothing and every keyword and every place gets its turn.
+
+Where the owner allowed JobPilot to use their sign-in on a site, a posting page is read in
+the signed-in JobPilot Chrome instead (``backend/scraping/chrome_reader.py``), inside a
+budget of its own. The signed-out requests to that site are then search pages only.
 """
 
 from __future__ import annotations
@@ -35,8 +39,9 @@ from backend.monitor.store import (
     rescore_all,
     upsert_discovered,
 )
-from backend.scraping import boards, budget
+from backend.scraping import boards, budget, chrome_reader
 from backend.scraping.boards import PACED_SITES, is_paced
+from backend.scraping.deduplicator import is_aggregator
 from backend.scraping.details import DETAIL_ADAPTERS, posting_ref
 from backend.scraping.scrapling_fetcher import SiteBlocked
 from backend.scraping.site_prompts import SITE_CONFIGS
@@ -44,6 +49,7 @@ from backend.security.sanitizer import sanitize_url
 from backend.utils.time import naive_utc_now
 
 if TYPE_CHECKING:
+    from backend.scraping.chrome_reader import ChromePostings
     from backend.scraping.scrapling_fetcher import ScraplingFetcher
     from backend.scraping.source_health import Outcome, SourceHealthTracker
 
@@ -55,6 +61,10 @@ ENRICH_TRIES = 2  # per match
 ENRICH_RETRY_AFTER = timedelta(hours=6)
 CANDIDATE_LIMIT = 2000
 MAX_ERROR_CHARS = 300
+# How the posting page of a site is read at this tick.
+IN_CHROME = "chrome"  # in the signed-in JobPilot Chrome, inside its own budget
+TAKING_TURNS = "turns"  # signed out, in turn with the searches
+AFTER_SEARCHES = "last"  # signed out, once no search of the site waits
 
 
 @dataclass
@@ -116,9 +126,11 @@ class PacedSearch:
         self,
         fetcher: "ScraplingFetcher",
         health: "SourceHealthTracker | None" = None,
+        chrome: "ChromePostings | None" = None,
     ) -> None:
         self.fetcher = fetcher
         self.health = health
+        self.chrome = chrome  # reads posting pages in the signed-in JobPilot Chrome
         self.last_status: Status | None = None
         self._running = False
 
@@ -205,7 +217,8 @@ class PacedSearch:
     # ── One tick ──────────────────────────────────────────────────────────
 
     async def tick(self) -> None:
-        """Send at most one request per site, when its budget allows one. Never raises."""
+        """Send at most one signed-out request per site, when its budget allows one, and
+        read at most one posting page per site in the signed-in Chrome. Never raises."""
         if self._running:
             return
         self._running = True
@@ -213,15 +226,25 @@ class PacedSearch:
             await self._repeat_if_due()
             searches = await self._next_searches()
             budgets = {row.host: row for row in await budget.snapshot()}
-            readings: dict[str, int] = {}
-            if await budget.enriched_today() < settings.ENRICH_DAILY_MAX:
-                readings = await self._next_readings()
+            signed_out = await budget.enriched_today() < settings.ENRICH_DAILY_MAX
+            readings = await self._next_readings(signed_out)
             for host in sorted(set(searches) | set(readings)):
+                match_id, path = readings.get(host, (0, ""))
+                try:
+                    # Its own budget: the signed-out request of this tick is a search.
+                    if path == IN_CHROME and await self._read_in_chrome(match_id) == "away":
+                        # No Chrome after all, or it is signed out: nothing was opened.
+                        path = AFTER_SEARCHES if signed_out else ""
+                except budget.BudgetWait:
+                    pass  # another caller was first: nothing was opened
+                except Exception as exc:  # noqa: BLE001 - one site must not stop the others
+                    logger.warning("Search plan: %s failed: %s", host, type(exc).__name__)
                 if await budget.waits(host) is not None:
                     continue
                 state = budgets.get(host)
-                read = host in readings and (
-                    host not in searches or getattr(state, "last_kind", "") == "search"
+                read = path in (TAKING_TURNS, AFTER_SEARCHES) and (
+                    host not in searches
+                    or (path == TAKING_TURNS and getattr(state, "last_kind", "") == "search")
                 )
                 if read and host in searches and getattr(state, "block_kind", None) == "enrich":
                     # The site refused the last posting page: the searches go first, so
@@ -229,8 +252,8 @@ class PacedSearch:
                     read = False
                 try:
                     if read:
-                        await self._read_posting(readings[host])
-                    else:
+                        await self._read_posting(match_id)
+                    elif host in searches:
                         await self._search(searches[host])
                 except budget.BudgetWait:
                     continue  # another caller was first: nothing was sent
@@ -381,9 +404,28 @@ class PacedSearch:
 
     # ── Descriptions ──────────────────────────────────────────────────────
 
-    async def _next_readings(self) -> dict[str, int]:
-        """Per site that can be asked now, the match whose description is read next: the
-        best title rank, then the newest.
+    async def _reading_path(self, host: str, url: str, signed_out: bool) -> str | None:
+        """How a posting page of this site is read now, or None when none is read now.
+
+        In the signed-in Chrome when the owner allowed it for the site and that Chrome can
+        be used. While that reader only waits (its own pace, a form in the Chrome), no
+        posting page is asked for signed out: its turn comes. When it cannot be used (no
+        Chrome, not signed in, stopped after an objection), posting pages are asked for
+        signed out, after the searches. Where the owner did not allow it, the two take
+        turns as before. ``signed_out``: the day's signed-out posting pages are not used up.
+        """
+        state = await self.chrome.state(url) if self.chrome is not None else chrome_reader.OFF
+        if state == chrome_reader.READY:
+            return IN_CHROME
+        if state == chrome_reader.WAIT:
+            return None
+        if not signed_out or await budget.waits(host) is not None:
+            return None
+        return AFTER_SEARCHES if state == chrome_reader.AWAY else TAKING_TURNS
+
+    async def _next_readings(self, signed_out: bool = True) -> dict[str, tuple[int, str]]:
+        """Per site whose posting pages can be read now, the match whose description is
+        read next (the best title rank, then the newest) and how it is read.
 
         Nothing is read while enough described jobs wait for the owner, and never for a
         match whose title already breaks a criterion the owner gave.
@@ -399,20 +441,59 @@ class PacedSearch:
                 host = _reading_host(job, config, criteria)
                 if host is not None:
                     by_host.setdefault(host, []).append((match, job))
-            best: dict[str, int] = {}
+            best: dict[str, tuple[int, str]] = {}
             for host, pairs in by_host.items():
-                if await budget.waits(host) is not None:
+                path = await self._reading_path(host, pairs[0][1].url or "", signed_out)
+                if path is None:
                     continue
                 matcher = await load_matcher(db)
                 filters = await poller._load_filters(db)
                 for match, job in pairs:
                     match.pre_score = matcher.title_rank(raw_to_details(job), filters, criteria)
                 top = max(pairs, key=lambda pair: (pair[0].pre_score or 0.0, pair[0].id))
-                best[host] = top[0].id
+                best[host] = (top[0].id, path)
             if best:
                 async with poller._write_lock():
                     await db.commit()  # the ranks, for the queue's order
         return best
+
+    async def _read_in_chrome(self, match_id: int) -> str:
+        """Read the posting of one match in the signed-in JobPilot Chrome. Returns how the
+        read ended (``backend/scraping/chrome_reader.py#Outcome``)."""
+        async with AsyncSessionLocal() as db:
+            match = await db.get(JobMatch, match_id)
+            job = await db.get(Job, match.job_id) if match else None
+        url = sanitize_url(job.url or "") if job is not None else ""
+        if match is None or job is None or not url or self.chrome is None:
+            return ""
+        outcome = await self.chrome.read(url)
+        if outcome.kind == "read" and outcome.posting is not None:
+            saved = await self._save_reading(
+                match_id, outcome.posting.text, job.description,
+                apply_method=outcome.posting.apply_method,
+            )
+            if saved:
+                await self._say(f"Description read in the JobPilot Chrome: {job.title[:60]}.")
+        elif outcome.kind == "no_answer":
+            # The page did not load: not a try of this posting, but others go first.
+            await self._save_reading(match_id, None, None, tried=False)
+        elif outcome.kind == "no_text":
+            await self._save_reading(match_id, None, None)
+        elif outcome.kind == "objection":
+            if outcome.tried:
+                await self._save_reading(match_id, None, None)
+            name = SITE_CONFIGS.get(boards.site_of(url) or "", {}).get("display_name") or "The site"
+            until = _local(outcome.until) if outcome.until else "tomorrow"
+            logger.warning(
+                "Search plan: %s showed %s in the JobPilot Chrome: no posting is read there "
+                "before %s", name, outcome.note, until,
+            )
+            await self._say(
+                f"{name} showed {outcome.note} in the JobPilot Chrome: no posting is read "
+                f"there before {until}."
+            )
+        # "busy" and "away": nothing was opened. The next tick looks again.
+        return outcome.kind
 
     async def _read_posting(self, match_id: int) -> None:
         async with AsyncSessionLocal() as db:
@@ -447,12 +528,21 @@ class PacedSearch:
             await self._say(f"Description read: {job.title[:60]}.")
 
     async def _save_reading(
-        self, match_id: int, text: str | None, seen: str | None, *, tried: bool = True
+        self,
+        match_id: int,
+        text: str | None,
+        seen: str | None,
+        *,
+        tried: bool = True,
+        apply_method: str = "",
     ) -> bool:
         """Count the attempt; store a description that is long enough and rescore the match.
 
         ``tried=False``: the site gave no answer. The posting is not counted as tried, and
         it is asked for again after the usual delay, behind the others.
+
+        ``apply_method``: what the posting page says about how to apply. It is stored for
+        a job whose apply link is still the board's own.
 
         The shortlist then judges the match: a ``title_only`` match that now has a text is
         one of its candidates.
@@ -464,6 +554,10 @@ class PacedSearch:
                 return False
             match.enrich_tries += 1 if tried else 0
             match.enriched_at = naive_utc_now()
+            if apply_method and (
+                not job.apply_url or job.apply_url == job.url or is_aggregator(job.apply_url)
+            ):
+                job.apply_method = apply_method
             stored = False
             text = (text or "").strip()
             if (
@@ -505,11 +599,44 @@ class PacedSearch:
                     status.to_read += 1
             described = await described_waiting(db)
             budgets = {r.host: r for r in (await db.scalars(select(HostBudget))).all()}
-        status.read_today = sum(r.day_enriched for r in budgets.values() if r.day == now.date())
+        today = [r for r in budgets.values() if r.day == now.date()]
+        status.read_today = sum(r.day_enriched for r in today)
+        # The day's number counts the signed-out posting pages only.
+        signed_out_today = sum(
+            r.day_enriched for r in today if not r.host.endswith(budget.SIGNED_IN)
+        )
         enough = described >= described_enough(row)
         reading = bool(status.to_read) and not enough and (
-            status.read_today < settings.ENRICH_DAILY_MAX
+            signed_out_today < settings.ENRICH_DAILY_MAX
         )
+        tomorrow = datetime.combine(now.date() + timedelta(days=1), datetime.min.time())
+
+        def in_chrome(name: str, host: str) -> tuple[bool, str]:
+            """(whether this site's posting pages are read in the signed-in Chrome, what to
+            say about that reader). Moves ``next_at`` to its next read."""
+            if self.chrome is None or not self.chrome.allowed(f"https://{host}/"):
+                return False, ""
+            reads = budgets.get(budget.signed_in_key(host))
+            stopped = reads.blocked_until if reads is not None else None
+            if reads is not None and stopped is not None and stopped > now:
+                # The owner sees why and until when; signed-out requests go on meanwhile.
+                return False, (
+                    f"{name} showed {reads.last_note or 'a refusal'} in the JobPilot Chrome: "
+                    f"no posting is read there before {_local(stopped)}"
+                )
+            if host not in reading_hosts or enough:
+                return True, ""
+            text, until = f"{name} postings are read in the JobPilot Chrome", None
+            if reads is not None and reads.day == now.date() and (
+                reads.day_count >= settings.CHROME_READ_DAILY
+            ):
+                text, until = f"{text}, the day's {settings.CHROME_READ_DAILY} are used", tomorrow
+            elif reads is not None and reads.next_allowed_at and reads.next_allowed_at > now:
+                until = reads.next_allowed_at
+                text = f"{text}, next at {_local(until)}"
+            if until is not None:
+                status.next_at = min(status.next_at or until, until)
+            return True, text
 
         def hold(host: str) -> tuple[datetime | None, str]:
             """(until when the site is not asked, the reason in words)."""
@@ -523,10 +650,9 @@ class PacedSearch:
                 )
             if (budget_row.day == now.date()
                     and budget_row.day_count >= settings.BOARD_DAILY_REQUESTS):
-                until = datetime.combine(now.date() + timedelta(days=1), datetime.min.time())
-                return until, (
+                return tomorrow, (
                     f"the day's {settings.BOARD_DAILY_REQUESTS} requests are used, "
-                    f"it continues after {_local(until)}"
+                    f"it continues after {_local(tomorrow)}"
                 )
             if budget_row.next_allowed_at and budget_row.next_allowed_at > now:
                 return budget_row.next_allowed_at, f"next at {_local(budget_row.next_allowed_at)}"
@@ -561,6 +687,7 @@ class PacedSearch:
                 status.found += item.last_found or 0
                 status.new += item.last_new or 0
         parts = []
+        signed_out_hosts: set[str] = set()  # sites whose posting pages are asked for signed out
         if not boards_seen:
             parts.append("No board search is planned: add a search keyword and enable a job board")
         for entry in boards_seen.values():
@@ -569,22 +696,29 @@ class PacedSearch:
             if entry["failed"]:
                 counts += f", {entry['failed']} failed (asked again at the next scan)"
             until, why = hold(entry["host"]) if entry["host"] else (None, "")
+            chrome, chrome_text = (
+                in_chrome(entry["name"], entry["host"]) if entry["host"] else (False, "")
+            )
+            if entry["host"] in reading_hosts and not chrome:
+                signed_out_hosts.add(entry["host"])
             if not entry["waiting"]:
-                reads = reading and entry["host"] in reading_hosts
+                reads = reading and entry["host"] in signed_out_hosts
                 if reads and until is not None:
                     status.next_at = min(status.next_at or until, until)
                 if reads and why and not why.startswith("next at"):
                     parts.append(f"{entry['name']} {why}: {counts}")  # descriptions wait
                 else:
                     parts.append(f"{entry['name']}: {counts}")
-                continue
-            if until is not None:
-                status.next_at = min(status.next_at or until, until)
-            if why.startswith("next at") or not why:
-                when = why or "next within a minute"
-                parts.append(f"{entry['name']} allows few requests: {counts}, {when}")
             else:
-                parts.append(f"{entry['name']} {why}: {counts}")
+                if until is not None:
+                    status.next_at = min(status.next_at or until, until)
+                if why.startswith("next at") or not why:
+                    when = why or "next within a minute"
+                    parts.append(f"{entry['name']} allows few requests: {counts}, {when}")
+                else:
+                    parts.append(f"{entry['name']} {why}: {counts}")
+            if chrome_text:
+                parts.append(chrome_text)
         if boards_seen:
             parts.append(
                 f"{status.found} job{'s' * (status.found != 1)} found, "
@@ -600,7 +734,7 @@ class PacedSearch:
                 text += (
                     f" (none is read while {described} described jobs wait for you)"
                 )
-            elif status.to_read and status.read_today >= settings.ENRICH_DAILY_MAX:
+            elif signed_out_hosts and signed_out_today >= settings.ENRICH_DAILY_MAX:
                 text += " (the day's number is reached)"
             parts.append(text)
         status.text = "; ".join(parts) + "."

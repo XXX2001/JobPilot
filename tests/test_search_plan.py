@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlsplit
 
 import pytest
 from sqlalchemy import select
@@ -15,7 +17,8 @@ from backend.database import AsyncSessionLocal
 from backend.models.job import HostBudget, Job, JobMatch, JobSource, SearchPlanItem
 from backend.models.user import SearchSettings
 from backend.monitor import shortlist
-from backend.scraping import boards, budget, plan
+from backend.scraping import boards, budget, chrome_reader, plan
+from backend.scraping.boards import MemberPosting
 from backend.scraping.plan import PacedSearch
 from backend.scraping.scrapling_fetcher import ScraplingFetcher
 from tests.boards_server import Board, card, posting_page, search_page
@@ -100,9 +103,9 @@ async def setup(keywords, places=("Paris",), criteria=None, daily_limit=10, **so
         return source.id
 
 
-def search(board, llm=None) -> PacedSearch:
+def search(board, llm=None, chrome=None) -> PacedSearch:
     llm = llm or MagicMock(generate_text=AsyncMock(return_value=""))
-    return PacedSearch(LocalFetcher(board.url, llm))
+    return PacedSearch(LocalFetcher(board.url, llm), chrome=chrome and chrome.reader)
 
 
 async def items() -> list[SearchPlanItem]:
@@ -601,6 +604,216 @@ async def test_enrich_route_shares_the_budget(clock, board, test_app):
     assert board.paths[-1] == "/jobs/view/51/"
     (match, _job), = await matches()
     assert not match.provisional
+
+
+# ── Posting pages in the signed-in JobPilot Chrome ────────────────────────────
+
+
+@pytest.fixture
+def chrome(monkeypatch, clock, board):
+    """The signed-in JobPilot Chrome, replaced. ``pages`` maps the path of a posting to what
+    a read of it gives: a posting, None or an exception. ``opened`` lists the reads."""
+    from backend.browser import choices, sessions
+    from backend.browser import chrome as jobpilot_chrome
+
+    state = SimpleNamespace(
+        opened=[], pages={}, default=MemberPosting(POSTING, "external"),
+        running=True, session="signed_in", attached=0,
+        app=SimpleNamespace(state=SimpleNamespace(apply_engine=SimpleNamespace(busy=False))),
+    )
+    choices.remember_sites(["linkedin"])  # the owner's choice in ./jobpilot or Settings
+    monkeypatch.setattr(settings, "CHROME_READ_GAP_SECONDS", (120, 300))
+    monkeypatch.setattr(settings, "CHROME_READ_DAILY", 150)
+    monkeypatch.setattr(
+        jobpilot_chrome, "running_endpoint", lambda: {"port": 1} if state.running else None
+    )
+    monkeypatch.setattr(sessions, "session_state", AsyncMock(side_effect=lambda *_: state.session))
+    monkeypatch.setattr(sessions, "note_state", AsyncMock())
+
+    async def read_page(context, url, site):
+        path = urlsplit(url).path
+        state.opened.append(path)
+        answer = state.pages.get(path, state.default)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(chrome_reader, "read_page", read_page)
+
+    @asynccontextmanager
+    async def open_chrome():
+        state.attached += 1
+        yield object() if state.running else None
+
+    state.reader = chrome_reader.ChromePostings(state.app, open_chrome)
+    return state
+
+
+def kinds(board) -> list[str]:
+    return ["search" if "/jobs/search/" in path else "posting" for path in board.paths]
+
+
+async def test_postings_are_read_in_the_chrome_and_signed_out_requests_are_searches_only(
+    clock, board, chrome
+):
+    await setup(["robotics engineer", "ros developer", "control engineer"], ("Paris",))
+    board.pages["/jobs/search/"] = titles_page(
+        ["Robotics Engineer", "ROS Developer", "Robotics Software Engineer"]
+    )
+    board.default = (429, {}, "<title>Too many requests</title>")  # every signed-out posting
+    paced = search(board, chrome=chrome)
+    await paced.top_up()
+    for _ in range(6):
+        await paced.tick()
+        clock.pass_time(421)
+    # The site saw three search pages and no posting page without the sign-in.
+    assert kinds(board) == ["search"] * 3
+    assert len(chrome.opened) == 5 and len(set(chrome.opened)) == 5  # one per tick after the first
+    read = [(m, job) for m, job in await matches() if job.description]
+    assert len(read) == 5
+    assert all(job.description == POSTING and job.apply_method == "external" for _m, job in read)
+    assert all(not m.provisional and m.enrich_tries == 1 for m, _job in read)
+    status = await paced.status()
+    assert status.read_today == 5 and (await budget.enriched_today()) == 0
+    assert "LinkedIn postings are read in the JobPilot Chrome" in status.text
+    assert (await budget_row()).block_count == 0  # nothing was refused
+
+
+async def test_the_signed_in_reads_keep_their_own_pace_and_daily_number(
+    clock, board, chrome, monkeypatch
+):
+    monkeypatch.setattr(settings, "CHROME_READ_GAP_SECONDS", (120, 120))
+    monkeypatch.setattr(settings, "CHROME_READ_DAILY", 4)
+    await setup(["robotics engineer"], ("Paris",))
+    board.pages["/jobs/search/"] = (200, {}, search_page([
+        card(40 + n, f"Robotics Engineer {n}", company=f"Co {n}") for n in range(8)
+    ]))
+    paced = search(board, chrome=chrome)
+    await paced.top_up()
+    await paced.tick()  # the search; nothing to read yet
+    for _ in range(10):  # five minutes of ticks, 30 seconds apart
+        clock.pass_time(30)
+        await paced.tick()
+    assert len(chrome.opened) == 3  # one read per 120 seconds, not one per tick
+    assert "postings are read in the JobPilot Chrome, next at" in (await paced.status()).text
+    for _ in range(5):
+        clock.pass_time(301)
+        await paced.tick()
+    assert len(chrome.opened) == 4  # the day's number
+    status = await paced.status()
+    assert "the day's 4 are used" in status.text
+    assert kinds(board) == ["search"]  # and no posting page is asked for signed out instead
+
+
+async def test_an_objection_stops_the_signed_in_reads_for_a_day_and_the_owner_sees_it(
+    clock, board, chrome
+):
+    await setup(["robotics engineer"], ("Paris",))
+    board.pages["/jobs/search/"] = (200, {}, search_page([
+        card(50 + n, f"Robotics Engineer {n}", company=f"Co {n}") for n in range(4)
+    ]))
+    board.default = (200, {}, posting_page(POSTING))
+    chrome.default = chrome_reader.Objection("a sign-in page")
+    paced = search(board, chrome=chrome)
+    await paced.top_up()
+    await paced.tick()
+    clock.pass_time(421)
+    await paced.tick()
+    assert len(chrome.opened) == 1
+    stopped = await budget.waits("127.0.0.1#signed-in")
+    assert stopped.kind == "refused" and stopped.until == clock.now + timedelta(hours=24)
+    said = "LinkedIn showed a sign-in page in the JobPilot Chrome: no posting is read there before"
+    assert said in (await paced.status()).text and said in paced.last_status.message
+    assert {m.enrich_tries for m, _job in await matches()} == {0}  # not a try of the posting
+
+    chrome.default = MemberPosting(POSTING, "external")
+    for _ in range(3):  # meanwhile the signed-out path reads postings, one per gap
+        clock.pass_time(421)
+        await paced.tick()
+    assert len(chrome.opened) == 1 and chrome.attached == 1  # the Chrome is left alone
+    assert kinds(board) == ["search", "posting", "posting", "posting"]
+    clock.pass_time(86400)
+    await paced.tick()
+    assert len(chrome.opened) == 2  # a day later the last posting is read there again
+    assert said not in (await paced.status()).text
+
+
+async def test_no_posting_is_read_while_a_form_has_the_chrome(clock, board, chrome):
+    await setup(["robotics engineer"], ("Paris",))
+    board.pages["/jobs/search/"] = (200, {}, search_page([card(61, "Robotics Engineer")]))
+    board.default = (200, {}, posting_page(POSTING))
+    chrome.app.state.apply_engine.busy = True
+    paced = search(board, chrome=chrome)
+    await paced.top_up()
+    for _ in range(3):
+        await paced.tick()
+        clock.pass_time(421)
+    # Not in the Chrome, and not signed out either: the reader only waits for the form.
+    assert chrome.opened == [] and chrome.attached == 0 and kinds(board) == ["search"]
+    chrome.app.state.apply_engine.busy = False
+    await paced.tick()
+    assert len(chrome.opened) == 1
+
+
+@pytest.mark.parametrize("why", ["not running", "signed out"])
+async def test_without_a_usable_chrome_postings_are_asked_signed_out_after_the_searches(
+    clock, board, chrome, why
+):
+    chrome.running, chrome.session = why != "not running", "signed_out"
+    await setup(["robotics engineer", "ros developer", "control engineer"], ("Paris",))
+    board.pages["/jobs/search/"] = titles_page(["Robotics Engineer"])
+    board.default = (200, {}, posting_page(POSTING))
+    paced = search(board, chrome=chrome)
+    await paced.top_up()
+    for _ in range(5):
+        await paced.tick()
+        clock.pass_time(421)
+    assert chrome.opened == []
+    assert kinds(board) == ["search", "search", "search", "posting", "posting"]
+    assert await budget.waits("127.0.0.1#signed-in") is None  # none of the day's reads was used
+    # It is looked at again after a few minutes, not at every tick.
+    assert chrome.attached <= 1 + 5 * 421 // int(chrome_reader.AWAY_RETRY_S)
+
+
+async def test_a_site_the_owner_did_not_allow_is_never_opened_in_the_chrome(clock, board, chrome):
+    from backend.browser import choices
+
+    choices.remember_sites([])
+    await setup(["robotics engineer", "ros developer"], ("Paris",))
+    board.pages["/jobs/search/"] = titles_page(["Robotics Engineer"])
+    board.default = (200, {}, posting_page(POSTING))
+    paced = search(board, chrome=chrome)
+    await paced.top_up()
+    for _ in range(4):
+        await paced.tick()
+        clock.pass_time(421)
+    assert chrome.opened == [] and chrome.attached == 0
+    assert kinds(board) == ["search", "posting", "search", "posting"]  # as before: in turns
+    assert "JobPilot Chrome" not in (await paced.status()).text
+
+
+async def test_a_page_without_description_is_a_try_and_two_in_a_row_stop_the_reader(
+    clock, board, chrome, monkeypatch
+):
+    monkeypatch.setattr(settings, "ENRICH_DAILY_MAX", 0)  # no signed-out posting page here
+    await setup(["robotics engineer"], ("Paris",))
+    board.pages["/jobs/search/"] = (200, {}, search_page([
+        card(70 + n, f"Robotics Engineer {n}", company=f"Co {n}") for n in range(3)
+    ]))
+    chrome.default = None  # the page shows no description
+    paced = search(board, chrome=chrome)
+    await paced.top_up()
+    await paced.tick()
+    for _ in range(4):
+        clock.pass_time(421)
+        await paced.tick()
+    assert len(chrome.opened) == 2 and len(set(chrome.opened)) == 2
+    assert sorted(m.enrich_tries for m, _job in await matches()) == [0, 1, 1]
+    stopped = await budget.waits("127.0.0.1#signed-in")
+    assert stopped.kind == "refused" and "pages without a description" in stopped.reason
+    assert "showed pages without a description in the JobPilot Chrome" in (
+        await paced.status()
+    ).text
 
 
 def test_refresh_route_returns_at_once_with_the_plan(test_app):

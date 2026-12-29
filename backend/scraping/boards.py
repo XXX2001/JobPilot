@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from urllib.parse import urlsplit
+from copy import deepcopy
+from dataclasses import dataclass
+from urllib.parse import parse_qs, urlsplit
 
 from lxml import html as lxml_html
 
@@ -128,10 +130,69 @@ def _linkedin_posting(page: str) -> str | None:
     return sanitize_for_prompt(text, MAX_LEN_DESCRIPTION, "description").strip()
 
 
+@dataclass(frozen=True)
+class MemberPosting:
+    """What a posting page shows to a member who is signed in."""
+
+    text: str
+    # "external" when the page links to the employer's own form; "" when it does not say.
+    apply_method: str = ""
+
+
+# The signed-in page has generated class names, which change. These attributes name what an
+# element is: the text box of the description, its "more" button, the company's own text.
+_TEXT_BOX = "@data-testid='expandable-text-box'"
+_MORE_BUTTON = "@data-testid='expandable-text-button'"
+_COMPANY_BLOCK = "starts-with(@componentkey, 'JobDetails_AboutTheCompany')"
+# LinkedIn sends a member to another site through this address, with the target in ``url``.
+_LEAVES_LINKEDIN = "/safety/go"
+
+
+def _leaves_linkedin(href: str) -> bool:
+    """Is this a link of LinkedIn that leads to another site?"""
+    try:
+        parts = urlsplit(href)
+        if _SITES.get(site_key(href)) != "linkedin" or not parts.path.startswith(_LEAVES_LINKEDIN):
+            return False
+        target = (parse_qs(parts.query).get("url") or [""])[0]
+        return bool(target) and _SITES.get(site_key(target)) != "linkedin"
+    except ValueError:
+        return False
+
+
+def _linkedin_member_posting(page: str) -> MemberPosting | None:
+    """The description on a LinkedIn posting page as a signed-in member sees it.
+
+    The description is the first text box that is not the company's text about itself. The
+    box holds the whole text; the page only shows less of it. How to apply is read from the
+    part of the page before the description: a link that leaves LinkedIn there is the
+    employer's form. The page's wording is not looked at, so its language does not matter.
+    """
+    tree = _tree(page)
+    if tree is None:
+        return None
+    boxes = tree.xpath(f"//*[{_TEXT_BOX}][not(ancestor::*[{_COMPANY_BLOCK}])]")
+    if not boxes:
+        return None
+    box = deepcopy(boxes[0])
+    for button in box.xpath(f".//*[{_MORE_BUTTON}] | .//button"):
+        button.drop_tree()  # "… more" is the page's own control, not the employer's text
+    text = html_to_markdown(str(lxml_html.tostring(box, encoding="unicode", with_tail=False)))
+    text = re.sub(r"[ \t]+\n", "\n", text)  # a line break of the page, not of Markdown
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    text = sanitize_for_prompt(text, MAX_LEN_DESCRIPTION, "description").strip()
+    links = boxes[0].xpath("preceding::a[@href]/@href")
+    external = any(_leaves_linkedin(str(href)) for href in links)
+    return MemberPosting(text, "external" if external else "")
+
+
 _CARD_READERS: dict[str, Callable[[str, str], list[RawJob] | None]] = {
     "linkedin": _linkedin_cards,
 }
 _POSTING_READERS: dict[str, Callable[[str], str | None]] = {"linkedin": _linkedin_posting}
+_MEMBER_POSTING_READERS: dict[str, Callable[[str], MemberPosting | None]] = {
+    "linkedin": _linkedin_member_posting,
+}
 # Cards on a full search page: a shorter page is the last one.
 PAGE_SIZE = {"linkedin": 25}
 
@@ -146,6 +207,11 @@ def site_of(url: str) -> str | None:
 
 def has_card_reader(site: str) -> bool:
     return site in _CARD_READERS
+
+
+def has_member_reader(site: str | None) -> bool:
+    """Can a posting page of this board be read as the signed-in member sees it?"""
+    return site in _MEMBER_POSTING_READERS
 
 
 _WALL = re.compile(r"""type\s*=\s*["']?password|authwall""", re.IGNORECASE)
@@ -183,7 +249,14 @@ def read_posting(site: str | None, page: str) -> str | None:
     return reader(page) if reader else None
 
 
+def read_member_posting(site: str | None, page: str) -> MemberPosting | None:
+    """The posting on a page of the signed-in JobPilot Chrome, or None when the page does
+    not show a description where the reader knows it."""
+    reader = _MEMBER_POSTING_READERS.get(site or "")
+    return reader(page) if reader else None
+
+
 __all__ = [
-    "PACED_SITES", "PAGE_SIZE", "has_card_reader", "is_paced", "is_wall", "read_cards",
-    "read_posting", "site_of",
+    "PACED_SITES", "PAGE_SIZE", "MemberPosting", "has_card_reader", "has_member_reader",
+    "is_paced", "is_wall", "read_cards", "read_member_posting", "read_posting", "site_of",
 ]

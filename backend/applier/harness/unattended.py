@@ -27,6 +27,7 @@ from .form_model import (
     statement,
     ticks_all,
 )
+from .phone import abroad
 from .snapshot import match_option
 
 # ── Required terms ────────────────────────────────────────────────────────────
@@ -974,17 +975,6 @@ _PHONE_LIST = frozenset(
 _PHONE = r"\+?[\d\s()./-]+"
 
 
-def _abroad(text: str):
-    """A number written with its country, as "+33 ..." or "0033 ...", else None."""
-    text = re.sub(r"^00", "+", text.strip())
-    if not text.startswith("+") or not re.fullmatch(_PHONE, text):
-        return None
-    try:
-        return phonenumbers.parse(text, None)
-    except phonenumbers.NumberParseException:
-        return None
-
-
 def country_of_phone(name: str, value: str, label: str, shown: str, facts) -> bool:
     """Whether a list beside a phone field shows the country of a stored number that the
     field holds.
@@ -1000,9 +990,9 @@ def country_of_phone(name: str, value: str, label: str, shown: str, facts) -> bo
     if len(label) > 60 or _says_more(_normal(label)) or not re.fullmatch(_PHONE, shown.strip()):
         return False
     for fact in facts:
-        number = _abroad(fact.value)
-        region = number and phonenumbers.region_code_for_number(number)
-        if not region:
+        number = abroad(fact.value)
+        region = phonenumbers.region_code_for_number(number) if number is not None else None
+        if number is None or not region:
             continue
         # "+49", or "Germany (+49)": one code with its "+", not a row number.
         code, said = [str(number.country_code)], [

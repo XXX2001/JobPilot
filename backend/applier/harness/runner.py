@@ -69,6 +69,7 @@ from .decide import DecisionError, SystemOneClient
 from .execute import act
 from .form_config import form_models, load_form_config
 from .form_model import ModelChain
+from .phone import wrong_under
 from .site_entry import open_site_form, site_button
 from .snapshot import StalePage, fresh, observe
 from .trace import StepTrace
@@ -604,6 +605,11 @@ async def _review(
     for key in set(result.passed) - set(fields):
         bindings.pop(key, None)
         labels.pop(key, None)
+    # A phone number beside a dialling code of another country would be sent as another number.
+    for key, value in here.items():
+        if key in fields and (wrong := await wrong_under(
+                bindings[key][0], bindings[key][2], value, fields[key])):
+            return RESULT_AWAITING_USER, f'Check the field "{labels[key]}": {wrong}.'
     if gate is not None and (
         markers(snap) != result.ready_markers
         or any(key in fields and not same_value(value, fields[key]) for key, value in here.items())

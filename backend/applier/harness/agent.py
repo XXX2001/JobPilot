@@ -45,6 +45,7 @@ from .account_flow import (
 from .decide import Decision, DecisionError, RequestTooLong, classify_page, decide, pick_slot
 from .execute import ChoiceRefused, InputInterrupted, StalePage, act, attach, kept_in_front
 from . import pace
+from .phone import abroad, choose_country, code_beside, national, wrong_country, wrong_under
 from .form_model import (
     CallLimit,
     Fact,
@@ -597,9 +598,13 @@ def _name(action):
     return label
 
 
-def check_this_field(name):
-    """What the owner reads about a field where the page changed or stopped what was typed."""
-    return f'the field "{name}" (the page interfered while JobPilot typed: check this field)'
+def check_this_field(name, why=None):
+    """What the owner reads about a field where the page changed or stopped what was typed.
+
+    *why*: what is wrong there, when it is something else.
+    """
+    return f'the field "{name}" ' + (
+        f"({why})" if why else "(the page interfered while JobPilot typed: check this field)")
 
 
 def _clip(text, limit=80):
@@ -1081,7 +1086,7 @@ async def _check_ready(run):
         frame, document, node = identity
         if documents.get(frame) != document:
             continue
-        kept = await _shows(frame, node, kind, value)
+        kept, wrong = await _shows(frame, node, kind, value), None
         if kept == 'gone':
             # An earlier step, or the site drew the field again: then the new one must agree.
             again = [] if identity in run.passed else [
@@ -1098,12 +1103,22 @@ async def _check_ready(run):
                         run.kept(value, left) if kind == 'fill' else left is True):
                     _append_once(not_read_back, label)
                 continue
-            states = [await _shows(frame, other, kind, value) for other in again]
-            kept = any(run.kept(value, k) if kind == 'fill' else k is True for k in states)
+            states = [(other, await _shows(frame, other, kind, value)) for other in again]
+            kept = False
+            for other, state in states:
+                if kind != 'fill':
+                    kept = state is True
+                elif run.kept(value, state):
+                    wrong = await wrong_under(frame, other, value, state)
+                    kept = not wrong
+                if kept:
+                    break
         elif kind == 'fill':
-            kept = run.kept(value, kept)
+            # A number beside a dialling code is the number only under its own code.
+            wrong = await wrong_under(frame, node, value, kept) if run.kept(value, kept) else None
+            kept = run.kept(value, kept) and not wrong
         if not kept:
-            _append_once(not_read_back, label)
+            _append_once(not_read_back, f'{label} ({wrong})' if wrong else label)
             problems.append(identity)
     for text in await run.complaints(readings, named):
         _append_once(invalid, text)
@@ -1111,7 +1126,7 @@ async def _check_ready(run):
         if not question.get('settled'):
             _append_once(missing, question['question'])
     for name in run.result.interrupted:
-        _append_once(missing, check_this_field(name))
+        _append_once(missing, check_this_field(name, run.why.get(name)))
     if await captcha_open(run.page):
         _append_once(missing, 'CAPTCHA')
     if not shown:
@@ -1204,6 +1219,8 @@ class _Run:
     facts: Sequence[Fact] = ()
     may_type: Callable[[str], bool] = lambda url: True
     skipped: set = field(default_factory=set)
+    # Why a field is left to the owner, by its name, when the page did not interfere there.
+    why: dict = field(default_factory=dict)
     questions: dict = field(default_factory=dict)
     answers: dict = field(default_factory=dict)
     blocking: list = field(default_factory=list)  # required questions the owner answers first
@@ -2914,11 +2931,12 @@ class _Run:
         except PlaywrightError:
             return None
 
-    async def check_field(self, snap, action, interrupted=None, typed=None):
+    async def check_field(self, snap, action, interrupted=None, typed=None, note=None):
         """The page changed or stopped what JobPilot typed here: the owner looks at this field.
 
         The open question keeps the question as the page asks it, with what was typed and
         what the page shows: its name alone would not tell the owner why it waits for him.
+        *note* says it instead, when something else is wrong with the field.
 
         Nothing more is typed into it, the form is never reported ready, JobPilot does not
         press on from its step, and the other fields go on. The run stops when the page does
@@ -2938,14 +2956,16 @@ class _Run:
         if self.chain:
             await self.leave_question(snap, action)
             entry = self.questions.get(self.question_key(snap, action), (None, None, None))[2]
-            if entry is not None and typed is not None and "note" not in entry:
-                entry["note"] = typed_and_shown(typed, await self.shown(snap, action))
+            if entry is not None and (typed is not None or note) and "note" not in entry:
+                entry["note"] = note or typed_and_shown(typed, await self.shown(snap, action))
         else:
             _append_once(self.result.needs_you, action["label"])
         if name in self.result.interrupted:
             return None, False  # The page drew the field again: it is the same field.
         self.result.interrupted.append(name)
-        self.to_check.append(dict(question=check_this_field(name), settled=False))
+        if note:
+            self.why[name] = note
+        self.to_check.append(dict(question=check_this_field(name, note), settled=False))
         if interrupted is not None:
             await self.stop_if_sent()
         if len(self.result.interrupted) >= MAX_INTERRUPTED_FIELDS:
@@ -2984,13 +3004,27 @@ class _Run:
         elif self.account is None and _name(action) in self.result.interrupted:
             return await self.check_field(snap, action)  # Drawn again: still the owner's.
         else:
-            if action.get("current_value", action.get("value", "")) != value:
+            frame, text = snap["_frame_refs"][action["frame"]], value
+            number = abroad(value)
+            beside = await code_beside(frame, action["node"]) if number is not None else None
+            if number is not None and beside and beside[1]:
+                # The page shows a dialling code as text beside the field: the field goes on
+                # after that code. Under another country's code the number would be another.
+                if beside[0] != str(number.country_code):
+                    self.allow_input(frame)
+                    if await choose_country(self.page, frame, action["node"], number):
+                        await self.note("click", f"Country of {_name(action)}")
+                        raise StalePage("The country of the phone number was chosen")
+                    return await self.check_field(
+                        snap, action, note=wrong_country(beside[0], value))
+                text = national(number)
+            if action.get("current_value", action.get("value", "")) != text:
                 if await self.account_flow.detect(self.page) is None:
                     self.account_flow.application_started = True
-                self.allow_input(snap["_frame_refs"][action["frame"]])
+                self.allow_input(frame)
                 await self.note_input(snap, action)
                 try:
-                    await act(self.page, snap, action, value)
+                    await act(self.page, snap, action, text)
                 except InputInterrupted as exc:
                     return await self.check_field(snap, action, exc, typed=value)
                 executed = True
@@ -3006,14 +3040,19 @@ class _Run:
             self.remember(snap, action, value)
             await self.stop_if_sent()
             if step is not None:
-                frame = snap["_frame_refs"][action["frame"]]
                 accepted = await frame.evaluate(
                     "node => { const e=window.__jobpilotHarness?.nodes.get(node); "
                     "return e?.value || (e?.isContentEditable && e.innerText) || ''; }",
                     action["node"],
                 )
-                if not self.kept(value, accepted):
-                    return await self.check_field(snap, action, typed=value)
+                wrong = await wrong_under(frame, action["node"], value, accepted)
+                if wrong:
+                    # A widget may set its country a moment after the number went in.
+                    await asyncio.sleep(0.3)
+                    accepted = await self.shown(snap, action) or ""
+                    wrong = await wrong_under(frame, action["node"], value, accepted)
+                if wrong or not self.kept(value, accepted):
+                    return await self.check_field(snap, action, typed=value, note=wrong)
                 await self.record_answer(snap, action, step, value)
             if source == "written":
                 _append_once(self.result.written, action["label"])

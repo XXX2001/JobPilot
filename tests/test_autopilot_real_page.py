@@ -6,11 +6,15 @@ icon, a banner drawn by the style sheet, and a phone widget that sets its countr
 
 import pytest
 
+from backend.applier.harness import runner
 from backend.applier.harness import unattended as u
 from backend.applier.harness.form_model import Fact
 from backend.applier.harness.snapshot import observe
 from tests.test_autopilot_send import FILL, NAME, STEPS, auto, form  # noqa: F401
 from tests.test_harness_runner import browser, offline, tab  # noqa: F401
+from tests.test_phone_code import COUNTRIES as COUNTRIES_BY_CODE
+from tests.test_phone_code import GREEK
+from tests.test_phone_code import widget as code_widget
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -104,6 +108,43 @@ async def test_the_country_of_a_step_that_is_gone_is_judged_as_last_seen(auto, c
     assert auto.clicks == sent, request.reason
     if not sent:
         assert "check what the page filled in: Phone number country" in request.reason
+
+
+# ── A phone field beside a dialling code ──────────────────────────────────────
+
+
+@pytest.mark.parametrize("country, presses", [("gr", 1), ("fr", 2)])
+async def test_a_number_under_its_own_code_is_sent(auto, country, presses):  # noqa: F811
+    """Under another country, JobPilot first chooses the country of the number in the list."""
+    application, request = await auto.run(
+        form(NAME, code_widget(country)), [*FILL, *TYPE_PHONE[1:] * presses],
+        facts=[("Phone", GREEK)])
+    assert auto.clicks == 1 and application.status == "applied", request.reason
+
+
+async def test_a_number_under_another_code_is_never_sent(auto):  # noqa: F811
+    listed = [entry for entry in COUNTRIES_BY_CODE if entry[0] != "gr"]
+    application, request = await auto.run(
+        form(NAME, code_widget("fr", entries=listed)), TYPE_PHONE, facts=[("Phone", GREEK)])
+    assert auto.clicks == 0 and application.status == "awaiting_submission"
+    assert "the page shows the country code +33 beside this field" in request.reason
+    assert f"the stored number is {GREEK}" in request.reason
+
+
+async def test_a_code_that_changes_before_the_click_stops_the_send(auto, monkeypatch):  # noqa: F811
+    left = runner._left_to_owner
+
+    async def changed(*args):
+        reasons = await left(*args)
+        await auto.tab.page.evaluate(
+            "document.querySelector('.iti__selected-dial-code').textContent = '+33'")
+        return reasons
+
+    monkeypatch.setattr(runner, "_left_to_owner", changed)
+    application, request = await auto.run(
+        form(NAME, code_widget("gr")), TYPE_PHONE, facts=[("Phone", GREEK)])
+    assert auto.clicks == 0 and application.status == "awaiting_submission"
+    assert 'Check the field "Phone": the page shows the country code +33' in request.reason
 
 
 # ── The page reader alone ─────────────────────────────────────────────────────

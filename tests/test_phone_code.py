@@ -4,12 +4,15 @@ The widget is rebuilt without its library: a button that shows the code, a dialo
 field and a list of countries, and a field that keeps digits only. The numbers are invented.
 """
 
+import json
+
 import pytest
 
 from backend.applier.harness import agent, phone
 from backend.applier.harness.form_model import Fact
 from tests.test_harness_facts import (  # noqa: F401
     SEND,
+    ScriptedModel,
     browser,
     content,
     page,
@@ -115,15 +118,41 @@ async def test_a_country_that_cannot_be_chosen_leaves_the_field_to_the_owner(pag
     assert "the country code +33" in question["note"]
 
 
-@pytest.mark.parametrize("pick, steps", [
-    ("this.parentElement.hidden = true", TYPE),  # the list closes and the country stays
-    # The page puts its own country back: the choice is not made a second time.
-    (PICK + "; setTimeout(() => { c.textContent = `+33` }, 60)", [*TYPE, *TYPE]),
+#: The page puts its own country back when the number goes in, as a widget does that reads
+#: the country from the digits.
+BACK_AT_INPUT = (PICK + "; document.querySelector(`input[type=tel]`).addEventListener(`input`, "
+                 "() => { c.textContent = `+33` }, {once: true})")
+
+
+class Patient(ScriptedModel):
+    """Types the phone number as long as the page offers its field, as a model goes on after
+    a step that the page made stale. A fixed list of steps ends where the page was slower."""
+
+    left = 4
+
+    async def complete_json(self, text, *args, **kwargs):
+        seen = json.loads(text.split("<page_data>", 1)[1].split("</page_data>", 1)[0])
+        offered = any(e["label"] == "Phone" and "TYPE_TEXT" in e.get("operations", ())
+                      for e in seen["elements"])
+        self.steps, self.left = iter(TYPE if offered and self.left else ()), self.left - 1
+        return await super().complete_json(text, *args, **kwargs)
+
+
+@pytest.mark.parametrize("pick, typed", [
+    ("this.parentElement.hidden = true", ""),  # the list closes and the country stays
+    # The page puts its own country back at once: the choice is not made a second time.
+    (PICK + "; setTimeout(() => { c.textContent = `+33` }, 0)", ""),
+    (BACK_AT_INPUT, "6005550199"),  # the number went in under its code, and stands under +33
 ])
-async def test_a_choice_that_the_page_does_not_keep_is_the_owners(page, pick, steps):  # noqa: F811
+async def test_a_choice_that_the_page_does_not_keep_is_the_owners(page, pick, typed):  # noqa: F811
+    """Whenever the page takes the choice back, the field is the owner's and he reads why.
+
+    The page's change hangs on an event of the page, not on a delay: with a delay the result
+    depended on which of the two was faster, the page or the test machine (it failed in CI).
+    """
     await content(page, widget("fr", pick=pick) + SEND)
-    result = await run(page, steps, facts=FACTS)
-    assert (await state(page))[0] == ""
+    result = await run(page, models=[Patient()], facts=FACTS)
+    assert (await state(page))[0] == typed
     assert not result.report.ready and result.interrupted == ["Phone"]
     assert "the country code +33" in told(result)
 

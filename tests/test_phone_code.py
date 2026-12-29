@@ -88,6 +88,20 @@ async def test_under_another_country_the_right_one_is_chosen_first(page):  # noq
     assert result.report.ready, result.report
 
 
+#: Entries that never stand still for the browser. A wait for a still element never ends on
+#: them, as it never ended on a real form whose window stood behind another one (2026-12-29).
+RESTLESS = """<style>@keyframes restless { from { transform: translateX(0) }
+ to { transform: translateX(1px) } }
+ .iti li { animation: restless 40ms linear infinite alternate }</style>"""
+
+
+async def test_a_list_that_never_stands_still_is_pressed_all_the_same(page):  # noqa: F811
+    await content(page, RESTLESS + widget("fr") + SEND)
+    result = await run(page, [*TYPE, *TYPE], facts=FACTS)
+    assert await state(page) == ["6005550199", "Change country, selected Greece (+30)", True]
+    assert result.report.ready, result.report
+
+
 async def test_a_country_that_cannot_be_chosen_leaves_the_field_to_the_owner(page):  # noqa: F811
     entries = [entry for entry in COUNTRIES if entry[0] != "gr"]
     await content(page, widget("fr", entries=entries) + SEND)

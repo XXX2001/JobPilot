@@ -65,6 +65,8 @@ What changed after the first live applications with Claude as the only form mode
 | A choice of JobPilot that the page draws again is still that choice, when the old control is gone and exactly one control of the same document has its role, its name and its words and shows the choice | A real multi-step form replaced the element of a radio a moment after the click. The accepted question came back as an open question and as a value filled by the site, so the form could never be ready |
 | A box drawn again without the choice, or with another link than the one accepted, is a new question for the owner | The acceptance was given for the words and the links that were read |
 | The sender's place and date stand a free line under the employer in a written letter | Directly under the employer's name, the sender's city read as the employer's address |
+| The country list is pressed like every other control: brought into view at once, hit-tested, pressed at its coordinates. No wait for the page to draw a frame | On a real form the browser's own click waited for a still element and gave up after 2 s, and the list stayed open over the form. A window behind another one draws no frames |
+| A country list that the driver opened and could not use is closed again | It stood over the form for the rest of the run |
 
 ## Measurements
 

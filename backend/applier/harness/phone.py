@@ -11,6 +11,8 @@ import re
 import phonenumbers
 from playwright.async_api import Error as PlaywrightError
 
+from .execute import StalePage, press
+
 _NUMBER = r"\+?[\d\s()./-]+"
 
 
@@ -259,6 +261,7 @@ async def choose_country(page, frame, node, number) -> tuple[bool, int | None]:
     country = str(number.country_code)
     region = (phonenumbers.region_code_for_number(number) or "").lower()
     target = [country, region]
+    control = None
     try:
         control = (await frame.evaluate_handle(_CONTROL, node)).as_element()
         if control is None or not region:
@@ -271,7 +274,7 @@ async def choose_country(page, frame, node, number) -> tuple[bool, int | None]:
                 return False, listed
             await control.select_option(index=await entry.evaluate("o => o.index"), timeout=1000)
         else:
-            await control.click(timeout=2000)
+            await press(page, control)
             entry = None
             for _ in range(10):
                 entry = (await frame.evaluate_handle(_ENTRY, [control, *target])).as_element()
@@ -281,14 +284,20 @@ async def choose_country(page, frame, node, number) -> tuple[bool, int | None]:
             if entry is None:
                 await _close(page, control)
                 return False, listed
-            await entry.scroll_into_view_if_needed(timeout=2000)
-            await entry.click(timeout=2000)
+            await press(page, entry)
         for _ in range(10):
             beside = await code_beside(frame, node)
             if beside and beside[1] and fits(beside[0], number):
                 return True, listed
             await asyncio.sleep(0.1)
-    except PlaywrightError:
+    except (PlaywrightError, StalePage):
+        # A list that this opened is not left open over the form.
+        try:
+            if control is not None and await control.evaluate(
+                    "e => e.tagName !== 'SELECT' && e.getAttribute('aria-expanded') === 'true'"):
+                await _close(page, control)
+        except (PlaywrightError, StalePage):
+            pass
         return False, None
     return False, listed
 
@@ -299,7 +308,7 @@ async def _close(page, control):
     Never the key inside a dialog: there it would close the form with the list.
     """
     if await control.evaluate("e => e.getAttribute('aria-expanded') === 'true'"):
-        await control.click(timeout=2000)
+        await press(page, control)
     elif not await control.evaluate(
             "e => !!e.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')"):
         await page.keyboard.press("Escape")

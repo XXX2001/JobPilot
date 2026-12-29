@@ -167,6 +167,23 @@ async def _reach(page, snap, element, action):
     return await _point(element, action)
 
 
+async def press(page, element) -> None:
+    """One press on an element that code found itself, the way every step presses.
+
+    The element is brought into view at once and pressed where a hit test finds it. Nothing
+    here waits for the page to draw a frame: a window that stands behind another one draws
+    none, and such a wait never ended on a real form (2026-12-29).
+    """
+    await element.evaluate(
+        "e => e.scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'})")
+    target = {"kind": "click"}
+    x, y = await _point(element, target)
+    if pace.paced(page):
+        await pace.move_mouse(page, x, y)
+        x, y = await _point(element, target)
+    await page.mouse.click(x, y, delay=pace.press_ms(page))
+
+
 async def _point(element, action):
     point = await element.evaluate(
         """(e, action) => {

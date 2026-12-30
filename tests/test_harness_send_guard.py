@@ -763,3 +763,48 @@ def test_recruitment_named_a_few_lines_after_the_counter_is_no_proof():
     long = "We are a company with many people who like to meet and to talk with each other."
     assert send_guard.another_step_follows(
         send_guard.StepEvidence(("Step 1 of 3", "Your details", "Name", long), ()))
+
+
+NAMES = ("Autofill with Resume", "My Information", "My Experience", "Application Questions",
+         "Voluntary Disclosures", "Review")
+
+
+def numbered(current, names=NAMES, change=lambda steps: steps):
+    """The bar of a job system, seen live 2026-12-30: a counter stands on every step."""
+    marks = [("completed " if n < current else "current " if n == current else "")
+             + f"step {n} of {len(names)}" for n in range(1, len(names) + 1)]
+    bar = "".join(f"<li><label>{mark}</label><br><label>{name}</label></li>"
+                  for mark, name in change(list(zip(marks, names, strict=True))))
+    return (f"<div><ol>{bar}</ol><h2>{names[current - 1]}</h2><input aria-label=Name>"
+            "<button type=button>Next</button></div>")
+
+
+@pytest.mark.parametrize("html,expected", [
+    (numbered(1), True), (numbered(2), True),
+    (numbered(5), True),  # Review follows: it is named.
+    (numbered(6), False),
+    (numbered(5, NAMES[:5] + ("Confirmation",)), False),
+    (numbered(1, NAMES[:4] + ("Interview", "Offer")), False),
+    (numbered(1, ("Application", "Review by the team", "Decision")), False),
+    (numbered(1, change=lambda steps: steps[:3] + steps[4:]), False),
+    (numbered(1, change=lambda steps: [*steps, ("step 1 of 3", "Profile")]), False),
+    (numbered(1, change=lambda steps: [*steps[:3], ("current step 4 of 6", "x"), *steps[4:]]),
+     False),
+    (numbered(1).replace("current step", "step"), False),
+])
+async def test_a_bar_with_a_counter_on_every_step(page, html, expected):
+    await page.set_content(html)
+    snap = await observe(page)
+    action = next(a for a in snap["actions"] if a["label"] == "Next")
+    evidence = await send_guard.step_evidence(page, action)
+    assert send_guard.another_step_follows(evidence) is expected, evidence
+
+
+async def test_the_next_step_of_a_numbered_bar_is_progress(page):
+    places = []
+    for step in (1, 2, 6):
+        await page.set_content(numbered(step))
+        places.append(await send_guard.step_place(page.main_frame))
+    assert [set(p.pairs) for p in places] == [{(1, 6)}, {(2, 6)}, {(6, 6)}]
+    assert send_guard.moved_on(places[0], places[1]) and not send_guard.moved_on(*places[:1] * 2)
+    assert places[2].last() and not places[1].last()

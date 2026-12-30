@@ -88,6 +88,48 @@ class StepEvidence:
     site_bar: bool = False
 
 
+_BAR_STEP = re.compile(r"(current |completed )?step (\d+) of (\d+)", re.I)
+
+
+def _numbered_bar(lines) -> tuple[int, int] | None:
+    """The current step and the number of steps of a bar that writes a counter on every step.
+
+    Seen live 2026-12-30: "current step 1 of 6", "step 2 of 6" and so on. Read one by one these
+    contradict each other. Only a whole bar counts: the steps 1 to N once each and in order,
+    exactly one of them current, no completed one after it, and no other counter beside it.
+    """
+    counted = [line for line in lines if STEP_PAIR.search(line)]
+    steps = [m for m in (_BAR_STEP.fullmatch(line.strip()) for line in counted) if m]
+    if len(steps) < 2 or len(steps) < len(counted):
+        return None
+    count = len(steps)
+    if [(int(m[2]), int(m[3])) for m in steps] != [(n, count) for n in range(1, count + 1)]:
+        return None
+    marks = [(m[1] or "").strip().lower() for m in steps]
+    if marks.count("current") != 1 or "completed" in marks[marks.index("current"):]:
+        return None
+    return marks.index("current") + 1, count
+
+
+def _read_numbered_bar(evidence):
+    """The evidence with such a bar read as one counter and the names of the steps after it."""
+    bar = _numbered_bar(evidence.texts)
+    if bar is None or evidence.later_steps or evidence.place or (
+            evidence.others and _numbered_bar(evidence.others) != bar):
+        return evidence
+    texts, names, step = [], [""] * bar[1], 0
+    for line in evidence.texts:
+        if STEP_PAIR.search(line):
+            step += 1
+            if step != bar[0]:
+                continue
+        elif step and not names[step - 1]:
+            names[step - 1] = line
+        texts.append(line)
+    return replace(evidence, texts=tuple(texts), others=(), place=bar,
+                   current=names[bar[0] - 1], later_steps=tuple(names[bar[0]:]))
+
+
 def _hiring_counter(texts, pair=STEP_PAIR) -> bool:
     """Whether a counter, read with the lines after it, counts the steps of the recruitment.
 
@@ -395,10 +437,10 @@ async def step_evidence(page, action) -> StepEvidence:
         data = await frame.evaluate(_READ, {"node": action["node"], "mode": "evidence"})
         if data:
             bar = await _site_bar(frame, action["node"])
-            return StepEvidence(tuple(data["texts"]), tuple(data["later_steps"]),
-                                data["current"], tuple(data["others"]),
-                                tuple(data["place"]) if data["place"] else None,
-                                bar is not None and bar < 1)
+            return _read_numbered_bar(StepEvidence(
+                tuple(data["texts"]), tuple(data["later_steps"]), data["current"],
+                tuple(data["others"]), tuple(data["place"]) if data["place"] else None,
+                bar is not None and bar < 1))
     except (IndexError, PlaywrightError):
         pass
     return StepEvidence((), ())
@@ -447,6 +489,9 @@ class StepPlace:
 
 def _place(data) -> StepPlace:
     counters = tuple(tuple(lines) for lines in data["counters"])
+    bar = _numbered_bar([lines[0] for lines in counters])
+    if bar:
+        counters = (counters[bar[0] - 1],)
     found = [m for lines in counters for m in _ANY_PAIR.finditer(lines[0])]
     steps = [m for m in found if not m.group().lower().startswith("page")]
     return StepPlace(

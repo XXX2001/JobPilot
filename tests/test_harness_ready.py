@@ -881,9 +881,36 @@ async def test_german_document_names(label, kind):
     (dict(name="portfolio", nearby_text="CV"), None),
     (dict(label="Portfolio", input_id="x9", nearby_text="CV"), None),
     (dict(input_id="x9f6", nearby_text="CV and cover letter"), None),
+    (dict(label="Drop file here or Select file", around=[
+        "Drop file here\nor\nSelect file",
+        "Upload either DOC, DOCX, HTML, PDF, or TXT file types (5MB max)\nSelect file",
+        "Make it easier by uploading your resume or CV.\nSelect file"]), "cv"),
+    (dict(nearby_text="Drop file here\nor\nSelect file", around=[
+        "Drop file here\nor\nSelect file", "Upload your resume or CV.\nDrop file here"]), "cv"),
+    (dict(nearby_text="Drop ID here", around=["Drop ID here", "Your CV"]), None),
+    (dict(label="Drop file here", around=["Drop file here", "Portfolio\nDrop file here",
+                                          "Your CV was read.\nPortfolio"]), None),
+    (dict(label="Drop file here", around=["CV and cover letter\nDrop file here"]), None),
+    (dict(label="Portfolio", around=["Portfolio", "Your CV"]), None),
 ])
 async def test_words_beside_a_meaningless_file_input(target, kind):
     assert agent._document(target, {"cv": 1, "letter": 1}) == kind
+
+
+async def test_the_cv_goes_into_a_drop_area_that_names_no_document(page):
+    """Live 2026-12-30: the first page of a job system. The input has no name of its own."""
+    await page.set_content("""<h1>Lab technician</h1><div id=box><h2>Autofill with Resume</h2>
+        <div><p>Make completing your application easier by uploading your resume or CV.</p>
+        <div><p>Upload either DOC, DOCX, HTML, PDF, or TXT file types (5MB max)</p>
+        <div><div>Drop file here</div><div>or</div><button type=button>Select file</button>
+        <input type=file style="display:none"></div></div></div></div>""")
+    target = await page.evaluate(f"({agent._UPLOAD_TARGET})(document.querySelector('input'))")
+    assert agent._document(target, {"cv": 1, "letter": 1}) == "cv"
+    await page.evaluate("""() => document.querySelector('#box').insertAdjacentHTML(
+        'beforeend', '<label>Cover letter<input type=file></label>')""")
+    target = await page.evaluate(f"({agent._UPLOAD_TARGET})(document.querySelector('input'))")
+    assert agent._document(target, {"cv": 1, "letter": 1}) == "cv"
+    assert not any("Cover letter" in text for text in target["around"])
 
 
 async def test_transparent_choices_without_labels_are_answered(page):

@@ -549,7 +549,8 @@ async def watch_step(page, action):
     frame = page.frames[action["frame"]]
     url = page.url
     place = await frame.evaluate(_READ, {"node": action["node"], "mode": "watch"})
-    return url, frame, _place(place) if place else StepPlace()
+    place = _place(place) if place else StepPlace()
+    return url, frame, replace(place, site_bar=await _site_bar(frame))
 
 
 async def step_changed(page, watch) -> bool:
@@ -559,7 +560,8 @@ async def step_changed(page, watch) -> bool:
     now = await frame.evaluate(_READ, {"mode": "changed"})
     if now["changed"]:
         return True
-    after = _place(now["place"])
+    # A step with neither a field nor a heading of its own moves only the bar of the site.
+    after = replace(_place(now["place"]), site_bar=await _site_bar(frame))
     # An indicator that went away shows another part too, though not that the form went on.
     gone = place.pairs and not after.pairs or place.bars and not after.bars
     return bool(gone or moved_on(place, after))

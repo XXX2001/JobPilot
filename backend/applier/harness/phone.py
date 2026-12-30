@@ -6,14 +6,34 @@ country, typed as it is stored, would be sent under the wrong code.
 """
 
 import asyncio
+import json
 import re
 
 import phonenumbers
 from playwright.async_api import Error as PlaywrightError
 
+from . import picks
 from .execute import StalePage, note_work, press
 
 _NUMBER = r"\+?[\d\s()./-]+"
+#: Stands for the code of a phone whose country nobody has chosen yet.
+UNCHOSEN = "none"
+# What a search box that asks for the country of a phone number is called: a word of each kind,
+# and no word of another subject ("In which country would you like to be mobile?").
+_PHONE_WORDS = ("phone telephone téléphone mobile cell handy telefon telefonnummer mobilnummer dial "
+                "dialing dialling calling indicatif téléphonique vorwahl ländervorwahl").split()
+_COUNTRY_WORDS = ("country code prefix préfixe pays land ländercode indicatif vorwahl "
+                  "ländervorwahl").split()
+_OTHER_WORDS = ("region territory area international number numéro nummer of for your the de du des "
+                "le la votre et and or ou und der die das ihre für device select choose one "
+                "required obligatoire pflichtfeld search").split()
+
+
+def asks_country(name: str) -> bool:
+    """Whether a field of this name asks for the country of a phone number."""
+    words = set(re.findall(r"[^\W\d_]+", name.lower()))
+    return bool(words & {*_PHONE_WORDS} and words & {*_COUNTRY_WORDS}
+                and words <= {*_PHONE_WORDS, *_COUNTRY_WORDS, *_OTHER_WORDS})
 
 
 def is_number(text: str) -> bool:
@@ -58,7 +78,22 @@ def national(number) -> str:
 # The helpers of the scripts below. A dialling code is "+" and up to three digits, and no
 # number goes on after it: "France (+33)" shows one, "+33 1 99 00 12 34" is a number. With
 # the digits of an area after it, as "+1 876", it is read whole, and is the code of no country.
-_HELPERS = r"""
+_HELPERS = f"""
+    const PHONES = {json.dumps(_PHONE_WORDS)}, COUNTRIES = {json.dumps(_COUNTRY_WORDS)},
+        OTHERS = {json.dumps(_OTHER_WORDS)};
+""" + r"""
+    const wordsOf = t => (t || '').toLowerCase().match(/\p{L}+/gu) || [];
+    const asksCountry = t => { const w = wordsOf(t); return w.some(x => PHONES.includes(x)) &&
+        w.some(x => COUNTRIES.includes(x)) &&
+        w.every(x => [...PHONES, ...COUNTRIES, ...OTHERS].includes(x)); };
+    const asksPhone = t => wordsOf(t).some(x => PHONES.includes(x));
+    const cache = window.__jobpilotHarness;
+    const nameOf = e => cache?.nameOf?.(e) || '';
+    // A search box that asks for the country of the phone, and the code of the chosen entry.
+    const countryBox = k => k.tagName === 'INPUT' && asksCountry(nameOf(k)) ?
+        cache?.picker?.(k) : null;
+    const codesOf = (k, box) => { const found = [...new Set(codes(box.chosen.join(' ')))];
+        return (found.length ? found : ['none']).map(code => [code, true, k]); };
     const plain = t => (t || '').normalize('NFKC');
     const CODE = /(?<![\w+])\+ ?(\d{1,3}(?:[ -]?\d{1,4})?)(?![\s-]?\d)/g;
     const codes = t => [...plain(t).matchAll(CODE)].map(m => m[1].replace(/\D/g, ''));
@@ -76,6 +111,8 @@ _HELPERS = r"""
         for (const k of [box, ...box.querySelectorAll('*')]) {
             if (k === e || k.contains(e) && k !== box || !k.checkVisibility() ||
                 k.closest('[role=listbox],[role=option],[role=menu],datalist,option')) continue;
+            const asked = countryBox(k);
+            if (asked) { found.push(...codesOf(k, asked)); continue; }
             const marked = () => codes([k.getAttribute('aria-label'), k.title,
                                         k.getAttribute('alt')].filter(Boolean).join(' '));
             if (k.tagName === 'SELECT') {
@@ -114,7 +151,20 @@ _HELPERS = r"""
             const found = within(box, e);
             if (found.length) return found;
         }
-        return [];
+        return far(e);
+    };
+    // Such a search box can be a field of its own, among many others. It belongs to the phone
+    // field when the form has one of each; with more, nothing says which code counts.
+    const far = e => {
+        if (!cache?.picker || !asksPhone(nameOf(e)) || countryBox(e)) return [];
+        const inputs = [...(e.closest('form') || document).querySelectorAll('input')]
+            .filter(k => ['text', 'search', 'tel'].includes(k.type) && k.checkVisibility());
+        const boxes = inputs.filter(k => k !== e && countryBox(k));
+        if (!boxes.length) return [];
+        const phones = inputs.filter(k => !cache.picker(k) && asksPhone(nameOf(k)) &&
+            !/\bext/i.test(nameOf(k)));
+        return boxes.length === 1 && phones.length === 1 ? codesOf(boxes[0], countryBox(boxes[0])) :
+            [['1', true, null], ['2', true, null]];
     };
 """
 _BESIDE = f"""node => {{{_HELPERS}
@@ -133,6 +183,7 @@ _CONTROL = f"""node => {{{_HELPERS}
     const k = controls.length === 1 ? controls[0] : null;
     if (!k || k.matches(':disabled') || k.getAttribute('aria-disabled') === 'true') return null;
     if (k.tagName === 'SELECT') return k.multiple ? null : k;
+    if (countryBox(k)) return k;
     const opens = /^(?:listbox|dialog|menu|tree|grid|true)$/.test(
         k.getAttribute('aria-haspopup') || '') || k.hasAttribute('aria-expanded') ||
         k.getAttribute('role') === 'combobox';
@@ -204,16 +255,22 @@ def _said(stored: str) -> str:
     return " ".join(stored.split())
 
 
+def _shows(code: str) -> str:
+    if code == UNCHOSEN:
+        return "no chosen country code"
+    return f"the country code +{code}" if code else "several country codes"
+
+
 def wrong_country(code: str, stored: str) -> str:
     """What the owner reads about a phone field that stands under another country."""
-    shows = f"the country code +{code}" if code else "several country codes"
+    shows = _shows(code)
     return (f"the page shows {shows} beside this field, and the stored number is "
             f"{_said(stored)}: choose the country of the number and check the field")
 
 
 def no_country(code: str, stored: str) -> str:
     """What the owner reads about a number without its country beside a dialling code."""
-    shows = f"the country code +{code}" if code else "several country codes"
+    shows = _shows(code)
     return (f"the page shows {shows} beside this field, and the stored number {_said(stored)} "
             "has no country code: fill this field, and store the number with its country code")
 
@@ -267,6 +324,11 @@ async def choose_country(page, frame, node, number) -> tuple[bool, int | None]:
         if control is None or not region:
             return False, None
         listed = await control.evaluate(_NODE)
+        if await control.evaluate("e => !!window.__jobpilotHarness.picker?.(e)"):
+            if not await choose_in_box(page, frame, control, number):
+                return False, listed
+            beside = await code_beside(frame, node)
+            return bool(beside and beside[1] and fits(beside[0], number)), listed
         await control.evaluate("e => window.__jobpilotHarness.touched.add(e)")
         await note_work(frame.page, control)
         if await control.evaluate("e => e.tagName === 'SELECT'"):
@@ -303,6 +365,17 @@ async def choose_country(page, frame, node, number) -> tuple[bool, int | None]:
     return False, listed
 
 
+async def choose_in_box(page, frame, control, number) -> bool:
+    """Choose the country of *number* in a search box, as the page then shows it."""
+    try:
+        got = await picks.pick(page, frame, control, picks.country_of(number))
+        await picks.close(page, control)
+        return bool(got.chosen)
+    except (PlaywrightError, StalePage):
+        await picks.close(page, control)
+        return False
+
+
 async def _close(page, control):
     """Close a list that was opened: by the control that opened it, else by the key.
 
@@ -315,5 +388,5 @@ async def _close(page, control):
         await page.keyboard.press("Escape")
 
 
-__all__ = ["abroad", "choose_country", "code_beside", "fits", "is_number", "national",
-           "no_country", "under_code", "wrong_country", "wrong_under"]
+__all__ = ["abroad", "asks_country", "choose_country", "choose_in_box", "code_beside",
+           "fits", "is_number", "national", "no_country", "under_code", "wrong_country", "wrong_under"]

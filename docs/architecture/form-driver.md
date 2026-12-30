@@ -22,6 +22,7 @@ The driver opens a tab, fills one application form step by step and stops when t
 | `backend/applier/harness/execute.py` | Click, select, scroll, attach and text entry | No key press enters text |
 | `backend/applier/harness/pace.py` | Delays of a person's pace | Pacing only; it does not hide automation |
 | `backend/applier/harness/phone.py` | A phone number beside a dialling code that the page shows: what to type, how to choose the country, and whether the field holds the stored number | A number under the code of another country is never ready |
+| `backend/applier/harness/picks.py` | Opens the list of a search box, reads all its entries and chooses one | An answer counts only when the box shows exactly that entry as chosen |
 | `backend/applier/harness/send_guard.py` | Step bars, step counters and progress: the evidence that a button does not send | Without evidence, an advance button is the owner's |
 | `backend/applier/harness/marks.py` | Numbers drawn on the screenshot, black boxes over private fields | No password pixel reaches a model |
 | `backend/applier/harness/questions.py` | Instruction strings of the decision model | The strings stay as the decision model was trained on them |
@@ -118,10 +119,39 @@ The button that closes a dialog box is not in the offered list when the box hold
 - **Advance buttons.** Next, Continue and similar are pressed only when the step bar or counter shows that another step follows (`backend/applier/harness/send_guard.py#another_step_follows`). A bar that writes a counter on every step ("current step 1 of 6", "step 2 of 6") is read as one counter only when it is whole: steps 1 to N once each and in order, exactly one current, no completed one after it, and no other counter beside it (`backend/applier/harness/send_guard.py#_numbered_bar`). A page text that says that pressing gives an agreement makes the button the owner's (`backend/applier/harness/form_model.py#declares_by_pressing`).
 - **The foot of a dialog.** A `footer` of a dialog that holds the form is part of the form, unless it has fields of its own: a send button that stands there is not taken for one beside the form (`_PAGE_STATE` in `backend/applier/harness/agent.py`).
 - **Ticked offers.** An offer that came ticked and stands out of sight is brought into view once, so that the next look unticks it. This runs after the ready check, unattended, with a form model and outside account pages (`backend/applier/harness/agent.py#_Run.show_ticked_offer`). Which boxes count: [applying](../applying.md#when-a-form-is-sent).
+- **Search boxes of a list.** See [Lists behind a search box](#lists-behind-a-search-box).
+- **Before a step is left.** An advance button is not pressed while a required field is empty, also when the field is out of view (`beyond` in `backend/applier/harness/snapshot.py`, `backend/applier/harness/agent.py#_Run.gaps`). Such a field is brought into view once (`backend/applier/harness/agent.py#_Run.reveal`) and answered, or left to the owner. If it stays empty, the ready check runs and names it.
+- **After a step was refused.** See [A step that the page refuses](#a-step-that-the-page-refuses).
 - **Cookie banners.** The refusing control of the banner replaces an accepting one (`backend/applier/harness/agent.py#_Run.cookie_refusal`). When the banner has none, the accepting control can be pressed (`backend/applier/harness/agent.py#_Run.click_stop`).
 - **One tab.** A press that opens another tab does not move the form there: the tab is closed and its address is opened in the form's own tab (`backend/applier/harness/agent.py#_Run.one_tab`). Only a tab that came within ten seconds of JobPilot's own press; any other tab is the owner's.
 - **A choice drawn again.** A page made of components can replace a question after a choice. The new control is the old one when the old one is gone and exactly one control of the same document has its role, name and words and shows the choice; a box that was accepted must also keep its links (`backend/applier/harness/agent.py#_Run.keep_redrawn`). Otherwise it is a new question.
 - **Ready.** Code decides it. See below.
+
+### Lists behind a search box
+
+Some systems draw a question as a text field that searches a list. The field has no role, its list opens elsewhere in the page, and what is typed is no answer. The page reader takes a text field for such a box (`cache.picker` in `backend/applier/harness/snapshot.js`) when the field says that it searches and the box around it, which holds no other field, shows its chosen entries ("items selected") or their number ("0 items selected"). The words are read in English, French and German.
+
+- The value of the box is its chosen entries. Typed text without a choice is an empty field, and the ready check does not pass over it.
+- `backend/applier/harness/agent.py#_Run.fill_list` answers it. `backend/applier/harness/picks.py#pick` presses the box, reads the whole list part by part and chooses the one entry that equals the stored value. Two equal entries, or none, are not chosen by code.
+- When a press opens no list, or a list without the value, the value is typed and the list is read again. Text that finds nothing is taken out. No key is pressed: Enter can send a form.
+- An entry that would send the form (a button without a type, for example) is not pressed by code (`cache.entrySubmits` in `backend/applier/harness/snapshot.js`).
+- When code chooses nothing, the list stays open and its entries are offered to the model as options. An entry that opens a further list is no answer yet (`backend/applier/harness/agent.py#_Run.entry_taken`).
+- When the box does not show the chosen entry, or its list was opened once before, the field goes to the owner.
+- A box that asks for the country of a phone number is answered by code alone, from the stored number (`backend/applier/harness/picks.py#country_of`). Its name must hold only words of that subject (`backend/applier/harness/phone.py#asks_country`). The entry must show the dialling code. When countries share the code, the entry must also carry the name of the country. The phone field is then judged as beside any other code (`backend/applier/harness/phone.py#code_beside`), and a box without a choice fits no number.
+
+LinkedIn's own form, account pages and the decision model path have none of this: there the reader knows no such box.
+
+### A step that the page refuses
+
+After a press that did not move the step on, `backend/applier/harness/agent.py#_Run.refused_step` reads the fields that the page marks with `aria-invalid`, with their error texts. They prove that nothing was sent only when all of this holds:
+
+- the address and the document are the same, and no confirmation is shown;
+- the step bar or counter still shows that another step follows;
+- at least one mark is new since the press.
+
+Then the flags of a possible send return to what they were before the press. The model gets the fields once more, with the words of the page (`backend/applier/harness/agent.py#_Run.give_back`), and the button can be pressed again. A field that still holds what the page refused keeps the step. After a second refusal the fields go to the owner by name (`backend/applier/harness/agent.py#_Run.leave_refused`).
+
+In any doubt the press counts as a possible send, as before. A wait for the owner is never followed by this proof: he can press any control in it.
 
 ### The ready check
 
@@ -382,6 +412,11 @@ The model chain moves to the next provider after a call failure or timeout (45 s
 | The trace holds no value of a field | `backend/applier/harness/trace.py#safe_label` | `tests/test_harness_finish.py#test_the_trace_names_each_step_and_holds_no_value` |
 | A local model writes with a token limit and low reasoning; the chain names who wrote | `backend/llm/chain.py#WritingChain` | `tests/test_form_writing.py#test_the_chain_asks_the_local_model_first_and_names_who_wrote` |
 | The shortlist's gap reaches the writer as data, for one honest sentence | `backend/applier/harness/writing.py#writing_prompt` | `tests/test_form_writing.py#test_the_gap_is_data_for_one_honest_sentence_never_a_claim` |
+| Text typed in the search box of a list is no answer | `backend/applier/harness/picks.py#pick` | `tests/test_search_lists.py#test_the_reader_tells_a_chosen_entry_from_typed_text`, `tests/test_search_lists.py#test_a_choice_that_the_box_does_not_show_is_the_owners` |
+| A step is not left with an empty required field, also out of view | `backend/applier/harness/agent.py#_Run.gaps` | `tests/test_search_lists.py#test_a_required_field_out_of_view_is_answered_before_next`, `tests/test_search_lists.py#test_next_is_not_pressed_over_a_field_that_stays_empty` |
+| Fields that the page refuses are answered once more, then go to the owner by name | `backend/applier/harness/agent.py#_Run.give_back` | `tests/test_search_lists.py#test_what_the_page_refuses_is_answered_once_more`, `tests/test_search_lists.py#test_a_second_refusal_goes_to_the_owner_by_the_name_of_the_field` |
+| Without proof of a refusal a press counts as a possible send | `backend/applier/harness/agent.py#_Run.refused_step` | `tests/test_search_lists.py#test_in_doubt_the_press_may_have_sent_the_form`, `tests/test_search_lists.py#test_a_mark_from_before_the_press_does_not_prove_a_refusal` |
+| The country in a search box is the one of the stored number, or the field goes to the owner | `backend/applier/harness/picks.py#country_of` | `tests/test_search_lists.py#test_the_country_is_chosen_from_the_stored_number`, `tests/test_search_lists.py#test_a_country_that_is_not_in_the_list_is_the_owners` |
 | Pause stops autopilot before the click | `backend/applier/autopilot.py#before_click` | `tests/test_autopilot_send.py#test_pause_between_filling_and_the_click_stops_it` |
 | A required letter file is written, attached once and reported as a written text | `backend/applier/harness/agent.py#_Run.write_letter` | `tests/test_harness_letter_file.py#test_a_required_letter_file_is_written_attached_and_reported` |
 | A written letter goes only where a letter alone is asked, in a field that takes a PDF | `backend/applier/harness/agent.py#_letter_alone` | `tests/test_harness_letter_file.py#test_which_upload_gets_a_written_letter`, `tests/test_harness_letter_file.py#test_the_written_letter_goes_only_where_a_letter_is_asked`, `tests/test_harness_letter_file.py#test_a_written_letter_is_given_to_no_other_field_whatever_asks` |
@@ -413,6 +448,7 @@ The tests use local Chromium, invented pages and scripted model answers. None co
 | `tests/test_harness_ready.py` | Ready check and hand-overs |
 | `tests/test_harness_facts.py` | The form model chain on local pages |
 | `tests/test_harness_finish.py` | A filled form ends: optional fields, the no-progress stop, the trace, on `tests/fixtures/harness/one_page_optional_links.html` |
+| `tests/test_search_lists.py` | A step with search boxes, empty required fields and refusals, on `tests/fixtures/harness/search_lists.html` |
 | `tests/test_form_writing.py` | The writing chain, the language and voice of a text, the gap, the checks on a CV edit |
 | `tests/test_harness_letter_file.py`, `tests/test_letter_file_autopilot.py` | A letter asked as a file: which field, written once, reported, refused; from the queue to the click, on `tests/fixtures/harness/letter_upload.html` |
 | `tests/test_harness_decide.py` | Decision model wire format |
@@ -437,8 +473,16 @@ The tests use local Chromium, invented pages and scripted model answers. None co
 - A page that changes a value at a later moment (for example when the field loses the focus) is judged by the read-back, which accepts more than the check while typing: a country code before a phone number, another way to write a number, text around the value.
 - The count of 3 fields covers the whole run, not one step.
 - A dialling code beside a phone field is not seen when it is written without its "+" ("FR (33)", "0033"), drawn by the style sheet, shown as a flag alone, part of a longer text, or more than six levels away. The field is then judged as a plain one: the digits of the whole number without their "+" still go to the owner, but a field that keeps the whole number with its "+" beside such a code counts as filled.
-- A list of countries whose entries are not in the page until it is scrolled is not searched, and countries that share a code are told apart only by an attribute of the entry (`data-country-code`, a two-letter value, the end of its `id`): otherwise the field goes to the owner. The button of such a widget is still an unknown control for the model: a click on it is skipped, and only the driver opens it, to choose the country of a stored number.
+- Except behind a search box, a list of countries whose entries are not in the page until it is scrolled is not searched, and countries that share a code are told apart only by an attribute of the entry (`data-country-code`, a two-letter value, the end of its `id`): otherwise the field goes to the owner. The button of such a widget is still an unknown control for the model: a click on it is skipped, and only the driver opens it, to choose the country of a stored number.
 - A code that the page changes in the very press of an advance button, and not when the field loses the focus, is not seen on a step that then leaves the page.
+- How a real search box of a list reacts to Enter is not established. JobPilot presses no key there, so a list that is only searched with Enter shows its first entries, or goes to the owner.
+- A page that marks fields as wrong at the press and still moves on after the wait of `backend/applier/harness/agent.py#_Run.advanced` is read as a refusal. Its step bar must show a following step all the same.
+- When two refused fields depend on each other (a start and an end date) and only one is corrected, the step goes to the owner.
+- A required field that is parked outside the page, where no scrolling reaches it, does not keep the step.
+- A box that the page replaces by a new field after a choice loses its answer for JobPilot, and goes to the owner.
+- A box that takes several entries gets one. A box that already shows another entry is not changed, except for the country of a phone number.
+- A list whose end is not reached after 150 parts is not chosen from by code.
+- An empty required file field does not keep JobPilot from pressing on. The ready check sees it.
 - A clock or counter that changes the page faster than the model answers makes every decision stale. Three in a row end the run.
 - Fields in a closed shadow root are not read. Autopilot holds a page that shows one.
 - The no-progress stop counts steps that the model chose. A page that changes on its own at every look (a clock) is never idle; the stale-decision limit covers that case.

@@ -54,10 +54,13 @@ from .execute import (
     kept_in_front,
     note_work,
 )
-from . import pace
+from . import pace, picks
 from .phone import (
+    UNCHOSEN,
     abroad,
+    asks_country,
     choose_country,
+    choose_in_box,
     code_beside,
     fits,
     is_number,
@@ -1076,6 +1079,9 @@ async def _shows(frame, node, kind, value):
     return await frame.evaluate(f"""([node,kind,value]) => {{
         const e=window.__jobpilotHarness?.nodes.get(node);
         if(!e?.isConnected) return 'gone';
+        const box=window.__jobpilotHarness.picker?.(e);
+        // A search box of a list holds an answer only as its one chosen entry.
+        if(kind==='option' && box) return box.chosen.length===1 && box.chosen[0]===value;
         if(kind==='option') return ({_OPTION_SHOWN})(e,value);
         if(kind==='choice') return e.checked===true ||
             e.getAttribute('aria-checked')==='true' ||
@@ -1225,6 +1231,13 @@ async def _check_ready(run):
                 named.add(identity)
                 if not left:
                     problems.append(identity)
+        elif not action.get('required') and not left and action.get('typed') and not value:
+            # Typed text in the search box of a list is no answer, and nobody can say what the
+            # site makes of it.
+            groups.add(key)
+            _append_once(missing, label + ' (text was typed and no entry is chosen)')
+            named.add(identity)
+            problems.append(identity)
         elif not action.get('required') and not left and key not in groups and (
             kind == 'fill' and action.get('role') != 'searchbox'
             and not _SEARCH_FIELD.search(label) or kind == 'select' or role == 'radio'
@@ -1472,6 +1485,13 @@ class _Run:
     # The phone fields whose country JobPilot chose once: a page that puts its own back is
     # not asked again.
     countries_chosen: set = field(default_factory=set)
+    #: Search boxes whose list JobPilot opened once: the second time they are the owner's.
+    searched: set = field(default_factory=set)
+    #: Empty required fields that were brought into view once, before a step was left.
+    revealed: set = field(default_factory=set)
+    #: The fields that the page refused when the step was to be left, with what they held then.
+    refused: dict = field(default_factory=dict)
+    corrected: bool = False  # the fields that the page refused were given back to the model once
     questions: dict = field(default_factory=dict)
     answers: dict = field(default_factory=dict)
     blocking: list = field(default_factory=list)  # required questions the owner answers first
@@ -1591,8 +1611,9 @@ class _Run:
                 self.facts.append(fact)
 
     async def observation(self):
-        snap = await observe(self.page, values=[f.value for f in self.facts]) if self.chain else (
-            await observe(self.page)
+        snap = await observe(self.page, values=[f.value for f in self.facts],
+                             lists=self.account is None) if self.chain else (
+            await observe(self.page, lists=False)
         )
         await self.note_site()
         if self.chain and self.account is None and isinstance(self.facts, list):
@@ -1919,6 +1940,8 @@ class _Run:
     def question_key(self, snap, action):
         identity = _identity(snap, action)
         group = _group(action)
+        if action.get("owner") is not None:  # an entry of the list of a search box
+            return (*identity[:2], action["owner"])
         if action.get("role") in {"option", "menuitem", "menuitemradio"} and _question(action):
             owners = {_identity(snap, a) for a in snap["actions"]
                       if a.get("frame") == action["frame"]
@@ -2245,6 +2268,8 @@ class _Run:
         if kind == 'click':
             kind = ('option' if action.get('role') in {'option', 'menuitem', 'menuitemradio'}
                     else 'choice')
+        if action.get('picker'):
+            kind = 'option'  # The box shows its chosen entry; its own text is a search.
         if kind == 'option' and isinstance(key[2], int):
             identity = key
         old = self.answer_nodes.get(key)
@@ -2275,14 +2300,19 @@ class _Run:
         frame = snap["_frame_refs"][action["frame"]]
         if frame not in self.page.frames:
             return False
-        members = [a["node"] for a in snap["actions"] if a.get("node") is not None
+        members = [a["node"] for a in [*snap["actions"], *snap.get("beyond", ())]
+                   if a.get("node") is not None
                    and self.question_key(snap, a) == self.question_key(snap, action)]
         state = await frame.evaluate(
             """({node, document, members, required}) => {
-                const c=window.__jobpilotHarness, e=c?.nodes.get(node);
+                const c=window.__jobpilotHarness;
+                let e=c?.nodes.get(node);
+                if (c?.entries?.get(e)?.isConnected) e=c.entries.get(e);
                 if (performance.timeOrigin!==document || !e?.isConnected || !c.usable(e) ||
                     e.matches(':disabled') || c.closest(e,'[inert],[aria-disabled="true"]'))
                     return false;
+                const box=c.picker?.(e);
+                if (box) return !box.chosen.length;
                 if (e.type==='radio' && !e.name) return !e.checked;
                 if (e.type==='radio') return ![...e.getRootNode().querySelectorAll('input')]
                     .some(a=>a.type==='radio' && a.name===e.name && a.form===e.form && a.checked);
@@ -3252,6 +3282,220 @@ class _Run:
                 return True
         return False
 
+    async def gaps(self, snap) -> list:
+        """The required fields of this step that are empty, also those out of view.
+
+        A field that is left to the owner is not among them: its question keeps the step. A
+        field that the page refused counts until it holds something else. On the own form of a
+        job site that was read live, the older look at the visible part decides.
+        """
+        if self.account is not None:
+            return []
+        if site_policy.dialog_form(self.page.url):
+            return [None] if await self.empty_required(snap) else []
+        found, keys = [], set()
+        for action in [*snap["actions"], *snap.get("beyond", ())]:
+            if action.get("node") is None or not (
+                action["kind"] in {"fill", "select", "unlisted"}
+                or action.get("role") in _CHOICE_ROLES | {"combobox"}
+                or action.get("role") == "button" and "nearby" in action
+            ):
+                continue
+            identity = _identity(snap, action)
+            if not action.get("required") and identity not in self.refused:
+                continue
+            key = self.question_key(snap, action)
+            if key in keys or key in self.questions or control_key(snap, action) in self.skipped:
+                continue
+            keys.add(key)
+            if await self.is_empty(snap, action) or identity in self.refused and (
+                    self.refused[identity] == await self.held_value(identity)):
+                found.append((identity, action))
+        return found
+
+    async def is_empty(self, snap, action) -> bool:
+        """Whether a field shows no answer, judged by the page and not by who gave it."""
+        if action["kind"] == "unlisted":
+            return True
+        value = action.get("current_value", action.get("value")) or ""
+        if action["kind"] == "select" and _PLACEHOLDER.search(value):
+            return True
+        if not await self.unanswered(snap, action):
+            return False
+        if action.get("role") != "combobox" and "expanded" not in action or (
+                action["kind"] == "select" or action.get("picker")):
+            return True
+        if action.get("role") not in _CHOICE_ROLES and value and not _PLACEHOLDER.search(value):
+            return False  # A drawn list shows its choice as its own words.
+        frame, _, node = _identity(snap, action)
+        if await frame.evaluate(
+                f"node => ({_LIST_VALUE})(window.__jobpilotHarness.nodes.get(node))", node):
+            return False
+        index, _ = self.answers.get(self.question_key(snap, action), (None, None))
+        return index is None or not await frame.evaluate(
+            f"([node,value]) => ({_OPTION_SHOWN})(window.__jobpilotHarness.nodes.get(node),value)",
+            [node, self.result.answers_used[index]["value"]])
+
+    async def held_value(self, identity):
+        """What a field holds now, in a form that can be compared; None when it is gone."""
+        frame, document, node = identity
+        try:
+            return await frame.evaluate("""([document,node]) => {
+                const c=window.__jobpilotHarness, e=c?.nodes.get(node);
+                if (performance.timeOrigin!==document || !e?.isConnected) return null;
+                const set=e.type==='radio' && e.name ? [...e.getRootNode().querySelectorAll(
+                    'input[type=radio]')].filter(r=>r.name===e.name && r.form===e.form) : [e];
+                return JSON.stringify([c.picker?.(e)?.chosen ?? null, set.map(r=>[r.checked===true,
+                    r.getAttribute('aria-checked'), r.getAttribute('aria-pressed')]),
+                    ['radio','checkbox'].includes(e.type) ? '' : e.value ?? '',
+                    'value' in e && e.value ? '' : e.innerText || '']);
+            }""", [document, node])
+        except PlaywrightError:
+            return None
+
+    async def show_field(self, identity) -> bool:
+        """Bring a field into view and let the model work on it again."""
+        self.excluded.discard(identity)
+        self.skipped_clicks.discard(identity)
+        frame, document, node = identity
+        try:
+            return await frame.evaluate("""([document,node]) => {
+                const e=window.__jobpilotHarness?.nodes.get(node);
+                if (performance.timeOrigin!==document || !e?.isConnected) return false;
+                window.__jobpilotHarness.anchor(e)
+                    .scrollIntoView({block:'center',behavior:'instant'});
+                return true;
+            }""", [document, node])
+        except PlaywrightError:
+            return False
+
+    async def reveal(self, snap, gaps) -> bool:
+        """Before a step is left: bring an empty required field into view, once for a field.
+
+        Live 2026-12-30: "Next" was pressed with a required field below the visible part. The
+        next look lists the field, and it is answered, or becomes a question for the owner.
+        """
+        beyond = {_identity(snap, a) for a in snap.get("beyond", ())}
+        for gap in gaps:
+            if gap is None or gap[0] not in beyond or gap[0] in self.revealed:
+                continue
+            identity, action = gap
+            self.revealed.add(identity)
+            if not await self.show_field(identity):
+                continue
+            self.going_on, self.paused_step = False, -1
+            self.history.append(dict(kind="check", skipped=True, page_changed=None,
+                                     action=f"Not finished. still empty: {_name(action)}"))
+            await self.note("check", _name(action), "a required field out of view is empty")
+            return True
+        return False
+
+    async def marks(self) -> set | None:
+        """The fields that the page marks as wrong now; None when a frame cannot be read."""
+        found = set()
+        try:
+            for frame in self.page.frames:
+                document, nodes = await frame.evaluate(
+                    "() => [performance.timeOrigin, "
+                    "(window.__jobpilotHarness?.refusedFields?.() || []).map(f => f.node)]")
+                found |= {(frame, document, node) for node in nodes}
+        except PlaywrightError:
+            return None
+        return found
+
+    async def refused_step(self, snap, action, before, marked) -> list:
+        """The fields that the page marks as wrong on a step that is surely not the last one.
+
+        Then a press of its button sent nothing: the page says what is wrong, on the same
+        step, and its step bar still shows that another step follows. Empty in any doubt.
+        *before*: the address and text of each frame before the press. *marked*: the fields
+        that were marked before it. A mark that stood there already says nothing about this
+        press, so one of them must be new.
+        """
+        if not self.chain or self.account is not None or marked is None or (
+                site_policy.dialog_form(self.page.url)):
+            return []
+        try:
+            if await self.left_page(snap, action):
+                return []
+            frame = snap["_frame_refs"][action["frame"]]
+            place = await step_place(frame, action["node"])
+            if place.last() or not another_step_follows(await step_evidence(self.page, action)):
+                return []
+            found = []
+            for index, current in enumerate(snap["_frame_refs"]):
+                if current not in self.page.frames:
+                    return []
+                url, text = before.get(current, (current.url, None))
+                check = await verification.verify_page(
+                    current, before_url=url, before_text=text)
+                if check.outcome == "confirmed":
+                    return []
+                state = snap["frames"][index]
+                if state is None or not await _on_show(current):
+                    continue
+                found += [((current, state["page_key"][0], item["node"]), item)
+                          for item in await current.evaluate(
+                              "() => window.__jobpilotHarness?.refusedFields?.() || []")]
+            return found if any(identity not in marked for identity, _ in found) else []
+        except PlaywrightError:
+            return []  # The page is changing: nobody can say that it refused the step.
+
+    async def give_back(self, refused) -> bool:
+        """Let the model answer once more what the page refused; False when nothing is left."""
+        if self.corrected:
+            return False
+        left = {}
+        for key, (seen, asked, entry) in self.questions.items():
+            left[key] = left[_identity(seen, asked)] = entry
+        mine = [(identity, item) for identity, item in refused if identity not in left]
+        if not mine:
+            return False
+        for identity, _ in refused:
+            if identity in left:  # The page wants an answer: the step waits for the owner's.
+                left[identity]["required"] = True
+        self.corrected = True
+        for identity, _ in mine:
+            self.excluded.discard(identity)
+            self.skipped_clicks.discard(identity)
+            self.searched.discard(identity)
+            self.refused[identity] = await self.held_value(identity)
+        self.history.append(dict(
+            kind="check", skipped=True, page_changed=None,
+            action="The page did not go on. Wrong or empty: " + "; ".join(
+                f"{item['name']}{': ' + item['error'] if item['error'] else ''}"
+                for _, item in mine)[:600]))
+        await self.note("check", ", ".join(item["name"] for _, item in mine),
+                        "the page refused the step for these fields")
+        await self.show_field(mine[0][0])
+        self.paused_step = -1
+        return True
+
+    async def leave_refused(self, refused) -> str:
+        """Each refused field becomes a question for the owner, with the words of the page."""
+        self.blocking = []
+        for identity, item in refused:
+            await self.show_field(identity)
+            snap = await self.observation()
+            action = next((a for a in snap["actions"] if a.get("node") is not None
+                           and _identity(snap, a) == identity), None)
+            entry = None
+            if action is not None:
+                await self.leave_question(snap, action)
+                entry = self.questions.get(self.question_key(snap, action), (None,) * 3)[2]
+            if entry is None:
+                entry = dict(question=item["name"], options=[], kind="fact", required=True,
+                             settled=False)
+                self.result.open_questions.append(entry)
+                _append_once(self.result.needs_you, item["name"])
+            entry["settled"] = False
+            if item["error"]:
+                entry.setdefault("note", item["error"])
+            _append_once(self.blocking, entry)
+        return "the page refuses this step: " + "; ".join(
+            f'"{item["name"]}"' + (f" ({item['error']})" if item["error"] else "")
+            for _, item in refused)[:400]
+
     async def owner_advance(self, snap, action, baseline=None, again=False):
         """Wait for the owner's press: "confirmed", "changed", or anything else at the limit.
 
@@ -3379,6 +3623,8 @@ class _Run:
     def pass_step(self):
         """The values given so far are behind us; their fields may be gone."""
         self.passed.update(self.read_back)
+        self.corrected = False
+        self.refused.clear()
         self.result.passed = list(self.result.typed)
 
     async def was_pressed(self):
@@ -3677,7 +3923,7 @@ class _Run:
         without another try at its open fields.
         """
         if self.chain and stop == "ready" and await self.next_button(snap) is not None and (
-                not await self.empty_required(snap)):
+                not await self.gaps(snap)):
             self.going_on = True
             return None
         submit = action or self.submit_for_done(snap, decision)
@@ -3792,6 +4038,8 @@ class _Run:
             return False
         self.countries_chosen.add(name)
         self.allow_input(frame)
+        if not site_policy.dialog_form(self.page.url):
+            await self.note_input(snap, action)  # A script behind the list can send the form.
         chosen, control = await choose_country(self.page, frame, action["node"], number)
         await self.stop_if_sent()
         if control is not None:
@@ -3814,9 +4062,25 @@ class _Run:
         fields = {_identity(snap, a): a for a in snap["actions"] if a["kind"] == "fill"}
         for identity, (kind, value, name) in list(self.read_back.items()):
             action = fields.get(identity)
-            if kind != "fill" or action is None or not is_number(value):
+            if kind != "fill" or not is_number(value):
                 continue
-            frame, _, node = identity
+            frame, document, node = identity
+            if action is None:
+                # Out of view: its country can stand in a field of its own that changed since.
+                if identity in self.passed or site_policy.dialog_form(self.page.url) or (
+                        frame not in self.page.frames):
+                    continue
+                shown = await frame.evaluate(
+                    "([document,node]) => { const e=window.__jobpilotHarness?.nodes.get(node); "
+                    "return performance.timeOrigin===document && e?.isConnected ? e.value ?? '' "
+                    ": null; }", [document, node])
+                if shown is not None and (wrong := await wrong_under(frame, node, value, shown)):
+                    self.read_back.pop(identity)
+                    self.why[name] = wrong
+                    _append_once(self.result.interrupted, name)
+                    self.to_check.append(
+                        dict(question=check_this_field(name, wrong), settled=False))
+                continue
             await frame.evaluate("() => { const e=document.activeElement; "
                                  "if (e?.matches('input,textarea')) e.blur(); }")
             await asyncio.sleep(0.1)
@@ -3897,6 +4161,8 @@ class _Run:
                 _append_once(self.result.needs_you, action["label"])
         elif self.account is None and _name(action) in self.result.interrupted:
             return await self.check_field(snap, action)  # Drawn again: still the owner's.
+        elif step is not None and self.account is None and action.get("picker"):
+            return await self.fill_list(snap, action, step, value)
         else:
             frame, text = snap["_frame_refs"][action["frame"]], value
             number = abroad(value)
@@ -3955,6 +4221,97 @@ class _Run:
         self.excluded.add(_identity(snap, action))
         return value or None, executed
 
+    async def fill_list(self, snap, action, step, value):
+        """Answer a field that searches a list: only an entry that the page shows as chosen counts.
+
+        Code chooses the one entry that equals the stored value, and in the list of a phone's
+        countries the one of the stored number. Otherwise the list stays open, and the next
+        look offers its entries to the model. The second time the field goes to the owner.
+        """
+        identity = _identity(snap, action)
+        frame, _, node = identity
+        control = await picks.node_handle(frame, node)
+        if control is None:
+            raise StalePage("Target no longer exists. Observe again.")
+        name = _name(action)
+        self.excluded.add(identity)
+        country = asks_country(name)
+        shown = await picks.chosen(control)
+        if country:
+            stored = {fact.value.strip(): number for fact in self.facts if is_number(fact.value)
+                      and (number := abroad(fact.value)) is not None}
+            numbers = {(number.country_code, national(number)): (text, number)
+                       for text, number in stored.items()}
+            if len(numbers) != 1 or name in self.countries_chosen:
+                await self.leave_question(snap, action)
+                return None, False
+            (text, number), = numbers.values()
+            chosen = picks.country_of(number)(shown) == 0 and len(shown) == 1
+            if not chosen:
+                self.countries_chosen.add(name)
+                await self.start_list(snap, action)
+                chosen = await choose_in_box(self.page, frame, control, number)
+                await self.stop_if_sent()
+            if not chosen:
+                beside = " ".join(await picks.chosen(control))
+                code = next(iter(re.findall(r"\+ ?(\d{1,3})\b", beside)), UNCHOSEN)
+                return await self.check_field(snap, action, note=wrong_country(code, text))
+            # As for the list beside a number (`country_chosen`): it is no answer of its own.
+            self.site_values.pop(identity, None)
+            self.result.site_filled = list(dict.fromkeys(
+                value for value, _ in self.site_values.values()))
+            return value, True
+        if len(shown) == 1 and picks.same(shown[0], value):
+            self.chose_field = True
+            await self.record_answer(snap, action, replace(step, operation="SELECT"), shown[0])
+            return value, False
+        fact = self.fact(step)
+        if step.written or shown or identity in self.searched:
+            # Another entry is chosen already, or the list was opened before without an answer.
+            await self.leave_question(snap, action)
+            return None, False
+        self.searched.add(identity)
+        await self.start_list(snap, action)
+        # "Yes" needs a fact on the same subject: the model answers with the entry itself.
+        alone = fact is not None and not yes_no(value) and not guesses_title(value, fact)
+        try:
+            got = await picks.pick(
+                self.page, frame, control,
+                picks.entry_of(value) if alone else lambda entries: None, text=value)
+        except InputInterrupted as exc:
+            return await self.check_field(snap, action, exc, typed=value)
+        await self.stop_if_sent()
+        if got.chosen:
+            await picks.close(self.page, control)
+            await self.record_answer(
+                snap, action, replace(step, operation="SELECT"), got.chosen)
+        elif not got.opened:
+            await self.leave_question(snap, action)
+            return None, False
+        return value, True
+
+    async def start_list(self, snap, action):
+        """What precedes any input, for a list that code opens and answers by itself."""
+        if await self.account_flow.detect(self.page) is None:
+            self.account_flow.application_started = True
+        self.allow_input(snap["_frame_refs"][action["frame"]])
+        self.chose_field = True
+        await self.note_input(snap, action)
+
+    async def entry_taken(self, snap, action) -> str | None:
+        """What a search box shows as chosen after a press on an entry of its list.
+
+        "" when the entry only opened a further part of the list; None when neither happened.
+        """
+        control = await picks.node_handle(
+            snap["_frame_refs"][action["frame"]], action["owner"])
+        if control is None:
+            return None
+        if chosen := await picks.taken(control, _click_labels(action)):
+            await picks.close(self.page, control)
+            return chosen
+        return "" if await picks.is_open(control) else None
+
     async def run(self):
         stale, unchanged = 0, 0
         previous = None
@@ -3995,7 +4352,8 @@ class _Run:
                     _identity(snap, a)
                     for a in snap["actions"]
                     if a["kind"] == "fill"
-                    and (a.get("role") == "searchbox" or _SEARCH_FIELD.search(a.get("label", "")))
+                    and (a.get("role") == "searchbox" and not a.get("picker")
+                         or _SEARCH_FIELD.search(a.get("label", "")))
                 )
                 if previous is not None:
                     changed = snap["fingerprint"] != previous
@@ -4155,10 +4513,15 @@ class _Run:
                     if await self.scroll_for_more(snap):
                         continue
                     self.going_on = False
+                    open_fields = await self.gaps(snap) if self.chain and not self.halted else []
+                    if await self.reveal(snap, open_fields):
+                        stale = unchanged = 0
+                        previous = None
+                        continue
                     # What is empty here cannot be seen any more after the next step.
                     # After a halt, code presses nothing that the model did not ask for.
                     advance = await self.next_button(snap) if self.chain and not self.halted and (
-                        not await self.empty_required(snap)) else None
+                        not open_fields) else None
                     if advance is None:
                         # After a halt for no progress, a form that is not ready is the owner's.
                         finished = await self.finish(snap, decision, last=self.halted)
@@ -4244,8 +4607,12 @@ class _Run:
                         continue
                     if (
                         self.chain and self.account is None and refusal is None
-                        and self.advances(action) and await self.empty_required(snap)
+                        and self.advances(action) and (open_fields := await self.gaps(snap))
                     ):
+                        if await self.reveal(snap, open_fields):
+                            stale = unchanged = 0
+                            previous = None
+                            continue
                         finished = await self.finish(snap, decision)
                         if finished is not None:
                             return finished
@@ -4395,6 +4762,7 @@ class _Run:
                         else:
                             self.arrival_host = None
                         baseline = await self.page_baseline(action) if advancing else None
+                        marked = await self.marks() if advancing else None
                         if advancing:
                             self.before_upload = None  # From here on the fields may change.
                             self.pressed_at = await step_place(
@@ -4450,9 +4818,21 @@ class _Run:
                             self.chooser_document = "cv"
                             if unfold:
                                 self.page.context.remove_listener("request", heard)
-                        if self.chain and _answers(action):
-                            await self.record_answer(snap, action, step, _option_text(action))
-                            chosen = _option_text(action)
+                        answer = _option_text(action)
+                        if action.get("owner") is not None:
+                            answer = await self.entry_taken(snap, action)
+                            if answer is None:
+                                # Pressed, and the box shows nothing of it: no answer.
+                                await self.stop_if_sent()
+                                await self.ask_owner(snap, action)
+                                previous = None
+                                continue
+                        if answer == "" and action.get("owner") is not None:
+                            chosen = None  # The entry opened a further part of its list.
+                            await self.stop_if_sent()
+                        elif self.chain and _answers(action):
+                            await self.record_answer(snap, action, step, answer)
+                            chosen = answer
                         elif chosen:
                             self.result.chosen.append(chosen)
                             self.remember(snap, action, _option_text(action))
@@ -4468,7 +4848,23 @@ class _Run:
                                 "action": action["label"], "kind": "click", "text": None,
                                 "page_changed": False, "skipped": False, "click_id": None,
                             })
-                            outcome = await self.owner_advance(snap, action, baseline)
+                            refused = await self.refused_step(snap, action, baseline[1], marked)
+                            if refused:
+                                # The page says what is wrong, on a step that is not the last:
+                                # the press sent nothing, and may be made again once.
+                                self.pressed_at, self.press, _ = before_press
+                                (_, self.result.clicked_submit, self.result.maybe_sent) = evidence
+                                self.tried_buttons.discard(_identity(snap, action))
+                                self.going_on = False
+                                if await self.give_back(refused):
+                                    previous = None
+                                    stale = unchanged = 0
+                                    continue
+                                why = await self.leave_refused(refused)
+                                self.held(why)
+                                outcome = await self.owner_advance(snap, action)
+                            else:
+                                outcome = await self.owner_advance(snap, action, baseline)
                             if outcome != "changed":
                                 self.result.stop = (
                                     "already_received" if outcome == "confirmed"

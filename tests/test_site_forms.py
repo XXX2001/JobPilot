@@ -223,6 +223,35 @@ async def test_a_bar_proves_a_next_step_only_on_the_enabled_known_sites(
     assert another_step_follows(await step_evidence(page, button)) is proof
 
 
+@pytest.mark.parametrize("url, value, moved", [
+    ("https://www.linkedin.com/jobs/view/1/apply/", 42, True),
+    ("https://www.linkedin.com/jobs/view/1/apply/", 28, False),  # the press did nothing
+    ("https://www.linkedin.com/jobs/view/1/apply/", 14, False),  # back
+    ("https://jobs.example.com/f", 42, False),  # no site whose bar is known
+])
+async def test_a_step_without_fields_or_headings_is_seen_by_the_bar_of_the_site(
+        tab, monkeypatch, url, value, moved):
+    """Live 2026-12-30: a step of saved entries only. The form had moved on, and the run ended."""
+    from backend.applier.harness.send_guard import step_changed, watch_step
+    from backend.applier.harness.snapshot import observe
+    enable(monkeypatch, "linkedin")
+    tab.pages[urlsplit(url).hostname] = (
+        "<dialog aria-label=form><h2>Apply to Example</h2><div role=progressbar "
+        "aria-valuenow=28 style='height:9px'>bar</div><div id=step><p>Resume</p></div>"
+        "<button type=button>Next</button></dialog>"
+        "<script>document.querySelector('dialog').showModal()</script>")
+    page = await tab.context.new_page()
+    await page.goto(url)
+    snap = await observe(page)
+    watch = await watch_step(page, next(a for a in snap["actions"] if a["label"] == "Next"))
+    assert not await step_changed(page, watch)
+    await page.evaluate("""value => {
+        document.querySelector('#step').innerHTML = '<p>Work experience</p><p>Analyst</p>';
+        document.querySelector('[role=progressbar]').setAttribute('aria-valuenow', value); }""",
+        value)
+    assert await step_changed(page, watch) is moved
+
+
 @pytest.mark.parametrize("url, enabled, name", [
     ("https://www.linkedin.com/jobs/view/1", True, "Apply on company website"),
     ("https://www.linkedin.com/jobs/view/1", False, "Easy Apply"),

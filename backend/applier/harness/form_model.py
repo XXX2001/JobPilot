@@ -588,7 +588,7 @@ def _prose(action: dict) -> bool:
     label = _normal(action.get("full_label") or action["label"])
     if label in {"", action.get("role")}:
         label = _normal(_question(action) or action.get("nearby") or "")
-    if action.get("role", "textbox") != "textbox" or _FACT_ASKED.search(label):
+    if action.get("role", "textbox") != "textbox" or action.get("picker") or _FACT_ASKED.search(label):
         return False
     if len(label.split()) <= 5 and _NOT_PROSE.search(label):
         return False

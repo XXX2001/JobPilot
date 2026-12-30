@@ -313,3 +313,41 @@ async def test_a_late_chooser_gets_the_document_of_its_button(  # noqa: F811
     got = await page.evaluate("got")
     assert set(got) <= {button} and set(got.values()) <= {{"cv": cv, "letter": letter}[kind].name}
     assert await page.evaluate("window.choosers") == 1
+
+
+async def test_a_page_that_changed_during_the_pause_before_the_press_gets_it_later(
+        page, cv, monkeypatch):  # noqa: F811
+    """Live 2026-12-30, the same form again: the page passed the look, and changed while
+    JobPilot read it at its human pace, so `act` pressed nothing."""
+    await page.set_content(step(letter=False))
+    real, refused = agent.act, []
+
+    async def changed_once(tab, snap, action, *args, **kwargs):
+        if action.get("full_label") == "Upload resume" and not refused:
+            refused.append(action)
+            raise agent.StalePage("Page changed since this decision. Observe again.")
+        return await real(tab, snap, action, *args, **kwargs)
+
+    monkeypatch.setattr(agent, "act", changed_once)
+    result = await run(page, models=[ScriptedModel([])], documents={"cv": cv})
+    assert refused and result.uploads == ["cv"] and await page.evaluate("choosers") == 1
+
+
+async def test_an_upload_button_that_moved_away_after_it_was_seen_is_looked_for_again(
+        page, cv, monkeypatch):  # noqa: F811
+    """Each time the button was seen the page changed and scrolled back: more than two scrolls
+    are needed, and they are not for a page that ignores the scroll."""
+    await page.set_content(boxed(step(letter=False)))
+    real, refused = agent.act, []
+
+    async def changed(tab, snap, action, *args, **kwargs):
+        if action.get("full_label") == "Upload resume" and len(refused) < 2:
+            refused.append(action)
+            await tab.evaluate("document.getElementById('box').scrollTop = 0")
+            raise agent.StalePage("Page changed since this decision. Observe again.")
+        return await real(tab, snap, action, *args, **kwargs)
+
+    monkeypatch.setattr(agent, "act", changed)
+    result = await run(page, models=[ScriptedModel([])], documents={"cv": cv})
+    assert len(refused) == 2 and result.uploads == ["cv"]
+    assert await page.evaluate("choosers") == 1

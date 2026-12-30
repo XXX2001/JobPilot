@@ -2813,6 +2813,10 @@ class _Run:
                 and _UPLOAD_BUTTON.search(a["full_label"]) and words.search(a["full_label"])
                 and not other.search(a["full_label"])
             ]
+            if buttons:
+                # Seen: a later step of JobPilot may scroll it away again, and then it is
+                # looked for again. The limit is for a page that never brings it into view.
+                self.revealed_uploads = [k for k in self.revealed_uploads if k != kind]
             if not buttons and self.revealed_uploads.count(kind) < 2:
                 # Looked for in the page itself, at every look: the step of the files may come
                 # late in the form. Scrolled to at most twice; the next look lists it.
@@ -2856,6 +2860,12 @@ class _Run:
                         break
                     await asyncio.sleep(0.1)
                 await self.drain_choosers()
+            except StalePage:
+                # The page changed while JobPilot read it at its human pace: nothing was
+                # pressed, and the button gets its press at the next look.
+                if not self.choosers and kind not in self.result.uploads:
+                    self.pressed_uploads.discard(_identity(snap, action))
+                raise
             finally:
                 self.chooser_document, self.upload_press = "cv", False
             await self.stop_if_sent()

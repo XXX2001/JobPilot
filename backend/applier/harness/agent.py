@@ -109,6 +109,7 @@ from .unattended import (
     hides_more,
     kept_words,
     names_outside_lists,
+    of_two_sites,
     optional_offer,
     page_texts,
     read_step,
@@ -543,7 +544,8 @@ class HarnessResult:
     # and of the steps on such a site (`left_words`, judged so when the send is elsewhere).
     strict_words: list[str] = field(default_factory=list)
     left_words: list[str] = field(default_factory=list)
-    # A step stood on a page that is not of a job site read live alone (`other_site`); a rule
+    # At a look the page was not of a job site read live alone (`other_site`), whether it
+    # showed a form, a sign-up or nothing to fill, and whether it could be read; a rule
     # of such a site could have its effect (`site_rules`): a modal dialog stood open on its
     # page at a look, whether the page showed a form then or not; a list of stored files was
     # settled; an upload was proven by its list. A form with both is of two sites, and no
@@ -1496,6 +1498,11 @@ class _Run:
         if not self.result.site_rules and await dialog_open(self.page):
             self.result.site_rules = True
 
+    async def note_site(self):
+        """Note at every look whether the page is of a job site read live alone."""
+        if not self.result.other_site and await of_two_sites(self.page):
+            self.result.other_site = True
+
     async def titles(self, frame, node: int):
         """The titles above a field; with a dialog open they are those of the dialog alone."""
         found = await titles_above(frame, node)
@@ -1506,6 +1513,7 @@ class _Run:
         snap = await observe(self.page, values=[f.value for f in self.facts]) if self.chain else (
             await observe(self.page)
         )
+        await self.note_site()
         await self.note_dialog()
         # Neither the challenge nor its text box is a fact question.
         for index, frame in enumerate(snap['_frame_refs']):
@@ -1635,9 +1643,6 @@ class _Run:
 
     async def read_conditions(self):
         """Note what this step says about sending: at the end the step is gone."""
-        # Where the step stands is noted before it is read: a read that fails says nothing.
-        if not site_policy.dialog_form(self.page.url):
-            self.result.other_site = True
         try:
             read = await read_step(self.page, self.facts)
         except PlaywrightError:

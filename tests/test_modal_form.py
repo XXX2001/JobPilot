@@ -847,15 +847,15 @@ async def test_a_sign_up_in_a_modal_dialog_is_asked_for_what_stands_behind_it(
     assert bool(await u.account_asks_more(page)) is asks
 
 
-async def test_a_sign_up_on_another_site_is_asked_for_a_count_as_before(
+async def test_a_sign_up_is_asked_for_a_count_on_every_site(
     page, monkeypatch  # noqa: F811
 ):
-    """A page of a test is no page of a job site that was read live."""
+    """Also on a job site that was read live: what a sign-up page excused is kept nowhere."""
     await page.set_content(
         "<p>Welcome</p><p>Job board</p><p>10 alerts</p><form><label>E-mail <input "
         "type='email'></label><label>Password <input type='password'></label>"
         "<button>Create account</button></form>")
-    assert not await u.account_asks_more(page)  # as on the site that was read live
+    assert "10 alerts" in " ".join(await u.account_asks_more(page))
     monkeypatch.setattr(site_policy, "dialog_form", DIALOG_FORM)
     assert "10 alerts" in " ".join(await u.account_asks_more(page))
 

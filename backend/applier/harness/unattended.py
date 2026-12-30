@@ -2254,11 +2254,9 @@ async def account_asks_more(page) -> list[str]:
     boxes = [box for frame in page.frames for box in await frame.evaluate(_BOXES)]
     left = [label for label, ticked, required in boxes if notice_only(label)
             or not ticked and not required and _only_offers(label)]
-    measured = site_policy.dialog_form(page.url) and not read.mixed
-    found = accepted_by_sending([*read.words, *read.beyond], left, measured=measured)
-    # A frame of another site on such a page is judged as on any page.
-    if measured:
-        found += accepted_by_sending(read.apart, left)
+    # Judged as on any page, on a job site that was read live as well: JobPilot opens no
+    # account there, and what such a page excused would be kept nowhere.
+    found = accepted_by_sending([*read.words, *read.beyond, *read.apart], left)
     said = [s for s in dict.fromkeys(found)
             if not notice_only(s) and _says_more(_PROVES_ADDRESS.sub(" ", s))]
     return list(dict.fromkeys([
@@ -2440,6 +2438,20 @@ async def _shown_frame(frame) -> bool:
     return True
 
 
+async def of_two_sites(page) -> bool:
+    """Whether a page is not of a job site that was read live alone.
+
+    Its address is another one, or a frame of another site has a box on it. Asked at every
+    look, apart from what is read there: a read may fail, and a page may show no form.
+    """
+    if not site_policy.dialog_form(page.url):
+        return True
+    for frame in page.frames:
+        if not site_policy.by_dialog(frame) and await _shown_frame(frame):
+            return True
+    return False
+
+
 async def _read(page, facts=()) -> PageRead:
     # "The dialog, and what stands behind it" only on the own form of a job site where that
     # was read live, and not on a tab where JobPilot worked outside every modal dialog.
@@ -2454,7 +2466,9 @@ async def _read(page, facts=()) -> PageRead:
         read.append((frame, behind, await frame.evaluate(
             READ_PAGE, {"whole": whole, "behind": behind, "notice": notice})))
     frames = [f for _, behind, f in read if not behind]
-    mixed = any([await _shown_frame(frame) for frame in page.frames if not own[frame]])
+    # Each frame that was read and each one that came since.
+    mixed = any([await _shown_frame(frame) for frame in dict.fromkeys([*own, *page.frames])
+                 if not site_policy.by_dialog(frame)])
     marked = [label for _, _, f in read for label in f["tickedBehind"]]
     chosen = [label for _, _, f in read for label in f["chosenBehind"] if label]
     return PageRead(
@@ -2868,5 +2882,6 @@ __all__ = ["PageRead", "accepted_by_sending", "account_asks_more", "conditions",
            "contradicts",
            "hides_more", "kept_by_the_site", "kept_words", "linked_names",
            "notice_only", "only_sends", "optional_offer", "page_texts", "private", "proven",
-           "dialog_open", "read_page", "read_step", "required_terms", "titles_above", "unproven",
+           "dialog_open", "of_two_sites", "read_page", "read_step", "required_terms",
+           "titles_above", "unproven",
            "unproven_countries", "written"]

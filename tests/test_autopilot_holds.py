@@ -1588,3 +1588,59 @@ async def test_a_frame_of_another_site_that_gets_its_box_after_the_check_stops_t
         assert "Submit application" not in site.pressed
         assert "changed after the last check" in request.reason
 
+
+# ── Proven by an eleventh review: where a look stood is noted at the look ─────────────────────
+# Not where a step is read: a sign-up page is no step, and a read may fail.
+
+class SignUpThenWait(SignUp):
+    async def complete_json(self, prompt, schema, **kwargs):
+        if "/welcome" in prompt.split("<page_data>", 1)[1][:4000]:
+            return {"page_kind": "job_description", "operation": "WAIT", "target": "none",
+                    "value_source": "none"}
+        return await super().complete_json(prompt, schema, **kwargs)
+
+
+SAID_ON_THE_SITE = [
+    ("", ""), ("<p>10 alerts</p>", "10 alerts"), ("<p>$90K/yr - $120K/yr</p>", "$90k/yr"),
+    (f"<p>Application powered by LinkedIn. {SAID_ELSEWHERE}</p>", "will be saved"),
+]
+
+
+@pytest.mark.parametrize("said, reason", SAID_ON_THE_SITE)
+async def test_a_sign_up_elsewhere_makes_a_form_of_two_sites(site, said, reason):
+    """An account opened on an applicant system, the form itself on the job site."""
+    assert await accounts.generate_job_site_password()
+    site.pages["www.linkedin.com", "/jobs/view/1"] = (
+        '<h1>Engineer</h1><a href="https://boards.greenhouse.io/signup">Apply now</a>')
+    page = (SITES.parent / "harness/account_signup.html").read_text(encoding="utf-8")
+    site.pages["boards.greenhouse.io", "/signup"] = page.replace(
+        "'/application'", "'/welcome'").replace("Créer un compte", "Create account")
+    site.pages["boards.greenhouse.io", "/welcome"] = (
+        "<h1>Engineer</h1><p>Your account is ready. One moment.</p><script>setTimeout(() => {"
+        "location.href = 'https://www.linkedin.com/application' }, 4000)</script>")
+    site.pages["www.linkedin.com", "/application"] = FIELDS + said
+    request, _ = await site.run(LINKEDIN, SignUpThenWait, cv=False, **BOTH)
+    if not reason:
+        assert "Submit application" in site.pressed, request.reason
+    else:
+        assert "Submit application" not in site.pressed and reason in request.reason.lower()
+
+
+@pytest.mark.parametrize("said, reason", SAID_ON_THE_SITE[::2])
+@pytest.mark.parametrize("name", ["children", "kids"])
+async def test_a_step_that_cannot_be_read_is_noted_as_of_two_sites(site, said, reason, name):
+    """A frame of another site with a field named as a property of its form: the send check
+    cannot read that step. The frame has its box all the same."""
+    site.pages["www.linkedin.com", "/jobs/view/1"] = (
+        "<p>Step 1 of 3</p><label>First name <input name='first' required></label>"
+        '<iframe width="300" height="60" src="https://ads.example.org/f"></iframe>'
+        + leaves("https://www.linkedin.com/last", "Next"))
+    site.pages["ads.example.org"] = (
+        f"<p>Hotels</p><form>Stay<input type='hidden' name='{name}'></form>")
+    site.pages["www.linkedin.com", "/last"] = LAST + said
+    request, _ = await site.run(LINKEDIN, scripted(*ACROSS), **BOTH)
+    if not reason:
+        assert site.pressed[-1] == "Submit application", request.reason
+    else:
+        assert "Submit application" not in site.pressed and reason in request.reason.lower()
+

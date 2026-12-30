@@ -2105,6 +2105,11 @@ class PageRead:
     # of the job site that holds them.
     shown_foreign: list[str] = field(default_factory=list)
     foreign: list[str] = field(default_factory=list)
+    # A frame of another site is shown on the page: the page is not of one site alone.
+    mixed: bool = False
+    # A modal dialog of a job site that was read live stands open: what is behind it was
+    # not read whole.
+    narrowed: bool = False
     ticked_behind: list[str] = field(default_factory=list)
     # What is chosen there in another way (a radio button, a pressed switch, an entry of a
     # list), each under the question of its group.
@@ -2249,7 +2254,7 @@ async def account_asks_more(page) -> list[str]:
     boxes = [box for frame in page.frames for box in await frame.evaluate(_BOXES)]
     left = [label for label, ticked, required in boxes if notice_only(label)
             or not ticked and not required and _only_offers(label)]
-    measured = site_policy.dialog_form(page.url)
+    measured = site_policy.dialog_form(page.url) and not read.mixed
     found = accepted_by_sending([*read.words, *read.beyond], left, measured=measured)
     # A frame of another site on such a page is judged as on any page.
     if measured:
@@ -2388,6 +2393,31 @@ async def _behind_a_dialog(frame) -> bool:
     return False
 
 
+# Whether an iframe has a box that anybody can see. The frames of other sites on the live
+# form of a job site (trackers, an invisible reCAPTCHA) have none.
+_FRAME_SHOWN = """e => {
+    const box = e.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && e.checkVisibility(
+        {checkOpacity: true, checkVisibilityCSS: true});
+}"""
+
+
+async def _shown_frame(frame) -> bool:
+    """Whether a frame, and each frame that holds it, has a box on the page."""
+    while frame.parent_frame is not None:
+        try:
+            element = await frame.frame_element()
+            try:
+                if not await element.evaluate(_FRAME_SHOWN):
+                    return False
+            finally:
+                await element.dispose()
+        except PlaywrightError:
+            return True  # It cannot be told: it counts as shown.
+        frame = frame.parent_frame
+    return True
+
+
 async def _read(page, facts=()) -> PageRead:
     # "The dialog, and what stands behind it" only on the own form of a job site where that
     # was read live, and not on a tab where JobPilot worked outside every modal dialog.
@@ -2431,6 +2461,8 @@ async def _read(page, facts=()) -> PageRead:
             f["shown"] for frame, back, f in read
             if not own[frame] and (back or f["narrowed"]) and f["shown"].strip()]),
         foreign=[f["words"] for frame, back, f in read if not back and not own[frame]],
+        mixed=any([await _shown_frame(frame) for frame in page.frames if not own[frame]]),
+        narrowed=any(back or f["narrowed"] for _, back, f in read),
         ticked_behind=marked,
         chosen_behind=chosen,
         said=[f["said"] for f in frames if f["said"].strip()],

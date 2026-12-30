@@ -268,6 +268,8 @@ async def test_an_entry_whose_name_nobody_is_shown_proves_no_upload_on_another_s
     await page.set_content(step(letter=False).replace(shown, repr(unseen)))
     result = await run(page, [], documents={"cv": cv})
     assert result.uploads == ["cv"]
+    # A rule of the job site had its effect, or none had: a form of two sites needs to know.
+    assert result.site_rules is measured
     if measured:
         assert result.site_filled == [] and cv.name in result.stored_files
     else:  # a value that the site filled, for the owner

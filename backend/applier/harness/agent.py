@@ -542,6 +542,12 @@ class HarnessResult:
     # and of the steps on such a site (`left_words`, judged so when the send is elsewhere).
     strict_words: list[str] = field(default_factory=list)
     left_words: list[str] = field(default_factory=list)
+    # A step stood on a page that is not of a job site read live alone (`other_site`); a rule
+    # of such a site had its effect on a step (`site_rules`): a dialog narrowed what was
+    # read, a list of stored files was settled, an upload was proven by its list. A form
+    # with both is of two sites, and no rule of one site can vouch for it.
+    other_site: bool = False
+    site_rules: bool = False
     unlisted: list[str] = field(default_factory=list)  # values that the page reader does not list
     # What a step said beside the notice of its job site.
     beside_notice: list[str] = field(default_factory=list)
@@ -1620,7 +1626,12 @@ class _Run:
         except PlaywrightError:
             return  # It is loading another page; the next look reads it.
         # Also what stands behind a modal dialog and is judged: the next step may not show it.
-        kept, always, elsewhere = step_lines(read, site_policy.dialog_form(self.page.url))
+        measured = site_policy.dialog_form(self.page.url) and not read.mixed
+        if not measured:
+            self.result.other_site = True
+        if read.narrowed:
+            self.result.site_rules = True
+        kept, always, elsewhere = step_lines(read, measured)
         for lines, found in ((self.result.step_words, kept), (self.result.strict_words, always),
                              (self.result.left_words, elsewhere)):
             for line in found:
@@ -2700,6 +2711,7 @@ class _Run:
                 # entry may bear a name that nobody is shown.
                 if (listed or files) and site_policy.by_dialog(self.page.main_frame):
                     shown = _entries(files, name) == _entries(listed, name) + 1
+                    self.result.site_rules = self.result.site_rules or shown
                 else:
                     shown = await self.page.main_frame.evaluate(_NAMED_HERE, name) > before
                 if shown:
@@ -2775,6 +2787,7 @@ class _Run:
                 if identity in self.listed_at_upload and any(
                         value == f"{name}: {name}" for name in names):
                     self.site_values.pop(identity)
+            self.result.site_rules = True
             for name in sorted(names):
                 _append_once(self.result.stored_files, name)
             self.result.own_entries |= listed

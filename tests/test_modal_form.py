@@ -1131,3 +1131,37 @@ async def test_a_frame_of_another_site_on_a_sign_up_page_of_the_job_site_is_judg
     assert "10 alerts" in " ".join(await u.account_asks_more(page))
     await page.unroute("https://frames.example.org/f")
 
+
+# ── Proven by a ninth review: a form of two sites ────────────────────────────────────────────
+
+@pytest.mark.parametrize("frame, mixed", [
+    ('<iframe width="300" height="80" src="https://frames.example.org/f"></iframe>', True),
+    # As the frames of other sites stand on the live form: with no box that anybody sees.
+    ('<iframe style="display:none" src="https://frames.example.org/f"></iframe>', False),
+    ('<iframe width="0" height="0" style="border:0" src="https://frames.example.org/f">'
+     "</iframe>", False),
+    # A box of a few pixels is a box: what it shows cannot be told from here.
+    ('<iframe width="1" height="1" src="https://frames.example.org/f"></iframe>', True),
+    ('<div style="opacity:0"><iframe width="300" height="80" '
+     'src="https://frames.example.org/f"></iframe></div>', False),
+    ("", False),
+])
+async def test_a_frame_of_another_site_that_is_shown_makes_a_page_of_two_sites(
+    page, monkeypatch, frame, mixed  # noqa: F811
+):
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: "example.org" not in url)
+    await page.route("https://frames.example.org/f", lambda route: route.fulfill(
+        content_type="text/html", body="<p>Hello</p>"))
+    await page.set_content("<form><label>First name <input></label></form>" + frame)
+    if frame:
+        await page.wait_for_function("document.querySelector('iframe').contentWindow.length === 0")
+        await page.frames[-1].wait_for_load_state()
+    read = await u.read_page(page)
+    assert read.mixed is mixed and read.narrowed is False
+    await page.unroute("https://frames.example.org/f")
+
+
+async def test_a_modal_dialog_of_the_job_site_narrows_what_is_read(page):  # noqa: F811
+    await page.set_content(with_dialog(behind=BEHIND))
+    assert (await u.read_page(page)).narrowed is True
+

@@ -560,7 +560,15 @@ async def _left_to_owner(
     # And only on the own page of a job site that was read live: elsewhere a stored file
     # that a page lists holds the form, a count is judged by its words, and a pay range has
     # its period once.
-    measured = site_policy.dialog_form(page.url)
+    # And only for a form that is of that site alone: every step and the send stand on its
+    # own page, with no frame of another site shown. A form of two sites on which a rule of
+    # the job site already had its effect cannot be judged again: it goes to the owner.
+    measured = (site_policy.dialog_form(page.url) and not read.mixed
+                and not result.other_site)
+    if not measured and (result.site_rules or read.narrowed):
+        reasons.append(
+            "a part of this form stands on a job site and a part elsewhere: JobPilot reads "
+            "such a form in full only where the whole form is of one site")
     settled = result.stored_files if measured else []
     mine = set(files) if settled else set()
     at_end: dict = {}
@@ -601,8 +609,11 @@ async def _left_to_owner(
     # The job site's own notice of what it keeps, word for word: under both permissions of
     # the owner it is accepted, and shown to him as such.
     # Only on a page of that site itself, not on an employer's form that is reached from it.
+    # And only on a form that is of that site alone: a frame or a step of another site may
+    # say the same words about what it keeps itself.
     noticed = bool(site and own_page(page.url) == site and state.site_profile
-                   and state.accept_terms)
+                   and state.accept_terms
+                   and (measured or not site_policy.dialog_form(page.url)))
     notice = list(dict.fromkeys(line for line in kept if noticed and site_notice(line, site)))
     # It is accepted as the last thing that the form says, on this step and on each one
     # before it: what follows it or is drawn beside it continues it.

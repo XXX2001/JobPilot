@@ -19,7 +19,7 @@ from pathlib import Path
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 
-from backend.applier import verification
+from backend.applier import site_policy, verification
 from backend.applier.captcha_handler import check_and_handle_captcha
 from backend.applier.handover import Handover
 from backend.browser.chrome import owner_answers
@@ -44,7 +44,15 @@ from .account_flow import (
     site_host,
 )
 from .decide import Decision, DecisionError, RequestTooLong, classify_page, decide, pick_slot
-from .execute import ChoiceRefused, InputInterrupted, StalePage, act, attach, kept_in_front
+from .execute import (
+    ChoiceRefused,
+    InputInterrupted,
+    StalePage,
+    act,
+    attach,
+    kept_in_front,
+    note_work,
+)
 from . import pace
 from .phone import (
     abroad,
@@ -100,6 +108,7 @@ from .unattended import (
     conditions,
     hides_more,
     kept_words,
+    names_outside_lists,
     optional_offer,
     page_texts,
     read_step,
@@ -149,6 +158,14 @@ _UPLOAD_BUTTON = re.compile(
     r"déposer|parcourir|hochladen|anhängen|hinzufügen)\b.{0,30}$", re.I)
 # The name of a stored file, as a list of files to choose from shows it.
 _FILE_NAME = re.compile(r".{1,120}\.(?:pdf|docx?|rtf|odt)", re.I)
+# How often a page names a file: in its words, and as the name of an element.
+_NAMED_HERE = (
+    "name => document.body.innerText.split(name).length - 1 + [...document."
+    "querySelectorAll('[aria-label]')].filter(e => e.ariaLabel === name).length")
+
+
+def _entries(files, name) -> int:
+    return sum(entry["name"] == name for entry in files)
 # The choices of a page that are named by a file, each with its number for the page reader.
 _STORED_FILES = r"""() => { const c = window.__jobpilotHarness; if (!c) return [];
     const number = e => { if (!c.ids.has(e)) c.ids.set(e, c.next++);
@@ -159,16 +176,25 @@ _STORED_FILES = r"""() => { const c = window.__jobpilotHarness; if (!c) return [
         'input[type=radio],input[type=checkbox],[role=radio],[role=checkbox]')]
         .filter(e => /^.{1,120}\.(?:pdf|docx?|rtf|odt)$/i.test(name(e)))
         .map(e => ({node: number(e), name: name(e),
+            // The set of choices it is one of: the name of its radio buttons, or its group.
+            group: e.name || e.closest('[role=radiogroup],fieldset')?.getAttribute('aria-label')
+                || '',
             checked: e.checked === true || e.getAttribute('aria-checked') === 'true'})); }"""
 # The one button of a frame that uploads a document, brought into view: the page reader lists
 # only what is on screen, and such a button may stand under the visible part of a scrolling box.
-_REVEAL_UPLOAD = r"""([verb, word, other]) => {
+_REVEAL_UPLOAD = r"""([verb, word, other, byDialog]) => {
     const [v, w, o] = [verb, word, other].map(s => new RegExp(s, 'i'));
     const label = e => (e.getAttribute('aria-label') || e.innerText || '')
         .replace(/\s+/g, ' ').trim();
+    const modals = [...document.querySelectorAll('dialog')].filter(d => d.matches(':modal'));
+    const behind = e => {
+        if (!byDialog || modals.length !== 1) return false;
+        for (let p = e; p; p = p.parentNode || p.host) if (p === modals[0]) return false;
+        return true;
+    };
     const found = [...document.querySelectorAll('button,[role=button]')].filter(e =>
         e.offsetWidth && e.offsetHeight && !e.disabled && e.getAttribute('aria-disabled') !== 'true'
-        && v.test(label(e)) && w.test(label(e)) && !o.test(label(e)));
+        && !behind(e) && v.test(label(e)) && w.test(label(e)) && !o.test(label(e)));
     if (found.length !== 1) return false;
     const r = found[0].getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
     const top = document.elementFromPoint(x, y);
@@ -507,8 +533,18 @@ class HarnessResult:
     accepted_by_sending: list[str] = field(default_factory=list)
     account_terms: list[str] = field(default_factory=list)
     left_unticked: list[str] = field(default_factory=list)
+    # The file names that a step showed somewhere else than in a list of stored files.
+    kept_by_site: list[str] = field(default_factory=list)  # the site's notice, accepted
+    outside_lists: list[str] = field(default_factory=list)
     step_words: list[str] = field(default_factory=list)  # what the pages say about sending
     unlisted: list[str] = field(default_factory=list)  # values that the page reader does not list
+    # What a step said beside the notice of its job site.
+    beside_notice: list[str] = field(default_factory=list)
+    stored_files: list[str] = field(default_factory=list)  # of the lists that are settled
+    # Each entry of such a list, as an element of a page; and where each value that nobody
+    # was shown stood as a choice of a stored file. JobPilot's own file is excused there only.
+    own_entries: set = field(default_factory=set)
+    unlisted_at: dict = field(default_factory=dict)
     # The country lists of phone widgets, as each was last seen: see PageRead.countries.
     countries: dict[str, tuple[str, bool]] = field(default_factory=dict)
     # Pictures of any step that are large enough for a sentence and have no words code can read.
@@ -1344,7 +1380,17 @@ class _Run:
     #: Addresses of "Apply" links that were opened instead of pressed.
     followed: set = field(default_factory=set)
     own_files: set = field(default_factory=set)
+    # The sets of choices that an upload of JobPilot went to: the first list that is settled
+    # after an upload. A list of another set that shows the same name later is another list.
+    own_lists: set = field(default_factory=set)
+    await_list: bool = False
+    # The list of stored files as it stood when JobPilot pressed the upload button: its
+    # choices, and the names of those that the site had chosen.
+    listed_at_upload: set = field(default_factory=set)
+    # Where a stored file was seen chosen out of sight: by name, the choices that showed it.
+    unlisted_at: dict = field(default_factory=dict)
     clicked_toggles: set = field(default_factory=set)
+    unticked: set = field(default_factory=set)  # the offers that came ticked and were unticked
     accepted_links: dict = field(default_factory=dict)  # where the links of an accepted box led
     accepted_once: set = field(default_factory=set)  # the boxes pressed, by what they say
     popups: list = field(default_factory=list)  # (tab, when) for every tab this page opened
@@ -1568,10 +1614,20 @@ class _Run:
             read = await read_step(self.page, self.facts)
         except PlaywrightError:
             return  # It is loading another page; the next look reads it.
-        for line in conditions(read.words):
+        # Also what stands behind a modal dialog and is judged: the next step may not show it.
+        for line in conditions([*read.words, *read.beyond]):
             _append_once(self.result.step_words, line)
+        # A file name that a step shows outside a list of stored files is no entry of one.
+        for name in names_outside_lists(read.words, read.listed):
+            _append_once(self.result.outside_lists, name)
         for name in read.unlisted:
             _append_once(self.result.unlisted, name)
+        for frame, document, node, name in read.unlisted_files:
+            self.unlisted_at.setdefault(name, set()).add((frame, document, node))
+            self.result.unlisted_at.setdefault(name, set()).add((frame, document, node))
+        # The notice of a job site is the last thing that a step says, on every step.
+        for piece in read.beside_notice or ():
+            _append_once(self.result.beside_notice, piece)
         # A widget sets its country when the number is typed: the last look at it counts.
         self.result.countries.update(read.countries)
         for name in read.pictures:
@@ -1596,14 +1652,29 @@ class _Run:
         if not (self.unattended and self.chain) or self.account is not None:
             return False
         for action in snap["actions"]:
-            words = action.get("node") is not None and ticked_offer(action)
-            if not words or (identity := _identity(snap, action)) in self.clicked_toggles:
+            words = action.get("node") is not None and ticked_offer(action, self.company)
+            if not words:
+                continue
+            identity = _identity(snap, action)
+            if identity in self.unticked:
+                # The page ticked it again: it is not "left unticked", and it is the owner's.
+                if words in self.result.left_unticked:
+                    self.result.left_unticked.remove(words)
+                    entry = self.questions.get(
+                        self.question_key(snap, action), (None, None, None))[2]
+                    if entry is not None:
+                        entry["settled"] = False
+                    _append_once(self.result.needs_you, words)
+                    await self.note("leave", words, "the page ticked it again: left to the owner")
+                continue
+            if identity in self.clicked_toggles:
                 continue
             await self.require_fresh(snap, action)
             self.check_limits()
             self.allow_input(snap["_frame_refs"][action["frame"]])
             self.account_flow.application_started = True
             self.clicked_toggles.add(identity)
+            self.unticked.add(identity)
             await self.note_input(snap, action)
             self.result.clicked += 1
             try:
@@ -2407,6 +2478,9 @@ class _Run:
         self.allow_input(await chooser.element.owner_frame())
         if target["submits"]:
             raise HarnessBlocked("Attaching a file sends this form: attach it yourself")
+        # A file input that stands in the page; one that a script made for the press stands
+        # nowhere, and the press of its button counted already.
+        await note_work(self.page, chooser.element)
         await chooser.set_files(self.documents[kind] if kind else [], timeout=1000)
         if kind is None:
             raise HarnessBlocked("No document available for the file chooser")
@@ -2569,7 +2643,8 @@ class _Run:
                         continue
                     try:
                         wanted = [_UPLOAD_BUTTON.pattern, words.pattern, other.pattern]
-                        if await frame.evaluate(_REVEAL_UPLOAD, wanted):
+                        if await frame.evaluate(
+                                _REVEAL_UPLOAD, [*wanted, site_policy.by_dialog(frame)]):
                             self.revealed_uploads.append(kind)
                             return True
                     except PlaywrightError:
@@ -2581,10 +2656,20 @@ class _Run:
             self.check_limits()
             await self.require_fresh(snap, action)
             name = self.documents[kind].name
+            # A stored file may bear the same name, and a page may name the file in an error:
+            # where the page lists stored files, the upload must add an entry to that list.
+            before = await self.page.main_frame.evaluate(_NAMED_HERE, name)
+            listed = await self.page.main_frame.evaluate(_STORED_FILES)
+            if self.page.main_frame in snap["_frame_refs"]:
+                index = snap["_frame_refs"].index(self.page.main_frame)
+                if snap["frames"][index] is not None:
+                    document = snap["frames"][index]["page_key"][0]
+                    self.listed_at_upload |= {
+                        (self.page.main_frame, document, entry["node"]) for entry in listed}
             self.chooser_document = kind
             try:
                 self.pressed_when = time.monotonic()
-                await act(self.page, snap, action)
+                await act(self.page, snap, action, answer=True)  # an upload is work on the form
                 for _ in range(20):  # The chooser opens a moment after the press.
                     if self.choosers:
                         break
@@ -2601,14 +2686,17 @@ class _Run:
             self.uploaded_at = time.monotonic()
             shown = False
             for _ in range(int(_UPLOAD_SHOWN_S / 0.25)):
-                shown = await self.page.main_frame.evaluate(
-                    "name => document.body.innerText.includes(name) || [...document."
-                    "querySelectorAll('[aria-label]')].some(e => e.ariaLabel === name)", name)
+                files = await self.page.main_frame.evaluate(_STORED_FILES)
+                if listed or files:
+                    shown = _entries(files, name) == _entries(listed, name) + 1
+                else:
+                    shown = await self.page.main_frame.evaluate(_NAMED_HERE, name) > before
                 if shown:
                     break
                 await asyncio.sleep(0.25)
             if shown:
                 self.own_files.add(name)
+                self.await_list = True
             await self.note("upload", kind, "attached through the page's button" if shown else
                             "given to the page's button; the page does not show it", changed=True)
             return True
@@ -2635,6 +2723,14 @@ class _Run:
             chosen = [entry for entry in files if entry["checked"]]
             if len(chosen) != 1 or chosen[0]["name"] not in self.own_files:
                 continue
+            if _entries(files, chosen[0]["name"]) != 1:
+                continue  # Two files of that name: which one is chosen cannot be told.
+            group = frame, chosen[0]["group"]
+            if self.await_list:
+                self.own_lists.add(group)
+                self.await_list = False
+            elif group not in self.own_lists:
+                continue  # Not the list that the upload went to.
             names = {entry["name"] for entry in files}
             listed = set()
             for entry in files:
@@ -2651,6 +2747,22 @@ class _Run:
                 if identity not in listed and any(
                         name in action.get("full_label", "") for name in names):
                     self.skipped_clicks.add(identity)  # The card of a file, or its download link.
+            # The site may draw the list again: what an element of before showed went with it.
+            # Only a choice of the list as it stood at the upload: a file that the site chose
+            # in another list, on this step or an earlier one, stays the site's choice.
+            for identity, (value, _) in list(self.site_values.items()):
+                if identity in self.listed_at_upload and any(
+                        value == f"{name}: {name}" for name in names):
+                    self.site_values.pop(identity)
+            for name in sorted(names):
+                _append_once(self.result.stored_files, name)
+            self.result.own_entries |= listed
+            # The file that the site had chosen there was counted as a value nobody was
+            # shown, while the list stood so: only where every choice that showed it so was
+            # one of that list. The same name chosen in another list stays what it was.
+            was = {name for name in names if self.unlisted_at.get(name)
+                   and self.unlisted_at[name] <= self.listed_at_upload}
+            self.result.unlisted[:] = [n for n in self.result.unlisted if n not in was]
             own = frame, state["page_key"][0], chosen[0]["node"]
             if own not in self.read_back:
                 self.read_back[own] = "choice", chosen[0]["name"], chosen[0]["name"]
@@ -4056,7 +4168,10 @@ class _Run:
                             self.page.context.on("request", heard)
                         try:
                             self.pressed_when = time.monotonic()
-                            await act(self.page, snap, action)
+                            # A press that answers or uploads is work on the form.
+                            await act(self.page, snap, action, answer=bool(
+                                chosen or _answers(action)
+                                or _UPLOAD.search(action["full_label"])))
                             await self.drain_choosers()
                             if unfold:
                                 await asyncio.sleep(_UNFOLD_WAIT_S)

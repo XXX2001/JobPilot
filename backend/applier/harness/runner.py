@@ -81,10 +81,14 @@ from .unattended import (
     accepted_by_sending,
     contradicts,
     kept_by_the_site,
+    names_outside_lists,
     notice_only,
     only_sends,
+    own_page,
     read_page,
     same_value,
+    site_notice,
+    ticked_again,
     unproven,
     unproven_countries,
     written,
@@ -364,6 +368,8 @@ def _summary(result):
             ("Filled by the site", result.site_filled),
             *([("Accepted for you", accepted)] if accepted else []),
             *([("Left unticked", result.left_unticked)] if result.left_unticked else []),
+            *([("Notice of the site, accepted", result.kept_by_site)]
+              if result.kept_by_site else []),
             ("New answers to check", [f"{a['question']}: {a['value']}"
                                       for a in result.answers_used if a.get('new')]),
         )
@@ -539,9 +545,28 @@ async def _left_to_owner(
     if read.closed:
         reasons.append("a part of the page could not be read")
     result.page_signature = read.signature
+    # A box that was left or made empty is read once more, in the page: it can tick it again.
+    if again := ticked_again(result.left_unticked, [*read.ticked, *read.ticked_also]):
+        for words in again:
+            result.left_unticked.remove(words)
+        reasons.append("the page ticked this again: " + ", ".join(again)[:300])
     # The country of a phone widget counts as it was last seen, on this page or an earlier one.
     countries = unproven_countries({**result.countries, **read.countries})
-    if hidden := list(dict.fromkeys([*result.unlisted, *read.unlisted, *countries])):
+    # JobPilot's own file is a choice of a list of stored files only where such a list was
+    # settled: the upload added an entry there, and that entry is the chosen one.
+    # Not by its name: only where each choice that showed it so is an entry of such a list.
+    mine = set(files) if result.stored_files else set()
+    at_end: dict = {}
+    for frame, document, node, name in read.unlisted_files:
+        at_end.setdefault(name, set()).add((frame, document, node))
+
+    def own(name, where) -> bool:
+        return name in mine and bool(where) and where <= result.own_entries
+
+    if hidden := list(dict.fromkeys([
+        *(name for name in result.unlisted if not own(name, result.unlisted_at.get(name))),
+        *(name for name in read.unlisted if not own(name, at_end.get(name))), *countries,
+    ])):
         reasons.append("check what the page filled in: " + ", ".join(hidden)[:300])
     # Words in a picture are words that nobody read: code cannot say what they ask.
     if pictures := list(dict.fromkeys([*result.pictures, *read.pictures])):
@@ -549,9 +574,35 @@ async def _left_to_owner(
             "a picture on the page has no text description, read it: " + ", ".join(pictures)[:300])
     # Also what an earlier step said.
     boxes = [*result.accepted_terms, *result.accepted_shown, *result.left_unticked]
-    texts = [*result.step_words, *read.words]
-    if kept := kept_by_the_site(texts, files, profile=bool(site and state.site_profile)):
+    with_profile = bool(site and state.site_profile)
+    # Behind a modal dialog, what speaks of applying is judged as the form's own words are.
+    beyond = read.beyond
+    texts = [*result.step_words, *read.words, *beyond]
+    # A stored file is an entry of a list only where no page showed its name elsewhere.
+    outside = {*result.outside_lists, *names_outside_lists(read.words, read.listed)}
+    kept = [
+        *kept_by_the_site(result.step_words, files, profile=with_profile,
+                          listed=result.stored_files, outside=outside),
+        *kept_by_the_site([*read.words, *beyond], files, profile=with_profile,
+                          stored=result.stored_files),
+    ]
+    # The job site's own notice of what it keeps, word for word: under both permissions of
+    # the owner it is accepted, and shown to him as such.
+    # Only on a page of that site itself, not on an employer's form that is reached from it.
+    noticed = bool(site and own_page(page.url) == site and state.site_profile
+                   and state.accept_terms)
+    notice = list(dict.fromkeys(line for line in kept if noticed and site_notice(line, site)))
+    # It is accepted as the last thing that the form says, on this step and on each one
+    # before it: what follows it or is drawn beside it continues it.
+    shown = read.beside_notice
+    more = list(dict.fromkeys([*result.beside_notice, *(
+        shown if shown is not None else ["the notice of the site, which is not shown as a text"]
+    )])) if notice else []
+    result.kept_by_site = [] if more else notice
+    if kept := [line for line in kept if line not in result.kept_by_site]:
         reasons.append("the site sends a document or profile it holds: " + "; ".join(kept)[:300])
+    if more:
+        reasons.append("after the notice of the site stands: " + "; ".join(more)[:300])
     if other := contradicts(
         read.words, [(a["question"], a["value"]) for a in result.answers_used], facts, read.rows
     ):
@@ -876,7 +927,7 @@ async def _save_request(request_id, outcome, state):
             # What sending accepts counts only when JobPilot may have sent the form.
             await autopilot.note_accepted(request_id, [
                 *result.account_terms, *result.accepted_terms,
-                *(result.accepted_by_sending if outcome.status in {
+                *([*result.accepted_by_sending, *result.kept_by_site] if outcome.status in {
                     RESULT_CONFIRMED, RESULT_NEEDS_VERIFICATION} else []),
             ])
     except Exception as exc:
@@ -1328,7 +1379,8 @@ async def _harness_apply(
                     f"{held}{_owner_message(result)} {dialog_note(page)}".rstrip()
                 ),
             )
-        accepted = [*result.accepted_terms, *result.accepted_by_sending]
+        # The site's notice is accepted too: withdrawn permission holds the click.
+        accepted = [*result.accepted_terms, *result.accepted_by_sending, *result.kept_by_site]
         texts = bool(written(result))
 
         async def gate():

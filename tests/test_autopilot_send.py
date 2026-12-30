@@ -10,7 +10,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import select
 
-from backend.applier import autopilot, prepare
+from backend.applier import autopilot, prepare, site_policy
 from backend.applier.engine import ApplicantInfo, ApplicationEngine
 from backend.applier.harness import agent, runner
 from backend.applier.recorder import sweep_stale_pending
@@ -201,7 +201,7 @@ async def test_a_required_notice_is_ticked_with_permission_and_recorded(auto):
 
 
 FOLLOW = ('<label><input type="checkbox" id="follow" checked> '
-          "Follow Example to stay up to date with their page</label>")
+          "Follow Invented Robotics to stay up to date with their page</label>")
 
 
 async def test_an_offer_that_came_ticked_is_unticked_and_the_form_is_sent(auto):
@@ -214,7 +214,208 @@ async def test_an_offer_that_came_ticked_is_unticked_and_the_form_is_sent(auto):
     application, request = await auto.run(form(NAME, FOLLOW))
     assert application.status == "applied" and auto.clicks == 1
     assert boxes == [False]
-    assert "Left unticked: Follow Example to stay up to date with their page" in request.reason
+    assert "Left unticked: Follow Invented Robotics to stay up to date with their page" in (
+        request.reason)
+
+
+async def sent_with(auto, box):
+    """Record what the box holds when the form is sent; [] while the form waits."""
+    boxes = []
+    await auto.tab.page.expose_function("recordBox", lambda value: boxes.append(value))
+    await auto.tab.page.add_init_script(
+        "window.addEventListener('submit', () => window.recordBox("
+        f"document.getElementById('{box}')?.checked), true)")
+    return boxes
+
+
+CITY = ('<form onsubmit="event.preventDefault()"><label>E-mail <input name="email" required>'
+        "</label></form>")
+
+
+def confirmed(onopen="", inside=CITY):
+    """A form on the page whose "Next" opens a modal dialog, and the dialog's button sends it."""
+    return (
+        '<form id="page" onsubmit="event.preventDefault(); '
+        "document.body.innerHTML='<p>Thank you for applying!</p>'\">"
+        f'<p id="bar">Step 1 of 3</p>{NAME}{FOLLOW}<button type="button" id="go">Next</button>'
+        f'</form><dialog id="d"><h2>Ready?</h2><p>Step 3 of 3</p>{inside}'
+        '<button type="button" id="submit" onclick="'
+        "document.getElementById('page').requestSubmit()\">Submit application</button></dialog>"
+        "<script>document.getElementById('go').onclick = () => { "
+        "document.getElementById('bar').remove(); "
+        f"document.getElementById('d').showModal(); {onopen} }}</script>")
+
+
+NEXT = [*FILL, ("CLICK", "Next", "none"), ("TYPE_TEXT", "E-mail", "profile_email")]
+# The page replaces its form by a copy: the fields that JobPilot filled are gone.
+AGAIN = "const p = document.getElementById('page'); p.replaceWith(p.cloneNode(true)); "
+LINKED = ('<label><input type="checkbox" id="follow" checked> Subscribe to our '
+          '<a href="#n">newsletter</a>.</label>')
+
+
+@pytest.fixture
+def by_dialog(monkeypatch):
+    """The pages of this test stand for a job site whose form is read by its dialog."""
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: True)
+
+
+async def test_a_form_whose_last_step_is_a_modal_dialog_is_sent(auto, by_dialog):
+    boxes = await sent_with(auto, "follow")
+    application, request = await auto.run(confirmed(), NEXT)
+    assert application.status == "applied" and boxes == [False], request.reason
+
+
+@pytest.mark.parametrize("onopen", ["", "document.getElementById('page').insertAdjacentHTML("
+                                        "'beforeend', '<div role=radiogroup aria-label=Visa><div "
+                                        "role=radio tabindex=0 aria-checked=true>No</div></div>')"])
+async def test_on_a_site_that_was_not_read_live_a_modal_dialog_changes_nothing(auto, onopen):
+    """Proven by a sixth review: there the page reader hid what stood behind the dialog, and
+    an answer that the site gave there went out. Now every page of such a site is read and
+    listed as before: the fields under the dialog are covered, and the form waits."""
+    boxes = await sent_with(auto, "follow")
+    application, request = await auto.run(confirmed(onopen), NEXT)
+    assert boxes == [] and auto.clicks == 0 and application.status != "applied"
+    assert "covered" in request.reason
+
+
+@pytest.mark.parametrize("onopen, reason", [
+    # Proven by a review: all of these were sent, the box ticked and reported as left unticked.
+    ("document.getElementById('follow').checked = true", "Follow Invented Robotics"),
+    ("setTimeout(() => { document.getElementById('follow').checked = true }, 500)",
+     "Follow Invented Robotics"),
+    ("document.getElementById('page').insertAdjacentHTML('beforeend', "
+     "'<input type=hidden name=marketing_consent value=yes>')", "marketing_consent"),
+    ("document.getElementById('page').insertAdjacentHTML('beforeend', "
+     "'<p>Your CV will be shared with our partner companies.</p>')", "partner companies"),
+    ("document.getElementById('page').insertAdjacentHTML('beforeend', '<label><input "
+     "type=checkbox checked> Share my CV with partner companies</label>')", "partner companies"),
+    ("document.getElementById('page').insertAdjacentHTML('beforeend', "
+     "'<p>Resume: old_cv_2019.pdf</p>')", "old_cv_2019.pdf"),
+    # Proven by a fourth review: the page draws its form again when the dialog opens.
+    (AGAIN + "document.getElementById('page').insertAdjacentHTML('beforeend', "
+     "'<input type=hidden name=marketing_consent value=yes>')", "marketing_consent"),
+    (AGAIN + "document.getElementById('page').insertAdjacentHTML('beforeend', "
+     "'<p>You join our talent pool and receive marketing messages.</p>')", "talent pool"),
+    # The step with the fields is gone: a summary stands behind the dialog, with another name.
+    ("document.querySelector('#page input[type=text], #page input:not([type])').closest('label')"
+     ".outerHTML = '<p>First name: Robert</p>'", "the page shows another answer"),
+])
+async def test_the_form_behind_its_confirming_dialog_is_read_like_any_form(
+    auto, by_dialog, onopen, reason
+):
+    boxes = await sent_with(auto, "follow")
+    application, request = await auto.run(confirmed(onopen), NEXT)
+    assert boxes == [] and auto.clicks == 0 and application.status != "applied"
+    assert reason in request.reason
+    # A box that is ticked after the check is held by the last look; the report is of before.
+    late = "changed after the last check" in request.reason
+    assert late or "Left unticked: Follow Invented Robotics" not in request.reason or (
+        "Follow" not in reason)
+
+
+# Named by its `aria-label` for the page reader, and by its label in the page.
+NAMED = ('<input type="checkbox" id="follow" checked aria-label="Subscribe to our newsletter">'
+         '<label for="follow">E-mail</label>')
+
+
+@pytest.mark.parametrize("box", [LINKED, NAMED])
+async def test_a_box_with_a_link_that_a_page_drawn_again_ticks_again_is_not_sent(
+    auto, by_dialog, box
+):
+    """Proven by a fourth and a fifth review: sent ticked, and reported as left unticked."""
+    boxes = await sent_with(auto, "follow")
+    html = confirmed(AGAIN + "document.getElementById('follow').checked = true")
+    assert FOLLOW in html
+    application, request = await auto.run(html.replace(FOLLOW, box), NEXT)
+    assert boxes == [] and auto.clicks == 0 and application.status != "applied"
+    assert "Left unticked" not in request.reason
+
+
+@pytest.mark.parametrize("label", [
+    "Send me news about this job", "Receive offers from this employer by email",
+    "Recevoir votre offre d'emploi par e-mail",
+    "Receive job alerts weekly instead of daily", "Newsletter seltener erhalten",
+    "Follow the company page anonymously", "Receive the offer letter by e-mail",
+    "Receive alerts when the employer replies", "Send me news about this position",
+    "Follow the instructions on this page",
+])
+async def test_a_ticked_box_with_a_word_the_rule_does_not_know_stays_ticked(auto, label):
+    """Proven by a review: each of these was unticked, and the form sent without it."""
+    boxes = await sent_with(auto, "follow")
+    box = f'<label><input type="checkbox" id="follow" checked> {label}</label>'
+    application, request = await auto.run(form(NAME, box))
+    assert boxes in ([], [True]), request.reason
+    assert "Left unticked" not in request.reason
+
+
+@pytest.mark.parametrize("delay", [0, 400, 1500])
+async def test_an_offer_that_the_page_ticks_again_is_never_sent_ticked(auto, delay):
+    """It goes to the owner, and it is not reported as left unticked."""
+    boxes = await sent_with(auto, "follow")
+    again = ("<script>document.getElementById('follow').addEventListener('change', e => "
+             f"setTimeout(() => {{ e.target.checked = true; }}, {delay}), {{once: true}})</script>")
+    application, request = await auto.run(form(NAME, FOLLOW, more=again))
+    assert boxes in ([], [False])
+    if not boxes:
+        assert auto.clicks == 0 and application.status != "applied"
+        assert "Follow Invented Robotics" in request.reason
+        assert "Left unticked: Follow Invented Robotics" not in request.reason
+    assert delay == 1500 or not boxes  # only a tick after the send is too late to be seen
+    if delay == 0:  # seen by the form driver at its next look
+        assert "questions for you: Follow Invented Robotics" in request.reason
+
+
+async def test_an_offer_ticked_again_while_the_form_is_filled_is_handed_over_by_the_driver(auto):
+    again = ("<script>document.getElementById('follow').addEventListener('change', e => "
+             "setTimeout(() => { e.target.checked = true; }, 150), {once: true})</script>")
+    _, request = await auto.run(form(NAME, FOLLOW, more=again))
+    newest = max((Path(settings.jobpilot_data_dir) / "attempts").glob("*/steps.jsonl"),
+                 key=lambda path: path.stat().st_mtime)
+    steps = [json.loads(line) for line in newest.read_text().splitlines()]
+    assert [step["result"] for step in steps if step["kind"] == "leave"] == [
+        "unticked: it came ticked", "the page ticked it again: left to the owner"]
+    assert "Left unticked" not in request.reason
+
+
+@pytest.mark.parametrize("spacer", ["", "<div style='height:3000px'></div>"])
+async def test_an_offer_ticked_again_after_the_last_look_is_read_back_before_the_send(
+    auto, monkeypatch, spacer
+):
+    """Between the driver's last look and the send check nobody else reads the box. It is
+    read in the page: with the button on screen the box may stand far above it."""
+    boxes, real = await sent_with(auto, "follow"), runner.read_page
+
+    async def ticked_before_the_check(page, facts=()):
+        await page.evaluate("document.getElementById('follow').checked = true")
+        return await real(page, facts)
+
+    monkeypatch.setattr(runner, "read_page", ticked_before_the_check)
+    application, request = await auto.run(form(NAME, FOLLOW, spacer))
+    assert boxes == [] and auto.clicks == 0 and application.status != "applied"
+    assert "the page ticked this again: Follow Invented Robotics" in request.reason
+    assert "Left unticked: Follow Invented Robotics" not in request.reason
+
+
+@pytest.mark.parametrize("words", [
+    "Opt me out of marketing emails", "Turn off job alerts",
+    "Follow the status of my application by e-mail",
+    "Receive fewer marketing emails", "Follow our code of conduct",
+])
+async def test_a_ticked_box_that_takes_nothing_on_stays_ticked(auto, words):
+    """Unticking it would enrol the owner, or take the news of the application away."""
+    boxes = await sent_with(auto, "follow")
+    kept = f'<label><input type="checkbox" id="follow" checked> {words}</label>'
+    _, request = await auto.run(form(NAME, kept))
+    assert boxes == [True] or await auto.tab.page.locator("#follow").is_checked()
+    assert "unticked" not in (request.reason or "").lower()
+
+
+async def test_a_press_of_the_model_on_an_offer_is_not_carried_out(auto):
+    """So no box that the model ticked can be among those that JobPilot unticks."""
+    boxes = await sent_with(auto, "news")
+    steps = [*FILL, ("CLICK", "Send me the newsletter and job alerts", "none")]
+    application, _ = await auto.run(form(NAME, NEWS), steps)
+    assert application.status == "applied" and boxes == [False]
 
 
 async def test_a_ticked_box_that_is_no_offer_stays_as_the_site_set_it(auto):
@@ -339,8 +540,12 @@ async def test_a_question_drawn_again_after_the_yes_is_not_asked_a_second_time(a
     """Seen live 2026-12-29: the accepted question came back as open and as filled by the site."""
     html = form(NAME, asked(TERMS, "Oui")) + DRAWN_AGAIN
     application, request = await auto.run(html, accept_terms=True)
-    assert application.status == "applied" and auto.clicks == 1, request.reason
-    assert application.accepted_terms == [
+    # The page draws the question again by a timer. Where that falls between the check and
+    # the click, the last look holds the form: nothing is sent, and nothing is asked again.
+    late = "changed after the last check" in (request.reason or "")
+    assert late and auto.clicks == 0 or (
+        application.status == "applied" and auto.clicks == 1), request.reason
+    assert late or application.accepted_terms == [
         f"{TERMS_WORDS} Oui (CGU: {FR_TERMS}, Politique de confidentialité: {FR_PRIVACY})"]
     assert await rows(OpenQuestion) == []
 

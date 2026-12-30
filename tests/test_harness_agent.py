@@ -1266,8 +1266,8 @@ async def test_guard_counts_click_before_act_can_raise(page, monkeypatch, typed,
     real_act = agent.act
     error = error_type("failed after click")
 
-    async def failing_act(page_, snap, action, text=None):
-        await real_act(page_, snap, action, text)
+    async def failing_act(page_, snap, action, text=None, **how):
+        await real_act(page_, snap, action, text, **how)
         if action["kind"] == "click":
             raise error
 
@@ -1478,10 +1478,10 @@ async def test_completion_stops_when_scroll_does_not_move(page, monkeypatch):
     )
     real_act = agent.act
 
-    async def act(page, snap, action, text=None):
+    async def act(page, snap, action, text=None, **how):
         if action["kind"] == "scroll":
             return False
-        return await real_act(page, snap, action, text)
+        return await real_act(page, snap, action, text, **how)
 
     monkeypatch.setattr(agent, "act", act)
     client = ScriptedClient([step("TYPE_TEXT", "Email"), step("DONE")])

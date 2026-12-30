@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 
+from backend.applier import site_policy
 from tests.test_harness_facts import (  # noqa: F401
     ScriptedModel,
     browser,
@@ -215,3 +216,38 @@ async def test_a_list_of_stored_files_in_a_scrolling_box_is_read_whole(page, cv)
     await page.set_content(html)
     result = await run(page, [], documents={"cv": cv})
     assert result.uploads == ["cv"] and result.site_filled == []
+
+
+def boxed(html):
+    """The files in a box that scrolls, with the upload button under its visible part."""
+    return html.replace(
+        '<fieldset role="radiogroup">',
+        '<div id="box" style="overflow:auto;height:60px"><fieldset role="radiogroup">',
+    ).replace("<label>Known<input></label>", "</div><label>Known<input></label>")
+
+
+COUNT = ("<script>window.reveals = 0; Element.prototype.scrollIntoView = "
+         "function () { window.reveals++; };</script>")
+
+
+async def test_an_upload_button_that_does_not_come_into_view_is_scrolled_to_twice_at_most(
+    page, cv  # noqa: F811
+):
+    """A page that does not answer the scroll is not scrolled to again and again."""
+    await page.set_content(boxed(step(letter=False)) + COUNT)
+    await run(page, [], documents={"cv": cv})
+    assert await page.evaluate("reveals") == 2
+
+
+async def test_an_upload_button_behind_a_modal_dialog_is_not_looked_for(
+    page, cv, monkeypatch  # noqa: F811
+):
+    """Nobody can press what stands behind it: it is no part of the form that is open."""
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: True)
+    await page.set_content(
+        boxed(step(letter=False)) + COUNT
+        + "<dialog id='d'><form><label>First name <input></label><button>Send</button></form>"
+        "</dialog><script>document.getElementById('d').showModal()</script>")
+    result = await run(page, [], documents={"cv": cv})
+    assert await page.evaluate("reveals") == 0
+    assert await page.evaluate("choosers") == 0 and result.uploads == []

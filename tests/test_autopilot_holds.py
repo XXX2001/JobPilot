@@ -666,6 +666,428 @@ async def test_linkedin_follow_that_came_ticked_is_unticked_and_the_form_is_sent
     assert "Left unticked: Follow" in request.reason
 
 
+QUIET = ("NOTICE = true", "NOTICE = false")  # the form without the notice of what the site keeps
+
+
+def modal(*changes):
+    """The board's own form as it stood on 2026-12-29: in a modal dialog over its page."""
+    html = (SITES / "linkedin_modal.html").read_text(encoding="utf-8")
+    for old, new in changes:
+        assert old in html
+        html = html.replace(old, new)
+    return html
+
+
+@pytest.mark.parametrize("redraw", ["true", "false"])
+async def test_a_form_in_a_modal_dialog_is_sent_whatever_the_page_behind_it_says(site, redraw):
+    """Live: the form was ready and was held over "reactivate premium", "set alert for similar
+    jobs", the language list of the footer and the stored files that were not chosen."""
+    site.pages["www.linkedin.com"] = modal(QUIET, ("REDRAW = true", f"REDRAW = {redraw}"))
+    request, application = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert site.pressed[-2:] == ["Submit application", f"sent {CV} follow=false"], request.reason
+    assert application.status in {"applied", "needs_verification"}
+
+
+SAVED = "Your answers and resume will be saved to simplify future applications"
+
+
+async def test_the_real_form_is_sent_and_its_notice_is_recorded_as_accepted(site):
+    """The owner allowed the site's profile and its required notices: the notice of the site's
+    own form, read on the live form on 2026-12-29, is accepted word for word."""
+    site.pages["www.linkedin.com"] = modal()
+    request, application = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert site.pressed[-2:] == ["Submit application", f"sent {CV} follow=false"], request.reason
+    assert application.status in {"applied", "needs_verification"}
+    assert f"Notice of the site, accepted: Application powered by LinkedIn. {SAVED}" in (
+        request.reason)
+    assert any(SAVED in words for words in application.accepted_terms)
+
+
+async def test_a_stored_file_shown_only_at_the_last_look_is_not_taken_for_the_cv(
+    site, monkeypatch
+):
+    """The page of the send names a stored file that ends with the name of the CV."""
+    original = runner._left_to_owner
+
+    async def late(page, *args, **kwargs):
+        await page.evaluate(
+            "name => document.querySelector('dialog')"
+            ".insertAdjacentHTML('beforeend', `<p>Documents.</p><p>${name}</p>`)", f"New {CV}")
+        return await original(page, *args, **kwargs)
+
+    monkeypatch.setattr(runner, "_left_to_owner", late)
+    site.pages["www.linkedin.com"] = modal(QUIET, ("CV_Old_Example.pdf", f"New {CV}"))
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert "Submit application" not in site.pressed
+    assert f"the site sends a document or profile it holds: New {CV}" in request.reason, (
+        request.reason)
+
+
+@pytest.mark.parametrize("quiet", [False, True])
+async def test_the_notice_of_the_site_needs_its_permission_still_at_the_click(
+    site, monkeypatch, quiet
+):
+    """Withdrawn between the check and the click: only a form without the notice is sent."""
+    original = autopilot.before_click
+
+    async def withdrawn(*args, **kwargs):
+        async with AsyncSessionLocal() as db:
+            (await db.get(AutopilotSetting, 1)).accept_terms = False
+            await db.commit()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(autopilot, "before_click", withdrawn)
+    site.pages["www.linkedin.com"] = modal(*([QUIET] if quiet else []))
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert ("Submit application" in site.pressed) is quiet, request.reason
+
+
+BOTH = {"site_profile": True, "accept_terms": True}
+MORE = "Hiring teams of all LinkedIn customers can view them for five years."
+NOTICE_P = (
+    "<p>Application powered by LinkedIn. Your answers and resume will be saved to simplify "
+    "future applications and personalize your experience. <a href='/help/'>Learn more</a> about "
+    "how LinkedIn uses your data in AI-Assisted features that connect hirers and job seekers. "
+    "<a href='/legal/'>Notice of Employment Rights</a></p>")
+
+
+@pytest.mark.parametrize("change, options", [
+    # Without the permission for required notices.
+    (None, {"site_profile": True, "accept_terms": False}),
+    # Another word in it, one sentence more, and the notice as a part of a longer line.
+    (("will be saved to", "will be shared to"), {"site_profile": True, "accept_terms": True}),
+    (("job seekers.", "job seekers. Hiring teams can view it."),
+     {"site_profile": True, "accept_terms": True}),
+    (("AI-Assisted features", "AI-Assisted features and in advertising"),
+     {"site_profile": True, "accept_terms": True}),
+    # Proven by a fourth review: a sentence more in a paragraph of its own, after the notice.
+    (("EXTRA = ''", "EXTRA = '<p>Hiring teams of all LinkedIn customers can view them for five "
+      "years.</p>'"), {"site_profile": True, "accept_terms": True}),
+    # Proven by a fifth review: as the name of a link, as a label of no field, drawn by a
+    # style sheet, in a frame, and before the notice in the code but drawn under it.
+    (("EXTRA = ''", f"EXTRA = '<p><a href=\"/x\">{MORE}</a></p>'"), BOTH),
+    (("EXTRA = ''", f"EXTRA = '<label>{MORE}</label>'"), BOTH),
+    ((".hide{", f"#steps form::after{{content:\"{MORE}\"}} .hide{{"), BOTH),
+    (("EXTRA = ''", f"EXTRA = '<iframe srcdoc=\"<p>{MORE}</p>\"></iframe>'"), BOTH),
+    (('<div id="steps"><form>', '<div id="steps"><form style="display:flex;flex-direction:'
+      f'column-reverse"><p>{MORE}</p>'), BOTH),
+    # On an earlier step, after the same notice there.
+    (('<input id="phone" type="text" required>`',
+      f'<input id="phone" type="text" required>{NOTICE_P}<p>{MORE}</p>`'), BOTH),
+])
+async def test_the_notice_of_the_site_holds_the_form_unless_it_is_allowed_as_it_stands(
+    site, change, options
+):
+    site.pages["www.linkedin.com"] = modal(*([change] if change else []))
+    request, _ = await site.run(LINKEDIN, Exact, **options)
+    assert "Submit application" not in site.pressed, request.reason
+    assert "application powered by" in request.reason.lower() or (
+        "your answers and resume will be" in request.reason.lower())
+    assert "Notice of the site, accepted" not in request.reason
+
+
+async def test_the_notice_on_an_earlier_step_as_well_is_still_the_notice(site):
+    site.pages["www.linkedin.com"] = modal(
+        ('<input id="phone" type="text" required>`',
+         f'<input id="phone" type="text" required>{NOTICE_P}`'))
+    request, application = await site.run(LINKEDIN, Exact, **BOTH)
+    assert site.pressed[-2] == "Submit application", request.reason
+    assert application.status in {"applied", "needs_verification"}
+
+
+@pytest.mark.parametrize("change, reason", [
+    # Not held modal by the browser: the page behind it can be pressed, and is read.
+    (("MODAL = true", "MODAL = false"), "premium"),
+    # The upload is listed and the old file stays the chosen one.
+    (("TAKES = true", "TAKES = false"), "CV_Old_Example.pdf"),
+    # The same words inside the dialog.
+    (("EXTRA = ''", "EXTRA = '<p>By applying you agree to receive marketing e-mails.</p>'"),
+     "marketing"),
+    # Behind the dialog, a sentence that speaks of applying counts wherever it stands.
+    (("<footer>", "<footer><p>By applying you agree to receive marketing e-mails.</p>"),
+     "read this on the page: by applying you agree to receive marketing e-mails"),
+    (("<footer>", "<footer><p>When you apply, your CV is shared with our partners.</p>"),
+     "when you apply, your cv is shared with our partners"),
+    (("<footer>", "<footer><p>Applying costs 20 EUR.</p>"), "applying costs 20 eur"),
+    # Also in a shadow root behind the dialog, and in a popover of one that is shown over it.
+    (("</select></footer>", "</select></footer><div id='sh'></div><script>document."
+      "getElementById('sh').attachShadow({mode: 'open'}).innerHTML = '<p>By applying you agree "
+      "to receive marketing e-mails.</p>'</script>"),
+     "by applying you agree to receive marketing e-mails"),
+    # Proven by a review: these bind the owner without a word for applying.
+    (("<footer>", "<footer><p>By continuing you accept our terms and agree to receive "
+      "marketing e-mails.</p>"), "marketing"),
+    (("<footer>", "<footer><p>Your CV will be shared with our partner companies and "
+      "recruitment agencies.</p>"), "partner companies"),
+    (("<footer>", "<footer><h4>When you apply</h4><p>We charge 20 EUR to your saved card.</p>"),
+     "20 eur"),
+    (("<footer>", "<footer><p>En validant, vous acceptez de recevoir nos offres et celles de "
+      "nos partenaires.</p>"), "partenaires"),
+    (("<footer>", "<footer><p>Mit dem Klick auf den Button stimmen Sie der Weitergabe Ihrer "
+      "Daten an Partner zu.</p>"), "weitergabe"),
+    (("<footer>", "<footer><label><input type='checkbox' checked> Share my CV with "
+      "recruiters</label>"), "recruiters"),
+    # Proven by a fourth review: what is the applicant's, without a word for applying.
+    (("<footer>", "<footer><p>Your profile will be shared with our partner companies.</p>"),
+     "partner companies"),
+    (("<footer>", "<footer><p>Your contact info will be shared with recruitment agencies and "
+      "other employers.</p>"), "recruitment agencies"),
+    # A box that is ticked behind the dialog, whatever its words, and what is chosen there.
+    (("<footer>", "<footer><label><input type='checkbox' checked> Make my profile searchable"
+      "</label>"), "Make my profile searchable (ticked behind the dialog)"),
+    (("<footer>", "<footer><fieldset><legend>Who can see my profile</legend><label><input "
+      "type='radio' name='v' checked> Share my profile with all employers and partners</label>"
+      "<label><input type='radio' name='v'> Nobody</label></fieldset>"),
+     "employers and partners"),
+    # A count under a line that gives it to the applicant.
+    (("STEP3 = ''", "STEP3 = '<p>Every week you get by e-mail</p><p>5 alerts</p>'"), "5 alerts"),
+    # A stored file under a caption of its own, on a later step.
+    (("STEP3 = ''", "STEP3 = '<p>Cover letter</p><p>CV_2024.pdf</p>'"), "CV_2024.pdf"),
+    # Proven by a review: with a sign or an unseen character at its name.
+    (("STEP3 = ''", "STEP3 = '<p>Cover letter</p><p>CV_\u200b2024.pdf</p>'"), "2024.pdf"),
+    (("STEP3 = ''", "STEP3 = '<p>Cover letter</p><p>CV_&shy;2024.pdf</p>'"), "2024.pdf"),
+    (("STEP3 = ''", "STEP3 = '<p>Cover letter</p><p>\U0001f4ceCV_2024.pdf</p>'"), "CV_2024.pdf"),
+    (("STEP3 = ''", "STEP3 = '<p>Also attached</p><p>\u2713CV_2024.pdf</p>'"), "CV_2024.pdf"),
+    # Another file than JobPilot's own, by one word before the name.
+    (("STEP3 = ''", f"STEP3 = '<h4>Cover letter</h4><p>Old {CV}</p>'"), f"Old {CV}"),
+    # A count under a line about applying.
+    (("STEP3 = ''", "STEP3 = '<h4>With your application you order</h4><p>12 messages</p>'"),
+     "12 messages"),
+    # A value on a later step that bears the name of a stored file is no file of the list.
+    (("STEP3 = ''", "STEP3 = '<input type=\"checkbox\" name=\"also\" aria-label=\"CV_2024.pdf\" "
+      "checked style=\"position:absolute;left:-9999px\">'"), "CV_2024.pdf"),
+    # The site drops the upload, and a stored file of the same name stays the chosen one.
+    (("IGNORES = false", "IGNORES = true"), "CV_Old_Example.pdf"),
+    # Proven by a fifth review. Behind the dialog: a hidden field that says yes ...
+    (("<footer>", "<footer><form id='store' action='/apply'><input type='hidden' name='job_id' "
+      "value='1'><input type='hidden' name='marketing_consent' value='yes'></form>"),
+     "marketing_consent (hidden behind the dialog)"),
+    # ... what is chosen in a frame, in a list and in a menu ...
+    (("<footer>", "<footer><iframe srcdoc=\"<fieldset><legend>Who can see my profile</legend>"
+      "<label><input type=radio name=v checked> Share my profile with all employers and "
+      "partners</label></fieldset>\"></iframe>"), "employers and partners"),
+    (("<footer>", "<footer><div role='listbox'><div role='option' aria-selected='true'>Share "
+      "my profile with all employers and partners</div><div role='option'>Nobody</div></div>"),
+     "employers and partners"),
+    (("<footer>", "<footer><div role='menuitemradio' aria-checked='true'>Share my CV with all "
+      "employers and partners</div>"), "employers and partners"),
+    # ... what stands under a heading about applying or about what is the applicant's ...
+    (("<footer>", "<footer><h4>When you apply</h4><ul><li>We subscribe you to the newsletter "
+      "and marketing e-mails.</li></ul>"), "newsletter"),
+    (("<footer>", "<footer><p>When you apply:</p><ul><li>We keep you posted.</li><li>We wish "
+      "you luck.</li><li>We subscribe you to the newsletter and marketing e-mails.</li></ul>"),
+     "newsletter"),
+    (("<footer>", "<footer><h4>Your profile</h4><p>Shared with all recruiters and partner "
+      "companies</p>"), "partner companies"),
+    # ... and what is the applicant's without "your".
+    (("<footer>", "<footer><p>The information you provide will be shared with our partner "
+      "companies and recruitment agencies.</p>"), "partner companies"),
+    (("<footer>", "<footer><p>All personal data collected here is transferred to our partner "
+      "companies.</p>"), "partner companies"),
+    # A box that holds the name of a file twice is no entry of a list.
+    (('<button type="button" id="up">', "<section><h4>Cover letter</h4><p>CV_2024.pdf</p>"
+      "<h4>Change it</h4>${card('CV_2024.pdf', '3/16/2026', false).replaceAll("
+      "'name=\"resume\"', 'name=\"letter\"')}</section>" '<button type="button" id="up">'),
+     "CV_2024.pdf"),
+    # The file that the list of the CV had chosen is chosen in another list, out of sight.
+    (("<h3>Contact info</h3>", '<div style="position:absolute;left:-9999px"><input type="radio"'
+      ' name="letter" aria-label="CV_Old_Example.pdf" checked><input type="radio" name="letter"'
+      ' aria-label="CV_2024.pdf"></div><h3>Contact info</h3>'), "CV_Old_Example.pdf"),
+    # A count two lines under what gives it, and under how it comes.
+    (("STEP3 = ''", "STEP3 = '<p>Every week you get</p><p>By post</p><p>5 alerts</p>'"),
+     "5 alerts"),
+    (("STEP3 = ''", "STEP3 = '<p>On Mondays by e-mail</p><p>5 alerts</p>'"), "5 alerts"),
+])
+async def test_a_form_in_a_modal_dialog_is_held_over_what_stands_in_it(site, change, reason):
+    site.pages["www.linkedin.com"] = modal(QUIET, change)
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert "Submit application" not in site.pressed
+    assert reason in request.reason
+
+
+# ── Proven by a sixth review: each of these was sent ─────────────────────────────
+
+SUB = "We subscribe you to the newsletter and marketing e-mails."
+UNDER = "<footer><h4>When you apply</h4>"
+SHARE = "Share my CV with all employers and partners"
+SHARED = "Shared with all employers and partners"
+
+
+@pytest.mark.parametrize("changes", [
+    # The text of a picture, a tip, and what a style sheet draws at an entry of a list.
+    [("EXTRA = ''", f"EXTRA = '<img alt=\"{MORE}\" width=\"300\" height=\"40\">'")],
+    [("EXTRA = ''", f"EXTRA = '<p title=\"{MORE}\">&nbsp;</p>'")],
+    [("EXTRA = ''", "EXTRA = '<ul><li class=\"m\"></li></ul>'"),
+     (".hide{", f"li.m::marker{{content:\"{MORE}\"}} .hide{{")],
+    # A frame that says it as the name of a link or as a label.
+    [("EXTRA = ''", f"EXTRA = '<iframe height=\"24\" srcdoc=\"<p><a href=/x>{MORE}</a></p>\">"
+                    "</iframe>'")],
+    [("EXTRA = ''", f"EXTRA = '<iframe height=\"24\" srcdoc=\"<label>{MORE}</label>\"></iframe>'")],
+    # A form behind the dialog that a field of the dialog belongs to.
+    [("EXTRA = ''", "EXTRA = '<input type=\"hidden\" form=\"out\" name=\"k\" value=\"1\">'"),
+     ("<footer>", f"<footer><form id='out'><p>{MORE}</p></form>")],
+])
+async def test_what_stands_beside_the_notice_in_any_form_holds_it(site, changes):
+    site.pages["www.linkedin.com"] = modal(*changes)
+    request, _ = await site.run(LINKEDIN, Exact, **BOTH)
+    assert "Submit application" not in site.pressed, request.reason
+    assert "Notice of the site, accepted" not in request.reason
+
+
+@pytest.mark.parametrize("change, reason", [
+    # Under a heading that speaks of applying: with a sign that shows nothing in a word,
+    # after a sign of an icon font, in a shadow root, in a closed box, as the text of a
+    # picture, drawn by a style sheet, in a frame.
+    (("<footer>", UNDER + "<p>We subscribe you to the news&shy;letter and marketing e-mails.</p>"),
+     "marketing e-mails"),
+    (("<footer>", UNDER + f"<p><i>&#xE002;</i> Good to know</p><p>{SUB}</p>"),
+     "marketing e-mails"),
+    (("</select></footer>", "</select></footer><div id='sh'></div><script>document."
+      "getElementById('sh').attachShadow({mode: 'open'}).innerHTML = '<h4>When you apply</h4>"
+      f"<p>{SUB}</p>'</script>"), "marketing e-mails"),
+    (("<footer>", f"<footer><details><summary>More</summary><h4>When you apply</h4><p>{SUB}</p>"
+      "</details>"), "marketing e-mails"),
+    (("<footer>", UNDER + f"<img alt='{SUB}' width='300' height='40'>"), "marketing e-mails"),
+    (("<footer>", UNDER + f"<style>#sub::after{{content:'{SUB}'}}</style><p id='sub'></p>"),
+     "marketing e-mails"),
+    (("<footer>", UNDER + f"<iframe srcdoc='<p>{SUB}</p>'></iframe>"), "marketing e-mails"),
+    # A field behind the dialog that says yes and is not shown, of whatever kind.
+    (("<footer>", "<footer><input style='display:none' name='marketing_consent' value='yes'>"),
+     "marketing_consent"),
+    (("<footer>", "<footer><textarea hidden name='marketing_consent'>yes</textarea>"),
+     "marketing_consent"),
+    (("<footer>", "<footer><select hidden name='marketing_consent'><option value='yes' selected>"
+      "</option></select>"), "marketing_consent"),
+    # What is chosen behind the dialog: under a question that is a plain text, under a
+    # group in a group, as the text of a list, as what a field holds, as the current one.
+    (("<footer>", f"<footer><p>{SHARE}</p><label><input type='radio' name='sh' checked> Yes"
+      "</label><label><input type='radio' name='sh'> No</label>"), "employers and partners"),
+    (("<footer>", f"<footer><fieldset><legend>{SHARE}</legend><p><button type='button'>Help"
+      "</button></p><div role='group'><label><input type='radio' name='sh' checked> Yes</label>"
+      "</div></fieldset>"), "employers and partners"),
+    (("<footer>", f"<footer><div role='combobox' aria-label='CV visibility'>{SHARED}</div>"),
+     "employers and partners"),
+    (("<footer>", f"<footer><label>CV visibility <input value='{SHARED}'></label>"),
+     "employers and partners"),
+    (("<footer>", "<footer><div role='group' aria-label='CV visibility'><button "
+      f"aria-current='true'>{SHARED}</button></div>"), "employers and partners"),
+    # A stored file of the name of JobPilot's own file, chosen out of sight in another list.
+    (("STEP3 = ''", "STEP3 = '<span aria-label=\"Cover letter\"></span><input type=\"radio\" "
+      f"name=\"letter\" aria-label=\"{CV}\" checked style=\"position:absolute;left:-9999px\">'"),
+     CV),
+    # A caption inside the box of an entry of the list of stored files.
+    (('<button type="button" id="up">', "<div class='card'><input type='radio' name='resume' "
+      "aria-label='CV_2024.pdf'><span>March</span><h4>Cover letter</h4><p>CV_2024.pdf</p></div>"
+      '<button type="button" id="up">'), "CV_2024.pdf"),
+])
+async def test_what_a_sixth_review_built_on_the_form_of_the_site_holds_it(site, change, reason):
+    site.pages["www.linkedin.com"] = modal(QUIET, change)
+    request, _ = await site.run(LINKEDIN, Exact, **BOTH)
+    assert "Submit application" not in site.pressed, request.reason
+    assert reason in request.reason
+
+
+async def test_a_field_in_a_frame_behind_the_dialog_that_changes_before_the_click_holds_it(
+    site, auto, monkeypatch  # noqa: F811
+):
+    original = autopilot.before_click
+
+    async def meanwhile(*args, **kwargs):
+        said = await original(*args, **kwargs)
+        for frame in auto.tab.page.frames:
+            await frame.evaluate("document.getElementById('late')?.setAttribute('value', 'yes')")
+        return said
+
+    monkeypatch.setattr(autopilot, "before_click", meanwhile)
+    site.pages["www.linkedin.com"] = modal(QUIET, (
+        "<footer>", "<footer><iframe srcdoc=\"<input type='hidden' id='late' "
+                    "name='marketing_consent' value='no'>\"></iframe>"))
+    request, _ = await site.run(LINKEDIN, Exact, **BOTH)
+    assert "Submit application" not in site.pressed
+    assert "changed after the last check" in request.reason
+
+
+LETTERS = (  # a second list of stored files, with the radio buttons of another group
+    "${[['CV_2024.pdf', '3/16/2026'], ['Letter_2023.pdf', '1/1/2026']].map(([n, d]) => "
+    "card(n, d, n === PICKED).replaceAll('name=\"resume\"', 'name=\"letter\"')).join('')}")
+BEHIND_LIST = (
+    '<main><h2>My documents</h2><div><div class="card"><span>CV_2024.pdf</span><input '
+    'type="radio" name="doc" aria-label="CV_2024.pdf"></div><div class="card"><span>CV_2023.pdf'
+    '</span><input type="radio" name="doc" aria-label="CV_2023.pdf"></div></div>')
+
+
+@pytest.mark.parametrize("changes", [
+    # A step before the list of the CV: the site chose a stored file as the cover letter.
+    [("<h3>Contact info</h3>", "<h3>Cover letter</h3>"
+      + LETTERS.replace("PICKED", "'CV_2024.pdf'") + "<h3>Contact info</h3>")],
+    # On the step of the CV, under a caption: a stored file, and a second list after it.
+    [('<button type="button" id="up">', "<h3>Cover letter</h3><p>CV_2024.pdf</p><p>Other files"
+      "</p>" + LETTERS.replace("PICKED", "''") + '<button type="button" id="up">')],
+    # A list behind the dialog, and the same name under a caption in the dialog.
+    [("<main>", BEHIND_LIST), ("STEP3 = ''", "STEP3 = '<h4>Cover letter</h4><p>CV_2024.pdf</p>'")],
+])
+async def test_another_list_of_stored_files_is_not_settled_with_the_list_of_the_cv(
+    site, changes
+):
+    """Proven by a fourth review: each of these went out with a stored file as the letter."""
+    site.pages["www.linkedin.com"] = modal(QUIET, *changes)
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert "Submit application" not in site.pressed, request.reason
+    assert "CV_2024.pdf" in request.reason
+
+
+async def test_a_condition_behind_the_dialog_is_kept_when_a_later_step_takes_it_away(site):
+    """Proven by a fourth review: it stood there while the form was filled."""
+    site.pages["www.linkedin.com"] = modal(
+        QUIET,
+        ("<footer>", "<footer><p id='cond'>When you apply, your CV is shared with our partners."
+                     "</p>"),
+        ("function show(n) {", "function show(n) { if (n === 3) document.getElementById("
+                               "'cond')?.remove();"))
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert "Submit application" not in site.pressed
+    assert "shared with our partners" in request.reason.lower()
+
+
+async def test_the_notice_of_a_job_site_does_not_pass_on_another_site(site, monkeypatch):
+    """An employer's form that is reached from the job site is not the site's own form."""
+    known = runner.own_page
+    monkeypatch.setattr(runner, "own_page", lambda url: (
+        "" if urlsplit(url).path.endswith("/apply/") else known(url)))
+    site.pages["www.linkedin.com"] = modal()
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert "Submit application" not in site.pressed
+    assert "the site sends a document or profile it holds" in request.reason
+
+
+@pytest.mark.parametrize("stored, changes", [
+    # The upload leaves no entry, silently or with the file's name shown beside the list.
+    (CV, [("IGNORES = false", "IGNORES = true")]),
+    (CV, [("IGNORES = false", "IGNORES = 'says'")]),
+    # It is listed, and the old file of the same name stays the chosen one.
+    (CV, [("TAKES = true", "TAKES = false"), ("REDRAW = true", "REDRAW = false")]),
+    (CV, [("TAKES = true", "TAKES = false")]),
+    # The old file's name holds the name of the CV.
+    (f"2023_{CV}", [("IGNORES = false", "IGNORES = true")]),
+    (f"Old {CV}", [("IGNORES = false", "IGNORES = true")]),
+    # Proven by a review: the upload is taken, and the last step shows another stored file
+    # whose name ends with the name of the CV.
+    *((f"{word} {CV}", [("STEP3 = ''", f"STEP3 = '<h4>Cover letter</h4><p>{word} {CV}</p>'")])
+      for word in ("New", "CV", "Letter", "2023-03-16")),
+])
+async def test_a_stored_file_named_like_the_cv_is_not_taken_for_it(site, stored, changes):
+    site.pages["www.linkedin.com"] = modal(QUIET, ("CV_Old_Example.pdf", stored), *changes)
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert "Submit application" not in site.pressed, request.reason
+
+
+async def test_a_form_in_a_modal_dialog_needs_the_permission_for_the_profile(site):
+    site.pages["www.linkedin.com"] = modal(QUIET)
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=False, accept_terms=True)
+    assert "Submit application" not in site.pressed
+    assert "your LinkedIn profile goes with this application" in request.reason
+
+
 async def test_linkedin_with_something_more_is_held_with_the_permission_too(site):
     site.pages["www.linkedin.com"] = linkedin(FOLLOW, (
         "<p>The employer will also", "<p>Resume: old_cv_2019.pdf</p><p>The employer will also"))

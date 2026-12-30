@@ -5,6 +5,7 @@ https://github.com/browser-use/jev-ultrafast
 """
 
 import asyncio
+import weakref
 from pathlib import Path
 
 from playwright.async_api import Error as PlaywrightError
@@ -397,7 +398,39 @@ async def _settle(page, frame, action, old_url, old_frame_url):
         await frame.wait_for_load_state("domcontentloaded")
 
 
-async def act(page, snap: dict, action: dict, text: str | None = None) -> bool | None:
+# The tabs on which JobPilot filled or chose something that stood in no modal dialog. Such a
+# page is the form itself, whatever dialog it opens later: the send check reads all of it, also
+# after the page drew its fields again or went on to another document.
+_WORKED_OUTSIDE = weakref.WeakSet()
+_OUTSIDE = """([e, any]) => {
+    const field = 'input:not([type=button]):not([type=submit]):not([type=reset])' +
+        ':not([type=image]),textarea,select,[contenteditable],[role=checkbox],[role=switch],' +
+        '[role=radio],[role=textbox],[role=combobox],[role=listbox],label';
+    if (!e.isConnected || !any && !e.closest(field)) return false;
+    for (let p = e; p; p = p.parentNode || p.host)
+        if (p.nodeType === 1 && p.matches('dialog:modal')) return false;
+    return true;
+}"""
+
+
+async def note_work(page, element, answer: bool = False) -> None:
+    """Remember a tab on which a field outside every modal dialog is filled or chosen.
+
+    *answer*: the press of this element answers a question or uploads a file, whatever the
+    element is (a button "Yes", a button that opens the file chooser).
+    """
+    if await element.evaluate("(e, any) => (" + _OUTSIDE + ")([e, any])", answer):
+        _WORKED_OUTSIDE.add(page)
+
+
+def worked_outside(page) -> bool:
+    """Whether JobPilot filled or chose something on this tab outside a modal dialog."""
+    return page in _WORKED_OUTSIDE
+
+
+async def act(
+    page, snap: dict, action: dict, text: str | None = None, *, answer: bool = False,
+) -> bool | None:
     if action not in snap["actions"]:
         raise StalePage("Page changed since this decision. Observe again.")
     if action["kind"] != "wait":
@@ -417,6 +450,7 @@ async def act(page, snap: dict, action: dict, text: str | None = None) -> bool |
         element = await _element(snap, action)
         try:
             x, y = await _reach(page, snap, element, action)
+            await note_work(page, element, answer)
             before = await element.evaluate("""e => {
                 window.__jobpilotHarness.touched.add(e);
                 return {type:e.tagName==='INPUT' ? e.type : '',checked:e.checked};
@@ -468,6 +502,7 @@ async def attach(page, snap: dict, upload: dict, path: Path) -> None:
         valid = await element.evaluate("e => e.isConnected && e.type==='file' && !e.disabled")
         if not valid:
             raise StalePage("Upload is no longer available. Observe again.")
+        await note_work(page, element)
         await element.set_input_files(path, timeout=1000)
     finally:
         await element.dispose()

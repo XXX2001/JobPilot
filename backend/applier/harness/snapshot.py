@@ -13,6 +13,8 @@ from pathlib import Path
 
 from playwright.async_api import Error as PlaywrightError
 
+from backend.applier import site_policy
+
 SUBMIT_PATTERN = re.compile(
     r"submit|send|apply|envoyer|postuler|soumettre|finish|complete|terminer|bewerben|absenden|"
     r"einreichen|abschicken|postule|postulez|candidater|valider|déposer|transmettre|confirm|"
@@ -36,6 +38,11 @@ _LIMITS = {
     "max_select_options": MAX_SELECT_OPTIONS,
     "max_actions": MAX_ACTIONS,
 }
+def _limits(frame) -> dict:
+    """The limits for one frame, with whether it is read by its dialog."""
+    return {**_LIMITS, "byDialog": site_policy.by_dialog(frame)}
+
+
 _MARKER = f"limits => {{ const state=({_READ_STATE})(limits); return state?.marker ?? null; }}"
 
 
@@ -199,7 +206,8 @@ async def observe(page, values=()) -> dict:
     for attempt in range(10):
         frame_refs = list(page.frames)
         try:
-            main = await frame_refs[0].evaluate(_READ_STATE, _LIMITS) if frame_refs else None
+            main = await frame_refs[0].evaluate(
+                _READ_STATE, _limits(frame_refs[0])) if frame_refs else None
         except PlaywrightError:
             main = None
         if main is not None:
@@ -214,7 +222,7 @@ async def observe(page, values=()) -> dict:
     viewports = {}
     for index, frame in enumerate(frame_refs):
         try:
-            state = main if index == 0 else await frame.evaluate(_READ_STATE, _LIMITS)
+            state = main if index == 0 else await frame.evaluate(_READ_STATE, _limits(frame))
         except PlaywrightError:
             state = None
         frames.append(state)
@@ -322,7 +330,7 @@ async def fresh(page, snap: dict, action: dict | None = None) -> bool:
             )
             return current == [state["page_key"], state["guards"][str(node)]]
         for frame, state in zip(frames, snap["frames"]):
-            marker = await frame.evaluate(_MARKER, _LIMITS)
+            marker = await frame.evaluate(_MARKER, _limits(frame))
             if marker != (state["marker"] if state else None):
                 return False
         return True

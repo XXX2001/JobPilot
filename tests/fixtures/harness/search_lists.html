@@ -1,0 +1,141 @@
+<!doctype html>
+<!-- One middle step of a longer form whose lists are search boxes. All names are invented.
+     Each box is a text field with no role; its list opens elsewhere in the page, draws thirty
+     entries at a time and is not filtered by what is typed. "Next" checks the step. -->
+<html lang="en"><head><meta charset="utf-8"><title>Apply</title><style>
+body{font:16px sans-serif;margin:0} main{width:640px;margin:20px auto 120px}
+.field{margin:0 0 26px} .box{border:1px solid #777;padding:6px;display:block}
+label,.label{display:block} ul{margin:0;padding:0;list-style:none} input{font-size:16px}
+#popup{position:fixed;right:10px;top:60px;width:300px;height:300px;overflow:auto;
+ border:1px solid #333;background:#fff} #popup .row{position:absolute;left:0;right:0;height:32px}
+#kinds{position:absolute;background:#fff;border:1px solid #333}
+#gap{height:700px}</style></head><body>
+<ol id="bar"></ol>
+<main><h2>My Information</h2><div id="step">
+<div class="field"><label for="source">How Did You Hear About Us?*</label>
+ <div class="box" id="source-box"></div></div>
+<div class="field"><label for="first">First Name*</label>
+ <input id="first" type="text" aria-required="true"></div>
+<div class="field"><label for="family">Family Name*</label>
+ <input id="family" type="text" aria-required="true"></div>
+<div class="field"><label for="town">Town*</label>
+ <input id="town" type="text" aria-required="true"></div>
+<div class="field"><label for="code">Postal Code*</label>
+ <input id="code" type="text" aria-required="true"></div>
+<div id="gap"></div>
+<div class="field"><div class="label">Phone Device Type*</div>
+ <button id="device" type="button" aria-haspopup="listbox"
+  aria-label="Phone Device Type Select One Required">Select One</button></div>
+<div class="field"><label for="country">Country Phone Code*</label>
+ <div class="box" id="country-box"></div></div>
+<div class="field"><label for="phone">Phone Number*</label>
+ <input id="phone" type="text" aria-required="true"></div>
+</div><button id="next" type="button">Next</button></main>
+<script>
+const $ = id => document.getElementById(id), make = (tag, props = {}, text = '') => {
+  const e = document.createElement(tag); e.textContent = text;
+  for (const [k, v] of Object.entries(props)) e.setAttribute(k, v);
+  return e; };
+const setup = Object.assign({preset: 'France (+33)', source: ['Agency', 'Career Fair',
+  'Company Website', 'Employee Referral', 'Job Board'], nested: {}, roles: false, keeps: true, stale: false,
+  without: []}, window.setup);
+window.sent = 0; window.pressed = 0; window.submitted = 0;
+const NAMES = ['Austria (+43)', 'Belgium (+32)', 'Canada (+1)', 'Denmark (+45)', 'Finland (+358)',
+  'France (+33)', 'Germany (+49)', 'Greece (+30)', 'Italy (+39)', 'Spain (+34)',
+  'United States Minor Outlying Islands (+1)', 'United States of America (+1)'];
+const COUNTRIES = [...NAMES, ...Array.from({length: 228}, (_, i) =>
+  `Land ${String(i).padStart(3, '0')} (+${900 + i % 90})`)].filter(n =>
+  !setup.without.includes(n)).sort();
+function bar(at) {
+  $('bar').replaceChildren(...[1, 2, 3, 4, 5, 6].map(n => make('li', {},
+    `${n < at ? 'completed ' : n === at ? 'current ' : ''}step ${n} of 6`)));
+}
+bar(2);
+let shut = () => {};
+function searchBox(id, entries, chosen) {
+  const box = $(id + '-box'), state = {chosen};
+  const input = make('input', {id, type: 'text', enterkeyhint: 'search', autocomplete: 'off',
+    placeholder: 'Search', 'aria-required': 'true'});
+  box.append(input);
+  function draw() {
+    const tags = make('ul', {role: 'listbox', 'aria-label': 'items selected'});
+    for (const name of state.chosen ? [state.chosen] : [])
+      tags.append(make('div', {role: 'option',
+        'aria-label': `${name}, press delete to clear value.`}, name));
+    for (const old of [...box.children]) if (old !== input) old.remove();
+    input.before(state.chosen ? tags : make('span', {}, '0 items selected'));
+    input.value = '';
+  }
+  input.onmousedown = () => open(entries);
+  input.onkeydown = e => { window.keys = (window.keys || []).concat(e.key); };
+  function open(names) {
+    shut();
+    const popup = make('div', {id: 'popup', role: 'listbox', 'aria-label': 'Options Expanded'});
+    const tall = make('div', {style: `height:${names.length * 32}px;position:relative`});
+    popup.append(tall); document.body.append(popup);
+    const render = () => {
+      const first = Math.max(0, Math.floor(popup.scrollTop / 32) - 10);
+      tall.replaceChildren(...names.slice(first, first + 30).map((name, i) => {
+        const row = make('div', {class: 'row', style: `top:${(first + i) * 32}px`});
+        const mark = make('span', {'aria-hidden': 'true'}); mark.style.cssText =
+          'display:inline-block;width:12px;height:12px;border:1px solid;border-radius:50%';
+        row.append(mark, make('div', {style: 'display:inline-block',
+          ...(setup.roles ? {role: 'option'} : {})}, name));
+        row.onclick = () => {
+          if (setup.nested[name]) return open(setup.nested[name]);
+          shut();
+          if (setup.keeps) { state.chosen = name; draw(); }
+        };
+        return row; }));
+    };
+    popup.onscroll = render; render();
+    shut = () => { popup.remove(); shut = () => {}; };
+  }
+  draw();
+  return state;
+}
+const source = searchBox('source', setup.source, ''), country = searchBox(
+  'country', COUNTRIES, setup.preset);
+document.addEventListener('mousedown', e => {
+  if (!e.target.closest('#popup,.box')) shut();
+  if (!e.target.closest('#kinds,#device')) $('kinds')?.remove(); });
+$('device').onclick = () => {
+  if ($('kinds')) return $('kinds').remove();
+  const list = make('ul', {id: 'kinds', role: 'listbox'});
+  for (const kind of ['Landline', 'Mobile']) {
+    const row = make('li', {role: 'option'}, kind);
+    row.onclick = () => { $('device').textContent = kind; list.remove();
+      $('device').setAttribute('aria-label', `Phone Device Type ${kind} Required`); };
+    list.append(row);
+  }
+  $('device').after(list);
+};
+function wrong(e, bad, name, text = `The field ${name} is required and must have a value.`) {
+  document.getElementById(e.id + '-error')?.remove();
+  e.removeAttribute('aria-invalid'); e.removeAttribute('aria-describedby');
+  if (!bad) return false;
+  e.closest('.field').append(make('div', {id: e.id + '-error'}, 'Error: ' + text));
+  e.setAttribute('aria-invalid', 'true'); e.setAttribute('aria-describedby', e.id + '-error');
+  return true;
+}
+// As pages do that check a field again once it is edited.
+$('step').addEventListener('input', e => {
+  if (!setup.stale && e.target.value) wrong(e.target, false); });
+$('next').onclick = () => {
+  window.pressed++;
+  window.at = {source: source.chosen, country: country.chosen, phone: $('phone').value,
+    device: $('device').textContent};
+  const found = [
+    wrong($('source'), !source.chosen, 'How Did You Hear About Us?'),
+    wrong($('device'), $('device').textContent === 'Select One', 'Phone Device Type'),
+    wrong($('country'), !country.chosen, 'Country Phone Code'),
+    wrong($('phone'), !$('phone').value, 'Phone Number'),
+    ...['first', 'family', 'town'].map(id => wrong($(id), !$(id).value, id)),
+    wrong($('code'), !/^\d{5}$/.test($('code').value), 'Postal Code',
+      'Enter the postal code as five digits.')];
+  if (found.some(Boolean) || setup.stuck) return;
+  shut(); window.submitted++; bar(3); $('next').remove();
+  document.querySelector('h2').textContent = 'My Experience';
+  $('step').innerHTML = '<label>Motto <input id="motto"></label>';
+};
+</script></body></html>

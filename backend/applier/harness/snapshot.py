@@ -38,9 +38,9 @@ _LIMITS = {
     "max_select_options": MAX_SELECT_OPTIONS,
     "max_actions": MAX_ACTIONS,
 }
-def _limits(frame) -> dict:
+def _limits(frame, lists=None) -> dict:
     """The limits for one frame, with whether it is read by its dialog."""
-    return {**_LIMITS, "byDialog": site_policy.by_dialog(frame)}
+    return {**_LIMITS, "byDialog": site_policy.by_dialog(frame), "lists": lists}
 
 
 _MARKER = f"limits => {{ const state=({_READ_STATE})(limits); return state?.marker ?? null; }}"
@@ -192,22 +192,25 @@ async def _uncovered(frame_refs, viewports, candidates):
     return allowed
 
 
-async def observe(page, values=()) -> dict:
+async def observe(page, values=(), lists=None) -> dict:
     """Merge frames in page.frames order; None marks an unavailable frame.
 
     ``_frame_refs`` retains the actual frames so a replacement cannot inherit an
     old index. Each entry in ``frames`` holds that frame's page key and guards.
+    ``lists``: whether search boxes of a list are told apart; None keeps the last reading.
     ``values`` are stored facts: an option equal to one is offered beyond the 60 first.
     ``box`` and ``private_boxes`` (password and code inputs) are in CSS pixels of a
     viewport screenshot. ``covered`` lists on-screen fields that
     something hides or that did not react to a click; they are not in ``actions``.
     ``omitted`` lists the fields left out because the page has too many controls.
+    ``beyond`` lists the fields that the page requires or refuses and that cannot be operated
+    where they stand now: most stand outside the visible part.
     """
     for attempt in range(10):
         frame_refs = list(page.frames)
         try:
             main = await frame_refs[0].evaluate(
-                _READ_STATE, _limits(frame_refs[0])) if frame_refs else None
+                _READ_STATE, _limits(frame_refs[0], lists)) if frame_refs else None
         except PlaywrightError:
             main = None
         if main is not None:
@@ -217,12 +220,13 @@ async def observe(page, values=()) -> dict:
         await asyncio.sleep(0.02)
 
     frames, actions, uploads, controls = [], [], [], {}
-    covered, private_boxes, candidates, omitted = [], [], [], []
+    covered, private_boxes, candidates, omitted, beyond = [], [], [], [], []
     values = tuple(values)
     viewports = {}
     for index, frame in enumerate(frame_refs):
         try:
-            state = main if index == 0 else await frame.evaluate(_READ_STATE, _limits(frame))
+            state = main if index == 0 else await frame.evaluate(
+                _READ_STATE, _limits(frame, lists))
         except PlaywrightError:
             state = None
         frames.append(state)
@@ -238,6 +242,8 @@ async def observe(page, values=()) -> dict:
         viewports[frame] = viewport
         covered.extend({**item, "frame": index} for item in state["covered"])
         omitted.extend({**item, "frame": index} for item in state["omitted"])
+        if viewport is not None:  # A frame that nobody sees asks nothing.
+            beyond.extend({**item, "frame": index} for item in state["beyond"])
         for rect in state["private"]:
             box = _box(viewport, rect)
             if box:
@@ -254,6 +260,8 @@ async def observe(page, values=()) -> dict:
                 continue
             point = item["point"]
             if not _in_viewport(viewport, point["x"], point["y"]):
+                if viewport is not None and item["required"] and not state["narrowed"]:
+                    beyond.append({**item, "frame": index})
                 continue
             candidates.append((item, index))
         for item in state["uploads"]:
@@ -300,6 +308,7 @@ async def observe(page, values=()) -> dict:
         "uploads": uploads,
         "covered": covered,
         "omitted": omitted,
+        "beyond": beyond,
         "private_boxes": private_boxes,
         "fingerprint": hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest(),
         "frames": frames,

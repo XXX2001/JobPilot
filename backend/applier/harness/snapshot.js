@@ -201,6 +201,7 @@
   const role = e => {
     const explicit=e.getAttribute('role');
     if (roles.includes(explicit)) return explicit;
+    if (cache.entries.has(e)) return 'option';
     if (e.tagName==='BUTTON' || e.tagName==='SUMMARY') return 'button';
     if (e.tagName==='A') return 'link';
     if (e.tagName==='SELECT') return 'combobox';
@@ -214,6 +215,77 @@
     }
     return null;
   };
+  // A search box of a list: what is typed there is no answer. The page shows the entries that
+  // are chosen in a list of its own beside the box ("items selected"), or their number.
+  const chosenWords=/(?<!\p{L})(?:selected|sélectionn\p{L}*|ausgewählt\p{L}*)(?!\p{L})/iu;
+  const chosenCount=new RegExp('^(\\d+) (?:items?|options?|entr(?:y|ies)|values?|éléments?|valeurs?|'+
+    'elemente?|optionen|einträge?|werte?) (?:selected|sélectionnée?s?|ausgewählt)$','iu');
+  const listName = l => l.getAttribute('aria-label') || references(l,'aria-labelledby')
+    .map(n=>n.textContent).join(' ');
+  const otherField='input:not([type=hidden]),textarea,select,[role=combobox],[aria-haspopup=listbox]';
+  // Without a form model, and on account pages, there are no such boxes either.
+  cache.lists=limits.lists ?? cache.lists ?? true;
+  const picker = e => {
+    // The own form of a job site that was read live (`by_dialog`) keeps its own reading.
+    if (limits.byDialog || !cache.lists || e?.tagName!=='INPUT' || !['text','search'].includes(e.type) ||
+        e.getAttribute('role')==='combobox' || !(e.type==='search' || e.enterKeyHint==='search' ||
+        /^\s*(?:search|recherch|such)/i.test(e.placeholder))) return null;
+    let box=null;
+    for (let p=parent(e), up=0; p && up<8 && !p.matches('form,body,html,dialog,[role="dialog"]');
+        p=parent(p), up++) {
+      if (query(p,otherField).some(f=>f!==e)) break;
+      box=p;
+    }
+    if (!box) return null;
+    const lists=query(box,'[role="listbox"]').filter(l=>chosenWords.test(listName(l)));
+    const said=query(box,'*').filter(n=>!n.children.length).map(n=>clean(n.textContent))
+      .find(text=>chosenCount.test(text));
+    if (!lists.length && !said) return null;
+    const chosen=lists.flatMap(l=>query(l,'[role="option"]')).map(o=>clean(o.innerText||'') ||
+      clean(o.getAttribute('aria-label')||'').replace(/,\s*(?:press|appuyez|drücken)\b.*$/i,''));
+    // A number without the entries: something is chosen, and nobody can tell what.
+    if (!chosen.length && said && Number(said.match(/^\d+/)[0])>0) chosen.push(said);
+    return {chosen,box};
+  };
+  cache.picker=picker;
+  cache.nameOf=e=>clean(name(e)) || clean(context(e).text);
+  // The list that such a box opens may stand anywhere in the page, and its entries may have
+  // no role. It is the one list that is shown since the box got the focus, or the one that
+  // the box names. A list that stood there before, or that another control names, is not it.
+  cache.entries ||= new WeakMap();
+  cache.standing ||= new Map();
+  const shownLists = () => {
+    const lists=query(document,'[role="listbox"]').filter(l=>shown(l) &&
+      !chosenWords.test(listName(l)));
+    return lists.filter(l=>!lists.some(o=>o!==l && o.contains(l)));
+  };
+  cache.openList = (owner=cache.lastPicker) => {
+    if (!owner?.isConnected || !picker(owner)) return null;
+    const lists=shownLists(), named=['aria-controls','aria-owns'].flatMap(a=>references(owner,a));
+    const own=lists.filter(l=>named.some(n=>n===l || n.contains(l)));
+    if (own.length) return own.length===1 ? own[0] : null;
+    const free=lists.filter(l=>cache.standing.get(l)!==l.textContent &&
+      !query(document,'[aria-controls],[aria-owns]').some(c=>c!==owner &&
+        ['aria-controls','aria-owns'].some(a=>references(c,a).some(n=>n===l || n.contains(l)))));
+    return free.length===1 ? free[0] : null;
+  };
+  cache.rows = list => {
+    const named=query(list,'[role="option"]').filter(shown);
+    if (named.length) return named;
+    const texts=query(list,'*').filter(e=>!e.matches('script,style') && shown(e) &&
+      [...e.childNodes].some(n=>n.nodeType===3 && clean(n.data)));
+    return texts.filter(e=>!texts.some(o=>o!==e && o.contains(e)));
+  };
+  if (!cache.focusWatched) {
+    cache.focusWatched=true;
+    document.addEventListener('focusin',event=>{
+      const e=event.composedPath()[0];
+      if (e?.nodeType!==1) return;
+      if (cache.picker(e)) cache.lastPicker=e;
+      else if (e.matches('input,textarea,select,button,a[href],[role=combobox]') &&
+        !e.closest('[role="listbox"]')) cache.lastPicker=null;
+    },true);
+  }
   const submitPattern=new RegExp(limits.submit_pattern,'i');
   // Only inline handlers can be read; addEventListener leaves no trace.
   const sends = handlers => handlers
@@ -245,6 +317,14 @@
     ['combobox','textbox','searchbox','spinbutton'].includes(role(e)) ||
     !!closest(e,'form,dialog,[role="dialog"]');
   const files = e => [...(e.files||[])].map(f=>[f.name,f.size,f.lastModified]);
+  // An entry of a list can be a button of the form, or hold or stand in one: it sends.
+  cache.entrySubmits=e=>[e,...query(e,'*')].some(submits) || !!submits(closest(e,'button,a')||e);
+  // A field that is parked beside the page (left:-5000px) is out of reach for a person too.
+  const reachable = e => {
+    let {right,bottom}=anchor(e).getBoundingClientRect();
+    for (let p=parent(anchor(e)); p; p=parent(p)) { right+=p.scrollLeft; bottom+=p.scrollTop; }
+    return right>0 && bottom>0;
+  };
   cache.pageKey=()=>[performance.timeOrigin,location.href,scrollX,scrollY,innerWidth,innerHeight,
     query(document,'input,textarea,select').filter(e=>safe(e)||e.type==='file')
       .map(e=>[identity(e),e.value,e.checked,e.selectedIndex,e.disabled,e.readOnly,files(e)]),
@@ -259,7 +339,7 @@
       e.getAttribute('href'),scope?.innerText?.slice(0,6000)||'',submits(e),files(e),
       e.tagName==='SELECT' ? [...e.options].map(o=>[o.value,o.label,o.disabled,
         !!o.closest('optgroup[disabled]')]) : null, e.innerText||'',
-      field(e)||yesNo(e) ? context(e).text : ''];
+      field(e)||yesNo(e) ? context(e).text : '', picker(e)?.chosen ?? null];
   };
   cache.visible=visible;
   cache.usable=usable;
@@ -463,6 +543,8 @@
     return {text:header ? name(header) : '',sources:header ? [header] : []};
   };
   const context = e => {
+    const owner=cache.entries.get(e);
+    if (owner?.isConnected) return {text:name(owner) || context(owner).text,sources:[],skipped:[]};
     const skipped=[], isChoice=choice(e)||e.hasAttribute('aria-pressed')||yesNo(e);
     if (['option','menuitem','menuitemradio'].includes(role(e))) {
       const list=closest(e,role(e)==='option' ? '[role="listbox"]' : '[role="menu"]');
@@ -756,7 +838,7 @@
   const placeholder=new RegExp('^(?:(?:please )?(?:select|choose)|(?:veuillez )?(?:s[ée]lectionne|choisi)|'+
     '(?:bitte )?(?:aus)?w[äa]hlen)|^[-–—]+$|(?:\\.\\.\\.|…)$','i');
   const prefilled = e => field(e) && !radioSet(e).some(c=>cache.touched.has(c)) &&
-    (e.tagName==='SELECT' ? !!e.value && (e.selectedIndex>0 ||
+    (picker(e) ? picker(e).chosen.length>0 : e.tagName==='SELECT' ? !!e.value && (e.selectedIndex>0 ||
       e.options[0].defaultSelected && !placeholder.test(clean(e.options[0].label))) :
       choice(e) ? (e.checked===true || e.getAttribute('aria-checked')==='true') :
       e.hasAttribute('aria-pressed') ? e.getAttribute('aria-pressed')==='true' :
@@ -769,14 +851,23 @@
   // `covered` holds on-screen fields JobPilot cannot operate: hidden by something, or a choice
   // that did not react to a click. `observed` also holds covered controls: a moving cover alone does not make a decision stale,
   // because act() tests the point again just before input.
-  const observed=[], uploads=[], covered=[], more_options={}, privateRects=[];
+  const pickers=query(document,'input').map(picker).filter(Boolean);
+  if (!cache.lastPicker) cache.standing=new Map(shownLists().map(l=>[l,l.textContent]));
+  const openList=cache.openList(), rows=openList ? cache.rows(openList) : [];
+  for (const row of rows) cache.entries.set(row,cache.lastPicker);
+  // The entries that a box shows as chosen are its value; a press on one takes it out.
+  const chosenEntry = e => role(e)==='option' && pickers.some(p=>p.box.contains(e)) &&
+    chosenWords.test(listName(closest(e,'[role="listbox"]')||e));
+  // `beyond` holds the fields that the page requires or refuses and that cannot be operated
+  // where they stand now, most of them outside the visible part.
+  const observed=[], beyond=[], uploads=[], covered=[], more_options={}, privateRects=[];
   for (const e of query(document,'input')) {
     if (!secret(e) || !visible(e) || !nonempty(e.getBoundingClientRect())) continue;
     const r=intersect(e.getBoundingClientRect(),ancestorClip(e));
     if (r.right>r.left && r.bottom>r.top)
       privateRects.push({x:r.left,y:r.top,w:r.right-r.left,h:r.bottom-r.top});
   }
-  for (const e of query(document,selector)) {
+  for (const e of [...query(document,selector),...rows.filter(r=>!r.matches(selector))]) {
     if (e.type==='file') {
       uploads.push({node:identity(e),label:clip(name(e)||e.parentElement?.innerText||e.name||e.id||'File'),
         name:e.name||'',input_id:e.id||'',accept:e.accept||'',filled:!!e.files?.length,
@@ -784,7 +875,13 @@
       continue;
     }
     if (!safe(e) || !usable(e) || e.matches(':disabled') || closest(e,'[aria-disabled="true"]')) continue;
+    if (chosenEntry(e)) continue;
     const target=anchor(e), r=target.getBoundingClientRect(), rname=role(e);
+    // The reader lists no date or time field, so nobody was offered this one.
+    if (!rname && !limits.byDialog && cache.lists && !e.value && !e.readOnly && cache.required(e) &&
+        ['date','month','week','time','datetime-local'].includes(e.type))
+      beyond.push({node:identity(e),role:'unlisted',kind:'unlisted',label:clip(cache.nameOf(e)),
+        full_label:cache.nameOf(e),required:true,value:''});
     if (!rname || !nonempty(r)) continue;
     if (rname==='gridcell' && e.querySelector('button,[role="button"]')) continue;
     const point=cache.refused.has(e) ? null : cache.clickPoint(e);
@@ -792,15 +889,21 @@
     const label=full_label || (choice(e) ? columnName(e) : '') || rname;
     const isChoice=choice(e) || yesNo(e);
     const ctx=field(e) || yesNo(e) || rname.startsWith('menuitem') ? context(e) : {text:'',sources:[],skipped:[]};
-    const needed=required(e,ctx,label), c=ancestorClip(target);
+    const needed=required(e,ctx,label), c=ancestorClip(target), pick=picker(e);
+    const away=!point && !limits.byDialog && cache.lists && field(e) && reachable(e) && rname!=='option' && (needed || invalid(e));
+    let out=false;
     if (!point) {
       const {x,y}=centre(r);
-      if (!inside(windowClip(),x,y) || !inside(c,x,y)) continue;
-      if (field(e)) covered.push({node:identity(e),label:clip(label),required:needed});
+      out=!inside(windowClip(),x,y) || !inside(c,x,y);
+      if (out && !away) continue;
+      if (!out && field(e)) covered.push({node:identity(e),label:clip(label),required:needed});
     }
-    const base={node:identity(e),role:rname,label:clip(label),full_label,submits:submits(e),
+    const base={node:identity(e),role:rname,label:clip(label),full_label,
+      submits:cache.entries.has(e) ? cache.entrySubmits(e) : submits(e),
       submit_type:submitType(e),
       ...(rname==='button' && formBox(e) ? {form_box:true} : {}),
+      ...(pick ? {picker:true,typed:String(e.value)} : {}),
+      ...(cache.entries.get(e)?.isConnected ? {owner:identity(cache.entries.get(e))} : {}),
       rect:rectOf(target),point,clip:c,required:needed,invalid:invalid(e),prefilled:prefilled(e),
       ...(ctx.text ? {question:clip(ctx.text),full_question:clean(ctx.text)} : {}),
       ...(e.tagName==='TEXTAREA' || e.isContentEditable ? {multiline:true} : {}),
@@ -830,6 +933,13 @@
     if (['checkbox','radio'].includes(e.type)) base.checked=String(e.checked);
     if (e.hasAttribute('aria-haspopup') && !['false',''].includes(e.getAttribute('aria-haspopup')))
       base.expanded ??= 'false';
+    if (away) {
+      const list=e.tagName==='SELECT', typed=['INPUT','TEXTAREA'].includes(e.tagName);
+      beyond.push({...base,kind:list ? 'select' : typed && !choice(e) ? 'fill' : 'click',
+        value:pick ? pick.chosen.join(', ') : list ? [...e.selectedOptions].map(o=>o.label)
+          .join(', ') : typed ? (secret(e) ? '•' : e.value) : visibleText(e)});
+    }
+    if (out) continue;
     if (e.tagName==='SELECT') {
       delete base.selected;
       base.options_total=e.options.length;
@@ -850,7 +960,7 @@
           (rname==='combobox' && ['INPUT','TEXTAREA'].includes(e.tagName)));
       const dropdown=!['INPUT','TEXTAREA','SELECT'].includes(e.tagName) &&
         (rname==='combobox' || e.getAttribute('aria-haspopup')==='listbox');
-      const value=secret(e) ? '' : dropdown ? visibleText(e) : 'value' in e ? String(e.value) :
+      const value=secret(e) ? '' : pick ? pick.chosen.join(', ') : dropdown ? visibleText(e) : 'value' in e ? String(e.value) :
         e.isContentEditable ? visibleText(e) : '';
       // Guards need the entire accessible name, including an actually empty name.
       // These unclipped guard fields stay local: decide.build_request uses a whitelist.
@@ -928,7 +1038,21 @@
     if (scrollY>0) actions.push({id:'scroll_up',kind:'scroll',label:'Scroll up',delta:-560,rank:1});
   }
   actions.push({id:'wait',kind:'wait',label:'Wait for the page to update'});
-  return {url:location.href,title:document.title,w:innerWidth,h:innerHeight,text,
+  // The fields that the page says are wrong, wherever they stand, with its own words for it.
+  cache.refusedFields=()=>{
+    const found=new Map();
+    for (const n of query(document,'[aria-invalid="true"]')) {
+      const e=field(n) ? n : query(n,selector).find(field);
+      if (!e || !safe(e) || !usable(e) || cache.apart(e) || found.has(e)) continue;
+      const error=['aria-errormessage','aria-describedby'].flatMap(a=>[...references(n,a),
+        ...references(e,a)]).filter(rendered).map(r=>clean(r.textContent)).filter(Boolean);
+      found.set(e,{node:identity(e),name:clean(name(e)) && !choice(e) ? clean(name(e)) :
+        clean(context(e).text) || clean(name(e)) || role(e),
+        error:[...new Set(error)].join(' ').slice(0,160)});
+    }
+    return [...found.values()];
+  };
+  return {url:location.href,title:document.title,w:innerWidth,h:innerHeight,text,beyond,
     scroll:{y:scrollY,height,nested:page_key[7]},actions,uploads,covered,more_options,
     private:privateRects,marker,page_key,guards,omitted,submitted:cache.submitted,
     narrowed:!!limits.byDialog && modals.length===1};

@@ -2010,9 +2010,14 @@ READ_PAGE = r"""({whole, behind: allBehind, notice}) => {
         roots.forEach(walk);
         const all = pieces.slice(0, 40).map(
             ([text]) => text.replace(/\s+/g, ' ').trim().slice(0, 200));
-        const start = pieces.findIndex(([text]) =>
+        let start = pieces.findIndex(([text]) =>
             plain(text).length >= 20 && notice.includes(plain(text)));
         if (start < 0) return [null, all];
+        // Its first words may stand in a short piece of their own, before a link: "Your".
+        let first = start, head = plain(pieces[start][0]);
+        while (first > 0 && notice.includes(plain(pieces[first - 1][0]) + head))
+            head = plain(pieces[--first][0]) + head;
+        start = first;
         let end = start, run = '';
         while (end < pieces.length && notice.includes(run + plain(pieces[end][0])))
             run += plain(pieces[end++][0]);

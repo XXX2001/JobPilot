@@ -611,6 +611,8 @@ class HarnessResult:
     interrupted: list[str] = field(default_factory=list)
     # The steps in a row that changed nothing when the run was stopped for that; 0 otherwise.
     no_progress: int = 0
+    # The verifier's judgement of the whole page at the latest step: "none" or a reason to hold.
+    concern: str = "none"
 
 
 def markers(snap) -> str:
@@ -1532,6 +1534,8 @@ class _Run:
     accept_terms: bool = False
     #: The Full level ticks a box that only declares having read a notice or the terms.
     declare_notices: bool = False
+    #: The Full level verifies each form and holds any whose send step raised a concern.
+    verify_forms: bool = False
     company: str = ""
     job_countries: frozenset[str] = frozenset()
     handoff_s: float | None = None
@@ -2562,6 +2566,9 @@ class _Run:
             raise HarnessBlocked(str(exc)) from exc
         _append_once(self.models, step.model)
         self.result.model = ", ".join(self.models)
+        # The verifier judges the whole page at every step; the send gate reads the latest
+        # value. Off, it stays "none" and nothing the verifier could add can ever hold a form.
+        self.result.concern = step.concern if self.verify_forms else "none"
         action, operation = step.action, step.operation
         fact = self.fact(step)
         choosing = operation == "SELECT" or operation == "CLICK" and action and _answers(action)
@@ -4984,6 +4991,7 @@ async def run_harness(
     unattended: bool = False,
     accept_terms: bool = False,
     declare_notices: bool = False,
+    verify_forms: bool = False,
     company: str = "",
     job_countries: frozenset[str] = frozenset(),
     handoff_s: float | None = None,
@@ -5022,6 +5030,7 @@ async def run_harness(
         unattended=unattended,
         accept_terms=accept_terms,
         declare_notices=declare_notices,
+        verify_forms=verify_forms,
         company=company,
         job_countries=job_countries,
         handoff_s=handoff_s,

@@ -199,6 +199,10 @@ class AutopilotSetting(Base):
     declare_notices: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )
+    # The Full level verifies each form and holds any whose send step raised a concern.
+    verify_forms: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Local time, "HH:MM".
     active_from: Mapped[str] = mapped_column(

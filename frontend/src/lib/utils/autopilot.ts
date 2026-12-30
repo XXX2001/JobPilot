@@ -5,13 +5,14 @@ export const OPTIONS: [AutopilotOption, string][] = [
 	['auto_pick', 'Pick jobs from "Apply first" by itself'],
 	['send_written', 'Send texts the form model wrote'],
 	['site_profile', 'Send on LinkedIn, Indeed and Welcome to the Jungle, with my profile there'],
-	['declare_notices', 'Tick required "I have read and accept" boxes']
+	['declare_notices', 'Tick required "I have read and accept" boxes'],
+	['verify_forms', 'Verify each form before sending and hold anything that is not a normal application']
 ];
 
 export const LEVELS: [Exclude<AutopilotLevel, 'custom'>, string, string][] = [
 	['off', 'Off', 'You send every form yourself.'],
 	['careful', 'Careful', 'Sends by itself. Holds any form that needs consent or terms, a written text, your profile on the site, or an answer you have not stored.'],
-	['full', 'Full', 'Turns on every option: picks jobs, accepts required terms, ticks required "I have read and accept" boxes, and sends written texts and your site profile.']
+	['full', 'Full', 'Turns on every option: picks jobs, accepts required terms, ticks required "I have read and accept" boxes, sends written texts and your site profile, and verifies each form before sending.']
 ];
 
 export type AutopilotForm = Omit<AutopilotInput, 'confirm'>;
@@ -24,6 +25,7 @@ export const formOf = (status: AutopilotStatus): AutopilotForm => ({
 	send_written: status.send_written,
 	site_profile: status.site_profile,
 	declare_notices: status.declare_notices,
+	verify_forms: status.verify_forms,
 	active_from: status.active_from,
 	active_until: status.active_until
 });

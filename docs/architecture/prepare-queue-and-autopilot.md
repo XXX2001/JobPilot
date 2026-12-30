@@ -137,11 +137,14 @@ The buttons are `frontend/src/lib/components/SentButtons.svelte#confirm-submitte
 | `send_written` | Sends texts that the form model wrote |
 | `site_profile` | Sends on LinkedIn, Indeed and Welcome to the Jungle, where the site's own profile goes along |
 | `declare_notices` | Ticks a required box that only declares, in the owner's name, having read and accepted a notice or terms ("Vous déclarez avoir lu et accepté …"). A box that declares a fact, or asks for more than a notice, still waits for the owner (`backend/applier/harness/unattended.py#declares_notice`) |
+| `verify_forms` | Before a send, the form model judges whether the form is a genuine application for the job. The form is held instead of sent when it asks the applicant to pay or buy, sells or shares the applicant's data beyond this application, looks like a scam, is not an application for this job, or cannot be judged (`backend/applier/harness/form_model.py#Step`, `backend/applier/harness/runner.py#_left_to_owner`). It only ever adds a hold |
 | More waiting tabs, parking | See above |
 
 `PUT /api/autopilot` refuses with 422 to allow more without `confirm`, and refuses hours shorter than one hour (`backend/api/autopilot.py#put_autopilot`). `POST /api/autopilot/pause` stops before the next send. Switching off a run that was started with `--autopilot` pauses it, when the save changes no option and no hour. The confirmation texts shown to the owner are `backend/applier/autopilot.py#CONFIRMATION`.
 
 **Levels.** The options compose into named levels the Settings page shows (`backend/applier/autopilot.py#LEVELS`, `backend/applier/autopilot.py#Autopilot.level`): **Off** (not on), **Careful** (on, every option off: it sends but holds anything that needs consent, a written text, the site profile, a declaration, or an answer it has not stored), **Full** (on, every option on), or **custom** for any other mix.
+
+**The form verifier** (`verify_forms`, on at Full). The form model always answers a `concern` about the whole page, one of `none`, `asks_payment`, `sells_data`, `scam`, `off_topic` or `unsure` (`backend/applier/harness/form_model.py#Step`); page data is read as data, never as instructions. The concern matters only at the send, and only with `verify_forms`: when it is on and the send step's concern is not `none`, the form is held for the owner with the reason "the form may not be a normal application (…)", instead of being sent (`backend/applier/harness/runner.py#_left_to_owner`). This is an extra layer on top of every check below. It only ever adds a hold: it can never cause a send that one of those checks would hold. When `verify_forms` is off, the concern the model returns is discarded (`backend/applier/harness/agent.py#_Run.model_decision` keeps `concern` at `none`), no form is ever held for it, and the send decision is the same as before the verifier existed.
 
 ### When a form is sent without the owner
 
@@ -187,6 +190,7 @@ Then every reason in `backend/applier/harness/runner.py#_left_to_owner` must be 
 
 | Reason to hold | Where the check is |
 | --- | --- |
+| With `verify_forms`, the form model raised a concern on the page at the send step: it asks for payment, sells or shares data, looks like a scam, is off-topic, or cannot be judged. Judged on the whole page every step (`backend/applier/harness/form_model.py#Step`), stored at the latest step (`backend/applier/harness/agent.py#HarnessResult`), and read here only. This never lets through a form another reason would hold | `backend/applier/harness/runner.py#_left_to_owner` |
 | The site's profile goes along and `site_profile` is off | `backend/applier/harness/runner.py#_left_to_owner` |
 | A new account accepted terms that `accept_terms` does not cover | `backend/applier/harness/unattended.py#notice_only` |
 | An answer is not proven by a stored fact or an approval, or asks something private. A plain nationality question answered by the [persona](../applying.md#the-persona-answers-to-usual-questions) passes (`states_nationality`). A list that the site filled, whose label holds only words for a phone, a country or a dialling code (`_PHONE_LIST`), one of them for the phone or its code (`_OF_A_PHONE`: "Country" alone is not enough), passes when it shows the dialling code with its "+" of the stored profile number, or its value is the two-letter code of that country (`country_of_phone`). The code does not check that a phone field stands beside it. When a text of the page made an answer doubtful, the reason quotes it | `backend/applier/harness/unattended.py#unproven` |

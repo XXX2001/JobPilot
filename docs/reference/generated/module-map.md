@@ -82,7 +82,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/decide.py` | 305 | System One requests and validated, code-owned browser decisions. |
 | `backend/applier/harness/execute.py` | 509 | Execute only observed DOM targets through async Playwright. |
 | `backend/applier/harness/form_config.py` | 117 | Load the owner's confirmed form model selection for each use. |
-| `backend/applier/harness/form_model.py` | 981 | Keep form choices within observed controls and owner-supplied facts. |
+| `backend/applier/harness/form_model.py` | 984 | Keep form choices within observed controls and owner-supplied facts. |
 | `backend/applier/harness/mailbox.py` | 685 | Read verification mail through the existing Chrome session, without clicking mail. |
 | `backend/applier/harness/marks.py` | 110 | Add shared control numbers without hiding the controls themselves. |
 | `backend/applier/harness/pace.py` | 121 | A person's pace for typing, the mouse, scrolling and reading. |
@@ -94,7 +94,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/site_entry.py` | 123 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
 | `backend/applier/harness/snapshot.py` | 347 | Frame-aware DOM snapshots and semantic freshness checks. |
 | `backend/applier/harness/trace.py` | 92 | One line for each step of a form, so that a run can be read afterwards. |
-| `backend/applier/harness/unattended.py` | 3040 | What autopilot may accept, leave out and send without the owner. |
+| `backend/applier/harness/unattended.py` | 3074 | What autopilot may accept, leave out and send without the owner. |
 | `backend/applier/harness/writing.py` | 152 | The prompt for a text that JobPilot writes into a form: a letter or an open answer. |
 
 ## backend/applier/recaptcha_inpage

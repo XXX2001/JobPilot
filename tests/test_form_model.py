@@ -953,7 +953,7 @@ def _choice(question, option, role="combobox"):
     "How did you hear about us?",
     "Where did you find this job?",
     "Wie haben Sie von uns erfahren?",
-    "Wie sind Sie auf uns aufmerksam geworden?",
+    "Comment avez-vous entendu parler pour la première fois du réseau Example ?*",
 ])
 def test_the_places_where_a_job_was_found_are_no_declarations(question, role):
     """Live 2026-12-30: "Newsletter" among the places left the whole question to the owner."""
@@ -968,6 +968,19 @@ def test_the_places_where_a_job_was_found_are_no_declarations(question, role):
     ("How did you hear about us? I agree to receive offers", "LinkedIn"),
     ("Where did you find this job, and do you consent to our privacy policy?", "Yes"),
     ("Comment souhaitez-vous être informé ?", "Newsletter"),
+    # Proven by a review: a second question, and an entry that says more than a place.
+    ("Where did you find this job, and what would you like from us?", "The newsletter"),
+    ("Where did you find this job? What do you want?", "Newsletter"),
+    ("Where did you find this job?", "A friend, and I agree that you contact him"),
 ])
 def test_other_lists_with_a_declaration_stay_with_the_owner(question, option, role):
     assert _choice(question, option, role) == "consent"
+
+
+def test_a_sensitive_entry_or_question_beside_it_stays_with_the_owner():
+    from backend.applier.harness.form_model import _owner_control
+    asked = "Where did you find this job?"
+    assert _choice(asked, "Disability employment service") == "sensitive"
+    assert _owner_control(dict(
+        kind="click", role="radio", label="Yes", full_label="Yes", question=asked, group_size=2,
+        nearby="Do you have a disability?")) == "sensitive"

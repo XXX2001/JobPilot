@@ -1971,3 +1971,41 @@ async def test_what_a_failed_read_says_does_not_excuse_it(site, thrown):
     request, _ = await site.run(ELSEWHERE, scripted(*ACROSS), **BOTH)
     assert "Submit application" not in site.pressed
     assert "could not be read" in request.reason.lower()
+
+
+_YES_NO_BOXES = ("<label><input type=radio name=d value=1>Yes</label>"
+                 "<label><input type=radio name=d value=2>No</label>")
+
+
+@pytest.mark.parametrize("inside, clicks", [
+    # A second question under the first one, and lists whose untouched entries say something.
+    ("<fieldset><legend>Where did you find this job?</legend><p>Do you have a disability?</p>"
+     + _YES_NO_BOXES + "</fieldset>", 0),
+    ("<label>Messages <select><option value=''>Select an option</option><option value=1>"
+     "Never send me offers by SMS</option></select></label>", 0),
+    ("<label>Where did you find this job, and what would you like from us? <select>"
+     "<option value=''>Select an option</option><option value=1>The newsletter</option>"
+     "</select></label>", 0),
+    # The names of places that nobody chose hold nothing.
+    ("<label>Where did you find this job? <select><option value=''>Select an option</option>"
+     "<option value=1>Newsletter Example</option></select></label>", 1),
+])
+async def test_only_the_names_of_places_are_no_offer(auto, inside, clicks):  # noqa: F811
+    """The first three were sent by a first version of the rule, as a review proved."""
+    _, request = await auto.run(form(NAME, inside), FILL)
+    assert auto.clicks == clicks, request.reason
+
+
+@pytest.mark.parametrize("above, clicks", [
+    ("Job", 1), ("En cas de départ avant six mois vous nous devez", 0),
+    ("Montant dû au cabinet", 0)])
+async def test_the_pay_behind_the_form_is_no_charge_unless_it_is_owed(  # noqa: F811
+        auto, monkeypatch, above, clicks):
+    from backend.applier import site_policy
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: True)
+    done = "document.body.innerHTML='<p>Thank you for applying!</p>'"
+    _, request = await auto.run(
+        f'<dialog id=d><form onsubmit="event.preventDefault(); {done}">{NAME}'
+        f"<button id=submit>Send application</button></form></dialog><p>{above}</p>"
+        "<p>Rémunération : 1897.35 € bruts mensuels</p><script>d.showModal()</script>", FILL)
+    assert auto.clicks == clicks, request.reason

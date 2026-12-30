@@ -22,6 +22,7 @@ from backend.applier.site_policy import own_page, unwrap_linkedin_redirect
 from .account_flow import OPT_IN_WORDS
 from .execute import worked_outside
 from .form_model import (
+    _FOUND_JOB,
     _AGREES,
     _LEGAL,
     _YES_NO,
@@ -999,8 +1000,20 @@ def _pay_range(line: str, measured: bool = False) -> bool:
     return 1000 <= low < high <= 3 * low
 
 
-def _pay_line(sentence: str) -> bool:
-    found = _PAY_LINE.fullmatch(_dashes(_normal(sentence)))
+# Beside a pay line: what is owed or paid back, and any word to the applicant.
+_NOT_BESIDE_PAY = re.compile(
+    _OWED.pattern + r"|\b(?:vers(?:e[rz]?|ement\w*)|retenu\w*|retenue|prelev\w*|rembours\w*|"
+    r"repa(?:y|id)\w*|refund\w*|withdraw\w*|deduct\w*|taken|training|formation|"
+    r"you|your|vous|votre|vos|sie|ihre?[nmrs]?|je|i|my|mon|ma|mes|ich|mein\w*)\b")
+
+
+# "Prise en charge employeur 60 %": the employer pays, although "charge" is in it.
+_EMPLOYER_PAYS = re.compile(r"\bprises? en charge (?:par l')?employeur\b")
+
+
+def _pay_line(line: str) -> bool:
+    """Whether a whole line is nothing but the pay of the job, by its own name."""
+    found = _PAY_LINE.fullmatch(_dashes(_normal(line)))
     if not found or not re.search(_MONEY, found[1]):
         return False
     return int(re.sub(r"\D", "", found[2])) * (1000 if found[3] else 1) >= 1000
@@ -1041,8 +1054,7 @@ def _binds(sentence: str, measured: bool = False) -> bool:
     bare count ("1 notification") is the site's counter, unless a line above gives it to the
     applicant (`_given`). On every other page a count is judged by its words, as any line.
     """
-    if _SHARE_ON.fullmatch(_dashes(sentence)) or measured and (
-            _COUNT.fullmatch(sentence) or _pay_line(sentence)):
+    if _SHARE_ON.fullmatch(_dashes(sentence)) or measured and _COUNT.fullmatch(sentence):
         return False
     for own in _OWN_SHARING:
         found = own.search(sentence)
@@ -1404,6 +1416,13 @@ def _read_lines(texts: list[str], boxes=(), measured: bool = False) -> list[str]
             if not named:
                 continue
             line = f"{named[0]} {line}"
+        elif measured and _pay_line(line):
+            named = [other for other in (*lines[max(0, at - 2):at], *lines[at + 1:at + 3])
+                     if _NOT_BESIDE_PAY.search(_EMPLOYER_PAYS.sub(" ", _normal(other)))]
+            if not named:
+                continue
+            # Joined, since the line is judged once more by itself later.
+            line = f"{named[0]} {line}"
         read.append(line)
     return read
 
@@ -1508,7 +1527,7 @@ def conditions(texts: list[str], *, measured: bool = False) -> list[str]:
 
 # All the words of a frame, not only those on the screen; the values nobody was shown; and the
 # state of every control, to see a late change.
-READ_PAGE = r"""({whole, behind: allBehind, notice}) => {
+READ_PAGE = r"""({whole, behind: allBehind, notice, found}) => {
     const c = window.__jobpilotHarness, words = [], values = [], hidden = [], state = [];
     const pictures = [], rows = [], letters = t => /\p{L}{2}/u.test(t || '');
     const countries = [], above = [], filled = [], stored = [], ticked = [], done = new Set();
@@ -1867,16 +1886,30 @@ READ_PAGE = r"""({whole, behind: allBehind, notice}) => {
         }
         inList = false;
     };
-    // A closed list says only what is chosen in it. Its other entries are names that nobody
-    // chose: "Newsletter" among the places where a job can be found (seen live 2026-12-30).
-    const closed_list = e => e.tagName === 'SELECT' && !e.multiple && e.size <= 1;
-    const picked = e => [...e.selectedOptions].map(o =>
-        [o.closest('optgroup')?.label, o.label || o.text].filter(Boolean).join(': ')).join(' ');
+    // "Where did you find this job?": the names of places that nobody chose say nothing there
+    // ("Newsletter", seen live 2026-12-30). In every other list they may tell what silence
+    // means or what something costs, and an entry that says more than a name is kept here too.
+    const plain = t => (t || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+        .replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim();
+    const places = new RegExp('^(?:' + found + ')$');
+    const asks_place = e => {
+        if (e.tagName !== 'SELECT' || e.multiple || e.size > 1) return false;
+        const own = [...(e.labels || [])].map(l => {
+            const copy = l.cloneNode(true);
+            for (const n of copy.querySelectorAll('select,script,style')) n.remove();
+            return copy.textContent;
+        }).join(' ') || labelled(e) || e.getAttribute('aria-label');
+        return places.test(plain(own));
+    };
+    const MORE = /[.,;:!?]|(?:^| )(?:and|or|et|ou|und|oder|i|you|your|je|vous|votre|vos|ich|sie|ihre?|no|not|never|ne|pas|nicht|kein\w*) /;
+    const kept_entries = e => [...e.querySelectorAll('optgroup')].map(g => g.label).concat(
+        [...e.options].filter(o => o.selected || MORE.test(plain(o.text) + ' ')).map(o => o.text))
+        .join('\n');
     const told = root => {
-        let text = root.innerText || '';
+        let text = String(root.innerText || '');
         for (const e of root.querySelectorAll('select')) {
-            const all = closed_list(e) && e.checkVisibility() ? e.innerText : '';
-            if (all && e.options.length > 1) text = text.replace(all, () => picked(e));
+            const all = asks_place(e) && e.checkVisibility() ? e.innerText : '';
+            if (all && e.options.length > 1) text = text.replace(all, () => kept_entries(e));
         }
         return text;
     };
@@ -1889,7 +1922,7 @@ READ_PAGE = r"""({whole, behind: allBehind, notice}) => {
             return (back ? n.data.replace(/[\uE000-\uE008]/g, '') : n.data).replace(/\s+/g, ' ');
         if (n.nodeType !== 1 || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(n.tagName) ||
             !all && !n.checkVisibility() || skip && skip(n)) return '';
-        if (!back && closed_list(n)) return '\n' + picked(n) + '\n';
+        if (!back && asks_place(n)) return '\n' + kept_entries(n) + '\n';
         let said;
         if (!back) said = [...n.childNodes].map(k => apart(k)).join('');
         else {
@@ -2529,7 +2562,8 @@ async def _read(page, facts=()) -> PageRead:
         whole = worked or not own[frame]
         behind = not worked and await _behind_a_dialog(frame)
         read.append((frame, behind, await frame.evaluate(
-            READ_PAGE, {"whole": whole, "behind": behind, "notice": notice})))
+            READ_PAGE, {"whole": whole, "behind": behind, "notice": notice,
+                        "found": _FOUND_JOB.pattern})))
     frames = [f for _, behind, f in read if not behind]
     # Each frame that was read and each one that came since.
     mixed = any([await _shown_frame(frame) for frame in dict.fromkeys([*own, *page.frames])

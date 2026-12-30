@@ -154,6 +154,29 @@ def test_a_line_that_is_only_the_pay_of_the_job_costs_nothing(line, price):
     assert bool(u.conditions([line], measured=True)) is price
 
 
+def test_what_the_employer_pays_beside_the_pay_is_not_owed():
+    """Seen live 2026-12-30, on the line above the pay."""
+    meals = "Avantages : tickets restaurant (prise en charge employeur 60%)"
+    assert not u.priced([f"{meals}\n{PAID}"])
+    assert u.priced([f"{meals}, à payer au départ\n{PAID}"])
+
+
+@pytest.mark.parametrize("above, below", [
+    ("En cas de départ avant six mois vous nous devez", ""), ("Montant dû au cabinet", ""),
+    ("Penalty if you withdraw", ""), ("Vous versez au cabinet votre premier mois", ""),
+    ("", "Tuition for the training, taken from it"), ("Caution à verser avant l'embauche", ""),
+    ("Penalty if you withdraw\nExample", ""),
+])
+def test_a_pay_line_beside_what_is_owed_holds_the_form(above, below):
+    """Proven by a review: the line alone was judged, and the form was sent."""
+    text = [f"{above}\n{PAID}\n{below}"]
+    assert u.accepted_by_sending(text, measured=True) and u.priced(text)
+    assert u.conditions(text, measured=True)
+    # What was found is judged once more, without the lines that stood around it.
+    assert u.accepted_by_sending(u.priced(text), measured=True)
+    assert u.accepted_by_sending(u.conditions(text, measured=True), measured=True)
+
+
 def test_the_pay_of_the_job_is_judged_by_its_words_on_another_page():
     assert u.accepted_by_sending([PAID]) and u.conditions([PAID])
 
@@ -173,9 +196,16 @@ LIST = ("<label>Where did you find this job? <select>{first}<option>LinkedIn</op
     # A list that stands open shows its entries.
     (LIST.format(first="", chosen="").replace("<select>", "<select size=3>"), True),
     (LIST.format(first="", chosen="").replace("<select>", "<select multiple>"), True),
-    # The heading over the chosen entry is said with it.
-    ("<label>Offers <select><optgroup label='I subscribe to the newsletter for'><option>Jobs"
-     "</option><option>News</option></optgroup></select></label>", True),
+    ("<label>Where did you find this job? <select><optgroup label='I subscribe to the newsletter"
+     " for'><option>Jobs</option><option>News</option></optgroup></select></label>", True),
+    # Proven by a review: in any other list an entry left alone tells what silence means, or
+    # a price, and so does an entry that says more than a place.
+    *((f"<label>{asked} <select><option value=''>Select an option</option><option>{entry}"
+       "</option></select></label>", True) for asked, entry in (
+        ("Messages", "Never send me offers by SMS"), ("Communication", "No job news, please"),
+        ("Your file", "Do not pass it to partner agencies"), ("Handling", "Express (40 EUR)"),
+        ("Where did you find this job, and what would you like from us?", "The newsletter"),
+        ("Where did you find this job?", "LinkedIn, and the newsletter"))),
 ])
 async def test_an_entry_that_nobody_chose_in_a_closed_list_says_nothing(  # noqa: F811
         page, dialog, markup, held):

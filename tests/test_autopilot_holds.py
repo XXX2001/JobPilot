@@ -710,6 +710,48 @@ async def test_the_sites_own_file_input_outside_the_dialog_keeps_no_form_back(si
     assert application.status in {"applied", "needs_verification"}
 
 
+# Live 2026-12-30: a form of one page, with the stored files beside the button that sends, and
+# the notice without its first sentence, its first word in a piece of its own before a link.
+SHORT_NOTICE = (
+    "<p>Your <a href='/help/data/'>answers and resume will be saved</a> to simplify future "
+    "applications and personalize your experience. <a href='/help/'>Learn more</a> about how "
+    "LinkedIn uses your data in AI-Assisted features that connect hirers and job seekers. "
+    "<a href='/legal/'>Notice of Employment Rights</a></p>")
+
+
+def one_page(*changes, said="", notice=SHORT_NOTICE):
+    box = ('<input type="checkbox" id="follow" checked><label for="follow">Follow Invented '
+           'Robotics to stay up to date with their page</label>')
+    return modal(BODY_INPUT, TOAST, ("REDRAW = true", "REDRAW = false"), ("];\nfunction show(n) {", (
+        "];\nconst parts = steps.slice(0, 2).map(s => s[2]);\n"
+        "steps.splice(0, 4, ['Submit application', 'Submit application', () => "
+        f"parts.map(p => p()).join('') + `{box}{said}{notice}`]);\nfunction show(n) {{")), *changes)
+
+
+async def test_a_form_of_one_page_is_sent_with_the_stored_files_beside_the_button(site):
+    site.pages["www.linkedin.com"] = one_page()
+    request, application = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert site.pressed[-2:] == ["Submit application", f"sent {CV} follow=false"], request.reason
+    assert application.status in {"applied", "needs_verification"}
+
+
+@pytest.mark.parametrize("page, reason", [
+    ({"said": "<p>We also send CV_2025.pdf</p>"}, "CV_2025.pdf"),  # named outside its list
+    ({"said": "<p>CV_2025.pdf</p>"}, "CV_2025.pdf"),
+    ({"changes": [("TAKES = true", "TAKES = false")]}, "CV_Old_Example.pdf"),  # the old file stays the chosen one
+    ({"notice": SHORT_NOTICE.replace("Your <a", "Hirers and your <a")}, "Hirers and your"),
+    ({"notice": "<p>Sell</p>" + SHORT_NOTICE.replace("Your <a", "your <a")}, "Sell"),
+    ({"notice": SHORT_NOTICE.replace("job seekers.", "job seekers. Hiring teams keep it.")},
+     "Hiring teams keep it"),
+])
+async def test_what_else_a_form_of_one_page_says_still_holds_it(site, page, reason):
+    site.pages["www.linkedin.com"] = one_page(
+        *page.get("changes", ()), **{k: v for k, v in page.items() if k != "changes"})
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert "Submit application" not in site.pressed
+    assert reason in request.reason, request.reason
+
+
 async def test_a_card_of_another_person_keeps_the_form(site):
     site.pages["www.linkedin.com"] = modal(QUIET, ("<p>Inès Caradec</p>", "<p>Paul Durand</p>"))
     request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)

@@ -470,6 +470,20 @@ async def test_second_provider_continues_after_timeout(error):
     assert len(first.prompts) == 1 and second.prompts[0][1] == b"image"
 
 
+async def test_only_the_last_model_gets_more_time():
+    """Live 2026-12-30: a shared server answered late, and the only model was given up."""
+    given = []
+
+    class Timed(Model):
+        async def complete_json(self, text, schema, image=None, timeout=45):
+            given.append((self.model, timeout))
+            return await super().complete_json(text, schema, image, timeout)
+
+    await call(ModelChain([Timed("only")], max_calls=20))
+    await call(ModelChain([Timed("first", [TimeoutError()]), Timed("second")], max_calls=20))
+    assert given == [("only", 120), ("first", 45), ("second", 120)]
+
+
 @pytest.mark.parametrize("invalid", [LLMJSONError("private answer"), answer("BOGUS")])
 async def test_two_invalid_answers_change_provider(invalid):
     first, second = Model(replies=[invalid, invalid]), Model("second")

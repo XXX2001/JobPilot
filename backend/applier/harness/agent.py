@@ -240,6 +240,13 @@ _ASIDE = re.compile(
     r"apple|xing|without|sans|ohne|shopping|reading|browsing)\b", re.I
 )
 _FILE_WORDS = {"file", "files", "upload", "input", "field", "attachment", "document", "fichier", "datei"}
+# What a drop area says of any file: it does not name the document.
+_DROP_WORDS = _FILE_WORDS | set(
+    "drop drag here select choose browse your from computer device either types type size maximum "
+    "docx html formats format accepted supported glissez glisser déposez déposer votre votres "
+    "fichiers parcourir choisir sélectionner sélectionnez taille maximale dateien hier ablegen "
+    "ziehen auswählen hochladen oder ihre or and to of in max mb kb pdf doc txt rtf odt ou et un une "
+    "le la les ici de und eine die der".split())
 _LATER = re.compile(r"\b(?:later|draft|plus tard|brouillon|später|entwurf)\b", re.I)
 # A page can ask for the CV without a file input: it is made by the button or the drop area.
 _ASKS_FILE = re.compile(
@@ -369,7 +376,18 @@ _UPLOAD_TARGET = """e => ({
     submits: !!window.__jobpilotHarness?.guard(e, true)?.[14],
     required: !!window.__jobpilotHarness?.required?.(e),
     name: e.name || '', input_id: e.id || '', accept: e.accept || '',
-    nearby_text: e.parentElement?.innerText || ''
+    nearby_text: e.parentElement?.innerText || '',
+    around: (() => {  // each box that holds this field and no other one, from the inside out
+        const found=[], field='input:not([type=hidden]),textarea,select,[role=textbox]';
+        for (let p=e.parentElement; p && found.length<6 && !p.matches('body,html,form,main');
+            p=p.parentElement) {
+            if ([...p.querySelectorAll(field)].some(f=>f!==e)) break;
+            const text=(p.innerText||'').trim();
+            if (text.length>400) break;
+            if (text && text!==found.at(-1)) found.push(text);
+        }
+        return found;
+    })()
 })"""
 
 
@@ -613,6 +631,11 @@ def _identity(snap, action):
     return (snap["_frame_refs"][index], snap["frames"][index]["page_key"][0], action["node"])
 
 
+def _says_only_file(text):
+    words = re.findall(r"[^\W\d_]{2,}", text.casefold())
+    return not _CV.search(text) and not _LETTER.search(text) and set(words) <= _DROP_WORDS
+
+
 def _upload_hint(target):
     """The words that say which document an upload wants: its own, else those beside it."""
     named = " ".join(target.get(key, "") for key in ("full_label", "label")).strip()
@@ -623,6 +646,9 @@ def _upload_hint(target):
     says = {w for w in re.findall(r"[^\W\d_]{4,}", own.casefold()) if w not in _FILE_WORDS}
     if around and not named and not says and not _CV.search(hint):
         hint = around  # "x9f6" says nothing; the words beside the input do.
+    if hint and _says_only_file(hint):
+        # "Drop file here": the nearest box that says more names the document.
+        hint = next((text for text in target.get("around", ()) if not _says_only_file(text)), hint)
     return hint
 
 

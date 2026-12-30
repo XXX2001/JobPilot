@@ -1883,6 +1883,15 @@ def _posting_data(*addresses, button="Apply on company website"):
     (_posting_data("https://jobs.acme.io/apply/form", "https://jobs.other.io/apply"), None),
     (_posting_data("https://www.linkedin.com/jobs/view/2/"), None),
     (_posting_data("javascript:alert(1)"), None),
+    # Other ways to write LinkedIn's host, and an address with a parameter of its own.
+    (_posting_data("https://lnkd.in/abc"), None),
+    (_posting_data("https://www.linkedin.com./jobs/view/2/"), None),
+    (_posting_data("https://www.linkedin.com\\jobs/view/2/"), None),
+    (_posting_data("https://[bad"), None),
+    (_posting_data("https://jobs.acme.io/apply?id=7&url=https%3A%2F%2Fwww.other.io%2Fb"),
+     "https://jobs.acme.io/apply?id=7&url=https%3A%2F%2Fwww.other.io%2Fb"),
+    # No button for the employer's site: applied already, closed, or not drawn yet.
+    (_posting_data("https://jobs.acme.io/apply/form", button="Save"), None),
     # LinkedIn's own form: the address of the data is not followed.
     (_posting_data("https://jobs.acme.io/apply/form", button="Easy Apply to this job"), None),
 ])
@@ -1914,6 +1923,12 @@ async def test_linkedin_posting_names_the_employers_address_in_its_data(
     (_posting_data("https://jobs.acme.io/apply/form")
      + "<p>No longer accepting applications</p>", False),
     ("<h1>Analyst</h1><p>Be among the first to apply</p>", False),
+    ("<h1>Analyst</h1><p>Applied 2 days ago</p><p>No longer accepting applications</p>", False),
+    ("<h1>Analyst</h1><ul><li><p>No longer accepting applications</p></li></ul>", False),
+    ("<h1>Analyst</h1><button disabled>Wait</button><p>No longer accepting applications</p>",
+     False),
+    ("<h1>Analyst</h1><p>This position is closed to recruitment agencies.</p>", False),
+    ("<input type='password'><p>No longer accepting applications</p>", False),
 ])
 async def test_a_linkedin_posting_that_takes_no_applications_ends_the_run(
         browser, monkeypatch, posting, closed):
@@ -1934,5 +1949,29 @@ async def test_a_linkedin_posting_that_takes_no_applications_ends_the_run(
             await runner._follow_offsite_apply(page)
         assert stop.value.sentence == "No longer accepting applications"
     else:
+        await runner._follow_offsite_apply(page)
+    await context.close()
+
+
+async def test_an_employers_link_that_leads_back_to_linkedin_ends_the_run(browser, monkeypatch):
+    """Its form would be that of another job."""
+    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", ("linkedin",))
+    context = await browser.new_context()
+    page = await context.new_page()
+
+    async def serve(route):
+        body = _posting_data("https://jobs.acme.io/go")
+        await route.fulfill(content_type="text/html", body=body)
+
+    await context.route("https://**/*", serve)
+    await page.goto("https://www.linkedin.com/jobs/view/1/")
+    real = page.goto
+
+    async def landed(url, **options):  # as a redirect of the employer's site does
+        assert url == "https://jobs.acme.io/go"
+        return await real("https://www.linkedin.com/jobs/view/2/", **options)
+
+    monkeypatch.setattr(page, "goto", landed)
+    with pytest.raises(runner.HarnessBlocked, match="back to LinkedIn"):
         await runner._follow_offsite_apply(page)
     await context.close()

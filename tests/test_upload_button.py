@@ -296,3 +296,20 @@ async def test_a_page_that_changed_before_the_press_gets_the_press_at_the_next_l
     monkeypatch.setattr(agent._Run, "require_fresh", changed_once)
     result = await run(page, models=[ScriptedModel([])], documents={"cv": cv})
     assert refused and result.uploads == ["cv"] and await page.evaluate("choosers") == 1
+
+
+@pytest.mark.parametrize("kind, button", [("cv", "up"), ("letter", "upl")])
+async def test_a_late_chooser_gets_the_document_of_its_button(  # noqa: F811
+        page, cv, tmp_path, kind, button):
+    letter = tmp_path / "Letter_Ada_Example.pdf"
+    letter.write_bytes(b"%PDF-1.4\n%%EOF\n")
+    late = step().replace("i.click(); }; }", "setTimeout(() => i.click(), 2600); }; }")
+    if kind == "letter":
+        late = late.replace('<button type="button" id="up">Upload resume</button>', "")
+    assert "2600" in late
+    await page.set_content(late)
+    await run(page, models=[ScriptedModel([])], documents={"cv": cv, "letter": letter})
+    await page.wait_for_timeout(3_000)
+    got = await page.evaluate("got")
+    assert set(got) <= {button} and set(got.values()) <= {{"cv": cv, "letter": letter}[kind].name}
+    assert await page.evaluate("window.choosers") == 1

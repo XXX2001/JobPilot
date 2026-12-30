@@ -55,8 +55,10 @@
     if (!box) return false;
     const fields=[...box.querySelectorAll('input,select,textarea,[contenteditable="true"]')]
       .filter(f=>!['hidden','button','submit','reset','image','search'].includes(f.type));
-    if (fields.some(f=>f.type==='file') || fields.length>1) return true;
-    return !!box.querySelector('progress,[role=progressbar]') ||
+    if (!fields.length || fields.some(f=>f.type==='password')) return false;  // a question, a sign-in
+    return fields.some(f=>f.type==='file') ||
+      fields.filter(f=>!['checkbox','radio'].includes(f.type)).length>1 ||  // not a consent box
+      !!box.querySelector('progress,[role=progressbar]') ||
       [...box.querySelectorAll('h1,h2,h3')].some(h=>/apply|postuler|candidat|bewerb/i.test(h.textContent));
   };
   // The browser lets nobody press or fill what stands outside a dialog that it holds modal.

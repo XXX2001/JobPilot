@@ -1799,6 +1799,9 @@ def breaks_the_reader(thrown):
     "throw new Error('navigation')",
     "throw new Error('Execution context was destroyed, most likely because of a navigation')",
     "throw new Error('frame got detached')",
+    # It fails once, and the fee is gone at the second look.
+    "{ Element.prototype.matches = real; [...document.querySelectorAll('p')].forEach(p => "
+    "{ if (/fee/i.test(p.textContent)) p.remove(); }); throw new Error('boom'); }",
 ])
 async def test_what_a_failed_read_says_does_not_excuse_it(site, thrown):
     site.pages["jobs.example.org", "/apply"] = first_step(

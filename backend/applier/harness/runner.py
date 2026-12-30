@@ -38,7 +38,7 @@ from backend.applier.site_policy import (
     site_of,
     unwrap_linkedin_redirect,
 )
-from backend.applier.verification import closed_posting, page_text, verify_page
+from backend.applier.verification import page_text, verify_page
 from backend.browser.choices import SITES
 from backend.browser.chrome import DIALOG_OPEN, dialog_left_open, owner_answers
 from backend.browser.sessions import NAMES
@@ -132,6 +132,36 @@ _LINKEDIN_OFFSITE_DATA = """() => {
     return [...found];
 }"""
 
+_LINKEDIN_OFFSITE_BUTTON = """() => [
+    ...document.querySelectorAll('button,[role=button]')].some(e => {
+    const name = (e.getAttribute('aria-label') || '') + ' ' + e.innerText;
+    return !e.disabled && e.checkVisibility({checkVisibilityCSS: true}) &&
+        /apply|postul|candidat|bewerb/i.test(name) &&
+        /company (?:web)?site|site (?:web )?de l['’]entreprise|unternehmens(?:web)?se?ite/i
+        .test(name); })"""
+# The line by which LinkedIn closes a posting, alone in its element and in no list or side
+# column (cards of similar jobs), on a page with no sign of a way to apply, of an application
+# already sent or of a sign-in. Any doubt leaves the posting to the form driver, as before.
+_LINKEDIN_CLOSED = """() => {
+    const shown = e => e.checkVisibility({checkVisibilityCSS: true});
+    if ([...document.querySelectorAll('input[type=password]')].some(shown)) return null;
+    const controls = [...document.querySelectorAll('button,[role=button]')].filter(shown);
+    if (controls.some(e => e.disabled || /appl[iy]|postul|candidat|bewerb|solicit|candidar/i
+        .test((e.getAttribute('aria-label') || '') + ' ' + e.innerText))) return null;
+    const lines = document.body.innerText.split('\\n').map(l => l.trim());
+    const done = new RegExp(
+        '^(?:applied\\\\b|application (?:sent|submitted)|candidature envoyée|' +
+        'vous avez postulé|beworben)', 'i');
+    if (lines.some(l => done.test(l))) return null;
+    const line = new RegExp(
+        '^(?:(?:no longer|not currently) accepting applications|' +
+        "n['’]accepte plus (?:de )?candidatures?|ne reçoit plus de candidatures?)[.]?$", 'i');
+    const said = [...document.querySelectorAll('body *')].find(e => shown(e) &&
+        !e.children.length && line.test(e.textContent.trim()) &&
+        !e.closest('aside,[role=complementary],li,[role=listitem],a'));
+    return said ? said.textContent.trim() : null;
+}"""
+
 
 # A posting page's link to its application form: the whole link text is an apply verb.
 _POSTING_APPLY_LINK = """() => {
@@ -183,28 +213,36 @@ async def _follow_offsite_apply(page, arrived=None) -> None:
     """
     refuse_blocked_site(page.url)
     if _is_linkedin(page.url):
-        href, named, own = None, [], False
+        href, offsite, own = None, False, False
         for _ in range(_LINKEDIN_LOOKS):  # the top card renders after domcontentloaded
             href = await page.evaluate(_LINKEDIN_OFFSITE_APPLY)
             own = await site_button(page) is not None
-            named = [] if href or own else await page.evaluate(_LINKEDIN_OFFSITE_DATA)
-            if href or own or named:
+            offsite = not href and not own and await page.evaluate(_LINKEDIN_OFFSITE_BUTTON)
+            if href or own or offsite:
                 break
             await page.wait_for_timeout(1000)
         target = unwrap_linkedin_redirect(href) if href else None
-        if not href and len(named) == 1:
-            # Two addresses would be two postings: the page is then left to the form driver.
-            target = unwrap_linkedin_redirect(named[0]) or off_linkedin(named[0])
-        if not target and not href and not own and not named:
-            # No way to apply is offered, and the page says why: nothing is asked of a model.
-            said = closed_posting(await page_text(page))
+        if offsite:
+            # Only beside the button that says so: the data may name an address on a posting
+            # that was applied to or closed. Two addresses would be two postings.
+            named = await page.evaluate(_LINKEDIN_OFFSITE_DATA)
+            if len(named) == 1:
+                target = off_linkedin(named[0])
+                if named[0].startswith("https://www.linkedin.com/"):
+                    target = unwrap_linkedin_redirect(named[0])
+        if not href and not own and not offsite:
+            said = await page.evaluate(_LINKEDIN_CLOSED)
             if said:
                 raise PostingClosed(said)
         if not target:
             return  # Easy Apply (or nothing to follow): the harness starts on LinkedIn
+        refuse_blocked_site(target)
         logger.info("LinkedIn posting applies offsite; opening %s", urlsplit(target).hostname)
         await page.goto(target, wait_until="domcontentloaded", timeout=20_000)
         refuse_blocked_site(page.url)
+        if site_of(page.url) == "linkedin":
+            # A short link or a redirect to another posting: its form is for another job.
+            raise HarnessBlocked("The employer's link leads back to LinkedIn, to another page")
         if arrived:
             arrived(page.url)
     for _ in range(_MAX_POSTING_HOPS):

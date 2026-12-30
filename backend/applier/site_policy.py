@@ -149,11 +149,15 @@ def unwrap_linkedin_redirect(href: str) -> str | None:
 
 
 def off_linkedin(target: str) -> str | None:
-    """The address itself, if it is an http(s) URL off LinkedIn."""
-    host = (urlsplit(target).hostname or "").lower()
-    if urlsplit(target).scheme not in ("http", "https") or not host:
+    """The address itself, if it is an http(s) URL off LinkedIn, in any way to write its host."""
+    try:
+        parts = urlsplit(target.strip().replace("\\", "/"))
+        host, _ = (parts.hostname or "").rstrip("."), parts.port
+    except ValueError:
         return None
-    return None if host == "linkedin.com" or host.endswith(".linkedin.com") else target
+    if parts.scheme not in ("http", "https") or not host or "." not in host:
+        return None
+    return None if site_of(f"https://{host}/") == "linkedin" else target
 
 
 def may_automate(url: str) -> bool:

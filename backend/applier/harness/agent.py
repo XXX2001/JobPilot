@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 
-from backend.applier import site_policy, verification
+from backend.applier import experience, site_policy, verification
 from backend.applier.captcha_handler import check_and_handle_captcha
 from backend.applier.handover import Handover
 from backend.browser.chrome import owner_answers
@@ -1400,6 +1400,7 @@ class _Run:
     attached_names: dict = field(default_factory=dict)
     choosers: list = field(default_factory=list)
     #: Upload buttons that JobPilot pressed itself, and the names of the files that went in.
+    late_chooser: bool = False  # an upload button was pressed and no chooser came in time
     pressed_uploads: set = field(default_factory=set)
     revealed_uploads: list = field(default_factory=list)
     #: Addresses of "Apply" links that were opened instead of pressed.
@@ -1525,6 +1526,13 @@ class _Run:
             await observe(self.page)
         )
         await self.note_site()
+        if self.chain and self.account is None and isinstance(self.facts, list):
+            # Into the list of the caller: the send check proves the answer by the same fact.
+            for action in snap["actions"]:
+                fact = action["kind"] == "fill" and experience.answer(
+                    _question(action) or action.get("full_label", ""), self.facts)
+                if fact and fact not in self.facts:
+                    self.facts.append(fact)
         # What the page reader itself narrowed: the page may be another one by now.
         if any(state and state.get("narrowed") for state in snap["frames"]):
             self.result.site_rules = True
@@ -1655,8 +1663,16 @@ class _Run:
             raise HarnessBlocked("The sign-up page asks for more than its terms.",
                                  result=self.result)
 
+    async def loaded(self):
+        """When each frame got its document: the same list means that no page was left."""
+        try:
+            return [await frame.evaluate("performance.timeOrigin") for frame in self.page.frames]
+        except PlaywrightError:
+            return None
+
     async def read_conditions(self):
         """Note what this step says about sending: at the end the step is gone."""
+        before = await self.loaded()
         try:
             read = await read_step(self.page, self.facts)
         except PlaywrightError:
@@ -1667,6 +1683,9 @@ class _Run:
             try:
                 await self.page.wait_for_load_state("domcontentloaded", timeout=_READ_AGAIN_MS)
                 read = await read_step(self.page, self.facts)
+                if before and before == await self.loaded():
+                    # Nothing left: what made the reader fail may have changed the page too.
+                    _append_once(self.result.unread, urlsplit(self.page.url).hostname or "a page")
             except PlaywrightError:
                 _append_once(self.result.unread, urlsplit(self.page.url).hostname or "a page")
                 return
@@ -2690,7 +2709,7 @@ class _Run:
         by code, as a file input is filled by code: only on a form, only for a document that is
         at hand and not attached yet, only when exactly one button asks for it, and once.
         """
-        if not self.form_context(snap):
+        if self.late_chooser or not self.form_context(snap):
             return False
         for kind, words, other in (("cv", _CV, _LETTER), ("letter", _LETTER, _CV)):
             if kind not in self.documents or kind in self.result.uploads:
@@ -2752,6 +2771,8 @@ class _Run:
             self.history.append({"action": action["label"], "kind": "upload", "page_changed": True})
             if kind not in self.result.uploads:
                 await self.note("upload", kind, "the button opened no file chooser")
+                # A chooser that opens late gets this document, so no other button is pressed.
+                self.late_chooser, self.chooser_document = True, kind
                 return True
             self.uploaded_at = time.monotonic()
             shown = False

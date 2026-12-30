@@ -1283,6 +1283,13 @@ async def test_the_button_that_closes_the_box_of_the_form_is_not_offered(page, c
     # One field and no sign of an application: a box over the form (a newsletter).
     ("<button>Close</button><label>Your e-mail <input type='email'></label>"
      "<button>Subscribe</button>", "Close"),
+    # The site asks what to do with the application, or for a consent, or for a sign-in.
+    ("<h2>Enregistrer cette candidature ?</h2><button>Fermer</button>"
+     "<button>Supprimer</button><button>Enregistrer</button>", "Fermer"),
+    ("<button>Close</button><label><input type='checkbox'> Statistics</label>"
+     "<label><input type='checkbox'> Adverts</label>", "Close"),
+    ("<button>×</button><label>E-mail <input type='email'></label>"
+     "<label>Password <input type='password'></label>", "×"),
     # The other buttons of the form's box stay.
     ("<button>Back</button>" + STEP, "Back"),
     ("<button>Dismiss this notice</button>" + STEP, "Dismiss this notice"),

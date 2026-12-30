@@ -289,6 +289,19 @@ def sends_by_assent(action: dict) -> bool:
     )
 
 
+# "Where did you find this job?", and nothing else in the question: a second question, a further
+# sentence or a word for joining ends the match. Also read by the page reader of the send check.
+_FOUND_JOB = re.compile(
+    r"[\s*]*(?:(?:how|where) (?:did|have) you (?:first )?"
+    r"(?:hear|heard|find|found|see|seen|learn|learned|discover|discovered) |"
+    r"(?:ou|comment) avez-vous (?:trouve|vu|connu|decouvert|entendu parler) |"
+    r"(?:wie|wo|woher) haben sie )"
+    r"(?:(?!(?:and|or|if|et|ou|si|und|oder|wenn) )[a-z0-9'-]+ ?){1,16}[\s*?:]*"
+)
+# The one word that such a list may hold without asking for it: the letter named as a place.
+_LETTER = re.compile(r"\bnewsletters?\b")
+
+
 def _owner_control(action: dict) -> str | None:
     role = action.get("role", "")
     question = _question(action)
@@ -310,6 +323,13 @@ def _owner_control(action: dict) -> str | None:
         text += " " + around
     if ticks_all(action):
         return "consent"
+    if action["kind"] == "select" or role in {"radio", "option"}:
+        # Live 2026-12-30: one place in the list was the newsletter of the employer, and the
+        # whole question was left to the owner. All other words of the entry and of what stands
+        # around it still count.
+        asked = question or (action.get("full_label", "") if action["kind"] == "select" else "")
+        if _FOUND_JOB.fullmatch(_normal(asked)):
+            return owner_only(_LETTER.sub(" ", _normal(text)))
     if action.get("group_size") == 1 and role in {"checkbox", "switch"}:
         # No list of declarations is complete, so a lone box needs a known harmless meaning.
         return owner_only(text) or (None if _PLAIN_BOX.search(named) else "consent")

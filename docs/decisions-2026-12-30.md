@@ -1,0 +1,15 @@
+# Decisions of 2026-12-30 — usual questions, live runs, checks
+
+What changed and why. The send-check and live-run decisions of the same day are at the end of [2026-12-29](decisions-2026-12-29.md). How it works: [applying](applying.md), [form driver](architecture/form-driver.md).
+
+| Decision | Why |
+|---|---|
+| Usual questions are answered from stored answers in any known wording, in English, French and German | The send check wants a stored answer to use the words of the question, so the same question in other words held the form |
+| Only a whole known wording counts, and only when a stored answer settles it by itself | A guess from part of a sentence can answer another question |
+| Years of experience with a skill come from one stored list, and a skill counts only under its own name | Job boards ask this for any tool, so no list of single answers is complete. "Excel VBA" is not "Excel" |
+| A stored nationality answers a plain question for it and for EU citizenship, and autopilot sends it | The owner stored that answer. This narrows the rule of [2026-12-28](decisions-2026-12-28.md) that nationality is never sent without a look; every other identity question keeps it |
+| The legend of a choice group heads its choices only, unless it names another person | The question of one group was read as a heading of the fields after it |
+| A LinkedIn link that leads back to LinkedIn ends the run | The form there would be another job's |
+| While no file chooser came after an upload button, no other upload button is pressed | A chooser that opens late must get the document of its own button |
+| CI runs the full suite once per change, in ten shards, one test at a time on each | Many tests race against limits of a fraction of a second, and two workers on one runner made some fail |
+| Before a push, `tools/check.sh` runs what the change touches; tests marked `serial` run alone | The full suite takes close to an hour |

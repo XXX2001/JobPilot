@@ -4247,6 +4247,9 @@ class _Run:
                         ):
                             self.allow_input(snap["_frame_refs"][action["frame"]])
                         # Input may succeed even when navigation/settling raises.
+                        before_press = (self.pressed_at, self.press, self.before_upload)
+                        evidence = (self.result.clicked, self.result.clicked_submit,
+                                    self.result.maybe_sent)
                         self.result.clicked += 1
                         doubted = self.in_doubt()
                         advancing = self.advances(action) and refusal is None
@@ -4335,7 +4338,13 @@ class _Run:
                             _append_once(self.result.needs_you, chosen or action["label"])
                             raise
                         except StalePage:
-                            raise  # Nothing was clicked.
+                            # Nothing was clicked: the page changed before the press. Counted
+                            # as one, the next look would leave the button to the owner as
+                            # "pressed before" (live 2026-12-30, on the first step of a form).
+                            self.pressed_at, self.press, self.before_upload = before_press
+                            (self.result.clicked, self.result.clicked_submit,
+                             self.result.maybe_sent) = evidence
+                            raise
                         except Exception:
                             if self.chain and _answers(action):
                                 await self.record_answer(snap, action, step, _option_text(action))

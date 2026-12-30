@@ -202,7 +202,7 @@ Code decides *ready*, not the model. It scrolls through the form and needs: at l
 
 - Sending the application, unless [autopilot](#autopilot) is on.
 - Consent, declarations, terms, signatures, newsletters and permission to contact you or keep your data.
-- Sensitive questions: health, disability, origin, religion, gender, age, criminal record and the like.
+- Sensitive questions: health, disability, origin, religion, gender, age, criminal record and the like. Which other questions stay yours: [the persona](#what-stays-yours).
 - A title such as Madame or Mr when no answer states it.
 - A question that no stored fact answers.
 - CAPTCHAs, sign-ins, two-factor codes on a phone.
@@ -223,7 +223,66 @@ The driver was tested on invented forms served on the local computer (`scripts/d
 
 ## Stored answers
 
-An answer you gave is used again only when it fits the question. An answer that can change, such as salary or notice period, expires after 90 days. An answer about one company is used only for that company. Consent and sensitive answers are never stored. See **Settings, Answers**.
+An answer you gave is used again only when it fits the question, or when the persona below knows the wording. An answer that can change, such as salary or notice period, expires after 90 days. An answer about one company is used only for that company. Consent and sensitive answers are never stored. See **Settings, Answers**.
+
+### The persona: answers to usual questions
+
+Forms word the same question in many ways. With a form model, JobPilot knows the usual wordings in English, French and German and answers them from the answers below (`backend/applier/persona.py#answer`). Without a form model this does not happen.
+
+When the persona has no answer, the question is handled like any other: the form model may still fit a stored answer to it, so check it in the review. Autopilot does not send such an answer unless it is proven by its words or you approved it before.
+
+**Set it up.** In **Settings, Answers**, add each answer with exactly this **Meaning** (capitals and accents do not matter). **Common questions** offers most of the first eight rows, languages, regions and total years; type the others by hand. Leave **Language** empty: an answer with a language is not read for these questions. Choose the **Class** "Stays the same" for a lasting fact and "Can change" for the rest; do not use "One company". "Can change" expires after 90 days, until you press **Still correct**, and an expired answer is not read. Common questions saves notice, start date, salary, relocation, arrangement, regions and total years as "Can change". A field of your profile's extra information with the same name is read too; a stored answer wins over it.
+
+| Meaning | What to store | When it answers |
+| --- | --- | --- |
+| Authorised to work in the EU | Yes or No | The right to work. See [places](#places) |
+| Needs visa sponsorship in the EU | Yes or No | Sponsorship, now or later. See [places](#places) |
+| Nationality | One word, such as "French" or "Italian". Only these are known: German, Spanish, French, Greek, Italian, Portuguese. Any other value, or two, is not used | A plain question for your nationality; "are you an EU citizen?" gets Yes, never No. It does not answer the right to work or present sponsorship |
+| Notice period | A number and a unit, such as "1 month" | Notice period. A question "in weeks" needs an answer stored in weeks |
+| Earliest start date | The date or words as you would type them | Earliest start date, "when can you start?" |
+| Expected yearly gross salary | One yearly amount in euros, 5 or 6 digits, such as "45000" or "45 000 EUR"; nothing else beside the number but EUR or € after it | Expected yearly salary. Not when the field speaks of months, days, net, current pay, thousands, variable pay or another currency |
+| Willing to relocate | Exactly Yes or No | Relocation |
+| Preferred work arrangement | On-site, Hybrid or Remote | Your preferred arrangement; "are you comfortable working remote?" gets Yes only when it is your preference |
+| English level, French level, German level, Greek level, Spanish level, Italian level | A CEFR level such as "B2", or "native" (not "fluent"). Only these six languages | The level in that language; "do you speak ...?" gets Yes from B2, never No |
+| Languages and levels (or "Languages spoken and levels") | Your own words | "Which languages do you speak?" |
+| Highest degree | Such as "Master's degree" | Highest degree; "have you completed this level?" gets Yes only for the same degree |
+| Currently employed | Yes or No | "Are you currently employed?" With No, delete the next two answers: the persona skips them, but a field with the same words can still get them |
+| Current employer | The name | Current employer |
+| Current job title | The title | Current job title |
+| Years of professional experience | A whole number, such as "4" or "4 years", not "4+" or "4.5" | Total years of experience |
+| Years of experience by skill | A list, see below | "How many years of experience with X?" |
+| Current city and country | Such as "Lyon, France" | Where you live. The address in your profile is not used for this |
+| Regions accepted | Your own words | "Which regions would you work in?" |
+
+The answer goes in the language of the question for yes or no and for a number of days, weeks or months. A typed nationality is written without accents ("Francaise"). In a list or a set of choices, JobPilot takes the one offered entry that says the same; when none or several do, the persona gives no answer. Only a whole known wording counts.
+
+#### Years of experience by skill
+
+One answer holds the list, as `names: whole number` entries separated by ";". Several names for one skill are separated by " / ". An entry may be `anything else`:
+
+```text
+Excel / Microsoft Excel: 1; laboratory analysis: 2; anything else: 0
+```
+
+- The subject of the question must be one of the names: "Excel VBA" is not "Excel". A skill that is not listed gets the number of `anything else`, also a variant such as "advanced Excel", and autopilot may send it. List the variants, or leave `anything else` out; then an unlisted skill gets no answer from the list.
+- One entry that does not have this form makes the whole list unused.
+- It fills typed fields only, not a drop-down list or a set of choices. It knows English and French wordings (`backend/applier/experience.py#answer`).
+- A question on two subjects or on a level gets no answer from the list.
+
+#### Places
+
+"The EU" means the 27 member states. A question that names no country is about the country of the job.
+
+- "Authorised: Yes" and "Needs sponsorship: No" answer for any EU country and for the EU as a whole.
+- "Authorised: No" and "Needs sponsorship: Yes" answer only a question on the EU as a whole.
+- A country outside the EU, "Europe", or a job whose place is not known to be in the EU: no answer.
+- "Can you work there without sponsorship?" gets Yes only when both answers are stored.
+- "Now or in the future" gets No when your stored nationality is one of the known ones, even if the sponsorship answer says Yes. Without it, it gets Yes only when you need sponsorship today and the question is on the EU as a whole. "Needs sponsorship: No" alone never answers it.
+
+#### What stays yours
+
+- Consent and sensitive questions, which are never stored ([what is always left to you](#what-is-always-left-to-you)).
+- Autopilot never sends an answer that identifies you: date or place of birth, passport, identity, social security or tax number, bank details, the number or document of a visa or permit. The one exception is a plain question for your nationality or EU citizenship, answered from your stored nationality. Other wordings, such as "Second nationality" or "Are you a French citizen?", wait for you.
 
 ## Sites and accounts
 
@@ -283,8 +342,8 @@ Off by default. Switched on in **Settings → Autopilot**, the prepare queue als
 ### When a form is sent
 
 1. The [ready check](#ready-check) passes and nothing is left to you.
-2. Every answer comes from a stored fact, a stored answer or your CV (`harness/unattended.py`). The question must name the same thing as the fact: "City" is not answered by "City of birth". The title above the field and its hints count too: your name is not sent under "Emergency contact" or "Referee", nor under a title inside the form that JobPilot does not know. A value the site filled in itself must match one of them; a prefilled date, a slider, a hidden value or a hidden ticked box goes to you. One hidden value passes: the country that a phone widget sets by itself in its list of countries, when it is the country of the stored number that JobPilot typed beside it.
-3. The answer is not one that identifies you: date or place of birth, nationality, passport, identity, social security or tax number, bank details. These are always yours, also when you stored them.
+2. Every answer comes from a stored fact, a stored answer (also through the [persona](#the-persona-answers-to-usual-questions)) or your CV (`harness/unattended.py`). The question must name the same thing as the fact: "City" is not answered by "City of birth". The title above the field and its hints count too: your name is not sent under "Emergency contact" or "Referee", nor under a title inside the form that JobPilot does not know. A value the site filled in itself must match one of them; a prefilled date, a slider, a hidden value or a hidden ticked box goes to you. One hidden value passes: the country that a phone widget sets by itself in its list of countries, when it is the country of the stored number that JobPilot typed beside it.
+3. The answer is not one that identifies you: date or place of birth, passport, identity, social security or tax number, bank details. These are always yours, also when you stored them. So is nationality, except a plain question for it or for EU citizenship that your stored [nationality](#the-persona-answers-to-usual-questions) answers. A nationality that the site filled in by itself still waits for you.
 4. The field shows exactly what JobPilot typed. Only spaces and the writing of a phone number may differ. Beside a dialling code on the page, the field must hold your number under the code of its own country.
 5. The button only sends, and no step of the page contains a word about money, subscriptions, marketing, a talent pool, sharing, background checks, authorisation, declarations or agreement. The words of a required notice pass when you allowed them, and so do those of an optional box that JobPilot left empty, if its label is one plain offer. The same box that came ticked ("Follow <company> to stay up to date with their page" on LinkedIn's own form) is unticked once and listed under "Left unticked"; when it stays ticked after that press, it goes to you. A box such as "I do not want the newsletter" goes to you, because leaving it empty accepts. The list is generous on purpose: it also stops harmless pages. Three kinds of words pass although they hold a word of the list: the site's own share buttons, and their heading when it is a line of its own ("Share on LinkedIn", "Partager sur :"); what a field invites you to tell ("Add anything else you want to share"); and a pay range that stands alone on its line ("25 000 € - 35 000 €"). One amount, an amount below 1,000, a range with any other word, or a range under or over a word such as "fee", "penalty" or "caution" still holds the form. Three readings hold only on the own page of a job site that was looked at on the live page (LinkedIn): a bare count of the site's notifications or messages ("1 notification") passes, unless a line above gives it to the applicant ("Every week you get"); a pay range with the period after each amount ("$90K/yr - $120K/yr") passes; and a point between two digits is the point of a number, so that "Rémunération : à partir de 1897.35 € bruts/mois" is read as one sentence about pay. On every other page a count and such a range are judged by their words, a point ends a sentence, and these lines hold the form. LinkedIn's own rules (these three, its notice, its list of stored files, its form in a dialog) count only for a form that is LinkedIn's alone: the tab stays on LinkedIn from the moment it opens until the send, with no frame of another site shown. A form that stands partly on LinkedIn and partly elsewhere is judged as on any site, and goes to you when one of LinkedIn's rules could already have been used on it: a dialog of LinkedIn stood open on one of its pages, with or without a form in it.
 6. The page does not say that a document or profile it already holds goes along, and shows no file name other than that of the document JobPilot attached. A summary line such as "First name: Bob" must show the value that JobPilot typed.
@@ -299,7 +358,7 @@ Off by default. Switched on in **Settings → Autopilot**, the prepare queue als
 
 **What the site keeps.** A sentence that says that the site saves your answers or your résumé for later holds the form. One notice is accepted for you when you allowed both "Send on LinkedIn, Indeed and Welcome to the Jungle" and "Accept required privacy notices": the notice of LinkedIn's own form as it was read there on 2026-12-29, word for word ("Your answers and resume will be saved to simplify future applications and personalize your experience. Learn more about how LinkedIn uses your data in AI-Assisted features that connect hirers and job seekers."). The review lists it under "Notice of the site, accepted" and the application keeps it. The notice is accepted as the last thing that the form says, on every step that shows it: nothing may stand after it in the code or be drawn beside it or under it, be it a sentence, the name of a link, a label of no field, a text that a style sheet draws (also at an entry of a list), the text of a picture, a tip, a frame with all that it says, or a form behind the dialog that a field of the dialog belongs to. Two things are not counted: the name of a button, and a name that only a screen reader gets (the bar of the steps bears one after the notice). A line above it is judged as any line of the form is. One other word in it, a sentence more in it or after it, the same notice on another site (also on an employer's form that is reached from LinkedIn), or a withdrawn permission, and the form waits for you.
 
-**Offers that come ticked.** A box that comes ticked is unticked only when every word of it belongs to a short list (a verb such as follow, subscribe, send me, receive; newsletter, job alerts, page, talent pool; small words) or to the employer's name: "Follow Example to stay up to date with their page", "Subscribe to the newsletter", "Send me job alerts". Any other word leaves the box as the site set it, and it is yours: less of something or another rhythm ("weekly instead of daily"), news of this application, of one job ("news about this job"), from the employer ("news from the employer", "company updates", "follow up with me") or of an offer ("your job offers", "offers from this employer"), an undertaking ("Follow the instructions on this page"), a list that keeps mail away, another name than the employer's. A box that the page ticks again after JobPilot unticked it is yours as well: the form waits, and the review does not list it under "Left unticked". The send check reads the boxes in the page itself, by every name they have: those that are scrolled out of sight, those that another element names, and those behind a dialog.
+**Offers that come ticked.** A box that comes ticked is unticked only when every word of it belongs to a short list (a verb such as follow, subscribe, send me, receive; newsletter, job alerts, page, talent pool; small words) or to the employer's name: "Follow Example to stay up to date with their page", "Subscribe to the newsletter", "Send me job alerts". Any other word leaves the box as the site set it, and it is yours: less of something or another rhythm ("weekly instead of daily"), news of this application, of one job ("news about this job"), from the employer ("news from the employer", "company updates", "follow up with me") or of an offer ("your job offers", "offers from this employer"), an undertaking ("Follow the instructions on this page"), a list that keeps mail away, another name than the employer's. A box that the page ticks again after JobPilot unticked it is yours as well: the form waits, and when a later look sees the tick, the box is taken off "Left unticked" ([open point](status.md#open-points)). The send check reads the boxes in the page itself, by every name they have: those that are scrolled out of sight, those that another element names, and those behind a dialog.
 
 Otherwise the tab stays open for you and the queue goes on with other jobs. After the click, only a confirmation on the page makes it "sent". Anything else is `needs_verification` and is never tried again by itself. The history gets "Autopilot pressed the button that sends" after the click, never before. A restart during the send has the same result.
 

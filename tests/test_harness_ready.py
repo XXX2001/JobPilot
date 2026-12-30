@@ -1333,6 +1333,24 @@ async def test_button_is_pressed_once_while_the_step_stays(page, before, script)
         assert await page.evaluate("t.textContent") != "14:59"  # The clock did run meanwhile.
 
 
+async def test_a_press_that_the_page_took_back_does_not_count(page, monkeypatch):
+    """Seen live 2026-12-30: the site drew the step anew before the press, and "Next" was left
+    to the owner as pressed before. Nothing had been pressed."""
+    real, refused = agent.act, []
+
+    async def act(tab, snap, action, *args, **kwargs):
+        if action["label"] == "Next" and not refused:
+            refused.append(action)
+            raise agent.StalePage("Target changed under the mouse. Observe again.")
+        return await real(tab, snap, action, *args, **kwargs)
+
+    monkeypatch.setattr(agent, "act", act)
+    await page.set_content(STEP_ONE.format("Step 1 of 4", "<button type=button>Next</button>"))
+    result = await run(page, [NAME] + [("CLICK", "Next", "none")] * 2 + [("DONE",)] * 2)
+    assert refused and await page.evaluate("pressed") == 1
+    assert result.report.ready and result.submit_action["label"] == "Submit application"
+
+
 @pytest.mark.parametrize("typed,shown,kept", [
     ("3.5", "35", False), ("3.5", "3,5", True), ("3.5 years", "35 years", False),
     ("52000", "52 000 €", True), ("52000", "52.000", True), ("52000", "5200", False),

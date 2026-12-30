@@ -1313,7 +1313,7 @@ def test_the_queue_answers_for_every_reason_to_wait(test_app, monkeypatch):
 # written for the own page of the job site excuses nothing in a frame of another site, in a
 # frame of the site on another site's page, or in a form that changes site on its way.
 
-OTHER = "https://jobs.example.org/apply"
+ELSEWHERE = "https://jobs.example.org/apply"
 SHOWS = ("<dialog id='d'><p>Hello</p></dialog>"
          "<script>document.getElementById('d').showModal()</script>")
 FRAME = '<iframe width="600" height="200" src="https://www.linkedin.com/w"></iframe>'
@@ -1339,7 +1339,7 @@ async def test_a_frame_of_the_job_site_on_an_employers_page_is_read_as_that_page
     """Its modal dialog hid what stood behind it in the frame: a field, a line, a picture."""
     site.pages["jobs.example.org"] = form(field, more=FRAME)
     site.pages["www.linkedin.com"] = behind + SHOWS
-    request, _ = await site.run(OTHER, scripted(*steps), **BOTH)
+    request, _ = await site.run(ELSEWHERE, scripted(*steps), **BOTH)
     if not reason:
         assert "Send application" in site.pressed, request.reason
     else:

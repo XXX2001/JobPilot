@@ -1694,3 +1694,56 @@ async def test_a_page_elsewhere_that_no_look_could_read_is_noted_all_the_same(
     else:
         assert "Submit application" not in site.pressed and reason in request.reason.lower()
 
+
+# ── Proven by a thirteenth review: on every site ──────────────────────────────────────────────
+
+def unreadable(name, said, kind=".pdf"):
+    """A step with two stored files to choose from, each in a form with a hidden field."""
+    def choice(n, file):
+        return (f"<form style='display:contents'><input type=hidden name='{name}' value=0>"
+                f"<label><input type=radio name=r{n}> {file}{kind}</label></form>")
+    return ("<p>Step 1 of 3</p><label>First name <input name=first required></label>" + said
+            + choice(1, "Diploma_scan") + choice(2, "Work_sample")
+            + leaves("https://jobs.example.org/last", "Next"))
+
+
+FEE = "<p>An application fee of 25 EUR will be charged to your saved card.</p>"
+
+
+@pytest.mark.parametrize("name, said, kind, reason", [
+    ("kids", "", "", ""),
+    ("kids", FEE, ".pdf", "application fee"),
+    # A field named as a property of its form breaks the reader of the send check, where
+    # it looks for a list of stored files.
+    ("children", "", ".pdf", "could not be read"),
+    ("children", FEE, ".pdf", "could not be read"),
+])
+async def test_a_step_that_the_send_check_cannot_read_holds_the_form(
+    site, name, said, kind, reason
+):
+    site.pages["jobs.example.org", "/apply"] = unreadable(name, said, kind)
+    site.pages["jobs.example.org", "/last"] = LAST
+    request, _ = await site.run(ELSEWHERE, scripted(*ACROSS), **BOTH)
+    if not reason:
+        assert site.pressed[-1] == "Submit application", request.reason
+    else:
+        assert "Submit application" not in site.pressed and reason in request.reason.lower()
+
+
+@pytest.mark.parametrize("shown, sent", [
+    ("<span>${f.files[0].name}</span><span>Stored resume</span>", False),
+    ("Resume <span>${f.files[0].name}</span><b>saved</b>", False),
+    ("Resume: <span>${f.files[0].name}</span><a>Saved in your account</a>", False),
+    ("<span>${f.files[0].name}</span><span>Uploaded</span>", True),
+])
+async def test_words_that_run_on_after_the_own_file_name_are_read(site, shown, sent):
+    """Two boxes on one line: the page reads "cv.pdfStored resume", with no space between."""
+    site.pages["jobs.example.org"] = (
+        "<form onsubmit=\"event.preventDefault(); document.body.innerHTML="
+        "'<p>Thank you for applying!</p>'\"><label>First name <input name='first' required>"
+        "</label><label>Resume <input type='file' id='f' name='cv' required></label>"
+        "<p id='s'></p><script>f.onchange = () => { s.innerHTML = `" + shown + "` }</script>"
+        "<button>Submit application</button></form>")
+    request, _ = await site.run(ELSEWHERE, scripted(*FILL), **BOTH)
+    assert ("Submit application" in site.pressed) is sent, request.reason
+

@@ -565,6 +565,8 @@ async def _left_to_owner(
     # the job site already had its effect cannot be judged again: it goes to the owner.
     measured = (site_policy.dialog_form(page.url) and not read.mixed
                 and not result.other_site and not site_policy.stood_elsewhere(page))
+    if result.unread:
+        reasons.append("a step of this form could not be read, on " + ", ".join(result.unread))
     if not measured and (result.site_rules or read.narrowed):
         reasons.append(
             "a part of this form stands on a job site and a part elsewhere: JobPilot reads "

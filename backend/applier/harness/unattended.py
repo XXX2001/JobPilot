@@ -1157,6 +1157,11 @@ def _kept_there(line: str, files, profile: bool, listed=(), outside=(), stored=(
     *outside*: the file names that a page showed somewhere else than in such a list.
     *stored*: the names of all the files that the site listed as stored.
     """
+    # Also as the line reads with each own name taken out wherever it stands: what runs on
+    # directly after the name ("cv.pdfStored resume", two boxes on one line) is no part of it.
+    plain = line
+    for name in files:
+        plain = re.sub(re.escape(name), " ", plain, flags=re.I)
     line = _without_own(line, files, [*listed, *stored])
     # A file of a list that is settled: only as an entry of that list, with nothing said.
     for name in listed:
@@ -1166,12 +1171,12 @@ def _kept_there(line: str, files, profile: bool, listed=(), outside=(), stored=(
             return False
     # Also what the site says it keeps for later ("your resume will be saved ..."): what it
     # does with it then is said beside it, and is the owner's to read.
-    return bool(_FILE_NAME.search(line)) or any(
+    return any(bool(_FILE_NAME.search(text)) or any(
         _KEPT_PAPER.search(sentence)
         or _OLD_PAPER.search(sentence) and not _ASKS_FOR.match(sentence)
         or not profile and _KEPT_PROFILE.search(sentence)
-        for sentence in _sentences(line)
-    )
+        for sentence in _sentences(text)
+    ) for text in dict.fromkeys([line, plain]))
 
 
 # A sentence that runs on over the next line, as a link in a block of its own makes it do.

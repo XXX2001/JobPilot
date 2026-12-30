@@ -1310,6 +1310,17 @@ def _marked(line: str) -> bool:
                 or any(_agreement(sentence) for sentence in _sentences(line)))
 
 
+# Links to a help page that stand on every posting of the job site, behind its dialog.
+_SITE_HELP_LINKS = {"linkedin": {"learn more about sharing your profile with recruiters"}}
+
+
+def _without_help_links(text: str, url: str) -> str:
+    """The text behind the dialog without the names of the site's own help links, whole lines."""
+    links = _SITE_HELP_LINKS.get(own_page(url), ()) if url else ()
+    return "\n".join(line for line in text.splitlines()
+                     if _normal(line).strip() not in links) if links else text
+
+
 def about_applying(texts: list[str]) -> list[str]:
     """The lines behind a modal dialog that may speak of the form or of the applicant.
 
@@ -1430,7 +1441,11 @@ def _notice_letters(url: str) -> str:
     return re.sub(r"[\W_]+", "", _normal(SITE_NOTICES.get(own_page(url), "")))
 
 
-def _beside_notice(frames: list[dict]) -> list[str] | None:
+# What the job site itself says in a last part of its dialog when an upload is done.
+_SITE_TOASTS = {"linkedin": re.compile(r"\d{1,2} notifications?|Resume uploaded successfully")}
+
+
+def _beside_notice(frames: list[dict], site: str = "") -> list[str] | None:
     """What the form says beside the notice of its job site; None: the notice is not shown.
 
     The notice is accepted as the last thing that the form says. What stands after it in the
@@ -1440,8 +1455,10 @@ def _beside_notice(frames: list[dict]) -> list[str] | None:
     shown = [f for f in frames if f["afterNotice"] is not None]
     if not shown:
         return None
+    toast = _SITE_TOASTS.get(site)
     return list(dict.fromkeys([
-        *(" ".join(piece.split()) for f in shown for piece in f["afterNotice"]),
+        *(said for f in shown for said in (" ".join(p.split()) for p in f["afterNotice"])
+          if not (toast and toast.fullmatch(said))),
         # Another frame of the form, by all that it says: a link, a label, a drawn text.
         *(" ".join(piece.split()) for f in frames if f["afterNotice"] is None
           for piece in f["pieces"])]))
@@ -2495,7 +2512,9 @@ async def _read(page, facts=()) -> PageRead:
          for f in frames for key, name, value, label, shown, typed in f["countries"]},
         list(dict.fromkeys(name for f in frames for name in f["pictures"])),
         [tuple(row) for f in frames for row in f["rows"]],
-        behind=(behind := [f["behind"] for _, _, f in read if f["behind"]]),
+        behind=(behind := [
+            _without_help_links(f["behind"], frame.url if own[frame] else "")
+            for frame, _, f in read if f["behind"]]),
         listed=[f["listed"] for f in frames if f["listed"]],
         # What is ticked is read in every frame: a script may send a box from anywhere.
         ticked=[label for _, _, f in read for label in f["ticked"]],
@@ -2511,7 +2530,7 @@ async def _read(page, facts=()) -> PageRead:
         ticked_behind=marked,
         chosen_behind=chosen,
         said=[f["said"] for f in frames if f["said"].strip()],
-        beside_notice=_beside_notice(frames),
+        beside_notice=_beside_notice(frames, own_page(page.url)),
         ticked_also=[name for _, _, f in read for name in f["tickedAlso"]],
         unlisted_files=[(frame, f["document"], node, name) for frame, back, f in read
                         if not back for name, node in f["fileValues"]],

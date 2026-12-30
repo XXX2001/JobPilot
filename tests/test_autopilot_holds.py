@@ -692,6 +692,32 @@ async def test_a_form_in_a_modal_dialog_is_sent_whatever_the_page_behind_it_says
 FOLLOW_BOX = '<input type="checkbox" id="follow" checked>'
 
 
+# As the site does it: its file input stands under the body, outside the dialog, and it says
+# in a last part of the dialog, after its notice, that the file came in.
+BODY_INPUT = ("input.type = 'file';", "input.type = 'file'; input.style.display = 'none'; "
+              "document.body.append(input);")
+TOAST = ("aria-label=\"${name}\">${text}</button></footer>`;",
+         "aria-label=\"${name}\">${text}</button></footer><section><h2 class=\"hide\">1 notification"
+         "</h2><div role=\"alert\"><p>Resume uploaded successfully</p></div></section>`;")
+
+
+async def test_the_sites_own_file_input_outside_the_dialog_keeps_no_form_back(site):
+    """Live 2026-12-30: a complete form went to the owner over words of the page behind the
+    dialog, because the file input that the upload button opens stands under the body."""
+    site.pages["www.linkedin.com"] = modal(QUIET, BODY_INPUT, TOAST)
+    request, application = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert site.pressed[-2:] == ["Submit application", f"sent {CV} follow=false"], request.reason
+    assert application.status in {"applied", "needs_verification"}
+
+
+async def test_other_words_after_the_notice_still_keep_the_form(site):
+    site.pages["www.linkedin.com"] = modal(QUIET, BODY_INPUT, (TOAST[0], TOAST[1].replace(
+        "Resume uploaded successfully", "Resume uploaded and shared with partners")))
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert "Submit application" not in site.pressed
+    assert "shared with partners" in request.reason
+
+
 class Hasty(Exact):
     """Presses the send button in the foot of the dialog as soon as it is there."""
 

@@ -1456,6 +1456,7 @@ class _Run:
     pressed_when: float = 0  # when JobPilot last pressed a control of the form model's choice
     chose_field: bool = False
     chooser_document: str | None = "cv"
+    upload_press: bool = False  # the open chooser is the answer to `upload_by_button`'s press
     timeout: asyncio.Timeout | None = None
     chain: ModelChain | None = None
     facts: Sequence[Fact] = ()
@@ -2651,8 +2652,13 @@ class _Run:
         if target["submits"]:
             raise HarnessBlocked("Attaching a file sends this form: attach it yourself")
         # A file input that stands in the page; one that a script made for the press stands
-        # nowhere, and the press of its button counted already.
-        await note_work(self.page, chooser.element)
+        # nowhere, and the press of its button counted already. So it did for an input that the
+        # site keeps under the body, shown to nobody and in no form (live 2026-12-30): it is
+        # the tool of the button in the dialog, not a field of the page behind it.
+        if not (self.upload_press and site_policy.by_dialog(await chooser.element.owner_frame())
+                and await chooser.element.evaluate(
+                    "e => e.parentNode===document.body && !e.form && !e.checkVisibility()")):
+            await note_work(self.page, chooser.element)
         await chooser.set_files(self.documents[kind] if kind else [], timeout=1000)
         if kind is None:
             raise HarnessBlocked("No document available for the file chooser")
@@ -2841,7 +2847,7 @@ class _Run:
                     document = snap["frames"][index]["page_key"][0]
                     self.listed_at_upload |= {
                         (self.page.main_frame, document, entry["node"]) for entry in listed}
-            self.chooser_document = kind
+            self.chooser_document, self.upload_press = kind, True
             try:
                 self.pressed_when = time.monotonic()
                 await act(self.page, snap, action, answer=True)  # an upload is work on the form
@@ -2851,7 +2857,7 @@ class _Run:
                     await asyncio.sleep(0.1)
                 await self.drain_choosers()
             finally:
-                self.chooser_document = "cv"
+                self.chooser_document, self.upload_press = "cv", False
             await self.stop_if_sent()
             self.result.steps += 1
             self.history.append({"action": action["label"], "kind": "upload", "page_changed": True})

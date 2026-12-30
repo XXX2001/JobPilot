@@ -13,3 +13,5 @@ What changed and why. The send-check and live-run decisions of the same day are 
 | While no file chooser came after an upload button, no other upload button is pressed | A chooser that opens late must get the document of its own button |
 | CI runs the full suite once per change, in ten shards, one test at a time on each | Many tests race against limits of a fraction of a second, and two workers on one runner made some fail |
 | Before a push, `tools/check.sh` runs what the change touches; tests marked `serial` run alone | The full suite takes close to an hour |
+| A ticked offer below the fold is brought into view and unticked (`backend/applier/harness/agent.py#_Run`) | Live: the send button in the foot of LinkedIn's dialog is always in sight, so the model chose it before it had scrolled. Only the ready check read as far as "Follow <company>", and the form went to the owner over that box |
+| The foot of a dialog that holds the form is part of the form | Live: the send button there was taken for one beside the form, and a stored file was named as the step that follows |

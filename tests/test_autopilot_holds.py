@@ -689,6 +689,29 @@ async def test_a_form_in_a_modal_dialog_is_sent_whatever_the_page_behind_it_says
     assert application.status in {"applied", "needs_verification"}
 
 
+FOLLOW_BOX = '<input type="checkbox" id="follow" checked>'
+
+
+class Hasty(Exact):
+    """Presses the send button in the foot of the dialog as soon as it is there."""
+
+    def _step(self, page, operations):
+        for element in page["elements"]:
+            if element.get("label") == "Submit application":
+                return "CLICK", element["index"], "none"
+        return super()._step(page, operations)
+
+
+async def test_a_ticked_offer_below_the_fold_is_unticked_and_the_form_is_sent(site):
+    """Live 2026-12-30: the model chose the send button, which is always in sight, and only the
+    ready check read as far as the box. The form went to the owner over it."""
+    site.pages["www.linkedin.com"] = modal(QUIET, (
+        FOLLOW_BOX, '<div style="height:900px"></div>' + FOLLOW_BOX))
+    request, application = await site.run(LINKEDIN, Hasty, site_profile=True, accept_terms=True)
+    assert site.pressed[-2:] == ["Submit application", f"sent {CV} follow=false"], request.reason
+    assert application.status in {"applied", "needs_verification"}
+
+
 SAVED = "Your answers and resume will be saved to simplify future applications"
 
 

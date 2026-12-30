@@ -983,7 +983,11 @@ _PAGE_STATE = r"""() => {
     const buttons=seen('button,[role=button],input[type=submit],input[type=button],a[href]')
         .map(e=>{
             if(!c.ids.has(e)) {c.ids.set(e,c.next++);c.nodes.set(c.ids.get(e),e);}
-            const around=c.closest(e,'dialog,[role=dialog],[role=alertdialog],aside,footer');
+            let around=c.closest(e,'dialog,[role=dialog],[role=alertdialog],aside,footer');
+            // The foot of a dialog that holds the form is part of the form: its send button
+            // stands there (live 2026-12-30). A foot with fields of its own is not.
+            if (around?.matches('footer') && !holds(around))
+                around=c.closest(around.parentElement,'dialog,[role=dialog]') || around;
             return {node:c.ids.get(e), label:clean(e.ariaLabel || e.innerText || e.value),
                 text:clean(e.innerText || e.value), link:e.tagName==='A' && e.role!=='button',
                 sends:e.type==='submit' && inForm(e),
@@ -1418,6 +1422,7 @@ class _Run:
     unlisted_at: dict = field(default_factory=dict)
     clicked_toggles: set = field(default_factory=set)
     unticked: set = field(default_factory=set)  # the offers that came ticked and were unticked
+    shown_offers: set = field(default_factory=set)  # brought into view to be unticked
     accepted_links: dict = field(default_factory=dict)  # where the links of an accepted box led
     accepted_once: set = field(default_factory=set)  # the boxes pressed, by what they say
     popups: list = field(default_factory=list)  # (tab, when) for every tab this page opened
@@ -1757,6 +1762,28 @@ class _Run:
         if offer := optional_offer(action):
             entry["settled"] = True
             _append_once(self.result.left_unticked, offer)
+
+    async def show_ticked_offer(self) -> bool:
+        """Bring an offer that came ticked into view, once: the next look unticks it.
+
+        Live 2026-12-30: the box stood below the fold of a one-page form. Only the ready check,
+        which reads the whole form, saw it, and the form went to the owner over it.
+        """
+        if not (self.unattended and self.chain) or self.account is not None:
+            return False
+        for identity, (_, action, covered) in self.ready_fields.items():
+            if covered or identity in self.clicked_toggles or identity in self.shown_offers or (
+                    not ticked_offer(action, self.company)):
+                continue
+            self.shown_offers.add(identity)
+            frame, document, node = identity
+            if await frame.evaluate("""([document,node]) => {
+                const e=window.__jobpilotHarness?.nodes.get(node);
+                if (performance.timeOrigin!==document || !e?.isConnected) return false;
+                e.scrollIntoView({block:'center',behavior:'instant'}); return true;
+            }""", [document, node]):
+                return True
+        return False
 
     async def untick_offers(self, snap):
         """An optional offer that came ticked is unticked, once: it stays empty.
@@ -3600,6 +3627,8 @@ class _Run:
             self.chain and self.in_doubt() and not self.own_fields())
         self.result.submit_action = next((a for a in current['actions'] if a['kind'] == 'click'
                                          and _identity(current, a) == identity), None)
+        if not last and await self.show_ticked_offer():
+            return None
         problems = frozenset(self.problems)
         if (self.chain and not report.ready and problems and problems != self.last_problems
                 and not last):

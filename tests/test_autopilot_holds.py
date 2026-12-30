@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from backend.applier import autopilot, prepare
+from backend.applier import autopilot, prepare, site_policy
 from backend.applier.engine import ApplicantInfo
 from backend.applier.harness import account_flow, accounts, runner
 from backend.applier.harness import unattended as u
@@ -30,6 +30,7 @@ from backend.models import (
 )
 from backend.utils.time import naive_utc_now
 from tests.test_autopilot_send import FILL, NAME, auto, events, form  # noqa: F401
+from tests.test_harness_facts import ScriptedModel
 from tests.test_harness_runner import browser, offline, tab  # noqa: F401
 from tests.test_prepare import rows, seed
 from tests.test_site_forms import APPLICANT, SITES, WORK, YEARS, Model, fa
@@ -1007,6 +1008,35 @@ async def test_a_field_in_a_frame_behind_the_dialog_that_changes_before_the_clic
     assert "changed after the last check" in request.reason
 
 
+async def test_on_another_site_a_stored_file_that_the_page_lists_holds_the_form(
+    site, monkeypatch
+):
+    """Proven by a seventh review: the other files of a list in which JobPilot's file is the
+    chosen one were excused on every site. The code before this change held each such form;
+    the excuse is of the own form of a job site that was read on the live page."""
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: False)
+    site.pages["www.linkedin.com"] = modal(QUIET, ("MODAL = true", "MODAL = false"))
+    request, _ = await site.run(LINKEDIN, Exact, **BOTH)
+    assert "Submit application" not in site.pressed, request.reason
+    assert "the site sends a document or profile it holds" in request.reason
+    assert "CV_Old_Example.pdf" in request.reason
+
+
+async def test_on_another_site_a_count_on_an_earlier_step_holds_the_form(site, monkeypatch):
+    """The lines of a step are kept with the rule of the page on which the step stands: a
+    count that is gone at the last step is still what the form said."""
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: False)
+    site.pages["www.linkedin.com"] = modal(
+        QUIET, ("MODAL = true", "MODAL = false"),
+        ("<footer>", "<footer><div id='cnt'><h3>Included in your application</h3>"
+                     "<p>10 alerts</p></div>"),
+        ("function show(n) {", "function show(n) { if (n === 3) document.getElementById("
+                               "'cnt')?.remove();"))
+    request, _ = await site.run(LINKEDIN, Exact, **BOTH)
+    assert "Submit application" not in site.pressed, request.reason
+    assert "10 alerts" in request.reason
+
+
 LETTERS = (  # a second list of stored files, with the radio buttons of another group
     "${[['CV_2024.pdf', '3/16/2026'], ['Letter_2023.pdf', '1/1/2026']].map(([n, d]) => "
     "card(n, d, n === PICKED).replaceAll('name=\"resume\"', 'name=\"letter\"')).join('')}")
@@ -1276,3 +1306,507 @@ def test_the_queue_answers_for_every_reason_to_wait(test_app, monkeypatch):
         answer = test_app.get("/api/prepare")
         assert answer.status_code == 200 and answer.json()["pause"]["reason"] == reason
         assert f"'{reason}'" in types
+
+
+# ── Proven by an eighth review: pages of two sites ───────────────────────────────────────────
+# Each of these was sent, and the code before modal dialogs were read held it. A rule that was
+# written for the own page of the job site excuses nothing in a frame of another site, in a
+# frame of the site on another site's page, or in a form that changes site on its way.
+
+ELSEWHERE = "https://jobs.example.org/apply"
+TWO_SITES = "a part of this form stands on a job site and a part elsewhere"
+SAID_ELSEWHERE = ("Your answers and resume will be saved to simplify future applications and "
+                  "personalize your experience.")
+SHOWS = ("<dialog id='d'><p>Hello</p></dialog>"
+         "<script>document.getElementById('d').showModal()</script>")
+FRAME = '<iframe width="600" height="200" src="https://www.linkedin.com/w"></iframe>'
+FILLED = '<label>First name <input name="first" value="Ada" required></label>'
+
+
+def scripted(*steps):
+    return lambda: ScriptedModel(list(steps))
+
+
+@pytest.mark.parametrize("field, steps, behind, reason", [
+    (NAME, FILL, "<p>Hello</p>", ""),
+    (NAME, FILL, "<label>Shoe size <input required></label>", "Shoe size"),
+    (FILLED, [], "<label>Shoe size <input required></label>", "Shoe size"),
+    (FILLED, [], "<p>You join our talent pool and receive marketing messages.</p>",
+     "talent pool"),
+    (FILLED, [], "<p>Resume: old_2019.pdf</p>", "the site sends a document or profile it holds"),
+    (FILLED, [], "<canvas width=300 height=40></canvas>", "picture"),
+])
+async def test_a_frame_of_the_job_site_on_an_employers_page_is_read_as_that_page(
+    site, field, steps, behind, reason
+):
+    """Its modal dialog hid what stood behind it in the frame: a field, a line, a picture."""
+    site.pages["jobs.example.org"] = form(field, more=FRAME)
+    site.pages["www.linkedin.com"] = behind + SHOWS
+    request, _ = await site.run(ELSEWHERE, scripted(*steps), **BOTH)
+    if not reason:
+        assert "Send application" in site.pressed, request.reason
+    else:
+        assert "Send application" not in site.pressed and reason in request.reason
+
+
+@pytest.mark.parametrize("inside, reason", [
+    ("<p>Hello</p>", ""),
+    ("<h3>Included in your application</h3><p>10 alerts</p>", "10 alerts"),
+    ("<p>$90K/yr - $120K/yr</p>", "$90k/yr"),
+    # Proven by a ninth review: the words of the job site's own notice, said by another site.
+    (f"<p>{SAID_ELSEWHERE}</p>", "will be saved"),
+])
+async def test_a_frame_of_another_site_on_a_page_of_the_job_site_is_judged_as_any_page(
+    site, inside, reason
+):
+    site.pages["www.linkedin.com"] = linkedin(FOLLOW) + (
+        '<iframe width="300" height="60" src="https://boards.example.org/f"></iframe>')
+    site.pages["boards.example.org"] = inside
+    request, _ = await site.run(LINKEDIN, Exact, **BOTH)
+    if not reason:
+        assert site.pressed[-1] == "Submit application", request.reason
+    else:
+        assert "Submit application" not in site.pressed and reason in request.reason.lower()
+
+
+def first_step(said, to):
+    return ("<p>Step 1 of 3</p><label>First name <input name='first' required></label>" + said
+            + "<button type='button' onclick='go()'>Next</button>"
+            f"<script>function go() {{ location.href = '{to}'; }}</script>")
+
+
+LAST = ("<p>Step 3 of 3</p><form onsubmit=\"event.preventDefault(); document.body.innerHTML="
+        "'<p>Thank you for applying!</p>'\"><label>E-mail <input name='email' required></label>"
+        "<button>Submit application</button></form>")
+#: An applicant system that JobPilot may type in when a job site sends it there.
+SYSTEM = "https://boards.greenhouse.io/g"
+ACROSS = [*FILL, ("CLICK", "Next", "none"), ("TYPE_TEXT", "E-mail", "profile_email")]
+
+
+@pytest.mark.parametrize("said, reason", [
+    ("", ""),
+    ("<h3>Included in your application</h3><p>10 alerts</p>", "10 alerts"),
+    ("<p>$90K/yr - $120K/yr</p>", "$90k/yr"),
+])
+async def test_what_a_step_on_the_job_site_said_is_judged_as_any_page_when_the_send_is_elsewhere(
+    site, said, reason
+):
+    """From the job site to an employer's applicant system: a line of a step that is gone at
+    the send is excused by a rule of the job site only where the step and the send both
+    stand on that site."""
+    site.pages["www.linkedin.com"] = first_step(said, SYSTEM)
+    site.pages["boards.greenhouse.io"] = LAST
+    request, _ = await site.run(LINKEDIN, scripted(*ACROSS), **BOTH)
+    if not reason:
+        assert site.pressed[-1] == "Submit application", request.reason
+    else:
+        assert "Submit application" not in site.pressed and reason in request.reason.lower()
+
+
+# ── Proven by a ninth review: a form of two sites ────────────────────────────────────────────
+# A rule of the job site vouches only for a form that is of that site alone: every step and
+# the send on its own page, no frame of another site shown. Where such a rule already had its
+# effect on a step and the form then stands elsewhere, nothing can be judged again.
+
+def second_step(said, to):
+    return ("<p>Step 2 of 4</p><label>Full name <input name='full' required></label>" + said
+            + "<button type='button' onclick='go()'>Continue</button>"
+            f"<script>function go() {{ location.href = '{to}'; }}</script>")
+
+
+THERE_AND_BACK = [*FILL, ("CLICK", "Next", "none"),
+                  ("TYPE_TEXT", "Full name", "profile_full_name"),
+                  ("CLICK", "Continue", "none"), ("TYPE_TEXT", "E-mail", "profile_email")]
+
+
+@pytest.mark.parametrize("said, reason", [
+    ("<label>Hello</label>", ""),
+    (f"<p>{SAID_ELSEWHERE}</p>", "will be saved"),
+    ("<h3>Included in your application</h3><p>10 alerts</p>", "10 alerts"),
+])
+async def test_what_a_step_elsewhere_said_is_judged_as_any_page_when_the_send_is_on_the_job_site(
+    site, said, reason
+):
+    """From the job site to an applicant system and back for the send: the notice of the job
+    site and its counter are the site's only on a form that never left it."""
+    site.pages["www.linkedin.com", "/jobs/view/1"] = first_step("", SYSTEM)
+    site.pages["boards.greenhouse.io"] = second_step(said, "https://www.linkedin.com/last")
+    site.pages["www.linkedin.com", "/last"] = LAST + "<p>Application powered by LinkedIn.</p>"
+    request, _ = await site.run(LINKEDIN, scripted(*THERE_AND_BACK), **BOTH)
+    if not reason:
+        assert site.pressed[-1] == "Submit application", request.reason
+    else:
+        assert "Submit application" not in site.pressed and reason in request.reason.lower()
+
+
+@pytest.mark.parametrize("behind", [
+    "<p>Hello</p>", "<p>We add you to our talent community.</p>",
+    "<p>Resume: old_2019.pdf</p>", "<canvas width=300 height=40></canvas>",
+])
+async def test_a_form_that_leaves_the_job_site_after_a_step_in_its_dialog_goes_to_the_owner(
+    site, behind
+):
+    """What stood behind the dialog of that step was not read whole, and the step is gone."""
+    site.pages["www.linkedin.com"] = (
+        "<dialog id='d'><p>Step 1 of 3</p><label>First name <input name='first' required>"
+        "</label><button type='button' onclick='go()'>Next</button></dialog>" + behind
+        + "<script>document.getElementById('d').showModal(); "
+        f"function go() {{ location.href = '{SYSTEM}'; }}</script>")
+    site.pages["boards.greenhouse.io"] = LAST
+    request, _ = await site.run(LINKEDIN, scripted(*ACROSS), **BOTH)
+    assert "Submit application" not in site.pressed and TWO_SITES in request.reason
+
+
+async def test_a_form_that_leaves_the_dialog_of_the_job_site_for_another_site_is_not_sent(site):
+    """The form of the job site with its list of stored files, left for an applicant system
+    by a press in the dialog: the form is gone after that press, and nothing is sent."""
+    site.pages["www.linkedin.com"] = modal(QUIET, (
+        "function show(n) {",
+        f"function show(n) {{ if (n === 2) {{ location.href = '{SYSTEM}'; return; }}"))
+    site.pages["boards.greenhouse.io"] = LAST
+    request, _ = await site.run(LINKEDIN, Exact, **BOTH)
+    assert "Submit application" not in site.pressed, request.reason
+
+
+# ── Proven by a tenth review: the look itself notes the dialog ────────────────────────────────
+# The page reader, the titles above a field and the send check each decide by themselves what
+# a dialog narrows. So an open dialog on a page of the job site is noted at every look, by
+# one test of its own, whether the page shows a form then or not.
+
+OPENS = "<script>document.getElementById('d').showModal()</script>"
+IN_A_SHADOW_TREE = (
+    "<div id='h'></div><script>const r = document.getElementById('h').attachShadow("
+    "{mode: 'open'}); r.innerHTML = '<dialog><p>Hi</p></dialog>'; "
+    "r.querySelector('dialog').showModal()</script>")
+
+
+def leaves(to, button):
+    return (f"<button type='button' onclick='go()'>{button}</button>"
+            f"<script>function go() {{ location.href = '{to}'; }}</script>")
+
+
+FIRST_PAGE = ("<p>Step 1 of 4</p><label>First name <input name='first' required></label>"
+              + leaves("https://www.linkedin.com/two", "Next"))
+SECOND = ("<dialog id='d'><p>Step 2 of 4</p><label>Full name <input name='full' required>"
+          "</label>" + leaves(SYSTEM, "Continue") + "</dialog>" + OPENS)
+
+
+@pytest.mark.parametrize("second, steps", [
+    # JobPilot worked outside a dialog before: the send check then reads the page whole.
+    ("<h2>Emergency contact</h2>" + SECOND, THERE_AND_BACK),
+    (SECOND, THERE_AND_BACK),
+    # Two dialogs, one of them in a shadow tree.
+    ("<h2>Emergency contact</h2>" + IN_A_SHADOW_TREE + SECOND, THERE_AND_BACK),
+])
+async def test_a_step_in_a_dialog_of_the_job_site_is_noted_however_the_page_is_read(
+    site, second, steps
+):
+    site.pages["www.linkedin.com", "/jobs/view/1"] = FIRST_PAGE
+    site.pages["www.linkedin.com", "/two"] = second
+    site.pages["boards.greenhouse.io"] = LAST
+    request, _ = await site.run(LINKEDIN, scripted(*steps), **BOTH)
+    assert "Submit application" not in site.pressed and TWO_SITES in request.reason
+
+
+@pytest.mark.parametrize("behind", [
+    "<h2>Emergency contact</h2>", "<label>Shoe size <input required></label>", "",
+])
+async def test_a_dialog_beside_a_frame_of_another_site_goes_to_the_owner(site, behind):
+    """The send in a dialog of the job site, a frame of another site shown beside it."""
+    site.pages["www.linkedin.com", "/jobs/view/1"] = FIRST_PAGE
+    site.pages["www.linkedin.com", "/two"] = (
+        behind + '<iframe width="300" height="60" src="https://boards.example.org/f"></iframe>'
+        "<dialog id='d'>" + LAST + "</dialog>" + OPENS)
+    site.pages["boards.example.org"] = "<p>Hello</p>"
+    request, _ = await site.run(
+        LINKEDIN, scripted(*FILL, ("CLICK", "Next", "none"),
+                           ("TYPE_TEXT", "E-mail", "profile_email")), **BOTH)
+    assert "Submit application" not in site.pressed and TWO_SITES in request.reason
+
+
+class Posting(ScriptedModel):
+    """A model that reads the page of the job site as a job posting, not as a form."""
+
+    async def complete_json(self, text, schema, image=None, timeout=45):
+        answer = await super().complete_json(text, schema, image, timeout)
+        if "linkedin.com" in self.pages[-1]["url"]:
+            answer["page_kind"] = "job_description"
+        return answer
+
+
+@pytest.mark.parametrize("page, sent", [
+    ("<label>City <input></label><p>We add you to our talent community.</p><dialog id='d'>"
+     f"<p>You leave the site.</p><a href='{SYSTEM}'>Visit the page of Example</a></dialog>"
+     + OPENS, False),
+    ("<label><input type=checkbox checked> Share my CV with partners</label><dialog id='d'>"
+     f"<p>You leave the site.</p><a href='{SYSTEM}'>Visit the page of Example</a></dialog>"
+     + OPENS, False),
+    # Known: a dialog with nothing of weight behind it holds such a form as well.
+    (f"<p>Engineer</p><dialog id='d'><p>You leave the site.</p><a href='{SYSTEM}'>"
+     "Visit the page of Example</a></dialog>" + OPENS, False),
+    (f"<p>Engineer</p><p>You leave the site.</p><a href='{SYSTEM}'>Visit the page of Example"
+     "</a>", True),
+])
+async def test_a_dialog_of_the_job_site_that_shows_no_form_is_noted_too(site, page, sent):
+    """Behind it the page reader hides the fields, so that the step is not read at all."""
+    site.pages["www.linkedin.com"] = page
+    site.pages["boards.greenhouse.io"] = LAST
+    request, _ = await site.run(
+        LINKEDIN, lambda: Posting([("CLICK", "Visit the page of Example", "none"),
+                                   ("TYPE_TEXT", "E-mail", "profile_email")]), **BOTH)
+    if sent:
+        assert site.pressed[-1] == "Submit application", request.reason
+    else:
+        assert "Submit application" not in site.pressed and TWO_SITES in request.reason
+
+
+@pytest.mark.parametrize("hidden, late, pressed", [
+    ("visibility:hidden", "visibility:visible", False),
+    ("display:none", "display:block", False),
+    ("display:none", "", True),  # it stays without a box: the form is of one site
+])
+async def test_a_frame_of_another_site_that_gets_its_box_after_the_check_stops_the_click(
+    site, auto, monkeypatch, hidden, late, pressed  # noqa: F811
+):
+    original = autopilot.before_click
+
+    async def meanwhile(*args, **kwargs):
+        said = await original(*args, **kwargs)
+        await auto.tab.page.evaluate(
+            "s => { document.getElementById('z').style.cssText += ';' + s }", late)
+        return said
+
+    monkeypatch.setattr(autopilot, "before_click", meanwhile)
+    site.pages["www.linkedin.com"] = modal(QUIET, ("</header>", (
+        f'</header><iframe id="z" style="{hidden}" width="300" height="60" '
+        'src="https://boards.example.org/f"></iframe>')))
+    site.pages["boards.example.org"] = "<p>Hello</p>"
+    request, _ = await site.run(LINKEDIN, Exact, **BOTH)
+    if pressed:
+        assert "Submit application" in site.pressed, request.reason
+    else:
+        assert "Submit application" not in site.pressed
+        assert "changed after the last check" in request.reason
+
+
+# ── Proven by an eleventh review: where a look stood is noted at the look ─────────────────────
+# Not where a step is read: a sign-up page is no step, and a read may fail.
+
+class SignUpThenWait(SignUp):
+    async def complete_json(self, prompt, schema, **kwargs):
+        if "/welcome" in prompt.split("<page_data>", 1)[1][:4000]:
+            return {"page_kind": "job_description", "operation": "WAIT", "target": "none",
+                    "value_source": "none"}
+        return await super().complete_json(prompt, schema, **kwargs)
+
+
+SAID_ON_THE_SITE = [
+    ("", ""), ("<p>10 alerts</p>", "10 alerts"), ("<p>$90K/yr - $120K/yr</p>", "$90k/yr"),
+    (f"<p>Application powered by LinkedIn. {SAID_ELSEWHERE}</p>", "will be saved"),
+]
+
+
+@pytest.mark.parametrize("said, reason", SAID_ON_THE_SITE)
+async def test_a_sign_up_elsewhere_makes_a_form_of_two_sites(site, said, reason):
+    """An account opened on an applicant system, the form itself on the job site."""
+    assert await accounts.generate_job_site_password()
+    site.pages["www.linkedin.com", "/jobs/view/1"] = (
+        '<h1>Engineer</h1><a href="https://boards.greenhouse.io/signup">Apply now</a>')
+    page = (SITES.parent / "harness/account_signup.html").read_text(encoding="utf-8")
+    site.pages["boards.greenhouse.io", "/signup"] = page.replace(
+        "'/application'", "'/welcome'").replace("Créer un compte", "Create account")
+    site.pages["boards.greenhouse.io", "/welcome"] = (
+        "<h1>Engineer</h1><p>Your account is ready. One moment.</p><script>setTimeout(() => {"
+        "location.href = 'https://www.linkedin.com/application' }, 4000)</script>")
+    site.pages["www.linkedin.com", "/application"] = FIELDS + said
+    request, _ = await site.run(LINKEDIN, SignUpThenWait, cv=False, **BOTH)
+    if not reason:
+        assert "Submit application" in site.pressed, request.reason
+    else:
+        assert "Submit application" not in site.pressed and reason in request.reason.lower()
+
+
+@pytest.mark.parametrize("said, reason", SAID_ON_THE_SITE[::2])
+@pytest.mark.parametrize("name", ["children", "kids"])
+async def test_a_step_that_cannot_be_read_is_noted_as_of_two_sites(site, said, reason, name):
+    """A frame of another site with a field named as a property of its form: the send check
+    cannot read that step. The frame has its box all the same."""
+    site.pages["www.linkedin.com", "/jobs/view/1"] = (
+        "<p>Step 1 of 3</p><label>First name <input name='first' required></label>"
+        '<iframe width="300" height="60" src="https://ads.example.org/f"></iframe>'
+        + leaves("https://www.linkedin.com/last", "Next"))
+    site.pages["ads.example.org"] = (
+        f"<p>Hotels</p><form>Stay<input type='hidden' name='{name}'></form>")
+    site.pages["www.linkedin.com", "/last"] = LAST + said
+    request, _ = await site.run(LINKEDIN, scripted(*ACROSS), **BOTH)
+    # Since a thirteenth review a step that cannot be read holds the form by itself.
+    reason = reason or "could not be read" * (name == "children")
+    if not reason:
+        assert site.pressed[-1] == "Submit application", request.reason
+    else:
+        assert "Submit application" not in site.pressed and reason in request.reason.lower()
+
+
+# ── Proven by a twelfth review: the tab itself is watched ─────────────────────────────────────
+# A link that the runner follows before the driver exists, a wait for the owner, a sign-up
+# and a look that fails pass pages that no look notes. Each address of the tab counts.
+
+def moves(to, after):
+    return f"<script>setTimeout(() => {{ location.href = '{to}' }}, {after})</script>"
+
+
+PAY = ("<p>$90K/yr - $120K/yr</p>", "$90k/yr")
+NOTICE_OF_THE_SITE = (f"<p>Application powered by LinkedIn. {SAID_ELSEWHERE}</p>",
+                      "will be saved")
+
+
+@pytest.mark.parametrize("said, reason", [("", ""), PAY, NOTICE_OF_THE_SITE])
+async def test_a_posting_elsewhere_that_ends_on_the_job_site_is_a_run_of_two_sites(
+    site, said, reason
+):
+    """The runner itself follows the employer's link, before the driver looks at anything."""
+    site.pages["jobs.example.org", "/apply"] = (
+        "<h1>Engineer</h1><p>Join us.</p><a href='/go'>Apply now</a>")
+    site.pages["jobs.example.org", "/go"] = "<p>One moment.</p>" + moves(
+        "https://www.linkedin.com/last", 50)
+    site.pages["www.linkedin.com", "/last"] = LAST + said
+    request, _ = await site.run(
+        ELSEWHERE, scripted(("TYPE_TEXT", "E-mail", "profile_email")), **BOTH)
+    if not reason:
+        assert site.pressed[-1] == "Submit application", request.reason
+    else:
+        assert "Submit application" not in site.pressed and reason in request.reason.lower()
+
+
+@pytest.mark.parametrize("said, reason", [("", ""), PAY])
+async def test_a_page_elsewhere_that_no_look_could_read_is_noted_all_the_same(
+    site, said, reason, name="matches"
+):
+    """A field named as a method of its form breaks the page reader; the page moves on."""
+    site.pages["www.linkedin.com", "/jobs/view/1"] = (
+        "<p>Step 1 of 3</p><label>First name <input name='first' required></label>"
+        + leaves("https://boards.greenhouse.io/wait", "Next"))
+    site.pages["boards.greenhouse.io", "/wait"] = (
+        f"<p>One moment.</p><form><input type=hidden name={name}></form>"
+        + moves("https://www.linkedin.com/last", 700))
+    site.pages["www.linkedin.com", "/last"] = LAST + said
+    request, _ = await site.run(LINKEDIN, scripted(*ACROSS), **BOTH)
+    if not reason:
+        assert site.pressed[-1] == "Submit application", request.reason
+    else:
+        assert "Submit application" not in site.pressed and reason in request.reason.lower()
+
+
+# ── Proven by a thirteenth review: on every site ──────────────────────────────────────────────
+
+def unreadable(name, said, kind=".pdf"):
+    """A step with two stored files to choose from, each in a form with a hidden field."""
+    def choice(n, file):
+        return (f"<form style='display:contents'><input type=hidden name='{name}' value=0>"
+                f"<label><input type=radio name=r{n}> {file}{kind}</label></form>")
+    return ("<p>Step 1 of 3</p><label>First name <input name=first required></label>" + said
+            + choice(1, "Diploma_scan") + choice(2, "Work_sample")
+            + leaves("https://jobs.example.org/last", "Next"))
+
+
+FEE = "<p>An application fee of 25 EUR will be charged to your saved card.</p>"
+
+
+@pytest.mark.parametrize("name, said, kind, reason", [
+    ("kids", "", "", ""),
+    ("kids", FEE, ".pdf", "application fee"),
+    # A field named as a property of its form breaks the reader of the send check, where
+    # it looks for a list of stored files.
+    ("children", "", ".pdf", "could not be read"),
+    ("children", FEE, ".pdf", "could not be read"),
+])
+async def test_a_step_that_the_send_check_cannot_read_holds_the_form(
+    site, name, said, kind, reason
+):
+    site.pages["jobs.example.org", "/apply"] = unreadable(name, said, kind)
+    site.pages["jobs.example.org", "/last"] = LAST
+    request, _ = await site.run(ELSEWHERE, scripted(*ACROSS), **BOTH)
+    if not reason:
+        assert site.pressed[-1] == "Submit application", request.reason
+    else:
+        assert "Submit application" not in site.pressed and reason in request.reason.lower()
+
+
+@pytest.mark.parametrize("shown, sent", [
+    ("<span>${f.files[0].name}</span><span>Stored resume</span>", False),
+    ("Resume <span>${f.files[0].name}</span><b>saved</b>", False),
+    ("Resume: <span>${f.files[0].name}</span><a>Saved in your account</a>", False),
+    ("<span>${f.files[0].name}</span><span>Uploaded</span>", True),
+])
+async def test_words_that_run_on_after_the_own_file_name_are_read(site, shown, sent):
+    """Two boxes on one line: the page reads "cv.pdfStored resume", with no space between."""
+    site.pages["jobs.example.org"] = (
+        "<form onsubmit=\"event.preventDefault(); document.body.innerHTML="
+        "'<p>Thank you for applying!</p>'\"><label>First name <input name='first' required>"
+        "</label><label>Resume <input type='file' id='f' name='cv' required></label>"
+        "<p id='s'></p><script>f.onchange = () => { s.innerHTML = `" + shown + "` }</script>"
+        "<button>Submit application</button></form>")
+    request, _ = await site.run(ELSEWHERE, scripted(*FILL), **BOTH)
+    assert ("Submit application" in site.pressed) is sent, request.reason
+
+
+
+# ── Proven by a fourteenth review: two rules of every site that had become looser ───────────
+
+
+def with_icon(before, after, icon="&#xE002;"):
+    """Two words with a sign of an icon font between them and a button right after."""
+    return (f"<div><span>{before}</span><i class='material-icons'>{icon}</i><span>{after}</span>"
+            "<button type='button'>Details</button></div>")
+
+
+@pytest.mark.parametrize("said, reason", [
+    (with_icon("Application", "form"), ""),
+    # The characters that the reader uses for its own signs stand in icon fonts too. On a page
+    # that is read whole such a character parts two words, as it did before.
+    (with_icon("Application", "fee"), "fee"),
+    (with_icon("Application", "fee", "&#xE88E;"), "fee"),
+    ("<p>Application&#xE003;fee<button type='button'>Details</button></p>", "fee"),
+])
+@pytest.mark.parametrize("where", ["on the last page", "on an earlier step"])
+async def test_a_sign_of_an_icon_font_parts_two_words_on_a_page_read_whole(
+    site, said, reason, where
+):
+    if where == "on the last page":
+        site.pages["jobs.example.org", "/apply"] = first_step("", "https://jobs.example.org/last")
+        site.pages["jobs.example.org", "/last"] = said + LAST
+    else:
+        site.pages["jobs.example.org", "/apply"] = first_step(
+            said, "https://jobs.example.org/last")
+        site.pages["jobs.example.org", "/last"] = LAST
+    request, _ = await site.run(ELSEWHERE, scripted(*ACROSS), **BOTH)
+    if not reason:
+        assert "Submit application" in site.pressed, request.reason
+    else:
+        assert "Submit application" not in site.pressed and reason in request.reason.lower()
+
+
+def breaks_the_reader(thrown):
+    """A script of the page that makes the reader of the send check fail, in its own words."""
+    return ("<script>const real = Element.prototype.matches; Element.prototype.matches = "
+            "function (selector) { if (String(selector).startsWith('a,button,select,option')) "
+            + thrown + "; return real.call(this, selector); };</script>")
+
+
+@pytest.mark.parametrize("thrown", [
+    "throw new Error('boom')",
+    # What an error says is written by the page: it does not make the page one that leaves.
+    "throw new Error('navigation')",
+    "throw new Error('Execution context was destroyed, most likely because of a navigation')",
+    "throw new Error('frame got detached')",
+    # It fails once, and the fee is gone at the second look.
+    "{ Element.prototype.matches = real; [...document.querySelectorAll('p')].forEach(p => "
+    "{ if (/fee/i.test(p.textContent)) p.remove(); }); throw new Error('boom'); }",
+])
+async def test_what_a_failed_read_says_does_not_excuse_it(site, thrown):
+    site.pages["jobs.example.org", "/apply"] = first_step(
+        FEE + breaks_the_reader(thrown), "https://jobs.example.org/last")
+    site.pages["jobs.example.org", "/last"] = LAST
+    request, _ = await site.run(ELSEWHERE, scripted(*ACROSS), **BOTH)
+    assert "Submit application" not in site.pressed
+    assert "could not be read" in request.reason.lower()

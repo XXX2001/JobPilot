@@ -6,6 +6,7 @@ from __future__ import annotations
 import pytest
 
 from backend.applier import site_policy
+from backend.applier.harness import agent
 from tests.test_harness_facts import (  # noqa: F401
     ScriptedModel,
     browser,
@@ -251,3 +252,64 @@ async def test_an_upload_button_behind_a_modal_dialog_is_not_looked_for(
     result = await run(page, [], documents={"cv": cv})
     assert await page.evaluate("reveals") == 0
     assert await page.evaluate("choosers") == 0 and result.uploads == []
+
+
+@pytest.mark.parametrize("measured", [False, True])
+async def test_an_entry_whose_name_nobody_is_shown_proves_no_upload_on_another_site(
+    page, cv, monkeypatch, measured  # noqa: F811
+):
+    """Proven by an eighth review: an entry named by a label that is not shown counted as
+    the file that JobPilot attached, on every site. Only the form of a job site that was read
+    live is read by the entries of its list; elsewhere the page must show the name."""
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: measured)
+    unseen = ('<div><label style="display:none" for="NAME">NAME</label>'
+              '<input type="radio" name="stored" id="NAME" checked></div>')
+    shown = repr(card("NAME", True, 9))
+    assert shown in step(letter=False)
+    await page.set_content(step(letter=False).replace(shown, repr(unseen)))
+    result = await run(page, [], documents={"cv": cv})
+    assert result.uploads == ["cv"]
+    # A rule of the job site had its effect, or none had: a form of two sites needs to know.
+    assert result.site_rules is measured
+    if measured:
+        assert result.site_filled == [] and cv.name in result.stored_files
+    else:  # a value that the site filled, for the owner
+        assert not result.stored_files
+        assert any(cv.name in value for value in result.site_filled)
+
+
+async def test_a_page_that_changed_before_the_press_gets_the_press_at_the_next_look(
+        page, cv, monkeypatch):  # noqa: F811
+    """Seen live 2026-12-30 on a form of one page: the button was listed, the page changed
+    between the look and the press, and the button counted as pressed from then on. The CV of
+    the job never went in, and the form model ticked a stored file of the same name.
+    """
+    await page.set_content(step(letter=False))
+    real, refused = agent._Run.require_fresh, []
+
+    async def changed_once(self, snap, action=None):
+        if action is not None and action.get("full_label") == "Upload resume" and not refused:
+            refused.append(action)
+            raise agent.StalePage("Page changed since the decision. Observe again.")
+        return await real(self, snap, action)
+
+    monkeypatch.setattr(agent._Run, "require_fresh", changed_once)
+    result = await run(page, models=[ScriptedModel([])], documents={"cv": cv})
+    assert refused and result.uploads == ["cv"] and await page.evaluate("choosers") == 1
+
+
+@pytest.mark.parametrize("kind, button", [("cv", "up"), ("letter", "upl")])
+async def test_a_late_chooser_gets_the_document_of_its_button(  # noqa: F811
+        page, cv, tmp_path, kind, button):
+    letter = tmp_path / "Letter_Ada_Example.pdf"
+    letter.write_bytes(b"%PDF-1.4\n%%EOF\n")
+    late = step().replace("i.click(); }; }", "setTimeout(() => i.click(), 2600); }; }")
+    if kind == "letter":
+        late = late.replace('<button type="button" id="up">Upload resume</button>', "")
+    assert "2600" in late
+    await page.set_content(late)
+    await run(page, models=[ScriptedModel([])], documents={"cv": cv, "letter": letter})
+    await page.wait_for_timeout(3_000)
+    got = await page.evaluate("got")
+    assert set(got) <= {button} and set(got.values()) <= {{"cv": cv, "letter": letter}[kind].name}
+    assert await page.evaluate("window.choosers") == 1

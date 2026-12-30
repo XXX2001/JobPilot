@@ -4,6 +4,8 @@ that was ready was held over the words of the site's page behind it)."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from backend.applier import site_policy
@@ -112,7 +114,39 @@ async def test_the_page_reader_lists_nothing_behind_the_dialog(page):  # noqa: F
     ("1 notification from our partners", True),
 ])
 def test_a_count_of_notifications_binds_nobody(sentence, binds):
-    assert bool(u.accepted_by_sending([sentence])) is binds
+    """On the own page of the job site that was read live (`measured`)."""
+    assert bool(u.accepted_by_sending([sentence], measured=True)) is binds
+
+
+@pytest.mark.parametrize("line, price", [
+    # Seen on the live page 2026-12-30: the pay of the job in its text behind the form. The
+    # point of "1897.35" ended a sentence, and "35€ bruts/mois" alone read as a price.
+    ("Rémunération : A partir de 1897.35€ bruts/mois (selon expérience)", False),
+    ("Rémunération : A partir de 1897,35€ bruts/mois (selon expérience)", False),
+    # No word for pay, or a word for money that is owed: a price, with or without cents.
+    ("A partir de 1897.35€ bruts/mois", True),
+    ("Frais de dossier, retenus sur le salaire : 20.50 € par mois", True),
+    ("We charge 20.50 EUR per month to the card on file.", True),
+    # A point that ends a sentence still ends it.
+    ("Rémunération selon profil. 35€ de frais par mois", True),
+])
+def test_the_point_of_a_number_ends_no_sentence_on_the_site_that_was_read_live(line, price):
+    assert bool(u.priced([line])) is price
+    assert bool(u.accepted_by_sending([line], measured=True)) is price
+    assert bool(u.conditions([line], measured=True)) is price
+    # On any other page a point ends a sentence, as before.
+    assert u.accepted_by_sending(["Rémunération : A partir de 1897.35€ bruts/mois"])
+
+
+def test_on_another_page_a_count_is_judged_by_its_words_as_before():
+    """Proven by a seventh review: "10 alerts" under "Included in your application" went out."""
+    assert u.accepted_by_sending(["Included in your application\n10 alerts"])
+    assert u.conditions(["Applicant package\n20 messages\n10 alerts"])
+    assert u.accepted_by_sending(["1 notification"])
+    # A range of amounts with the period after each amount is no pay there.
+    assert u.accepted_by_sending(["Candidate service\n1,000 EUR/yr - 2,000 EUR/yr"])
+    assert not u.accepted_by_sending(["Candidate service\n1,000 EUR/yr - 2,000 EUR/yr"],
+                                     measured=True)
 
 
 @pytest.mark.parametrize("line", [
@@ -365,7 +399,7 @@ def test_what_stands_under_a_line_that_ends_in_ordering_is_what_is_ordered():
     assert u.accepted_by_sending(["With your application you order 12 messages"])
     # Seen on the live form: the count of the site's messages under the title of the dialog.
     for above in ("Messages", "Apply to Example", "Submit application"):
-        assert not u.accepted_by_sending([f"{above}\n1 notification"])
+        assert not u.accepted_by_sending([f"{above}\n1 notification"], measured=True)
 
 
 SHOWN = (
@@ -783,18 +817,22 @@ async def test_a_notice_that_is_not_shown_or_of_another_site_is_none(page, monke
 
 def test_a_count_under_a_line_that_gives_it_to_the_applicant_is_what_he_gets():
     given = ["Every week you get by e-mail\n5 alerts"]
-    assert u.accepted_by_sending(given) == ["every week you get by e-mail: 5 alerts"]
-    assert u.conditions(given) == ["Every week you get by e-mail\n5 alerts"]
-    assert u.accepted_by_sending(["Vous recevez chaque semaine\n3 alertes"])
+    assert u.accepted_by_sending(given, measured=True) == [
+        "every week you get by e-mail: 5 alerts"]
+    assert u.conditions(given, measured=True) == ["Every week you get by e-mail\n5 alerts"]
+    assert u.accepted_by_sending(given) and u.conditions(given)  # on any other page as well
+    assert u.accepted_by_sending(["Vous recevez chaque semaine\n3 alertes"], measured=True)
     # Proven by a fifth review: two lines above it, and how it comes.
-    assert u.accepted_by_sending(["On Mondays by e-mail\n5 alerts"])
-    assert u.accepted_by_sending(["Every week you get\nBy post\n5 alerts"])
-    kept = u.conditions(["Good luck.\nEvery week you get\nBy post\n5 alerts"])
-    assert kept == ["Every week you get\nBy post\n5 alerts"] and u.accepted_by_sending(kept)
+    assert u.accepted_by_sending(["On Mondays by e-mail\n5 alerts"], measured=True)
+    assert u.accepted_by_sending(["Every week you get\nBy post\n5 alerts"], measured=True)
+    kept = u.conditions(["Good luck.\nEvery week you get\nBy post\n5 alerts"], measured=True)
+    assert kept == ["Every week you get\nBy post\n5 alerts"]
+    assert u.accepted_by_sending(kept, measured=True) and u.accepted_by_sending(kept)
     for counter in ("Apply to Example\n1 notification", "1/4 pages\n1 notification",
                     "Apply to Example\n1/4 pages\n1 notification",
                     "Your job application progress is at 33 percent.\n1 notification"):
-        assert not u.accepted_by_sending([counter]) and not u.conditions([counter])
+        assert not u.accepted_by_sending([counter], measured=True)
+        assert not u.conditions([counter], measured=True)
 
 
 @pytest.mark.parametrize("opened, asks", [("show()", True), ("showModal()", True)])
@@ -807,6 +845,19 @@ async def test_a_sign_up_in_a_modal_dialog_is_asked_for_what_stands_behind_it(
         behind="<p>By creating an account you agree to receive marketing e-mails.</p>",
         opened=opened))
     assert bool(await u.account_asks_more(page)) is asks
+
+
+async def test_a_sign_up_is_asked_for_a_count_on_every_site(
+    page, monkeypatch  # noqa: F811
+):
+    """Also on a job site that was read live: what a sign-up page excused is kept nowhere."""
+    await page.set_content(
+        "<p>Welcome</p><p>Job board</p><p>10 alerts</p><form><label>E-mail <input "
+        "type='email'></label><label>Password <input type='password'></label>"
+        "<button>Create account</button></form>")
+    assert "10 alerts" in " ".join(await u.account_asks_more(page))
+    monkeypatch.setattr(site_policy, "dialog_form", DIALOG_FORM)
+    assert "10 alerts" in " ".join(await u.account_asks_more(page))
 
 
 # ── Proven by a fifth review ─────────────────────────────────────────────────
@@ -1003,3 +1054,265 @@ async def test_a_frame_without_an_address_is_of_the_page_that_holds_it(page, mon
     await page.route("**/*", serve)
     await page.goto("https://www.example.com/x")
     assert site_policy.by_dialog(page.frames[1])
+
+
+# ── Proven by an eighth review: pages of two sites ───────────────────────────────────────────
+
+def framed(*addresses):
+    """A frame whose address is the last one, in frames of the addresses before it."""
+    frame = None
+    for address in addresses:
+        frame = SimpleNamespace(url=address, parent_frame=frame)
+    return frame
+
+
+@pytest.mark.parametrize("addresses, own", [
+    (["https://www.linkedin.com/jobs/view/1"], True),
+    (["https://www.linkedin.com/jobs/view/1", "https://www.linkedin.com/preload/"], True),
+    (["https://www.linkedin.com/jobs/view/1", "about:srcdoc"], True),
+    (["https://www.linkedin.com/jobs/view/1", "about:blank", "https://www.linkedin.com/w"], True),
+    # A frame of the job site on an employer's page is the employer's to place.
+    (["https://jobs.example.org/apply", "https://www.linkedin.com/w"], False),
+    (["https://jobs.example.org/apply", "about:srcdoc", "https://www.linkedin.com/w"], False),
+    (["https://www.linkedin.com/jobs/view/1", "https://jobs.example.org/f",
+      "https://www.linkedin.com/w"], False),
+    # A frame of another site on a page of the job site, and a frame with no address.
+    (["https://www.linkedin.com/jobs/view/1", "https://jobs.example.org/f"], False),
+    (["https://www.linkedin.com/jobs/view/1", "https://jobs.example.org/f", "about:srcdoc"],
+     False),
+    (["https://www.linkedin.com/jobs/view/1", ""], False),
+    (["about:blank"], False),
+])
+def test_a_frame_is_read_by_its_dialog_only_with_every_frame_above_it_of_the_job_site(
+    monkeypatch, addresses, own
+):
+    monkeypatch.setattr(site_policy, "dialog_form", DIALOG_FORM)
+    assert site_policy.by_dialog(framed(*addresses)) is own
+
+
+COUNTED = "Included in your application\n10 alerts"
+RANGE = "$90K/yr - $120K/yr"
+
+
+def test_a_line_of_a_step_is_excused_only_where_step_and_send_are_of_the_job_site():
+    on_the_site = u.PageRead(words=[COUNTED, RANGE])
+    kept, always, elsewhere = u.step_lines(on_the_site, True)
+    assert (kept, always) == ([], []) and len(elsewhere) == 2
+    assert not u.accepted_by_sending(u.lines_apart(always, elsewhere, True))
+    assert len(u.accepted_by_sending(u.lines_apart(always, elsewhere, False))) == 2
+    # A step on any other page: judged so at every send, on the job site as well.
+    kept, always, elsewhere = u.step_lines(on_the_site, False)
+    assert kept == always and len(always) == 2 and elsewhere == []
+    assert len(u.accepted_by_sending(u.lines_apart(always, elsewhere, True))) == 2
+    # A frame of another site on a page of the job site: its words, at every send.
+    framed_in = u.PageRead(words=["Apply to Example", COUNTED], foreign=[COUNTED])
+    kept, always, elsewhere = u.step_lines(framed_in, True)
+    assert kept == [] and len(always) == 1 and "10 alerts" in always[0]
+    assert u.accepted_by_sending(u.lines_apart(always, elsewhere, True))
+
+
+def test_what_a_frame_of_another_site_shows_behind_the_dialog_is_priced_as_on_any_page():
+    read = u.PageRead(shown_behind=[RANGE], shown_foreign=[RANGE, "Costs 20.50 EUR per month."])
+    assert read.apart == [RANGE, "Costs 20.50 EUR per month."]
+    assert RANGE not in u.priced(read.shown_behind)
+
+
+async def test_a_frame_of_another_site_on_a_sign_up_page_of_the_job_site_is_judged_as_any_page(
+    page, monkeypatch  # noqa: F811
+):
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: "example.org" not in url)
+    await page.route("https://frames.example.org/f", lambda route: route.fulfill(
+        content_type="text/html", body="<p>Welcome</p><p>Job board</p><p>10 alerts</p>"))
+    await page.set_content(
+        "<form><label>E-mail <input type='email'></label><label>Password <input "
+        "type='password'></label><button>Create account</button></form>"
+        '<iframe width="300" height="80" src="https://frames.example.org/f"></iframe>')
+    await page.frame_locator("iframe").locator("text=10 alerts").wait_for()
+    assert "10 alerts" in " ".join(await u.account_asks_more(page))
+    await page.unroute("https://frames.example.org/f")
+
+
+# ── Proven by a ninth review: a form of two sites ────────────────────────────────────────────
+
+@pytest.mark.parametrize("frame, mixed", [
+    ('<iframe width="300" height="80" src="https://frames.example.org/f"></iframe>', True),
+    # As the frames of other sites stand on the live form: with no box that anybody sees.
+    ('<iframe style="display:none" src="https://frames.example.org/f"></iframe>', False),
+    ('<iframe width="0" height="0" style="border:0" src="https://frames.example.org/f">'
+     "</iframe>", False),
+    # A box of a few pixels is a box: what it shows cannot be told from here.
+    ('<iframe width="1" height="1" src="https://frames.example.org/f"></iframe>', True),
+    ('<iframe style="visibility:hidden" width="100" height="100" '
+     'src="https://frames.example.org/f"></iframe>', False),
+    # A frame that is only transparent has its box: what it does there cannot be told.
+    ('<div style="opacity:0"><iframe width="300" height="80" '
+     'src="https://frames.example.org/f"></iframe></div>', True),
+    ("", False),
+])
+async def test_a_frame_of_another_site_that_is_shown_makes_a_page_of_two_sites(
+    page, monkeypatch, frame, mixed  # noqa: F811
+):
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: "example.org" not in url)
+    await page.route("https://frames.example.org/f", lambda route: route.fulfill(
+        content_type="text/html", body="<p>Hello</p>"))
+    await page.set_content("<form><label>First name <input></label></form>" + frame)
+    if frame:
+        await page.wait_for_function("document.querySelector('iframe').contentWindow.length === 0")
+        await page.frames[-1].wait_for_load_state()
+    read = await u.read_page(page)
+    assert read.mixed is mixed and read.narrowed is False
+    await page.unroute("https://frames.example.org/f")
+
+
+async def test_a_modal_dialog_of_the_job_site_narrows_what_is_read(page):  # noqa: F811
+    await page.set_content(with_dialog(behind=BEHIND))
+    assert (await u.read_page(page)).narrowed is True
+
+
+
+# Proven by a tenth review: the readers of a page did not agree on what a dialog narrows.
+OPENED = "<script>document.querySelector('dialog').showModal()</script>"
+IN_SHADOW = ("<div id='h'></div><script>const r = document.getElementById('h').attachShadow("
+             "{mode: 'open'}); r.innerHTML = '<dialog><p>Hi</p></dialog>'; "
+             "r.querySelector('dialog').showModal()</script>")
+
+
+@pytest.mark.parametrize("html, by_dialog, stands", [
+    ("<dialog><p>Hi</p></dialog>" + OPENED, True, True),
+    (IN_SHADOW, True, True),
+    # Two of them: the send check reads such a page whole, the page reader may not.
+    ("<dialog><p>Hi</p></dialog>" + OPENED + IN_SHADOW, True, True),
+    ("<dialog open><p>Hi</p></dialog>", True, False),  # open, and not modal
+    ("<p>Hi</p>", True, False),
+    ("<dialog><p>Hi</p></dialog>" + OPENED, False, False),  # not a page read by its dialog
+])
+async def test_a_modal_dialog_on_a_page_read_by_its_dialog_is_noted(
+    page, monkeypatch, html, by_dialog, stands  # noqa: F811
+):
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: by_dialog)
+    await page.set_content(html)
+    assert await u.dialog_open(page) is stands
+    assert (await u.read_page(page)).narrowed is stands
+
+
+async def test_a_frame_of_another_site_that_gets_its_box_changes_the_page(
+    page, monkeypatch  # noqa: F811
+):
+    """Between the check and the click: the last look compares what was judged."""
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: "example.org" not in url)
+    await page.route("https://frames.example.org/f", lambda route: route.fulfill(
+        content_type="text/html", body="<p>Hello</p>"))
+    await page.set_content(
+        "<form><label>First name <input></label></form>"
+        '<iframe style="visibility:hidden" width="300" height="80" '
+        'src="https://frames.example.org/f"></iframe>')
+    await page.frames[-1].wait_for_load_state()
+    before = await u.read_page(page)
+    await page.evaluate("document.querySelector('iframe').style.visibility = 'visible'")
+    after = await u.read_page(page)
+    assert (before.mixed, after.mixed) == (False, True) and before.signature != after.signature
+    await page.unroute("https://frames.example.org/f")
+
+
+# Proven by a twelfth review: the tab is watched, not only looked at.
+async def test_a_tab_is_noted_for_each_address_of_another_site_that_it_stands_on(
+    page, monkeypatch  # noqa: F811
+):
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: "job.example.org" in url)
+    for host in ("job.example.org", "other.example.org"):
+        await page.route(f"https://{host}/**", lambda route: route.fulfill(
+            content_type="text/html", body="<p>Hello</p>"))
+    await page.goto("about:blank")
+    assert site_policy.stood_elsewhere(page) or page in site_policy._WATCHED  # unknown: yes
+    site_policy._WATCHED.discard(page), site_policy._ELSEWHERE.discard(page)
+    assert site_policy.stood_elsewhere(page)  # a tab that nobody watched
+    site_policy.watch(page)
+    assert not site_policy.stood_elsewhere(page)  # the empty tab is of no site
+    await page.goto("https://job.example.org/a")
+    assert not site_policy.stood_elsewhere(page)
+    # A frame of another site is not an address of the tab: `of_two_sites` judges its box.
+    await page.set_content('<iframe src="https://other.example.org/f"></iframe>')
+    await page.frames[-1].wait_for_load_state()
+    assert not site_policy.stood_elsewhere(page)
+    await page.goto("https://other.example.org/b")
+    assert site_policy.stood_elsewhere(page)
+    await page.goto("https://job.example.org/c")
+    assert site_policy.stood_elsewhere(page)  # for good
+    site_policy._WATCHED.discard(page), site_policy._ELSEWHERE.discard(page)
+    await page.unroute("https://job.example.org/**")
+    await page.unroute("https://other.example.org/**")
+
+
+async def test_the_page_reader_says_that_a_dialog_narrowed_it(page):  # noqa: F811
+    from backend.applier.harness.snapshot import observe
+
+    await page.set_content(with_dialog(behind=BEHIND))
+    assert [state["narrowed"] for state in (await observe(page))["frames"]] == [True]
+    await page.set_content("<form><label>First name <input></label></form>")
+    assert [state["narrowed"] for state in (await observe(page))["frames"]] == [False]
+
+
+
+# ── The button that closes the box of the form (live, 2026-12-30) ────────────────────────────
+
+STEP = ("<h2>Apply to Example</h2><progress value='25' max='100'></progress>"
+        "<label>Phone <input id='phone'></label><button>Next</button>")
+
+
+def offered_buttons(snap) -> list[str]:
+    run = SimpleNamespace(excluded=set(), skipped_clicks=set(), chain=None)
+    return [a["label"] for a in agent._Run.offered(run, snap)["actions"] if a["kind"] == "click"]
+
+
+@pytest.mark.parametrize("close", [
+    "<button aria-label='Dismiss'><svg></svg></button>",
+    "<button>Close</button>",
+    "<button aria-label='Fermer'>×</button>",
+    "<button>×</button>",
+])
+async def test_the_button_that_closes_the_box_of_the_form_is_not_offered(page, close):  # noqa: F811
+    await page.set_content(with_dialog(close + STEP))
+    buttons = offered_buttons(await observe(page))
+    assert "Next" in buttons and not {"Dismiss", "Close", "Fermer", "×"} & set(buttons)
+
+
+@pytest.mark.parametrize("inside, kept", [
+    # A box without a form: closing it is how the form behind it is reached.
+    ("<button aria-label='Dismiss'></button><p>Save this application?</p>"
+     "<button>Discard</button><button>Save</button>", "Dismiss"),
+    # One field and no sign of an application: a box over the form (a newsletter).
+    ("<button>Close</button><label>Your e-mail <input type='email'></label>"
+     "<button>Subscribe</button>", "Close"),
+    # The site asks what to do with the application, or for a consent, or for a sign-in.
+    ("<h2>Enregistrer cette candidature ?</h2><button>Fermer</button>"
+     "<button>Supprimer</button><button>Enregistrer</button>", "Fermer"),
+    ("<button>Close</button><label><input type='checkbox'> Statistics</label>"
+     "<label><input type='checkbox'> Adverts</label>", "Close"),
+    ("<button>×</button><label>E-mail <input type='email'></label>"
+     "<label>Password <input type='password'></label>", "×"),
+    # The other buttons of the form's box stay.
+    ("<button>Back</button>" + STEP, "Back"),
+    ("<button>Dismiss this notice</button>" + STEP, "Dismiss this notice"),
+])
+async def test_other_buttons_of_a_box_stay_offered(page, inside, kept):  # noqa: F811
+    await page.set_content(with_dialog(inside))
+    assert kept in offered_buttons(await observe(page))
+
+
+@pytest.mark.parametrize("inside", [
+    "<label>CV <input type='file'></label><button>Send</button>",
+    "<label>First name <input></label><label>Last name <input></label><button>Send</button>",
+    "<h3>Postuler chez Exemple</h3><label>Follow <input type='checkbox'></label>"
+    "<button>Send</button>",
+])
+async def test_a_box_holds_a_form_by_its_fields_or_by_its_title(page, inside):  # noqa: F811
+    await page.set_content(with_dialog("<button>Close</button>" + inside))
+    assert "Close" not in offered_buttons(await observe(page))
+    # The same box that is not modal, on a page that is read whole.
+    await page.set_content(with_dialog("<button>Close</button>" + inside, opened="show()"))
+    assert "Close" not in offered_buttons(await observe(page))
+
+
+async def test_a_close_button_outside_any_box_stays_offered(page):  # noqa: F811
+    await page.set_content("<button>Close</button>" + FORM + "<label>Last <input></label>")
+    assert "Close" in offered_buttons(await observe(page))

@@ -48,6 +48,19 @@
     return null;
   };
   const safe = e => !['password','file','hidden'].includes(e.type);
+  // Whether a button stands in a dialog box that holds an application form: the button that
+  // closes such a box takes the form away with it.
+  const formBox = e => {
+    const box=closest(e,'dialog,[role=dialog],[role=alertdialog]');
+    if (!box) return false;
+    const fields=[...box.querySelectorAll('input,select,textarea,[contenteditable="true"]')]
+      .filter(f=>!['hidden','button','submit','reset','image','search'].includes(f.type));
+    if (!fields.length || fields.some(f=>f.type==='password')) return false;  // a question, a sign-in
+    return fields.some(f=>f.type==='file') ||
+      fields.filter(f=>!['checkbox','radio'].includes(f.type)).length>1 ||  // not a consent box
+      !!box.querySelector('progress,[role=progressbar]') ||
+      [...box.querySelectorAll('h1,h2,h3')].some(h=>/apply|postuler|candidat|bewerb/i.test(h.textContent));
+  };
   // The browser lets nobody press or fill what stands outside a dialog that it holds modal.
   // Only on a page that is read by its dialog (`site_policy.py#by_dialog`).
   const modals=[...document.querySelectorAll('dialog')].filter(d=>d.matches(':modal'));
@@ -778,6 +791,7 @@
     }
     const base={node:identity(e),role:rname,label:clip(label),full_label,submits:submits(e),
       submit_type:submitType(e),
+      ...(rname==='button' && formBox(e) ? {form_box:true} : {}),
       rect:rectOf(target),point,clip:c,required:needed,invalid:invalid(e),prefilled:prefilled(e),
       ...(ctx.text ? {question:clip(ctx.text),full_question:clean(ctx.text)} : {}),
       ...(e.tagName==='TEXTAREA' || e.isContentEditable ? {multiline:true} : {}),
@@ -907,5 +921,6 @@
   actions.push({id:'wait',kind:'wait',label:'Wait for the page to update'});
   return {url:location.href,title:document.title,w:innerWidth,h:innerHeight,text,
     scroll:{y:scrollY,height,nested:page_key[7]},actions,uploads,covered,more_options,
-    private:privateRects,marker,page_key,guards,omitted,submitted:cache.submitted};
+    private:privateRects,marker,page_key,guards,omitted,submitted:cache.submitted,
+    narrowed:!!limits.byDialog && modals.length===1};
 })

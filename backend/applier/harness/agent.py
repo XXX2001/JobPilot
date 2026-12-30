@@ -15,11 +15,12 @@ from collections.abc import Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 
-from backend.applier import site_policy, verification
+from backend.applier import experience, persona, site_policy, verification
 from backend.applier.captcha_handler import check_and_handle_captcha
 from backend.applier.handover import Handover
 from backend.browser.chrome import owner_answers
@@ -74,6 +75,7 @@ from .form_model import (
     _about_cookies,
     _answers,
     _group,
+    _normal,
     _option_text,
     _owner_control,
     _question,
@@ -105,20 +107,24 @@ from .snapshot import ADVANCE_PATTERN, SUBMIT_PATTERN, fresh, match_option, obse
 from .trace import StepTrace
 from .unattended import (
     account_asks_more,
-    conditions,
+    dialog_open,
     hides_more,
     kept_words,
     names_outside_lists,
+    of_two_sites,
     optional_offer,
     page_texts,
     read_step,
     required_terms,
     same_value,
+    step_lines,
     ticked_offer,
     titles_above,
 )
 
 logger = logging.getLogger(__name__)
+#: How long a page that could not be read gets to load before it is read once more.
+_READ_AGAIN_MS = 5_000
 _POLL_SECONDS = 5
 _MAX_REQUESTS = 120
 MAX_COMPLETION_SCROLLS = 20
@@ -330,6 +336,10 @@ MAX_UNFOLDS = 3
 _UNFOLD_WAIT_S = 0.3  # for a request that a script sends a moment after the press
 # Closing something accepts nothing; the other words above do.
 _CLOSE = re.compile(r"^(?:got it|close|dismiss|fermer|schließen)$", re.I)
+# The button that closes a dialog box. In a box that holds the form it is not offered to the
+# model: live, the model pressed it first on every LinkedIn form, and the site then asked
+# whether to discard the application (2026-12-30).
+_CLOSE_BOX = re.compile(r"^(?:close|dismiss|fermer|schließen|[x×✕])$", re.I)
 _APPLY = re.compile(r"\b(?:apply|postule[rz]?|bewerben|candidate[rz]?)\b", re.I)
 # On a page without a form, one press of such a control can send a stored profile.
 _INTEREST = re.compile(r"\b(?:interested|intéressée?|interessiert)\b", re.I)
@@ -515,6 +525,7 @@ class HarnessResult:
     form_gone: bool = False
     # The owner pressed the button JobPilot left to them, and the page did not visibly change.
     owner_pressed: bool = False
+    press_why: str = ""  # why the last press was left to the owner, in words for the owner
     # Answers the model picked by clicking (dropdown options, radios, checkboxes): shown to the
     # owner for review, since they can be claims ("Right to work: Yes").
     chosen: list[str] = field(default_factory=list)
@@ -537,6 +548,21 @@ class HarnessResult:
     kept_by_site: list[str] = field(default_factory=list)  # the site's notice, accepted
     outside_lists: list[str] = field(default_factory=list)
     step_words: list[str] = field(default_factory=list)  # what the pages say about sending
+    # The same by the rule of any page: of the steps on a page that is not of a job site
+    # read live and of the frames of another site (`strict_words`, judged so at any send),
+    # and of the steps on such a site (`left_words`, judged so when the send is elsewhere).
+    strict_words: list[str] = field(default_factory=list)
+    left_words: list[str] = field(default_factory=list)
+    # At a look the page was not of a job site read live alone (`other_site`), whether it
+    # showed a form, a sign-up or nothing to fill, and whether it could be read; a rule
+    # of such a site could have its effect (`site_rules`): a modal dialog stood open on its
+    # page at a look, whether the page showed a form then or not; a list of stored files was
+    # settled; an upload was proven by its list. A form with both is of two sites, and no
+    # rule of one site can vouch for it.
+    other_site: bool = False
+    site_rules: bool = False
+    # A step whose words could not be read, and not because the page was leaving.
+    unread: list[str] = field(default_factory=list)
     unlisted: list[str] = field(default_factory=list)  # values that the page reader does not list
     # What a step said beside the notice of its job site.
     beside_notice: list[str] = field(default_factory=list)
@@ -1375,6 +1401,7 @@ class _Run:
     attached_names: dict = field(default_factory=dict)
     choosers: list = field(default_factory=list)
     #: Upload buttons that JobPilot pressed itself, and the names of the files that went in.
+    late_chooser: bool = False  # an upload button was pressed and no chooser came in time
     pressed_uploads: set = field(default_factory=set)
     revealed_uploads: list = field(default_factory=list)
     #: Addresses of "Apply" links that were opened instead of pressed.
@@ -1447,6 +1474,7 @@ class _Run:
     unattended: bool = False  # nobody reviews this form
     accept_terms: bool = False
     company: str = ""
+    job_countries: frozenset[str] = frozenset()
     handoff_s: float | None = None
     #: Makes the phone link of a wait (page, kind); None when the owner has it switched off.
     open_phone: Callable[[Page, str], Awaitable[Handover | None]] | None = None
@@ -1478,10 +1506,70 @@ class _Run:
             self.result.waiting_for = "permission"
             raise HarnessBlocked(f"Owner permission is needed before entering data on {host}.")
 
+    async def note_dialog(self):
+        """Note that a modal dialog stands open on a page that is read by its dialog."""
+        if not self.result.site_rules and await dialog_open(self.page):
+            self.result.site_rules = True
+
+    async def note_site(self):
+        """Note at every look whether the page is of a job site read live alone."""
+        if not self.result.other_site and (
+                site_policy.stood_elsewhere(self.page) or await of_two_sites(self.page)):
+            self.result.other_site = True
+
+    async def titles(self, frame, node: int):
+        """The titles above a field; with a dialog open they are those of the dialog alone."""
+        found = await titles_above(frame, node)
+        await self.note_dialog()
+        return found
+
+    def add_persona_facts(self, snap):
+        """A fact for each usual question on the page that the stored answers settle."""
+        asked = {}
+        assert isinstance(self.facts, list)
+        for action in snap["actions"]:
+            question, label = _question(action), action.get("full_label") or ""
+            choice = action.get("role") in {"radio", "option", "menuitemradio"} or (
+                action.get("role") == "button" and yes_no(label))
+            if action["kind"] in {"fill", "select"}:
+                # Under "May you work here?" a field "If not, explain" asks something else.
+                if question and label and label != action.get("role") and (
+                        _normal(label) != _normal(question)):
+                    continue
+                question = question or label
+            elif not choice or not question:
+                continue
+            _, options, _ = asked.setdefault(self.question_key(snap, action), (
+                question, None if action["kind"] == "fill" else [],
+                f"{label} {action.get('full_nearby') or action.get('nearby', '')}"))
+            if options is None:
+                continue
+            if action["kind"] == "select" and not options:
+                options.append(action.get("current_value", ""))  # it is not offered again
+            options.append(_option_text(action) if action["kind"] == "select" else label)
+        for question, options, around in asked.values():
+            fact = persona.answer(question, self.facts, options, around=around,
+                                  countries=self.job_countries)
+            if fact:
+                self.facts.append(fact)
+
     async def observation(self):
         snap = await observe(self.page, values=[f.value for f in self.facts]) if self.chain else (
             await observe(self.page)
         )
+        await self.note_site()
+        if self.chain and self.account is None and isinstance(self.facts, list):
+            # Into the list of the caller: the send check proves the answer by the same fact.
+            for action in snap["actions"]:
+                fact = action["kind"] == "fill" and experience.answer(
+                    _question(action) or action.get("full_label", ""), self.facts)
+                if fact and all(f.id != fact.id for f in self.facts):
+                    self.facts.append(fact)
+            self.add_persona_facts(snap)
+        # What the page reader itself narrowed: the page may be another one by now.
+        if any(state and state.get("narrowed") for state in snap["frames"]):
+            self.result.site_rules = True
+        await self.note_dialog()
         # Neither the challenge nor its text box is a fact question.
         for index, frame in enumerate(snap['_frame_refs']):
             if snap['frames'][index] is None:
@@ -1595,7 +1683,7 @@ class _Run:
         self.site_values[identity] = text, counts
         if self.unattended and text not in self.result.above:
             try:
-                self.result.above[text] = await titles_above(identity[0], identity[2])
+                self.result.above[text] = await self.titles(identity[0], identity[2])
             except PlaywrightError as exc:
                 raise StalePage('The page moved while it was read') from exc
 
@@ -1608,15 +1696,43 @@ class _Run:
             raise HarnessBlocked("The sign-up page asks for more than its terms.",
                                  result=self.result)
 
+    async def loaded(self):
+        """When each frame got its document: the same list means that no page was left."""
+        try:
+            return [await frame.evaluate("performance.timeOrigin") for frame in self.page.frames]
+        except PlaywrightError:
+            return None
+
     async def read_conditions(self):
         """Note what this step says about sending: at the end the step is gone."""
+        before = await self.loaded()
         try:
             read = await read_step(self.page, self.facts)
         except PlaywrightError:
-            return  # It is loading another page; the next look reads it.
+            # Either the page is leaving, or the reader fails on this page (a field named as a
+            # property of its form breaks it). The words of the error do not tell which: a
+            # script of the page writes them too. So the page gets the time to load and is read
+            # once more; a second failure means that what the step said is lost for good.
+            try:
+                await self.page.wait_for_load_state("domcontentloaded", timeout=_READ_AGAIN_MS)
+                read = await read_step(self.page, self.facts)
+                if before and before == await self.loaded():
+                    # Nothing left: what made the reader fail may have changed the page too.
+                    _append_once(self.result.unread, urlsplit(self.page.url).hostname or "a page")
+            except PlaywrightError:
+                _append_once(self.result.unread, urlsplit(self.page.url).hostname or "a page")
+                return
         # Also what stands behind a modal dialog and is judged: the next step may not show it.
-        for line in conditions([*read.words, *read.beyond]):
-            _append_once(self.result.step_words, line)
+        if read.mixed or not site_policy.dialog_form(self.page.url):
+            self.result.other_site = True
+        measured = not self.result.other_site
+        if read.narrowed:
+            self.result.site_rules = True
+        kept, always, elsewhere = step_lines(read, measured)
+        for lines, found in ((self.result.step_words, kept), (self.result.strict_words, always),
+                             (self.result.left_words, elsewhere)):
+            for line in found:
+                _append_once(lines, line)
         # A file name that a step shows outside a list of stored files is no entry of one.
         for name in names_outside_lists(read.words, read.listed):
             _append_once(self.result.outside_lists, name)
@@ -2045,7 +2161,7 @@ class _Run:
             try:
                 # An option can be drawn anywhere: its list stands under the title.
                 node = key[2] if isinstance(key[2], int) else action["node"]
-                entry["above"] = await titles_above(snap["_frame_refs"][action["frame"]], node)
+                entry["above"] = await self.titles(snap["_frame_refs"][action["frame"]], node)
             except PlaywrightError:
                 # The choice opened another page: what stood above it is not known.
                 entry["above"] = {"inside": ["unknown"]}
@@ -2254,6 +2370,9 @@ class _Run:
     def offered(self, snap):
         return {**snap, "actions": [a for a in snap["actions"] if not (
             a["kind"] == "fill" and _identity(snap, a) in self.excluded
+        ) and not (
+            a["kind"] == "click" and a.get("form_box") and any(_click_labels(a)) and all(
+                _CLOSE_BOX.fullmatch(label) for label in _click_labels(a) if label)
         ) and not (
             a["kind"] == "click" and (_identity(snap, a) in self.skipped_clicks or (
                 self.chain and a["label"].startswith("Open ") and a.get("role") != "combobox"
@@ -2565,7 +2684,7 @@ class _Run:
             entry["model"] = self.text_model
         if self.unattended:
             try:
-                entry["above"] = await titles_above(
+                entry["above"] = await self.titles(
                     snap["_frame_refs"][upload["frame"]], upload["node"])
             except PlaywrightError:
                 entry["above"] = {"inside": ["unknown"]}
@@ -2623,7 +2742,7 @@ class _Run:
         by code, as a file input is filled by code: only on a form, only for a document that is
         at hand and not attached yet, only when exactly one button asks for it, and once.
         """
-        if not self.form_context(snap):
+        if self.late_chooser or not self.form_context(snap):
             return False
         for kind, words, other in (("cv", _CV, _LETTER), ("letter", _LETTER, _CV)):
             if kind not in self.documents or kind in self.result.uploads:
@@ -2646,15 +2765,18 @@ class _Run:
                         if await frame.evaluate(
                                 _REVEAL_UPLOAD, [*wanted, site_policy.by_dialog(frame)]):
                             self.revealed_uploads.append(kind)
+                            await self.note_dialog()
                             return True
                     except PlaywrightError:
                         continue
             if len(buttons) != 1 or _identity(snap, buttons[0]) in self.pressed_uploads:
                 continue
             action = buttons[0]
-            self.pressed_uploads.add(_identity(snap, action))
             self.check_limits()
+            # Counted as pressed only once the page is known to be the one that was looked at:
+            # a page that changed in between gets its press at the next look (live 2026-12-30).
             await self.require_fresh(snap, action)
+            self.pressed_uploads.add(_identity(snap, action))
             name = self.documents[kind].name
             # A stored file may bear the same name, and a page may name the file in an error:
             # where the page lists stored files, the upload must add an entry to that list.
@@ -2682,13 +2804,19 @@ class _Run:
             self.history.append({"action": action["label"], "kind": "upload", "page_changed": True})
             if kind not in self.result.uploads:
                 await self.note("upload", kind, "the button opened no file chooser")
+                # A chooser that opens late gets this document, so no other button is pressed.
+                self.late_chooser, self.chooser_document = True, kind
                 return True
             self.uploaded_at = time.monotonic()
             shown = False
             for _ in range(int(_UPLOAD_SHOWN_S / 0.25)):
                 files = await self.page.main_frame.evaluate(_STORED_FILES)
-                if listed or files:
+                # By the entries of a list only on the form of a job site that was read
+                # live. Elsewhere the page must show the name once more, as before: an
+                # entry may bear a name that nobody is shown.
+                if (listed or files) and site_policy.by_dialog(self.page.main_frame):
                     shown = _entries(files, name) == _entries(listed, name) + 1
+                    self.result.site_rules = self.result.site_rules or shown
                 else:
                     shown = await self.page.main_frame.evaluate(_NAMED_HERE, name) > before
                 if shown:
@@ -2747,6 +2875,16 @@ class _Run:
                 if identity not in listed and any(
                         name in action.get("full_label", "") for name in names):
                     self.skipped_clicks.add(identity)  # The card of a file, or its download link.
+            own = frame, state["page_key"][0], chosen[0]["node"]
+            if own not in self.read_back:
+                self.read_back[own] = "choice", chosen[0]["name"], chosen[0]["name"]
+            self.result.site_filled = list(dict.fromkeys(
+                value for value, _ in self.site_values.values()))
+            # What follows excuses the other files of the list. Only on the own form of a
+            # job site that was read live: elsewhere a stored file that a page lists holds
+            # the form, as it did before lists were read.
+            if not site_policy.by_dialog(frame):
+                continue
             # The site may draw the list again: what an element of before showed went with it.
             # Only a choice of the list as it stood at the upload: a file that the site chose
             # in another list, on this step or an earlier one, stays the site's choice.
@@ -2754,6 +2892,7 @@ class _Run:
                 if identity in self.listed_at_upload and any(
                         value == f"{name}: {name}" for name in names):
                     self.site_values.pop(identity)
+            self.result.site_rules = True
             for name in sorted(names):
                 _append_once(self.result.stored_files, name)
             self.result.own_entries |= listed
@@ -2763,9 +2902,6 @@ class _Run:
             was = {name for name in names if self.unlisted_at.get(name)
                    and self.unlisted_at[name] <= self.listed_at_upload}
             self.result.unlisted[:] = [n for n in self.result.unlisted if n not in was]
-            own = frame, state["page_key"][0], chosen[0]["node"]
-            if own not in self.read_back:
-                self.read_back[own] = "choice", chosen[0]["name"], chosen[0]["name"]
             self.result.site_filled = list(dict.fromkeys(
                 value for value, _ in self.site_values.values()))
 
@@ -3035,7 +3171,10 @@ class _Run:
         self.result.report = None  # Of an earlier check.
         self.entered = None
         self.idle, self.mark, self.acted = 0, None, False  # The owner's turn is no idle step.
-        await self.note("owner", _target(action), "waiting for the owner's press")
+        if baseline is not None:
+            self.result.press_why = "JobPilot pressed it and the step did not move on"
+        await self.note("owner", _target(action), "waiting for the owner's press" + (
+            f": {self.result.press_why}" if self.result.press_why else ""))
         identity = _identity(snap, action)
         with self.owner_time():
             initialized = False
@@ -3303,8 +3442,14 @@ class _Run:
                         changed=True)
         return True
 
+    def held(self, why):
+        """The press is the owner's, and the trace and the owner are told why."""
+        self.result.press_why = why
+        return "submit_point"
+
     async def click_stop(self, snap, decision):
         action = decision.action
+        self.result.press_why = ""
         label = action["full_label"].strip()
         if self.account is not None:
             # Check both the accessible name and the full visible text. Labels with
@@ -3324,7 +3469,7 @@ class _Run:
             ):
                 return None
         elif sends_by_assent(action):
-            return "submit_point"
+            return self.held("pressing it agrees to something")
         elif refuses_tracking(action):
             return None
         if (about_cookies(action) and not action.get('submits')
@@ -3353,7 +3498,7 @@ class _Run:
                 for label in _click_labels(action)
                 for match in SUBMIT_PATTERN.finditer(label)
             ):
-                return "submit_point" if strict else "ready"
+                return self.held("it sends the form") if strict else "ready"
         # Open-field actions share their node with a fill action. Check these
         # before strict words: opening "Confirm email" does not submit a form.
         if any(a["kind"] == "fill" and _identity(snap, a) == identity for a in snap["actions"]):
@@ -3363,7 +3508,7 @@ class _Run:
                 return None
             return "skip" if identity in self.excluded or action.get("value") else None
         if strict:
-            return "submit_point"
+            return self.held("it sends the form")
         role = action.get("role")
         advance = any(ADVANCE_PATTERN.fullmatch(label) for label in _click_labels(action))
         if (
@@ -3371,18 +3516,19 @@ class _Run:
             self.account is None and (advance or not on_form and self.advances(action))
             and not another_step_follows(await step_evidence(self.page, action))
         ):
-            return "submit_point"
+            return self.held("the page shows no step after it")
         if self.account is None and (advance or self.advances(action)) and declares_by_pressing(
             action, self.text_around(snap, action["frame"])
         ):
-            return "submit_point"  # The agreement is the owner's: he presses, JobPilot goes on.
+            # The agreement is the owner's: he presses, JobPilot goes on.
+            return self.held("pressing it agrees to something")
         if not on_form:
             if not self.may_send_profile(action):
                 return None
             # "Share" or "All jobs" that only runs a script is not worth the owner's time.
             aside = self.chain and action.get("role") == "link" and not action.get("submits") and (
                 not _matches(action, _INTEREST) and not _matches(action, _STORED_PROFILE))
-            return "skip" if aside else "submit_point"
+            return "skip" if aside else self.held("it may send a stored profile")
         if self.chain and not action.get("submits") and not self.advances(action) and (
             "nearby" in action and "expanded" in action or _answers(action)
         ):
@@ -3413,12 +3559,13 @@ class _Run:
             if self.advances(action) and not another_step_follows(
                 await step_evidence(self.page, action)
             ):
-                return "submit_point"
+                return self.held("the page shows no step after it")
             return None
         if self.chain and self.account is None and _goes_on(action):
             # "Save and next", "Next: Experience".
             return None if another_step_follows(
-                await step_evidence(self.page, action)) else "submit_point"
+                await step_evidence(self.page, action)) else self.held(
+                    "the page shows no step after it")
         # Default-deny: an unknown control on a form is never clicked. While fields remain it
         # is skipped (live Greenhouse: "Enter manually" ended the run with half the form empty).
         return "skip"
@@ -4018,7 +4165,8 @@ class _Run:
                         self.blocking = [e for e in self.to_check if not e["settled"]] + (
                             await self.required_questions() if self.chain else [])
                     if self.blocking:
-                        stop = "submit_point"
+                        stop = self.held("this step has something for you: " + ", ".join(
+                            entry["question"] for entry in self.blocking)[:300])
                     again = bool(
                         stop is None and self.advances(action) and refusal is None
                         and self.account is None and self.pressed_at is not None
@@ -4026,7 +4174,7 @@ class _Run:
                             snap["_frame_refs"][action["frame"]], action["node"]))
                     )
                     if again:
-                        stop = "submit_point"  # Pressed here before: the step did not move on.
+                        stop = self.held("JobPilot pressed it before and the step did not move on")
                     if stop == "skip":
                         if (
                             not self.account and (on_form or not self.chain)
@@ -4043,7 +4191,8 @@ class _Run:
                                 stale = unchanged = 0
                                 previous = None
                                 continue
-                            stop = "submit_point"  # No form here: the button may open or send one.
+                            # No form here: the button may open or send one.
+                            stop = self.held("no form is here: it may open one or send one")
                         else:
                             self.skipped_clicks.add(_identity(snap, action))
                             stop, skipped = None, True
@@ -4331,6 +4480,7 @@ async def run_harness(
     unattended: bool = False,
     accept_terms: bool = False,
     company: str = "",
+    job_countries: frozenset[str] = frozenset(),
     handoff_s: float | None = None,
     open_phone: Callable[[Page, str], Awaitable[Handover | None]] | None = None,
     trace: StepTrace | None = None,
@@ -4367,6 +4517,7 @@ async def run_harness(
         unattended=unattended,
         accept_terms=accept_terms,
         company=company,
+        job_countries=job_countries,
         handoff_s=handoff_s,
         open_phone=open_phone,
         trace=trace,

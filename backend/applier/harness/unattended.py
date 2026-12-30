@@ -776,8 +776,15 @@ def same_value(value: str, shown: str) -> bool:
     )
 
 
-def _sentences(text: str) -> list[str]:
-    return [part.strip() for part in re.split(r"[.!?;]", _normal(text)) if part.strip()]
+def _sentences(text: str, measured: bool = False) -> list[str]:
+    """The sentences of a line.
+
+    *measured*: the line is of the own page of a job site that was read live. There a point
+    between two digits is the point of a number ("1897.35 EUR"), seen in the pay of a job
+    on the live page; on every other page it ends a sentence, as before.
+    """
+    ends = r"(?<!\d)\.|\.(?!\d)|[!?;]" if measured else r"[.!?;]"
+    return [part.strip() for part in re.split(ends, _normal(text)) if part.strip()]
 
 
 def _agreement(sentence: str) -> bool:
@@ -943,9 +950,17 @@ _PER = (
     r"(?: ?(?:(?:/|per|a|par|pro|im) ?(?:year|yr|annum|month|mo|an|annee|mois|jahr|monat)|"
     r"yearly|annually|monthly|annuels?|mensuels?|jahrlich|monatlich))?"
 )
-_PAY_RANGE = re.compile(
+_PAY_RANGE_EACH = re.compile(
     rf"[^\w*+]*(?:(?:from|between|de|entre|von|zwischen) )?({_SUM}){_PER}"
     rf"\s?(?:-|to|and|a|et|bis|und)\s?({_SUM})(?: ?(?:gross|brut|brutto))?{_PER}"
+    r"(?: ?(?:gross|brut|brutto))?[^\w*+]*"
+)
+# On every other page, as before: the period stands once, after the range.
+_PAY_RANGE = re.compile(
+    rf"[^\w*+]*(?:(?:from|between|de|entre|von|zwischen) )?({_SUM})\s?(?:-|to|and|a|et|bis|und)\s?"
+    rf"({_SUM})(?: ?(?:gross|brut|brutto))?"
+    r"(?: ?(?:(?:/|per|a|par|pro|im) ?(?:year|annum|month|an|annee|mois|jahr|monat)|"
+    r"yearly|annually|monthly|annuels?|mensuels?|jahrlich|monatlich))?"
     r"(?: ?(?:gross|brut|brutto))?[^\w*+]*"
 )
 # What money is owed for. A range that stands under or over such a word has a name.
@@ -958,9 +973,13 @@ _OWED = re.compile(
 )
 
 
-def _pay_range(line: str) -> bool:
-    """Whether a line is nothing but the range of a salary."""
-    found = _PAY_RANGE.fullmatch(_dashes(_normal(line)))
+def _pay_range(line: str, measured: bool = False) -> bool:
+    """Whether a line is nothing but the range of a salary.
+
+    *measured*: the line is of the own page of a job site that was read live
+    (`backend/applier/site_policy.py#dialog_form`): there the form of a job board counts too.
+    """
+    found = (_PAY_RANGE_EACH if measured else _PAY_RANGE).fullmatch(_dashes(_normal(line)))
     if not found:
         return False
     first, low, low_k, second, high, high_k = found.groups()
@@ -1000,9 +1019,14 @@ _COUNT = re.compile(
     r"benachrichtigung(?:en)?|nachricht(?:en)?)(?: total)?")
 
 
-def _binds(sentence: str) -> bool:
-    """Whether a sentence among the words of a page may bind, cost or enrol the owner."""
-    if _SHARE_ON.fullmatch(_dashes(sentence)) or _COUNT.fullmatch(sentence):
+def _binds(sentence: str, measured: bool = False) -> bool:
+    """Whether a sentence among the words of a page may bind, cost or enrol the owner.
+
+    *measured*: the sentence is of the own page of a job site that was read live. There a
+    bare count ("1 notification") is the site's counter, unless a line above gives it to the
+    applicant (`_given`). On every other page a count is judged by its words, as any line.
+    """
+    if _SHARE_ON.fullmatch(_dashes(sentence)) or measured and _COUNT.fullmatch(sentence):
         return False
     for own in _OWN_SHARING:
         found = own.search(sentence)
@@ -1133,6 +1157,11 @@ def _kept_there(line: str, files, profile: bool, listed=(), outside=(), stored=(
     *outside*: the file names that a page showed somewhere else than in such a list.
     *stored*: the names of all the files that the site listed as stored.
     """
+    # Also as the line reads with each own name taken out wherever it stands: what runs on
+    # directly after the name ("cv.pdfStored resume", two boxes on one line) is no part of it.
+    plain = line
+    for name in files:
+        plain = re.sub(re.escape(name), " ", plain, flags=re.I)
     line = _without_own(line, files, [*listed, *stored])
     # A file of a list that is settled: only as an entry of that list, with nothing said.
     for name in listed:
@@ -1142,12 +1171,12 @@ def _kept_there(line: str, files, profile: bool, listed=(), outside=(), stored=(
             return False
     # Also what the site says it keeps for later ("your resume will be saved ..."): what it
     # does with it then is said beside it, and is the owner's to read.
-    return bool(_FILE_NAME.search(line)) or any(
+    return any(bool(_FILE_NAME.search(text)) or any(
         _KEPT_PAPER.search(sentence)
         or _OLD_PAPER.search(sentence) and not _ASKS_FOR.match(sentence)
         or not profile and _KEPT_PROFILE.search(sentence)
-        for sentence in _sentences(line)
-    )
+        for sentence in _sentences(text)
+    ) for text in dict.fromkeys([line, plain]))
 
 
 # A sentence that runs on over the next line, as a link in a block of its own makes it do.
@@ -1193,15 +1222,18 @@ def _without(lines: list[str], boxes) -> list[str]:
     return lines
 
 
-def accepted_by_sending(texts: list[str], boxes: list[str] | tuple = ()) -> list[str]:
+def accepted_by_sending(
+    texts: list[str], boxes: list[str] | tuple = (), *, measured: bool = False
+) -> list[str]:
     """The sentences of a page that may bind, cost or enrol the owner when the form is sent.
 
     *boxes*: the words of the boxes already dealt with. They stand on the page as well.
+    *measured*: the page is the own page of a job site that was read live.
     """
     found, above, before = [], "", ""
-    for line in _read_lines(texts, boxes):
-        for sentence in _sentences(line):
-            if _binds(sentence):
+    for line in _read_lines(texts, boxes, measured):
+        for sentence in _sentences(line, measured):
+            if _binds(sentence, measured):
                 found.append(sentence)
             # Under a line that ends in ordering or buying stands what is ordered; and a
             # sentence in which the applicant orders or buys says so itself.
@@ -1319,7 +1351,7 @@ def about_applying(texts: list[str]) -> list[str]:
     return list(dict.fromkeys(kept))
 
 
-def _read_lines(texts: list[str], boxes=()) -> list[str]:
+def _read_lines(texts: list[str], boxes=(), measured: bool = False) -> list[str]:
     """The lines of a page as they are judged.
 
     Without the heading of its share buttons, and without a pay range that stands alone. A
@@ -1339,7 +1371,7 @@ def _read_lines(texts: list[str], boxes=()) -> list[str]:
     lines = [line for line in _without(shown, boxes) if line]
     read = []
     for at, line in enumerate(lines):
-        if _pay_range(line):
+        if _pay_range(line, measured):
             named = [other for other in (*lines[max(0, at - 1):at], *lines[at + 1:at + 2])
                      if _OWED.search(_normal(other))]
             if not named:
@@ -1349,11 +1381,16 @@ def _read_lines(texts: list[str], boxes=()) -> list[str]:
     return read
 
 
-def priced(texts: list[str]) -> list[str]:
-    """The lines that name a price and no pay ("We charge 20 EUR to the card on file")."""
+def priced(texts: list[str], *, measured: bool = True) -> list[str]:
+    """The lines that name a price and no pay ("We charge 20 EUR to the card on file").
+
+    Only what stands behind the dialog of a job site that was read live is judged so.
+    *measured*: the lines are of a frame of that site, not of a frame of another site there.
+    """
     return list(dict.fromkeys(
-        line for line in _read_lines(texts)
-        if any(_AMOUNT.search(sentence) and _binds(sentence) for sentence in _sentences(line))))
+        line for line in _read_lines(texts, measured=measured)
+        if any(_AMOUNT.search(sentence) and _binds(sentence, measured)
+               for sentence in _sentences(line, measured))))
 
 
 def kept_by_the_site(
@@ -1410,15 +1447,19 @@ def _beside_notice(frames: list[dict]) -> list[str] | None:
           for piece in f["pieces"])]))
 
 
-def conditions(texts: list[str]) -> list[str]:
-    """The lines of a step that the owner may have to read, as they stand there."""
+def conditions(texts: list[str], *, measured: bool = False) -> list[str]:
+    """The lines of a step that the owner may have to read, as they stand there.
+
+    *measured*: the step is of the own page of a job site that was read live.
+    """
     found, above, before = [], "", ""
-    for line in _read_lines(texts):
+    for line in _read_lines(texts, measured=measured):
         # What stands under a line that ends in ordering is what is ordered.
         ordered = bool(above and (_ORDERS.search(_normal(above)) or any(
             _given(sentence, above, before) for sentence in _sentences(line))))
-        if ordered or any(_binds(sentence) or _YOU_ORDER.search(sentence)
-                          for sentence in _sentences(line)) or _kept_there(line, (), False):
+        if ordered or any(_binds(sentence, measured) or _YOU_ORDER.search(sentence)
+                          for sentence in _sentences(line, measured)
+                          ) or _kept_there(line, (), False):
             # "I agree" alone says nothing without its question: both are kept.
             alone = above and (ordered or _AFFIRMS.fullmatch(_normal(line)))
             # A count that the line before the last gives: that line is kept with it.
@@ -1796,7 +1837,10 @@ READ_PAGE = r"""({whole, behind: allBehind, notice}) => {
     // innerText runs a word into the button beside it: "newsletterSend".
     const apart = (n, all) => {
         // A sign of this reader in the page's own text is no heading: an icon font uses them.
-        if (n.nodeType === 3) return n.data.replace(/[\uE000-\uE008]/g, '').replace(/\s+/g, ' ');
+        // Taken out only behind a dialog, where the signs are read: elsewhere the character
+        // stays, since it parts two words ("Application", icon, "fee").
+        if (n.nodeType === 3)
+            return (back ? n.data.replace(/[\uE000-\uE008]/g, '') : n.data).replace(/\s+/g, ' ');
         if (n.nodeType !== 1 || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(n.tagName) ||
             !all && !n.checkVisibility() || skip && skip(n)) return '';
         let said;
@@ -2064,6 +2108,16 @@ class PageRead:
     # Behind a modal dialog: the lines that are shown there and are no name of something to
     # press, and the words of the boxes that are ticked there.
     shown_behind: list[str] = field(default_factory=list)
+    # The same of the frames there that are of another site, and the words of the frames of
+    # another site that stand before the dialog: judged as on any page, never by the rules
+    # of the job site that holds them.
+    shown_foreign: list[str] = field(default_factory=list)
+    foreign: list[str] = field(default_factory=list)
+    # A frame of another site is shown on the page: the page is not of one site alone.
+    mixed: bool = False
+    # A modal dialog of a job site that was read live stands open: what is behind it was
+    # not read whole.
+    narrowed: bool = False
     ticked_behind: list[str] = field(default_factory=list)
     # What is chosen there in another way (a radio button, a pressed switch, an entry of a
     # list), each under the question of its group.
@@ -2081,6 +2135,15 @@ class PageRead:
     signature: str = ""
 
     @property
+    def apart(self) -> list[str]:
+        """What the frames of another site say on a page of a job site that was read live.
+
+        These words are judged a second time as on any page: no rule that was written for
+        the job site's own page excuses a line of a frame that the site does not write.
+        """
+        return [*self.foreign, *priced(self.shown_foreign, measured=False)]
+
+    @property
     def beyond(self) -> list[str]:
         """What stands behind a modal dialog and is judged as the words of the form are.
 
@@ -2091,7 +2154,34 @@ class PageRead:
         they are values that nobody was shown (`unlisted`).
         """
         return list(dict.fromkeys([
-            *about_applying(self.behind), *priced(self.shown_behind), *self.chosen_behind]))
+            *about_applying(self.behind), *priced(self.shown_behind),
+            *priced(self.shown_foreign, measured=False), *self.chosen_behind]))
+
+
+def step_lines(read: PageRead, measured: bool) -> tuple[list[str], list[str], list[str]]:
+    """What a step says about sending, kept for the send: the step may be gone by then.
+
+    *measured*: the step stands on the own page of a job site that was read live. Three
+    lists: the lines by the rule of that page; the lines that are judged by the rule of any
+    page at every send (a step on another page, and on a page of the job site what a frame
+    of another site says); and the lines of a step on the job site by the rule of any page,
+    which count when the send is elsewhere. A rule of the job site excuses a line only
+    where the step and the send both stand on that site, in a frame that the site writes.
+    """
+    said = [*read.words, *read.beyond]
+    strict = conditions(said)
+    if not measured:
+        return strict, strict, []
+    return conditions(said, measured=True), conditions(read.apart), strict
+
+
+def lines_apart(always: list[str], elsewhere: list[str], measured: bool) -> list[str]:
+    """The kept lines of the steps that the send judges by the rule of any page.
+
+    *always*, *elsewhere*: the second and third list of `step_lines`, of all the steps.
+    *measured*: the send stands on the own page of a job site that was read live.
+    """
+    return [*always, *([] if measured else elsewhere)]
 
 
 def _closed_roots(node: dict):
@@ -2172,7 +2262,10 @@ async def account_asks_more(page) -> list[str]:
     boxes = [box for frame in page.frames for box in await frame.evaluate(_BOXES)]
     left = [label for label, ticked, required in boxes if notice_only(label)
             or not ticked and not required and _only_offers(label)]
-    said = [s for s in accepted_by_sending([*read.words, *read.beyond], left)
+    # Judged as on any page, on a job site that was read live as well: JobPilot opens no
+    # account there, and what such a page excused would be kept nowhere.
+    found = accepted_by_sending([*read.words, *read.beyond, *read.apart], left)
+    said = [s for s in dict.fromkeys(found)
             if not notice_only(s) and _says_more(_PROVES_ADDRESS.sub(" ", s))]
     return list(dict.fromkeys([
         *said, *read.unlisted, *unproven_countries(read.countries),
@@ -2306,18 +2399,84 @@ async def _behind_a_dialog(frame) -> bool:
     return False
 
 
+# Whether an iframe has a box on the page. The frames of other sites on the live form of a
+# job site (trackers, an invisible reCAPTCHA) have none: no size, `display:none` or
+# `visibility:hidden`. A frame that is only transparent has one.
+_FRAME_SHOWN = """e => {
+    const box = e.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && e.checkVisibility({checkVisibilityCSS: true});
+}"""
+
+# Whether a modal dialog stands open in this document, in a shadow tree as well. Each rule
+# that reads a page by its dialog (the page reader, the titles above a field, the search for
+# an upload button, the send check) needs one: where none is open, none of them had an effect.
+_DIALOG_OPEN = """() => {
+    const open = root => [...root.querySelectorAll('*')].some(
+        e => e.matches('dialog:modal') || e.shadowRoot && open(e.shadowRoot));
+    return open(document);
+}"""
+
+
+async def dialog_open(page) -> bool:
+    """Whether a modal dialog stands open in a frame that is read by its dialog."""
+    for frame in page.frames:
+        if not site_policy.by_dialog(frame):
+            continue
+        try:
+            if await frame.evaluate(_DIALOG_OPEN):
+                return True
+        except PlaywrightError:
+            continue  # The frame is gone: no rule read it either.
+    return False
+
+
+async def _shown_frame(frame) -> bool:
+    """Whether a frame, and each frame that holds it, has a box on the page."""
+    while frame.parent_frame is not None:
+        try:
+            element = await frame.frame_element()
+            try:
+                if not await element.evaluate(_FRAME_SHOWN):
+                    return False
+            finally:
+                await element.dispose()
+        except PlaywrightError:
+            return True  # It cannot be told: it counts as shown.
+        frame = frame.parent_frame
+    return True
+
+
+async def of_two_sites(page) -> bool:
+    """Whether a page is not of a job site that was read live alone.
+
+    Its address is another one, or a frame of another site has a box on it. Asked at every
+    look, apart from what is read there: a read may fail, and a page may show no form.
+    """
+    if not site_policy.dialog_form(page.url):
+        return True
+    for frame in page.frames:
+        if not site_policy.by_dialog(frame) and await _shown_frame(frame):
+            return True
+    return False
+
+
 async def _read(page, facts=()) -> PageRead:
     # "The dialog, and what stands behind it" only on the own form of a job site where that
     # was read live, and not on a tab where JobPilot worked outside every modal dialog.
     # Frame by frame: an employer's frame on a page of that site is read whole.
     worked = worked_outside(page)
     notice, read = _notice_letters(page.url), []
+    own = {}
     for frame in page.frames:
-        whole = worked or not site_policy.by_dialog(frame)
+        own[frame] = site_policy.by_dialog(frame)
+        whole = worked or not own[frame]
         behind = not worked and await _behind_a_dialog(frame)
         read.append((frame, behind, await frame.evaluate(
             READ_PAGE, {"whole": whole, "behind": behind, "notice": notice})))
     frames = [f for _, behind, f in read if not behind]
+    # Each frame that was read and each one that came since.
+    mixed = any([await _shown_frame(frame) for frame in dict.fromkeys([*own, *page.frames])
+                 if not site_policy.by_dialog(frame)])
     marked = [label for _, _, f in read for label in f["tickedBehind"]]
     chosen = [label for _, _, f in read for label in f["chosenBehind"] if label]
     return PageRead(
@@ -2341,7 +2500,14 @@ async def _read(page, facts=()) -> PageRead:
         # What is ticked is read in every frame: a script may send a box from anywhere.
         ticked=[label for _, _, f in read for label in f["ticked"]],
         shown_behind=(shown := [
-            f["shown"] for _, back, f in read if (back or f["narrowed"]) and f["shown"].strip()]),
+            f["shown"] for frame, back, f in read
+            if own[frame] and (back or f["narrowed"]) and f["shown"].strip()]),
+        shown_foreign=(apart := [
+            f["shown"] for frame, back, f in read
+            if not own[frame] and (back or f["narrowed"]) and f["shown"].strip()]),
+        foreign=[f["words"] for frame, back, f in read if not back and not own[frame]],
+        mixed=mixed,
+        narrowed=any(back or f["narrowed"] for _, back, f in read) or await dialog_open(page),
         ticked_behind=marked,
         chosen_behind=chosen,
         said=[f["said"] for f in frames if f["said"].strip()],
@@ -2357,7 +2523,8 @@ async def _read(page, facts=()) -> PageRead:
             # A frame behind the dialog: its fields, and what is hidden or chosen in it.
             *([frame.url, f["state"], f["hiddenBehind"], f["chosenBehind"]]
               for frame, back, f in read if back),
-            about_applying(behind), priced(shown), marked,
+            about_applying(behind), priced(shown), priced(apart, measured=False), marked,
+            mixed,  # A frame of another site that gets its box after the check is a change.
         ]).encode()).hexdigest(),
     )
 
@@ -2493,6 +2660,12 @@ _ABOVE = r"""([node, person, byDialog]) => {
             const other = !t.children.length && said.length <= 80 &&
                 RegExp(person).test(plain(said));
             if (other && above >= 7) { above = Math.min(above, level(t)); add(where(t), said); }
+            // The legend of a group of choices is the question of those choices: it is no
+            // heading of the fields after them, unless it speaks of another person.
+            const group = t.closest('legend')?.closest('fieldset');
+            const inputs = group && !group.contains(e) ? [...group.querySelectorAll(field)] : [];
+            if (inputs.length && inputs.every(f => ['radio', 'checkbox'].includes(f.type)) &&
+                !RegExp(person).test(plain(said))) continue;
             if (said.length > 200) continue;
             if (level(t) >= above || !t.matches(titles) || t.closest('button,a')) continue;
             if (['B', 'STRONG'].includes(t.tagName) && text(t.parentElement) !== said) continue;
@@ -2676,15 +2849,19 @@ def unproven(result, facts, own: str = "") -> list[str]:
 
     *own*: the title of the job and its company.
     """
+    from backend.applier import persona  # it reads this module
+
     by_id = {fact.id: fact for fact in facts}
     found = []
     for entry in result.answers_used:
         question, titles = entry["question"], entry.get("above") or {}
         over = [title for where, said in titles.items() if where != "sentence" for title in said]
         sentences = titles.get("sentence", [])
-        if private(question) or any(
-            private(title) for title in (*titles.get("inside", ()), *sentences)
-        ):
+        # The title of a list of choices is often the question itself.
+        spoken = [t for t in (*titles.get("inside", ()), *sentences)
+                  if _content(t) != _content(question)]
+        if private(question) and not persona.states_nationality(
+                question, by_id.get(entry.get("fact_id"))) or any(map(private, spoken)):
             found.append(question)
             continue
         if entry.get("fact_id") is None:
@@ -2723,5 +2900,6 @@ __all__ = ["PageRead", "accepted_by_sending", "account_asks_more", "conditions",
            "contradicts",
            "hides_more", "kept_by_the_site", "kept_words", "linked_names",
            "notice_only", "only_sends", "optional_offer", "page_texts", "private", "proven",
-           "read_page", "read_step", "required_terms", "titles_above", "unproven",
+           "dialog_open", "of_two_sites", "read_page", "read_step", "required_terms",
+           "titles_above", "unproven",
            "unproven_countries", "written"]

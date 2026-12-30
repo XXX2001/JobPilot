@@ -20,6 +20,8 @@ from backend.applier import (
     RESULT_NEEDS_VERIFICATION,
     answers,
     autopilot,
+    persona,
+    site_policy,
 )
 from backend.applier import handover
 from backend.applier.form_filler import (
@@ -32,6 +34,7 @@ from backend.applier.manual_apply import ApplicationResult, ResultMethod
 from backend.applier.site_policy import (
     BlockedSite,
     may_type_here,
+    off_linkedin,
     refuse_blocked_site,
     site_of,
     unwrap_linkedin_redirect,
@@ -81,6 +84,7 @@ from .unattended import (
     accepted_by_sending,
     contradicts,
     kept_by_the_site,
+    lines_apart,
     names_outside_lists,
     notice_only,
     only_sends,
@@ -106,12 +110,57 @@ UNATTENDED_WAIT_S = 60
 CONFIRMATION_WAIT_S = 20.0
 _CONFIRMATION_LOOK_S = 0.5
 
+#: How many times, one second apart, a LinkedIn posting is looked at for its way to apply.
+_LINKEDIN_LOOKS = 8
+
 # LinkedIn wraps offsite apply links ("Apply on company website") in a redirect page.
 _LINKEDIN_OFFSITE_APPLY = """() => {
     const a = [...document.querySelectorAll('a[href]')].find(e =>
         /\\/(safety\\/go|redir\\/redirect)\\/?\\?/.test(e.href) &&
         /apply|postul|candidat/i.test(e.innerText + ' ' + (e.getAttribute('aria-label') || '')));
     return a ? a.href : null;
+}"""
+
+# Since late 2026 the posting shows a button without an address ("Apply on company website");
+# the data of the page names the employer's address under this key (live 2026-12-30). A posting
+# with LinkedIn's own form does not carry the key.
+_LINKEDIN_OFFSITE_DATA = """() => {
+    const found = new Set();
+    for (const script of document.querySelectorAll('script:not([src])'))
+        for (const m of script.textContent.matchAll(
+                /"offsiteApplyUrl"\\s*:\\s*("(?:[^"\\\\]|\\\\.)*")/g))
+            try { found.add(JSON.parse(m[1])); } catch (error) { found.add(''); }
+    return [...found];
+}"""
+
+_LINKEDIN_OFFSITE_BUTTON = """() => [
+    ...document.querySelectorAll('button,[role=button]')].some(e => {
+    const name = (e.getAttribute('aria-label') || '') + ' ' + e.innerText;
+    return !e.disabled && e.checkVisibility({checkVisibilityCSS: true}) &&
+        /apply|postul|candidat|bewerb/i.test(name) &&
+        /company (?:web)?site|site (?:web )?de l['’]entreprise|unternehmens(?:web)?se?ite/i
+        .test(name); })"""
+# The line by which LinkedIn closes a posting, alone in its element and in no list or side
+# column (cards of similar jobs), on a page with no sign of a way to apply, of an application
+# already sent or of a sign-in. Any doubt leaves the posting to the form driver, as before.
+_LINKEDIN_CLOSED = """() => {
+    const shown = e => e.checkVisibility({checkVisibilityCSS: true});
+    if ([...document.querySelectorAll('input[type=password]')].some(shown)) return null;
+    const controls = [...document.querySelectorAll('button,[role=button]')].filter(shown);
+    if (controls.some(e => e.disabled || /appl[iy]|postul|candidat|bewerb|solicit|candidar/i
+        .test((e.getAttribute('aria-label') || '') + ' ' + e.innerText))) return null;
+    const lines = document.body.innerText.split('\\n').map(l => l.trim());
+    const done = new RegExp(
+        '^(?:applied\\\\b|application (?:sent|submitted)|candidature envoyée|' +
+        'vous avez postulé|beworben)', 'i');
+    if (lines.some(l => done.test(l))) return null;
+    const line = new RegExp(
+        '^(?:(?:no longer|not currently) accepting applications|' +
+        "n['’]accepte plus (?:de )?candidatures?|ne reçoit plus de candidatures?)[.]?$", 'i');
+    const said = [...document.querySelectorAll('body *')].find(e => shown(e) &&
+        !e.children.length && line.test(e.textContent.trim()) &&
+        !e.closest('aside,[role=complementary],li,[role=listitem],a'));
+    return said ? said.textContent.trim() : null;
 }"""
 
 
@@ -165,18 +214,36 @@ async def _follow_offsite_apply(page, arrived=None) -> None:
     """
     refuse_blocked_site(page.url)
     if _is_linkedin(page.url):
-        href = None
-        for _ in range(8):  # the top card renders after domcontentloaded
+        href, offsite, own = None, False, False
+        for _ in range(_LINKEDIN_LOOKS):  # the top card renders after domcontentloaded
             href = await page.evaluate(_LINKEDIN_OFFSITE_APPLY)
-            if href or await site_button(page) is not None:
+            own = await site_button(page) is not None
+            offsite = not href and not own and await page.evaluate(_LINKEDIN_OFFSITE_BUTTON)
+            if href or own or offsite:
                 break
             await page.wait_for_timeout(1000)
         target = unwrap_linkedin_redirect(href) if href else None
+        if offsite:
+            # Only beside the button that says so: the data may name an address on a posting
+            # that was applied to or closed. Two addresses would be two postings.
+            named = await page.evaluate(_LINKEDIN_OFFSITE_DATA)
+            if len(named) == 1:
+                target = off_linkedin(named[0])
+                if named[0].startswith("https://www.linkedin.com/"):
+                    target = unwrap_linkedin_redirect(named[0])
+        if not href and not own and not offsite:
+            said = await page.evaluate(_LINKEDIN_CLOSED)
+            if said:
+                raise PostingClosed(said)
         if not target:
             return  # Easy Apply (or nothing to follow): the harness starts on LinkedIn
+        refuse_blocked_site(target)
         logger.info("LinkedIn posting applies offsite; opening %s", urlsplit(target).hostname)
         await page.goto(target, wait_until="domcontentloaded", timeout=20_000)
         refuse_blocked_site(page.url)
+        if site_of(page.url) == "linkedin":
+            # A short link or a redirect to another posting: its form is for another job.
+            raise HarnessBlocked("The employer's link leads back to LinkedIn, to another page")
         if arrived:
             arrived(page.url)
     for _ in range(_MAX_POSTING_HOPS):
@@ -253,6 +320,16 @@ async def _job_context(job_id):
     except (OSError, UnicodeError):
         cv_text = ""
     return (job.title if job else "", job.company if job else "", cv_text)
+
+
+async def _job_countries(db, job_id) -> frozenset[str]:
+    """Where the job is, for a question on "the country of this job"."""
+    from sqlalchemy import select
+
+    from backend.models.job import Job, JobMatch
+
+    return persona.job_countries(await db.scalar(
+        select(Job.location).join(JobMatch).where(JobMatch.id == job_id)))
 
 
 async def _writing_context(job_id) -> dict:
@@ -555,7 +632,22 @@ async def _left_to_owner(
     # JobPilot's own file is a choice of a list of stored files only where such a list was
     # settled: the upload added an entry there, and that entry is the chosen one.
     # Not by its name: only where each choice that showed it so is an entry of such a list.
-    mine = set(files) if result.stored_files else set()
+    # And only on the own page of a job site that was read live: elsewhere a stored file
+    # that a page lists holds the form, a count is judged by its words, and a pay range has
+    # its period once.
+    # And only for a form that is of that site alone: every step and the send stand on its
+    # own page, with no frame of another site shown. A form of two sites on which a rule of
+    # the job site already had its effect cannot be judged again: it goes to the owner.
+    measured = (site_policy.dialog_form(page.url) and not read.mixed
+                and not result.other_site and not site_policy.stood_elsewhere(page))
+    if result.unread:
+        reasons.append("a step of this form could not be read, on " + ", ".join(result.unread))
+    if not measured and (result.site_rules or read.narrowed):
+        reasons.append(
+            "a part of this form stands on a job site and a part elsewhere: JobPilot reads "
+            "such a form in full only where the whole form is of one site")
+    settled = result.stored_files if measured else []
+    mine = set(files) if settled else set()
     at_end: dict = {}
     for frame, document, node, name in read.unlisted_files:
         at_end.setdefault(name, set()).add((frame, document, node))
@@ -578,19 +670,27 @@ async def _left_to_owner(
     # Behind a modal dialog, what speaks of applying is judged as the form's own words are.
     beyond = read.beyond
     texts = [*result.step_words, *read.words, *beyond]
+    # Judged by the rule of any page: what a step said on another kind of page than the
+    # page of the send, and what a frame of another site says on a page of the job site.
+    other = lines_apart(result.strict_words, result.left_words, measured)
+    steps = list(dict.fromkeys([*result.step_words, *other]))
+    strict = [*other, *(read.apart if measured else [])]
     # A stored file is an entry of a list only where no page showed its name elsewhere.
     outside = {*result.outside_lists, *names_outside_lists(read.words, read.listed)}
     kept = [
-        *kept_by_the_site(result.step_words, files, profile=with_profile,
-                          listed=result.stored_files, outside=outside),
+        *kept_by_the_site(steps, files, profile=with_profile,
+                          listed=settled, outside=outside),
         *kept_by_the_site([*read.words, *beyond], files, profile=with_profile,
-                          stored=result.stored_files),
+                          stored=settled),
     ]
     # The job site's own notice of what it keeps, word for word: under both permissions of
     # the owner it is accepted, and shown to him as such.
     # Only on a page of that site itself, not on an employer's form that is reached from it.
+    # And only on a form that is of that site alone: a frame or a step of another site may
+    # say the same words about what it keeps itself.
     noticed = bool(site and own_page(page.url) == site and state.site_profile
-                   and state.accept_terms)
+                   and state.accept_terms
+                   and (measured or not site_policy.dialog_form(page.url)))
     notice = list(dict.fromkeys(line for line in kept if noticed and site_notice(line, site)))
     # It is accepted as the last thing that the form says, on this step and on each one
     # before it: what follows it or is drawn beside it continues it.
@@ -607,7 +707,9 @@ async def _left_to_owner(
         read.words, [(a["question"], a["value"]) for a in result.answers_used], facts, read.rows
     ):
         reasons.append("the page shows another answer: " + "; ".join(other)[:300])
-    accepted = accepted_by_sending(texts, boxes)
+    accepted = list(dict.fromkeys([
+        *accepted_by_sending(texts, boxes, measured=measured),
+        *accepted_by_sending(strict, boxes)]))
     if accepted and not (
         state.accept_terms and all(notice_only(sentence, company) for sentence in accepted)
     ):
@@ -862,7 +964,9 @@ def _owner_message(result):
     if questions:
         reasons.append('questions for you: ' + ', '.join(questions))
     if result.submit_action and (report is None or result.form_gone):
-        reasons.append(f'press "{result.submit_action["label"]}"')
+        reasons.append(f'press "{result.submit_action["label"]}"' + (
+            f" ({result.press_why})"
+            if getattr(result, "press_why", "") and result.stop == "submit_point" else ""))
     detail = '; '.join(reasons or ['check the remaining fields'])
     return 'Finish the form in the open tab: ' + detail + '. ' + empty + _summary(result)
 
@@ -1116,6 +1220,7 @@ async def _harness_apply(
                            clean=account_flow.clean) if models else None
         async with AsyncSessionLocal() as db:
             facts = await answers.load_facts(db, company=company)
+            countries = await _job_countries(db, job_id)
         try:
             extra = json.loads(applicant.additional_answers_json or "{}")
         except (ValueError, TypeError):
@@ -1229,6 +1334,7 @@ async def _harness_apply(
         pw = await async_playwright().start()
         context, attached = await open_context(pw, profile_dir, args)
         page = await new_tab(context)
+        site_policy.watch(page)  # before the first address: every page of this tab counts
         await _note_tab(page, state)
         response = await page.goto(apply_url, wait_until="domcontentloaded", timeout=20_000)
         if response is not None and response.status in {403, 429}:
@@ -1311,6 +1417,7 @@ async def _harness_apply(
             unattended=unattended,
             accept_terms=auto.accept_terms,
             company=company,
+            job_countries=countries,
             handoff_s=UNATTENDED_WAIT_S if unattended else None,
             open_phone=lambda tab, kind: handover.start(
                 tab, kind, request_id=(state or {}).get("wanted")),

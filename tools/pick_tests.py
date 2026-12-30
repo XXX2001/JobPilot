@@ -59,11 +59,12 @@ def users(path: str, tests: dict[str, str], root: Path) -> list[str]:
         sources.append("backend/database.py")
     scores: dict[str, tuple[bool, int]] = {}
     for source in sources:
-        pattern, stem = mentions(source), Path(source).stem
+        pattern = mentions(source)
+        names = (Path(source).stem, Path(source).parent.name)
         for test, text in tests.items():
             count = len(pattern.findall(text))
             if count:
-                named = stem in test or Path(source).parent.name in test
+                named = any(f"_{name}_" in f"_{Path(test).stem}_" for name in names)
                 old = scores.get(test, (False, 0))
                 scores[test] = (named or old[0], count + old[1])
     return sorted(scores, key=lambda test: (not scores[test][0], -scores[test][1], test))

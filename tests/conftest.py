@@ -28,6 +28,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -89,6 +90,17 @@ def pytest_collection_modifyitems(config, items):
         others = [item for item in items if not in_shard(item.nodeid, shard)]
         items[:] = [item for item in items if in_shard(item.nodeid, shard)]
         config.hook.pytest_deselected(items=others)
+
+
+# ── Time limit (tools/check.sh only) ───────────────────────────────────────
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    """After ``JOBPILOT_TEST_DEADLINE`` (Unix time), the quick check starts no more tests."""
+    deadline = os.environ.get("JOBPILOT_TEST_DEADLINE")
+    if deadline and time.time() > float(deadline):
+        pytest.skip("out of time, left to CI")
 
 
 # ── Schema bootstrap (once per worker) ─────────────────────────────────────

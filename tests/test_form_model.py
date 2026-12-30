@@ -932,3 +932,42 @@ def test_vague_text_box_takes_its_meaning_from_the_text_around(label, around, ki
 
     action = dict(kind="fill", role="textbox", label=label, full_label=label, full_nearby=around)
     assert _owner_control(action) == kind
+
+
+def _choice(question, option, role="combobox"):
+    from backend.applier.harness.form_model import _owner_control
+    if role == "combobox":
+        action = dict(kind="select", role=role, label=f"{question[:30]} → {option}",
+                      full_label=question, nearby=question, option_label=option)
+    else:
+        action = dict(kind="click", role=role, label=option, full_label=option,
+                      question=question, nearby=question, group_size=4)
+    return _owner_control(action)
+
+
+@pytest.mark.parametrize("role", ["combobox", "radio"])
+@pytest.mark.parametrize("question", [
+    "Où avez-vous trouvé l’offre pour laquelle vous postulez ?*",
+    "Comment avez-vous entendu parler de nous ?",
+    "Comment avez-vous connu cette offre ?",
+    "How did you hear about us?",
+    "Where did you find this job?",
+    "Wie haben Sie von uns erfahren?",
+    "Wie sind Sie auf uns aufmerksam geworden?",
+])
+def test_the_places_where_a_job_was_found_are_no_declarations(question, role):
+    """Live 2026-12-30: "Newsletter" among the places left the whole question to the owner."""
+    assert _choice(question, "Newsletter Example", role) is None
+    assert _choice(question, "LinkedIn", role) is None
+
+
+@pytest.mark.parametrize("role", ["combobox", "radio"])
+@pytest.mark.parametrize("question, option", [
+    ("Preferences", "Newsletter Example"),
+    ("How would you like to hear from us?", "Newsletter Example"),
+    ("How did you hear about us? I agree to receive offers", "LinkedIn"),
+    ("Where did you find this job, and do you consent to our privacy policy?", "Yes"),
+    ("Comment souhaitez-vous être informé ?", "Newsletter"),
+])
+def test_other_lists_with_a_declaration_stay_with_the_owner(question, option, role):
+    assert _choice(question, option, role) == "consent"

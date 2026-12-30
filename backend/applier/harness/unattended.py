@@ -963,6 +963,14 @@ _PAY_RANGE = re.compile(
     r"yearly|annually|monthly|annuels?|mensuels?|jahrlich|monatlich))?"
     r"(?: ?(?:gross|brut|brutto))?[^\w*+]*"
 )
+# One amount of pay that its own line names, with nothing beside it but the period, "gross" and
+# a bonus: "Remuneration : 1897.35 EUR bruts mensuels + primes sur objectifs" (seen live).
+_PAY_LINE = re.compile(
+    rf"[^\w*+]*(?:remuneration|salaire|salary|gehalt) ?: ?(?:(?:a partir de|from|ab) )?({_SUM})"
+    rf"(?: ?(?:gross|bruts?|brutto))?{_PER}(?: ?(?:gross|bruts?|brutto))?"
+    r"(?: ?\+ ?(?:primes?|bonus)(?: (?:trimestriel(?:le)?s?|annuel(?:le)?s?|mensuel(?:le)?s?|"
+    r"sur objectifs?|de performance))*)?[^\w*+]*"
+)
 # What money is owed for. A range that stands under or over such a word has a name.
 _OWED = re.compile(
     r"\b(?:penalt\w+|fines?|fees?|tuition|deposits?|prices?|costs?|charges?|payments?|payable|"
@@ -989,6 +997,13 @@ def _pay_range(line: str, measured: bool = False) -> bool:
     # "25-35 k€": the thousand stands once, for both.
     low, high = low * (1000 if low_k or high_k else 1), high * (1000 if high_k else 1)
     return 1000 <= low < high <= 3 * low
+
+
+def _pay_line(sentence: str) -> bool:
+    found = _PAY_LINE.fullmatch(_dashes(_normal(sentence)))
+    if not found or not re.search(_MONEY, found[1]):
+        return False
+    return int(re.sub(r"\D", "", found[2])) * (1000 if found[3] else 1) >= 1000
 
 
 # A second field for the same address, and the title of a legend about required fields.
@@ -1026,7 +1041,8 @@ def _binds(sentence: str, measured: bool = False) -> bool:
     bare count ("1 notification") is the site's counter, unless a line above gives it to the
     applicant (`_given`). On every other page a count is judged by its words, as any line.
     """
-    if _SHARE_ON.fullmatch(_dashes(sentence)) or measured and _COUNT.fullmatch(sentence):
+    if _SHARE_ON.fullmatch(_dashes(sentence)) or measured and (
+            _COUNT.fullmatch(sentence) or _pay_line(sentence)):
         return False
     for own in _OWN_SHARING:
         found = own.search(sentence)
@@ -1851,6 +1867,19 @@ READ_PAGE = r"""({whole, behind: allBehind, notice}) => {
         }
         inList = false;
     };
+    // A closed list says only what is chosen in it. Its other entries are names that nobody
+    // chose: "Newsletter" among the places where a job can be found (seen live 2026-12-30).
+    const closed_list = e => e.tagName === 'SELECT' && !e.multiple && e.size <= 1;
+    const picked = e => [...e.selectedOptions].map(o =>
+        [o.closest('optgroup')?.label, o.label || o.text].filter(Boolean).join(': ')).join(' ');
+    const told = root => {
+        let text = root.innerText || '';
+        for (const e of root.querySelectorAll('select')) {
+            const all = closed_list(e) && e.checkVisibility() ? e.innerText : '';
+            if (all && e.options.length > 1) text = text.replace(all, () => picked(e));
+        }
+        return text;
+    };
     // innerText runs a word into the button beside it: "newsletterSend".
     const apart = (n, all) => {
         // A sign of this reader in the page's own text is no heading: an icon font uses them.
@@ -1860,6 +1889,7 @@ READ_PAGE = r"""({whole, behind: allBehind, notice}) => {
             return (back ? n.data.replace(/[\uE000-\uE008]/g, '') : n.data).replace(/\s+/g, ' ');
         if (n.nodeType !== 1 || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(n.tagName) ||
             !all && !n.checkVisibility() || skip && skip(n)) return '';
+        if (!back && closed_list(n)) return '\n' + picked(n) + '\n';
         let said;
         if (!back) said = [...n.childNodes].map(k => apart(k)).join('');
         else {
@@ -2042,7 +2072,7 @@ READ_PAGE = r"""({whole, behind: allBehind, notice}) => {
         back = false;
     } else if (!tops.length || worked) {
         if (document.body) {
-            words.push(document.body.innerText || '', apart(document.body));
+            words.push(told(document.body), apart(document.body));
             read(document.body);
             sequence(document.body);
             shown = spoken = prose(document.body);  // for a frame behind a dialog above
@@ -2054,7 +2084,7 @@ READ_PAGE = r"""({whole, behind: allBehind, notice}) => {
         const forms = new Set();
         for (const top of tops) {
             // The dialog itself as well: its own name, and what a style sheet draws on it.
-            words.push(top.innerText || '', apart(top));
+            words.push(told(top), apart(top));
             read(top, true);
             sequence(top);
             forms.add(top.closest('form'));
@@ -2069,7 +2099,7 @@ READ_PAGE = r"""({whole, behind: allBehind, notice}) => {
         for (const form of forms) {
             if (!form) continue;
             if (outer.includes(form)) {
-                words.push(form.innerText || '', apart(form));
+                words.push(told(form), apart(form));
                 read(form, true);
             }
             for (const e of form.elements)

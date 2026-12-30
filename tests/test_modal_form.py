@@ -138,6 +138,54 @@ def test_the_point_of_a_number_ends_no_sentence_on_the_site_that_was_read_live(l
     assert u.accepted_by_sending(["Rémunération : A partir de 1897.35€ bruts/mois"])
 
 
+PAID = "Rémunération : 1897.35 € bruts mensuels + primes trimestrielles sur objectifs"
+
+
+@pytest.mark.parametrize("line, price", [
+    (PAID, False),  # seen live 2026-12-30, in the text of the job behind the form
+    ("Salaire : 2 100 € brut par mois", False), ("Salary: 28000 EUR gross per year", False),
+    (PAID + " et frais de dossier", True), (PAID.replace("primes", "frais"), True),
+    ("Rémunération : 20.50 € mensuels", True), ("1897.35 € bruts mensuels", True),
+    ("Frais : 1897.35 € mensuels", True), ("Rémunération du service : 1500 € mensuels", True),
+    (PAID + ". 35 € prélevés chaque mois", True), (PAID + " *", True),
+])
+def test_a_line_that_is_only_the_pay_of_the_job_costs_nothing(line, price):
+    assert bool(u.accepted_by_sending([line], measured=True)) is price
+    assert bool(u.conditions([line], measured=True)) is price
+
+
+def test_the_pay_of_the_job_is_judged_by_its_words_on_another_page():
+    assert u.accepted_by_sending([PAID]) and u.conditions([PAID])
+
+
+LIST = ("<label>Where did you find this job? <select>{first}<option>LinkedIn</option>"
+        "<option{chosen}>Newsletter Example</option></select></label>")
+
+
+@pytest.mark.parametrize("dialog", [True, False])
+@pytest.mark.parametrize("markup, held", [
+    (LIST.format(first="<option>Select an option</option>", chosen=""), False),
+    # What is chosen is an answer, and the same words outside the list are words of the page.
+    (LIST.format(first="", chosen=" selected"), True),
+    (LIST.format(first="<option>Select an option</option>", chosen="")
+     + "<p>Newsletter Example</p>", True),
+    ("<p>Newsletter Example</p>" + LIST.format(first="", chosen=""), True),
+    # A list that stands open shows its entries.
+    (LIST.format(first="", chosen="").replace("<select>", "<select size=3>"), True),
+    (LIST.format(first="", chosen="").replace("<select>", "<select multiple>"), True),
+    # The heading over the chosen entry is said with it.
+    ("<label>Offers <select><optgroup label='I subscribe to the newsletter for'><option>Jobs"
+     "</option><option>News</option></optgroup></select></label>", True),
+])
+async def test_an_entry_that_nobody_chose_in_a_closed_list_says_nothing(  # noqa: F811
+        page, dialog, markup, held):
+    await page.set_content(with_dialog(inside=f"<form>{markup}</form>", behind="<p>Job</p>")
+                           if dialog else f"<form>{markup}</form>")
+    read = await u.read_step(page)
+    assert bool(u.accepted_by_sending(read.words, measured=dialog)) is held
+    assert bool(u.step_lines(read, dialog)[0]) is held
+
+
 def test_on_another_page_a_count_is_judged_by_its_words_as_before():
     """Proven by a seventh review: "10 alerts" under "Included in your application" went out."""
     assert u.accepted_by_sending(["Included in your application\n10 alerts"])

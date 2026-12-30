@@ -289,6 +289,17 @@ def sends_by_assent(action: dict) -> bool:
     )
 
 
+# "Where did you find this job?". Its choices are names of places, no declarations.
+_FOUND_JOB = re.compile(
+    r"\b(?:how|where)\s+(?:did|have)\s+you\s+(?:first\s+)?(?:hear[d]?|f[io]u?nd|see[n]?|learn\w*|"
+    r"come\s+across|discover\w*)\b|"
+    r"\b(?:ou|comment)\s+(?:avez-vous|as-tu|vous\s+avez)\s+(?:\w+\s+)?"
+    r"(?:trouve|vu|connu|decouvert|entendu\s+parler|pris\s+connaissance)\b|"
+    r"\b(?:wie|wo|woher|wodurch)\s+(?:haben|sind|kennen)\s+sie\b.*"
+    r"\b(?:erfahren|gefunden|gehort|gesehen|aufmerksam|uns|stelle\w*)\b"
+)
+
+
 def _owner_control(action: dict) -> str | None:
     role = action.get("role", "")
     question = _question(action)
@@ -310,6 +321,12 @@ def _owner_control(action: dict) -> str | None:
         text += " " + around
     if ticks_all(action):
         return "consent"
+    if action["kind"] == "select" or role in {"radio", "option"}:
+        # Live 2026-12-30: one place in the list was the newsletter of the employer, and the
+        # whole question was left to the owner. What is asked decides, not the names of places.
+        asked = question or (action.get("full_label", "") if action["kind"] == "select" else "")
+        if _FOUND_JOB.search(_normal(asked)):
+            return owner_only(asked)
     if action.get("group_size") == 1 and role in {"checkbox", "switch"}:
         # No list of declarations is complete, so a lone box needs a known harmless meaning.
         return owner_only(text) or (None if _PLAIN_BOX.search(named) else "consent")

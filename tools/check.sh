@@ -147,7 +147,7 @@ main() {
   fi
   [ $style -eq 0 ] || { echo "check: ruff found new problems, listed above"; status=1; }
 
-  if [ $status -eq 0 ]; then echo "check: passed in ${SECONDS}s"
+  if [ $status -eq 0 ]; then echo "check: what ran passed, in ${SECONDS}s (tests left to CI are counted above)"
   else echo "check: FAILED in ${SECONDS}s"; fi
   exit $status
 }

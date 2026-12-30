@@ -550,13 +550,24 @@ async def hides_more(
             word not in _JOINS for word in re.findall(r"\w+", _normal(following["between"]))):
         following = None  # It has a question of its own.
     # A bare "I accept" / "J'accepte" whose statement is its description, not a line beside it
-    # (live 2026-12-30: Eurofins). required_terms already judged that description; the only text
-    # the page shows at the box is the affirmation, so nothing is hidden.
+    # (live 2026-12-30: Eurofins). required_terms already judged that description and the box;
+    # the block drawn at the box may also carry a heading and a pointer to the same notice.
+    # Hold it back only if the text shown at the box asks for MORE than that notice: an opt-in,
+    # a decline to weigh, or a further acceptance or declaration.
     around = action.get("full_nearby") or action.get("nearby", "")
-    only_affirm = all(not _normal(t).strip() or _AFFIRMS.fullmatch(_normal(t).strip(" .!*"))
-                      for t in beside["labels"])
+
+    def _asks_more(text: str) -> bool:
+        rest = _normal("\n".join(
+            line for line in text.splitlines()
+            if not _AFFIRMS.fullmatch(_normal(line).strip(" .!*"))
+            and not _clear(line) and bare(line) != bare(around)))
+        return bool(
+            OPT_IN_WORDS.search(rest) or _MORE_ASKED.search(rest) or _MORE_BESIDE.search(rest)
+            or _DECLINES.search(rest) or _ACCEPTS.search(rest) or _DECLARE.search(rest))
+
     if (not _question(action) and bool(_AFFIRMS.fullmatch(_normal(label)))
-            and only_affirm and not re.search(r"\w", after) and around and _clear(around)):
+            and not re.search(r"\w", after) and around and _clear(around)
+            and not any(_asks_more(t) for t in beside["labels"])):
         return False
     return bool(
         any(more(text) for text in beside["labels"])

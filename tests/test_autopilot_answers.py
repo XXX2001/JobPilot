@@ -560,3 +560,43 @@ def test_answers_that_need_the_owner_are_named():
     )
     assert u.unproven(result, facts) == ["When can you start?", "Country", "Phone code"]
     assert u.written(result) == ["Why us?"]
+
+
+class _StubFrame:
+    """A frame whose evaluate returns a fixed _BESIDE reading, for hides_more unit tests."""
+
+    def __init__(self, beside):
+        self._beside = beside
+
+    async def evaluate(self, js, args):
+        return self._beside
+
+
+def _accept_box():
+    return dict(kind="click", role="checkbox", checked="false", full_label="J'accepte",
+                label="J'accepte", required=True, submits=False, frame=0, node=1,
+                nearby=_EUROFINS_DECL, full_nearby=_EUROFINS_DECL)
+
+
+_EUROFINS_DECL = "Vous déclarez avoir lu et accepté l'avis de confidentialité de Eurofins.*"
+
+
+@pytest.mark.asyncio
+async def test_a_declaration_under_a_heading_and_notice_pointer_is_not_hidden_more():
+    # Live Eurofins shape (2026-12-30): the box's own description is the declaration, but the
+    # block drawn at the box also carries a heading and a pointer to the same notice. Neither is
+    # a second acceptance, so the box hides nothing more than required_terms already judged.
+    block = ("Additional Questions\n\nVous trouverez ici des détails sur notre avis de "
+             f"confidentialité.\n\n{_EUROFINS_DECL}\n\nJ'accepte")
+    frame = _StubFrame({"labels": ["", "", "", block], "after": ""})
+    assert u.required_terms(_accept_box(), "Eurofins", declare=True, accept=True) is not None
+    assert await u.hides_more(frame, _accept_box(), "Eurofins", declare=True) is False
+
+
+@pytest.mark.asyncio
+async def test_an_opt_in_in_the_framing_beside_a_declaration_is_still_more():
+    # An opt-in smuggled among the framing lines must keep the box the owner's, even at Full.
+    block = ("Additional Questions\n\nRecevez nos offres et actualités par email.\n\n"
+             f"{_EUROFINS_DECL}\n\nJ'accepte")
+    frame = _StubFrame({"labels": ["", "", "", block], "after": ""})
+    assert await u.hides_more(frame, _accept_box(), "Eurofins", declare=True) is True

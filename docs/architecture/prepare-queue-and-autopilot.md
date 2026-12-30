@@ -184,8 +184,8 @@ Then every reason in `backend/applier/harness/runner.py#_left_to_owner` must be 
 | --- | --- |
 | The site's profile goes along and `site_profile` is off | `backend/applier/harness/runner.py#_left_to_owner` |
 | A new account accepted terms that `accept_terms` does not cover | `backend/applier/harness/unattended.py#notice_only` |
-| An answer is not proven by a stored fact or an approval, or asks something private | `backend/applier/harness/unattended.py#unproven` |
-| A text stands between the field and the nearest heading above it (inside or outside the form), in the field's hint, or after the field in the field's own box, and holds a word that neither the question nor the fact has. The label and the box of another field are that field's | `backend/applier/harness/unattended.py#titles_above`, `backend/applier/harness/unattended.py#another_subject` |
+| An answer is not proven by a stored fact or an approval, or asks something private. A plain nationality question answered by the [persona](../applying.md#the-persona-answers-to-usual-questions) passes (`states_nationality`) | `backend/applier/harness/unattended.py#unproven` |
+| A text stands between the field and the nearest heading above it (inside or outside the form), in the field's hint, or after the field in the field's own box, and holds a word that neither the question nor the fact has. The label and the box of another field are that field's. The legend of a group of radio buttons or boxes heads that group only, not the fields after it, unless it names another person | `backend/applier/harness/unattended.py#titles_above`, `backend/applier/harness/unattended.py#another_subject` |
 | A written text and `send_written` is off | `backend/applier/harness/unattended.py#written` |
 | A question is left for the owner | `backend/applier/harness/runner.py#_left_to_owner` |
 | The button is not plainly a send button | `backend/applier/harness/agent.py#_CLEAR_SEND`, `backend/applier/harness/unattended.py#only_sends` |

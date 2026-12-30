@@ -29,7 +29,7 @@ The **Settings** page is split into focused tabs. Each tab loads and saves indep
 - **Search** — Keywords (include / exclude), locations, countries, salary minimum, the per-day application limit, and the minimum match score below which jobs are discarded.
 - **Criteria** — Contract types, level, technician jobs, regions and lowest salary. The shortlist sorts new jobs with these. An empty criterion never causes a skip.
 - **Form model** — Who fills forms: off (default), automatic, local only or Claude only. The screen says what is sent before you confirm.
-- **Answers** — The answers JobPilot may reuse in forms, and common questions to fill in once. Consent and sensitive answers are never stored.
+- **Answers** — The answers JobPilot may reuse in forms, and common questions to fill in once. Consent and sensitive answers are never stored. For the exact names that answer the usual questions, see [the persona](applying.md#the-persona-answers-to-usual-questions).
 - **Sites** — Toggle the built-in job boards (used by the search, without your account), see the job-site accounts, and see whether JobPilot may use LinkedIn or Indeed with your sign-in.
 - **Sources** — Manage discovery sources, including adding your own custom "lab" URLs (company or research-lab pages) to scrape.
 - **Monitor** — The sources that are polled for new postings, and their state.

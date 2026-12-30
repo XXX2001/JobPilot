@@ -603,8 +603,13 @@ async def _left_to_owner(
         state.accept_terms and all(notice_only(term, company) for term in result.account_terms)
     ):
         reasons.append("the new account accepted terms: " + ", ".join(result.account_terms)[:300])
-    if questions := unproven(result, facts, f"{title} {company}"):
-        reasons.append("check these answers: " + ", ".join(questions))
+    # Whose card stands above the first fields: only on the form of a job site read live.
+    name = next((f.value for f in facts if f.id == "profile_full_name"), "") if (
+        site_policy.dialog_form(page.url) and not result.other_site) else ""
+    beside: list[str] = []
+    if questions := unproven(result, facts, f"{title} {company}", name=name, why=beside):
+        reasons.append("check these answers: " + ", ".join(questions) + (
+            ' (the page says beside them: "' + '", "'.join(beside)[:300] + '")' if beside else ""))
     texts = written(result)
     if texts and not state.send_written:
         reasons.append("read the texts JobPilot wrote: " + ", ".join(texts))

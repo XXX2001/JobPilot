@@ -742,6 +742,15 @@
   const accepting=/agree|accept|consent|allow|autoris|akzept|zustimm|einverst|^\W*(?:ok|okay|yes|oui|ja)\b/i;
   const leads = e => e.tagName==='A' && /^https?:/.test(e.href) && !e.hasAttribute('download') &&
     e.href.split('#')[0]!==location.href.split('#')[0];
+  // A button of no form that names an address of this site itself (live 2026-12-30: "Postuler"
+  // of a job system opens a menu, and its own href is the form that the menu leads to).
+  const addressOf = e => {
+    if (leads(e)) return e.href;
+    if (e.tagName!=='BUTTON' || e.form || !e.getAttribute('href')) return '';
+    const to=URL.parse(e.getAttribute('href'), document.baseURI);
+    return to && /^https?:$/.test(to.protocol) && to.origin===location.origin &&
+      to.href.split('#')[0]!==location.href.split('#')[0] ? to.href : '';
+  };
   const opens = e => leads(e) &&
     !e.onclick && !e.onmousedown && !e.onmouseup && !e.onpointerdown;
   const placeholder=new RegExp('^(?:(?:please )?(?:select|choose)|(?:veuillez )?(?:s[ée]lectionne|choisi)|'+
@@ -801,7 +810,7 @@
       ...(['link','tab'].includes(rname) || rname==='button' && e.tagName==='A'
         ? {opens_page:opens(e)} : {}),
       // Where a link leads, also when a script of the page runs on its press.
-      ...(leads(e) ? {link_to:e.href} : {})};
+      ...(addressOf(e) ? {link_to:addressOf(e)} : {})};
     if (isChoice) {
       // Every answer to one question shares the group, with or without a question text.
       const head=runHead(e);

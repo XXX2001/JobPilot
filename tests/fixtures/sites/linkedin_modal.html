@@ -17,6 +17,8 @@ aria-label="Search by title, skill, or company"></form></header>
 <button type="button" aria-label="Save Engineer at Example">Save</button>
 <button type="button">Tailor my resume</button>
 <button type="button" aria-pressed="false">Set alert for similar jobs</button>
+<p>Easy Apply to this job</p>
+<a href="/help/profile/">Learn more about sharing your profile with recruiters</a>
 <aside><h2>Job search smarter with Premium</h2><p>Cancel anytime. No hidden fees.</p>
 <iframe title="promoted" srcdoc="<p>Sign up for our newsletter and marketing offers.</p>"></iframe></aside></main>
 <footer><a href="/mobile/">Mobile</a> <a href="/business/">Small Business</a>
@@ -42,6 +44,7 @@ const files = [['CV_Old_Example.pdf', '7/9/2026'], ['Ines-cv.pdf', '6/1/2026'],
 let chosen = files[0][0];
 const steps = [
   ['Next', 'Continue to next step', () => `<h3>Contact info</h3>
+    <div><p>Inès Caradec</p><p>Quality Analyst at Invented Works S.A.</p><p>Greece</p></div>
     <label for="mail">Email address*</label><select id="mail" required>
       <option>Select an option</option><option selected>ines.caradec@example.org</option></select>
     <label for="cc">Phone country code*</label><select id="cc" required>

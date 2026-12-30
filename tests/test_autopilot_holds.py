@@ -692,6 +692,68 @@ async def test_a_form_in_a_modal_dialog_is_sent_whatever_the_page_behind_it_says
 FOLLOW_BOX = '<input type="checkbox" id="follow" checked>'
 
 
+# As the site does it: its file input stands under the body, outside the dialog, and it says
+# in a last part of the dialog, after its notice, that the file came in.
+BODY_INPUT = ("input.type = 'file';", "input.type = 'file'; input.style.display = 'none'; "
+              "document.body.append(input);")
+TOAST = ("aria-label=\"${name}\">${text}</button></footer>`;",
+         "aria-label=\"${name}\">${text}</button></footer><section><h2 class=\"hide\">1 notification"
+         "</h2><div role=\"alert\"><p>Resume uploaded successfully</p></div></section>`;")
+
+
+async def test_the_sites_own_file_input_outside_the_dialog_keeps_no_form_back(site):
+    """Live 2026-12-30: a complete form went to the owner over words of the page behind the
+    dialog, because the file input that the upload button opens stands under the body."""
+    site.pages["www.linkedin.com"] = modal(QUIET, BODY_INPUT, TOAST)
+    request, application = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert site.pressed[-2:] == ["Submit application", f"sent {CV} follow=false"], request.reason
+    assert application.status in {"applied", "needs_verification"}
+
+
+async def test_a_card_of_another_person_keeps_the_form(site):
+    site.pages["www.linkedin.com"] = modal(QUIET, ("<p>Inès Caradec</p>", "<p>Paul Durand</p>"))
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert "Submit application" not in site.pressed
+    assert 'the page says beside them: "Paul Durand"' in request.reason
+
+
+async def test_other_words_after_the_notice_still_keep_the_form(site):
+    site.pages["www.linkedin.com"] = modal(QUIET, BODY_INPUT, (TOAST[0], TOAST[1].replace(
+        "Resume uploaded successfully", "Resume uploaded and shared with partners")))
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
+    assert "Submit application" not in site.pressed
+    assert "shared with partners" in request.reason
+
+
+CARD = ["1/3 pages", "Contact info", "Ines Caradec", "Quality Analyst at Invented Works", "Greece"]
+
+
+@pytest.mark.parametrize("sentences, name, phone, said, sure", [
+    (CARD, "Ines Caradec", "+33612345678", "France (+33)", True),
+    (CARD, "", "+33612345678", "France (+33)", False),  # another site: no card is known there
+    (CARD, "Ines Caradec", "+306912345678", "France (+33)", False),  # another country
+    (CARD, "Ines Caradec", "0612345678", "France (+33)", False),  # a number without its country
+    (["Contact info", "Paul Durand", *CARD[3:]], "Ines Caradec", "+33612345678",
+     "France (+33)", False),
+    (["Emergency contact", *CARD[2:]], "Ines Caradec", "+33612345678", "France (+33)", False),
+    ([*CARD, "Number of your current manager"], "Ines Caradec", "+33612345678",
+     "France (+33)", False),
+    ([*CARD[:3], "Whom should we call?"], "Ines Caradec", "+33612345678", "France (+33)", False),
+])
+async def test_the_applicants_card_over_the_country_of_the_phone(
+    sentences, name, phone, said, sure
+):
+    """Live 2026-12-30: the card of the signed-in profile stands over the first fields."""
+    from backend.applier.harness import unattended
+
+    asked, why = "Phone country code*", []
+    result = SimpleNamespace(answers_used=[], site_filled=[f"{asked}: {said}"], above={
+        f"{asked}: {said}": {"inside": [], "outside": ["Apply to Example"], "sentence": sentences}})
+    left = unattended.unproven(
+        result, [Fact("profile_phone", "phone", phone)], "Engineer Example", name=name, why=why)
+    assert (left == []) is sure, (left, why)
+
+
 class Hasty(Exact):
     """Presses the send button in the foot of the dialog as soon as it is there."""
 

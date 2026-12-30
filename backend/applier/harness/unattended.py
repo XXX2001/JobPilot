@@ -1310,6 +1310,17 @@ def _marked(line: str) -> bool:
                 or any(_agreement(sentence) for sentence in _sentences(line)))
 
 
+# Links to a help page that stand on every posting of the job site, behind its dialog.
+_SITE_HELP_LINKS = {"linkedin": {"learn more about sharing your profile with recruiters"}}
+
+
+def _without_help_links(text: str, url: str) -> str:
+    """The text behind the dialog without the names of the site's own help links, whole lines."""
+    links = _SITE_HELP_LINKS.get(own_page(url), ()) if url else ()
+    return "\n".join(line for line in text.splitlines()
+                     if _normal(line).strip() not in links) if links else text
+
+
 def about_applying(texts: list[str]) -> list[str]:
     """The lines behind a modal dialog that may speak of the form or of the applicant.
 
@@ -1430,7 +1441,11 @@ def _notice_letters(url: str) -> str:
     return re.sub(r"[\W_]+", "", _normal(SITE_NOTICES.get(own_page(url), "")))
 
 
-def _beside_notice(frames: list[dict]) -> list[str] | None:
+# What the job site itself says in a last part of its dialog when an upload is done.
+_SITE_TOASTS = {"linkedin": re.compile(r"\d{1,2} notifications?|Resume uploaded successfully")}
+
+
+def _beside_notice(frames: list[dict], site: str = "") -> list[str] | None:
     """What the form says beside the notice of its job site; None: the notice is not shown.
 
     The notice is accepted as the last thing that the form says. What stands after it in the
@@ -1440,8 +1455,10 @@ def _beside_notice(frames: list[dict]) -> list[str] | None:
     shown = [f for f in frames if f["afterNotice"] is not None]
     if not shown:
         return None
+    toast = _SITE_TOASTS.get(site)
     return list(dict.fromkeys([
-        *(" ".join(piece.split()) for f in shown for piece in f["afterNotice"]),
+        *(said for f in shown for said in (" ".join(p.split()) for p in f["afterNotice"])
+          if not (toast and toast.fullmatch(said))),
         # Another frame of the form, by all that it says: a link, a label, a drawn text.
         *(" ".join(piece.split()) for f in frames if f["afterNotice"] is None
           for piece in f["pieces"])]))
@@ -2495,7 +2512,9 @@ async def _read(page, facts=()) -> PageRead:
          for f in frames for key, name, value, label, shown, typed in f["countries"]},
         list(dict.fromkeys(name for f in frames for name in f["pictures"])),
         [tuple(row) for f in frames for row in f["rows"]],
-        behind=(behind := [f["behind"] for _, _, f in read if f["behind"]]),
+        behind=(behind := [
+            _without_help_links(f["behind"], frame.url if own[frame] else "")
+            for frame, _, f in read if f["behind"]]),
         listed=[f["listed"] for f in frames if f["listed"]],
         # What is ticked is read in every frame: a script may send a box from anywhere.
         ticked=[label for _, _, f in read for label in f["ticked"]],
@@ -2511,7 +2530,7 @@ async def _read(page, facts=()) -> PageRead:
         ticked_behind=marked,
         chosen_behind=chosen,
         said=[f["said"] for f in frames if f["said"].strip()],
-        beside_notice=_beside_notice(frames),
+        beside_notice=_beside_notice(frames, own_page(page.url)),
         ticked_also=[name for _, _, f in read for name in f["tickedAlso"]],
         unlisted_files=[(frame, f["document"], node, name) for frame, back, f in read
                         if not back for name, node in f["fileValues"]],
@@ -2717,25 +2736,50 @@ _NEUTRAL = frozenset(
 )
 
 
+def _without_name_card(titles: dict | None, name: str) -> dict:
+    """The texts over a field without the applicant's own card: name, headline and place.
+
+    The first step of LinkedIn's form shows the card of the signed-in profile above its fields
+    (live 2026-12-30). Only right under a neutral title (a heading is judged apart), only with
+    the exact name of the applicant, and only the two short lines after it.
+    """
+    titles = dict(titles or {})
+    said = list(titles.get("sentence", ()))
+    for i, line in enumerate(said):
+        if name.strip() and _normal(line).strip() == _normal(name).strip() and (
+                not i or _content(said[i - 1]) <= _OWN_TITLES):
+            end = i + 1
+            while end < len(said) and end < i + 3 and len(said[end]) <= 80 and not (
+                    re.search(r"[?:*]\s*$", said[end])):
+                end += 1
+            titles["sentence"] = said[:i] + said[end:]
+            break
+    return titles
+
+
 def another_subject(titles: dict | None, question: str, fact_meaning: str, own: str) -> bool:
-    """Whether a heading says that the field is not about the applicant, or not about this.
+    return bool(_other_title(titles, question, fact_meaning, own))
+
+
+def _other_title(titles: dict | None, question: str, fact_meaning: str, own: str) -> str:
+    """The text that says that the field is not about the applicant, or not about this.
 
     *own*: the title of the job and its company, which many pages repeat above the form.
     """
     if not titles:
-        return False
+        return ""
     known = _content(own) | _content(question) | _content(fact_meaning)
     for where, said in titles.items():
         for title in said:
             # "Project manager" above the form is the job. Within the form it is a person.
             other = _content(title) - (_content(own) if where == "outside" else frozenset())
             if re.search(_PERSON, _normal(title)) and re.search(_PERSON, " ".join(other)):
-                return True
+                return title
             if where in {"inside", "sentence"} and any(
                 not word.isdigit() for word in _content(title) - known - _OWN_TITLES
             ):
-                return True
-    return False
+                return title
+    return ""
 
 
 # ── The button ────────────────────────────────────────────────────────────────
@@ -2844,17 +2888,25 @@ def private(question: str) -> bool:
         owner_only(question) == "sensitive")
 
 
-def unproven(result, facts, own: str = "") -> list[str]:
+def unproven(result, facts, own: str = "", *, name: str = "", why: list | None = None) -> list[str]:
     """The questions whose answer the owner has to look at.
 
-    *own*: the title of the job and its company.
+    *own*: the title of the job and its company. *name*: the applicant's, on the own form of a
+    job site that shows the profile's card above the fields. *why*: gets the texts of the page
+    that made an answer doubtful.
     """
     from backend.applier import persona  # it reads this module
+
+    def another_subject(titles, question, meaning, own):
+        title = _other_title(titles, question, meaning, own)
+        if title and why is not None and title not in why:
+            why.append(title)
+        return bool(title)
 
     by_id = {fact.id: fact for fact in facts}
     found = []
     for entry in result.answers_used:
-        question, titles = entry["question"], entry.get("above") or {}
+        question, titles = entry["question"], _without_name_card(entry.get("above"), name)
         over = [title for where, said in titles.items() if where != "sentence" for title in said]
         sentences = titles.get("sentence", [])
         # The title of a list of choices is often the question itself.
@@ -2879,9 +2931,15 @@ def unproven(result, facts, own: str = "") -> list[str]:
                 fact.meaning if fact is not None else "", own)
         if not sure:
             found.append(question)
+    phone = next((fact.value for fact in facts if fact.id == "profile_phone"), "")
     for said in result.site_filled:
         # "Label: value", as the page came. A country chosen by the site is an answer too.
-        titles = getattr(result, "above", {}).get(said)
+        titles = _without_name_card(getattr(result, "above", {}).get(said), name)
+        asked, _, value = said.rpartition(": ")
+        # The country list beside a phone number: the stored number itself says its country.
+        if country_of_phone(asked, value, value, phone, facts) and not another_subject(
+                titles, asked, "phone country code", own):
+            continue
         if private(said.rsplit(": ", 1)[0]) or not any(
             said.casefold().endswith(f": {fact.value}".casefold())
             and proven(asked := said[: -len(fact.value) - 2], fact.value, fact)

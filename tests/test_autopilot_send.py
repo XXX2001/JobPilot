@@ -309,7 +309,8 @@ async def test_the_form_behind_its_confirming_dialog_is_read_like_any_form(
     assert boxes == [] and auto.clicks == 0 and application.status != "applied"
     assert reason in request.reason
     # A box that is ticked after the check is held by the last look; the report is of before.
-    late = "changed after the last check" in request.reason
+    late = any(f"The page changed after {when}" in request.reason
+               for when in ("the last check", "your review"))
     assert late or "Left unticked: Follow Invented Robotics" not in request.reason or (
         "Follow" not in reason)
 

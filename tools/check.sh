@@ -13,7 +13,7 @@
 # new and not ignored) are copied there into a new directory, checked with 8 workers, and
 # the directory is removed. Without it, everything runs here with 2 workers.
 #   JOBPILOT_CHECK_WORKERS   number of pytest workers
-#   JOBPILOT_CHECK_SECONDS   when to stop starting tests (default 120)
+#   JOBPILOT_CHECK_SECONDS   when to stop starting tests (default 90)
 #   JOBPILOT_CHECK_DIR       parent directory on the host (default .cache/jobpilot-check)
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -116,7 +116,7 @@ main() {
 
   host="${JOBPILOT_CHECK_HOST:-}"
   if [ -n "$host" ]; then workers=8; else workers=2; fi
-  workers="${JOBPILOT_CHECK_WORKERS:-$workers}" seconds="${JOBPILOT_CHECK_SECONDS:-120}"
+  workers="${JOBPILOT_CHECK_WORKERS:-$workers}" seconds="${JOBPILOT_CHECK_SECONDS:-90}"
 
   tests="$(uv run --no-project python tools/pick_tests.py <<<"$changed")" || exit 1
   lists="$(printf '%s\n--' "$tests")"

@@ -36,7 +36,7 @@ Run the app locally with `uv run python start.py` (serves the built frontend at 
 tools/check.sh
 ```
 
-It takes about three minutes. It compares your files with `origin/main` and runs the changed test files, then the test files that name the changed modules. It starts no more tests after two minutes and prints how many it leaves to CI. It also runs the documentation checks, the pyright gate, and `ruff` on the changed Python files, where a file may not have more findings than before. Set `JOBPILOT_CHECK_HOST` to an ssh host that has `uv` to run it there with 8 workers instead of 2 here; the options are at the top of the script. Do not run the full suite by hand: CI does it.
+It takes about three minutes. It compares your files with `origin/main` and runs the changed test files, then the test files that name the changed modules. It starts no more tests after a minute and a half and prints how many it leaves to CI. It also runs the documentation checks, the pyright gate, and `ruff` on the changed Python files, where a file may not have more findings than before. Set `JOBPILOT_CHECK_HOST` to an ssh host that has `uv` to run it there with 8 workers instead of 2 here; the options are at the top of the script. Do not run the full suite by hand: CI does it.
 
 CI (`.github/workflows/ci.yml`) runs once per change: on the pull request, and on `main` after a merge. A new push cancels the run before it. Every gate below must be green before a merge.
 

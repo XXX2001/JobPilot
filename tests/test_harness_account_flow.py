@@ -1405,6 +1405,7 @@ async def test_google_consent_clicks_only_approved_whole_labels(page, label):
     assert page.url.startswith(URL + "/application")
 
 
+@pytest.mark.serial  # the sign-in has 0.8 s to finish
 async def test_google_consent_with_profile_menu_does_not_click_the_account_menu(page, monkeypatch):
     await google_session(page)
     html = (

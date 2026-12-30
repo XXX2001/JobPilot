@@ -46,7 +46,7 @@ There are two kinds of model:
 
 1. `harness_apply` builds the models (`backend/applier/harness/form_config.py#form_models`). In the local and automatic modes it first asks the server whether it offers the model. In automatic mode a failure drops the server from the chain.
 2. `backend/applier/harness/runner.py#_harness_apply` refuses a blocked site, loads the job and the stored facts, opens the context and its own tab (`backend/browser/chrome.py#open_context`, `backend/browser/chrome.py#new_tab`), saves the tab identifier and opens the apply link.
-3. On a posting page, `backend/applier/harness/runner.py#_follow_offsite_apply` opens the application link. `backend/applier/harness/site_entry.py#open_site_form` presses the apply button of LinkedIn or Indeed.
+3. On a posting page, `backend/applier/harness/runner.py#_follow_offsite_apply` opens the application link. `backend/applier/harness/site_entry.py#open_site_form` presses the apply button of LinkedIn or Indeed. A LinkedIn posting that applies on the employer's site shows a button without an address; the data of the page names the address under one key (`backend/applier/harness/runner.py#_LINKEDIN_OFFSITE_DATA`), and it is opened with a plain GET when the page names exactly one. A LinkedIn posting that offers no way to apply and says that the job is closed ends the run before the form model is asked (see A job that is gone).
 4. `backend/applier/harness/agent.py#run_harness` starts `backend/applier/harness/agent.py#_Run.run` under a work-time limit.
 5. Each turn waits a human pause (`backend/applier/harness/agent.py#_Run.before_read`), checks whether an earlier input sent the form (`backend/applier/harness/agent.py#_Run.stop_if_sent`) and lets the account flow look at the page (`backend/applier/harness/account_flow.py#AccountFlow.prepare`).
 6. **Observe.** `backend/applier/harness/agent.py#_Run.observation` calls `backend/applier/harness/snapshot.py#observe`. The reader lists on-screen controls of every frame, at most 250. It also records covered fields, omitted fields, file inputs and private boxes. The turn then ticks a required notice if autopilot allows it (`backend/applier/harness/agent.py#_Run.accept_required_terms`) and attaches documents (`backend/applier/harness/agent.py#_Run.upload_documents`). Where a required file field asks for a cover letter and none was given, it writes one first (see [A letter asked as a file](#a-letter-asked-as-a-file)).
@@ -95,6 +95,8 @@ The form model returns exactly four strings, each from a fixed list:
 | `value_source` | A fact identifier, `written_answer`, `needs_owner` or `none` |
 
 It never returns coordinates, selectors or the value of a field. Code types the value of the named fact.
+
+The button that closes a dialog box is not in the offered list when the box holds the form (`backend/applier/harness/agent.py#_CLOSE_BOX`, the reader's `form_box`): a box holds a form by a file input, by two fields, by a progress bar or by a title that names an application. Seen live: the form model pressed that button first on every form of a job board, and the site then asked whether to discard the application.
 
 ### What code decides
 
@@ -234,7 +236,7 @@ A script can send a form from any input. The driver keeps two flags, `clicked_su
 ### Hand-overs
 
 - **Sign-in or CAPTCHA** (`backend/applier/harness/agent.py#_Run.handoff`, `backend/applier/harness/agent.py#_Run.owner_handoff`): the owner is notified, and the loop polls every 5 seconds. It goes on when the page changes, or gives up after 600 seconds (60 unattended). On the decision model path a CAPTCHA or block page that `backend/applier/captcha_handler.py#check_and_handle_captcha` detects is handled there — an automated solve first, then a wait of at most 300 seconds — and the loop then goes on. How that is decided: [captcha and bot-block](captcha.md).
-- **Advance button** (`backend/applier/harness/agent.py#_Run.owner_advance`): the owner presses it in the tab, and the loop goes on when the step changes.
+- **Advance button** (`backend/applier/harness/agent.py#_Run.owner_advance`): the owner presses it in the tab, and the loop goes on when the step changes. Why the press is the owner's is kept in `backend/applier/harness/agent.py#HarnessResult.press_why`; the trace line and the owner's message say it.
 - **From a phone**: when the owner switched it on, each of the two waits above gets a link to a page that shows the tab and passes the owner's input on. The wait then lasts as long as the link and ends with the owner's Done. Owner: [Phone hand-over](phone-handover.md).
 - **Questions**: `ASK_OWNER` does not wait. The question is collected, the rest of the form is filled, and open questions are stored for Settings (`backend/applier/answers.py#save_open`).
 
@@ -298,11 +300,13 @@ Some forms hold no file input: a button opens the file chooser, and the step lis
 
 `_Run.keep_own_files` settles the list of stored files: when exactly one file of the list is chosen and it is the file that JobPilot uploaded, the list is no question for the form model, the chosen file is not a value "filled by the site", and the ready check reads the choice back like any choice of JobPilot. When the page keeps another file chosen, nothing is claimed: the site's choice stays a value for the owner. A letter is never written for a button (see Known limits).
 
+The button counts as pressed only after the page is known to be the one that was looked at: a page that changed in between gets the press at the next look (seen live: an offer was being unticked, the press was refused, and the CV never went in).
+
 The page reader lists a control only where it can be pressed. A long list of stored files stands in a scrolling box, and the button may be under its visible part (seen live: seven stored files, the form model pressed "Next", and the CV of the job never went in). So when no upload button is listed for a document, `upload_by_button` looks for it in the page itself at every look, since the step of the files may come late in the form (`_REVEAL_UPLOAD`: the same words, exactly one button), and scrolls it into view, at most twice for a document; the next look lists it and the press goes the usual way. For the same reason `keep_own_files` reads the list of stored files in the page (`_STORED_FILES`), not from what is on screen.
 
 ### A job that is gone
 
-A portal or a job board can lead to the employer's page of a job that was closed since. The loop ends as `PostingClosed` when two readings agree and this run entered nothing: the form model sees no application form (page kind `error`, or `DONE` outside a form), and code finds on the page a sentence that says that the job itself is gone (`backend/applier/verification.py#closed_posting`, French, English and German). Every wording names the job, so "page not found" or a site in maintenance is not read as closed and stops as before. The request says what the page says, the tab is closed, and the job leaves "Apply first" and "Maybe" as when the monitor finds its posting closed.
+A portal or a job board can lead to the employer's page of a job that was closed since. The loop ends as `PostingClosed` when two readings agree and this run entered nothing: the form model sees no application form (page kind `error`, or `DONE` outside a form), and code finds on the page a sentence that says that the job itself is gone (`backend/applier/verification.py#closed_posting`, French, English and German). Every wording names the job, so "page not found" or a site in maintenance is not read as closed and stops as before. On a LinkedIn posting code alone decides, before the form model is asked: the page offers neither its own apply button nor an employer's address, and it says that the job is closed (`backend/applier/harness/runner.py#_follow_offsite_apply`; seen live: the form model scrolled such a posting fifteen times). The request says what the page says, the tab is closed, and the job leaves "Apply first" and "Maybe" as when the monitor finds its posting closed.
 
 ### Limits
 

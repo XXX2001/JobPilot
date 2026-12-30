@@ -1,6 +1,7 @@
 """Harness integration, with local Chromium pages and no model/network calls."""
 
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -1861,3 +1862,77 @@ async def test_the_phone_link_goes_to_the_alert_and_to_no_screen_event(monkeypat
     assert manager.broadcast.await_count == 2
     for sent in manager.broadcast.await_args_list:
         assert token not in sent.args[0].model_dump_json()
+
+
+def _posting_data(*addresses, button="Apply on company website"):
+    """A posting as LinkedIn has drawn it since late 2026: a button, the address in the data."""
+    data = "".join(
+        '<script>window.x = {"isOnsiteApply":false,"offsiteApplyUrl":' + json.dumps(address) + "}"
+        "</script>" for address in addresses)
+    return f'<button type="button" aria-label="{button}">Apply</button>{data}'
+
+
+@pytest.mark.parametrize("posting, lands", [
+    # The button has no address; the data of the page names it.
+    (_posting_data("https://jobs.acme.io/apply/form"), "https://jobs.acme.io/apply/form"),
+    (_posting_data("https://jobs.acme.io/apply/form", "https://jobs.acme.io/apply/form"),
+     "https://jobs.acme.io/apply/form"),
+    (_posting_data("https://www.linkedin.com/redir/redirect?url=https%3A%2F%2Fjobs.acme.io"
+                   "%2Fapply%2Fform"), "https://jobs.acme.io/apply/form"),
+    # Two addresses are two postings, and an address of LinkedIn or of no site leads nowhere.
+    (_posting_data("https://jobs.acme.io/apply/form", "https://jobs.other.io/apply"), None),
+    (_posting_data("https://www.linkedin.com/jobs/view/2/"), None),
+    (_posting_data("javascript:alert(1)"), None),
+    # LinkedIn's own form: the address of the data is not followed.
+    (_posting_data("https://jobs.acme.io/apply/form", button="Easy Apply to this job"), None),
+])
+async def test_linkedin_posting_names_the_employers_address_in_its_data(
+        browser, monkeypatch, posting, lands):
+    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", ("linkedin",))
+    monkeypatch.setattr(runner, "_LINKEDIN_LOOKS", 2)
+    context = await browser.new_context()
+    page = await context.new_page()
+
+    async def serve(route):
+        own = "linkedin.com/jobs" in route.request.url
+        await route.fulfill(content_type="text/html", body=posting if own else (
+            '<label>Email <input type="email" name="email"></label>'))
+
+    await context.route("https://**/*", serve)
+    await page.goto("https://www.linkedin.com/jobs/view/1/")
+    seen = []
+    await runner._follow_offsite_apply(page, seen.append)
+    assert page.url == (lands or "https://www.linkedin.com/jobs/view/1/")
+    assert seen == ([lands] if lands else [])
+    await context.close()
+
+
+@pytest.mark.parametrize("posting, closed", [
+    ("<h1>Analyst</h1><p>No longer accepting applications</p>", True),
+    # A way to apply is offered: the sentence is then of another part of the page.
+    ("<h1>Analyst</h1><button>Easy Apply</button><p>No longer accepting applications</p>", False),
+    (_posting_data("https://jobs.acme.io/apply/form")
+     + "<p>No longer accepting applications</p>", False),
+    ("<h1>Analyst</h1><p>Be among the first to apply</p>", False),
+])
+async def test_a_linkedin_posting_that_takes_no_applications_ends_the_run(
+        browser, monkeypatch, posting, closed):
+    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", ("linkedin",))
+    monkeypatch.setattr(runner, "_LINKEDIN_LOOKS", 2)
+    context = await browser.new_context()
+    page = await context.new_page()
+
+    async def serve(route):
+        own = "linkedin.com/jobs" in route.request.url
+        await route.fulfill(content_type="text/html", body=posting if own else (
+            '<label>Email <input type="email" name="email"></label>'))
+
+    await context.route("https://**/*", serve)
+    await page.goto("https://www.linkedin.com/jobs/view/1/")
+    if closed:
+        with pytest.raises(runner.PostingClosed) as stop:
+            await runner._follow_offsite_apply(page)
+        assert stop.value.sentence == "No longer accepting applications"
+    else:
+        await runner._follow_offsite_apply(page)
+    await context.close()

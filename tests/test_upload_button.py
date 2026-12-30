@@ -6,6 +6,7 @@ from __future__ import annotations
 import pytest
 
 from backend.applier import site_policy
+from backend.applier.harness import agent
 from tests.test_harness_facts import (  # noqa: F401
     ScriptedModel,
     browser,
@@ -275,3 +276,23 @@ async def test_an_entry_whose_name_nobody_is_shown_proves_no_upload_on_another_s
     else:  # a value that the site filled, for the owner
         assert not result.stored_files
         assert any(cv.name in value for value in result.site_filled)
+
+
+async def test_a_page_that_changed_before_the_press_gets_the_press_at_the_next_look(
+        page, cv, monkeypatch):  # noqa: F811
+    """Seen live 2026-12-30 on a form of one page: the button was listed, the page changed
+    between the look and the press, and the button counted as pressed from then on. The CV of
+    the job never went in, and the form model ticked a stored file of the same name.
+    """
+    await page.set_content(step(letter=False))
+    real, refused = agent._Run.require_fresh, []
+
+    async def changed_once(self, snap, action=None):
+        if action is not None and action.get("full_label") == "Upload resume" and not refused:
+            refused.append(action)
+            raise agent.StalePage("Page changed since the decision. Observe again.")
+        return await real(self, snap, action)
+
+    monkeypatch.setattr(agent._Run, "require_fresh", changed_once)
+    result = await run(page, models=[ScriptedModel([])], documents={"cv": cv})
+    assert refused and result.uploads == ["cv"] and await page.evaluate("choosers") == 1

@@ -1585,6 +1585,22 @@ async def test_apply_button_of_a_posting_in_three_languages(page, label):
     assert f'press "{label}"' in _owner_message(result)
 
 
+async def test_the_owner_is_told_why_a_press_is_left_to_him(page):
+    """Seen live 2026-12-30: 'press "Next"' and nothing else, on a step that looked complete.
+    Neither the trace nor the message said which rule kept the press."""
+    await page.set_content(
+        '<h1>Engineer</h1><button type=button id=b onclick="o.hidden=false">Postuler</button>'
+        f"<div id=o hidden>{FORM.format(NAME_FIELD + SEND)}</div>")
+    result = await run_facts(page, [("CLICK", "Postuler", "none")], posting=True)
+    assert result.press_why
+    assert f'press "Postuler" ({result.press_why})' in _owner_message(result)
+    # A button that goes on, on a page that shows no step after it.
+    await page.set_content(FORM.format(NAME_FIELD + "<button type=button>Next</button>"))
+    result = await run_facts(page, [NAME, ("CLICK", "Next", "none")])
+    assert result.press_why == "the page shows no step after it"
+    assert 'press "Next" (the page shows no step after it)' in _owner_message(result)
+
+
 @pytest.mark.parametrize("sign,button,ready", [
     ("<div>2/4</div>", "Valider", False), ("<div>4/4</div>", "Valider", True),
     ("<ol class=steps><li class=active>1. Kontakt</li><li>2. Dokumente</li></ol>", "Bestätigen", False),

@@ -33,11 +33,12 @@ from backend.applier.manual_apply import ApplicationResult, ResultMethod
 from backend.applier.site_policy import (
     BlockedSite,
     may_type_here,
+    off_linkedin,
     refuse_blocked_site,
     site_of,
     unwrap_linkedin_redirect,
 )
-from backend.applier.verification import page_text, verify_page
+from backend.applier.verification import closed_posting, page_text, verify_page
 from backend.browser.choices import SITES
 from backend.browser.chrome import DIALOG_OPEN, dialog_left_open, owner_answers
 from backend.browser.sessions import NAMES
@@ -108,12 +109,27 @@ UNATTENDED_WAIT_S = 60
 CONFIRMATION_WAIT_S = 20.0
 _CONFIRMATION_LOOK_S = 0.5
 
+#: How many times, one second apart, a LinkedIn posting is looked at for its way to apply.
+_LINKEDIN_LOOKS = 8
+
 # LinkedIn wraps offsite apply links ("Apply on company website") in a redirect page.
 _LINKEDIN_OFFSITE_APPLY = """() => {
     const a = [...document.querySelectorAll('a[href]')].find(e =>
         /\\/(safety\\/go|redir\\/redirect)\\/?\\?/.test(e.href) &&
         /apply|postul|candidat/i.test(e.innerText + ' ' + (e.getAttribute('aria-label') || '')));
     return a ? a.href : null;
+}"""
+
+# Since late 2026 the posting shows a button without an address ("Apply on company website");
+# the data of the page names the employer's address under this key (live 2026-12-30). A posting
+# with LinkedIn's own form does not carry the key.
+_LINKEDIN_OFFSITE_DATA = """() => {
+    const found = new Set();
+    for (const script of document.querySelectorAll('script:not([src])'))
+        for (const m of script.textContent.matchAll(
+                /"offsiteApplyUrl"\\s*:\\s*("(?:[^"\\\\]|\\\\.)*")/g))
+            try { found.add(JSON.parse(m[1])); } catch (error) { found.add(''); }
+    return [...found];
 }"""
 
 
@@ -167,13 +183,23 @@ async def _follow_offsite_apply(page, arrived=None) -> None:
     """
     refuse_blocked_site(page.url)
     if _is_linkedin(page.url):
-        href = None
-        for _ in range(8):  # the top card renders after domcontentloaded
+        href, named, own = None, [], False
+        for _ in range(_LINKEDIN_LOOKS):  # the top card renders after domcontentloaded
             href = await page.evaluate(_LINKEDIN_OFFSITE_APPLY)
-            if href or await site_button(page) is not None:
+            own = await site_button(page) is not None
+            named = [] if href or own else await page.evaluate(_LINKEDIN_OFFSITE_DATA)
+            if href or own or named:
                 break
             await page.wait_for_timeout(1000)
         target = unwrap_linkedin_redirect(href) if href else None
+        if not href and len(named) == 1:
+            # Two addresses would be two postings: the page is then left to the form driver.
+            target = unwrap_linkedin_redirect(named[0]) or off_linkedin(named[0])
+        if not target and not href and not own and not named:
+            # No way to apply is offered, and the page says why: nothing is asked of a model.
+            said = closed_posting(await page_text(page))
+            if said:
+                raise PostingClosed(said)
         if not target:
             return  # Easy Apply (or nothing to follow): the harness starts on LinkedIn
         logger.info("LinkedIn posting applies offsite; opening %s", urlsplit(target).hostname)
@@ -889,7 +915,9 @@ def _owner_message(result):
     if questions:
         reasons.append('questions for you: ' + ', '.join(questions))
     if result.submit_action and (report is None or result.form_gone):
-        reasons.append(f'press "{result.submit_action["label"]}"')
+        reasons.append(f'press "{result.submit_action["label"]}"' + (
+            f" ({result.press_why})"
+            if getattr(result, "press_why", "") and result.stop == "submit_point" else ""))
     detail = '; '.join(reasons or ['check the remaining fields'])
     return 'Finish the form in the open tab: ' + detail + '. ' + empty + _summary(result)
 

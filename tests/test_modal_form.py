@@ -1251,3 +1251,61 @@ async def test_the_page_reader_says_that_a_dialog_narrowed_it(page):  # noqa: F8
     await page.set_content("<form><label>First name <input></label></form>")
     assert [state["narrowed"] for state in (await observe(page))["frames"]] == [False]
 
+
+
+# ── The button that closes the box of the form (live, 2026-12-30) ────────────────────────────
+
+STEP = ("<h2>Apply to Example</h2><progress value='25' max='100'></progress>"
+        "<label>Phone <input id='phone'></label><button>Next</button>")
+
+
+def offered_buttons(snap) -> list[str]:
+    run = SimpleNamespace(excluded=set(), skipped_clicks=set(), chain=None)
+    return [a["label"] for a in agent._Run.offered(run, snap)["actions"] if a["kind"] == "click"]
+
+
+@pytest.mark.parametrize("close", [
+    "<button aria-label='Dismiss'><svg></svg></button>",
+    "<button>Close</button>",
+    "<button aria-label='Fermer'>×</button>",
+    "<button>×</button>",
+])
+async def test_the_button_that_closes_the_box_of_the_form_is_not_offered(page, close):  # noqa: F811
+    await page.set_content(with_dialog(close + STEP))
+    buttons = offered_buttons(await observe(page))
+    assert "Next" in buttons and not {"Dismiss", "Close", "Fermer", "×"} & set(buttons)
+
+
+@pytest.mark.parametrize("inside, kept", [
+    # A box without a form: closing it is how the form behind it is reached.
+    ("<button aria-label='Dismiss'></button><p>Save this application?</p>"
+     "<button>Discard</button><button>Save</button>", "Dismiss"),
+    # One field and no sign of an application: a box over the form (a newsletter).
+    ("<button>Close</button><label>Your e-mail <input type='email'></label>"
+     "<button>Subscribe</button>", "Close"),
+    # The other buttons of the form's box stay.
+    ("<button>Back</button>" + STEP, "Back"),
+    ("<button>Dismiss this notice</button>" + STEP, "Dismiss this notice"),
+])
+async def test_other_buttons_of_a_box_stay_offered(page, inside, kept):  # noqa: F811
+    await page.set_content(with_dialog(inside))
+    assert kept in offered_buttons(await observe(page))
+
+
+@pytest.mark.parametrize("inside", [
+    "<label>CV <input type='file'></label><button>Send</button>",
+    "<label>First name <input></label><label>Last name <input></label><button>Send</button>",
+    "<h3>Postuler chez Exemple</h3><label>Follow <input type='checkbox'></label>"
+    "<button>Send</button>",
+])
+async def test_a_box_holds_a_form_by_its_fields_or_by_its_title(page, inside):  # noqa: F811
+    await page.set_content(with_dialog("<button>Close</button>" + inside))
+    assert "Close" not in offered_buttons(await observe(page))
+    # The same box that is not modal, on a page that is read whole.
+    await page.set_content(with_dialog("<button>Close</button>" + inside, opened="show()"))
+    assert "Close" not in offered_buttons(await observe(page))
+
+
+async def test_a_close_button_outside_any_box_stays_offered(page):  # noqa: F811
+    await page.set_content("<button>Close</button>" + FORM + "<label>Last <input></label>")
+    assert "Close" in offered_buttons(await observe(page))

@@ -145,7 +145,11 @@ def by_dialog(frame) -> bool:
 
 def unwrap_linkedin_redirect(href: str) -> str | None:
     """The target of a LinkedIn safety/redirect link, if it is an http(s) URL off LinkedIn."""
-    target = (parse_qs(urlsplit(href).query).get("url") or [""])[0]
+    return off_linkedin((parse_qs(urlsplit(href).query).get("url") or [""])[0])
+
+
+def off_linkedin(target: str) -> str | None:
+    """The address itself, if it is an http(s) URL off LinkedIn."""
     host = (urlsplit(target).hostname or "").lower()
     if urlsplit(target).scheme not in ("http", "https") or not host:
         return None

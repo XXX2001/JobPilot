@@ -48,6 +48,17 @@
     return null;
   };
   const safe = e => !['password','file','hidden'].includes(e.type);
+  // Whether a button stands in a dialog box that holds an application form: the button that
+  // closes such a box takes the form away with it.
+  const formBox = e => {
+    const box=closest(e,'dialog,[role=dialog],[role=alertdialog]');
+    if (!box) return false;
+    const fields=[...box.querySelectorAll('input,select,textarea,[contenteditable="true"]')]
+      .filter(f=>!['hidden','button','submit','reset','image','search'].includes(f.type));
+    if (fields.some(f=>f.type==='file') || fields.length>1) return true;
+    return !!box.querySelector('progress,[role=progressbar]') ||
+      [...box.querySelectorAll('h1,h2,h3')].some(h=>/apply|postuler|candidat|bewerb/i.test(h.textContent));
+  };
   // The browser lets nobody press or fill what stands outside a dialog that it holds modal.
   // Only on a page that is read by its dialog (`site_policy.py#by_dialog`).
   const modals=[...document.querySelectorAll('dialog')].filter(d=>d.matches(':modal'));
@@ -778,6 +789,7 @@
     }
     const base={node:identity(e),role:rname,label:clip(label),full_label,submits:submits(e),
       submit_type:submitType(e),
+      ...(rname==='button' && formBox(e) ? {form_box:true} : {}),
       rect:rectOf(target),point,clip:c,required:needed,invalid:invalid(e),prefilled:prefilled(e),
       ...(ctx.text ? {question:clip(ctx.text),full_question:clean(ctx.text)} : {}),
       ...(e.tagName==='TEXTAREA' || e.isContentEditable ? {multiline:true} : {}),

@@ -335,6 +335,10 @@ MAX_UNFOLDS = 3
 _UNFOLD_WAIT_S = 0.3  # for a request that a script sends a moment after the press
 # Closing something accepts nothing; the other words above do.
 _CLOSE = re.compile(r"^(?:got it|close|dismiss|fermer|schließen)$", re.I)
+# The button that closes a dialog box. In a box that holds the form it is not offered to the
+# model: live, the model pressed it first on every LinkedIn form, and the site then asked
+# whether to discard the application (2026-12-30).
+_CLOSE_BOX = re.compile(r"^(?:close|dismiss|fermer|schließen|[x×✕])$", re.I)
 _APPLY = re.compile(r"\b(?:apply|postule[rz]?|bewerben|candidate[rz]?)\b", re.I)
 # On a page without a form, one press of such a control can send a stored profile.
 _INTEREST = re.compile(r"\b(?:interested|intéressée?|interessiert)\b", re.I)
@@ -520,6 +524,7 @@ class HarnessResult:
     form_gone: bool = False
     # The owner pressed the button JobPilot left to them, and the page did not visibly change.
     owner_pressed: bool = False
+    press_why: str = ""  # why the last press was left to the owner, in words for the owner
     # Answers the model picked by clicking (dropdown options, radios, checkboxes): shown to the
     # owner for review, since they can be claims ("Right to work: Yes").
     chosen: list[str] = field(default_factory=list)
@@ -2314,6 +2319,9 @@ class _Run:
         return {**snap, "actions": [a for a in snap["actions"] if not (
             a["kind"] == "fill" and _identity(snap, a) in self.excluded
         ) and not (
+            a["kind"] == "click" and a.get("form_box") and any(_click_labels(a)) and all(
+                _CLOSE_BOX.fullmatch(label) for label in _click_labels(a) if label)
+        ) and not (
             a["kind"] == "click" and (_identity(snap, a) in self.skipped_clicks or (
                 self.chain and a["label"].startswith("Open ") and a.get("role") != "combobox"
                 and _identity(snap, a) in self.excluded
@@ -2712,9 +2720,11 @@ class _Run:
             if len(buttons) != 1 or _identity(snap, buttons[0]) in self.pressed_uploads:
                 continue
             action = buttons[0]
-            self.pressed_uploads.add(_identity(snap, action))
             self.check_limits()
+            # Counted as pressed only once the page is known to be the one that was looked at:
+            # a page that changed in between gets its press at the next look (live 2026-12-30).
             await self.require_fresh(snap, action)
+            self.pressed_uploads.add(_identity(snap, action))
             name = self.documents[kind].name
             # A stored file may bear the same name, and a page may name the file in an error:
             # where the page lists stored files, the upload must add an entry to that list.
@@ -3107,7 +3117,10 @@ class _Run:
         self.result.report = None  # Of an earlier check.
         self.entered = None
         self.idle, self.mark, self.acted = 0, None, False  # The owner's turn is no idle step.
-        await self.note("owner", _target(action), "waiting for the owner's press")
+        if baseline is not None:
+            self.result.press_why = "JobPilot pressed it and the step did not move on"
+        await self.note("owner", _target(action), "waiting for the owner's press" + (
+            f": {self.result.press_why}" if self.result.press_why else ""))
         identity = _identity(snap, action)
         with self.owner_time():
             initialized = False
@@ -3375,8 +3388,14 @@ class _Run:
                         changed=True)
         return True
 
+    def held(self, why):
+        """The press is the owner's, and the trace and the owner are told why."""
+        self.result.press_why = why
+        return "submit_point"
+
     async def click_stop(self, snap, decision):
         action = decision.action
+        self.result.press_why = ""
         label = action["full_label"].strip()
         if self.account is not None:
             # Check both the accessible name and the full visible text. Labels with
@@ -3396,7 +3415,7 @@ class _Run:
             ):
                 return None
         elif sends_by_assent(action):
-            return "submit_point"
+            return self.held("pressing it agrees to something")
         elif refuses_tracking(action):
             return None
         if (about_cookies(action) and not action.get('submits')
@@ -3425,7 +3444,7 @@ class _Run:
                 for label in _click_labels(action)
                 for match in SUBMIT_PATTERN.finditer(label)
             ):
-                return "submit_point" if strict else "ready"
+                return self.held("it sends the form") if strict else "ready"
         # Open-field actions share their node with a fill action. Check these
         # before strict words: opening "Confirm email" does not submit a form.
         if any(a["kind"] == "fill" and _identity(snap, a) == identity for a in snap["actions"]):
@@ -3435,7 +3454,7 @@ class _Run:
                 return None
             return "skip" if identity in self.excluded or action.get("value") else None
         if strict:
-            return "submit_point"
+            return self.held("it sends the form")
         role = action.get("role")
         advance = any(ADVANCE_PATTERN.fullmatch(label) for label in _click_labels(action))
         if (
@@ -3443,18 +3462,19 @@ class _Run:
             self.account is None and (advance or not on_form and self.advances(action))
             and not another_step_follows(await step_evidence(self.page, action))
         ):
-            return "submit_point"
+            return self.held("the page shows no step after it")
         if self.account is None and (advance or self.advances(action)) and declares_by_pressing(
             action, self.text_around(snap, action["frame"])
         ):
-            return "submit_point"  # The agreement is the owner's: he presses, JobPilot goes on.
+            # The agreement is the owner's: he presses, JobPilot goes on.
+            return self.held("pressing it agrees to something")
         if not on_form:
             if not self.may_send_profile(action):
                 return None
             # "Share" or "All jobs" that only runs a script is not worth the owner's time.
             aside = self.chain and action.get("role") == "link" and not action.get("submits") and (
                 not _matches(action, _INTEREST) and not _matches(action, _STORED_PROFILE))
-            return "skip" if aside else "submit_point"
+            return "skip" if aside else self.held("it may send a stored profile")
         if self.chain and not action.get("submits") and not self.advances(action) and (
             "nearby" in action and "expanded" in action or _answers(action)
         ):
@@ -3485,12 +3505,13 @@ class _Run:
             if self.advances(action) and not another_step_follows(
                 await step_evidence(self.page, action)
             ):
-                return "submit_point"
+                return self.held("the page shows no step after it")
             return None
         if self.chain and self.account is None and _goes_on(action):
             # "Save and next", "Next: Experience".
             return None if another_step_follows(
-                await step_evidence(self.page, action)) else "submit_point"
+                await step_evidence(self.page, action)) else self.held(
+                    "the page shows no step after it")
         # Default-deny: an unknown control on a form is never clicked. While fields remain it
         # is skipped (live Greenhouse: "Enter manually" ended the run with half the form empty).
         return "skip"
@@ -4090,7 +4111,8 @@ class _Run:
                         self.blocking = [e for e in self.to_check if not e["settled"]] + (
                             await self.required_questions() if self.chain else [])
                     if self.blocking:
-                        stop = "submit_point"
+                        stop = self.held("this step has something for you: " + ", ".join(
+                            entry["question"] for entry in self.blocking)[:300])
                     again = bool(
                         stop is None and self.advances(action) and refusal is None
                         and self.account is None and self.pressed_at is not None
@@ -4098,7 +4120,7 @@ class _Run:
                             snap["_frame_refs"][action["frame"]], action["node"]))
                     )
                     if again:
-                        stop = "submit_point"  # Pressed here before: the step did not move on.
+                        stop = self.held("JobPilot pressed it before and the step did not move on")
                     if stop == "skip":
                         if (
                             not self.account and (on_form or not self.chain)
@@ -4115,7 +4137,8 @@ class _Run:
                                 stale = unchanged = 0
                                 previous = None
                                 continue
-                            stop = "submit_point"  # No form here: the button may open or send one.
+                            # No form here: the button may open or send one.
+                            stop = self.held("no form is here: it may open one or send one")
                         else:
                             self.skipped_clicks.add(_identity(snap, action))
                             stop, skipped = None, True

@@ -508,9 +508,7 @@ NTFY_URL=
 <summary><strong>Development commands</strong></summary>
 
 ```bash
-uv run pytest tests/ -q            # Run tests
-uv run pyright backend/            # Type-check the backend
-uv run ruff check backend/ tests/  # Lint the backend
+tools/check.sh                     # Before a push: tests, docs, lint and types of a change
 npm run check --prefix frontend    # Check the frontend
 npm run build --prefix frontend    # Rebuild the frontend
 ```

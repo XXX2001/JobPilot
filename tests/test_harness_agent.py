@@ -913,6 +913,7 @@ async def test_exception_preserves_click_after_typing_and_submit_evidence(page):
 
 
 @pytest.mark.parametrize("kind", ["login_wall", "captcha"])
+@pytest.mark.serial  # races against a limit or a delay of under two seconds
 async def test_handoff_timeout_is_independent_of_wall_clock(page, monkeypatch, kind):
     await page.set_content("Sign in")
     monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 0.4, raising=False)
@@ -950,6 +951,7 @@ async def test_request_budget_cannot_cut_unresolved_owner_handoff(page, monkeypa
         await run(page, client, notify=AsyncMock())
 
 
+@pytest.mark.serial  # races against a limit or a delay of under two seconds
 async def test_wall_clock_resumes_with_remaining_budget_after_handoff(page, monkeypatch):
     await page.set_content("Sign in")
     monkeypatch.setattr(agent, "_POLL_SECONDS", 0)

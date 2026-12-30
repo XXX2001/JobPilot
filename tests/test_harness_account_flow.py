@@ -1405,6 +1405,7 @@ async def test_google_consent_clicks_only_approved_whole_labels(page, label):
     assert page.url.startswith(URL + "/application")
 
 
+@pytest.mark.serial  # the sign-in has 0.8 s to finish
 async def test_google_consent_with_profile_menu_does_not_click_the_account_menu(page, monkeypatch):
     await google_session(page)
     html = (
@@ -1623,6 +1624,7 @@ async def test_google_popup_waits_through_blank_navigation_and_ignores_unrelated
         await other.close()
 
 
+@pytest.mark.serial  # races against a limit or a delay of under two seconds
 async def test_google_does_not_infer_success_from_sid_disappearing(page, monkeypatch):
     await google_session(page)
     await page.goto(URL + "/google?nochange")
@@ -1639,6 +1641,7 @@ async def test_google_does_not_infer_success_from_sid_disappearing(page, monkeyp
     assert page.url == URL + "/google?nochange"
 
 
+@pytest.mark.serial  # races against a limit or a delay of under two seconds
 async def test_google_unapproved_consent_does_not_click_a_profile_menu(page, monkeypatch):
     await google_session(page)
     html = (
@@ -1654,6 +1657,7 @@ async def test_google_unapproved_consent_does_not_click_a_profile_menu(page, mon
     assert not await page.context.pages[-1].evaluate("!!window.accountMenuClicked")
 
 
+@pytest.mark.serial  # races against a limit or a delay of under two seconds
 async def test_google_unreadable_site_frame_cannot_imply_success(page, monkeypatch):
     await google_session(page)
     await page.goto(URL + "/google?nochange")
@@ -1745,6 +1749,7 @@ async def test_google_failed_control_is_not_offered_to_model_again(page, service
 
 
 @pytest.mark.parametrize("screen", ["password", "twofactor", "captcha", "consent"])
+@pytest.mark.serial  # races against a limit or a delay of under two seconds
 async def test_google_loading_site_does_not_hide_an_unfinished_popup(page, monkeypatch, screen):
     await google_session(page)
     if screen == "consent":
@@ -1777,6 +1782,7 @@ async def test_google_loading_site_does_not_hide_an_unfinished_popup(page, monke
         ('<input autocomplete="one-time-code">', "Continue"),
     ],
 )
+@pytest.mark.serial  # races against a limit or a delay of under two seconds
 async def test_google_translated_twofactor_and_otp_fields_stop_before_any_action(
     page, monkeypatch, challenge, button
 ):
@@ -2288,6 +2294,7 @@ async def test_critic5_chromium_legacy_get_form_redacts_password(page, services,
 
 @pytest.mark.parametrize("delay", [0, 7, 14])
 @pytest.mark.parametrize("popup", [False, True])
+@pytest.mark.serial  # races against a limit or a delay of under two seconds
 async def test_critic5_google_redirect_race_never_clicks_site_continue(
     page, monkeypatch, delay, popup
 ):

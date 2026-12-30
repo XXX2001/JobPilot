@@ -1,7 +1,9 @@
 name: CI
 
-# Enforces the JobPilot quality gates on every push and pull request.
-# Backend and frontend run as two independent parallel jobs.
+# The quality gates, once per change: on the pull request, and on main after a merge.
+# A new push to a pull request cancels the run of the push before it.
+# The full backend suite runs in shards, each with one pytest worker per core.
+# For a quick check before a push, see tools/check.sh.
 #
 # NOTE: We deliberately do NOT build the Docker image here — it is too heavy
 # for routine CI. Building/publishing the image is a future enhancement
@@ -9,12 +11,22 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 
 jobs:
   backend:
-    name: Backend (pytest + pyright)
+    name: Backend tests (${{ matrix.part }})
     runs-on: ubuntu-24.04  # Playwright 1.58 has no browser build for 26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [a, b, c, d, e]  # one more letter is one more shard
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -47,44 +59,38 @@ jobs:
       - name: Install test browser
         run: uv run playwright install --with-deps --only-shell chromium
 
-      - name: Run backend tests
-        run: uv run pytest -q
+      - name: Run this shard
+        env:
+          JOBPILOT_TEST_SHARD: ${{ strategy.job-index }}/${{ strategy.job-total }}
+        run: uv run pytest -q -n auto -m "not serial" --durations=15
+
+      # Tests that depend on short delays in a page: all of them, one at a time, in one shard.
+      - name: Run the serial tests
+        if: ${{ !cancelled() && strategy.job-index == 0 }}
+        run: uv run pytest -q -m serial
+
+  types:
+    name: Backend types (pyright)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
 
       - name: Type-check (pyright threshold gate)
-        run: |
-          # Agreed pyright baseline ceiling: pre-existing type debt is tolerated
-          # so the build stays green, but any NEW error/warning above these
-          # counts fails CI. Measured baseline after N1-T2 stub cleanup: 19/8.
-          # Keep these in sync with CONTRIBUTING.md.
-          CEILING_ERRORS=19
-          CEILING_WARNINGS=8
-
-          # Capture pyright output (don't let a non-zero exit abort the step;
-          # we make the pass/fail decision from the parsed counts).
-          set +e
-          PYRIGHT_OUTPUT="$(uv run pyright backend/ 2>&1)"
-          set -e
-          echo "$PYRIGHT_OUTPUT"
-
-          # Grep the "N errors, M warnings, K informations" summary line and
-          # extract the integer counts robustly.
-          SUMMARY_LINE="$(echo "$PYRIGHT_OUTPUT" | grep -E '[0-9]+ errors?, [0-9]+ warnings?' | tail -n 1)"
-          if [ -z "$SUMMARY_LINE" ]; then
-            echo "::error::Could not find pyright summary line in output."
-            exit 1
-          fi
-
-          ERRORS="$(echo "$SUMMARY_LINE" | grep -oE '[0-9]+ errors?' | grep -oE '[0-9]+')"
-          WARNINGS="$(echo "$SUMMARY_LINE" | grep -oE '[0-9]+ warnings?' | grep -oE '[0-9]+')"
-
-          echo "pyright summary: ${ERRORS} errors, ${WARNINGS} warnings"
-          echo "ceiling:         ${CEILING_ERRORS} errors, ${CEILING_WARNINGS} warnings"
-
-          if [ "$ERRORS" -gt "$CEILING_ERRORS" ] || [ "$WARNINGS" -gt "$CEILING_WARNINGS" ]; then
-            echo "::error::pyright regressed above the agreed baseline ceiling (${CEILING_ERRORS} errors / ${CEILING_WARNINGS} warnings). Fix the new type issues before merging."
-            exit 1
-          fi
-          echo "pyright is at or below the agreed baseline ceiling."
+        run: bash tools/pyright_gate.sh
 
   frontend:
     name: Frontend (svelte-check + vitest)

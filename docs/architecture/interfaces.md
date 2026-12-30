@@ -59,5 +59,6 @@ Names only. Other programs, or the owner, may read or write these.
 | `scripts/migrate_legacy_applied.py` | one-off correction of old application records |
 | `scripts/install.sh`, `scripts/setup.sh`, `scripts/install.ps1`, `scripts/setup.ps1` | installation |
 | `tools/gen_reference.py`, `tools/check_docs.py` | documentation tools; see [maintenance rules](../CLAUDE.md) |
+| `tools/check.sh`, `tools/pick_tests.py`, `tools/pyright_gate.sh` | checks of a change; see [CONTRIBUTING.md](../../CONTRIBUTING.md#quality-gates) |
 
 The `claude`, `codex` and Tectonic programs are called by the backend: [language models](llm.md#the-adapters), [documents](documents.md).

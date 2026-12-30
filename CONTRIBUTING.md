@@ -30,20 +30,30 @@ Run the app locally with `uv run python start.py` (serves the built frontend at 
 
 ## Quality gates
 
-Every change must pass these before it is merged. Run them locally first — CI runs the same commands.
+**Before a push, run one command:**
+
+```bash
+tools/check.sh
+```
+
+It takes a few minutes. It compares your files with `origin/main` and runs the changed test files, the test files that name the changed modules (up to a limit; it prints what it leaves out), the documentation checks, `ruff` on the changed Python files, and the pyright gate. Set `JOBPILOT_CHECK_HOST` to an ssh host that has `uv` to run it there with 8 workers instead of 2 here; the options are at the top of the script. Do not run the full suite by hand: CI does it.
+
+CI (`.github/workflows/ci.yml`) runs once per change: on the pull request, and on `main` after a merge. A new push cancels the run before it. Every gate below must be green before a merge.
 
 | Gate | Command | Requirement |
 | --- | --- | --- |
-| Backend tests | `uv run pytest` | Green (no failures) |
-| Backend types | `uv run pyright backend/` | At or below the baseline ceiling (see below) |
-| Frontend types/lint | `cd frontend && npm run check` | **0 errors / 0 warnings** |
+| Backend tests | `uv run pytest -n auto -m "not serial"`, then `uv run pytest -m serial` | Green; CI splits the first command in shards |
+| Backend types | `bash tools/pyright_gate.sh` | At or below the baseline ceiling (see below) |
+| Frontend types/lint | `cd frontend && npm run check -- --fail-on-warnings` | **0 errors / 0 warnings** |
 | Frontend tests | `cd frontend && npm run test` | Green (vitest) |
 
-The backend also has linting available via `uv run ruff check backend/ tests/`.
+`tools/check.sh` does not check the frontend: when you change it, run the last two commands.
+
+Mark a test `@pytest.mark.serial` only when it depends on a delay of a fraction of a second in a page and fails beside other tests. It then runs alone, in CI and in `tools/check.sh`.
 
 ### Baselines to respect
 
-- **`pyright backend/`** carries pre-existing type debt. The documented ceiling is **19 errors / 8 warnings** (this is also the threshold enforced by CI — keep the two in sync). Pre-existing debt does not block you, but do **not** push the counts above this ceiling — new type errors must be fixed before merge. If you reduce the count, that's welcome; lowering the ceiling is its own change.
+- **`pyright backend/`** carries pre-existing type debt. The documented ceiling is **19 errors / 8 warnings** (enforced by `tools/pyright_gate.sh`, in CI and in `tools/check.sh` — keep the numbers in sync). Pre-existing debt does not block you, but do **not** push the counts above this ceiling — new type errors must be fixed before merge. If you reduce the count, that's welcome; lowering the ceiling is its own change.
 - **`svelte-check` (`npm run check`)** is held at **0 errors / 0 warnings**. The frontend has no slack here: any new error or warning fails the gate.
 
 ---

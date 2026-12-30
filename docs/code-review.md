@@ -4,14 +4,7 @@ How to review changes to JobPilot before they merge. This page describes the qua
 
 ## Quality gates
 
-Run these locally before opening or approving a change. All must pass.
-
-| Check | Command | Expected |
-| --- | --- | --- |
-| Backend tests | `uv run pytest` | Green (no failures) |
-| Backend lint | `uv run ruff check backend/ tests/` | Clean |
-| Frontend types/lint | `cd frontend && npm run check` | 0 errors / 0 warnings |
-| Frontend tests | `cd frontend && npm run test` | Green (Vitest) |
+CI must be green. Before a push, run `tools/check.sh`. [CONTRIBUTING.md](../CONTRIBUTING.md#quality-gates) lists the gates and their commands.
 
 ## What reviewers look for
 

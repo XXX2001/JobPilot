@@ -300,6 +300,7 @@ async def test_on_a_site_that_was_not_read_live_a_modal_dialog_changes_nothing(a
     ("document.querySelector('#page input[type=text], #page input:not([type])').closest('label')"
      ".outerHTML = '<p>First name: Robert</p>'", "the page shows another answer"),
 ])
+@pytest.mark.serial  # the page ticks a box a moment after another event
 async def test_the_form_behind_its_confirming_dialog_is_read_like_any_form(
     auto, by_dialog, onopen, reason
 ):
@@ -319,6 +320,7 @@ NAMED = ('<input type="checkbox" id="follow" checked aria-label="Subscribe to ou
 
 
 @pytest.mark.parametrize("box", [LINKED, NAMED])
+@pytest.mark.serial  # the page ticks a box a moment after another event
 async def test_a_box_with_a_link_that_a_page_drawn_again_ticks_again_is_not_sent(
     auto, by_dialog, box
 ):
@@ -349,6 +351,7 @@ async def test_a_ticked_box_with_a_word_the_rule_does_not_know_stays_ticked(auto
 
 
 @pytest.mark.parametrize("delay", [0, 400, 1500])
+@pytest.mark.serial  # the page ticks a box a moment after another event
 async def test_an_offer_that_the_page_ticks_again_is_never_sent_ticked(auto, delay):
     """It goes to the owner, and it is not reported as left unticked."""
     boxes = await sent_with(auto, "follow")
@@ -365,6 +368,7 @@ async def test_an_offer_that_the_page_ticks_again_is_never_sent_ticked(auto, del
         assert "questions for you: Follow Invented Robotics" in request.reason
 
 
+@pytest.mark.serial  # the page ticks a box a moment after another event
 async def test_an_offer_ticked_again_while_the_form_is_filled_is_handed_over_by_the_driver(auto):
     again = ("<script>document.getElementById('follow').addEventListener('change', e => "
              "setTimeout(() => { e.target.checked = true; }, 150), {once: true})</script>")

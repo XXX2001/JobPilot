@@ -79,6 +79,18 @@ os.environ.setdefault("BROWSER_LLM_API_KEY", "test-key-not-real")
 atexit.register(lambda: shutil.rmtree(_TEST_DATA_DIR, ignore_errors=True))
 
 
+# ── Shards (CI only, see tests/shards.py) ──────────────────────────────────
+
+
+def pytest_collection_modifyitems(config, items):
+    if shard := os.environ.get("JOBPILOT_TEST_SHARD"):
+        from tests.shards import in_shard
+
+        others = [item for item in items if not in_shard(item.nodeid, shard)]
+        items[:] = [item for item in items if in_shard(item.nodeid, shard)]
+        config.hook.pytest_deselected(items=others)
+
+
 # ── Schema bootstrap (once per worker) ─────────────────────────────────────
 # ``init_db()`` is idempotent but does a small amount of I/O each call. Run
 # it exactly once per worker via a session-scoped fixture; per-test wiping

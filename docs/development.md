@@ -63,9 +63,9 @@ cd frontend && npm run dev
 ## Running the test suite
 
 ```bash
-uv run pytest                      # full suite
-uv run pytest -q                   # quiet (what CI runs)
+tools/check.sh                     # before a push: what the change touches, a few minutes
 uv run pytest tests/test_smoke.py  # a single file
+uv run pytest -n auto -m "not serial" && uv run pytest -m serial  # full suite (CI runs it)
 ```
 
 Pytest config lives in `pyproject.toml` (`[tool.pytest.ini_options]`):
@@ -76,18 +76,18 @@ Pytest config lives in `pyproject.toml` (`[tool.pytest.ini_options]`):
 
 ### Per-worker DB isolation
 
-`tests/conftest.py` implements the test-DB strategy. The key invariant: **`JOBPILOT_DATA_DIR` is set before any backend import** (`tests/conftest.py:46`), because `backend.database` builds its engine at import time from `settings.jobpilot_data_dir`.
+`tests/conftest.py` implements the test-DB strategy. The key invariant: **`JOBPILOT_DATA_DIR` is set before any backend import**, because `backend.database` builds its engine at import time from `settings.jobpilot_data_dir`.
 
 - **One SQLite file per pytest worker.** Under `pytest-xdist -n auto`, each worker (`gw0`, `gw1`, …) gets its own `tempfile.mkdtemp` data dir, keyed off `PYTEST_XDIST_WORKER`; single-process runs fall back to `main`. Workers never share a file.
-- **Schema bootstrap once per worker.** A session-scoped autouse fixture (`_bootstrap_test_db`, `tests/conftest.py:72`) runs `init_db()` — deliberately using the Alembic `upgrade head` path rather than `Base.metadata.create_all`, so migrations are exercised against every test DB.
-- **Per-test wipe.** A function-scoped autouse fixture (`_reset_db_between_tests`, `tests/conftest.py:127`) `DELETE`s every table *before* each test (failed rows survive for post-mortem inspection via `sqlite3`). It uses `PRAGMA defer_foreign_keys = ON` so the wipe order isn't load-bearing.
+- **Schema bootstrap once per worker.** A session-scoped autouse fixture (`_bootstrap_test_db`) runs `init_db()` — deliberately using the Alembic `upgrade head` path rather than `Base.metadata.create_all`, so migrations are exercised against every test DB.
+- **Per-test wipe.** A function-scoped autouse fixture (`_reset_db_between_tests`) `DELETE`s every table *before* each test (failed rows survive for post-mortem inspection via `sqlite3`). It uses `PRAGMA defer_foreign_keys = ON` so the wipe order isn't load-bearing.
 - A dummy `LLM_API_KEY` value is seeded so `Settings()` loads on a fresh checkout or CI machine with no real `.env`.
 
 Shared fixtures: `test_app` (a Starlette `TestClient` over `backend.main:app`) and `test_settings` (a deterministic `Settings` instance).
 
 ### Integration / smoke tests
 
-A single custom marker is registered: **`integration`** — "real-network integration tests; auto-skip when the endpoint is unreachable."
+Two custom markers are registered. **`serial`** is for tests that depend on short delays in a page: they run without other tests beside them. **`integration`** is for "real-network integration tests; auto-skip when the endpoint is unreachable."
 
 - `tests/integration/test_full_pipeline.py` exercises the end-to-end pipeline.
 - `tests/test_local_provider_smoke.py` is marked `integration` **and** `skipif` on a reachability probe (`_endpoint_reachable`, `tests/test_local_provider_smoke.py:35`): it hits a local OpenAI-compatible LLM endpoint and skips cleanly when nothing is listening, so the default suite stays green offline.
@@ -105,19 +105,19 @@ uv run pytest --cov
 
 ## Quality gates
 
-Every change must pass these before merge. CI (`.github/workflows/ci.yml`) runs the same commands in two parallel jobs (backend + frontend). The backend job also builds the frontend, because `tests/test_queue_hotkeys.py` drives the built pages; without `frontend/build` that file is skipped locally.
+[CONTRIBUTING.md](../CONTRIBUTING.md#quality-gates) lists the gates and the one command to run before a push, `tools/check.sh`.
 
-| Gate | Command | Requirement |
-| --- | --- | --- |
-| Backend tests | `uv run pytest` | Green |
-| Backend types | `uv run pyright backend/` | At or below the baseline ceiling |
-| Backend lint | `uv run ruff check backend/ tests/` | Clean |
-| Frontend types/lint | `npm run check -- --fail-on-warnings` (in `frontend/`) | **0 errors / 0 warnings** |
-| Frontend tests | `npm run test` (vitest) (in `frontend/`) | Green |
+CI (`.github/workflows/ci.yml`) runs once per change, on the pull request and on `main` after a merge, and cancels a superseded run. Its jobs:
+
+- **Backend tests**: the full suite in shards. `JOBPILOT_TEST_SHARD=i/n` keeps the tests whose id falls in part `i` of `n`, so each test is in exactly one shard. Tests marked `serial` run alone, in the first shard. The job builds the frontend, because `tests/test_queue_hotkeys.py` drives the built pages; without `frontend/build` that file is skipped locally.
+- **Backend types**: `tools/pyright_gate.sh`.
+- **Frontend**: `npm run check -- --fail-on-warnings` and `npm run test`.
+
+`uv run ruff check backend/ tests/` is not in CI; `tools/check.sh` runs ruff on the changed files.
 
 ### Baselines
 
-- **pyright** carries pre-existing type debt. The ceiling is **19 errors / 8 warnings**, enforced by the CI step (which parses the pyright summary line and fails only if the counts regress above it). Keep this in sync with [CONTRIBUTING.md](../CONTRIBUTING.md). New errors must be fixed; reducing the count is welcome.
+- **pyright** carries pre-existing type debt. The ceiling is **19 errors / 8 warnings**, enforced by `tools/pyright_gate.sh` (which parses the pyright summary line and fails only if the counts regress above it). Keep this in sync with [CONTRIBUTING.md](../CONTRIBUTING.md). New errors must be fixed; reducing the count is welcome.
 - **svelte-check** is held at **0 errors / 0 warnings** — CI adds `--fail-on-warnings` since `svelte-check` does not fail on warnings by default.
 
 ### Linting and tooling

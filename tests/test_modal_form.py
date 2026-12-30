@@ -112,7 +112,39 @@ async def test_the_page_reader_lists_nothing_behind_the_dialog(page):  # noqa: F
     ("1 notification from our partners", True),
 ])
 def test_a_count_of_notifications_binds_nobody(sentence, binds):
-    assert bool(u.accepted_by_sending([sentence])) is binds
+    """On the own page of the job site that was read live (`measured`)."""
+    assert bool(u.accepted_by_sending([sentence], measured=True)) is binds
+
+
+@pytest.mark.parametrize("line, price", [
+    # Seen on the live page 2026-12-30: the pay of the job in its text behind the form. The
+    # point of "1897.35" ended a sentence, and "35€ bruts/mois" alone read as a price.
+    ("Rémunération : A partir de 1897.35€ bruts/mois (selon expérience)", False),
+    ("Rémunération : A partir de 1897,35€ bruts/mois (selon expérience)", False),
+    # No word for pay, or a word for money that is owed: a price, with or without cents.
+    ("A partir de 1897.35€ bruts/mois", True),
+    ("Frais de dossier, retenus sur le salaire : 20.50 € par mois", True),
+    ("We charge 20.50 EUR per month to the card on file.", True),
+    # A point that ends a sentence still ends it.
+    ("Rémunération selon profil. 35€ de frais par mois", True),
+])
+def test_the_point_of_a_number_ends_no_sentence_on_the_site_that_was_read_live(line, price):
+    assert bool(u.priced([line])) is price
+    assert bool(u.accepted_by_sending([line], measured=True)) is price
+    assert bool(u.conditions([line], measured=True)) is price
+    # On any other page a point ends a sentence, as before.
+    assert u.accepted_by_sending(["Rémunération : A partir de 1897.35€ bruts/mois"])
+
+
+def test_on_another_page_a_count_is_judged_by_its_words_as_before():
+    """Proven by a seventh review: "10 alerts" under "Included in your application" went out."""
+    assert u.accepted_by_sending(["Included in your application\n10 alerts"])
+    assert u.conditions(["Applicant package\n20 messages\n10 alerts"])
+    assert u.accepted_by_sending(["1 notification"])
+    # A range of amounts with the period after each amount is no pay there.
+    assert u.accepted_by_sending(["Candidate service\n1,000 EUR/yr - 2,000 EUR/yr"])
+    assert not u.accepted_by_sending(["Candidate service\n1,000 EUR/yr - 2,000 EUR/yr"],
+                                     measured=True)
 
 
 @pytest.mark.parametrize("line", [
@@ -365,7 +397,7 @@ def test_what_stands_under_a_line_that_ends_in_ordering_is_what_is_ordered():
     assert u.accepted_by_sending(["With your application you order 12 messages"])
     # Seen on the live form: the count of the site's messages under the title of the dialog.
     for above in ("Messages", "Apply to Example", "Submit application"):
-        assert not u.accepted_by_sending([f"{above}\n1 notification"])
+        assert not u.accepted_by_sending([f"{above}\n1 notification"], measured=True)
 
 
 SHOWN = (
@@ -783,18 +815,22 @@ async def test_a_notice_that_is_not_shown_or_of_another_site_is_none(page, monke
 
 def test_a_count_under_a_line_that_gives_it_to_the_applicant_is_what_he_gets():
     given = ["Every week you get by e-mail\n5 alerts"]
-    assert u.accepted_by_sending(given) == ["every week you get by e-mail: 5 alerts"]
-    assert u.conditions(given) == ["Every week you get by e-mail\n5 alerts"]
-    assert u.accepted_by_sending(["Vous recevez chaque semaine\n3 alertes"])
+    assert u.accepted_by_sending(given, measured=True) == [
+        "every week you get by e-mail: 5 alerts"]
+    assert u.conditions(given, measured=True) == ["Every week you get by e-mail\n5 alerts"]
+    assert u.accepted_by_sending(given) and u.conditions(given)  # on any other page as well
+    assert u.accepted_by_sending(["Vous recevez chaque semaine\n3 alertes"], measured=True)
     # Proven by a fifth review: two lines above it, and how it comes.
-    assert u.accepted_by_sending(["On Mondays by e-mail\n5 alerts"])
-    assert u.accepted_by_sending(["Every week you get\nBy post\n5 alerts"])
-    kept = u.conditions(["Good luck.\nEvery week you get\nBy post\n5 alerts"])
-    assert kept == ["Every week you get\nBy post\n5 alerts"] and u.accepted_by_sending(kept)
+    assert u.accepted_by_sending(["On Mondays by e-mail\n5 alerts"], measured=True)
+    assert u.accepted_by_sending(["Every week you get\nBy post\n5 alerts"], measured=True)
+    kept = u.conditions(["Good luck.\nEvery week you get\nBy post\n5 alerts"], measured=True)
+    assert kept == ["Every week you get\nBy post\n5 alerts"]
+    assert u.accepted_by_sending(kept, measured=True) and u.accepted_by_sending(kept)
     for counter in ("Apply to Example\n1 notification", "1/4 pages\n1 notification",
                     "Apply to Example\n1/4 pages\n1 notification",
                     "Your job application progress is at 33 percent.\n1 notification"):
-        assert not u.accepted_by_sending([counter]) and not u.conditions([counter])
+        assert not u.accepted_by_sending([counter], measured=True)
+        assert not u.conditions([counter], measured=True)
 
 
 @pytest.mark.parametrize("opened, asks", [("show()", True), ("showModal()", True)])
@@ -807,6 +843,19 @@ async def test_a_sign_up_in_a_modal_dialog_is_asked_for_what_stands_behind_it(
         behind="<p>By creating an account you agree to receive marketing e-mails.</p>",
         opened=opened))
     assert bool(await u.account_asks_more(page)) is asks
+
+
+async def test_a_sign_up_on_another_site_is_asked_for_a_count_as_before(
+    page, monkeypatch  # noqa: F811
+):
+    """A page of a test is no page of a job site that was read live."""
+    await page.set_content(
+        "<p>Welcome</p><p>Job board</p><p>10 alerts</p><form><label>E-mail <input "
+        "type='email'></label><label>Password <input type='password'></label>"
+        "<button>Create account</button></form>")
+    assert not await u.account_asks_more(page)  # as on the site that was read live
+    monkeypatch.setattr(site_policy, "dialog_form", DIALOG_FORM)
+    assert "10 alerts" in " ".join(await u.account_asks_more(page))
 
 
 # ── Proven by a fifth review ─────────────────────────────────────────────────

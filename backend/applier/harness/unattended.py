@@ -776,8 +776,15 @@ def same_value(value: str, shown: str) -> bool:
     )
 
 
-def _sentences(text: str) -> list[str]:
-    return [part.strip() for part in re.split(r"[.!?;]", _normal(text)) if part.strip()]
+def _sentences(text: str, measured: bool = False) -> list[str]:
+    """The sentences of a line.
+
+    *measured*: the line is of the own page of a job site that was read live. There a point
+    between two digits is the point of a number ("1897.35 EUR"), seen in the pay of a job
+    on the live page; on every other page it ends a sentence, as before.
+    """
+    ends = r"(?<!\d)\.|\.(?!\d)|[!?;]" if measured else r"[.!?;]"
+    return [part.strip() for part in re.split(ends, _normal(text)) if part.strip()]
 
 
 def _agreement(sentence: str) -> bool:
@@ -943,9 +950,17 @@ _PER = (
     r"(?: ?(?:(?:/|per|a|par|pro|im) ?(?:year|yr|annum|month|mo|an|annee|mois|jahr|monat)|"
     r"yearly|annually|monthly|annuels?|mensuels?|jahrlich|monatlich))?"
 )
-_PAY_RANGE = re.compile(
+_PAY_RANGE_EACH = re.compile(
     rf"[^\w*+]*(?:(?:from|between|de|entre|von|zwischen) )?({_SUM}){_PER}"
     rf"\s?(?:-|to|and|a|et|bis|und)\s?({_SUM})(?: ?(?:gross|brut|brutto))?{_PER}"
+    r"(?: ?(?:gross|brut|brutto))?[^\w*+]*"
+)
+# On every other page, as before: the period stands once, after the range.
+_PAY_RANGE = re.compile(
+    rf"[^\w*+]*(?:(?:from|between|de|entre|von|zwischen) )?({_SUM})\s?(?:-|to|and|a|et|bis|und)\s?"
+    rf"({_SUM})(?: ?(?:gross|brut|brutto))?"
+    r"(?: ?(?:(?:/|per|a|par|pro|im) ?(?:year|annum|month|an|annee|mois|jahr|monat)|"
+    r"yearly|annually|monthly|annuels?|mensuels?|jahrlich|monatlich))?"
     r"(?: ?(?:gross|brut|brutto))?[^\w*+]*"
 )
 # What money is owed for. A range that stands under or over such a word has a name.
@@ -958,9 +973,13 @@ _OWED = re.compile(
 )
 
 
-def _pay_range(line: str) -> bool:
-    """Whether a line is nothing but the range of a salary."""
-    found = _PAY_RANGE.fullmatch(_dashes(_normal(line)))
+def _pay_range(line: str, measured: bool = False) -> bool:
+    """Whether a line is nothing but the range of a salary.
+
+    *measured*: the line is of the own page of a job site that was read live
+    (`backend/applier/site_policy.py#dialog_form`): there the form of a job board counts too.
+    """
+    found = (_PAY_RANGE_EACH if measured else _PAY_RANGE).fullmatch(_dashes(_normal(line)))
     if not found:
         return False
     first, low, low_k, second, high, high_k = found.groups()
@@ -1000,9 +1019,14 @@ _COUNT = re.compile(
     r"benachrichtigung(?:en)?|nachricht(?:en)?)(?: total)?")
 
 
-def _binds(sentence: str) -> bool:
-    """Whether a sentence among the words of a page may bind, cost or enrol the owner."""
-    if _SHARE_ON.fullmatch(_dashes(sentence)) or _COUNT.fullmatch(sentence):
+def _binds(sentence: str, measured: bool = False) -> bool:
+    """Whether a sentence among the words of a page may bind, cost or enrol the owner.
+
+    *measured*: the sentence is of the own page of a job site that was read live. There a
+    bare count ("1 notification") is the site's counter, unless a line above gives it to the
+    applicant (`_given`). On every other page a count is judged by its words, as any line.
+    """
+    if _SHARE_ON.fullmatch(_dashes(sentence)) or measured and _COUNT.fullmatch(sentence):
         return False
     for own in _OWN_SHARING:
         found = own.search(sentence)
@@ -1193,15 +1217,18 @@ def _without(lines: list[str], boxes) -> list[str]:
     return lines
 
 
-def accepted_by_sending(texts: list[str], boxes: list[str] | tuple = ()) -> list[str]:
+def accepted_by_sending(
+    texts: list[str], boxes: list[str] | tuple = (), *, measured: bool = False
+) -> list[str]:
     """The sentences of a page that may bind, cost or enrol the owner when the form is sent.
 
     *boxes*: the words of the boxes already dealt with. They stand on the page as well.
+    *measured*: the page is the own page of a job site that was read live.
     """
     found, above, before = [], "", ""
-    for line in _read_lines(texts, boxes):
-        for sentence in _sentences(line):
-            if _binds(sentence):
+    for line in _read_lines(texts, boxes, measured):
+        for sentence in _sentences(line, measured):
+            if _binds(sentence, measured):
                 found.append(sentence)
             # Under a line that ends in ordering or buying stands what is ordered; and a
             # sentence in which the applicant orders or buys says so itself.
@@ -1319,7 +1346,7 @@ def about_applying(texts: list[str]) -> list[str]:
     return list(dict.fromkeys(kept))
 
 
-def _read_lines(texts: list[str], boxes=()) -> list[str]:
+def _read_lines(texts: list[str], boxes=(), measured: bool = False) -> list[str]:
     """The lines of a page as they are judged.
 
     Without the heading of its share buttons, and without a pay range that stands alone. A
@@ -1339,7 +1366,7 @@ def _read_lines(texts: list[str], boxes=()) -> list[str]:
     lines = [line for line in _without(shown, boxes) if line]
     read = []
     for at, line in enumerate(lines):
-        if _pay_range(line):
+        if _pay_range(line, measured):
             named = [other for other in (*lines[max(0, at - 1):at], *lines[at + 1:at + 2])
                      if _OWED.search(_normal(other))]
             if not named:
@@ -1351,9 +1378,11 @@ def _read_lines(texts: list[str], boxes=()) -> list[str]:
 
 def priced(texts: list[str]) -> list[str]:
     """The lines that name a price and no pay ("We charge 20 EUR to the card on file")."""
+    # Only the page behind the dialog of a job site that was read live is judged so.
     return list(dict.fromkeys(
-        line for line in _read_lines(texts)
-        if any(_AMOUNT.search(sentence) and _binds(sentence) for sentence in _sentences(line))))
+        line for line in _read_lines(texts, measured=True)
+        if any(_AMOUNT.search(sentence) and _binds(sentence, True)
+               for sentence in _sentences(line, True))))
 
 
 def kept_by_the_site(
@@ -1410,15 +1439,19 @@ def _beside_notice(frames: list[dict]) -> list[str] | None:
           for piece in f["pieces"])]))
 
 
-def conditions(texts: list[str]) -> list[str]:
-    """The lines of a step that the owner may have to read, as they stand there."""
+def conditions(texts: list[str], *, measured: bool = False) -> list[str]:
+    """The lines of a step that the owner may have to read, as they stand there.
+
+    *measured*: the step is of the own page of a job site that was read live.
+    """
     found, above, before = [], "", ""
-    for line in _read_lines(texts):
+    for line in _read_lines(texts, measured=measured):
         # What stands under a line that ends in ordering is what is ordered.
         ordered = bool(above and (_ORDERS.search(_normal(above)) or any(
             _given(sentence, above, before) for sentence in _sentences(line))))
-        if ordered or any(_binds(sentence) or _YOU_ORDER.search(sentence)
-                          for sentence in _sentences(line)) or _kept_there(line, (), False):
+        if ordered or any(_binds(sentence, measured) or _YOU_ORDER.search(sentence)
+                          for sentence in _sentences(line, measured)
+                          ) or _kept_there(line, (), False):
             # "I agree" alone says nothing without its question: both are kept.
             alone = above and (ordered or _AFFIRMS.fullmatch(_normal(line)))
             # A count that the line before the last gives: that line is kept with it.
@@ -2172,7 +2205,8 @@ async def account_asks_more(page) -> list[str]:
     boxes = [box for frame in page.frames for box in await frame.evaluate(_BOXES)]
     left = [label for label, ticked, required in boxes if notice_only(label)
             or not ticked and not required and _only_offers(label)]
-    said = [s for s in accepted_by_sending([*read.words, *read.beyond], left)
+    said = [s for s in accepted_by_sending([*read.words, *read.beyond], left,
+                                           measured=site_policy.dialog_form(page.url))
             if not notice_only(s) and _says_more(_PROVES_ADDRESS.sub(" ", s))]
     return list(dict.fromkeys([
         *said, *read.unlisted, *unproven_countries(read.countries),

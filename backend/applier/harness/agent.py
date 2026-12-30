@@ -1615,7 +1615,8 @@ class _Run:
         except PlaywrightError:
             return  # It is loading another page; the next look reads it.
         # Also what stands behind a modal dialog and is judged: the next step may not show it.
-        for line in conditions([*read.words, *read.beyond]):
+        for line in conditions([*read.words, *read.beyond],
+                               measured=site_policy.dialog_form(self.page.url)):
             _append_once(self.result.step_words, line)
         # A file name that a step shows outside a list of stored files is no entry of one.
         for name in names_outside_lists(read.words, read.listed):
@@ -2747,6 +2748,16 @@ class _Run:
                 if identity not in listed and any(
                         name in action.get("full_label", "") for name in names):
                     self.skipped_clicks.add(identity)  # The card of a file, or its download link.
+            own = frame, state["page_key"][0], chosen[0]["node"]
+            if own not in self.read_back:
+                self.read_back[own] = "choice", chosen[0]["name"], chosen[0]["name"]
+            self.result.site_filled = list(dict.fromkeys(
+                value for value, _ in self.site_values.values()))
+            # What follows excuses the other files of the list. Only on the own form of a
+            # job site that was read live: elsewhere a stored file that a page lists holds
+            # the form, as it did before lists were read.
+            if not site_policy.by_dialog(frame):
+                continue
             # The site may draw the list again: what an element of before showed went with it.
             # Only a choice of the list as it stood at the upload: a file that the site chose
             # in another list, on this step or an earlier one, stays the site's choice.
@@ -2763,9 +2774,6 @@ class _Run:
             was = {name for name in names if self.unlisted_at.get(name)
                    and self.unlisted_at[name] <= self.listed_at_upload}
             self.result.unlisted[:] = [n for n in self.result.unlisted if n not in was]
-            own = frame, state["page_key"][0], chosen[0]["node"]
-            if own not in self.read_back:
-                self.read_back[own] = "choice", chosen[0]["name"], chosen[0]["name"]
             self.result.site_filled = list(dict.fromkeys(
                 value for value, _ in self.site_values.values()))
 

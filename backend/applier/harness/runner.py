@@ -20,6 +20,7 @@ from backend.applier import (
     RESULT_NEEDS_VERIFICATION,
     answers,
     autopilot,
+    site_policy,
 )
 from backend.applier import handover
 from backend.applier.form_filler import (
@@ -555,7 +556,12 @@ async def _left_to_owner(
     # JobPilot's own file is a choice of a list of stored files only where such a list was
     # settled: the upload added an entry there, and that entry is the chosen one.
     # Not by its name: only where each choice that showed it so is an entry of such a list.
-    mine = set(files) if result.stored_files else set()
+    # And only on the own page of a job site that was read live: elsewhere a stored file
+    # that a page lists holds the form, a count is judged by its words, and a pay range has
+    # its period once.
+    measured = site_policy.dialog_form(page.url)
+    settled = result.stored_files if measured else []
+    mine = set(files) if settled else set()
     at_end: dict = {}
     for frame, document, node, name in read.unlisted_files:
         at_end.setdefault(name, set()).add((frame, document, node))
@@ -582,9 +588,9 @@ async def _left_to_owner(
     outside = {*result.outside_lists, *names_outside_lists(read.words, read.listed)}
     kept = [
         *kept_by_the_site(result.step_words, files, profile=with_profile,
-                          listed=result.stored_files, outside=outside),
+                          listed=settled, outside=outside),
         *kept_by_the_site([*read.words, *beyond], files, profile=with_profile,
-                          stored=result.stored_files),
+                          stored=settled),
     ]
     # The job site's own notice of what it keeps, word for word: under both permissions of
     # the owner it is accepted, and shown to him as such.
@@ -607,7 +613,7 @@ async def _left_to_owner(
         read.words, [(a["question"], a["value"]) for a in result.answers_used], facts, read.rows
     ):
         reasons.append("the page shows another answer: " + "; ".join(other)[:300])
-    accepted = accepted_by_sending(texts, boxes)
+    accepted = accepted_by_sending(texts, boxes, measured=measured)
     if accepted and not (
         state.accept_terms and all(notice_only(sentence, company) for sentence in accepted)
     ):

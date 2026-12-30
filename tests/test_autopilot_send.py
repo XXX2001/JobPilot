@@ -525,6 +525,26 @@ async def test_the_one_yes_to_the_terms_of_who_runs_the_form_is_given_and_record
         (TERMS_WORDS.replace("EXAMPLE", "[value]"), "accepted for the owner")]
 
 
+@pytest.mark.parametrize("snippet, reason", [
+    # A count of alerts or messages: only the counter of the job site that was read live is
+    # nobody's, and there only where no line above gives it to the applicant.
+    ("<h3>Included in your application</h3><p>10 alerts</p>", "10 alerts"),
+    ("<p>10 alerts</p><p>Every week, by e-mail</p>", "10 alerts"),
+    ("<h3>Applicant package</h3><ul><li>20 messages</li><li>10 alerts</li></ul>", "10 alerts"),
+    ("<h3>Your application package</h3><p>3 new messages</p><p>1 alert</p>", "1 alert"),
+    # A range of amounts with the period after each of them reads as pay on that site only.
+    ("<h3>Candidate service</h3><p>1,000 EUR/yr - 2,000 EUR/yr</p>", "1,000"),
+    ("<p>With this application you choose</p><p>$1,000/mo - $1,500/mo</p>", "1,000"),
+])
+async def test_on_another_site_a_count_and_a_range_of_amounts_hold_the_form_as_before(
+    auto, snippet, reason
+):
+    """Proven by a seventh review: each of these was sent, and the code before held it."""
+    application, request = await auto.run(form(NAME, snippet))
+    assert auto.clicks == 0 and application.status != "applied", request.reason
+    assert reason in request.reason
+
+
 #: What a page made of components does after a choice: the question is drawn again, the
 #: answer kept. The control that was pressed is no longer in the page.
 DRAWN_AGAIN = """<script>document.addEventListener('change', event => {

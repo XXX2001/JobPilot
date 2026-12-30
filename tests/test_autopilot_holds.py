@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from backend.applier import autopilot, prepare
+from backend.applier import autopilot, prepare, site_policy
 from backend.applier.engine import ApplicantInfo
 from backend.applier.harness import account_flow, accounts, runner
 from backend.applier.harness import unattended as u
@@ -1005,6 +1005,35 @@ async def test_a_field_in_a_frame_behind_the_dialog_that_changes_before_the_clic
     request, _ = await site.run(LINKEDIN, Exact, **BOTH)
     assert "Submit application" not in site.pressed
     assert "changed after the last check" in request.reason
+
+
+async def test_on_another_site_a_stored_file_that_the_page_lists_holds_the_form(
+    site, monkeypatch
+):
+    """Proven by a seventh review: the other files of a list in which JobPilot's file is the
+    chosen one were excused on every site. The code before this change held each such form;
+    the excuse is of the own form of a job site that was read on the live page."""
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: False)
+    site.pages["www.linkedin.com"] = modal(QUIET, ("MODAL = true", "MODAL = false"))
+    request, _ = await site.run(LINKEDIN, Exact, **BOTH)
+    assert "Submit application" not in site.pressed, request.reason
+    assert "the site sends a document or profile it holds" in request.reason
+    assert "CV_Old_Example.pdf" in request.reason
+
+
+async def test_on_another_site_a_count_on_an_earlier_step_holds_the_form(site, monkeypatch):
+    """The lines of a step are kept with the rule of the page on which the step stands: a
+    count that is gone at the last step is still what the form said."""
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: False)
+    site.pages["www.linkedin.com"] = modal(
+        QUIET, ("MODAL = true", "MODAL = false"),
+        ("<footer>", "<footer><div id='cnt'><h3>Included in your application</h3>"
+                     "<p>10 alerts</p></div>"),
+        ("function show(n) {", "function show(n) { if (n === 3) document.getElementById("
+                               "'cnt')?.remove();"))
+    request, _ = await site.run(LINKEDIN, Exact, **BOTH)
+    assert "Submit application" not in site.pressed, request.reason
+    assert "10 alerts" in request.reason
 
 
 LETTERS = (  # a second list of stored files, with the radio buttons of another group

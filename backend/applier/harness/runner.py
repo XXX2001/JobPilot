@@ -1422,6 +1422,7 @@ async def _harness_apply(
             work_seconds=settings.FORM_WORK_SECONDS,
             unattended=unattended,
             accept_terms=auto.accept_terms,
+            declare_notices=auto.declare_notices,
             company=company,
             job_countries=countries,
             handoff_s=UNATTENDED_WAIT_S if unattended else None,

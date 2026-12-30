@@ -12,7 +12,7 @@ import logging
 import random
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
-from typing import Literal
+from typing import Literal, cast
 
 from sqlalchemy import func, or_, select
 
@@ -82,8 +82,19 @@ CONFIRMATION = {
         "Learn more about how LinkedIn uses your data in AI-Assisted features that connect "
         "hirers and job seekers.\" A notice with other words waits for you.",
     ],
+    "declare_notices": [
+        "JobPilot ticks a required box that only declares, in your name, that you have read and "
+        "accepted a privacy notice or the terms of the application.",
+        "It keeps the exact words it declared with the application. It does not read the linked "
+        "pages, and it never declares a fact about you, such as that your answers are all true.",
+    ],
 }
-OPTIONS = ("accept_terms", "auto_pick", "send_written", "site_profile")
+OPTIONS = ("accept_terms", "auto_pick", "send_written", "site_profile", "declare_notices")
+#: The options each named level turns on. "custom" is any other mix while enabled.
+LEVELS = {
+    "careful": (),
+    "full": OPTIONS,
+}
 
 
 @dataclass(frozen=True)
@@ -94,6 +105,7 @@ class Autopilot:
     auto_pick: bool = False
     send_written: bool = False
     site_profile: bool = False
+    declare_notices: bool = False
     active_from: str = "08:30"
     active_until: str = "20:30"
 
@@ -105,6 +117,16 @@ class Autopilot:
     def picks(self) -> bool:
         return self.on and self.auto_pick
 
+    @property
+    def level(self) -> Literal["off", "careful", "full", "custom"]:
+        """The named level this mix of options is, for the Settings page."""
+        if self.source == "off":
+            return "off"
+        for name, options in LEVELS.items():
+            if all(getattr(self, opt) == (opt in options) for opt in OPTIONS):
+                return cast('Literal["off", "careful", "full", "custom"]', name)
+        return "custom"
+
 
 async def load(db) -> Autopilot:
     row = await db.scalar(
@@ -115,7 +137,7 @@ async def load(db) -> Autopilot:
     if row is None:
         return Autopilot(source)
     return Autopilot(source, row.paused, row.accept_terms, row.auto_pick, row.send_written,
-                     row.site_profile, row.active_from, row.active_until)
+                     row.site_profile, row.declare_notices, row.active_from, row.active_until)
 
 
 async def may_press_send(db) -> bool:
@@ -182,7 +204,7 @@ async def before_click(
             return "the active hours are over"
         if row.auto_picked and row.job_match_id not in await _wanted(db):
             return "this job is not in \"Apply first\" any more"
-        if accepted and not state.accept_terms:
+        if accepted and not (state.accept_terms or state.declare_notices):
             return "you no longer let JobPilot accept terms"
         if written and not state.send_written:
             return "you no longer let JobPilot send texts it wrote"

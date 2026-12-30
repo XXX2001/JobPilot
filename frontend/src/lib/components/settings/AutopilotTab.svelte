@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { apiFetch } from '$lib/api';
-	import type { AutopilotStatus } from '$lib/types/assist';
-	import { OPTIONS, disclosure, formOf, newlyAllowed, stateText, type AutopilotForm } from '$lib/utils/autopilot';
+	import type { AutopilotLevel, AutopilotStatus } from '$lib/types/assist';
+	import { LEVELS, OPTIONS, disclosure, formOf, newlyAllowed, shownLevel, stateText, withLevel, type AutopilotForm } from '$lib/utils/autopilot';
 	import { errorText } from '$lib/utils/formModel';
 
 	const id = $props.id();
@@ -16,6 +16,7 @@
 	let success = $state('');
 	const more = $derived(form && status ? newlyAllowed(form, status) : []);
 	const asked = $derived(status && more.length ? disclosure(more, status) : []);
+	const level = $derived(form && status ? shownLevel(form, status) : null);
 	const changed = $derived(Boolean(form && status && JSON.stringify(form) !== JSON.stringify(formOf(status))));
 
 	function accept(value: AutopilotStatus) {
@@ -25,6 +26,13 @@
 	}
 	/** Another choice is another text: the owner reads it again. */
 	function edited() { read = false; error = ''; success = ''; }
+	function choose(next: Exclude<AutopilotLevel, 'custom'>) {
+		if (!form || !status) return;
+		// A run started with autopilot has no stored switch to turn off: stop it at once.
+		if (next === 'off' && status.source === 'run') { stop(); return; }
+		form = withLevel(form, next, status);
+		edited();
+	}
 	async function run(action: () => Promise<AutopilotStatus>, done: string) {
 		if (busy) return;
 		busy = true;
@@ -63,19 +71,38 @@
 					</div>
 				{/if}
 			</div>
-			<fieldset disabled={busy} class="space-y-3">
-				<legend class="mb-2 text-sm font-medium">What JobPilot may do without you</legend>
-				<label class={box}>
-					<input type="checkbox" bind:checked={form.enabled} onchange={edited} class="mt-1 accent-primary" />
-					<span>Send applications without my review</span>
-				</label>
-				{#each OPTIONS as [name, label]}
-					<label class="{box} ml-6">
-						<input type="checkbox" bind:checked={form[name]} onchange={edited} class="mt-1 accent-primary" />
-						<span>{label}</span>
-					</label>
-				{/each}
+			<fieldset disabled={busy}>
+				<legend class="mb-2 text-sm font-medium">Level of automation</legend>
+				<div class="grid gap-3 sm:grid-cols-3">
+					{#each LEVELS as [name, label, about]}
+						<button type="button" aria-pressed={level === name} onclick={() => choose(name)}
+							class="rounded-xl border p-3 text-left text-sm disabled:opacity-50 {level === name ? 'border-primary bg-primary/10' : 'border-border/60 bg-background/50 hover:bg-accent'}">
+							<span class="block font-semibold">{label}</span>
+							<span class="mt-1 block text-xs text-muted-foreground">{about}</span>
+						</button>
+					{/each}
+				</div>
+				<p aria-live="polite" class="mt-2 text-sm">
+					{#if level === 'custom'}Custom: your own mix of the options under Advanced.{/if}
+					{#if more.length}Read "What you allow" below, then confirm and save.{/if}
+				</p>
 			</fieldset>
+			<details>
+				<summary class="cursor-pointer text-sm font-medium">Advanced</summary>
+				<fieldset disabled={busy} class="mt-3 space-y-3">
+					<legend class="mb-2 text-sm font-medium">What JobPilot may do without you</legend>
+					<label class={box}>
+						<input type="checkbox" bind:checked={form.enabled} onchange={edited} class="mt-1 accent-primary" />
+						<span>Send applications without my review</span>
+					</label>
+					{#each OPTIONS as [name, label]}
+						<label class="{box} ml-6">
+							<input type="checkbox" bind:checked={form[name]} onchange={edited} class="mt-1 accent-primary" />
+							<span>{label}</span>
+						</label>
+					{/each}
+				</fieldset>
+			</details>
 			<fieldset disabled={busy} class="flex flex-wrap items-end gap-4 text-sm">
 				<legend class="mb-2 font-medium">Active hours, in local time</legend>
 				<label for="{id}-from">From <input id="{id}-from" type="time" required bind:value={form.active_from} onchange={edited} class="ml-2 rounded-lg border border-border/60 bg-background/50 px-3 py-2" /></label>

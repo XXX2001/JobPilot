@@ -2761,6 +2761,12 @@ def another_subject(titles: dict | None, question: str, fact_meaning: str, own: 
     return bool(_other_title(titles, question, fact_meaning, own))
 
 
+# "0 of 20 characters" beside a field counts what is typed there.
+_COUNTER = re.compile(
+    r"[\d\s/]*(?:(?:of|sur|von|de)\s+\d+\s+)?(?:characters?|caracteres?|zeichen)"
+    r"(?:\s+(?:left|remaining|max|maximum|restants?|ubrig))?\.?")
+
+
 def _other_title(titles: dict | None, question: str, fact_meaning: str, own: str) -> str:
     """The text that says that the field is not about the applicant, or not about this.
 
@@ -2771,6 +2777,8 @@ def _other_title(titles: dict | None, question: str, fact_meaning: str, own: str
     known = _content(own) | _content(question) | _content(fact_meaning)
     for where, said in titles.items():
         for title in said:
+            if _COUNTER.fullmatch(_normal(title).strip()):
+                continue
             # "Project manager" above the form is the job. Within the form it is a person.
             other = _content(title) - (_content(own) if where == "outside" else frozenset())
             if re.search(_PERSON, _normal(title)) and re.search(_PERSON, " ".join(other)):

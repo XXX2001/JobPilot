@@ -164,6 +164,10 @@ _UPLOAD_BUTTON = re.compile(
     r"déposer|parcourir|hochladen|anhängen|hinzufügen)\b.{0,30}$", re.I)
 # The name of a stored file, as a list of files to choose from shows it.
 _FILE_NAME = re.compile(r".{1,120}\.(?:pdf|docx?|rtf|odt)", re.I)
+# The same as the name of something to press: its choice, its card or its download link.
+_FILE_ENTRY = re.compile(
+    r"(?:(?:pdf|docx?|rtf|odt|download)\s+)?(?P<name>.{1,120}?\.(?:pdf|docx?|rtf|odt))"
+    r"(?:\s+[\d/.-]{6,10})?", re.I)
 # How often a page names a file: in its words, and as the name of an element.
 _NAMED_HERE = (
     "name => document.body.innerText.split(name).length - 1 + [...document."
@@ -2421,7 +2425,26 @@ class _Run:
                 pending.append(entry)
         return pending
 
+    def others_file(self, action, settled):
+        """An entry of a list of stored files that the form model has nothing to do with.
+
+        Live 2026-12-30: the CV of the job was uploaded and chosen, and the model then chose an
+        old stored one. Which file goes is known: code uploads it, and where the site lists it
+        and does not choose it, only the entry of that name is left to choose.
+        """
+        if action["kind"] != "click" or action.get("role") not in {"radio", "button", "link"}:
+            return False
+        entry = _FILE_ENTRY.fullmatch(" ".join((action.get("full_label") or "").split()))
+        return bool(entry) and (settled or action["role"] == "link"
+                                or entry["name"] not in self.own_files)
+
     def offered(self, snap):
+        if self.chain and self.documents.get("cv") and (
+                self.own_files or site_policy.dialog_form(self.page.url)):
+            settled = any(a.get("role") == "radio" and a.get("checked") in {"true", True}
+                          and a.get("full_label") in self.own_files for a in snap["actions"])
+            snap = {**snap, "actions": [
+                a for a in snap["actions"] if not self.others_file(a, settled)]}
         return {**snap, "actions": [a for a in snap["actions"] if not (
             a["kind"] == "fill" and _identity(snap, a) in self.excluded
         ) and not (

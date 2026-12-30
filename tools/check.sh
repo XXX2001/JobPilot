@@ -39,6 +39,10 @@ run_checks() {
   else
     echo "   none: no test file names what changed"
   fi
+  if [ $failed -ne 0 ] && [ "$(uptime | sed -E 's/.*load averages?: *([0-9]+).*/\1/')" -ge "$(getconf _NPROCESSORS_ONLN)" ]; then
+    echo "note: this machine is busy ($(uptime | sed 's/.*load/load/')): a test that depends on"
+    echo "      timing can fail for that reason. Run it again alone, or let CI decide."
+  fi
   wait "$pid" || failed=1
   cat "$others"
   rm -f "$others"

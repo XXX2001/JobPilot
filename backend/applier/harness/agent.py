@@ -164,6 +164,10 @@ _UPLOAD_BUTTON = re.compile(
     r"déposer|parcourir|hochladen|anhängen|hinzufügen)\b.{0,30}$", re.I)
 # The name of a stored file, as a list of files to choose from shows it.
 _FILE_NAME = re.compile(r".{1,120}\.(?:pdf|docx?|rtf|odt)", re.I)
+# The same as the name of something to press: its choice, its card or its download link.
+_FILE_ENTRY = re.compile(
+    r"(?:(?:pdf|docx?|rtf|odt|download)\s+)?(?P<name>.{1,120}?\.(?:pdf|docx?|rtf|odt))"
+    r"(?:\s+[\d/.-]{6,10})?", re.I)
 # How often a page names a file: in its words, and as the name of an element.
 _NAMED_HERE = (
     "name => document.body.innerText.split(name).length - 1 + [...document."
@@ -1441,6 +1445,7 @@ class _Run:
     # after an upload. A list of another set that shows the same name later is another list.
     own_lists: set = field(default_factory=set)
     await_list: bool = False
+    own_chosen: bool = False  # a file that JobPilot uploaded is a chosen one, at the last look
     # The list of stored files as it stood when JobPilot pressed the upload button: its
     # choices, and the names of those that the site had chosen.
     listed_at_upload: set = field(default_factory=set)
@@ -2421,7 +2426,24 @@ class _Run:
                 pending.append(entry)
         return pending
 
+    def others_file(self, action, settled):
+        """An entry of a list of stored files that the form model has nothing to do with.
+
+        Live 2026-12-30: the CV of the job was uploaded and chosen, and the model then chose an
+        old stored one. Which file goes is known: code uploads it, and where the site lists it
+        and does not choose it, only the entry of that name is left to choose.
+        """
+        if action["kind"] != "click" or action.get("role") not in {"radio", "button", "link"}:
+            return False
+        entry = _FILE_ENTRY.fullmatch(" ".join((action.get("full_label") or "").split()))
+        return bool(entry) and (settled or action["role"] == "link"
+                                or entry["name"] not in self.own_files)
+
     def offered(self, snap):
+        if self.chain and self.documents.get("cv") and (
+                self.own_files or site_policy.dialog_form(self.page.url)):
+            snap = {**snap, "actions": [
+                a for a in snap["actions"] if not self.others_file(a, self.own_chosen)]}
         return {**snap, "actions": [a for a in snap["actions"] if not (
             a["kind"] == "fill" and _identity(snap, a) in self.excluded
         ) and not (
@@ -2813,6 +2835,10 @@ class _Run:
                 and _UPLOAD_BUTTON.search(a["full_label"]) and words.search(a["full_label"])
                 and not other.search(a["full_label"])
             ]
+            if buttons:
+                # Seen: a later step of JobPilot may scroll it away again, and then it is
+                # looked for again. The limit is for a page that never brings it into view.
+                self.revealed_uploads = [k for k in self.revealed_uploads if k != kind]
             if not buttons and self.revealed_uploads.count(kind) < 2:
                 # Looked for in the page itself, at every look: the step of the files may come
                 # late in the form. Scrolled to at most twice; the next look lists it.
@@ -2856,6 +2882,12 @@ class _Run:
                         break
                     await asyncio.sleep(0.1)
                 await self.drain_choosers()
+            except StalePage:
+                # The page changed while JobPilot read it at its human pace: nothing was
+                # pressed, and the button gets its press at the next look.
+                if not self.choosers and kind not in self.result.uploads:
+                    self.pressed_uploads.discard(_identity(snap, action))
+                raise
             finally:
                 self.chooser_document, self.upload_press = "cv", False
             await self.stop_if_sent()
@@ -2899,6 +2931,7 @@ class _Run:
         """
         if not self.own_files:
             return
+        self.own_chosen = False
         for index, frame in enumerate(snap["_frame_refs"]):
             state = snap["frames"][index]
             if state is None:
@@ -2908,6 +2941,7 @@ class _Run:
             except PlaywrightError:
                 continue  # It is loading another page; the freshness checks see that.
             chosen = [entry for entry in files if entry["checked"]]
+            self.own_chosen |= any(entry["name"] in self.own_files for entry in chosen)
             if len(chosen) != 1 or chosen[0]["name"] not in self.own_files:
                 continue
             if _entries(files, chosen[0]["name"]) != 1:

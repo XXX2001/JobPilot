@@ -23,7 +23,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/api/access.py` | 169 | Local access boundary (W07 / F04, F11). |
 | `backend/api/analytics.py` | 124 | Counts and rates over applications and matches (/api/analytics). |
 | `backend/api/answers.py` | 168 | Routes for stored answers and open form questions. |
-| `backend/api/applications.py` | 822 | Routes for applications, their events and the apply actions. |
+| `backend/api/applications.py` | 826 | Routes for applications, their events and the apply actions. |
 | `backend/api/applications_export.py` | 157 | GET /api/applications/export — CSV export of all applications (qw-6). |
 | `backend/api/autopilot.py` | 129 | Settings → Autopilot: the owner's confirmation, its options, the active hours and Pause. |
 | `backend/api/browser.py` | 224 | The JobPilot Chrome: the dedicated window the owner logs into once per site. |
@@ -78,7 +78,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/__init__.py` | 1 | Code-owned browser observations and actions for the OpenJev harness. |
 | `backend/applier/harness/account_flow.py` | 1174 | Code-owned account preparation; no secret enters the decision model. |
 | `backend/applier/harness/accounts.py` | 204 | Encrypted job-site credentials and the password-free account registry. |
-| `backend/applier/harness/agent.py` | 4670 | Observe, choose, and execute bounded application steps up to owner review. |
+| `backend/applier/harness/agent.py` | 4704 | Observe, choose, and execute bounded application steps up to owner review. |
 | `backend/applier/harness/decide.py` | 305 | System One requests and validated, code-owned browser decisions. |
 | `backend/applier/harness/execute.py` | 509 | Execute only observed DOM targets through async Playwright. |
 | `backend/applier/harness/form_config.py` | 117 | Load the owner's confirmed form model selection for each use. |
@@ -93,7 +93,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/site_entry.py` | 123 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
 | `backend/applier/harness/snapshot.py` | 338 | Frame-aware DOM snapshots and semantic freshness checks. |
 | `backend/applier/harness/trace.py` | 92 | One line for each step of a form, so that a run can be read afterwards. |
-| `backend/applier/harness/unattended.py` | 2963 | What autopilot may accept, leave out and send without the owner. |
+| `backend/applier/harness/unattended.py` | 2971 | What autopilot may accept, leave out and send without the owner. |
 | `backend/applier/harness/writing.py` | 152 | The prompt for a text that JobPilot writes into a form: a letter or an open answer. |
 
 ## backend/applier/recaptcha_inpage
@@ -141,7 +141,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/latex/__init__.py` | 3 | LaTeX handling of CVs and letters. |
 | `backend/latex/applicator.py` | 176 | CVApplicator — validates and applies CVReplacement items to a LaTeX string. |
-| `backend/latex/artifacts.py` | 218 | Document artifacts: one path resolver and one selection validator (W04). |
+| `backend/latex/artifacts.py` | 231 | Document artifacts: one path resolver and one selection validator (W04). |
 | `backend/latex/compiler.py` | 117 | Compiles LaTeX sources to PDF. |
 | `backend/latex/cv_import.py` | 116 | Import a PDF/DOCX CV and convert it into the project's LaTeX template. |
 | `backend/latex/edit_checks.py` | 147 | Checks on one edit of a CV that code can make without a model. |

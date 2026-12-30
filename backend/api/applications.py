@@ -480,7 +480,11 @@ async def _select_documents(
 
     data_dir = DATA_DIR
     # The site shows the name of the file to the employer: the owner's name, not "cv.pdf".
-    cv_name = cv_file_name(body.full_name or (profile.full_name if profile else ""))
+    # And its own name for each application, so that the site's list of files is clear.
+    company = await db.scalar(
+        select(Job.company).join(JobMatch, JobMatch.job_id == Job.id).where(JobMatch.id == match_id))
+    cv_name = cv_file_name(
+        body.full_name or (profile.full_name if profile else ""), company, data_dir / "attempts")
     attempt: list[Path] = []  # the folder of this attempt, once a document is in it
 
     def pin(path: Path, digest: str, doc_type: str) -> Path:

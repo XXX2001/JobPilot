@@ -725,6 +725,40 @@ async def test_other_words_after_the_notice_still_keep_the_form(site):
     assert "shared with partners" in request.reason
 
 
+class PicksAnOldFile(Exact):
+    """Chooses a stored file wherever one is offered, as the live model did after the upload."""
+
+    def _step(self, page, operations):
+        for element in page["elements"]:
+            if (element.get("label") or "").endswith(".pdf") and "CLICK" in element["operations"]:
+                return "CLICK", element["index"], "none"
+        return super()._step(page, operations)
+
+
+async def test_the_form_model_cannot_choose_an_old_stored_file(site):
+    """Live 2026-12-30: the CV of the job was in and chosen, and the model chose an old one.
+    A file of the same name was stored already, so the list was not settled: that still holds
+    the form, but the CV of the job stays the chosen one."""
+    site.pages["www.linkedin.com"] = modal(
+        QUIET, BODY_INPUT, TOAST, ("['CV_2025.pdf', '5/12/2026']", f"['{CV}', '5/12/2026']"),
+        ("window.data = data;", "window.data = data; window.picked = () => chosen;"))
+    request, _ = await site.run(LINKEDIN, PicksAnOldFile, site_profile=True, accept_terms=True)
+    assert "Submit application" not in site.pressed
+    assert "Chosen: Are you authorised" in request.reason, request.reason
+
+
+@pytest.mark.parametrize("text, other", [
+    ("1/200 of 20 characters", False), ("0 of 20 characters", False), ("0/20 caractères", False),
+    ("20 characters remaining", False), ("Characters of your last manager", True),
+    ("0 of 20 characters about your spouse", True), ("20 dependants", True),
+])
+async def test_a_counter_of_characters_is_no_other_subject(text, other):
+    from backend.applier.harness import unattended
+
+    assert unattended.another_subject(
+        {"sentence": [text]}, "Years with Excel?", "years with excel", "Engineer") is other
+
+
 CARD = ["1/3 pages", "Contact info", "Ines Caradec", "Quality Analyst at Invented Works", "Greece"]
 
 

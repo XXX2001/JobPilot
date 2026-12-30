@@ -154,15 +154,28 @@ def diff_to_json(tailored) -> list | None:
         return None
 
 
-def cv_file_name(full_name: str | None) -> str | None:
-    """``CV_<First>_<Last>.pdf`` in plain ASCII letters, or None without a usable name.
+def cv_file_name(
+    full_name: str | None, company: str | None = None, attempts: Path | None = None
+) -> str | None:
+    """``CV_<First>_<Last>_<Company>.pdf`` in plain ASCII letters, or None without a usable name.
 
     The employer sees the name of the uploaded file: it says whose CV it is, not ``cv.pdf``.
+    *attempts*: the folder of the earlier attempts. A job site keeps each file it gets, and with
+    two files of one name nobody can tell which of them is chosen: a name used before gets a
+    number (live 2026-12-30: the form after the first send was held over this).
     """
     words = _name_words(full_name)
     if not words:
         return None
-    return ("CV_" + "_".join(words))[:80] + ".pdf"
+    stem = ("CV_" + "_".join(words))[:80]
+    if of := "_".join(_name_words(company))[:40].strip("_-"):
+        stem += "_" + of
+    used = {path.name for path in attempts.glob("*/CV_*.pdf")} if attempts else set()
+    name, n = f"{stem}.pdf", 1
+    while name in used:
+        n += 1
+        name = f"{stem}_{n}.pdf"
+    return name
 
 
 def _name_words(full_name: str | None) -> list[str]:

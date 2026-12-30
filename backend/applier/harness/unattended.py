@@ -1837,7 +1837,10 @@ READ_PAGE = r"""({whole, behind: allBehind, notice}) => {
     // innerText runs a word into the button beside it: "newsletterSend".
     const apart = (n, all) => {
         // A sign of this reader in the page's own text is no heading: an icon font uses them.
-        if (n.nodeType === 3) return n.data.replace(/[\uE000-\uE008]/g, '').replace(/\s+/g, ' ');
+        // Taken out only behind a dialog, where the signs are read: elsewhere the character
+        // stays, since it parts two words ("Application", icon, "fee").
+        if (n.nodeType === 3)
+            return (back ? n.data.replace(/[\uE000-\uE008]/g, '') : n.data).replace(/\s+/g, ' ');
         if (n.nodeType !== 1 || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(n.tagName) ||
             !all && !n.checkVisibility() || skip && skip(n)) return '';
         let said;

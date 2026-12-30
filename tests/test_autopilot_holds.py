@@ -1749,3 +1749,61 @@ async def test_words_that_run_on_after_the_own_file_name_are_read(site, shown, s
     request, _ = await site.run(ELSEWHERE, scripted(*FILL), **BOTH)
     assert ("Submit application" in site.pressed) is sent, request.reason
 
+
+
+# ── Proven by a fourteenth review: two rules of every site that had become looser ───────────
+
+
+def with_icon(before, after, icon="&#xE002;"):
+    """Two words with a sign of an icon font between them and a button right after."""
+    return (f"<div><span>{before}</span><i class='material-icons'>{icon}</i><span>{after}</span>"
+            "<button type='button'>Details</button></div>")
+
+
+@pytest.mark.parametrize("said, reason", [
+    (with_icon("Application", "form"), ""),
+    # The characters that the reader uses for its own signs stand in icon fonts too. On a page
+    # that is read whole such a character parts two words, as it did before.
+    (with_icon("Application", "fee"), "fee"),
+    (with_icon("Application", "fee", "&#xE88E;"), "fee"),
+    ("<p>Application&#xE003;fee<button type='button'>Details</button></p>", "fee"),
+])
+@pytest.mark.parametrize("where", ["on the last page", "on an earlier step"])
+async def test_a_sign_of_an_icon_font_parts_two_words_on_a_page_read_whole(
+    site, said, reason, where
+):
+    if where == "on the last page":
+        site.pages["jobs.example.org", "/apply"] = first_step("", "https://jobs.example.org/last")
+        site.pages["jobs.example.org", "/last"] = said + LAST
+    else:
+        site.pages["jobs.example.org", "/apply"] = first_step(
+            said, "https://jobs.example.org/last")
+        site.pages["jobs.example.org", "/last"] = LAST
+    request, _ = await site.run(ELSEWHERE, scripted(*ACROSS), **BOTH)
+    if not reason:
+        assert "Submit application" in site.pressed, request.reason
+    else:
+        assert "Submit application" not in site.pressed and reason in request.reason.lower()
+
+
+def breaks_the_reader(thrown):
+    """A script of the page that makes the reader of the send check fail, in its own words."""
+    return ("<script>const real = Element.prototype.matches; Element.prototype.matches = "
+            "function (selector) { if (String(selector).startsWith('a,button,select,option')) "
+            + thrown + "; return real.call(this, selector); };</script>")
+
+
+@pytest.mark.parametrize("thrown", [
+    "throw new Error('boom')",
+    # What an error says is written by the page: it does not make the page one that leaves.
+    "throw new Error('navigation')",
+    "throw new Error('Execution context was destroyed, most likely because of a navigation')",
+    "throw new Error('frame got detached')",
+])
+async def test_what_a_failed_read_says_does_not_excuse_it(site, thrown):
+    site.pages["jobs.example.org", "/apply"] = first_step(
+        FEE + breaks_the_reader(thrown), "https://jobs.example.org/last")
+    site.pages["jobs.example.org", "/last"] = LAST
+    request, _ = await site.run(ELSEWHERE, scripted(*ACROSS), **BOTH)
+    assert "Submit application" not in site.pressed
+    assert "could not be read" in request.reason.lower()

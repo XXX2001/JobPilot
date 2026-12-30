@@ -122,10 +122,8 @@ from .unattended import (
 )
 
 logger = logging.getLogger(__name__)
-# What the browser says when a script could not run because its page or frame was leaving.
-_PAGE_LEAVES = re.compile(
-    r"context was destroyed|navigat|detached|has been closed|target closed|"
-    r"cannot find context|frame got detached", re.I)
+#: How long a page that could not be read gets to load before it is read once more.
+_READ_AGAIN_MS = 5_000
 _POLL_SECONDS = 5
 _MAX_REQUESTS = 120
 MAX_COMPLETION_SCROLLS = 20
@@ -1656,13 +1654,17 @@ class _Run:
         """Note what this step says about sending: at the end the step is gone."""
         try:
             read = await read_step(self.page, self.facts)
-        except PlaywrightError as error:
-            # It is loading another page: the next look reads it. Any other failure is of the
-            # reader on this page (a field named as a property of its form breaks it), and
-            # what the step said is lost for good.
-            if not _PAGE_LEAVES.search(str(error)):
+        except PlaywrightError:
+            # Either the page is leaving, or the reader fails on this page (a field named as a
+            # property of its form breaks it). The words of the error do not tell which: a
+            # script of the page writes them too. So the page gets the time to load and is read
+            # once more; a second failure means that what the step said is lost for good.
+            try:
+                await self.page.wait_for_load_state("domcontentloaded", timeout=_READ_AGAIN_MS)
+                read = await read_step(self.page, self.facts)
+            except PlaywrightError:
                 _append_once(self.result.unread, urlsplit(self.page.url).hostname or "a page")
-            return
+                return
         # Also what stands behind a modal dialog and is judged: the next step may not show it.
         if read.mixed or not site_policy.dialog_form(self.page.url):
             self.result.other_site = True

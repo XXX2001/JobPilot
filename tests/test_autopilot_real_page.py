@@ -564,3 +564,38 @@ def test_a_country_list_is_proven_by_the_number_only_when_it_is_the_list_of_the_
     result = SimpleNamespace(answers_used=[], site_filled=[f"{name}: FR"], above={})
     facts = [Fact("profile_phone", "Phone", "+33 1 99 00 12 34")]
     assert u.unproven(result, facts) == ([name] if left else [])
+
+
+@pytest.mark.parametrize("filled, left", [
+    (["Phone country code*: France (+33)", "Mobile phone number*: 199001234"], []),
+    (["Phone country code*: France (+33)", "Numéro de téléphone portable*: 01 99 00 12 34"], []),
+    (["Mobile phone number*: 199001234"], ["Mobile phone number*"]),  # under no country
+    (["Country: France (+33)", "Phone*: 199001234"], ["Country", "Phone*"]),
+    (["Phone country code*: Germany (+49)", "Phone*: 199001234"],
+     ["Phone country code*", "Phone*"]),
+    (["Phone country code*: France (+33)", "Phone*: 199001235"], ["Phone*"]),  # another number
+    # Two numbers, or two lists: nothing says which belong together.
+    (["Phone country code: France (+33)", "Phone: 199001234", "Mobile: 199001234"],
+     ["Phone", "Mobile"]),
+    (["Phone country code: France (+33)", "Mobile country code: Germany (+49)",
+      "Phone: 199001234"], ["Mobile country code", "Phone"]),
+    (["Phone country code: France (+33)", "Phone of your manager: 199001234"],
+     ["Phone of your manager"]),
+])
+def test_a_number_in_two_parts_is_proven_only_under_its_own_country(filled, left):
+    """Live 2026-12-30: the site filled the dialling code and the rest of the number apart."""
+    from types import SimpleNamespace
+
+    result = SimpleNamespace(answers_used=[], site_filled=filled, above={})
+    facts = [Fact("profile_phone", "Phone", "+33 1 99 00 12 34")]
+    assert u.unproven(result, facts) == left
+
+
+def test_a_number_in_two_parts_under_the_title_of_another_person_goes_to_the_owner():
+    from types import SimpleNamespace
+
+    filled = ["Phone country code: France (+33)", "Phone: 199001234"]
+    result = SimpleNamespace(answers_used=[], site_filled=filled, above={
+        filled[1]: {"inside": [], "outside": ["Emergency contact"], "sentence": []}})
+    facts = [Fact("profile_phone", "Phone", "+33 1 99 00 12 34")]
+    assert u.unproven(result, facts) == ["Phone"]

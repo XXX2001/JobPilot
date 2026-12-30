@@ -477,6 +477,7 @@ async def checked(page):
 
 
 @pytest.mark.parametrize("wait, status", [(5.0, "applied"), (0.2, "needs_verification")])
+@pytest.mark.serial  # races against a limit or a delay of under two seconds
 async def test_a_confirmation_that_comes_a_moment_after_the_send_is_waited_for(
     auto, monkeypatch, wait, status
 ):
@@ -540,6 +541,7 @@ DRAWN_AGAIN = """<script>document.addEventListener('change', event => {
 }, true)</script>"""
 
 
+@pytest.mark.serial  # races against a limit or a delay of under two seconds
 async def test_a_question_drawn_again_after_the_yes_is_not_asked_a_second_time(auto):
     """Seen live 2026-12-29: the accepted question came back as open and as filled by the site."""
     html = form(NAME, asked(TERMS, "Oui")) + DRAWN_AGAIN

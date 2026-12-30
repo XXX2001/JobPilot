@@ -702,6 +702,7 @@ async def test_visible_value_of_a_submit_input_is_read(page):
 
 
 @pytest.mark.parametrize("delay,chosen,left", [(150, 1, 0), (900, 0, 1)])
+@pytest.mark.serial  # races against a limit or a delay of under two seconds
 async def test_late_choice_is_always_reported(page, delay, chosen, left):
     await page.set_content(f"""<label>Email<input></label>
         <label><input type=checkbox>Willing to relocate</label><script>window.sent=0;

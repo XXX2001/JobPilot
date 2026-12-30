@@ -90,7 +90,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/picks.py` | 259 | Choose an entry in a list that is opened by a search box of the page. |
 | `backend/applier/harness/questions.py` | 45 | Instructions for the dynamic operation/element policy and the text helper. |
 | `backend/applier/harness/runner.py` | 1638 | Run the browser harness before the existing application tiers, with owner review. |
-| `backend/applier/harness/send_guard.py` | 565 | Visible step evidence and progress during an owner's advance click. |
+| `backend/applier/harness/send_guard.py` | 567 | Visible step evidence and progress during an owner's advance click. |
 | `backend/applier/harness/site_entry.py` | 123 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
 | `backend/applier/harness/snapshot.py` | 347 | Frame-aware DOM snapshots and semantic freshness checks. |
 | `backend/applier/harness/trace.py` | 92 | One line for each step of a form, so that a run can be read afterwards. |

@@ -224,10 +224,10 @@
     .map(n=>n.textContent).join(' ');
   const otherField='input:not([type=hidden]),textarea,select,[role=combobox],[aria-haspopup=listbox]';
   // Without a form model, and on account pages, there are no such boxes either.
-  cache.lists=limits.lists ?? cache.lists ?? true;
+  cache.readsPickers=limits.lists ?? cache.readsPickers ?? true;
   const picker = e => {
     // The own form of a job site that was read live (`by_dialog`) keeps its own reading.
-    if (limits.byDialog || !cache.lists || e?.tagName!=='INPUT' || !['text','search'].includes(e.type) ||
+    if (limits.byDialog || !cache.readsPickers || e?.tagName!=='INPUT' || !['text','search'].includes(e.type) ||
         e.getAttribute('role')==='combobox' || !(e.type==='search' || e.enterKeyHint==='search' ||
         /^\s*(?:search|recherch|such)/i.test(e.placeholder))) return null;
     let box=null;
@@ -878,7 +878,7 @@
     if (chosenEntry(e)) continue;
     const target=anchor(e), r=target.getBoundingClientRect(), rname=role(e);
     // The reader lists no date or time field, so nobody was offered this one.
-    if (!rname && !limits.byDialog && cache.lists && !e.value && !e.readOnly && cache.required(e) &&
+    if (!rname && !limits.byDialog && cache.readsPickers && !e.value && !e.readOnly && cache.required(e) &&
         ['date','month','week','time','datetime-local'].includes(e.type))
       beyond.push({node:identity(e),role:'unlisted',kind:'unlisted',label:clip(cache.nameOf(e)),
         full_label:cache.nameOf(e),required:true,value:''});
@@ -890,7 +890,7 @@
     const isChoice=choice(e) || yesNo(e);
     const ctx=field(e) || yesNo(e) || rname.startsWith('menuitem') ? context(e) : {text:'',sources:[],skipped:[]};
     const needed=required(e,ctx,label), c=ancestorClip(target), pick=picker(e);
-    const away=!point && !limits.byDialog && cache.lists && field(e) && reachable(e) && rname!=='option' && (needed || invalid(e));
+    const away=!point && !limits.byDialog && cache.readsPickers && field(e) && reachable(e) && rname!=='option' && (needed || invalid(e));
     let out=false;
     if (!point) {
       const {x,y}=centre(r);

@@ -2849,15 +2849,19 @@ def unproven(result, facts, own: str = "") -> list[str]:
 
     *own*: the title of the job and its company.
     """
+    from backend.applier import persona  # it reads this module
+
     by_id = {fact.id: fact for fact in facts}
     found = []
     for entry in result.answers_used:
         question, titles = entry["question"], entry.get("above") or {}
         over = [title for where, said in titles.items() if where != "sentence" for title in said]
         sentences = titles.get("sentence", [])
-        if private(question) or any(
-            private(title) for title in (*titles.get("inside", ()), *sentences)
-        ):
+        # The title of a list of choices is often the question itself.
+        spoken = [t for t in (*titles.get("inside", ()), *sentences)
+                  if _content(t) != _content(question)]
+        if private(question) and not persona.states_nationality(
+                question, by_id.get(entry.get("fact_id"))) or any(map(private, spoken)):
             found.append(question)
             continue
         if entry.get("fact_id") is None:

@@ -89,6 +89,8 @@ def _meaning(text: str):
         return truth
     if length := _duration(text):
         return str(length[0]) if length[1] == "year" else length
+    if people := _people(plain):
+        return "people", people
     if level := _LEVEL.fullmatch(plain):
         return level["cefr"]
     return next((n for n, words in enumerate(_SAME) if plain in words), None)
@@ -107,10 +109,29 @@ def _written(value: str, language: str) -> str:
     """The value as it is typed into a form of this language."""
     if (truth := _truth(value)) is not None:
         return {"en": ("No", "Yes"), "fr": ("Non", "Oui"), "de": ("Nein", "Ja")}[language][truth]
+    if people := _people(value):
+        return _PEOPLE[people].split()[_PEOPLE_WRITTEN[language]].capitalize()
     length = _duration(value)
     if length and length[1] != "year":
         return f"{length[0]} {_IN_WORDS[language][length[1]].split()[length[0] > 1]}"
     return value
+
+
+#: A nationality: English, French, German, then the country's own names.
+_PEOPLE = {
+    "de": "german allemand allemande deutsch germany allemagne deutschland",
+    "es": "spanish espagnol espagnole spanisch spain espagne spanien",
+    "fr": "french francais francaise franzosisch france frankreich",
+    "gr": "greek grec grecque griechisch greece grece griechenland hellenic",
+    "it": "italian italien italienne italienisch italy italie",
+    "pt": "portuguese portugais portugaise portugiesisch portugal",
+}
+_PEOPLE_WRITTEN = {"en": 0, "fr": 2, "de": 3}  # the French form agrees with "nationalité"
+
+
+def _people(text: str) -> str | None:
+    plain = _normal(text).strip(" .")
+    return next((code for code, words in _PEOPLE.items() if plain in words.split()), None)
 
 
 # ── The stored answers ────────────────────────────────────────────────────────
@@ -152,8 +173,18 @@ class _Persona:
         return self._claim("needs visa sponsorship in the eu", False)
 
     def sponsor_later(self):
-        # No need today says nothing about later: a permit can end.
+        # No need today says nothing about later: a permit can end. A citizen never needs one.
+        if self.citizen() and _everywhere(self.found.get("place"), self.countries) is not None:
+            return False
         return True if self.sponsor() else None
+
+    def nationality(self):
+        value = self.get("nationality")
+        return value if value and _people(value) else None
+
+    def citizen(self):
+        """Of a country of the EU. Another nationality may stand beside one: never a No."""
+        return True if _people(self.get("nationality") or "") in _EU else None
 
     def work_unsponsored(self):
         may, needs = self.work(), self.sponsor()
@@ -282,6 +313,14 @@ _ASKED = [(answers, language, re.compile(pattern)) for answers, language, patter
     ("sponsor", "de", r"(?:benotigen|brauchen) sie (?:ein )?(?:visum|visa)?[- ]?sponsoring"
         + _IN_DE),
 
+    ("nationality", "en", rf"{_WHAT}nationality"),
+    ("nationality", "fr", rf"{_QUEL}nationalite"),
+    ("nationality", "de", rf"{_WAS}(?:nationalitat|staatsangehorigkeit)"),
+    ("citizen", "en", r"are you (?:an? )?(?:eu|european union) citizen|"
+        r"are you a citizen of (?:the )?(?:eu|european union)"),
+    ("citizen", "fr", r"etes-vous (?:un )?(?:citoyen(?:ne|e)?|ressortissante?) "
+        r"(?:de l'(?:ue|union europeenne)|europeen(?:ne|e)?)"),
+
     ("notice", "en", rf"{_WHAT}(?:current )?notice period(?: in (?P<unit>days|weeks|months))?"),
     ("notice", "en", r"how long is your (?:current )?notice period|what notice period do you have"),
     ("notice", "en", r"how many (?P<unit>days|weeks|months)'? (?:of )?notice "
@@ -398,6 +437,16 @@ def _plain(question: str) -> str:
     return re.sub(r"(?<=\S)\W+(?:yes no|oui non|ja nein)$", "", text).strip(" *:?.")
 
 
+def states_nationality(question: str, fact: Fact | None) -> bool:
+    """A plain question for the applicant's nationality, with the answer that was made for it.
+
+    The owner stored that answer; every other private question stays theirs.
+    """
+    return fact is not None and fact.id.startswith("persona_") and any(
+        answers in {"nationality", "citizen"} and pattern.fullmatch(_plain(question))
+        for answers, _, pattern in _ASKED)
+
+
 def answer(question: str, facts: Iterable[Fact], options: Sequence[str] | None = None, *,
            countries: frozenset[str] = frozenset(), around: str = "") -> Fact | None:
     """A fact for this very question, or None: then it is asked like any other.
@@ -426,7 +475,8 @@ def answer(question: str, facts: Iterable[Fact], options: Sequence[str] | None =
         if len(same) != 1:
             return None
         said = same[0]
-    if any(proven(question, said, fact) for fact in facts):
+    if any(proven(question, said, fact) for fact in facts
+           if answers != "nationality" or fact.id.startswith("persona_")):
         return None  # A stored answer, or a fact made on an earlier look, does already.
     digest = hashlib.sha256(f"{_normal(question)}\n{said}".encode()).hexdigest()[:12]
     return Fact("persona_" + digest, question.strip().rstrip(" *:"), said)

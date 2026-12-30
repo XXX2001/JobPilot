@@ -322,3 +322,36 @@ async def test_autopilot_sends_only_what_the_persona_settles(auto, place, sent):
     assert auto.clicks == sent
     if not sent:
         assert f"check these answers: {work}. " in request.reason
+
+
+GREEK = [Fact("answer_1", "Nationality", "Greek")]
+
+
+@pytest.mark.parametrize("question, options, said", [
+    ("What is your nationality?", None, "Greek"),
+    ("Nationalité *", None, "Grecque"),
+    ("Nationalité", ["Française", "Grecque", "Italienne"], "Grecque"),
+    ("Nationality", ["France", "Greece"], "Greece"),
+    ("Nationality", ["EU", "Other"], None),
+    ("Are you an EU citizen?", YES_NO, "Yes"),
+    ("Will you now or in the future require sponsorship to work in France?", YES_NO, "No"),
+    ("Will you now or in the future require sponsorship to work in the UK?", YES_NO, None),
+    ("Nationality of your partner", None, None),
+    ("Are you a citizen of France?", YES_NO, None),
+    ("Second nationality", None, None),
+])
+def test_a_stored_nationality(question, options, said):
+    made = persona.answer(question, GREEK, options)
+    assert (made.value if made else None) == said
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("question, sent", [("Nationality", True), ("Passport number", False)])
+async def test_a_stored_nationality_is_the_one_private_answer_that_is_sent(
+        auto, question, sent):  # noqa: F811
+    made = persona.answer("Nationality", GREEK)
+    steps = [*FILL, ("TYPE_TEXT", question, made.id if sent else "answer_1")]
+    stored = [("Nationality" if sent else question, "Greek")]
+    html = form(NAME, f'<label>{question} <input name="n" required></label>')
+    _, request = await auto.run(html, steps, facts=stored)
+    assert (request.status in {"submitted", "closed"}) is sent, request.reason

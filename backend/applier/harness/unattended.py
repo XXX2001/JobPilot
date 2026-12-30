@@ -1376,13 +1376,16 @@ def _read_lines(texts: list[str], boxes=(), measured: bool = False) -> list[str]
     return read
 
 
-def priced(texts: list[str]) -> list[str]:
-    """The lines that name a price and no pay ("We charge 20 EUR to the card on file")."""
-    # Only the page behind the dialog of a job site that was read live is judged so.
+def priced(texts: list[str], *, measured: bool = True) -> list[str]:
+    """The lines that name a price and no pay ("We charge 20 EUR to the card on file").
+
+    Only what stands behind the dialog of a job site that was read live is judged so.
+    *measured*: the lines are of a frame of that site, not of a frame of another site there.
+    """
     return list(dict.fromkeys(
-        line for line in _read_lines(texts, measured=True)
-        if any(_AMOUNT.search(sentence) and _binds(sentence, True)
-               for sentence in _sentences(line, True))))
+        line for line in _read_lines(texts, measured=measured)
+        if any(_AMOUNT.search(sentence) and _binds(sentence, measured)
+               for sentence in _sentences(line, measured))))
 
 
 def kept_by_the_site(
@@ -2097,6 +2100,11 @@ class PageRead:
     # Behind a modal dialog: the lines that are shown there and are no name of something to
     # press, and the words of the boxes that are ticked there.
     shown_behind: list[str] = field(default_factory=list)
+    # The same of the frames there that are of another site, and the words of the frames of
+    # another site that stand before the dialog: judged as on any page, never by the rules
+    # of the job site that holds them.
+    shown_foreign: list[str] = field(default_factory=list)
+    foreign: list[str] = field(default_factory=list)
     ticked_behind: list[str] = field(default_factory=list)
     # What is chosen there in another way (a radio button, a pressed switch, an entry of a
     # list), each under the question of its group.
@@ -2114,6 +2122,15 @@ class PageRead:
     signature: str = ""
 
     @property
+    def apart(self) -> list[str]:
+        """What the frames of another site say on a page of a job site that was read live.
+
+        These words are judged a second time as on any page: no rule that was written for
+        the job site's own page excuses a line of a frame that the site does not write.
+        """
+        return [*self.foreign, *priced(self.shown_foreign, measured=False)]
+
+    @property
     def beyond(self) -> list[str]:
         """What stands behind a modal dialog and is judged as the words of the form are.
 
@@ -2124,7 +2141,34 @@ class PageRead:
         they are values that nobody was shown (`unlisted`).
         """
         return list(dict.fromkeys([
-            *about_applying(self.behind), *priced(self.shown_behind), *self.chosen_behind]))
+            *about_applying(self.behind), *priced(self.shown_behind),
+            *priced(self.shown_foreign, measured=False), *self.chosen_behind]))
+
+
+def step_lines(read: PageRead, measured: bool) -> tuple[list[str], list[str], list[str]]:
+    """What a step says about sending, kept for the send: the step may be gone by then.
+
+    *measured*: the step stands on the own page of a job site that was read live. Three
+    lists: the lines by the rule of that page; the lines that are judged by the rule of any
+    page at every send (a step on another page, and on a page of the job site what a frame
+    of another site says); and the lines of a step on the job site by the rule of any page,
+    which count when the send is elsewhere. A rule of the job site excuses a line only
+    where the step and the send both stand on that site, in a frame that the site writes.
+    """
+    said = [*read.words, *read.beyond]
+    strict = conditions(said)
+    if not measured:
+        return strict, strict, []
+    return conditions(said, measured=True), conditions(read.apart), strict
+
+
+def lines_apart(always: list[str], elsewhere: list[str], measured: bool) -> list[str]:
+    """The kept lines of the steps that the send judges by the rule of any page.
+
+    *always*, *elsewhere*: the second and third list of `step_lines`, of all the steps.
+    *measured*: the send stands on the own page of a job site that was read live.
+    """
+    return [*always, *([] if measured else elsewhere)]
 
 
 def _closed_roots(node: dict):
@@ -2205,8 +2249,12 @@ async def account_asks_more(page) -> list[str]:
     boxes = [box for frame in page.frames for box in await frame.evaluate(_BOXES)]
     left = [label for label, ticked, required in boxes if notice_only(label)
             or not ticked and not required and _only_offers(label)]
-    said = [s for s in accepted_by_sending([*read.words, *read.beyond], left,
-                                           measured=site_policy.dialog_form(page.url))
+    measured = site_policy.dialog_form(page.url)
+    found = accepted_by_sending([*read.words, *read.beyond], left, measured=measured)
+    # A frame of another site on such a page is judged as on any page.
+    if measured:
+        found += accepted_by_sending(read.apart, left)
+    said = [s for s in dict.fromkeys(found)
             if not notice_only(s) and _says_more(_PROVES_ADDRESS.sub(" ", s))]
     return list(dict.fromkeys([
         *said, *read.unlisted, *unproven_countries(read.countries),
@@ -2346,8 +2394,10 @@ async def _read(page, facts=()) -> PageRead:
     # Frame by frame: an employer's frame on a page of that site is read whole.
     worked = worked_outside(page)
     notice, read = _notice_letters(page.url), []
+    own = {}
     for frame in page.frames:
-        whole = worked or not site_policy.by_dialog(frame)
+        own[frame] = site_policy.by_dialog(frame)
+        whole = worked or not own[frame]
         behind = not worked and await _behind_a_dialog(frame)
         read.append((frame, behind, await frame.evaluate(
             READ_PAGE, {"whole": whole, "behind": behind, "notice": notice})))
@@ -2375,7 +2425,12 @@ async def _read(page, facts=()) -> PageRead:
         # What is ticked is read in every frame: a script may send a box from anywhere.
         ticked=[label for _, _, f in read for label in f["ticked"]],
         shown_behind=(shown := [
-            f["shown"] for _, back, f in read if (back or f["narrowed"]) and f["shown"].strip()]),
+            f["shown"] for frame, back, f in read
+            if own[frame] and (back or f["narrowed"]) and f["shown"].strip()]),
+        shown_foreign=(apart := [
+            f["shown"] for frame, back, f in read
+            if not own[frame] and (back or f["narrowed"]) and f["shown"].strip()]),
+        foreign=[f["words"] for frame, back, f in read if not back and not own[frame]],
         ticked_behind=marked,
         chosen_behind=chosen,
         said=[f["said"] for f in frames if f["said"].strip()],
@@ -2391,7 +2446,7 @@ async def _read(page, facts=()) -> PageRead:
             # A frame behind the dialog: its fields, and what is hidden or chosen in it.
             *([frame.url, f["state"], f["hiddenBehind"], f["chosenBehind"]]
               for frame, back, f in read if back),
-            about_applying(behind), priced(shown), marked,
+            about_applying(behind), priced(shown), priced(apart, measured=False), marked,
         ]).encode()).hexdigest(),
     )
 

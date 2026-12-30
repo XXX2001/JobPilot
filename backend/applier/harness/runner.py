@@ -82,6 +82,7 @@ from .unattended import (
     accepted_by_sending,
     contradicts,
     kept_by_the_site,
+    lines_apart,
     names_outside_lists,
     notice_only,
     only_sends,
@@ -584,10 +585,15 @@ async def _left_to_owner(
     # Behind a modal dialog, what speaks of applying is judged as the form's own words are.
     beyond = read.beyond
     texts = [*result.step_words, *read.words, *beyond]
+    # Judged by the rule of any page: what a step said on another kind of page than the
+    # page of the send, and what a frame of another site says on a page of the job site.
+    other = lines_apart(result.strict_words, result.left_words, measured)
+    steps = list(dict.fromkeys([*result.step_words, *other]))
+    strict = [*other, *(read.apart if measured else [])]
     # A stored file is an entry of a list only where no page showed its name elsewhere.
     outside = {*result.outside_lists, *names_outside_lists(read.words, read.listed)}
     kept = [
-        *kept_by_the_site(result.step_words, files, profile=with_profile,
+        *kept_by_the_site(steps, files, profile=with_profile,
                           listed=settled, outside=outside),
         *kept_by_the_site([*read.words, *beyond], files, profile=with_profile,
                           stored=settled),
@@ -613,7 +619,9 @@ async def _left_to_owner(
         read.words, [(a["question"], a["value"]) for a in result.answers_used], facts, read.rows
     ):
         reasons.append("the page shows another answer: " + "; ".join(other)[:300])
-    accepted = accepted_by_sending(texts, boxes, measured=measured)
+    accepted = list(dict.fromkeys([
+        *accepted_by_sending(texts, boxes, measured=measured),
+        *accepted_by_sending(strict, boxes)]))
     if accepted and not (
         state.accept_terms and all(notice_only(sentence, company) for sentence in accepted)
     ):

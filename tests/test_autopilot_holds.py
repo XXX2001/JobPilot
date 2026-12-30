@@ -30,6 +30,7 @@ from backend.models import (
 )
 from backend.utils.time import naive_utc_now
 from tests.test_autopilot_send import FILL, NAME, auto, events, form  # noqa: F401
+from tests.test_harness_facts import ScriptedModel
 from tests.test_harness_runner import browser, offline, tab  # noqa: F401
 from tests.test_prepare import rows, seed
 from tests.test_site_forms import APPLICANT, SITES, WORK, YEARS, Model, fa
@@ -1305,3 +1306,93 @@ def test_the_queue_answers_for_every_reason_to_wait(test_app, monkeypatch):
         answer = test_app.get("/api/prepare")
         assert answer.status_code == 200 and answer.json()["pause"]["reason"] == reason
         assert f"'{reason}'" in types
+
+
+# ── Proven by an eighth review: pages of two sites ───────────────────────────────────────────
+# Each of these was sent, and the code before modal dialogs were read held it. A rule that was
+# written for the own page of the job site excuses nothing in a frame of another site, in a
+# frame of the site on another site's page, or in a form that changes site on its way.
+
+OTHER = "https://jobs.example.org/apply"
+SHOWS = ("<dialog id='d'><p>Hello</p></dialog>"
+         "<script>document.getElementById('d').showModal()</script>")
+FRAME = '<iframe width="600" height="200" src="https://www.linkedin.com/w"></iframe>'
+FILLED = '<label>First name <input name="first" value="Ada" required></label>'
+
+
+def scripted(*steps):
+    return lambda: ScriptedModel(list(steps))
+
+
+@pytest.mark.parametrize("field, steps, behind, reason", [
+    (NAME, FILL, "<p>Hello</p>", ""),
+    (NAME, FILL, "<label>Shoe size <input required></label>", "Shoe size"),
+    (FILLED, [], "<label>Shoe size <input required></label>", "Shoe size"),
+    (FILLED, [], "<p>You join our talent pool and receive marketing messages.</p>",
+     "talent pool"),
+    (FILLED, [], "<p>Resume: old_2019.pdf</p>", "the site sends a document or profile it holds"),
+    (FILLED, [], "<canvas width=300 height=40></canvas>", "picture"),
+])
+async def test_a_frame_of_the_job_site_on_an_employers_page_is_read_as_that_page(
+    site, field, steps, behind, reason
+):
+    """Its modal dialog hid what stood behind it in the frame: a field, a line, a picture."""
+    site.pages["jobs.example.org"] = form(field, more=FRAME)
+    site.pages["www.linkedin.com"] = behind + SHOWS
+    request, _ = await site.run(OTHER, scripted(*steps), **BOTH)
+    if not reason:
+        assert "Send application" in site.pressed, request.reason
+    else:
+        assert "Send application" not in site.pressed and reason in request.reason
+
+
+@pytest.mark.parametrize("inside, reason", [
+    ("<p>Hello</p>", ""),
+    ("<h3>Included in your application</h3><p>10 alerts</p>", "10 alerts"),
+    ("<p>$90K/yr - $120K/yr</p>", "$90k/yr"),
+])
+async def test_a_frame_of_another_site_on_a_page_of_the_job_site_is_judged_as_any_page(
+    site, inside, reason
+):
+    site.pages["www.linkedin.com"] = linkedin(FOLLOW) + (
+        '<iframe width="300" height="60" src="https://boards.example.org/f"></iframe>')
+    site.pages["boards.example.org"] = inside
+    request, _ = await site.run(LINKEDIN, Exact, **BOTH)
+    if not reason:
+        assert site.pressed[-1] == "Submit application", request.reason
+    else:
+        assert "Submit application" not in site.pressed and reason in request.reason.lower()
+
+
+def first_step(said, to):
+    return ("<p>Step 1 of 3</p><label>First name <input name='first' required></label>" + said
+            + "<button type='button' onclick='go()'>Next</button>"
+            f"<script>function go() {{ location.href = '{to}'; }}</script>")
+
+
+LAST = ("<p>Step 3 of 3</p><form onsubmit=\"event.preventDefault(); document.body.innerHTML="
+        "'<p>Thank you for applying!</p>'\"><label>E-mail <input name='email' required></label>"
+        "<button>Submit application</button></form>")
+#: An applicant system that JobPilot may type in when a job site sends it there.
+SYSTEM = "https://boards.greenhouse.io/g"
+ACROSS = [*FILL, ("CLICK", "Next", "none"), ("TYPE_TEXT", "E-mail", "profile_email")]
+
+
+@pytest.mark.parametrize("said, reason", [
+    ("", ""),
+    ("<h3>Included in your application</h3><p>10 alerts</p>", "10 alerts"),
+    ("<p>$90K/yr - $120K/yr</p>", "$90k/yr"),
+])
+async def test_what_a_step_on_the_job_site_said_is_judged_as_any_page_when_the_send_is_elsewhere(
+    site, said, reason
+):
+    """From the job site to an employer's applicant system: a line of a step that is gone at
+    the send is excused by a rule of the job site only where the step and the send both
+    stand on that site."""
+    site.pages["www.linkedin.com"] = first_step(said, SYSTEM)
+    site.pages["boards.greenhouse.io"] = LAST
+    request, _ = await site.run(LINKEDIN, scripted(*ACROSS), **BOTH)
+    if not reason:
+        assert site.pressed[-1] == "Submit application", request.reason
+    else:
+        assert "Submit application" not in site.pressed and reason in request.reason.lower()

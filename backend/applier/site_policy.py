@@ -101,11 +101,16 @@ def by_dialog(frame) -> bool:
 
     Every place that treats a modal dialog in a special way asks here: the page reader, the
     send check, the titles above a field, the search for an upload button. A frame without
-    an address of its own (``about:srcdoc``) is of the page that holds it.
+    an address of its own (``about:srcdoc``) is of the page that holds it. Every frame
+    above it must be of that job site too: a frame of the site on an employer's page is the
+    employer's to place, and is read as the rest of that page.
     """
-    while frame.parent_frame is not None and frame.url.startswith("about:"):
+    while frame is not None:
+        if not (frame.parent_frame is not None and frame.url.startswith("about:")
+                or dialog_form(frame.url)):
+            return False
         frame = frame.parent_frame
-    return dialog_form(frame.url)
+    return True
 
 
 def unwrap_linkedin_redirect(href: str) -> str | None:

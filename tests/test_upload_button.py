@@ -251,3 +251,25 @@ async def test_an_upload_button_behind_a_modal_dialog_is_not_looked_for(
     result = await run(page, [], documents={"cv": cv})
     assert await page.evaluate("reveals") == 0
     assert await page.evaluate("choosers") == 0 and result.uploads == []
+
+
+@pytest.mark.parametrize("measured", [False, True])
+async def test_an_entry_whose_name_nobody_is_shown_proves_no_upload_on_another_site(
+    page, cv, monkeypatch, measured  # noqa: F811
+):
+    """Proven by an eighth review: an entry named by a label that is not shown counted as
+    the file that JobPilot attached, on every site. Only the form of a job site that was read
+    live is read by the entries of its list; elsewhere the page must show the name."""
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: measured)
+    unseen = ('<div><label style="display:none" for="NAME">NAME</label>'
+              '<input type="radio" name="stored" id="NAME" checked></div>')
+    shown = repr(card("NAME", True, 9))
+    assert shown in step(letter=False)
+    await page.set_content(step(letter=False).replace(shown, repr(unseen)))
+    result = await run(page, [], documents={"cv": cv})
+    assert result.uploads == ["cv"]
+    if measured:
+        assert result.site_filled == [] and cv.name in result.stored_files
+    else:  # a value that the site filled, for the owner
+        assert not result.stored_files
+        assert any(cv.name in value for value in result.site_filled)

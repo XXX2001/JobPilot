@@ -105,7 +105,6 @@ from .snapshot import ADVANCE_PATTERN, SUBMIT_PATTERN, fresh, match_option, obse
 from .trace import StepTrace
 from .unattended import (
     account_asks_more,
-    conditions,
     hides_more,
     kept_words,
     names_outside_lists,
@@ -114,6 +113,7 @@ from .unattended import (
     read_step,
     required_terms,
     same_value,
+    step_lines,
     ticked_offer,
     titles_above,
 )
@@ -537,6 +537,11 @@ class HarnessResult:
     kept_by_site: list[str] = field(default_factory=list)  # the site's notice, accepted
     outside_lists: list[str] = field(default_factory=list)
     step_words: list[str] = field(default_factory=list)  # what the pages say about sending
+    # The same by the rule of any page: of the steps on a page that is not of a job site
+    # read live and of the frames of another site (`strict_words`, judged so at any send),
+    # and of the steps on such a site (`left_words`, judged so when the send is elsewhere).
+    strict_words: list[str] = field(default_factory=list)
+    left_words: list[str] = field(default_factory=list)
     unlisted: list[str] = field(default_factory=list)  # values that the page reader does not list
     # What a step said beside the notice of its job site.
     beside_notice: list[str] = field(default_factory=list)
@@ -1615,9 +1620,11 @@ class _Run:
         except PlaywrightError:
             return  # It is loading another page; the next look reads it.
         # Also what stands behind a modal dialog and is judged: the next step may not show it.
-        for line in conditions([*read.words, *read.beyond],
-                               measured=site_policy.dialog_form(self.page.url)):
-            _append_once(self.result.step_words, line)
+        kept, always, elsewhere = step_lines(read, site_policy.dialog_form(self.page.url))
+        for lines, found in ((self.result.step_words, kept), (self.result.strict_words, always),
+                             (self.result.left_words, elsewhere)):
+            for line in found:
+                _append_once(lines, line)
         # A file name that a step shows outside a list of stored files is no entry of one.
         for name in names_outside_lists(read.words, read.listed):
             _append_once(self.result.outside_lists, name)
@@ -2688,7 +2695,10 @@ class _Run:
             shown = False
             for _ in range(int(_UPLOAD_SHOWN_S / 0.25)):
                 files = await self.page.main_frame.evaluate(_STORED_FILES)
-                if listed or files:
+                # By the entries of a list only on the form of a job site that was read
+                # live. Elsewhere the page must show the name once more, as before: an
+                # entry may bear a name that nobody is shown.
+                if (listed or files) and site_policy.by_dialog(self.page.main_frame):
                     shown = _entries(files, name) == _entries(listed, name) + 1
                 else:
                     shown = await self.page.main_frame.evaluate(_NAMED_HERE, name) > before

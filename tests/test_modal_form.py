@@ -4,6 +4,8 @@ that was ready was held over the words of the site's page behind it)."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from backend.applier import site_policy
@@ -1052,3 +1054,80 @@ async def test_a_frame_without_an_address_is_of_the_page_that_holds_it(page, mon
     await page.route("**/*", serve)
     await page.goto("https://www.example.com/x")
     assert site_policy.by_dialog(page.frames[1])
+
+
+# ── Proven by an eighth review: pages of two sites ───────────────────────────────────────────
+
+def framed(*addresses):
+    """A frame whose address is the last one, in frames of the addresses before it."""
+    frame = None
+    for address in addresses:
+        frame = SimpleNamespace(url=address, parent_frame=frame)
+    return frame
+
+
+@pytest.mark.parametrize("addresses, own", [
+    (["https://www.linkedin.com/jobs/view/1"], True),
+    (["https://www.linkedin.com/jobs/view/1", "https://www.linkedin.com/preload/"], True),
+    (["https://www.linkedin.com/jobs/view/1", "about:srcdoc"], True),
+    (["https://www.linkedin.com/jobs/view/1", "about:blank", "https://www.linkedin.com/w"], True),
+    # A frame of the job site on an employer's page is the employer's to place.
+    (["https://jobs.example.org/apply", "https://www.linkedin.com/w"], False),
+    (["https://jobs.example.org/apply", "about:srcdoc", "https://www.linkedin.com/w"], False),
+    (["https://www.linkedin.com/jobs/view/1", "https://jobs.example.org/f",
+      "https://www.linkedin.com/w"], False),
+    # A frame of another site on a page of the job site, and a frame with no address.
+    (["https://www.linkedin.com/jobs/view/1", "https://jobs.example.org/f"], False),
+    (["https://www.linkedin.com/jobs/view/1", "https://jobs.example.org/f", "about:srcdoc"],
+     False),
+    (["https://www.linkedin.com/jobs/view/1", ""], False),
+    (["about:blank"], False),
+])
+def test_a_frame_is_read_by_its_dialog_only_with_every_frame_above_it_of_the_job_site(
+    monkeypatch, addresses, own
+):
+    monkeypatch.setattr(site_policy, "dialog_form", DIALOG_FORM)
+    assert site_policy.by_dialog(framed(*addresses)) is own
+
+
+COUNTED = "Included in your application\n10 alerts"
+RANGE = "$90K/yr - $120K/yr"
+
+
+def test_a_line_of_a_step_is_excused_only_where_step_and_send_are_of_the_job_site():
+    on_the_site = u.PageRead(words=[COUNTED, RANGE])
+    kept, always, elsewhere = u.step_lines(on_the_site, True)
+    assert (kept, always) == ([], []) and len(elsewhere) == 2
+    assert not u.accepted_by_sending(u.lines_apart(always, elsewhere, True))
+    assert len(u.accepted_by_sending(u.lines_apart(always, elsewhere, False))) == 2
+    # A step on any other page: judged so at every send, on the job site as well.
+    kept, always, elsewhere = u.step_lines(on_the_site, False)
+    assert kept == always and len(always) == 2 and elsewhere == []
+    assert len(u.accepted_by_sending(u.lines_apart(always, elsewhere, True))) == 2
+    # A frame of another site on a page of the job site: its words, at every send.
+    framed_in = u.PageRead(words=["Apply to Example", COUNTED], foreign=[COUNTED])
+    kept, always, elsewhere = u.step_lines(framed_in, True)
+    assert kept == [] and len(always) == 1 and "10 alerts" in always[0]
+    assert u.accepted_by_sending(u.lines_apart(always, elsewhere, True))
+
+
+def test_what_a_frame_of_another_site_shows_behind_the_dialog_is_priced_as_on_any_page():
+    read = u.PageRead(shown_behind=[RANGE], shown_foreign=[RANGE, "Costs 20.50 EUR per month."])
+    assert read.apart == [RANGE, "Costs 20.50 EUR per month."]
+    assert RANGE not in u.priced(read.shown_behind)
+
+
+async def test_a_frame_of_another_site_on_a_sign_up_page_of_the_job_site_is_judged_as_any_page(
+    page, monkeypatch  # noqa: F811
+):
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: "example.org" not in url)
+    await page.route("https://frames.example.org/f", lambda route: route.fulfill(
+        content_type="text/html", body="<p>Welcome</p><p>Job board</p><p>10 alerts</p>"))
+    await page.set_content(
+        "<form><label>E-mail <input type='email'></label><label>Password <input "
+        "type='password'></label><button>Create account</button></form>"
+        '<iframe width="300" height="80" src="https://frames.example.org/f"></iframe>')
+    await page.frame_locator("iframe").locator("text=10 alerts").wait_for()
+    assert "10 alerts" in " ".join(await u.account_asks_more(page))
+    await page.unroute("https://frames.example.org/f")
+

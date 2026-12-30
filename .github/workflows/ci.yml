@@ -2,7 +2,7 @@ name: CI
 
 # The quality gates, once per change: on the pull request, and on main after a merge.
 # A new push to a pull request cancels the run of the push before it.
-# The full backend suite runs in shards, each with one pytest worker per physical core.
+# The full backend suite runs in shards, one runner each.
 # For a quick check before a push, see tools/check.sh.
 #
 # NOTE: We deliberately do NOT build the Docker image here — it is too heavy
@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [a, b, c, d, e, f, g, h]  # one more letter is one more shard
+        part: [a, b, c, d, e, f, g, h, i, j]  # one more letter is one more shard
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -59,15 +59,12 @@ jobs:
       - name: Install test browser
         run: uv run playwright install --with-deps --only-shell chromium
 
+      # One test at a time: many tests race against a limit of a fraction of a second, and
+      # two pytest workers on one runner made some of them fail. More speed: more shards.
       - name: Run this shard
         env:
           JOBPILOT_TEST_SHARD: ${{ strategy.job-index }}/${{ strategy.job-total }}
-        run: uv run pytest -q -n auto -m "not serial" --durations=15
-
-      # Tests that depend on short delays in a page: all of them, one at a time, in one shard.
-      - name: Run the serial tests
-        if: ${{ !cancelled() && strategy.job-index == 0 }}
-        run: uv run pytest -q -m serial
+        run: uv run pytest -q --durations=15
 
   types:
     name: Backend types (pyright)

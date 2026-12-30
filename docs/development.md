@@ -65,7 +65,7 @@ cd frontend && npm run dev
 ```bash
 tools/check.sh                     # before a push: what the change touches, a few minutes
 uv run pytest tests/test_smoke.py  # a single file
-uv run pytest -n auto -m "not serial" && uv run pytest -m serial  # full suite (CI runs it)
+uv run pytest                      # full suite, close to an hour: leave it to CI
 ```
 
 Pytest config lives in `pyproject.toml` (`[tool.pytest.ini_options]`):
@@ -87,7 +87,7 @@ Shared fixtures: `test_app` (a Starlette `TestClient` over `backend.main:app`) a
 
 ### Integration / smoke tests
 
-Two custom markers are registered. **`serial`** is for tests that depend on short delays in a page: they run without other tests beside them. **`integration`** is for "real-network integration tests; auto-skip when the endpoint is unreachable."
+Two custom markers are registered. **`serial`** is for tests that depend on short delays in a page: `tools/check.sh` runs them alone, after the others. **`integration`** is for "real-network integration tests; auto-skip when the endpoint is unreachable."
 
 - `tests/integration/test_full_pipeline.py` exercises the end-to-end pipeline.
 - `tests/test_local_provider_smoke.py` is marked `integration` **and** `skipif` on a reachability probe (`_endpoint_reachable`, `tests/test_local_provider_smoke.py:35`): it hits a local OpenAI-compatible LLM endpoint and skips cleanly when nothing is listening, so the default suite stays green offline.
@@ -109,7 +109,7 @@ uv run pytest --cov
 
 CI (`.github/workflows/ci.yml`) runs once per change, on the pull request and on `main` after a merge, and cancels a superseded run. Its jobs:
 
-- **Backend tests**: the full suite in shards. `JOBPILOT_TEST_SHARD=i/n` keeps the tests whose id falls in part `i` of `n`, so each test is in exactly one shard. Tests marked `serial` run alone, in the first shard. The job builds the frontend, because `tests/test_queue_hotkeys.py` drives the built pages; without `frontend/build` that file is skipped locally.
+- **Backend tests**: the full suite in shards. `JOBPILOT_TEST_SHARD=i/n` keeps the tests whose id falls in part `i` of `n`, so each test is in exactly one shard. A runner runs one test at a time, because many tests race against short limits. The job builds the frontend, because `tests/test_queue_hotkeys.py` drives the built pages; without `frontend/build` that file is skipped locally.
 - **Backend types**: `tools/pyright_gate.sh`.
 - **Frontend**: `npm run check -- --fail-on-warnings` and `npm run test`.
 

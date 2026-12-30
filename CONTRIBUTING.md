@@ -42,14 +42,14 @@ CI (`.github/workflows/ci.yml`) runs once per change: on the pull request, and o
 
 | Gate | Command | Requirement |
 | --- | --- | --- |
-| Backend tests | `uv run pytest -n auto -m "not serial"`, then `uv run pytest -m serial` | Green; CI splits the first command in shards |
+| Backend tests | `uv run pytest` | Green; CI splits it in shards |
 | Backend types | `bash tools/pyright_gate.sh` | At or below the baseline ceiling (see below) |
 | Frontend types/lint | `cd frontend && npm run check -- --fail-on-warnings` | **0 errors / 0 warnings** |
 | Frontend tests | `cd frontend && npm run test` | Green (vitest) |
 
 `tools/check.sh` does not check the frontend: when you change it, run the last two commands.
 
-Mark a test `@pytest.mark.serial` only when it depends on a delay of a fraction of a second in a page and fails beside other tests. It then runs alone, in CI and in `tools/check.sh`.
+Mark a test `@pytest.mark.serial` only when it depends on a delay of a fraction of a second in a page and fails beside other tests. `tools/check.sh` then runs it alone, after the others. CI runs one test at a time on each runner.
 
 ### Baselines to respect
 

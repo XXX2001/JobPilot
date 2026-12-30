@@ -914,15 +914,18 @@ class ModelChain:
                 # from the page gets them so: Claude then reads them in place of the system
                 # prompt of its coding assistant, which is four times as long.
                 system, _, rest = prompt.partition("\n\nGoal: ")
+                # Another model takes over from a slow one. The last has nobody behind it: a
+                # shared server that answers late is better than a form that is given up.
+                timeout = 120 if self._index == len(self._models) - 1 else 45
                 apart = getattr(model, "takes_system", False) and system == _INSTRUCTIONS and rest
                 with usage.purpose("form step"):
                     if apart:
                         answer = await model.complete_json(
-                            "Goal: " + rest, schema, image=image, timeout=45, system=system
+                            "Goal: " + rest, schema, image=image, timeout=timeout, system=system
                         )
                     else:
                         answer = await model.complete_json(
-                            prompt, schema, image=image, timeout=45
+                            prompt, schema, image=image, timeout=timeout
                         )
             except (LLMCallFailed, LLMRateLimitError, TimeoutError, OSError) as exc:
                 reason = str(exc) or (

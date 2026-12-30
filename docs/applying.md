@@ -183,7 +183,7 @@ The address and model name are stored in the database. An optional key comes onl
 The model gets a numbered list of the controls, a screenshot with the same numbers, and your facts. It answers with a page kind, one operation, one control number and one fact identifier. It never returns coordinates, and code types the fact's value. Only a written answer is free text, and it is always marked as new.
 
 - A choice needs a fact about that very question. Without one the question is collected for you.
-- The second model takes over, on the same page, after a connection error, a timeout (45 s), two invalid answers or two steps without effect.
+- The second model takes over, on the same page, after a connection error, a timeout (45 s; 120 s for the last model, which nobody follows), two invalid answers or two steps without effect.
 - No screenshot is taken on account, code, sign-in or mail pages.
 - Personal data is typed only on the host of your apply link, a host reached from it by the posting's apply button, or a known application system.
 - A phone field beside a dialling code that the page shows, such as "+33", gets your number as it is dialled in that country, without the code. When the page shows another country, JobPilot first chooses the country of your number in the page's own list. When it cannot, the field is left to you, and the message names the code on the page and your stored number. Beside such a code, a number stored without its country is not typed at all: store your phone number with its country code ("+33 ..."). In any phone field, the digits of the whole number without their "+" do not count as your number.

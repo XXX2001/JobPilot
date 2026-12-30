@@ -550,3 +550,17 @@ def test_the_country_is_proven_by_the_stored_number_only(name, value, label, sho
     fact = Fact("phone", "Phone", stored)
     assert u.country_of_phone(name, value, label, shown, [fact]) is proven
     assert not u.country_of_phone(name, value, label, shown, [])
+
+
+@pytest.mark.parametrize("name, left", [
+    ("Country", True), ("Pays*", True), ("Land", True), ("Country code", True), ("Code", True),
+    ("Phone country code*", False), ("phoneCountry", False), ("Indicatif du pays", False),
+    ("Landesvorwahl", False),
+])
+def test_a_country_list_is_proven_by_the_number_only_when_it_is_the_list_of_the_phone(name, left):
+    """"Country" may ask where the applicant lives, and the number does not say that."""
+    from types import SimpleNamespace
+
+    result = SimpleNamespace(answers_used=[], site_filled=[f"{name}: FR"], above={})
+    facts = [Fact("profile_phone", "Phone", "+33 1 99 00 12 34")]
+    assert u.unproven(result, facts) == ([name] if left else [])

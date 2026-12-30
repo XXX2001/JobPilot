@@ -31,7 +31,7 @@ Details and reasons are in the decision records of [2026-12-29](decisions-2026-1
 
 - As of 2026-12-30, a LinkedIn form with extra questions has not been sent.
 - On one large job system, the country of the phone code is a search box with a long list. The site had preselected another country than that of the stored number. The form model typed a city and a country, which did not filter the list, and it then scrolled until the run was stopped by hand. Why the scrolling did not end in a choice is not established. A fix is in progress on another branch.
-- A required title (Mr/Ms) has no stored answer and is not inferred.
+- A title (Mr/Ms) is answered only from a stored answer, and is never inferred. No form has been filled live with a stored title yet.
 - Confirmation e-mails of sent applications are unchecked.
 - Mailbox tracking has not been checked live ([mailbox open points](work/mailbox-tracking-open-points.md)).
 - A few tests race a page timer of about 0.5 s and can fail on a loaded machine.

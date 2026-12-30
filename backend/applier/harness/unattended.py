@@ -2335,6 +2335,11 @@ _PHONE_LIST = frozenset(
     land landesvorwahl landervorwahl vorwahl telefon telefonnummer mobilnummer handynummer der
     """.split()
 )
+# One of these says that the list belongs to a phone. "Country" and "Country code" may ask where
+# the applicant lives.
+_OF_A_PHONE = re.compile(
+    r"\b(?:phone|telephon\w*|mobile|dial\w*|calling|indicatif|telefon\w*|\w*vorwahl|"
+    r"mobilnummer|handynummer)\b")
 _PHONE = r"\+?[\d\s()./-]+"
 
 
@@ -2944,8 +2949,10 @@ def unproven(result, facts, own: str = "", *, name: str = "", why: list | None =
         # "Label: value", as the page came. A country chosen by the site is an answer too.
         titles = _without_name_card(getattr(result, "above", {}).get(said), name)
         asked, _, value = said.rpartition(": ")
-        # The country list beside a phone number: the stored number itself says its country.
-        if country_of_phone(asked, value, value, phone, facts) and not another_subject(
+        # The country list of a phone number: the stored number itself says its country. No
+        # field was looked at here, so the name of the list has to say that it is one.
+        if _OF_A_PHONE.search(_normal(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", asked))) and (
+                country_of_phone(asked, value, value, phone, facts)) and not another_subject(
                 titles, asked, "phone country code", own):
             continue
         if private(said.rsplit(": ", 1)[0]) or not any(

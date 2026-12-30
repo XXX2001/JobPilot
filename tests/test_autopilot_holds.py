@@ -1466,3 +1466,125 @@ async def test_a_form_that_leaves_the_dialog_of_the_job_site_for_another_site_is
     site.pages["boards.greenhouse.io"] = LAST
     request, _ = await site.run(LINKEDIN, Exact, **BOTH)
     assert "Submit application" not in site.pressed, request.reason
+
+
+# ── Proven by a tenth review: the look itself notes the dialog ────────────────────────────────
+# The page reader, the titles above a field and the send check each decide by themselves what
+# a dialog narrows. So an open dialog on a page of the job site is noted at every look, by
+# one test of its own, whether the page shows a form then or not.
+
+OPENS = "<script>document.getElementById('d').showModal()</script>"
+IN_A_SHADOW_TREE = (
+    "<div id='h'></div><script>const r = document.getElementById('h').attachShadow("
+    "{mode: 'open'}); r.innerHTML = '<dialog><p>Hi</p></dialog>'; "
+    "r.querySelector('dialog').showModal()</script>")
+
+
+def leaves(to, button):
+    return (f"<button type='button' onclick='go()'>{button}</button>"
+            f"<script>function go() {{ location.href = '{to}'; }}</script>")
+
+
+FIRST_PAGE = ("<p>Step 1 of 4</p><label>First name <input name='first' required></label>"
+              + leaves("https://www.linkedin.com/two", "Next"))
+SECOND = ("<dialog id='d'><p>Step 2 of 4</p><label>Full name <input name='full' required>"
+          "</label>" + leaves(SYSTEM, "Continue") + "</dialog>" + OPENS)
+
+
+@pytest.mark.parametrize("second, steps", [
+    # JobPilot worked outside a dialog before: the send check then reads the page whole.
+    ("<h2>Emergency contact</h2>" + SECOND, THERE_AND_BACK),
+    (SECOND, THERE_AND_BACK),
+    # Two dialogs, one of them in a shadow tree.
+    ("<h2>Emergency contact</h2>" + IN_A_SHADOW_TREE + SECOND, THERE_AND_BACK),
+])
+async def test_a_step_in_a_dialog_of_the_job_site_is_noted_however_the_page_is_read(
+    site, second, steps
+):
+    site.pages["www.linkedin.com", "/jobs/view/1"] = FIRST_PAGE
+    site.pages["www.linkedin.com", "/two"] = second
+    site.pages["boards.greenhouse.io"] = LAST
+    request, _ = await site.run(LINKEDIN, scripted(*steps), **BOTH)
+    assert "Submit application" not in site.pressed and TWO_SITES in request.reason
+
+
+@pytest.mark.parametrize("behind", [
+    "<h2>Emergency contact</h2>", "<label>Shoe size <input required></label>", "",
+])
+async def test_a_dialog_beside_a_frame_of_another_site_goes_to_the_owner(site, behind):
+    """The send in a dialog of the job site, a frame of another site shown beside it."""
+    site.pages["www.linkedin.com", "/jobs/view/1"] = FIRST_PAGE
+    site.pages["www.linkedin.com", "/two"] = (
+        behind + '<iframe width="300" height="60" src="https://boards.example.org/f"></iframe>'
+        "<dialog id='d'>" + LAST + "</dialog>" + OPENS)
+    site.pages["boards.example.org"] = "<p>Hello</p>"
+    request, _ = await site.run(
+        LINKEDIN, scripted(*FILL, ("CLICK", "Next", "none"),
+                           ("TYPE_TEXT", "E-mail", "profile_email")), **BOTH)
+    assert "Submit application" not in site.pressed and TWO_SITES in request.reason
+
+
+class Posting(ScriptedModel):
+    """A model that reads the page of the job site as a job posting, not as a form."""
+
+    async def complete_json(self, text, schema, image=None, timeout=45):
+        answer = await super().complete_json(text, schema, image, timeout)
+        if "linkedin.com" in self.pages[-1]["url"]:
+            answer["page_kind"] = "job_description"
+        return answer
+
+
+@pytest.mark.parametrize("page, sent", [
+    ("<label>City <input></label><p>We add you to our talent community.</p><dialog id='d'>"
+     f"<p>You leave the site.</p><a href='{SYSTEM}'>Visit the page of Example</a></dialog>"
+     + OPENS, False),
+    ("<label><input type=checkbox checked> Share my CV with partners</label><dialog id='d'>"
+     f"<p>You leave the site.</p><a href='{SYSTEM}'>Visit the page of Example</a></dialog>"
+     + OPENS, False),
+    # Known: a dialog with nothing of weight behind it holds such a form as well.
+    (f"<p>Engineer</p><dialog id='d'><p>You leave the site.</p><a href='{SYSTEM}'>"
+     "Visit the page of Example</a></dialog>" + OPENS, False),
+    (f"<p>Engineer</p><p>You leave the site.</p><a href='{SYSTEM}'>Visit the page of Example"
+     "</a>", True),
+])
+async def test_a_dialog_of_the_job_site_that_shows_no_form_is_noted_too(site, page, sent):
+    """Behind it the page reader hides the fields, so that the step is not read at all."""
+    site.pages["www.linkedin.com"] = page
+    site.pages["boards.greenhouse.io"] = LAST
+    request, _ = await site.run(
+        LINKEDIN, lambda: Posting([("CLICK", "Visit the page of Example", "none"),
+                                   ("TYPE_TEXT", "E-mail", "profile_email")]), **BOTH)
+    if sent:
+        assert site.pressed[-1] == "Submit application", request.reason
+    else:
+        assert "Submit application" not in site.pressed and TWO_SITES in request.reason
+
+
+@pytest.mark.parametrize("hidden, late, pressed", [
+    ("visibility:hidden", "visibility:visible", False),
+    ("display:none", "display:block", False),
+    ("display:none", "", True),  # it stays without a box: the form is of one site
+])
+async def test_a_frame_of_another_site_that_gets_its_box_after_the_check_stops_the_click(
+    site, auto, monkeypatch, hidden, late, pressed  # noqa: F811
+):
+    original = autopilot.before_click
+
+    async def meanwhile(*args, **kwargs):
+        said = await original(*args, **kwargs)
+        await auto.tab.page.evaluate(
+            "s => { document.getElementById('z').style.cssText += ';' + s }", late)
+        return said
+
+    monkeypatch.setattr(autopilot, "before_click", meanwhile)
+    site.pages["www.linkedin.com"] = modal(QUIET, ("</header>", (
+        f'</header><iframe id="z" style="{hidden}" width="300" height="60" '
+        'src="https://boards.example.org/f"></iframe>')))
+    site.pages["boards.example.org"] = "<p>Hello</p>"
+    request, _ = await site.run(LINKEDIN, Exact, **BOTH)
+    if pressed:
+        assert "Submit application" in site.pressed, request.reason
+    else:
+        assert "Submit application" not in site.pressed
+        assert "changed after the last check" in request.reason
+

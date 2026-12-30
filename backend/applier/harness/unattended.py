@@ -2393,13 +2393,35 @@ async def _behind_a_dialog(frame) -> bool:
     return False
 
 
-# Whether an iframe has a box that anybody can see. The frames of other sites on the live
-# form of a job site (trackers, an invisible reCAPTCHA) have none.
+# Whether an iframe has a box on the page. The frames of other sites on the live form of a
+# job site (trackers, an invisible reCAPTCHA) have none: no size, `display:none` or
+# `visibility:hidden`. A frame that is only transparent has one.
 _FRAME_SHOWN = """e => {
     const box = e.getBoundingClientRect();
-    return box.width > 0 && box.height > 0 && e.checkVisibility(
-        {checkOpacity: true, checkVisibilityCSS: true});
+    return box.width > 0 && box.height > 0 && e.checkVisibility({checkVisibilityCSS: true});
 }"""
+
+# Whether a modal dialog stands open in this document, in a shadow tree as well. Each rule
+# that reads a page by its dialog (the page reader, the titles above a field, the search for
+# an upload button, the send check) needs one: where none is open, none of them had an effect.
+_DIALOG_OPEN = """() => {
+    const open = root => [...root.querySelectorAll('*')].some(
+        e => e.matches('dialog:modal') || e.shadowRoot && open(e.shadowRoot));
+    return open(document);
+}"""
+
+
+async def dialog_open(page) -> bool:
+    """Whether a modal dialog stands open in a frame that is read by its dialog."""
+    for frame in page.frames:
+        if not site_policy.by_dialog(frame):
+            continue
+        try:
+            if await frame.evaluate(_DIALOG_OPEN):
+                return True
+        except PlaywrightError:
+            continue  # The frame is gone: no rule read it either.
+    return False
 
 
 async def _shown_frame(frame) -> bool:
@@ -2432,6 +2454,7 @@ async def _read(page, facts=()) -> PageRead:
         read.append((frame, behind, await frame.evaluate(
             READ_PAGE, {"whole": whole, "behind": behind, "notice": notice})))
     frames = [f for _, behind, f in read if not behind]
+    mixed = any([await _shown_frame(frame) for frame in page.frames if not own[frame]])
     marked = [label for _, _, f in read for label in f["tickedBehind"]]
     chosen = [label for _, _, f in read for label in f["chosenBehind"] if label]
     return PageRead(
@@ -2461,8 +2484,8 @@ async def _read(page, facts=()) -> PageRead:
             f["shown"] for frame, back, f in read
             if not own[frame] and (back or f["narrowed"]) and f["shown"].strip()]),
         foreign=[f["words"] for frame, back, f in read if not back and not own[frame]],
-        mixed=any([await _shown_frame(frame) for frame in page.frames if not own[frame]]),
-        narrowed=any(back or f["narrowed"] for _, back, f in read),
+        mixed=mixed,
+        narrowed=any(back or f["narrowed"] for _, back, f in read) or await dialog_open(page),
         ticked_behind=marked,
         chosen_behind=chosen,
         said=[f["said"] for f in frames if f["said"].strip()],
@@ -2479,6 +2502,7 @@ async def _read(page, facts=()) -> PageRead:
             *([frame.url, f["state"], f["hiddenBehind"], f["chosenBehind"]]
               for frame, back, f in read if back),
             about_applying(behind), priced(shown), priced(apart, measured=False), marked,
+            mixed,  # A frame of another site that gets its box after the check is a change.
         ]).encode()).hexdigest(),
     )
 
@@ -2844,5 +2868,5 @@ __all__ = ["PageRead", "accepted_by_sending", "account_asks_more", "conditions",
            "contradicts",
            "hides_more", "kept_by_the_site", "kept_words", "linked_names",
            "notice_only", "only_sends", "optional_offer", "page_texts", "private", "proven",
-           "read_page", "read_step", "required_terms", "titles_above", "unproven",
+           "dialog_open", "read_page", "read_step", "required_terms", "titles_above", "unproven",
            "unproven_countries", "written"]

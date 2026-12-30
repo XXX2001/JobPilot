@@ -105,6 +105,7 @@ from .snapshot import ADVANCE_PATTERN, SUBMIT_PATTERN, fresh, match_option, obse
 from .trace import StepTrace
 from .unattended import (
     account_asks_more,
+    dialog_open,
     hides_more,
     kept_words,
     names_outside_lists,
@@ -543,9 +544,10 @@ class HarnessResult:
     strict_words: list[str] = field(default_factory=list)
     left_words: list[str] = field(default_factory=list)
     # A step stood on a page that is not of a job site read live alone (`other_site`); a rule
-    # of such a site had its effect on a step (`site_rules`): a dialog narrowed what was
-    # read, a list of stored files was settled, an upload was proven by its list. A form
-    # with both is of two sites, and no rule of one site can vouch for it.
+    # of such a site could have its effect (`site_rules`): a modal dialog stood open on its
+    # page at a look, whether the page showed a form then or not; a list of stored files was
+    # settled; an upload was proven by its list. A form with both is of two sites, and no
+    # rule of one site can vouch for it.
     other_site: bool = False
     site_rules: bool = False
     unlisted: list[str] = field(default_factory=list)  # values that the page reader does not list
@@ -1489,10 +1491,22 @@ class _Run:
             self.result.waiting_for = "permission"
             raise HarnessBlocked(f"Owner permission is needed before entering data on {host}.")
 
+    async def note_dialog(self):
+        """Note that a modal dialog stands open on a page that is read by its dialog."""
+        if not self.result.site_rules and await dialog_open(self.page):
+            self.result.site_rules = True
+
+    async def titles(self, frame, node: int):
+        """The titles above a field; with a dialog open they are those of the dialog alone."""
+        found = await titles_above(frame, node)
+        await self.note_dialog()
+        return found
+
     async def observation(self):
         snap = await observe(self.page, values=[f.value for f in self.facts]) if self.chain else (
             await observe(self.page)
         )
+        await self.note_dialog()
         # Neither the challenge nor its text box is a fact question.
         for index, frame in enumerate(snap['_frame_refs']):
             if snap['frames'][index] is None:
@@ -1606,7 +1620,7 @@ class _Run:
         self.site_values[identity] = text, counts
         if self.unattended and text not in self.result.above:
             try:
-                self.result.above[text] = await titles_above(identity[0], identity[2])
+                self.result.above[text] = await self.titles(identity[0], identity[2])
             except PlaywrightError as exc:
                 raise StalePage('The page moved while it was read') from exc
 
@@ -1621,6 +1635,9 @@ class _Run:
 
     async def read_conditions(self):
         """Note what this step says about sending: at the end the step is gone."""
+        # Where the step stands is noted before it is read: a read that fails says nothing.
+        if not site_policy.dialog_form(self.page.url):
+            self.result.other_site = True
         try:
             read = await read_step(self.page, self.facts)
         except PlaywrightError:
@@ -2064,7 +2081,7 @@ class _Run:
             try:
                 # An option can be drawn anywhere: its list stands under the title.
                 node = key[2] if isinstance(key[2], int) else action["node"]
-                entry["above"] = await titles_above(snap["_frame_refs"][action["frame"]], node)
+                entry["above"] = await self.titles(snap["_frame_refs"][action["frame"]], node)
             except PlaywrightError:
                 # The choice opened another page: what stood above it is not known.
                 entry["above"] = {"inside": ["unknown"]}
@@ -2584,7 +2601,7 @@ class _Run:
             entry["model"] = self.text_model
         if self.unattended:
             try:
-                entry["above"] = await titles_above(
+                entry["above"] = await self.titles(
                     snap["_frame_refs"][upload["frame"]], upload["node"])
             except PlaywrightError:
                 entry["above"] = {"inside": ["unknown"]}
@@ -2665,6 +2682,7 @@ class _Run:
                         if await frame.evaluate(
                                 _REVEAL_UPLOAD, [*wanted, site_policy.by_dialog(frame)]):
                             self.revealed_uploads.append(kind)
+                            await self.note_dialog()
                             return True
                     except PlaywrightError:
                         continue

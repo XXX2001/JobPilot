@@ -1142,8 +1142,11 @@ async def test_a_frame_of_another_site_on_a_sign_up_page_of_the_job_site_is_judg
      "</iframe>", False),
     # A box of a few pixels is a box: what it shows cannot be told from here.
     ('<iframe width="1" height="1" src="https://frames.example.org/f"></iframe>', True),
+    ('<iframe style="visibility:hidden" width="100" height="100" '
+     'src="https://frames.example.org/f"></iframe>', False),
+    # A frame that is only transparent has its box: what it does there cannot be told.
     ('<div style="opacity:0"><iframe width="300" height="80" '
-     'src="https://frames.example.org/f"></iframe></div>', False),
+     'src="https://frames.example.org/f"></iframe></div>', True),
     ("", False),
 ])
 async def test_a_frame_of_another_site_that_is_shown_makes_a_page_of_two_sites(
@@ -1165,3 +1168,47 @@ async def test_a_modal_dialog_of_the_job_site_narrows_what_is_read(page):  # noq
     await page.set_content(with_dialog(behind=BEHIND))
     assert (await u.read_page(page)).narrowed is True
 
+
+
+# Proven by a tenth review: the readers of a page did not agree on what a dialog narrows.
+OPENED = "<script>document.querySelector('dialog').showModal()</script>"
+IN_SHADOW = ("<div id='h'></div><script>const r = document.getElementById('h').attachShadow("
+             "{mode: 'open'}); r.innerHTML = '<dialog><p>Hi</p></dialog>'; "
+             "r.querySelector('dialog').showModal()</script>")
+
+
+@pytest.mark.parametrize("html, by_dialog, stands", [
+    ("<dialog><p>Hi</p></dialog>" + OPENED, True, True),
+    (IN_SHADOW, True, True),
+    # Two of them: the send check reads such a page whole, the page reader may not.
+    ("<dialog><p>Hi</p></dialog>" + OPENED + IN_SHADOW, True, True),
+    ("<dialog open><p>Hi</p></dialog>", True, False),  # open, and not modal
+    ("<p>Hi</p>", True, False),
+    ("<dialog><p>Hi</p></dialog>" + OPENED, False, False),  # not a page read by its dialog
+])
+async def test_a_modal_dialog_on_a_page_read_by_its_dialog_is_noted(
+    page, monkeypatch, html, by_dialog, stands  # noqa: F811
+):
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: by_dialog)
+    await page.set_content(html)
+    assert await u.dialog_open(page) is stands
+    assert (await u.read_page(page)).narrowed is stands
+
+
+async def test_a_frame_of_another_site_that_gets_its_box_changes_the_page(
+    page, monkeypatch  # noqa: F811
+):
+    """Between the check and the click: the last look compares what was judged."""
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: "example.org" not in url)
+    await page.route("https://frames.example.org/f", lambda route: route.fulfill(
+        content_type="text/html", body="<p>Hello</p>"))
+    await page.set_content(
+        "<form><label>First name <input></label></form>"
+        '<iframe style="visibility:hidden" width="300" height="80" '
+        'src="https://frames.example.org/f"></iframe>')
+    await page.frames[-1].wait_for_load_state()
+    before = await u.read_page(page)
+    await page.evaluate("document.querySelector('iframe').style.visibility = 'visible'")
+    after = await u.read_page(page)
+    assert (before.mixed, after.mixed) == (False, True) and before.signature != after.signature
+    await page.unroute("https://frames.example.org/f")

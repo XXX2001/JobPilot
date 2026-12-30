@@ -34,7 +34,7 @@ from .form_model import (
     statement,
     ticks_all,
 )
-from .phone import abroad
+from .phone import abroad, under_code
 from .snapshot import match_option
 
 # ── Required terms ────────────────────────────────────────────────────────────
@@ -2901,6 +2901,30 @@ def private(question: str) -> bool:
         owner_only(question) == "sensitive")
 
 
+def _in_two_parts(result, phone: str, facts) -> str | None:
+    """The one entry that the site filled with the profile's number, its code in a list beside it.
+
+    A site that knows the number may show "Greece (+30)" in one field and the rest of the number
+    in the next (live 2026-12-30). The rest proves nothing without its country, so there must be
+    one phone list, of the number's country, and one phone field.
+    """
+    number = abroad(phone)
+    if number is None:
+        return None
+    fact, lists, numbers = Fact("profile_phone", "phone", phone), [], []
+    for said in result.site_filled:
+        asked, _, value = said.rpartition(": ")
+        name = _normal(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", asked))
+        if plain_identity(_MARK.sub(" ", name), fact):
+            numbers.append((said, value))
+        elif _OF_A_PHONE.search(name):
+            lists.append(country_of_phone(asked, value, value, phone, facts))
+    if lists != [True] or len(numbers) != 1:
+        return None
+    said, value = numbers[0]
+    return said if under_code(str(number.country_code), value, phone) else None
+
+
 def unproven(result, facts, own: str = "", *, name: str = "", why: list | None = None) -> list[str]:
     """The questions whose answer the owner has to look at.
 
@@ -2945,6 +2969,7 @@ def unproven(result, facts, own: str = "", *, name: str = "", why: list | None =
         if not sure:
             found.append(question)
     phone = next((fact.value for fact in facts if fact.id == "profile_phone"), "")
+    in_two_parts = _in_two_parts(result, phone, facts)
     for said in result.site_filled:
         # "Label: value", as the page came. A country chosen by the site is an answer too.
         titles = _without_name_card(getattr(result, "above", {}).get(said), name)
@@ -2954,6 +2979,8 @@ def unproven(result, facts, own: str = "", *, name: str = "", why: list | None =
         if _OF_A_PHONE.search(_normal(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", asked))) and (
                 country_of_phone(asked, value, value, phone, facts)) and not another_subject(
                 titles, asked, "phone country code", own):
+            continue
+        if said == in_two_parts and not another_subject(titles, asked, "phone", own):
             continue
         if private(said.rsplit(": ", 1)[0]) or not any(
             said.casefold().endswith(f": {fact.value}".casefold())

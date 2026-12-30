@@ -95,6 +95,31 @@ async def test_a_link_with_the_role_of_a_button_opens_the_form(page, control, op
     assert not await page.evaluate("window.pressed || 0")
 
 
+MENU_BUTTON = ('<button data-toggle="dropdown" aria-haspopup="true" aria-label="Apply" '
+               'href="/apply" onclick="window.pressed=1">Apply</button>')
+
+
+@pytest.mark.parametrize("control, opened", [
+    (MENU_BUTTON, True),
+    (MENU_BUTTON.replace("/apply", "https://form.invalid/apply"), False),  # another site
+    (MENU_BUTTON.replace("/apply", "#"), False),
+    (MENU_BUTTON.replace("/apply", "javascript:void(0)"), False),
+    (f"<form>{MENU_BUTTON}</form>", False),  # its press sends that form
+    (MENU_BUTTON.replace("Apply<", "Easy Apply<").replace('"Apply"', '"Easy Apply"'), False),
+])
+async def test_a_menu_button_that_names_its_address_opens_the_form(page, control, opened):  # noqa: F811
+    """Live 2026-12-30: "Postuler" of a job system opens a menu. It is a button with an href."""
+    await portal(page, control)
+    await page.context.route("https://portal.invalid/apply", lambda route: route.fulfill(
+        content_type="text/html; charset=utf-8", body=FORM))
+    name = "Easy Apply" if "Easy" in control else "Apply"
+    steps = [("CLICK", name, "none"), ("TYPE_TEXT", "Known", "known")]
+    result = await run(page, models=[Posting(steps if opened else steps[:1])])
+    assert (page.url == "https://portal.invalid/apply") is opened
+    assert len(result.typed) == (1 if opened else 0), result
+    assert not await page.evaluate("window.pressed || 0")
+
+
 async def test_on_a_form_the_address_of_apply_is_not_opened(page):  # noqa: F811
     """There "Apply" sends what was filled in: it stays the owner's press."""
     await portal(page, "<form><label>Known<input></label></form>"

@@ -907,5 +907,6 @@
   actions.push({id:'wait',kind:'wait',label:'Wait for the page to update'});
   return {url:location.href,title:document.title,w:innerWidth,h:innerHeight,text,
     scroll:{y:scrollY,height,nested:page_key[7]},actions,uploads,covered,more_options,
-    private:privateRects,marker,page_key,guards,omitted,submitted:cache.submitted};
+    private:privateRects,marker,page_key,guards,omitted,submitted:cache.submitted,
+    narrowed:!!limits.byDialog && modals.length===1};
 })

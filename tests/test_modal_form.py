@@ -1212,3 +1212,42 @@ async def test_a_frame_of_another_site_that_gets_its_box_changes_the_page(
     after = await u.read_page(page)
     assert (before.mixed, after.mixed) == (False, True) and before.signature != after.signature
     await page.unroute("https://frames.example.org/f")
+
+
+# Proven by a twelfth review: the tab is watched, not only looked at.
+async def test_a_tab_is_noted_for_each_address_of_another_site_that_it_stands_on(
+    page, monkeypatch  # noqa: F811
+):
+    monkeypatch.setattr(site_policy, "dialog_form", lambda url: "job.example.org" in url)
+    for host in ("job.example.org", "other.example.org"):
+        await page.route(f"https://{host}/**", lambda route: route.fulfill(
+            content_type="text/html", body="<p>Hello</p>"))
+    await page.goto("about:blank")
+    assert site_policy.stood_elsewhere(page) or page in site_policy._WATCHED  # unknown: yes
+    site_policy._WATCHED.discard(page), site_policy._ELSEWHERE.discard(page)
+    assert site_policy.stood_elsewhere(page)  # a tab that nobody watched
+    site_policy.watch(page)
+    assert not site_policy.stood_elsewhere(page)  # the empty tab is of no site
+    await page.goto("https://job.example.org/a")
+    assert not site_policy.stood_elsewhere(page)
+    # A frame of another site is not an address of the tab: `of_two_sites` judges its box.
+    await page.set_content('<iframe src="https://other.example.org/f"></iframe>')
+    await page.frames[-1].wait_for_load_state()
+    assert not site_policy.stood_elsewhere(page)
+    await page.goto("https://other.example.org/b")
+    assert site_policy.stood_elsewhere(page)
+    await page.goto("https://job.example.org/c")
+    assert site_policy.stood_elsewhere(page)  # for good
+    site_policy._WATCHED.discard(page), site_policy._ELSEWHERE.discard(page)
+    await page.unroute("https://job.example.org/**")
+    await page.unroute("https://other.example.org/**")
+
+
+async def test_the_page_reader_says_that_a_dialog_narrowed_it(page):  # noqa: F811
+    from backend.applier.harness.snapshot import observe
+
+    await page.set_content(with_dialog(behind=BEHIND))
+    assert [state["narrowed"] for state in (await observe(page))["frames"]] == [True]
+    await page.set_content("<form><label>First name <input></label></form>")
+    assert [state["narrowed"] for state in (await observe(page))["frames"]] == [False]
+

@@ -564,7 +564,7 @@ async def _left_to_owner(
     # own page, with no frame of another site shown. A form of two sites on which a rule of
     # the job site already had its effect cannot be judged again: it goes to the owner.
     measured = (site_policy.dialog_form(page.url) and not read.mixed
-                and not result.other_site)
+                and not result.other_site and not site_policy.stood_elsewhere(page))
     if not measured and (result.site_rules or read.narrowed):
         reasons.append(
             "a part of this form stands on a job site and a part elsewhere: JobPilot reads "
@@ -1254,6 +1254,7 @@ async def _harness_apply(
         pw = await async_playwright().start()
         context, attached = await open_context(pw, profile_dir, args)
         page = await new_tab(context)
+        site_policy.watch(page)  # before the first address: every page of this tab counts
         await _note_tab(page, state)
         response = await page.goto(apply_url, wait_until="domcontentloaded", timeout=20_000)
         if response is not None and response.status in {403, 429}:

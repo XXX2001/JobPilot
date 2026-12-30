@@ -1500,7 +1500,8 @@ class _Run:
 
     async def note_site(self):
         """Note at every look whether the page is of a job site read live alone."""
-        if not self.result.other_site and await of_two_sites(self.page):
+        if not self.result.other_site and (
+                site_policy.stood_elsewhere(self.page) or await of_two_sites(self.page)):
             self.result.other_site = True
 
     async def titles(self, frame, node: int):
@@ -1514,6 +1515,9 @@ class _Run:
             await observe(self.page)
         )
         await self.note_site()
+        # What the page reader itself narrowed: the page may be another one by now.
+        if any(state and state.get("narrowed") for state in snap["frames"]):
+            self.result.site_rules = True
         await self.note_dialog()
         # Neither the challenge nor its text box is a fact question.
         for index, frame in enumerate(snap['_frame_refs']):
@@ -1648,9 +1652,9 @@ class _Run:
         except PlaywrightError:
             return  # It is loading another page; the next look reads it.
         # Also what stands behind a modal dialog and is judged: the next step may not show it.
-        measured = site_policy.dialog_form(self.page.url) and not read.mixed
-        if not measured:
+        if read.mixed or not site_policy.dialog_form(self.page.url):
             self.result.other_site = True
+        measured = not self.result.other_site
         if read.narrowed:
             self.result.site_rules = True
         kept, always, elsewhere = step_lines(read, measured)

@@ -1,6 +1,7 @@
 """Which sites may be opened and receive the owner's application details."""
 
 import re
+import weakref
 from typing import Literal
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -94,6 +95,35 @@ def own_page(url: str) -> str:
 def dialog_form(url: str) -> bool:
     """Whether this is a page of a job site whose own form stands in a modal dialog."""
     return own_page(url) in DIALOG_FORMS
+
+
+# The tabs whose addresses are noted, and those that stood on another address than the own
+# page of a job site that was read live.
+_WATCHED: weakref.WeakSet = weakref.WeakSet()
+_ELSEWHERE: weakref.WeakSet = weakref.WeakSet()
+
+
+def watch(page) -> None:
+    """Note, from now on, each address of another site that this tab stands on.
+
+    Taken from the tab itself and not from the looks of a driver: a link that the runner
+    follows, a wait for the owner, a sign-up and a look that fails pass pages that no look
+    notes. The empty tab that it starts as is of no site.
+    """
+    def note(frame) -> None:
+        if frame.parent_frame is None and frame.url not in {"", "about:blank"} and (
+                not dialog_form(frame.url)):
+            _ELSEWHERE.add(page)
+
+    if page not in _WATCHED:
+        _WATCHED.add(page)
+        page.on("framenavigated", note)
+    note(page.main_frame)
+
+
+def stood_elsewhere(page) -> bool:
+    """Whether a tab stood on another site. A tab that nobody watched counts as one that did."""
+    return page not in _WATCHED or page in _ELSEWHERE
 
 
 def by_dialog(frame) -> bool:

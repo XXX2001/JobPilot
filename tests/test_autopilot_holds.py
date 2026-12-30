@@ -1644,3 +1644,53 @@ async def test_a_step_that_cannot_be_read_is_noted_as_of_two_sites(site, said, r
     else:
         assert "Submit application" not in site.pressed and reason in request.reason.lower()
 
+
+# ── Proven by a twelfth review: the tab itself is watched ─────────────────────────────────────
+# A link that the runner follows before the driver exists, a wait for the owner, a sign-up
+# and a look that fails pass pages that no look notes. Each address of the tab counts.
+
+def moves(to, after):
+    return f"<script>setTimeout(() => {{ location.href = '{to}' }}, {after})</script>"
+
+
+PAY = ("<p>$90K/yr - $120K/yr</p>", "$90k/yr")
+NOTICE_OF_THE_SITE = (f"<p>Application powered by LinkedIn. {SAID_ELSEWHERE}</p>",
+                      "will be saved")
+
+
+@pytest.mark.parametrize("said, reason", [("", ""), PAY, NOTICE_OF_THE_SITE])
+async def test_a_posting_elsewhere_that_ends_on_the_job_site_is_a_run_of_two_sites(
+    site, said, reason
+):
+    """The runner itself follows the employer's link, before the driver looks at anything."""
+    site.pages["jobs.example.org", "/apply"] = (
+        "<h1>Engineer</h1><p>Join us.</p><a href='/go'>Apply now</a>")
+    site.pages["jobs.example.org", "/go"] = "<p>One moment.</p>" + moves(
+        "https://www.linkedin.com/last", 50)
+    site.pages["www.linkedin.com", "/last"] = LAST + said
+    request, _ = await site.run(
+        ELSEWHERE, scripted(("TYPE_TEXT", "E-mail", "profile_email")), **BOTH)
+    if not reason:
+        assert site.pressed[-1] == "Submit application", request.reason
+    else:
+        assert "Submit application" not in site.pressed and reason in request.reason.lower()
+
+
+@pytest.mark.parametrize("said, reason", [("", ""), PAY])
+async def test_a_page_elsewhere_that_no_look_could_read_is_noted_all_the_same(
+    site, said, reason, name="matches"
+):
+    """A field named as a method of its form breaks the page reader; the page moves on."""
+    site.pages["www.linkedin.com", "/jobs/view/1"] = (
+        "<p>Step 1 of 3</p><label>First name <input name='first' required></label>"
+        + leaves("https://boards.greenhouse.io/wait", "Next"))
+    site.pages["boards.greenhouse.io", "/wait"] = (
+        f"<p>One moment.</p><form><input type=hidden name={name}></form>"
+        + moves("https://www.linkedin.com/last", 700))
+    site.pages["www.linkedin.com", "/last"] = LAST + said
+    request, _ = await site.run(LINKEDIN, scripted(*ACROSS), **BOTH)
+    if not reason:
+        assert site.pressed[-1] == "Submit application", request.reason
+    else:
+        assert "Submit application" not in site.pressed and reason in request.reason.lower()
+

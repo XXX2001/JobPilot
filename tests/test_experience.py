@@ -46,3 +46,23 @@ async def test_autopilot_sends_a_form_that_asks_for_years(auto, stored, sent):  
     html = form(NAME, f'<label>{asked} <input name="sap" required></label>')
     _, request = await auto.run(html, steps, facts=stored)
     assert (request.status in {"submitted", "closed"}) is sent, request.reason
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("legend, choices, sent", [
+    ("Are you authorized to work in the EU?", True, True),
+    # The legend speaks of another person, or stands over no choice of its own.
+    ("Is your emergency contact in the EU?", True, False),
+    ("Details of your last manager", False, False),
+])
+async def test_the_question_of_a_group_is_no_heading_of_the_next_field(
+        auto, legend, choices, sent):  # noqa: F811
+    asked = "Years of experience with SAP"
+    group = "".join(f'<label><input type="radio" name="eu" {"checked" if n == "Yes" else ""}>{n}'
+                    "</label>" for n in ("Yes", "No")) if choices else ""
+    html = form(NAME, f"<fieldset><legend>{legend}</legend>{group}</fieldset>",
+                f'<label>{asked} <input name="sap" required></label>')
+    steps = [*FILL, ("TYPE_TEXT", asked, experience.answer(asked, FACTS).id)]
+    _, request = await auto.run(html, steps, facts=[
+        (experience.MEANING, LIST), (legend, "Yes")])
+    assert (request.status in {"submitted", "closed"}) is sent, request.reason

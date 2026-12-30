@@ -2660,6 +2660,12 @@ _ABOVE = r"""([node, person, byDialog]) => {
             const other = !t.children.length && said.length <= 80 &&
                 RegExp(person).test(plain(said));
             if (other && above >= 7) { above = Math.min(above, level(t)); add(where(t), said); }
+            // The legend of a group of choices is the question of those choices: it is no
+            // heading of the fields after them, unless it speaks of another person.
+            const group = t.closest('legend')?.closest('fieldset');
+            const inputs = group && !group.contains(e) ? [...group.querySelectorAll(field)] : [];
+            if (inputs.length && inputs.every(f => ['radio', 'checkbox'].includes(f.type)) &&
+                !RegExp(person).test(plain(said))) continue;
             if (said.length > 200) continue;
             if (level(t) >= above || !t.matches(titles) || t.closest('button,a')) continue;
             if (['B', 'STRONG'].includes(t.tagName) && text(t.parentElement) !== said) continue;

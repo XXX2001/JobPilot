@@ -1756,3 +1756,14 @@ async def test_unnamed_field_is_reported_by_the_text_beside_it(page):
     await page.set_content(FORM.format(NAME_FIELD + "<div><b>Phone</b><span>*</span><input></div>" + SEND))
     [missing] = (await run_facts(page, [NAME])).report.missing
     assert "Phone" in missing and "textbox" not in missing
+
+
+async def test_the_send_button_in_the_foot_of_the_dialog_is_the_forms(page):
+    """Live 2026-12-30: it was taken for a button beside the form, and a stored file below the
+    last field was named as the step that follows."""
+    await page.set_content(
+        f"<div role=dialog aria-modal=true><form onsubmit='return false'>{NAME_FIELD}"
+        "<div role=button tabindex=0>PDF Old.pdf 2/25/2026</div></form>"
+        "<footer><button type=button>Submit application</button></footer></div>")
+    result = await run_facts(page, [NAME, ("DONE",)])
+    assert result.report.next_step == "" and result.report.ready

@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 
-from backend.applier import experience, site_policy, verification
+from backend.applier import experience, persona, site_policy, verification
 from backend.applier.captcha_handler import check_and_handle_captcha
 from backend.applier.handover import Handover
 from backend.browser.chrome import owner_answers
@@ -75,6 +75,7 @@ from .form_model import (
     _about_cookies,
     _answers,
     _group,
+    _normal,
     _option_text,
     _owner_control,
     _question,
@@ -1473,6 +1474,7 @@ class _Run:
     unattended: bool = False  # nobody reviews this form
     accept_terms: bool = False
     company: str = ""
+    job_countries: frozenset[str] = frozenset()
     handoff_s: float | None = None
     #: Makes the phone link of a wait (page, kind); None when the owner has it switched off.
     open_phone: Callable[[Page, str], Awaitable[Handover | None]] | None = None
@@ -1521,6 +1523,35 @@ class _Run:
         await self.note_dialog()
         return found
 
+    def add_persona_facts(self, snap):
+        """A fact for each usual question on the page that the stored answers settle."""
+        asked = {}
+        for action in snap["actions"]:
+            question, label = _question(action), action.get("full_label") or ""
+            choice = action.get("role") in {"radio", "option", "menuitemradio"} or (
+                action.get("role") == "button" and yes_no(label))
+            if action["kind"] in {"fill", "select"}:
+                # Under "May you work here?" a field "If not, explain" asks something else.
+                if question and label and label != action.get("role") and (
+                        _normal(label) != _normal(question)):
+                    continue
+                question = question or label
+            elif not choice or not question:
+                continue
+            _, options, _ = asked.setdefault(self.question_key(snap, action), (
+                question, None if action["kind"] == "fill" else [],
+                f"{label} {action.get('full_nearby') or action.get('nearby', '')}"))
+            if options is None:
+                continue
+            if action["kind"] == "select" and not options:
+                options.append(action.get("current_value", ""))  # it is not offered again
+            options.append(_option_text(action) if action["kind"] == "select" else label)
+        for question, options, around in asked.values():
+            fact = persona.answer(question, self.facts, options, around=around,
+                                  countries=self.job_countries)
+            if fact:
+                self.facts.append(fact)
+
     async def observation(self):
         snap = await observe(self.page, values=[f.value for f in self.facts]) if self.chain else (
             await observe(self.page)
@@ -1531,8 +1562,9 @@ class _Run:
             for action in snap["actions"]:
                 fact = action["kind"] == "fill" and experience.answer(
                     _question(action) or action.get("full_label", ""), self.facts)
-                if fact and fact not in self.facts:
+                if fact and all(f.id != fact.id for f in self.facts):
                     self.facts.append(fact)
+            self.add_persona_facts(snap)
         # What the page reader itself narrowed: the page may be another one by now.
         if any(state and state.get("narrowed") for state in snap["frames"]):
             self.result.site_rules = True
@@ -4447,6 +4479,7 @@ async def run_harness(
     unattended: bool = False,
     accept_terms: bool = False,
     company: str = "",
+    job_countries: frozenset[str] = frozenset(),
     handoff_s: float | None = None,
     open_phone: Callable[[Page, str], Awaitable[Handover | None]] | None = None,
     trace: StepTrace | None = None,
@@ -4483,6 +4516,7 @@ async def run_harness(
         unattended=unattended,
         accept_terms=accept_terms,
         company=company,
+        job_countries=job_countries,
         handoff_s=handoff_s,
         open_phone=open_phone,
         trace=trace,

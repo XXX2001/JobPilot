@@ -100,6 +100,13 @@ The button that closes a dialog box is not in the offered list when the box hold
 
 A question for years of experience with one subject is answered from one stored answer named "Years of experience by skill" (`backend/applier/experience.py#answer`), written as `Excel / Microsoft Excel: 1; laboratory: 1; anything else: 0`. The driver adds a fact for each such question on the page, so the send check proves the answer like any stored one. Only a whole known wording counts (English, French), with one subject; a question on two subjects, on the total, or a list of ranges goes to the owner. A subject counts for a skill only when it bears its name: "Excel VBA" gets the number of `anything else`. Without that entry, a skill that is not listed goes to the owner.
 
+The other usual questions are answered from the stored persona however the form words them (`backend/applier/persona.py#answer`): the right to work and sponsorship in the EU, notice, start date, yearly gross salary, relocation, work arrangement, language levels, highest degree, current job, total years of experience, home and regions. "Quel est votre préavis ?" shares no word with "Notice period", so the send check alone would hold it. The driver adds a fact for the very question (`backend/applier/harness/agent.py#_Run.add_persona_facts`). Its value is the stored one, in the language of the question for a yes/no or a duration, or the one offered option that says the same ("C1 - Advanced" for C1; "1-2 months" says nothing exact). Only a whole known wording in English, French or German counts. The rules of the send check are unchanged. On purpose, these go to the owner:
+
+- a country outside the EU, "Europe", or no country at all, unless the place of the job is known to be in the EU. "Authorised: Yes" and "Needs sponsorship: No" hold in each EU country; the opposite answers hold for the EU as a whole only;
+- citizenship, permits and visas. "Now or in the future" is answered only when sponsorship is needed today;
+- a monthly, daily, net or current salary, one in thousands or in another currency, and a stored salary that is not one yearly amount. "Salary expectations" with no unit gets the yearly gross amount;
+- a level in words for a stored CEFR level, a range of years or months, and "do you speak" below B2.
+
 ### What code decides
 
 - **Owner-only controls.** Consent, declarations, agreement by sending, and sensitive questions (`backend/applier/harness/form_model.py#owner_only`, `backend/applier/harness/form_model.py#_owner_control`). The model may only answer `ASK_OWNER` for them.

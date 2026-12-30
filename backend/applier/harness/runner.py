@@ -20,6 +20,7 @@ from backend.applier import (
     RESULT_NEEDS_VERIFICATION,
     answers,
     autopilot,
+    persona,
     site_policy,
 )
 from backend.applier import handover
@@ -319,6 +320,16 @@ async def _job_context(job_id):
     except (OSError, UnicodeError):
         cv_text = ""
     return (job.title if job else "", job.company if job else "", cv_text)
+
+
+async def _job_countries(db, job_id) -> frozenset[str]:
+    """Where the job is, for a question on "the country of this job"."""
+    from sqlalchemy import select
+
+    from backend.models.job import Job, JobMatch
+
+    return persona.job_countries(await db.scalar(
+        select(Job.location).join(JobMatch).where(JobMatch.id == job_id)))
 
 
 async def _writing_context(job_id) -> dict:
@@ -1209,6 +1220,7 @@ async def _harness_apply(
                            clean=account_flow.clean) if models else None
         async with AsyncSessionLocal() as db:
             facts = await answers.load_facts(db, company=company)
+            countries = await _job_countries(db, job_id)
         try:
             extra = json.loads(applicant.additional_answers_json or "{}")
         except (ValueError, TypeError):
@@ -1405,6 +1417,7 @@ async def _harness_apply(
             unattended=unattended,
             accept_terms=auto.accept_terms,
             company=company,
+            job_countries=countries,
             handoff_s=UNATTENDED_WAIT_S if unattended else None,
             open_phone=lambda tab, kind: handover.start(
                 tab, kind, request_id=(state or {}).get("wanted")),

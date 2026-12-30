@@ -78,8 +78,8 @@ def _unit(text: str) -> str | None:
 
 def _duration(text: str) -> tuple[int, str] | None:
     found = re.fullmatch(r"(\d{1,2}) ?([a-z]+)", _normal(text).strip(" ."))
-    unit = found and _unit(found[2])
-    return (int(found[1]), unit) if unit else None
+    unit = _unit(found[2]) if found else None
+    return (int(found[1]), unit) if found and unit else None
 
 
 def _meaning(text: str):

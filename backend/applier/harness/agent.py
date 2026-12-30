@@ -1526,6 +1526,7 @@ class _Run:
     def add_persona_facts(self, snap):
         """A fact for each usual question on the page that the stored answers settle."""
         asked = {}
+        assert isinstance(self.facts, list)
         for action in snap["actions"]:
             question, label = _question(action), action.get("full_label") or ""
             choice = action.get("role") in {"radio", "option", "menuitemradio"} or (

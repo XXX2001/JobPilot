@@ -736,10 +736,15 @@ class PicksAnOldFile(Exact):
 
 
 async def test_the_form_model_cannot_choose_an_old_stored_file(site):
-    """Live 2026-12-30: the CV of the job was in and chosen, and the model chose an old one."""
-    site.pages["www.linkedin.com"] = modal(QUIET, BODY_INPUT, TOAST)
+    """Live 2026-12-30: the CV of the job was in and chosen, and the model chose an old one.
+    A file of the same name was stored already, so the list was not settled: that still holds
+    the form, but the CV of the job stays the chosen one."""
+    site.pages["www.linkedin.com"] = modal(
+        QUIET, BODY_INPUT, TOAST, ("['CV_2025.pdf', '5/12/2026']", f"['{CV}', '5/12/2026']"),
+        ("window.data = data;", "window.data = data; window.picked = () => chosen;"))
     request, _ = await site.run(LINKEDIN, PicksAnOldFile, site_profile=True, accept_terms=True)
-    assert site.pressed[-2:] == ["Submit application", f"sent {CV} follow=false"], request.reason
+    assert "Submit application" not in site.pressed
+    assert "Chosen: Are you authorised" in request.reason, request.reason
 
 
 @pytest.mark.parametrize("text, other", [

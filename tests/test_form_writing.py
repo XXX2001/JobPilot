@@ -295,6 +295,24 @@ def test_the_cv_file_is_named_after_its_owner_in_ascii():
     assert cv_file_name("") is None and cv_file_name("李雷") is None
 
 
+def test_the_cv_of_each_application_has_its_own_name(tmp_path):
+    """Live 2026-12-30: a job site kept the file of the first send, and with two files of one
+    name nobody could tell which one was chosen."""
+    def named(company="Invented Robotics S.A."):
+        return cv_file_name("Inès Caradec", company, tmp_path)
+
+    assert named() == "CV_Ines_Caradec_Invented_Robotics_S_A.pdf"
+    for n, expected in ((1, "_2.pdf"), (2, "_3.pdf")):
+        folder = tmp_path / f"attempt{n}"
+        folder.mkdir()
+        (folder / named()).write_bytes(b"%PDF-1.4")
+        assert named() == f"CV_Ines_Caradec_Invented_Robotics_S_A{expected}"
+    assert named("Other") == "CV_Ines_Caradec_Other.pdf"
+    assert named("../../etc") == "CV_Ines_Caradec_etc.pdf"
+    assert named("李雷") == named(None) == "CV_Ines_Caradec.pdf"
+    assert len(named("x" * 300)) < 130
+
+
 def test_one_attempt_folder_keeps_the_cv_and_the_letter(tmp_path):
     cv, letter = tmp_path / "cv.pdf", tmp_path / "letter.pdf"
     cv.write_bytes(real_pdf("cv"))

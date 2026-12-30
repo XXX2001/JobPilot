@@ -1445,6 +1445,7 @@ class _Run:
     # after an upload. A list of another set that shows the same name later is another list.
     own_lists: set = field(default_factory=set)
     await_list: bool = False
+    own_chosen: bool = False  # a file that JobPilot uploaded is a chosen one, at the last look
     # The list of stored files as it stood when JobPilot pressed the upload button: its
     # choices, and the names of those that the site had chosen.
     listed_at_upload: set = field(default_factory=set)
@@ -2441,10 +2442,8 @@ class _Run:
     def offered(self, snap):
         if self.chain and self.documents.get("cv") and (
                 self.own_files or site_policy.dialog_form(self.page.url)):
-            settled = any(a.get("role") == "radio" and a.get("checked") in {"true", True}
-                          and a.get("full_label") in self.own_files for a in snap["actions"])
             snap = {**snap, "actions": [
-                a for a in snap["actions"] if not self.others_file(a, settled)]}
+                a for a in snap["actions"] if not self.others_file(a, self.own_chosen)]}
         return {**snap, "actions": [a for a in snap["actions"] if not (
             a["kind"] == "fill" and _identity(snap, a) in self.excluded
         ) and not (
@@ -2932,6 +2931,7 @@ class _Run:
         """
         if not self.own_files:
             return
+        self.own_chosen = False
         for index, frame in enumerate(snap["_frame_refs"]):
             state = snap["frames"][index]
             if state is None:
@@ -2941,6 +2941,7 @@ class _Run:
             except PlaywrightError:
                 continue  # It is loading another page; the freshness checks see that.
             chosen = [entry for entry in files if entry["checked"]]
+            self.own_chosen |= any(entry["name"] in self.own_files for entry in chosen)
             if len(chosen) != 1 or chosen[0]["name"] not in self.own_files:
                 continue
             if _entries(files, chosen[0]["name"]) != 1:

@@ -685,8 +685,9 @@ async def _left_to_owner(
     kept = [
         *kept_by_the_site(steps, files, profile=with_profile,
                           listed=settled, outside=outside),
+        # A form of one page has the list beside the button that sends.
         *kept_by_the_site([*read.words, *beyond], files, profile=with_profile,
-                          stored=settled),
+                          listed=settled, outside=outside, stored=settled),
     ]
     # The job site's own notice of what it keeps, word for word: under both permissions of
     # the owner it is accepted, and shown to him as such.

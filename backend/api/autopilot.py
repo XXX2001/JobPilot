@@ -31,6 +31,7 @@ class AutopilotInput(BaseModel):
     auto_pick: bool = False
     send_written: bool = False
     site_profile: bool = False
+    declare_notices: bool = False
     active_from: Clock | None = None
     active_until: Clock | None = None
     #: The owner has read what each newly switched-on part does.
@@ -46,11 +47,14 @@ class PauseInput(BaseModel):
 class AutopilotOut(BaseModel):
     on: bool  # JobPilot sends without a review now
     source: Literal["off", "settings", "run"]  # "run": started with --autopilot
+    #: Which named level the saved options make: off, careful, full, or a custom mix.
+    level: Literal["off", "careful", "full", "custom"]
     paused: bool
     accept_terms: bool
     auto_pick: bool
     send_written: bool
     site_profile: bool
+    declare_notices: bool
     active_from: str
     active_until: str
     confirmed_at: datetime | None
@@ -78,7 +82,7 @@ async def _output(db) -> AutopilotOut:
     apply_first, maybe = await autopilot.left_to_pick(db) if state.picks else (0, 0)
     return AutopilotOut(
         apply_first=apply_first, maybe=maybe,
-        on=state.on, source=state.source, paused=state.paused,
+        on=state.on, source=state.source, level=state.level, paused=state.paused,
         **{name: getattr(state, name) for name in autopilot.OPTIONS},
         active_from=state.active_from, active_until=state.active_until,
         confirmed_at=row.confirmed_at if row else None,

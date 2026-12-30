@@ -100,6 +100,7 @@ Model: `backend/models/assist.py#AutopilotSetting`
 | `auto_pick` | `Boolean` | no |  |
 | `send_written` | `Boolean` | no |  |
 | `site_profile` | `Boolean` | no |  |
+| `declare_notices` | `Boolean` | no |  |
 | `confirmed_at` | `DateTime` | yes |  |
 | `active_from` | `String` | no |  |
 | `active_until` | `String` | no |  |
@@ -553,3 +554,4 @@ In the order they apply.
 | 24 | `r05_mailbox_tracking` | `r01_paced_search` | `alembic/versions/r05_mailbox_tracking.py` | Replies read in the JobPilot Chrome: a mail category, and the hosts a form went through. |
 | 25 | `r07_form_trace_and_voice` | `r05_mailbox_tracking` | `alembic/versions/r07_form_trace_and_voice.py` | Forms: where a run's trace is, which CV went along, and how written texts refer to the owner. |
 | 26 | `r08_adaptive_gap` | `r07_form_trace_and_voice` | `alembic/versions/r08_adaptive_gap.py` | Request budget: the gap between two requests to a site widens after a refusal. |
+| 27 | `v01_automation_levels` | `r08_adaptive_gap` | `alembic/versions/v01_automation_levels.py` | Autopilot: the Full level ticks a box that only declares having read a notice. |

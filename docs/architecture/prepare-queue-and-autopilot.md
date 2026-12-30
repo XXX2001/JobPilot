@@ -136,9 +136,12 @@ The buttons are `frontend/src/lib/components/SentButtons.svelte#confirm-submitte
 | `auto_pick` | Queues the jobs of "Apply first", best first, up to what the daily limit leaves (`backend/applier/autopilot.py#candidates`). It never picks from "Maybe". When it picks and nothing is left, `GET /api/autopilot` gives the counts (`backend/applier/autopilot.py#left_to_pick`) and the dashboard says so beside the autopilot state: "0 jobs in Apply first, N in Maybe" |
 | `send_written` | Sends texts that the form model wrote |
 | `site_profile` | Sends on LinkedIn, Indeed and Welcome to the Jungle, where the site's own profile goes along |
+| `declare_notices` | Ticks a required box that only declares, in the owner's name, having read and accepted a notice or terms ("Vous déclarez avoir lu et accepté …"). A box that declares a fact, or asks for more than a notice, still waits for the owner (`backend/applier/harness/unattended.py#declares_notice`) |
 | More waiting tabs, parking | See above |
 
 `PUT /api/autopilot` refuses with 422 to allow more without `confirm`, and refuses hours shorter than one hour (`backend/api/autopilot.py#put_autopilot`). `POST /api/autopilot/pause` stops before the next send. Switching off a run that was started with `--autopilot` pauses it, when the save changes no option and no hour. The confirmation texts shown to the owner are `backend/applier/autopilot.py#CONFIRMATION`.
+
+**Levels.** The options compose into named levels the Settings page shows (`backend/applier/autopilot.py#LEVELS`, `backend/applier/autopilot.py#Autopilot.level`): **Off** (not on), **Careful** (on, every option off: it sends but holds anything that needs consent, a written text, the site profile, a declaration, or an answer it has not stored), **Full** (on, every option on), or **custom** for any other mix.
 
 ### When a form is sent without the owner
 
@@ -156,7 +159,7 @@ All of these must hold. If one fails before the click, the form waits for the ow
 
 | Rule | Where |
 | --- | --- |
-| A required notice box is ticked only with `accept_terms`, and only when its words and what stands beside it ask for nothing more. A required question whose one answer is a plain yes is such a box. See below | `backend/applier/harness/agent.py#_Run.accept_required_terms`, `backend/applier/harness/unattended.py#required_terms`, `backend/applier/harness/unattended.py#hides_more` |
+| A required notice box is ticked only with `accept_terms`, and only when its words and what stands beside it ask for nothing more. A required question whose one answer is a plain yes is such a box. A box that only *declares* having read a notice ("Vous déclarez avoir lu et accepté …", its words in the box or beside a bare "J'accepte") is ticked only with `declare_notices`. See below | `backend/applier/harness/agent.py#_Run.accept_required_terms`, `backend/applier/harness/unattended.py#required_terms`, `backend/applier/harness/unattended.py#hides_more` |
 | A site account for a picked job is created only with `accept_terms`, by password or by Google | `backend/applier/harness/runner.py#_harness_apply`, `backend/applier/harness/account_flow.py#AccountFlow.prepare` |
 | A sign-up page that asks for more than terms stops the form | `backend/applier/harness/agent.py#_Run.judge_account_page` |
 | A CAPTCHA, a sign-in or a press by the owner is waited for 60 seconds, not longer. With a [phone link](phone-handover.md) the wait lasts as long as the link | `backend/applier/harness/runner.py#UNATTENDED_WAIT_S`, `backend/applier/harness/agent.py#_Run.owner_wait_s` |
@@ -173,6 +176,8 @@ All of these must hold. If one fails before the click, the form waits for the ow
 The application keeps the words, the answer and the address of each linked page, without what follows the path: "… les CGU et la Politique de confidentialité de X? Oui (CGU: https://…/terms, …)" (`backend/applier/harness/unattended.py#kept_words`). JobPilot does not open the linked pages.
 
 Before the send, the accepted words are taken out of the sentences of the page. An answer such as "I agree" is taken out only right under its own question, or right after it on its line (`backend/applier/harness/unattended.py#page_texts`). The same words anywhere else hold the form.
+
+With `declare_notices`, a box that only *declares* having read and accepted a notice is also ticked: the thing declared is the reading and accepting of a notice or terms, the same act as ticking the notice (`backend/applier/harness/unattended.py#declares_notice`). The declaration may be the box's own label or stand beside a bare "J'accepte" as its description. A declaration of a fact ("my answers are true", "I have no criminal record"), or one that also accepts marketing or data sharing, is not this and still waits for the owner. A sentence the owner accepts by ticking its box is not counted again at the button as accepted by sending (`backend/applier/harness/unattended.py#accepted_by_sending`).
 
 #### 3. After filling
 
@@ -222,7 +227,7 @@ Then every reason in `backend/applier/harness/runner.py#_left_to_owner` must be 
 - autopilot was paused or switched off;
 - the active hours are over (`backend/applier/autopilot.py#opens_at`);
 - a picked job left "Apply first";
-- a box was accepted and `accept_terms` is now off;
+- a box was accepted and neither `accept_terms` nor `declare_notices` is on;
 - a text was written and `send_written` is now off;
 - the site's profile goes along and `site_profile` is now off;
 - the application is no longer `pending`.

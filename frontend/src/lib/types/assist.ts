@@ -205,12 +205,17 @@ export interface PrepareQueue {
 export interface PrepareCheck extends PrepareQueue {
 	checked: { id: number; outcome: 'confirmed' | 'open' | 'closed' | 'unreadable' }[];
 }
-export type AutopilotOption = 'accept_terms' | 'auto_pick' | 'send_written' | 'site_profile';
+export type AutopilotOption =
+	| 'accept_terms' | 'auto_pick' | 'send_written' | 'site_profile'
+	| 'declare_notices';
+/** `custom`: any other mix of options while autopilot is on. */
+export type AutopilotLevel = 'off' | 'careful' | 'full' | 'custom';
 export interface AutopilotStatus extends Record<AutopilotOption, boolean> {
 	/** JobPilot sends without a review now. */
 	on: boolean;
 	/** `run`: started with --autopilot, for this run only. */
 	source: 'off' | 'settings' | 'run';
+	level: AutopilotLevel;
 	paused: boolean;
 	active_from: string;
 	active_until: string;

@@ -1530,6 +1530,8 @@ class _Run:
     off_depth: int = 0
     unattended: bool = False  # nobody reviews this form
     accept_terms: bool = False
+    #: The Full level ticks a box that only declares having read a notice or the terms.
+    declare_notices: bool = False
     company: str = ""
     job_countries: frozenset[str] = frozenset()
     handoff_s: float | None = None
@@ -1891,10 +1893,12 @@ class _Run:
 
     async def accept_required_terms(self, snap):
         """Tick one required notice, when the owner allowed it. Whether a box was ticked."""
-        if not (self.unattended and self.accept_terms and self.chain) or self.account is not None:
+        if not (self.unattended and (self.accept_terms or self.declare_notices) and self.chain) \
+                or self.account is not None:
             return False
         for action in snap["actions"]:
-            words = action.get("node") is not None and required_terms(action, self.company)
+            words = action.get("node") is not None and required_terms(
+                action, self.company, declare=self.declare_notices, accept=self.accept_terms)
             if not words or _identity(snap, action) in self.clicked_toggles:
                 continue
             # One press per box: a box that comes back unticked after it is the owner's.
@@ -1906,7 +1910,7 @@ class _Run:
             if entry is None or entry["settled"]:
                 continue
             frame = snap["_frame_refs"][action["frame"]]
-            if await hides_more(frame, action, self.company):
+            if await hides_more(frame, action, self.company, declare=self.declare_notices):
                 continue
             await self.require_fresh(snap, action)
             self.allow_input(frame)
@@ -4979,6 +4983,7 @@ async def run_harness(
     writer_failed_seconds: Callable[[], float] = lambda: 0,
     unattended: bool = False,
     accept_terms: bool = False,
+    declare_notices: bool = False,
     company: str = "",
     job_countries: frozenset[str] = frozenset(),
     handoff_s: float | None = None,
@@ -5016,6 +5021,7 @@ async def run_harness(
         writer_failed_seconds=writer_failed_seconds,
         unattended=unattended,
         accept_terms=accept_terms,
+        declare_notices=declare_notices,
         company=company,
         job_countries=job_countries,
         handoff_s=handoff_s,

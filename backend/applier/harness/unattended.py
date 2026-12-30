@@ -503,13 +503,19 @@ _DECLINES = re.compile(
 _JOINS = frozenset({"ou", "or", "oder"})
 
 
-async def hides_more(frame, action: dict, company: str) -> bool:
+async def hides_more(
+    frame, action: dict, company: str, *, declare: bool = False
+) -> bool:
     """Whether the page shows more at this box than the name it gives to a reader."""
     yes = _only_yes(action)
     beside = await frame.evaluate(_BESIDE, [action["node"], yes])
     after = _normal(beside["after"])
     names = linked_names(action)
     label = action.get("full_label") or action.get("label", "")
+
+    def _clear(text):
+        return notice_only(text, company, names) or (
+            declare and declares_notice(text, company, names))
 
     def bare(text):
         return re.sub(r"[\s*]+", "", _normal(text))
@@ -522,13 +528,13 @@ async def hides_more(frame, action: dict, company: str) -> bool:
         if not re.search(r"\w", text):
             return False
         if not yes:
-            if notice_only(text, company, names):
+            if _clear(text):
                 return False
             # Under a heading that says nothing of its own ("Data protection"), the box may
             # be the whole notice. What comes after its words is never left out.
             at = next((n for n, line in enumerate(lines) if bare(line) == bare(label)), 0)
             return not (at and _plain_heading(" ".join(lines[:at]))
-                        and notice_only("\n".join(lines[at:]), company, names))
+                        and _clear("\n".join(lines[at:])))
         # The plain yes stands beside its question, on a line of its own. Each other line is
         # judged without the question: its words would hide a declaration ("I confirm the
         # personal data in this application"). With the answer, a title may be the acceptance
@@ -536,16 +542,28 @@ async def hides_more(frame, action: dict, company: str) -> bool:
         rest = "\n".join(line for line in lines if bare(line) != asked
                          and not _AFFIRMS.fullmatch(_normal(line)))
         return bool(re.search(r"\w", rest)) and not any(
-            notice_only(words, company, names)
+            _clear(words)
             for words in (rest, f"{_named(rest, names)} {label}"))
 
     following = beside.get("next") if yes else None
     if following and any(
             word not in _JOINS for word in re.findall(r"\w+", _normal(following["between"]))):
         following = None  # It has a question of its own.
+    # A bare "I accept" / "J'accepte" whose statement is its description, not a line beside it
+    # (live 2026-12-30: Eurofins). required_terms already judged that description; the only text
+    # the page shows at the box is the affirmation, so nothing is hidden.
+    around = action.get("full_nearby") or action.get("nearby", "")
+    only_affirm = all(not _normal(t).strip() or _AFFIRMS.fullmatch(_normal(t).strip(" .!*"))
+                      for t in beside["labels"])
+    if (not _question(action) and bool(_AFFIRMS.fullmatch(_normal(label)))
+            and only_affirm and not re.search(r"\w", after) and around and _clear(around)):
+        return False
     return bool(
         any(more(text) for text in beside["labels"])
-        or OPT_IN_WORDS.search(after) or _MORE_ASKED.search(after) or _MORE_BESIDE.search(after)
+        or OPT_IN_WORDS.search(after)
+        or (_MORE_ASKED.search(after)
+            and not (declare and declares_notice(after, company, names)))
+        or _MORE_BESIDE.search(after)
         # A "yes" is the one answer only when nothing else can be chosen in its group, nothing
         # is said right after it, and no other answer follows it without a question of its own:
         # a choice of the same kind, or anything that says no.
@@ -558,7 +576,33 @@ async def hides_more(frame, action: dict, company: str) -> bool:
     )
 
 
-def required_terms(action: dict, company: str) -> str | None:
+# "I/you declare (having) read and accepted <notice>": the only thing declared is the reading
+# and accepting of a privacy notice or terms, which is the same act as ticking the notice (seen
+# live 2026-12-30: "Vous déclarez avoir lu et accepté l'avis de confidentialité"). A declaration
+# of a FACT ("my answers are true", "I have no criminal record", a disability) is not this: its
+# words are not a notice's, so it still waits for the owner.
+_DECLARE = re.compile(
+    r"\b(?:i|we|you)\s+(?:hereby\s+)?declare[ds]?\b|\bje\s+declare\b|"
+    r"\bnous\s+declarons\b|\bvous\s+declare[rz]\b|\bich\s+erklare\b"
+)
+_HAVING = re.compile(
+    r"\b(?:avoir|d'avoir|that\s+i\s+have|to\s+have|que\s+j'ai|dass\s+ich|i\s+have|you\s+have)\b"
+)
+
+
+def declares_notice(text: str, company: str = "", names=()) -> bool:
+    """Whether a text does nothing but declare, in the owner's name, having accepted a notice."""
+    stripped = _normal(text)
+    if not _DECLARE.search(stripped):
+        return False
+    stripped = _HAVING.sub(" ", _DECLARE.sub(" ", stripped))
+    stripped = re.sub(r"\b(?:avis|hinweis)\b", "notice", stripped)
+    return notice_only("i accept " + stripped, company, names)
+
+
+def required_terms(
+    action: dict, company: str, *, declare: bool = False, accept: bool = True
+) -> str | None:
     """The words of a required box that only accepts the notice or terms, else None.
 
     A required question whose one answer is a plain yes is such a box: its words are the
@@ -575,17 +619,40 @@ def required_terms(action: dict, company: str) -> str | None:
         # the question: the answer is no part of it.
         label = action.get("full_label") or action.get("label", "")
         judged = [_question(action), f"{_named(_question(action), names)} {label}"]
+    words_out = _words(action)
+    # A bare "I accept" / "J'accepte" box with the statement beside it, not in its own label
+    # (seen live 2026-12-30: Eurofins). The statement is what is accepted, and what is kept.
+    bare = (
+        _box(action) and not _question(action) and bool(around)
+        and bool(_AFFIRMS.fullmatch(_normal(action.get("full_label") or action.get("label", ""))))
+    )
+    if bare:
+        judged.append(_named(around, names))
+
+    def _ok(text: str) -> bool:
+        return (accept and notice_only(text, company, names)) or (
+            declare and declares_notice(text, company, names))
+
+    # The "declare" verb trips _MORE_ASKED on the statement; that is the accepted declaration.
+    more_around = bool(_MORE_ASKED.search(_normal(around))) and not (
+        declare and declares_notice(around, company, names))
+    if bare and any(_ok(text) for text in judged if text is around or text == _named(around, names)):
+        seen: list[str] = []
+        for part in re.split(r"(?<=[.!?])\s+", " ".join(around.split())):
+            if part and part not in seen:
+                seen.append(part)
+        words_out = " ".join(seen)
     if (
         action.get("required")
-        and any(notice_only(text, company, names) for text in judged)
+        and any(_ok(text) for text in judged)
         and len(action.get("links") or ()) <= _MAX_LINKS
         and not _two_places(action) and not _unshown(action)
         and not any(_link_says_more(link, company, names) for link in action.get("links") or ())
         and not OPT_IN_WORDS.search(_words(action))
         # What stands around the box may ask for more than its label says.
-        and not OPT_IN_WORDS.search(around) and not _MORE_ASKED.search(_normal(around))
+        and not OPT_IN_WORDS.search(around) and not more_around
     ):
-        return _words(action)
+        return words_out
     return None
 
 
@@ -1258,9 +1325,21 @@ def accepted_by_sending(
     *boxes*: the words of the boxes already dealt with. They stand on the page as well.
     *measured*: the page is the own page of a job site that was read live.
     """
+    def _tidy(text: str) -> str:
+        return _normal(text).strip(" \t.*!?:;")
+
+    # A sentence the owner already accepted by ticking its box is not accepted by sending, even
+    # when a trailing mark or a repeat keeps _without from matching the box word for word. Only
+    # a box that stands on its own line, as _without already subtracts everywhere: an answer
+    # under a "question\nanswer" box is known only under its own question (_without keeps that).
+    box_said = {_tidy(sentence) for box in boxes if "\n" not in box
+                for line in _lines(box) for sentence in _sentences(line, measured)
+                if _tidy(sentence)}
     found, above, before = [], "", ""
     for line in _read_lines(texts, boxes, measured):
         for sentence in _sentences(line, measured):
+            if _tidy(sentence) in box_said:
+                continue
             if _binds(sentence, measured):
                 found.append(sentence)
             # Under a line that ends in ordering or buying stands what is ordered; and a

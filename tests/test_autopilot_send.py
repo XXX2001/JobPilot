@@ -827,6 +827,50 @@ async def test_a_box_whose_link_says_how_it_opens_or_what_it_is_stays_a_notice(a
         "I accept the privacy policy (privacy policy: https://example.com/privacy)"]
 
 
+# ── The Full level: a box that only declares having read a notice ─────────────
+DECLARE = "Vous déclarez avoir lu et accepté la politique de confidentialité."
+
+
+def declare_box(statement, yes="J'accepte"):
+    """A bare affirmation box whose declaration stands beside it, not in its own label."""
+    return (f'<p id="d">{statement}</p>'
+            f'<label><input type="checkbox" id="x" required aria-describedby="d"> {yes}</label>')
+
+
+async def test_a_declaration_as_the_box_label_is_ticked_at_the_full_level(auto):
+    # A required box that submitted was necessarily ticked; the page is gone after the send.
+    application, request = await auto.run(form(NAME, required_box(DECLARE)), declare_notices=True)
+    assert application.status == "applied" and auto.clicks == 1, request.reason
+    assert application.accepted_terms == [DECLARE]
+
+
+async def test_a_declaration_beside_a_bare_yes_is_ticked_at_the_full_level(auto):
+    # The live Eurofins shape: a "J'accepte" box with the declaration as its description.
+    application, request = await auto.run(form(NAME, declare_box(DECLARE)), declare_notices=True)
+    assert application.status == "applied" and auto.clicks == 1, request.reason
+    assert application.accepted_terms and DECLARE in application.accepted_terms[0]
+
+
+async def test_a_declaration_without_the_full_level_stays_the_owners(auto):
+    # accept_terms alone does not tick a declaration: it is the Full level's own permission.
+    application, _ = await auto.run(form(NAME, declare_box(DECLARE)), accept_terms=True)
+    assert auto.clicks == 0 and application.accepted_terms is None
+    assert not await auto.tab.page.locator("#x").is_checked()
+
+
+@pytest.mark.parametrize("statement", [
+    "Je déclare que mes réponses sont exactes et sincères.",
+    "I declare that I have no criminal record.",
+    "I declare that I have read and accepted the terms and to receive marketing offers.",
+    "Je déclare avoir pris connaissance de la politique et accepter le partage avec nos "
+    "partenaires.",
+])
+async def test_a_declaration_of_a_fact_or_of_more_is_the_owners_at_the_full_level(auto, statement):
+    application, _ = await auto.run(form(NAME, declare_box(statement)), declare_notices=True)
+    assert auto.clicks == 0 and application.accepted_terms is None
+    assert not await auto.tab.page.locator("#x").is_checked()
+
+
 # ── Between the last check and the click ──────────────────────────────────────
 
 

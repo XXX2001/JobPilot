@@ -109,7 +109,20 @@ async def test_a_bare_currency_amount_beside_the_declaration_is_held_by_the_mone
         assert await held(block(), verified=True, after=line) is True, line
 
 
-async def test_a_salary_figure_does_not_count_as_a_fee():
-    # The money floor keeps a legitimate salary figure out, so it never holds on its own account;
-    # the whole block stays clean and the verifier may still send.
-    assert await held(block("Salary: 40000 EUR per year."), verified=True) is False
+async def test_the_money_floor_holds_any_amount_even_beside_a_salary_token():
+    # The verifier floor drops the module's _SALARY carve-out: a currency amount near a
+    # consent box is held whether or not a salary word co-occurs, so a fee cannot hide behind
+    # a salary line (the regression the critic found in the first fix).
+    salary_shields = [
+        ("You owe 40 EUR.", "The salary for this role is 30000 EUR per year."),
+        ("£25 due.", "Salaire: 50000 € par an."),
+        ("A one-time €50 applies.", "Gehalt: 45000 EUR."),
+    ]
+    for fee, salary in salary_shields:
+        assert await held(block(fee, salary), verified=True) is True, (fee, salary)
+    # A fee phrased as coming from salary, in a single sentence, is held too.
+    for line in ["50 EUR will be taken from your first salary.",
+                 "An amount of 50 EUR is deducted from your salary."]:
+        assert await held(block(line), verified=True) is True, line
+    # And a salary figure alone near the box is held (stricter than the module, the safe side).
+    assert await held(block("Salary: 40000 EUR per year."), verified=True) is True

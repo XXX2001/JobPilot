@@ -614,13 +614,15 @@ def _residual_is_clean(beside, after, around, label, company, names, declare):
                 continue
             kept.append(plain)
     residual = "\n".join(kept)
-    # Mirror the module's money floor exactly (see `_only_offers`): `_VOCABULARY` only
-    # catches a spelled-out money word ("fee", "euros", "frais"), so a bare amount with
-    # a symbol or ISO code and no word ("\u20ac50", "40 EUR", "\u00a325") needs `_AMOUNT`, and a
-    # share of pay needs `_PART_OF`; `_SALARY` keeps a legitimate salary figure out of it.
+    # The verifier floor is deliberately STRICTER than the module's send-gate money floor: it
+    # holds on ANY currency amount (_AMOUNT: a symbol or ISO code with digits, which no spelled-
+    # out money word covers, so _VOCABULARY misses it) or share of pay (_PART_OF), with NO
+    # _SALARY carve-out. A salary figure in a consent box's own block is rare, and holding it
+    # for the owner is the safe side; dropping the carve-out also closes a fee that hides behind
+    # a salary token (a fee "taken from your salary", or a fee line sharing the block with a
+    # salary line), which a per-sentence _SALARY exception would still leak.
     return not (_VOCABULARY.search(residual) or OPT_IN_WORDS.search(residual)
-                or _PART_OF.search(residual)
-                or (_AMOUNT.search(residual) and not _SALARY.search(residual)))
+                or _PART_OF.search(residual) or _AMOUNT.search(residual))
 
 
 # "I/you declare (having) read and accepted <notice>": the only thing declared is the reading

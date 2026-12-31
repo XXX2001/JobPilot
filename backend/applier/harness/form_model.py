@@ -947,6 +947,7 @@ class ModelChain:
         self._failures = []
         self._silent = True  # until one fails for another reason than not answering
         self.seen: dict | None = None  # the page of the latest question
+        self.documents: list | None = None  # which documents the first question was about
 
     @property
     def calls(self):
@@ -998,6 +999,8 @@ class ModelChain:
         )
         rejection = None
         self.seen = snap
+        if self.documents is None:  # A marker begins with the start time of its document.
+            self.documents = [state and state["marker"][0] for state in snap.get("frames", ())]
         self.raised = raised = []
         while self._index < len(self._models):
             limit = self._max_calls if final else self._max_calls - self._reserve

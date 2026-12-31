@@ -378,12 +378,21 @@ async def _untried(db, triage: str) -> dict[int, int]:
                         .where(Application.job_match_id.is_not(None))),
     ))))
     tried -= await _retryable(db)
-    best: dict[int, int] = {}
     wanted = await _wanted(db) if triage == "apply" else await _wanted(db, triage)
+    from backend.monitor.store import repost_key  # noqa: PLC0415 - import cycle
+
+    # Two cards of one posting under two company names become the same only once both are read.
+    postings = {job.id: repost_key(job) for job in await db.scalars(
+        select(Job).where(Job.id.in_({*tried, *wanted.values()})))}
+    taken = {postings.get(job_id) for job_id in tried} - {None}
+    best: dict[int, int] = {}
     for match_id, job_id in wanted.items():
-        if job_id in tried:
+        posting = postings.get(job_id)
+        if job_id in tried or job_id in best or posting in taken:
             continue
-        best.setdefault(job_id, match_id)
+        best[job_id] = match_id
+        if posting:
+            taken.add(posting)
     return best
 
 

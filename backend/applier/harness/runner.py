@@ -628,6 +628,8 @@ async def _left_to_owner(
     *files*: the names of the documents JobPilot attached.
     """
     reasons = []
+    if result.owner_used:
+        reasons.append("you used this form while JobPilot filled it: look whether it was sent")
     reasons.extend(_doubts(result, state))
     if site and not state.site_profile:
         reasons.append(f"your {NAMES[site]} profile goes with this application")
@@ -937,6 +939,8 @@ async def _review(
                 await pace.move_mouse(page, box[0] + box[2] / 2, box[1] + box[3] / 2)
             if stopped := await gate():
                 return RESULT_AWAITING_USER, f"JobPilot did not send this form: {stopped}."
+            if cancel_event.is_set():  # He closed the request during the lines above.
+                return RESULT_CANCELLED, "Cancelled by user."
             last = await read_page(page)
             if (
                 last.closed or last.signature != result.page_signature
@@ -1017,21 +1021,23 @@ def _put_in(result):
 
 
 async def _untouched(page, chain, result) -> bool:
-    """Whether the form is as the model last saw it and holds nothing of anybody.
+    """Whether nobody has used this form since the first question about it.
 
-    The owner can type in the tab, or send the form himself, while a model is being asked.
+    The owner can fill and send it in the tab while a model is being asked, and a page can look
+    the same afterwards. JobPilot has pressed nothing here, so any press or submit is his.
     """
     if (chain is None or chain.seen is None or result is None or _put_in(result)
             or result.clicked or result.site_filled or not await fresh(page, chain.seen)):
         return False
     try:
-        for frame, state in zip(page.frames, chain.seen["frames"]):
-            sent = await frame.evaluate("window.__jobpilotHarness?.submitted ?? 0")
-            if sent != (state["submitted"] if state else 0):
-                return False
+        now = [await frame.evaluate("""() => {
+            const c = window.__jobpilotHarness;
+            return [performance.timeOrigin, c ? c.presses + c.submitted : 0];
+        }""") for frame in page.frames]
     except PlaywrightError:
         return False
-    return not page.is_closed()
+    return (not page.is_closed() and [origin for origin, _ in now] == chain.documents
+            and not any(used for _, used in now))
 
 
 #: The evidence of a result that ended because the employer's page says the job is gone.

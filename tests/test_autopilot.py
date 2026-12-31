@@ -378,6 +378,20 @@ async def test_a_try_without_a_form_model_does_not_count_as_the_retry():
     assert not await tried(*[silent] * autopilot.MODEL_TRIES)
 
 
+async def test_one_posting_under_two_company_names_is_picked_once():
+    first, second = await judged(1, 90), await judged(2, 80)
+    async with AsyncSessionLocal() as db:
+        for number, match in enumerate((first, second)):
+            job = await db.get(Job, (await db.get(JobMatch, match)).job_id)
+            job.title, job.location, job.company = "Analyst", "Paris, France", f"Company {number}"
+            job.description = "The same long text of one posting. " * 5
+        await db.commit()
+        assert await autopilot.candidates(db) == [first]
+        db.add(Application(job_match_id=first, method="auto", status="applied"))
+        await db.commit()
+        assert await autopilot.candidates(db) == []
+
+
 async def test_closing_the_failed_form_takes_its_queued_retry_away():
     match = await judged(1, 90)
     async with AsyncSessionLocal() as db:

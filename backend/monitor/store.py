@@ -256,9 +256,9 @@ async def match_new(
     # A company's tracking boards carry the same posting under other company names
     # ("LinkedIn Job Wrapping"), which the dedup hash cannot merge: one match per repost.
     # ponytail: exact description equality; compare a normalised text if reposts differ.
-    described = {j.description for j in jobs if _repost_key(j)}
+    described = {j.description for j in jobs if repost_key(j)}
     reposted = {
-        _repost_key(j)
+        repost_key(j)
         for j in (
             await db.execute(
                 select(Job)
@@ -270,7 +270,7 @@ async def match_new(
     today = naive_utc_now().date()
     created: list[JobMatch] = []
     for job in jobs:
-        key = _repost_key(job)
+        key = repost_key(job)
         if job.id in matched_ids or (key and key in reposted):
             continue
         result = matcher.explain(raw_to_details(job), filters)
@@ -295,7 +295,7 @@ async def match_new(
     return created
 
 
-def _repost_key(job: Job) -> tuple[str, str, str] | None:
+def repost_key(job: Job) -> tuple[str, str, str] | None:
     """Same title, city and description = the same posting. None for a bare card."""
     description = job.description or ""
     if len(description) < PROVISIONAL_MIN_CHARS:

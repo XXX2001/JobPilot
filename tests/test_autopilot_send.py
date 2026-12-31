@@ -154,6 +154,75 @@ def silent(steps=(), first=None):
     return model
 
 
+RESETS = """<form onsubmit="event.preventDefault(); send(this)">""" + NAME + """
+<button id=submit>Send application</button></form><script>
+function send(form) { window.sends = (window.sends || 0) + 1; form.reset(); }</script>"""
+BY_SCRIPT = RESETS.replace("<button id=submit>", "<button id=submit type=button onclick='send(this.form)'>")
+
+
+@pytest.mark.parametrize("html", [form(NAME), RESETS, BY_SCRIPT], ids=["thanks", "resets", "script"])
+@pytest.mark.parametrize("steps", [[], [("WAIT",)]], ids=["silent", "answered"])
+async def test_a_form_the_owner_sent_himself_is_never_retried(auto, html, steps):
+    """Sent during a silent call, or during one that is answered: the next look sees the end."""
+    page, calls = auto.tab.page, []
+
+    async def owner():
+        await page.fill("[name=first]", "Ada")
+        await page.click("#submit")
+
+    model = silent(steps, first=None if steps else owner)
+    if steps:
+        answer = model.complete_json
+
+        async def complete_json(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 1:
+                await owner()
+            return await answer(*args, **kwargs)
+
+        model.complete_json = complete_json
+    _, request = await auto.run(html, models=[model])
+    async with AsyncSessionLocal() as db:
+        (await db.get(PrepareRequest, request.id)).finished_at -= timedelta(hours=2)
+        await db.commit()
+        assert request.target_id and await autopilot._retryable(db) == set(), request.reason
+
+
+@pytest.mark.parametrize("html", [RESETS, BY_SCRIPT], ids=["resets", "script"])
+async def test_a_form_the_owner_sent_himself_is_not_sent_again(auto, html):
+    page, asked_before = auto.tab.page, []
+    model = ScriptedModel([("WAIT",), *FILL])
+    answer = model.complete_json
+
+    async def complete_json(*args, **kwargs):
+        if not asked_before:
+            await page.fill("[name=first]", "Ada")
+            await page.click("#submit")
+        asked_before.append(1)
+        return await answer(*args, **kwargs)
+
+    model.complete_json = complete_json
+    application, request = await auto.run(html, models=[model])
+    assert await page.evaluate("window.sends") == 1, request.reason
+    assert application.status == "awaiting_submission" and "you used this form" in request.reason
+
+
+async def test_a_request_closed_just_before_the_click_is_not_sent(auto, monkeypatch):
+    real, closed = runner.pace.move_mouse, []
+
+    async def move_mouse(page, x, y):
+        async with AsyncSessionLocal() as db:
+            row = (await db.scalars(select(PrepareRequest))).one()
+            if not closed and row.status == "filling" and row.application_id:
+                closed.append(1)
+                await prepare.close(db, row, auto.engine)
+        return await real(page, x, y)
+
+    monkeypatch.setattr(runner.pace, "move_mouse", move_mouse)
+    application, _ = await auto.run(form(NAME))
+    assert closed and auto.clicks == 0 and application.status == "cancelled"
+
+
 @pytest.mark.parametrize("act", ["types", "sends", "sends and closes", "closes"])
 async def test_a_tab_the_owner_used_while_the_model_was_silent_is_never_retried(auto, act):
     """The last two leave no page to read: only a tab that JobPilot closed itself is safe."""

@@ -2001,7 +2001,8 @@ async def test_an_employers_link_that_leads_back_to_linkedin_ends_the_run(browse
 
 async def test_a_tab_that_disappears_during_the_look_counts_as_touched(tab, monkeypatch):
     await tab.page.set_content("<form><input aria-label=Name></form>")
-    chain = SimpleNamespace(seen=await observe(tab.page))
+    seen = await observe(tab.page)
+    chain = SimpleNamespace(seen=seen, documents=[seen["frames"][0]["marker"][0]])
     result = SimpleNamespace(typed={}, chosen=[], uploads=[], open_questions=[],
                              interrupted=False, clicked=0, site_filled=[])
     assert await runner._untouched(tab.page, chain, result)

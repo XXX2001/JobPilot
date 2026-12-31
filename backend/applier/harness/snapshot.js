@@ -14,6 +14,12 @@
     root.addEventListener('submit',()=>{cache.submitted++;},true);
   };
   watch(window);
+  // Real key and mouse presses in this document, whoever made them; a script cannot fake these.
+  if (cache.presses===undefined) {
+    cache.presses=0;
+    for (const kind of ['keydown','pointerdown'])
+      window.addEventListener(kind,e=>{if (e.isTrusted) cache.presses++;},true);
+  }
   const identity = e => {
     if (!cache.ids.has(e)) cache.ids.set(e,cache.next++);
     const id=cache.ids.get(e); cache.nodes.set(id,e); return id;
@@ -1056,6 +1062,6 @@
   };
   return {url:location.href,title:document.title,w:innerWidth,h:innerHeight,text,text_cut,beyond,
     scroll:{y:scrollY,height,nested:page_key[7]},actions,uploads,covered,more_options,
-    private:privateRects,marker,page_key,guards,omitted,submitted:cache.submitted,
+    private:privateRects,marker,page_key,guards,omitted,submitted:cache.submitted,presses:cache.presses,
     narrowed:!!limits.byDialog && modals.length===1};
 })

@@ -409,11 +409,9 @@ async def _search_text() -> str:
         keywords = _extract_json_list(row.keywords, "include") if row else []
         criteria = row.criteria or {} if row else {}
         filters = await poller._load_filters(db)
-    return (
-        "Criteria: " + json.dumps(_given(criteria), ensure_ascii=False)
-        + "\nWanted places: " + ", ".join(filters.locations)
-        + "\nProfile and searches: " + _profile_text(owner, keywords)
-    )
+    wanted = ("Criteria: " + json.dumps(_given(criteria), ensure_ascii=False)
+              + "\nWanted places: " + ", ".join(filters.locations))
+    return wanted + "\nProfile: " + _profile_text(owner, keywords)
 
 
 async def _tick(limit: int) -> None:

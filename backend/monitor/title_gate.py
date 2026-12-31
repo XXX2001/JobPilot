@@ -8,8 +8,13 @@ jobs (status ``skipped``) and is judged again only when the owner's criteria cha
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import os
+import tempfile
 import time
+from pathlib import Path
 
 import httpx
 from sqlalchemy import and_, func, or_, select
@@ -29,8 +34,9 @@ from backend.utils.time import naive_utc_now
 logger = logging.getLogger(__name__)
 
 BATCH = 80
-# On 627 real titles the form model wanted none of those the decision model put under 0.3.
-REJECT_BELOW = 0.3
+# With the saved brief, on 160 real titles: no good job lost, 4 of 10 wrong ones rejected.
+REJECT_BELOW = 0.15
+BRIEF_FILE = "title_brief.json"
 MARK = "title:"
 REASON = "The title does not fit your search."
 RETRY_AFTER_S = 900
@@ -40,6 +46,59 @@ _not_before = 0.0
 
 def mark(digest: str) -> str:
     return MARK + digest[:12]
+
+
+async def _brief(models, search: str) -> str:
+    """A short brief for the decision model, saved by the search it was written for."""
+    key = hashlib.sha256(search.encode("utf-8")).hexdigest()
+    path = Path(settings.jobpilot_data_dir) / BRIEF_FILE
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        if (isinstance(saved, dict) and saved.get("key") == key
+                and isinstance(saved.get("brief"), str) and saved["brief"].strip()):
+            return saved["brief"]
+    except (OSError, ValueError):
+        pass
+    schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {"brief": {"type": "string"}},
+        "required": ["brief"],
+    }
+    prompt = (
+        "Write a brief that a small yes/no model will read beside one job title at a time, "
+        "to say whether the job is worth opening for this applicant. At most 90 words, "
+        "plain English, no name or contact detail: background and kinds of work done; "
+        "the kinds of job wanted, including close neighbours worth opening; level; places; "
+        "then a sentence that starts with 'Not wanted:' naming clearly different "
+        "professions.\n" + search
+    )
+    for model in models:
+        try:
+            with usage.purpose("titles"):
+                answer = await model.complete_json(prompt, schema, timeout=60)
+            if not isinstance(answer, dict) or not isinstance(answer.get("brief"), str):
+                raise LLMJSONError("Title brief answer has no brief")
+            brief = " ".join(answer["brief"].split())
+            if not brief or len(brief) > 1500:
+                raise LLMJSONError("Title brief answer is empty or too long")
+        except (LLMJSONError, LLMCallFailed, LLMRateLimitError, TimeoutError, OSError,
+                httpx.HTTPError):
+            continue
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".title_brief-")
+            try:
+                with os.fdopen(handle, "w", encoding="utf-8") as out:
+                    out.write(json.dumps({"key": key, "brief": brief}, ensure_ascii=False) + "\n")
+                os.replace(temporary, path)
+            except BaseException:
+                Path(temporary).unlink(missing_ok=True)
+                raise
+        except OSError as exc:
+            logger.warning("Title gate: brief could not be saved: %s", type(exc).__name__)
+        return brief
+    return ""
 
 
 async def _clear_misfits(jobs: list[tuple[int, str]], search: str) -> set[int]:
@@ -155,17 +214,21 @@ async def run(models_of, search_of) -> int:
     jobs = [(match.id, " ".join(sanitize_for_prompt(
         f"{job.title} | {job.company} | {job.location or ''}", 400, "title").split()))
         for match, job in rows]
+    try:
+        models = await models_of()
+    except Exception as exc:  # noqa: BLE001 - its text could name a private address
+        logger.warning("Title gate: model selection failed: %s", type(exc).__name__)
+        models = []
     search = await search_of()
-    rejected = await _clear_misfits(jobs, search)
+    rejected: set[int] = set()
+    if settings.captcha_model_url:
+        brief = await _brief(models, search)
+        if brief:
+            rejected = await _clear_misfits(jobs, brief)
     rest = [(match_id, text) for match_id, text in jobs if match_id not in rejected]
     verdicts: dict[int, bool] = {}
     answered = not rest
     if rest:
-        try:
-            models = await models_of()
-        except Exception as exc:  # noqa: BLE001 - its text could name a private address
-            logger.warning("Title gate: model selection failed: %s", type(exc).__name__)
-            models = []
         for model in models:
             try:
                 verdicts = await _ask(model, rest, search)

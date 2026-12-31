@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
+from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.llm.base import LLMCallFailed
 from backend.models.job import Job, JobMatch, JobSource
@@ -58,7 +61,7 @@ def _offset(name: str) -> timedelta:
 
 
 async def _search():
-    return "Criteria: levels engineer"
+    return "Criteria: levels engineer\nProfile: robotics"
 
 
 class Model:
@@ -74,9 +77,14 @@ def gate(monkeypatch, model, rejected=()):
     async def misfits(jobs, search):
         return set(rejected) & {match_id for match_id, _ in jobs}
 
+    async def brief(models, search):
+        return "Robotics work. Not wanted: sales."
+
     async def models():
         return [model]
 
+    monkeypatch.setattr(settings, "captcha_model_url", "http://decision.test")
+    monkeypatch.setattr(title_gate, "_brief", brief)
     monkeypatch.setattr(title_gate, "_clear_misfits", misfits)
     monkeypatch.setattr(title_gate, "_not_before", 0.0)
     return lambda: title_gate.run(models, _search)
@@ -144,3 +152,33 @@ async def test_title_gate_model_failure_changes_nothing(monkeypatch):
     assert len(matches) == 3
     assert all(m.triage is None and m.triage_model is None for m in matches)
     assert [m.criteria_hash for m in matches].count(store.ALERT_PENDING) == 1
+
+
+async def test_brief_is_saved_and_reused_for_the_same_search(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "jobpilot_data_dir", str(tmp_path))
+
+    class BriefModel:
+        def __init__(self):
+            self.calls = 0
+
+        async def complete_json(self, prompt, schema, timeout=60):
+            self.calls += 1
+            return {"brief": "  Robotics   work.\nNot wanted: sales.  "}
+
+    class FailingModel:
+        async def complete_json(self, prompt, schema, timeout=60):
+            raise LLMCallFailed("down")
+
+    model = BriefModel()
+    brief = await title_gate._brief([model], "search one")
+    assert brief == "Robotics work. Not wanted: sales." and model.calls == 1
+    path = tmp_path / title_gate.BRIEF_FILE
+    assert path.is_file()
+    assert oct(path.stat().st_mode & 0o777) == "0o600"
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "key": hashlib.sha256(b"search one").hexdigest(), "brief": brief}
+    assert await title_gate._brief([model], "search one") == brief and model.calls == 1
+    assert await title_gate._brief([model], "search two") == brief and model.calls == 2
+    before = path.read_bytes()
+    assert await title_gate._brief([FailingModel()], "search three") == ""
+    assert path.read_bytes() == before

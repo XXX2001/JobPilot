@@ -674,3 +674,4 @@ async def test_store_cards_matches_a_job_stored_first_by_a_monitor_source():
     assert await store_cards(board.id, [posting]) == (1, 0)
     async with AsyncSessionLocal() as db:
         assert await count(db, JobMatch) == 1
+        assert (await db.execute(select(JobMatch))).scalar_one().triage_model == "title:"

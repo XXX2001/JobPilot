@@ -96,7 +96,7 @@ _EMPTY_PAGE_RE = re.compile(
     r"\baucun(?:e)?\s+(?:offre|résultat|resultat|emploi|poste|annonce)s?\b"
     r"|\bpas de\s+(?:résultat|resultat)s?\b"
     r"|\bn'avons\s+(?:pas|rien)\s+trouvé\b"
-    r"|(?<!\d)0\s+(?:offre|résultat|resultat|emploi|job|result)s?\b"
+    r"|(?<![\d(])0\s+(?:offre|résultat|resultat|emploi|job|result)s?\b"
     r"|\bno\s+(?:matching\s+)?(?:jobs?|results?|openings?|positions?|vacanc(?:y|ies))\b"
     r"|\bdid not match any\b"
     r"|\bcouldn't find any\b"
@@ -122,11 +122,15 @@ def _says_empty(html: str) -> bool:
         if not isinstance(element.tag, str):
             continue
         style = "".join((element.get("style") or "").split()).lower()
+        classes = (element.get("class") or "").split()
         if (
-            element.tag in ("script", "style", "template", "noscript", "head")
+            element.tag in ("script", "style", "template", "noscript", "head",
+                            "label", "option", "select", "button")
             or "hidden" in element.attrib
             or element.get("aria-hidden") == "true"
             or "display:none" in style
+            or "visibility:hidden" in style
+            or any(cls in ("hidden", "sr-only", "visually-hidden", "d-none") for cls in classes)
         ):
             if element is tree:
                 return False
@@ -517,7 +521,8 @@ class PacedSearch:
                     match.pre_score = matcher.title_rank(raw_to_details(job), filters, criteria)
                 top = max(pairs, key=lambda pair: (
                     pair[0].triage == "title_only"
-                    and (pair[0].triage_model or "").startswith("title:"),
+                    and (pair[0].triage_model or "").startswith("title:")
+                    and len(pair[0].triage_model or "") > len("title:"),
                     pair[0].pre_score or 0.0, pair[0].id,
                 ))
                 best[host] = (top[0].id, path)
@@ -880,7 +885,7 @@ def _reading_candidates():
         .order_by(
             and_(
                 JobMatch.triage == "title_only",
-                func.coalesce(JobMatch.triage_model, "").like("title:%"),
+                func.coalesce(JobMatch.triage_model, "").like("title:_%"),
             ).desc(),
             JobMatch.pre_score.is_(None), JobMatch.pre_score.desc(), JobMatch.id.desc(),
         )
@@ -996,6 +1001,10 @@ async def store_cards(
         by_id = {job.id: job for job in [*inserted, *changed, *seen]}
         for match in matches:
             match.criteria_hash = ALERT_PENDING
+            if match.triage_model is None:
+                # Found by a board's own search, whichever source stored it first: the title
+                # gate judges it.
+                match.triage_model = "title:"
             if match.provisional:
                 match.pre_score = matcher.title_rank(
                     raw_to_details(by_id[match.job_id]), filters, criteria

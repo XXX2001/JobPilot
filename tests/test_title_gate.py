@@ -11,6 +11,7 @@ from sqlalchemy import select
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.llm.base import LLMCallFailed
+from backend.models import PrepareRequest
 from backend.models.job import Job, JobMatch, JobSource
 from backend.models.user import SearchSettings
 from backend.monitor import shortlist, store, title_gate
@@ -152,6 +153,58 @@ async def test_a_rejected_title_is_judged_again_when_the_search_text_changes(mon
     assert (await states(ids))[0] == {
         "misfit": ("skipped", "skip"), "bad": ("new", "title_only"),
         "good": ("skipped", "title_only")}
+
+
+async def test_wanted_and_queued_titles_are_not_judged_again(monkeypatch):
+    ids = await _seed()
+    current = ["Criteria: levels engineer\nProfile: robotics"]
+
+    async def search():
+        return current[0]
+
+    assert await gate(monkeypatch, Model({ids["good"]: True, ids["bad"]: True}),
+                      [ids["misfit"]], search)() == 3
+    async with AsyncSessionLocal() as db:
+        (await db.get(JobMatch, ids["good"])).owner_label = "want"
+        db.add(PrepareRequest(job_match_id=ids["bad"], apply_url="https://example.com/bad",
+                              host="example.com", status="queued"))
+        await db.commit()
+    current[0] = "Criteria: levels engineer\nProfile: robotics, Python"
+    model = Model({ids["good"]: False, ids["bad"]: False, ids["misfit"]: False})
+    assert await gate(monkeypatch, model, search_of=search)() == 1  # only the rejected one
+    state, _ = await states(ids)
+    assert state["good"] == ("new", "title_only")
+    assert state["bad"] == ("new", "title_only")
+
+
+async def test_a_bare_mark_judges_a_monitor_source_but_no_mark_does_not(monkeypatch):
+    async with AsyncSessionLocal() as db:
+        db.add(SearchSettings(keywords={"include": []}, criteria=CRITERIA))
+        src = JobSource(name="watch", type="monitor")
+        db.add(src)
+        await db.flush()
+        job = Job(
+            source_id=src.id, title="Robotics Engineer", company="ACME", location="Paris",
+            url="https://example.com/1", description="",
+            dedup_hash=store.dedup_key("ACME", "Robotics Engineer", "Paris"),
+        )
+        db.add(job)
+        await db.flush()
+        match = JobMatch(job_id=job.id, score=0, status="new",
+                         matched_at=datetime(2026, 11, 14, 9, 0))
+        db.add(match)
+        await db.flush()
+        match_id = match.id
+        await db.commit()
+    model = Model({match_id: True})
+    assert await gate(monkeypatch, model)() == 0 and model.calls == 0
+    async with AsyncSessionLocal() as db:
+        (await db.get(JobMatch, match_id)).triage_model = "title:"
+        await db.commit()
+    assert await gate(monkeypatch, model)() == 1
+    async with AsyncSessionLocal() as db:
+        found = await db.get(JobMatch, match_id)
+    assert (found.status, found.triage) == ("new", "title_only")
 
 
 async def test_title_gate_model_failure_changes_nothing(monkeypatch):

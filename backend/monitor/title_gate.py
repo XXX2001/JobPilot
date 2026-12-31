@@ -26,6 +26,7 @@ from backend.database import AsyncSessionLocal
 from backend.llm import usage
 from backend.llm.base import LLMCallFailed, LLMJSONError, LLMRateLimitError
 from backend.matching.scorer import PROVISIONAL_MIN_CHARS
+from backend.models import PrepareRequest
 from backend.models.job import Job, JobMatch, JobSource
 from backend.models.user import SearchSettings
 from backend.monitor import poller
@@ -38,6 +39,7 @@ BATCH = 80
 # With the saved brief, on 160 real titles: no good job lost, 4 of 10 wrong ones rejected.
 REJECT_BELOW = 0.15
 BRIEF_FILE = "title_brief.json"
+# Alone it means: found by a board search, not judged yet. A judgement adds a digest to it.
 MARK = "title:"
 REASON = "The title does not fit your search."
 RETRY_AFTER_S = 900
@@ -178,8 +180,13 @@ def _to_judge(token: str):
     return (
         select(JobMatch, Job).join(Job, Job.id == JobMatch.job_id).where(
             func.length(func.trim(func.coalesce(Job.description, ""))) < PROVISIONAL_MIN_CHARS,
-            Job.source_id.in_(select(JobSource.id).where(JobSource.type == "browser")),
+            or_(
+                Job.source_id.in_(select(JobSource.id).where(JobSource.type == "browser")),
+                judged_before == MARK,
+            ),
             judged_before != token,
+            func.coalesce(JobMatch.owner_label, "") != "want",
+            JobMatch.id.not_in(select(PrepareRequest.job_match_id)),
             or_(
                 and_(JobMatch.status == "new",
                      or_(JobMatch.triage.is_(None), JobMatch.triage == "title_only")),

@@ -1087,6 +1087,11 @@ async def test_the_undecided_backlog_cap_throttles_discovery_on_its_own():
     ("<!-- No results --><p>Jobs</p>", False),
     ("<p>No vacancies</p>", True),
     ("<p>No<b> jobs</b> found</p>", True),
+    ("<p>Remote (0 jobs)</p><p>Jobs</p>", False),
+    ("<label>Stage 0 offre</label><p>Jobs</p>", False),
+    ('<p class="alert sr-only">No results</p><p>Jobs</p>', False),
+    ('<p style="visibility: hidden">No results</p><p>Jobs</p>', False),
+    ("<h1>0 jobs</h1>", True),
 ])
 def test_says_empty(html, expected):
     assert plan._says_empty(html) is expected

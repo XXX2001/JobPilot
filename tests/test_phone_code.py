@@ -10,6 +10,7 @@ import pytest
 
 from backend.applier.harness import agent, phone
 from backend.applier.harness.form_model import Fact
+from backend.applier.harness.snapshot import observe
 from tests.test_harness_facts import (  # noqa: F401
     SEND,
     ScriptedModel,
@@ -61,6 +62,84 @@ def widget(country="fr", *, digits_only=True, code_as_text=True, entries=COUNTRI
  onclick="{pick}">{listed}</ul></div></div>
 <input type="tel" aria-label="Phone" name="candidate[phone]" placeholder="1 99 00 12 34"
  autocomplete="tel" required oninput="{DIGITS if digits_only else ''}"></div>"""
+
+
+def workday(country="fr", *, entries=COUNTRIES, chosen=None, option_in_pill=True):
+    """Workday's country-phone-code multiselect, as captured live on a Workday form.
+
+    The field is a search ``<input>`` (``enterkeyhint=search``, placeholder "Search", no role
+    and no accessible name that speaks of a phone or a country). The chosen country stands in a
+    ``<ul role=listbox aria-label="items selected">`` beside it and in an ``aria-hidden``
+    ``promptAriaInstruction``, and the list of countries opens lazily when the box gets the
+    focus. The national number and the extension are fields of their own in the same group.
+
+    Live (ALS, LFB): the selected pill is ``<li role="presentation" data-automation-id=
+    "menuItem">`` holding an inner ``[role=option]`` whose text is the country; ``picker()``
+    reads the dial code from that descendant. ``option_in_pill=False`` drops the inner
+    ``[role=option]`` to pin that dependency. ``chosen`` shows a value that is no country.
+    """
+    name, code = next((n, c) for iso, n, c in COUNTRIES if iso == country)
+    shown = chosen if chosen is not None else f"{name} (+{code})"
+    pill = (f'<div role="option" aria-selected="true" data-automation-label="{shown}"'
+            f">{shown}</div>" if option_in_pill else
+            f'<div data-automation-id="menuItem-label">{shown}</div>')
+    options = "".join(
+        f'<li role="option" id="promptOption-{iso}" aria-selected="false" '
+        f'data-automation-id="promptOption" data-automation-label="{label} (+{dial})">'
+        f"<div>{label} (+{dial})</div></li>"
+        for iso, label, dial in entries)
+    opts_js = options.replace("\\", "\\\\").replace("'", "\\'")
+    return f"""
+<div data-automation-id="multiSelectContainer" data-uxi-widget-type="multiselect" id="cc">
+  <div data-automation-id="multiselectInputContainer">
+    <div data-automation-hiddensearch="false">
+      <input enterkeyhint="search" placeholder="Search" aria-invalid="false"
+             aria-describedby="ccinstr" aria-disabled="false" aria-required="true"
+             autocomplete="off" tabindex="0" data-uxi-widget-type="selectinput"
+             id="phoneNumber--countryPhoneCode" value=""
+             onfocus="open_dd()" onclick="open_dd()">
+      <div data-automation-id="promptSelectionLabel"></div>
+      <div id="ccinstr" aria-hidden="true" data-automation-id="promptAriaInstruction"
+           >1 item selected, {shown}</div>
+    </div>
+    <div><ul role="listbox" data-automation-id="selectedItemList" aria-label="items selected">
+      <li role="presentation" data-automation-id="menuItem"
+          data-uxi-widget-type="selectinputlistitem" id="sel">{pill}<button type="button"
+          tabindex="-1" aria-label="Delete {shown}"><svg aria-hidden="true" width="12"
+          height="12"></svg></button></li></ul></div>
+  </div>
+</div>
+<input type="tel" aria-label="Phone" id="phoneNumber--phoneNumber" autocomplete="tel">
+<input name="extension" aria-label="Extension" id="phoneNumber--extension">
+<script>
+  function open_dd() {{
+    if (document.getElementById('dd')) return;
+    const dd = document.createElement('ul');
+    dd.id = 'dd'; dd.setAttribute('role', 'listbox');
+    dd.setAttribute('aria-label', 'Country Phone Code');
+    dd.style.cssText = 'max-height:120px;overflow:auto;position:absolute;background:#fff';
+    dd.innerHTML = '{opts_js}';
+    dd.addEventListener('click', ev => {{
+      const li = ev.target.closest('li'); if (!li) return;
+      pick(li.getAttribute('data-automation-label'));
+    }});
+    document.getElementById('cc').appendChild(dd);
+  }}
+  function pick(text) {{
+    document.getElementById('sel').firstElementChild.textContent = text;
+    document.getElementById('sel').querySelector('button')
+        .setAttribute('aria-label', 'Delete ' + text);
+    document.getElementById('ccinstr').textContent = '1 item selected, ' + text;
+    const dd = document.getElementById('dd'); if (dd) dd.remove();
+  }}
+</script>"""
+
+
+async def wd_state(tab):
+    """The national number, and the country the Workday box shows as chosen."""
+    return await tab.evaluate("""() => [document.querySelector('input[type=tel]').value,
+        document.getElementById('ccinstr').textContent]""")
+
 
 
 async def state(tab):
@@ -227,6 +306,61 @@ async def test_a_code_that_changes_as_the_step_is_left_keeps_the_step(page):  # 
     assert await page.evaluate("window.next || 0") == 0
     assert result.interrupted == ["Phone"] and result.stop == "submit_point"
     assert "the country code +33" in result.open_questions[0]["note"]
+
+
+# ── Workday's country-phone-code combobox ───────────────────────
+
+
+async def test_workday_under_another_country_the_right_one_is_chosen_first(page):  # noqa: F811
+    """The box names the field only "Search", yet the number's country is chosen all the same."""
+    await content(page, workday("fr") + SEND)
+    result = await run(page, [*TYPE, *TYPE], facts=FACTS)
+    assert await wd_state(page) == ["6005550199", "1 item selected, Greece (+30)"]
+    assert result.report.ready, result.report
+
+
+async def test_workday_under_its_own_country_the_number_is_typed_as_dialled(page):  # noqa: F811
+    await content(page, workday("gr") + SEND)
+    result = await run(page, TYPE, facts=FACTS)
+    assert await wd_state(page) == ["6005550199", "1 item selected, Greece (+30)"]
+    assert result.report.ready, result.report
+
+
+async def test_workday_country_that_cannot_be_chosen_holds_the_field(page):  # noqa: F811
+    """No Greek entry to choose: the number is never typed under +33, and the field holds."""
+    entries = [entry for entry in COUNTRIES if entry[0] != "gr"]
+    await content(page, workday("fr", entries=entries) + SEND)
+    result = await run(page, TYPE, facts=FACTS)
+    number, shown = await wd_state(page)
+    assert number == "" and shown == "1 item selected, France (+33)"
+    assert not result.report.ready and result.interrupted == ["Phone"]
+    assert "the page shows the country code +33 beside this field" in told(result)
+    assert f"the stored number is {GREEK}" in told(result)
+
+
+async def _phone_node(page):  # noqa: F811
+    await observe(page)
+    return await page.evaluate(
+        "() => { for (const [id, e] of window.__jobpilotHarness.nodes) "
+        "if (e.id === 'phoneNumber--phoneNumber') return id; }")
+
+
+@pytest.mark.parametrize("chosen", ["Full-time", "Remote +5", "+3 months", "+5 years"])
+async def test_workday_search_box_with_no_dial_code_is_no_country_box(page, chosen):  # noqa: F811
+    """A Workday-shaped multiselect whose chosen value is no dialling code (a plain search box,
+    or a stray "+N" such as "Remote +5") is not read as a country picker beside a phone number,
+    so a field that filled before the fix is never misread into a spurious hold."""
+    await content(page, workday("fr", chosen=chosen) + SEND)
+    assert await phone.code_beside(page.main_frame, await _phone_node(page)) is None
+
+
+async def test_workday_pill_needs_the_inner_role_option_to_be_read(page):  # noqa: F811
+    """The dial code is read from the ``[role=option]`` inside the live selected pill
+    (``<li role=presentation>``). Present, the code is seen; absent, detection is a no-op."""
+    await content(page, workday("fr") + SEND)
+    assert await phone.code_beside(page.main_frame, await _phone_node(page)) == ("33", True)
+    await content(page, workday("fr", option_in_pill=False) + SEND)
+    assert await phone.code_beside(page.main_frame, await _phone_node(page)) is None
 
 
 # ── Other ways a page shows the code ────────────────────────────────────────

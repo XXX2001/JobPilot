@@ -90,8 +90,18 @@ _HELPERS = f"""
     const cache = window.__jobpilotHarness;
     const nameOf = e => cache?.nameOf?.(e) || '';
     // A search box that asks for the country of the phone, and the code of the chosen entry.
-    const countryBox = k => k.tagName === 'INPUT' && asksCountry(nameOf(k)) ?
-        cache?.picker?.(k) : null;
+    // By its name, or, where it names the field only "Search" (Workday's countryPhoneCode), by a
+    // chosen country that shows one dialling code: "France (+33)", a bare "+33" or "(+33)". A
+    // stray "+N" in other text ("Remote +5", "+3 months") is no code, and a box whose chosen
+    // shows none (a plain search field) is not one. This is read only beside a phone number.
+    const codeChosen = t => {
+        if (codes(t).length !== 1) return false;
+        const p = plain(t);
+        return /\(\s*\+\s*\d{1,3}(?:[ -]?\d{1,4})?\s*\)/.test(p) || bare(p);
+    };
+    const countryBox = k => { if (k.tagName !== 'INPUT') return null;
+        const box = cache?.picker?.(k);
+        return box && (asksCountry(nameOf(k)) || box.chosen.some(codeChosen)) ? box : null; };
     const codesOf = (k, box) => { const found = [...new Set(codes(box.chosen.join(' ')))];
         return (found.length ? found : ['none']).map(code => [code, true, k]); };
     const plain = t => (t || '').normalize('NFKC');

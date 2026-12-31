@@ -14,6 +14,8 @@ from .snapshot import ADVANCE_PATTERN, MAX_SELECT_OPTIONS, PAGE_TEXT_LIMIT, matc
 
 # The whole text of nearly every form page. The decision model keeps the shorter PAGE_TEXT_CHARS.
 FORM_TEXT_CHARS = PAGE_TEXT_LIMIT
+# How the message begins when every model was silent: no quota, no server, no time.
+NO_ANSWER = "No form model answered."
 
 
 @dataclass(frozen=True)
@@ -943,6 +945,8 @@ class ModelChain:
         self._index = self._calls = self._invalid = self._ineffective = 0
         self._has_step = self._notified = False
         self._failures = []
+        self._silent = True  # until one fails for another reason than not answering
+        self.seen: dict | None = None  # the page of the latest question
 
     @property
     def calls(self):
@@ -968,7 +972,8 @@ class ModelChain:
     def model(self):
         return self._models[min(self._index, len(self._models) - 1)].model.rsplit("/", 1)[-1]
 
-    def _change(self, reason):
+    def _change(self, reason, *, silent=False):
+        self._silent = self._silent and silent
         # Clean before cutting: half a password is no longer recognised.
         reason = _ADDRESS.sub("[address]", " ".join(self._clean(reason).split()))
         self._failures.append(f"{self.model}: {reason[:200]}")
@@ -992,6 +997,7 @@ class ModelChain:
             snap, goal, facts, history, skipped, clean=self._clean
         )
         rejection = None
+        self.seen = snap
         self.raised = raised = []
         while self._index < len(self._models):
             limit = self._max_calls if final else self._max_calls - self._reserve
@@ -1025,7 +1031,7 @@ class ModelChain:
                 reason = str(exc) or (
                     "timed out" if isinstance(exc, TimeoutError) else type(exc).__name__
                 )
-                self._change(reason)
+                self._change(reason, silent=True)
                 rejection = None
                 continue
             except LLMJSONError:
@@ -1067,5 +1073,6 @@ class ModelChain:
                 self._change("two invalid answers")
                 rejection = None
         raise FormModelError(
-            self._clean("No form model could go on. " + ". ".join(self._failures) + ".")
+            self._clean((NO_ANSWER if self._silent else "No form model could go on.")
+                        + " " + ". ".join(self._failures) + ".")
         )

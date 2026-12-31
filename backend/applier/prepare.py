@@ -22,7 +22,7 @@ from types import SimpleNamespace
 from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 
 from backend import database
 from backend.applier import (
@@ -39,6 +39,7 @@ from backend.applier import (
     autopilot,
 )
 from backend.applier.daily_limit import quota_day_start, resolve_daily_limit
+from backend.applier.harness.form_model import NO_ANSWER
 from backend.applier.recorder import mark_submitted
 from backend.applier.site_policy import may_automate, owner_message, site_of
 from backend.applier.verification import PROBE_JS, classify_page
@@ -104,8 +105,7 @@ PARKED_UNSURE = (
 )
 #: A filled tab keeps its place at least this long before autopilot may close it.
 PARK_AFTER = timedelta(hours=3)
-NO_MODEL = "No form model could go on."
-# After a form that no model could fill, autopilot's picks wait: each would fail the same way.
+# After a form that no model answered for, autopilot's picks wait: each would fail the same way.
 MODEL_PAUSE = timedelta(minutes=30)
 TAB_OPEN = "JobPilot could not close the filled tab. Close it in the JobPilot Chrome, then try again."
 
@@ -419,7 +419,7 @@ async def plan_next(db, now: datetime) -> tuple[PrepareRequest | None, Pause | N
         .order_by(PrepareRequest.finished_at.desc(), PrepareRequest.id.desc()).limit(1)
     )
     if (last is not None and last.finished_at is not None
-            and NO_MODEL in (last.reason or "") and last.finished_at + MODEL_PAUSE > now):
+            and NO_ANSWER in (last.reason or "") and last.finished_at + MODEL_PAUSE > now):
         if not (queued := [row for row in queued if not row.auto_picked]):
             return None, Pause(
                 "form_model", "No form model answers. JobPilot tries again by itself.",
@@ -531,6 +531,7 @@ async def close(db, row: PrepareRequest, engine) -> None:
     changes = update(PrepareRequest).where(
         PrepareRequest.id == row.id, PrepareRequest.status == row.status
     )
+    failed = row.status == "failed"  # Read now: the update below changes it.
     if row.status == "filling":
         # A form that has started stops at its next step and ends its own row.
         engine.signal_cancel(row.job_match_id)
@@ -541,6 +542,12 @@ async def close(db, row: PrepareRequest, engine) -> None:
         if not await close_tab(row.target_id):
             raise Refused(TAB_OPEN)
     await db.execute(changes.values(status="closed"))
+    if failed:  # Its retry goes too: the owner is done with this job.
+        job = select(JobMatch.job_id).where(JobMatch.id == row.job_match_id).scalar_subquery()
+        await db.execute(delete(PrepareRequest).where(
+            PrepareRequest.status == "queued", PrepareRequest.auto_picked,
+            PrepareRequest.job_match_id.in_(select(JobMatch.id).where(JobMatch.job_id == job)),
+        ))
     await db.commit()
 
 

@@ -39,6 +39,7 @@ logger = logging.getLogger(__name__)
 START_SPREAD_MINUTES = 45
 SITE_GAP_SPREAD = 0.5  # up to half of the gap more
 RETRY_AFTER = timedelta(hours=1)  # Wait after a failed form before its one retry.
+MODEL_TRIES = 5  # Forms of one job at most, when no form model answered for them.
 
 CONFIRMATION = {
     "enabled": [
@@ -300,48 +301,43 @@ async def _wanted(db, triage: str = "apply") -> dict[int, int]:
         .order_by(JobMatch.score.desc(), JobMatch.id)
     )
     rows = list(rows)
-    if rows:
-        from backend.matching.matcher import load_matcher  # noqa: PLC0415 - import cycle
-        from backend.monitor import poller  # noqa: PLC0415 - import cycle
-        from backend.monitor.store import raw_to_details  # noqa: PLC0415 - import cycle
+    if not rows:
+        return {}
+    from backend.matching.scorer import passes_filters  # noqa: PLC0415 - import cycle
+    from backend.monitor import poller  # noqa: PLC0415 - import cycle
+    from backend.monitor.store import raw_to_details  # noqa: PLC0415 - import cycle
 
-        matcher = await load_matcher(db)
-        filters = await poller._load_filters(db)
-        passed: dict[int, bool] = {}
-        kept: dict[int, int] = {}
-        for match_id, job in rows:
-            if job.id not in passed:
-                passed[job.id] = matcher.explain(raw_to_details(job), filters).passed_filters
-            if passed[job.id]:
-                kept[match_id] = job.id
-        return kept
-    return {}
+    filters = await poller._load_filters(db)
+    jobs = {job.id: job for _, job in rows}
+    passed = {job_id for job_id, job in jobs.items()
+              if passes_filters(raw_to_details(job), filters)}
+    return {match_id: job.id for match_id, job in rows if job.id in passed}
 
 
 async def _retryable(db) -> set[int]:
-    """Jobs with one old failed form and nothing that may have been sent."""
-    counts = await db.execute(
-        select(JobMatch.job_id, func.count(PrepareRequest.id))
-        .join(PrepareRequest, PrepareRequest.job_match_id == JobMatch.id)
-        .group_by(JobMatch.job_id)
-    )
-    single = {job_id for job_id, count in counts if count == 1}
-    if not single:
-        return set()
+    """Jobs whose last form failed, tried once, with nothing that may have been sent.
+
+    A try for which no form model answered does not count, up to ``MODEL_TRIES`` in all.
+    """
     from backend.applier import prepare  # noqa: PLC0415 - import cycle
 
-    cutoff = naive_utc_now() - RETRY_AFTER
-    rows = await db.execute(
+    requests: dict[int, list[PrepareRequest]] = {}
+    for job_id, request in await db.execute(
         select(JobMatch.job_id, PrepareRequest)
         .join(PrepareRequest, PrepareRequest.job_match_id == JobMatch.id)
-        .where(JobMatch.job_id.in_(single))
-    )
-    ready = {
-        job_id for job_id, request in rows
-        if request.status == "failed" and request.finished_at is not None
-        and request.finished_at <= cutoff and request.target_id is None
-        and request.reason not in (prepare.PARKED, prepare.PARKED_UNSURE)
-    }
+        .order_by(PrepareRequest.id)
+    ):
+        requests.setdefault(job_id, []).append(request)
+    cutoff = naive_utc_now() - RETRY_AFTER
+    ready = set()
+    for job_id, tries in requests.items():
+        last = tries[-1]
+        counted = sum(prepare.NO_ANSWER not in (request.reason or "") for request in tries)
+        if (last.status == "failed" and last.finished_at is not None
+                and last.finished_at <= cutoff and last.target_id is None
+                and last.reason not in (prepare.PARKED, prepare.PARKED_UNSURE)
+                and counted <= 1 and len(tries) < MODEL_TRIES):
+            ready.add(job_id)
     if not ready:
         return set()
     applications = await db.execute(

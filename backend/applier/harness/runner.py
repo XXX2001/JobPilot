@@ -11,6 +11,8 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from playwright.async_api import Error as PlaywrightError
+
 from backend.llm import usage
 from backend.applier import (
     RESULT_AWAITING_USER,
@@ -1014,6 +1016,24 @@ def _put_in(result):
         or result.interrupted))
 
 
+async def _untouched(page, chain, result) -> bool:
+    """Whether the form is as the model last saw it and holds nothing of anybody.
+
+    The owner can type in the tab, or send the form himself, while a model is being asked.
+    """
+    if (chain is None or chain.seen is None or result is None or _put_in(result)
+            or result.clicked or result.site_filled or not await fresh(page, chain.seen)):
+        return False
+    try:
+        for frame, state in zip(page.frames, chain.seen["frames"]):
+            sent = await frame.evaluate("window.__jobpilotHarness?.submitted ?? 0")
+            if sent != (state["submitted"] if state else 0):
+                return False
+    except PlaywrightError:
+        return False
+    return not page.is_closed()
+
+
 #: The evidence of a result that ended because the employer's page says the job is gone.
 POSTING_CLOSED = "posting_closed"
 
@@ -1626,9 +1646,9 @@ async def _harness_apply(
         reason = " ".join(account_flow.clean(_plain(exc)).split())[:300]
         logger.warning("Harness stopped before a possible submit: %s",
                        type(exc).__name__ if chain else reason)
-        # What is filled stays there for the owner. Unattended, an empty form is closed, so
-        # that it can be tried again.
-        keep_open = started and (not unattended or _put_in(partial))
+        # What is filled stays there for the owner. Unattended, a form that nobody touched is
+        # closed, so that it can be tried again.
+        keep_open = started and not (unattended and await _untouched(page, chain, partial))
         if started and page is not None and not page.is_closed() and _put_in(partial):
             return ApplicationResult(
                 status=RESULT_AWAITING_USER, method=mode,
@@ -1641,7 +1661,8 @@ async def _harness_apply(
             status=RESULT_FAILED, method=mode, next_action_url=apply_url,
             message=str(exc) if isinstance(exc, BlockedSite) else (
                 f"The form model stopped before anything was sent: {reason.rstrip('.')}. "
-                + _warning(partial) + ("The tab stays open. " if keep_open else "")
+                + _warning(partial)
+                + ("The tab stays open. " if keep_open and not page.is_closed() else "")
                 + "Try again or complete the application at the link."
             ),
         )
@@ -1665,11 +1686,13 @@ async def _harness_apply(
             hand_over(page)
         if context is not None and not keep_open:
             try:
+                # A tab that the owner closed proves nothing: he may have sent the form.
+                ours = page is not None and not page.is_closed()
                 if not attached:
                     await context.close()
                 elif page is not None:
                     await page.close()
-                if state is not None:
+                if state is not None and ours:
                     state['closed'] = True
             except Exception:
                 pass

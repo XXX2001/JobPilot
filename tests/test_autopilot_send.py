@@ -139,11 +139,49 @@ async def test_a_ready_form_is_sent_once_and_needs_the_confirmation(auto):
     assert autopilot.PRESSED in await events()
 
 
+def silent(steps=(), first=None):
+    """A model that takes *steps*, then never answers; *first* happens while it is asked."""
+    model = ScriptedModel([*steps, *[LLMRateLimitError("limit reached")] * 9])
+    answer, left = model.complete_json, [len(steps)]
+
+    async def complete_json(*args, **kwargs):
+        left[0] -= 1
+        if left[0] == -1 and first is not None:
+            await first()
+        return await answer(*args, **kwargs)
+
+    model.complete_json = complete_json
+    return model
+
+
+@pytest.mark.parametrize("act", ["types", "sends", "sends and closes", "closes"])
+async def test_a_tab_the_owner_used_while_the_model_was_silent_is_never_retried(auto, act):
+    """The last two leave no page to read: only a tab that JobPilot closed itself is safe."""
+    page = auto.tab.page
+
+    async def owner():
+        if act != "closes":
+            await page.fill("[name=first]", "Ada")
+        if "sends" in act:
+            await page.click("#submit")
+        if "closes" in act:
+            await page.close()
+
+    application, request = await auto.run(form(NAME), models=[silent(first=owner)])
+    assert page.is_closed() is ("closes" in act)
+    if act == "types":
+        assert await page.input_value("[name=first]") == "Ada"
+    async with AsyncSessionLocal() as db:
+        for row in await db.scalars(select(PrepareRequest)):
+            row.finished_at -= timedelta(hours=2)
+        await db.commit()
+        assert await autopilot._retryable(db) == set(), request.reason
+
+
 async def test_an_empty_form_that_no_model_could_fill_is_closed_and_can_be_retried(auto):
-    down = ScriptedModel([LLMRateLimitError("limit reached")] * 9)
-    application, request = await auto.run(form(NAME), models=[down])
+    application, request = await auto.run(form(NAME), models=[silent()])
     assert (application.status, request.status) == ("cancelled", "failed"), request.reason
-    assert prepare.NO_MODEL in request.reason and "tab stays open" not in request.reason
+    assert prepare.NO_ANSWER in request.reason and "tab stays open" not in request.reason
     assert request.target_id is None and request.finished_at is not None and auto.clicks == 0
     assert (await events())[-1] == "attempt_failed"
     async with AsyncSessionLocal() as db:

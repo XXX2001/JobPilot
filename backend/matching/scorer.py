@@ -234,6 +234,11 @@ def _is_remote(location: str, description: str) -> bool:
     return bool(_REMOTE.search(location) or _REMOTE.search(_REMOTE_NOISE.sub(" ", description)))
 
 
+def passes_filters(job: JobDetails, filters: JobFilters) -> bool:
+    """Whether no hard filter rejects the job. Much cheaper than its score."""
+    return _reject_reason(job, filters)[0] is None
+
+
 def _reject_reason(job: JobDetails, filters: JobFilters) -> tuple[str | None, bool]:
     """(reason a hard filter rejects the job or None, location unverified)."""
     words = [

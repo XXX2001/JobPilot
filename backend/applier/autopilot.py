@@ -88,8 +88,17 @@ CONFIRMATION = {
         "It keeps the exact words it declared with the application. It does not read the linked "
         "pages, and it never declares a fact about you, such as that your answers are all true.",
     ],
+    "verify_forms": [
+        "Before it sends, JobPilot checks with the form model that each form is a genuine "
+        "application for that job. It holds the form for you, instead of sending it, when the "
+        "form asks you to pay or buy, sells or shares your data beyond the application, looks "
+        "like a scam, is not an application for this job, or cannot be judged.",
+        "This only ever holds more forms for you. It never makes JobPilot send a form it would "
+        "otherwise have held.",
+    ],
 }
-OPTIONS = ("accept_terms", "auto_pick", "send_written", "site_profile", "declare_notices")
+OPTIONS = ("accept_terms", "auto_pick", "send_written", "site_profile", "declare_notices",
+           "verify_forms")
 #: The options each named level turns on. "custom" is any other mix while enabled.
 LEVELS = {
     "careful": (),
@@ -106,6 +115,7 @@ class Autopilot:
     send_written: bool = False
     site_profile: bool = False
     declare_notices: bool = False
+    verify_forms: bool = False
     active_from: str = "08:30"
     active_until: str = "20:30"
 
@@ -137,7 +147,8 @@ async def load(db) -> Autopilot:
     if row is None:
         return Autopilot(source)
     return Autopilot(source, row.paused, row.accept_terms, row.auto_pick, row.send_written,
-                     row.site_profile, row.declare_notices, row.active_from, row.active_until)
+                     row.site_profile, row.declare_notices, row.verify_forms,
+                     row.active_from, row.active_until)
 
 
 async def may_press_send(db) -> bool:

@@ -386,11 +386,14 @@ def test_page_text_cannot_add_a_target():
 def test_schema_is_flat_and_closed():
     _, schema, _ = build_question(snap(action()), "Fill", FACTS, [], set())
     assert schema["additionalProperties"] is False
-    assert set(schema["required"]) == {"page_kind", "operation", "target", "value_source"}
+    assert set(schema["required"]) == {
+        "page_kind", "operation", "target", "value_source", "concern"}
     assert set(schema["properties"]) == set(schema["required"])
     assert all(p["type"] == "string" and p["enum"] for p in schema["properties"].values())
     assert "anyOf" not in str(schema) and "oneOf" not in str(schema)
     assert set(schema["properties"]["operation"]["enum"]) == {"TYPE_TEXT", "ASK_OWNER", "DONE"}
+    assert set(schema["properties"]["concern"]["enum"]) == {
+        "none", "asks_payment", "sells_data", "scam", "off_topic", "unsure"}
 
 
 @pytest.mark.parametrize("ids", [("x", "x"), ("none",), ("needs_owner",), ("written_answer",)])

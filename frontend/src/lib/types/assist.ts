@@ -207,7 +207,7 @@ export interface PrepareCheck extends PrepareQueue {
 }
 export type AutopilotOption =
 	| 'accept_terms' | 'auto_pick' | 'send_written' | 'site_profile'
-	| 'declare_notices';
+	| 'declare_notices' | 'verify_forms';
 /** `custom`: any other mix of options while autopilot is on. */
 export type AutopilotLevel = 'off' | 'careful' | 'full' | 'custom';
 export interface AutopilotStatus extends Record<AutopilotOption, boolean> {

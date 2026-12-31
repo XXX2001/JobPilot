@@ -65,11 +65,19 @@ async def auto(tab, monkeypatch):  # noqa: F811
     engine = ApplicationEngine(daily_limit=10)
     app = SimpleNamespace(state=SimpleNamespace(apply_engine=engine))
 
-    async def run(html, steps=FILL, *, facts=(), **options):
+    async def run(html, steps=FILL, *, facts=(), concern="none", **options):
         await tab.page.context.route(URL, lambda route: route.fulfill(
             content_type="text/html; charset=utf-8", body=html))
         state.model = ScriptedModel(steps)
         state.model.generate_text = AsyncMock(return_value="I like to build things.")
+        if concern != "none":
+            # The form model judges a concern on the whole page; the scripted model says it here.
+            inner = state.model.complete_json
+
+            async def with_concern(*a, _inner=inner, **k):
+                return {**await _inner(*a, **k), "concern": concern}
+
+            state.model.complete_json = with_concern
         monkeypatch.setattr(runner, "form_models", lambda config: [state.model])
         (state.match,) = await seed(URL)
         async with AsyncSessionLocal() as db:

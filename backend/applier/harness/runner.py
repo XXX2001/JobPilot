@@ -597,6 +597,12 @@ async def _left_to_owner(
     *files*: the names of the documents JobPilot attached.
     """
     reasons = []
+    # The model-based verifier is an extra layer on top of every check below: it only ever adds
+    # a hold, and can never let through a form that a deterministic check would hold. When
+    # verify_forms is off, concern stays "none" and this adds nothing.
+    if state.verify_forms and result.concern not in ("", "none"):
+        reasons.append(
+            f"the form may not be a normal application ({result.concern}): review the open tab")
     if site and not state.site_profile:
         reasons.append(f"your {NAMES[site]} profile goes with this application")
     if result.account_terms and not (
@@ -1423,6 +1429,7 @@ async def _harness_apply(
             unattended=unattended,
             accept_terms=auto.accept_terms,
             declare_notices=auto.declare_notices,
+            verify_forms=auto.verify_forms,
             company=company,
             job_countries=countries,
             handoff_s=UNATTENDED_WAIT_S if unattended else None,

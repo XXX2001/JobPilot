@@ -4,10 +4,10 @@ import { OPTIONS, disclosure, formOf, newlyAllowed, pickHint, shownLevel, stateT
 
 const status = (overrides: Partial<AutopilotStatus> = {}): AutopilotStatus => ({
 	on: false, source: 'off', level: 'off', paused: false, accept_terms: false, auto_pick: false, send_written: false, site_profile: false,
-	declare_notices: false,
+	declare_notices: false, verify_forms: false,
 	active_from: '08:30', active_until: '20:30', confirmed_at: null, daily_limit: 10,
 	confirmation: { enabled: ['Sends.'], accept_terms: ['Accepts.'], auto_pick: ['Picks.'], send_written: ['Texts.'], site_profile: ['Profile.'],
-		declare_notices: ['Declares.'] },
+		declare_notices: ['Declares.'], verify_forms: ['Verifies.'] },
 	...overrides
 });
 

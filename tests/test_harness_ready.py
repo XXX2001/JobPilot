@@ -1050,6 +1050,12 @@ async def test_alert_about_a_refused_cv_is_not_good_news(page):
     ("Madame", "Civilité", "Mme", False), ("Ms", "Title", "Ms", False),
     ("Frau", "How to address me", "Frau", False),
     ("France", "Country", "France", False), ("Master's degree", "Education", "MSc", False),
+    # An honorific option must match the stored honorific: a stored "Ms" never fills "Mrs"/"Miss",
+    # "Mme" fills "Madame", and a gender word is still inferred from the title fact.
+    ("Mrs.", "Title", "Ms", True), ("Ms.", "Title", "Ms", False),
+    ("Miss", "Title", "Ms", True), ("Female", "Title", "Ms", False),
+    ("Mrs.", "Civilité", "Madame", True), ("Mademoiselle", "Civilité", "Madame", True),
+    ("Monsieur", "Title", "M", False),
 ])
 def test_title_needs_a_fact_that_states_it(option, meaning, value, guessed):
     from backend.applier.harness.form_model import guesses_title

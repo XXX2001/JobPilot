@@ -204,7 +204,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/models/base.py` | 7 | The declarative base of all tables. |
 | `backend/models/document.py` | 55 | Table for tailored documents. |
 | `backend/models/gmail.py` | 117 | Tables for the Gmail account, messages and links. |
-| `backend/models/job.py` | 252 | Tables for job sources, jobs and matches. |
+| `backend/models/job.py` | 256 | Tables for job sources, jobs and matches. |
 | `backend/models/operation.py` | 58 | Durable background operations (W05 minimal slice; W15 adds leases/retries). |
 | `backend/models/schemas.py` | 49 | Data schemas shared between scraping, matching and writing. |
 | `backend/models/session.py` | 21 | Table for browser sign-in sessions. |
@@ -236,14 +236,14 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/scraping/__init__.py` | 3 | Job discovery from APIs and web pages for the batch search. |
 | `backend/scraping/adaptive_scraper.py` | 307 | Adaptive browser-use scraper that works on any website. |
 | `backend/scraping/boards.py` | 303 | Read the pages of job boards whose structure is regular, in code. |
-| `backend/scraping/budget.py` | 455 | One request budget per job site, for signed-out page requests. |
-| `backend/scraping/chrome_reader.py` | 437 | Read a posting page in the signed-in JobPilot Chrome, the way the owner would open it. |
+| `backend/scraping/budget.py` | 501 | One request budget per job site, for signed-out page requests. |
+| `backend/scraping/chrome_reader.py` | 449 | Read a posting page in the signed-in JobPilot Chrome, the way the owner would open it. |
 | `backend/scraping/deduplicator.py` | 101 | Recognises the same job found twice and keeps the better link. |
 | `backend/scraping/details.py` | 185 | Read public posting evidence without borrowing the owner's site credentials. |
 | `backend/scraping/html_text.py` | 25 | Convert visible job-description HTML to Markdown. |
 | `backend/scraping/json_utils.py` | 206 | Shared JSON extraction and job-parsing utilities for all scraper tiers. |
 | `backend/scraping/orchestrator.py` | 335 | Scraping orchestrator — the sources one batch run searches at once. |
-| `backend/scraping/plan.py` | 877 | The paced search of the job boards. |
+| `backend/scraping/plan.py` | 939 | The paced search of the job boards. |
 | `backend/scraping/scrapling_fetcher.py` | 432 | Signed-out page reader for the job boards: one plain HTTP request, then code or a model. |
 | `backend/scraping/session_manager.py` | 252 | Browser session manager — persists login state across scraping runs. |
 | `backend/scraping/site_prompts.py` | 690 | Site-specific prompt templates for the adaptive browser-use scraper. |

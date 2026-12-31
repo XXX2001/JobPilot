@@ -63,8 +63,7 @@ CANDIDATE_LIMIT = 2000
 MAX_ERROR_CHARS = 300
 # How the posting page of a site is read at this tick.
 IN_CHROME = "chrome"  # in the signed-in JobPilot Chrome, inside its own budget
-TAKING_TURNS = "turns"  # signed out, in turn with the searches
-AFTER_SEARCHES = "last"  # signed out, once no search of the site waits
+TAKING_TURNS = "turns"  # signed out, in turn with the searches (a site with no signed-in reader)
 
 
 @dataclass
@@ -233,10 +232,11 @@ class PacedSearch:
                 try:
                     # Its own budget: the signed-out request of this tick is a search.
                     if path == IN_CHROME:
-                        ended = await self._read_in_chrome(match_id)
-                        # No Chrome after all, it is signed out, or a form took it:
-                        # nothing was opened.
-                        path = AFTER_SEARCHES if signed_out and ended in ("away", "busy") else ""
+                        await self._read_in_chrome(match_id)
+                        # The signed-in read is the only way to read this site's postings.
+                        # When the Chrome is away or busy nothing was opened; the posting
+                        # waits for the Chrome and is never fetched signed out.
+                        path = ""
                 except budget.BudgetWait:
                     pass  # another caller was first: nothing was opened
                 except Exception as exc:  # noqa: BLE001 - one site must not stop the others
@@ -244,9 +244,8 @@ class PacedSearch:
                 if await budget.waits(host) is not None:
                     continue
                 state = budgets.get(host)
-                read = path in (TAKING_TURNS, AFTER_SEARCHES) and (
-                    host not in searches
-                    or (path == TAKING_TURNS and getattr(state, "last_kind", "") == "search")
+                read = path == TAKING_TURNS and (
+                    host not in searches or getattr(state, "last_kind", "") == "search"
                 )
                 if read and host in searches and getattr(state, "block_kind", None) == "enrich":
                     # The site refused the last posting page: the searches go first, so
@@ -409,33 +408,39 @@ class PacedSearch:
     async def _reading_path(self, host: str, url: str, signed_out: bool) -> str | None:
         """How a posting page of this site is read now, or None when none is read now.
 
-        In the signed-in Chrome when the owner allowed it for the site and that Chrome can
-        be used. While that reader only waits for its own pace (the wait between two reads,
-        the day's number), no posting page is asked for signed out: its turn comes. When it
-        cannot be used (a form has the Chrome, no Chrome, not signed in, stopped after an
-        objection), posting pages are asked for signed out, after the searches. Where the
-        owner did not allow it, the two take turns as before. ``signed_out``: the day's
-        signed-out posting pages are not used up.
+        In the signed-in Chrome when the owner allowed it for the site and that Chrome can be
+        used (``READY``). While that reader only waits for its own pace (``WAIT``: the wait
+        between two reads, or the day's number is used) the posting is a pending signed-in read
+        and waits. When the reader is allowed but the Chrome is busy or away (``BUSY``/``AWAY``:
+        a form has it, no Chrome, not signed in, stopped after an objection) the posting still
+        waits for the Chrome: a signed-in site is never downgraded to a signed-out request.
+        Only where the owner did not allow the signed-in reader (``OFF``) is the posting read
+        signed out, in turn with the searches. ``signed_out``: the day's signed-out posting
+        pages are not used up.
         """
         state = await self.chrome.state(url) if self.chrome is not None else chrome_reader.OFF
         if state == chrome_reader.READY:
             return IN_CHROME
-        if state == chrome_reader.WAIT:
+        if state != chrome_reader.OFF:
+            # WAIT, BUSY or AWAY: a signed-in site whose reader cannot be used now. The read
+            # waits; it is never converted into a signed-out request.
             return None
         if not signed_out or await budget.waits(host) is not None:
             return None
-        return TAKING_TURNS if state == chrome_reader.OFF else AFTER_SEARCHES
+        return TAKING_TURNS
 
     async def _next_readings(self, signed_out: bool = True) -> dict[str, tuple[int, str]]:
         """Per site whose posting pages can be read now, the match whose description is
         read next (the best title rank, then the newest) and how it is read.
 
-        Nothing is read while enough described jobs wait for the owner, and never for a
+        Nothing is read while enough work already waits for the owner (``reading_is_throttled``:
+        the actionable demand is met, or the undecided backlog is at its cap), and never for a
         match whose title already breaks a criterion the owner gave.
         """
         async with AsyncSessionLocal() as db:
             row = (await db.scalars(select(SearchSettings).limit(1))).first()
-            if await described_waiting(db) >= described_enough(row):
+            throttled, _actionable, _undecided = await reading_is_throttled(db, row)
+            if throttled:
                 return {}
             rows = (await db.execute(_reading_candidates().limit(CANDIDATE_LIMIT))).all()
             criteria = (row.criteria if row else None) or {}
@@ -508,6 +513,12 @@ class PacedSearch:
         url = sanitize_url(job.url or "")
         if not url:
             await self._save_reading(match_id, None, None)
+            return
+        if self.chrome is not None and self.chrome.allowed(url):
+            # The final dispatch boundary: a signed-in site's posting is only ever read in the
+            # signed-in Chrome. If routing reached here for such a site (the Chrome became
+            # unavailable mid-operation), the read waits for the Chrome; nothing is sent
+            # signed out.
             return
         text: str | None = None
         html: str | None = None
@@ -604,7 +615,7 @@ class PacedSearch:
                 if host is not None:
                     reading_hosts.add(host)
                     status.to_read += 1
-            described = await described_waiting(db)
+            throttled, actionable, undecided = await reading_is_throttled(db, row)
             budgets = {r.host: r for r in (await db.scalars(select(HostBudget))).all()}
         today = [r for r in budgets.values() if r.day == now.date()]
         status.read_today = sum(r.day_enriched for r in today)
@@ -612,8 +623,7 @@ class PacedSearch:
         signed_out_today = sum(
             r.day_enriched for r in today if not r.host.endswith(budget.SIGNED_IN)
         )
-        enough = described >= described_enough(row)
-        reading = bool(status.to_read) and not enough and (
+        reading = bool(status.to_read) and not throttled and (
             signed_out_today < settings.ENRICH_DAILY_MAX
         )
         tomorrow = datetime.combine(now.date() + timedelta(days=1), datetime.min.time())
@@ -625,9 +635,12 @@ class PacedSearch:
             if self.chrome is None or not self.chrome.allowed(f"https://{host}/"):
                 return False, ""
             reads = budgets.get(budget.signed_in_key(host))
-            stopped = reads.blocked_until if reads is not None else None
+            stopped = max(
+                [t for t in (reads.blocked_until, reads.stopped_until) if t is not None],
+                default=None,
+            ) if reads is not None else None
             if reads is not None and stopped is not None and stopped > now:
-                # The owner sees why and until when; signed-out requests go on meanwhile.
+                # The owner sees why and until when; the posting waits, never read signed out.
                 return False, (
                     f"{name} showed {reads.last_note or 'a refusal'} in the JobPilot Chrome: "
                     f"no posting is read there before {_local(stopped)}"
@@ -638,9 +651,11 @@ class PacedSearch:
                 return False, f"{name} {away[0]}: no posting is read there before {_local(away[1])}"
             if away is not None or form:
                 why = away[0] if away is not None else "a form has the JobPilot Chrome"
-                waiting = host in reading_hosts and not enough
-                return False, f"{name} postings are asked for signed out: {why}" if waiting else ""
-            if host not in reading_hosts or enough:
+                waiting = host in reading_hosts and not throttled
+                return False, (
+                    f"{name} postings wait for the JobPilot Chrome: {why}" if waiting else ""
+                )
+            if host not in reading_hosts or throttled:
                 return True, ""
             text, until = f"{name} postings are read in the JobPilot Chrome", None
             if reads is not None and reads.day == now.date() and (
@@ -659,10 +674,14 @@ class PacedSearch:
             budget_row = budgets.get(host)
             if budget_row is None:
                 return None, ""
-            if budget_row.blocked_until and budget_row.blocked_until > now:
-                return budget_row.blocked_until, (
+            stopped = max(
+                [t for t in (budget_row.blocked_until, budget_row.stopped_until) if t is not None],
+                default=None,
+            )
+            if stopped and stopped > now:
+                return stopped, (
                     f"refused a request ({budget_row.last_note or 'refusal'}), "
-                    f"nothing is sent to it before {_local(budget_row.blocked_until)}"
+                    f"nothing is sent to it before {_local(stopped)}"
                 )
             if (budget_row.day == now.date()
                     and budget_row.day_count >= settings.BOARD_DAILY_REQUESTS):
@@ -712,10 +731,13 @@ class PacedSearch:
             if entry["failed"]:
                 counts += f", {entry['failed']} failed (asked again at the next scan)"
             until, why = hold(entry["host"]) if entry["host"] else (None, "")
+            signed_in_site = bool(entry["host"]) and self.chrome is not None and (
+                self.chrome.allowed(f"https://{entry['host']}/")
+            )
             chrome, chrome_text = (
                 in_chrome(entry["name"], entry["host"]) if entry["host"] else (False, "")
             )
-            if entry["host"] in reading_hosts and not chrome:
+            if entry["host"] in reading_hosts and not signed_in_site:
                 signed_out_hosts.add(entry["host"])
             if not entry["waiting"]:
                 reads = reading and entry["host"] in signed_out_hosts
@@ -746,10 +768,11 @@ class PacedSearch:
                 f"today, {status.to_read} match{'es wait' if status.to_read != 1 else ' waits'} "
                 f"for a description"
             )
-            if enough and status.to_read:
-                text += (
-                    f" (none is read while {described} described jobs wait for you)"
-                )
+            if throttled and status.to_read:
+                if actionable >= actionable_enough(row):
+                    text += f" (none is read while {actionable} jobs are ready to apply)"
+                else:
+                    text += f" (none is read while {undecided} undecided jobs wait for you)"
             elif signed_out_hosts and signed_out_today >= settings.ENRICH_DAILY_MAX:
                 text += " (the day's number is reached)"
             parts.append(text)
@@ -814,20 +837,59 @@ def _reading_host(job: Job, config: dict | None, criteria: dict | None = None) -
         return None
 
 
-def described_enough(row: SearchSettings | None) -> int:
-    """So many described jobs waiting for the owner are enough: three days of applications."""
-    return 3 * int(getattr(row, "daily_limit", None) or DAILY_LIMIT)
+# The undecided (``maybe``/unjudged) described backlog may grow to this many days of
+# applications before it, too, throttles reading: large enough that an ordinary backlog never
+# does, bounded so that reading cannot run away storing jobs nobody will act on.
+UNDECIDED_CAP_DAYS = 10
 
 
-async def described_waiting(db) -> int:
-    """New matches that have a description and were not ruled out by the shortlist."""
+def _daily_limit(row: SearchSettings | None) -> int:
+    return int(getattr(row, "daily_limit", None) or DAILY_LIMIT)
+
+
+def actionable_enough(row: SearchSettings | None) -> int:
+    """Enough actionable demand waiting for the owner: three days of applications."""
+    return 3 * _daily_limit(row)
+
+
+def undecided_cap(row: SearchSettings | None) -> int:
+    """The most undecided described matches that may wait before reading is throttled too."""
+    return UNDECIDED_CAP_DAYS * _daily_limit(row)
+
+
+async def actionable_waiting(db) -> int:
+    """How many matches the prepare queue can act on but has not queued yet: the real autopilot
+    eligibility (``backend/applier/autopilot.py#_untried`` for ``apply``). Counting only these,
+    a backlog of ``maybe`` matches — which autopilot never picks — no longer shuts discovery
+    while nothing is applied."""
+    from backend.applier import autopilot  # noqa: PLC0415 - import cycle
+
+    apply_left, _maybe_left = await autopilot.left_to_pick(db)
+    return apply_left
+
+
+async def undecided_waiting(db) -> int:
+    """New described matches the shortlist has not resolved into apply or skip: ``maybe``,
+    ``title_only`` with a text now, or not judged yet. Bounded by ``undecided_cap``."""
     return int(await db.scalar(
         select(func.count()).select_from(JobMatch).join(Job, Job.id == JobMatch.job_id).where(
             JobMatch.status == "new",
-            func.coalesce(JobMatch.triage, "").not_in(["skip", "closed"]),
+            func.coalesce(JobMatch.triage, "").not_in(["apply", "skip", "closed"]),
             func.length(func.trim(func.coalesce(Job.description, ""))) >= PROVISIONAL_MIN_CHARS,
         )
     ) or 0)
+
+
+async def reading_is_throttled(db, row: SearchSettings | None) -> tuple[bool, int, int]:
+    """Whether no posting page should be read now because enough work already waits, with the
+    two counts behind the decision: the actionable demand and the undecided backlog. Reading
+    stops when the actionable demand is met (so discovery keeps the prepare queue fed, not a
+    pile of ``maybe`` matches) or when the undecided backlog reaches its cap (so it cannot run
+    away)."""
+    actionable = await actionable_waiting(db)
+    undecided = await undecided_waiting(db)
+    stop = actionable >= actionable_enough(row) or undecided >= undecided_cap(row)
+    return stop, actionable, undecided
 
 
 async def store_cards(

@@ -486,30 +486,45 @@ async def test_a_title_that_breaks_a_criterion_gets_no_description(clock, board)
     assert (await paced.status()).to_read == 0
 
 
-async def test_no_description_is_read_while_enough_described_jobs_wait(clock, board):
-    await setup(["robotics engineer"], ("Paris",), daily_limit=1)  # enough = 3 described jobs
+async def test_no_description_is_read_while_enough_actionable_demand_waits(clock, board):
+    # Fix 1: reading is throttled by the demand the prepare queue can act on (``apply``), not
+    # by described jobs the owner never applies to.
+    from backend.monitor.shortlist import criteria_hash
+
+    await setup(["robotics engineer"], ("Paris",), daily_limit=1)  # actionable_enough = 3
     board.pages["/jobs/search/"] = (200, {}, search_page([
         card(70 + n, f"Robotics Engineer {n}", company=f"Co {n}") for n in range(5)
     ]))
     board.pages.update({
         f"/jobs/view/{70 + n}/": (200, {}, posting_page(f"{POSTING} Team {n}.")) for n in range(5)
     })
+    # Three jobs the prepare queue can act on already wait: that is enough actionable demand.
+    digest = criteria_hash({})
+    async with AsyncSessionLocal() as db:
+        for n in range(3):
+            job = Job(title=f"Ready {n}", company="Co", url=f"https://ready.example/{n}",
+                      description=POSTING, apply_method="manual", dedup_hash=f"ready-{n}")
+            db.add(job)
+            await db.flush()
+            db.add(JobMatch(job_id=job.id, score=90.0, status="new", triage="apply",
+                            criteria_hash=digest))
+        await db.commit()
     paced = search(board)
     await paced.top_up()
     for _ in range(8):
         await paced.tick()
         clock.pass_time(421)
-    assert len([path for path in board.paths if "/jobs/view/" in path]) == 3
+    # No posting page of the five title-only jobs is read: the demand is already met.
+    assert [path for path in board.paths if "/jobs/view/" in path] == []
     status = await paced.status()
-    assert status.to_read == 2 and "none is read while 3 described jobs wait" in status.text
-    # The owner handles one: reading goes on.
+    assert status.to_read == 5 and "jobs are ready to apply" in status.text
+    # The owner acts on the ready jobs (they leave the actionable count): reading resumes.
     async with AsyncSessionLocal() as db:
-        described = (await db.scalars(
-            select(JobMatch).where(JobMatch.provisional.is_(False)))).first()
-        described.status = "skipped"
+        for match in (await db.scalars(select(JobMatch).where(JobMatch.triage == "apply"))).all():
+            match.status = "applied"
         await db.commit()
     await paced.tick()
-    assert len([path for path in board.paths if "/jobs/view/" in path]) == 4
+    assert len([path for path in board.paths if "/jobs/view/" in path]) == 1
 
 
 async def test_the_model_reads_a_search_page_the_code_does_not_know(clock, board):
@@ -728,20 +743,22 @@ async def test_an_objection_stops_the_signed_in_reads_for_a_day_and_the_owner_se
     assert {m.enrich_tries for m, _job in await matches()} == {0}  # not a try of the posting
 
     chrome.default = MemberPosting(POSTING, "external")
-    for _ in range(3):  # meanwhile the signed-out path reads postings, one per gap
+    for _ in range(3):  # meanwhile nothing is read: a signed-in site is never read signed out
         clock.pass_time(421)
         await paced.tick()
     assert len(chrome.opened) == 1 and chrome.attached == 1  # the Chrome is left alone
-    assert kinds(board) == ["search", "posting", "posting", "posting"]
+    assert "posting" not in kinds(board)  # no posting of the site is fetched signed out
     clock.pass_time(86400)
     await paced.tick()
     assert len(chrome.opened) == 2  # a day later the last posting is read there again
     assert said not in (await paced.status()).text
 
 
-async def test_while_a_form_has_the_chrome_postings_are_asked_signed_out_after_the_searches(
+async def test_while_a_form_has_the_chrome_the_site_waits_and_is_not_read_signed_out(
     clock, board, chrome
 ):
+    # Fix 4: when the signed-in reader is held by a form, the posting waits for the Chrome; it
+    # is never downgraded to a signed-out request.
     await setup(["robotics engineer"], ("Paris",))
     board.pages["/jobs/search/"] = (200, {}, search_page([
         card(61, "Robotics Engineer", company="Co 1"),
@@ -752,25 +769,28 @@ async def test_while_a_form_has_the_chrome_postings_are_asked_signed_out_after_t
     paced = search(board, chrome=chrome)
     await paced.top_up()
     await paced.tick()
-    said = "LinkedIn postings are asked for signed out: a form has the JobPilot Chrome"
-    status = await paced.status()
-    assert said in status.text and status.next_at is not None
+    said = "LinkedIn postings wait for the JobPilot Chrome: a form has the JobPilot Chrome"
+    assert said in (await paced.status()).text
     clock.pass_time(421)
     await paced.tick()
-    # Nothing is opened in the Chrome, and the Chrome is not even looked at.
+    # Nothing is opened in the Chrome, the Chrome is not even looked at, and no posting of the
+    # site leaves signed out: only the search was sent.
     assert chrome.opened == [] and chrome.attached == 0
-    assert kinds(board) == ["search", "posting"]  # the existing way, after the search
+    assert kinds(board) == ["search"]
     chrome.app.state.apply_engine.busy = False
     clock.pass_time(421)
     await paced.tick()
-    assert len(chrome.opened) == 1 and kinds(board) == ["search", "posting"]
+    # Once the form gives the Chrome back, the posting is read there, still never signed out.
+    assert len(chrome.opened) == 1 and kinds(board) == ["search"]
     assert said not in (await paced.status()).text
 
 
 @pytest.mark.parametrize("why", ["not running", "signed out"])
-async def test_without_a_usable_chrome_postings_are_asked_signed_out_after_the_searches(
+async def test_without_a_usable_chrome_the_site_waits_and_is_not_read_signed_out(
     clock, board, chrome, why
 ):
+    # Fix 4: with no usable signed-in Chrome, a signed-in site's postings wait for it; they are
+    # never fetched signed out. Only the searches of the site go on.
     chrome.running, chrome.session = why != "not running", "signed_out"
     await setup(["robotics engineer", "ros developer", "control engineer"], ("Paris",))
     board.pages["/jobs/search/"] = titles_page(["Robotics Engineer"])
@@ -779,14 +799,16 @@ async def test_without_a_usable_chrome_postings_are_asked_signed_out_after_the_s
     await paced.top_up()
     for tick in range(5):
         await paced.tick()
-        if tick == 1:  # the owner sees which way the postings go, and when the next one is
-            status = await paced.status()
+        if tick == 3:  # the owner sees that the postings wait, and why
             reason = "not running" if why == "not running" else "not signed in there"
-            said = f"LinkedIn postings are asked for signed out: the JobPilot Chrome is {reason}"
-            assert said in status.text and status.next_at is not None
+            said = (
+                "LinkedIn postings wait for the JobPilot Chrome: "
+                f"the JobPilot Chrome is {reason}"
+            )
+            assert said in (await paced.status()).text
         clock.pass_time(421)
     assert chrome.opened == []
-    assert kinds(board) == ["search", "search", "search", "posting", "posting"]
+    assert "posting" not in kinds(board) and set(kinds(board)) == {"search"}
     assert await budget.waits("127.0.0.1#signed-in") is None  # none of the day's reads was used
     # It is looked at again after a few minutes, not at every tick.
     assert chrome.attached <= 1 + 5 * 421 // int(chrome_reader.AWAY_RETRY_S)
@@ -878,10 +900,14 @@ async def test_reads_without_an_answer_pause_the_reader_and_never_loop_on_one_po
     # Three different postings, then the reader is left alone for an hour.
     assert len(chrome.opened) == 3 and len(set(chrome.opened)) == 3
     assert sorted(m.enrich_tries for m, _job in await matches()) == [0] * 3 + [tries] * 3
-    said = "LinkedIn postings are asked for signed out: its pages did not load in the JobPilot"
+    said = (
+        "LinkedIn postings wait for the JobPilot Chrome: its pages did not load in the "
+        "JobPilot Chrome"
+    )
     assert said in (await paced.status()).text
     assert (await budget.waits("127.0.0.1#signed-in")) is None  # a pause, not the day's stop
-    clock.pass_time(3600 + 7200)  # the pause, and the back-off of the refused signed-out page
+    assert "posting" not in kinds(board)  # Fix 4: never fetched signed out while paused
+    clock.pass_time(3601)  # the pause is over; no signed-out page was refused to wait on
     await paced.tick()
     assert len(chrome.opened) == 4
 
@@ -965,3 +991,75 @@ def test_refresh_route_returns_at_once_with_the_plan(test_app):
             return (await db.scalars(select(HostBudget))).all()
 
     assert asyncio.run(no_budget_row()) == []  # the route itself asked no site
+
+
+# ── Fix 1: the demand gate counts actionable demand, with a bounded undecided cap ──
+
+
+async def _add_described_matches(n: int, triage: str, digest: str) -> None:
+    """Add ``n`` jobs, each with one described ``triage`` match carrying ``digest``."""
+    from tests.factories import make_job, make_job_match
+
+    async with AsyncSessionLocal() as db:
+        for _ in range(n):
+            job = make_job(unique=True, description="A long enough description. " * 4)
+            db.add(job)
+            await db.flush()
+            db.add(make_job_match(job_id=job.id, status="new", triage=triage,
+                                  criteria_hash=digest, provisional=False))
+        await db.commit()
+
+
+async def test_a_maybe_backlog_does_not_throttle_but_actionable_demand_does():
+    """Fix 1: ~26 ``maybe`` + 4 ``apply`` (the live shape) does not throttle discovery; piling
+    up actionable (``apply``) demand to the threshold does. ``maybe`` is never counted as
+    actionable because autopilot never picks it."""
+    from backend.monitor.shortlist import criteria_hash
+
+    criteria = {"must_have": ["robotics"]}
+    digest = criteria_hash(criteria)
+    async with AsyncSessionLocal() as db:
+        db.add(SearchSettings(id=1, keywords={"include": ["x"]}, locations={"items": ["Paris"]},
+                              min_match_score=30.0, criteria=criteria, daily_limit=10))
+        await db.commit()
+
+    async def gate():
+        async with AsyncSessionLocal() as db:
+            row = (await db.scalars(select(SearchSettings).limit(1))).first()
+            return await plan.reading_is_throttled(db, row)
+
+    await _add_described_matches(26, "maybe", digest)
+    await _add_described_matches(4, "apply", digest)
+    throttled, actionable, undecided = await gate()
+    assert (actionable, undecided) == (4, 26)  # actionable_enough=30, undecided_cap=100
+    assert not throttled
+    # Fill actionable demand to the threshold: now discovery is throttled.
+    await _add_described_matches(26, "apply", digest)
+    throttled, actionable, _undecided = await gate()
+    assert actionable == 30 and throttled
+    assert await PacedSearch(MagicMock())._next_readings() == {}  # the gate honours it
+
+
+async def test_the_undecided_backlog_cap_throttles_discovery_on_its_own():
+    """Fix 1: a runaway undecided (``maybe``/unjudged) backlog is bounded by its own cap, so the
+    actionable gate cannot be traded for unlimited reading."""
+    from backend.monitor.shortlist import criteria_hash
+
+    digest = criteria_hash({})
+    async with AsyncSessionLocal() as db:
+        db.add(SearchSettings(id=1, keywords={"include": ["x"]}, locations={"items": ["Paris"]},
+                              min_match_score=30.0, daily_limit=2))  # undecided_cap = 20
+        await db.commit()
+
+    async def gate():
+        async with AsyncSessionLocal() as db:
+            row = (await db.scalars(select(SearchSettings).limit(1))).first()
+            return await plan.reading_is_throttled(db, row)
+
+    await _add_described_matches(19, "maybe", digest)
+    throttled, actionable, undecided = await gate()
+    assert (actionable, undecided) == (0, 19) and not throttled  # no apply, below the cap
+    await _add_described_matches(1, "maybe", digest)  # reaches the cap
+    throttled, actionable, undecided = await gate()
+    assert (actionable, undecided) == (0, 20) and throttled
+    assert await PacedSearch(MagicMock())._next_readings() == {}

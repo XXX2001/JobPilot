@@ -222,6 +222,9 @@ def _repair_clock(row: HostBudget, now: datetime) -> bool:
     block = timedelta(seconds=row.block_seconds)
     if row.blocked_until is not None and row.blocked_until > now + block + slack:
         row.blocked_until, changed = now + block, True
+    stop = timedelta(seconds=max(float(row.block_seconds), pace.backoff_max))
+    if row.stopped_until is not None and row.stopped_until > now + stop + slack:
+        row.stopped_until, changed = now + stop, True
     if row.day is not None and row.day > now.date():
         row.day, changed = now.date(), True  # keep the count: these requests were made
     return changed
@@ -229,6 +232,13 @@ def _repair_clock(row: HostBudget, now: datetime) -> bool:
 
 def _refusal(row: HostBudget, now: datetime) -> BudgetWait | None:
     """Why ``row`` allows no request at ``now``, or None."""
+    if row.stopped_until is not None and row.stopped_until > now:
+        # A durable site-level stop (an objection). It outranks the adaptive back-off, and a
+        # successful request never clears it (:func:`settle`): only :func:`resume` or its own
+        # expiry lifts it.
+        return BudgetWait(
+            row.host, row.stopped_until, f"refused ({row.last_note or 'a stop'})", "refused"
+        )
     if row.blocked_until is not None and row.blocked_until > now:
         return BudgetWait(
             row.host, row.blocked_until, f"refused ({row.last_note or 'refusal'})", "refused"
@@ -334,6 +344,7 @@ async def settle(
     retry_after: float | None = None,
     note: str = "",
     answered: bool = True,
+    stop: bool = False,
 ) -> datetime | None:
     """Record the answer to a granted request. Returns the time until which a refusing site
     is left alone, else None.
@@ -348,12 +359,23 @@ async def settle(
     A refusal also doubles the wait between two later requests to the site, up to
     ``MAX_ADAPTED_GAP_S``; each accepted answer, of either kind, narrows it by a small step.
     A site's signed-in reads do not adapt: an objection stops them for ``SIGNED_IN_STOP_S``.
+
+    ``stop`` records the refusal as a durable site-level stop (``HostBudget.stopped_until``):
+    it survives a restart and no later successful settlement clears it; only :func:`resume`
+    or its own expiry does.
     """
     pace = _pace(ticket.host)
     async with _locks.setdefault(ticket.host, asyncio.Lock()), AsyncSessionLocal() as db:
         row = await _load(db, ticket.host, create=True)
         assert row is not None
         now = _now()
+        if row.stopped_until is not None and row.stopped_until > now and not refused:
+            # A durable site-level stop is in force: no ordinary settlement, answered or not,
+            # may shorten, forgive or clear it (``_refusal`` enforces it). Only ``resume``
+            # lifts it early, and its own expiry ends it.
+            row.revision += 1
+            await db.commit()
+            return row.stopped_until
         row.revision += 1
         row.boot_id, row.mono_at, row.mono_wait = _BOOT_ID, _monotonic(), ticket.gap
         row.last_note = note[:200] or None
@@ -374,6 +396,8 @@ async def settle(
             row.block_count, row.block_kind = repeats + 1, ticket.kind
             row.mono_wait = max(wait, ticket.gap)  # the refusal also holds on the other clock
             row.gap_factor = min(_factor(row, pace) * GAP_GROWTH, pace.factor_max)
+            if stop:
+                row.stopped_until = until  # a durable objection, apart from the back-off
             logger.warning(
                 "%s refused a request (%s): no request before %s UTC",
                 ticket.host,
@@ -387,6 +411,27 @@ async def settle(
             row.gap_factor = max(1.0, _factor(row, pace) - GAP_STEP)
         await db.commit()
         return until
+
+
+async def resume(url_or_host: str) -> None:
+    """Lift a durable site-level stop (:func:`settle` with ``stop``) and the adaptive
+    back-off, so the site may be asked again. This and the stop's own expiry are the only
+    things that clear it; an ordinary successful request does not."""
+    host = site_key(url_or_host) if "://" in url_or_host else url_or_host
+    async with _locks.setdefault(host, asyncio.Lock()), AsyncSessionLocal() as db:
+        row = await _load(db, host, create=False)
+        if row is None:
+            return
+        row.revision += 1
+        row.stopped_until = None
+        row.blocked_until = None
+        row.block_count, row.block_seconds, row.block_kind = 0, 0, None
+        row.gap_factor = 1.0
+        # The owner asked for the site now: the leftover wait between two requests is dropped
+        # as well, so the next request is not held back by the stop that was just lifted.
+        row.next_allowed_at = None
+        row.mono_at, row.mono_wait = None, None
+        await db.commit()
 
 
 async def charge(ticket: Ticket, final_url: str) -> None:
@@ -446,6 +491,7 @@ __all__ = [
     "charge",
     "enriched_today",
     "reserve",
+    "resume",
     "retry_after_seconds",
     "settle",
     "signed_in_key",

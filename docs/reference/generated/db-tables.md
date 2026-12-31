@@ -225,6 +225,7 @@ Model: `backend/models/job.py#HostBudget`
 | `day_count` | `Integer` | no |  |
 | `day_enriched` | `Integer` | no |  |
 | `blocked_until` | `DateTime` | yes |  |
+| `stopped_until` | `DateTime` | yes |  |
 | `block_seconds` | `Integer` | no |  |
 | `block_count` | `Integer` | no |  |
 | `block_kind` | `String` | yes |  |
@@ -557,3 +558,4 @@ In the order they apply.
 | 26 | `r08_adaptive_gap` | `r07_form_trace_and_voice` | `alembic/versions/r08_adaptive_gap.py` | Request budget: the gap between two requests to a site widens after a refusal. |
 | 27 | `v01_automation_levels` | `r08_adaptive_gap` | `alembic/versions/v01_automation_levels.py` | Autopilot: the Full level ticks a box that only declares having read a notice. |
 | 28 | `v02_verify_forms` | `v01_automation_levels` | `alembic/versions/v02_verify_forms.py` | Autopilot: the Full level verifies each form before a send. |
+| 29 | `v03_signed_in_stop` | `v02_verify_forms` | `alembic/versions/v03_signed_in_stop.py` | Request budget: a durable site-level stop that a successful request cannot clear. |

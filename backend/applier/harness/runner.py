@@ -1059,7 +1059,8 @@ async def _save_request(request_id, outcome, state):
                 row.new_answers = [
                     {key: value for key, value in answer.items() if key != 'above'}
                     for answer in result.answers_used] if result else []
-                row.target_id = state.get('target_id')
+                closed = status == 'failed' and state.get('closed')
+                row.target_id = None if closed else state.get('target_id')
                 row.reached_hosts = sorted(state.get('reached') or ()) or None
                 row.finished_at = naive_utc_now()
                 await db.commit()
@@ -1625,7 +1626,9 @@ async def _harness_apply(
         reason = " ".join(account_flow.clean(_plain(exc)).split())[:300]
         logger.warning("Harness stopped before a possible submit: %s",
                        type(exc).__name__ if chain else reason)
-        keep_open = started  # What is filled stays there for the owner.
+        # What is filled stays there for the owner. Unattended, an empty form is closed, so
+        # that it can be tried again.
+        keep_open = started and (not unattended or _put_in(partial))
         if started and page is not None and not page.is_closed() and _put_in(partial):
             return ApplicationResult(
                 status=RESULT_AWAITING_USER, method=mode,
@@ -1638,7 +1641,7 @@ async def _harness_apply(
             status=RESULT_FAILED, method=mode, next_action_url=apply_url,
             message=str(exc) if isinstance(exc, BlockedSite) else (
                 f"The form model stopped before anything was sent: {reason.rstrip('.')}. "
-                + _warning(partial) + ("The tab stays open. " if started else "")
+                + _warning(partial) + ("The tab stays open. " if keep_open else "")
                 + "Try again or complete the application at the link."
             ),
         )
@@ -1666,6 +1669,8 @@ async def _harness_apply(
                     await context.close()
                 elif page is not None:
                     await page.close()
+                if state is not None:
+                    state['closed'] = True
             except Exception:
                 pass
         if pw is not None:

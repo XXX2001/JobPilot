@@ -104,6 +104,9 @@ PARKED_UNSURE = (
 )
 #: A filled tab keeps its place at least this long before autopilot may close it.
 PARK_AFTER = timedelta(hours=3)
+NO_MODEL = "No form model could go on."
+# After a form that no model could fill, autopilot's picks wait: each would fail the same way.
+MODEL_PAUSE = timedelta(minutes=30)
 TAB_OPEN = "JobPilot could not close the filled tab. Close it in the JobPilot Chrome, then try again."
 
 # The page text of each tab when JobPilot handed it over. A confirmation counts only when it
@@ -411,6 +414,16 @@ async def plan_next(db, now: datetime) -> tuple[PrepareRequest | None, Pause | N
             "attempts", f"JobPilot started {attempts} forms today, its limit.",
             quota_day_start() + timedelta(days=1),
         )
+    last = await db.scalar(
+        select(PrepareRequest).where(PrepareRequest.finished_at.is_not(None))
+        .order_by(PrepareRequest.finished_at.desc(), PrepareRequest.id.desc()).limit(1)
+    )
+    if (last is not None and last.finished_at is not None
+            and NO_MODEL in (last.reason or "") and last.finished_at + MODEL_PAUSE > now):
+        if not (queued := [row for row in queued if not row.auto_picked]):
+            return None, Pause(
+                "form_model", "No form model answers. JobPilot tries again by itself.",
+                last.finished_at + MODEL_PAUSE)
     # A site whose sign-in is gone keeps its jobs in the queue until the owner signs in again.
     paused = choices.paused_sites()
     if paused and not (queued := [row for row in queued if site_of(row.apply_url) not in paused]):
@@ -489,7 +502,9 @@ async def _enqueue(db, match_ids, links, auto_picked):
         elif (application := await blocking_application(db, match_id, url)) is not None:
             refused.setdefault(blocked_message(application), []).append(match_id)
         else:
-            await _drop_failed(db, job.id)
+            if not auto_picked:
+                # begin() closes it when the retry starts. Taken back before, it stays pickable.
+                await _drop_failed(db, job.id)
             row = PrepareRequest(job_match_id=match_id, apply_url=url, host=host_of(url),
                                  auto_picked=auto_picked)
             db.add(row)
@@ -1000,7 +1015,8 @@ async def _fill(db, app, engine, request_id, match_id, apply_url) -> None:
         update(PrepareRequest)
         .where(PrepareRequest.id == request_id, PrepareRequest.status == "filling",
                PrepareRequest.started_at.is_(None))
-        .values(status=end, reason=reason if end == "failed" else None)
+        .values(status=end, reason=reason if end == "failed" else None,
+                **({"finished_at": naive_utc_now()} if end == "failed" else {}))
     )
     await db.commit()
 

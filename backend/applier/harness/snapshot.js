@@ -1003,7 +1003,7 @@
   // Compare meaning and identity. Geometry is resolved and hit-tested just before input.
   const semantics=observed.map(({rect,point,clip,...action})=>action);
   const marker=[performance.timeOrigin,location.href,scrollX,scrollY,innerWidth,innerHeight,
-    document.title,text,text_cut,semantics,page_key[6],uploads,page_key[7]];
+    document.title,text,semantics,page_key[6],uploads,page_key[7]];
   // Fields cut from the list: nobody may take them for filled.
   const cut=actions.splice(limits.max_actions), listed=new Set(actions.map(a=>a.node));
   const omitted=[...new Map(cut.filter(a=>!listed.has(a.node) && field(cache.nodes.get(a.node)))

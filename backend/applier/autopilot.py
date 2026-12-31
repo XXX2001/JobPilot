@@ -230,7 +230,7 @@ async def before_click(
         if opens_at(state, naive_utc_now()) is not None:
             return "the active hours are over"
         if row.auto_picked and row.job_match_id not in await _wanted(db):
-            return "this job is not in \"Apply first\" any more"
+            return "this job is not in \"Apply first\" any more, or a filter excludes it now"
         if accepted and not (state.accept_terms or state.declare_notices):
             return "you no longer let JobPilot accept terms"
         if written and not state.send_written:
@@ -290,7 +290,7 @@ async def _wanted(db, triage: str = "apply") -> dict[int, int]:
         JobMatch.status.in_(("skipped", "rejected", "applying", "applied")),
     ))
     rows = await db.execute(
-        select(JobMatch.id, JobMatch.job_id)
+        select(JobMatch.id, Job)
         .join(Job, Job.id == JobMatch.job_id)
         .where(
             JobMatch.triage == triage, JobMatch.criteria_hash == digest,
@@ -299,7 +299,23 @@ async def _wanted(db, triage: str = "apply") -> dict[int, int]:
         )
         .order_by(JobMatch.score.desc(), JobMatch.id)
     )
-    return {match_id: job_id for match_id, job_id in rows}
+    rows = list(rows)
+    if rows:
+        from backend.matching.matcher import load_matcher  # noqa: PLC0415 - import cycle
+        from backend.monitor import poller  # noqa: PLC0415 - import cycle
+        from backend.monitor.store import raw_to_details  # noqa: PLC0415 - import cycle
+
+        matcher = await load_matcher(db)
+        filters = await poller._load_filters(db)
+        passed: dict[int, bool] = {}
+        kept: dict[int, int] = {}
+        for match_id, job in rows:
+            if job.id not in passed:
+                passed[job.id] = matcher.explain(raw_to_details(job), filters).passed_filters
+            if passed[job.id]:
+                kept[match_id] = job.id
+        return kept
+    return {}
 
 
 async def _retryable(db) -> set[int]:
@@ -341,16 +357,20 @@ async def _retryable(db) -> set[int]:
     }
     if pairs:
         newest = {}
+        pressed = set()
         for event in await db.scalars(
             select(ApplicationEvent)
             .where(ApplicationEvent.application_id.in_([app.id for app, _ in pairs]))
             .order_by(ApplicationEvent.event_date.desc(), ApplicationEvent.id.desc())
         ):
             newest.setdefault(event.application_id, event.event_type)
+            if event.event_type == PRESSED:
+                pressed.add(event.application_id)
         blocked |= {
             job_id for application, job_id in pairs
             if newest.get(application.id) not in ("attempt_failed", "failed")
         }
+        blocked |= {job_id for application, job_id in pairs if application.id in pressed}
     return ready - blocked
 
 
@@ -379,16 +399,6 @@ async def left_to_pick(db) -> tuple[int, int]:
 async def candidates(db) -> list[int]:
     """The best match of each wanted job that nobody has queued or applied to."""
     best = await _untried(db, "apply")
-    if best:
-        from backend.matching.matcher import load_matcher  # noqa: PLC0415 - import cycle
-        from backend.monitor import poller  # noqa: PLC0415 - import cycle
-        from backend.monitor.store import raw_to_details  # noqa: PLC0415 - import cycle
-
-        matcher = await load_matcher(db)
-        filters = await poller._load_filters(db)
-        allowed = {job.id for job in await db.scalars(select(Job).where(Job.id.in_(best)))
-                   if matcher.explain(raw_to_details(job), filters).passed_filters}
-        best = {job_id: match_id for job_id, match_id in best.items() if job_id in allowed}
     if not (paused := choices.paused_sites()):
         return list(best.values())
     # They take no room in the queue, so all of them would be queued while the owner is away.

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -17,6 +18,7 @@ from backend.applier.recorder import sweep_stale_pending
 from backend.browser import chrome
 from backend.config import settings
 from backend.database import AsyncSessionLocal
+from backend.llm.base import LLMRateLimitError
 from backend.models import (
     Application,
     ApplicationEvent,
@@ -135,6 +137,19 @@ async def test_a_ready_form_is_sent_once_and_needs_the_confirmation(auto):
     assert (application.status, application.confirmation_source) == ("applied", "destination")
     assert application.method == "auto" and request.status == "closed" and auto.clicks == 1
     assert autopilot.PRESSED in await events()
+
+
+async def test_an_empty_form_that_no_model_could_fill_is_closed_and_can_be_retried(auto):
+    down = ScriptedModel([LLMRateLimitError("limit reached")] * 9)
+    application, request = await auto.run(form(NAME), models=[down])
+    assert (application.status, request.status) == ("cancelled", "failed"), request.reason
+    assert prepare.NO_MODEL in request.reason and "tab stays open" not in request.reason
+    assert request.target_id is None and request.finished_at is not None and auto.clicks == 0
+    assert (await events())[-1] == "attempt_failed"
+    async with AsyncSessionLocal() as db:
+        (await db.get(PrepareRequest, request.id)).finished_at -= timedelta(hours=2)
+        await db.commit()
+        assert len(await autopilot._retryable(db)) == 1
 
 
 @pytest.mark.parametrize("option", [dict(enabled=False), dict(paused=True)])

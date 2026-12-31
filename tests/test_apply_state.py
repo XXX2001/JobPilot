@@ -227,6 +227,8 @@ async def test_statechart_on_enter_raises_transitions_to_failed():
 
     assert chart.state == State.FAILED
     assert next_called == [], "next() must NOT be called after on_enter raises"
+    # The kind of error only: its text can hold the owner's data.
+    assert ctx.outcome_message == "JobPilot stopped: ValueError"
     assert failed_entered == [True]
 
 

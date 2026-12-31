@@ -389,7 +389,7 @@ Plus the bare `{"type":"ping"}` handled inline. Inbound types other than `ping` 
 
 ## Related
 
-- [Architecture](architecture.md) — how the routers, `app.state` singletons, and pipelines fit together
+- [Architecture](architecture/README.md) — how the routers, `app.state` singletons, and pipelines fit together
 - [File Map](file-map.md) — backend file-by-file index
 - [Frontend File Map](frontend-file-map.md) — Svelte client that consumes this API + `/ws`
 - [User Guide](user-guide.md) — running the app end to end

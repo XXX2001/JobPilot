@@ -309,7 +309,7 @@ Pick several jobs with **Prepare**. JobPilot fills them one at a time and leaves
 | After a CAPTCHA or a refused page | The site pauses 15 minutes, then twice as long each time, at most 24 hours |
 | Daily limit | Your limit in Search settings (10). The queue counts sent, possibly sent and filled waiting forms; the day starts at UTC midnight |
 
-All of these are read from the database, so a restart does not shorten them. When the form model (local only) or the JobPilot Chrome does not answer, the queued jobs keep their place.
+All of these are read from the database, so a restart does not shorten them. When the form model (Local only) or the JobPilot Chrome does not answer, the queued jobs keep their place. In Automatic mode Claude fills the forms while your server is off.
 
 ### Sent and Not sent
 
@@ -336,6 +336,7 @@ Off by default. Switched on in **Settings → Autopilot**, the prepare queue als
 | Pick jobs from "Apply first" | The best jobs are queued up to the daily limit left. Never the other groups, a job you applied to or refused, a closed one, or one without a usable link |
 | Send texts the form model wrote | Open questions such as a motivation, and a cover letter that JobPilot wrote because the form asks for it as a file. Without it these forms wait for you |
 | Send on LinkedIn, Indeed and Welcome to the Jungle | The profile you keep on that site goes with the application, as it is there. JobPilot does not check it. Without it, forms on these sites are filled and wait for you |
+| Verify each form before sending | At each step the form model says whether this is a genuine application for the job. One finding on any page holds the form: it asks for money, sells your data, looks like a scam, is about something else, or cannot be judged. It also permits one thing: with the first option or the one for declarations, a required notice box with unknown words beside it is ticked when the model found nothing wrong. See [the form verifier](architecture/prepare-queue-and-autopilot.md#what-autopilot-adds) |
 
 `JOBPILOT_AUTOPILOT=true` switches on none of the options that you did not confirm.
 
@@ -406,7 +407,7 @@ The form driver hands a CAPTCHA to you and waits. `captcha_handler.py` serves th
 
 ## Related
 
-- [Architecture overview](architecture.md)
+- [Architecture overview](architecture/README.md)
 - [API reference](api-reference.md)
 - [File map](file-map.md)
 - [User guide](user-guide.md)

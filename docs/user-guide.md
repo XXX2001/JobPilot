@@ -2,7 +2,7 @@
 
 This is a practical, end-to-end walkthrough of JobPilot: what you click, where, and what each action does. It follows the order you would naturally use the app, from first launch to tracking applications.
 
-If you have not installed JobPilot yet, start with the [README quickstart](../README.md#run-it). For how the system works under the hood, see the [architecture reference](architecture.md); for the secrets JobPilot stores and how they are protected, see [Credentials & encryption](architecture.md#credentials--encryption).
+If you have not installed JobPilot yet, start with the [README quickstart](../README.md#run-it). For how the system works under the hood, see the [architecture reference](architecture/README.md); for the secrets JobPilot stores and how they are protected, see [Credentials & encryption](architecture/security.md#the-encryption-key).
 
 ---
 
@@ -131,7 +131,7 @@ Gmail is **optional** and disabled until you configure it. To use it, set the Gm
 
 With `NTFY_URL` set, a mail that looks like an interview invitation or an offer about one of your applications sends the alert "An employer answered. Open your mail."
 
-Your Gmail OAuth tokens are encrypted at rest with the same key that protects your site credentials. See [Credentials & encryption](architecture.md#credentials--encryption) for what that key protects, what happens if you lose it, and how to back it up.
+Your Gmail OAuth tokens are encrypted at rest with the same key that protects your site credentials. See [Credentials & encryption](architecture/security.md#the-encryption-key) for what that key protects, what happens if you lose it, and how to back it up.
 
 ---
 
@@ -145,6 +145,6 @@ On Linux, `./jobpilot install-service` keeps JobPilot running with your session 
 
 ## Where to go next
 
-- **[Architecture](architecture.md)** — how discovery, scoring, tailoring, and applying actually work, plus the full database schema.
+- **[Architecture](architecture/README.md)** — how discovery, scoring, tailoring, and applying work, one page per module.
 - **[Custom CV templates](custom-templates.md)** — bring your own LaTeX template.
 - **[Contributing](../CONTRIBUTING.md)** — if you want to develop JobPilot.

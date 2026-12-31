@@ -138,5 +138,5 @@ First-run gating lives in two places, coordinated through `sessionStorage` key `
 
 - [README](../README.md)
 - [Backend / API](./api-reference.md)
-- [Architecture](./architecture.md)
+- [Architecture](architecture/README.md)
 - [WebSocket protocol](./api-reference.md#websocket--ws)

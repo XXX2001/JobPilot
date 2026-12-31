@@ -149,7 +149,7 @@ The poller is wired in `backend/main.py`'s `lifespan` (`main.py`): an APSchedule
 
 ## Related
 
-- [Architecture](./architecture.md)
+- [Architecture](architecture/README.md)
 - [API reference](./api-reference.md)
 - [Backend file map](./file-map.md)
 - [User guide](./user-guide.md)

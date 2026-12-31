@@ -214,7 +214,7 @@ JobPilot is one FastAPI process. The browser talks to it over REST and a single 
 - **Provider factory.** `make_llm_client` and `make_browser_llm` each read a matching `*_PROVIDER` env var and return a provider-neutral client. Every consumer (CV editor/modifier, job analyzer, form filler, both appliers, scrapling fetcher, adaptive scraper) injects a Protocol, so the two AI roles — generation, browser agent — can use different providers at once. Job scoring uses no model.
 - **Persistence.** A single async SQLite database (WAL + enforced foreign keys), migrated by a linear Alembic chain on startup.
 
-For the deep dive, see [Architecture](docs/architecture.md) and the per-subsystem docs in [Documentation](#documentation).
+For the deep dive, see [Architecture](docs/architecture/README.md) and the per-subsystem docs in [Documentation](#documentation).
 
 ---
 
@@ -262,7 +262,7 @@ Start here for whole-system context, then dive into the subsystem you care about
 - **[User guide](docs/user-guide.md)** — an end-to-end walkthrough of every feature, from onboarding to Gmail.
 - **[Getting started with the monitor](docs/getting-started-monitor.md)** — from a fresh clone to your first job notification: settings, ntfy, the JobPilot Chrome, your skill file, adding sources, troubleshooting, risks.
 - **[Optional Docker setup](docs/docker.md)** — Chrome view, writer options, private remote access, security and updates.
-- **[Architecture](docs/architecture.md)** — system overview, component diagram, request lifecycles, database schema, and the [credentials & encryption](docs/architecture.md#credentials--encryption) reference.
+- **[Architecture](docs/architecture/README.md)** — system overview, one page per module, and the [encryption key](docs/architecture/security.md#the-encryption-key).
 - **[Custom CV templates](docs/custom-templates.md)** — how to bring your own LaTeX CV template.
 - **[Contributing](CONTRIBUTING.md)** — dev setup and quality gates.
 
@@ -538,7 +538,7 @@ To restore: stop the app, replace `data/jobpilot.db` with the snapshot
 restart.
 
 Your encryption key (`CREDENTIAL_KEY` in `.env`) is **not** part of the
-DB backup — see [`docs/architecture.md` → "Credentials & encryption"](docs/architecture.md#credentials--encryption)
+DB backup — see [Security → "The encryption key"](docs/architecture/security.md#the-encryption-key)
 for how to back it up separately.
 
 </details>

@@ -2,6 +2,9 @@
 
 **Audience:** anyone, person or agent, who changes code or documentation in this repository.
 
+**Read [direction.md](direction.md) first.** It holds the decisions of the owner, the open questions and the
+fixed rules at the send. Do not record anything else as a decision of the owner.
+
 ## Who owns what
 
 | Place | Holds | Rule |
@@ -10,6 +13,7 @@
 | `docs/architecture/` | one page per module, current behaviour | change the page in the same change as the code |
 | `docs/reference/` | [what is in reference](reference/README.md) | complete lists, no explanations |
 | `docs/reference/generated/` | tables produced by `tools/gen_reference.py` | never edit by hand |
+| `docs/direction.md` | the owner's decisions, and what is open | add a decision only when the owner made it |
 | `docs/decisions-*.md` | why the code is as it is, dated | history goes here, not in module pages |
 | `docs/archive/` | superseded pages | history; do not update, do not cite as current behaviour |
 

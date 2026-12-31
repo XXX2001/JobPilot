@@ -9,7 +9,7 @@
 | Document | Audience | Description |
 |---|---|---|
 | [Changelog](../CHANGELOG.md) | Everyone | Per-PR changelog. Start here to see what shipped most recently. |
-| [Architecture](architecture.md) | Developers | System overview, component diagram, request lifecycles, DB schema |
+| [Architecture](architecture.md) | Developers | Where the architecture is described now |
 | [API Reference](api-reference.md) | Developers / Integrators | All REST endpoints + WebSocket protocol |
 | [File Map](file-map.md) | Developers | Every backend file, its responsibility, internal deps, callers |
 | [File Map (frontend)](frontend-file-map.md) | Developers | Every SvelteKit file, its responsibility, internal deps, backend endpoints used |
@@ -52,4 +52,4 @@
 → [Changelog](../CHANGELOG.md)
 
 ### "I want to install and run JobPilot"
-→ [Architecture — Deployment section](architecture.md#deployment)
+→ [Deployment](deployment.md)

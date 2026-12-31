@@ -145,7 +145,7 @@ Conventional-Commits — `type(scope): summary`, e.g. `feat(scraping): add batch
 
 - [CONTRIBUTING.md](../CONTRIBUTING.md) — the canonical contributor guide.
 - [README.md](../README.md) — project overview, install, and quick start.
-- [docs/architecture.md](architecture.md) — system internals and request lifecycles.
+- [docs/architecture/](architecture/README.md) — system internals and request lifecycles.
 - [docs/api-reference.md](api-reference.md) — REST + WebSocket reference.
 - [docs/file-map.md](file-map.md) — every backend file and its responsibility.
 - [docs/index.md](index.md) — full documentation index.

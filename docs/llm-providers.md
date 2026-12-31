@@ -176,7 +176,7 @@ left in a `.env` are ignored.
 ## Related
 
 - [Configuration](configuration.md) — all `*_PROVIDER`, `*_MODEL`, `*_API_KEY`, `*_BASE_URL` env vars
-- [Architecture](architecture.md) — how the LLM layer fits the overall system
+- [Architecture](architecture/README.md) — how the LLM layer fits the overall system
 - [API reference](api-reference.md)
 - [File map](file-map.md) — `backend/llm/` layout
 - [Deployment](deployment.md) — running with hosted vs local providers

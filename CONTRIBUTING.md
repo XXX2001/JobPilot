@@ -2,7 +2,7 @@
 
 Thanks for working on JobPilot. This guide covers the development setup, the quality gates every change must pass, the baselines to respect, and the conventions we follow.
 
-JobPilot is a single-user, self-hosted app: a FastAPI backend (Python 3.12) that also serves a compiled SvelteKit frontend (Node 20), backed by SQLite and the Tectonic LaTeX compiler. See [docs/architecture.md](docs/architecture.md) for the full picture.
+JobPilot is a single-user, self-hosted app: a FastAPI backend (Python 3.12) that also serves a compiled SvelteKit frontend (Node 20), backed by SQLite and the Tectonic LaTeX compiler. Read [docs/direction.md](docs/direction.md) first, then the [system overview](docs/architecture/README.md).
 
 ---
 
@@ -80,5 +80,5 @@ Format: `type(scope): short imperative summary`. Common types are `feat`, `fix`,
 ## Documentation
 
 - End-user docs: [docs/user-guide.md](docs/user-guide.md).
-- System internals: [docs/architecture.md](docs/architecture.md).
+- System internals: [docs/architecture/](docs/architecture/README.md).
 - Keep docs accurate — only document features that actually exist (verify against routes/endpoints).

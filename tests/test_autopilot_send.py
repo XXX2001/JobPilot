@@ -1029,6 +1029,28 @@ async def test_the_limit_of_a_new_day_is_checked_before_the_click():
         assert list(await db.scalars(select(OpenQuestion))) == []
 
 
+async def test_a_todays_reservation_does_not_hide_another_application_today(monkeypatch):
+    from backend.models import SearchSettings
+
+    monkeypatch.setattr(autopilot, "opens_at", lambda state, now: None)
+    first, second = await seed(URL, URL + "/2")
+    async with AsyncSessionLocal() as db:
+        db.add(AutopilotSetting(id=1, enabled=True))
+        db.add(SearchSettings(id=1, keywords={}, daily_limit=1))
+        application = Application(job_match_id=first, method="auto", status="pending",
+                                  quota_reserved_at=naive_utc_now())
+        db.add(application)
+        db.add(Application(job_match_id=second, method="auto", status="applied",
+                           applied_at=naive_utc_now(), quota_reserved_at=naive_utc_now()))
+        await db.flush()
+        request = PrepareRequest(job_match_id=first, application_id=application.id, apply_url=URL,
+                                 host="jobs.example.com", status="filling")
+        db.add(request)
+        await db.commit()
+    assert await autopilot.before_click(request.id, accepted=[], written=False) == \
+        "today's limit of applications is reached"
+
+
 # ── Several steps, buttons and choices ────────────────────────────────────────
 
 STEPS = """<form onsubmit="event.preventDefault(); STEP"><p id=bar>Step 1 of 3</p><div id=one>

@@ -183,7 +183,7 @@ class ApplicationRecorder:
         completes (early return, dispatch crash, or cancellation). We
         don't DELETE so any FK references / audit trail survive.
 
-        When *reason* is given, it is stored in ``notes`` and as a ``cancelled`` event.
+        When *reason* is given, it is stored in ``notes`` and as an ``attempt_failed`` event.
 
         Logs with traceback and re-raises on failure (EH-01).
         """
@@ -201,7 +201,7 @@ class ApplicationRecorder:
                 if reason and reason.strip():
                     app.notes = reason[:500]
                     db.add(ApplicationEvent(
-                        application_id=app.id, event_type="cancelled", details=reason[:500]
+                        application_id=app.id, event_type="attempt_failed", details=reason[:500]
                     ))
                 await db.commit()
         except Exception:

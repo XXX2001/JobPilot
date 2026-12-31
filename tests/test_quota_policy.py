@@ -222,7 +222,7 @@ def test_release_reserved_slot_records_the_reason(factory):
     status, notes, events = asyncio.run(go())
     assert status == "cancelled"
     assert notes == "The page did not open"
-    assert events == [("cancelled", "The page did not open")]
+    assert events == [("attempt_failed", "The page did not open")]
 
 
 def test_limit_status_endpoint_agrees_with_the_guard(test_app):

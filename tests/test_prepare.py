@@ -19,6 +19,7 @@ from backend.database import AsyncSessionLocal
 from backend.models import (
     Application,
     ApplicationEvent,
+    AutopilotSetting,
     Job,
     JobMatch,
     OpenQuestion,
@@ -236,8 +237,10 @@ async def test_used_today_ignores_a_form_waiting_for_the_owner(queue):
 
 
 async def test_attempts_cap_stops_autopilots_picks_but_not_the_owners(queue, monkeypatch):
-    monkeypatch.setattr(settings, "jobpilot_autopilot", True)
     monkeypatch.setattr(settings, "ATTEMPTS_PER_DAY_MAX", 1)
+    async with AsyncSessionLocal() as db:
+        db.add(AutopilotSetting(id=1, enabled=True, auto_pick=True))
+        await db.commit()
     monkeypatch.setattr(prepare.autopilot, "opens_at", lambda state, now: None)
     await ended("a.example", seconds_ago=1)
     await enqueue(await seed(link(1)))
@@ -368,6 +371,31 @@ async def test_queued_requests_survive_a_restart(queue):
         assert await prepare.mark_interrupted(db) == 0
     await queue.tick()
     assert queue.filled == [link(1)]
+
+
+async def test_mark_interrupted_requeues_a_claimed_row_that_never_started(queue):
+    await enqueue(await seed(link(1), link(2)))
+    async with AsyncSessionLocal() as db:
+        first, second = list(await db.scalars(select(PrepareRequest).order_by(PrepareRequest.id)))
+        first.status = "filling"  # claimed, started_at still None
+        second.status, second.started_at = "filling", naive_utc_now()
+        await db.commit()
+        assert await prepare.mark_interrupted(db) == 1
+    first, second = await rows()
+    assert (first.status, first.reason) == ("queued", None)
+    assert (second.status, second.reason) == ("failed", "interrupted")
+
+
+async def test_a_site_switched_off_fails_once_and_the_next_job_starts(queue, monkeypatch):
+    await enqueue(await seed(link(1), link(2)))
+    monkeypatch.setattr(prepare, "may_automate", lambda url: "site1.example" not in url)
+    await queue.tick()
+    assert queue.filled == []
+    first, second = await rows()
+    assert first.status == "failed" and "does not open" in (first.reason or "")
+    assert second.status == "queued"
+    await queue.tick()
+    assert queue.filled == [link(2)]
 
 
 # ── A second attempt ──────────────────────────────────────────────────────────

@@ -34,6 +34,7 @@ from backend.applier import (
     RESULT_FAILED,
     RESULT_NEEDS_VERIFICATION,
     STATUS_NEEDS_VERIFICATION,
+    STATUS_PENDING,
     UNRESOLVED_STATUSES,
     autopilot,
 )
@@ -102,7 +103,7 @@ PARKED_UNSURE = (
     "or in your e-mail, then say whether it was sent."
 )
 #: A filled tab keeps its place at least this long before autopilot may close it.
-PARK_AFTER = timedelta(minutes=30)
+PARK_AFTER = timedelta(hours=3)
 TAB_OPEN = "JobPilot could not close the filled tab. Close it in the JobPilot Chrome, then try again."
 
 # The page text of each tab when JobPilot handed it over. A confirmation counts only when it
@@ -326,17 +327,23 @@ def _tabs_message(limit: int) -> str:
     )
 
 
-async def _used_today(db) -> int:
-    """Applications of today: sent or possibly sent."""
+async def _used_today(db, but: int | None = None) -> int:
+    """Applications of today: sent, possibly sent, or still pending from a click today."""
     day = quota_day_start()
-    return await db.scalar(
-        select(func.count(Application.id)).where(
-            Application.method != "manual",
-            Application.status.in_(POSSIBLY_SUBMITTED_STATUSES),
-            or_(Application.created_at >= day, Application.applied_at >= day,
-                Application.quota_reserved_at >= day),
-        )
-    ) or 0
+    conditions = [
+        Application.method != "manual",
+        or_(
+            and_(
+                Application.status.in_(POSSIBLY_SUBMITTED_STATUSES),
+                or_(Application.created_at >= day, Application.applied_at >= day,
+                    Application.quota_reserved_at >= day),
+            ),
+            and_(Application.status == STATUS_PENDING, Application.quota_reserved_at >= day),
+        ),
+    ]
+    if but is not None:
+        conditions.append(Application.id != but)
+    return await db.scalar(select(func.count(Application.id)).where(*conditions)) or 0
 
 
 async def _attempts_today(db) -> int:
@@ -951,8 +958,9 @@ async def _fill(db, app, engine, request_id, match_id, apply_url) -> None:
 
     end, reason = "failed", ""
     try:
-        application = await blocking_application(db, match_id, apply_url)
-        if application is not None:
+        if not may_automate(apply_url):
+            reason = owner_message(apply_url)
+        elif (application := await blocking_application(db, match_id, apply_url)) is not None:
             reason = blocked_message(application)
         else:
             # The older decision endpoint has no check of where an answer comes from.
@@ -1077,10 +1085,16 @@ async def _daily_alert(db) -> None:
 
 
 async def mark_interrupted(db) -> int:
-    """Requests left "filling" by a restart become "failed". Commits; releases no application.
+    """Requests left "filling" by a restart: claimed but unstarted go back to "queued";
+    the others become "failed". Commits; releases no application.
 
-    Nothing starts them again: the owner decides, after a look at the job site.
+    Nothing starts the failed ones again: the owner decides, after a look at the job site.
     """
+    await db.execute(
+        update(PrepareRequest).where(
+            PrepareRequest.status == "filling", PrepareRequest.started_at.is_(None))
+        .values(status="queued", reason=None)
+    )
     changed = await db.execute(
         update(PrepareRequest).where(PrepareRequest.status == "filling")
         .values(status="failed", reason="interrupted", finished_at=naive_utc_now())

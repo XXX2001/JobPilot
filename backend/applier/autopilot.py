@@ -18,7 +18,7 @@ from sqlalchemy import func, or_, select
 
 from backend import database
 from backend.applier import BLOCKS_NEW_ATTEMPT, STATUS_CANCELLED, STATUS_FAILED, STATUS_PENDING
-from backend.applier.daily_limit import DailyLimitExceeded, DailyLimitGuard
+from backend.applier.daily_limit import DailyLimitExceeded, DailyLimitGuard, resolve_daily_limit
 from backend.applier.site_policy import site_of
 from backend.browser import choices
 from backend.config import settings
@@ -219,6 +219,10 @@ async def before_click(
             await (await DailyLimitGuard.from_settings(db)).renew_for_today(row.application_id)
         except DailyLimitExceeded:
             return "today's limit of applications is reached"
+        from backend.applier import prepare  # noqa: PLC0415 - import cycle
+
+        if await prepare._used_today(db, but=row.application_id) >= await resolve_daily_limit(db):
+            return "today's limit of applications is reached"
         state = await load(db)
         if not state.on:
             return "autopilot was paused or switched off"
@@ -308,29 +312,45 @@ async def _retryable(db) -> set[int]:
     single = {job_id for job_id, count in counts if count == 1}
     if not single:
         return set()
+    from backend.applier import prepare  # noqa: PLC0415 - import cycle
+
     cutoff = naive_utc_now() - RETRY_AFTER
     rows = await db.execute(
-        select(JobMatch.job_id, PrepareRequest.status, PrepareRequest.finished_at)
+        select(JobMatch.job_id, PrepareRequest)
         .join(PrepareRequest, PrepareRequest.job_match_id == JobMatch.id)
         .where(JobMatch.job_id.in_(single))
     )
     ready = {
-        job_id for job_id, status, finished_at in rows
-        if status == "failed" and finished_at is not None and finished_at <= cutoff
+        job_id for job_id, request in rows
+        if request.status == "failed" and request.finished_at is not None
+        and request.finished_at <= cutoff and request.target_id is None
+        and request.reason not in (prepare.PARKED, prepare.PARKED_UNSURE)
     }
     if not ready:
         return set()
-    statuses = await db.execute(
-        select(JobMatch.job_id, Application.status)
+    applications = await db.execute(
+        select(Application, JobMatch.job_id)
         .join(Application, Application.job_match_id == JobMatch.id)
         .where(JobMatch.job_id.in_(ready))
-        .distinct()
     )
+    pairs = list(applications)
     safe = {STATUS_CANCELLED, STATUS_FAILED}
     blocked = {
-        job_id for job_id, status in statuses
-        if status in BLOCKS_NEW_ATTEMPT or status not in safe
+        job_id for application, job_id in pairs
+        if application.status in BLOCKS_NEW_ATTEMPT or application.status not in safe
     }
+    if pairs:
+        newest = {}
+        for event in await db.scalars(
+            select(ApplicationEvent)
+            .where(ApplicationEvent.application_id.in_([app.id for app, _ in pairs]))
+            .order_by(ApplicationEvent.event_date.desc(), ApplicationEvent.id.desc())
+        ):
+            newest.setdefault(event.application_id, event.event_type)
+        blocked |= {
+            job_id for application, job_id in pairs
+            if newest.get(application.id) not in ("attempt_failed", "failed")
+        }
     return ready - blocked
 
 
@@ -391,7 +411,7 @@ async def withdraw(db) -> None:
 
 async def pick(db, room: int) -> int:
     """Queue up to *room* of them; a job that cannot be queued is passed over."""
-    from backend.applier import prepare
+    from backend.applier import prepare  # noqa: PLC0415 - import cycle
 
     queued = 0
     for match_id in await candidates(db) if room > 0 else []:

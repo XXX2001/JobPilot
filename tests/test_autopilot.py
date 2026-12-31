@@ -12,6 +12,7 @@ from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.models import (
     Application,
+    ApplicationEvent,
     AutopilotSetting,
     Job,
     JobMatch,
@@ -253,22 +254,29 @@ async def test_only_open_jobs_of_apply_first_that_nobody_touched_are_picked(alwa
     assert [row.job_match_id for row in await rows() if row.status == "queued"] == [good]
 
 
-@pytest.mark.parametrize("extra, app_status, hours_ago, offered", [
-    (False, "cancelled", 2, True),
-    (False, "needs_verification", 2, False),
-    (True, "cancelled", 2, False),
-    (False, "cancelled", 5 / 60, False),
+@pytest.mark.parametrize("extra, app_status, hours_ago, offered, event, target_id", [
+    (False, "cancelled", 2, True, "attempt_failed", None),
+    (False, "needs_verification", 2, False, "attempt_failed", None),
+    (True, "cancelled", 2, False, "attempt_failed", None),
+    (False, "cancelled", 5 / 60, False, "attempt_failed", None),
+    (False, "cancelled", 2, False, "cancelled", None),
+    (False, "cancelled", 2, False, "attempt_failed", "T"),
 ])
-async def test_a_failed_form_is_offered_once_after_an_hour(extra, app_status, hours_ago, offered):
+async def test_a_failed_form_is_offered_once_after_an_hour(
+    extra, app_status, hours_ago, offered, event, target_id
+):
     match = await judged(1, 90)
     async with AsyncSessionLocal() as db:
         finished = naive_utc_now() - timedelta(hours=hours_ago)
         db.add(PrepareRequest(job_match_id=match, apply_url=link(1), host="x",
-                              status="failed", finished_at=finished))
+                              status="failed", finished_at=finished, target_id=target_id))
         if extra:  # A second, closed request: the retry already happened.
             db.add(PrepareRequest(job_match_id=match, apply_url=link(1), host="x",
                                   status="closed", finished_at=finished))
-        db.add(Application(job_match_id=match, method="manual", status=app_status))
+        application = Application(job_match_id=match, method="manual", status=app_status)
+        db.add(application)
+        await db.flush()
+        db.add(ApplicationEvent(application_id=application.id, event_type=event))
         await db.commit()
     async with AsyncSessionLocal() as db:
         assert (match in await autopilot.candidates(db)) is offered
@@ -391,7 +399,6 @@ async def test_a_picked_job_that_is_not_wanted_any_more_is_taken_back(
 async def test_young_tabs_and_open_tabs_that_do_not_close_are_not_parked(
     queue, always, monkeypatch  # noqa: F811
 ):
-    monkeypatch.setattr(prepare, "PARK_AFTER", timedelta(hours=3))
     await waiting(6, 1)
     await switch()
     await queue.tick()
@@ -405,7 +412,6 @@ async def test_young_tabs_and_open_tabs_that_do_not_close_are_not_parked(
 async def test_a_form_that_may_have_been_sent_is_parked_last_and_says_so(
     queue, always, monkeypatch  # noqa: F811
 ):
-    monkeypatch.setattr(prepare, "PARK_AFTER", timedelta(hours=3))
     monkeypatch.setattr(prepare, "close_tab", AsyncMock(return_value=True))
     unsure = (await waiting(5, 9, "needs_verification"))
     (plain,) = await waiting(1, 4)

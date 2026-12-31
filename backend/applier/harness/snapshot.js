@@ -973,10 +973,10 @@
         label:clip('Open '+base.label)});
     }
   }
-  const words=[], range=document.createRange(); let length=0;
+  const words=[], range=document.createRange(); let length=0, text_cut=false;
   const walk = root => {
     for (const node of children(root)) {
-      if (length>=6000) break;
+      if (length>=limits.text_chars) { text_cut=true; break; }
       if (node.nodeType===1) {
         if (node.matches('script,style,noscript,template')) continue;
         walk(node);
@@ -993,7 +993,9 @@
     }
   };
   walk(document.body);
-  const text=words.join('\n').slice(0,6000), height=document.documentElement.scrollHeight;
+  const joined=words.join('\n');
+  text_cut=text_cut || joined.length>limits.text_chars;
+  const text=joined.slice(0,limits.text_chars), height=document.documentElement.scrollHeight;
   const actions=observed.filter(a=>a.point);
   const page_key=cache.pageKey(), guards={};
   for (const a of actions) if (!(a.node in guards)) guards[a.node]=cache.guard(cache.nodes.get(a.node));
@@ -1001,7 +1003,7 @@
   // Compare meaning and identity. Geometry is resolved and hit-tested just before input.
   const semantics=observed.map(({rect,point,clip,...action})=>action);
   const marker=[performance.timeOrigin,location.href,scrollX,scrollY,innerWidth,innerHeight,
-    document.title,text,semantics,page_key[6],uploads,page_key[7]];
+    document.title,text,text_cut,semantics,page_key[6],uploads,page_key[7]];
   // Fields cut from the list: nobody may take them for filled.
   const cut=actions.splice(limits.max_actions), listed=new Set(actions.map(a=>a.node));
   const omitted=[...new Map(cut.filter(a=>!listed.has(a.node) && field(cache.nodes.get(a.node)))
@@ -1052,7 +1054,7 @@
     }
     return [...found.values()];
   };
-  return {url:location.href,title:document.title,w:innerWidth,h:innerHeight,text,beyond,
+  return {url:location.href,title:document.title,w:innerWidth,h:innerHeight,text,text_cut,beyond,
     scroll:{y:scrollY,height,nested:page_key[7]},actions,uploads,covered,more_options,
     private:privateRects,marker,page_key,guards,omitted,submitted:cache.submitted,
     narrowed:!!limits.byDialog && modals.length===1};

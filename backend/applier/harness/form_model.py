@@ -9,8 +9,11 @@ from dataclasses import asdict, dataclass, replace
 from backend.llm import usage
 from backend.llm.base import LLMCallFailed, LLMJSONError, LLMRateLimitError
 
-from .decide import _PAGE_KINDS, PAGE_TEXT_CHARS, _action_space
-from .snapshot import ADVANCE_PATTERN, MAX_SELECT_OPTIONS, match_option
+from .decide import _PAGE_KINDS, _action_space
+from .snapshot import ADVANCE_PATTERN, MAX_SELECT_OPTIONS, PAGE_TEXT_LIMIT, match_option
+
+# The whole text of nearly every form page. The decision model keeps the shorter PAGE_TEXT_CHARS.
+FORM_TEXT_CHARS = PAGE_TEXT_LIMIT
 
 
 @dataclass(frozen=True)
@@ -851,7 +854,7 @@ def build_question(snap, goal, facts, history, skipped, *, clean=lambda v: v):
         {
             "url": snap.get("url", ""),
             "title": snap.get("title", ""),
-            "text": clean(snap.get("text", ""))[:PAGE_TEXT_CHARS],  # cleaned whole, then cut
+            "text": clean(snap.get("text", ""))[:FORM_TEXT_CHARS],  # cleaned whole, then cut
             "elements": elements,
             "recent_actions": [
                 {k: h.get(k) for k in ("action", "kind", "text", "page_changed")}
@@ -1049,6 +1052,12 @@ class ModelChain:
                     worst = worst_concern(*raised)
                     if worst in CONCERNS:
                         result = replace(result, concern=worst)
+                    # The model never saw the rest of the page, so it cannot say "none".
+                    if result.concern != NOT_LOADED and (
+                        len(self._clean(snap.get("text", ""))) > FORM_TEXT_CHARS
+                        or snap.get("text_cut")
+                    ):
+                        result = replace(result, concern=worst_concern(result.concern, "unsure"))
                     used = getattr(self._models[self._index], "last_usage", None)
                     if used:
                         result = replace(result, prompt_tokens=used[0], answer_tokens=used[1])

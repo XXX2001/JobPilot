@@ -126,6 +126,15 @@ async def test_observe_numbers_controls_like_jev_ultrafast(page):
     assert await fresh(page, snap)
 
 
+async def test_page_text_over_6000_characters_is_not_cut(page):
+    text = "word " * 1500 + "END"
+    assert len(text) > 6000
+    await page.set_content(f'<p style="font-size:1px;line-height:1">{text}</p>')
+    snap = await observe(page)
+    assert snap["text"] == text
+    assert snap["text_cut"] is False
+
+
 async def test_hidden_file_input_is_reported_as_upload_not_action(page):
     await load(page)
     snap = await observe(page)

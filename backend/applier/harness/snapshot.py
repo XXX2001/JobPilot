@@ -29,6 +29,8 @@ ADVANCE_PATTERN = re.compile(
 LABEL_CHARS = 100
 MAX_SELECT_OPTIONS = 60
 MAX_ACTIONS = 250
+# Page text kept per frame; longer text is cut and flagged as text_cut.
+PAGE_TEXT_LIMIT = 40_000
 
 _READ_STATE = Path(__file__).with_name("snapshot.js").read_text()
 _LIMITS = {
@@ -37,6 +39,7 @@ _LIMITS = {
     "nearby_chars": 200,
     "max_select_options": MAX_SELECT_OPTIONS,
     "max_actions": MAX_ACTIONS,
+    "text_chars": PAGE_TEXT_LIMIT,
 }
 def _limits(frame, lists=None) -> dict:
     """The limits for one frame, with whether it is read by its dialog."""
@@ -295,7 +298,7 @@ async def observe(page, values=(), lists=None) -> dict:
     if "wait" in controls:
         actions.append(controls["wait"])
     content = [
-        {key: state[key] for key in ("url", "text", "actions", "uploads", "scroll")}
+        {key: state[key] for key in ("url", "text", "text_cut", "actions", "uploads", "scroll")}
         if state
         else None
         for state in frames
@@ -304,6 +307,7 @@ async def observe(page, values=(), lists=None) -> dict:
         "url": page.url,
         "title": main["title"],
         "text": "\n".join(state["text"] for state in frames if state),
+        "text_cut": any(state.get("text_cut") for state in frames if state),
         "actions": actions,
         "uploads": uploads,
         "covered": covered,

@@ -208,10 +208,11 @@ async def test_apply_first_is_queued_best_first_up_to_the_limit(queue, always): 
     await switch(auto_pick=True, enabled=True)
     queue.engine._form_lock = asyncio.Lock()
     await queue.tick()
-    await queue.tick()
     found = await rows()
     assert [row.job_match_id for row in found] == [best, middle]
     assert all(row.auto_picked for row in found) and queue.filled == [link(2)]
+    await queue.tick()  # The filled form waits for the owner: it uses nothing of the limit.
+    assert [row.job_match_id for row in await rows()] == [best, middle, low]
 
 
 @pytest.mark.parametrize("option", [
@@ -250,6 +251,41 @@ async def test_only_open_jobs_of_apply_first_that_nobody_touched_are_picked(alwa
         await db.commit()
         assert await autopilot.pick(db, 5) == 1
     assert [row.job_match_id for row in await rows() if row.status == "queued"] == [good]
+
+
+@pytest.mark.parametrize("extra, app_status, hours_ago, offered", [
+    (False, "cancelled", 2, True),
+    (False, "needs_verification", 2, False),
+    (True, "cancelled", 2, False),
+    (False, "cancelled", 5 / 60, False),
+])
+async def test_a_failed_form_is_offered_once_after_an_hour(extra, app_status, hours_ago, offered):
+    match = await judged(1, 90)
+    async with AsyncSessionLocal() as db:
+        finished = naive_utc_now() - timedelta(hours=hours_ago)
+        db.add(PrepareRequest(job_match_id=match, apply_url=link(1), host="x",
+                              status="failed", finished_at=finished))
+        if extra:  # A second, closed request: the retry already happened.
+            db.add(PrepareRequest(job_match_id=match, apply_url=link(1), host="x",
+                                  status="closed", finished_at=finished))
+        db.add(Application(job_match_id=match, method="manual", status=app_status))
+        await db.commit()
+    async with AsyncSessionLocal() as db:
+        assert (match in await autopilot.candidates(db)) is offered
+
+
+async def test_a_job_that_the_filters_reject_now_is_not_a_candidate():
+    async with AsyncSessionLocal() as db:  # A job without a match: job and match ids differ.
+        db.add(make_job(url=link(9), company="Unmatched"))
+        await db.commit()
+    kept, excluded = await judged(1, 90), await judged(2, 80)
+    async with AsyncSessionLocal() as db:
+        row = await db.get(JobMatch, excluded)
+        (await db.get(Job, row.job_id)).company = "Excluded"
+        assert row.job_id != excluded
+        db.add(SearchSettings(id=1, keywords={}, excluded_companies={"items": ["Excluded"]}))
+        await db.commit()
+        assert await autopilot.candidates(db) == [kept]
 
 
 async def test_picked_jobs_wait_while_picking_is_off_and_the_owners_go_first(always):
@@ -355,6 +391,7 @@ async def test_a_picked_job_that_is_not_wanted_any_more_is_taken_back(
 async def test_young_tabs_and_open_tabs_that_do_not_close_are_not_parked(
     queue, always, monkeypatch  # noqa: F811
 ):
+    monkeypatch.setattr(prepare, "PARK_AFTER", timedelta(hours=3))
     await waiting(6, 1)
     await switch()
     await queue.tick()
@@ -368,6 +405,7 @@ async def test_young_tabs_and_open_tabs_that_do_not_close_are_not_parked(
 async def test_a_form_that_may_have_been_sent_is_parked_last_and_says_so(
     queue, always, monkeypatch  # noqa: F811
 ):
+    monkeypatch.setattr(prepare, "PARK_AFTER", timedelta(hours=3))
     monkeypatch.setattr(prepare, "close_tab", AsyncMock(return_value=True))
     unsure = (await waiting(5, 9, "needs_verification"))
     (plain,) = await waiting(1, 4)

@@ -102,7 +102,7 @@ PARKED_UNSURE = (
     "or in your e-mail, then say whether it was sent."
 )
 #: A filled tab keeps its place at least this long before autopilot may close it.
-PARK_AFTER = timedelta(hours=3)
+PARK_AFTER = timedelta(minutes=30)
 TAB_OPEN = "JobPilot could not close the filled tab. Close it in the JobPilot Chrome, then try again."
 
 # The page text of each tab when JobPilot handed it over. A confirmation counts only when it
@@ -111,6 +111,7 @@ _handed_over: dict[str, str] = {}
 # Why the last tick could not begin although a request was due; the requests keep their place.
 _stopped: "Pause | None" = None
 _alert_after = 0.0
+_chrome_try_after = 0.0
 
 
 class Refused(Exception):
@@ -326,15 +327,23 @@ def _tabs_message(limit: int) -> str:
 
 
 async def _used_today(db) -> int:
-    """Applications of today: sent, possibly sent, or filled and waiting to be sent."""
+    """Applications of today: sent or possibly sent."""
     day = quota_day_start()
     return await db.scalar(
         select(func.count(Application.id)).where(
             Application.method != "manual",
-            Application.status.in_(BLOCKS_NEW_ATTEMPT),
+            Application.status.in_(POSSIBLY_SUBMITTED_STATUSES),
             or_(Application.created_at >= day, Application.applied_at >= day,
                 Application.quota_reserved_at >= day),
         )
+    ) or 0
+
+
+async def _attempts_today(db) -> int:
+    """Forms started today, sent or not."""
+    return await db.scalar(
+        select(func.count(PrepareRequest.id)).where(
+            PrepareRequest.started_at >= quota_day_start())
     ) or 0
 
 
@@ -386,6 +395,13 @@ async def plan_next(db, now: datetime) -> tuple[PrepareRequest | None, Pause | N
     if await _used_today(db) >= limit:
         return None, Pause(
             "daily_limit", f"Today's limit of {limit} applications is reached.",
+            quota_day_start() + timedelta(days=1),
+        )
+    if (attempts := await _attempts_today(db)) >= settings.ATTEMPTS_PER_DAY_MAX and not (
+        queued := [row for row in queued if not row.auto_picked]  # The owner's own still start.
+    ):
+        return None, Pause(
+            "attempts", f"JobPilot started {attempts} forms today, its limit.",
             quota_day_start() + timedelta(days=1),
         )
     # A site whose sign-in is gone keeps its jobs in the queue until the owner signs in again.
@@ -820,6 +836,24 @@ async def prepare_tick() -> None:
         logger.warning("Prepare queue: tick could not finish: %s", type(exc).__name__)
 
 
+async def _reopen_chrome() -> None:
+    """Open the JobPilot Chrome for reading postings, when it is not running."""
+    global _chrome_try_after
+    if time.monotonic() < _chrome_try_after:
+        return
+    if settings.JOBPILOT_CHROME_VIEW_URL:
+        return
+    if await asyncio.to_thread(chrome.running_endpoint) is not None:
+        return
+    _chrome_try_after = time.monotonic() + 600
+    if chrome.my_chrome_pids(chrome.chrome_dir()):
+        return
+    try:
+        await asyncio.to_thread(chrome.ensure_chrome_running, chrome.chrome_dir())
+    except Exception as exc:  # noqa: BLE001 - the text holds a path
+        logger.warning("Prepare queue: could not reopen Chrome: %s", type(exc).__name__)
+
+
 async def _tick(app) -> None:
     global _stopped
     engine = getattr(app.state, "apply_engine", None)
@@ -833,6 +867,7 @@ async def _tick(app) -> None:
         await autopilot.withdraw(db)
         auto = await autopilot.load(db)
         if auto.on and autopilot.opens_at(auto, naive_utc_now()) is None:
+            await _reopen_chrome()
             await _park(db)
             if auto.picks:
                 await autopilot.pick(db, await _room(db))
@@ -856,12 +891,15 @@ async def _tick(app) -> None:
 
 
 async def _room(db) -> int:
-    """How many more jobs today's limit lets autopilot queue."""
+    """How many more jobs autopilot may queue today, by the daily limit and the attempts cap."""
     # What waits for the owner's sign-in does not start, so it takes no room.
     paused = choices.paused_sites()
     queued = sum(site_of(url) not in paused for url in await db.scalars(
         select(PrepareRequest.apply_url).where(PrepareRequest.status == "queued")))
-    return await resolve_daily_limit(db) - await _used_today(db) - queued
+    return min(
+        await resolve_daily_limit(db) - await _used_today(db) - queued,
+        settings.ATTEMPTS_PER_DAY_MAX - await _attempts_today(db) - queued,
+    )
 
 
 async def _obstacle() -> Pause | None:

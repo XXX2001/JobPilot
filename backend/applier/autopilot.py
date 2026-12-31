@@ -17,7 +17,7 @@ from typing import Literal, cast
 from sqlalchemy import func, or_, select
 
 from backend import database
-from backend.applier import STATUS_PENDING
+from backend.applier import BLOCKS_NEW_ATTEMPT, STATUS_CANCELLED, STATUS_FAILED, STATUS_PENDING
 from backend.applier.daily_limit import DailyLimitExceeded, DailyLimitGuard
 from backend.applier.site_policy import site_of
 from backend.browser import choices
@@ -38,6 +38,7 @@ PRESSED = "autopilot_pressed"
 logger = logging.getLogger(__name__)
 START_SPREAD_MINUTES = 45
 SITE_GAP_SPREAD = 0.5  # up to half of the gap more
+RETRY_AFTER = timedelta(hours=1)  # Wait after a failed form before its one retry.
 
 CONFIRMATION = {
     "enabled": [
@@ -297,6 +298,42 @@ async def _wanted(db, triage: str = "apply") -> dict[int, int]:
     return {match_id: job_id for match_id, job_id in rows}
 
 
+async def _retryable(db) -> set[int]:
+    """Jobs with one old failed form and nothing that may have been sent."""
+    counts = await db.execute(
+        select(JobMatch.job_id, func.count(PrepareRequest.id))
+        .join(PrepareRequest, PrepareRequest.job_match_id == JobMatch.id)
+        .group_by(JobMatch.job_id)
+    )
+    single = {job_id for job_id, count in counts if count == 1}
+    if not single:
+        return set()
+    cutoff = naive_utc_now() - RETRY_AFTER
+    rows = await db.execute(
+        select(JobMatch.job_id, PrepareRequest.status, PrepareRequest.finished_at)
+        .join(PrepareRequest, PrepareRequest.job_match_id == JobMatch.id)
+        .where(JobMatch.job_id.in_(single))
+    )
+    ready = {
+        job_id for job_id, status, finished_at in rows
+        if status == "failed" and finished_at is not None and finished_at <= cutoff
+    }
+    if not ready:
+        return set()
+    statuses = await db.execute(
+        select(JobMatch.job_id, Application.status)
+        .join(Application, Application.job_match_id == JobMatch.id)
+        .where(JobMatch.job_id.in_(ready))
+        .distinct()
+    )
+    safe = {STATUS_CANCELLED, STATUS_FAILED}
+    blocked = {
+        job_id for job_id, status in statuses
+        if status in BLOCKS_NEW_ATTEMPT or status not in safe
+    }
+    return ready - blocked
+
+
 async def _untried(db, triage: str) -> dict[int, int]:
     """Each job of that list which nobody has queued or applied to, with its best match."""
     tried = set(await db.scalars(select(JobMatch.job_id).where(or_(
@@ -304,6 +341,7 @@ async def _untried(db, triage: str) -> dict[int, int]:
         JobMatch.id.in_(select(Application.job_match_id)
                         .where(Application.job_match_id.is_not(None))),
     ))))
+    tried -= await _retryable(db)
     best: dict[int, int] = {}
     wanted = await _wanted(db) if triage == "apply" else await _wanted(db, triage)
     for match_id, job_id in wanted.items():
@@ -321,6 +359,16 @@ async def left_to_pick(db) -> tuple[int, int]:
 async def candidates(db) -> list[int]:
     """The best match of each wanted job that nobody has queued or applied to."""
     best = await _untried(db, "apply")
+    if best:
+        from backend.matching.matcher import load_matcher  # noqa: PLC0415 - import cycle
+        from backend.monitor import poller  # noqa: PLC0415 - import cycle
+        from backend.monitor.store import raw_to_details  # noqa: PLC0415 - import cycle
+
+        matcher = await load_matcher(db)
+        filters = await poller._load_filters(db)
+        allowed = {job.id for job in await db.scalars(select(Job).where(Job.id.in_(best)))
+                   if matcher.explain(raw_to_details(job), filters).passed_filters}
+        best = {job_id: match_id for job_id, match_id in best.items() if job_id in allowed}
     if not (paused := choices.paused_sites()):
         return list(best.values())
     # They take no room in the queue, so all of them would be queued while the owner is away.

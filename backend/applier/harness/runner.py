@@ -73,8 +73,8 @@ from .agent import (
 )
 from .decide import DecisionError, SystemOneClient
 from .execute import act
-from .form_config import form_models, load_form_config
-from .form_model import ModelChain
+from .form_config import LOCAL_ONLY_HINT, load_form_config, usable_models
+from .form_model import CONCERNS, ModelChain
 from .phone import wrong_under
 from .site_entry import open_site_form, site_button
 from .snapshot import StalePage, fresh, observe
@@ -588,6 +588,35 @@ async def _submit(
         return RESULT_NEEDS_VERIFICATION, f"Submission interrupted: {exc}"[:300]
 
 
+def _doubts(result, state) -> list[str]:
+    """The form model's judgement as a reason to hold, beside every check of the code.
+
+    It is that of the whole form: the worst of its steps. Only "none" passes, and a form that
+    nobody judged is not one without a concern.
+    """
+    if not state.verify_forms:
+        return []
+    if found := _finding(result):
+        return [f"{found}: review the open tab"]
+    if not result.concern:
+        return ["the form model gave no judgement of this form"]
+    return ["the last page had not loaded when the form model judged it"] if result.unjudged else []
+
+
+def _finding(result) -> str:
+    """What the form model found wrong with the form, or "". It is asked only with the check on."""
+    if getattr(result, "concern", "") not in CONCERNS:
+        return ""
+    return (f"the form may not be a normal application ({result.concern}, seen at step "
+            f"{result.concern_step})")
+
+
+def _warning(result) -> str:
+    """The same as a sentence, for a form that goes to the owner because the run stopped."""
+    found = _finding(result)
+    return f"Careful: {found}. " if found else ""
+
+
 async def _left_to_owner(
     page, result, facts, state, company, title="", site="", files=(),
 ) -> list[str]:
@@ -597,12 +626,7 @@ async def _left_to_owner(
     *files*: the names of the documents JobPilot attached.
     """
     reasons = []
-    # The model-based verifier is an extra layer on top of every check below: it only ever adds
-    # a hold, and can never let through a form that a deterministic check would hold. When
-    # verify_forms is off, concern stays "none" and this adds nothing.
-    if state.verify_forms and result.concern not in ("", "none"):
-        reasons.append(
-            f"the form may not be a normal application ({result.concern}): review the open tab")
+    reasons.extend(_doubts(result, state))
     if site and not state.site_profile:
         reasons.append(f"your {NAMES[site]} profile goes with this application")
     if result.account_terms and not (
@@ -1097,13 +1121,15 @@ async def harness_apply(*, request_id: int | None = None, **kwargs) -> Applicati
     async with stay_awake('JobPilot is filling a form'):
         try:
             try:
-                models = form_models(config) if config.mode != 'off' else []
+                models, refused = usable_models(config)
+                if refused:
+                    note = f'The local model was not used: {refused}. '
             except ValueError as exc:
                 outcome = ApplicationResult(
                     status=RESULT_FAILED, method=kwargs['mode'], message=str(exc))
             else:
                 problem = ''
-                if config.mode in {'local', 'auto'}:
+                if config.mode in {'local', 'auto'} and not refused:
                     local = models[0]
                     try:
                         if config.model not in await local.served_models():
@@ -1116,7 +1142,8 @@ async def harness_apply(*, request_id: int | None = None, **kwargs) -> Applicati
                         note = 'The local model was not used: ' + problem + '. '
                 if problem and config.mode == 'local':
                     outcome = ApplicationResult(
-                        status=RESULT_FAILED, method=kwargs['mode'], message=problem)
+                        status=RESULT_FAILED, method=kwargs['mode'],
+                        message=f"{problem.rstrip('.')}. {LOCAL_ONLY_HINT}")
                 else:
                     outcome = await _harness_apply(**kwargs, models=models, state=state)
                 if note:
@@ -1185,12 +1212,13 @@ async def _harness_apply(
 
     account_flow = AccountFlow(password=None, email=applicant.email, company="")
 
-    def signin_result(host, note=""):
+    def signin_result(host, note="", so_far=None):
         return ApplicationResult(
             status=RESULT_AWAITING_USER,
             method=mode,
             next_action_url=account_flow.clean(page.url if page is not None else apply_url),
-            message=account_flow.clean(f"Sign-in needed on {host}" + (f": {note}" if note else "")),
+            message=account_flow.clean(
+                f"{_warning(so_far)}Sign-in needed on {host}" + (f": {note}" if note else "")),
         )
 
     def dialog_result():
@@ -1202,7 +1230,7 @@ async def _harness_apply(
             method=mode,
             next_action_url=account_flow.clean(page.url),
             evidence="a dialog box was still open in the tab",
-            message=DIALOG_OPEN,
+            message=f"{DIALOG_OPEN} {_warning(result)}".rstrip(),
         )
 
     try:
@@ -1443,7 +1471,7 @@ async def _harness_apply(
             return dialog_result()
         if result.login_host:
             keep_open = True
-            return signin_result(result.login_host, result.login_note)
+            return signin_result(result.login_host, result.login_note, result)
         if result.stop == "already_received":
             evidence = (
                 "page shows a confirmation after your click"
@@ -1467,7 +1495,8 @@ async def _harness_apply(
                 method=mode,
                 evidence="the button was pressed and the page did not change"
                 if result.owner_pressed else "the form is gone after a step that may have sent it",
-                message="Submission cannot be ruled out. Look at the open tab before applying again.",
+                message=_warning(result)
+                + "Submission cannot be ruled out. Look at the open tab before applying again.",
                 next_action_url=account_flow.clean(page.url),
             )
         if cancel_event is not None and cancel_event.is_set():
@@ -1492,6 +1521,8 @@ async def _harness_apply(
         if for_owner or reasons:
             keep_open = True
             held = f"JobPilot did not send it by itself: {'; '.join(reasons)}. " if reasons else ""
+            # A form that is the owner's anyway still tells what the model found wrong with it.
+            held = held or _warning(result)
             return ApplicationResult(
                 status=RESULT_AWAITING_USER,
                 method=mode,
@@ -1506,7 +1537,8 @@ async def _harness_apply(
 
         async def gate():
             return await autopilot.before_click(
-                request_id, accepted=accepted, written=texts, site_profile=bool(site))
+                request_id, accepted=accepted, written=texts, site_profile=bool(site),
+                verified=auto.verify_forms)
 
         async def pressed():
             await autopilot.note_pressed(request_id)
@@ -1557,7 +1589,8 @@ async def _harness_apply(
                 evidence=account_flow.clean(f"Harness interrupted: {exc}")[:300],
                 message="Submission cannot be ruled out — check the site before applying again. "
                 + ("The tab stays open. " if keep_open else "")
-                + account_flow.clean(f"JobPilot stopped: {reason.rstrip('.')}. {waiting}").strip(),
+                + account_flow.clean(f"JobPilot stopped: {reason.rstrip('.')}. "
+                                     f"{_warning(partial)}{waiting}").strip(),
                 next_action_url=account_flow.clean(left.url) if left is not None else "",
             )
         if cancel_event is not None and cancel_event.is_set():
@@ -1582,12 +1615,13 @@ async def _harness_apply(
                 pass
         if host:
             keep_open = True
-            return signin_result(host, getattr(partial, "login_note", ""))
+            return signin_result(host, getattr(partial, "login_note", ""), partial)
         if partial is not None and partial.waiting_for:
             keep_open = True
             return ApplicationResult(status=RESULT_AWAITING_USER, method=mode,
                                      next_action_url=account_flow.clean(page.url),
-                                     message=account_flow.clean(f'{exc} {_owner_message(partial)}'))
+                                     message=account_flow.clean(
+                                         f'{exc} {_warning(partial)}{_owner_message(partial)}'))
         reason = " ".join(account_flow.clean(_plain(exc)).split())[:300]
         logger.warning("Harness stopped before a possible submit: %s",
                        type(exc).__name__ if chain else reason)
@@ -1598,13 +1632,13 @@ async def _harness_apply(
                 next_action_url=account_flow.clean(page.url),
                 message=account_flow.clean(
                     f"JobPilot stopped before anything was sent: {reason.rstrip('.')}. "
-                    f"{_owner_message(partial)}"),
+                    f"{_warning(partial)}{_owner_message(partial)}"),
             )
         return ApplicationResult(
             status=RESULT_FAILED, method=mode, next_action_url=apply_url,
             message=str(exc) if isinstance(exc, BlockedSite) else (
                 f"The form model stopped before anything was sent: {reason.rstrip('.')}. "
-                + ("The tab stays open. " if started else "")
+                + _warning(partial) + ("The tab stays open. " if started else "")
                 + "Try again or complete the application at the link."
             ),
         )

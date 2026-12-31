@@ -3,17 +3,35 @@
 **Audience:** anyone who needs to know what JobPilot does when an application
 form sits behind a captcha or a bot-detection block.
 
-When the form driver reaches a captcha or a block page, JobPilot makes one
-automated attempt to solve a reCAPTCHA v2 **inside its own browser page**, and
-if that does not clear it, waits for the owner to clear it by hand in the
-JobPilot Chrome. This page owns both paths. The form driver that calls in is
-[form driver](form-driver.md); the hand-over to the owner, including the phone,
-is [phone hand-over](phone-handover.md).
+Who clears it depends on what fills the form.
+
+| What fills the form | What happens at a captcha |
+|---|---|
+| A **form model** (Automatic, Local only or Claude only), so every form of the autopilot | The owner clears it, by hand. **The solver on this page is not called** |
+| The decision model (`DECISION_MODEL_URL`) without a form model, with the phone page off | One automated attempt at a reCAPTCHA v2, then the owner |
+| The same, with a phone link for this wait | The owner clears it |
+| The older form filler, when neither model is set | One automated attempt at a reCAPTCHA v2, then the owner |
+
+The first and third rows are one condition in
+`backend/applier/harness/agent.py#_Run.owner_handoff`: with a form model or a
+phone link, the hand-over tells the owner, reads the page every few seconds and
+goes on when the challenge is gone. It waits 600 seconds, or 60 when no owner is
+expected (`backend/applier/harness/runner.py#UNATTENDED_WAIT_S`); with a phone
+link, as long as the link works. After that the form stays open for the owner. A
+Cloudflare check goes to the owner on every path, also one that needs only a
+single click. The switch `captcha_solver_enabled` is on by default, and it has no
+effect on a form that a form model fills. Whether the solver should be reached
+there is not decided.
+
+The hand-over is described on [form driver](form-driver.md), the owner's part on
+[phone hand-over](phone-handover.md). The rest of this page is about the path with
+the automated attempt.
 
 ## The entry point
 
-Every path starts at `backend/applier/captcha_handler.py#check_and_handle_captcha`.
-It first asks `backend/applier/captcha_handler.py#detect_any_block` whether the
+That path starts at `backend/applier/captcha_handler.py#check_and_handle_captcha`.
+The form driver and the older filler (`backend/applier/form_filler.py`) call it. It
+first asks `backend/applier/captcha_handler.py#detect_any_block` whether the
 page is blocked:
 
 - `backend/applier/captcha_handler.py#detect_captcha` — a captcha widget is
@@ -61,8 +79,8 @@ Before a solve the handler calls
 `backend/applier/recaptcha_inpage/decisions.py#model_reachable`, a fast,
 fail-safe pre-check: it treats any HTTP response from the model server as
 reachable, and a connection error or timeout as not. On a miss the block goes
-straight to the human wait without paying the solve budget. This is how the
-solver stays on by default yet costs nothing when the model server is down.
+straight to the human wait without paying the solve budget. So the solver can stay
+on by default and costs nothing when the model server is down.
 
 ### How it solves
 

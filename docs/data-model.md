@@ -185,6 +185,6 @@ unique keys, the daily-limit write-lock assumptions, and JSON columns that would
 
 - [README](../README.md)
 - [Configuration & environment](./configuration.md)
-- [Backend architecture](./architecture.md)
+- [Backend architecture](architecture/README.md)
 - Job pipeline: [scraping](./scraping.md) → [matching](./matching.md) → [applying](./applying.md)
 - [Gmail integration](./gmail.md)

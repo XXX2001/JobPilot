@@ -152,7 +152,7 @@ The answer must have exactly `quote`, `missing`, `reason`, `skip_because` and `d
 
 ### When a model does not answer
 
-An invalid answer or a failed call moves to the next model. A match without an answer is retried after 120 seconds, doubling up to 1 hour. If every failure was a call failure, the rest of the tick is dropped. After an hour of failures over at least 3 ticks, one alert is pushed. A posting whose detail fetch keeps failing is judged on its stored text at the third try, when that text has at least 80 characters. A shorter one stays without a verdict and is tried again.
+An invalid answer or a failed call moves to the next model. A match without an answer is retried after 120 seconds, doubling up to 1 hour. If every failure was a call failure, the rest of the tick is dropped. After an hour of failures over at least 3 ticks, one alert is pushed; in local mode it says what to do. A posting whose detail fetch keeps failing is judged on its stored text at the third try, when that text has at least 80 characters. A shorter one stays without a verdict and is tried again.
 
 ### Criteria, labels and the report
 

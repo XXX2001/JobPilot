@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from backend.applier import autopilot, prepare, site_policy
 from backend.applier.engine import ApplicantInfo, ApplicationEngine
-from backend.applier.harness import agent, runner
+from backend.applier.harness import agent, form_config, runner
 from backend.applier.recorder import sweep_stale_pending
 from backend.browser import chrome
 from backend.config import settings
@@ -49,6 +49,21 @@ def form(*parts, after="Thank you for applying!", more=""):
             + f"</form>{more}")
 
 
+def judging(model, *concerns):
+    """Let a scripted model judge its pages: one concern for each answer, the last one from then
+    on. None leaves the concern out of the answer."""
+    ahead, inner, model.judged = list(concerns), model.complete_json, []
+
+    async def complete_json(*args, **kwargs):
+        concern = ahead.pop(0) if len(ahead) > 1 else ahead[0]
+        model.judged.append(concern)
+        answer = await inner(*args, **kwargs)
+        return answer if concern is None else {**answer, "concern": concern}
+
+    model.complete_json = complete_json
+    return model
+
+
 @pytest_asyncio.fixture(loop_scope="module")
 async def auto(tab, monkeypatch):  # noqa: F811
     """The real queue, engine, strategy and form driver on a page of the test."""
@@ -65,24 +80,22 @@ async def auto(tab, monkeypatch):  # noqa: F811
     engine = ApplicationEngine(daily_limit=10)
     app = SimpleNamespace(state=SimpleNamespace(apply_engine=engine))
 
-    async def run(html, steps=FILL, *, facts=(), concern="none", **options):
+    async def run(html, steps=FILL, *, facts=(), concern="none", models=(), mode="claude",
+                  **options):
+        """*concern*: what the model says of each page, one word or a list (see `judging`)."""
         await tab.page.context.route(URL, lambda route: route.fulfill(
             content_type="text/html; charset=utf-8", body=html))
         state.model = ScriptedModel(steps)
         state.model.generate_text = AsyncMock(return_value="I like to build things.")
-        if concern != "none":
-            # The form model judges a concern on the whole page; the scripted model says it here.
-            inner = state.model.complete_json
-
-            async def with_concern(*a, _inner=inner, **k):
-                return {**await _inner(*a, **k), "concern": concern}
-
-            state.model.complete_json = with_concern
-        monkeypatch.setattr(runner, "form_models", lambda config: [state.model])
+        judging(state.model, *(concern if isinstance(concern, list) else [concern]))
+        monkeypatch.setattr(
+            form_config, "form_models", lambda config: list(models) or [state.model])
         (state.match,) = await seed(URL)
         async with AsyncSessionLocal() as db:
             db.add(UserProfile(id=1, full_name="Ada Example", email="ada@example.com"))
-            db.add(FormModelSetting(id=1, mode="claude", confirmed_at=naive_utc_now()))
+            db.add(FormModelSetting(
+                id=1, mode=mode, confirmed_at=naive_utc_now(),
+                **({} if mode == "claude" else dict(url="https://m.invalid/v1", model="local"))))
             db.add(AutopilotSetting(id=1, **({"enabled": True} | options)))
             for meaning, value in facts:
                 db.add(StoredAnswer(

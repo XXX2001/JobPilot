@@ -1,6 +1,6 @@
 # System overview
 
-**Audience:** anyone who is new to the code, or who needs to find the page that owns a subject.
+**Audience:** anyone who is new to the code, or who needs to find the page that owns a subject. What the owner wants and what is still open is on [direction](../direction.md).
 
 This page says what JobPilot is, what runs, how the modules call each other and where a job goes from discovery to a sent application. Each step links to the page that owns it.
 
@@ -86,7 +86,7 @@ The diagram shows the main calls, not every import. Each file is listed in the [
 | [prepare queue and autopilot](prepare-queue-and-autopilot.md) | queue states, pace, sending without the owner |
 | [form driver](form-driver.md) | reading and filling a form |
 | [phone hand-over](phone-handover.md) | the owner's turn in a waiting tab, from a phone |
-| [captcha and bot-block](captcha.md) | an in-page reCAPTCHA solve, then the human wait |
+| [captcha and bot-block](captcha.md) | who clears a captcha on which path |
 | [accounts and mailbox](accounts-and-mailbox.md) | site accounts, sign-in, mail codes |
 | [Gmail](gmail.md) | Gmail connection and reply classification |
 | [security](security.md) | access boundary, secrets, what leaves the computer |

@@ -18,7 +18,7 @@ CI must be green. Before a push, run `tools/check.sh`. [CONTRIBUTING.md](../CONT
 
 ## Related
 
-- [Architecture](architecture.md)
+- [Architecture](architecture/README.md)
 - [Security](architecture/security.md)
 - [Configuration](configuration.md)
 - [Development / Contributing](../CONTRIBUTING.md)

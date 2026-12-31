@@ -153,7 +153,7 @@ LLM_MODEL=Qwen3.6-27B-MTP                  # must match the served model id
 
 - **Auto-generation**: if empty after load, `backend/config.py:202-218` generates a new Fernet key (`Fernet.generate_key()`) and **writes it back into `.env`** at the project root (replacing an existing `CREDENTIAL_KEY=` line, or appending one, or creating the file). This runs once on first launch — no installer needed.
 - **Docker caveat**: inside a container the generated key **cannot be persisted** — `.env` is typically not writable / not mounted back, so a fresh key is minted on every restart and all previously encrypted data becomes undecryptable. The lifespan warns about exactly this (`backend/main.py:114-119`). **Set `CREDENTIAL_KEY` explicitly in `.env`** (the setup script does this) before running in Docker so stored credentials survive restarts.
-- **No recovery**: losing the key means re-entering every site credential and re-running the Gmail OAuth flow. Back the generated value up to a password manager before editing `.env` again (`.env.example:13-21`). See the rotation/restore procedure in [architecture.md](architecture.md).
+- **No recovery**: losing the key means re-entering every site credential and re-running the Gmail OAuth flow. Back the generated value up to a password manager before editing `.env` again (`.env.example:13-21`). See [the encryption key](architecture/security.md#the-encryption-key).
 
 ---
 
@@ -337,7 +337,7 @@ On a generation configuration error the lifespan raises `RuntimeError` pointing 
 
 ## Related
 
-- [Architecture](architecture.md) — system overview, credentials & encryption, key rotation/restore, deployment
+- [System overview](architecture/README.md), [security](architecture/security.md), [deployment](deployment.md)
 - [Config & Database module](architecture/configuration-and-database.md) — settings, DB engine, app entry point
 - [LLM module](architecture/llm.md) — provider clients and the factory
 - [User guide](user-guide.md) — onboarding and day-to-day use

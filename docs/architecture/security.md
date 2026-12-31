@@ -47,6 +47,12 @@ Cross-origin resource sharing (CORS) is limited to `JOBPILOT_ALLOWED_ORIGINS`. T
 
 The key is `CREDENTIAL_KEY`. It comes from the environment or `.env`; if empty, it is generated and written to `.env` with mode 600 (`backend/config.py`). In the container it is read from the environment, else created in a mode 600 file in the data folder (`docker/supervisor.py#prepare_credential_key`), beside the database that it protects. A lost key makes the encrypted items unreadable. The same key signs the Gmail sign-in state value (`backend/api/gmail_auth.py#_sign_state`).
 
+### The encryption key
+
+- **Loss.** There is no recovery. Save the job-site password again in Settings and connect Gmail again. The emails of accounts on record cannot be read any more either.
+- **Change.** There is no script for it. Disconnect Gmail and remove the job-site password in Settings, set the new `CREDENTIAL_KEY`, restart, then connect and save again.
+- **Backup.** `scripts/backup_db.py` copies the database, not `.env`. Keep the key in a password manager, not beside the database backup: the two together give every secret in plain text. After a new installation, put the old key back before the first start.
+
 ### What is never sent or logged
 
 - The job-site password is not given to any model. It is typed by code into visible password inputs, and `backend/applier/harness/account_flow.py#AccountFlow.clean` replaces echoes of it, also encoded or cut, with "[redacted]" in text that goes to models and results. Password and code fields are blacked out in the screenshots.

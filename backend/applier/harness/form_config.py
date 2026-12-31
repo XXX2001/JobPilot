@@ -4,7 +4,7 @@ import ipaddress
 import logging
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal, cast
 from urllib.parse import urlsplit
 
@@ -32,6 +32,13 @@ class FormModelConfig:
 
 
 PLAIN_HTTP = "Plain HTTP outside loopback or a private encrypted network needs confirmation"
+
+
+#: What the owner can do when only the local model may be used ("local") and it is not there.
+LOCAL_ONLY_HINT = (
+    "Start your model server, or choose Automatic under Settings, Form model: then Claude takes "
+    "over whenever your server does not answer."
+)
 
 
 async def load_form_config() -> FormModelConfig:
@@ -115,3 +122,18 @@ def form_models(config: FormModelConfig) -> list:
     if config.mode in {"auto", "claude"}:
         models.append(ClaudeCLIClient("sonnet"))
     return models
+
+
+def usable_models(config: FormModelConfig) -> tuple[list, str]:
+    """`form_models` for a job that must go on, and why the server is left out, or "".
+
+    In "auto" a server that may not receive a form is one more that cannot help: Claude does it.
+    """
+    if config.mode == "off":
+        return [], ""
+    try:
+        return form_models(config), ""
+    except ValueError as exc:  # its messages never repeat the address
+        if config.mode != "auto":
+            raise
+        return form_models(replace(config, mode="claude")), str(exc)

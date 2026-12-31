@@ -8,4 +8,5 @@ references are not checked and may be broken.
 
 | Folder | Holds |
 |---|---|
+| [architecture-2026-06.md](architecture-2026-06.md) | the overview of the first design: two-tier scraping, two-tier form filling, morning batch |
 | [modules-2026-11/](modules-2026-11/) | the earlier one-page-per-module reference |

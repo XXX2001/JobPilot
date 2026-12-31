@@ -435,9 +435,41 @@ async def test_queue_keeps_its_requests_while_the_local_model_is_off(queue, monk
     async with AsyncSessionLocal() as db:
         pause = await prepare.pause_now(db)
     assert pause.reason == "form_model" and "address" not in pause.message
+    assert "does not answer" in pause.message and form_config.LOCAL_ONLY_HINT in pause.message
+    model.served_models = AsyncMock(return_value=["another"])
+    await queue.tick()
+    async with AsyncSessionLocal() as db:
+        pause = await prepare.pause_now(db)
+    assert "does not offer" in pause.message and form_config.LOCAL_ONLY_HINT in pause.message
     model.served_models = AsyncMock(return_value=["m"])
     await queue.tick()
     assert len(queue.filled) == 1
+
+
+async def test_an_address_that_may_not_get_a_form_is_not_called_a_server_that_is_off(
+        queue, monkeypatch):
+    from backend.applier.harness import form_config
+
+    monkeypatch.setattr(form_config, "load_form_config", AsyncMock(
+        return_value=form_config.FormModelConfig("local", "http://m.invalid/v1", "m", False)))
+    await enqueue(await seed(link(1)))
+    await queue.tick()
+    async with AsyncSessionLocal() as db:
+        pause = await prepare.pause_now(db)
+    assert form_config.PLAIN_HTTP in pause.message and "m.invalid" not in pause.message
+    assert "Correct it" in pause.message and not queue.filled
+
+
+async def test_queue_goes_on_in_auto_while_the_local_model_is_off(queue, monkeypatch):
+    from backend.applier.harness import form_config
+
+    monkeypatch.setattr(form_config, "load_form_config", AsyncMock(
+        return_value=form_config.FormModelConfig("auto", "https://m.invalid/v1", "m", False)))
+    models = MagicMock(side_effect=AssertionError("the queue does not ask the server"))
+    monkeypatch.setattr(form_config, "form_models", models)
+    await enqueue(await seed(link(1)))
+    await queue.tick()
+    assert len(queue.filled) == 1 and prepare._stopped is None
 
 
 async def test_link_pasted_while_chrome_starts_is_used(queue, monkeypatch):

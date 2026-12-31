@@ -11,7 +11,7 @@ import re
 import shutil
 import time
 import unicodedata
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import Literal
@@ -21,7 +21,11 @@ import httpx
 from sqlalchemy import and_, func, or_, select
 
 from backend.llm import usage
-from backend.applier.harness.form_config import form_models, load_form_config
+from backend.applier.harness.form_config import (
+    LOCAL_ONLY_HINT,
+    load_form_config,
+    usable_models,
+)
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.latex.artifacts import resolve_base_source
@@ -190,10 +194,11 @@ async def _models() -> list:
     """Respect local-only selection and never send a writing key to a form server."""
     config = await load_form_config()
     try:
-        offered = form_models(config)
+        offered, refused = usable_models(config)
     except ValueError as exc:  # its messages never repeat the address
-        logger.warning("Shortlist: local form model not used: %s", exc)
-        offered = form_models(replace(config, mode="claude")) if config.mode == "auto" else []
+        offered, refused = [], str(exc)
+    if refused:
+        logger.warning("Shortlist: local form model not used: %s", refused)
     models = []
     for client in offered:
         if isinstance(client, ClaudeCLIClient):
@@ -297,9 +302,11 @@ async def _failed_tick() -> None:
     _failed_ticks += 1
     if now - _outage_since >= 3600 and _failed_ticks >= 3 and not _outage_alerted:
         try:
+            local_only = (await load_form_config()).mode == "local"
             # Without a connection there is no model and no alert either: send it later.
             _outage_alerted = await notify_text(
-                "JobPilot", "New matches are waiting: no model has answered for an hour.", wait=True
+                "JobPilot", "New matches are waiting: no model has answered for an hour."
+                + (f" {LOCAL_ONLY_HINT}" if local_only else ""), wait=True
             ) is not False
         except Exception:
             logger.warning("Shortlist: outage alert failed")

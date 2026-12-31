@@ -89,12 +89,21 @@ CONFIRMATION = {
         "pages, and it never declares a fact about you, such as that your answers are all true.",
     ],
     "verify_forms": [
-        "Before it sends, JobPilot checks with the form model that each form is a genuine "
+        "At each step, JobPilot asks the form model whether the form is a genuine "
         "application for that job. It holds the form for you, instead of sending it, when the "
         "form asks you to pay or buy, sells or shares your data beyond the application, looks "
         "like a scam, is not an application for this job, or cannot be judged.",
-        "This only ever holds more forms for you. It never makes JobPilot send a form it would "
-        "otherwise have held.",
+        "One finding at any step of the form is enough, whatever the model says of the steps "
+        "after it. The model sees the part of the page that is on the screen at that step; what "
+        "never came on the screen is read by JobPilot's fixed rules only. A page that is still "
+        "loading is judged when it is there. A form the model gave no judgement of is held as "
+        "well.",
+        "In one case this check lets JobPilot send a form it would otherwise have held: a "
+        "required box accepts a privacy notice or terms, and other words stand beside it that "
+        "JobPilot's fixed rules do not know. When you also let JobPilot accept or declare such "
+        "notices, and the model has found nothing wrong with the form so far, JobPilot ticks the "
+        "box. It still leaves the box to you when its fixed rules find words about money, offers, "
+        "a talent pool, a declaration of fact or an obligation there.",
     ],
 }
 OPTIONS = ("accept_terms", "auto_pick", "send_written", "site_profile", "declare_notices",
@@ -192,12 +201,14 @@ def site_gap(request_id: int) -> float:
 
 
 async def before_click(
-    request_id: int | None, *, accepted: list[str], written: bool, site_profile: bool = False
+    request_id: int | None, *, accepted: list[str], written: bool, site_profile: bool = False,
+    verified: bool = False,
 ) -> str:
     """Why this form may not be sent now, or "".
 
     Read from the database at the last moment: the owner may have paused, switched an option off
     or answered for this application while the form was being filled.
+    *verified*: the form model's judgement of this form was asked for and has passed.
     """
     async with database.AsyncSessionLocal() as db:
         row = await db.get(PrepareRequest, request_id or 0)
@@ -221,6 +232,8 @@ async def before_click(
             return "you no longer let JobPilot send texts it wrote"
         if site_profile and not state.site_profile:
             return "you do not let JobPilot send your profile on this site"
+        if state.verify_forms and not verified:
+            return "you switched the form check on after this form was started"
         application = await db.get(Application, row.application_id, populate_existing=True)
         if application is None or application.status != STATUS_PENDING:
             return "this application has changed"

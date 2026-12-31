@@ -207,7 +207,7 @@ No held-out set built from the owner's real CV exists yet; these numbers come fr
 
 ## Related
 
-- [Architecture overview](architecture.md)
+- [Architecture overview](architecture/README.md)
 - [API reference](api-reference.md)
 - [File map](file-map.md)
 - [User guide](user-guide.md)

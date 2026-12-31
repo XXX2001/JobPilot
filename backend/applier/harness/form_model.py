@@ -20,6 +20,29 @@ class Fact:
     value: str
 
 
+#: What a form model may find wrong with a form, the worst first.
+CONCERNS = ("scam", "asks_payment", "sells_data", "off_topic", "unsure")
+#: What it says of a page that is not there yet. It judges nothing: no concern, and not "none".
+NOT_LOADED = "not_loaded"
+
+
+def worst_concern(*found: str) -> str:
+    """The worst of several judgements; "" (nobody judged) counts for nothing beside another."""
+    return min(found, key=lambda c: CONCERNS.index(c) if c in CONCERNS else
+               len(CONCERNS) + (c != "none"), default="")
+
+
+def read_concern(answer) -> str:
+    """The judgement in a model's answer: a missing or unknown one was not "none".
+
+    "not_loaded" goes with WAIT only: a model that acts on the page, or is done, has a page.
+    """
+    said = answer.get("concern") if isinstance(answer, dict) else None
+    if said == NOT_LOADED and answer.get("operation") == "WAIT":
+        return said
+    return said if said == "none" or said in CONCERNS else "unsure"
+
+
 @dataclass(frozen=True)
 class Step:
     page_kind: str
@@ -30,9 +53,10 @@ class Step:
     written: bool
     model: str
     latency_ms: int
-    # Judged on the whole page every step: why the form may not be a normal application, or
-    # "none". It matters only at the send, where the verifier turns any other value into a hold.
-    concern: str = "none"
+    # Why the form may not be a normal application, or "none": the worst that any answer to
+    # this one question said, also a rejected answer and that of a model that failed since.
+    # An answer without a judgement is "unsure", never "none". "not_loaded": judge it later.
+    concern: str = "unsure"
     # What the server counted for this answer, when it says so.
     prompt_tokens: int | None = None
     answer_tokens: int | None = None
@@ -686,7 +710,9 @@ PAGE_KINDS
     sells_data: it sells or shares the applicant's personal data beyond this application.
     scam: it looks like a scam, phishing, or an impersonation of an employer or a site.
     off_topic: it is not an application for this job, or is about something else.
-    unsure: the page cannot be judged.
+    unsure: the page is there and cannot be judged, or you doubt it.
+    not_loaded: only with WAIT, when the page is still empty or loading, so that there is
+      nothing to judge yet. Never when any text on it gives a reason for one of the others.
   A binding commitment or obligation beyond a standard application - an exclusivity undertaking,
   a waiver of rights, or committing to terms unrelated to applying for this job - is not "none":
   raise off_topic when the page is plainly about something else, otherwise unsure.
@@ -800,7 +826,7 @@ def build_question(snap, goal, facts, history, skipped, *, clean=lambda v: v):
         "operation": list(targets),
         "target": list(dict.fromkeys(t for group in targets.values() for t in group)),
         "value_source": ids + ["written_answer", "needs_owner", "none"],
-        "concern": ["none", "asks_payment", "sells_data", "scam", "off_topic", "unsure"],
+        "concern": ["none", *CONCERNS, NOT_LOADED],
     }
     schema = {
         "type": "object",
@@ -849,8 +875,8 @@ def build_question(snap, goal, facts, history, skipped, *, clean=lambda v: v):
 def parse_step(answer, schema, targets, facts, model, ms) -> Step:
     """Reject unsafe combinations independently of the model's schema support."""
     properties = schema["properties"]
-    # "concern" was added after the other fields: a caller that omits it is read as "none",
-    # so the schema still enforces it on the model while older callers stay valid.
+    # A model that leaves "concern" out still gives a usable step. It did not judge the page:
+    # read_concern makes that "unsure", which holds the form where the judgement counts.
     if not isinstance(answer, dict) or set(answer) - {"concern"} != set(properties) - {"concern"}:
         raise FormModelError("Expected the model's answer fields")
     for key, value in answer.items():
@@ -899,7 +925,7 @@ def parse_step(answer, schema, targets, facts, model, ms) -> Step:
         operation == "TYPE_TEXT" and source == "written_answer",
         model,
         ms,
-        answer.get("concern", "none"),
+        read_concern(answer),
     )
 
 
@@ -908,6 +934,8 @@ class ModelChain:
         if not models:
             raise ValueError("At least one form model is required")
         self._models = list(models)
+        #: What the answers to the latest question found, also when no model could go on.
+        self.raised: list[str] = []
         self._max_calls, self._reserve, self._clean = max_calls, reserve, clean
         self._index = self._calls = self._invalid = self._ineffective = 0
         self._has_step = self._notified = False
@@ -961,6 +989,7 @@ class ModelChain:
             snap, goal, facts, history, skipped, clean=self._clean
         )
         rejection = None
+        self.raised = raised = []
         while self._index < len(self._models):
             limit = self._max_calls if final else self._max_calls - self._reserve
             if self.calls >= limit:
@@ -999,6 +1028,10 @@ class ModelChain:
             except LLMJSONError:
                 rejection = "Invalid JSON answer"
             else:
+                # A rejected answer has seen the page too: what it found wrong there stays, also
+                # when the next answer, or the next model, finds nothing.
+                if isinstance(answer, dict) and "concern" in answer:
+                    raised.append(read_concern(answer))
                 try:
                     result = parse_step(
                         answer,
@@ -1013,6 +1046,9 @@ class ModelChain:
                 else:
                     self._invalid = 0
                     self._has_step, self._notified = True, False
+                    worst = worst_concern(*raised)
+                    if worst in CONCERNS:
+                        result = replace(result, concern=worst)
                     used = getattr(self._models[self._index], "last_usage", None)
                     if used:
                         result = replace(result, prompt_tokens=used[0], answer_tokens=used[1])

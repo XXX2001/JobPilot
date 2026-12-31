@@ -160,7 +160,7 @@ All mutable state lives under `./data`, mounted as a volume in compose: `./data:
 ## Related
 
 - [Documentation index](index.md)
-- [Architecture](architecture.md) — system overview, request lifecycles, DB schema, and the credentials & encryption reference
+- [System overview](architecture/README.md) and [security](architecture/security.md), with the encryption key
 - [Config & Database module](architecture/configuration-and-database.md) — all environment variables, the DB engine, and the FastAPI app entry point
 - [User guide](user-guide.md) — end-to-end feature walkthrough, including in-app onboarding
 - [Custom CV templates](custom-templates.md) — bring your own LaTeX CV template

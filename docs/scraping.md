@@ -253,7 +253,7 @@ Single source of truth for site metadata:
 
 ## Related
 
-- [Architecture](architecture.md) — overall system design.
+- [Architecture](architecture/README.md) — overall system design.
 - [API reference](api-reference.md) — including `GET /api/queue/source-health`.
 - [File map](file-map.md) — backend module layout.
 - [User guide](user-guide.md) — running scans and managing sources.

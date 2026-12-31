@@ -113,7 +113,7 @@ async def _writing_pipeline(base_pipeline: Any):
     Claude. Without one, the app's own writing model does, as for every other document.
     Every edit is checked strictly here, because nobody reads this CV before it is attached.
     """
-    from backend.applier.harness.form_config import form_models, load_form_config
+    from backend.applier.harness.form_config import load_form_config, usable_models
     from backend.latex.applicator import CVApplicator
     from backend.latex.pipeline import CVPipeline
     from backend.llm.chain import WritingChain
@@ -121,7 +121,7 @@ async def _writing_pipeline(base_pipeline: Any):
     from backend.llm.job_analyzer import JobAnalyzer
 
     config = await load_form_config()
-    models = form_models(config) if config.mode != "off" else []
+    models, _ = usable_models(config)
     client = (
         WritingChain(models, timeout=MODEL_SECONDS)
         if models

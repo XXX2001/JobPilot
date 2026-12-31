@@ -1004,8 +1004,9 @@ async def _add_described_matches(n: int, triage: str | None, digest: str) -> Non
     from tests.factories import make_job, make_job_match
 
     async with AsyncSessionLocal() as db:
-        for _ in range(n):
-            job = make_job(unique=True, description="A long enough description. " * 4)
+        for number in range(n):  # Each its own posting: one posting counts once.
+            job = make_job(unique=True, title=f"{triage} {n} {number}",
+                           description="A long enough description. " * 4)
             db.add(job)
             await db.flush()
             db.add(make_job_match(job_id=job.id, status="new", triage=triage,

@@ -95,7 +95,7 @@ A board's own search has already filtered by keyword and place, and the keyword 
 | worth opening | status `new`, triage `title_only`, `triage_model` `title:` and a hash of the whole search text | its posting is read before the others |
 | not | status `skipped`, triage `skip`, the reason "The title does not fit your search." | it leaves the queue; judged again when the criteria, the places, the keywords or the CV change |
 
-The gate does not touch a match that the owner or a poll changed meanwhile, nor one that the owner skipped. An approved match keeps its `criteria_hash`, which can hold the mark for an alert. A short posting that the shortlist reads later keeps the gate's mark (`backend/monitor/shortlist.py#_save_detail`).
+The gate does not touch a match that the owner or a poll changed meanwhile, nor one that the owner skipped, marked "want" or queued. A new match of a board search carries the bare mark `title:`, so its title is judged also when another source stored the job first. An approved match keeps its `criteria_hash`, which can hold the mark for an alert. A short posting that the shortlist reads later keeps the gate's mark (`backend/monitor/shortlist.py#_save_detail`).
 
 The form models are those of the [shortlist](#which-model). Without a model nothing is lost: the matches stay as they are and the old path goes on. When every model fails, the gate waits 15 minutes (`backend/monitor/title_gate.py#RETRY_AFTER_S`). What the decision model already rejected stays rejected.
 

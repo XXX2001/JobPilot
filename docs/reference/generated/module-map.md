@@ -54,7 +54,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/answers.py` | 478 | Keep reusable facts separate from decisions that belong to the owner. |
 | `backend/applier/assisted_apply.py` | 374 | Assisted apply with the form driver, or the older tiers when it is off. |
 | `backend/applier/auto_apply.py` | 730 | Auto apply with the form driver, or the older two-tier flow when it is off. |
-| `backend/applier/autopilot.py` | 441 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
+| `backend/applier/autopilot.py` | 437 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
 | `backend/applier/captcha_handler.py` | 353 | CAPTCHA and Cloudflare block detection + manual-pause handler. |
 | `backend/applier/daily_limit.py` | 216 | Daily application limit enforcement. |
 | `backend/applier/engine.py` | 752 | Application engine — routes apply requests to the right strategy. |
@@ -64,7 +64,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/handover.py` | 458 | The owner acts in one waiting tab from a phone: a link, the tab's picture, the owner's input. |
 | `backend/applier/manual_apply.py` | 87 | Manual apply strategy — just open the URL in the user's browser. |
 | `backend/applier/persona.py` | 482 | Answer the usual form questions from the stored persona, however a form words them. |
-| `backend/applier/prepare.py` | 1127 | The prepare queue: which form may be filled next, and what becomes of each filled tab. |
+| `backend/applier/prepare.py` | 1134 | The prepare queue: which form may be filled next, and what becomes of each filled tab. |
 | `backend/applier/recorder.py` | 302 | ApplicationRecorder — extracted from engine._record_application. |
 | `backend/applier/site_policy.py` | 212 | Which sites may be opened and receive the owner's application details. |
 | `backend/applier/state.py` | 252 | Apply-flow finite state machine. |
@@ -82,14 +82,14 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/decide.py` | 305 | System One requests and validated, code-owned browser decisions. |
 | `backend/applier/harness/execute.py` | 509 | Execute only observed DOM targets through async Playwright. |
 | `backend/applier/harness/form_config.py` | 139 | Load the owner's confirmed form model selection for each use. |
-| `backend/applier/harness/form_model.py` | 1071 | Keep form choices within observed controls and owner-supplied facts. |
+| `backend/applier/harness/form_model.py` | 1078 | Keep form choices within observed controls and owner-supplied facts. |
 | `backend/applier/harness/mailbox.py` | 685 | Read verification mail through the existing Chrome session, without clicking mail. |
 | `backend/applier/harness/marks.py` | 110 | Add shared control numbers without hiding the controls themselves. |
 | `backend/applier/harness/pace.py` | 121 | A person's pace for typing, the mouse, scrolling and reading. |
 | `backend/applier/harness/phone.py` | 402 | A phone number beside a dialling code that the page shows. |
 | `backend/applier/harness/picks.py` | 259 | Choose an entry in a list that is opened by a search box of the page. |
 | `backend/applier/harness/questions.py` | 45 | Instructions for the dynamic operation/element policy and the text helper. |
-| `backend/applier/harness/runner.py` | 1685 | Run the browser harness before the existing application tiers, with owner review. |
+| `backend/applier/harness/runner.py` | 1708 | Run the browser harness before the existing application tiers, with owner review. |
 | `backend/applier/harness/send_guard.py` | 567 | Visible step evidence and progress during an owner's advance click. |
 | `backend/applier/harness/site_entry.py` | 123 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
 | `backend/applier/harness/snapshot.py` | 351 | Frame-aware DOM snapshots and semantic freshness checks. |
@@ -192,7 +192,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/matching/job_skills.py` | 209 | Skills a posting asks for, each with a criticality weight. |
 | `backend/matching/matcher.py` | 136 | Scores a job and says why. |
 | `backend/matching/prescore.py` | 154 | Rank a posting on its title alone, before its description is known. |
-| `backend/matching/scorer.py` | 354 | Score a posting against the CV's skills: hard filters, coverage, title factor. |
+| `backend/matching/scorer.py` | 359 | Score a posting against the CV's skills: hard filters, coverage, title factor. |
 
 ## backend/models
 
@@ -221,7 +221,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/monitor/poller.py` | 358 | Monitor poller: one scheduler tick polls the sources that are due. |
 | `backend/monitor/shortlist.py` | 539 | Judge full postings outside discovery, then alert only on fresh apply decisions. |
 | `backend/monitor/store.py` | 340 | Monitor store: one row per job, one match per job (spec D2, D3). |
-| `backend/monitor/title_gate.py` | 259 | Judge the titles of the jobs a board's own search found, in batches. |
+| `backend/monitor/title_gate.py` | 266 | Judge the titles of the jobs a board's own search found, in batches. |
 
 ## backend/scheduler
 
@@ -244,7 +244,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/scraping/html_text.py` | 25 | Convert visible job-description HTML to Markdown. |
 | `backend/scraping/json_utils.py` | 206 | Shared JSON extraction and job-parsing utilities for all scraper tiers. |
 | `backend/scraping/orchestrator.py` | 335 | Scraping orchestrator — the sources one batch run searches at once. |
-| `backend/scraping/plan.py` | 1008 | The paced search of the job boards. |
+| `backend/scraping/plan.py` | 1017 | The paced search of the job boards. |
 | `backend/scraping/scrapling_fetcher.py` | 432 | Signed-out page reader for the job boards: one plain HTTP request, then code or a model. |
 | `backend/scraping/session_manager.py` | 252 | Browser session manager — persists login state across scraping runs. |
 | `backend/scraping/site_prompts.py` | 690 | Site-specific prompt templates for the adaptive browser-use scraper. |

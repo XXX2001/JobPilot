@@ -95,7 +95,7 @@ Queueing is refused (`backend/applier/prepare.py#_enqueue`) for no usable link, 
 | `tabs` | at most `WAITING_TABS_MAX` waiting tabs; with autopilot on, the larger of that and `AUTOPILOT_TABS_MAX` | `backend/applier/prepare.py#tabs_max` |
 | `daily_limit` | the [daily count](#daily-limit-and-attempts) has reached the daily limit | `backend/applier/prepare.py#_used_today` |
 | `attempts` | `ATTEMPTS_PER_DAY_MAX` forms started today: autopilot's picks wait, the owner's own still start | `backend/applier/prepare.py#_attempts_today` |
-| `form_model` | the newest finished form ended because no form model could go on: autopilot's picks wait 30 minutes, the owner's own still start | `backend/applier/prepare.py#plan_next`, `backend/applier/prepare.py#MODEL_PAUSE` |
+| `form_model` | the newest finished form ended because no form model answered (no quota, no server, no time): autopilot's picks wait 30 minutes, the owner's own still start | `backend/applier/prepare.py#plan_next`, `backend/applier/prepare.py#MODEL_PAUSE` |
 | `signed_out` | jobs of a signed-out site wait | `backend/applier/prepare.py#plan_next` |
 | `pace` | gap since the last form | `backend/applier/prepare.py#next_start` |
 | `site_blocked` | the site asked for a CAPTCHA or refused the page | `backend/applier/prepare.py#next_start` |
@@ -160,17 +160,18 @@ The buttons are `frontend/src/lib/components/SentButtons.svelte#confirm-submitte
 
 A job that was tried can be picked once more (`backend/applier/autopilot.py#_retryable`). All of these must hold:
 
-- the job has exactly one prepare request;
-- that request is `failed`, ended at least an hour ago (`backend/applier/autopilot.py#RETRY_AFTER`), holds no tab (`target_id` is empty) and was not parked;
+- the newest prepare request of the job is `failed`, ended at least an hour ago (`backend/applier/autopilot.py#RETRY_AFTER`), holds no tab (`target_id` is empty) and was not parked;
+- at most one request of the job counts as a try. One for which no form model answered does not count, up to 5 requests in all (`backend/applier/autopilot.py#MODEL_TRIES`);
 - every application of the job, if there is one, is `cancelled` or `failed`, and its newest event is `attempt_failed` or `failed`.
 
 So these are never retried:
 
-- a form whose tab is still open. The form driver records the tab when it opens it (`backend/applier/harness/runner.py#_note_tab`) and clears it when a failed form ended with its tab closed (`backend/applier/harness/runner.py#_save_request`). While autopilot is on, an empty form that failed is closed; one that holds an entry stays open and waits for the owner;
+- a form that anybody touched. The owner can fill and send it in the tab while a model is being asked. So JobPilot closes the tab, which clears `target_id`, only when the page is exactly as the model last saw it, no form was submitted since, and nothing was typed, clicked or filled in by the site (`backend/applier/harness/runner.py#_untouched`). In every other case the tab is left as it is, and the request keeps its `target_id`;
 - a form whose send button autopilot pressed (event `backend/applier/autopilot.py#PRESSED`), whatever was recorded after it;
 - a closed request, for example one that the owner removed or that ended `cancelled`;
 - a parked request, and anything with an application that is unresolved or possibly sent;
-- a second failure: the job then has two requests.
+- a second failure that counts;
+- a job whose failed request the owner closed: its queued retry is deleted too (`backend/applier/prepare.py#close`).
 
 The retry is an autopilot pick. The job must still be in "Apply first" and pass the hard filters. When it is withdrawn before it starts, the failed request is still there and the job can be picked again.
 

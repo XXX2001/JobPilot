@@ -663,6 +663,9 @@ PAGE_KINDS
     scam: it looks like a scam, phishing, or an impersonation of an employer or a site.
     off_topic: it is not an application for this job, or is about something else.
     unsure: the page cannot be judged.
+  A binding commitment or obligation beyond a standard application - an exclusivity undertaking,
+  a waiver of rights, or committing to terms unrelated to applying for this job - is not "none":
+  raise off_topic when the page is plainly about something else, otherwise unsure.
 
 Operations and the value_source each one needs:
 - TYPE_TEXT: type into a field. value_source = the id of the fact whose value belongs there;

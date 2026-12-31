@@ -504,7 +504,7 @@ _JOINS = frozenset({"ou", "or", "oder"})
 
 
 async def hides_more(
-    frame, action: dict, company: str, *, declare: bool = False
+    frame, action: dict, company: str, *, declare: bool = False, verified: bool = False
 ) -> bool:
     """Whether the page shows more at this box than the name it gives to a reader."""
     yes = _only_yes(action)
@@ -558,7 +558,7 @@ async def hides_more(
     if (not _question(action) and bool(_AFFIRMS.fullmatch(_normal(label)))
             and only_affirm and not re.search(r"\w", after) and around and _clear(around)):
         return False
-    return bool(
+    held = bool(
         any(more(text) for text in beside["labels"])
         or OPT_IN_WORDS.search(after)
         or (_MORE_ASKED.search(after)
@@ -574,6 +574,55 @@ async def hides_more(
                 for text in following["own"]))
         )
     )
+    # The model (the verifier) may authorize ticking a box the deterministic gate would hold,
+    # but only when the block around it, stripped of the declaration and the affirmation, carries
+    # nothing of money, opt-in, a data pool, a declaration of fact or an obligation. That floor
+    # (`_residual_is_clean`) is deterministic and the model can never override it. `verified`
+    # only ever turns a hold into a send, never the other way, and does nothing by default (the
+    # deterministic pass passes verified=False, so behaviour there is unchanged).
+    if held and verified and _residual_is_clean(
+            beside, after, around, label, company, names, declare):
+        return False
+    return held
+
+
+def _residual_is_clean(beside, after, around, label, company, names, declare):
+    """Whether the block at a box is clean once the declaration and the affirmation are removed.
+
+    The deterministic FLOOR under `hides_more`'s `verified` branch: the model may authorize a
+    tick, but never past this. It strips, LINE BY LINE (never a multi-line blob, so a line beside
+    the declaration cannot hide behind it), only the blank lines, the affirmation ("J'accepte")
+    and the clean notice/declaration the owner allowed; every other line stays. A fee, a
+    newsletter, a talent pool or "my answers are true" is not the declaration, so it survives and
+    the module's own detectors (`_VOCABULARY`, `OPT_IN_WORDS`, and the money floor `_AMOUNT`/`_PART_OF`) catch it. These are
+    the categories that must never slip through, whatever the model judges.
+    """
+    def clear(text):
+        return notice_only(text, company, names) or (
+            declare and declares_notice(text, company, names))
+
+    kept: list[str] = []
+    for text in (*beside["labels"], after, around):
+        for line in (text or "").splitlines():
+            plain = _normal(line)
+            # A clean line is blank, the affirmation, the notice/declaration alone, or (as in
+            # `more`) a title whose acceptance is the label. None of these can clear a line that
+            # carries money/opt-in/fact/obligation words: `notice_only` whitelists every word and
+            # `declares_notice` needs a declaration of a notice, so such a line always survives.
+            if (not plain.strip() or bool(_AFFIRMS.fullmatch(plain.strip(" .!*")))
+                    or clear(line) or clear(f"{_named(line, names)} {label}")):
+                continue
+            kept.append(plain)
+    residual = "\n".join(kept)
+    # The verifier floor is deliberately STRICTER than the module's send-gate money floor: it
+    # holds on ANY currency amount (_AMOUNT: a symbol or ISO code with digits, which no spelled-
+    # out money word covers, so _VOCABULARY misses it) or share of pay (_PART_OF), with NO
+    # _SALARY carve-out. A salary figure in a consent box's own block is rare, and holding it
+    # for the owner is the safe side; dropping the carve-out also closes a fee that hides behind
+    # a salary token (a fee "taken from your salary", or a fee line sharing the block with a
+    # salary line), which a per-sentence _SALARY exception would still leak.
+    return not (_VOCABULARY.search(residual) or OPT_IN_WORDS.search(residual)
+                or _PART_OF.search(residual) or _AMOUNT.search(residual))
 
 
 # "I/you declare (having) read and accepted <notice>": the only thing declared is the reading

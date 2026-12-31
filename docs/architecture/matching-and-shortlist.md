@@ -52,7 +52,7 @@ For the location filter, an entry that is only a country rejects only a job prov
 
 A match stores `score_basis`, a hash of the scorer version, CV or skill file, keywords and vocabulary. `backend/monitor/poller.py#rescore_stale` rescores stale `new` matches at startup and after a settings, CV or skill save. It also matches unmatched jobs stored in the last 30 days: after every save, and at startup when a stored score was stale.
 
-`backend/monitor/store.py#match_new` creates a match for a job that passes the hard filters and reaches the minimum score. For a job of a `browser` source (a board's own search) the minimum score does not apply: every job that passes the filters gets a match.
+`backend/monitor/store.py#match_new` creates a match for a job that passes the hard filters and reaches the minimum score. For a job of a `browser` source (a board's own search) the minimum score does not apply: every job that passes the filters gets a match, also one that another source stored first without a match (`backend/scraping/plan.py#store_cards`).
 
 ### The title rank
 
@@ -92,8 +92,8 @@ A board's own search has already filtered by keyword and place, and the keyword 
 
 | Answer | Match | Then |
 |---|---|---|
-| worth opening | status `new`, triage `title_only`, `triage_model` `title:` and the criteria hash | its posting is read before the others |
-| not | status `skipped`, triage `skip`, the reason "The title does not fit your search." | it leaves the queue; judged again only when the criteria change |
+| worth opening | status `new`, triage `title_only`, `triage_model` `title:` and a hash of the whole search text | its posting is read before the others |
+| not | status `skipped`, triage `skip`, the reason "The title does not fit your search." | it leaves the queue; judged again when the criteria, the places, the keywords or the CV change |
 
 The gate does not touch a match that the owner or a poll changed meanwhile, nor one that the owner skipped. An approved match keeps its `criteria_hash`, which can hold the mark for an alert. A short posting that the shortlist reads later keeps the gate's mark (`backend/monitor/shortlist.py#_save_detail`).
 
@@ -225,7 +225,6 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 - Section headers, negation and remote markers are phrase lists in English and French.
 - The Today page lists titles that the gate rejected under its skipped jobs: it shows every match since the last visit, whatever its status (`backend/api/today.py#get_today`).
 - The average score of the analytics counts every match, also those with score 0 that the title gate made (`backend/api/analytics.py`).
-- A change of the CV alone does not judge rejected titles again.
 - At startup, unmatched jobs are scored only when a stored score was stale. When no `new` match was stale, for example because all were handled, jobs without a match stay so until the next CV or settings save (`backend/monitor/poller.py#rescore_stale`). Jobs stored more than 30 days ago are not scored again.
 - US states and Canadian provinces are the only subdivisions the location filter knows.
 - The salary floor of the search settings does not enter the score.

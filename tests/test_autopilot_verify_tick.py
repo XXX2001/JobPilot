@@ -90,3 +90,26 @@ async def test_accept_verified_terms_declines_when_the_model_flagged_the_page():
 async def test_accept_verified_terms_declines_when_verify_forms_is_off():
     run = _run(verify_forms=False, concern="none")
     assert await ag._Run.accept_verified_terms(run, {"actions": []}) is False
+
+
+# ── 5. A bare amount with no money word (the critic's floor hole) is held by the money floor ───
+
+BARE_AMOUNTS = [
+    "A one-time €50 applies.",
+    "£25 due.",
+    "$30 now.",
+    "You owe 40 EUR.",
+    "This costs 10% of your first month.",
+]
+
+
+async def test_a_bare_currency_amount_beside_the_declaration_is_held_by_the_money_floor():
+    for line in BARE_AMOUNTS:
+        assert await held(block(line), verified=True) is True, line
+        assert await held(block(), verified=True, after=line) is True, line
+
+
+async def test_a_salary_figure_does_not_count_as_a_fee():
+    # The money floor keeps a legitimate salary figure out, so it never holds on its own account;
+    # the whole block stays clean and the verifier may still send.
+    assert await held(block("Salary: 40000 EUR per year."), verified=True) is False

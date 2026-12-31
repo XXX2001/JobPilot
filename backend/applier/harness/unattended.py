@@ -594,7 +594,7 @@ def _residual_is_clean(beside, after, around, label, company, names, declare):
     the declaration cannot hide behind it), only the blank lines, the affirmation ("J'accepte")
     and the clean notice/declaration the owner allowed; every other line stays. A fee, a
     newsletter, a talent pool or "my answers are true" is not the declaration, so it survives and
-    the module's own comprehensive detectors `_VOCABULARY` and `OPT_IN_WORDS` catch it. These are
+    the module's own detectors (`_VOCABULARY`, `OPT_IN_WORDS`, and the money floor `_AMOUNT`/`_PART_OF`) catch it. These are
     the categories that must never slip through, whatever the model judges.
     """
     def clear(text):
@@ -614,7 +614,13 @@ def _residual_is_clean(beside, after, around, label, company, names, declare):
                 continue
             kept.append(plain)
     residual = "\n".join(kept)
-    return not (_VOCABULARY.search(residual) or OPT_IN_WORDS.search(residual))
+    # Mirror the module's money floor exactly (see `_only_offers`): `_VOCABULARY` only
+    # catches a spelled-out money word ("fee", "euros", "frais"), so a bare amount with
+    # a symbol or ISO code and no word ("\u20ac50", "40 EUR", "\u00a325") needs `_AMOUNT`, and a
+    # share of pay needs `_PART_OF`; `_SALARY` keeps a legitimate salary figure out of it.
+    return not (_VOCABULARY.search(residual) or OPT_IN_WORDS.search(residual)
+                or _PART_OF.search(residual)
+                or (_AMOUNT.search(residual) and not _SALARY.search(residual)))
 
 
 # "I/you declare (having) read and accepted <notice>": the only thing declared is the reading

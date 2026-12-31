@@ -33,11 +33,10 @@ stateDiagram-v2
     queued --> filling: tick claims, or Apply takes over
     queued --> closed: owner closes
     queued --> [*]: autopilot withdraws its pick
-    queued --> failed: the form could not start
-    filling --> queued: refused before it started, or site signed out
+    filling --> queued: refused before it started, restart before it started, or site signed out
     filling --> ready: filled and ready
     filling --> needs_owner: something is left, or result unsure
-    filling --> failed: error, or cut off by a restart
+    filling --> failed: the form could not start, error, or cut off by a restart
     filling --> closed: confirmed or cancelled
     ready --> closed: Sent, Not sent, confirmation seen, close
     needs_owner --> closed: Sent, Not sent, confirmation seen, close
@@ -52,11 +51,11 @@ stateDiagram-v2
 | `queued` created; an active request for the same job is reused | `backend/applier/prepare.py#enqueue` |
 | claim by the tick (guarded update, so only one gets it) | `backend/applier/prepare.py#_tick` |
 | start of the form; old tabs of the posting are closed; old open questions are dropped | `backend/applier/prepare.py#begin` |
-| back to `queued` when the engine returns `cancelled` before the form started; `failed` when it could not start | `backend/applier/prepare.py#_fill` |
+| back to `queued` when the engine returns `cancelled` before the form started; `failed` when it could not start, also for a site that is switched off | `backend/applier/prepare.py#_fill` |
 | back to `queued` when the site's session is gone | `backend/applier/prepare.py#_wait_for_sign_in` |
 | `ready`, `needs_owner`, `failed` or `closed` after the form driver | `backend/applier/harness/runner.py#_save_request` |
 | end state from the engine's result | `backend/applier/prepare.py#finish` |
-| `failed` with reason `interrupted` | `backend/applier/prepare.py#mark_interrupted` |
+| after a restart: a claimed row without a start time goes back to `queued`, a started one becomes `failed` with reason `interrupted`. An application that was already reserved becomes `needs_verification` and still blocks the job | `backend/applier/prepare.py#mark_interrupted` |
 | `closed` because the application was resolved elsewhere; the answers are erased | `backend/applier/prepare.py#_settle` |
 | `closed` by the owner; a running form is only told to stop | `backend/applier/prepare.py#close` |
 | picks that are no longer wanted are deleted | `backend/applier/autopilot.py#withdraw` |
@@ -70,9 +69,9 @@ Closing a request does not change its application, unless the tab shows a confir
 One tick (`backend/applier/prepare.py#prepare_tick`, scheduled every `PREPARE_TICK_SECONDS`):
 
 1. It does nothing while the engine is busy (`backend/applier/prepare.py#_tick`).
-2. It marks rows that still say `filling` as interrupted, and closes resolved ones.
+2. It returns `filling` rows that never started to `queued`, marks the started ones as interrupted, and closes resolved ones.
 3. It withdraws picks that are not wanted (`backend/applier/autopilot.py#withdraw`).
-4. With autopilot on and inside the active hours, it may park one old tab (`backend/applier/prepare.py#_park`) and pick new jobs (`backend/applier/autopilot.py#pick`).
+4. With autopilot on and inside the active hours, it reopens a closed JobPilot Chrome (`backend/applier/prepare.py#_reopen_chrome`), may park one old tab (`backend/applier/prepare.py#_park`) and picks new jobs (`backend/applier/autopilot.py#pick`). The reopening is tried at most once in 10 minutes. It does nothing in the container setup (`JOBPILOT_CHROME_VIEW_URL`), and nothing while a Chrome that was opened by hand holds the profile.
 5. `backend/applier/prepare.py#plan_next` names the request that may start, or the reason why none does.
 6. It checks what every form needs: a form driver that is set up and the JobPilot Chrome, and in `local` mode that the server offers the model (`backend/applier/prepare.py#_obstacle`). If one is missing, the requests keep their place, and the text on the screen says what to do. In `auto` mode a server that is off stops nothing: the form starts and Claude fills it (`backend/applier/harness/form_config.py#usable_models`).
 7. It claims the row and runs the form (`backend/applier/prepare.py#_fill`). The mode is `auto` and unattended when autopilot is on and the form model mode is not `off`. Otherwise it is `assisted`. Before the form opens, `backend/applier/tailor.py#choose_cv` decides which CV goes along and writes it on the request (`cv_note`); see [Documents](documents.md#the-cv-of-a-prepared-form).
@@ -94,7 +93,8 @@ Queueing is refused (`backend/applier/prepare.py#_enqueue`) for no usable link, 
 | `autopilot` | picked jobs wait while autopilot may not pick | `backend/applier/prepare.py#plan_next` |
 | `hours` | with autopilot on, no queued form starts outside the active hours, also the owner's picks | `backend/applier/autopilot.py#opens_at` |
 | `tabs` | at most `WAITING_TABS_MAX` waiting tabs; with autopilot on, the larger of that and `AUTOPILOT_TABS_MAX` | `backend/applier/prepare.py#tabs_max` |
-| `daily_limit` | sent, possibly sent and waiting filled forms of the UTC day, manual ones excluded | `backend/applier/prepare.py#_used_today` |
+| `daily_limit` | the [daily count](#daily-limit-and-attempts) has reached the daily limit | `backend/applier/prepare.py#_used_today` |
+| `attempts` | `ATTEMPTS_PER_DAY_MAX` forms started today: autopilot's picks wait, the owner's own still start | `backend/applier/prepare.py#_attempts_today` |
 | `signed_out` | jobs of a signed-out site wait | `backend/applier/prepare.py#plan_next` |
 | `pace` | gap since the last form | `backend/applier/prepare.py#next_start` |
 | `site_blocked` | the site asked for a CAPTCHA or refused the page | `backend/applier/prepare.py#next_start` |
@@ -106,6 +106,19 @@ The tick adds `form_model` and `chrome` (`backend/applier/prepare.py#_obstacle`)
 - **Site pause:** 15 minutes after a block, doubled for each block in a row, at most 24 hours. A form that went through ends the series; a failed or cancelled one does not. The form driver records a block when the first page answers HTTP 403 or 429, and when it hands a CAPTCHA to the owner (`backend/applier/prepare.py#note_blocked`). The CAPTCHA wait of the older decision-model path and of the older fillers records nothing.
 
 The "Apply" button uses the same rules for tabs, blocks and gaps, but waits only for a short gap and refuses otherwise. It ignores the active hours (see [Apply engine](apply-engine.md)).
+
+### Daily limit and attempts
+
+The queue counts for the current UTC day, manual applications excluded (`backend/applier/prepare.py#_used_today`):
+
+- applications that were sent or may have been sent;
+- `pending` rows with a reservation of today: a form that is running, or a result that could not be recorded.
+
+A filled form that waits for the owner (`awaiting_submission`) does not count. `plan_next` checks the count before a form starts, `backend/applier/prepare.py#_room` before a pick, and `backend/applier/autopilot.py#before_click` again at the click, without the form's own row.
+
+`ATTEMPTS_PER_DAY_MAX` (30) limits forms started today, sent or not (`backend/applier/prepare.py#_attempts_today`). It holds only autopilot's own picks. A form that the owner queued still starts, and "Apply" does not look at it.
+
+A job of a site that is switched off does not block the queue: its row ends `failed` with the message about the site (`backend/applier/prepare.py#_fill`).
 
 ### Waiting tabs
 
@@ -121,7 +134,7 @@ A waiting tab is a `ready` or `needs_owner` request, or a `failed` one whose app
 The buttons are `frontend/src/lib/components/SentButtons.svelte#confirm-submitted`.
 
 - **Sent** (`backend/api/applications.py#confirm_submitted`) makes the application `applied` with source `user` and closes its requests (`backend/applier/recorder.py#mark_submitted`).
-- **Not sent** (`backend/api/applications.py#not_sent`) closes the filled tab, sets the application to `cancelled` and allows a new attempt (`backend/applier/prepare.py#release_not_sent`). It answers 409 when the tab looks sent or JobPilot does not know the tab; the owner can then insist with `sure=true`. It also answers 409 when the tab cannot be closed; `sure` does not skip that.
+- **Not sent** (`backend/api/applications.py#not_sent`) closes the filled tab, sets the application to `cancelled` and allows a new attempt (`backend/applier/prepare.py#release_not_sent`). It answers 409 when the tab looks sent or JobPilot does not know the tab; the owner can then insist with `sure=true`. An unknown tab does not stop a `manual` application or a parked request with the reason `backend/applier/prepare.py#PARKED`. It also answers 409 when the tab cannot be closed; `sure` does not skip that.
 - Marking the application in the tracker as given up closes its tabs (`backend/applier/prepare.py#close_tabs_of`).
 
 ### What autopilot adds
@@ -133,7 +146,7 @@ The buttons are `frontend/src/lib/components/SentButtons.svelte#confirm-submitte
 | Unattended forms | The queue may send, under the conditions below |
 | Active hours | Default 08:30 to 20:30. Each day starts 0 to 45 minutes late, drawn from the date (`backend/applier/autopilot.py#_day`) |
 | `accept_terms` | Ticks a required privacy notice or terms; sends forms that say that sending accepts them; lets a picked job create a site account |
-| `auto_pick` | Queues the jobs of "Apply first", best first, up to what the daily limit leaves (`backend/applier/autopilot.py#candidates`). It never picks from "Maybe". When it picks and nothing is left, `GET /api/autopilot` gives the counts (`backend/applier/autopilot.py#left_to_pick`) and the dashboard says so beside the autopilot state: "0 jobs in Apply first, N in Maybe" |
+| `auto_pick` | Queues the jobs of "Apply first", best first, up to what the daily limit and the attempts cap leave (`backend/applier/autopilot.py#candidates`). Each job must still pass the hard filters of the search when it is picked. It never picks from "Maybe". A job that was tried is not picked again, except for [one retry](#one-retry). When it picks and nothing is left, `GET /api/autopilot` gives the counts (`backend/applier/autopilot.py#left_to_pick`) and the dashboard says so beside the autopilot state: "0 jobs in Apply first, N in Maybe" |
 | `send_written` | Sends texts that the form model wrote |
 | `site_profile` | Sends on LinkedIn, Indeed and Welcome to the Jungle, where the site's own profile goes along |
 | `declare_notices` | Ticks a required box that only declares, in the owner's name, having read and accepted a notice or terms ("Vous déclarez avoir lu et accepté …"). A box that declares a fact, or asks for more than a notice, still waits for the owner (`backend/applier/harness/unattended.py#declares_notice`) |
@@ -141,6 +154,24 @@ The buttons are `frontend/src/lib/components/SentButtons.svelte#confirm-submitte
 | More waiting tabs, parking | See above |
 
 `PUT /api/autopilot` refuses with 422 to allow more without `confirm`, and refuses hours shorter than one hour (`backend/api/autopilot.py#put_autopilot`). `POST /api/autopilot/pause` stops before the next send. Switching off a run that was started with `--autopilot` pauses it, when the save changes no option and no hour. The confirmation texts shown to the owner are `backend/applier/autopilot.py#CONFIRMATION`.
+
+### One retry
+
+A job that was tried can be picked once more (`backend/applier/autopilot.py#_retryable`). All of these must hold:
+
+- the job has exactly one prepare request;
+- that request is `failed`, ended at least an hour ago (`backend/applier/autopilot.py#RETRY_AFTER`), holds no tab (`target_id` is empty) and was not parked;
+- every application of the job, if there is one, is `cancelled` or `failed`, and its newest event is `attempt_failed` or `failed`.
+
+So these are never retried:
+
+- a form whose tab was recorded. The form driver records the tab when it opens it (`backend/applier/harness/runner.py#_note_tab`), so in practice only a failure before that qualifies;
+- a row that failed before the form started: it has no end time;
+- a closed request, for example one that the owner removed or that ended `cancelled`;
+- a parked request, and anything with an application that is unresolved or possibly sent;
+- a second failure: the job then has two requests.
+
+The retry is an autopilot pick. The job must still be in "Apply first" and pass the hard filters.
 
 **Levels.** The options compose into named levels the Settings page shows (`backend/applier/autopilot.py#LEVELS`, `backend/applier/autopilot.py#Autopilot.level`): **Off** (not on), **Careful** (on, every option off: it sends but holds anything that needs consent, a written text, the site profile, a declaration, or an answer it has not stored), **Full** (on, every option on), or **custom** for any other mix.
 
@@ -153,7 +184,7 @@ The buttons are `frontend/src/lib/components/SentButtons.svelte#confirm-submitte
 - **What it permits.** A required notice box that the fixed rules hold, because other words stand beside it, is ticked when no concern was raised on this page or any before it (`backend/applier/harness/agent.py#_Run.accept_verified_terms`). `accept_terms` or `declare_notices` must allow such a box, and a floor in code still leaves it to the owner beside words about money, offers, a talent pool, a declaration of fact or an obligation (`backend/applier/harness/unattended.py#_residual_is_clean`). In this case the verifier can lead to a send that would not have happened without it. It never overrides a reason at the send.
 - **Off**, the concern is discarded, no form is held for it and no box is ticked for it. When the owner switches it on while a form is being filled, that form is held: its judgements were not kept (`backend/applier/autopilot.py#before_click`).
 
-**Limits.** The model sees the part of the page that is on the screen (`backend/applier/harness/snapshot.py#observe`). Text of an earlier step that never came on the screen is read by the fixed rules only, so a clause that they do not know is not found there. `not_loaded` is believed as "none" is: the model is asked again on the same page. An account page on the way counts as a step of the form. The driver goes on filling a form after a concern; only the send is held.
+**Limits.** The model sees the text of the part of the page that is on the screen (`backend/applier/harness/snapshot.py#observe`), at most 40,000 characters (`backend/applier/harness/snapshot.py#PAGE_TEXT_LIMIT`). A page that is cut there is never judged `none` (`backend/applier/harness/form_model.py#ModelChain.step`). Text of an earlier step that never came on the screen is read by the fixed rules only, so a clause that they do not know is not found there. `not_loaded` is believed as "none" is: the model is asked again on the same page. An account page on the way counts as a step of the form. The driver goes on filling a form after a concern; only the send is held.
 
 ### When a form is sent without the owner
 
@@ -236,7 +267,7 @@ Then every reason in `backend/applier/harness/runner.py#_left_to_owner` must be 
 `before_click` reads the database again and stops the send when:
 
 - the request is gone or no longer `filling`, or has no application;
-- the reservation is from before today and today's limit is full;
+- today's limit is full: a reservation from before today finds no place, or the daily count without this form has reached the limit;
 - autopilot was paused or switched off;
 - the active hours are over (`backend/applier/autopilot.py#opens_at`);
 - a picked job left "Apply first";
@@ -270,7 +301,7 @@ A click that went through is written to the history (`backend/applier/autopilot.
 
 ## Rules
 
-- A form that has opened is not started again by itself, also after a restart (`backend/applier/prepare.py#mark_interrupted`). Test: `tests/test_prepare.py#test_restart_during_filling_never_restarts_the_form`.
+- A form that has opened is not started again by itself after a restart (`backend/applier/prepare.py#mark_interrupted`). Only [one retry](#one-retry) repeats a failed form, under its conditions. Test: `tests/test_prepare.py#test_restart_during_filling_never_restarts_the_form`.
 - Autopilot is on only when confirmed or started so, and not paused (`backend/applier/autopilot.py#load`). Test: `tests/test_autopilot.py#test_on_means_confirmed_or_this_run_and_not_paused`.
 - Allowing more needs confirmation (`backend/api/autopilot.py#put_autopilot`). Test: `tests/test_autopilot.py#test_api_needs_a_confirmation_for_everything_that_allows_more`.
 - A pause during filling stops the click (`backend/applier/autopilot.py#before_click`). Test: `tests/test_autopilot_send.py#test_pause_between_filling_and_the_click_stops_it`.
@@ -298,6 +329,7 @@ Values and defaults are in the [configuration table](../reference/generated/conf
 | `PREPARE_TICK_SECONDS` | How often the queue looks for work |
 | `WAITING_TABS_MAX` | Filled tabs that may wait |
 | `AUTOPILOT_TABS_MAX` | The same with autopilot on |
+| `ATTEMPTS_PER_DAY_MAX` | Forms started in one day after which autopilot's picks wait |
 | `SAME_HOST_GAP_SECONDS` | Gap range between two forms on one site |
 | `OTHER_HOST_GAP_SECONDS` | Gap between two sites |
 | `JOBPILOT_AUTOPILOT` | Autopilot on for this run |
@@ -326,7 +358,12 @@ The options, the active hours and the pause are stored in `autopilot_settings`. 
 - The sentence rule holds a field whose own help text has a word that the question and the fact do not have, and every field under a text that stands between the last heading and the form. A sentence in the box of another field, or above the nearest heading, is not read as part of the question. Text inside a shadow root other than the field's own is not read for this.
 - A summary is compared only where the value follows the words of the question. A summary that lists all questions first and all values after them, or that words a question differently, is not compared.
 - The handed-over page text is in memory; after a restart the queue cannot detect a confirmation in an old tab.
-- The queue's daily count and the engine's guard count different rows (`backend/applier/prepare.py#_used_today`, `backend/applier/daily_limit.py#DailyLimitGuard.used_today`). The queue can show the limit as reached while "Apply" still has slots.
+- The queue's daily count and the engine's guard count different rows (`backend/applier/prepare.py#_used_today`, `backend/applier/daily_limit.py#DailyLimitGuard.used_today`). The engine does not count what the owner sent himself, so "Apply" can still send after such sends have filled the limit of the queue.
+- One vacancy that is stored as two jobs (company or title spelled differently, other links) can be applied to twice. `backend/applier/prepare.py#blocking_application` compares the job and the link, not the company and the title.
+- The check at the click does not ask `blocking_application` again. An application that the owner records for the same job through another match or listing while the form is filled does not stop the send (`backend/applier/autopilot.py#before_click`). The window is short.
+- The hard filters are checked when a job is picked (`backend/applier/autopilot.py#candidates`), not again for a row that is already queued. After the owner tightens a filter, take such rows off the queue by hand.
+- The queue reads only the main document of a waiting tab (`backend/applier/prepare.py#_probe`). For a form in a frame that the owner sent without saying so, a parked request can say "JobPilot did not send it" (`backend/applier/prepare.py#PARKED`) although it was sent. Look on the job site before **Not sent**.
+- A failed form whose tab stays open has no **Sent** button. A new attempt closes that tab without reading it (`backend/applier/prepare.py#begin`). If you send the form in such a tab, record it in the tracker.
 - `JOBPILOT_AUTO_SUBMIT_ENABLED` and autopilot are separate permissions; see [Apply engine](apply-engine.md).
 - The owner's label "want" on a job in "Maybe" does not make autopilot pick it: autopilot takes jobs from "Apply first" only. The dashboard says so; whether a label should move a job is the owner's decision (see `docs/work/form-finish-open-points.md`).
 - Attempt folders with their trace are never deleted.

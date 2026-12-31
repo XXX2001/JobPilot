@@ -14,7 +14,7 @@ This protects a single local user from hostile web pages. It is not remote-acces
 
 ## How the app is assembled
 
-The app object is built in `backend/main.py`. Routers are imported and mounted inside a `try/except` block (`backend/main.py:301-332`) so a missing module degrades gracefully instead of crashing startup:
+The app object is built in `backend/main.py`. Routers are imported and mounted in `backend/main.py`. A broken router stops the startup.
 
 ```python
 app.include_router(jobs.router)
@@ -27,20 +27,20 @@ app.include_router(applications.router)
 app.include_router(ws.router)
 ```
 
-Note the ordering comment at `backend/main.py:319`: `applications_export.router` (which owns `GET /api/applications/export`) is mounted **before** `applications.router`, so the literal `/export` path is not captured by the `/{application_id}` path parameter.
+Note the order in `backend/main.py`: `applications_export.router` (which owns `GET /api/applications/export`) is mounted **before** `applications.router`, so the literal `/export` path is not captured by the `/{application_id}` path parameter.
 
-There is **no** `health.py` or `onboarding.py` module — the health probe is defined inline in `backend/main.py:335`, and onboarding/setup state is served by the settings router (`GET /api/settings/status`, `backend/api/settings.py:320`).
+There is **no** `health.py` or `onboarding.py` module — the health probe is defined inline in `backend/main.py#health`, and onboarding/setup state is served by the settings router (`GET /api/settings/status`, `backend/api/settings.py`).
 
 ### Router modules
 
 | Module | Prefix | Tag | File |
 |---|---|---|---|
-| jobs | `/api/jobs` | jobs | `backend/api/jobs.py:16` |
-| queue | `/api/queue` | queue | `backend/api/queue.py:17` |
-| today | `/api/today` | today | `backend/api/today.py:41` |
-| applications_export | `/api/applications` | applications | `backend/api/applications_export.py:25` |
-| applications | `/api/applications` | applications | `backend/api/applications.py:24` |
-| documents | `/api/documents` | documents | `backend/api/documents.py:24` |
+| jobs | `/api/jobs` | jobs | `backend/api/jobs.py` |
+| queue | `/api/queue` | queue | `backend/api/queue.py` |
+| today | `/api/today` | today | `backend/api/today.py` |
+| applications_export | `/api/applications` | applications | `backend/api/applications_export.py` |
+| applications | `/api/applications` | applications | `backend/api/applications.py` |
+| documents | `/api/documents` | documents | `backend/api/documents.py` |
 | browser | `/api/browser` | browser | `backend/api/browser.py` |
 | monitor | `/api/monitor` | monitor | `backend/api/monitor.py` |
 | shortlist | `/api/shortlist` | shortlist | `backend/api/shortlist.py` |
@@ -48,12 +48,14 @@ There is **no** `health.py` or `onboarding.py` module — the health probe is de
 | form_model | `/api/form-model` | form-model | `backend/api/form_model.py` |
 | prepare | `/api/prepare` | prepare | `backend/api/prepare.py` |
 | autopilot | `/api/autopilot` | autopilot | `backend/api/autopilot.py` |
-| settings | `/api/settings` | settings | `backend/api/settings.py:72` |
-| analytics | `/api/analytics` | analytics | `backend/api/analytics.py:17` |
-| gmail_auth | `/api/gmail` | gmail | `backend/api/gmail_auth.py:27` |
-| gmail | `/api/gmail` | gmail | `backend/api/gmail.py:12` |
-| correspondence | `/api/correspondence` | correspondence | `backend/api/correspondence.py:16` |
-| ws | _(none)_ | — | `backend/api/ws.py:39` |
+| handover | `/api/handover`, and the phone page `/handover` | handover | `backend/api/handover.py` |
+| usage | `/api/usage` | usage | `backend/api/usage.py` |
+| settings | `/api/settings` | settings | `backend/api/settings.py` |
+| analytics | `/api/analytics` | analytics | `backend/api/analytics.py` |
+| gmail_auth | `/api/gmail` | gmail | `backend/api/gmail_auth.py` |
+| gmail | `/api/gmail` | gmail | `backend/api/gmail.py` |
+| correspondence | `/api/correspondence` | correspondence | `backend/api/correspondence.py` |
+| ws | _(none)_ | — | `backend/api/ws.py` |
 
 Most routers set `redirect_slashes=False`, so trailing-slash variants are not auto-redirected.
 
@@ -65,13 +67,13 @@ DI is intentionally minimal. `backend/api/deps.py` exposes a **single** public s
 DBSession = Annotated[AsyncSession, Depends(get_db)]
 ```
 
-`get_db` (`backend/database.py:121`) yields an `AsyncSession` from the shared `AsyncSessionLocal` pool. Route handlers take `db: DBSession` to get a request-scoped session.
+`get_db` (`backend/database.py#get_db`) yields an `AsyncSession` from the shared `AsyncSessionLocal` pool. Route handlers take `db: DBSession` to get a request-scoped session.
 
-The older `get_session_manager` / `get_apply_engine` / `get_cv_pipeline` / `get_scraping_orchestrator` / `get_batch_runner` helpers were removed (see the note at `backend/api/deps.py:14-19`). Long-lived singletons are **not** injected via `Depends`; they are read directly off `request.app.state` inside each endpoint.
+The older `get_session_manager` / `get_apply_engine` / `get_cv_pipeline` / `get_scraping_orchestrator` / `get_batch_runner` helpers were removed (see the note in `backend/api/deps.py`). Long-lived singletons are **not** injected via `Depends`; they are read directly off `request.app.state` inside each endpoint.
 
 ### `app.state` singletons
 
-Wired during the lifespan startup (`backend/main.py:179-188`, `:259`):
+Wired during the lifespan startup (`backend/main.py#lifespan`):
 
 | Attribute | Purpose |
 |---|---|
@@ -81,12 +83,12 @@ Wired during the lifespan startup (`backend/main.py:179-188`, `:259`):
 | `app.state.adaptive_scraper` | Adaptive scraping engine |
 | `app.state.session_manager` | Browser session manager |
 | `app.state.scraping_orchestrator` | Scraping orchestrator |
-| `app.state.matcher` | Job/profile matcher |
+| `app.state.search_plan` | Paced board search |
 | `app.state.apply_engine` | Auto-apply engine |
 | `app.state.batch_runner` | Batch run-loop (holds `running` + `last_status`) |
 | `app.state.gmail_token_manager` | Gmail OAuth token manager |
 
-Endpoints reach these via `request: Request` + `getattr(request.app.state, "...", None)`, returning `503` when a singleton is missing (e.g. `backend/api/gmail.py:57`).
+Endpoints reach these via `request: Request` + `getattr(request.app.state, "...", None)`, returning `503` when a singleton is missing (e.g. `backend/api/gmail.py`).
 
 ---
 
@@ -127,7 +129,7 @@ Split across two routers (`applications_export.py` mounted first).
 
 | Method | Path | Response model | Purpose |
 |---|---|---|---|
-| GET | `/api/applications/export` | `StreamingResponse` (CSV) | Stream all applications as CSV download; `?format=csv` required, else `400` (`backend/api/applications_export.py:65`) |
+| GET | `/api/applications/export` | `StreamingResponse` (CSV) | Stream all applications as CSV download; `?format=csv` required, else `400` (`backend/api/applications_export.py`) |
 | POST | `/api/applications` | `ApplicationOut` (201) | Create an application record |
 | GET | `/api/applications` | `ApplicationListOut` | List applications |
 | GET | `/api/applications/limit-status` | `LimitStatusOut` | Daily apply-limit status |
@@ -149,7 +151,7 @@ A `PATCH` that gives up an unresolved application also closes its tab.
 | Method | Path | Returns | Notes |
 |---|---|---|---|
 | GET | `/api/autopilot` | `AutopilotOut` | `on`, `source` (`off`, `settings`, `run`), `paused`, the options, the active hours, `daily_limit` and `confirmation` (the text for each part) |
-| PUT | `/api/autopilot` | `AutopilotOut` | `{enabled, accept_terms, auto_pick, send_written, site_profile, active_from, active_until, confirm}`. **422** when it allows something new without `confirm: true`. Switching off also stops a run started with `JOBPILOT_AUTOPILOT` |
+| PUT | `/api/autopilot` | `AutopilotOut` | `{enabled, accept_terms, auto_pick, send_written, site_profile, declare_notices, verify_forms, active_from, active_until, confirm}`. **422** when it allows something new without `confirm: true`. Switching off also stops a run started with `JOBPILOT_AUTOPILOT` |
 | POST | `/api/autopilot/pause` | `AutopilotOut` | `{paused}`. Holds before the next send |
 
 ## Prepare queue — `/api/prepare`
@@ -161,7 +163,7 @@ A `PATCH` that gives up an unresolved application also closes its tab.
 | POST | `/api/prepare/check` | `CheckOut` | Read each waiting tab once. Adds `checked`: `{id, outcome}` with `confirmed`, `open`, `closed` or `unreadable` |
 | POST | `/api/prepare/{request_id}/close` | `RequestOut` | Take a request off the list and close its tab. **409** if the tab cannot be closed |
 
-A request has `id`, `job_match_id`, `title`, `company`, `apply_url`, `host`, `status` (`queued`, `filling`, `ready`, `needs_owner`, `failed`, `closed`), `waiting_for` (`signin`, `captcha`), `reason`, `model`, `steps`, `seconds`, `requested_at`, `started_at`, `finished_at`, `application_id`, `application_status`, `questions` and `answers` (`question`, `value`, `new`, `written`). `pause.reason` is `filling`, `tabs`, `daily_limit`, `pace`, `site_blocked`, `form_model`, `chrome`, `autopilot`, `hours` or `signed_out`.
+A request has `id`, `job_match_id`, `title`, `company`, `apply_url`, `host`, `status` (`queued`, `filling`, `ready`, `needs_owner`, `failed`, `closed`), `waiting_for` (`signin`, `captcha`), `reason`, `model`, `steps`, `seconds`, `requested_at`, `started_at`, `finished_at`, `application_id`, `application_status`, `handover`, `cv_note`, `auto_picked`, `accepted_terms`, `questions` and `answers` (`question`, `value`, `new`, `written`). `pause.reason` is `filling`, `tabs`, `daily_limit`, `pace`, `site_blocked`, `form_model`, `chrome`, `autopilot`, `hours`, `signed_out` or `attempts`.
 
 ## Shortlist — `/api/shortlist`
 
@@ -227,7 +229,7 @@ Profile, search config, sources, credentials, custom sites, and the onboarding/s
 | GET | `/api/settings/search` | `SearchSettingsOut` | Read search settings |
 | PUT | `/api/settings/search` | `SearchSettingsOut` | Update search settings |
 | GET | `/api/settings/sources` | `SourcesOut` | Read enabled job sources |
-| PUT | `/api/settings/sources` | `SourcesUpdateResponse` | Update sources |
+| PUT | `/api/settings/sources` | `SourcesUpdateResponse` | Saves nothing; answers with guidance |
 | GET | `/api/settings/status` | `SetupStatus` | Onboarding/setup completeness (config presence only), plus `auto_submit_enabled` (whether the UI may offer Auto apply) |
 | POST | `/api/settings/test-connection` | _(dict)_ | Live-probe the configured generation endpoint (actually calls it) |
 | GET | `/api/settings/models` | _(dict)_ | List model ids advertised by the configured endpoint's `/models` route (`?role=llm`) |
@@ -235,7 +237,7 @@ Profile, search config, sources, credentials, custom sites, and the onboarding/s
 | GET | `/api/settings/sites` | `list[SiteOut]` | List configured sites |
 | PUT | `/api/settings/sites/{site_name}` | `SiteToggleResponse` | Enable/disable a site |
 | GET | `/api/settings/credentials` | `list[CredentialOut]` | List site credentials (email masked) |
-| PUT | `/api/settings/credentials/{site_name}` | `CredentialSaveResponse` | Save site credentials |
+| PUT | `/api/settings/credentials/{site_name}` | `CredentialSaveResponse` | Answers 410: site passwords are not stored |
 | DELETE | `/api/settings/credentials/{site_name}/session` | `SessionClearResponse` | Clear a saved browser session |
 | GET | `/api/settings/custom-sites` | `list[CustomSiteOut]` | List custom (lab-website) sources |
 | POST | `/api/settings/custom-sites` | `CustomSiteOut` | Add a custom source |
@@ -300,9 +302,9 @@ Links inbound Gmail threads to applications.
 
 ## Health — `GET /api/health`
 
-Defined inline at `backend/main.py:335`. It actively pings the DB (`SELECT 1` through `AsyncSessionLocal`), checks for a `tectonic` binary, and checks whether the LLM API key is configured. On DB failure it returns **HTTP 503** with `status="degraded"` so k8s/Docker probes can react; exception text is never leaked — only a short `db_error_code` is surfaced and the traceback is logged.
+Defined inline at `backend/main.py#health`. It actively pings the DB (`SELECT 1` through `AsyncSessionLocal`), checks for a `tectonic` binary, and checks whether the LLM API key is configured. On DB failure it returns **HTTP 503** with `status="degraded"` so k8s/Docker probes can react; exception text is never leaked — only a short `db_error_code` is surfaced and the traceback is logged.
 
-`HealthOut` schema (`backend/main.py:30`):
+`HealthOut` schema (`backend/main.py#HealthOut`):
 
 | Field | Type | Notes |
 |---|---|---|
@@ -323,7 +325,7 @@ Defined inline at `backend/main.py:335`. It actively pings the DB (`SELECT 1` th
 
 ## Global error handlers
 
-Registered in `backend/main.py:400-464`. They normalize internal exceptions into JSON `{"error", "code"}` bodies:
+Registered in `backend/main.py`. They normalize internal exceptions into JSON `{"error", "code"}` bodies:
 
 | Exception | Status | `code` |
 |---|---|---|
@@ -332,28 +334,28 @@ Registered in `backend/main.py:400-464`. They normalize internal exceptions into
 | `LLMRateLimitError` | 429 | `rate_limit` |
 | any unhandled `Exception` | 500 | `internal_error` |
 
-The exception aliases map to provider-neutral `LLM*` exceptions (`backend/llm/base.py`), so the handlers cover any LLM provider. Non-API paths fall through to the SPA fallback (`SPAStaticFiles`, `backend/main.py:468`) which serves `index.html`.
+The exception aliases map to provider-neutral `LLM*` exceptions (`backend/llm/base.py`), so the handlers cover any LLM provider. Non-API paths fall through to the SPA fallback (`backend/main.py#SPAStaticFiles`) which serves `index.html`.
 
 ---
 
 ## WebSocket — `/ws`
 
-Endpoint `websocket_endpoint` (`backend/api/ws.py:105`) plus the `ConnectionManager` (`backend/api/ws.py:43`) implement a JSON push channel for live batch-run narration. Message schemas live in `backend/api/ws_models.py`.
+Endpoint `websocket_endpoint` (`backend/api/ws.py#websocket_endpoint`) plus the `ConnectionManager` (`backend/api/ws.py#ConnectionManager`) implement a JSON push channel for live batch-run narration. Message schemas live in `backend/api/ws_models.py`.
 
 ### Connection lifecycle
 
 1. Client connects to `/ws`; `manager.connect()` assigns a `client_id`.
-2. **Resume replay**: if `app.state.batch_runner` is `running` and has a `last_status`, the server immediately sends it so reconnecting clients catch up (`backend/api/ws.py:113-119`).
+2. **Resume replay**: if `app.state.batch_runner` is `running` and has a `last_status`, the server immediately sends it so reconnecting clients catch up (`backend/api/ws.py#websocket_endpoint`).
 3. Server loops on `receive_text()`; each frame is JSON-decoded and dispatched by its `type` field.
 4. On `WebSocketDisconnect` the loop breaks and `manager.disconnect(client_id)` runs in `finally`.
 
 ### Dispatch & encoding
 
-`ConnectionManager` (`backend/api/ws.py:43`) holds the connection set and a `_message_handlers: Dict[str, handler]` registry populated via `register_handler(msg_type, handler)`. Outgoing messages are serialized by the static `_encode()` and pushed to all peers via `broadcast()`. Module-level helpers wrap broadcasts: `broadcast_status`, `broadcast_job_assessment`, `broadcast_gmail_sync_status`, `broadcast_gmail_message_received` (`backend/api/ws.py:149+`).
+`ConnectionManager` (`backend/api/ws.py#ConnectionManager`) holds the connection set and a `_message_handlers: Dict[str, handler]` registry populated via `register_handler(msg_type, handler)`. Outgoing messages are serialized by the static `_encode()` and pushed to all peers via `broadcast()`. Module-level helpers wrap broadcasts: `broadcast_status`, `broadcast_job_assessment`, `broadcast_gmail_sync_status`, `broadcast_gmail_message_received` (`backend/api/ws.py`).
 
-`type` is the discriminator on every message. Unknown inbound types are logged and ignored; `{"type":"ping"}` is answered with `Pong` directly in the loop (`backend/api/ws.py:134`).
+`type` is the discriminator on every message. Unknown inbound types are logged and ignored; `{"type":"ping"}` is answered with `Pong` directly in the loop (`backend/api/ws.py`).
 
-### Server → client messages (`WSMessage`, `ws_models.py:154`)
+### Server → client messages (`backend/api/ws_models.py#WSMessage`)
 
 Discriminated union (Pydantic `Field(discriminator="type")`):
 
@@ -369,7 +371,7 @@ Discriminated union (Pydantic `Field(discriminator="type")`):
 | `GmailMessageReceived` | `gmail_message_received` | `gmail_message_id`, `from_address`, `subject?`, `category?`, `category_confidence?`, `linked_application_id?`, `link_confidence?` |
 | `Pong` | `pong` | _(reply to `ping`)_ |
 
-`SkillGap` (`ws_models.py:36`) is a nested payload inside `JobAssessment`: `{ skill: str, criticality: float }` — `criticality` is a float weight on the wire.
+`SkillGap` (`backend/api/ws_models.py#SkillGap`) is a nested payload inside `JobAssessment`: `{ skill: str, criticality: float }` — `criticality` is a float weight on the wire.
 
 ### Client → server messages (`ClientMessage`, `ws_models.py`)
 
@@ -383,7 +385,7 @@ Review approval and field corrections are **not** WebSocket messages: they are t
 
 Plus the bare `{"type":"ping"}` handled inline. Inbound types other than `ping` must have a handler registered via `register_handler`, or they are logged as unknown.
 
-> Compatibility note: `ws_models.py` defines a fallback `BaseModel`/`Field`/`confloat` shim (`ws_models.py:7-25`) so the module imports even if Pydantic is unavailable.
+> Compatibility note: `ws_models.py` defines a fallback `BaseModel`/`Field`/`confloat` shim (`ws_models.py`) so the module imports even if Pydantic is unavailable.
 
 ---
 

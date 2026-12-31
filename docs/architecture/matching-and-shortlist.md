@@ -6,7 +6,7 @@ This page describes how a stored job gets a score and then a verdict. Read it be
 
 ## What it is
 
-Matching scores a posting from 0 to 100 against the skills of the owner's CV (curriculum vitae) and the search filters. It is deterministic: no model, no embeddings, no network. A posting known only by its title also gets a title rank, which orders the queue and the reading of descriptions. The shortlist then asks a language model to sort each `new` match into `apply`, `maybe` or `skip` against the criteria the owner states. The shortlist applies to nothing; the queue screen and autopilot use its answer.
+Matching scores a posting from 0 to 100 against the skills of the owner's CV (curriculum vitae) and the search filters. It is deterministic: no model, no embeddings, no network. A posting known only by its title also gets a title rank, which orders the queue and the reading of descriptions. For the cards of a job board's own search, the [title gate](#the-title-gate) first judges the title. The shortlist then asks a language model to sort each `new` match into `apply`, `maybe` or `skip` against the criteria the owner states. The shortlist applies to nothing; the queue screen and autopilot use its answer.
 
 ## What lives where
 
@@ -17,6 +17,7 @@ Matching scores a posting from 0 to 100 against the skills of the owner's CV (cu
 | `backend/matching/data/countries.txt`, `backend/matching/data/cities.txt` | place names for the location filter | an unknown place is not proof of a wrong country |
 | `backend/matching/job_skills.py` | skills a posting asks for, with a weight | negated mentions do not count |
 | `backend/matching/scorer.py` | hard filters and the score | a filtered posting scores 0 |
+| `backend/monitor/title_gate.py` | the judgement of bare titles of a board's own search | it only judges; a later change of criteria judges again |
 | `backend/matching/prescore.py` | the title rank of a posting without a description | it orders; it never replaces the score and never removes a match |
 | `backend/matching/matcher.py` | builds the matcher from CV, keywords and skill files | one `score_basis` per input set |
 | `backend/matching/filters.py` | the filter values | |
@@ -37,7 +38,7 @@ The vocabulary comes from these inputs, built by `backend/matching/matcher.py#lo
 - `my_skills.txt` in the data folder; when it lists a skill, those skills replace the CV's;
 - the search keywords: a keyword that contains no known skill becomes a skill of its own.
 
-`backend/matching/scorer.py#score_job` then works in this order.
+`backend/matching/scorer.py#score_job` then works in this order. A title with a French inclusive ending, such as "Technicien(ne)", is read as the plain form by the excluded keywords, the score and the title rank (`backend/matching/gazetteer.py#plain_title`).
 
 1. **Hard filters** (`backend/matching/scorer.py#_reject_reason`): an excluded keyword in the title, an excluded company, remote-only without a remote marker, or a location outside the filter. A rejected posting scores 0.
 2. **Posting skills:** `backend/matching/job_skills.py#extract_job_skills` gives each skill a weight by the section it is in: required 1.0, neutral 0.6, company blurb 0.4, nice-to-have 0.3. A marker in the sentence overrides the section. A skill in the title is required.
@@ -50,6 +51,8 @@ A posting with fewer than 80 characters of description, or fewer than 2 skills i
 For the location filter, an entry that is only a country rejects only a job proven to be elsewhere. A job that cannot be placed passes with `location_unverified`. A city entry matches when the job's location names it. With only city entries, a job elsewhere is rejected, but a remote job or a job with no location passes. With both kinds of entry, a job in a listed country also passes.
 
 A match stores `score_basis`, a hash of the scorer version, CV or skill file, keywords and vocabulary. `backend/monitor/poller.py#rescore_stale` rescores stale `new` matches at startup and after a settings, CV or skill save. It also matches unmatched jobs stored in the last 30 days: after every save, and at startup when a stored score was stale.
+
+`backend/monitor/store.py#match_new` creates a match for a job that passes the hard filters and reaches the minimum score. For a job of a `browser` source (a board's own search) the minimum score does not apply: every job that passes the filters gets a match.
 
 ### The title rank
 
@@ -79,6 +82,23 @@ Once the description is stored, the match gets its real score and is no longer p
 
 When a base CV exists, the batch run calls `backend/matching/fit_engine.py#FitEngine.assess` for matches whose posting names at least 2 skills. It compares them with the CV's skills and the search keywords; it does not read `my_skills.txt`. Severity is 1 minus coverage. `cv_modification_sensitivity` (`conservative`, `balanced`, `aggressive`) sets the severity from which the CV is tailored. See [batch search and scheduler](batch-scheduler.md).
 
+### The title gate
+
+A board's own search has already filtered by keyword and place, and the keyword score of a bare title loses many jobs that fit. On one board it dropped 627 distinct jobs, of which a careful model would open between 119 and 204. So every such job gets a match, and `backend/monitor/title_gate.py#run` judges the titles instead. It runs at the start of each shortlist tick, so only once criteria are saved. It takes up to 80 bare cards per tick (`backend/monitor/title_gate.py#BATCH`), newest first.
+
+1. The form model writes a short brief of what to look for, once, from the criteria, the wanted places, the search keywords and the CV text without contact details (`backend/monitor/title_gate.py#_brief`). It is saved as `data/title_brief.json` and written again only when one of these changes. Without `CAPTCHA_MODEL_URL` no brief is written.
+2. The decision model at `CAPTCHA_MODEL_URL` reads that brief beside each title, company and place. It only **rejects** clear misfits, under 0.15 (`backend/monitor/title_gate.py#REJECT_BELOW`). Without the address or a brief, or when a call fails, it rejects nothing more.
+3. The form model judges the rest in one call. When unsure it says open. A job that its answer leaves out counts as worth opening.
+
+| Answer | Match | Then |
+|---|---|---|
+| worth opening | status `new`, triage `title_only`, `triage_model` `title:` and the criteria hash | its posting is read before the others |
+| not | status `skipped`, triage `skip`, the reason "The title does not fit your search." | it leaves the queue; judged again only when the criteria change |
+
+The gate does not touch a match that the owner or a poll changed meanwhile, nor one that the owner skipped. An approved match keeps its `criteria_hash`, which can hold the mark for an alert. A short posting that the shortlist reads later keeps the gate's mark (`backend/monitor/shortlist.py#_save_detail`).
+
+The form models are those of the [shortlist](#which-model). Without a model nothing is lost: the matches stay as they are and the old path goes on. When every model fails, the gate waits 15 minutes (`backend/monitor/title_gate.py#RETRY_AFTER_S`). What the decision model already rejected stays rejected.
+
 ### The shortlist
 
 `backend/monitor/shortlist.py#shortlist_tick` runs on the scheduler, also when the monitor is off. It does nothing until the owner has saved criteria: no posting is fetched and no model is asked. It handles up to 5 matches per tick.
@@ -86,7 +106,7 @@ When a base CV exists, the batch run calls `backend/matching/fit_engine.py#FitEn
 1. It picks `new` matches that have no verdict, were judged under other criteria, or were `title_only` and now have text. Newest first.
 2. It builds the profile text once (`backend/monitor/shortlist.py#_profile_text`).
 3. It reads the posting from its public endpoint when one is known ([details readers](job-discovery.md#details-readers)). A closed posting becomes `closed` and no model is asked.
-4. `backend/monitor/shortlist.py#_save_detail` stores the text and apply link and rescores. A posting still without text becomes `title_only`. It is never skipped by a model. For a job board card, the paced board search reads the description later; step 1 then picks the match again.
+4. `backend/monitor/shortlist.py#_save_detail` stores the text and apply link and rescores. A posting still without text becomes `title_only`. The shortlist never skips it; only the [title gate](#the-title-gate) rejects a title. For a job board card, the paced board search reads the description later; step 1 then picks the match again.
 5. `backend/monitor/shortlist.py#judge` asks a model and checks the answer.
 6. `backend/monitor/shortlist.py#_save_verdict` writes the verdict, only if the posting did not change meanwhile.
 7. It alerts when the match still awaits an alert, the verdict is `apply`, the hard filters pass and the match is less than 24 hours old.
@@ -175,7 +195,7 @@ The owner can label a match `want` or `reject`. `backend/api/shortlist.py#get_re
 - A description read later is scored and then judged. `backend/scraping/plan.py#PacedSearch._read_posting`, `tests/test_search_plan.py#test_descriptions_are_read_best_rank_first_then_scored_and_judged`
 - A card without a description gets a title-only score. `backend/matching/scorer.py#PROVISIONAL_MIN_CHARS`, `tests/test_scorer.py#test_description_less_card_gets_provisional_title_score`
 - Bump `backend/matching/scorer.py#SCORER_VERSION` when a scoring rule or the location data changes. `tests/test_rescore.py#test_startup_rescores_matches_stored_by_an_older_scorer`
-- A title-only posting is never skipped. `backend/monitor/shortlist.py#_save_detail`, `tests/test_shortlist.py#test_title_only_is_never_skipped`
+- The shortlist never skips a title-only posting. `backend/monitor/shortlist.py#_save_detail`, `tests/test_shortlist.py#test_title_only_is_never_skipped`
 - A quotation not in the posting turns the answer into `maybe`. `backend/monitor/shortlist.py#judge`, `tests/test_shortlist.py#test_invented_quote_becomes_maybe`
 - A criterion that was not given never causes a skip. `tests/test_shortlist.py#test_missing_criterion_never_skips`
 - Posting text cannot change the answer schema. `tests/test_shortlist.py#test_posting_text_cannot_change_the_schema`
@@ -203,6 +223,10 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 
 - The vocabulary bounds what counts: a skill that is neither listed nor a keyword is invisible.
 - Section headers, negation and remote markers are phrase lists in English and French.
+- The Today page lists titles that the gate rejected under its skipped jobs: it shows every match since the last visit, whatever its status (`backend/api/today.py#get_today`).
+- The average score of the analytics counts every match, also those with score 0 that the title gate made (`backend/api/analytics.py`).
+- A change of the CV alone does not judge rejected titles again.
+- At startup, unmatched jobs are scored only when a stored score was stale. When no `new` match was stale, for example because all were handled, jobs without a match stay so until the next CV or settings save (`backend/monitor/poller.py#rescore_stale`). Jobs stored more than 30 days ago are not scored again.
 - US states and Canadian provinces are the only subdivisions the location filter knows.
 - The salary floor of the search settings does not enter the score.
 - Contact removal is pattern matching.

@@ -100,7 +100,7 @@ The prompts in `backend/llm/prompts.py` keep the fixed text first so that a prov
 
 Each call to Claude or to an OpenAI-compatible server writes one line to `data/usage/calls-YYYY-MM.jsonl` when it ends, also when it failed or the caller gave up (`backend/llm/usage.py#record`). A line holds the time, the purpose, the provider, the model, the seconds, whether it succeeded and, when the provider reports them, the tokens read (new, written to the cache, read from the cache), the tokens written, the reasoning tokens, the turns and the list price. It never holds a prompt or an answer.
 
-The caller names the purpose with `backend/llm/usage.py#purpose`; the innermost name counts. The names in use are `form step`, `form text`, `cv edit`, `job context`, `letter edit`, `shortlist`, `search page`, `posting text`, `cv import` and `connection test`; a call outside any of them is `other`.
+The caller names the purpose with `backend/llm/usage.py#purpose`; the innermost name counts. The names in use are `form step`, `form text`, `cv edit`, `job context`, `letter edit`, `shortlist`, `search page`, `titles`, `posting text`, `cv import` and `connection test`; a call outside any of them is `other`.
 
 `backend/llm/usage.py#summary` adds the lines up for today, per purpose and per model today, and per day. A day is a UTC day. The list price is what Claude reports for the tokens of the call. It is not a bill: a Claude plan is not charged per call.
 

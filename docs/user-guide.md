@@ -116,7 +116,7 @@ The **Tracker** page (`/tracker`) is your record of everything you've applied to
 
 ## 8. Daily limit and source health
 
-- JobPilot enforces a **daily application cap** (configurable in Settings → Search). Automated submissions count, and in the prepare queue also filled forms that wait for you. The day starts at UTC midnight.
+- JobPilot enforces a **daily application cap** (configurable in Settings → Search). Sent and possibly sent applications count. A filled form that waits for you does not. The day starts at UTC midnight.
 - The dashboard and queue surface **source health**, so you can tell at a glance whether a given board is returning results.
 
 ---

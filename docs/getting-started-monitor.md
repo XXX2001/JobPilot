@@ -241,7 +241,7 @@ Each job is matched once. A job you have already seen, or one reposted with the 
 
 ## The shortlist: apply, maybe, skip
 
-Give your criteria in **Settings → Criteria**. Every 2 minutes JobPilot sorts up to 5 new matches, newest first, also those from a first poll. For SmartRecruiters, Greenhouse, Ashby and Lever it first reads the full public posting. Each job gets **apply**, **maybe** or **skip**, with a reason. A job known only by its title is marked as title only and not judged.
+Give your criteria in **Settings → Criteria**. Every 2 minutes JobPilot sorts up to 5 new matches, newest first, also those from a first poll. For SmartRecruiters, Greenhouse, Ashby and Lever it first reads the full public posting. Each job gets **apply**, **maybe** or **skip**, with a reason. A job known only by its title is marked as title only. The shortlist does not judge it. For the cards of a job board's own search, the [title gate](architecture/matching-and-shortlist.md#the-title-gate) does judge the title: it keeps the ones worth opening, and takes the others out of the queue.
 
 **What goes to a model:** the posting, your criteria, your search keywords and the text of your CV, with contact details removed as far as they can be recognised. It goes to the form model you confirmed in **Settings → Form model**, or to your writing model while that is off.
 

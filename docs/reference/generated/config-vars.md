@@ -10,6 +10,7 @@ Every field of the settings class (`backend/config.py#Settings`). Each one is re
 | `APPLY_TIER1_ENABLED` | `bool` | `True` | Feature flag: enable Tier 1 Playwright direct filler (mirrors SCRAPLING_ENABLED) |
 | `APPLY_TIER2_MAX_STEPS` | `int` | `25` | Tier 2 (browser agent) caps per agent run. Past either one the run fails closed: nothing is recorded as applied. |
 | `APPLY_TIER2_TIMEOUT_SECONDS` | `float` | `300.0` |  |
+| `ATTEMPTS_PER_DAY_MAX` | `int` | `30` | Forms started in one day, sent or not, after which autopilot starts no more of its own. |
 | `AUTOPILOT_TABS_MAX` | `int` | `6` | With autopilot on: more tabs may wait, because nobody looks at them for hours. |
 | `BOARD_BACKOFF_MAX_SECONDS` | `int` | `86400` |  |
 | `BOARD_BACKOFF_SECONDS` | `int` | `7200` | After a refusal (HTTP 429 or 403, a sign-in wall, a check page) without Retry-After: the site is left alone this long, doubled at each refusal in a row, up to the maximum. |

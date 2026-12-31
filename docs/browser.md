@@ -200,11 +200,11 @@ It opens its own tab through `open_context`, in the dedicated JobPilot Chrome, w
 
 Fields below the fold are found by scrolling: first the panels that hold form fields (a modal, an inner pane), then the document. Lists of buttons outside a form are never scrolled to complete a form.
 
-AUTO stays off by default (`JOBPILOT_AUTO_SUBMIT_ENABLED=false`). [Autopilot](applying.md#autopilot) sends without a review. When you turn AUTO on, a form that passes the ready check is shown for your approval; corrections trigger another review. Review keys identify the frame and node, with labels in the review note. Cross-origin frame fields are read-only in this review. The approved send control is clicked once; the destination must confirm, including a confirmation inside an iframe. Another form step or an uncertain result becomes `needs_verification`, without retry. If the button cannot be clicked (covered or hidden) and the form is still there unchanged, nothing was sent and you get a new review. If the page changed in the meantime, you may have sent the form, so the result is `needs_verification`.
+AUTO stays off by default (`JOBPILOT_AUTO_SUBMIT_ENABLED=false`). [Autopilot](applying.md#autopilot) sends without a review. When you turn AUTO on, a form that passes the ready check is shown for your approval; corrections trigger another review. Review keys identify the frame and node, with labels in the review note. Cross-origin frame fields are read-only in this review. The approved send control is clicked once; the destination must confirm. This check reads the main page only, not frames. Another form step or an uncertain result becomes `needs_verification`, without retry. If the button cannot be clicked (covered or hidden) and the form is still there unchanged, nothing was sent and you get a new review. If the page changed in the meantime, you may have sent the form, so the result is `needs_verification`.
 
 ## Job-site accounts
 
-Accounts are created only for a job you picked, while its form is being filled.
+Accounts are created while a form is being filled: for a job you picked, and for a job that autopilot picked only when it may accept required terms.
 
 Set your profile email and sign in to Google (Gmail) in the JobPilot Chrome from the
 welcome page's **You** step. When an isolated job-site account page offers **Sign in
@@ -301,6 +301,5 @@ The page has no address bar and no command for another tab, cannot upload or dow
 
 ## Not built
 
-- **Resume after a CAPTCHA.** JobPilot asks you to complete it in the open tab. The [prepare queue](applying.md#prepare-queue) pauses that site. The older tiers use `backend/applier/captcha_handler.py` (WebSocket notice, then poll until cleared or 300 s).
 - **Closing Chrome automatically when idle.** Native users can close it with `./jobpilot stop --chrome`.
 - **A proven session check for Indeed and Welcome to the Jungle.** Indeed's cookie name was never compared with a real session; none is known for Welcome to the Jungle.

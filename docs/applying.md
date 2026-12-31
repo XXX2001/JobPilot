@@ -11,7 +11,7 @@ The code is in `backend/applier/`. The reasons for the design are in [the 2026-1
 | Mode | Strategy | Browser | Submits? | Counts against daily limit |
 |------|----------|---------|----------|----------------------------|
 | `auto` | `AutoApplyStrategy` (`auto_apply.py`) | Visible Chrome | With `JOBPILOT_AUTO_SUBMIT_ENABLED=true`, after your approval; from the queue without it, with [autopilot](#autopilot). Both off by default | Yes |
-| `assisted` | `AssistedApplyStrategy` (`assisted_apply.py`) | Visible Chrome, tab left open | No. You send it | A filled form that waits counts for the [prepare queue](#prepare-queue) |
+| `assisted` | `AssistedApplyStrategy` (`assisted_apply.py`) | Visible Chrome, tab left open | No. You send it | No. It counts once it is sent ([prepare queue](#prepare-queue)) |
 | `manual` | `ManualApplyStrategy` (`manual_apply.py`) | None | No | No |
 
 `manual` is the fallback: it copies the CV/cover-letter PDFs into `~/Downloads` and opens the apply URL with `webbrowser.open` — no automation, no daily-limit reservation.
@@ -35,7 +35,7 @@ When the form driver is in use and stops, you get the reason. The older fillers 
 1. It refuses a second attempt on a job that already runs, also through a second match of the same job.
 2. For `auto` and `assisted`, it takes the single form lock. If another form is being filled, it says so and you can use **Prepare**.
 3. It refuses a job that has an unresolved or possibly sent application, or whose link leads to the same posting as one (`prepare.check_start`). For `auto` and `assisted` it also refuses a blocked site, and a new form while `WAITING_TABS_MAX` filled tabs already wait. This applies to **Apply** as well as **Prepare**.
-4. It waits for the [pace](#pace). A wait longer than `OTHER_HOST_GAP_SECONDS` is refused with the time at which it works.
+4. It waits for the [pace](#pace). A wait longer than 1.5 times `OTHER_HOST_GAP_SECONDS` is refused with the time at which it works.
 5. It reserves a daily-limit slot and creates or claims the job's row in the prepare queue.
 6. It runs the state machine below, then records the result.
 
@@ -75,7 +75,7 @@ Opening a link, pre-filling a form, clicking submit and an agent saying "done" a
 | `confirmed` | `applied`, `confirmation_source=destination` | The destination page showed a confirmation (`backend/applier/verification.py`); the matched text and URL are stored in `confirmation_evidence`. A phrase with a failure word near it ("not successfully submitted", "an error occurred") or one already on the page before the click is `needs_verification` instead. |
 | `awaiting_user_submission` | `awaiting_submission` | Manual opened the link / assisted pre-filled the form; the user submits. `next_action_url` carries the link (also when no browser could be opened). |
 | `needs_verification` | `needs_verification` | Submit was clicked (or the submit agent was interrupted) but no confirmation was seen. The form driver reads the page again every half second for up to 20 s after its click (`backend/applier/harness/runner.py#_submit`), because a form that sends in the background confirms a moment later. Never retried automatically; counts against the daily cap. |
-| `failed` | `cancelled` (the quota slot is released; the reason is not kept on the application) | Only when nothing can have been submitted — e.g. the page did not navigate and still shows invalid fields after the click. Validation-looking text alone, or invalid fields after navigating, is `needs_verification`. |
+| `failed` | `cancelled` (the quota slot is released; the reason is kept in the notes and in an `attempt_failed` event) | Only when nothing can have been submitted — e.g. the page did not navigate and still shows invalid fields after the click. Validation-looking text alone, or invalid fields after navigating, is `needs_verification`. |
 | `cancelled` | `cancelled` | Cancelled before submission. |
 
 After a Tier-1 submit click the outcome is final for that attempt — it never falls back to Tier 2, which could submit twice; an exception from the click itself is `needs_verification`. A preparation agent that crashes is checked for a confirmation page too. If recording a confirmed or unverified outcome fails locally, the attempt becomes `needs_verification` and keeps its quota slot. While a job has a `pending`, `awaiting_submission`, `needs_verification`, `applied` or later application, a new attempt is refused (409), and such jobs (match status `applying`) are not re-queued by later batches. You resolve a waiting row with **Sent** (`POST /api/applications/{id}/confirm-submitted`, `confirmation_source=user`) or **Not sent** (`POST /api/applications/{id}/not-sent`); marking a row applied by hand with `PATCH` is recorded the same way as **Sent**. Rows that were `applied` before this change carry `confirmation_source=legacy_unknown`.
@@ -83,7 +83,7 @@ After a Tier-1 submit click the outcome is final for that attempt — it never f
 Terminal `on_enter` handlers (`engine.py`) perform compensation:
 
 - **APPLIED** — closes the browser, *except* for `assisted` (its browser is intentionally left open for the user).
-- **CANCELLED** / **FAILED** — release the reserved daily-limit slot and close the browser.
+- **CANCELLED** / **FAILED** — release the reserved daily-limit slot and close the browser. The reason is saved with the application (`backend/applier/recorder.py#ApplicationRecorder.release_reserved_slot`).
 - **REMOTE_SUBMITTED_LOCAL_FAILED** — record a `db_write_failed` `ApplicationEvent` in a fresh transaction, then close the browser (mode-aware, like APPLIED).
 
 ## Strategy dispatch (`engine._dispatch`)
@@ -141,17 +141,17 @@ Browser agents get restricted tools (`restricted_tools` in `_strategy_common.py`
 
 ## Daily limit (`daily_limit.py`)
 
-`DailyLimitGuard` (`daily_limit.py`) is the **automated-submission guard** (W11). There is one policy: `DailyLimitGuard.from_settings(db)` reads `SearchSettings.daily_limit` (default `DAILY_LIMIT`, 10) at reservation time, and the engine, the batch planner and `GET /api/applications/limit-status` all use it, so changing the setting changes enforcement immediately. A row counts when it holds a reservation for the current **UTC day** (`quota_reserved_at >= quota_day_start()`, the same midnight shown as `resets_at`) and its status is `pending`, `needs_verification`, `applied` or a later recruiting status (`interview`, `offer`, `rejected`). Those same possibly-submitted statuses block a new apply for the job. `reserve_slot` inserts the reservation and recounts inside one write transaction, so two connections cannot both take the last slot. The recorder clears `quota_reserved_at` once non-submission is established (prepared for the user, cancelled, failed before submit); it keeps it for confirmed and possibly-submitted attempts, so retries cannot evade the cap. Hand-recorded tracker entries and manual/assisted preparation never consume this reservation. The prepare queue counts more: see [Prepare queue](#prepare-queue). Lowering the limit blocks new reservations without touching existing rows; a reservation keeps the day it was made on, except that approving a review opened before UTC midnight moves it onto the new day, and the approval is refused with 409 (the review stays open) when the new day is already full.
+`DailyLimitGuard` (`daily_limit.py`) is the **automated-submission guard** (W11). There is one policy: `DailyLimitGuard.from_settings(db)` reads `SearchSettings.daily_limit` (default `DAILY_LIMIT`, 10) at reservation time, and the engine, the batch planner and `GET /api/applications/limit-status` all use it, so changing the setting changes enforcement immediately. A row counts when it holds a reservation for the current **UTC day** (`quota_reserved_at >= quota_day_start()`, the same midnight shown as `resets_at`) and its status is `pending`, `needs_verification`, `applied` or a later recruiting status (`interview`, `offer`, `rejected`). Those same possibly-submitted statuses block a new apply for the job. `reserve_slot` inserts the reservation and recounts inside one write transaction, so two connections cannot both take the last slot. The recorder clears `quota_reserved_at` once non-submission is established (prepared for the user, cancelled, failed before submit); it keeps it for confirmed and possibly-submitted attempts, so retries cannot evade the cap. Hand-recorded tracker entries and manual/assisted preparation never consume this reservation. The prepare queue counts differently, without forms that wait and with forms you sent yourself: see [Prepare queue](#prepare-queue). Lowering the limit blocks new reservations without touching existing rows; a reservation keeps the day it was made on, except that approving a review opened before UTC midnight moves it onto the new day, and the approval is refused with 409 (the review stays open) when the new day is already full.
 
 The only safe gate is `reserve_slot` (`daily_limit.py`), which is **atomic**:
 
-1. Insert a `pending` `Application` placeholder with `applied_at = now`, then `flush()` (issuing the INSERT takes SQLite's RESERVED write lock).
+1. Insert a `pending` `Application` placeholder with `quota_reserved_at = now`, then `flush()` (issuing the INSERT takes SQLite's RESERVED write lock).
 2. Re-`COUNT` the day's countable rows. If over the limit → `rollback()` and raise `DailyLimitExceeded`.
 3. Otherwise `commit()` so a concurrent reservation on another connection sees it, and return the placeholder id.
 
 This closes the TOCTOU race between a non-atomic `can_apply` check and the subsequent insert. The read-only helpers `remaining_today`, `can_apply`, `assert_can_apply` remain for informational use (e.g. the batch runner pre-computing how many CVs to generate) and must **not** be used as the submit gate.
 
-The reserved placeholder is later updated in place by the recorder, or released (status → `cancelled`, `applied_at` cleared) by `ApplicationRecorder.release_reserved_slot` on cancel/fail.
+The reserved placeholder is later updated in place by the recorder, or released (status → `cancelled`, `applied_at` cleared) by `ApplicationRecorder.release_reserved_slot` on cancel/fail. With a reason, it also writes the notes and an `attempt_failed` event.
 
 ## Recording the outcome (`recorder.py`)
 
@@ -192,7 +192,7 @@ The model gets a numbered list of the controls, a screenshot with the same numbe
 
 ### Send guard
 
-The driver never presses a control that sends the application. A **Next**, **Continue** or **Review** button is pressed only when the form's own step bar or step counter shows that another part of the form follows. Otherwise you are asked to press it, and JobPilot goes on when the page changes. If a press may have sent the application, the result is `needs_verification` and there is no retry.
+The driver never presses a control that sends the application. A **Next**, **Continue** or **Review** button is pressed only when the form's own step bar or step counter shows that another part of the form follows. Otherwise you are asked to press it, and JobPilot goes on when the page changes. If a press may have sent the application and the form is then gone, or you pressed a button that JobPilot asked for and nothing changed, the result is `needs_verification` and there is no retry. When the form is still shown, it goes to you as `awaiting_submission`. A form that you cancel then is recorded `cancelled` ([known limit](architecture/form-driver.md#known-limits)).
 
 ### Ready check
 
@@ -307,7 +307,8 @@ Pick several jobs with **Prepare**. JobPilot fills them one at a time and leaves
 | Pause between two forms on one site | `SAME_HOST_GAP_SECONDS`, 8 to 12 minutes |
 | Pause between two forms on different sites | `OTHER_HOST_GAP_SECONDS`, 90 s |
 | After a CAPTCHA or a refused page | The site pauses 15 minutes, then twice as long each time, at most 24 hours |
-| Daily limit | Your limit in Search settings (10). The queue counts sent, possibly sent and filled waiting forms; the day starts at UTC midnight |
+| Daily limit | Your limit in Search settings (10). The queue counts sent and possibly sent forms, and results that could not be recorded. Waiting forms do not count. The day starts at UTC midnight |
+| Forms autopilot starts in a day | `ATTEMPTS_PER_DAY_MAX`, 30. Forms you queue yourself still start |
 
 All of these are read from the database, so a restart does not shorten them. When the form model (Local only) or the JobPilot Chrome does not answer, the queued jobs keep their place. In Automatic mode Claude fills the forms while your server is off.
 
@@ -318,7 +319,7 @@ After you press send in the tab, come back to JobPilot. `POST /api/prepare/check
 - **Sent**: the application is recorded as applied by you.
 - **Not sent**: JobPilot closes the old tab, cancels the application and frees the job. If the tab cannot be closed, shows what looks like a confirmation, or is not known, it asks you to look first.
 
-A closed tab proves nothing. After a restart in the middle of a form, the form is marked interrupted and is not started again.
+A closed tab proves nothing. After a restart in the middle of a form, the form is marked interrupted and is not started again. A form that had not started yet goes back to the queue.
 
 ### Alerts
 
@@ -333,7 +334,7 @@ Off by default. Switched on in **Settings → Autopilot**, the prepare queue als
 | Option, off by default | What it adds |
 | --- | --- |
 | Accept required privacy notices and terms | The required boxes are ticked, and forms that say "by sending you accept" are sent. A required question with one answer, "Yes", is such a box ("Do you agree to the Terms and the Privacy Policy of X?"). So is a required box for the use of your data for this application only ("I agree that my data is used by the company to process my application"). The words are kept with the application (`accepted_terms`), with the addresses of the pages they link to |
-| Pick jobs from "Apply first" | The best jobs are queued up to the daily limit left. Never the other groups, a job you applied to or refused, a closed one, or one without a usable link |
+| Pick jobs from "Apply first" | The best jobs are queued up to the daily limit left. Never the other groups, a job you applied to or refused, a closed one, one that a hard filter now rejects, or one without a usable link. A form that failed before its tab opened, with nothing sent, is picked [once more](architecture/prepare-queue-and-autopilot.md#one-retry) after an hour |
 | Send texts the form model wrote | Open questions such as a motivation, and a cover letter that JobPilot wrote because the form asks for it as a file. Without it these forms wait for you |
 | Send on LinkedIn, Indeed and Welcome to the Jungle | The profile you keep on that site goes with the application, as it is there. JobPilot does not check it. Without it, forms on these sites are filled and wait for you |
 | Verify each form before sending | At each step the form model says whether this is a genuine application for the job. One finding on any page holds the form: it asks for money, sells your data, looks like a scam, is about something else, or cannot be judged. It also permits one thing: with the first option or the one for declarations, a required notice box with unknown words beside it is ticked when the model found nothing wrong. See [the form verifier](architecture/prepare-queue-and-autopilot.md#what-autopilot-adds) |
@@ -350,7 +351,7 @@ Off by default. Switched on in **Settings → Autopilot**, the prepare queue als
 6. The page does not say that a document or profile it already holds goes along, and shows no file name other than that of the document JobPilot attached. A summary line such as "First name: Bob" must show the value that JobPilot typed.
 7. Every part of the page can be read. A closed shadow root that shows something holds the form.
 8. The checks between review and click pass: same documents, same button, same values, no invalid field.
-9. Read again from the database: autopilot is on, the options still hold, the daily limit is not reached, the application is still being filled, and a job it picked is still in "Apply first".
+9. Read again from the database: autopilot is on, the options still hold, the daily limit is not reached (counted again at the click), the application is still being filled, and a job it picked is still in "Apply first".
 10. Last, the whole page is read again and must be the page of points 1 to 7: its words, every field with the hidden ones, and what its forms do. Then JobPilot clicks.
 
 **A form in a dialog.** Some sites show the form in a dialog over their own page, with their menu, their offers and the job text behind it. When the browser itself holds that dialog modal (a `<dialog>` opened with `showModal()`), nobody can press or fill what stands outside it. On the own form of a job site where this was looked at on the live page (LinkedIn), "the page" in points 5 to 7 and 10 is then the dialog and what is sent with it: the dialog itself with its name, its words and its fields; a popover that is shown over it; every form that a field or button of the dialog belongs to, wherever that form stands, with its words and all its fields; and the frames in the dialog. Behind the dialog, a box that is ticked holds the form, whatever its words: nobody ticked it in this form. So does a field there that is not shown and says yes to something, whatever its kind. Three more things are judged there like the form: every line that speaks of applying or of sending, is an agreement ("By continuing you accept ..."), or names what is yours (papers, answers, data, profile, name, contact details; "the information you provide", "personal data"), also when it is not shown, stands in an attribute or is drawn by a style sheet, and with such a line what stands under it when it is a heading ("When you apply" over a list), up to the next heading of its rank, with what a shadow root or a closed box holds there, the text of a picture, a tip, a text that a style sheet draws, and, when a frame stands under such a heading, every frame behind the dialog in full; a line that is shown there in so many words and names a price that is no pay; and what is chosen there in another way (a radio button, a pressed switch, an entry of a list or of a menu, the current item, the text of a list that shows its choice, what a field that is shown holds), by its words under the names of all the groups around it, or under the plain text right before a set of radio buttons that no group names. A frame behind the dialog is read in the same way. Such a line is kept from every step: a later step may take it away. A field there that changes between the check and the click holds the form, in a frame there as well. The rest behind the dialog is not judged: the names of links, buttons and choices, lines without any of those marks (the site's offers, the job text), and pictures. On a tab where JobPilot itself filled or chose something that stood in no modal dialog, answered there by a button or uploaded a file there, the page is the form and a dialog only its last step: everything is read, also after the page drew its fields again or put a summary in their place. A box that only calls itself a dialog, a dialog that is open without being modal, and two modal dialogs at once change nothing either: the whole page is read. On every other site the whole page is read as well, with or without a modal dialog: what such a page keeps behind its dialog was never looked at, and a form there may wait for you over the words of the page around it. Nothing treats a modal dialog in a special way there: the page reader sees what stands behind it, a field under the dialog counts as covered, and a heading of the page stands above a field in the dialog ("Emergency contact", then "First name"). An employer's frame on a page of LinkedIn is read whole too.
@@ -367,7 +368,7 @@ Otherwise the tab stays open for you and the queue goes on with other jobs. Afte
 
 ### New accounts and lost sign-ins
 
-With "Accept required privacy notices and terms", JobPilot may create the account that an employer's site asks for, and the form then goes on. Without it, a job that JobPilot picked gets no account, also not through "Sign in with Google"; it still signs in, by password or with Google, where an account is already on record. A job you queued gets one, but its form waits for you, because the account accepted terms. All jobs share one limit of 10 new accounts a day. The sign-up page is read with the same list of words before the account is made, also what stands behind it when it is a modal dialog: a fee, a subscription or a ticked newsletter leaves it to you.
+With "Accept required privacy notices and terms", JobPilot may create the account that an employer's site asks for, and the form then goes on. Without it, a job that JobPilot picked gets no account, also not through "Sign in with Google"; it still signs in, by password or with Google, where an account is already on record. A job you queued gets one, but with autopilot on its form waits for you, because the account accepted terms. All jobs share one limit of 10 new accounts a day. When a form runs unattended, the sign-up page is read with the same list of words before the account is made, also what stands behind it when it is a modal dialog: a fee, a subscription or a ticked newsletter leaves it to you.
 
 When a site has signed you out, its jobs stay in the queue, also the one that found it out. They take no room from other jobs, no more jobs of that site are picked, and the queue page says what to do.
 
@@ -391,7 +392,7 @@ Some harmless pages always wait for you: those with a running clock, and those w
 | Pause between two sites | `OTHER_HOST_GAP_SECONDS` plus up to half of it, drawn from the number of the last form |
 | Filled tabs waiting for you | `AUTOPILOT_TABS_MAX`, 6. When they are full, the tab that waited longest, at least 3 hours, is closed; its application stays unresolved until you say Sent or Not sent. JobPilot cannot tell whether you are typing in that tab |
 
-The other limits of the [pace](#pace) stay the same. The hours hold back the start of a form, and a form that is ready after them waits for you. Autopilot does not hide that the browser is automated.
+The other limits of the [pace](#pace) stay the same. While autopilot is on and in its active hours, it opens the JobPilot Chrome again when it was closed. The hours hold back the start of a form, and a form that is ready after them waits for you. Autopilot does not hide that the browser is automated.
 
 ## CAPTCHA handling (`captcha_handler.py`)
 

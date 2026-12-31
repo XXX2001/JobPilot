@@ -103,7 +103,7 @@ For `CANCELLED` and `FAILED` the application row ends as `cancelled`, unless it 
 | `awaiting_user_submission` | `awaiting_submission` | no |
 | `cancelled`, `failed` | `cancelled` | no |
 
-For the first three rows the mapping is `backend/applier/__init__.py#normalize_result_status`. A `cancelled` or `failed` result does not reach the recorder: the release of the slot writes `cancelled`. If the row already says that the application was sent (the owner said so while the form was being filled), the recorder only adds an event.
+For the first three rows the mapping is `backend/applier/__init__.py#normalize_result_status`. A `cancelled` or `failed` result does not reach the recorder: the release of the slot writes `cancelled`, with the reason in the notes and in an `attempt_failed` event (`backend/applier/recorder.py#ApplicationRecorder.release_reserved_slot`). If the row already says that the application was sent (the owner said so while the form was being filled), the recorder only adds an event.
 
 `backend/applier/verification.py#classify_page` answers `confirmed`, `rejected` or `unknown`. A confirmation phrase does not count when a failure word is near it or when it was on the page before the click. No model judgement confirms a send: after the form driver's click, a page that this check does not confirm ends as `needs_verification` (`backend/applier/harness/runner.py#_submit`).
 
@@ -192,8 +192,7 @@ The tests use fakes for models and strategies, a temporary database, and local p
 
 ## Known limits
 
-- The daily guard counts reservations only. A form that the owner sends himself holds none, so it does not count there. The queue counts differently (see [the other page](prepare-queue-and-autopilot.md#pace-rules)).
-- A failed attempt leaves a `cancelled` application without the reason. The reason is in the response and on the queue row.
+- The daily guard counts reservations only. A form that the owner sends himself holds none, so it does not count there. The queue counts differently (see [the other page](prepare-queue-and-autopilot.md#daily-limit-and-attempts)).
 - The confirmation phrases cover English, French and German. How well they match real sites is not established.
 - A Tier 1 review that nobody answers in 30 minutes falls back to Tier 2 instead of ending the attempt (`backend/applier/form_filler.py#_wait_decision`).
 - The older Tier 1 assisted path sends no additional answers to the model and has no CAPTCHA check (`backend/applier/form_filler.py#PlaywrightFormFiller.fill_only`).

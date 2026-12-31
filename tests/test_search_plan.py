@@ -15,6 +15,7 @@ from sqlalchemy.exc import OperationalError
 
 from backend.config import settings
 from backend.database import AsyncSessionLocal
+from backend.models.assist import AutopilotSetting
 from backend.models.job import HostBudget, Job, JobMatch, JobSource, SearchPlanItem
 from backend.models.user import SearchSettings
 from backend.monitor import shortlist
@@ -595,6 +596,67 @@ async def test_the_plan_starts_again_by_itself_only_when_asked_to(
     assert len(board.requests) == 1  # SEARCH_REPEAT_HOURS = 0: only on request
     monkeypatch.setattr(settings, "SEARCH_REPEAT_HOURS", 6)
     await paced.tick()
+    await paced.tick()
+    assert len(board.requests) == 2
+
+
+async def test_find_starts_the_first_search_by_itself(searches_only, clock, board):
+    await setup(["robotics engineer"], ("Paris",))
+    board.pages["/jobs/search/"] = titles_page(["Robotics Engineer"])
+    paced = search(board)
+    await paced.tick()
+    assert board.requests == []  # No level chosen and no repeat set: only on request.
+    async with AsyncSessionLocal() as db:
+        db.add(AutopilotSetting(id=1, enabled=False, stage="find"))
+        await db.commit()
+    await paced.tick()
+    assert len(board.requests) == 1
+
+
+async def test_a_board_that_keeps_refusing_does_not_stop_the_repeat_of_the_others(
+    searches_only, clock, board
+):
+    source = await setup(["robotics engineer"], ("Paris",))
+    board.pages["/jobs/search/"] = titles_page(["Robotics Engineer"])
+    paced = search(board)
+    await paced.top_up()
+    await paced.tick()
+    async with AsyncSessionLocal() as db:
+        other = (await db.scalars(select(JobSource).where(JobSource.name == "indeed"))).first()
+        if other is None:
+            other = JobSource(name="indeed", type="browser", url="https://www.indeed.com/")
+            db.add(other)
+        other.enabled = True
+        await db.flush()
+        db.add(SearchPlanItem(source_id=other.id, keyword="robotics engineer", location="Paris",
+                              page=1, pending=True, requested_at=clock.now, fail_count=3))
+        db.add(AutopilotSetting(id=1, enabled=False, stage="find"))
+        await db.commit()
+    clock.pass_time(23 * 3600)
+    await paced._repeat_if_due()
+    assert not any(i.pending for i in await items() if i.source_id == source)
+    clock.pass_time(2 * 3600)
+    await paced._repeat_if_due()
+    assert all(i.pending for i in await items() if i.source_id == source)
+
+
+async def test_switching_off_stops_the_ticks_until_the_owner_asks_again(
+    searches_only, clock, board
+):
+    await setup(["robotics engineer"], ("Paris",))
+    board.pages["/jobs/search/"] = titles_page(["Robotics Engineer"])
+    paced = search(board)
+    await paced.top_up()
+    await paced.tick()
+    assert len(board.requests) == 1
+    async with AsyncSessionLocal() as db:
+        db.add(AutopilotSetting(id=1, enabled=False, stage="off", stage_since=clock.now))
+        await db.commit()
+    clock.pass_time(421)
+    await paced.tick()
+    assert len(board.requests) == 1
+    clock.pass_time(421)
+    await paced.top_up()
     await paced.tick()
     assert len(board.requests) == 2
 

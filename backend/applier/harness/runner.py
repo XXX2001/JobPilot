@@ -1668,7 +1668,7 @@ async def _harness_apply(
             message=str(exc) if isinstance(exc, BlockedSite) else (
                 f"The form model stopped before anything was sent: {reason.rstrip('.')}. "
                 + _warning(partial)
-                + ("The tab stays open. " if keep_open and not page.is_closed() else "")
+                + ("The tab stays open. " if keep_open and page and not page.is_closed() else "")
                 + "Try again or complete the application at the link."
             ),
         )

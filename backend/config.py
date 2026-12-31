@@ -133,7 +133,8 @@ class Settings(BaseSettings):
     # Descriptions read from posting pages per day, best title rank first. Reading also
     # stops while three times the daily application limit of described jobs wait.
     ENRICH_DAILY_MAX: int = 50
-    # Start the search plan again this many hours after it finished; 0 = only on request.
+    # Start the search plan again this many hours after it finished; 0 means every 24 hours
+    # while the automation level is find or higher.
     SEARCH_REPEAT_HOURS: float = 0
     # ── Posting pages read in the signed-in JobPilot Chrome (backend/scraping/chrome_reader.py)
     # Only for a site the owner allowed JobPilot to use with their sign-in, and only while

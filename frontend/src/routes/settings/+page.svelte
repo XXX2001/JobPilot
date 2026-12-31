@@ -21,7 +21,7 @@
 		['search', 'Search', Search],
 		['criteria', 'Criteria', ListChecks],
 		['form-model', 'Form model', Bot],
-		['autopilot', 'Autopilot', Send],
+		['autopilot', 'Automation', Send],
 		['answers', 'Answers', MessageSquareText],
 		['sites', 'Sites', Globe],
 		['sources', 'Sources', Code],

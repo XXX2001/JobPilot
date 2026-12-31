@@ -161,7 +161,7 @@ JobPilot does not change the address it listens on and configures nothing on the
 
 ## Settings
 
-- The switch and the address are stored in `choices.json` (`backend/browser/choices.py#remember_phone_handover`) and set in Settings, Autopilot, "Your turn, from your phone".
+- The switch and the address are stored in `choices.json` (`backend/browser/choices.py#remember_phone_handover`) and set in Settings, Automation, "Your turn, from your phone".
 - `NTFY_URL`: when set, the alert of a wait carries the link. See [config variables](../reference/generated/config-vars.md).
 - The life of a link, the number of wrong links and the picture rate are constants: `backend/applier/handover.py#LIFETIME_S`, `backend/applier/handover.py#WRONG_MAX`, `backend/api/handover.py#FRAME_SECONDS`.
 

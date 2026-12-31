@@ -210,18 +210,20 @@ export type AutopilotOption =
 	| 'declare_notices' | 'verify_forms';
 /** `custom`: any other mix of options while autopilot is on. */
 export type AutopilotLevel = 'off' | 'careful' | 'full' | 'custom';
+export type AutopilotStage = 'off' | 'find' | 'prepare' | 'send';
 export interface AutopilotStatus extends Record<AutopilotOption, boolean> {
 	/** JobPilot sends without a review now. */
 	on: boolean;
 	/** `run`: started with --autopilot, for this run only. */
 	source: 'off' | 'settings' | 'run';
+	stage: AutopilotStage;
 	level: AutopilotLevel;
 	paused: boolean;
 	active_from: string;
 	active_until: string;
 	confirmed_at: string | null;
 	daily_limit: number;
-	confirmation: Record<'enabled' | AutopilotOption, string[]>;
+	confirmation: Record<'enabled' | 'prepare' | AutopilotOption, string[]>;
 	/** Jobs left for autopilot to pick, and jobs in "Maybe", which it never picks. */
 	apply_first?: number;
 	maybe?: number;
@@ -230,6 +232,7 @@ export interface AutopilotStatus extends Record<AutopilotOption, boolean> {
 }
 export interface AutopilotInput extends Record<AutopilotOption, boolean> {
 	enabled: boolean;
+	stage: Exclude<AutopilotStage, 'send'>;
 	active_from: string;
 	active_until: string;
 	confirm: boolean;

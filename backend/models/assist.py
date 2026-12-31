@@ -178,6 +178,9 @@ class AutopilotSetting(Base):
     enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )
+    # What happens while sending is off: "off", "find" or "prepare".
+    stage: Mapped[str | None] = mapped_column(String, nullable=True)
+    stage_since: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     paused: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )

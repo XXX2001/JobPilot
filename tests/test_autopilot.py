@@ -89,7 +89,7 @@ def test_api_needs_a_confirmation_for_everything_that_allows_more(test_app: Test
     first = test_app.get("/api/autopilot").json()
     assert first["on"] is False and first["source"] == "off" and first["confirmed_at"] is None
     assert "without showing them to you" in " ".join(first["confirmation"]["enabled"])
-    assert set(first["confirmation"]) == {"enabled", *autopilot.OPTIONS}
+    assert set(first["confirmation"]) == {"enabled", "prepare", *autopilot.OPTIONS}
     assert test_app.put("/api/autopilot", json={"enabled": True}).status_code == 422
     assert test_app.get("/api/autopilot").json()["on"] is False
     done = test_app.put("/api/autopilot", json={"enabled": True, "confirm": True}).json()
@@ -146,6 +146,36 @@ def test_api_says_when_the_next_form_starts_outside_the_active_hours(
     assert test_app.get("/api/autopilot").json()["opens_at"] is None
 
 
+async def test_stage_prepare_needs_confirm_then_works_without_sending(test_app, monkeypatch):
+    assert test_app.put(
+        "/api/autopilot", json={"enabled": False, "stage": "prepare"}).status_code == 422
+    done = test_app.put(
+        "/api/autopilot", json={"enabled": False, "stage": "prepare", "confirm": True}).json()
+    assert done["stage"] == "prepare" and done["on"] is False
+    found = await state()
+    assert found.stage == "prepare" and found.works and found.picks and not found.on
+
+
+async def test_off_in_a_run_started_with_autopilot_stops_the_search_too(test_app, monkeypatch):
+    monkeypatch.setattr(settings, "jobpilot_autopilot", True)
+    refused = test_app.put(
+        "/api/autopilot", json={"enabled": False, "stage": "prepare", "confirm": True})
+    assert refused.status_code == 422 and (await state()).stage == "send"
+    test_app.put("/api/autopilot", json={"enabled": False, "stage": "off"})
+    found = await state()
+    assert found.stage == "off" and found.stopped_since and not found.on
+
+
+async def test_an_old_row_without_a_stage_follows_enabled_then_the_repeat_hours(monkeypatch):
+    await switch(enabled=True)
+    assert (await state()).stage == "send"
+    await switch(enabled=False)
+    monkeypatch.setattr(settings, "SEARCH_REPEAT_HOURS", 24)
+    assert (await state()).stage == "find"
+    monkeypatch.setattr(settings, "SEARCH_REPEAT_HOURS", 0)
+    assert (await state()).stage == "off"
+
+
 # ── Hours and pace ────────────────────────────────────────────────────────────
 
 
@@ -177,6 +207,20 @@ async def test_no_form_starts_outside_the_hours(queue, monkeypatch):  # noqa: F8
     assert queue.filled == [] and (row, pause.reason, pause.until) == (None, "hours", until)
     await switch(paused=True)  # Without autopilot the owner's own queue has no hours.
     assert (await next_at())[0] is not None
+
+
+async def test_prepare_outside_the_hours_lets_the_owner_start_but_waits_for_picks(monkeypatch):
+    picked, own = await judged(1, 90), await judged(2, 50)
+    async with AsyncSessionLocal() as db:
+        await prepare.enqueue(db, [picked], {}, auto_picked=True)
+    await switch(enabled=False, stage="prepare")
+    until = naive_utc_now() + timedelta(hours=3)
+    monkeypatch.setattr(autopilot, "opens_at", lambda state, now: until)
+    row, pause = await next_at()
+    assert row is None and pause.reason == "hours"
+    await enqueue([own])
+    row, pause = await next_at()
+    assert pause is None and row is not None and row.job_match_id == own
 
 
 async def test_the_gap_between_sites_is_a_little_longer_and_stays_the_same(always):

@@ -213,7 +213,7 @@ async def next_start(db, host: str, *, exclude: int | None = None) -> tuple[date
     last = (await db.execute(begun.limit(1))).first()
     if last:
         gap = settings.OTHER_HOST_GAP_SECONDS
-        if (await autopilot.load(db)).on:
+        if (await autopilot.load(db)).works:
             gap = autopilot.site_gap(last.PrepareRequest.id)
         start = last.ended + timedelta(seconds=gap)
     rows = (await db.execute(begun.where(PrepareRequest.host == host).limit(20))).all()
@@ -397,8 +397,11 @@ async def plan_next(db, now: datetime) -> tuple[PrepareRequest | None, Pause | N
     if not auto.picks and not (queued := [row for row in queued if not row.auto_picked]):
         return None, Pause(
             "autopilot", "The jobs that JobPilot picked wait until it may pick jobs again.")
-    if auto.on and (opens := autopilot.opens_at(auto, now)) is not None:
-        return None, Pause("hours", "Autopilot works during its active hours.", opens)
+    if (opens := autopilot.opens_at(auto, now)) is not None:
+        # At the Prepare level the owner is there for his own picks: they start at any hour.
+        own = [] if auto.on else [row for row in queued if not row.auto_picked]
+        if auto.works and not (queued := own):
+            return None, Pause("hours", "Autopilot works during its active hours.", opens)
     if await waiting_tabs(db) >= (most := await tabs_max(db)):
         return None, Pause("tabs", _tabs_message(most))
     limit = await resolve_daily_limit(db)
@@ -895,7 +898,7 @@ async def _tick(app) -> None:
         await db.commit()
         await autopilot.withdraw(db)
         auto = await autopilot.load(db)
-        if auto.on and autopilot.opens_at(auto, naive_utc_now()) is None:
+        if auto.works and autopilot.opens_at(auto, naive_utc_now()) is None:
             await _reopen_chrome()
             await _park(db)
             if auto.picks:

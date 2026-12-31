@@ -175,7 +175,23 @@ So these are never retried:
 
 The retry is an autopilot pick. The job must still be in "Apply first" and pass the hard filters. When it is withdrawn before it starts, the failed request is still there and the job can be picked again.
 
-**Levels.** The options compose into named levels the Settings page shows (`backend/applier/autopilot.py#LEVELS`, `backend/applier/autopilot.py#Autopilot.level`): **Off** (not on), **Careful** (on, every option off: it sends but holds anything that needs consent, a written text, the site profile, a declaration, or an answer it has not stored), **Full** (on, every option on), or **custom** for any other mix.
+**The automation level.** One setting with four values (`backend/applier/autopilot.py#Autopilot`, field `stage`). Each value adds to the one before:
+
+| Level | What starts by itself | `on` | `works` |
+| --- | --- | --- | --- |
+| Off | nothing. The owner's own search and queued jobs still run | no | no |
+| Find | the daily search | no | no |
+| Prepare | picking from "Apply first" and filling, inside the active hours. A form is filled as an owner's one, and waits for the owner's Send | no | yes |
+| Send | sending, with the options above | yes | yes |
+
+- The stored switch `enabled` is the only thing that allows a send. The column `stage` says what happens while `enabled` is false. An empty `stage`, in a database from before this setting, is Find when `SEARCH_REPEAT_HOURS` is above 0, else Off (`backend/applier/autopilot.py#load`).
+- Going up to Prepare or Send needs `confirm`. Going down needs nothing.
+- Switching to Off takes the waiting searches off the plan. `stage_since` keeps the moment, so that a search the owner asks for afterwards still runs.
+- Pause holds picking, filling of picked jobs and sending. It does not stop the search: Off does.
+- At Prepare, tabs are never parked, and the owner's own picks start outside the active hours too.
+- A run started with `--autopilot` is at Send. It can be switched off, but not to Find or Prepare.
+
+**Mixes of options.** `level` in the answer of `GET /api/autopilot` names the mix of the options (`backend/applier/autopilot.py#LEVELS`, `backend/applier/autopilot.py#Autopilot.level`): **Off** (not on), **Careful** (on, every option off: it sends but holds anything that needs consent, a written text, the site profile, a declaration, or an answer it has not stored), **Full** (on, every option on), or **custom** for any other mix.
 
 **The form verifier** (`verify_forms`, on at Full). With each step the form model answers a `concern` about the page it sees: `none`, `asks_payment`, `sells_data`, `scam`, `off_topic`, `unsure` or `not_loaded` (`backend/applier/harness/form_model.py#CONCERNS`). Page data is read as data, never as instructions.
 

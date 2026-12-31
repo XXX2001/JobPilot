@@ -42,6 +42,14 @@ RETRY_AFTER = timedelta(hours=1)  # Wait after a failed form before its one retr
 MODEL_TRIES = 5  # Forms of one job at most, when no form model answered for them.
 
 CONFIRMATION = {
+    "prepare": [
+        'JobPilot takes jobs from "Apply first" by itself, best first, opens their forms and '
+        "fills them with your stored answers and your CV. It never presses the final send button.",
+        "A page can receive what is typed into it before a form is sent. JobPilot fills forms "
+        "only during the active hours.",
+        f"It leaves each filled form open for you, at most {settings.WAITING_TABS_MAX} at a "
+        "time, and waits until you have dealt with them.",
+    ],
     "enabled": [
         "JobPilot fills and sends applications in your name, without showing them to you first.",
         "It sends at most your daily limit of applications, and starts forms only during the "
@@ -129,14 +137,20 @@ class Autopilot:
     verify_forms: bool = False
     active_from: str = "08:30"
     active_until: str = "20:30"
+    stage: Literal["off", "find", "prepare", "send"] = "off"
+    stopped_since: datetime | None = None
 
     @property
     def on(self) -> bool:
         return self.source != "off" and not self.paused
 
     @property
+    def works(self) -> bool:
+        return self.stage in ("prepare", "send") and not self.paused
+
+    @property
     def picks(self) -> bool:
-        return self.on and self.auto_pick
+        return self.works and (self.auto_pick or self.stage == "prepare")
 
     @property
     def level(self) -> Literal["off", "careful", "full", "custom"]:
@@ -155,11 +169,19 @@ async def load(db) -> Autopilot:
         .execution_options(populate_existing=True)
     )
     source = "settings" if row and row.enabled else "run" if settings.jobpilot_autopilot else "off"
+    kept = row.stage if row else None
+    if source == "off" or source == "run" and kept == "off" and row and row.paused:
+        # Before the owner chose a level, the daily search followed its setting alone.
+        stage = kept or ("find" if settings.SEARCH_REPEAT_HOURS > 0 else "off")
+    else:
+        stage = "send"
+    stage = cast('Literal["off", "find", "prepare", "send"]', stage)
     if row is None:
-        return Autopilot(source)
+        return Autopilot(source, stage=stage)
     return Autopilot(source, row.paused, row.accept_terms, row.auto_pick, row.send_written,
                      row.site_profile, row.declare_notices, row.verify_forms,
-                     row.active_from, row.active_until)
+                     row.active_from, row.active_until,
+                     stage=stage, stopped_since=row.stage_since if stage == "off" else None)
 
 
 async def may_press_send(db) -> bool:

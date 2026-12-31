@@ -1,0 +1,92 @@
+"""Part 2 of the Full-level verifier: the model may authorize ticking a consent box that the
+deterministic gate holds, but only past the deterministic FLOOR.
+
+The headline case is Eurofins: a bare "J'accepte" whose declaration, a heading and a pointer to
+the privacy notice share its block. The deterministic gate holds it (the block carries free text
+it cannot vet); `hides_more(verified=True)` sends it once the floor finds nothing of money,
+opt-in, a data pool, a declaration of fact or an obligation beside the notice. The regression
+battery (test 2) is the confirmed false-send the critic found: each line must keep the hold.
+"""
+
+from types import SimpleNamespace
+
+from backend.applier.harness import agent as ag
+from backend.applier.harness import unattended as u
+
+COMPANY = "Eurofins"
+HEADING = "Additional Questions"
+POINTER = "Vous trouverez ici des détails sur notre avis de confidentialité."
+DECL = "Vous déclarez avoir lu et accepté l'avis de confidentialité de Eurofins."
+AFF = "J'accepte"
+
+
+def block(*extra: str) -> str:
+    """The Eurofins block, with any extra sibling lines kept between the pointer and the
+    declaration (next to the notice, where a hidden binding line would sit)."""
+    return "\n".join([HEADING, POINTER, *extra, DECL, AFF])
+
+
+def tick(block_text: str, *, nearby: str = DECL, label: str = AFF, **more) -> dict:
+    return dict(kind="click", role="checkbox", checked="false", full_label=label, label=label,
+                required=True, group=1, group_size=1, submits=False, frame=0, node=1,
+                full_nearby=nearby, nearby=nearby) | more
+
+
+class StubFrame:
+    """A frame whose `evaluate` returns a fixed `beside` dict (what the page shows at the box)."""
+
+    def __init__(self, beside: dict):
+        self._beside = beside
+
+    async def evaluate(self, _script, _arg=None):
+        return self._beside
+
+
+async def held(block_text: str, *, verified: bool, after: str = "", nearby: str = DECL) -> bool:
+    action = tick(block_text, nearby=nearby)
+    frame = StubFrame({"labels": [block_text], "after": after})
+    return await u.hides_more(frame, action, COMPANY, declare=True, verified=verified)
+
+
+# ── 1. The headline: Eurofins sends only once the verifier authorizes it ───────────────────────
+
+async def test_the_eurofins_shape_is_held_deterministically_but_the_verifier_sends_it():
+    assert await held(block(), verified=False) is True   # held today
+    assert await held(block(), verified=True) is False   # the verifier sends it
+
+
+# ── 2. The floor holds every category the critic exploited, whatever the model says ────────────
+
+FLOOR_HOLDS = [
+    "A fee of 50 EUR applies to this application.",
+    "Des frais de dossier de 50 EUR s'appliquent.",
+    "All my answers are true and complete.",
+    "Recevez nos offres et actualités par email.",
+    "Your CV will be added to our talent pool.",
+]
+
+
+async def test_a_binding_line_beside_the_declaration_is_held_by_the_floor():
+    for line in FLOOR_HOLDS:
+        assert await held(block(line), verified=True) is True, line
+        # The same false-send, had the line ridden along in what comes after the box.
+        assert await held(block(), verified=True, after=line) is True, line
+
+
+# ── 3 & 4. accept_verified_terms only acts for concern "none" with the verifier on ─────────────
+
+def _run(*, verify_forms: bool, concern: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        unattended=True, verify_forms=verify_forms, chain=object(),
+        result=SimpleNamespace(concern=concern),
+    )
+
+
+async def test_accept_verified_terms_declines_when_the_model_flagged_the_page():
+    run = _run(verify_forms=True, concern="asks_payment")
+    assert await ag._Run.accept_verified_terms(run, {"actions": []}) is False
+
+
+async def test_accept_verified_terms_declines_when_verify_forms_is_off():
+    run = _run(verify_forms=False, concern="none")
+    assert await ag._Run.accept_verified_terms(run, {"actions": []}) is False

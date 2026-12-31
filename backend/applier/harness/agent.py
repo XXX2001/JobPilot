@@ -1945,6 +1945,73 @@ class _Run:
             return True
         return False
 
+    async def accept_verified_terms(self, snap):
+        """Tick a box the deterministic gate holds, when the model judged this page normal.
+
+        The companion to `accept_required_terms`: the deterministic pass ticks what it can vet on
+        its own; this ticks the rest only when the verifier (`verify_forms`) raised no concern on
+        THIS page (concern "none") and the deterministic FLOOR inside `hides_more(verified=True)`
+        finds nothing of money, opt-in, a data pool, a declaration of fact or an obligation beside
+        the notice. The floor holds everything else, so the model can never widen a send. Whether
+        a box was ticked.
+        """
+        if not (self.unattended and self.verify_forms and self.chain):
+            return False
+        # Only when the model judged THIS page a normal application; its concern is the one just
+        # set by model_decision for this snapshot (the loop calls this right after it).
+        if self.result.concern not in ("", "none"):
+            return False
+        for action in snap["actions"]:
+            words = action.get("node") is not None and required_terms(
+                action, self.company, declare=self.declare_notices, accept=self.accept_terms)
+            if not words or _identity(snap, action) in self.clicked_toggles:
+                continue
+            # One press per box: a box that comes back unticked after it is the owner's.
+            said = (action.get("role"), _name(action), *_click_labels(action), *_links(action))
+            if said in self.accepted_once:
+                continue
+            key = self.question_key(snap, action)
+            entry = self.questions.get(key, (None, None, None))[2]
+            if entry is None or entry["settled"]:
+                continue
+            frame = snap["_frame_refs"][action["frame"]]
+            # Only a box the deterministic gate holds (verified=False) but the floor then clears
+            # (verified=True): the verifier made the difference. The deterministic pass already
+            # ticks whatever it sends on its own, so leave those to it.
+            if not await hides_more(frame, action, self.company, declare=self.declare_notices):
+                continue
+            if await hides_more(frame, action, self.company, declare=self.declare_notices,
+                                 verified=True):
+                continue
+            await self.require_fresh(snap, action)
+            self.allow_input(frame)
+            self.account_flow.application_started = True
+            self.clicked_toggles.add(_identity(snap, action))
+            self.accepted_links[_identity(snap, action)] = _links(action)
+            self.accepted_once.add(said)
+            await self.note_input(snap, action)
+            self.result.clicked += 1
+            self.chose_field = True
+            try:
+                await act(self.page, snap, action)
+            except ChoiceRefused:
+                return True  # Still open: the owner's.
+            # Before anything else can fail: this was accepted in his name.
+            _append_once(self.result.accepted_terms, kept_words(action, words))
+            for text in page_texts(action):
+                _append_once(self.result.accepted_shown, text)
+            self.remember(snap, action, _option_text(action))
+            entry["settled"] = True
+            await self.note("accept", entry["question"], "accepted for the owner (verified)")
+            if await self.left_page(snap, action):
+                self.result.clicked_submit = True
+            await self.stop_if_sent()
+            self.result.steps += 1
+            self.history.append(dict(kind="click", action=action["label"], text=None,
+                                     page_changed=None, skipped=False, click_id=None))
+            return True
+        return False
+
     def question_key(self, snap, action):
         identity = _identity(snap, action)
         group = _group(action)
@@ -4471,6 +4538,12 @@ class _Run:
                     decision, step = await self.model_decision(snap, offered, decision_goal, image)
                     self.last_step = step
                     self.acted = True
+                    # The verifier's concern for THIS snapshot is now fresh: it may authorize a
+                    # tick the deterministic pass held (accept_required_terms runs before the model
+                    # judges, so its concern would be stale here).
+                    if await self.accept_verified_terms(snap):
+                        stale = unchanged = 0
+                        continue
                 else:
                     decision = await decide(self.client, offered, decision_goal, self.history)
                 action = decision.action

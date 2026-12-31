@@ -310,7 +310,7 @@ async def test_cancelled_compensation_releases_slot():
     recorder = ApplicationRecorder()
     release_calls = []
 
-    async def fake_release(db, reserved_app_id):
+    async def fake_release(db, reserved_app_id, reason=None):
         release_calls.append(reserved_app_id)
 
     recorder.release_reserved_slot = fake_release  # type: ignore[method-assign]

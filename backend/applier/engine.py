@@ -379,8 +379,10 @@ class ApplicationEngine:
                 request_id = await prepare.begin(
                     job_match_id, apply_url, request_id, reserved_app_id
                 )
-            except Exception:
-                await self._recorder.release_reserved_slot(db, reserved_app_id)
+            except Exception as exc:
+                await self._recorder.release_reserved_slot(
+                    db, reserved_app_id, reason=f"The form was not started: {exc}"
+                )
                 raise
 
         # ── Build FSM context ───────────────────────────────────────────
@@ -563,7 +565,10 @@ class ApplicationEngine:
                 # that cannot have submitted (prepared for the user) releases.
                 if c.reserved_app_id is not None and not possibly_submitted:
                     try:
-                        await recorder.release_reserved_slot(c.db, c.reserved_app_id)
+                        await recorder.release_reserved_slot(
+                            c.db, c.reserved_app_id,
+                            reason=f"The result could not be recorded: {exc}",
+                        )
                     except Exception:
                         pass  # Already logged inside release_reserved_slot.
                 # ANY exception here routes to REMOTE_SUBMITTED_LOCAL_FAILED so the
@@ -597,7 +602,9 @@ class ApplicationEngine:
             """Release daily-limit slot + close browser on cancellation."""
             if c.reserved_app_id is not None:
                 try:
-                    await recorder.release_reserved_slot(c.db, c.reserved_app_id)
+                    await recorder.release_reserved_slot(
+                        c.db, c.reserved_app_id, reason=c.outcome_message
+                    )
                 except Exception:
                     pass  # Already logged; don't shadow the cancel outcome.
             await _close_browser(c)
@@ -607,7 +614,9 @@ class ApplicationEngine:
             """Release slot + close browser cleanly."""
             if c.reserved_app_id is not None:
                 try:
-                    await recorder.release_reserved_slot(c.db, c.reserved_app_id)
+                    await recorder.release_reserved_slot(
+                        c.db, c.reserved_app_id, reason=c.outcome_message
+                    )
                 except Exception:
                     pass  # Already logged.
             await _close_browser(c)

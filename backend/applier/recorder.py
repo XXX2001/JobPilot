@@ -175,6 +175,7 @@ class ApplicationRecorder:
         self,
         db: AsyncSession,
         reserved_app_id: int,
+        reason: str | None = None,
     ) -> None:
         """Clear ``applied_at`` on a placeholder so it stops counting.
 
@@ -182,12 +183,14 @@ class ApplicationRecorder:
         completes (early return, dispatch crash, or cancellation). We
         don't DELETE so any FK references / audit trail survive.
 
+        When *reason* is given, it is stored in ``notes`` and as a ``cancelled`` event.
+
         Logs with traceback and re-raises on failure (EH-01).
         """
         try:
             from sqlalchemy import select
 
-            from backend.models.application import Application
+            from backend.models.application import Application, ApplicationEvent
 
             stmt = select(Application).where(Application.id == reserved_app_id)
             app = (await db.execute(stmt)).scalar_one_or_none()
@@ -195,6 +198,11 @@ class ApplicationRecorder:
                 app.status = RESULT_CANCELLED
                 app.applied_at = None
                 app.quota_reserved_at = None
+                if reason and reason.strip():
+                    app.notes = reason[:500]
+                    db.add(ApplicationEvent(
+                        application_id=app.id, event_type="cancelled", details=reason[:500]
+                    ))
                 await db.commit()
         except Exception:
             logger.exception(

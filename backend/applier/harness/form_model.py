@@ -518,16 +518,40 @@ def yes_no(option: str) -> bool:
 _TITLE = r"(?:mr|mrs|ms|miss|mx|madame|mme|mlle|mademoiselle|monsieur|m|frau|herr|" \
     r"female|male|woman|man|femme|homme|weiblich|mannlich|divers)"
 _TITLES = re.compile(rf"\W*{_TITLE}\.?(?:\s*(?:/|or|ou|oder)\s*{_TITLE}\.?)*\W*")
+# The honorific subset of _TITLE (not the gender words): two honorifics that disagree must
+# never fill each other, so a stored "Ms" can never land on "Mrs" or "Miss". A gender word
+# ("female") stays out of this set, so it may still be inferred from an honorific fact.
+_HONORIFIC = re.compile(
+    r"\W*(?:mr|mrs|ms|miss|mx|madame|mme|mlle|mademoiselle|monsieur|m|frau|herr)\.?\W*")
 _ASKS_TITLE = re.compile(
     r"\b(?:civilites?|anrede|salutation|honorific|gender|sexe?|geschlecht|genre|"
     r"(?:form\s+of\s+address|courtesy\s+title))\b|^\W*(?:title|titre|titel)\W*$"
 )
 
 
+# Spellings of the SAME honorific, so "Mme" fills "Madame" and "M." fills "Monsieur", while
+# "Ms", "Mrs" and "Miss" stay distinct and cross-language pairs (Madame/Mrs) are never equated.
+_SAME_TITLE = {"mister": "mr", "m": "monsieur", "mme": "madame", "mlle": "mademoiselle"}
+
+
+def _title_key(text: str) -> str:
+    token = re.sub(r"\W+", "", _normal(text))
+    return _SAME_TITLE.get(token, token)
+
+
 def guesses_title(option: str, fact: Fact) -> bool:
-    """A title or a gender may come only from a fact that states it, never from a first name."""
-    return bool(_TITLES.fullmatch(_normal(option))) and not (
-        _ASKS_TITLE.search(_normal(fact.meaning)) or _TITLES.fullmatch(_normal(fact.value))
+    """A title or a gender may come only from a fact that states it, never from a first name; and
+    one honorific never fills a different one, so a stored "Ms" cannot land on "Mrs" or "Miss"."""
+    if not _TITLES.fullmatch(_normal(option)):
+        return False
+    if not (_ASKS_TITLE.search(_normal(fact.meaning)) or _TITLES.fullmatch(_normal(fact.value))):
+        return True  # a title/gender option with no title fact behind it: a guess from a name
+    # Both the option and the fact are honorifics, but not the same one: the option was the
+    # model's choice, not proven by the fact. A gender word ("female") is not an _HONORIFIC, so
+    # "Ms" -> "female" still passes. match_option is exact, so "ms" never equals "mrs"/"miss".
+    return bool(
+        _HONORIFIC.fullmatch(_normal(option)) and _HONORIFIC.fullmatch(_normal(fact.value))
+        and _title_key(option) != _title_key(fact.value)
     )
 
 

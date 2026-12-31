@@ -867,6 +867,7 @@ async def _room(db) -> int:
 async def _obstacle() -> Pause | None:
     """What every form needs. Without it the requests keep their place instead of failing."""
     from backend.applier.harness.form_config import (
+        LOCAL_ONLY_HINT,
         form_driver_enabled,
         form_models,
         load_form_config,
@@ -876,17 +877,24 @@ async def _obstacle() -> Pause | None:
         return Pause("form_model", "Choose a form model in Settings first.")
     config = await load_form_config()
     if config.mode == "local":  # In "auto", Claude takes over.
+        problem = ""
         try:
             local = form_models(config)[0]
+        except ValueError as exc:  # its messages never repeat the address
+            return Pause("form_model", f"The address of your form model cannot be used: {exc}. "
+                         "Correct it under Settings, Form model, or choose Automatic there.")
+        try:
             try:
                 async with asyncio.timeout(20):
-                    offered = config.model in await local.served_models()
+                    if config.model not in await local.served_models():
+                        problem = "Your model server does not offer the chosen form model."
             finally:
                 await local._client.close()
         except Exception:  # noqa: BLE001 - the text can hold the server's address
-            offered = False
-        if not offered:
-            return Pause("form_model", "The local form model does not answer. JobPilot tries again.")
+            problem = "Your local form model does not answer."
+        if problem:
+            return Pause(
+                "form_model", f"{problem} {LOCAL_ONLY_HINT} JobPilot tries again by itself.")
     try:
         await asyncio.to_thread(chrome.ensure_chrome_running, chrome.chrome_dir())
     except Exception as exc:  # noqa: BLE001 - the text holds a path

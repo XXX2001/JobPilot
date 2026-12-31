@@ -70,6 +70,7 @@ from .phone import (
     wrong_under,
 )
 from .form_model import (
+    NOT_LOADED,
     CallLimit,
     Fact,
     FormModelError,
@@ -93,6 +94,7 @@ from .form_model import (
     supports_box,
     ticks_all,
     guesses_title,
+    worst_concern,
     yes_no,
 )
 from .marks import black_out, draw_marks
@@ -611,8 +613,21 @@ class HarnessResult:
     interrupted: list[str] = field(default_factory=list)
     # The steps in a row that changed nothing when the run was stopped for that; 0 otherwise.
     no_progress: int = 0
-    # The verifier's judgement of the whole page at the latest step: "none" or a reason to hold.
-    concern: str = "none"
+    # With `verify_forms`, the worst judgement of the form at any step so far, and the step that
+    # gave it: "" while no model has judged, "none", or a reason to hold. It never gets better.
+    concern: str = ""
+    concern_step: int = 0
+    # The latest page had not loaded when the model looked: it has still to be judged.
+    unjudged: bool = False
+
+    def judged(self, concern: str) -> None:
+        """Take in the judgement of one more step: a later "none" takes nothing back."""
+        self.unjudged = concern == NOT_LOADED
+        if self.unjudged:
+            return
+        worst = worst_concern(self.concern, concern)
+        if worst != self.concern:
+            self.concern, self.concern_step = worst, self.steps + 1
 
 
 def markers(snap) -> str:
@@ -1534,7 +1549,7 @@ class _Run:
     accept_terms: bool = False
     #: The Full level ticks a box that only declares having read a notice or the terms.
     declare_notices: bool = False
-    #: The Full level verifies each form and holds any whose send step raised a concern.
+    #: The Full level verifies each form and holds any on which one step raised a concern.
     verify_forms: bool = False
     company: str = ""
     job_countries: frozenset[str] = frozenset()
@@ -1946,20 +1961,19 @@ class _Run:
         return False
 
     async def accept_verified_terms(self, snap):
-        """Tick a box the deterministic gate holds, when the model judged this page normal.
+        """Tick a box the deterministic gate holds, when the model found nothing wrong so far.
 
         The companion to `accept_required_terms`: the deterministic pass ticks what it can vet on
-        its own; this ticks the rest only when the verifier (`verify_forms`) raised no concern on
-        THIS page (concern "none") and the deterministic FLOOR inside `hides_more(verified=True)`
-        finds nothing of money, opt-in, a data pool, a declaration of fact or an obligation beside
-        the notice. The floor holds everything else, so the model can never widen a send. Whether
-        a box was ticked.
+        its own. This ticks the rest only when the verifier (`verify_forms`) judged this page and
+        raised no concern on it or on any step before it, and the deterministic FLOOR inside
+        `hides_more(verified=True)` finds nothing of money, opt-in, a data pool, a declaration of
+        fact or an obligation beside the notice. What the floor finds, no model can release.
+        Whether a box was ticked.
         """
         if not (self.unattended and self.verify_forms and self.chain):
             return False
-        # Only when the model judged THIS page a normal application; its concern is the one just
-        # set by model_decision for this snapshot (the loop calls this right after it).
-        if self.result.concern not in ("", "none"):
+        # The loop calls this right after model_decision, so this page is judged as well.
+        if self.result.concern != "none" or self.result.unjudged:
             return False
         for action in snap["actions"]:
             words = action.get("node") is not None and required_terms(
@@ -2164,6 +2178,7 @@ class _Run:
             model=step.model if step else None,
             prompt_tokens=step.prompt_tokens if step else None,
             answer_tokens=step.answer_tokens if step else None,
+            concern=step.concern if step and self.verify_forms else None,
             model_s=round(step.latency_ms / 1000, 2) if step else None,
             pace_s=round(paced, 2),
             work_s=round(max(0, time.monotonic() - self.started_at - self.off_seconds), 1),
@@ -2630,12 +2645,15 @@ class _Run:
         except CallLimit as exc:
             raise HarnessStuck(str(exc)) from exc
         except FormModelError as exc:
+            for found in self.chain.raised if self.verify_forms else ():
+                self.result.judged(found)
             raise HarnessBlocked(str(exc)) from exc
         _append_once(self.models, step.model)
         self.result.model = ", ".join(self.models)
-        # The verifier judges the whole page at every step; the send gate reads the latest
-        # value. Off, it stays "none" and nothing the verifier could add can ever hold a form.
-        self.result.concern = step.concern if self.verify_forms else "none"
+        # The verifier judges the page at every step, and each step is of the same form: one
+        # concern counts to the end. Off, no judgement is kept and none is asked for later.
+        if self.verify_forms:
+            self.result.judged(step.concern)
         action, operation = step.action, step.operation
         fact = self.fact(step)
         choosing = operation == "SELECT" or operation == "CLICK" and action and _answers(action)

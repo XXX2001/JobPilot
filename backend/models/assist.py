@@ -199,7 +199,7 @@ class AutopilotSetting(Base):
     declare_notices: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )
-    # The Full level verifies each form and holds any whose send step raised a concern.
+    # The Full level verifies each form and holds any on which one step raised a concern.
     verify_forms: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )

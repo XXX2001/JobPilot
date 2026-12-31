@@ -1,10 +1,13 @@
 import asyncio
 import json
 from copy import deepcopy
+from itertools import product
 
 import pytest
 
+from backend.applier.harness.agent import HarnessResult
 from backend.applier.harness.form_model import (
+    CONCERNS,
     CallLimit,
     Fact,
     FormModelError,
@@ -14,6 +17,7 @@ from backend.applier.harness.form_model import (
     numbered,
     owner_only,
     parse_step,
+    read_concern,
 )
 from backend.llm.base import LLMCallFailed, LLMJSONError, LLMRateLimitError
 
@@ -393,7 +397,7 @@ def test_schema_is_flat_and_closed():
     assert "anyOf" not in str(schema) and "oneOf" not in str(schema)
     assert set(schema["properties"]["operation"]["enum"]) == {"TYPE_TEXT", "ASK_OWNER", "DONE"}
     assert set(schema["properties"]["concern"]["enum"]) == {
-        "none", "asks_payment", "sells_data", "scam", "off_topic", "unsure"}
+        "none", "asks_payment", "sells_data", "scam", "off_topic", "unsure", "not_loaded"}
 
 
 @pytest.mark.parametrize("ids", [("x", "x"), ("none",), ("needs_owner",), ("written_answer",)])
@@ -987,3 +991,67 @@ def test_a_sensitive_entry_or_question_beside_it_stays_with_the_owner():
     assert _owner_control(dict(
         kind="click", role="radio", label="Yes", full_label="Yes", question=asked, group_size=2,
         nearby="Do you have a disability?")) == "sensitive"
+
+
+# ── The judgement of a form ───────────────────────────────────────────────────
+
+
+def test_only_none_and_a_concern_of_the_list_are_read_as_said():
+    assert read_concern({"concern": "none"}) == "none"
+    assert [read_concern({"concern": c}) for c in CONCERNS] == list(CONCERNS)
+    for answer in ({}, {"concern": None}, {"concern": ""}, {"concern": "None"},
+                   {"concern": "phishing"}, {"concern": ["none"]}, None, "none"):
+        assert read_concern(answer) == "unsure", answer
+
+
+def test_a_form_is_clean_only_when_every_step_is_whatever_the_order():
+    """All forms of up to four judged steps: one concern anywhere, and it is never clean again."""
+    said = ("none", *CONCERNS)
+    for length in range(1, 5):
+        for steps in product(said, repeat=length):
+            result = HarnessResult("", None, {}, [], [], [], 0)
+            for number, concern in enumerate(steps):
+                result.steps = number
+                result.judged(concern)
+            found = [c for c in CONCERNS if c in steps]
+            assert result.concern == (found[0] if found else "none"), steps
+            if found:
+                assert result.concern_step == steps.index(found[0]) + 1
+    assert HarnessResult("", None, {}, [], [], [], 0).concern == ""  # nobody judged
+
+
+def test_not_loaded_is_said_with_wait_only():
+    from backend.applier.harness.form_model import read_concern
+
+    said = {"concern": "not_loaded"}
+    assert read_concern({**said, "operation": "WAIT"}) == "not_loaded"
+    for operation in ("DONE", "CLICK", "TYPE_TEXT", None):
+        assert read_concern({**said, "operation": operation}) == "unsure"
+
+
+async def test_what_a_rejected_answer_saw_counts_also_after_a_model_switch():
+    bad = {"operation": "CLICK", "target": "999", "value_source": "none",
+           "page_kind": "application_form"}
+    good = {**answer("DONE", "none", "none"), "concern": "none"}
+
+    class Model:
+        def __init__(self, *answers):
+            self.model, self.answers = "m", iter(answers)
+
+        async def complete_json(self, *_args, **_kwargs):
+            return next(self.answers)
+
+    for rejected, expected in (
+        ({**bad, "concern": "scam"}, "scam"),
+        ({**bad, "concern": "phishing"}, "unsure"),  # a concern that is not on the list
+        ({**bad, "concern": "none"}, "none"),
+        (bad, "none"),  # it judged nothing, and the answer that counts did
+    ):
+        for models in ([Model(rejected, good)], [Model(rejected, rejected), Model(good)]):
+            step = await ModelChain(models, max_calls=40).step(snap(action()), "g", FACTS, [], None)
+            assert step.concern == expected, rejected
+    # An answer without a judgement is usable, and is not "none".
+    silent = {key: value for key, value in good.items() if key != "concern"}
+    chain = ModelChain([Model(silent)], max_calls=40)
+    step = await chain.step(snap(action()), "g", FACTS, [], None)
+    assert step.operation == "DONE" and step.concern == "unsure"

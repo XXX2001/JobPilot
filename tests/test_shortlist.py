@@ -256,6 +256,27 @@ async def test_outage_stops_backs_off_and_alerts_once(monkeypatch):
     assert shortlist._outage_since is None and not shortlist._outage_alerted
 
 
+async def test_claude_judges_when_the_local_model_fails_during_a_run():
+    server, claude = model(), model()
+    server.complete_json.side_effect = [
+        server.complete_json.return_value, LLMCallFailed("gone"), TimeoutError()]
+    shortlist._models.return_value = [server, claude]
+    ids = [await add_match() for _ in range(3)]
+    await shortlist.shortlist_tick()
+    assert claude.complete_json.await_count == 2
+    assert all([(await stored(i))[0].triage for i in ids]) and not shortlist._backoff
+
+
+async def test_the_alert_of_a_local_only_setting_says_what_to_do(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(shortlist.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(shortlist, "load_form_config", AsyncMock(
+        return_value=FormModelConfig("local", "https://m.invalid/v1", "m", False)))
+    for clock[0] in (0.0, 1800.0, 3700.0):
+        await shortlist._failed_tick()
+    assert form_config.LOCAL_ONLY_HINT in shortlist.notify_text.await_args.args[1]
+
+
 async def test_poison_answer_does_not_starve_other_matches():
     fake = model()
     fake.complete_json.side_effect = [LLMJSONError("bad"), model().complete_json.return_value]

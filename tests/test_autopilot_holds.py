@@ -13,7 +13,7 @@ import pytest
 
 from backend.applier import autopilot, prepare, site_policy
 from backend.applier.engine import ApplicantInfo
-from backend.applier.harness import account_flow, accounts, runner
+from backend.applier.harness import account_flow, accounts, form_config, runner
 from backend.applier.harness import unattended as u
 from backend.applier.harness.agent import same_value
 from backend.applier.harness.form_model import Fact
@@ -593,7 +593,7 @@ def site(auto, monkeypatch, tmp_path):  # noqa: F811
             ApplicantInfo(full_name=APPLICANT["full_name"], email=APPLICANT["email"],
                           phone=APPLICANT["phone"], location=APPLICANT["city"], linkedin_url="",
                           additional_answers_json="{}"), path if cv else None, None)))
-        monkeypatch.setattr(runner, "form_models", lambda config: [model()])
+        monkeypatch.setattr(form_config, "form_models", lambda config: [model()])
         (match,) = await seed(url)
         monkeypatch.setattr(autopilot, "_wanted", AsyncMock(return_value={match: 1}))
         async with AsyncSessionLocal() as db:
@@ -1437,7 +1437,7 @@ async def test_the_job_that_finds_the_sign_out_waits_like_the_others(auto, monke
         raise BlockedSite(sessions.gone("linkedin") + ".")
 
     monkeypatch.setattr("backend.browser.chrome.open_context", signed_out)
-    monkeypatch.setattr(runner, "form_models", lambda config: [Applicant()])
+    monkeypatch.setattr(form_config, "form_models", lambda config: [Applicant()])
     (match,) = await seed(LINKEDIN)
     async with AsyncSessionLocal() as db:
         db.add(FormModelSetting(id=1, mode="claude", confirmed_at=naive_utc_now()))

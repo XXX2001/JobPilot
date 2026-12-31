@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from backend.applier.assisted_apply import AssistedApplyStrategy
 from backend.applier.auto_apply import AutoApplyStrategy
 from backend.applier.engine import ApplicantInfo, ApplicationEngine, ApplyMode
-from backend.applier.harness import agent, runner
+from backend.applier.harness import agent, form_config, runner
 from backend.applier.harness.agent import HarnessBlocked, HarnessResult
 from backend.applier.harness.decide import Decision, DecisionError
 from backend.applier.manual_apply import ApplicationResult
@@ -1368,7 +1368,7 @@ async def test_wrong_model_name_stops_before_the_form(monkeypatch, mode):
     remote = SimpleNamespace(model='sonnet')
     monkeypatch.setattr(runner, 'load_form_config', AsyncMock(
         return_value=FormModelConfig(mode, '', 'chosen', False)))
-    monkeypatch.setattr(runner, 'form_models', lambda config: [local, remote] if mode == 'auto'
+    monkeypatch.setattr(form_config, 'form_models', lambda config: [local, remote] if mode == 'auto'
                         else [local])
     body = AsyncMock(return_value=ApplicationResult(status='failed', method='assisted',
                                                    message='Stopped at browser boundary'))
@@ -1378,10 +1378,31 @@ async def test_wrong_model_name_stops_before_the_form(monkeypatch, mode):
     if mode == 'local':
         body.assert_not_awaited()
         assert result.status == 'failed' and 'not offered' in result.message
+        assert 'choose Automatic' in result.message
     else:
         assert body.await_args.kwargs['models'] == [remote]
         assert 'local model was not used' in result.message.lower()
     local._client.close.assert_awaited_once()
+
+
+async def test_auto_with_an_address_that_may_not_get_a_form_goes_on_with_claude(monkeypatch):
+    from backend.applier.harness.form_config import FormModelConfig
+
+    body = AsyncMock(return_value=ApplicationResult(status='failed', method='assisted',
+                                                   message='Stopped at browser boundary'))
+    monkeypatch.setattr(runner, '_harness_apply', body)
+    kwargs = dict(mode='assisted', apply_url=URL, job_id=None, applicant=applicant(),
+                  cv_pdf=None, letter_pdf=None)
+    for mode, models in (('auto', ['sonnet']), ('local', None)):
+        monkeypatch.setattr(runner, 'load_form_config', AsyncMock(
+            return_value=FormModelConfig(mode, 'http://model.example.test/v1', 'm', False)))
+        body.reset_mock()
+        result = await runner.harness_apply(**kwargs)
+        if models is None:
+            body.assert_not_awaited()
+        else:
+            assert [m.model for m in body.await_args.kwargs['models']] == models
+            assert 'local model was not used' in result.message
 
 
 async def test_none_only_when_unconfigured(monkeypatch):
@@ -1401,7 +1422,7 @@ async def configured_chain(monkeypatch, model=None):
     model = model or ScriptedModel()
     monkeypatch.setattr(runner, 'load_form_config', AsyncMock(
         return_value=FormModelConfig('claude', '', '', False)))
-    monkeypatch.setattr(runner, 'form_models', lambda config: [model])
+    monkeypatch.setattr(form_config, 'form_models', lambda config: [model])
     return model
 
 

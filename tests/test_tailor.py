@@ -7,7 +7,7 @@ import json
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pypdf import PdfWriter
@@ -265,3 +265,19 @@ async def test_the_screen_gets_how_many_jobs_autopilot_can_still_pick(job):
         match.triage = "apply"
         await db.commit()
         assert await autopilot.left_to_pick(db) == (before[0] + 1, before[1])
+
+
+async def test_in_auto_claude_writes_when_the_server_address_may_not_get_a_form(monkeypatch):
+    """As for the form itself, and not the base CV without a word."""
+    from backend.applier.harness import form_config
+
+    for mode in ("auto", "local"):
+        monkeypatch.setattr(form_config, "load_form_config", AsyncMock(
+            return_value=form_config.FormModelConfig(
+                mode, "http://model.example.test/v1", "m", False)))
+        if mode == "auto":
+            _, _, models = await tailor._writing_pipeline(MagicMock())
+            assert [m.model for m in models] == ["sonnet"]
+        else:
+            with pytest.raises(ValueError):
+                await tailor._writing_pipeline(MagicMock())

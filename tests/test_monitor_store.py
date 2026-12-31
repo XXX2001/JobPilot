@@ -657,3 +657,20 @@ async def test_rescore_all_limits_ids_and_preserves_other_statuses():
         assert await store.rescore_all(db, spy, JobFilters(), force=True, job_ids={jobs[0].id, jobs[1].id}) == 1
         assert spy.explain.call_count == 1
         assert matches[1].score == matches[2].score == 7
+
+
+async def test_store_cards_matches_a_job_stored_first_by_a_monitor_source():
+    from backend.scraping.plan import store_cards
+
+    async with AsyncSessionLocal() as db:
+        db.add(SearchSettings(keywords={"include": ["robotics"]}, min_match_score=90.0))
+        monitor = await source(db, "monitor", "monitor")
+        board = await source(db, "board", "browser")
+        await upsert_discovered(db, monitor, [raw(external_id="mon-1")])
+        await db.commit()
+        assert await count(db, JobMatch) == 0
+    posting = raw(external_id="board-1", url="https://example.com/board")
+    assert await store_cards(board.id, [posting]) == (1, 1)
+    assert await store_cards(board.id, [posting]) == (1, 0)
+    async with AsyncSessionLocal() as db:
+        assert await count(db, JobMatch) == 1

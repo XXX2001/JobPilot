@@ -18,9 +18,10 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from html import unescape
 from typing import TYPE_CHECKING
 
+from lxml import etree
+from lxml import html as lxml_html
 from sqlalchemy import and_, func, select
 
 from backend.api.ws_models import Status
@@ -92,13 +93,13 @@ def _local(when: datetime) -> str:
 
 
 _EMPTY_PAGE_RE = re.compile(
-    r"aucun(?:e)?\s+(?:offre|résultat|resultat|emploi|poste|annonce)"
-    r"|pas de\s+(?:résultat|resultat)"
-    r"|n'avons\s+(?:pas|rien)\s+trouvé"
-    r"|(?<!\d)0\s+(?:offre|résultat|resultat|emploi|job|result)"
-    r"|no\s+(?:matching\s+)?(?:jobs?|results?|openings|positions|vacancies)"
-    r"|did not match any"
-    r"|couldn't find any"
+    r"\baucun(?:e)?\s+(?:offre|résultat|resultat|emploi|poste|annonce)s?\b"
+    r"|\bpas de\s+(?:résultat|resultat)s?\b"
+    r"|\bn'avons\s+(?:pas|rien)\s+trouvé\b"
+    r"|(?<!\d)0\s+(?:offre|résultat|resultat|emploi|job|result)s?\b"
+    r"|\bno\s+(?:matching\s+)?(?:jobs?|results?|openings?|positions?|vacanc(?:y|ies))\b"
+    r"|\bdid not match any\b"
+    r"|\bcouldn't find any\b"
     r"|δεν βρέθηκαν"
     r"|κανένα αποτέλεσμα"
 )
@@ -106,9 +107,33 @@ _EMPTY_PAGE_RE = re.compile(
 
 def _says_empty(html: str) -> bool:
     """Whether the page itself says there is no result, in French, English or Greek."""
-    text = re.sub(r"<script\b.*?</script\s*>", " ", html, flags=re.IGNORECASE | re.DOTALL)
-    text = re.sub(r"<[^>]*>", " ", text)
-    text = unescape(text).casefold().replace("’", "'")
+    if not html.strip():
+        return False
+    try:
+        tree = lxml_html.fromstring(
+            html.encode("utf-8", "replace"),
+            parser=lxml_html.HTMLParser(encoding="utf-8"),
+        )
+    except (etree.ParserError, ValueError):
+        return False
+    if tree is None:
+        return False
+    for element in list(tree.iter()):
+        if not isinstance(element.tag, str):
+            continue
+        style = "".join((element.get("style") or "").split()).lower()
+        if (
+            element.tag in ("script", "style", "template", "noscript", "head")
+            or "hidden" in element.attrib
+            or element.get("aria-hidden") == "true"
+            or "display:none" in style
+        ):
+            if element is tree:
+                return False
+            if element.getparent() is None:
+                continue  # Already dropped with an ancestor.
+            element.drop_tree()
+    text = " ".join(tree.xpath("//text()")).casefold().replace("’", "'")
     return bool(_EMPTY_PAGE_RE.search(" ".join(text.split())))
 
 
@@ -957,16 +982,18 @@ async def store_cards(
         if source is None:
             return 0, 0
         changed: list[Job] = []
-        inserted = await upsert_discovered(db, source, jobs, changed=changed)
+        seen: list[Job] = []
+        inserted = await upsert_discovered(db, source, jobs, changed=changed, seen=seen)
         filters = await poller._load_filters(db)
         matcher = await load_matcher(db)
-        matches = await match_new(db, inserted, filters, filters.min_score, matcher)
+        matches = await match_new(db, inserted, filters, 0.0, matcher)
         if changed:
             await rescore_all(db, matcher, filters, force=True, job_ids={j.id for j in changed})
-            matches += await match_new(db, changed, filters, filters.min_score, matcher)
+            matches += await match_new(db, changed, filters, 0.0, matcher)
+        matches += await match_new(db, seen, filters, 0.0, matcher)
         row = (await db.scalars(select(SearchSettings).limit(1))).first()
         criteria = (row.criteria if row else None) or {}
-        by_id = {job.id: job for job in [*inserted, *changed]}
+        by_id = {job.id: job for job in [*inserted, *changed, *seen]}
         for match in matches:
             match.criteria_hash = ALERT_PENDING
             if match.provisional:

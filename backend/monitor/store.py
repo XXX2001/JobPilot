@@ -68,12 +68,16 @@ def raw_to_details(raw: Any) -> JobDetails:
 
 
 async def upsert_discovered(
-    db: AsyncSession, source: JobSource, jobs: list[RawJob], *, changed: list[Job] | None = None
+    db: AsyncSession, source: JobSource, jobs: list[RawJob], *, changed: list[Job] | None = None,
+    seen: list[Job] | None = None,
 ) -> list[Job]:
     """Store unseen jobs; return only the rows inserted by this call.
 
     ``changed`` collects pre-existing rows whose description, title or location
     changed, once each, so the caller can update their scores.
+
+    ``seen`` collects every pre-existing row this call met, changed or not,
+    once each, so the caller can match rows another source stored first.
 
     Identity is ``(source.id, external_id)`` first, then ``dedup_hash`` — so the
     same posting seen on a second source refreshes the first row instead of
@@ -101,6 +105,7 @@ async def upsert_discovered(
     inserted: list[Job] = []
     inserted_ids: set[int] = set()
     changed_ids = {job.id for job in changed} if changed is not None else set()
+    seen_ids = {job.id for job in seen} if seen is not None else set()
     for raw in jobs:
         scoring_changed = False
         existing = None
@@ -143,6 +148,18 @@ async def upsert_discovered(
             existing.location, existing.dedup_hash = raw.location, dedup_hash
             scoring_changed = True
             await _judge_again(db, existing)
+        if (
+            seen is not None and existing is not None
+            and existing.id not in inserted_ids and existing.id not in seen_ids
+        ):
+            seen.append(existing)
+            seen_ids.add(existing.id)
+        if (
+            seen is not None and by_hash is not None and by_hash is not existing
+            and by_hash.id not in inserted_ids and by_hash.id not in seen_ids
+        ):
+            seen.append(by_hash)
+            seen_ids.add(by_hash.id)
 
         if existing is None:
             job = await db.scalar(
@@ -178,6 +195,9 @@ async def upsert_discovered(
             existing = (
                 await db.execute(select(Job).where(Job.dedup_hash == dedup_hash))
             ).scalar_one()
+            if seen is not None and existing.id not in seen_ids:
+                seen.append(existing)
+                seen_ids.add(existing.id)
 
         if (
             own_details and existing.source_id == source.id

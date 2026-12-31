@@ -13,7 +13,7 @@ from backend.database import AsyncSessionLocal
 from backend.llm.base import LLMCallFailed
 from backend.models.job import Job, JobMatch, JobSource
 from backend.models.user import SearchSettings
-from backend.monitor import store, title_gate
+from backend.monitor import shortlist, store, title_gate
 
 CRITERIA = {"levels": ["engineer"]}
 
@@ -73,7 +73,7 @@ class Model:
         return {"verdicts": [{"id": i, "open": yes} for i, yes in self.verdicts.items()]}
 
 
-def gate(monkeypatch, model, rejected=()):
+def gate(monkeypatch, model, rejected=(), search_of=None):
     async def misfits(jobs, search):
         return set(rejected) & {match_id for match_id, _ in jobs}
 
@@ -87,7 +87,7 @@ def gate(monkeypatch, model, rejected=()):
     monkeypatch.setattr(title_gate, "_brief", brief)
     monkeypatch.setattr(title_gate, "_clear_misfits", misfits)
     monkeypatch.setattr(title_gate, "_not_before", 0.0)
-    return lambda: title_gate.run(models, _search)
+    return lambda: title_gate.run(models, search_of or _search)
 
 
 async def states(ids):
@@ -120,12 +120,35 @@ async def test_new_criteria_judge_rejected_titles_again_but_not_what_the_owner_s
     monkeypatch,
 ):
     ids = await _seed()
-    await gate(monkeypatch, Model({ids["good"]: True}), [ids["misfit"], ids["bad"]])()
+    real = shortlist._search_text
+    await gate(monkeypatch, Model({ids["good"]: True}), [ids["misfit"], ids["bad"]], real)()
     async with AsyncSessionLocal() as db:
         (await db.get(JobMatch, ids["good"])).status = "skipped"  # The owner skipped it.
         (await db.scalars(select(SearchSettings))).one().criteria = {"levels": ["junior"]}
         await db.commit()
-    assert await gate(monkeypatch, Model({ids["bad"]: True, ids["misfit"]: False}))() == 2
+    model = Model({ids["bad"]: True, ids["misfit"]: False})
+    assert await gate(monkeypatch, model, search_of=real)() == 2
+    assert (await states(ids))[0] == {
+        "misfit": ("skipped", "skip"), "bad": ("new", "title_only"),
+        "good": ("skipped", "title_only")}
+
+
+async def test_a_rejected_title_is_judged_again_when_the_search_text_changes(monkeypatch):
+    ids = await _seed()
+    current = ["Criteria: levels engineer\nProfile: robotics"]
+
+    async def search():
+        return current[0]
+
+    model = Model({ids["good"]: True, ids["bad"]: False})
+    run = gate(monkeypatch, model, [ids["misfit"]], search)
+    assert await run() == 3
+    assert await run() == 0 and model.calls == 1
+    async with AsyncSessionLocal() as db:
+        (await db.get(JobMatch, ids["good"])).status = "skipped"  # The owner skipped it.
+        await db.commit()
+    current[0] = "Criteria: levels engineer\nProfile: robotics, Python"
+    assert await gate(monkeypatch, Model({ids["bad"]: True}), [ids["misfit"]], search)() == 2
     assert (await states(ids))[0] == {
         "misfit": ("skipped", "skip"), "bad": ("new", "title_only"),
         "good": ("skipped", "title_only")}

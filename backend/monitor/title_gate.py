@@ -3,7 +3,8 @@
 Every such job gets a match, whatever its score (``store.match_new``). Here the small decision
 model rejects clear misfits, then the form model judges the rest in one call. An approved title
 becomes ``title_only`` and its posting is read next. A rejected one leaves every list of new
-jobs (status ``skipped``) and is judged again only when the owner's criteria change.
+jobs (status ``skipped``) and is judged again when the criteria, the searches, the places
+or the CV change.
 """
 
 from __future__ import annotations
@@ -172,7 +173,7 @@ async def _ask(model, jobs: list[tuple[int, str]], search: str) -> dict[int, boo
 
 
 def _to_judge(token: str):
-    """The bare cards of board searches whose title was not judged for these criteria."""
+    """The bare cards of board searches whose title was not judged for this search."""
     judged_before = func.coalesce(JobMatch.triage_model, "")
     return (
         select(JobMatch, Job).join(Job, Job.id == JobMatch.job_id).where(
@@ -182,7 +183,7 @@ def _to_judge(token: str):
             or_(
                 and_(JobMatch.status == "new",
                      or_(JobMatch.triage.is_(None), JobMatch.triage == "title_only")),
-                # Rejected here for older criteria; what the owner skipped is not touched.
+                # Rejected here for an older search; what the owner skipped is not touched.
                 and_(JobMatch.status == "skipped", JobMatch.triage == "skip",
                      judged_before.startswith(MARK)),
             ),
@@ -201,11 +202,8 @@ async def run(models_of, search_of) -> int:
         row = (await db.scalars(select(SearchSettings).limit(1))).first()
         if not row or not row.criteria:
             return 0
-        criteria = row.criteria
-    from backend.monitor.shortlist import criteria_hash  # noqa: PLC0415 - import cycle
-
-    digest = criteria_hash(criteria)
-    token = mark(digest)
+    search = await search_of()
+    token = mark(hashlib.sha256(search.encode("utf-8")).hexdigest())
     async with AsyncSessionLocal() as db:
         rows = (await db.execute(_to_judge(token))).all()
     if not rows:
@@ -219,7 +217,6 @@ async def run(models_of, search_of) -> int:
     except Exception as exc:  # noqa: BLE001 - its text could name a private address
         logger.warning("Title gate: model selection failed: %s", type(exc).__name__)
         models = []
-    search = await search_of()
     rejected: set[int] = set()
     if settings.captcha_model_url:
         brief = await _brief(models, search)

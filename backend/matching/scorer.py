@@ -236,7 +236,11 @@ def _is_remote(location: str, description: str) -> bool:
 
 def _reject_reason(job: JobDetails, filters: JobFilters) -> tuple[str | None, bool]:
     """(reason a hard filter rejects the job or None, location unverified)."""
-    if _has_any(filters.excluded_keywords, fold(plain_title(job.title))):
+    words = [
+        word for excluded in filters.excluded_keywords
+        for word in (excluded, plain_title(excluded)) if word
+    ]
+    if _has_any(words, fold(job.title)) or _has_any(words, fold(plain_title(job.title))):
         return "excluded_keyword", False
     company = fold(job.company).strip()
     if any(company == fold(c).strip() for c in filters.excluded_companies):

@@ -361,7 +361,9 @@ async def _save_detail(
             await db.commit()
             return None
         if short:
-            if not (match.triage_model or "").startswith(title_gate.MARK):
+            if match.triage != "title_only" or not (match.triage_model or "").startswith(
+                title_gate.MARK
+            ):
                 match.triage = "title_only"
                 match.triage_reason = "Only the title is known. Open the posting to read it."
             _backoff.pop(match_id, None)

@@ -327,6 +327,19 @@ def test_excluded_keyword_is_a_whole_word_in_the_title(g, cv):
     assert score_job(mentions, cv, f, g).passed_filters
 
 
+def test_excluded_keyword_matches_inclusive_and_plain_spellings(g, cv):
+    f = filters(excluded_keywords=["commercial(e)"])
+    assert not score_job(job(title="Ingénieur(e) commercial(e)"), cv, f, g).passed_filters
+    assert not score_job(job(title="Ingénieur commercial"), cv, f, g).passed_filters
+    assert not score_job(job(title="Ingénieur(e) commercial"), cv, f, g).passed_filters
+    assert not score_job(job(title="Ingénieur commercial(e)"), cv, f, g).passed_filters
+    assert score_job(job(title="Robotics Engineer"), cv, f, g).passed_filters
+    assert score_job(
+        job(title="Technicien(ne) commercial"), cv,
+        filters(excluded_keywords=["commerciale"]), g,
+    ).passed_filters
+
+
 def test_excluded_company(g, cv):
     r = score_job(job(company="  Évil Corp "), cv, filters(excluded_companies=["evil corp"]), g)
     assert not r.passed_filters and r.reject_reason == "excluded_company" and r.score == 0

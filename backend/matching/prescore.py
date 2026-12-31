@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 
 from backend.matching.filters import JobFilters
-from backend.matching.gazetteer import Gazetteer, fold
+from backend.matching.gazetteer import Gazetteer, fold, plain_title
 from backend.matching.scorer import (
     _has_any,
     _non_technical,
@@ -117,6 +117,7 @@ def title_rank(
     gaz: Gazetteer,
 ) -> float:
     """The rank of a posting known by its title and place only (0 to 100)."""
+    title = plain_title(title)
     criteria = criteria or {}
     folded = fold(title)
     title_skills = gaz.skills(title)

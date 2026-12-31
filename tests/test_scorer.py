@@ -9,7 +9,7 @@ import pytest
 
 from backend.defaults import MIN_MATCH_SCORE
 from backend.matching.filters import JobFilters
-from backend.matching.gazetteer import Gazetteer
+from backend.matching.gazetteer import Gazetteer, plain_title
 from backend.matching.scorer import ScoreResult, cv_skills, score_job
 from backend.models.schemas import JobDetails
 
@@ -549,3 +549,37 @@ def test_scoring_is_fast(g, cv):
     results = [score_job(j, cv, f, g) for j in jobs]
     assert time.perf_counter() - start < 5
     assert all(r.score > 0 for r in results)
+
+
+# --- gender-inclusive titles -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ("Technicien(ne) de Laboratoire", "Technicien de Laboratoire"),
+        ("TECHNICIEN.NE DE LABORATOIRE (H/F)", "TECHNICIEN DE LABORATOIRE (H/F)"),
+        ("Technicien·ne de laboratoire", "Technicien de laboratoire"),
+        ("CDI - Technicien-ne Laboratoire (H/F)", "CDI - Technicien Laboratoire (H/F)"),
+        ("Technicien-ne expérimenté-e", "Technicien expérimenté"),
+        ("Assistant(e) Qualité", "Assistant Qualité"),
+        ("Préleveur(se)", "Préleveur"),
+        ("Node.js Developer", "Node.js Developer"),
+        ("ASP.NET Engineer", "ASP.NET Engineer"),
+        ("Ingénieur (H/F)", "Ingénieur (H/F)"),
+        ("Self-employed", "Self-employed"),
+        ("R&D Engineer", "R&D Engineer"),
+        ("Site de Gap [113137]", "Site de Gap [113137]"),
+        ("Bio-essais", "Bio-essais"),
+        ("C++ Developer", "C++ Developer"),
+    ],
+)
+def test_plain_title_drops_inclusive_endings(given, expected):
+    assert plain_title(given) == expected
+
+
+def test_inclusive_title_scores_like_the_plain_title(g, cv):
+    f = filters(keywords=["technicien de laboratoire"])
+    inclusive = score_job(job(title="Technicien(ne) de Laboratoire", description=""), cv, f, g)
+    plain = score_job(job(title="Technicien de Laboratoire", description=""), cv, f, g)
+    assert inclusive.score == plain.score > 0

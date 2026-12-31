@@ -49,6 +49,19 @@ def fold(text: str) -> str:
     return "".join(c for c in decomposed if not unicodedata.combining(c)).lower()
 
 
+_INCLUSIVE = re.compile(
+    r"([^\W\d_]{3,})"
+    r"(?:[-.]?\((?:[-.]?(?:euse|trice|rice|enne|ere|ère|fe|ve|se|ne|e)s?\)s?)"
+    r"|[-.·•‧](?:euse|trice|rice|nes|ère|ne|se|es|e)(?![^\W_]))",
+    re.IGNORECASE,
+)
+
+
+def plain_title(title: str) -> str:
+    """Drop French gender-inclusive endings, keeping case and accents."""
+    return _INCLUSIVE.sub(r"\1", title)
+
+
 def _strip_accents(text: str) -> tuple[str, list[int] | None]:
     """Accent-stripped text (case kept) and, per output char, its index in ``text``.
 

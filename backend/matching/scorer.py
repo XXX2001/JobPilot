@@ -19,7 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from backend.matching.filters import JobFilters
-from backend.matching.gazetteer import Gazetteer, fold
+from backend.matching.gazetteer import Gazetteer, fold, plain_title
 from backend.matching.job_skills import REQUIRED, extract_job_skills
 from backend.models.schemas import JobDetails
 
@@ -38,7 +38,7 @@ PROVISIONAL_MIN_CHARS = 80  # a shorter description is a card, not a posting
 # "Python" in a chief-of-staff posting would otherwise be 67% coverage.
 PROVISIONAL_MIN_SKILLS = 2
 # Bump when a scoring rule or the location data changes: stored scores go stale.
-SCORER_VERSION = 3
+SCORER_VERSION = 4
 PROVISIONAL_KEYWORD_SCORE = 50.0
 PROVISIONAL_CV_SKILL_SCORE = 40.0
 
@@ -236,7 +236,7 @@ def _is_remote(location: str, description: str) -> bool:
 
 def _reject_reason(job: JobDetails, filters: JobFilters) -> tuple[str | None, bool]:
     """(reason a hard filter rejects the job or None, location unverified)."""
-    if _has_any(filters.excluded_keywords, fold(job.title)):
+    if _has_any(filters.excluded_keywords, fold(plain_title(job.title))):
         return "excluded_keyword", False
     company = fold(job.company).strip()
     if any(company == fold(c).strip() for c in filters.excluded_companies):
@@ -301,7 +301,8 @@ def score_job(
     if reason is not None:
         return ScoreResult(0.0, False, reason, [], [], [], False)
 
-    title_skills = gaz.skills(job.title)
+    plain = plain_title(job.title)
+    title_skills = gaz.skills(plain)
     weights: dict[str, float] = {}
     if len(job.description.strip()) >= PROVISIONAL_MIN_CHARS:
         weights = extract_job_skills("", job.description, gaz)
@@ -315,7 +316,7 @@ def score_job(
     partial = sorted(s for s, c in credit.items() if c == FAMILY_CREDIT)
     missing = sorted((s for s, c in credit.items() if c == 0.0), key=lambda s: (-weights[s], s))
 
-    title = fold(job.title)
+    title = fold(plain)
     # Literally, or by any alias of a skill it names ("Ingénieur Robotique" for robotics).
     keyword_in_title = _has_any(filters.keywords, title) or not title_skills.isdisjoint(
         keyword_skills(tuple(filters.keywords), gaz)

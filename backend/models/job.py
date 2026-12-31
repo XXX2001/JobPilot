@@ -203,6 +203,10 @@ class HostBudget(Base):
         Integer, nullable=False, default=0, server_default="0"
     )
     blocked_until: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    # A durable site-level stop recorded after an objection (``backend/scraping/budget.py``).
+    # Unlike ``blocked_until`` (the adaptive back-off an accepted request forgives), an ordinary
+    # successful settlement never clears it: only an explicit resume or its own expiry lifts it.
+    stopped_until: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     block_seconds: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )

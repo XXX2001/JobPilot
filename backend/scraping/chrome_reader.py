@@ -133,11 +133,23 @@ def _wall(url: str) -> str:
     return "a sign-in page" if first in _SIGN_IN else ""
 
 
-def _same_site(asked: str, other: str) -> bool:
-    try:
-        return budget.site_key(asked) == budget.site_key(other)
-    except ValueError:
+def _authorized(asked: str, other: str) -> bool:
+    """Whether a document navigation to ``other`` stays on the exact signed-in host that was
+    asked for. ``budget.site_key`` folds the country domains of a board and ignores the scheme
+    and the port, so it must not stand in for this security boundary: the owner's session lives
+    on one host, over https. A navigation is authorised only for the same host (case-folded),
+    the https scheme and the default port; a look-alike host, an unexpected port or a
+    cross-site redirect is refused."""
+    want, got = urlsplit(asked), urlsplit(other)
+    want_host = (want.hostname or "").lower().rstrip(".")
+    got_host = (got.hostname or "").lower().rstrip(".")
+    if not want_host or not got_host:
         return False
+    try:
+        odd_port = got.port not in (None, 443)
+    except ValueError:  # a port that is not a number
+        return False
+    return got.scheme == "https" and got_host == want_host and not odd_port
 
 
 def _same_posting(asked: str, shown: str) -> bool:
@@ -152,7 +164,7 @@ async def _read_tab(context: BrowserContext, page: Page, url: str, site: str) ->
     kept_from: list[str] = []  # the pages that the tab asked for and did not get
 
     def refuse(address: str) -> bool:
-        if _wall(address) or not _same_site(url, address):
+        if _wall(address) or not _authorized(url, address):
             kept_from.append(address)
             return True
         return False
@@ -413,7 +425,7 @@ class ChromePostings:
             return
         ticket, note = unsaved
         try:
-            await budget.settle(ticket, refused=True, note=note)
+            await budget.settle(ticket, refused=True, note=note, stop=True)
         except Exception as exc:  # noqa: BLE001 - the stop is kept in memory and written later
             logger.warning(
                 "Posting reader: the stop for %s is not saved yet: %s", site, type(exc).__name__

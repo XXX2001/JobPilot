@@ -433,3 +433,42 @@ async def test_postings_that_are_gone_do_not_stop_the_reader_and_unknown_pages_d
     outcome = await reader.read(POSTING)
     assert (outcome.kind, outcome.note) == ("objection", "pages without a description")
     assert await reader.state(POSTING) == chrome_reader.AWAY
+
+
+# ── Fix 3: the signed-in navigation boundary is an explicit host allowlist ────
+
+
+def test_navigation_is_authorized_only_for_the_exact_https_host():
+    # ``budget.site_key`` is for accounting: it folds a board's country domains and ignores
+    # the scheme and the port, so it must not decide whether signed-in navigation is allowed.
+    assert budget.site_key("https://fr.linkedin.com/x") == budget.site_key(POSTING)
+    assert budget.site_key("https://www.linkedin.com:8443/x") == budget.site_key(POSTING)
+    # The real boundary: same host, the https scheme, the default port.
+    assert chrome_reader._authorized(POSTING, POSTING)
+    assert chrome_reader._authorized(POSTING, f"{SITE}/jobs/view/4100000001/?refId=x")
+    for other in (
+        "https://www.linkedin.com.evil.example/jobs/view/4100000001/",  # a look-alike host
+        "https://evil.example/jobs/view/4100000001/",                   # a different site
+        "https://careers.example-robots.example/jobs/42",               # a cross-site target
+        "https://fr.linkedin.com/jobs/view/4100000001/",                # a folded country host
+        "https://www.linkedin.com:8443/jobs/view/4100000001/",          # an unexpected port
+        "http://www.linkedin.com/jobs/view/4100000001/",                # not https
+    ):
+        assert not chrome_reader._authorized(POSTING, other), other
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "https://www.linkedin.com.evil.example/jobs/view/4100000001/",
+        "https://www.linkedin.com:8443/jobs/view/4100000001/",
+        "https://careers.example-robots.example/jobs/42",
+    ],
+)
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_look_alike_host_an_odd_port_or_a_cross_site_redirect_is_refused(site, target):
+    # The posting redirects the tab's document to an unauthorized address. It is refused
+    # before the request leaves: nothing is read, and no request reaches that address.
+    site.pages[POSTING] = (302, target)
+    assert await read(site) is None
+    assert [url for _method, url in site.requests] == [POSTING]

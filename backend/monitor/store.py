@@ -216,13 +216,15 @@ async def match_new(
     min_score: float,
     matcher: JobMatcher | None = None,
 ) -> list[JobMatch]:
-    """Create one ``new`` match per job scoring ``>= min_score`` that has no match at all.
+    """Create one ``new`` match per job scoring ``>= min_score`` (``0`` for a browser source)
+    that has no match at all.
 
     A job a hard filter rejects is never matched, whatever the threshold. ``matcher``
     defaults to the owner's (:func:`load_matcher`).
     """
     if not jobs:
         return []
+    trusted = set(await db.scalars(select(JobSource.id).where(JobSource.type == "browser")))
     matcher = matcher or await load_matcher(db)
     matched_ids = set(
         (
@@ -252,7 +254,8 @@ async def match_new(
         if job.id in matched_ids or (key and key in reposted):
             continue
         result = matcher.explain(raw_to_details(job), filters)
-        if not result.passed_filters or result.score < min_score:
+        floor = 0.0 if job.source_id in trusted else min_score
+        if not result.passed_filters or result.score < floor:
             continue
         matched_ids.add(job.id)
         reposted.add(key)

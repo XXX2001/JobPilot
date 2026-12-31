@@ -1,0 +1,146 @@
+"""Title gate: browser-source titles judged in batches, without a network."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from sqlalchemy import select
+
+from backend.database import AsyncSessionLocal
+from backend.llm.base import LLMCallFailed
+from backend.models.job import Job, JobMatch, JobSource
+from backend.models.user import SearchSettings
+from backend.monitor import store, title_gate
+
+CRITERIA = {"levels": ["engineer"]}
+
+
+async def _seed():
+    async with AsyncSessionLocal() as db:
+        db.add(SearchSettings(keywords={"include": []}, criteria=CRITERIA))
+        src = JobSource(name="board", type="browser")
+        db.add(src)
+        await db.flush()
+        jobs = {}
+        for name, title in (
+            ("misfit", "Chef de rayon"),
+            ("good", "Robotics Engineer"),
+            ("bad", "Sales Manager"),
+        ):
+            job = Job(
+                source_id=src.id,
+                title=title,
+                company="ACME " + name,
+                location="Paris",
+                url="https://example.com/" + name,
+                description="",
+                dedup_hash=store.dedup_key("ACME " + name, title, "Paris"),
+            )
+            db.add(job)
+            await db.flush()
+            match = JobMatch(
+                job_id=job.id,
+                score=0,
+                status="new",
+                matched_at=datetime(2026, 11, 14, 9, 0) + _offset(name),
+            )
+            if name == "good":
+                match.criteria_hash = store.ALERT_PENDING
+            db.add(match)
+            await db.flush()
+            jobs[name] = match.id
+        await db.commit()
+    return jobs
+
+
+def _offset(name: str) -> timedelta:
+    return timedelta(minutes={"misfit": 0, "good": 1, "bad": 2}[name])
+
+
+async def _search():
+    return "Criteria: levels engineer"
+
+
+class Model:
+    def __init__(self, verdicts):
+        self.verdicts, self.calls = verdicts, 0
+
+    async def complete_json(self, prompt, schema, timeout=120):
+        self.calls += 1
+        return {"verdicts": [{"id": i, "open": yes} for i, yes in self.verdicts.items()]}
+
+
+def gate(monkeypatch, model, rejected=()):
+    async def misfits(jobs, search):
+        return set(rejected) & {match_id for match_id, _ in jobs}
+
+    async def models():
+        return [model]
+
+    monkeypatch.setattr(title_gate, "_clear_misfits", misfits)
+    monkeypatch.setattr(title_gate, "_not_before", 0.0)
+    return lambda: title_gate.run(models, _search)
+
+
+async def states(ids):
+    async with AsyncSessionLocal() as db:
+        found = {name: await db.get(JobMatch, i) for name, i in ids.items()}
+    return {name: (m.status, m.triage) for name, m in found.items()}, found
+
+
+async def test_each_title_is_judged_once_and_a_rejected_one_leaves_the_lists(monkeypatch):
+    ids = await _seed()
+    model = Model({ids["good"]: True, ids["bad"]: False})
+    run = gate(monkeypatch, model, [ids["misfit"]])
+    assert await run() == 3
+    assert await run() == 0 and model.calls == 1
+    state, found = await states(ids)
+    assert state == {"misfit": ("skipped", "skip"), "good": ("new", "title_only"),
+                     "bad": ("skipped", "skip")}
+    assert found["good"].criteria_hash == store.ALERT_PENDING
+
+
+async def test_a_title_the_model_leaves_out_is_opened_not_asked_for_ever(monkeypatch):
+    ids = await _seed()
+    model = Model({ids["bad"]: False})
+    run = gate(monkeypatch, model)
+    assert await run() == 3 and await run() == 0 and model.calls == 1
+    assert (await states(ids))[0]["good"] == ("new", "title_only")
+
+
+async def test_new_criteria_judge_rejected_titles_again_but_not_what_the_owner_skipped(
+    monkeypatch,
+):
+    ids = await _seed()
+    await gate(monkeypatch, Model({ids["good"]: True}), [ids["misfit"], ids["bad"]])()
+    async with AsyncSessionLocal() as db:
+        (await db.get(JobMatch, ids["good"])).status = "skipped"  # The owner skipped it.
+        (await db.scalars(select(SearchSettings))).one().criteria = {"levels": ["junior"]}
+        await db.commit()
+    assert await gate(monkeypatch, Model({ids["bad"]: True, ids["misfit"]: False}))() == 2
+    assert (await states(ids))[0] == {
+        "misfit": ("skipped", "skip"), "bad": ("new", "title_only"),
+        "good": ("skipped", "title_only")}
+
+
+async def test_title_gate_model_failure_changes_nothing(monkeypatch):
+    await _seed()
+
+    async def no_rejects(jobs, search):
+        return set()
+
+    class FailingModel:
+        async def complete_json(self, prompt, schema, timeout=120):
+            raise LLMCallFailed("down")
+
+    async def models():
+        return [FailingModel()]
+
+    monkeypatch.setattr(title_gate, "_clear_misfits", no_rejects)
+    monkeypatch.setattr(title_gate, "_not_before", 0.0)
+    assert await title_gate.run(models, _search) == 0
+    async with AsyncSessionLocal() as db:
+        matches = (await db.execute(select(JobMatch))).scalars().all()
+    assert len(matches) == 3
+    assert all(m.triage is None and m.triage_model is None for m in matches)
+    assert [m.criteria_hash for m in matches].count(store.ALERT_PENDING) == 1

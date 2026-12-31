@@ -215,6 +215,8 @@ async def test_cards_become_ranked_matches_without_a_model(clock, board):
     llm.generate_text.assert_not_awaited()
     stored = await matches()
     by_title = {job.title: match for match, job in stored}
+    # The board's own search found it, so it is kept: the title gate judges it, not the score.
+    assert by_title.pop("Sales Manager").score == 0
     assert set(by_title) == {"Robotics Technician", "Robotics Engineer", "Senior Robotics Engineer"}
     assert all(m.provisional and m.score == 50.0 for m in by_title.values())  # flat scores
     ranks = {title: m.pre_score for title, m in by_title.items()}
@@ -222,7 +224,7 @@ async def test_cards_become_ranked_matches_without_a_model(clock, board):
         "Robotics Technician"] > 0
     job = next(job for _m, job in stored if job.title == "Robotics Engineer")
     assert job.external_id == "li-12" and job.source_id is not None
-    assert "4 jobs found, 3 new matches" in paced.last_status.message
+    assert "4 jobs found, 4 new matches" in paced.last_status.message
 
 
 async def test_descriptions_are_read_best_rank_first_then_scored_and_judged(
@@ -255,6 +257,7 @@ async def test_descriptions_are_read_best_rank_first_then_scored_and_judged(
     model = MagicMock(complete_json=AsyncMock(return_value=answer), model="fake")
     monkeypatch.setattr(shortlist, "_models", AsyncMock(return_value=[model]))
     monkeypatch.setattr(shortlist, "notify_new_match", AsyncMock())
+    monkeypatch.setattr(shortlist.title_gate, "run", AsyncMock(return_value=0))  # own tests
     await shortlist.shortlist_tick()
     by_title = {job.title: match for match, job in await matches()}
     assert by_title["Robotics Engineer"].triage == "apply"
@@ -996,7 +999,7 @@ def test_refresh_route_returns_at_once_with_the_plan(test_app):
 # ── Fix 1: the demand gate counts actionable demand, with a bounded undecided cap ──
 
 
-async def _add_described_matches(n: int, triage: str, digest: str) -> None:
+async def _add_described_matches(n: int, triage: str | None, digest: str) -> None:
     """Add ``n`` jobs, each with one described ``triage`` match carrying ``digest``."""
     from tests.factories import make_job, make_job_match
 
@@ -1031,7 +1034,7 @@ async def test_a_maybe_backlog_does_not_throttle_but_actionable_demand_does():
     await _add_described_matches(26, "maybe", digest)
     await _add_described_matches(4, "apply", digest)
     throttled, actionable, undecided = await gate()
-    assert (actionable, undecided) == (4, 26)  # actionable_enough=30, undecided_cap=100
+    assert (actionable, undecided) == (4, 0)  # ``maybe`` is decided: not undecided
     assert not throttled
     # Fill actionable demand to the threshold: now discovery is throttled.
     await _add_described_matches(26, "apply", digest)
@@ -1041,7 +1044,7 @@ async def test_a_maybe_backlog_does_not_throttle_but_actionable_demand_does():
 
 
 async def test_the_undecided_backlog_cap_throttles_discovery_on_its_own():
-    """Fix 1: a runaway undecided (``maybe``/unjudged) backlog is bounded by its own cap, so the
+    """Fix 1: a runaway undecided (unjudged) backlog is bounded by its own cap, so the
     actionable gate cannot be traded for unlimited reading."""
     from backend.monitor.shortlist import criteria_hash
 
@@ -1056,10 +1059,34 @@ async def test_the_undecided_backlog_cap_throttles_discovery_on_its_own():
             row = (await db.scalars(select(SearchSettings).limit(1))).first()
             return await plan.reading_is_throttled(db, row)
 
-    await _add_described_matches(19, "maybe", digest)
+    await _add_described_matches(19, None, digest)
     throttled, actionable, undecided = await gate()
     assert (actionable, undecided) == (0, 19) and not throttled  # no apply, below the cap
-    await _add_described_matches(1, "maybe", digest)  # reaches the cap
+    await _add_described_matches(1, None, digest)  # reaches the cap
     throttled, actionable, undecided = await gate()
     assert (actionable, undecided) == (0, 20) and throttled
     assert await PacedSearch(MagicMock())._next_readings() == {}
+
+
+@pytest.mark.parametrize("html, expected", [
+    ("<p>Aucune offre ne correspond</p>", True),
+    ("<h1>0 résultats</h1>", True),
+    ("<p>No jobs found</p>", True),
+    ("<title>Just a moment...</title>", False),
+    ("<p>10 offres</p>", False),
+    ("", False),
+])
+def test_says_empty(html, expected):
+    assert plan._says_empty(html) is expected
+
+
+async def test_maybe_described_matches_no_longer_count_as_undecided():
+    from backend.monitor.shortlist import criteria_hash
+
+    digest = criteria_hash({})
+    await _add_described_matches(3, "maybe", digest)
+    async with AsyncSessionLocal() as db:
+        assert await plan.undecided_waiting(db) == 0
+    await _add_described_matches(2, None, digest)  # unjudged: still undecided
+    async with AsyncSessionLocal() as db:
+        assert await plan.undecided_waiting(db) == 2

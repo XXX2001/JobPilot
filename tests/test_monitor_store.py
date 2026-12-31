@@ -369,6 +369,29 @@ async def test_match_new_matches_a_repost_under_another_company_once():
         assert await match_new(db, [again], filters, 0) == []
 
 
+async def test_match_new_browser_source_keeps_a_zero_score_but_hard_filters_still_apply():
+    filters = JobFilters(keywords=["python"])
+    async with AsyncSessionLocal() as db:
+        browser = await source(db, "board", "browser")
+        monitor = await source(db, "watch", "monitor")
+        kept = (await upsert_discovered(
+            db, browser, [raw(external_id="a", title="Chef de rayon", company="Bistro")]
+        ))[0]
+        other = (await upsert_discovered(
+            db, monitor, [raw(external_id="b", title="Chef de rayon", company="MonitorCo")]
+        ))[0]
+        excluded = (await upsert_discovered(
+            db, browser, [raw(external_id="c", title="Chef de rayon", company="ACME")]
+        ))[0]
+        (match,) = await match_new(db, [kept], filters, 30)
+        assert match.score == 0
+        assert await match_new(db, [other], filters, 30) == []
+        assert await match_new(
+            db, [excluded], JobFilters(keywords=["python"], excluded_companies=["ACME"]), 30
+        ) == []
+        assert await count(db, JobMatch) == 1
+
+
 async def test_match_new_scores_description_less_card_provisionally():
     """LinkedIn and SmartRecruiters cards have no description: the title is scored."""
     filters = JobFilters(keywords=["robotics", "software engineer", "python"])

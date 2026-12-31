@@ -54,6 +54,7 @@ class AutopilotOut(BaseModel):
     source: Literal["off", "settings", "run"]  # "run": started with --autopilot
     #: Which named level the saved options make: off, careful, full, or a custom mix.
     level: Literal["off", "careful", "full", "custom"]
+    chosen: bool  # a level was saved
     paused: bool
     accept_terms: bool
     auto_pick: bool
@@ -88,7 +89,8 @@ async def _output(db) -> AutopilotOut:
     apply_first, maybe = await autopilot.left_to_pick(db) if state.picks else (0, 0)
     return AutopilotOut(
         apply_first=apply_first, maybe=maybe,
-        on=state.on, stage=state.stage, source=state.source, level=state.level, paused=state.paused,
+        on=state.on, stage=state.stage, source=state.source, level=state.level,
+        chosen=state.chosen, paused=state.paused,
         **{name: getattr(state, name) for name in autopilot.OPTIONS},
         active_from=state.active_from, active_until=state.active_until,
         confirmed_at=row.confirmed_at if row else None,
@@ -122,16 +124,18 @@ async def put_autopilot(body: AutopilotInput, db: DBSession):
     start, end = body.active_from or row.active_from, body.active_until or row.active_until
     if int(end[:2]) * 60 + int(end[3:]) - int(start[:2]) * 60 - int(start[3:]) < 60:
         raise HTTPException(422, "The active hours must end at least one hour after they begin.")
-    if stage is not None and stage != before:
+    if body.enabled and body.stage is not None:
+        row.stage = "find"  # Sending goes with the daily search. Down from it, this is left.
+    elif stage is not None and (stage != before or row.stage is None):
         row.stage, row.stage_since = stage, naive_utc_now()
         if stage == "off":
             await db.execute(
                 update(SearchPlanItem).where(SearchPlanItem.pending).values(pending=False))
     if starts or body.enabled and not row.enabled:
         row.paused = False
-    elif not body.enabled and settings.jobpilot_autopilot and (start, end) == (
+    elif not body.enabled and settings.jobpilot_autopilot and (stage == "off" or (start, end) == (
         row.active_from, row.active_until
-    ) and all(getattr(body, name) == getattr(row, name) for name in autopilot.OPTIONS):
+    ) and all(getattr(body, name) == getattr(row, name) for name in autopilot.OPTIONS)):
         # This run was started with autopilot: "off" must still stop it. Saving an option of the
         # run also says enabled=false, and does not mean that.
         row.paused = True

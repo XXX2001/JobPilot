@@ -166,6 +166,24 @@ async def test_off_in_a_run_started_with_autopilot_stops_the_search_too(test_app
     assert found.stage == "off" and found.stopped_since and not found.on
 
 
+async def test_off_in_a_run_pauses_it_whatever_else_is_saved(test_app, monkeypatch):
+    monkeypatch.setattr(settings, "jobpilot_autopilot", True)
+    await switch(enabled=True)
+    test_app.put("/api/autopilot", json={
+        "enabled": False, "stage": "off", "active_from": "10:00", "active_until": "12:00"})
+    assert not (await state()).on and (await state()).stage == "off"
+
+
+async def test_the_daily_search_needs_a_saved_level_or_its_setting(test_app, monkeypatch):
+    monkeypatch.setattr(settings, "SEARCH_REPEAT_HOURS", 0)
+    await switch(enabled=True)
+    assert (await state()).repeat_hours == 0  # As before the levels.
+    test_app.put("/api/autopilot", json={"enabled": True, "stage": "find", "confirm": True})
+    assert (await state()).repeat_hours == 24
+    test_app.put("/api/autopilot", json={"enabled": False, "stage": "off"})
+    assert (await state()).repeat_hours == 0
+
+
 async def test_an_old_row_without_a_stage_follows_enabled_then_the_repeat_hours(monkeypatch):
     await switch(enabled=True)
     assert (await state()).stage == "send"

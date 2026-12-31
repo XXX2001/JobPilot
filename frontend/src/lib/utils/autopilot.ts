@@ -96,7 +96,9 @@ export function localClock(utc: string): string {
 
 /** One line about what automation does now. */
 export function stateText(status: AutopilotStatus, clock: (utc: string) => string = localClock): string {
-	if (status.stage === 'off') return 'Automation is off: nothing starts by itself.';
+	if (status.stage === 'off') return status.chosen
+		? 'Automation is off: nothing starts by itself.'
+		: 'No level is chosen yet: JobPilot searches the job sites only when you ask.';
 	if (status.stage === 'find') return 'JobPilot searches every day. You prepare and send.';
 	const run = status.source === 'run' ? ' for this run' : '';
 	if (status.stage === 'prepare') {

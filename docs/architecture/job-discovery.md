@@ -168,7 +168,7 @@ A refused search stays in the plan and is asked again after the wait. A search w
 
 `backend/scraping/plan.py#PacedSearch.status` gives the state in numbers and in one sentence, for example "LinkedIn allows few requests: 5 of 24 searches done, next at 28 Dec 21:40". `GET /api/queue/status` returns it as `plan`, and the queue page shows it.
 
-**How long a cycle takes.** With 12 keywords and 2 places a cycle is 24 searches on one board. At the default gap that is about 4 hours when no description is read, and about 8 hours while a description is read between every two searches. A cycle runs once per refresh. From the automation level Find on, each board starts again by itself `SEARCH_REPEAT_HOURS` (0 means 24) after its last search, once none of its own searches waits (`backend/scraping/plan.py#PacedSearch._repeat_if_due`). A board that keeps refusing does not hold the others back. At the level Off, the plan sends nothing, also no reading of a posting, until the owner presses "Scan for Jobs" (`backend/scraping/plan.py#PacedSearch._switched_off`).
+**How long a cycle takes.** With 12 keywords and 2 places a cycle is 24 searches on one board. At the default gap that is about 4 hours when no description is read, and about 8 hours while a description is read between every two searches. A cycle runs once per refresh. From the automation level Find on, each board starts again by itself `SEARCH_REPEAT_HOURS` after its last search (0 means 24 once a level is saved, and never before that), once none of its own searches waits (`backend/scraping/plan.py#PacedSearch._repeat_if_due`). A board that keeps refusing does not hold the others back. At the level Off, the plan sends nothing, also no reading of a posting, until the owner presses "Scan for Jobs" (`backend/applier/autopilot.py#asleep`).
 
 ### Reading descriptions
 
@@ -350,7 +350,7 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 | `BOARD_DAILY_REQUESTS` | requests to one site per day |
 | `BOARD_BACKOFF_SECONDS`, `BOARD_BACKOFF_MAX_SECONDS` | first and longest silence after a refusal |
 | `SEARCH_TICK_SECONDS` | how often the plan looks for a request it may send |
-| `SEARCH_REPEAT_HOURS` | hours before a finished board starts again by itself, from the level Find on; 0 means 24 |
+| `SEARCH_REPEAT_HOURS` | hours before a finished board starts again by itself, from the level Find on; 0 means 24 once a level is saved |
 | `ENRICH_DAILY_MAX` | posting pages asked for signed out per day |
 | `CHROME_READ_GAP_SECONDS` | shortest and longest wait between two posting pages read in the signed-in Chrome |
 | `CHROME_READ_DAILY` | posting pages read in the signed-in Chrome per site and day; 0 switches that reader off |

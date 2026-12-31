@@ -13,6 +13,7 @@ import httpx
 from sqlalchemy import func, select
 
 from backend.database import AsyncSessionLocal
+from backend.models import AutopilotSetting
 from backend.models.job import Job, JobMatch, JobSource
 from backend.models.schemas import RawJob
 from backend.models.user import SearchSettings
@@ -393,6 +394,19 @@ async def test_tick_skips_sources_not_due(monkeypatch):
         assert rows["due"].last_scraped_at == NOW and rows["due"].next_poll_at > NOW
         assert rows["not-due"].last_scraped_at is None
         assert rows["legacy"].next_poll_at is None and rows["no-config"].next_poll_at is None
+
+
+async def test_tick_polls_nothing_once_the_owner_chose_off(monkeypatch):
+    freeze(monkeypatch)
+    polled = fake_adapter(monkeypatch)
+    async with AsyncSessionLocal() as db:
+        await add_fake(db, "due")
+        db.add(AutopilotSetting(id=1, enabled=False, stage="off", stage_since=NOW))
+        await db.commit()
+
+    await monitor_tick()
+
+    assert polled == []
 
 
 async def test_tick_survives_failing_sources(monkeypatch):

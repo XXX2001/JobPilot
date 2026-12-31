@@ -17,7 +17,7 @@
 	const more = $derived(form && status ? newlyAllowed(form, status) : []);
 	const asked = $derived(status && more.length ? disclosure(more, status) : []);
 	const level = $derived(form && status ? shownLevel(form, status) : null);
-	const changed = $derived(Boolean(form && status && JSON.stringify(form) !== JSON.stringify(formOf(status))));
+	const changed = $derived(Boolean(form && status && (!status.chosen && status.source !== 'run' || JSON.stringify(form) !== JSON.stringify(formOf(status)))));
 
 	function accept(value: AutopilotStatus) {
 		status = value;

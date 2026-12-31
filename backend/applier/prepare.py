@@ -973,6 +973,10 @@ async def _obstacle() -> Pause | None:
     return None
 
 
+class _NotNow(Exception):
+    """This form goes back to the queue: nothing was opened."""
+
+
 async def _fill(db, app, engine, request_id, match_id, apply_url) -> None:
     from backend.api import applications
     from backend.api.applications import ApplyRequest, application_inputs
@@ -997,6 +1001,12 @@ async def _fill(db, app, engine, request_id, match_id, apply_url) -> None:
                 update(PrepareRequest).where(PrepareRequest.id == request_id)
                 .values(cv_note=choice.note or None))
             await db.commit()
+            # The CV can take minutes: the owner may have paused or lowered the level meanwhile.
+            if not (await autopilot.load(db)).picks and await db.scalar(
+                select(PrepareRequest.auto_picked).where(PrepareRequest.id == request_id)
+            ):
+                end = "queued"
+                raise _NotNow
             wanted = ApplyRequest(
                 method=mode.value, cv_document_id=choice.cv_document_id,
                 use_base_cv=choice.use_base_cv, letter_document_id=choice.letter_document_id,
@@ -1014,6 +1024,8 @@ async def _fill(db, app, engine, request_id, match_id, apply_url) -> None:
                 end = "queued"  # Not its turn after all, and nothing was opened.
             elif result.status == RESULT_FAILED and _signed_out(apply_url, reason):
                 await _wait_for_sign_in(db, request_id)
+    except _NotNow:
+        pass
     except ArtifactError as exc:
         reason = str(exc)
     except Exception as exc:  # noqa: BLE001 - the text could hold the owner's data

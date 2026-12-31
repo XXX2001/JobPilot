@@ -217,6 +217,8 @@ export interface AutopilotStatus extends Record<AutopilotOption, boolean> {
 	/** `run`: started with --autopilot, for this run only. */
 	source: 'off' | 'settings' | 'run';
 	stage: AutopilotStage;
+	/** A level was saved. Before that, JobPilot goes on as it did without levels. */
+	chosen: boolean;
 	level: AutopilotLevel;
 	paused: boolean;
 	active_from: string;

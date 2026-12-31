@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 
+from backend.applier import autopilot
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.models.assist import AutopilotSetting
@@ -55,6 +56,7 @@ def clock(monkeypatch):
     monkeypatch.setattr(settings, "SEARCH_REPEAT_HOURS", 0)
     clock = Clock(monkeypatch)
     monkeypatch.setattr(plan, "naive_utc_now", lambda: clock.now)
+    monkeypatch.setattr(autopilot, "naive_utc_now", lambda: clock.now)
     return clock
 
 
@@ -598,6 +600,29 @@ async def test_the_plan_starts_again_by_itself_only_when_asked_to(
     await paced.tick()
     await paced.tick()
     assert len(board.requests) == 2
+
+
+async def test_off_ends_a_search_that_was_asked_for_before_it(searches_only, clock, board):
+    """Also the next page of a search that is being read at that moment; and what the owner
+    asks for at Off ends after a day."""
+    await setup(["robotics engineer"], ("Paris",), max_pages=3)
+    paced = search(board)
+    await paced.top_up()
+    item = (await items())[0]
+    clock.pass_time(60)
+    async with AsyncSessionLocal() as db:
+        db.add(AutopilotSetting(id=1, enabled=False, stage="off", stage_since=clock.now))
+        await db.commit()
+        clock.pass_time(60)
+        await paced._mark(item.id, found=25, new=25, next_page=True)
+        assert len(await items()) == 2 and await autopilot.asleep(db)
+        await paced.top_up()
+        assert not await autopilot.asleep(db)
+        for found in await items():
+            await paced._mark(found.id, found=0, new=0)
+        assert not await autopilot.asleep(db)
+        clock.pass_time(25 * 3600)
+        assert await autopilot.asleep(db)
 
 
 async def test_find_starts_the_first_search_by_itself(searches_only, clock, board):

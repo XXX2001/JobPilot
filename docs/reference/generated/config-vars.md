@@ -58,7 +58,7 @@ Every field of the settings class (`backend/config.py#Settings`). Each one is re
 | `PREPARE_TICK_SECONDS` | `int` | `15` |  |
 | `SAME_HOST_GAP_SECONDS` | `tuple[int, int]` | `(480, 720)` |  |
 | `SCRAPLING_ENABLED` | `bool` | `True` | The paced, signed-out search of the job boards (backend/scraping/plan.py). Off: the boards are not searched at all; a browser agent keeps no request budget. |
-| `SEARCH_REPEAT_HOURS` | `float` | `0` | Start the search plan again this many hours after it finished; 0 means every 24 hours while the automation level is find or higher. |
+| `SEARCH_REPEAT_HOURS` | `float` | `0` | From the automation level Find on, a board starts again this many hours after its last search; 0 means 24, or never while no level was saved. |
 | `SEARCH_TICK_SECONDS` | `int` | `30` |  |
 | `SERPAPI_KEY` | `SecretStr` | secret, not shown | Optional |
 | `SHORTLIST_TICK_SECONDS` | `int` | `120` |  |

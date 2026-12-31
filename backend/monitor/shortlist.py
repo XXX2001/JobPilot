@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 import httpx
 from sqlalchemy import and_, func, or_, select
 
+from backend.applier import autopilot
 from backend.applier.harness.form_config import (
     LOCAL_ONLY_HINT,
     load_form_config,
@@ -523,12 +524,14 @@ async def shortlist_tick(limit: int = 5) -> None:
     """Judge new matches, once the owner has saved criteria: before that, nothing is
     fetched and no model is asked, with or without the monitor.
 
+    At the level Off, only what a search found that the owner asked for since is judged.
     Failures stay retryable and never escape into the scheduler.
     """
     try:
         async with AsyncSessionLocal() as db:
             row = (await db.scalars(select(SearchSettings).limit(1))).first()
-        if not (row and row.criteria):
+            asleep = await autopilot.asleep(db)
+        if asleep or not (row and row.criteria):
             return
         try:
             await title_gate.run(_models, _search_text)

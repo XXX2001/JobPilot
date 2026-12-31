@@ -25,6 +25,7 @@ from lxml import html as lxml_html
 from sqlalchemy import and_, func, select
 
 from backend.api.ws_models import Status
+from backend.applier import autopilot
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.defaults import DAILY_LIMIT
@@ -227,7 +228,7 @@ class PacedSearch:
             items = list((await db.scalars(select(SearchPlanItem))).all())
             known = {(i.source_id, i.keyword, i.location): i for i in items if i.page == 1}
             under_way: set[int] = set()  # boards with searches that still wait
-            off_since = (await _automation(db)).stopped_since
+            off_since = (await autopilot.load(db)).stopped_since
             for item in items:
                 if (item.source_id, item.keyword, item.location) not in wanted_keys:
                     await db.delete(item)
@@ -250,9 +251,8 @@ class PacedSearch:
         return status
 
     async def _repeat_if_due(self) -> None:
-        hours = float(settings.SEARCH_REPEAT_HOURS or 24)
         async with AsyncSessionLocal() as db:
-            if (await _automation(db)).stage == "off":
+            if (hours := (await autopilot.load(db)).repeat_hours) <= 0:
                 return
             rows = (
                 await db.execute(
@@ -282,13 +282,6 @@ class PacedSearch:
         if due or not boards:
             await self.top_up(only=due)
 
-    async def _switched_off(self) -> bool:
-        """Whether automation is off and the owner has asked for no search since."""
-        async with AsyncSessionLocal() as db:
-            since = (await _automation(db)).stopped_since
-            return since is not None and not await db.scalar(
-                select(SearchPlanItem.id).where(SearchPlanItem.requested_at > since).limit(1))
-
     # ── One tick ──────────────────────────────────────────────────────────
 
     async def tick(self) -> None:
@@ -298,8 +291,9 @@ class PacedSearch:
             return
         self._running = True
         try:
-            if await self._switched_off():
-                return
+            async with AsyncSessionLocal() as db:
+                if await autopilot.asleep(db):
+                    return
             await self._repeat_if_due()
             searches = await self._next_searches()
             budgets = {row.host: row for row in await budget.snapshot()}
@@ -486,7 +480,9 @@ class PacedSearch:
                         page=item.page + 1,
                     )
                     db.add(following)
-                following.pending, following.requested_at, following.fail_count = True, now, 0
+                # Part of the same request: after a switch to Off it is not a new one.
+                following.pending, following.fail_count = True, 0
+                following.requested_at = item.requested_at or now
             await db.commit()
 
     # ── Descriptions ──────────────────────────────────────────────────────
@@ -708,6 +704,7 @@ class PacedSearch:
                     reading_hosts.add(host)
                     status.to_read += 1
             throttled, actionable, undecided = await reading_is_throttled(db, row)
+            asleep = await autopilot.asleep(db)
             budgets = {r.host: r for r in (await db.scalars(select(HostBudget))).all()}
         today = [r for r in budgets.values() if r.day == now.date()]
         status.read_today = sum(r.day_enriched for r in today)
@@ -813,7 +810,7 @@ class PacedSearch:
                 status.done += 1
                 status.found += item.last_found or 0
                 status.new += item.last_new or 0
-        parts = ["The daily search is off"] if await self._switched_off() else []
+        parts = ["Automation is off"] if asleep else []
         signed_out_hosts: set[str] = set()  # sites whose posting pages are asked for signed out
         if not boards_seen:
             parts.append("No board search is planned: add a search keyword and enable a job board")
@@ -887,12 +884,6 @@ class PacedSearch:
     def _health(self, name: str, outcome: "Outcome", **kwargs) -> None:
         if self.health is not None:
             self.health.record(name, outcome=outcome, **kwargs)
-
-
-async def _automation(db):
-    from backend.applier import autopilot  # noqa: PLC0415 - import cycle
-
-    return await autopilot.load(db)
 
 
 def _progress(status: PlanStatus) -> float:

@@ -3,7 +3,7 @@ import type { AutopilotStatus } from '$lib/types/assist';
 import { OPTIONS, disclosure, formOf, newlyAllowed, pickHint, shownLevel, stateText, withLevel } from './autopilot';
 
 const status = (overrides: Partial<AutopilotStatus> = {}): AutopilotStatus => ({
-	on: false, source: 'off', stage: 'off', level: 'off', paused: false, accept_terms: false, auto_pick: false, send_written: false, site_profile: false,
+	on: false, source: 'off', stage: 'off', chosen: true, level: 'off', paused: false, accept_terms: false, auto_pick: false, send_written: false, site_profile: false,
 	declare_notices: false, verify_forms: false,
 	active_from: '08:30', active_until: '20:30', confirmed_at: null, daily_limit: 10,
 	confirmation: { enabled: ['Sends.'], prepare: ['Prepares.'], accept_terms: ['Accepts.'], auto_pick: ['Picks.'], send_written: ['Texts.'], site_profile: ['Profile.'],

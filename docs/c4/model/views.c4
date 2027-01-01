@@ -28,7 +28,7 @@ views {
   }
   view discoveryLive {
     title "4a-live. The paced board search"
-    description "The daily repeat starts once a level is saved. By default results and posting pages are fetched signed out. Off by default: SIGNED_IN_SITES (signed-in postings) and CHROME_SEARCH_SITES (signed-in results pages, with site maps)."
+    description "The daily repeat starts once a level is saved. By default results and posting pages are fetched signed out. Off by default: signed-in postings (a site the owner allowed) and signed-in results pages (also CHROME_SEARCH_SITES, with site maps)."
     include
       jobpilot.backend.discovery.plan, jobpilot.backend.discovery.pageReader, jobpilot.backend.discovery.budget,
       jobpilot.backend.discovery.chromeReader, jobpilot.backend.discovery.store, jobpilot.backend.discovery.matcher,
@@ -83,15 +83,15 @@ views {
     title "8a. A day, from search to send"
     description "Level Send with the permission to pick jobs (auto_pick). File and line are in each note. By default pages are fetched signed out."
     jobpilot.backend.shell.scheduler -> jobpilot.backend.discovery.plan "every 30 s" { notes "main.py:344" }
-    jobpilot.backend.discovery.plan -> jobpilot.backend.apply.autopilot "is a daily search due?" { notes "plan.py:293. Off: nothing. Else 24 h once a level is saved." }
-    jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.pageReader "one results page" { notes "plan.py:521. With CHROME_SEARCH_SITES=linkedin the signed-in Chrome and a site map are used instead (plan.py:475)." }
+    jobpilot.backend.discovery.plan -> jobpilot.backend.apply.autopilot "is a daily search due?" { notes "plan.py:293. Off: nothing. Else SEARCH_REPEAT_HOURS, or 24 h once a level is saved." }
+    jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.pageReader "one results page" { notes "plan.py:521. With LinkedIn allowed as a signed-in site and CHROME_SEARCH_SITES=linkedin, the signed-in Chrome and a site map are used instead (plan.py:475)." }
     jobpilot.backend.discovery.pageReader -> boards "signed-out GET, if the budget allows" { notes "scrapling_fetcher.py:181, 188" }
     jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.store "job cards" { notes "plan.py:1212. A board search match is kept whatever its score." }
     jobpilot.backend.discovery.shortlist -> jobpilot.backend.discovery.titleGate "judge the bare titles" { notes "shortlist.py:537. Needs saved criteria." }
     jobpilot.backend.discovery.titleGate -> decisionModel "reject clear misfits" { notes "title_gate.py:114" }
     jobpilot.backend.discovery.titleGate -> formModels "judge the rest" { notes "title_gate.py:167. When unsure: open." }
     jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.pageReader "read the posting, signed out" { notes "plan.py:761 _read_posting. The default." }
-    jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.chromeReader "or signed in, if the owner allowed the site" { notes "plan.py:731. SIGNED_IN_SITES is empty by default (config.py:102)." }
+    jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.chromeReader "or signed in, if the owner allowed the site" { notes "plan.py:731. No site is allowed by default (config.py:102)." }
     jobpilot.backend.discovery.shortlist -> formModels "apply, maybe or skip?" { notes "shortlist.py:135" }
     jobpilot.backend.discovery.shortlist -> jobpilot.db "verdict" { notes "shortlist.py:392" }
     jobpilot.backend.apply.queue -> jobpilot.backend.apply.autopilot "pick jobs judged apply" { notes "prepare.py:905, every 15 s in active hours" }

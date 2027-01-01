@@ -87,9 +87,7 @@ def main() -> int:
         if not anchors and "assumed" not in tags:
             results = [("MISSING", "no evidence")]
         bad += sum(status in ("BROKEN", "MISSING") for status, _ in results)
-        rows.append(
-            (src, dst, rel.get("title", ""), rel.get("kind", ""), tags, results)
-        )
+        rows.append((src, dst, rel.get("title", ""), rel.get("kind", ""), tags, results))
 
     link_rows = []
     for fqn, el in elements.items():
@@ -162,9 +160,7 @@ def render(rows, link_rows, elements, assumed) -> str:
         "|---|---|---|",
     ]
     for fqn, path, ok in sorted(link_rows):
-        md.append(
-            f"| {name(fqn, elements)} (`{fqn}`) | {path} | {'yes' if ok else 'NO'} |"
-        )
+        md.append(f"| {name(fqn, elements)} (`{fqn}`) | {path} | {'yes' if ok else 'NO'} |")
     md.append("")
     return "\n".join(md)
 

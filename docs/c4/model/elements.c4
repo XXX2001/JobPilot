@@ -113,7 +113,8 @@ model {
           link ../../../backend/scraping/scrapling_fetcher.py
         }
         chromeReader = component "Signed-in page reader" {
-          description "Opens one page in the signed-in Chrome: a known posting (SIGNED_IN_SITES), or a LinkedIn results page for France or Greece (CHROME_SEARCH_SITES=linkedin). Both are off by default. Nothing is clicked, typed or scrolled. Reading of live results pages was tried on 2027-01-01, not as a run of the search plan."
+          #dormant
+          description "Opens one page in the signed-in Chrome, only for a site the owner allowed (in Settings, with --sites, or first by SIGNED_IN_SITES) and while CHROME_READ_DAILY is above 0: a known posting, or, when CHROME_SEARCH_SITES=linkedin is also set, a LinkedIn results page for France or Greece. Off by default. Nothing is clicked, typed or scrolled. Reading of live results pages was tried on 2027-01-01, not as a run of the search plan."
           technology "scraping/chrome_reader.py"
           link ../../../backend/scraping/chrome_reader.py
         }
@@ -164,7 +165,7 @@ model {
           link ../../../backend/monitor/title_gate.py
         }
         siteMap = component "Site maps" {
-          #model
+          #model #dormant
           description "Used by the signed-in search only. Fixed code reads the job cards of a results page with a small saved map. A model writes the map once, and again only when it no longer reads the page."
           technology "scraping/site_map.py"
           link ../../../backend/scraping/site_map.py
@@ -199,7 +200,7 @@ model {
           link ../../../backend/applier/engine.py
         }
         strategies = component "Apply strategies" {
-          description "Manual, Assisted, Auto. They use the form harness when a form model is set, else the older fillers."
+          description "Manual, Assisted, Auto. Manual copies the documents and opens the posting. Assisted and Auto use the form harness when a form model or decision endpoint is set, else the older fillers."
           technology "applier/auto_apply.py"
           link ../../../backend/applier/auto_apply.py
           link ../../../backend/applier/assisted_apply.py

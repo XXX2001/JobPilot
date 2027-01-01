@@ -65,12 +65,12 @@ model {
   jobpilot.backend.apply.engine -> jobpilot.backend.apply.queue "checks pace and claims the row" { metadata { evidence ['backend/applier/engine.py:327 | await prepare.check_start(job_match_id, apply_url)', 'backend/applier/engine.py:379 | request_id = await prepare.begin('] } }
   jobpilot.backend.apply.engine -> jobpilot.backend.apply.recorder "reserves a slot, writes the outcome" { metadata { evidence ['backend/applier/engine.py:368 | reserved_app_id = await guard.reserve_slot(', 'backend/applier/engine.py:550 | await recorder.record('] } }
   jobpilot.backend.apply.engine -> jobpilot.backend.apply.strategies "dispatches" { metadata { evidence 'backend/applier/engine.py:706 | return await self._auto.apply(' } }
-  jobpilot.backend.apply.strategies -> jobpilot.backend.harness.runner "when a form model is set" { metadata { evidence ['backend/applier/auto_apply.py:135 | result = await harness_apply(', 'backend/applier/assisted_apply.py:115 | result = await harness_apply('] } }
-  jobpilot.backend.apply.strategies -> jobpilot.backend.apply.legacyFill "when no form model is set" { metadata { evidence 'backend/applier/auto_apply.py:176 | result = await form_filler.fill_and_submit(' } }
+  jobpilot.backend.apply.strategies -> jobpilot.backend.harness.runner "when a form model or decision endpoint is set" { metadata { evidence ['backend/applier/auto_apply.py:135 | result = await harness_apply(', 'backend/applier/assisted_apply.py:115 | result = await harness_apply('] } }
+  jobpilot.backend.apply.strategies -> jobpilot.backend.apply.legacyFill "when neither is set" { metadata { evidence 'backend/applier/auto_apply.py:176 | result = await form_filler.fill_and_submit(' } }
   jobpilot.backend.apply.legacyFill -[llm]-> jobpilot.backend.documents.writer "maps the fields" { metadata { evidence 'backend/applier/form_filler.py:227 | raw = await self._llm.generate_text(prompt)' } }
   jobpilot.backend.apply.tailor -> jobpilot.backend.documents.pipeline "adapts the CV" { metadata { evidence 'backend/applier/tailor.py:191 | pipeline.generate_tailored_cv(' } }
   jobpilot.backend.apply.chromeAdapter -[cdp]-> jobpilot.chrome "starts and attaches" { metadata { evidence ['backend/browser/chrome.py:346 | subprocess.Popen(', 'backend/browser/chrome.py:77 | pw.chromium.connect_over_cdp(endpoint'] } }
-  jobpilot.backend.apply.recorder -[sql]-> jobpilot.db "applications and events" { metadata { evidence 'backend/applier/recorder.py:38 | class ApplicationRecorder:' } }
+  jobpilot.backend.apply.recorder -[sql]-> jobpilot.db "applications and events" { metadata { evidence 'backend/applier/recorder.py:132 | db.add(app)' } }
   jobpilot.backend.apply.captcha -[llm]-> decisionModel "classifies image tiles" { metadata { evidence 'backend/applier/recaptcha_inpage/decisions.py:268 | /api/v1/decisions' } }
 
   // harness
@@ -87,7 +87,7 @@ model {
   jobpilot.backend.harness.loop -> jobpilot.backend.harness.decide "older path" { metadata { evidence 'backend/applier/harness/agent.py:4711 | decision = await decide(self.client, offered, decision_goal, self.history)' } }
   jobpilot.backend.harness.loop -> jobpilot.backend.harness.account "handles account pages first" { metadata { evidence 'backend/applier/harness/agent.py:4571 | await self.account_flow.prepare(self.page)' } }
   jobpilot.backend.harness.loop -> jobpilot.backend.apply.answers "answers usual wordings by code" { metadata { evidence 'backend/applier/harness/agent.py:1708 | fact = persona.answer(question' } }
-  jobpilot.backend.harness.loop -> jobpilot.backend.harness.handoff "waits for the owner" { metadata { evidence 'backend/applier/harness/agent.py:3365 | if kind == "captcha" and not plain and await check_and_handle_captcha(' } }
+  jobpilot.backend.harness.loop -> jobpilot.backend.harness.handoff "waits for the owner" { metadata { evidence 'backend/applier/harness/agent.py:3342 | await self.owner_handoff(kind, note, phone)' } }
   jobpilot.backend.harness.handoff -> jobpilot.backend.apply.captcha "only with no form model and no phone link" { metadata { evidence 'backend/applier/harness/agent.py:3365 | if kind == "captcha" and not plain and await check_and_handle_captcha(' } }
   jobpilot.backend.harness.chain -[llm]-> formModels "one JSON answer per step" { metadata { evidence 'backend/applier/harness/form_model.py:1026 | answer = await model.complete_json(' } }
   jobpilot.backend.harness.decide -[llm]-> decisionModel "one decision per step" { metadata { evidence 'backend/applier/harness/decide.py:51 | self._client.post(self.url' } }

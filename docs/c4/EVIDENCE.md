@@ -26,9 +26,9 @@ Relationships: 117, of which 0 tagged `assumed`.
 | Prepare queue | Chrome adapter and site policy | makes sure Chrome runs |  | backend/applier/prepare.py:969 | OK |
 | Prepare queue | Application engine | starts one attempt |  | backend/applier/prepare.py:1017 | OK |
 | Prepare queue | CV chooser | chooses the CV |  | backend/applier/prepare.py:999 | OK |
-| Recorder and daily limit | Database | applications and events | sql | backend/applier/recorder.py:38 | OK |
-| Apply strategies | Older fillers (Tier 1 and 2) | when no form model is set |  | backend/applier/auto_apply.py:176 | OK |
-| Apply strategies | Runner | when a form model is set |  | backend/applier/auto_apply.py:135<br>backend/applier/assisted_apply.py:115 | OK<br>OK |
+| Recorder and daily limit | Database | applications and events | sql | backend/applier/recorder.py:132 | OK |
+| Apply strategies | Older fillers (Tier 1 and 2) | when neither is set |  | backend/applier/auto_apply.py:176 | OK |
+| Apply strategies | Runner | when a form model or decision endpoint is set |  | backend/applier/auto_apply.py:135<br>backend/applier/assisted_apply.py:115 | OK<br>OK |
 | CV chooser | Form models | adapts the CV | llm | backend/applier/tailor.py:126 | OK |
 | CV chooser | Document pipelines | adapts the CV |  | backend/applier/tailor.py:191 | OK |
 | Source adapters | Company job APIs | signed-out requests | http | backend/scraping/sources/base.py:60 | OK |
@@ -87,7 +87,7 @@ Relationships: 117, of which 0 tagged `assumed`.
 | Form loop | Consent and page judge | 2. ticks notices, reads conditions |  | backend/applier/harness/agent.py:2011<br>backend/applier/harness/agent.py:1868 | OK<br>OK |
 | Form loop | Older decision client | older path |  | backend/applier/harness/agent.py:4711 | OK |
 | Form loop | Executor | clicks the allowed button |  | backend/applier/harness/agent.py:5165 | OK |
-| Form loop | Owner hand-off | waits for the owner |  | backend/applier/harness/agent.py:3365 | OK |
+| Form loop | Owner hand-off | waits for the owner |  | backend/applier/harness/agent.py:3342 | OK |
 | Form loop | Page reader | 1. observes |  | backend/applier/harness/agent.py:1714 | OK |
 | Form loop | Send watch | watches from the try to the click |  | backend/applier/harness/agent.py:3323<br>backend/applier/harness/agent.py:3339 | OK<br>OK |
 | Form loop | Field and upload worker | 5. types or attaches |  | backend/applier/harness/agent.py:4429 | OK |

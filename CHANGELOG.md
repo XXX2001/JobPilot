@@ -8,7 +8,7 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 - **Fixed:** a site that puts a new, empty upload field in place of the old one after each file got the same CV again
   and again, until the form stopped (57 times on one form). Each field now gets its document once, and once more only
-  when the page neither shows nor refuses it. One page gets the same document 4 times at most.
+  when the page neither shows nor refuses it. An older file of the same name on the page no longer counts as the new one.
 
 ## Apply first, then search — 2027-01-01
 

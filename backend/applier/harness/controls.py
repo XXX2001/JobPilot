@@ -8,7 +8,7 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any, TypedDict, cast
 
-from playwright.async_api import ElementHandle, Page
+from playwright.async_api import ElementHandle, Frame, Page
 from playwright.async_api import Error as PlaywrightError
 
 from .form_model import (
@@ -63,6 +63,23 @@ NAMED_HERE = (
     "name => document.body.innerText.split(name).length - 1 + [...document."
     "querySelectorAll('[aria-label]')].filter(e => e.ariaLabel === name).length")
 
+# Of an upload, also where a page shortens the name, writes it in capitals, or shows it in a text box or a
+# component of its own. While the file is under way it is not there yet.
+_NAMED = r"""start => { const texts=[document.body.innerText];
+    const walk=root=>{ for (const e of root.querySelectorAll('*')) {
+        if (e.matches('input:read-only') && !['file','hidden'].includes(e.type)) texts.push(e.value);
+        if (e.ariaLabel) texts.push(e.ariaLabel);
+        if (e.shadowRoot) { texts.push(...[...e.shadowRoot.children].map(c=>c.innerText||'')); walk(e.shadowRoot); }
+    } };
+    walk(document); const busy=/\b(?:uploading|en cours|wird hochgeladen|\d+ ?%)/i;
+    return texts.join('\n').split('\n').filter(line=>!busy.test(line)).join('\n')
+        .toLowerCase().split(start.toLowerCase()).length-1; }"""
+
+
+async def times_named(frame: Frame, name: str) -> int:
+    """How often a page names a file, also by the start of its name."""
+    stem = name.rpartition(".")[0]
+    return await frame.evaluate(_NAMED, stem[:8] if len(stem) > 7 else name)
 
 
 class StoredFile(TypedDict):

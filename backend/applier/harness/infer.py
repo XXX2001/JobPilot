@@ -270,6 +270,7 @@ _SAYS_OF_SELF = re.compile(
     r"\bi(?:'m| am)? (?!(?:am |'m )?(?:fully |very |absolutely )?(?:willing|ready|open|available|able|happy|flexible|"
     r"mobile|interested|comfortable)\b|(?:would|can|could|accept|agree|will)\b)|"
     r"\bje (?!(?:suis|serais) (?:prete?|disponible|mobile|ouverte?|d'accord|interessee?)\b|(?:accepte|peux|souhaite)\b)|"
+    r"\b(?:now|currently|already|actuellement|deja|derzeit|jetzt|bereits|we|nous|wir|from the)\b|"
     r"\bich (?!(?:bin|ware) (?:bereit|flexibel|mobil|verfugbar|offen)\b|(?:kann|akzeptiere|mochte)\b)")
 _I_AM = frozenset("am je suis ich bin absolutely definitely certainly sure tout fait bien sur gerne "
                   "naturlich naturally selbstverstandlich can peux kann dazu required able open agree accord einverstanden".split())
@@ -352,7 +353,7 @@ _TRAINING = re.compile(r"\b(?:formation|training|schulung|degree|diplom\w*|quali
 # the time since the last job are nowhere in a CV.
 _NOT_SHOWN = re.compile(
     r"\b(?:reasons?|raison|grund|cannot|can't|unable|dbs|background check|lost|perdu\w*|verloren|annul\w*|"
-    r"circumstances?|affects?|covid|vaccin\w*|impf\w*|abgenommen|gaps?|registered with|(?<!what )(?:is|are) your|a-t-(?:il|elle)|ist ihr\w*|keeps?|stops?|refus\w*|denied|rejected|declined|conduct|fuhrungszeugnis\w*|anything|nothing|"
+    r"endorse\w*|self-employed|certificates? from|careers? site|circumstances?|affects?|covid|vaccin\w*|impf\w*|abgenommen|gaps?|registered with|(?<!what )(?:is|are) your|a-t-(?:il|elle)|ist ihr\w*|keeps?|stops?|refus\w*|denied|rejected|declined|conduct|fuhrungszeugnis\w*|anything|nothing|"
     r"revok\w*|suspend\w*|withdrawn|points|clean|retire[rz]?|entzogen|(?:last|past|derni\w*|letzte\w*)"
     r" (?:\d+ )?(?:six |twelve )?(?:months?|years?|weeks?|mois|ans?|annees?|monate?\w*|jahre?\w*)|"
     r"a charge|dependants?|dependents?|competitors?|concurrents?|another name|autre nom|job seeker|"
@@ -363,7 +364,13 @@ _CHOICE = re.compile(r"\b(?:or|ou|oder)\b")
 _REGISTER = re.compile(
     r"\b(?:professional registration (?:number|no)|numero d'(?:inscription|enregistrement)|registrierungsnummer)\b")
 _REGISTERED = re.compile(r"\b(?:regist\w*|inscri\w*|adeli|rpps|ordre des|\w*kammer)\b")
-_DOCTORAL = re.compile(r"\b(?:doctora\w*|doktor\w*|these|dissertation|ph\.? ?d)\b")
+# A second part that is still the same question: another name, form or time of the same job.
+_OF_THEM = re.compile(
+    r"\b(?:or|ou|oder)\b (?:\w+[ '-]){0,5}?(?:subsidiar\w*|affiliat\w*|filiales?|tochter\w*|groupe?|sister|parent|"
+    r"have you|avez-vous|haben sie|been|were|former\w*|previously|formerly|ancien\w*|ehemalig\w*|ever|before|"
+    r"stage|stagiaire|alternance|alternante?|intern\w*|contractor|temp(?:orary)?(?! agency)|praktik\w*|werkstudent\w*|"
+    r"relatives?|family|friends?|proches?|famille|amis?|verwandt\w*|freund\w*|familie\w*|close|consultant|freelance\w*|"
+    r"us|our|nous|notre|uns|unser\w*)\b")
 _DRIVING = re.compile(r"\b(?:driv\w*|permis(?! de (?:travail|sejour))|fuhrerschein\w*|fahrerlaubnis|licen[cs]e b)\b")
 _RELATIVES = re.compile(r"\b(?:relatives?|family|related to|proches?|famille|verwandt\w*|angehorig\w*|familie)\b")
 # Questions whose subject is the employer itself: the answer is for that one alone.
@@ -410,15 +417,16 @@ _THEMSELVES = frozenset("for our with chez pour bei uns nous notre here this cet
                         "internship stagiaire mitarbeiter employment know knows anyone someone works".split())
 _UNITS = frozenset("year years month months an ans annee annees mois jahr jahre monat monate".split())
 # A question about one of these is proved only by a passage that names the same kind of thing.
-_KINDS = tuple(re.compile(words) for words in (
-    r"\b(?:licen[cs]e[ds]?|permis|permits?|fuhrerschein\w*|\w*lizenz\w*|\w+schein)\b",
+_STUDIES = re.compile(
     r"\b(?:degrees?|diplom\w*|abschluss\w*|studium|studies|studied|graduat\w*|phd|ph\.d|doctora\w*|"
-    r"masters?|bachelors?|bac|bts|dut|engineering school|ecole|university|universit\w*)\b",
+    r"masters?|bachelors?|bac|bts|dut|engineering school|ecole|university|universit\w*)\b")
+_TRAINED = re.compile(r"\b(?:qualified|qualifi\w*|ausgebildet\w*|geschult|trained|forme)\b")
+_KINDS = (_STUDIES, _TRAINED, *(re.compile(words) for words in (
+    r"\b(?:licen[cs]e[ds]?|permis|permits?|fuhrerschein\w*|\w*lizenz\w*|\w+schein)\b",
     r"\b(?:certif\w*|zertifi\w*|accredit\w*|habilit\w*)\b",
     r"\b(?:regist\w*|inscri\w*|immatricul\w*|eingetragen)\b",
     r"\b(?:manag\w*|supervis\w*|encadr\w*|geleitet|led|lead\w*|direct\w*|dirig\w*)\b",
-    r"\b(?:qualified|qualifi\w*|ausgebildet\w*|geschult|trained|forme)\b",
-    r"\b(?:expert\w*|advanced|avance\w*|specialist\w*|specialis\w*)\b"))
+    r"\b(?:expert\w*|advanced|avance\w*|specialist\w*|specialis\w*)\b")))
 # The names of one level of study.
 _SAME_LEVEL = (
     ("master", "bac+5", "bac +5", "bac + 5", "m2", "msc", "ingenieur", "master's"),
@@ -452,37 +460,31 @@ _FLUENT = re.compile(r"\b(?:fluen\w*|courant|couramment|fliessend|verhandlungssi
                      r"maternelle|mother tongue|muttersprach\w*|c[12])\b")
 _A_LEVEL = (rf"(?:{_FLUENT.pattern}|\b(?:[ab][12]|basic|beginner|elementary|intermediate|advanced|notions|"
             r"debutant\w*|scolaire|intermediaire|avance\w*|grundkenntnisse|anfanger\w*)\b)")
-# A level that directly follows the name of its language: "German: B1", "German (level B1, ...)".
-_ITS_LEVEL = re.compile(
-    r"\W{0,4}(?:\b(?:level|niveau|language|langue|sprache|proficiency|kenntnisse|is|ist|est|very|at|"
-    rf"full|professional|working)\b\W{{1,3}}){{0,3}}{_A_LEVEL}"
-    rf"(?!\s*[,/]\s*{_A_LEVEL})")  # "English and German (native, A2)" counts them in another order
+# The only shapes in which a level counts, each a part of a line by itself: "German: B1",
+# "German (native", "German level B1", "Fluent in German". Any other word makes it something else:
+# "German C1 course", "School German".
+_BEFORE_LEVEL = r"\W*(?:(?:level|niveau|language|langue|sprache|proficiency|kenntnisse)\W+){0,2}"
+_PART = re.compile(r"[|,;/\u2022\u00b7\n]|(?<=[.!?])\s| [-\u2013\u2014] ")
+_TEST_SCORE = re.compile(r"\W*\b(?:toeic|toefl|ielts)\b[^\w|;/\n]*\d*")
+_HEADING = re.compile(r"^\W*(?:languages?|langues?|sprachen?|sprachkenntnisse)(?: (?:spoken|parlees)(?: and levels)?)?\s*:")
 
 
-def _on_language(lines: Sequence[str], asked: frozenset[str]) -> str:
-    """The asked languages as the lines name them, each with its level where that is beyond doubt.
-
-    A level counts when it directly follows the name. A line that begins with a level puts all of
-    them before the names, and lines that differ prove none.
-    """
-    found: list[str] = []
-    for name in sorted(asked):
-        levels: set[str] = set()
-        named = ""
-        for line in lines:
-            for at in _TONGUES[name].finditer(line):
-                named = at.group()
-                first = min(m.start() for words in _TONGUES.values() for m in words.finditer(line))
-                before = re.search(rf"{_A_LEVEL}\W{{0,3}}(?:(?:in|en|im|au)\W)?$", line[:first])
-                after = _ITS_LEVEL.match(line, at.end())
-                if before and len(_tongues(line)) == 1 and not after:
-                    levels.add(before.group())
-                elif after and not before:
-                    levels.add(after.group())
-        if not named:
-            return ""
-        found.append(f"{name} {named} {levels.pop()}" if len(levels) == 1 else f"{name} {named}")
-    return " ".join(found)
+def _on_language(text: str, tongue: str) -> str:
+    """The language with its level, as a text states it, or "" when that is not beyond doubt."""
+    name, found = _TONGUES[tongue].pattern, set[str]()
+    for line in text.splitlines():
+        line = _TEST_SCORE.sub(" ", _HEADING.sub("", _normal(line)))
+        parts = [" ".join(part.split()) for part in _PART.split(line)]
+        for part, after in zip(parts, [*parts[1:], ""], strict=True):
+            if re.search(name, part) is None or re.fullmatch(rf"\W*{_A_LEVEL}\W*", after):
+                continue  # "English, German (native, A2)" counts the levels in another order.
+            if level := (re.fullmatch(rf"\W*{name}{_BEFORE_LEVEL}({_A_LEVEL})\W*", part)
+                         or re.fullmatch(rf"\W*(?:level|niveau)\W+(?:de |in |of |d')?{name}\W*({_A_LEVEL})\W*", part)
+                         or re.fullmatch(rf"\W*({_A_LEVEL})\W*(?:(?:in|en|im)\W+)?{name}\W*", part)):
+                found.add(level.group(1))
+            elif re.search(_A_LEVEL, part):
+                return ""
+    return f"{tongue} {found.pop()}" if len(found) == 1 else ""
 
 
 # A question that asks for more than a word of the language, in any language.
@@ -499,33 +501,41 @@ _DEGREE = re.compile(r"\b(?:phd|ph\.d|doctora\w*|promotion|masters?|bachelor\w*|
                      r"academic|academique|akademisch\w*|ausbildung)\b")
 _RANKS = (
     re.compile(r"\b(?:bachelor\w*|b\.?sc|licence (?:professionnelle|de|en)|bac ?\+ ?3)\b"),
-    re.compile(r"\b(?:masters?|m\.?sc|m\.? ?eng|bac ?\+ ?5|ingenieurs?|dea|dess|"
-               r"engineering (?:degree|diploma)|diplom(?:-\w+)?|dipl\.?(?:-\w+)?)(?!\w)"),
-    re.compile(r"\b(?:ph\.? ?d|doctorate?|docteure?|dr\.?-ing|doctoral degree|doktortitel|promotion|bac ?\+ ?8)\b"))
+    re.compile(r"\b(?:masters?|m\.?sc|m\.? ?eng|bac ?\+ ?5|diplome d'ingenieur|engineering (?:degree|diploma)|"
+               r"dipl\.?-\w+)(?!\w)"),
+    re.compile(r"\b(?:ph\.? ?d|doctorate?|docteure?|doctoral degree|doktortitel|dr\.?-ing|bac ?\+ ?8)\b"))
+_DOCTORAL = re.compile(r"\b(?:docteure?|doctora\w*|doktor\w*|these|dissertation|dr|post-?doc\w*|ph\.? ?d)\b")
+# The only names that prove a level, at the start of a line of the CV. A doctorate is not among
+# them: one that goes on looks like one that is finished, so only the owner says it.
+_TITLES = (
+    re.compile(r"(?:bachelor(?:'s)?(?: degree)?(?: of| in| en|$)|b\.?sc\b|b\.?eng\b)"),
+    re.compile(r"(?:master(?:'s)?(?: degree)?(?: of| in| en| de|$)|m\.?sc\b|m\.? ?eng\b|dipl\.?-ing|"
+               r"diplome d'ingenieur|engineering degree)"))
+_A_DATE = re.compile(
+    r"(?:\W|\d|\b(?:jan\w*|feb\w*|fev\w*|mar\w*|apr\w*|avr\w*|may|mai|jun\w*|juin|jul\w*|juil\w*|aug\w*|aout|"
+    r"sep\w*|oct\w*|okt\w*|nov\w*|dec\w*|dez\w*|to|a|bis|from|de)\b)*")
 _FIELD = re.compile(r"\b(?:degrees?|diplom\w*|masters?(?:'s)?|bachelors?(?:'s)?|ph\.?d|doctorate?|science) (?:in|en|of) (?!(?:science)\b)([^?,(]+)")
 _EXPERIENCE_OF = re.compile(r"\b(?:experience|experiences|erfahrung|years|ans|annees|jahre)\b")
 _LEVELS = re.compile(
     r"(?<!\w)(?:ph\.?d|doctor\w*|doktor\w*|promotion|dr|prof|masters?|m\.?sc|bachelors?|b\.?sc|bac ?\+ ?\d)(?!\w)")
 _YEAR = re.compile(r"(?<!\d)(?:19|20)\d\d(?!\d)")
-_OBTAINED = re.compile(r"\b(?:obtained|obtenue?s?|defended|soutenue?|awarded|graduated|completed|abgeschlossen|"
-                       r"diplomee?)\b")
+_HOLDS_IT = re.compile(r"\b(?:hold|titulaire|possede\w*|disposez|inhaber\w*|besitzen)\b")
+_HOLDS_IT = re.compile(r"\b(?:hold|titulaire|possede\w*|disposez|inhaber\w*|besitzen)\b")
 # A stored answer that says yes, or only the class: "Driving licence: B".
-_A_YES = re.compile(r": (?:(?:yes|oui|ja)\b(?!.*\b(?:but|mais|aber)\b).*|\w{1,3})\W*$")
-_BESIDE_A_PAPER = frozenset("""
-    driving driver licence license full clean category categorie klasse class type level permis fuhrerschein
-    obtained obtenu obtenue since depuis seit personal personnel own vehicle vehicule voiture car auto and with
-    avec mit und certified certification certificate certificat caces habilitation electrique european international
-""".split())
+_A_YES = re.compile(r": (?:(?:yes|oui|ja)(?:\W+(?:b|be|c|c1|ce|d))?|b|be|b, b1|a, b|c|ce)\W*$")
+_TAKEN_BACK = re.compile(r"\b(?:refus\w*|lapse\w*|expire\w*|when|wann|quand|lost|revoked|enrolled|planned|wanted|would|willing|get|"
+    r"souhait\w*|inscrit\w*)\b")
 # What a CV says of a skill that the applicant only touched, or would like to have.
 _WEAK = re.compile(
     r"\b(?:little|hardly|barely|notions?|basics?|beginner|debutante?|hop(?:e|ing)|seeking|wants?|wish\w*|"
-    r"to learn|initiation|decouverte|grundkenntnisse)\b")
-_HOLDS_IT = re.compile(r"\b(?:hold|titulaire|possede\w*|disposez|inhaber\w*|besitzen)\b")
-_LASTS = re.compile(r"\b(?:valid\w*|gultig\w*|expir\w*|until|jusqu\w*|bis)\b|\b20\d\d\s*[-/\u2013\u2014]\s*\d")
+    r"to learn|to acquire|future|aware|beside|course|initiation|decouverte|grundkenntnisse)\b")
 _GOING_ON = re.compile(
     r"\b(?:candidate|student|ongoing|in progress|expected|current(?:ly)?|en cours|doctorante?|etudiante?|"
     r"started?|begun|since|depuis|seit|commence\w*|debut\w*|\d(?:st|nd|rd|th|e|eme|ere)? (?:year|annee|jahr)|"
     r"now|actuel\w*|prevue?|laufend|doktorand\w*|student\w*|voraussichtlich|present|aujourd'hui|heute)\b")
+_UNFINISHED = re.compile(
+    rf"{_GOING_ON.pattern}|\b(?:abandon\w*|interrupt\w*|interromp\w*|abd|writing|incomplete|unfinished|drop\w*|"
+    r"from|ab|until|jusqu\w*|year|annee|years?)\b")
 # What a line says when it names a thing that the applicant does not have, or not any more.
 _DOUBTFUL = re.compile(
     r"\b(?:no|not|never|without|lacks?|none|pas|aucune?|sans|jamais|nicht|kein\w*|ohne|nie|"
@@ -624,10 +634,10 @@ def _denied(question: str, about: str, papers: Papers) -> bool:
     asked = _normal(question)
     held = " ".join(map(_normal, (papers.cv, *papers.stored)))
     about_them = bool(_EMPLOYED.search(asked) or _RELATIVES.search(asked))
-    if _WILLING.search(asked) or _CHOICE.search(asked) and (not about_them or bool(_PAPER.search(asked))):
+    if _WILLING.search(asked) or _CHOICE.search(_OF_THEM.sub(" ", asked) if about_them else asked):
         return False  # "A licence, or would you be willing to obtain one?" asks two things.
-    if (rank := _rank(asked)) and (_rank(held) >= rank or rank == 3 and _DOCTORAL.search(held)):
-        return False
+    if (rank := _rank(asked)) and (rank < 3 or _DOCTORAL.search(held)):
+        return False  # A Bachelor or a Master has more names in a CV than any list.
     if _DRIVING.search(asked) and _DRIVING.search(held):
         return False  # The same licence under its name in another language.
     subject, known = _words(about), [papers.cv, *papers.stored]
@@ -665,49 +675,54 @@ def _lines_of(quote: str, text: str) -> list[tuple[str, str]]:
 
 
 def _finished(quote: str, text: str) -> bool:
-    """Whether the CV gives the end of a study, in the past. Without a date nobody can tell.
+    """Whether the CV names a Bachelor or a Master with its end, in the past.
 
-    The dates stand on its line, or else on the line above or on one of the next, up to the first
-    line that has a date or names another study.
+    The date stands on the line of the title, or on the one line beside it that is only a date.
     """
-    lines = _lines(text)
-    for i, line in enumerate(lines):
-        if quote not in line and line.strip(" .;") not in quote or not _rank(line):
-            continue
-        entry = [line]
-        for after in lines[i + 1:i + 4]:
-            if _rank(after) or _YEAR.search(" ".join(entry)) and _YEAR.search(after):
-                break
-            entry.append(after)
-        if not _YEAR.search(" ".join(entry)) and i and not _rank(lines[i - 1]):
-            entry.append(lines[i - 1])
-        if not _ended(" ".join(entry)):
+    lines = [" ".join(_normal(line).split()) for line in text.splitlines() if line.strip()]
+    judged = [i for i, line in enumerate(lines) if quote in line or line.strip(" .;") in quote]
+    return bool(judged) and all(_ended(lines, i) for i in judged)
+
+
+def _ended(lines: Sequence[str], i: int) -> bool:
+    entry = lines[i]
+    if not _YEAR.search(entry):
+        beside = [line for line in (*lines[max(0, i - 1):i], *lines[i + 1:i + 2])
+                  if _YEAR.search(line) and _A_DATE.fullmatch(line)]
+        if len(beside) != 1:
             return False
-    return True
-
-
-def _only_names_it(asked: str, quote: str, text: str) -> bool:
-    """Whether each line of the CV with this licence or certificate only names it: "Driving licence
-    B". Any other word can take it back: "exam in June", "test booked", "valid until 2020"."""
-    lines = _lines(text)
-    known = {*re.findall(r"[^\W\d_]+", asked), *_BESIDE_A_PAPER}
-    for line, after in zip(lines, [*lines[1:], ""], strict=True):
-        if quote in line or line.strip(" .;") in quote:
-            words = re.findall(r"[^\W\d_]+", line)
-            if _LASTS.search(line) or any(len(word) > 2 and word not in known for word in words) or any(
-                    int(year) >= date.today().year for year in _YEAR.findall(line)) or (
-                    (_GOING_ON.search(after) or _DOUBTFUL.search(after)) and not _DEGREE.search(after)):
-                return False
-    return True
-
-
-def _ended(entry: str) -> bool:
-    today = date.today().year
+        entry = f"{entry} {beside[0]}"
+    start = _A_DATE.match(entry)
+    title = entry[start.end() if start else 0:]
+    if not any(words.match(title) for words in _TITLES):
+        return False
     years = [int(year) for year in _YEAR.findall(entry)]
-    years += [2000 + int(end) for end in re.findall(r"\b20\d\d\s*[-/\u2013\u2014]\s*(\d\d)(?!\d)(?!\s*[-/.])", entry)]
-    return bool(years) and max(years) < today and not _GOING_ON.search(entry) and not re.search(
-        r"\d\s*[-\u2013\u2014]\s*(?:$|\D*$)", entry) and (
-        len(years) > 1 or bool(_OBTAINED.search(entry)) or years[0] <= today - 5)
+    years += [2000 + int(end) for end in re.findall(
+        r"\b20\d\d\s*[-/\u2013\u2014]\s*(\d\d)(?!\d)(?!\s*[-/.])", entry)]
+    return max(years) < date.today().year and not _UNFINISHED.search(entry) and not re.search(
+        r"\d\s*[-\u2013\u2014]\s*\D*$", entry)
+
+
+def _states_a_degree(asked: str, said: str, quote: str, stored: str, papers: Papers) -> bool:
+    """Whether the papers prove the level of study that is asked or answered."""
+    rank = _rank(said) or _rank(asked)
+    if not stored:
+        return 0 < rank < 3 and _finished(quote, papers.cv)
+    value = stored.split(": ", 1)[-1]
+    if rank == 3:  # "PhD in Biology", and nothing beside it
+        return bool(re.fullmatch(r"(?:yes\W+|oui\W+)?(?:a )?(?:ph\.?d|doctora\w*|docteure?)(?: (?:in|en) [^\W\d]+){0,1}\W*",
+                                 value)) or bool(_rank(stored.split(": ")[0]) == 3 and not _TAKEN_BACK.search(stored) and value.strip(" .!") in _YES)
+    return any(rank <= _rank(part) <= 2 and not _UNFINISHED.search(part) and not any(
+        int(year) >= date.today().year for year in _YEAR.findall(part))
+        for part in re.split(r"[,;|()\n]", value)) or value.strip(" .!") in _YES
+
+
+def _as_stated(stored: str) -> str:
+    """A stored answer as a CV would write it: "English level: C1" is "English: C1"."""
+    meaning, _, value = stored.partition(": ")
+    if len(named := _tongues(meaning)) == 1 and not _tongues(value):
+        return f"{next(iter(named))}: {value}"
+    return value
 
 
 def _rank(text: str) -> int:
@@ -740,18 +755,21 @@ def _proved(asked: str, about: str, quote: str, answer: str, papers: Papers) -> 
     said, proof = _normal(answer).strip(" .!"), stored or quote
     lines = [found for text in passages for found in _lines_of(quote, text)]
     if any(_DOUBTFUL.search(line) or _DOUBTFUL.search(above) for line, above in lines) or (
-            said in _YES and not _tongues(asked) and any(_WEAK.search(line) for line, _ in lines)):
+            said in _YES and not _tongues(asked) and any(_WEAK.search(line) or _WEAK.search(above) for line, above in lines)):
         return False  # "No driving licence", "Preparing the CACES", "no experience with ABB robots".
-    if not _GOING_ON.search(asked):
-        if not stored and (_rank(asked) or _rank(said) or _DEGREE.search(asked)) and not _finished(
-                quote, papers.cv):
-            return False
-        if said in _YES and not _rank(asked) and (_PAPER.search(asked) or _HOLDS_IT.search(asked)) and not (
-                _A_YES.search(stored) if stored else _only_names_it(asked, quote, papers.cv)):
-            return False
+    if said in _YES and not _rank(asked) and any(
+            words.search(asked) for words in (_PAPER, _HOLDS_IT, _TRAINED)) and not (
+            _A_YES.search(stored) and not _TAKEN_BACK.search(stored)):
+        return False  # A CV tells no licence apart from one that is planned or has run out.
+    study = bool(_rank(asked) or _rank(said) or any(
+        words.search(asked) for words in (_DEGREE, _STUDIES, _TRAINING)))
+    if study and not _states_a_degree(asked, said, quote, stored, papers):
+        return False
     if spoken := _tongues(asked):
-        # "English C1, German A2": only what follows the language that is asked about counts.
-        proof = _on_language(_lines(stored or papers.cv), spoken)
+        if len(spoken) > 1:
+            return False  # Each would have to be proved alone.
+        (tongue,) = spoken
+        proof = _on_language(_as_stated(stored) if stored else papers.cv, tongue)
         if not proof:
             return False
     if said in _YES and spoken and not _FLUENT.search(proof) and not (

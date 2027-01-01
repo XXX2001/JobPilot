@@ -317,6 +317,8 @@ async def tabs_max(db: AsyncSession) -> int:
 _SENDING = re.compile(
     r"\b(?:submit\w*|send\w*|envo\w*|soume\w*|transme\w*|depose\w*|valid\w*|confirm\w*|finish|complete|"
     r"finali[sz]\w*|termine\w*|absenden|abschicken|einreichen|ubermitteln|abschlie\w*|fertigstellen|"
+    r"einsenden|versenden|enviar|verzenden|deliver|process (?:my |the |your )?application|"
+    r"(?:create|share|send) (?:my |your )?profile|"
     r"place (?:your |my )?application|interested|interess\w*|create (?:an |my )?account|register|sign up|creer (?:un|mon) compte|"
     r"s'inscrire|registrieren|konto (?:erstellen|anlegen))\b")
 _APPLYING = re.compile(r"\b(?:apply|postule\w*|candidat\w*|bewerb\w*)\b")
@@ -326,7 +328,7 @@ _FILLS = frozenset({"fill", "select", "write", "upload"})
 _A_RECEIPT = re.compile(
     r"\b(?:applications?|applied|applying|candidature|postule|bewerbung|unterlagen|dossier)\b.{0,80}"
     r"\b(?:received|submitted|sent|arrived|already|recue?s?|arrivee?s?|envoyee?s?|transmise?s?|enregistree?s?|"
-    r"prise en compte|eingegangen|erhalten|ubermittelt|gesendet|abgeschickt)\b|"
+    r"prise en compte|on its way|eingegangen|erhalten|ubermittelt|gesendet|abgeschickt)\b|"
     r"\b(?:received|submitted|sent|already|thanks?|recu|deja|merci (?:pour|d'avoir)|erhalten|bereits|dank\w*)\b"
     r".{0,80}\b(?:application|applied|applying|candidature|postule|bewerbung|unterlagen|dossier|beworben)\b")
 
@@ -347,7 +349,7 @@ def _never_sent_by_jobpilot(attempt_id: str | None) -> bool:
         filled = False
         for step, after in pairwise(steps):
             filled = filled or step["kind"] in _FILLS
-            words = fold(step["target"]) if step["kind"] == "click" else ""
+            words = fold(step["target"]).replace("\u2019", "'") if step["kind"] == "click" else ""
             if _SENDING.search(words) or _APPLYING.search(words) and (
                     filled or not _BY_HAND.search(words) and after["kind"] != "entry"):
                 return False
@@ -361,35 +363,36 @@ IDLE = timedelta(minutes=10)
 #: A tab that somebody used after JobPilot stays open this long after the last change in it.
 THEIRS = timedelta(days=1)
 # The first look leaves a mark in the page, which a restart of JobPilot does not lose. It reads
-# the frames as well. `same`: it is still the document that the form driver read; `known`: no one
-# can have pressed anything before the first look, because that was when JobPilot handed the tab
-# over, or because nothing was pressed, or a field that JobPilot filled is still there.
-_TAB_JS = """handed => {
-    const docs = [], seen = e => e.getClientRects().length > 0;
+# the frames as well. `same`: these are still the documents that the form driver read; `known`: no
+# one can have pressed anything before the first look, because that was when JobPilot handed the tab
+# over, or because nothing was pressed at all.
+_TAB_JS = r"""handed => {
+    const pages = [], texts = [], fields = [], seen = e => e.getClientRects().length > 0;
     let hidden = false;
-    const walk = w => {
-        docs.push(w);
-        for (const f of w.document.querySelectorAll('iframe, frame')) {
+    const walk = (w, root) => {  // the page, its open shadow roots and the frames in both
+        texts.push((root.body || root).innerText ?? [...root.children].map(e => e.innerText || '').join('\n'));
+        for (const e of root.querySelectorAll('*')) {
+            if (e.shadowRoot) walk(w, e.shadowRoot);
+            if (e.matches('input, textarea, select') && e.type !== 'hidden' && seen(e)) fields.push(e);
+            if (!e.matches('iframe, frame') || !seen(e)) continue;
             let inside = null;
-            try { inside = f.contentDocument && f.contentWindow; } catch {}
-            const box = f.getBoundingClientRect();
-            if (inside) walk(inside);
-            else if (seen(f) && box.width >= 300 && box.height >= 200) hidden = true;
+            try { inside = e.contentDocument && e.contentWindow; } catch {}
+            if (inside) { pages.push(inside); walk(inside, inside.document); }
+            else if (!/captcha|challenges\.cloudflare/i.test(e.src)) hidden = true;
         }
     };
-    walk(window);
-    const drivers = docs.map(w => w.__jobpilotHarness).filter(Boolean);
+    pages.push(window);
+    walk(window, document);
+    const drivers = pages.map(w => w.__jobpilotHarness).filter(Boolean);
     const sum = key => drivers.reduce((n, d) => n + (d[key] || 0), 0);
-    const fields = docs.flatMap(w => [...w.document.querySelectorAll('input, textarea, select')])
-        .filter(e => e.type !== 'hidden' && seen(e));
-    const mark = JSON.stringify([docs.length, sum('presses') + sum('submitted'), ...fields.map(e =>
+    const mark = JSON.stringify([pages.length, sum('presses') + sum('submitted'), ...fields.map(e =>
         e.type === 'password' ? e.value.length : [e.checked, e.value])]);
-    const left = window.__jobpilotLeft ??= {mark, since: Date.now(), used: false, known: handed ||
-        !sum('presses') || fields.some(e => drivers.some(d => d.touched && d.touched.has(e)))};
+    const same = drivers.length === pages.length;  // a frame that loaded anew has no driver
+    const left = window.__jobpilotLeft ??= {
+        mark, since: Date.now(), used: false, known: same && (handed || !sum('presses'))};
     if (left.mark !== mark) Object.assign(left, {mark, since: Date.now(), used: true});
-    return JSON.stringify({same: !!window.__jobpilotHarness, submitted: sum('submitted'), hidden,
-        known: left.known, used: left.used, still: (Date.now() - left.since) / 1000,
-        text: docs.map(w => w.document.body ? w.document.body.innerText : '').join('\\n').slice(0, 60000)});
+    return JSON.stringify({same, submitted: sum('submitted'), hidden, known: left.known, used: left.used,
+        still: (Date.now() - left.since) / 1000, text: texts.join('\n').slice(0, 60000)});
 }"""
 _LEFT_JS, _HANDED_JS = f"() => ({_TAB_JS})(false)", f"() => ({_TAB_JS})(true)"
 type LeftTab = Literal["gone", "unreadable", "in use", "used", "sent", "untouched"]
@@ -413,10 +416,10 @@ async def _left_tab(target: str) -> LeftTab:
         return "unreadable"
     if still < IDLE:
         return "in use"
-    if state["submitted"] or state["hidden"] or _A_RECEIPT.search(fold(state["text"])) or (
+    if state["submitted"] or _A_RECEIPT.search(fold(state["text"])) or (
             classify_page(text=state["text"], invalid_count=0, url="").outcome == "confirmed"):
         return "sent"
-    if state["used"] or not state["same"]:
+    if state["used"] or state["hidden"] or not state["same"]:
         return "used" if still >= THEIRS else "in use"
     return "untouched" if state["known"] else "sent"
 

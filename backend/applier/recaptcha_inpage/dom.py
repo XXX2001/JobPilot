@@ -109,6 +109,8 @@ async def read_token(page: Page) -> str:
 async def click_checkbox(page: Page, pace: float = 1.0) -> dict[str, float] | None:
     """Click the anchor checkbox with a humanised mouse move (Captain's
     ``clickCheckbox`` from page.ts)."""
+    frame = page.locator(ANCHOR_IFRAME).first
+    await frame.evaluate("e => e.scrollIntoView({block: 'center', behavior: 'instant'})")
     anchor = page.frame_locator(ANCHOR_IFRAME).first.locator(ANCHOR_CHECKBOX)
     box = await anchor.bounding_box()
     if not box:

@@ -101,6 +101,7 @@ from .writing import TEXT_CHARS, clip, writing_prompt
 
 logger = logging.getLogger(__name__)
 _NOT_SENT = object()
+MAY_BE_SENT = "The page may have sent the application after the CAPTCHA was answered."
 PAGE_CHANGED = (
     "The page changed after the last check, so JobPilot did not send the form. "
     "Review and submit in the open tab."
@@ -760,6 +761,11 @@ async def _left_to_owner(
     return reasons
 
 
+async def _sent_meanwhile(result) -> bool:
+    """Whether the form may be sent already, since JobPilot tried its CAPTCHA."""
+    return result.send_watch is not None and await result.send_watch.sent()
+
+
 async def _review(
     page, result, *, job_id, documents, confirm_event, cancel_event, on_review, on_get_patches,
     clean=lambda value: value, chain=None, gate=None, pressed=None,
@@ -946,6 +952,8 @@ async def _review(
                 or not await fresh(page, snap, action) or await _read_back(bindings) != current
             ):
                 return RESULT_AWAITING_USER, PAGE_CHANGED
+            if await _sent_meanwhile(result):
+                return RESULT_NEEDS_VERIFICATION, MAY_BE_SENT
         status, message = await _submit(
             page, snap, action, bindings=bindings, reviewed=current, clean=clean, chain=chain,
             pressed=pressed,
@@ -1460,6 +1468,34 @@ async def _harness_apply(
             if path is not None and path.is_file()
         }
         client = None if chain else _DecisionClient()
+
+        def sent_result():
+            return ApplicationResult(
+                status=RESULT_NEEDS_VERIFICATION, method=mode, evidence=MAY_BE_SENT,
+                message=f"{MAY_BE_SENT} Look at the open tab before applying again.",
+                next_action_url=account_flow.clean(page.url))
+
+        async def may_solve(draft, label) -> bool:
+            """Whether every check before a send passes but the open CAPTCHA. On a copy: the
+            same checks run once more after it."""
+            probe = copy.copy(draft)
+            for name, value in vars(draft).items():
+                if isinstance(value, (list, dict, set)):
+                    setattr(probe, name, copy.copy(value))
+            if probe.submit_action is None and label:
+                probe.submit_action = {"label": label, "full_label": label}
+            if probe.submit_action is None or probe.interrupted or probe.no_progress or (
+                    cancel_event is not None and cancel_event.is_set()):
+                return False
+            site = next((s for s in (site_of(page.url), site_of(apply_url)) if s in SITES), "")
+            if await _left_to_owner(page, probe, facts, auto, company, title, site,
+                                    [path.name for path in documents.values()]):
+                return False
+            return not await autopilot.before_click(
+                request_id, written=bool(written(probe)), site_profile=bool(site),
+                accepted=[*probe.accepted_terms, *probe.accepted_by_sending, *probe.kept_by_site],
+                verified=auto.verify_forms, record=False)
+
         started = True
         result = await run_harness(
             page,
@@ -1488,6 +1524,7 @@ async def _harness_apply(
             company=company,
             job_countries=countries,
             handoff_s=UNATTENDED_WAIT_S if unattended else None,
+            may_solve=may_solve if unattended else None,
             open_phone=lambda tab, kind: handover.start(
                 tab, kind, request_id=(state or {}).get("wanted")),
             trace=trace,
@@ -1530,6 +1567,9 @@ async def _harness_apply(
             return ApplicationResult(
                 status=RESULT_CANCELLED, method=mode, message="Cancelled by user."
             )
+        if await _sent_meanwhile(result):
+            keep_open = True
+            return sent_result()
         for_owner = (
             mode == "assisted"
             or result.waiting_for
@@ -1584,6 +1624,9 @@ async def _harness_apply(
             gate=gate if unattended else None,
             pressed=pressed if unattended else None,
         )
+        if status == RESULT_AWAITING_USER and await _sent_meanwhile(result):
+            keep_open = True
+            return sent_result()
         evidence = f"{evidence} {dialog_note(page)}".rstrip()
         keep_open = status in {RESULT_AWAITING_USER, RESULT_NEEDS_VERIFICATION}
         return ApplicationResult(
@@ -1674,6 +1717,8 @@ async def _harness_apply(
             ),
         )
     finally:
+        if result is not None and result.send_watch is not None:
+            result.send_watch.stop()
         if state is not None:
             state['result'] = result
         if result is not None and job_id is not None:

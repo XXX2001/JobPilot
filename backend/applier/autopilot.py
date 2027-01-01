@@ -251,13 +251,14 @@ def site_gap(request_id: int) -> float:
 
 async def before_click(
     request_id: int | None, *, accepted: list[str], written: bool, site_profile: bool = False,
-    verified: bool = False,
+    verified: bool = False, record: bool = True,
 ) -> str:
     """Why this form may not be sent now, or "".
 
     Read from the database at the last moment: the owner may have paused, switched an option off
     or answered for this application while the form was being filled.
     *verified*: the form model's judgement of this form was asked for and has passed.
+    *record*: write the accepted terms down, because the click follows at once.
     """
     async with database.AsyncSessionLocal() as db:
         row = await db.get(PrepareRequest, request_id or 0)
@@ -290,8 +291,9 @@ async def before_click(
         application = await db.get(Application, row.application_id, populate_existing=True)
         if application is None or application.status != STATUS_PENDING:
             return "this application has changed"
-        application.accepted_terms = list(accepted) or None
-        await db.commit()
+        if record:
+            application.accepted_terms = list(accepted) or None
+            await db.commit()
     return ""
 
 

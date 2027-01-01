@@ -205,7 +205,7 @@ Code decides *ready*, not the model. It scrolls through the form and needs: at l
 - Sensitive questions: health, disability, origin, religion, gender, age, criminal record and the like. Which other questions stay yours: [the persona](#what-stays-yours).
 - A title such as Madame or Mr when no answer states it.
 - A question that no stored fact answers.
-- CAPTCHAs, sign-ins, two-factor codes on a phone.
+- Sign-ins, two-factor codes on a phone, and CAPTCHAs. One exception: on a form that autopilot may send, JobPilot tries a reCAPTCHA once when nothing else is missing ([how](architecture/captcha.md)).
 - On a page without a form, buttons such as "Postuler" that could send a stored profile. JobPilot follows links, and opens the address that an "Apply" button of the same site carries itself. Else it names the button.
 - A **Next** without proof that another step follows.
 
@@ -396,7 +396,7 @@ The other limits of the [pace](#pace) stay the same. While autopilot is on and i
 
 ## CAPTCHA handling (`captcha_handler.py`)
 
-The form driver hands a CAPTCHA to you and waits. `captcha_handler.py` serves the older tiers. It detects CAPTCHAs (selector-based, `_CAPTCHA_SELECTORS`) and Cloudflare/bot block pages (title/body text, `_BLOCK_TITLE_FRAGMENTS`). Key functions:
+The form driver hands a CAPTCHA to you and waits, after [one attempt](architecture/captcha.md) on a form that autopilot may send. `captcha_handler.py` serves the older tiers. It detects CAPTCHAs (selector-based, `_CAPTCHA_SELECTORS`) and Cloudflare/bot block pages (title/body text, `_BLOCK_TITLE_FRAGMENTS`). Key functions:
 
 - `site_profile_key(url)` (`captcha_handler.py`) — the **canonical** profile-dir key (lowercase host, `www.` stripped, dots → underscores, e.g. `linkedin_com`). It is the single source of truth shared by both tiers and the form filler, so Tier 2 looks in the same profile directory as Tier 1 rather than silently running as a guest.
 - `check_and_handle_captcha` / `wait_for_captcha_resolution` (`captcha_handler.py`) — broadcast a `CaptchaDetected` WS message, poll until the user solves it in the visible browser (or the `cancel_event` fires), then `save_session` persists the storage state so future visits skip the challenge.

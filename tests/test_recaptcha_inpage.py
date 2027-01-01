@@ -717,3 +717,26 @@ async def test_solve_tiles_boxes_4x4_region_spanning_two_cells():
         min_overlap=0.05,
     )
     assert res["clicks"] == [0, 1]
+
+
+@pytest.mark.parametrize("covered", [False, True])
+async def test_a_click_lands_on_the_widget_or_is_not_made(covered):
+    from playwright.async_api import async_playwright
+
+    from backend.applier.recaptcha_inpage import humanize
+
+    bar = "<button style='position:fixed;inset:0' onclick='window.hit=1'>Send</button>"
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch()
+        page = await browser.new_page()
+        await page.set_content("<iframe title=reCAPTCHA width=300 height=78 srcdoc='x'></iframe>"
+                               + (bar if covered else ""))
+        box = await page.locator("iframe").bounding_box()
+        try:
+            await humanize.human_click_box(page, box, 0.01)
+        except RuntimeError:
+            assert covered
+        else:
+            assert not covered
+        assert await page.evaluate("window.hit") is None
+        await browser.close()

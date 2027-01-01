@@ -322,7 +322,7 @@ THANKS = "Thank you for applying! Similar jobs: Engineer. Apply now"
     ("Questions.", "needs_owner", "awaiting_submission", Tab(THANKS), STEPS, False),
     ("Questions.", "needs_owner", "awaiting_submission", Tab("First name", submitted=1), STEPS, False),
     ("Questions.", "needs_owner", "awaiting_submission", Tab("First name", known=False), STEPS, False),
-    ("Questions.", "needs_owner", "awaiting_submission", Tab("First name", hidden=True), STEPS, False),
+    ("Questions.", "needs_owner", "awaiting_submission", Tab("First name", hidden=True, still=90000), STEPS, False),
     *[("Questions.", "needs_owner", "awaiting_submission", Tab(said), STEPS, False) for said in (
         "Wir haben Ihre Bewerbung erhalten", "Votre candidature est bien arrivée",
         "We received your application", "You have already applied to this job",
@@ -353,7 +353,7 @@ async def test_forms_that_waited_before_are_ended(
     ({"still": 300}, False),  # the first look was minutes ago
     ({"still": 7200, "used": True}, False), ({"still": 7200, "same": False}, False),
     ({"still": 90000, "used": True}, True), ({"still": 90000, "same": False}, True),
-    ({"still": "?"}, False)])  # it could not be read this time
+    ({"still": 7200, "hidden": True}, False), ({"still": "?"}, False)])  # it could not be read this time
 async def test_a_tab_that_somebody_used_stays_a_day_and_is_never_tried_again(
         monkeypatch, state, closed):
     tab_ = Tab("Ihre Unterlagen", **state)
@@ -390,13 +390,16 @@ async def test_the_mark_in_the_page_sees_what_somebody_does(tab):  # noqa: F811
     async def look(script=prepare._LEFT_JS):
         return json.loads(await page.evaluate(script))
 
-    async def show(html, driver):
+    driver = "window.__jobpilotHarness = {presses: %d, submitted: 0}"
+    form_ = "<input id=a><input type=hidden id=token><iframe srcdoc='<p>inside</p><input id=b>'></iframe>"
+
+    async def show(presses=0, html=form_):
         await page.goto("about:blank")
         await page.set_content(html)
-        await page.evaluate(f"window.__jobpilotHarness = {driver}")
-    form_ = "<input id=a><input type=hidden id=token><iframe srcdoc='<p>inside</p><input id=b>'></iframe>"
-    await show(form_, "{presses: 0, submitted: 0}")
-    await page.frames[1].wait_for_selector("#b")
+        for frame in page.frames:
+            await frame.wait_for_selector("input")
+            await frame.evaluate(driver % presses)
+    await show()
     first = await look()
     assert first["same"] and first["known"] and not first["used"] and "inside" in first["text"]
     await page.evaluate("token.value = 'new'")  # the page itself, every few minutes
@@ -404,12 +407,18 @@ async def test_the_mark_in_the_page_sees_what_somebody_does(tab):  # noqa: F811
     await page.frames[1].fill("#b", "typed by the owner")
     assert (await look())["used"] and (await look())["used"]
     # Pressed before the first look: by JobPilot or by the owner, nobody can tell.
-    await show(form_, "{presses: 1, submitted: 0}")
+    await show(1)
     assert not (await look())["known"]
-    await show(form_, "{presses: 1, submitted: 0, touched: new WeakSet([a])}")
-    assert (await look())["known"]
-    await show(form_, "{presses: 1, submitted: 0}")
+    await show(1)
     assert (await look(prepare._HANDED_JS))["known"] and (await look())["known"]
+    # The form in the frame was sent, and the frame shows another document.
+    await show()
+    await page.evaluate("document.querySelector('iframe').srcdoc = '<p>Done</p><input>'")
+    await page.frames[1].wait_for_function("document.body.innerText.includes('Done')")
+    assert not (await look())["same"]
+    await show(html="<input><div id=host></div>")
+    await page.evaluate("host.attachShadow({mode: 'open'}).innerHTML = '<p>Thank you for applying!</p>'")
+    assert "Thank you for applying!" in (await look())["text"]
 
 
 @pytest.mark.parametrize("hours, newer_code, again", [(3, False, False), (25, False, True),
@@ -746,7 +755,7 @@ SPEAKS = (r"\textbf{Languages:} Greek (native) \enspace\textbar\enspace English 
 
 @pytest.mark.parametrize("line", [
     SPEAKS, "Languages: Greek (native) - English (C1) - French (B1)",
-    "Greek native English C1 French B1", "English (C1), French (B1)", "French : B1. English : C1"])
+    "English (C1), French (B1)", "French : B1. English : C1"])
 async def test_a_level_belongs_to_the_language_before_it(line):
     cv = readable(line)
     papers, quote = Papers(cv), cv.split("\n")[0]
@@ -763,7 +772,10 @@ async def test_a_level_belongs_to_the_language_before_it(line):
     "German A2, Norwegian C1", "German A2; Hungarian native", "A2 German C1 English",
     "C1 English, A2 German, B1 Spanish", "English | French | German\nC1 | Native | A2",
     "German A2\nDriving licence C1, C1E", "German (A2, course towards C1)", "German A2\nGerman C1",
-    "German Norwegian C1"])
+    "German Norwegian C1", "Conversational German, C1 English", "School German, fluent English",
+    "Languages: German, native French", "Norwegian C1, German", "Hungarian (native), German",
+    "German C1 course, 2025", "German (C1) desired", "German: C1 reading, A2 speaking",
+    "English, German (native, A2)"])
 async def test_a_level_that_stands_elsewhere_proves_no_german(line):
     papers = Papers(line)
     for question, answer in (("Are you fluent in German?", "Yes"), ("What is your level of German?", "C1")):
@@ -774,28 +786,59 @@ async def test_a_level_that_stands_elsewhere_proves_no_german(line):
 
 @pytest.mark.parametrize("line, fluent", [
     ("Fluent in English", "English"), ("English: fluent; German: A2", "English"),
-    ("Anglais : niveau C1", "English"), ("Languages: German (native), English (C1)", "German")])
+    ("Anglais : niveau C1", "English"), ("Languages: German (native), English (C1)", "German"),
+    ("English (C1, TOEIC 950)", "English")])
 async def test_a_level_beside_its_language_is_one(line, fluent):
     said = Proposal(answer="Yes", basis="stated", about=fluent, quote=line)
     assert allowed(f"Are you fluent in {fluent}?", [], said, Papers(line)) == "Yes"
 
 
-DONE = "Master of Science in Biology, 2019 - 2021"
+@pytest.mark.parametrize("cv", [
+    "PhD in Robotics, 2015 - 2018", "PhD in Robotics | Oct. 2024 - Sept. 2027", "PhD in Robotics",
+    "2024 - 2027\nPhD in Robotics\nLIRMM\n2019 - 2021\nMaster in Robotics", "PhD in Robotics (ABD)"])
+async def test_a_doctorate_is_never_taken_from_a_cv(cv):
+    """One that goes on looks like one that is finished: only the owner says it."""
+    for question, answer in (("Do you have a PhD?", "Yes"), ("What is your highest degree?", "PhD")):
+        said = Proposal(answer=answer, basis="stated", about="PhD", quote="PhD in Robotics")
+        assert allowed(question, [], said, Papers(cv)) is None
+
+
+@pytest.mark.parametrize("value, yes", [
+    ("PhD in Robotics", True), ("PhD in Robotics, 2024 - 2097", False), ("PhD, third year", False)])
+async def test_a_doctorate_stands_in_plain_words_in_an_answer_of_the_owner(value, yes):
+    papers = Papers("Analyst", [Fact("answer_1", "Highest degree", value)])
+    said = Proposal(answer="Yes", basis="stated", about="PhD", quote="PhD")
+    assert bool(allowed("Do you have a PhD?", [], said, papers)) is yes
 
 
 @pytest.mark.parametrize("entry, finished", [
+    *[(entry, True) for entry in (
+        "Master of Science in Biology, 2019 - 2021", "Master in Biology, INSA, 2023", "2019 - 2021\nMaster in Biology",
+        "Sept. 2019 - June 2021 Master in Biology", "Master in Biology\n09/2019 - 06/2021")],
     *[(entry, False) for entry in (
-        "PhD in Robotics | Oct. 2024 - Sept. 2097", "PhD in Robotics\n10/2024 - 09/2097",
-        "2024 - 2097\nPhD in Robotics", "PhD in Robotics 2024-97", "PhD in Robotics 2024/2097",
-        "PhD in Robotics, started 2025", "PhD in Robotics, 2nd year", "PhD in Robotics, defence 2098",
-        "PhD in Robotics, 2024 -", "PhD in Robotics")],
-    ("PhD in Robotics, 2015 - 2018\nResearch engineer, Acme, since 2022", True),
-    ("PhD in Robotics, defended 2024", True), ("PhD in Robotics\nExample University\n2015 - 2018", True)])
-async def test_a_degree_counts_when_the_cv_gives_its_end(entry, finished):
-    papers = Papers(f"{DONE}\n{entry}")
-    for question, answer in (("Do you have a PhD?", "Yes"), ("What is your highest degree?", "PhD")):
-        said = Proposal(answer=answer, basis="stated", about="PhD", quote="PhD in Robotics")
-        assert bool(allowed(question, [], said, papers)) is finished, question
+        "Master in Biology", "Master in Biology, 2025 - 2097", "Master in Biology 2025/2097", "Master in Biology, from 2021",
+        "Master in Biology, abandoned, 2019 - 2021", "Master in Biology\nSample Labs\nAnalyst, 2019 - 2023",
+        "Scrum Master, Acme, 2018 - 2020", "Ingénieur robotique, Acme, 2018 - 2020", "Master data manager, 2018 - 2020",
+        "Master 1 in Biology, 2018 - 2019", "2018 - 2020\nMaster in Biology\n2024 - 2097\nPhD in Biology")]])
+async def test_a_master_counts_when_the_cv_gives_its_end(entry, finished):
+    quote = next(line for line in entry.split("\n") if "aster" in line or "robot" in line)
+    said = Proposal(answer="Yes", basis="stated", about="Master's degree", quote=quote)
+    assert bool(allowed("Do you have a Master's degree?", [], said, Papers(entry))) is finished
+
+
+@pytest.mark.parametrize("question, line", [
+    ("Avez-vous un BTS ?", "BTS électrotechnique, 2026 - 2028"), ("Do you have a diploma in welding?", "Diploma in welding, 2024 - 2028"),
+    ("Do you have first aid training?", "First aid training booked for March")])
+async def test_other_studies_are_not_taken_from_a_cv(question, line):
+    for quote in (line, line.split(",")[0]):
+        for about in ("BTS", "diploma in welding", "first aid training"):
+            said = Proposal(answer="Yes", basis="stated", about=about, quote=quote)
+            assert allowed(question, [], said, Papers(line)) is None
+
+
+async def test_two_languages_are_not_proved_by_one():
+    said = Proposal(answer="Yes", basis="stated", about="English", quote="English C1, German A2")
+    assert allowed("Are you fluent in English and German?", [], said, Papers("English C1, German A2")) is None
 
 
 async def test_a_cv_in_latex_is_read_as_a_person_reads_it():

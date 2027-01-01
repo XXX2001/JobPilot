@@ -68,10 +68,10 @@ model {
 
   // applying
   jobpilot.backend.apply.autopilot -[sql]-> jobpilot.db "reads the jobs judged apply or maybe" { metadata { evidence 'backend/applier/autopilot.py:371 | JobMatch.triage.in_(verdicts or (' } }
-  jobpilot.backend.apply.queue -> jobpilot.backend.apply.autopilot "picks jobs" { metadata { evidence 'backend/applier/prepare.py:1087 | await autopilot.pick(db, await _room(db))' } }
-  jobpilot.backend.apply.queue -> jobpilot.backend.apply.tailor "chooses the CV" { metadata { evidence 'backend/applier/prepare.py:1180 | choice = await tailor.choose_cv(' } }
-  jobpilot.backend.apply.queue -> jobpilot.backend.apply.engine "starts one attempt" { metadata { evidence 'backend/applier/prepare.py:1198 | result = await engine.apply(' } }
-  jobpilot.backend.apply.queue -> jobpilot.backend.apply.chromeAdapter "makes sure Chrome runs" { metadata { evidence 'backend/applier/prepare.py:1066 | await asyncio.to_thread(chrome.ensure_chrome_running, chrome.chrome_dir())' } }
+  jobpilot.backend.apply.queue -> jobpilot.backend.apply.autopilot "picks jobs" { metadata { evidence 'backend/applier/prepare.py:1090 | await autopilot.pick(db, await _room(db))' } }
+  jobpilot.backend.apply.queue -> jobpilot.backend.apply.tailor "chooses the CV" { metadata { evidence 'backend/applier/prepare.py:1183 | choice = await tailor.choose_cv(' } }
+  jobpilot.backend.apply.queue -> jobpilot.backend.apply.engine "starts one attempt" { metadata { evidence 'backend/applier/prepare.py:1201 | result = await engine.apply(' } }
+  jobpilot.backend.apply.queue -> jobpilot.backend.apply.chromeAdapter "makes sure Chrome runs" { metadata { evidence 'backend/applier/prepare.py:1069 | await asyncio.to_thread(chrome.ensure_chrome_running, chrome.chrome_dir())' } }
   jobpilot.backend.apply.engine -> jobpilot.backend.apply.queue "checks pace and claims the row" { metadata { evidence ['backend/applier/engine.py:220 | await prepare.check_start(job_match_id, apply_url)', 'backend/applier/engine.py:227 | request_id = await prepare.begin('] } }
   jobpilot.backend.apply.engine -> jobpilot.backend.apply.recorder "reserves a slot, writes the outcome" { metadata { evidence ['backend/applier/engine.py:224 | reserved = attempt.reservation = await guard.reserve_slot(', 'backend/applier/engine.py:282 | await self._recorder.record('] } }
   jobpilot.backend.apply.tailor -> jobpilot.backend.documents.pipeline "adapts the CV" { metadata { evidence 'backend/applier/tailor.py:194 | pipeline.generate_tailored_cv(' } }

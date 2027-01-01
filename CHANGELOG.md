@@ -17,7 +17,8 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
   alert goes to you. A job that was not sent is tried once more after a day or an update. One that may have been sent is
   never tried again. Forms that you started keep their tab.
 - **JobPilot answers what you stored no answer for:** yes to nights, travel, mobility and an early start; no to a licence,
-  a registration, an earlier job or a relative in the company that your CV and answers do not show; and any fact that
+  a registration, an earlier job or a relative in the company that your CV and answers do not show (to nothing outside
+  this short list); your languages only at the level that is asked for; and any fact that
   they or the posting state. A second look tries to refute each answer. All are listed in Settings, Answers.
 - **Never made up:** work permit, nationality, age, health, criminal record, pay and private matters. "Prefer not to say" is
   chosen where the form offers it.

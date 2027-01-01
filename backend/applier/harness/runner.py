@@ -83,7 +83,8 @@ from .controls import CLEAR_SEND, check_this_field, markers, saved_question
 from .execute import act
 from .form_config import LOCAL_ONLY_HINT, FormModelConfig, load_form_config, usable_models
 from .form_model import CONCERNS, NO_ANSWER, Fact, ModelChain, _normal
-from .infer import WITH_THEM, Papers, heard_of_it, infer
+from .denials import asks_application
+from .infer import WITH_THEM, Papers, company_names, heard_of_it, infer
 from .outcome import (
     MAYBE_SENT,
     NOT_SENT,
@@ -1641,6 +1642,15 @@ class Filling:
         async with AsyncSessionLocal() as db:
             return await answers.is_known(db, question, options, fact, option)
 
+    async def applied_before(self) -> bool:
+        """Whether the tracker holds an application to this employer, sent or perhaps sent."""
+        async with AsyncSessionLocal() as db:
+            names = await answers.employers_applied_to(db)
+        ours = company_names(self.company)
+        # An application whose employer is not on record can be one to this employer.
+        return not ours or any(not name or any(own.search(_normal(name)) for own in ours)
+                               for name in names)
+
     async def infer_answer(
         self, question: str, options: list[str], like: str | None = None,
     ) -> Fact | None:
@@ -1650,7 +1660,8 @@ class Filling:
         if like is None and (place := heard_of_it(question, options, self.board)):
             return replace(once, value=place)
         found = await infer(self.writing, question, options, Papers(
-            self.cv_text, self.facts, self.posting, self.company, self.looks_for))
+            self.cv_text, self.facts, self.posting, self.company, self.looks_for,
+            await self.applied_before() if asks_application(question) else None))
         if found is None or like is not None and _normal(found.value) != _normal(like):
             return None
         if found.basis == "posting":

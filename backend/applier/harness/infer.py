@@ -7,8 +7,8 @@ basis, a second call that sees the same papers tries to refute it, and code chec
   for word, it must name what a "yes" claims, and it must hold the numbers and the words of any
   other answer.
 - ``posting``: the same for a question about the job, from the posting. Never a yes or no.
-- ``absent``: an employer, a diploma, a licence, a registration or a relative in the company that
-  the papers do not show, so the answer is no, none or 0. They must not name it.
+- ``absent``: what the papers would show and do not, so the answer is no, none or 0. Only for the
+  few kinds of question in :mod:`~backend.applier.harness.denials`, and they must not name it.
 - ``willing``: the question asks what the applicant would accept (nights, travel, a start soon).
   The answer that keeps the application open, unless a stored answer says otherwise.
 
@@ -42,6 +42,8 @@ from backend.applier.harness.form_model import (
     topics,
     withholds,
 )
+from backend.applier.harness.denials import asks_application, may_deny, may_lack
+from backend.applier.harness.languages import about_languages, proves_language
 from backend.applier.persona import EU, job_countries
 from backend.llm.base import LLMClient
 from backend.llm.language import detect
@@ -94,6 +96,7 @@ class Papers:
     posting: str = ""
     company: str = ""
     looks_for: str = ""  # the owner's search criteria
+    applied: bool | None = None  # to this employer, in JobPilot's own records
 
     def passages(self, quote: str) -> list[str]:
         """The CV and the answers of the owner that hold *quote*: an answer with its value, and
@@ -102,6 +105,12 @@ class Papers:
             f"{fact.meaning}: {fact.value}" for fact in self.facts
             if not fact.by_jobpilot and not experience.is_list(fact)))
             if quote and quote in _normal(text)]
+
+    @property
+    def owners(self) -> list[str]:
+        """What the owner stored, without the answers that JobPilot gave itself."""
+        return [f"{fact.meaning}: {fact.value}" for fact in self.facts
+                if not fact.by_jobpilot and not experience.is_list(fact)]
 
     @property
     def stored(self) -> list[str]:
@@ -330,8 +339,7 @@ _LEGAL_STATUS = re.compile(
 # earlier application, which no paper here would show.
 _TURNED = re.compile(
     r"\b(?:no|not|none|lack\w*|without|missing|confirm\w*|pas|aucune?|sans|manqu\w*|"
-    r"nicht|kein\w*|ohne|fehl\w*|bestatig\w*|"
-    r"(?:have you|avez-vous|haben sie)\b.{0,40}\b(?:applied|postule|candidate|beworben|interviewed))\b")
+    r"nicht|kein\w*|ohne|fehl\w*|bestatig\w*|interviewed)\b")
 _EMPLOYEE = re.compile(r"\bsalarie(?:[.(·]?e\)?)?[.·]?s?(?!\w)")  # an employee, not a salary
 _STATUS = frozenset({"work permission", "visa", "adult", "pay"})
 # An earlier job with an employer, or relatives there.
@@ -346,8 +354,6 @@ _WORKED_FOR = re.compile(
 _PAPER = re.compile(
     r"\b(?:licen[cs]\w*|permis|certif\w*|regist\w*|immatricul\w*|adeli|rpps|habilitation\w*|accredit\w*|caces|toeic|toefl|ielts|inscription a l'ordre|"
     r"zertifi\w*|fuhrerschein\w*|\w+schein|approbation|\w*brief|cards?|carte|exam\w*|ph\.?d|doctora\w*|doktor\w*|masters?|bachelors?)\b")
-# A training or a degree named by its letters, which are the same in every language.
-_BY_LETTERS = re.compile(r"[A-Z][A-Z0-9-]{1,7}")
 _TRAINING = re.compile(r"\b(?:formation|training|schulung|degree|diplom\w*|qualification|brevet)\b")
 # Of these only some forms would be shown: a family of their own, a licence that was withdrawn and
 # the time since the last job are nowhere in a CV.
@@ -440,86 +446,6 @@ _SAME_LEVEL = (
 # Where the applicant found this job or this employer, and nothing of their own past.
 _THIS = (r"(?:us|(?:this|the|our)\b.{0,40}\b(?:job|position|role|vacancy|posting|advert\w*|ad|offer|"
          r"opportunity|opening|company|team|organi[sz]ation))")
-# The languages that applications ask for. Each name stands apart, so that a level is read only
-# where it follows its own language.
-_TONGUES = {name: re.compile(rf"\b(?:{words})\b") for name, words in {
-    "english": r"english|anglais\w*|englisch\w*", "french": r"french|francais\w*|franzosisch\w*",
-    "german": r"german|allemand\w*|deutsch\w*", "spanish": r"spanish|espagnol\w*|spanisch\w*",
-    "italian": r"italian|italien\w*", "dutch": r"dutch|neerlandais\w*|niederlandisch\w*|hollandais",
-    "portuguese": r"portug\w*", "polish": r"polish|polonais\w*|polnisch\w*", "arabic": r"arab\w*",
-    "greek": r"greek|grec\w*|griechisch\w*", "chinese": r"chinese|chinois\w*|chinesisch\w*|mandarin",
-    "japanese": r"japan\w*|japonais\w*", "russian": r"russ\w*", "turkish": r"turk\w*|turc\w*",
-    "swedish": r"swedish|suedois\w*|schwedisch\w*", "danish": r"danish|danois\w*|danisch\w*",
-    "czech": r"czech|tcheque\w*|tschechisch\w*", "romanian": r"romanian|roumain\w*|rumanisch\w*",
-    "ukrainian": r"ukrain\w*", "hindi": "hindi", "korean": r"korea\w*|coreen\w*", "latin": "latin"}.items()}
-
-
-def _tongues(text: str) -> frozenset[str]:
-    return frozenset(name for name, words in _TONGUES.items() if words.search(text))
-
-
-_FLUENT = re.compile(r"\b(?:fluen\w*|courant|couramment|fliessend|verhandlungssicher|native|bilingu\w*|"
-                     r"maternelle|mother tongue|muttersprach\w*|c[12])\b")
-_A_LEVEL = (rf"(?:{_FLUENT.pattern}|\b(?:[ab][12]|basic|beginner|elementary|intermediate|advanced|notions|"
-            r"debutant\w*|scolaire|intermediaire|avance\w*|grundkenntnisse|anfanger\w*)\b)")
-# The only shapes in which a level counts, each a part of a line by itself: "German: B1",
-# "German (native", "German level B1", "Fluent in German". Any other word makes it something else:
-# "German C1 course", "School German".
-_NOT_REACHED = re.compile(
-    r"\b(?:exams?|expected|angestrebt|desired|only|nur|seulement|uniquement|reading|writing|speaking|listening|lu|ecrit|oral|"
-    r"lesen|lecture|planned|learn\w*|learners?|apprentissage|lerne\w*|course|in progress|goals?|ziel|objectif|"
-    r"targets?|team|wanted|want|reach|wish|would|future|required|teaching|forgotten|passive|rusty|school)\b")
-_BEFORE_LEVEL = r"\W*(?:(?:level|niveau|language|langue|sprache|proficiency|kenntnisse)\W+){0,2}"
-_PART = re.compile(r"[|,;/\u2022\u00b7\n]|(?<=[.!?])\s| [-\u2013\u2014] ")
-_TEST_SCORE = re.compile(r"\W*\b(?:toeic|toefl|ielts)\b[^\w|;/\n]*\d*")
-_HEADING = re.compile(r"^\W*(?:languages?|langues?|sprachen?|sprachkenntnisse)(?: (?:spoken|parlees)(?: and levels)?)?\s*:")
-
-
-def _on_language(text: str, tongue: str) -> str:
-    """The language with its level, as a text states it, or "" when that is not beyond doubt."""
-    name, found = _TONGUES[tongue].pattern, set[str]()
-    above = ""
-    for line in map(_normal, text.splitlines()):
-        heading, above = above if len(above.split()) < 5 else "", line
-        if re.search(name, line) and (_NOT_REACHED.search(line) or _NOT_REACHED.search(heading) or any(
-                int(year) >= date.today().year for year in _YEAR.findall(line))):
-            return ""
-        line = _TEST_SCORE.sub(" ", _HEADING.sub("", line))
-        parts = [" ".join(part.split()) for part in _PART.split(line)]
-        for part, after in zip(parts, [*parts[1:], ""], strict=True):
-            if re.search(name, part) is None or re.fullmatch(rf"\W*{_A_LEVEL}\W*", after):
-                continue  # "English, German (native, A2)" counts the levels in another order.
-            if level := (re.fullmatch(rf"\W*{name}{_BEFORE_LEVEL}({_A_LEVEL})(?: level| niveau)?\W*", part)
-                         or re.fullmatch(rf"\W*(?:level|niveau)\W+(?:de |in |of |d')?{name}\W*({_A_LEVEL})\W*", part)
-                         or re.fullmatch(rf"\W*({_A_LEVEL})\W*(?:(?:in|en|im)\W+)?{name}\W*", part)):
-                found.add(level.group(1))
-            elif re.search(_A_LEVEL, part):
-                return ""
-    return f"{tongue} {found.pop()}" if len(found) == 1 else ""
-
-
-# A question that asks for more than a word of the language, in any language.
-_GOOD = re.compile(r"\b(?:proficien\w*|(?:good|excellent|strong|full|working) (?:command|knowledge|level)|"
-                   r"command of|(?:bonne?|excellente?) (?:maitrise|connaissance|niveau)|maitris\w*|"
-                   r"(?:sehr )?gute?\w* \w*kenntnisse|beherrsch\w*)\b")
-# A "yes" is proved by a level only when the question asks for the level and for nothing else. "Are
-# you German?" and "Are you fluent in German and a good driver?" ask for more.
-_ASKS_LANGUAGE = (
-    r"\W*(?:(?:do|can) you (?:speak|write|read|understand)(?: and (?:speak|write|read|understand))? "
-    r"(?:fluent |good )?{0}(?: fluently| well)?{1}|"
-    r"(?:are you|have you) (?:fluent|proficient) in (?:written and spoken )?{0}|(?:fluent|fluency|proficiency) in {0}|"
-    r"is your {0}(?: level)? (?:at least |at )?(?:level )?(?:{2}|fluent|good)(?: level)?(?: or (?:above|higher|better))?|"
-    r"do you have (?:an? |at least )?(?:very )?(?:good|excellent|strong|fluent|professional|business|full professional) "
-    r"(?:(?:command|knowledge|level|proficiency) (?:of|in) )?{0}(?: skills| level| proficiency)?|"
-    r"{0}(?: level)?(?: {2})?(?: level)?(?: or (?:above|higher|better))?|"
-    r"(?:parlez-vous|maitrisez-vous|pratiquez-vous) (?:couramment )?(?:le |l')?{0}(?: couramment)?{1}|"
-    r"avez-vous un (?:bon|tres bon|excellent) niveau (?:d'|de |en ){0}|etes-vous a l'aise en {0}|"
-    r"votre {0} est-il courant|"
-    r"sprechen sie (?:fliessend |gut |sehr gut )?{0}(?: fliessend)?{1}|haben sie (?:sehr )?gute {0}"
-    r")\W*")
-# "Do you speak X?" and nothing more.
-_PLAIN_LANGUAGE = re.compile(
-    rf"\W*(?:(?:do|can) you speak|parlez-vous|sprechen sie)\s+(?:l'|le )?(?:{_LANGUAGE})\W*")
 _IN_YEARS = re.compile(r"\b(?:years?|ans?|ann?ees?|jahre?n?)\b")
 _IN_MONTHS = re.compile(r"\b(?:months?|mois|monate?n?)\b")
 _DEGREE = re.compile(r"\b(?:phd|ph\.d|doctora\w*|promotion|masters?|bachelor\w*|degree|diplom\w*|qualification|education|level of study|niveau d'etudes?|"
@@ -530,8 +456,6 @@ _RANKS = (
     re.compile(r"\b(?:masters?|m\.?sc|m\.? ?eng|bac ?\+ ?5|diplome d'ingenieur|engineering (?:degree|diploma)|"
                r"dipl\.?-\w+)(?!\w)"),
     re.compile(r"\b(?:ph\.? ?d|doctorate?|docteure?|doctoral degree|doktortitel|dr\.?-ing|bac ?\+ ?8)\b"))
-_DOCTORAL = re.compile(r"\b(?:docteure?|doctora\w*|doktor\w*|these|dissertation|dr|post-?doc\w*|ph\.? ?d|d\.? ?phil|sc\.?d|hdr|"
-                       r"promotion (?:in|im)|promoviert)\b")
 # The only names that prove a level, at the start of a line of the CV. A doctorate is not among
 # them: one that goes on looks like one that is finished, so only the owner says it.
 _TITLES = (
@@ -554,18 +478,16 @@ _ASKS_DEGREE = re.compile(
     r"(?: or (?:higher|above))?(?: (?:in|en|of) (?:an? )?(?P<field>(?:(?!(?:and|or|et|ou|und|oder|with|avec|mit|plus)\b)"
     r"[^\W\d_]+ ?){1,3}))?\W*")
 _EXPERIENCE_OF = re.compile(r"\b(?:experience|experiences|erfahrung|years|ans|annees|jahre)\b")
-_LEVELS = re.compile(
-    r"(?<!\w)(?:ph\.?d|doctor\w*|doktor\w*|promotion|dr|prof|masters?|m\.?sc|bachelors?|b\.?sc|bac ?\+ ?\d)(?!\w)")
 _YEAR = re.compile(r"(?<!\d)(?:19|20)\d\d(?!\d)")
 _HOLDS_IT = re.compile(r"\b(?:hold|titulaire|possede\w*|disposez|inhaber\w*|besitzen)\b")
 # A stored answer that says yes, or only the class: "Driving licence: B".
 _A_YES = re.compile(r": (?:(?:yes|oui|ja)(?:\W+(?:b|be|c|c1|ce|d))?|b|be|b, b1|a, b|c|ce)\W*$")
-_TAKEN_BACK = re.compile(r"\b(?:refus\w*|lapse\w*|expire\w*|when|wann|quand|lost|revoked|enrolled|planned|wanted|would|willing|get|needs?|needed|besoin|brauchen|course|exams?|tests?|"
+_TAKEN_BACK = re.compile(r"\b(?:refus\w*|lapse\w*|expire\w*|when|wann|quand|lost|revoked|enrolled|planned|wanted|would|willing|get|provisional|theory|theorique|code|partner|conjointe?|needs?|needed|besoin|brauchen|course|exams?|tests?|"
     r"souhait\w*|inscrit\w*)\b")
 # What a CV says of a skill that the applicant only touched, or would like to have.
 _WEAK = re.compile(
     r"\b(?:little|hardly|barely|notions?|basics?|beginner|debutante?|hop(?:e|ing)|seeking|wants?|wish\w*|"
-    r"to learn|to acquire|future|aware|beside|course|interested|curious|requested|demandee?|booked|next|initiation|decouverte|grundkenntnisse)\b")
+    r"to learn|to acquire|future|aware|beside|course|interested|curious|watched|colleagues?|collegues?|requested|demandee?|booked|next|initiation|decouverte|grundkenntnisse)\b")
 _GOING_ON = re.compile(
     r"\b(?:candidate|student|ongoing|in progress|expected|current(?:ly)?|en cours|doctorante?|etudiante?|"
     r"started?|begun|since|depuis|seit|commence\w*|debut\w*|\d(?:st|nd|rd|th|e|eme|ere)? (?:year|annee|jahr)|"
@@ -576,7 +498,7 @@ _WHICH_DEGREE = re.compile(
     r"(?:bildungs)?abschluss|academic degree|degree obtained|completed degree)(?: (?:obtained|held|completed|obtenu))?\W*")
 _UNFINISHED = re.compile(
     rf"{_GOING_ON.pattern}|\b(?:abandon\w*|interrupt\w*|interromp\w*|abd|writing|incomplete|unfinished|drop\w*|"
-    r"m1|fail\w*|left|exchange|echange|semest\w*|jury|coordinator|ceremonies|assistant\w*|start\w*|supervis\w*|apprentice\w*|teaching|"
+    r"on hold|abgebrochen|ajourne\w*|awaited|awaiting|results?|lecturer|m1|fail\w*|left|exchange|echange|semest\w*|jury|coordinator|ceremonies|assistant\w*|start\w*|supervis\w*|apprentice\w*|teaching|"
     r"alternance|"
     r"from|ab|until|jusqu\w*|year|annee|years?)\b")
 # What a line says when it names a thing that the applicant does not have, or not any more.
@@ -663,7 +585,7 @@ def _says(quote: str, answer: str) -> bool:
         for word in words)
 
 
-def _company_names(company: str) -> list[re.Pattern[str]]:
+def company_names(company: str) -> list[re.Pattern[str]]:
     """What a CV would write for an employer: each name of its own, or all of it when it is made
     of ordinary words ("Universal Robots")."""
     words = [word for word in re.findall(r"[^\W_]+", _normal(company)) if word not in _LEGAL_FORMS]
@@ -693,15 +615,13 @@ def _denied(question: str, about: str, papers: Papers) -> bool:
     if not (about_them or _REGISTERED.search(asked) or _REGISTER.search(asked)) and _A_PAPER.search(
             _DRIVING.sub(" ", held)):
         return False
-    if (rank := _rank(asked)) and (rank < 3 or _DOCTORAL.search(held)):
-        return False  # A Bachelor or a Master has more names in a CV than any list.
     if _DRIVING.search(asked) and _DRIVING.search(held):
         return False  # The same licence under its name in another language.
     subject, known = _words(about), [papers.cv, *papers.stored]
     if about_them:
         # "employed with us", "here", "in the company": whatever *about* holds, the employer is
         # one of those asked about. Unknown, nobody can deny it.
-        if not (employer := _company_names(papers.company)):
+        if not (employer := company_names(papers.company)):
             return False
         if any(name.search(_normal(text)) for name in employer for text in known):
             return False
@@ -789,15 +709,11 @@ def _states_a_degree(asked: str, said: str, quote: str, stored: str, papers: Pap
 def _same_paper(asked: str, stored: str) -> bool:
     """Whether a stored answer is about all that the question asks: class, country and kind."""
     classes = set(re.findall(r"\b(?:categor(?:y|ie)|class|klasse|permis|licen[cs]e) ((?:[a-e]|be|ce|c1|d1))\b", asked))
+    meaning = stored.partition(": ")[0]
+    if any(word not in _ABOUT_A_PAPER and not _shown(word, asked, closely=True) for word in _words(meaning)):
+        return False  # "Provisional driving licence", "Does your partner have a driving licence?"
     return classes <= set(re.findall(r"\w+", stored)) and all(
         _shown(word, stored, closely=True) for word in _words(asked) if word not in _ABOUT_A_PAPER)
-
-
-def _asks_level(asked: str, tongue: str) -> bool:
-    """Whether the question asks how well one language is spoken, and nothing more."""
-    level = r"(?:level )?[abc][12]"
-    at = rf"(?: (?:at|with|mit|avec|auf)(?: an?| le| un| dem)? (?:least |niveau |level )?{level}(?: level)?(?: or (?:above|higher))?)?"
-    return bool(re.fullmatch(_ASKS_LANGUAGE.format(_TONGUES[tongue].pattern, at, level), asked))
 
 
 def _asks_degree(asked: str, proof: str) -> bool:
@@ -805,14 +721,6 @@ def _asks_degree(asked: str, proof: str) -> bool:
     if not (asks := _ASKS_DEGREE.fullmatch(asked)):
         return False
     return all(_shown(word, proof, closely=True) for word in _words(asks.group("field") or ""))
-
-
-def _as_stated(stored: str) -> str:
-    """A stored answer as a CV would write it: "English level: C1" is "English: C1"."""
-    meaning, _, value = stored.partition(": ")
-    if len(named := _tongues(meaning)) == 1 and not _tongues(value):
-        return f"{next(iter(named))}: {value}"
-    return value
 
 
 def _rank(text: str) -> int:
@@ -845,7 +753,7 @@ def _proved(asked: str, about: str, quote: str, answer: str, papers: Papers) -> 
     said, proof = _normal(answer).strip(" .!"), stored or quote
     lines = [found for text in passages for found in _lines_of(quote, text)]
     if any(_DOUBTFUL.search(line) or _DOUBTFUL.search(above) for line, above in lines) or (
-            said in _YES and not _tongues(asked) and any(_WEAK.search(line) or _WEAK.search(above) for line, above in lines)):
+            said in _YES and any(_WEAK.search(line) or _WEAK.search(above) for line, above in lines)):
         return False  # "No driving licence", "Preparing the CACES", "no experience with ABB robots".
     if said in _YES and not _rank(asked) and any(
             words.search(asked) for words in (_PAPER, _HOLDS_IT, _TRAINED)) and not (
@@ -856,20 +764,6 @@ def _proved(asked: str, about: str, quote: str, answer: str, papers: Papers) -> 
     study = bool(_rank(asked) or _rank(said) or any(
         words.search(asked) for words in (_DEGREE, _STUDIES, _TRAINING)))
     if study and not _states_a_degree(asked, said, quote, stored, papers):
-        return False
-    if spoken := _tongues(asked):
-        if len(spoken) > 1:
-            return False  # Each would have to be proved alone.
-        (tongue,) = spoken
-        if _NOT_REACHED.search(stored):
-            return False  # "Which languages are you learning?"
-        proof = _on_language(_as_stated(stored) if stored else papers.cv, tongue)
-        if not proof:
-            return False
-    if said in _YES and spoken and not _FLUENT.search(proof) and not (
-            _PLAIN_LANGUAGE.fullmatch(asked) and re.search(r"\bb[12]\b", proof)):
-        return False  # "Good", "business level", "hold a conversation": more than a word of it.
-    if (_FLUENT.search(asked) or _GOOD.search(asked)) and not _FLUENT.search(proof):
         return False
     if said in _YES and (_EMPLOYED.search(asked) and WITH_THEM.search(asked)
                          or _WORKED_FOR.search(asked)):
@@ -888,10 +782,6 @@ def _proved(asked: str, about: str, quote: str, answer: str, papers: Papers) -> 
         r"\b(?:[abc][12]|\d+|two|three|five|ten|twenty|deux|trois|cinq|dix|zwei|drei|funf|zehn)\b", asked))
     if rank := _rank(asked):  # A Master answers the question for a Bachelor.
         return _rank(proof) >= rank and _asks_degree(asked, proof)
-    if spoken:  # C1 is at least the B2 that is asked. "Fluent" alone says nothing of a C2.
-        asks, holds = (re.findall(r"\b[abc][12]\b", text) for text in (asked, proof))
-        return all(_asks_level(asked, tongue) for tongue in spoken) and (
-            not asks or bool(holds) and max(holds) >= max(asks))
     if re.search(r"\b(?:and|et|und|plus)\b", asked.replace(about, " ") if about else asked):
         return False  # It asks for a second thing, of which *about* says nothing.
     if any(kind.search(asked) and not kind.search(proof) for kind in _KINDS):
@@ -958,6 +848,10 @@ def allowed(question: str, options: Sequence[str], proposal: Proposal, papers: P
     said = _normal(answer).strip(" .!")
     if not said or withholds(answer) or len(answer) > 200:
         return None
+    if about_languages(question, options, answer):
+        return answer if (
+            proposal.basis == "stated" and papers.passages(_normal(proposal.quote).strip())
+            and proves_language(question, answer, papers.cv, papers.owners)) else None
     about = _normal(proposal.about).strip()
     quote = _normal(proposal.quote).strip()
     match proposal.basis:
@@ -967,12 +861,9 @@ def allowed(question: str, options: Sequence[str], proposal: Proposal, papers: P
         case "absent":
             return answer if (
                 said in _NO and about and about in asked
-                and (_PAPER.search(asked) or _TRAINING.search(asked)
-                     and bool(_BY_LETTERS.fullmatch(proposal.about.strip())) or (_EMPLOYED.search(asked) or _RELATIVES.search(asked)) and (
-                    WITH_THEM.search(asked)
-                    or bool(papers.company.strip()) and _normal(papers.company).strip() in asked))
+                and may_deny(question, papers.company, applied=papers.applied)
                 and not _TURNED.search(asked.split("?")[0]) and not _NOT_SHOWN.search(asked)
-                and _denied(question, about, papers)) else None
+                and (asks_application(question) or _denied(question, about, papers))) else None
         case "stated":
             return answer if _proved(asked, about, quote, answer, papers) else None
         case "posting":
@@ -991,6 +882,8 @@ def _asked(question: str, options: Sequence[str]) -> str:
 def _shown_papers(papers: Papers) -> str:
     return (f"CV\n{papers.cv}\n\nSTORED ANSWERS\n" + ("\n".join(papers.stored) or "none")
             + (f"\n\nLOOKS FOR\n{papers.looks_for}" if papers.looks_for else "")
+            + ("" if papers.applied is None else "\n\nEARLIER APPLICATIONS TO THIS EMPLOYER\n"
+               + ("one is on record" if papers.applied else "none on record"))
             + f"\n\nPOSTING of {papers.company or 'the employer'}\n{papers.posting[:6000] or 'not known'}")
 
 
@@ -1008,8 +901,9 @@ def proposal_prompt(question: str, options: Sequence[str], papers: Papers) -> st
         '  "posting": a question about the job, which the posting answers. Copy the passage into '
         "quote.\n"
         '  "absent": no paper shows it, also not under another name. The answer is then no, none '
-        "or 0. A diploma, a licence, a registration, an earlier job with this employer or a "
-        "relative there that no paper shows is absent.\n"
+        "or 0. Only for an earlier job with this employer, a relative there, an earlier "
+        "application to it, a named licence, certificate or registration number, or a named "
+        "skill or tool.\n"
         '  "willing": the question asks whether the applicant is willing, mobile, available or '
         "interested (nights, shifts, weekends, travel, a place, a start soon). Choose the answer "
         "that keeps the application open, unless a stored answer or LOOKS FOR says otherwise.\n"
@@ -1056,12 +950,25 @@ def _would_be_named(question: str, skill: str, cv: str) -> bool:
     return not job_countries(skill) and (name or detect(question) == detect(cv))
 
 
+def still_allowed(question: str, value: str, company: str, *, willing: bool = False) -> bool:
+    """Whether an answer that JobPilot kept may be used without a new look at the papers.
+
+    One about a language is proved again each time, and so is a "no" outside the short list.
+    """
+    if about_languages(question, (), value):
+        return False
+    said = _normal(value).strip(" .!")
+    skill = topic(question, company)
+    return willing or said not in _NO or (
+        may_lack(skill.skill) if skill is not None else may_deny(question, company))
+
+
 async def infer(models: LLMClient, question: str, options: Sequence[str],
                 papers: Papers) -> Inferred | None:
     """The answer that both calls and the code agree on, or None: the question stays open."""
     if not papers.cv.strip() or owners_alone(question):
         return None
-    skill = topic(question, papers.company)
+    skill = None if about_languages(question) else topic(question, papers.company)
     try:
         proposal = await models.generate_json(
             proposal_prompt(question, options, papers), Proposal)
@@ -1069,7 +976,7 @@ async def infer(models: LLMClient, question: str, options: Sequence[str],
             skill is not None and proposal.basis in {"stated", "absent"}) else allowed(
             question, options, proposal, papers)
         if answer is None or skill is not None and proposal.basis == "absent" and not (
-                _would_be_named(question, skill.skill, papers.cv)):
+                may_lack(skill.skill) and _would_be_named(question, skill.skill, papers.cv)):
             return None
         review = await models.generate_json(
             review_prompt(question, options, answer, proposal, papers), Review)

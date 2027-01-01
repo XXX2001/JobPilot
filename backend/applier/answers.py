@@ -10,9 +10,10 @@ from datetime import timedelta
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.applier import STATUS_NEEDS_VERIFICATION, SUCCESS_STATUSES
 from backend.applier.harness.form_model import Fact, _normal, owner_only, topics, yes_no
 from backend.applier.harness.snapshot import match_option
-from backend.models import AnswerWording, Job, JobMatch, OpenQuestion, StoredAnswer, UserProfile
+from backend.models import AnswerWording, Application, Job, JobMatch, OpenQuestion, StoredAnswer, UserProfile
 from backend.utils.time import naive_utc_now
 
 #: The sources of an answer that no person gave: read from the papers, or chosen because it
@@ -106,6 +107,23 @@ async def _profile_facts(db: AsyncSession) -> list[Fact]:
     return facts
 
 
+async def employers_applied_to(db: AsyncSession) -> list[str | None]:
+    """The employer of each application that was sent, or may have been; None where none is known."""
+    return list(await db.scalars(
+        select(Job.company).select_from(Application)
+        .outerjoin(JobMatch, JobMatch.id == Application.job_match_id)
+        .outerjoin(Job, Job.id == JobMatch.job_id)
+        .where(Application.status.in_(SUCCESS_STATUSES | {STATUS_NEEDS_VERIFICATION}))))
+
+
+def _holds(row: StoredAnswer, company: str) -> bool:
+    """Whether a kept answer of JobPilot may be used as it is. The owner's always may."""
+    from backend.applier.harness.infer import still_allowed  # it reads this module's readers
+
+    return row.source not in GIVEN_BY_JOBPILOT or still_allowed(
+        row.meaning, row.value, company, willing=row.source == DEFAULT)
+
+
 async def load_facts(db: AsyncSession, *, company: str) -> list[Fact]:
     """The profile and the stored answers that may be used for this company today."""
     facts = {_normal(fact.meaning): fact for fact in await _profile_facts(db)}
@@ -118,6 +136,8 @@ async def load_facts(db: AsyncSession, *, company: str) -> list[Fact]:
             if not _normal(row.company) or _normal(row.company) != _normal(company):
                 continue
         elif row.answer_class == "company":
+            continue
+        if not _holds(row, company):
             continue
         fact = row_fact(row)
         facts[_normal(fact.meaning)] = fact
@@ -198,7 +218,7 @@ async def keep_inferred(
                 and _scope(r.company) == _scope(scoped)), None)
     if len(same) > (row is not None):
         return None
-    if row is None or expired(row):
+    if row is None or expired(row) or not _holds(row, company or ""):
         # It changes: a new CV can say more.
         row = await save_answer(
             db, meaning=meaning, value=value, answer_class="company" if scoped else "changes",

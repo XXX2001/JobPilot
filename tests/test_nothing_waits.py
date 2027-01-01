@@ -21,6 +21,7 @@ from backend.applier.harness.infer import (
     allowed,
     heard_of_it,
     owners_alone,
+    still_allowed,
     topic,
 )
 from backend.applier.harness.outcome import MAYBE_SENT, NOT_SENT
@@ -497,6 +498,15 @@ async def test_second_forms_of_today_are_counted():
                 status="failed", auto_picked=True, started_at=now - timedelta(days=days)))
             await db.flush()
         assert await autopilot._retries_today(db) == 1
+        # The same job with another CV.
+        job = (await db.get(JobMatch, second)).job_id
+        db.add(other := JobMatch(job_id=job, score=50, status="new", keyword_hits={}))
+        await db.flush()
+        db.add(PrepareRequest(
+            job_match_id=other.id, host="b.example.com", apply_url="https://b.example.com/2",
+            status="failed", auto_picked=True, started_at=now))
+        await db.flush()
+        assert await autopilot._retries_today(db) == 2
 
 
 async def test_an_answer_that_the_send_check_refused_is_kept_for_no_form():
@@ -1018,3 +1028,142 @@ async def test_no_is_said_only_to_what_the_papers_would_show(question, about):
     assert allowed(question, ["Yes", "No"], no, papers) is None
     assert allowed("Do you hold an ADELI number?", ["Yes", "No"], no.model_copy(
         update={"about": "ADELI number"}), papers) == "No"
+
+
+SPOKEN = """Ada Example
+Languages: English C1, French B1, German A2
+Analyst, Sample Labs, 2021-2024"""
+LINE = "Languages: English C1, French B1, German A2"
+
+
+def said_of_languages(question, answer, *options, quote=LINE, facts=()):
+    return allowed(question, options, Proposal(answer=answer, basis="stated", quote=quote),
+                   Papers(SPOKEN, list(facts), company="Fictive Foods"))
+
+
+@pytest.mark.parametrize("question, answer, options", [
+    ("Which languages do you speak fluently?", "English, French", ()),
+    ("Languages you speak at C1 or above", "French", ()), ("Mother tongue", "French", ()),
+    ("Mother tongue", "English", ()), ("Επίπεδο γαλλικών", "C1", ()), ("Langue maternelle", "Français", ()),
+    ("Working languages", "French", ()), ("Which languages can you negotiate in?", "French", ()),
+    ("Which languages do you speak?", "English, German", ()), ("What is your level?", "C1", ()),
+    ("Languages", "English C2", ()), ("Are you bilingual?", "Yes", ("Yes", "No")),
+    ("Select your level", "C1", ("A1", "B1", "C1")), ("French level", "Fluent", ("Basic", "Fluent"))])
+async def test_no_language_is_claimed_above_its_level_when_the_question_names_none(question, answer, options):
+    assert said_of_languages(question, answer, *options) is None
+
+
+@pytest.mark.parametrize("question, answer", [
+    ("Which languages do you speak fluently?", "English"), ("Which languages do you speak?", "English, French"),
+    ("Languages", "English C1, French B1, German A2"), ("Επίπεδο αγγλικών", "C1"), ("French level", "B1"),
+    ("Do you speak French?", "Yes")])
+async def test_a_language_at_its_level_is_still_named(question, answer):
+    assert said_of_languages(question, answer) == answer
+
+
+async def test_the_stored_level_of_a_language_goes_before_the_cv():
+    stored = Fact("answer_1", "Languages", "English native, French C1")
+    quote = "English native, French C1"
+    assert said_of_languages("Mother tongue", "English", facts=[stored], quote=quote) == "English"
+    assert said_of_languages("Which languages do you speak fluently?", "French", facts=[stored], quote=quote)
+    no = Fact("answer_2", "Do you speak French?", "No")
+    assert said_of_languages("Do you speak French?", "Yes", facts=[no]) is None
+
+
+def denied(question, no="No", **papers):
+    """The answer "no" with any words of the question as what it is about."""
+    words = question.strip(" ?").split()
+    abouts = [" ".join(words[i:j]) for i in range(len(words)) for j in range(i + 1, len(words) + 1)]
+    return next((found for about in abouts if (found := allowed(
+        question, [], Proposal(answer=no, basis="absent", about=about),
+        Papers(SPOKEN, company="Fictive Foods", **papers)))), None)
+
+
+@pytest.mark.parametrize("question", [
+    "Do you have a residence card?", "Permanent resident card?", "Avez-vous une carte de résident ?",
+    "Are you free to work for us?", "Do you want to work for us?", "Are you working here legally?",
+    "Are you registered at a university?", "Have you read our policy for employees?", "Do you work here?",
+    "Do you have an eligibility certificate?", "Do you have an EEA registration certificate?",
+    "Do you have a certificate of sponsorship?", "Avez-vous un permis ?", "What is your registration number?",
+    "Do you have a PhD?", "Have you applied here before?"])
+async def test_no_is_said_to_nothing_outside_the_short_list(question):
+    assert denied(question) is None and denied(question, "Non") is None
+
+
+@pytest.mark.parametrize("question", [
+    "Have you worked for us before?", "Are you a former employee of Fictive Foods?",
+    "Avez-vous déjà travaillé chez nous ?", "Haben Sie bereits bei uns gearbeitet?",
+    "Do you have any relatives or friends working at Fictive Foods?", "Do you have a forklift licence?",
+    "Are you PMP certified?", "Possédez-vous un numéro ADELI ?", "Êtes-vous titulaire du permis B ?"])
+async def test_no_is_said_to_the_kinds_that_the_papers_would_show(question):
+    assert denied(question) == "No"
+
+
+async def test_an_earlier_application_is_denied_only_from_the_records():
+    asked = "Have you previously applied to Fictive Foods?"
+    assert denied(asked, applied=False) == "No"
+    assert denied(asked, applied=True) is None and denied(asked) is None
+
+
+async def test_a_sent_application_is_on_record_for_its_employer():
+    (match,) = await seed("https://a.example.com/1")
+    async with AsyncSessionLocal() as db:
+        assert await answers.employers_applied_to(db) == []
+        db.add(Application(job_match_id=match, method="auto", status="needs_verification"))
+        await db.flush()
+        assert len(await answers.employers_applied_to(db)) == 1
+
+
+async def test_a_legal_status_is_no_skill_that_can_be_denied(papers):
+    asked = "Do you have experience with working in the EU legally?"
+    papers(Proposal(answer="No", basis="absent", about="EU"), HOLDS)
+    chain = object.__new__(runner.WritingChain)
+    assert await runner.infer(chain, asked, ["Yes", "No"], Papers(SPOKEN, company="Fictive Foods")) is None
+
+
+async def test_a_residence_card_ends_the_form_unsent(auto, by_itself, papers):  # noqa: F811
+    asked = "Avez-vous une carte de résident ?"
+    papers(Proposal(answer="Non", basis="absent", about="carte de résident"), HOLDS)
+    application, request = await auto.run(form(NAME, radios(asked, "Oui", "Non")), [
+        *FILL, ("ASK_OWNER", "Oui", "needs_owner", asked), ("CLICK", "Non", "answer_1", asked)], **ALL)
+    assert application.status == "cancelled" and auto.clicks == 0, request.reason
+    assert await stored() == []
+
+
+async def test_an_answer_that_an_earlier_version_kept_is_not_used_again():
+    fluent, card, lift = ("Which languages do you speak fluently?", "Do you have a residence card?",
+                          "Do you have a forklift licence?")
+    async with AsyncSessionLocal() as db:
+        for asked, value in ((fluent, "English, French"), (card, "No"), (lift, "No")):
+            db.add(StoredAnswer(meaning=asked, value=value, answer_class="changes",
+                                source=answers.INFERRED, confirmed_at=naive_utc_now()))
+        db.add(StoredAnswer(meaning="Do you have a green card?", value="No", answer_class="fact", source="owner"))
+        await db.commit()
+        assert {f.meaning for f in await answers.load_facts(db, company="Fictive Foods")} == {
+            lift, "Do you have a green card?"}
+        assert (await answers.keep_inferred(db, fluent, "English")).value == "English"
+    assert not still_allowed(card, "No", "Fictive Foods")
+
+
+@pytest.mark.parametrize("meaning", [
+    "Provisional driving licence", "Driving licence theory test passed", "Does your partner have a driving licence?"])
+async def test_a_yes_about_another_paper_or_person_proves_no_licence(meaning):
+    said = Proposal(answer="Yes", basis="stated", about="driving licence", quote="Yes")
+    for quote in (f"{meaning}: Yes", meaning, "Yes"):
+        assert allowed("Do you have a driving licence?", ["Yes", "No"], said.model_copy(update={"quote": quote}),
+                       Papers(SPOKEN, [Fact("answer_1", meaning, "Yes")])) is None
+
+
+@pytest.mark.parametrize("question, about, line", [
+    ("Do you have a master's degree?", "master's degree", "Master of Science, on hold, 2023"),
+    ("Do you have a master's degree?", "master's degree", "Master Informatik 2021 abgebrochen"),
+    ("Do you have a master's degree?", "master's degree", "Master of Science 2024, results awaited"),
+    ("Do you have a master's degree?", "master's degree", "Master 2 ajourné, 2022"),
+    ("Do you have a master's degree?", "master's degree", "Lecturer, Master of Science, 2020"),
+    ("Do you have experience with Python?", "Python", "Watched Python talks"),
+    ("Do you have experience with Python?", "Python", "My colleague programs Python")])
+async def test_a_study_that_did_not_end_and_a_skill_of_somebody_else_prove_nothing(question, about, line):
+    said = Proposal(answer="Yes", basis="stated", about=about, quote=line)
+    skill, cv = topic(question, ""), f"Ada Example\n{line}\nAnalyst"
+    assert (allowed(question, [], said, Papers(cv)) if skill is None
+            else accepted(skill, [], said, cv, [])) is None

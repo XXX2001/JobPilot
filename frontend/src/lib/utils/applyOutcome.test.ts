@@ -1,7 +1,8 @@
 /** Review I10: render the domain outcome, not "HTTP 200 means success". */
 import { describe, expect, it } from 'vitest';
 
-import { describeApplyResult } from './applyOutcome';
+import { ApiError } from '$lib/api';
+import { describeApplyResult, failedApplyChip } from './applyOutcome';
 
 describe('describeApplyResult', () => {
 	it('confirmed is a success', () => {
@@ -24,5 +25,16 @@ describe('describeApplyResult', () => {
 		const d = describeApplyResult({ status, method: 'auto', message: 'why' });
 		expect(d.ok).toBe(false);
 		expect(d.text).toContain('why');
+	});
+
+	it('says "Not confirmed" only when it may have been sent', () => {
+		const chip = (status: string) => describeApplyResult({ status, method: 'auto' }).chip;
+		expect(['confirmed', 'awaiting_user_submission', 'needs_verification', 'cancelled', 'failed'].map(chip)).toEqual(
+			['Sent', 'Prepared', 'Not confirmed', 'Not sent', 'Not sent']
+		);
+		// A refusal starts nothing; after a lost answer nobody knows.
+		expect(failedApplyChip(new ApiError(409, '{}'))).toBe('Not started');
+		expect(failedApplyChip(new ApiError(500, ''))).toBe('Not confirmed');
+		expect(failedApplyChip(new TypeError('fetch failed'))).toBe('Not confirmed');
 	});
 });

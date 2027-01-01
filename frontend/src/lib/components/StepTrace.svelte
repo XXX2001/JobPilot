@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { apiFetch } from '$lib/api';
+	import { Fold } from '$lib/components/ui';
 	import type { TraceStep } from '$lib/types/assist';
 	import { errorText } from '$lib/utils/formModel';
 	import { traceLine } from '$lib/utils/prepare';
@@ -26,21 +27,18 @@
 	});
 </script>
 
-<details class="text-xs" ontoggle={(event) => (open = (event.currentTarget as HTMLDetailsElement).open)}>
-	<summary class="text-muted-foreground hover:text-foreground w-fit cursor-pointer">
-		What it did{count ? ` (${count} step${count === 1 ? '' : 's'})` : ''}
-	</summary>
+<Fold label="What it did{count ? ` (${count} step${count === 1 ? '' : 's'})` : ''}" bind:open>
 	{#if error}
-		<p role="alert" class="mt-1.5 break-words text-red-600 dark:text-red-400">{error}</p>
+		<p role="alert" class="break-words text-red-600 dark:text-red-400">{error}</p>
 	{:else if steps === null}
-		<p class="text-muted-foreground mt-1.5">Reading…</p>
+		<p class="text-muted-foreground">Reading…</p>
 	{:else if !steps.length}
-		<p class="text-muted-foreground mt-1.5">No step is recorded for this form.</p>
+		<p class="text-muted-foreground">No step is recorded for this form.</p>
 	{:else}
-		<ol class="text-muted-foreground mt-1.5 list-decimal space-y-0.5 pl-5">
+		<ol class="list-decimal space-y-1 pl-5 text-xs text-muted-foreground">
 			{#each steps as step (step.n)}
 				<li class="break-words">{traceLine(step)}</li>
 			{/each}
 		</ol>
 	{/if}
-</details>
+</Fold>

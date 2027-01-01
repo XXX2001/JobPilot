@@ -15,8 +15,9 @@ Screens, components, calls to the backend, live updates, build, tests and known 
 | Framework | SvelteKit 2 on Svelte 5 (`$state`, `$props`, `$effect`) |
 | Build | Vite (`frontend/vite.config.ts`) |
 | Output | static adapter with `index.html` as fallback (`frontend/svelte.config.js`) |
-| Styling | Tailwind CSS with CSS variables for dark and light (`frontend/tailwind.config.js`) |
-| Dark mode | `mode-watcher`, dark by default |
+| Styling | Tailwind CSS with CSS variables for dark and light (`frontend/src/app.css`, `frontend/tailwind.config.js`) |
+| Shared parts | `frontend/src/lib/components/ui/`: page title, card, row, button, tabs and others ([look](architecture/frontend.md#look)) |
+| Dark mode | `mode-watcher`, dark until somebody chooses (`frontend/src/app.html`) |
 | Icons | `lucide-svelte` |
 | Tests | Vitest (`frontend/vitest.config.ts`) |
 

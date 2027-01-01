@@ -3,14 +3,15 @@
 	import { goto } from '$app/navigation';
 	import { apiFetch } from '$lib/api';
 	import { messages } from '$lib/stores/websocket';
+	import { errorText } from '$lib/utils/formModel';
 	import { addNewMatch } from '$lib/utils/newMatch';
 	import type { NewMatchMsg } from '$lib/types/ws';
-	import { RefreshCw, AlertCircle, Bell } from 'lucide-svelte';
-	import NewMatchesFeed from '$lib/components/NewMatchesFeed.svelte';
+	import { RefreshCw, Bell } from 'lucide-svelte';
 	import TodayLoop from '$lib/components/TodayLoop.svelte';
 	import WeekStats from '$lib/components/WeekStats.svelte';
 	import SourceHealthPills from '$lib/components/SourceHealthPills.svelte';
 	import ReadyStrip from '$lib/components/ReadyStrip.svelte';
+	import { Button, Loading, Notice, PageHead } from '$lib/components/ui';
 	import type { TodayResponse } from '$lib/types/today';
 	import type { SetupStatus } from '$lib/types/api';
 	import { ONBOARDING_DISMISSED_KEY, shouldAutoRedirect } from '$lib/utils/onboarding';
@@ -59,8 +60,8 @@
 		try {
 			if (await maybeRedirectToOnboarding()) return;
 			data = await apiFetch<TodayResponse>('/api/today');
-		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Failed to load today dashboard';
+		} catch (e) {
+			error = errorText(e);
 		} finally {
 			loading = false;
 		}
@@ -73,8 +74,8 @@
 		void loop?.load();
 		try {
 			data = await apiFetch<TodayResponse>('/api/today');
-		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Refresh failed';
+		} catch (e) {
+			error = errorText(e);
 		} finally {
 			refreshing = false;
 		}
@@ -118,70 +119,30 @@
 	});
 </script>
 
-<!-- Header -->
-<div class="mb-6 flex items-end justify-between">
-	<div>
-		<h1 class="text-3xl font-semibold tracking-tight">Today</h1>
-		<p class="text-muted-foreground mt-1 text-sm">Your job search, at a glance.</p>
-	</div>
-	<div class="flex items-center gap-2">
+<div class="page">
+	<PageHead title="Today">
 		{#if notifyPermission === 'default'}
-			<button
-				onclick={enableNotifications}
-				class="hover:bg-accent/60 flex items-center gap-2 rounded-lg border border-border/70 px-3 py-1.5 text-xs transition-colors"
-			>
-				<Bell size={13} />
-				Notify me
-			</button>
+			<Button icon={Bell} onclick={enableNotifications}>Notify me</Button>
 		{/if}
-		<button
-			onclick={refresh}
-			disabled={refreshing || loading}
-			class="bg-card hover:bg-accent flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs transition-colors disabled:opacity-50"
-		>
-			<RefreshCw size={13} class={refreshing ? 'animate-spin' : ''} />
+		<Button icon={RefreshCw} busy={refreshing} disabled={loading} onclick={refresh}>
 			{refreshing ? 'Refreshing…' : 'Refresh'}
-		</button>
-	</div>
+		</Button>
+	</PageHead>
+
+	{#if error}
+		<Notice kind="bad" onclose={() => (error = '')}>{error}</Notice>
+	{/if}
+
+	<TodayLoop bind:this={loop} today={data}>
+		<div class="flex min-w-0 flex-wrap items-start gap-x-6 gap-y-1">
+			<ReadyStrip />
+			<SourceHealthPills />
+		</div>
+	</TodayLoop>
+
+	{#if loading}
+		<Loading rows={3} />
+	{:else if data}
+		<WeekStats stats={data.week_stats} />
+	{/if}
 </div>
-
-{#if error}
-	<div
-		class="mb-4 flex items-center gap-2 rounded-md border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-400"
-	>
-		<AlertCircle size={13} />{error}
-		<button onclick={() => (error = '')} class="ml-auto hover:text-red-300">✕</button>
-	</div>
-{/if}
-
-<TodayLoop bind:this={loop} today={data} />
-
-<ReadyStrip />
-
-<SourceHealthPills />
-
-{#if loading}
-	<div class="flex justify-center py-16">
-		<div aria-label="Loading" role="status" class="h-10 w-10 animate-spin rounded-full border-2 border-primary/20 border-t-primary"></div>
-	</div>
-{:else if data}
-	<div class="max-w-3xl space-y-8">
-		<!-- What's new since last visit -->
-		<div>
-			<NewMatchesFeed
-				highConfidence={data.new_matches.high_confidence}
-				worthReviewing={data.new_matches.worth_reviewing}
-				skipped={data.new_matches.skipped}
-				total={data.new_matches.total}
-				since={data.new_matches.since}
-			/>
-		</div>
-
-		<hr class="border-border/60" />
-
-		<!-- How am I doing this week -->
-		<div>
-			<WeekStats stats={data.week_stats} />
-		</div>
-	</div>
-{/if}

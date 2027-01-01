@@ -3,11 +3,6 @@
  *
  * Fetches GET /api/applications/limit-status on subscribe and refreshes every
  * 60 seconds.
- *
- * Colour thresholds (hardcoded, aesthetic only):
- *   gray   ≤ 6
- *   amber  7–8
- *   red    9–10
  */
 
 import { writable, type Readable } from 'svelte/store';
@@ -63,13 +58,3 @@ function createDailyLimitStore(): Readable<DailyLimitStatus | null> {
 }
 
 export const dailyLimit = createDailyLimitStore();
-
-/**
- * Map a `used` count to a Tailwind text-colour class.
- * Thresholds: gray ≤ 6, amber 7–8, red 9+.
- */
-export function limitColour(used: number): string {
-	if (used >= 9) return 'text-red-500';
-	if (used >= 7) return 'text-amber-500';
-	return 'text-muted-foreground';
-}

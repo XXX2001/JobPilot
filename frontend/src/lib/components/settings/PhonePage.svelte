@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { apiFetch } from '$lib/api';
+	import { Button, Card, Field, Fold, Loading, Notice } from '$lib/components/ui';
 	import type { PhoneSetting } from '$lib/types/assist';
 	import { errorText } from '$lib/utils/formModel';
 	import { addressProblem, reach } from '$lib/utils/handover';
@@ -55,27 +56,22 @@
 	});
 </script>
 
-<section class="rounded-2xl border border-border/50 bg-card p-4 sm:p-6 shadow-sm space-y-4">
-	<h2 class="text-xl font-semibold">Your turn, from your phone</h2>
-	<p class="text-sm text-muted-foreground">
-		When a form waits for a CAPTCHA, a sign-in or a button that only you may press, JobPilot can make
-		a link. The link opens a page that shows that one tab and passes your taps and your text on to it.
-		You do the step yourself and press Done; JobPilot then goes on. JobPilot and its models do nothing
-		in the tab meanwhile.
-	</p>
-	<p class="text-sm text-muted-foreground">
-		The page controls a browser that is signed in to your accounts. A link works for 15 minutes, for
-		one tab, and ends when you press Done. Anyone who has the link and can reach the address below can
-		use it until then.
-	</p>
+<Card title="Your turn, from your phone">
+	<p class="max-w-[72ch] text-sm text-muted-foreground">For a CAPTCHA, a sign-in or a button that only you may press, JobPilot can make a link to that one tab.</p>
+	<Fold label="How the link works">
+		<div class="max-w-[72ch] space-y-2 text-muted-foreground">
+			<p>When a form waits for a CAPTCHA, a sign-in or a button that only you may press, JobPilot can make a link. The link opens a page that shows that one tab and passes your taps and your text on to it. You do the step yourself and press Done; JobPilot then goes on. JobPilot and its models do nothing in the tab meanwhile.</p>
+			<p>The page controls a browser that is signed in to your accounts. A link works for 15 minutes, for one tab, and ends when you press Done. Anyone who has the link and can reach the address below can use it until then.</p>
+		</div>
+	</Fold>
 	{#if setting}
-		<form onsubmit={(e) => { e.preventDefault(); save(); }} class="space-y-4">
-			<label class="flex items-start gap-3 rounded-xl border border-border/60 bg-background/50 p-3 text-sm">
-				<input type="checkbox" bind:checked={on} disabled={busy} class="mt-1 accent-primary" />
+		<form onsubmit={(e) => { e.preventDefault(); save(); }} class="flex flex-col gap-4">
+			<label class="flex min-h-11 items-center gap-3 text-sm">
+				<input type="checkbox" bind:checked={on} disabled={busy} class="check" />
 				<span>Make a link when a form waits for me</span>
 			</label>
-			<div class="space-y-1.5 text-sm">
-				<label for="{id}-address" class="font-medium">Address that your phone reaches</label>
+			<div class="flex flex-col gap-1.5">
+				<label for="{id}-address" class="text-sm font-medium">Address that your phone reaches</label>
 				<input
 					id="{id}-address"
 					type="url"
@@ -85,14 +81,14 @@
 					placeholder="https://laptop.example.ts.net"
 					aria-describedby="{id}-address-note"
 					aria-invalid={problem ? 'true' : undefined}
-					class="w-full rounded-lg border border-border/60 bg-background/50 px-3 py-2"
+					class="field"
 				/>
-				<p id="{id}-address-note" class="text-xs text-muted-foreground">
+				<p id="{id}-address-note" class="max-w-[72ch] text-xs text-muted-foreground">
 					The HTTPS address that <code>tailscale serve</code> gives for JobPilot's port. Leave it empty
 					and the link opens on this computer only. JobPilot does not change your network: see
 					"From your phone" in the browser guide.
 				</p>
-				{#if problem}<p role="alert" class="text-xs text-red-600 dark:text-red-400">{problem}</p>{/if}
+				{#if problem}<p role="alert" class="text-xs text-red-400">{problem}</p>{/if}
 			</div>
 			<p class="text-sm" role="status">{reach(setting)}</p>
 			<p class="text-xs text-muted-foreground">
@@ -100,22 +96,14 @@
 					? 'NTFY_URL is set: the link is also sent there. Whoever can read that topic gets the link.'
 					: 'Without NTFY_URL the link is shown only in the list of forms.'}
 			</p>
-			<button
-				type="submit"
-				disabled={busy || !changed || Boolean(problem)}
-				class="text-sm font-medium px-5 py-2.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm disabled:opacity-50"
-			>
-				Save
-			</button>
+			<div><Button type="submit" disabled={busy || !changed || Boolean(problem)}>Save</Button></div>
 		</form>
 	{:else if !error}
-		<p class="text-sm text-muted-foreground">Loading…</p>
+		<Loading rows={2} />
 	{/if}
 	{#if error}
-		<div role="alert" class="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm">
-			<p>{error}</p>
-			{#if !setting}<button type="button" onclick={load} class="mt-2 rounded-lg border border-border px-3 py-1.5 hover:bg-accent">Retry</button>{/if}
-		</div>
+		<Notice kind="bad">{error}</Notice>
+		{#if !setting}<div><Button onclick={load}>Retry</Button></div>{/if}
 	{/if}
-	{#if saved}<p role="status" class="text-sm">{saved}</p>{/if}
-</section>
+	{#if saved}<Notice kind="good">{saved}</Notice>{/if}
+</Card>

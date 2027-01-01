@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { apiFetch } from '$lib/api';
+	import { Button, Fold } from '$lib/components/ui';
 	import type { PhoneLink, PrepareHandover } from '$lib/types/assist';
 	import { errorText } from '$lib/utils/formModel';
 	import { linkTime, waitsFor } from '$lib/utils/handover';
@@ -44,30 +45,19 @@
 	}
 </script>
 
-<div class="mt-2 space-y-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs" data-handover={requestId}>
-	<p class="font-medium text-amber-700 dark:text-amber-300">{waitsFor(handover.kind)}</p>
-	<p class="text-muted-foreground">
+<div class="space-y-2 rounded-[18px] bg-amber-500/15 px-4 py-3 text-sm" data-handover={requestId}>
+	<p class="font-semibold text-amber-700 dark:text-amber-300">{waitsFor(handover.kind)}</p>
+	<p class="max-w-[72ch]">
 		Do it in its tab in the JobPilot Chrome, or open the tab on your phone with this link and press
 		Done there. {linkTime(handover.expires_at)}
 	</p>
 	{#if link}
-		<p class="flex flex-wrap items-center gap-2">
-			<a
-				href={link.url}
-				target="_blank"
-				rel="noreferrer noopener"
-				class="text-primary min-w-0 break-all underline"
-			>
+		<Button onclick={copy}>{copied ? 'Copied' : 'Copy the link'}</Button>
+		<Fold>
+			<a href={link.url} target="_blank" rel="noreferrer noopener" class="break-all text-primary underline">
 				{link.url}
 			</a>
-			<button
-				type="button"
-				onclick={copy}
-				class="border-border hover:bg-accent shrink-0 rounded-md border px-2 py-1"
-			>
-				{copied ? 'Copied' : 'Copy the link'}
-			</button>
-		</p>
+		</Fold>
 	{/if}
 	{#if error}<p role="alert" class="break-words text-red-600 dark:text-red-400">{error}</p>{/if}
 </div>

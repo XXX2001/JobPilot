@@ -3,13 +3,15 @@
 </script>
 
 <script lang="ts">
-	import { MousePointer, X, Zap } from 'lucide-svelte';
+	import { untrack } from 'svelte';
+	import { Button, Row } from '$lib/components/ui';
 	import LinkPrompt from './LinkPrompt.svelte';
 	import type { QueueMatch } from '$lib/types/api';
 
 	/** One job of the shortlist: the reason first, then what the owner can do with it. */
 	let {
 		match,
+		gone = '',
 		picked,
 		focused,
 		mode,
@@ -27,6 +29,8 @@
 		onlink
 	}: {
 		match: QueueMatch;
+		/** Why it is among the hidden jobs: closed, refused or skipped. */
+		gone?: string;
 		picked: boolean;
 		focused: boolean;
 		mode: ApplyMode;
@@ -52,144 +56,167 @@
 
 	const closed = $derived(match.triage === 'closed');
 	const judged = $derived(['apply', 'maybe', 'skip'].includes(match.triage ?? ''));
-	const pale = $derived(
-		!picked && match.owner_label !== 'want' && (match.triage === 'skip' || closed)
+
+	/** Opened by a press, by the keyboard focus, or by something that must be seen. */
+	let shown = $state(false);
+	const forced = $derived(!!refusal || !!error || (asksLink && picked));
+	/** The focus opened it, so it closes when the focus moves on. A press makes it the owner's. */
+	let byFocus = false;
+	$effect(() => {
+		if (focused) {
+			byFocus ||= !untrack(() => shown);
+			shown = true;
+		} else if (byFocus) {
+			byFocus = false;
+			shown = untrack(() => forced);
+		}
+	});
+	$effect(() => {
+		if (forced) shown = true;
+	});
+
+	const meta = $derived(
+		[
+			match.job.company,
+			match.job.location,
+			match.provisional ? 'title only' : '',
+			match.location_unverified ? 'location not checked' : '',
+			asksLink && !picked && !closed ? "needs the employer's link" : ''
+		]
+			.filter(Boolean)
+			.join(' · ')
 	);
 	const small =
-		'rounded border px-2.5 py-2 text-xs transition-colors flex items-center gap-1 text-muted-foreground hover:text-foreground disabled:opacity-50 sm:px-2 sm:py-1';
+		'inline-flex min-h-11 items-center justify-center rounded-pill px-4 text-sm font-semibold transition-colors disabled:opacity-50';
+	const chosen = (on: boolean) => (on ? 'bg-primary/10 text-primary' : 'bg-press hover:bg-muted');
 </script>
 
-<div
+<Row
 	id="job-{match.id}"
-	class="bg-card border-border scroll-my-24 rounded-lg border px-3 py-3 sm:px-4 {pale
-		? 'opacity-90 focus-within:opacity-100 hover:opacity-100'
-		: ''} {focused ? 'ring-2 ring-primary ring-offset-1 ring-offset-background' : ''}"
+	title={match.job.title}
+	sub={meta}
+	class="scroll-my-24 rounded-[14px] {focused ? 'ring-2 ring-primary' : ''}"
+	bind:open={() => shown, (value) => {
+		shown = value;
+		byFocus = false;
+	}}
 >
-	<div class="flex items-start gap-3">
+	{#snippet before()}
 		{#if closed}
-			<span class="w-4 shrink-0"></span>
+			<span class="-ml-2.5 w-11"></span>
 		{:else}
-			<input
-				type="checkbox"
-				checked={picked}
-				onchange={(e) => onpick(e.currentTarget.checked)}
-				aria-label="Pick {match.job.title}, {match.job.company}"
-				class="accent-primary mt-0.5 h-4 w-4 shrink-0 cursor-pointer"
-			/>
+			<label class="-ml-2.5 flex min-h-11 w-11 cursor-pointer items-center justify-center">
+				<input
+					type="checkbox"
+					class="check"
+					checked={picked}
+					onchange={(e) => onpick(e.currentTarget.checked)}
+					aria-label="Pick {match.job.title}, {match.job.company}"
+				/>
+			</label>
 		{/if}
-		<div class="min-w-0 flex-1 space-y-1">
-			<div class="flex items-start justify-between gap-3">
-				<div class="min-w-0">
-					<a id="job-{match.id}-title" href="/jobs/{match.id}" class="block break-words text-sm font-medium hover:underline"
-						>{match.job.title}</a
-					>
-					<p class="text-muted-foreground break-words text-xs">
-						{match.job.company}{match.job.location ? ` · ${match.job.location}` : ''}{match.provisional
-							? ' · scored on the title only'
-							: ''}{match.location_unverified ? ' · location unverified' : ''}
-					</p>
-				</div>
-				<span
-					class="shrink-0 text-sm font-bold {match.score >= 80
-						? 'text-green-600 dark:text-green-400'
-						: match.score >= 60
-							? 'text-yellow-600 dark:text-yellow-400'
-							: 'text-red-600 dark:text-red-400'}"
-				>
-					{Math.round(match.score)}%
-				</span>
+	{/snippet}
+	{#snippet side()}
+		{#if gone}<span>{gone}</span>{/if}
+		<span
+			class="text-sm font-semibold {match.score >= 80
+				? 'text-green-600 dark:text-green-400'
+				: match.score >= 60
+					? 'text-yellow-600 dark:text-yellow-400'
+					: 'text-red-600 dark:text-red-400'}"
+		>
+			{Math.round(match.score)}%
+		</span>
+	{/snippet}
+
+	<div class="space-y-3">
+		{#if match.triage_reason}<p class="max-w-[72ch] break-words text-sm">{match.triage_reason}</p>{/if}
+		{#if match.triage_quote}
+			<p class="line-clamp-3 max-w-[72ch] break-words text-xs text-muted-foreground">“{match.triage_quote}”</p>
+		{/if}
+		{#if match.triage_missing?.length}
+			<p class="break-words text-sm text-amber-600 dark:text-amber-400">Missing: {match.triage_missing.join(', ')}</p>
+		{/if}
+		{#if match.provisional || match.location_unverified}
+			<p class="text-xs text-muted-foreground">
+				{[match.provisional ? 'Scored on the title only' : '', match.location_unverified ? 'Location unverified' : '']
+					.filter(Boolean)
+					.join(' · ')}
+			</p>
+		{/if}
+
+		{#if refusal}
+			<p role="alert" class="break-words rounded-[14px] bg-amber-500/15 px-3.5 py-2.5 text-sm">
+				{refusal}
+				{#if !asksLink}<a href="/tracker" class="font-semibold text-primary hover:underline">Open the tracker</a>{/if}
+			</p>
+		{/if}
+		{#if asksLink && picked}
+			<div>
+				<LinkPrompt matchId={match.id} bind:value={link} problem={linkProblem} posting={match.job.url} />
+				{#if ownLink && onlink}
+					<Button kind="quiet" onclick={() => onlink(false)}>Keep the job's own link</Button>
+				{/if}
 			</div>
+		{:else if picked && onlink}
+			<Button kind="quiet" onclick={() => onlink(true)} aria-describedby="job-{match.id}-title">
+				Use another application link
+			</Button>
+		{/if}
+		{#if error}<p role="alert" class="break-words text-sm text-red-600 dark:text-red-400">{error}</p>{/if}
 
-			{#if match.triage_reason}<p class="break-words text-xs">{match.triage_reason}</p>{/if}
-			{#if match.triage_quote}
-				<p class="text-muted-foreground line-clamp-2 break-words text-xs italic">
-					“{match.triage_quote}”
-				</p>
-			{/if}
-			{#if match.triage_missing?.length}
-				<p class="break-words text-xs text-amber-600 dark:text-amber-400">Missing: {match.triage_missing.join(', ')}</p>
-			{/if}
-
-			{#if refusal}
-				<p role="alert" class="break-words rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-xs">
-					{refusal}
-					{#if !asksLink}<a href="/tracker" class="text-primary font-medium hover:underline">Open the tracker</a>{/if}
-				</p>
-			{/if}
-			{#if asksLink && picked}
-				<div class="pt-1">
-					<LinkPrompt matchId={match.id} bind:value={link} problem={linkProblem} posting={match.job.url} />
-					{#if ownLink && onlink}
-						<button
-							type="button"
-							onclick={() => onlink(false)}
-							class="text-muted-foreground hover:text-foreground py-2 text-xs hover:underline sm:py-1"
-						>
-							Keep the job's own link
-						</button>
-					{/if}
-				</div>
-			{:else if asksLink && !closed}
-				<p class="text-muted-foreground text-xs">Needs the employer's link</p>
-			{:else if picked && onlink}
-				<button
-					type="button"
-					onclick={() => onlink(true)}
-					aria-describedby="job-{match.id}-title"
-					class="text-muted-foreground hover:text-foreground py-2 text-xs hover:underline sm:py-0"
-				>
-					Use another application link
-				</button>
-			{/if}
-			{#if error}<p role="alert" class="break-words text-xs text-red-600 dark:text-red-400">{error}</p>{/if}
-
+		<div class="flex flex-wrap items-center gap-x-5 gap-y-2">
+			<a
+				href="/jobs/{match.id}"
+				aria-describedby="job-{match.id}-title"
+				class="{small} bg-press hover:bg-muted"
+			>
+				Open the job
+			</a>
+			<span id="job-{match.id}-title" class="sr-only">{match.job.title}</span>
 			{#if !closed}
-				<div class="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1">
-					{#if judged}
-						<div class="flex items-center gap-1 text-xs" role="group" aria-label="Is {match.job.title} a good match?">
-							<span class="text-muted-foreground mr-1">Good match?</span>
-							{#each [['want', 'Yes'], ['reject', 'No']] as const as [label, text]}
-								{@const on = match.owner_label === label}
-								<button
-									type="button"
-									aria-pressed={on}
-									disabled={busy}
-									onclick={() => onlabel(on ? null : label)}
-									class="{small} {on ? 'border-primary/50 bg-primary/10 text-primary' : 'border-border'}"
-								>
-									{text}
-								</button>
-							{/each}
-						</div>
-					{/if}
-					<div class="ml-auto flex gap-1">
-						{#if autoSubmitEnabled}
-							{#each [['auto', 'Auto', Zap], ['manual', 'Manual', MousePointer]] as const as [m, label, Icon]}
-								<button
-									type="button"
-									aria-pressed={mode === m}
-									onclick={() => onmode(m)}
-									class="{small} {mode === m
-										? 'border-primary/50 bg-primary/10 text-primary'
-										: 'border-border'}"
-								>
-									<Icon size={11} />{label}
-								</button>
-							{/each}
-						{/if}
-						<button
-							type="button"
-							disabled={busy}
-							onclick={() => onmode('skip')}
-							aria-describedby="job-{match.id}-title"
-							title="Take this job off the queue"
-							class="{small} border-border"
-						>
-							<X size={11} />Skip
-						</button>
+				{#if judged}
+					<div class="flex items-center gap-2" role="group" aria-label="Is {match.job.title} a good match?">
+						<span class="text-sm text-muted-foreground">Good match?</span>
+						{#each [['want', 'Yes'], ['reject', 'No']] as const as [label, text]}
+							{@const on = match.owner_label === label}
+							<button
+								type="button"
+								aria-pressed={on}
+								disabled={busy}
+								onclick={() => onlabel(on ? null : label)}
+								class="{small} {chosen(on)}"
+							>
+								{text}
+							</button>
+						{/each}
 					</div>
+				{/if}
+				<div class="flex flex-wrap gap-2">
+					{#if autoSubmitEnabled}
+						{#each [['auto', 'Auto'], ['manual', 'Manual']] as const as [m, label]}
+							<button
+								type="button"
+								aria-pressed={mode === m}
+								onclick={() => onmode(m)}
+								class="{small} {chosen(mode === m)}"
+							>
+								{label}
+							</button>
+						{/each}
+					{/if}
+					<button
+						type="button"
+						disabled={busy}
+						onclick={() => onmode('skip')}
+						aria-describedby="job-{match.id}-title"
+						title="Take this job off the queue"
+						class="{small} bg-press hover:bg-muted"
+					>
+						Skip
+					</button>
 				</div>
 			{/if}
 		</div>
 	</div>
-</div>
+</Row>

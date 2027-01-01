@@ -1,8 +1,8 @@
 <!--
-  SourceHealthPills — tiny per-source status indicator for the queue page.
+  SourceHealthPills: the state of each job source. A failing one is shown, the rest is folded.
 
   Reads GET /api/queue/source-health (in-memory tracker on the orchestrator).
-  Renders one pill per source the user has scraped at least once since the
+  Renders one chip per source the user has scraped at least once since the
   process started.
 
   Polled lazily: refresh on mount + when `refreshKey` changes (e.g. when a
@@ -11,7 +11,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { apiFetch } from '$lib/api';
-	import { CheckCircle2, AlertTriangle, XCircle, HelpCircle } from 'lucide-svelte';
+	import { Chip, Fold } from '$lib/components/ui';
 
 	interface SourceHealth {
 		source: string;
@@ -51,31 +51,9 @@
 		load();
 	});
 
-	function pillClass(status: SourceHealth['status']): string {
-		switch (status) {
-			case 'healthy':
-				return 'border-green-500/30 bg-green-500/10 text-green-400';
-			case 'degraded':
-				return 'border-yellow-500/30 bg-yellow-500/10 text-yellow-400';
-			case 'down':
-				return 'border-red-500/30 bg-red-500/10 text-red-400';
-			default:
-				return 'border-border bg-card text-muted-foreground';
-		}
-	}
-
-	function statusIcon(status: SourceHealth['status']) {
-		switch (status) {
-			case 'healthy':
-				return CheckCircle2;
-			case 'degraded':
-				return AlertTriangle;
-			case 'down':
-				return XCircle;
-			default:
-				return HelpCircle;
-		}
-	}
+	const TONES = { healthy: 'good', degraded: 'warn', down: 'bad', unknown: 'plain' } as const;
+	const WORDS = { healthy: 'works', degraded: 'fails at times', down: 'fails', unknown: 'not known' };
+	const broken = $derived(sources.filter((s) => s.status === 'degraded' || s.status === 'down'));
 
 	function shortName(s: string): string {
 		// "welcome_to_the_jungle" → "WTTJ"; "google_jobs" → "Google Jobs"; otherwise titlecase.
@@ -100,21 +78,26 @@
 	}
 </script>
 
-{#if sources.length > 0}
-	<div class="mb-3 flex flex-wrap items-center gap-1.5">
-		<span class="text-muted-foreground text-[11px] uppercase tracking-wide">Sources</span>
-		{#each sources as src (src.source)}
-			{@const Icon = statusIcon(src.status)}
-			<span
-				class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium {pillClass(src.status)}"
-				title={tooltipFor(src)}
-			>
-				<Icon size={10} />
-				{shortName(src.source)}
-				{#if src.last_job_count > 0}
-					<span>·&nbsp;{src.last_job_count}</span>
-				{/if}
+{#snippet chips(list: SourceHealth[])}
+	<div class="flex flex-wrap items-center gap-2">
+		{#each list as src (src.source)}
+			<span title={tooltipFor(src)}>
+				<Chip tone={TONES[src.status]}>
+					{shortName(src.source)} {WORDS[src.status]}{#if src.last_job_count > 0}, {src.last_job_count} jobs{/if}
+				</Chip>
 			</span>
 		{/each}
+	</div>
+{/snippet}
+
+{#if sources.length > 0}
+	<div class="flex min-w-0 flex-col items-start gap-1">
+		{#if broken.length}{@render chips(broken)}{/if}
+		<Fold label="Sources" count={sources.length}>
+			{@render chips(sources)}
+			{#each sources.filter((s) => s.last_error) as src (src.source)}
+				<p class="mt-2 text-muted-foreground">{shortName(src.source)}: {src.last_error}</p>
+			{/each}
+		</Fold>
 	</div>
 {/if}

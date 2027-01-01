@@ -1,3 +1,4 @@
+import { clock, serverDate } from './dates';
 import type { AutopilotInput, AutopilotOption, AutopilotStage, AutopilotStatus } from '$lib/types/assist';
 
 export const OPTIONS: [AutopilotOption, string][] = [
@@ -83,10 +84,13 @@ export function pickHint(status: AutopilotStatus): string {
 }
 
 /** The local clock time of a moment the server gives in UTC without a zone. */
-export function localClock(utc: string): string {
-	const moment = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(utc) ? utc : utc + 'Z');
-	return moment.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-}
+export const localClock = (utc: string): string => clock(serverDate(utc));
+
+/** Autopilot takes the next job itself, now or at the start of its hours. */
+export const picksItself = (status: AutopilotStatus): boolean =>
+	!status.paused &&
+	!pickHint(status) &&
+	(status.stage === 'prepare' || (status.stage === 'send' && status.on && status.auto_pick));
 
 /** One line about what automation does now. */
 export function stateText(status: AutopilotStatus, clock: (utc: string) => string = localClock): string {

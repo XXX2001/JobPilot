@@ -3,7 +3,7 @@
 	import { ModeWatcher, toggleMode } from 'mode-watcher';
 	import '../app.css';
 	import { wsStatus, connectWs } from '$lib/stores/websocket';
-	import { dailyLimit, limitColour } from '$lib/stores/dailyLimit';
+	import { dailyLimit } from '$lib/stores/dailyLimit';
 	import { toasts, dismissToast } from '$lib/stores/toast';
 	import { onMount } from 'svelte';
 	import StatusBar from '$lib/components/StatusBar.svelte';
@@ -12,7 +12,8 @@
 	import { page } from '$app/stores';
 	import { handle as hotkeyHandle, setCurrentRoute } from '$lib/utils/hotkeys';
 	import { SCREENS, screenOf } from '$lib/utils/screens';
-	import { Briefcase, Compass, FileText, House, Loader2, Moon, Send, Settings, Sun, WifiOff } from 'lucide-svelte';
+	import { Tabs } from '$lib/components/ui';
+	import { Briefcase, Compass, FileText, House, LoaderCircle, Moon, Send, Settings, Sun, WifiOff, X } from 'lucide-svelte';
 
 	let { children } = $props();
 
@@ -32,10 +33,19 @@
 		'/cv': FileText,
 		'/settings': Settings
 	};
-	const screen = $derived(screenOf($page.url.pathname));
+	const path = $derived($page.url.pathname);
+	const screen = $derived(screenOf(path));
+	const tab = $derived(screen?.tabs?.find(({ href }) => href === path));
+
+	const dots: Record<string, string> = {
+		success: 'bg-emerald-400',
+		warning: 'bg-amber-400',
+		error: 'bg-red-400'
+	};
 </script>
 
 <svelte:head>
+	<title>{[tab?.label ?? screen?.label, 'JobPilot'].filter(Boolean).join(' · ')}</title>
 	<link rel="icon" href={favicon} />
 </svelte:head>
 
@@ -48,138 +58,114 @@
 
 <!-- Global toast stack (top-right). Populated via pushToast() in $lib/stores/toast. -->
 {#if $toasts.length > 0}
-	<div class="fixed top-4 right-4 z-[100] flex flex-col gap-2 max-w-sm">
+	<div class="fixed inset-x-4 top-4 z-[100] flex flex-col gap-2 md:left-auto md:w-[380px]">
 		{#each $toasts as t (t.id)}
-			<div
-				role="status"
-				class="rounded-lg border px-4 py-3 shadow-lg bg-card/95
-					{t.kind === 'success'
-						? 'border-emerald-500/30'
-						: t.kind === 'warning'
-							? 'border-amber-500/30'
-							: t.kind === 'error'
-								? 'border-red-500/30'
-								: 'border-border'}"
-			>
-				<div class="flex items-start gap-3">
-					<div class="flex-1 min-w-0">
-						<p class="text-sm font-medium leading-snug text-foreground break-words">{t.message}</p>
-						{#if t.href}
-							<a
-								href={t.href}
-								class="mt-1 inline-block text-xs text-primary hover:underline"
-								onclick={() => dismissToast(t.id)}
-							>
-								{t.hrefLabel ?? 'Open'}
-							</a>
-						{/if}
-					</div>
-					<button
-						onclick={() => dismissToast(t.id)}
-						class="text-muted-foreground hover:text-foreground text-xs flex-shrink-0 mt-0.5 transition-colors"
-						aria-label="Dismiss notification"
-					>
-						✕
-					</button>
+			<div role="status" class="flex items-start gap-3 rounded-[18px] bg-popover pl-[18px] pr-1 shadow-xl">
+				{#if dots[t.kind]}
+					<span class="mt-[21px] h-2 w-2 flex-none rounded-full {dots[t.kind]}"></span>
+				{/if}
+				<div class="min-w-0 flex-1 py-3">
+					<p class="break-words text-sm font-medium">{t.message}</p>
+					{#if t.href}
+						<a
+							href={t.href}
+							class="-mb-2 inline-flex min-h-11 items-center text-sm font-semibold text-primary hover:underline"
+							onclick={() => dismissToast(t.id)}
+						>
+							{t.hrefLabel ?? 'Open'}
+						</a>
+					{/if}
 				</div>
+				<button
+					type="button"
+					onclick={() => dismissToast(t.id)}
+					class="grid h-12 w-11 flex-none place-items-center rounded-full text-muted-foreground hover:text-foreground"
+					aria-label="Dismiss notification"
+				>
+					<X size={17} aria-hidden="true" />
+				</button>
 			</div>
 		{/each}
 	</div>
 {/if}
 
-<div class="flex h-dvh flex-col text-foreground overflow-hidden md:flex-row">
-	<!-- Sidebar; on a phone, a bar at the bottom -->
-	<aside class="order-last flex flex-shrink-0 border-t bg-background px-1 py-1 md:order-none md:w-[224px] md:flex-col md:gap-1 md:border-t-0 md:px-4 md:py-6">
-		<!-- Wordmark -->
-		<div class="mb-5 hidden items-center gap-2.5 px-3 md:flex">
-			<span class="grid h-7 w-7 place-items-center rounded-[9px] bg-primary text-primary-foreground">
-				<Compass size={16} strokeWidth={2.25} />
+<div class="flex h-dvh flex-col overflow-hidden text-foreground md:flex-row">
+	<!-- Side bar; on a phone, a bar of tabs at the bottom -->
+	<aside
+		class="order-last flex flex-none border-t border-muted bg-background pb-[env(safe-area-inset-bottom)] md:order-none md:w-[232px] md:flex-col md:overflow-y-auto md:border-t-0 md:px-4 md:py-7"
+	>
+		<div class="hidden items-center gap-2.5 px-3 pb-6 md:flex">
+			<span class="grid h-[26px] w-[26px] place-items-center rounded-[8px] bg-primary text-primary-foreground">
+				<Compass size={16} strokeWidth={2.25} aria-hidden="true" />
 			</span>
 			<span class="text-xl font-bold leading-none tracking-tight">JobPilot</span>
 		</div>
 
 		<!-- The five screens -->
-		<nav aria-label="Screens" class="flex flex-1 md:flex-none md:flex-col md:gap-1">
+		<nav aria-label="Screens" class="flex min-w-0 flex-1 md:flex-none md:flex-col md:gap-1">
 			{#each SCREENS as link (link.href)}
 				{@const isActive = screen === link}
 				{@const Icon = icons[link.href]}
 				<a
 					href={link.href}
 					aria-current={isActive ? 'page' : undefined}
-					class="flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 rounded-md text-[11px] transition-colors md:flex-none md:flex-row md:justify-start md:gap-3 md:px-3 md:text-sm
+					class="flex h-[60px] min-w-0 flex-1 flex-col items-center justify-center gap-[3px] text-[12px] font-semibold transition-colors focus-visible:-outline-offset-2
+						md:h-11 md:flex-none md:flex-row md:justify-start md:gap-3 md:rounded-[14px] md:px-3 md:text-[15.5px]
 						{isActive
-						? 'font-semibold text-foreground md:bg-accent'
-						: 'text-muted-foreground hover:text-foreground md:hover:bg-card'}"
+						? 'text-foreground md:bg-accent'
+						: 'text-muted-foreground hover:text-foreground md:font-normal md:text-foreground/80 md:hover:bg-card'}"
 				>
-					<Icon size={18} class={isActive ? 'text-primary' : ''} />
+					<Icon aria-hidden="true" class="h-[22px] w-[22px] flex-none md:h-[18px] md:w-[18px] {isActive ? 'text-primary' : ''}" />
 					{link.label}
 				</a>
 			{/each}
 		</nav>
 
-		<!-- Spacer -->
 		<div class="hidden flex-1 md:block"></div>
 
-		<!-- WS status indicator -->
-		<div class="px-3 py-2 hidden items-center gap-2.5 text-xs text-muted-foreground md:flex">
+		<!-- The connection, and the forms of the day. Today says that number itself. -->
+		<div role="status" class="hidden min-h-9 items-center gap-3 px-3 text-xs text-muted-foreground md:flex">
 			{#if $wsStatus === 'connected'}
-				<span class="h-2 w-2 rounded-full bg-emerald-400"></span>
-				<span>Live</span>
+				<span class="grid w-[18px] place-items-center"><span class="h-2 w-2 rounded-full bg-emerald-400"></span></span>
+				<span>Live{#if $dailyLimit !== null && path !== '/'}<span class="tabular-nums">, {$dailyLimit.used} of {$dailyLimit.limit} places used today</span>{/if}</span>
 			{:else if $wsStatus === 'reconnecting'}
-				<Loader2 size={14} class="animate-spin text-amber-400" />
+				<LoaderCircle size={18} class="animate-spin text-amber-400" aria-hidden="true" />
 				<span>Reconnecting…</span>
 			{:else}
-				<WifiOff size={14} class="text-red-400" />
+				<WifiOff size={18} class="text-red-400" aria-hidden="true" />
 				<span>Offline</span>
 			{/if}
 		</div>
 
-		<!-- Daily limit pill -->
-		{#if $dailyLimit !== null}
-			<div class="px-3 py-1 hidden items-center gap-2 text-xs md:flex">
-				<span class="font-medium {limitColour($dailyLimit.used)}">
-					{$dailyLimit.used} / {$dailyLimit.limit} today
-				</span>
-			</div>
-		{/if}
-
-		<!-- Dark mode toggle -->
 		<button
+			type="button"
 			onclick={toggleMode}
-			class="hidden items-center gap-3 px-3 py-2 md:flex rounded-md text-sm text-muted-foreground
-				hover:text-foreground hover:bg-card transition-colors"
+			class="hidden min-h-11 items-center gap-3 rounded-[14px] px-3 text-[15.5px] text-foreground/80 transition-colors hover:bg-card md:flex"
 		>
-			<Sun size={16} class="dark:hidden" />
-			<Moon size={16} class="hidden dark:block" />
+			<Sun size={18} class="dark:hidden" aria-hidden="true" />
+			<Moon size={18} class="hidden dark:block" aria-hidden="true" />
 			<span class="dark:hidden">Light mode</span>
 			<span class="hidden dark:block">Dark mode</span>
 		</button>
 	</aside>
 
-	<!-- Main area -->
-	<div class="flex min-h-0 min-w-0 flex-col flex-1 overflow-hidden">
-		<!-- Page content -->
-		<main class="flex-1 overflow-y-auto p-4 md:p-6">
-			{#if screen?.tabs}
-				<nav aria-label={screen.label} class="mb-6 flex w-fit gap-1 rounded-xl bg-card p-1">
-					{#each screen.tabs as tab (tab.href)}
-						{@const isOpen = $page.url.pathname === tab.href}
-						<a
-							href={tab.href}
-							aria-current={isOpen ? 'page' : undefined}
-							class="rounded-lg px-4 py-2 text-sm transition-colors {isOpen
-								? 'bg-accent font-semibold text-foreground'
-								: 'text-muted-foreground hover:text-foreground'}"
-						>
-							{tab.label}
-						</a>
-					{/each}
-				</nav>
-			{/if}
-			{@render children()}
+	<div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+		<!-- A bar that sticks to an edge undoes this padding (Jobs, Settings): change them together. -->
+		<main class="relative flex-1 overflow-y-auto p-4 md:p-6">
+			<div class="max-w-[1180px] pb-4 pt-1 md:pb-5 md:pr-3 md:pt-2">
+				{#if screen?.tabs}
+					<div class="mb-5 md:mb-6">
+						<Tabs
+							label={screen.label}
+							current={path}
+							items={screen.tabs.map(({ href, label }) => ({ id: href, href, label }))}
+						/>
+					</div>
+				{/if}
+				{@render children()}
+			</div>
 		</main>
 
-		<!-- Status bar -->
 		<StatusBar />
 	</div>
 </div>

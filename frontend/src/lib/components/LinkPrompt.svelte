@@ -18,16 +18,16 @@
 	const id = $props.id();
 </script>
 
-<div class="space-y-1.5">
-	<div class="flex flex-wrap items-baseline justify-between gap-x-3">
-		<label for={id} class="text-xs font-medium">Employer's application link</label>
+<div class="max-w-xl space-y-1.5">
+	<div class="flex flex-wrap items-center justify-between gap-x-3">
+		<label for={id} class="text-sm font-medium">Employer's application link</label>
 		<a
 			href={posting}
 			target="_blank"
 			rel="noopener noreferrer"
-			class="text-primary flex items-center gap-1 text-xs hover:underline"
+			class="flex min-h-11 items-center gap-1.5 text-sm font-semibold text-primary hover:underline"
 		>
-			Find it in the posting <ExternalLink size={11} />
+			Find it in the posting <ExternalLink size={14} aria-hidden="true" />
 		</a>
 	</div>
 	<input
@@ -41,9 +41,9 @@
 		bind:value
 		aria-invalid={problem ? 'true' : undefined}
 		aria-describedby={problem ? `${id}-problem` : undefined}
-		class="border-border bg-background focus:border-primary/50 w-full rounded-md border px-2.5 py-1.5 text-sm focus:outline-none"
+		class="field"
 	/>
 	{#if problem}
-		<p id="{id}-problem" role="alert" class="text-xs text-amber-600 dark:text-amber-400">{problem}</p>
+		<p id="{id}-problem" role="alert" class="text-sm text-amber-600 dark:text-amber-400">{problem}</p>
 	{/if}
 </div>

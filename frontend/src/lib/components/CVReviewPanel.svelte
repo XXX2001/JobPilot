@@ -1,23 +1,15 @@
 <script lang="ts">
 	import { ApiError, apiFetch } from '$lib/api';
-	import {
-		ArrowLeft,
-		Zap,
-		MousePointer,
-		CheckCircle2,
-		SkipForward,
-		ExternalLink
-	} from 'lucide-svelte';
+	import { ArrowLeft, CheckCircle2, SkipForward, ExternalLink } from 'lucide-svelte';
+	import { Button, Card, Chip, Loading, Rows, Row, Tabs } from '$lib/components/ui';
 	import DiffBlock from './DiffBlock.svelte';
-	import EasterEggToast from './EasterEggToast.svelte';
-	import { getApplyConfirmation, getCvToast } from '$lib/utils/easterEggs';
 	import { register, deregister } from '$lib/utils/hotkeys';
 	import type { BindingHandle } from '$lib/utils/hotkeys';
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, tick } from 'svelte';
 	import type { QueueMatch, DiffEntry } from '$lib/types/api';
 	import { applyRequestBody, type ReviewedDocuments } from '$lib/utils/documentSelection';
 	import { errorText } from '$lib/utils/formModel';
-	import { describeApplyResult, type ApplyResultLike } from '$lib/utils/applyOutcome';
+	import { describeApplyResult, failedApplyChip, type ApplyOutcome, type ApplyResultLike } from '$lib/utils/applyOutcome';
 
 	type ApplyMode = 'auto' | 'manual' | 'skip';
 	type Decision = 'approved' | 'base_cv' | 'skip';
@@ -38,31 +30,37 @@
 	} = $props();
 
 	let cursor = $state(0);
-	let cvToastMessage = $state<string | null>(null);
 	let diffs = $state<Map<number, DiffEntry[]>>(new Map());
 	/** W04: the exact document versions shown in the review, per match. */
 	let reviewed = $state<Map<number, ReviewedDocuments>>(new Map());
 	let diffLoading = $state(false);
 	let decisions = $state<Map<number, Decision>>(new Map());
 	let running = $state(false);
-	let runResults = $state<{ matchId: number; ok: boolean; msg: string }[]>([]);
+	type Result = { matchId: number; ok: boolean; msg: string; chip: ApplyOutcome['chip'] | 'Not started' };
+	let runResults = $state<Result[]>([]);
 	let panelPhase = $state<PanelPhase>('review');
 	let cvTab = $state<'diff' | 'pdf'>('diff');
 	let letterTab = $state<'diff' | 'pdf'>('diff');
 
 	const current = $derived(matches[cursor]);
 	const currentDocs = $derived(current ? reviewed.get(current.id) : undefined);
-	const applyQuote = $derived(panelPhase === 'confirm' ? getApplyConfirmation() : '');
 
 	let hotkeyHandle: BindingHandle | null = null;
+
+	let panel = $state<HTMLElement | null>(null);
+	// The button that led here is gone: the focus goes to the panel, and a key starts from its top.
+	$effect(() => {
+		void panelPhase;
+		void tick().then(() => panel?.focus({ preventScroll: true }));
+	});
 
 	onMount(() => {
 		// Both queue components register on '/queue'.
 		// Guard actions by phase and pause them during application confirmation.
 		hotkeyHandle = register('/queue', {
-			'1':         { label: 'Approve CV changes →',      action: () => { if (!hotkeysBlocked && panelPhase === 'review') decide('approved'); } },
-			'2':         { label: 'Use base CV →',             action: () => { if (!hotkeysBlocked && panelPhase === 'review') decide('base_cv'); } },
-			'3':         { label: 'Skip job →',                action: () => { if (!hotkeysBlocked && panelPhase === 'review') decide('skip'); } },
+			'1':         { label: 'Approve CV changes',      action: () => { if (!hotkeysBlocked && panelPhase === 'review') decide('approved'); } },
+			'2':         { label: 'Use base CV',             action: () => { if (!hotkeysBlocked && panelPhase === 'review') decide('base_cv'); } },
+			'3':         { label: 'Skip job',                action: () => { if (!hotkeysBlocked && panelPhase === 'review') decide('skip'); } },
 			ArrowLeft:   { label: 'Previous job',              action: () => { if (!hotkeysBlocked && panelPhase === 'review') goBack(); } },
 			ArrowRight:  { label: 'Next job (approve changes)', action: () => { if (!hotkeysBlocked && panelPhase === 'review') decide('approved'); } }
 		}, { group: 'CV Review' });
@@ -89,8 +87,6 @@
 				letterDocumentId: data.letter_document_id ?? null,
 				attachLetter: true
 			});
-			cvToastMessage = getCvToast();
-			setTimeout(() => (cvToastMessage = null), 4000);
 		} catch (e) {
 			const d = new Map(diffs);
 			d.set(matchId, []);
@@ -148,7 +144,7 @@
 	async function runApplications() {
 		running = true;
 		panelPhase = 'done';
-		const results: { matchId: number; ok: boolean; msg: string }[] = [];
+		const results: Result[] = [];
 
 		// Skip jobs that were declined in the review
 		const skippedMatches = matches.filter((m) => decisions.get(m.id) === 'skip');
@@ -169,6 +165,7 @@
 				results.push({
 					matchId: match.id,
 					ok: false,
+					chip: 'Not started',
 					msg: `${match.job.title} — the tailored CV could not be loaded for review; go back and review it again`
 				});
 				continue;
@@ -179,9 +176,9 @@
 					body: JSON.stringify(body)
 				});
 				const outcome = describeApplyResult(res);
-				results.push({ matchId: match.id, ok: outcome.ok, msg: `${match.job.title} — ${outcome.text}` });
+				results.push({ matchId: match.id, ok: outcome.ok, chip: outcome.chip, msg: `${match.job.title} — ${outcome.text}` });
 			} catch (e) {
-				results.push({ matchId: match.id, ok: false, msg: `${match.job.title} — ${errorText(e)}` });
+				results.push({ matchId: match.id, ok: false, chip: failedApplyChip(e), msg: `${match.job.title} — ${errorText(e)}` });
 			}
 		}
 
@@ -190,281 +187,183 @@
 	}
 </script>
 
-{#if cvToastMessage}
-	<EasterEggToast message={cvToastMessage} emoji="📜" type="info" duration={4000} onclose={() => (cvToastMessage = null)} />
-{/if}
-
-{#if panelPhase === 'review'}
-	<!-- Navigation header -->
-	<div class="mb-4 flex items-center gap-3">
-		<button
-			onclick={onback}
-			class="text-muted-foreground hover:text-foreground flex items-center gap-1 text-xs transition-colors"
-		>
-			<ArrowLeft size={13} /> Back
-		</button>
-		<span class="text-muted-foreground text-xs">
-			Reviewing {cursor + 1} of {matches.length}
-		</span>
-		<div class="ml-2 flex gap-1">
-			{#each matches as m, i}
-				{@const dec = decisions.get(m.id)}
-				<div
-					class="h-2 w-2 rounded-full {i === cursor
-						? 'bg-primary'
-						: dec === 'approved'
-							? 'bg-green-500'
-							: dec === 'base_cv'
-								? 'bg-yellow-500'
-								: dec === 'skip'
-									? 'bg-muted'
-									: 'bg-border'}"
-				></div>
-			{/each}
-		</div>
-	</div>
-
-	<!-- Split pane -->
-	<div class="grid min-h-[500px] gap-4 md:h-[calc(100vh-220px)] md:grid-cols-2">
-		<!-- LEFT: Job details -->
-		<div class="border-border flex flex-col gap-3 overflow-y-auto rounded-lg border p-4">
-			<div class="flex items-start justify-between gap-2">
-				<div>
-					<p class="text-sm font-semibold leading-tight">{current.job.title}</p>
-					<p class="text-muted-foreground mt-0.5 text-xs">{current.job.company}</p>
-					{#if current.job.location}
-						<p class="text-muted-foreground text-xs">{current.job.location}</p>
-					{/if}
-				</div>
-				<span
-					class="flex-shrink-0 text-lg font-bold {current.score >= 80
-						? 'text-green-400'
-						: current.score >= 60
-							? 'text-yellow-400'
-							: 'text-red-400'}"
-				>
-					{Math.round(current.score)}%
-				</span>
+<div bind:this={panel} tabindex="-1" role="region" aria-label="CV review" class="page outline-none">
+	{#if panelPhase === 'review'}
+		<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+			<Button icon={ArrowLeft} onclick={onback}>Back to the list</Button>
+			<span class="text-sm text-muted-foreground">Reviewing {cursor + 1} of {matches.length}</span>
+			<!-- One dot a job; a long run is said in words only. -->
+			<div class="flex flex-wrap gap-1.5 {matches.length > 20 ? 'hidden' : ''}" aria-hidden="true">
+				{#each matches as m, i (m.id)}
+					{@const dec = decisions.get(m.id)}
+					<div
+						class="h-2 w-2 rounded-full {i === cursor
+							? 'bg-primary'
+							: dec === 'approved'
+								? 'bg-green-500'
+								: dec === 'base_cv'
+									? 'bg-yellow-500'
+									: dec === 'skip'
+										? 'bg-muted-foreground/30'
+										: 'bg-muted'}"
+					></div>
+				{/each}
 			</div>
-
-			<div class="text-muted-foreground flex items-center gap-2 text-xs">
-				<span class="border-border rounded-full border px-2 py-0.5">
-					{modes.get(current.id) === 'auto' ? '⚡ Auto apply' : '🖱 Manual apply'}
-				</span>
-				<a
-					href={current.job.url}
-					target="_blank"
-					class="hover:text-foreground flex items-center gap-1 transition-colors"
-				>
-					<ExternalLink size={11} /> View job
-				</a>
-			</div>
-
-			{#if current.job.salary_min || current.job.salary_max}
-				<p class="text-muted-foreground text-xs">
-					💰 {current.job.salary_min ? `£${current.job.salary_min.toLocaleString()}` : '?'} –
-					{current.job.salary_max ? `£${current.job.salary_max.toLocaleString()}` : '?'}
-				</p>
-			{/if}
-
-			{#if current.job.description}
-				<div class="mt-4">
-					<h4 class="text-muted-foreground mb-2 text-xs font-semibold uppercase">Description</h4>
-					<div class="max-h-[400px] overflow-y-auto text-sm leading-relaxed text-foreground">
-						{current.job.description}
-					</div>
-				</div>
-			{/if}
 		</div>
 
-		<!-- RIGHT: CV diff / PDF -->
-		<div class="border-border flex flex-col overflow-hidden rounded-lg border">
-			<!-- Tab bar -->
-			<div class="flex border-b border-border">
-				<button
-					class="px-4 py-2 text-sm font-medium {cvTab === 'diff'
-						? 'border-b-2 border-primary text-primary'
-						: 'text-muted-foreground hover:text-foreground'}"
-					onclick={() => (cvTab = 'diff')}
-				>
-					Diff View
-				</button>
-				<button
-					class="px-4 py-2 text-sm font-medium {cvTab === 'pdf'
-						? 'border-b-2 border-primary text-primary'
-						: 'text-muted-foreground hover:text-foreground'}"
-					onclick={() => (cvTab = 'pdf')}
-				>
-					PDF Preview
-				</button>
-			</div>
-
-			{#if cvTab === 'diff'}
-				<div class="flex-1 overflow-y-auto p-4">
-					{#if diffLoading}
-						<div class="space-y-3">
-							{#each Array(3) as _}
-								<div class="bg-muted/30 h-20 animate-pulse rounded-lg"></div>
-							{/each}
+		<div class="grid items-start gap-5 lg:grid-cols-2">
+			<!-- The job -->
+			<Card title={current.job.title} sub={[current.job.company, current.job.location].filter(Boolean).join(', ')}>
+				{#snippet actions()}
+					<Chip tone={current.score >= 80 ? 'good' : current.score >= 60 ? 'warn' : 'bad'}>
+						{Math.round(current.score)}%
+					</Chip>
+				{/snippet}
+				<div class="flex flex-wrap items-center gap-2.5">
+					<Chip>{modes.get(current.id) === 'auto' ? 'Auto apply' : 'Manual apply'}</Chip>
+					<Button kind="quiet" icon={ExternalLink} href={current.job.url} target="_blank" rel="noopener">
+						View job
+					</Button>
+				</div>
+				{#if current.job.salary_min || current.job.salary_max}
+					<p class="text-sm text-muted-foreground">
+						Salary {current.job.salary_min ? `£${current.job.salary_min.toLocaleString()}` : '?'} to
+						{current.job.salary_max ? `£${current.job.salary_max.toLocaleString()}` : '?'}
+					</p>
+				{/if}
+				{#if current.job.description}
+					<div>
+						<h3 class="mb-1.5 text-sm font-semibold">Description</h3>
+						<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+						<div
+							class="max-h-[420px] max-w-[72ch] overflow-y-auto whitespace-pre-line text-base leading-relaxed [overflow-wrap:anywhere]"
+							role="region"
+							aria-label="Job description"
+							tabindex="0"
+						>
+							{current.job.description}
 						</div>
-					{:else}
-						{@const currentDiffs = diffs.get(current.id) ?? []}
-						{#if currentDiffs.length === 0}
-							<div class="flex flex-col items-center justify-center gap-2 py-12 text-center">
-								<p class="text-muted-foreground text-sm">No changes — base CV will be used as-is.</p>
-							</div>
-						{:else}
-							<div class="space-y-4">
-								{#each currentDiffs as entry}
-									<DiffBlock
-										section={entry.section}
-										originalText={entry.original_text}
-										editedText={entry.edited_text}
-										reason={entry.change_description}
-									/>
-								{/each}
-							</div>
-						{/if}
-					{/if}
-				</div>
-			{:else}
-				<iframe
-					src="/api/documents/{current.id}/cv/pdf{currentDocs?.cvDocumentId
-						? `?document_id=${currentDocs.cvDocumentId}`
-						: ''}"
-					class="flex-1 rounded-b border-0"
-					style="height: calc(100% - 48px)"
-					title="Tailored CV PDF"
-					onerror={() => (cvTab = 'diff')}
-				></iframe>
-			{/if}
-		</div>
-	</div>
+					</div>
+				{/if}
+			</Card>
 
-	<!-- Action bar -->
-	<div class="border-border mt-4 flex items-center gap-2 border-t pt-4">
-		{#if currentDocs?.letterDocumentId}
-			<label class="text-muted-foreground flex items-center gap-1.5 text-xs">
-				<input
-					type="checkbox"
-					checked={currentDocs.attachLetter}
-					onchange={(e) => setReviewed(current.id, { ...currentDocs, attachLetter: e.currentTarget.checked })}
+			<!-- The tailored CV -->
+			<Card>
+				<Tabs
+					label="CV view"
+					current={cvTab}
+					onpick={(id) => (cvTab = id)}
+					items={[
+						{ id: 'diff', label: 'Diff View' },
+						{ id: 'pdf', label: 'PDF Preview' }
+					]}
 				/>
-				Attach cover letter
-				<a
-					href="/api/documents/{current.id}/letter/pdf"
-					target="_blank"
-					rel="noopener"
-					class="underline hover:text-foreground">view</a
-				>
-			</label>
-		{/if}
-		<button
-			onclick={goBack}
-			disabled={cursor === 0}
-			class="border-border hover:bg-accent flex items-center gap-1 rounded-md border px-3 py-2 text-xs transition-colors disabled:opacity-30"
-		>
-			<ArrowLeft size={12} /> Back
-		</button>
-		<div class="flex-1"></div>
-		<button
-			onclick={() => decide('skip')}
-			class="border-border text-muted-foreground hover:text-foreground hover:bg-accent flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs transition-colors"
-		>
-			<SkipForward size={13} /> Skip job
-		</button>
-		<button
-			onclick={() => decide('base_cv')}
-			class="border-border hover:bg-accent flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs transition-colors"
-		>
-			Use base CV
-		</button>
-		<button
-			onclick={() => decide('approved')}
-			class="bg-primary text-primary-foreground hover:bg-primary/90 flex items-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors"
-		>
-			<CheckCircle2 size={13} /> Approve changes →
-		</button>
-	</div>
-
-{:else if panelPhase === 'confirm'}
-	<div class="mx-auto max-w-lg py-8">
-		<h2 class="mb-1 text-lg font-semibold">Ready to apply</h2>
-		<p class="text-muted-foreground mb-5 text-sm">
-			{approvedMatches.length} job{approvedMatches.length !== 1 ? 's' : ''} approved · {matches.length -
-				approvedMatches.length} skipped
-		</p>
-
-		<div class="mb-6 space-y-2">
-			{#each approvedMatches as match}
-				{@const dec = decisions.get(match.id)}
-				<div class="border-border flex items-center gap-3 rounded-lg border px-3 py-2 text-sm">
-					<span class={dec === 'approved' ? 'text-green-400' : 'text-yellow-400'}>
-						{dec === 'approved' ? '✓ Tailored CV' : '○ Base CV'}
-					</span>
-					<span class="flex-1 truncate">{match.job.title} · {match.job.company}</span>
-					<span class="text-muted-foreground flex items-center gap-1 text-xs">
-						{#if modes.get(match.id) === 'auto'}
-							<Zap size={10} /> Auto
+				{#if cvTab === 'diff'}
+					<div class="flex max-h-[640px] flex-col gap-3 overflow-y-auto">
+						{#if diffLoading}
+							<Loading label="Loading the changes" />
 						{:else}
-							<MousePointer size={10} /> Manual
+							{#each diffs.get(current.id) ?? [] as entry, i (i)}
+								<DiffBlock
+									section={entry.section}
+									originalText={entry.original_text}
+									editedText={entry.edited_text}
+									reason={entry.change_description}
+								/>
+							{:else}
+								<p class="text-base">No changes. The base CV will be used as it is.</p>
+							{/each}
 						{/if}
-					</span>
+					</div>
+				{:else}
+					<iframe
+						src="/api/documents/{current.id}/cv/pdf{currentDocs?.cvDocumentId
+							? `?document_id=${currentDocs.cvDocumentId}`
+							: ''}"
+						class="h-[640px] max-h-[70dvh] w-full rounded-[14px] border-0 bg-muted"
+						title="Tailored CV PDF"
+						onerror={() => (cvTab = 'diff')}
+					></iframe>
+				{/if}
+			</Card>
+		</div>
+
+		<div
+			class="sticky -bottom-4 z-10 -mx-4 flex flex-wrap items-center gap-2.5 bg-background px-4 py-3 md:-bottom-6 md:-mx-6 md:px-6"
+		>
+			{#if currentDocs?.letterDocumentId}
+				<div class="flex items-center gap-2">
+					<label class="flex min-h-11 items-center gap-3 text-sm">
+						<input
+							type="checkbox"
+							class="check"
+							checked={currentDocs.attachLetter}
+							onchange={(e) => setReviewed(current.id, { ...currentDocs, attachLetter: e.currentTarget.checked })}
+						/>
+						Attach cover letter
+					</label>
+					<Button
+						kind="quiet"
+						href="/api/documents/{current.id}/letter/pdf"
+						target="_blank"
+						rel="noopener">View letter</Button
+					>
 				</div>
-			{/each}
+			{/if}
+			<Button icon={ArrowLeft} onclick={goBack} disabled={cursor === 0}>Previous job</Button>
+			<div class="hidden flex-1 md:block"></div>
+			<Button icon={SkipForward} onclick={() => decide('skip')}>Skip job</Button>
+			<Button onclick={() => decide('base_cv')}>Use base CV</Button>
+			<Button kind="primary" icon={CheckCircle2} onclick={() => decide('approved')}>Approve changes</Button>
 		</div>
-
-		<p class="text-xs text-muted-foreground italic text-center mb-4">
-			{applyQuote}
-		</p>
-		<div class="flex gap-2">
-			<button
-				onclick={() => {
-					cursor = 0;
-					panelPhase = 'review';
-				}}
-				class="border-border hover:bg-accent flex-1 rounded-md border px-4 py-2 text-sm transition-colors"
-			>
-				← Back to review
-			</button>
-			<button
-				onclick={runApplications}
-				class="bg-primary text-primary-foreground hover:bg-primary/90 flex-1 rounded-md px-4 py-2 text-sm font-medium transition-colors"
-			>
-				Run {approvedMatches.length} applications →
-			</button>
-		</div>
-	</div>
-
-{:else if panelPhase === 'done'}
-	<div class="mx-auto max-w-lg py-8">
-		<h2 class="mb-1 text-lg font-semibold">{running ? 'Applying…' : 'Done'}</h2>
-		<p class="text-muted-foreground mb-5 text-sm">
-			{running
+	{:else if panelPhase === 'confirm'}
+		<Card
+			title="Ready to apply"
+			sub={`${approvedMatches.length} job${approvedMatches.length !== 1 ? 's' : ''} approved · ${matches.length - approvedMatches.length} skipped`}
+		>
+			<Rows>
+				{#each approvedMatches as match (match.id)}
+					<Row
+						title={match.job.title}
+						sub={match.job.company}
+						side={`${decisions.get(match.id) === 'approved' ? 'Tailored CV' : 'Base CV'}, ${modes.get(match.id) === 'auto' ? 'Auto' : 'Manual'}`}
+					/>
+				{/each}
+			</Rows>
+			<div class="flex flex-wrap gap-2.5">
+				<Button kind="primary" onclick={runApplications}>Run {approvedMatches.length} applications</Button>
+				<Button
+					icon={ArrowLeft}
+					onclick={() => {
+						cursor = 0;
+						panelPhase = 'review';
+					}}
+				>
+					Back to review
+				</Button>
+			</div>
+		</Card>
+	{:else if panelPhase === 'done'}
+		<Card
+			title={running ? 'Applying…' : 'Done'}
+			sub={running
 				? 'Applications are being processed.'
 				: `${runResults.filter((r) => r.ok).length} started successfully.`}
-		</p>
-
-		<div class="mb-6 space-y-2">
-			{#each runResults as r}
-				<div
-					class="flex items-center gap-2 rounded-lg border px-3 py-2 text-xs {r.ok
-						? 'border-green-500/20 bg-green-500/5 text-green-400'
-						: 'border-red-500/20 bg-red-500/5 text-red-400'}"
-				>
-					{r.ok ? '✓' : '✕'}
-					{r.msg}
-				</div>
-			{/each}
-		</div>
-
-		{#if !running}
-			<button
-				onclick={oncomplete}
-				class="bg-primary text-primary-foreground hover:bg-primary/90 w-full rounded-md px-4 py-2 text-sm transition-colors"
-			>
-				Back to queue
-			</button>
-		{/if}
-	</div>
-{/if}
+		>
+			{#if runResults.length > 0}
+				<Rows>
+					{#each runResults as r (r.matchId)}
+						<Row title={r.msg}>
+							{#snippet side()}
+								<Chip tone={r.ok ? 'good' : r.chip === 'Not confirmed' ? 'warn' : 'bad'}>{r.chip}</Chip>
+							{/snippet}
+						</Row>
+					{/each}
+				</Rows>
+			{/if}
+			{#if !running}
+				<div><Button kind="primary" onclick={oncomplete}>Back to queue</Button></div>
+			{/if}
+		</Card>
+	{/if}
+</div>

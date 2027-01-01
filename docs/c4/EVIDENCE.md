@@ -33,17 +33,17 @@ Relationships: 123, of which 0 tagged `assumed`.
 | Source adapters | Site request budget | takes the turn of the host |  | backend/scraping/sources/base.py:89 | OK |
 | Browser-agent scraping | Browser-agent model | drives a browser | llm | backend/scraping/custom_sites.py:73 | OK |
 | Browser-agent scraping | Site request budget | asks for each visit |  | backend/scraping/custom_sites.py:94 | OK |
-| Batch runner | Browser-agent scraping | searches the custom sites |  | backend/scheduler/batch_runner.py:122 | OK |
-| Batch runner | Paced search plan | first visit of a new site |  | backend/scheduler/batch_runner.py:137 | OK |
-| Batch runner | Job store | stores new jobs |  | backend/scheduler/batch_runner.py:248 | OK |
-| Batch runner | Document pipelines | writes CVs in advance |  | backend/scheduler/batch_runner.py:233 | OK |
+| Batch runner | Browser-agent scraping | searches the custom sites |  | backend/scheduler/batch_runner.py:121 | OK |
+| Batch runner | Paced search plan | first visit of a new site |  | backend/scheduler/batch_runner.py:136 | OK |
+| Batch runner | Job store | stores new jobs |  | backend/scheduler/batch_runner.py:251 | OK |
+| Batch runner | Document pipelines | writes CVs in advance |  | backend/scheduler/batch_runner.py:236 | OK |
 | Site request budget | Database | keeps blocks across restarts | sql | backend/scraping/budget.py:249 | OK |
 | Signed-in page reader | Site request budget | asks, with a separate signed-in key |  | backend/scraping/chrome_reader.py:481 | OK |
 | Signed-in page reader | Site maps | reads a posting |  | backend/scraping/chrome_reader.py:433 | OK |
 | Signed-in page reader | JobPilot Chrome | opens a posting or a results page | cdp | backend/scraping/chrome_reader.py:250 | OK |
-| First visit | Application sites | opens pages, signed out | http | backend/scraping/first_visit.py:66 -> now line 104 | MOVED |
+| First visit | Application sites | opens pages, signed out | http | backend/scraping/first_visit.py:104 | OK |
 | First visit | Site request budget | takes one turn for the visit |  | backend/scraping/first_visit.py:66 | OK |
-| First visit | Site maps | has the maps written |  | backend/scraping/first_visit.py:66 -> now line 133 | MOVED |
+| First visit | Site maps | has the maps written |  | backend/scraping/first_visit.py:133 | OK |
 | Discovery monitor | Autopilot policy | does nothing at level Off |  | backend/monitor/poller.py:306 | OK |
 | Discovery monitor | Source adapters | polls the sources that are due |  | backend/monitor/poller.py:171 | OK |
 | Discovery monitor | Older LinkedIn reader | reads LinkedIn cards |  | backend/monitor/poller.py:260 | OK |
@@ -52,7 +52,7 @@ Relationships: 123, of which 0 tagged `assumed`.
 | Board page reader | Job boards | signed-out GET | http | backend/scraping/scrapling_fetcher.py:96 | OK |
 | Board page reader | Site request budget | asks for each request |  | backend/scraping/scrapling_fetcher.py:148 | OK |
 | Board page reader | Writing clients | extracts jobs when no parser exists | llm | backend/scraping/scrapling_fetcher.py:121 | OK |
-| Paced search plan | Application sites | reads learnt sites, signed out | http | backend/scraping/plan.py:599 -> now line 433<br>backend/scraping/plan.py:599 -> now line 431 | MOVED<br>MOVED |
+| Paced search plan | Application sites | reads learnt sites, signed out | http | backend/scraping/plan.py:433<br>backend/scraping/plan.py:431 | OK<br>OK |
 | Paced search plan | Autopilot policy | reads the level and the jobs left to pick |  | backend/scraping/plan.py:290<br>backend/scraping/readings.py:71 | OK<br>OK |
 | Paced search plan | Signed-in page reader | opens one results page (off by default) |  | backend/scraping/plan.py:479 | OK |
 | Paced search plan | Signed-in page reader | reads one known posting |  | backend/scraping/readings.py:238 | OK |

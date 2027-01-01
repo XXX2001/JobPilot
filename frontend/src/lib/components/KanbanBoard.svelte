@@ -4,7 +4,7 @@
 	import { getRejectionMilestone } from '$lib/utils/easterEggs';
 	import type { Application } from '$lib/types/api';
 	import SentButtons from './SentButtons.svelte';
-	import { columnFor, needsUserAction, statusForColumn } from '$lib/utils/trackerColumns';
+	import { columnFor, needsUserAction, stateOf, statusForColumn } from '$lib/utils/trackerColumns';
 
 	const COLUMNS: { id: string; label: string; color: string }[] = [
 		{ id: 'to_submit', label: 'To submit', color: 'border-zinc-500/40' },
@@ -33,7 +33,7 @@
 		const map: Record<string, Application[]> = {};
 		for (const col of COLUMNS) map[col.id] = [];
 		for (const app of applications) {
-			map[columnFor(app.status)].push(app);
+			map[columnFor(stateOf(app))].push(app);
 		}
 		return map;
 	});
@@ -80,7 +80,7 @@
 	function getColForApp(id: number): string {
 		const app = applications.find((a) => a.id === id);
 		if (!app) return 'to_submit';
-		return columnFor(app.status);
+		return columnFor(stateOf(app));
 	}
 
 	function addNote(appId: number) {

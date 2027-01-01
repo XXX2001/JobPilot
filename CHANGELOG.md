@@ -9,6 +9,7 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 - **The Tracker opens on "Sent":** every application that reached an employer, newest first, with the time, the posting,
   how the sending is known and the latest reply. A second group, "Maybe sent", holds what JobPilot cannot tell, with
   **Sent** and **Not sent**. Counts for today, the last seven days, in all, and replies. The board is the next tab.
+- **"Heard back" and "Add note" on the board work again:** the server refused both.
 - **The CSV export** also holds how each sending is known (`confirmation_source`, `confirmation_evidence`).
 
 ## Apply first, then search — 2027-01-01

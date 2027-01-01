@@ -2,7 +2,7 @@
 
 import type { Application } from '$lib/types/api';
 import { serverDate } from './prepare';
-import { columnFor } from './trackerColumns';
+import { columnFor, stateOf } from './trackerColumns';
 
 /** It reached an employer. Prepared, unverified, cancelled and failed rows did not, or may not have. */
 export const isSent = (status: string): boolean =>
@@ -60,13 +60,14 @@ const MAIL: Record<string, [text: string, state: string]> = {
 export function replyOf(app: Application): Reply | null {
 	const [words, means] = MAIL[app.reply_category ?? ''] ?? ['A mail arrived', ''];
 	const mail = app.reply_at ? { text: words, date: app.reply_at, counted: means !== '' } : null;
-	const state = ANSWERED[app.status];
+	const status = stateOf(app);
+	const state = ANSWERED[status];
 	if (!state) return mail;
-	const noted = app.events?.findLast((event) => event.event_type === app.status)?.event_date;
+	const noted = app.events?.findLast((event) => event.event_type === status)?.event_date;
 	// Mail never changes the state: a later one is the newer answer.
 	if (noted && mail?.counted && serverDate(mail.date) > serverDate(noted)) return mail;
 	// A state set without an event takes a date only from a mail that says the same.
-	const date = noted ?? (means === app.status ? mail?.date : null) ?? null;
+	const date = noted ?? (means === status ? mail?.date : null) ?? null;
 	return { text: state, date, counted: true };
 }
 

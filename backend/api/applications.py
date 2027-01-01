@@ -42,6 +42,7 @@ ApplicationStatus = Literal[
 EventType = Literal[
     "pending", "applied", "cancelled", "failed", "interview", "offer", "rejected", "viewed",
     "follow_up", "follow_up_due",
+    "heard_back", "note",  # no state of their own: the application stays "applied"
 ]
 
 

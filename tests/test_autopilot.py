@@ -541,6 +541,77 @@ async def test_no_form_model_pauses_autopilot_picks_but_not_the_owners(always):
     assert pause is None and row is not None and row.job_match_id == picked
 
 
+async def test_after_a_silent_form_the_next_one_waits_until_a_model_answers(
+        always, queue, monkeypatch):  # noqa: F811
+    """A used-up allowance lasts for hours: each form would open a page and use up one of today."""
+    from backend.applier.harness import form_config
+    from backend.llm.base import LLMCallFailed
+
+    model = AsyncMock()
+    model.complete_json.side_effect = LLMCallFailed("limit reached")
+    monkeypatch.setattr(form_config, "usable_models", lambda config: ([model], ""))
+    monkeypatch.setattr(prepare, "_models_asked_after", 0.0)
+    await ended("past.example", seconds_ago=3600)
+    async with AsyncSessionLocal() as db:
+        await db.execute(update(PrepareRequest).values(status="failed", reason=prepare.NO_ANSWER))
+        await db.commit()
+    picked = await judged(1, 90)
+    await switch(auto_pick=True)
+    async with AsyncSessionLocal() as db:
+        await prepare.enqueue(db, [picked], {}, auto_picked=True)
+    for _ in range(3):
+        await queue.tick()
+    assert queue.filled == [] and model.complete_json.await_count == 1
+    async with AsyncSessionLocal() as db:
+        assert (await prepare.pause_now(db)).reason == "form_model"
+        assert await prepare._attempts_today(db) <= 1  # only the one that met the silence
+    monkeypatch.setattr(prepare, "_models_asked_after", 0.0)  # half an hour later
+    model.complete_json.side_effect = None
+    model.complete_json.return_value = {"ready": True}
+    await queue.tick()
+    assert queue.filled == [link(1)]
+
+
+@pytest.mark.parametrize("changes, hours, sent, wanted", [
+    ({}, True, 0, True),
+    ({}, False, 0, False),  # the night
+    ({"paused": True}, True, 0, False),
+    ({"auto_pick": False}, True, 0, False),
+    ({}, True, 1, False),  # the limit of the day is reached
+])
+async def test_the_computer_stays_awake_while_a_form_can_still_start_today(
+        monkeypatch, changes, hours, sent, wanted):
+    monkeypatch.setattr(autopilot, "opens_at", lambda state, now: None if hours else now)
+    await switch(**{"auto_pick": True} | changes)
+    async with AsyncSessionLocal() as db:
+        db.add(SearchSettings(id=1, keywords={}, daily_limit=1))
+        await db.commit()
+    if sent:
+        await judged_and_sent()
+    async with AsyncSessionLocal() as db:
+        assert await prepare._day_goes_on(db) is wanted
+        monkeypatch.setattr(settings, "ATTEMPTS_PER_DAY_MAX", 0)
+        assert not await prepare._day_goes_on(db)
+
+
+async def test_a_tick_keeps_the_computer_awake_and_goes_on_when_that_fails(always, monkeypatch):
+    await switch(auto_pick=True)
+    hold, tick = AsyncMock(side_effect=RuntimeError("no desktop")), AsyncMock()
+    monkeypatch.setattr(prepare, "keep_awake", hold)
+    monkeypatch.setattr(prepare, "_tick", tick)
+    await prepare.prepare_tick()
+    hold.assert_awaited_once_with(True)
+    tick.assert_awaited_once()
+
+
+async def judged_and_sent():
+    match = await judged(1, 90)
+    async with AsyncSessionLocal() as db:
+        db.add(Application(job_match_id=match, method="auto", status="applied",
+                           applied_at=naive_utc_now()))
+        await db.commit()
+
+
 # ── Tabs ──────────────────────────────────────────────────────────────────────
 
 

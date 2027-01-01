@@ -23,7 +23,7 @@ def inhibitor(tmp_path, monkeypatch):
 import os, subprocess, sys
 from pathlib import Path
 Path(os.environ["INHIBITOR_PID"]).write_text(str(os.getpid()))
-assert sys.argv[1:5] == ["--app-id", "jobpilot", "--inhibit", "suspend"]
+assert sys.argv[1:5] == ["--app-id", "jobpilot", "--inhibit", "suspend:idle"]
 assert sys.argv[5] == "--reason"
 assert sys.argv[-1] == "cat"
 subprocess.run([sys.argv[-1]], check=True)
@@ -62,6 +62,27 @@ async def test_inhibitor_ends_after_error(inhibitor):
             raise error
     assert caught.value is error
     assert not running(pid)
+
+
+async def test_the_hold_of_the_active_hours_lasts_until_it_is_not_wanted(inhibitor):
+    from backend.monitor.awake import keep_awake
+
+    marker, _ = inhibitor
+    await keep_awake(True)
+    pid = await started(marker)
+    await keep_awake(True)
+    assert running(pid) and int(marker.read_text()) == pid  # one hold, not one for each look
+    os.kill(pid, signal.SIGKILL)  # the desktop session ended
+    marker.unlink()
+    while running(pid):
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.1)
+    await keep_awake(True)
+    again = await started(marker)
+    assert again != pid and running(again)
+    await keep_awake(False)
+    assert not running(again)
+    await keep_awake(False)
 
 
 async def test_inhibitor_ends_on_cancellation(inhibitor):

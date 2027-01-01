@@ -58,7 +58,7 @@ stateDiagram-v2
 | after a restart: a claimed row without a start time goes back to `queued`, a started one becomes `failed` with reason `interrupted`. An application that was already reserved becomes `needs_verification` and still blocks the job | `backend/applier/prepare.py#mark_interrupted` |
 | `closed` because the application was resolved elsewhere; the answers are erased | `backend/applier/prepare.py#_settle` |
 | `closed` by the owner; a running form is only told to stop | `backend/applier/prepare.py#close` |
-| picks that left "Apply first", or that a hard filter now excludes, are deleted | `backend/applier/autopilot.py#withdraw` |
+| picks that were rejected or closed since, or that a hard filter now excludes, are deleted | `backend/applier/autopilot.py#withdraw` |
 
 `ready` means that the form driver's ready report was complete (`backend/applier/harness/ready.py#check_ready`). `needs_owner` can name what the owner does first: sign-in or CAPTCHA (`backend/applier/prepare.py#waiting_for`).
 
@@ -149,7 +149,7 @@ The buttons are `frontend/src/lib/components/SentButtons.svelte#confirm-submitte
 | Unattended forms | The queue may send, under the conditions below |
 | Active hours | Default 08:30 to 20:30. Each day starts 0 to 45 minutes late, drawn from the date (`backend/applier/autopilot.py#_day`) |
 | `accept_terms` | Ticks a required privacy notice or terms; sends forms that say that sending accepts them; lets a picked job create a site account |
-| `auto_pick` | Queues the jobs of "Apply first", best first, up to what the daily limit and the attempts cap leave (`backend/applier/autopilot.py#candidates`). Each job must still pass the hard filters of the search when it is picked. It never picks from "Maybe". A job that was tried is not picked again, except for [one retry](#one-retry). When it picks and nothing is left, `GET /api/autopilot` gives the counts (`backend/applier/autopilot.py#left_to_pick`) and the dashboard says so beside the autopilot state: "0 jobs in Apply first, N in Maybe" |
+| `auto_pick` | Queues the jobs of "Apply first", then those of "Maybe", each best first, up to what the daily limit and the attempts cap leave (`backend/applier/autopilot.py#candidates`). Each job must still pass the hard filters of the search when it is picked. Only a rejected or closed job is left out. A job that was tried is not picked again, except for [one retry](#one-retry). When it picks and nothing is left, `GET /api/autopilot` gives the counts (`backend/applier/autopilot.py#left_to_pick`) and the dashboard says so beside the autopilot state |
 | `send_written` | Sends texts that the form model wrote |
 | `site_profile` | Sends on LinkedIn, Indeed and Welcome to the Jungle, where the site's own profile goes along |
 | `declare_notices` | Ticks a required box that only declares, in the owner's name, having read and accepted a notice or terms ("Vous déclarez avoir lu et accepté …"). A box that declares a fact, or asks for more than a notice, still waits for the owner (`backend/applier/harness/unattended.py#declares_notice`) |
@@ -179,7 +179,7 @@ One setting with four values (`backend/applier/autopilot.py#Autopilot`, field `s
 | --- | --- | --- | --- |
 | Off | nothing: no search, no poll of a company board, no reading or judging of a posting (`backend/applier/autopilot.py#asleep`). The owner's own search and queued jobs still run | no | no |
 | Find | the daily search | no | no |
-| Prepare | picking from "Apply first" and filling, inside the active hours. A form is filled as an owner's one, and waits for the owner's Send. No new site account is opened for a picked job | no | yes |
+| Prepare | picking jobs and filling, inside the active hours. A form is filled as an owner's one, and waits for the owner's Send. No new site account is opened for a picked job | no | yes |
 | Send | sending, with the options above | yes | yes |
 
 - The stored switch `enabled` is the only thing that allows a send. The column `stage` says what happens while `enabled` is false. An empty `stage`, in a database from before this setting, changes nothing: the search repeats only when `SEARCH_REPEAT_HOURS` is above 0, and the monitor goes on (`backend/applier/autopilot.py#load`). Once a level is saved, 0 means 24 hours (`backend/applier/autopilot.py#Autopilot.repeat_hours`).
@@ -206,7 +206,7 @@ So these are never retried:
 - a second failure that counts;
 - a job whose failed request the owner closed: its queued retry is deleted too (`backend/applier/prepare.py#close`).
 
-The retry is an autopilot pick. The job must still be in "Apply first" and pass the hard filters. When it is withdrawn before it starts, the failed request is still there and the job can be picked again.
+The retry is an autopilot pick. The job must not be rejected or closed and pass the hard filters. When it is withdrawn before it starts, the failed request is still there and the job can be picked again.
 
 ### When a form is sent without the owner
 
@@ -294,7 +294,7 @@ Then every reason in `backend/applier/harness/runner.py#check_send` must be abse
 - today's limit is full: a reservation from before today finds no place, or the daily count without this form has reached the limit;
 - autopilot was paused or switched off;
 - the active hours are over (`backend/applier/autopilot.py#opens_at`);
-- a picked job left "Apply first", or a hard filter now excludes it;
+- a picked job was rejected or closed, or a hard filter now excludes it;
 - a box was accepted and neither `accept_terms` nor `declare_notices` is on;
 - a text was written and `send_written` is now off;
 - `verify_forms` was switched on after the form was started;
@@ -390,7 +390,6 @@ The options, the active hours and the pause are stored in `autopilot_settings`. 
 - The queue reads only the main document of a waiting tab (`backend/applier/prepare.py#_probe`). For a form in a frame that the owner sent without saying so, a parked request can say "JobPilot did not send it" (`backend/applier/prepare.py#PARKED`) although it was sent. Look on the job site before **Not sent**.
 - A failed form whose tab stays open has no **Sent** button. A new attempt closes that tab without reading it (`backend/applier/prepare.py#begin`). If you send the form in such a tab, record it in the tracker.
 - `JOBPILOT_AUTO_SUBMIT_ENABLED` and autopilot are separate permissions; see [Apply engine](apply-engine.md).
-- The owner's label "want" on a job in "Maybe" does not make autopilot pick it: autopilot takes jobs from "Apply first" only. The dashboard says so; whether a label should move a job is the owner's decision (see `docs/work/form-finish-open-points.md`).
 - Attempt folders with their trace are never deleted.
 
 ## Related

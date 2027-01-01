@@ -13,7 +13,7 @@ Relationships: 113, of which 0 tagged `assumed`.
 
 | From | To | What | Kind | Evidence | Status |
 |---|---|---|---|---|---|
-| Autopilot policy | Database | reads the jobs judged apply | sql | backend/applier/autopilot.py:348 | OK |
+| Autopilot policy | Database | reads the jobs judged apply or maybe | sql | backend/applier/autopilot.py:350 | OK |
 | In-page captcha solver | Decision model server | classifies image tiles | llm | backend/applier/recaptcha_inpage/decisions.py:134 | OK |
 | Chrome adapter and site policy | JobPilot Chrome | starts and attaches | cdp | backend/browser/chrome.py:358<br>backend/browser/chrome.py:84 | OK<br>OK |
 | Application engine | Manual apply | manual mode: opens the link |  | backend/applier/engine.py:212 | OK |
@@ -22,7 +22,7 @@ Relationships: 113, of which 0 tagged `assumed`.
 | Application engine | Attempt and review | passes the owner's decision |  | backend/applier/engine.py:119 | OK |
 | Application engine | Runner | auto and assisted: fills the form |  | backend/applier/engine.py:259 | OK |
 | Prepare queue | Autopilot policy | picks jobs |  | backend/applier/prepare.py:939 | OK |
-| Prepare queue | Chrome adapter and site policy | makes sure Chrome runs |  | backend/applier/prepare.py:1004 | OK |
+| Prepare queue | Chrome adapter and site policy | makes sure Chrome runs |  | backend/applier/prepare.py:918 | OK |
 | Prepare queue | Application engine | starts one attempt |  | backend/applier/prepare.py:1050 | OK |
 | Prepare queue | CV chooser | chooses the CV |  | backend/applier/prepare.py:1032 | OK |
 | Recorder and daily limit | Database | applications and events | sql | backend/applier/recorder.py:132 | OK |
@@ -71,7 +71,7 @@ Relationships: 113, of which 0 tagged `assumed`.
 | Document pipelines | Tectonic | compiles | proc | backend/latex/compiler.py:45 | OK |
 | Writing clients | Writing models | generates text or JSON | llm | backend/llm/factory.py:27 | OK |
 | Accounts and codes | Gmail and Google sign-in | reads the emailed code | cdp | backend/applier/harness/mailbox.py:572 | OK |
-| Form model chain | Form models | one JSON answer per step | llm | backend/applier/harness/form_model.py:1088 | OK |
+| Form model chain | Form models | one JSON answer per step | llm | backend/applier/harness/form_model.py:1092 | OK |
 | Click policy | Step guard | does another step follow? |  | backend/applier/harness/agent.py:2781 | OK |
 | Executor | JobPilot Chrome | moves the mouse, types | cdp | backend/applier/harness/execute.py:466 | OK |
 | Form loop | Answers and persona | answers usual wordings by code |  | backend/applier/harness/agent.py:529 | OK |
@@ -79,7 +79,7 @@ Relationships: 113, of which 0 tagged `assumed`.
 | Form loop | Accounts and codes | handles account pages first |  | backend/applier/harness/agent.py:3399 | OK |
 | Form loop | Form model chain | 3. asks for the next step |  | backend/applier/harness/agent.py:1491 | OK |
 | Form loop | Click policy | 4. judges the click |  | backend/applier/harness/agent.py:3516 | OK |
-| Form loop | Consent and page judge | 2. ticks notices, reads conditions |  | backend/applier/harness/agent.py:839<br>backend/applier/harness/agent.py:686 | OK<br>OK |
+| Form loop | Consent and page judge | 2. ticks notices, reads conditions |  | backend/applier/harness/agent.py:839<br>backend/applier/harness/agent.py:694 | OK<br>OK |
 | Form loop | Entry guard | guards a press of Apply |  | backend/applier/harness/agent.py:2728 | OK |
 | Form loop | Executor | clicks the allowed button |  | backend/applier/harness/agent.py:3643 | OK |
 | Form loop | Owner hand-off | waits for the owner |  | backend/applier/harness/agent.py:2094 | OK |

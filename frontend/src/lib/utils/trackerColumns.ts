@@ -1,3 +1,5 @@
+import type { Application } from '$lib/types/api';
+
 /**
  * Tracker column for an application status (W06).
  *
@@ -13,6 +15,16 @@ export function columnFor(status: string): string {
 	if (DIRECT.has(s)) return s;
 	if (s === 'failed' || s === 'cancelled') return 'not_submitted';
 	return 'to_submit';
+}
+
+/**
+ * The state the tracker shows. "Heard back" is no status of the server: it is an event on an
+ * applied row, and a later `applied` event takes it back.
+ */
+export function stateOf(app: Pick<Application, 'status' | 'events'>): string {
+	if (app.status !== 'applied') return app.status;
+	const last = app.events?.findLast((e) => ['heard_back', 'applied'].includes(e.event_type));
+	return last?.event_type === 'heard_back' ? 'heard_back' : 'applied';
 }
 
 /**

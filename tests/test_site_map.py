@@ -127,7 +127,7 @@ def test_the_model_does_not_get_what_stands_around_the_list_of_a_signed_in_page(
 
 @pytest.mark.parametrize("part, value", [
     ("card", "x" * 301), ("card", "//["),
-    ("title", "//h2"), ("title", ".//*[document('x')]"), ("title", ".//div[ancestor::*/span]"),
+    ("title", "//h2"), ("title", ".//*[document('x')]"), ("title", ".//div[ancestor::*//span]"),
     ("company", ".//span[id('x')]"),
     ("link", "//a/@href"), ("link", "https://elsewhere.example/"),
     ("id", r"job-(\d+)-(\d+)"), ("id", r"job-\d+"), ("id", r"(job-\d+)+"), ("id", "job-("),

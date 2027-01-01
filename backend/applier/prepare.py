@@ -55,6 +55,7 @@ from backend.models import (
     OpenQuestion,
     PrepareRequest,
 )
+from backend.scraping import chrome_reader
 from backend.security.sanitizer import sanitize_url
 from backend.utils.time import naive_utc_now
 
@@ -229,7 +230,16 @@ async def next_start(
         if (await autopilot.load(db)).works:
             gap = autopilot.site_gap(last.PrepareRequest.id)
         start = last.ended + timedelta(seconds=gap)
-    rows = (await db.execute(begun.where(PrepareRequest.host == host).limit(20))).all()
+    # A form can have begun elsewhere and met its CAPTCHA on this site.
+    here = and_(ApplicationEvent.event_type == SITE_BLOCKED,
+                ApplicationEvent.details == blocked_text(host))
+    met_here = select(ApplicationEvent.application_id).where(here)
+    # Until 2027-01-01 an event named no host: it is of the host that its form began on.
+    here = or_(here, and_(
+        ApplicationEvent.event_type == SITE_BLOCKED, PrepareRequest.host == host,
+        ApplicationEvent.details == "The site asked for a CAPTCHA or refused the page."))
+    rows = (await db.execute(begun.where(or_(
+        PrepareRequest.host == host, PrepareRequest.application_id.in_(met_here))).limit(20))).all()
     if not rows:
         return start, blocked
     # Drawn from the row's number: every look, also after a restart, gives the same gap.
@@ -239,8 +249,10 @@ async def next_start(
         application_id: at
         for application_id, at in await db.execute(
             select(ApplicationEvent.application_id, func.max(ApplicationEvent.event_date))
+            .join(PrepareRequest,
+                  PrepareRequest.application_id == ApplicationEvent.application_id)
             .where(
-                ApplicationEvent.event_type == SITE_BLOCKED,
+                here,
                 ApplicationEvent.application_id.in_(
                     [row.PrepareRequest.application_id for row in rows]
                 ),
@@ -262,15 +274,23 @@ async def next_start(
     return start, blocked
 
 
-async def note_blocked(request_id: int) -> None:
-    """The site asked for a CAPTCHA or refused the page: pause this host."""
+def blocked_text(host: str) -> str:
+    """The details of a SITE_BLOCKED event; :func:`next_start` finds the host's events by it."""
+    return f"{host} asked for a CAPTCHA or refused the page."
+
+
+async def note_blocked(request_id: int, url: str) -> None:
+    """The page at *url* asked for a CAPTCHA or was refused: pause its host, and the host that
+    the form began on. A job board that only led to the page did nothing, and is not paused."""
     async with database.AsyncSessionLocal() as db:
         row = await db.get(PrepareRequest, request_id)
         if row is not None and row.application_id is not None:
-            db.add(ApplicationEvent(
-                application_id=row.application_id, event_type=SITE_BLOCKED,
-                details="The site asked for a CAPTCHA or refused the page.",
-            ))
+            board = site_of(row.apply_url)
+            led_away = board in choices.SITES and site_of(url) != board
+            for host in {host_of(url)} if led_away else {host_of(url), row.host}:
+                db.add(ApplicationEvent(
+                    application_id=row.application_id, event_type=SITE_BLOCKED,
+                    details=blocked_text(host)))
             await db.commit()
 
 
@@ -436,6 +456,13 @@ async def plan_next(db: AsyncSession, now: datetime) -> tuple[PrepareRequest | N
     if paused and not (queued := [row for row in queued if site_of(row.apply_url) not in paused]):
         return None, Pause(
             "signed_out", "Sign in again in the JobPilot Chrome: ./jobpilot setup. The jobs wait.")
+    stopped = await chrome_reader.objections()
+    held = stopped.keys() & {site_of(row.apply_url) for row in queued}
+    if held and not (queued := [row for row in queued if site_of(row.apply_url) not in stopped]):
+        site = min(held, key=lambda name: stopped[name].until)
+        return None, Pause(
+            SITE_BLOCKED, sessions.objected(site, stopped[site].note) + ". Its jobs wait.",
+            stopped[site].until)
     starts = {}
     for row in queued:
         if row.host not in starts:
@@ -760,6 +787,8 @@ async def check_start(match_id: int, apply_url: str, *, fills: bool = True) -> N
             raise Refused(blocked_message(earlier))
         if fills and apply_url and not may_automate(apply_url):
             raise Refused(owner_message(apply_url))
+        if fills and (stop := (await chrome_reader.objections()).get(site := site_of(apply_url))):
+            raise Refused(sessions.objected(site, stop.note) + ".")
         if fills and await waiting_tabs(db) >= (most := await tabs_max(db)):
             raise Refused(_tabs_message(most))
 
@@ -929,8 +958,9 @@ async def _tick(app) -> None:
 
 async def _room(db: AsyncSession) -> int:
     """How many more jobs autopilot may queue today, by the daily limit and the attempts cap."""
-    # What waits for the owner's sign-in does not start, so it takes no room.
-    paused = choices.paused_sites()
+    # What waits for the owner's sign-in, or for a site that objected, does not start, so it
+    # takes no room.
+    paused = choices.paused_sites() | set(await chrome_reader.objections())
     queued = sum(site_of(url) not in paused for url in await db.scalars(
         select(PrepareRequest.apply_url).where(PrepareRequest.status == "queued")))
     return min(
@@ -1025,8 +1055,9 @@ async def _fill(db: AsyncSession, app, engine, request_id: int, match_id: int, a
             reason = result.message
             if result.status == RESULT_CANCELLED:
                 end = "queued"  # Not its turn after all, and nothing was opened.
-            elif result.status == RESULT_FAILED and _signed_out(apply_url, reason):
-                await _wait_for_sign_in(db, request_id)
+            elif result.status == RESULT_FAILED and (
+                    _signed_out(apply_url, reason) or await _objected(apply_url, reason)):
+                await _back_to_queue(db, request_id)
     except _NotNow:
         pass
     except ArtifactError as exc:
@@ -1052,8 +1083,16 @@ def _signed_out(apply_url: str, message: str) -> bool:
     return site in choices.paused_sites() and message.endswith(sessions.gone(site) + ".")
 
 
-async def _wait_for_sign_in(db: AsyncSession, request_id: int) -> None:
-    """The job that found the session gone keeps its place, like the others of that site."""
+async def _objected(apply_url: str, message: str) -> bool:
+    """Whether the form stopped because the site objected, and the stop is in force: without
+    it the job would open the site again at once."""
+    site = site_of(apply_url)
+    stop = (await chrome_reader.objections()).get(site)
+    return stop is not None and message.endswith(sessions.objected(site, stop.note) + ".")
+
+
+async def _back_to_queue(db: AsyncSession, request_id: int) -> None:
+    """The job that found its site paused keeps its place, like the others of that site."""
     await db.rollback()
     await db.execute(
         update(PrepareRequest)

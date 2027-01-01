@@ -1153,7 +1153,7 @@ async def test_tab_and_refusal_are_saved_while_the_form_is_filled(monkeypatch, t
     await apply(tab, request_id=request.id)
     async with AsyncSessionLocal() as db:
         events = list(await db.scalars(select(ApplicationEvent)))
-        assert [event.event_type for event in events] == ['site_blocked']
+        assert [event.event_type for event in events] == ['site_blocked'] * 2
         assert events[0].application_id == application.id
 
 

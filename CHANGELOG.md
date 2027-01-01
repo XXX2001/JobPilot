@@ -11,7 +11,9 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 - **Settings, Custom sites** shows for each site whether it is known, since when, what the last visit found and what
   went wrong, with a button to learn it again. When the jobs are on another host, you are asked once.
 - **A feed of the search is used where the site names one** and it begins with the newest job.
-- **Known sites are searched with the job boards**, in the same daily round, and their postings are read.
+- **Known sites are searched with the job boards**, in the same daily round, after the jobs already found are done, and
+  their postings are read. Adding a site starts its one visit and nothing else, also at level Off.
+- **A site that can only be searched for one place** says so under its name.
 - A site that JobPilot could not learn is still searched by the browser agent when you press **Scan for Jobs**.
 - **The search words of the first visit are typed into the search box of the site**, one search, signed out. Later
   visits open the address that this search led to.
@@ -32,6 +34,14 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
   host for as long as it asks. They also wait until the jobs already found are done.
 - **Custom sites are visited one after the other**, and a site that refuses gets no second attempt.
 
+## What was sent — 2027-01-01
+
+- **The Tracker opens on "Sent":** every application that reached an employer, newest first, with the time, the posting,
+  how the sending is known and the latest reply. A second group, "Maybe sent", holds what JobPilot cannot tell, with
+  **Sent** and **Not sent**. Counts for today, the last seven days, in all, and replies. The board is the next tab.
+- **"Heard back" and "Add note" on the board work again:** the server refused both.
+- **The CSV export** also holds how each sending is known (`confirmation_source`, `confirmation_evidence`).
+
 ## Apply first, then search — 2027-01-01
 
 - **No search starts before the jobs already found are done:** read, judged and applied to. The search still starts once
@@ -39,6 +49,16 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
   refuse. Your own click on the search button searches at once.
 - **JobPilot also applies to the jobs in "Maybe"**, after those in "Apply first". Only a job that the model rejected is
   left out.
+
+## One stop for your LinkedIn account — 2027-01-01
+
+- **Forms and the page reader share one stop.** When LinkedIn refuses a page, asks for a check or asks to sign in,
+  JobPilot opens nothing there for 24 hours, whichever of the two met it. The jobs keep their place in the queue, and
+  the page says why they wait.
+- **A LinkedIn form that meets such a page ends before anything is filled.**
+- **A new page layout stops only the reader**, not the applications.
+- **Fixed:** a CAPTCHA on an employer's site paused the LinkedIn jobs when LinkedIn had led there. It pauses the
+  employer's site.
 
 ## A simpler backend — 2027-01-01
 

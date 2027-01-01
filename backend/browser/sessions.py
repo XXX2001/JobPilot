@@ -47,6 +47,12 @@ def gone(site: str) -> str:
             "Run ./jobpilot setup and sign in there, then JobPilot goes on")
 
 
+def objected(site: str, note: str) -> str:
+    """*note*: what the site showed, from ``backend/scraping/chrome_reader.py``."""
+    return (f"{NAMES[site]} objected to a page that JobPilot opened in your session ({note}). "
+            "JobPilot opens nothing there for a day")
+
+
 async def note_state(site: str, state: State) -> None:
     """Tell the owner once when a session is gone; the site goes on when it is back."""
     paused = choices.paused_sites()

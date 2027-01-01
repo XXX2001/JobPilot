@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from tests.test_harness_facts import (  # noqa: F401
@@ -28,6 +30,17 @@ class Posting(ScriptedModel):
         return answer if len(self.pages) > 1 else {**answer, "page_kind": "job_description"}
 
 
+class Patient(Posting):
+    """A slow browser can still show the posting after the press. A real model waits then."""
+
+    async def complete_json(self, text, *args, **kwargs):
+        shown = json.loads(text.split("<page_data>", 1)[1].split("</page_data>", 1)[0])
+        if self.pages and not any(e["label"] == "Known" for e in shown["elements"]):
+            return dict(operation="WAIT", target="none", value_source="none",
+                        page_kind="job_description")
+        return await super().complete_json(text, *args, **kwargs)
+
+
 async def portal(page, control):  # noqa: F811
     """A job page on one site and the employer's form on another. Nothing leaves the machine:
     every request of the page and of the tabs it opens is answered here."""
@@ -43,7 +56,7 @@ async def portal(page, control):  # noqa: F811
 async def test_a_form_that_opens_in_another_tab_is_filled_in_this_one(page, control):  # noqa: F811
     """Seen live 2026-12-29: the press was repeated, two tabs stayed open, the run stopped."""
     await portal(page, control)
-    result = await run(page, models=[Posting(STEPS)])
+    result = await run(page, models=[Patient(STEPS)])
     assert page.url == "https://form.invalid/apply"
     assert len(page.context.pages) == 1
     assert len(result.typed) == 1 and result.stop == "ready", result

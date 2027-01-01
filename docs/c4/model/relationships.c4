@@ -67,7 +67,7 @@ model {
   jobpilot.backend.discovery.shortlist -[http]-> phone "alerts on a new match" { metadata { evidence 'backend/monitor/shortlist.py:256 | await notify_new_match(' } }
 
   // applying
-  jobpilot.backend.apply.autopilot -[sql]-> jobpilot.db "reads the jobs judged apply" { metadata { evidence 'backend/applier/autopilot.py:347 | JobMatch.triage == triage, JobMatch.criteria_hash == digest' } }
+  jobpilot.backend.apply.autopilot -[sql]-> jobpilot.db "reads the jobs judged apply or maybe" { metadata { evidence 'backend/applier/autopilot.py:349 | JobMatch.triage.in_(verdicts or (' } }
   jobpilot.backend.apply.queue -> jobpilot.backend.apply.autopilot "picks jobs" { metadata { evidence 'backend/applier/prepare.py:910 | await autopilot.pick(db, await _room(db))' } }
   jobpilot.backend.apply.queue -> jobpilot.backend.apply.tailor "chooses the CV" { metadata { evidence 'backend/applier/prepare.py:1002 | choice = await tailor.choose_cv(' } }
   jobpilot.backend.apply.queue -> jobpilot.backend.apply.engine "starts one attempt" { metadata { evidence 'backend/applier/prepare.py:1020 | result = await engine.apply(' } }

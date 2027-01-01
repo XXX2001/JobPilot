@@ -68,7 +68,7 @@ class AutopilotOut(BaseModel):
     confirmed_at: datetime | None
     daily_limit: int
     confirmation: dict[str, list[str]]  # what each part does, to show before the owner confirms
-    #: Jobs left for autopilot to pick, and jobs in "Maybe", which it never picks.
+    #: Jobs left for autopilot to pick, and jobs in "Maybe", which it picks after those.
     apply_first: int = 0
     maybe: int = 0
     #: While it is on and outside its active hours: when it starts forms again (UTC).

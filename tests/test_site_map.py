@@ -1,6 +1,7 @@
 """Site maps: invented pages only, no real site's markup."""
 
 import json
+import time
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
@@ -65,10 +66,10 @@ def model(*answers):
 
 async def test_a_page_is_learnt_once_and_then_read_without_a_model():
     ask = model(said())
-    assert sm.read_cards(_page(), URL, "example") == ([], "")
+    assert (await sm.read_cards(_page(), URL, "example")) == ([], "")
     jobs = await sm.learn_cards(_page(), URL, "example", ask=ask)
     assert len(ask.asked) == 1 and "<page>" in ask.asked[0]
-    again, why = sm.read_cards(_page(hidden=True, duplicate=True), URL, "example")
+    again, why = (await sm.read_cards(_page(hidden=True, duplicate=True), URL, "example"))
     assert why == "" and len(jobs) == 4
     assert [job.external_id for job in again] == [
         "example-10010001", "example-10010003", "example-10010004"]
@@ -83,7 +84,7 @@ async def test_the_link_of_a_card_is_its_identity_without_the_visit():
     jobs = await sm.learn_cards(_page(), URL, "example", ask=ask)
     assert jobs[0].url == "https://example.com/en/job/engineer-1?visit=17"
     other = _page().replace("?visit=17", "?visit=99")
-    assert sm.read_cards(other, URL, "example")[0][0].external_id == jobs[0].external_id
+    assert (await sm.read_cards(other, URL, "example"))[0][0].external_id == jobs[0].external_id
 
 
 async def test_links_that_differ_only_in_their_query_are_refused_and_the_model_is_told():
@@ -149,9 +150,28 @@ def test_maps_that_must_be_refused(part, value):
         CardMap.model_validate(data)
 
 
+@pytest.mark.parametrize("card", [
+    "//*[count(//*[count(//*) > 1]) > 1]", "//*[.//*[.//a]]", "//*[a | //b]", "//*[a and //b]",
+    "//*[.//*//*]", "//*//*//*//*//*//*", "//*[following::a]", "//*[ul[li[count(.//a) > 1]]]",
+])
+def test_a_map_that_could_read_for_minutes_is_refused(card):
+    with pytest.raises(ValidationError):
+        PostingMap(text=card)
+    PostingMap(text="(//main//div[contains(concat(' ', @class, ' '), ' a ')][.//h3])[1]/p[a or b]")
+
+
+async def test_a_page_that_takes_too_long_holds_up_nothing(monkeypatch):
+    await sm.learn_cards(_page(), URL, "example", ask=model(said("article")))
+    monkeypatch.setattr(sm, "READ_TIME_S", 0.1)
+    monkeypatch.setattr(sm, "_read", lambda *_: time.sleep(1))
+    began = time.monotonic()
+    jobs, why = await sm.read_cards(_page(), URL, "example")
+    assert jobs == [] and "too long" in why and time.monotonic() - began < 0.9
+
+
 async def test_changed_page_is_learnt_anew_and_the_old_map_stays_beside_it(tmp_path):
     await sm.learn_cards(_page(), URL, "example", ask=model(said("article")))
-    why = sm.read_cards(_page(tag="section"), URL, "example")[1]
+    why = (await sm.read_cards(_page(tag="section"), URL, "example"))[1]
     assert why == "No job card was read."
     ask = model(said("section"))
     assert len(await sm.learn_cards(_page(tag="section"), URL, "example", why, ask)) == 4
@@ -159,8 +179,8 @@ async def test_changed_page_is_learnt_anew_and_the_old_map_stays_beside_it(tmp_p
     stored = json.loads((tmp_path / "site_maps.json").read_text())["example.com"]
     assert (stored["map"]["card"], stored["previous"]["card"]) == ("//section", "//article")
     # A site can show the two layouts in turn.
-    assert all(sm.read_cards(_page(tag=tag), URL, "example")[1] == ""
-               for tag in ("article", "section"))
+    for tag in ("article", "section"):
+        assert (await sm.read_cards(_page(tag=tag), URL, "example"))[1] == ""
 
 
 async def test_an_answer_that_does_not_read_the_page_saves_nothing_and_pauses(tmp_path):
@@ -173,14 +193,19 @@ async def test_an_answer_that_does_not_read_the_page_saves_nothing_and_pauses(tm
 
 
 @pytest.mark.parametrize("kind, page, answer", [
-    ("wall", _page(), sm.Wall()),
+    ("wall", "<p>Tu cuenta tiene una restricción temporal</p>", sm.Wall()),
+    ("wall", f"<p>Please verify you are not a robot</p><p>{'Our terms. ' * 99}</p>", sm.Wall()),
+    # One wrong word of the model does not stop a site for a day.
+    ("wall", _page(), sm.Nothing("The page shows no sign of a notice or a check.")),
+    ("wall", f"<p>{'About our robots. ' * 99}</p>",
+     sm.Nothing("The page shows no sign of a notice or a check.")),
     ("empty", "<p>Keine Treffer</p>", []),
     # The word alone is no proof on a page that repeats something.
     ("empty", _page(), sm.Nothing("The page lists something.")),
     ("nothing", "<p>About us</p>", sm.Nothing("It is no page of that kind.")),
 ])
 async def test_what_the_page_says_besides_a_list_is_never_saved(kind, page, answer, tmp_path):
-    ask = model(said(kind=kind))
+    ask = model(said(kind=kind), said(kind=kind))
     assert await sm.learn_cards(page, URL, "example", ask=ask) == answer
     assert not (tmp_path / "site_maps.json").exists()
 
@@ -231,10 +256,10 @@ BODY = {"kind": "posting", "text": "//div[@data-part='description']"}
 
 
 async def test_a_posting_is_learnt_once_and_then_read_without_a_model():
-    assert sm.read_posting(posting(), JOB, "example") == ""
+    assert (await sm.read_posting(posting(), JOB, "example")) == ""
     text = await sm.learn_posting(posting(), JOB, "Robot  Technician", model(BODY))
     assert text == JOB_TEXT.strip()
-    assert sm.read_posting(posting("Another text"), JOB, "example") == "Another text"
+    assert (await sm.read_posting(posting("Another text"), JOB, "example")) == "Another text"
 
 
 @pytest.mark.parametrize("page, answers, why", [
@@ -248,18 +273,18 @@ async def test_a_posting_map_that_proves_nothing_is_not_saved(page, answers, why
     assert not (tmp_path / "site_maps.json").exists()
 
 
-def test_the_block_that_a_site_writes_for_search_engines_comes_first():
+async def test_the_block_that_a_site_writes_for_search_engines_comes_first():
     block = {"@context": "https://schema.org", "@type": "JobPosting", "title": "Robot technician",
              "description": f"<p>You repair <b>robots</b>.</p>\n<p>{JOB_TEXT}</p>"}
     head = '<script type="application/ld+json">{}</script>'
     one = head.format(json.dumps({"@graph": [{"@type": "WebSite"}, block]}))
-    assert sm.read_posting(posting(head=one), JOB, "example").startswith("You repair **robots**.")
+    assert (await sm.read_posting(posting(head=one), JOB, "example")).startswith("You repair **robots**.")
     # A raw line break in the text, a broken block and a teaser are all seen on real sites.
-    assert sm.read_posting(posting(head=one.replace("\\n", "\n")), JOB, "example")
+    assert (await sm.read_posting(posting(head=one.replace("\\n", "\n")), JOB, "example"))
     for bad in ({"@graph": 5}, block | {"description": "A teaser"}):
-        assert sm.read_posting(posting(head=head.format(json.dumps(bad))), JOB, "example") == ""
+        assert (await sm.read_posting(posting(head=head.format(json.dumps(bad))), JOB, "example")) == ""
     # Two of them: one is another job.
-    assert sm.read_posting(posting(head=one + one), JOB, "example") == ""
+    assert (await sm.read_posting(posting(head=one + one), JOB, "example")) == ""
 
 
 def test_a_damaged_file_or_an_old_map_counts_as_no_map(tmp_path):

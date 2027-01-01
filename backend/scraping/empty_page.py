@@ -1,5 +1,5 @@
 # pyright: basic
-"""Does a results page itself say that there is no result?"""
+"""What a page itself says to its reader: that there is no result, above all."""
 
 from __future__ import annotations
 
@@ -32,15 +32,20 @@ _EMPTY_PAGE_RE = re.compile(
 )
 
 
-def says_empty(html: str) -> bool:
-    """Whether the page itself says there is no result, in French, English or Greek."""
+def shown_words(html: str) -> str:
+    """What a reader of the page sees, in lower case and with single spaces."""
     if not html.strip():
-        return False
+        return ""
     try:
         tree = lxml_html.fromstring(html.encode(), parser=lxml_html.HTMLParser(encoding="utf-8"))
     except (etree.ParserError, ValueError):
-        return False
+        return ""
     if tree.xpath(f"self::*[{_UNSEEN}]"):
-        return False
+        return ""
     words = " ".join(str(t) for t in tree.xpath(f"//text()[not(ancestor::*[{_UNSEEN}])]"))
-    return bool(_EMPTY_PAGE_RE.search(" ".join(words.casefold().replace("’", "'").split())))
+    return " ".join(words.casefold().replace("’", "'").split())
+
+
+def says_empty(html: str) -> bool:
+    """Whether the page itself says there is no result, in French, English or Greek."""
+    return bool(_EMPTY_PAGE_RE.search(shown_words(html)))

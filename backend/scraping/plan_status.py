@@ -103,7 +103,7 @@ def _chrome_text(plan: PacedSearch, board: _Board, hold: Hold | None) -> list[st
         return [f"{board.name} {hold.why} in the JobPilot Chrome: nothing is opened there before "
                 f"{_local(hold.until)}"]
     searches = _count(len(board.in_chrome), "search", "es")
-    if hold is not None and hold.kind in ("away", "form"):
+    if hold is not None and hold.kind == "away":
         waiting = [searches] * bool(board.in_chrome) + ["postings"] * bool(board.to_read)
         return [f"{board.name} {' and '.join(waiting)} wait for the JobPilot Chrome: {hold.why}"
                 ] * bool(waiting)

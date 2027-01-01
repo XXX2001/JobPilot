@@ -13,13 +13,52 @@ from typing import Annotated, Literal
 from lxml import etree  # pyright: ignore[reportAttributeAccessIssue] - lxml has no stubs
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
+_TOKEN = re.compile(
+    r"\s*(?:(?P<text>'[^']*'|\"[^\"]*\"|\d+(?:\.\d+)?)|(?P<call>[a-z-]+)\s*\((?!\s*::)"
+    r"|(?P<axis>[a-z-]+)\s*::|(?P<name>[A-Za-z_][\w.-]*)|(?P<sign>//|/|\.\.|!=|<=|>=|[][()@.,|*=<>+-]))")
+_CALLS = frozenset({
+    "concat", "contains", "count", "last", "node", "normalize-space", "not", "position",
+    "starts-with", "string", "string-length", "substring-after", "substring-before", "text",
+    "translate"})
+_AXES = frozenset({
+    "ancestor", "ancestor-or-self", "child", "following-sibling", "parent", "preceding-sibling",
+    "self"})
+MAX_LOOKS = 5  # searches of a whole subtree ("//") or along the siblings, outside the conditions
 
-def _xpath(value: str) -> str:
+
+def _check_steps(value: str, *, inside: bool) -> None:
+    """Refuse an XPath that can take long. What is in square brackets is tried for every element:
+    there, one look into the element itself, and in brackets inside brackets, no look at all.
+    *inside*: no path from the root of the page either, because it runs for every card."""
+    looks = [0]  # by depth of the brackets
+    at, operand = 0, False  # operand: a value or a step ended just before
+    while at < len(value.rstrip()):
+        token = _TOKEN.match(value, at)
+        if token is None:
+            raise ValueError("XPath uses a sign that is not allowed")
+        at, kind, text = token.end(), token.lastgroup, (token[token.lastgroup or 0] or "").strip()
+        depth = len(looks) - 1
+        if kind == "call" and text not in _CALLS or kind == "axis" and text not in _AXES:
+            raise ValueError(f"XPath uses {text!r}, which is not allowed")
+        if text in ("/", "//") and kind == "sign" and not operand and (depth or inside):
+            raise ValueError("XPath starts again at the root of the page")
+        if kind == "sign" and text == "//" or kind == "axis" and text not in ("child", "self"):
+            looks[-1] += 1
+            if looks[-1] > (MAX_LOOKS, 1, 0)[min(depth, 2)]:
+                raise ValueError("XPath looks through the page too often")
+        if text == "[" and kind == "sign":
+            looks.append(0)
+        elif text == "]" and kind == "sign" and depth:
+            looks.pop()
+        # After a value or a step, a name or "*" is an operator: "and", "div".
+        operand = (not operand if kind == "name" or text == "*" else
+                   kind == "text" or text in ("]", ")", ".", ".."))
+
+
+def _xpath(value: str, *, inside: bool = False) -> str:
     if len(value) > 300:
         raise ValueError("XPath is longer than 300 characters")
-    lowered = value.lower()
-    if "document(" in lowered or "ancestor::*/" in lowered or "id(" in lowered:
-        raise ValueError("XPath uses a forbidden construct")
+    _check_steps(value, inside=inside)
     try:
         etree.XPath(value)
     except (etree.XPathError, ValueError) as exc:
@@ -30,7 +69,7 @@ def _xpath(value: str) -> str:
 def _inside(value: str) -> str:
     if not value.startswith("."):
         raise ValueError("XPath must start with '.'")
-    return _xpath(value)
+    return _xpath(value, inside=True)
 
 
 #: The only form of an id pattern: fixed text, one group of one kind of character, fixed text.

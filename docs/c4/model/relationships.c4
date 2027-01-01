@@ -38,7 +38,7 @@ model {
   jobpilot.backend.discovery.pageReader -[http]-> boards "signed-out GET" { metadata { evidence 'backend/scraping/scrapling_fetcher.py:96 | Fetcher.get(url, stealthy_headers=False, retries=1)' } }
   jobpilot.backend.discovery.pageReader -[llm]-> jobpilot.backend.documents.writer "extracts jobs when no parser exists" { metadata { evidence 'backend/scraping/scrapling_fetcher.py:121 | await self._llm.generate_text(prompt)' } }
   jobpilot.backend.discovery.budget -[sql]-> jobpilot.db "keeps blocks across restarts" { metadata { evidence 'backend/scraping/budget.py:249 | select(HostBudget).where(' } }
-  jobpilot.backend.discovery.chromeReader -> jobpilot.backend.discovery.budget "asks, with a separate signed-in key" { metadata { evidence 'backend/scraping/chrome_reader.py:474 | budget.reserve(address, kind, signed_in=True)' } }
+  jobpilot.backend.discovery.chromeReader -> jobpilot.backend.discovery.budget "asks, with a separate signed-in key" { metadata { evidence 'backend/scraping/chrome_reader.py:477 | budget.reserve(address, kind, signed_in=True)' } }
   jobpilot.backend.discovery.chromeReader -[cdp]-> jobpilot.chrome "opens a posting or a results page" { metadata { evidence 'backend/scraping/chrome_reader.py:245 | await page.goto(url' } }
   jobpilot.backend.discovery.monitor -> jobpilot.backend.discovery.adapters "polls the sources that are due" { metadata { evidence 'backend/monitor/poller.py:171 | result = await poll(client, cfg, source.etag, source.last_scraped_at)' } }
   jobpilot.backend.discovery.monitor -> jobpilot.backend.discovery.store "stores new jobs" { metadata { evidence 'backend/monitor/poller.py:176 | found = await ingest(' } }
@@ -131,8 +131,8 @@ model {
   jobpilot.backend.discovery.titleGate -> jobpilot.files "saves the brief" { metadata { evidence 'backend/monitor/title_gate.py:110 | fresh.replace(path)' } }
   jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.chromeReader "opens one results page (off by default)" { metadata { evidence 'backend/scraping/plan.py:423 | await self.chrome.search(' } }
   jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.siteMap "reads the cards of a signed-in results page (off by default)" { metadata { evidence ['backend/scraping/plan.py:440 | site_map.read_cards(', 'backend/scraping/plan.py:449 | await site_map.learn_cards('] } }
-  jobpilot.backend.discovery.siteMap -[llm]-> formModels "writes a map when needed" { metadata { evidence 'backend/scraping/site_map.py:85 | await model.complete_json(' } }
-  jobpilot.backend.discovery.siteMap -> jobpilot.files "keeps the map" { metadata { evidence 'backend/scraping/site_map.py:600 | fresh.replace(path)' } }
+  jobpilot.backend.discovery.siteMap -[llm]-> formModels "writes a map when needed" { metadata { evidence 'backend/scraping/site_map.py:87 | await model.complete_json(' } }
+  jobpilot.backend.discovery.siteMap -> jobpilot.files "keeps the map" { metadata { evidence 'backend/scraping/site_map.py:620 | fresh.replace(path)' } }
   jobpilot.backend.harness.loop -> jobpilot.backend.apply.captcha "one try, last step before the send" { metadata { evidence 'backend/applier/harness/agent.py:2078 | await try_solver(self.page, self.setup.job_id)' } }
   jobpilot.backend.harness.loop -> jobpilot.backend.harness.sendWatch "watches from the try to the click" { metadata { evidence ['backend/applier/harness/agent.py:2075 | self.result.send_watch = await SendWatch.start(self.page)', 'backend/applier/harness/agent.py:2091 | watch = await SendWatch.start(self.page) if ('] } }
   jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.sendWatch "sent meanwhile?" { metadata { evidence 'backend/applier/harness/runner.py:996 | await _sent_meanwhile(self.result)' } }

@@ -141,7 +141,7 @@ Ended = NotOpened | Silent | Unread | Stopped
 class Hold:
     """Why no page of a site is opened in the Chrome now."""
 
-    kind: Literal["stopped", "away", "form", "pace"]
+    kind: Literal["stopped", "away", "pace"]
     why: str  # for the owner, in words
     until: datetime | None = None
 
@@ -394,7 +394,7 @@ class ChromePostings:
         if site.hold is not None and site.hold_ends > budget._monotonic():
             return site.hold
         if await self._form_has_it():
-            return Hold("form", "a form has the JobPilot Chrome")
+            return Hold("away", "a form has the JobPilot Chrome")
         if wait is not None:
             daily = f"the day's {settings.CHROME_READ_DAILY} are used"
             return Hold("pace", daily if wait.kind == "daily" else "", wait.until)
@@ -422,8 +422,8 @@ class ChromePostings:
             return NotOpened()
         path = next((m.text for m in site_map.posting_maps(address, site)), None)
 
-        def posting(page: str) -> MemberPosting | None:
-            text = site_map.read_posting(page, address, site)
+        async def posting(page: str) -> MemberPosting | None:
+            text = await site_map.read_posting(page, address, site)
             how = boards.linkedin_apply_method(page) if site == "linkedin" else ""
             return MemberPosting(text, how) if text else None
 
@@ -440,13 +440,16 @@ class ChromePostings:
                 return answer
             case str():
                 self._sites[site].unreadable = 0
-                return posting(answer.page) or answer
+                return await posting(answer.page) or answer
 
     async def search(self, url: str, site: str) -> str | Ended:
         """Open one results page under the same rules, pace and daily number as a posting, and
         return its HTML."""
+        async def whole(page: str) -> str:
+            return page
+
         return await self._visit(
-            site, url, "search", lambda context, seen: read_results(context, url, seen), str)
+            site, url, "search", lambda context, seen: read_results(context, url, seen), whole)
 
     async def objected(self, url: str, kind: budget.Kind) -> Stopped:
         """The page that was just read turned out to be a notice of the site: stop it."""
@@ -456,7 +459,7 @@ class ChromePostings:
     async def _visit[T](
         self, name: str, address: str, kind: budget.Kind,
         read: Callable[[BrowserContext, list[str]], Coroutine[Any, Any, str | None]],
-        take: Callable[[str], T | None],
+        take: Callable[[str], Coroutine[Any, Any, T | None]],
     ) -> T | Ended:
         """Open a page with ``read`` when the Chrome is there, signed in and free, inside the
         budget, and ``take`` its content. The grant is taken only then, so a Chrome that is
@@ -477,7 +480,7 @@ class ChromePostings:
                 page = await quiet.until_stopped(
                     read(context, seen), stop, poll_s=quiet.BUSY_POLL_S,
                     expected=(Objection, NoAnswer, Gone))
-                content = take(page) if page else None
+                content = await take(page) if page else None
             except _FormStarted:
                 if seen:  # the site objected just before the form started
                     return await self._stop(site, ticket, seen[0])

@@ -37,7 +37,7 @@ Relationships: 116, of which 0 tagged `assumed`.
 | Batch runner | Job store | stores new jobs |  | backend/scheduler/batch_runner.py:231 | OK |
 | Batch runner | Document pipelines | writes CVs in advance |  | backend/scheduler/batch_runner.py:216 | OK |
 | Site request budget | Database | keeps blocks across restarts | sql | backend/scraping/budget.py:249 | OK |
-| Signed-in page reader | Site request budget | asks, with a separate signed-in key |  | backend/scraping/chrome_reader.py:474 | OK |
+| Signed-in page reader | Site request budget | asks, with a separate signed-in key |  | backend/scraping/chrome_reader.py:477 | OK |
 | Signed-in page reader | Site maps | reads a posting |  | backend/scraping/chrome_reader.py:426 | OK |
 | Signed-in page reader | JobPilot Chrome | opens a posting or a results page | cdp | backend/scraping/chrome_reader.py:245 | OK |
 | Discovery monitor | Autopilot policy | does nothing at level Off |  | backend/monitor/poller.py:306 | OK |
@@ -61,8 +61,8 @@ Relationships: 116, of which 0 tagged `assumed`.
 | Shortlist | Title gate | judges bare titles first |  | backend/monitor/shortlist.py:354 | OK |
 | Shortlist | Database | writes the verdict | sql | backend/monitor/shortlist.py:246 | OK |
 | Shortlist | Owner's phone | alerts on a new match | http | backend/monitor/shortlist.py:256 | OK |
-| Site maps | Form models | writes a map when needed | llm | backend/scraping/site_map.py:85 | OK |
-| Site maps | Data folder | keeps the map |  | backend/scraping/site_map.py:600 | OK |
+| Site maps | Form models | writes a map when needed | llm | backend/scraping/site_map.py:87 | OK |
+| Site maps | Data folder | keeps the map |  | backend/scraping/site_map.py:620 | OK |
 | Job store | Matcher | scores each job |  | backend/monitor/store.py:323 | OK |
 | Job store | Database | inserts jobs and matches | sql | backend/monitor/store.py:130<br>backend/monitor/store.py:329 | OK<br>OK |
 | Title gate | Decision model server | rejects clear misfits | llm | backend/monitor/title_gate.py:124 | OK |

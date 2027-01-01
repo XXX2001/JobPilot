@@ -437,7 +437,7 @@ class PacedSearch:
         the map no longer reads the page."""
         url, name, host = search.url, search.source.name, site_map.host_of(search.url)
         mapped = bool(site_map.card_maps(url, name))
-        jobs, why = site_map.read_cards(page, url, name)
+        jobs, why = await site_map.read_cards(page, url, name)
         answer: list[RawJob] | site_map.Wall | site_map.Nothing = jobs
         # "No result" counts only from a page without a list, on a site whose map has worked:
         # a full page can say it about a filter, or stand in a layout that is new.

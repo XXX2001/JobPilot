@@ -8,6 +8,7 @@ checked on the page before it is saved, and nothing that a page says is saved.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -44,6 +45,7 @@ _FILE = "site_maps.json"
 MAX_CARDS = 200
 MIN_POSTING_CHARS = 200  # for a new map: a shorter text is more likely a button or a headline
 #: After a repair that failed, the model is not asked again about this site for this long.
+READ_TIME_S = 10.0  # to follow a map on one page
 REPAIR_PAUSE_S = 6 * 3600
 _pause_until: dict[str, float] = {}
 _ID_VALUE = re.compile(r"[A-Za-z0-9_-]{4,64}")
@@ -296,8 +298,22 @@ def _clean(text: str) -> str:
     return sanitize_for_prompt(text, MAX_LEN_DESCRIPTION, "description").strip()
 
 
-def read_posting(page: str, url: str, source_name: str) -> str:
+async def _in_time[T](read: Callable[[], T], late: T) -> T:
+    """What *read* makes of a page with a map, or *late*. Beside the main loop: neither a large
+    page nor a map that is slow on it holds up the application."""
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(read), READ_TIME_S)
+    except TimeoutError:
+        logger.warning("A page was not read with its map within %s s", READ_TIME_S)
+        return late
+
+
+async def read_posting(page: str, url: str, source_name: str) -> str:
     """The description on the page of one job, read without a model, or ""."""
+    return await _in_time(lambda: _read_posting(page, url, source_name), "")
+
+
+def _read_posting(page: str, url: str, source_name: str) -> str:
     tree = _tree(page)
     if tree is None:
         return ""
@@ -489,7 +505,11 @@ async def _learn[T](
             why = why or "No model answered."
             continue
         if said.kind == "wall":
-            return Wall()
+            # One wrong word would leave the site alone for a day.
+            if not lists_ids(page) and blocks.can_be_notice(page):
+                return Wall()
+            why = "The page shows no sign of a notice or a check."
+            continue
         if said.kind == "empty":
             return Empty()
         if said.kind == "nothing":
@@ -499,7 +519,7 @@ async def _learn[T](
         except ValidationError as exc:
             why = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
             continue
-        why = prove(learnt)
+        why = await _in_time(lambda read=learnt: prove(read), "The map takes too long to follow.")
         if not why:
             return learnt
     return Nothing(why)
@@ -618,8 +638,13 @@ def paused(key: str) -> bool:
     return time.monotonic() < _pause_until.get(key, 0)
 
 
-def read_cards(page: str, url: str, source_name: str) -> tuple[list[RawJob], str]:
+async def read_cards(page: str, url: str, source_name: str) -> tuple[list[RawJob], str]:
     """The jobs read with one of the saved maps, without a model, or what is wrong."""
+    return await _in_time(
+        lambda: _read_cards(page, url, source_name), ([], "The map takes too long to follow."))
+
+
+def _read_cards(page: str, url: str, source_name: str) -> tuple[list[RawJob], str]:
     why = ""
     for cards in card_maps(url, source_name):
         found = _read(page, cards, source_name, url)

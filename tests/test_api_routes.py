@@ -89,3 +89,12 @@ async def test_analytics_count_only_what_was_sent(test_app):
 def test_the_setup_page_is_told_what_is_missing(test_app):
     shown = test_app.get("/api/settings/status").json()
     assert {"llm_key_set", "tectonic_found", "base_cv_uploaded", "setup_complete"} <= shown.keys()
+
+
+def test_a_site_of_the_owner_is_added_once(test_app):
+    url, body = "/api/settings/custom-sites", {"name": "acme.test", "url": "https://acme.fr/"}
+    first = test_app.post(url, json=body)
+    assert first.status_code == 200
+    again = test_app.post(url, json=body)
+    assert again.status_code == 409 and "in the list already" in again.json()["detail"]
+    assert test_app.delete(f"{url}/{first.json()['id']}").status_code == 200

@@ -6,6 +6,7 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ## A first visit to your own sites — 2027-01-01
 
+- **Adding a site takes one address.** Its names come from the address, and a company name can be added.
 - **Add any company site by its address, also a plain home page.** JobPilot visits it once, signed out, finds the list
   of jobs, learns how to search it and how to read it, and keeps that. Every later visit needs no model.
 - **Settings, Custom sites** shows for each site whether it is known, since when, what the last visit found and what

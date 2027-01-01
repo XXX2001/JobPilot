@@ -31,7 +31,6 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
   and again, until the form stopped (57 times on one form). Each field now gets its document once, and once more only
   when the page neither shows nor refuses it. An older file of the same name on the page no longer counts as the new one.
 
-=======
 ## Job sites as data — 2027-01-01
 
 - **A job board is now one entry of data:** how its search is written as an address, and how its pages are read. One

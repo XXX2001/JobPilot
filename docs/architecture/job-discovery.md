@@ -205,7 +205,7 @@ Off by default. For a board in `CHROME_SEARCH_SITES` (LinkedIn only today), the 
 2. The owner allowed JobPilot to use their sign-in on that site (`backend/browser/chrome.py#signed_in_site_enabled`: the choice in `./jobpilot` or in Settings, else `SIGNED_IN_SITES`). The autopilot option `site_profile` is not asked for: it lets a form go out with the owner's profile of the site, and a read sends nothing.
 3. The JobPilot Chrome runs. A read never starts it (`backend/browser/quiet.py#running_chrome`).
 4. The Chrome holds the site's session cookie (`backend/browser/sessions.py#session_state`). A signed-out session is noted for the owner the same way as for a form.
-5. No form is being filled, waits for its turn or was left to the owner in the last 15 minutes (`backend/browser/quiet.py#busy`, `backend/browser/quiet.py#handed_over`).
+5. No form is being filled, waits for its turn or was left to the owner in the last 3 minutes (`backend/browser/quiet.py#busy`, `backend/browser/quiet.py#handed_over`).
 6. The budget of the signed-in reads grants one.
 
 Without 1 or 2, the reader is off for the posting: it is read signed out, except a link without a posting number on an allowed site, which is not read. When 3, 4 or 5 fails, nothing is opened and none of the day's reads is used; the posting waits for the Chrome and is never fetched signed out, because a signed-in site is read only in the signed-in Chrome. A Chrome that is closed or signed out is looked at again after 5 minutes.

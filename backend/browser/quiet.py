@@ -21,8 +21,10 @@ from sqlalchemy import select
 from backend.browser import chrome
 
 # A form left to the owner keeps the Chrome theirs for this long; the tab can stay open for
-# days after it, and a reader's tab opens behind theirs.
-HANDED_OVER_MINUTES = 15
+# days after it, and a reader's tab opens behind theirs. Shorter than the gap between two forms
+# (SAME_HOST_GAP_SECONDS): with 15 minutes no search ran while the forms of a queue stopped for
+# the owner one after the other (live 2027-01-01, 24 searches held back for hours).
+HANDED_OVER_MINUTES = 3
 BUSY_POLL_S = 0.5
 
 T = TypeVar("T")

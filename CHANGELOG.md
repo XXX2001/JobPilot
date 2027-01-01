@@ -25,6 +25,30 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 - **The sign-in box and the job search of a site are no longer taken for the form.** "Stay signed in" is not asked.
 - Picked forms that were left open before are closed, and their jobs get their second try.
 
+## Job sites as data — 2027-01-01
+
+- **A job board is now one entry of data:** how its search is written as an address, and how its pages are read. One
+  algorithm searches and reads them all.
+- **Indeed and Welcome to the Jungle can be searched in the JobPilot Chrome** like LinkedIn (`CHROME_SEARCH_SITES`).
+  Nothing is switched on by this change, and neither has been tried live.
+- **A page that JobPilot cannot read is shown to the model once**, which writes a new map or says that it is a notice.
+  A notice stops the site at once. The model no longer gets the parts of a signed-in page with your name and messages.
+- **Fixed:** a site that searched another country than yours no longer fills the queue with jobs marked as yours.
+- **Fixed:** "Paris (On-site)" and "Paris" are one place, so one job found twice is one job. Stored jobs are updated.
+- **Fixed:** a posting waits up to 30 minutes until its title was judged, which saves pages on jobs that are rejected.
+- **Fixed:** countries written with three letters ("FRA") are understood.
+- **Public job feeds take turns.** One request every 2 to 5 seconds per host, and a refusal stops every feed of that
+  host for as long as it asks. They also wait until the jobs already found are done.
+- **Custom sites are visited one after the other**, and a site that refuses gets no second attempt.
+
+## What was sent — 2027-01-01
+
+- **The Tracker opens on "Sent":** every application that reached an employer, newest first, with the time, the posting,
+  how the sending is known and the latest reply. A second group, "Maybe sent", holds what JobPilot cannot tell, with
+  **Sent** and **Not sent**. Counts for today, the last seven days, in all, and replies. The board is the next tab.
+- **"Heard back" and "Add note" on the board work again:** the server refused both.
+- **The CSV export** also holds how each sending is known (`confirmation_source`, `confirmation_evidence`).
+
 ## Apply first, then search — 2027-01-01
 
 - **No search starts before the jobs already found are done:** read, judged and applied to. The search still starts once

@@ -14,7 +14,6 @@ import asyncio
 import logging
 import re
 from collections.abc import Mapping
-from html import unescape
 from urllib.parse import urlsplit
 
 from lxml import etree  # pyright: ignore[reportAttributeAccessIssue] - lxml has no stubs
@@ -26,7 +25,7 @@ from backend.defaults import MAX_LEN_DESCRIPTION, MAX_SCRAPLING_CONTENT_CHARS
 from backend.llm import usage
 from backend.llm.base import LLMClient
 from backend.models.schemas import RawJob
-from backend.scraping import boards, budget
+from backend.scraping import blocks, boards, budget
 from backend.scraping.json_utils import extract_json_from_text, parse_jobs_from_json
 from backend.scraping.site_prompts import CONTENT_SELECTORS, EXTRACTION_PROMPT, LINK_HINTS
 from backend.security.sanitizer import sanitize_for_prompt
@@ -49,28 +48,12 @@ class SiteBlocked(RuntimeError):
     """The site refused a plain request; the caller must record the refusal."""
 
 
-# The whole title or its first part: "Security Check Officer" is a job, not a challenge.
-CHALLENGE_TITLE = re.compile(
-    r"(?:just a moment|attention required|access denied|security check|unusual traffic"
-    r"|are you a robot|verify (?:that )?you are (?:a )?human|human verification|"
-    r"pardon our interruption|blocked|request blocked|un instant|un moment|"
-    r"v[ée]rification de s[ée]curit[ée]|acc[èe]s (?:refus[ée]|interdit)|"
-    r"[êe]tes[- ]vous un robot|einen moment|zugriff verweigert|sicherheits[üu]berpr[üu]fung)"
-    r"[\s.!?…]*(?:$|[-|:–])",
-    re.IGNORECASE,
-)
-SIGN_IN_PATHS = {
-    "sorry", "authwall", "checkpoint", "login", "signin", "sign-in", "uas", "connexion"}
-
-
 def _is_refusal(status: int, url: str, html: str) -> bool:
     """Recognise refusal pages without treating ordinary body text as a challenge."""
     if status >= 400 and status not in (404, 410):
         return True  # Also when the site only has a fault: another browser would not repair it.
-    if set(urlsplit(url).path.lower().split("/")[1:2]) & SIGN_IN_PATHS:
-        return True
     title = re.search(r"<title\b[^>]*>(.*?)</title\s*>", html, re.IGNORECASE | re.DOTALL)
-    if title and CHALLENGE_TITLE.match(unescape(title.group(1)).strip()):
+    if blocks.of(url, title[1] if title else ""):
         return True
     return "/httpservice/retry/enablejs" in html and not re.search(
         r"\bid\s*=\s*['\"](?:search|rso)['\"]", html, re.IGNORECASE
@@ -126,7 +109,7 @@ class ScraplingFetcher:
         jobs = boards.read_cards(site, html)
         if jobs is not None:
             return jobs
-        if site in boards.PAGE_SIZES:
+        if site in boards.READ_IN_CODE:
             # The reader's class names no longer match the site's page: say so, loudly.
             logger.warning("%s: the search page was not recognised by the code reader; the model "
                            "reads it instead (%d bytes)", site, len(html))

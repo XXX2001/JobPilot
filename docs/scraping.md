@@ -101,7 +101,7 @@ The last outcomes of each source are kept in memory (`backend/scraping/source_he
 
 ## The page fetcher
 
-`backend/scraping/scrapling_fetcher.py` sends one plain, signed-out request for the paced search, inside the [request budget](architecture/job-discovery.md#the-request-budget). The address of a search is built per board in `backend/scraping/search_urls.py`. Google Jobs has no second page there, and the page suffix of Glassdoor is brittle. A page whose structure is known is read in code; of another page, the writing model reads the text. A page that could not be fetched or read is an error, never an empty result.
+`backend/scraping/scrapling_fetcher.py` sends one plain, signed-out request for the paced search, inside the [request budget](architecture/job-discovery.md#the-request-budget). The address of a search is a template per board in `backend/scraping/known_sites.py`. Google Jobs has no second page there, and the page suffix of Glassdoor is brittle. A page whose structure is known is read in code; of another page, the writing model reads the text. A page that could not be fetched or read is an error, never an empty result.
 
 `SCRAPLING_ENABLED=false` switches the board search off: no other part searches a job board.
 

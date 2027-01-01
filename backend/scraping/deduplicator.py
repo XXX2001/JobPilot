@@ -53,6 +53,12 @@ def better_link(current: str | None, new: str | None, new_source: str = "") -> b
     )
 
 
+# In brackets after the city: how the job is worked, or a postcode. "Remote (Spain)" is a place.
+_NOT_THE_CITY = re.compile(
+    r"\((?:\d[\dAB]{1,4}|on-?site|sur site|sur place|pr[ée]sentiel|hybride?|remote|"
+    r"[àa] distance|t[ée]l[ée]travail|vor ort)\)\s*$", re.IGNORECASE)
+
+
 def dedup_key(company: str | None, title: str | None, location: str | None) -> str:
     """The one cross-source identity hash: md5 of normalized ``company|title|city``.
 
@@ -60,12 +66,12 @@ def dedup_key(company: str | None, title: str | None, location: str | None) -> s
     runner, manual search, monitor) agrees on the same ``Job.dedup_hash``. Only
     the first comma-separated token of the location counts: sources spell the
     rest differently (``Paris, France`` / ``Paris, Île-de-France, France`` /
-    ``Paris, A8, FR``).
+    ``Paris, A8, FR``), and a work mode or a postcode in brackets after it is no part of the
+    place (``Paris (On-site)``, ``Paris (75)``).
     """
     # ponytail: city = text before the first comma. Same title in Paris, France
-    # and Paris, Texas at one company merges; "Paris (75)" does not match "Paris".
-    # Normalise through a gazetteer if either shows up.
+    # and Paris, Texas at one company merges. Normalise through a gazetteer if it shows up.
     def _norm(s: str | None) -> str:
         return re.sub(r"\s+", " ", (s or "").lower()).strip()
-    city = (location or "").split(",")[0]
+    city = _NOT_THE_CITY.sub("", (location or "").split(",")[0].strip())
     return hashlib.md5(f"{_norm(company)}|{_norm(title)}|{_norm(city)}".encode()).hexdigest()

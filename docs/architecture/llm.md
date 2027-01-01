@@ -76,7 +76,7 @@ Claude is called with a short system prompt of JobPilot (`backend/llm/providers/
 | Form step | 45 s per request; 120 s for the last model of the chain | `backend/applier/harness/form_model.py#ModelChain.step` |
 | Calls per form | `FORM_MODEL_CALLS`, a few reserved for the end | `backend/applier/harness/form_model.py#ModelChain` |
 | Shortlist judgement | 90 s | `backend/monitor/judge.py#judge` |
-| Title gate and site map | 60 s for the brief, 120 s for a batch of titles or a site map | `backend/monitor/title_gate.py#run`, `backend/scraping/plan.py#_ask_for_map` |
+| Title gate and site map | 60 s for the brief, 120 s for a batch of titles or a site map | `backend/monitor/title_gate.py#run`, `backend/scraping/site_map.py#ask_model` |
 | Connection test in Settings | 45 s | `backend/api/settings.py#test_connection` |
 
 The form chain changes to the next model after a call failure, after two invalid answers, or after two steps without effect. A model that failed is not asked again for that form.

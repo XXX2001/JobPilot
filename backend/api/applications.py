@@ -28,6 +28,8 @@ from backend.applier.daily_limit import DailyLimitGuard
 from backend.applier.recorder import mark_submitted
 from backend.config import DATA_DIR
 from backend.models.application import Application, ApplicationEvent
+from backend.models.assist import PrepareRequest
+from backend.models.gmail import ApplicationCorrespondence, GmailMessage
 from backend.models.job import Job, JobMatch
 from backend.utils.time import utc_now
 
@@ -40,7 +42,11 @@ ApplicationStatus = Literal[
 EventType = Literal[
     "pending", "applied", "cancelled", "failed", "interview", "offer", "rejected", "viewed",
     "follow_up", "follow_up_due",
+    "heard_back", "note",  # no state of their own: the application stays "applied"
 ]
+
+
+_ANSWERS = ("interview_invite", "offer", "rejection", "info_request")
 
 
 class ApplicationEventOut(BaseModel):
@@ -72,6 +78,13 @@ class ApplicationOut(BaseModel):
     company: str | None = None
     location: str | None = None
     url: str | None = None
+    # The form that JobPilot filled for it: its steps are at /api/prepare/{request_id}/trace.
+    request_id: int | None = None
+    steps: int = 0
+    cv_note: str | None = None
+    # The newest linked mail that answers; an automatic "we received it" is not an answer.
+    reply_category: str | None = None
+    reply_at: datetime | None = None
 
 
 class ApplicationListOut(BaseModel):
@@ -119,16 +132,41 @@ async def _outputs(
             .limit(limit)
         )
     ).all()
+    ids = [application.id for application, _ in rows]
     events: defaultdict[int, list[ApplicationEventOut]] = defaultdict(list)
     for event in await db.scalars(
         select(ApplicationEvent)
-        .where(ApplicationEvent.application_id.in_([application.id for application, _ in rows]))
+        .where(ApplicationEvent.application_id.in_(ids))
         .order_by(ApplicationEvent.event_date)
     ):
         events[event.application_id].append(ApplicationEventOut.model_validate(event))
+    forms = {
+        application_id: {"request_id": request_id, "steps": steps, "cv_note": cv_note}
+        for application_id, request_id, steps, cv_note in await db.execute(
+            select(PrepareRequest.application_id, PrepareRequest.id, PrepareRequest.steps,
+                   PrepareRequest.cv_note)
+            .where(PrepareRequest.application_id.in_(ids))
+            .order_by(PrepareRequest.id)
+        )
+    }
+    replies = {
+        application_id: {"reply_category": category, "reply_at": received_at}
+        for application_id, category, received_at in await db.execute(
+            select(ApplicationCorrespondence.application_id, GmailMessage.category,
+                   GmailMessage.received_at)
+            .join(GmailMessage, GmailMessage.id == ApplicationCorrespondence.message_id)
+            .where(ApplicationCorrespondence.application_id.in_(ids),
+                   ApplicationCorrespondence.direction == "inbound",
+                   GmailMessage.category.not_in(("ats_ack", "noise")))
+            # The last one wins: a sorted mail before one that could not be sorted.
+            .order_by(GmailMessage.category.in_(_ANSWERS), GmailMessage.received_at)
+        )
+    }
     return [
         ApplicationOut.model_validate(application).model_copy(
             update={
+                **forms.get(application.id, {}),
+                **replies.get(application.id, {}),
                 "events": events[application.id],
                 "job_title": job.title if job else None,
                 "company": job.company if job else None,

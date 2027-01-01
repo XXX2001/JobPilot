@@ -21,35 +21,6 @@ GOOGLE_DOMAINS: dict[str, str] = {
 }
 
 
-
-
-# Common location names → 2-letter country codes
-LOCATION_TO_COUNTRY: dict[str, str] = {
-    "france": "fr", "paris": "fr", "lyon": "fr", "marseille": "fr",
-    "toulouse": "fr", "bordeaux": "fr", "strasbourg": "fr", "nantes": "fr",
-    "united kingdom": "gb", "uk": "gb", "london": "gb", "manchester": "gb",
-    "germany": "de", "berlin": "de", "munich": "de", "frankfurt": "de",
-    "deutschland": "de", "hamburg": "de",
-    "united states": "us", "usa": "us", "new york": "us",
-    "netherlands": "nl", "amsterdam": "nl",
-    "spain": "es", "madrid": "es", "barcelona": "es",
-    "italy": "it", "milan": "it", "rome": "it",
-    "belgium": "be", "brussels": "be", "bruxelles": "be",
-    "switzerland": "ch", "zurich": "ch", "geneva": "ch", "gen\u00e8ve": "ch",
-    "canada": "ca", "toronto": "ca", "montreal": "ca",
-    "australia": "au", "sydney": "au", "melbourne": "au",
-    "austria": "at", "vienna": "at", "wien": "at",
-    "poland": "pl", "warsaw": "pl",
-    "india": "in", "singapore": "sg", "brazil": "br",
-}
-
-
-def country_of(place: str) -> str:
-    """The 2-letter code of a place or a code that the owner wrote, or "" when it is unknown."""
-    key = place.strip().lower()
-    return LOCATION_TO_COUNTRY.get(key) or (key if key in LOCATION_TO_COUNTRY.values() else "")
-
-
 class SiteConfig(TypedDict):
     """One site of the settings screen. ``account_flow.py`` of the applier reads it too."""
 

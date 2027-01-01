@@ -24,7 +24,7 @@
 | Automation. With no level chosen yet, nothing is picked or sent. The daily search repeats only when `SEARCH_REPEAT_HOURS` is above 0 | Settings, Automation, Level |
 | Form model (who fills forms) | Settings, Automation, Form model |
 | LinkedIn, Indeed, Welcome to the Jungle with your sign-in | Settings, Search, Sites, or `./jobpilot start --sites` |
-| Search results pages in the signed-in Chrome | `CHROME_SEARCH_SITES=linkedin` |
+| Search results pages in the signed-in Chrome | `CHROME_SEARCH_SITES=linkedin` (or `indeed`, `welcome_to_the_jungle`; not tried live) |
 | Monitor of public job feeds | `MONITOR_ENABLED` |
 | Title rejection by the decision model, and the CAPTCHA solver | `CAPTCHA_MODEL_URL` |
 | Reading LinkedIn pages for the monitor's matches | `LINKEDIN_READER_ENABLED` |
@@ -35,7 +35,7 @@
 - Reading LinkedIn's recommended jobs.
 - Scrolling a feed or a results list. One results page is read as it loads.
 - Other boards in the signed-in Chrome. The search and the posting reader there know LinkedIn only.
-- LinkedIn place codes of other places than France and Greece (`backend/scraping/chrome_reader.py#PLACE_CODES`). Those places are searched signed out. Both codes were seen live.
+- LinkedIn place codes of other places than France and Greece (`backend/scraping/known_sites.py#SITES`). Those places are searched signed out. Both codes were seen live.
 - Following a sent application by mail: no mail changes the status of an application. Reading employers' replies is built (see above) and was not checked live.
 - A button or route that lifts the one-day stop of a signed-in site (`backend/scraping/budget.py#resume` exists, nothing calls it).
 

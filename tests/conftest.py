@@ -199,6 +199,25 @@ def _short_wait_for_a_confirmation(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_wait_between_requests_to_a_public_interface(monkeypatch):
+    from backend.scraping import budget
+
+    monkeypatch.setattr(budget, "PUBLIC_GAP_S", (0.0, 0.0))
+
+
+@pytest.fixture(autouse=True)
+def _no_model_writes_a_map(monkeypatch):
+    """A page that no map reads is shown to the owner's model: not in a test."""
+    from backend.scraping import site_map
+
+    async def refuse(_prompt, _schema):
+        raise RuntimeError("Tests ask no model")
+
+    monkeypatch.setattr(site_map, "ask_model", refuse)
+    monkeypatch.setattr(site_map, "_pause_until", {})
+
+
+@pytest.fixture(autouse=True)
 def _no_chrome_for_runs(monkeypatch):
     """An apply run starts the JobPilot Chrome: never on the desktop of whoever runs tests."""
     from backend.browser import chrome

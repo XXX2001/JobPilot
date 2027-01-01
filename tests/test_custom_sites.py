@@ -11,8 +11,9 @@ from backend.config import settings
 from backend.matching.filters import JobFilters
 from backend.matching.prefs import SearchPrefs
 from backend.models.job import JobSource
-from backend.scraping import custom_sites
+from backend.scraping import budget, custom_sites
 from backend.scraping.json_utils import extract_json_from_text, parse_jobs_from_json
+from backend.scraping.scrapling_fetcher import SiteBlocked
 from backend.scraping.source_health import SourceHealthTracker
 
 JOB = {"title": "ML Engineer", "company": "Lab", "url": "https://lab.test/1"}
@@ -58,8 +59,20 @@ async def test_every_site_is_searched_and_a_failure_stops_only_its_own_site(agen
     assert {row.source: row.last_outcome for row in health.snapshot()} == {
         "good": "ok", "empty": "empty", "flaky": "ok", "silent": "error", "down": "error"}
     assert not any(answers.values())  # one retry after an exception, none after no answer
-    assert found[0][1][0].country == "fr"
+    assert found[0][1][0].country == ""  # no card said where the jobs are
     assert "https://good.test/jobs" in prompts[0] and "up to 7" in prompts[0]
+
+
+async def test_a_site_that_objects_gets_no_second_run_and_is_left_alone(agent):
+    answers, prompts = agent
+    answers |= {"closed": [SiteBlocked("the site showed a check page")], "other": ["[]"]}
+    health = SourceHealthTracker()
+    for _ in range(2):
+        await custom_sites.search_all([site("closed")], PREFS, health)
+    assert len(prompts) == 1
+    assert (await budget.waits("https://closed.test/jobs")).kind == "refused"
+    assert "a check page" in health.snapshot()[0].last_error
+    assert await custom_sites.search_site(site("other"), PREFS) == []  # its own budget
 
 
 async def test_a_prompt_of_the_owner_with_unknown_fields_is_sent_as_it_is(agent):

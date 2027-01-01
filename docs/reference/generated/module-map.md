@@ -251,7 +251,6 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/scraping/chrome_reader.py` | 526 | Read a posting or a results page in the signed-in JobPilot Chrome, as the owner opens it. |
 | `backend/scraping/custom_sites.py` | 104 | Search the owner's own sites: one run of the browser agent per site, all at once. |
 | `backend/scraping/deduplicator.py` | 71 | Recognises the same job found twice and keeps the better link. |
-| `backend/scraping/details.py` | 185 | Read public posting evidence without borrowing the owner's site credentials. |
 | `backend/scraping/empty_page.py` | 45 | Does a results page itself say that there is no result? |
 | `backend/scraping/html_text.py` | 25 | Convert visible job-description HTML to Markdown. |
 | `backend/scraping/json_utils.py` | 127 | Jobs and dates out of the answer of a model. |
@@ -268,14 +267,11 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 
 | File | Lines | Summary |
 |---|---|---|
-| `backend/scraping/sources/__init__.py` | 13 | Deterministic source adapters. Importing the package fills ``ADAPTERS``. |
-| `backend/scraping/sources/ashby.py` | 76 | Ashby posting API: one conditional GET returns the whole job board. |
-| `backend/scraping/sources/base.py` | 86 | Source contract: every adapter is one deterministic ``poll()`` — no LLM, no browser. |
-| `backend/scraping/sources/greenhouse.py` | 79 | Greenhouse job board API: one conditional GET returns the whole board. |
-| `backend/scraping/sources/indeed.py` | 200 | Indeed mobile GraphQL API: one POST returns the jobs published in a time window. |
-| `backend/scraping/sources/lever.py` | 116 | Lever public postings API: one conditional GET returns the whole board. |
-| `backend/scraping/sources/linkedin_guest.py` | 158 | LinkedIn guest job search: a logged-out GET returns an HTML fragment of ten job cards. |
-| `backend/scraping/sources/smartrecruiters.py` | 83 | SmartRecruiters postings API: page 1 of the list, newest first, no descriptions. |
+| `backend/scraping/sources/__init__.py` | 10 | Deterministic source adapters. Importing the package fills ``ADAPTERS``. |
+| `backend/scraping/sources/ats.py` | 399 | The public job boards of four application systems: a whole board, or one posting of it. |
+| `backend/scraping/sources/base.py` | 143 | Source contract: every adapter is one deterministic ``poll()`` — no LLM, no browser. |
+| `backend/scraping/sources/indeed.py` | 206 | Indeed mobile GraphQL API: one POST returns the jobs published in a time window. |
+| `backend/scraping/sources/linkedin_guest.py` | 159 | LinkedIn guest job search: a logged-out GET returns an HTML fragment of ten job cards. |
 
 ## backend/security
 

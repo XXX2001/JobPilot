@@ -632,7 +632,7 @@ async def test_refetch_repairs_descriptions_rescores_and_silently_matches(monkey
         assert requests[-1].headers["If-None-Match"] == "v1"
         assert matcher.explain.call_count == load.await_count == 0
         assert jobs[0].description == "stub"
-        assert await monitor_api.refetch(db) == {"sources": 1}
+        assert (await monitor_api.refetch(db)).sources == 1
         full = True
         assert await poll_source(db, src, client, alert) == 1
         assert "If-None-Match" not in requests[-1].headers

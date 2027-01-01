@@ -310,7 +310,7 @@ async def test_criteria_change_rejudges_newest_first_without_alerting():
 
 
 async def test_closed_posting_needs_no_model():
-    from backend.scraping.details import Detail
+    from backend.scraping.sources.ats import Detail
 
     mid = await add_match("", job={"apply_url": "https://jobs.smartrecruiters.com/luma/123"})
     shortlist.fetch_detail.side_effect = None
@@ -328,7 +328,7 @@ async def test_closed_posting_needs_no_model():
     ("https://employer.example.test/apply", "https://employer.example.test/apply"),
 ])
 async def test_detail_stored_rescored_and_apply_link(old, expected):
-    from backend.scraping.details import Detail
+    from backend.scraping.sources.ats import Detail
 
     async with AsyncSessionLocal() as db:
         source = JobSource(name="Luma", type="smartrecruiters",
@@ -486,7 +486,7 @@ async def test_failed_open_check_is_retried_before_the_stored_text_is_judged(mon
 
 
 async def test_shorter_current_text_of_the_own_source_replaces_the_old_one():
-    from backend.scraping.details import Detail
+    from backend.scraping.sources.ats import Detail
 
     async with AsyncSessionLocal() as db:
         source = JobSource(name="Luma", type="smartrecruiters",
@@ -561,7 +561,7 @@ async def test_old_or_hard_filtered_match_never_alerts(old, excluded):
 
 
 async def test_empty_models_still_checks_all_details():
-    from backend.scraping.details import Detail
+    from backend.scraping.sources.ats import Detail
 
     closed = await add_match("", job={"apply_url": "https://jobs.smartrecruiters.com/luma/1"})
     waiting = await add_match("", job={"apply_url": "https://jobs.smartrecruiters.com/luma/2"})
@@ -577,7 +577,7 @@ async def test_empty_models_still_checks_all_details():
 async def test_requests_and_model_calls_hold_no_db_transaction(monkeypatch):
     from contextlib import asynccontextmanager
 
-    from backend.scraping.details import Detail
+    from backend.scraping.sources.ats import Detail
 
     mid = await add_match("", job={"apply_url": "https://jobs.smartrecruiters.com/luma/1"})
     sessions = []
@@ -708,7 +708,7 @@ async def only_match():
 
 
 async def test_posting_under_a_new_id_is_judged_not_closed(monkeypatch):
-    from backend.scraping.details import Detail
+    from backend.scraping.sources.ats import Detail
 
     asked = []
 
@@ -738,7 +738,7 @@ async def test_two_identical_openings_do_not_change_places(monkeypatch):
 
 
 async def test_closed_answer_for_an_id_that_changed_meanwhile_is_dropped(monkeypatch):
-    from backend.scraping.details import Detail
+    from backend.scraping.sources.ats import Detail
 
     async def detail(client, cfg, ident):
         await poll(monkeypatch, posting("2"))
@@ -753,7 +753,7 @@ async def test_closed_answer_for_an_id_that_changed_meanwhile_is_dropped(monkeyp
 
 
 async def test_failing_source_closes_nothing(monkeypatch):
-    from backend.scraping.details import Detail
+    from backend.scraping.sources.ats import Detail
 
     await poll(monkeypatch)
     await poll(monkeypatch, posting("1"))
@@ -767,7 +767,7 @@ async def test_failing_source_closes_nothing(monkeypatch):
 
 
 async def test_title_only_match_is_read_when_its_link_improves(monkeypatch):
-    from backend.scraping.details import Detail
+    from backend.scraping.sources.ats import Detail
 
     card = posting("77", host="www.linkedin.com/jobs/view")
     await poll(monkeypatch, adapter="linkedin_guest", config={})
@@ -889,7 +889,7 @@ async def test_verdict_is_not_written_on_a_posting_that_changed(monkeypatch):
 
 
 async def test_longer_copy_from_another_source_is_not_judged_each_time(monkeypatch):
-    from backend.scraping.details import Detail
+    from backend.scraping.sources.ats import Detail
 
     own = posting("1")
     own.apply_url = "https://careers.luma.example/1"
@@ -909,7 +909,7 @@ async def test_longer_copy_from_another_source_is_not_judged_each_time(monkeypat
 
 @pytest.mark.parametrize("absent,triage", [(True, "apply"), (False, "closed")])
 async def test_posting_reopened_under_the_same_id(monkeypatch, absent, triage):
-    from backend.scraping.details import Detail
+    from backend.scraping.sources.ats import Detail
 
     shortlist.fetch_detail.side_effect = None
     shortlist.fetch_detail.return_value = Detail(False, "", None)

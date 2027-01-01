@@ -3,7 +3,7 @@
 import httpx
 import pytest
 
-from backend.scraping.details import Detail, fetch_detail, posting_ref
+from backend.scraping.sources.ats import Detail, fetch_detail, posting_ref
 from backend.scraping.sources import SourceError
 
 BODY = "Build useful robots with Python and ROS. " * 5

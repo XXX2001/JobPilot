@@ -27,8 +27,8 @@ from backend.scraping import boards, budget
 from backend.scraping.boards import MemberPosting
 from backend.scraping.chrome_reader import ChromePostings, NotOpened, Silent, Stopped, Unread
 from backend.scraping.deduplicator import is_aggregator
-from backend.scraping.details import DETAIL_ADAPTERS, posting_ref
 from backend.scraping.scrapling_fetcher import ScraplingFetcher, SiteBlocked
+from backend.scraping.sources.ats import ATS_BOARDS, posting_ref
 from backend.security.sanitizer import sanitize_url
 from backend.utils.time import naive_utc_now
 
@@ -128,7 +128,7 @@ class Readings:
         for match, job, config in await db.execute(_unread()):
             url = sanitize_url(job.url or "")
             public = posting_ref(job.apply_url) or posting_ref(url) or (
-                job.external_id and (config or {}).get("adapter") in DETAIL_ADAPTERS)
+                job.external_id and (config or {}).get("adapter") in ATS_BOARDS)
             if (not url or public or boards.site_of(url) is None
                     or title_fails(job.title or "", prefs.criteria)
                     or (self.chrome.allowed(url) and boards.member_posting_url(url) is None)):

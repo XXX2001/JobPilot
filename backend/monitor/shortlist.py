@@ -31,8 +31,8 @@ from backend.monitor.notify import notify_new_match, notify_text
 from backend.monitor.poller import CLOSED_REASON
 from backend.monitor.profile_text import profile_text
 from backend.monitor.store import ALERT_PENDING, raw_to_details, rescore_match, write_lock
-from backend.scraping.details import DETAIL_ADAPTERS, Detail, fetch_detail, posting_ref
-from backend.scraping.sources import SourceError
+from backend.scraping.sources import Config, SourceError
+from backend.scraping.sources.ats import ATS_BOARDS, Detail, fetch_detail, posting_ref
 from backend.utils.time import naive_utc_now
 
 logger = logging.getLogger(__name__)
@@ -111,16 +111,16 @@ class _Candidate:
 
     match_id: int
     job: Job
-    config: dict[str, object]  # of the job's own source
+    config: Config  # of the job's own source
 
     @property
     def own(self) -> bool:
         """The page is that of the job's own source: its text is the current one."""
-        return bool(self.config.get("adapter") in DETAIL_ADAPTERS
+        return bool(self.config.get("adapter") in ATS_BOARDS
                     and self.config.get("slug") and self.job.external_id)
 
     @property
-    def ref(self) -> tuple[dict[str, object], str] | None:
+    def ref(self) -> tuple[Config, str] | None:
         """(source, ID) of the public page that holds the full text."""
         if self.own and self.job.external_id:
             return self.config, self.job.external_id

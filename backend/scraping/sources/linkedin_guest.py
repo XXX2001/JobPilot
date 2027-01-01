@@ -21,6 +21,7 @@ from backend.scraping.json_utils import _parse_posted_date
 from backend.scraping.sources.base import (
     ADAPTERS,
     ITEM_ERRORS,
+    Config,
     PollResult,
     SourceError,
     send_logged_out,
@@ -62,7 +63,7 @@ def _posted_at(card) -> datetime | None:
 _NO_MARKUP = re.compile(r"<!DOCTYPE[^>]*>|<!--.*?-->", re.IGNORECASE | re.DOTALL)
 
 
-async def _cards(client: httpx.AsyncClient, cfg: dict, window_s: int, start: int) -> list:
+async def _cards(client: httpx.AsyncClient, cfg: Config, window_s: int, start: int) -> list:
     """One page of job cards; ``[]`` when the window holds nothing (more)."""
     # Redirects are not followed: the only one this endpoint sends is the authwall.
     r = await send_logged_out(
@@ -104,7 +105,7 @@ async def _cards(client: httpx.AsyncClient, cfg: dict, window_s: int, start: int
 
 async def poll(
     client: httpx.AsyncClient,
-    cfg: dict,
+    cfg: Config,
     etag: str | None,
     last_scraped_at: datetime | None,
 ) -> PollResult:

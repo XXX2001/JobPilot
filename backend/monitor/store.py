@@ -22,7 +22,7 @@ from backend.matching.scorer import PROVISIONAL_MIN_CHARS, ScoreResult
 from backend.models.job import Job, JobMatch, JobSource
 from backend.models.schemas import JobDetails, RawJob
 from backend.scraping.deduplicator import better_link, dedup_key
-from backend.scraping.details import DETAIL_ADAPTERS, posting_ref
+from backend.scraping.sources.ats import ATS_BOARDS, posting_ref
 from backend.utils.time import naive_utc_now
 
 logger = logging.getLogger(__name__)
@@ -209,7 +209,7 @@ async def upsert_discovered(
     """
     readable = {
         sid for sid, config in await db.execute(select(JobSource.id, JobSource.config))
-        if (config or {}).get("adapter") in DETAIL_ADAPTERS
+        if (config or {}).get("adapter") in ATS_BOARDS
     }
     about = _Source(source, {raw.external_id for raw in jobs}, source.id in readable, readable)
     inserted: dict[int, Job] = {}

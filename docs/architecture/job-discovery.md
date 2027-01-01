@@ -32,7 +32,7 @@ Jobs enter the database by three ways:
 | `backend/monitor/shortlist.py` | model judgement of matches | see [matching and shortlist](matching-and-shortlist.md) |
 | `backend/scraping/sources/base.py` | the adapter contract, the registry, logged-out requests | every adapter request goes through `send_logged_out` |
 | `backend/scraping/sources/` | one file per monitor adapter | a malformed item is skipped, not the poll |
-| `backend/scraping/details.py` | reads one posting from a public endpoint | a refusal or odd answer is never proof that a posting closed |
+| `backend/scraping/sources/ats.py` | the boards of Greenhouse, Ashby, SmartRecruiters and Lever: a whole board, or one posting | a refusal or odd answer is never proof that a posting closed |
 | `backend/scraping/deduplicator.py` | the cross-source identity hash, link upgrades | every writer uses `dedup_key` |
 | `backend/scraping/budget.py` | the request budget of one site: gap, daily count, back-off, the widening of the gap after a refusal; a second budget for the site's signed-in reads | the paced search and the signed-in reader ask it first; the monitor adapters and `linkedin_detail.py` do not. Its state is a database row |
 | `backend/scraping/plan.py` | the search plan (keyword, place, page) and the reading of descriptions | at most one signed-out request per site and tick; a refused search stays in the plan |
@@ -103,7 +103,7 @@ The batch search stores through the same function as the board searches, which r
 
 Two readers fetch the text of a single posting.
 
-- `backend/scraping/details.py#fetch_detail` uses the public endpoint of SmartRecruiters, Greenhouse, Ashby or Lever. `backend/scraping/details.py#posting_ref` accepts only exact hosted posting URLs (Uniform Resource Locators). The answer says whether the posting is open. The shortlist calls it.
+- `backend/scraping/sources/ats.py#fetch_detail` uses the public endpoint of SmartRecruiters, Greenhouse, Ashby or Lever. `backend/scraping/sources/ats.py#posting_ref` accepts only exact hosted posting URLs (Uniform Resource Locators). The answer says whether the posting is open. The shortlist calls it.
 - `backend/monitor/linkedin_detail.py#read_jobs` opens a LinkedIn job page in the running JobPilot Chrome. It returns the description and how to apply (`easy_apply`, `external`, `closed` or `unknown`). It does nothing unless `LINKEDIN_READER_ENABLED` is on, the owner enabled LinkedIn for signed-in use, Chrome runs and the session is not signed out. It stops at a login or check page. It serves the matches of the monitor, reads the page by its words, and keeps no request budget. The paced search does not use it: see [reading postings in the signed-in Chrome](#reading-postings-in-the-signed-in-chrome).
 
 ### The request budget
@@ -376,8 +376,8 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 | Area | Files |
 |---|---|
 | Poller, store, alerts | `tests/test_monitor_poller.py`, `tests/test_monitor_store.py`, `tests/test_monitor_notify.py`, `tests/test_api_monitor.py`, `tests/test_awake.py` |
-| Adapters | `tests/test_source_contract.py`, `tests/test_source_greenhouse.py`, `tests/test_source_lever.py`, `tests/test_source_ashby.py`, `tests/test_source_smartrecruiters.py`, `tests/test_source_indeed.py`, `tests/test_source_linkedin_guest.py` |
-| Details | `tests/test_details.py`, `tests/test_linkedin_detail.py` |
+| Adapters | `tests/test_source_contract.py`, `tests/test_source_ats.py`, `tests/test_source_indeed.py`, `tests/test_source_linkedin_guest.py` |
+| Details | `tests/test_posting_details.py`, `tests/test_linkedin_detail.py` |
 | Budget, plan, board readers | `tests/test_budget.py`, `tests/test_search_plan.py`, `tests/test_boards.py`, with the local board server `tests/boards_server.py` |
 | Site maps | `tests/test_site_map.py` |
 | Reader of the signed-in Chrome | `tests/test_chrome_reader.py`, on the invented page `tests/fixtures/boards/linkedin_member_posting.html`, in a browser that resolves no host name |

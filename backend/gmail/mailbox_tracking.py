@@ -299,7 +299,7 @@ def decide(
     A job alert is dropped, and so is everything else.
     """
     domain = _registrable_domain(row.sender_address.rsplit("@", 1)[-1])
-    ties = {
+    ties: dict[Tracked, Tie] = {
         application: tie for application in applications
         if domain and row.received >= application.sent_at - _BEFORE_SENDING
         and (tie := _tie(application, row, domain))

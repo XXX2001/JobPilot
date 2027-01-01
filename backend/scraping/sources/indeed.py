@@ -11,29 +11,37 @@ from __future__ import annotations
 
 import json
 import math
-from datetime import datetime, timedelta
+from datetime import datetime
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
+from pydantic import Field
 
 from backend.models.schemas import RawJob
 from backend.scraping.html_text import html_to_markdown
 from backend.scraping.sources.base import (
     ADAPTERS,
-    ITEM_ERRORS,
+    Config,
+    EpochMs,
+    Ident,
+    Item,
+    Link,
     PollResult,
+    Short,
     SourceError,
+    Title,
     classify_response,
+    description,
+    read_jobs,
     send_logged_out,
-    skip_item,
 )
-from backend.security.sanitizer import sanitize_for_prompt, sanitize_url
+from backend.security.sanitizer import sanitize_for_prompt
 from backend.utils.time import naive_utc_now
 
 URL = "https://apis.indeed.com/graphql"
 LIMIT = 100  # the API's page cap; a full page means the window overflowed
 MAX_WINDOW_HOURS = 72
-MAX_DESCRIPTION = 20000  # RawJob.description limit
 
 # --- vendored from python-jobspy 1.4.1 (MIT) ---------------------------------
 # The api key is the public one shipped in Indeed's iOS app, not a secret of ours.
@@ -91,7 +99,7 @@ query GetJobData {{
 # --- end vendored -------------------------------------------------------------
 
 
-def _window_hours(cfg: dict, last_scraped_at: datetime | None) -> int:
+def _window_hours(cfg: Config, last_scraped_at: datetime | None) -> int:
     """Hours to ask for: the configured window, widened to cover any downtime."""
     hours = int(cfg.get("window_hours") or 2)
     if last_scraped_at is not None:
@@ -105,19 +113,63 @@ def _is_external(url: str) -> bool:
     return bool(host) and host != "indeed.com" and not host.endswith(".indeed.com")
 
 
-def _from_epoch_ms(ms: object) -> datetime | None:
-    """Epoch ms -> naive UTC; integer timedelta keeps the milliseconds exact."""
-    if not isinstance(ms, int):
-        return None
-    try:
-        return datetime(1970, 1, 1) + timedelta(milliseconds=ms)
-    except OverflowError:  # a timestamp outside years 1..9999
-        return None
+class _Html(Item):
+    html: str = ""
+
+
+class _Employer(Item):
+    name: Short = ""
+
+
+class _Place(Item):
+    city: str = ""
+    region: str = Field(default="", alias="admin1Code")
+    country: str = Field(default="", alias="countryCode")
+
+
+class _Apply(Item):
+    scopes: list[Any] = []
+
+
+class _Recruit(Item):
+    url: Link = Field(default="", alias="viewJobUrl")
+
+
+class _Job(Item):
+    key: Ident
+    title: Title
+    source_employer: Short = Field(default="", alias="sourceEmployerName")
+    published: EpochMs = Field(default=None, alias="dateOnIndeed")
+    description: _Html = _Html()
+    location: _Place = _Place()
+    employer: _Employer = _Employer()
+    indeed_apply: _Apply = Field(default=_Apply(), alias="indeedApply")
+    recruit: _Recruit = _Recruit()
+
+
+class _Result(Item):
+    job: _Job
+
+
+def _read(result: Any, country: str) -> RawJob:
+    job = _Result.model_validate(result).job
+    url = f"https://{SUBDOMAINS.get(country, country.lower())}.indeed.com/viewjob?jk={job.key}"
+    external = job.recruit.url if _is_external(job.recruit.url) else ""
+    place = (job.location.city, job.location.region, job.location.country)
+    return RawJob(
+        external_id=f"in-{job.key}" if job.key else "", title=job.title,
+        company=job.employer.name or job.source_employer,
+        location=sanitize_for_prompt(", ".join(filter(None, place)), 200, "location"),
+        description=description(html_to_markdown(job.description.html)),
+        url=url, apply_url=external or url,
+        apply_method="indeed_apply" if job.indeed_apply.scopes and not external else "external",
+        posted_at=job.published, source_name="indeed", country=country,
+    )
 
 
 async def poll(
     client: httpx.AsyncClient,
-    cfg: dict,
+    cfg: Config,
     etag: str | None,
     last_scraped_at: datetime | None,
 ) -> PollResult:
@@ -147,53 +199,7 @@ async def poll(
     if not isinstance(results, list):
         raise SourceError("transient", "unexpected body: results is not a list")
 
-    base = f"https://{SUBDOMAINS.get(country, country.lower())}.indeed.com"
-    jobs = []
-    for result in results:
-        item = result.get("job") if isinstance(result, dict) else None
-        if not isinstance(item, dict) or not item.get("key") or not item.get("title"):
-            continue
-        try:
-            url = f"{base}/viewjob?jk={item['key']}"
-            external = sanitize_url(str((item.get("recruit") or {}).get("viewJobUrl") or ""))
-            if not _is_external(external):
-                external = ""
-            scopes = (item.get("indeedApply") or {}).get("scopes")
-            loc = item.get("location") or {}
-            description = html_to_markdown(
-                str((item.get("description") or {}).get("html") or "")
-            )
-            jobs.append(
-                RawJob(
-                    external_id=f"in-{item['key']}",
-                    title=sanitize_for_prompt(str(item["title"]).strip(), 300, "title"),
-                    company=sanitize_for_prompt(
-                        str(
-                            (item.get("employer") or {}).get("name")
-                            or item.get("sourceEmployerName")
-                            or ""
-                        ),
-                        200,
-                        "company",
-                    ),
-                    location=sanitize_for_prompt(
-                        ", ".join(
-                            str(loc[k]) for k in ("city", "admin1Code", "countryCode") if loc.get(k)
-                        ),
-                        200,
-                        "location",
-                    ),
-                    description=sanitize_for_prompt(description, MAX_DESCRIPTION, "description"),
-                    url=url,
-                    apply_url=external or url,
-                    apply_method="indeed_apply" if scopes and not external else "external",
-                    posted_at=_from_epoch_ms(item.get("dateOnIndeed")),
-                    source_name="indeed",
-                    country=country,
-                )
-            )
-        except ITEM_ERRORS as exc:
-            skip_item("indeed", exc)
+    jobs = read_jobs("indeed", results, lambda result: _read(result, country))
     return PollResult(jobs=jobs, truncated=len(results) >= LIMIT)
 
 

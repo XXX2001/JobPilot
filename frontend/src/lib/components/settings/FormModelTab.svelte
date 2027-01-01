@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dateTime } from '$lib/utils/dates';
 	import { onMount, untrack } from 'svelte';
 	import { apiFetch } from '$lib/api';
 	import type { FormMode, FormModelStatus, FormModelTestResult } from '$lib/types/assist';
@@ -58,9 +59,6 @@
 	// Effects run after the disclosure for this selection has reached the DOM.
 	$effect(() => { shownFor = shown.length ? mode : null; });
 
-	function date(value: string) {
-		return new Date(/(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? value : `${value}Z`).toLocaleString();
-	}
 	function accept(value: FormModelStatus) {
 		status = value;
 		mode = value.confirmed_at === null ? null : value.mode;
@@ -107,7 +105,7 @@
 		<form onsubmit={(e) => { e.preventDefault(); request('save'); }}>
 			<Card title="Form model">
 				<p class="max-w-[72ch] text-sm text-muted-foreground">The model that reads application forms and chooses each step. It never presses the employer's send button: you do, unless you switched on Autopilot.</p>
-				<p class="text-base">{#if status.confirmed_at === null}Nothing chosen yet: the form model is off.{:else}Current mode: {modes.find(([value]) => value === status?.mode)?.[1]}. Chosen {date(status.confirmed_at)}.{/if}</p>
+				<p class="text-base">{#if status.confirmed_at === null}Nothing chosen yet: the form model is off.{:else}Current mode: {modes.find(([value]) => value === status?.mode)?.[1]}. Chosen {dateTime(status.confirmed_at)}.{/if}</p>
 				{#if problem}<Notice kind="bad">{problem}</Notice>{/if}
 				{#if (mode === 'auto' || mode === 'claude') && !status.claude_available}<p class="text-sm text-muted-foreground">Claude Code is not installed on this computer.</p>{/if}
 				<fieldset disabled={busy !== null} class="min-w-0">

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { errorText } from '$lib/utils/formModel';
+	import { dateTime } from '$lib/utils/dates';
 	import { onMount } from 'svelte';
 	import { apiFetch } from '$lib/api';
 	import { Pause, Play, RefreshCw } from 'lucide-svelte';
@@ -35,7 +37,7 @@
 		try {
 			status = await apiFetch<MonitorStatus>('/api/monitor/status');
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Failed to load monitor status';
+			error = errorText(e);
 		} finally {
 			loading = false;
 		}
@@ -53,7 +55,7 @@
 				status.sources = status.sources.map((s) => (s.id === updated.id ? updated : s));
 			}
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Failed to update the source';
+			error = errorText(e);
 		} finally {
 			busy[source.id] = false;
 		}
@@ -71,7 +73,7 @@
 				: `${sources} sources will be downloaded again once polling is on.`;
 			await load();
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Failed to request the download';
+			error = errorText(e);
 		} finally {
 			refetching = false;
 		}
@@ -86,7 +88,7 @@
 	}
 
 	function time(iso: string | null): string {
-		return iso ? new Date(iso).toLocaleString() : '—';
+		return iso ? dateTime(iso) : '—';
 	}
 
 	onMount(load);

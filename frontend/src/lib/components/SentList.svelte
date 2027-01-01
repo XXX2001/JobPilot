@@ -5,42 +5,31 @@
 	import SentButtons from './SentButtons.svelte';
 	import StepTrace from './StepTrace.svelte';
 	import {
-		dateTime,
-		maybeSent,
+		notConfirmed,
 		proofText,
 		replyOf,
 		sentRows,
+		unsentWord,
 		webLink,
 		type Reply
 	} from '$lib/utils/sentList';
-	import { serverDate } from '$lib/utils/prepare';
-	import { needsUserAction } from '$lib/utils/trackerColumns';
+	import { dateTime, shortDate } from '$lib/utils/dates';
 
-	/** What was sent to employers, and what may have been. */
+	/** What was sent to employers, and what nobody has confirmed. */
 	let {
 		applications,
-		onresolved,
-		onboard
+		onresolved
 	}: {
 		applications: Application[];
 		onresolved: (application: Application) => void;
-		/** Opens the board, which holds the rest. */
-		onboard: () => void;
 	} = $props();
 
 	const sent = $derived(sentRows(applications));
-	const maybe = $derived(maybeSent(applications));
-	const unsent = $derived(
-		applications.filter((app) => needsUserAction(app.status) && app.status !== 'needs_verification')
-	);
-	let maybeOpen = $state(false);
+	const unsure = $derived(notConfirmed(applications));
+	let unsureOpen = $state(false);
 
-	const shortDate = (iso: string) =>
-		serverDate(iso).toLocaleDateString([], { day: 'numeric', month: 'short' });
 	const who = (app: Application) =>
 		[app.company, app.location].filter(Boolean).join(' · ') || 'Company not recorded';
-	/** A chip has room for a state, not for the sentence about a mail. */
-	const chipText = (reply: Reply) => (reply.text.length > 12 ? 'Reply' : reply.text);
 	const chipTone = (reply: Reply) =>
 		reply.text === 'Rejected' ? 'bad' : ['Interview', 'Offer'].includes(reply.text) ? 'good' : 'info';
 
@@ -110,8 +99,8 @@
 
 <Card title="Sent">
 	{#snippet actions()}
-		{#if maybe.length}
-			<Button kind="quiet" href="#maybe-sent" onclick={() => (maybeOpen = true)}>Maybe sent</Button>
+		{#if unsure.length}
+			<Button kind="quiet" href="#maybe-sent" onclick={() => (unsureOpen = true)}>Show not confirmed</Button>
 		{/if}
 	{/snippet}
 	{#if !sent.length}
@@ -122,7 +111,7 @@
 				{@const reply = replyOf(app)}
 				<Row title={app.job_title ?? 'Unknown position'} sub={who(app)} data-application={app.id}>
 					{#snippet side()}
-						{#if reply}<Chip tone={chipTone(reply)}>{chipText(reply)}</Chip>{/if}
+						{#if reply}<Chip tone={chipTone(reply)}>{reply.chip}</Chip>{/if}
 						<span><span class="sr-only">Sent: </span>{app.applied_at
 								? shortDate(app.applied_at)
 								: 'Date not recorded'}</span>
@@ -143,29 +132,25 @@
 			{/each}
 		</Rows>
 	{/if}
-	{#if unsent.length}
-		<p class="flex flex-wrap items-center gap-x-1 text-sm text-muted-foreground">
-			{unsent.length} prepared and not recorded as sent.
-			<Button kind="quiet" onclick={onboard}>see All Applications</Button>
-		</p>
-	{/if}
 </Card>
 
-{#if maybe.length}
-	<section id="maybe-sent" aria-label="Maybe sent">
+{#if unsure.length}
+	<section id="maybe-sent" aria-label="Not confirmed">
 		<Card class="py-2 md:py-2.5">
-			<Fold label="Maybe sent" count={maybe.length} bind:open={maybeOpen}>
-				<p class="mb-2 text-muted-foreground">
-					It is not known whether these arrived, and JobPilot does not apply to these jobs again.
-				</p>
+			<Fold label="Not confirmed" count={unsure.length} bind:open={unsureOpen}>
 				<Rows>
-					{#each maybe as app (app.id)}
+					{#each unsure as app (app.id)}
 						<Row
 							title={app.job_title ?? 'Unknown position'}
 							sub={who(app)}
-							side={`Tried ${shortDate(app.created_at)}`}
+							side={`${unsentWord(app.status)} ${shortDate(app.created_at)}`}
 							data-application={app.id}
 						>
+							{#if app.status === 'needs_verification'}
+								<p class="mb-3 max-w-[72ch] text-sm">
+									It may have arrived, so JobPilot does not apply to this job again.
+								</p>
+							{/if}
 							<div class="[&_button]:min-h-11 [&_button]:text-sm">
 								<SentButtons
 									applicationId={app.id}

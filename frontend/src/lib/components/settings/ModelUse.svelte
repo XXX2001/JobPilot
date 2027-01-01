@@ -18,7 +18,9 @@
 </script>
 
 {#snippet rows(title: string, items: UseTotal[])}
-	<div class="overflow-x-auto" role="region" aria-label={title} tabindex="-1">
+	<!-- The keyboard scrolls it. -->
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+	<div class="overflow-x-auto" role="region" aria-label={title} tabindex="0">
 		<table class="w-full whitespace-nowrap text-sm">
 			<thead class="text-left text-xs text-muted-foreground">
 				<tr><th class="py-1.5 pr-4 font-medium">{title}</th><th class="py-1.5 pr-4 font-medium">Calls</th><th class="py-1.5 pr-4 font-medium">Tokens read</th><th class="py-1.5 pr-4 font-medium">Written</th><th class="py-1.5 pr-4 font-medium">Time</th><th class="py-1.5 font-medium">List price</th></tr>

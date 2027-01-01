@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { Button, Row } from '$lib/components/ui';
 	import LinkPrompt from './LinkPrompt.svelte';
 	import type { QueueMatch } from '$lib/types/api';
@@ -10,6 +11,7 @@
 	/** One job of the shortlist: the reason first, then what the owner can do with it. */
 	let {
 		match,
+		gone = '',
 		picked,
 		focused,
 		mode,
@@ -27,6 +29,8 @@
 		onlink
 	}: {
 		match: QueueMatch;
+		/** Why it is among the hidden jobs: closed, refused or skipped. */
+		gone?: string;
 		picked: boolean;
 		focused: boolean;
 		mode: ApplyMode;
@@ -54,12 +58,31 @@
 	const judged = $derived(['apply', 'maybe', 'skip'].includes(match.triage ?? ''));
 
 	/** Opened by a press, by the keyboard focus, or by something that must be seen. */
-	let own = $state(false);
+	let shown = $state(false);
 	const forced = $derived(!!refusal || !!error || (asksLink && picked));
-	const shown = $derived(own || focused || forced);
+	/** The focus opened it, so it closes when the focus moves on. A press makes it the owner's. */
+	let byFocus = false;
+	$effect(() => {
+		if (focused) {
+			byFocus ||= !untrack(() => shown);
+			shown = true;
+		} else if (byFocus) {
+			byFocus = false;
+			shown = untrack(() => forced);
+		}
+	});
+	$effect(() => {
+		if (forced) shown = true;
+	});
 
 	const meta = $derived(
-		[match.job.company, match.job.location, asksLink && !picked && !closed ? "needs the employer's link" : '']
+		[
+			match.job.company,
+			match.job.location,
+			match.provisional ? 'title only' : '',
+			match.location_unverified ? 'location not checked' : '',
+			asksLink && !picked && !closed ? "needs the employer's link" : ''
+		]
 			.filter(Boolean)
 			.join(' · ')
 	);
@@ -73,13 +96,16 @@
 	title={match.job.title}
 	sub={meta}
 	class="scroll-my-24 rounded-[14px] {focused ? 'ring-2 ring-primary' : ''}"
-	bind:open={() => shown, (value) => (own = value)}
+	bind:open={() => shown, (value) => {
+		shown = value;
+		byFocus = false;
+	}}
 >
 	{#snippet before()}
 		{#if closed}
-			<span class="w-8"></span>
+			<span class="-ml-2.5 w-11"></span>
 		{:else}
-			<label class="flex min-h-11 w-8 cursor-pointer items-center justify-center">
+			<label class="-ml-2.5 flex min-h-11 w-11 cursor-pointer items-center justify-center">
 				<input
 					type="checkbox"
 					class="check"
@@ -91,6 +117,7 @@
 		{/if}
 	{/snippet}
 	{#snippet side()}
+		{#if gone}<span>{gone}</span>{/if}
 		<span
 			class="text-sm font-semibold {match.score >= 80
 				? 'text-green-600 dark:text-green-400'

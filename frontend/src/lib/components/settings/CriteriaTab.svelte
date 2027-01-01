@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dateTime } from '$lib/utils/dates';
 	import { onMount } from 'svelte';
 	import { Button, Card, Field, Fold, Loading, Notice } from '$lib/components/ui';
 	import ChipInput from './ChipInput.svelte';
@@ -31,9 +32,6 @@
 	const fields = $derived(JSON.stringify({ chips, drafts, technician, salary }));
 	$effect(() => { dirty = loaded && fields !== baseline; });
 
-	function date(value: string) {
-		return new Date(/(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? value : `${value}Z`).toLocaleString();
-	}
 	function accept(response: CriteriaResponse) {
 		const value = response.criteria;
 		chips = { contracts: value?.contracts ?? [], levels: value?.levels ?? [], regions: value?.regions ?? [] };
@@ -89,7 +87,7 @@
 	</Card>
 {:else}
 	<form onsubmit={(e) => { e.preventDefault(); save(); }}>
-		<Card title="Criteria" sub={confirmed ? `Confirmed ${date(confirmed)}` : 'Not given yet'}>
+		<Card title="Criteria" sub={confirmed ? `Confirmed ${dateTime(confirmed)}` : 'Not given yet'}>
 			<p class="max-w-[72ch] text-sm text-muted-foreground">JobPilot sorts new jobs into apply, maybe and skip with these. A criterion left empty is never a reason to skip a job. Changing criteria sorts the waiting jobs again.</p>
 			<fieldset disabled={saving} class="min-w-0">
 				<legend class="sr-only">Job criteria</legend>

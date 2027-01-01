@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { dateTime } from '$lib/utils/dates';
 	import { onMount } from 'svelte';
 	import { Button, Card, Chip, Field, Fold, Loading, Notice, Row, Rows } from '$lib/components/ui';
 	import { apiFetch } from '$lib/api';
@@ -16,6 +17,8 @@
 	let starterErrors = $state<Record<string, string>>({});
 	let rowErrors = $state<Record<number, string>>({});
 	let loading = $state(true);
+	/** Open at the start when an answer is out of date; then only the owner opens and closes it. */
+	let storedOpen = $state(false);
 	let loadError = $state('');
 	let busy = $state<string | null>(null);
 	let success = $state('');
@@ -31,13 +34,11 @@
 	const expiredCount = $derived(rows.filter((row) => row.expired).length);
 	const sorted = $derived([...rows].sort((a, b) => Number(b.expired) - Number(a.expired) || a.id - b.id));
 
-	function date(text: string) {
-		return new Date(/(?:Z|[+-]\d{2}:\d{2})$/i.test(text) ? text : `${text}Z`).toLocaleString();
-	}
 	async function load() {
 		loading = true; loadError = '';
 		try {
 			[rows, starters] = await Promise.all([apiFetch<AnswerRow[]>('/api/answers'), apiFetch<StarterEntry[]>('/api/answers/starter')]);
+			storedOpen ||= rows.some((row) => row.expired);
 		} catch (e) { loadError = errorText(e); }
 		finally { loading = false; }
 	}
@@ -152,7 +153,7 @@
 		{#if expiredCount}<Notice kind="warn">{expiredCount === 1 ? 'One stored answer is' : `${expiredCount} stored answers are`} out of date. JobPilot leaves such a question open until it is confirmed again.</Notice>{/if}
 		{#if success}<Notice kind="good">{success}</Notice>{/if}
 
-		<Fold label="Stored answers" count={rows.length} open={expiredCount > 0}>
+		<Fold label="Stored answers" count={rows.length} bind:open={storedOpen}>
 		{#if !rows.length}<p class="text-sm text-muted-foreground">No answers stored yet.</p>{/if}
 		<Rows>
 			{#each sorted as row (row.id)}
@@ -163,7 +164,7 @@
 						{@render answerForm()}
 					{:else}
 						<p class="max-w-[72ch] whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{row.value}</p>
-						<div class="mt-2 space-y-1 text-xs text-muted-foreground [overflow-wrap:anywhere]"><p>{labels[row.answer_class]}</p>{#if byJobPilot(row)}<p>{row.source === 'default' ? 'Chosen by JobPilot because it keeps the application open.' : 'Written by JobPilot from your CV, your answers or the posting, and checked by a second look.'} Press Still correct or Edit to make it yours.</p>{/if}{#if row.company}<p>Company: {row.company}</p>{/if}{#if row.language}<p>Language: {row.language}</p>{/if}<p>{byJobPilot(row) ? 'Saved' : 'Confirmed'} {date(row.confirmed_at)}</p></div>
+						<div class="mt-2 space-y-1 text-xs text-muted-foreground [overflow-wrap:anywhere]"><p>{labels[row.answer_class]}</p>{#if byJobPilot(row)}<p>{row.source === 'default' ? 'Chosen by JobPilot because it keeps the application open.' : 'Written by JobPilot from your CV, your answers or the posting, and checked by a second look.'} Press Still correct or Edit to make it yours.</p>{/if}{#if row.company}<p>Company: {row.company}</p>{/if}{#if row.language}<p>Language: {row.language}</p>{/if}<p>{byJobPilot(row) ? 'Saved' : 'Confirmed'} {dateTime(row.confirmed_at)}</p></div>
 						<div class="mt-3 flex flex-wrap gap-2">
 							{#if row.expired || byJobPilot(row)}<Button disabled={busy !== null} onclick={() => stillCorrect(row)}>Still correct</Button>{/if}
 							<Button disabled={busy !== null} onclick={() => openEdit(row)}>Edit</Button>

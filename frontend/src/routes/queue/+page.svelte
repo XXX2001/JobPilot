@@ -15,7 +15,7 @@
 	import type { BindingHandle } from '$lib/utils/hotkeys';
 	import { errorBody, linkProblem, needsLink, shortlist } from '$lib/utils/prepare';
 	import type { Job, QueueMatch, SetupStatus } from '$lib/types/api';
-	import type { PrepareRequest, ShortlistLabel, ShortlistReport, SignedInSites } from '$lib/types/assist';
+	import type { AutopilotStatus, PrepareRequest, ShortlistLabel, ShortlistReport, SignedInSites } from '$lib/types/assist';
 
 	type Phase = 'select' | 'review';
 
@@ -41,6 +41,7 @@
 	// ── Prepare ────────────────────────────────────────────────────────────────
 	let prepareList = $state<ReturnType<typeof PrepareList> | null>(null);
 	let requests = $state<PrepareRequest[]>([]);
+	let autopilot = $state<AutopilotStatus | null>(null);
 	/** Whether a form model is chosen; null until the server has answered. */
 	let formModel = $state<boolean | null>(null);
 	let sites = $state<SignedInSites | null>(null);
@@ -434,6 +435,9 @@
 		['Worth a look', list.maybe],
 		['Probably not', list.skip]
 	] as const);
+	/** Why a job is among the hidden ones. */
+	const goneText = (match: QueueMatch) =>
+		match.triage === 'closed' ? 'closed' : match.owner_label === 'reject' ? 'refused' : 'skipped';
 	/** The search plan in one sentence; the rest is folded. */
 	const planShort = $derived(`${planText.split(/;|\.(?=\s|$)/)[0]}.`);
 
@@ -492,9 +496,9 @@
 			k:      { label: 'Move focus up',        action: () => moveFocus(-1) },
 			x:      { label: 'Tick focused card',    action: () => onFocused((match) => pick(match, !picked.includes(match.id))) },
 			p:      { label: 'Prepare the ticked jobs', action: () => { if (selectionActive) prepare(); } },
-			a:      { label: 'Set focused card → Auto',   action: () => { if (autoSubmitEnabled) onFocused((match) => setMode(match, 'auto')); } },
-			m:      { label: 'Set focused card → Manual', action: () => onFocused((match) => setMode(match, 'manual')) },
-			s:      { label: 'Set focused card → Skip',   action: () => onFocused((match) => setMode(match, 'skip')) },
+			a:      { label: 'Set focused card to Auto',   action: () => { if (autoSubmitEnabled) onFocused((match) => setMode(match, 'auto')); } },
+			m:      { label: 'Set focused card to Manual', action: () => onFocused((match) => setMode(match, 'manual')) },
+			s:      { label: 'Set focused card to Skip',   action: () => onFocused((match) => setMode(match, 'skip')) },
 			Enter:  { label: 'Review & apply',        action: () => { if (selectionActive && activeMatches.length > 0) proceedToReview(); } },
 			Escape: { label: 'Close modal / clear focus', action: () => {
 				// Confirm-apply modal takes precedence when open.
@@ -511,11 +515,12 @@
 	});
 </script>
 
-{#snippet rows(group: QueueMatch[])}
+{#snippet rows(group: QueueMatch[], hidden = false)}
 	<Rows>
 		{#each group as match (match.id)}
 			<ShortlistRow
 				{match}
+				gone={hidden ? goneText(match) : ''}
 				picked={picked.includes(match.id)}
 				focused={match.id === focusedId}
 				mode={modes.get(match.id) ?? 'manual'}
@@ -549,7 +554,7 @@
 			Review & Apply still works.
 		</Notice>
 	{/if}
-	<AutopilotBar />
+	<AutopilotBar bind:status={autopilot} />
 	{#if planText}
 		<div data-testid="search-plan" class="flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground">
 			<p class="break-words">{planShort}</p>
@@ -563,9 +568,7 @@
 <div class="page">
 	<PageHead
 		title="Jobs"
-		sub={total && activeMatches.length !== total
-			? `${total} ${total === 1 ? 'job' : 'jobs'} to look at`
-			: undefined}
+		sub={total ? `${total} ${total === 1 ? 'job' : 'jobs'} to look at` : undefined}
 	>
 		{#if phase === 'select' && !refreshing && !loading && activeMatches.length > 0}
 			<Button
@@ -573,7 +576,7 @@
 				onclick={proceedToReview}
 				title="Read the tailored CV of each job, then start them one by one"
 			>
-				Review & Apply ({activeMatches.length}) →
+				Review & Apply ({activeMatches.length})
 			</Button>
 		{/if}
 		<Button icon={RefreshCw} busy={refreshing} onclick={refreshQueue}>
@@ -631,6 +634,7 @@
 			bind:requests
 			bind:enabled={formModel}
 			{sites}
+			{autopilot}
 			onreleased={loadQueue}
 			{top}
 		>
@@ -677,9 +681,15 @@
 					</div>
 				{/if}
 
+				{@const firstGroup = groups.find(([, group]) => group.length)?.[0]}
 				{#each groups as [title, group] (title)}
 					{#if group.length}
-						<Card {title} sub="{group.length} {group.length === 1 ? 'job' : 'jobs'}">
+						<Card
+							{title}
+							sub="{group.length} {group.length === 1 ? 'job' : 'jobs'}{title === firstGroup && formModel
+								? '. Tick jobs to prepare their forms.'
+								: ''}"
+						>
 							{#snippet actions()}
 								{#if title === 'Apply first' && group.length > 1 && formModel}
 									{@const all = group.every((match) => picked.includes(match.id))}
@@ -695,7 +705,7 @@
 											? ''
 											: 's'} you want, so what it skips stays in view.
 									{:else}
-										These stay in view until you have marked 15 good matches and it skipped none of
+										JobPilot hides these once you have marked 15 good matches and it skipped none of
 										them ({report.wanted_labelled} so far).
 									{/if}
 								</p>
@@ -723,7 +733,7 @@
 								? 'skipped, closed and refused jobs'
 								: 'closed and refused jobs'} ({list.hidden.length})
 						</Button>
-						{#if showHidden}<div class="px-2.5 pb-2 pt-2">{@render rows(list.hidden)}</div>{/if}
+						{#if showHidden}<div class="px-2.5 pb-2 pt-2">{@render rows(list.hidden, true)}</div>{/if}
 					</section>
 				{/if}
 

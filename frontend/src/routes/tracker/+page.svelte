@@ -168,7 +168,7 @@
 		<Loading label="Loading applications" rows={5} />
 	{:else if activeTab === 'sent'}
 		{#if !error || applications.length}
-			<SentList {applications} onresolved={resolved} onboard={() => (activeTab = 'all')} />
+			<SentList {applications} onresolved={resolved} />
 		{/if}
 	{:else if activeTab === 'all'}
 		{#if applications.length === 0}

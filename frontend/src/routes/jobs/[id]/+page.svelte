@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { page } from '$app/stores';
 	import { onMount } from 'svelte';
-	import { apiFetch } from '$lib/api';
+	import { ApiError, apiFetch } from '$lib/api';
 	import { fetchThread } from '$lib/api/gmail';
 	import { Button, Card, Chip, Empty, Loading, Notice, PageHead, Row, Rows, Tabs } from '$lib/components/ui';
 	import ScoreIndicator from '$lib/components/ScoreIndicator.svelte';
 	import { computeScoreBreakdown, type KeywordHits } from '$lib/utils/scoreBreakdown';
+	import { dateTime, shortDate } from '$lib/utils/dates';
+	import { errorText } from '$lib/utils/formModel';
 	import { ArrowLeft, ExternalLink } from 'lucide-svelte';
 	import type { QueueMatch, DiffEntry, SetupStatus } from '$lib/types/api';
 	import { describeApplyResult, type ApplyResultLike } from '$lib/utils/applyOutcome';
@@ -83,6 +85,8 @@
 	let loading = $state(true);
 	let applyLoading = $state('');
 	let error = $state('');
+	/** The server does not know this job any more. */
+	let gone = $state(false);
 	let successMsg = $state('');
 	let activeTab = $state<'description' | 'score' | 'diff' | 'emails'>('description');
 	let enriching = $state(false);
@@ -96,8 +100,8 @@
 		try {
 			await apiFetch(`/api/documents/${matchId}/letter/regenerate`, { method: 'POST' });
 			successMsg = 'Cover letter written. It is on the Letters page.';
-		} catch (e: any) {
-			error = e.message ?? 'Could not write the cover letter';
+		} catch (e) {
+			error = errorText(e);
 		} finally {
 			writingLetter = false;
 		}
@@ -154,6 +158,7 @@
 	async function load() {
 		loading = true;
 		error = '';
+		gone = false;
 		apiFetch<SetupStatus>('/api/settings/status')
 			.then((s) => (autoSubmitEnabled = s.auto_submit_enabled))
 			.catch(() => (autoSubmitEnabled = false));
@@ -173,8 +178,9 @@
 			// "Why this score" breakdown. Non-fatal — the panel degrades
 			// gracefully to "all configured keywords missing" if either fails.
 			loadScoreBreakdown();
-		} catch (e: any) {
-			error = e.message ?? 'Failed to load job';
+		} catch (e) {
+			gone = e instanceof ApiError && e.status === 404;
+			if (!gone) error = errorText(e);
 		} finally {
 			loading = false;
 		}
@@ -221,8 +227,8 @@
 		try {
 			const thread = (await fetchThread(applicationId)) as CorrespondenceThread;
 			linkedMessages = thread.messages ?? [];
-		} catch (e: any) {
-			emailsError = e?.message ?? 'Failed to load linked emails';
+		} catch (e) {
+			emailsError = errorText(e);
 			linkedMessages = [];
 		} finally {
 			emailsLoading = false;
@@ -248,8 +254,8 @@
 			} else {
 				error = outcome.text;
 			}
-		} catch (e: any) {
-			error = e.message ?? 'Apply failed';
+		} catch (e) {
+			error = errorText(e);
 		} finally {
 			applyLoading = '';
 		}
@@ -272,8 +278,8 @@
 			if (res.description && matchData?.job) {
 				matchData = { ...matchData, job: { ...matchData.job, description: res.description } };
 			}
-		} catch (e: any) {
-			error = e.message ?? 'Failed to fetch full description';
+		} catch (e) {
+			error = errorText(e);
 		} finally {
 			enriching = false;
 		}
@@ -293,7 +299,13 @@
 
 	{#if loading}
 		<Loading label="Loading job" rows={5} />
-	{:else if job}
+	{:else if gone}
+		<PageHead title="This job is no longer in the list" />
+		<div><Button href="/queue">Go to Jobs</Button></div>
+	{:else if !job}
+		<PageHead title="Job" />
+		<div><Button onclick={load}>Try again</Button></div>
+	{:else}
 		<PageHead title={job.title} sub={[job.company, job.location].filter(Boolean).join(' · ')}>
 			<ScoreIndicator score={Math.round(score)} />
 			<Button icon={ExternalLink} href={job.url} target="_blank" rel="noopener noreferrer">View Listing</Button>
@@ -369,6 +381,9 @@
 				{/if}
 			</Card>
 		{:else if activeTab === 'score'}
+			<p class="text-sm text-muted-foreground">
+				Match score: {Math.round(score)} of 100, from your keywords and your salary target.
+			</p>
 			<div class="grid gap-5 lg:grid-cols-2">
 				<Card title="Matched keywords">
 					{#if breakdown && breakdown.matched.length > 0}
@@ -466,11 +481,11 @@
 							<Row
 								title={m.subject ?? '(no subject)'}
 								sub={m.category && MAIL_KIND[m.category] ? `Looks like: ${MAIL_KIND[m.category]}` : m.from_address}
-								side={new Date(m.received_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
+								side={shortDate(m.received_at)}
 							>
 								<div class="max-w-[72ch] space-y-2 text-sm [overflow-wrap:anywhere]">
 									<p class="text-xs text-muted-foreground">
-										{m.from_address} · {new Date(m.received_at).toLocaleString()}
+										{m.from_address} · {dateTime(m.received_at)}
 									</p>
 									{#if m.snippet}<p>{m.snippet}</p>{/if}
 									{#if (m.category && MAIL_KIND[m.category]) || (m.link_method && MAIL_LINK[m.link_method])}

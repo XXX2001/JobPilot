@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { errorText } from '$lib/utils/formModel';
 	import { onMount } from 'svelte';
 	import { apiFetch } from '$lib/api';
 	import { Button, Card, Field, Fold, Loading, Notice } from '$lib/components/ui';
@@ -89,7 +90,7 @@
 			});
 			successMsg = 'Profile saved.';
 		} catch (e: any) {
-			error = e.message ?? 'Save failed';
+			error = errorText(e);
 		} finally {
 			saving = false;
 		}
@@ -108,7 +109,7 @@
 			compileErrorLog = res.error_log ?? '';
 		} catch (e: any) {
 			compileOk = false;
-			compileErrorLog = e.message ?? 'Template test failed';
+			compileErrorLog = errorText(e);
 		} finally {
 			compileTesting = false;
 		}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { errorText } from '$lib/utils/formModel';
 	import { onMount } from 'svelte';
 	import { apiFetch } from '$lib/api';
 	import { Button, Chip, Fold } from '$lib/components/ui';
@@ -26,7 +27,7 @@
 				method
 			});
 		} catch (e: any) {
-			error = e.message ?? 'Could not reach the JobPilot browser';
+			error = errorText(e);
 		} finally {
 			busy = false;
 		}

@@ -3,6 +3,8 @@
 	import { RefreshCw, Link2 } from 'lucide-svelte';
 	import { Button, Card, Chip, Empty, Loading, Notice, PageHead, Row, Rows } from '$lib/components/ui';
 	import { fetchUnlinked, linkMessage, type UnlinkedItem } from '$lib/api/gmail';
+	import { dateTime, shortDate } from '$lib/utils/dates';
+	import { errorText } from '$lib/utils/formModel';
 	import LinkApplicationModal from '$lib/components/LinkApplicationModal.svelte';
 
 	let items = $state<UnlinkedItem[]>([]);
@@ -22,7 +24,7 @@
 		try {
 			items = await fetchUnlinked();
 		} catch (e) {
-			error = (e as Error).message;
+			error = errorText(e);
 		} finally {
 			loading = false;
 			refreshing = false;
@@ -43,7 +45,7 @@
 			modalFor = null;
 			await refresh();
 		} catch (e) {
-			error = (e as Error).message;
+			error = errorText(e);
 			throw e;
 		}
 	}
@@ -53,9 +55,6 @@
 		if (cat === 'interview_invite' || cat === 'offer') return 'good';
 		return cat === 'info_request' || cat === 'recruiter_outreach' ? 'info' : 'plain';
 	}
-
-	const shortDate = (value: string) =>
-		new Date(value).toLocaleDateString([], { day: 'numeric', month: 'short' });
 
 	function categoryLabel(cat: string | null): string {
 		if (!cat) return 'other';
@@ -75,6 +74,8 @@
 
 	{#if loading}
 		<Loading label="Loading messages" />
+	{:else if items.length === 0 && error}
+		<div><Button onclick={refresh}>Try again</Button></div>
 	{:else if items.length === 0}
 		<Card>
 			<Empty title="No unlinked messages" text="Job mail that belongs to no application shows here." />
@@ -95,7 +96,7 @@
 						{/snippet}
 						<div class="max-w-[72ch] space-y-1 [overflow-wrap:anywhere]">
 							<p class="text-xs text-muted-foreground">
-								{new Date(msg.received_at).toLocaleString()} · {msg.from_address}
+								{dateTime(msg.received_at)} · {msg.from_address}
 							</p>
 							{#if msg.snippet}<p class="text-sm">{msg.snippet}</p>{/if}
 						</div>

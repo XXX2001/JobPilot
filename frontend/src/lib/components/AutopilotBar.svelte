@@ -7,7 +7,12 @@
 	import { Button } from '$lib/components/ui';
 
 	/** Says that JobPilot works by itself, with the way to stop it. Shown at the Prepare and Send levels only. */
-	let status = $state<AutopilotStatus | null>(null);
+	let {
+		status = $bindable(null)
+	}: {
+		/** For the page, which says when the next form starts. */
+		status?: AutopilotStatus | null;
+	} = $props();
 	let busy = $state(false);
 	let error = $state('');
 
@@ -32,8 +37,8 @@
 	<div class="flex min-w-0 flex-col gap-1 rounded-card bg-card px-[18px] py-3.5 text-sm md:px-6">
 		{#if status && (status.stage === 'prepare' || status.stage === 'send')}
 			<div class="flex flex-wrap items-center gap-2.5">
-				<p role="status" class="min-w-0 flex-[1_1_220px] [overflow-wrap:anywhere]">{stateText(status)}</p>
-				<Button kind="quiet" href="/settings?tab=autopilot">Settings</Button>
+				<p role="status" class="min-w-0 basis-full [overflow-wrap:anywhere] md:flex-1 md:basis-0">{stateText({ ...status, opens_at: null })}</p>
+				<Button kind="quiet" href="/settings?tab=autopilot" class="order-1 md:order-none">Settings</Button>
 				<Button disabled={busy} onclick={() => status && pause(!status.paused)}>{status.paused ? 'Resume' : 'Pause'}</Button>
 			</div>
 			{#if pickHint(status)}

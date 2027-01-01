@@ -6,7 +6,8 @@
 	import type { AutopilotStatus, PrepareQueue, PrepareRequest } from '$lib/types/assist';
 	import type { TodayResponse } from '$lib/types/today';
 	import { LEVELS, pickHint, stateText } from '$lib/utils/autopilot';
-	import { groupRequests, localTime, reasonText, serverDate } from '$lib/utils/prepare';
+	import { serverDate } from '$lib/utils/dates';
+	import { briefReason, groupRequests, localTime, notConfirmed, reasonText } from '$lib/utils/prepare';
 	import { dayStart, newToday, sentRows, waitingForOwner } from '$lib/utils/todayLoop';
 	import NewMatchesFeed from '$lib/components/NewMatchesFeed.svelte';
 	import { Button, Card, Chip, Fold, Lead, Loading, Progress, Row, Rows } from '$lib/components/ui';
@@ -55,7 +56,10 @@
 		);
 	});
 	const open = $derived(waitingForOwner(queue?.requests ?? [], today?.blocked_actions.actions ?? []));
-	const openCount = $derived(open.reduce((sum, item) => sum + item.count, 0));
+	/** Applications that are not confirmed, and what is wrong with JobPilot itself. */
+	const unsure = $derived(open.filter((item) => item.application));
+	const unsureCount = $derived(unsure.reduce((sum, item) => sum + item.count, 0));
+	const broken = $derived(open.filter((item) => !item.application));
 	/** Why no queued form starts now. A form that is being filled is no reason to worry. */
 	const pause = $derived(queue?.pause && queue.pause.reason !== 'filling' ? queue.pause : null);
 	const level = $derived(LEVELS.find(([name]) => name === autopilot?.stage)?.[1]);
@@ -78,7 +82,7 @@
 		if (first?.status === 'filling') {
 			parts.push(`Filling now: ${named(first)}.`);
 		} else if (full && $dailyLimit) {
-			parts.push(`The daily limit is reached. Starts again: ${localTime($dailyLimit.resets_at)}.`);
+			parts.push('The daily limit is reached.');
 		} else if (pause && working.length) {
 			parts.push(`${pause.message}${pause.until ? ` Next form: ${localTime(pause.until)}.` : ''}`);
 		} else if (first) {
@@ -96,7 +100,15 @@
 		if (!list) return undefined;
 		const added = newToday(list.matches);
 		const look = search?.plan?.waiting && search.plan.next_at ? ` Next look at ${localTime(search.plan.next_at)}.` : '';
-		return `${added} ${added === 1 ? 'job' : 'jobs'} added today to your list of ${list.total}.${look}`;
+		return `${added} ${added === 1 ? 'job' : 'jobs'} added today.${look}`;
+	});
+
+	/** Beside the bar: a form that is being filled takes a place too, and when the count starts again. */
+	const places = $derived.by(() => {
+		if (!sent || !$dailyLimit) return '';
+		const { used, limit, resets_at } = $dailyLimit;
+		const taken = used === sent.length ? '' : `${used} of ${limit} places used. `;
+		return `${taken}The count starts again at ${localTime(resets_at)}.`;
 	});
 </script>
 
@@ -114,9 +126,12 @@
 	<section aria-label="The loop today" class="flex min-w-0 flex-col gap-3">
 		<Lead then={next} actions={levelButton}>{headline}</Lead>
 		{#if sent && $dailyLimit}
-			<a href="/tracker" aria-label="Sent today: open applications" class="flex min-h-11 items-center rounded-[14px]">
-				<Progress label="Sent today" value={sent.length} max={$dailyLimit.limit} />
-			</a>
+			<div>
+				<a href="/tracker" aria-label="Sent today: open applications" class="flex min-h-11 items-center rounded-[14px]">
+					<Progress label="Sent today" value={sent.length} max={$dailyLimit.limit} />
+				</a>
+				<p class="text-xs tabular-nums text-muted-foreground">{places}</p>
+			</div>
 		{/if}
 	</section>
 {/if}
@@ -143,9 +158,9 @@
 	<Rows>
 		{#each list as row (row.id)}
 			{@const why = reasonText(row)}
-			<Row title={row.title} sub={row.company}>
+			<Row title={row.title} sub={[row.company, briefReason(row)].filter(Boolean).join(' · ')}>
 				{#snippet side()}
-					{#if row.application_status === 'needs_verification'}<Chip tone="warn">Not confirmed</Chip>{:else}<Chip tone="bad">Not sent</Chip>{/if}
+					{#if notConfirmed(row)}<Chip tone="warn">Not confirmed</Chip>{/if}
 				{/snippet}
 				<p class="max-w-[72ch] text-sm [overflow-wrap:anywhere]">{why.text || 'No reason was recorded.'}</p>
 				{#if why.details}
@@ -181,10 +196,19 @@
 	</Card>
 {/if}
 
-{#if openCount}
-	<Fold label="Open forms" count={openCount}>
+{#if broken.length}
+	<div class="flex flex-wrap gap-2.5">
+		{#each broken as item (item.text)}
+			<a href={item.href} class="inline-flex min-h-11 items-center rounded-pill bg-amber-500/15 px-4 text-sm font-semibold text-amber-400">
+				{item.count} {item.text}
+			</a>
+		{/each}
+	</div>
+{/if}
+{#if unsureCount}
+	<Fold label="Not confirmed" count={unsureCount}>
 		<Rows>
-			{#each open as item (item.text)}
+			{#each unsure as item (item.text)}
 				<Row href={item.href} title={`${item.count} ${item.text}`} />
 			{/each}
 		</Rows>

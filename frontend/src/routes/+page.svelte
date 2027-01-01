@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { apiFetch } from '$lib/api';
 	import { messages } from '$lib/stores/websocket';
+	import { errorText } from '$lib/utils/formModel';
 	import { addNewMatch } from '$lib/utils/newMatch';
 	import type { NewMatchMsg } from '$lib/types/ws';
 	import { RefreshCw, Bell } from 'lucide-svelte';
@@ -59,8 +60,8 @@
 		try {
 			if (await maybeRedirectToOnboarding()) return;
 			data = await apiFetch<TodayResponse>('/api/today');
-		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Failed to load today dashboard';
+		} catch (e) {
+			error = errorText(e);
 		} finally {
 			loading = false;
 		}
@@ -73,8 +74,8 @@
 		void loop?.load();
 		try {
 			data = await apiFetch<TodayResponse>('/api/today');
-		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Refresh failed';
+		} catch (e) {
+			error = errorText(e);
 		} finally {
 			refreshing = false;
 		}

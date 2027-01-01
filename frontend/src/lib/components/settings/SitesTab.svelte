@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { errorText } from '$lib/utils/formModel';
+	import { dateTime } from '$lib/utils/dates';
 	import { apiFetch } from '$lib/api';
 	import { Button, Card, Chip, Loading, Row, Rows } from '$lib/components/ui';
 	import Switch from './Switch.svelte';
@@ -40,7 +42,7 @@
 		try {
 			accounts = await apiFetch<JobSiteAccount[]>('/api/settings/job-site-accounts');
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Could not load job-site accounts';
+			error = errorText(e);
 		} finally {
 			accountsLoading = false;
 		}
@@ -53,7 +55,7 @@
 			await apiFetch<void>(`/api/settings/job-site-accounts/${encodeURIComponent(key)}`, { method: 'DELETE' });
 			accounts = accounts.filter((account) => account.key !== key);
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Could not delete job-site account';
+			error = errorText(e);
 		} finally {
 			accountDeleting = { ...accountDeleting, [key]: false };
 		}
@@ -69,10 +71,7 @@
 	}
 
 	function accountDate(value: string | null): string {
-		if (!value) return '—';
-		// Registry timestamps are stored in UTC without a timezone suffix.
-		const utc = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? value : `${value}Z`;
-		return new Date(utc).toLocaleString();
+		return value ? dateTime(value) : '—';
 	}
 
 	async function loadSites() {
@@ -95,7 +94,7 @@
 			});
 			sitesList = sitesList.map((s) => s.name === site.name ? { ...s, enabled: !s.enabled } : s);
 		} catch (e: any) {
-			error = e.message ?? 'Toggle failed';
+			error = errorText(e);
 		} finally {
 			siteTogglingMap = { ...siteTogglingMap, [site.name]: false };
 		}

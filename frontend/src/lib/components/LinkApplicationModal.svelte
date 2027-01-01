@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { errorText } from '$lib/utils/formModel';
 	import { Button, Chip, Dialog, Loading, Notice, Row, Rows } from '$lib/components/ui';
 	import { apiFetch } from '$lib/api';
 	import type { Application } from '$lib/types/api';
@@ -32,7 +33,7 @@
 			);
 			apps = body.applications ?? [];
 		} catch (e) {
-			error = (e as Error).message;
+			error = errorText(e);
 		} finally {
 			loading = false;
 		}
@@ -69,7 +70,7 @@
 			await onLink(appId);
 			open = false;
 		} catch (e) {
-			error = (e as Error).message;
+			error = errorText(e);
 		} finally {
 			linking = null;
 		}
@@ -84,7 +85,8 @@
 			<input
 				type="text"
 				bind:value={filter}
-				placeholder="Filter by title, company, status, or #id…"
+				placeholder="Title, company or status"
+				aria-label="Filter applications"
 				class="field w-full"
 			/>
 			{#if error}<Notice kind="bad">{error}</Notice>{/if}

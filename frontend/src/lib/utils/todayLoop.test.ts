@@ -44,6 +44,14 @@ describe('waitingForOwner', () => {
 		expect(lines([], [pending(1)])).toEqual(['1 application is not confirmed as sent /tracker']);
 	});
 
+	it('counts a picked form that may have been sent beside the count of the server, which leaves it out', () => {
+		const picked = form({ status: 'failed', auto_picked: true, application_status: 'needs_verification' });
+		expect(lines([picked, form({ status: 'failed', auto_picked: true, application_status: 'cancelled' })], [pending(2)])).toEqual([
+			'1 form stopped and may have been sent /queue',
+			'2 applications are not confirmed as sent /tracker'
+		]);
+	});
+
 	it('leads an expired login to its section, and keeps the words of a kind it does not know', () => {
 		expect(lines([], [{ kind: 'broken_session', count: 1, label: '1 site login expired', href: '/settings' }]))
 			.toEqual(['1 site login has expired /settings?tab=sites']);

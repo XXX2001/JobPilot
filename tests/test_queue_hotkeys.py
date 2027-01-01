@@ -134,7 +134,7 @@ async def open_queue(queue, pending=False):
             "sessionStorage.setItem('jobpilot:pending-reviews', '[101]')"
         )
     await queue.page.goto(queue.url + "/queue")
-    await expect(queue.page.get_by_role("button", name="Review & Apply (2) →")).to_be_visible()
+    await expect(queue.page.get_by_role("button", name="Review & Apply (2)")).to_be_visible()
 
 
 async def settle_keys(page):
@@ -194,7 +194,7 @@ async def test_enter_on_button_only_activates_button(queue):
     await manual.focus()
     await page.keyboard.press("Enter")
     await expect(manual).to_have_class(re.compile(r".*bg-primary/10.*", re.S))
-    await expect(page.get_by_role("button", name="Review & Apply (2) →")).to_be_visible()
+    await expect(page.get_by_role("button", name="Review & Apply (2)")).to_be_visible()
     await expect(page.get_by_text("Reviewing 1 of 2")).to_have_count(0)
     assert queue.writes == []
 
@@ -228,7 +228,7 @@ async def test_confirmation_blocks_keys_and_help_escape(queue, review):
         await expect(page.get_by_role("button", name="Auto", exact=True).first).to_have_class(
             re.compile(r".*bg-primary/10.*", re.S)
         )
-        await expect(page.get_by_role("button", name="Review & Apply (2) →")).to_be_visible()
+        await expect(page.get_by_role("button", name="Review & Apply (2)")).to_be_visible()
 
     await page.keyboard.press("?")
     help_dialog = page.get_by_role("dialog", name="Keyboard shortcuts")
@@ -263,7 +263,7 @@ async def test_tick_and_prepare_by_keyboard(queue):
         await page.keyboard.press(key)
     await expect(page.get_by_role("button", name="Prepare (1)")).to_be_visible()
     # Review & Apply takes the ticked jobs.
-    await expect(page.get_by_role("button", name="Review & Apply (1) →")).to_be_visible()
+    await expect(page.get_by_role("button", name="Review & Apply (1)")).to_be_visible()
     await page.keyboard.press("p")
     await expect(page.get_by_role("button", name="Prepare (1)")).to_have_count(0)
     assert queue.writes == [("POST", "/api/prepare", {"match_ids": [102], "links": {}})]

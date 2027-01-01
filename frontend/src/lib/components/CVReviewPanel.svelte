@@ -5,11 +5,11 @@
 	import DiffBlock from './DiffBlock.svelte';
 	import { register, deregister } from '$lib/utils/hotkeys';
 	import type { BindingHandle } from '$lib/utils/hotkeys';
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, tick } from 'svelte';
 	import type { QueueMatch, DiffEntry } from '$lib/types/api';
 	import { applyRequestBody, type ReviewedDocuments } from '$lib/utils/documentSelection';
 	import { errorText } from '$lib/utils/formModel';
-	import { describeApplyResult, type ApplyResultLike } from '$lib/utils/applyOutcome';
+	import { describeApplyResult, failedApplyChip, type ApplyOutcome, type ApplyResultLike } from '$lib/utils/applyOutcome';
 
 	type ApplyMode = 'auto' | 'manual' | 'skip';
 	type Decision = 'approved' | 'base_cv' | 'skip';
@@ -36,7 +36,8 @@
 	let diffLoading = $state(false);
 	let decisions = $state<Map<number, Decision>>(new Map());
 	let running = $state(false);
-	let runResults = $state<{ matchId: number; ok: boolean; msg: string }[]>([]);
+	type Result = { matchId: number; ok: boolean; msg: string; chip: ApplyOutcome['chip'] | 'Not started' };
+	let runResults = $state<Result[]>([]);
 	let panelPhase = $state<PanelPhase>('review');
 	let cvTab = $state<'diff' | 'pdf'>('diff');
 	let letterTab = $state<'diff' | 'pdf'>('diff');
@@ -46,13 +47,20 @@
 
 	let hotkeyHandle: BindingHandle | null = null;
 
+	let panel = $state<HTMLElement | null>(null);
+	// The button that led here is gone: the focus goes to the panel, and a key starts from its top.
+	$effect(() => {
+		void panelPhase;
+		void tick().then(() => panel?.focus({ preventScroll: true }));
+	});
+
 	onMount(() => {
 		// Both queue components register on '/queue'.
 		// Guard actions by phase and pause them during application confirmation.
 		hotkeyHandle = register('/queue', {
-			'1':         { label: 'Approve CV changes →',      action: () => { if (!hotkeysBlocked && panelPhase === 'review') decide('approved'); } },
-			'2':         { label: 'Use base CV →',             action: () => { if (!hotkeysBlocked && panelPhase === 'review') decide('base_cv'); } },
-			'3':         { label: 'Skip job →',                action: () => { if (!hotkeysBlocked && panelPhase === 'review') decide('skip'); } },
+			'1':         { label: 'Approve CV changes',      action: () => { if (!hotkeysBlocked && panelPhase === 'review') decide('approved'); } },
+			'2':         { label: 'Use base CV',             action: () => { if (!hotkeysBlocked && panelPhase === 'review') decide('base_cv'); } },
+			'3':         { label: 'Skip job',                action: () => { if (!hotkeysBlocked && panelPhase === 'review') decide('skip'); } },
 			ArrowLeft:   { label: 'Previous job',              action: () => { if (!hotkeysBlocked && panelPhase === 'review') goBack(); } },
 			ArrowRight:  { label: 'Next job (approve changes)', action: () => { if (!hotkeysBlocked && panelPhase === 'review') decide('approved'); } }
 		}, { group: 'CV Review' });
@@ -136,7 +144,7 @@
 	async function runApplications() {
 		running = true;
 		panelPhase = 'done';
-		const results: { matchId: number; ok: boolean; msg: string }[] = [];
+		const results: Result[] = [];
 
 		// Skip jobs that were declined in the review
 		const skippedMatches = matches.filter((m) => decisions.get(m.id) === 'skip');
@@ -157,6 +165,7 @@
 				results.push({
 					matchId: match.id,
 					ok: false,
+					chip: 'Not started',
 					msg: `${match.job.title} — the tailored CV could not be loaded for review; go back and review it again`
 				});
 				continue;
@@ -167,9 +176,9 @@
 					body: JSON.stringify(body)
 				});
 				const outcome = describeApplyResult(res);
-				results.push({ matchId: match.id, ok: outcome.ok, msg: `${match.job.title} — ${outcome.text}` });
+				results.push({ matchId: match.id, ok: outcome.ok, chip: outcome.chip, msg: `${match.job.title} — ${outcome.text}` });
 			} catch (e) {
-				results.push({ matchId: match.id, ok: false, msg: `${match.job.title} — ${errorText(e)}` });
+				results.push({ matchId: match.id, ok: false, chip: failedApplyChip(e), msg: `${match.job.title} — ${errorText(e)}` });
 			}
 		}
 
@@ -178,10 +187,10 @@
 	}
 </script>
 
-<div class="page">
+<div bind:this={panel} tabindex="-1" role="region" aria-label="CV review" class="page outline-none">
 	{#if panelPhase === 'review'}
 		<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-			<Button icon={ArrowLeft} onclick={onback}>Back</Button>
+			<Button icon={ArrowLeft} onclick={onback}>Back to the list</Button>
 			<span class="text-sm text-muted-foreground">Reviewing {cursor + 1} of {matches.length}</span>
 			<!-- One dot a job; a long run is said in words only. -->
 			<div class="flex flex-wrap gap-1.5 {matches.length > 20 ? 'hidden' : ''}" aria-hidden="true">
@@ -297,15 +306,15 @@
 						kind="quiet"
 						href="/api/documents/{current.id}/letter/pdf"
 						target="_blank"
-						rel="noopener">view</Button
+						rel="noopener">View letter</Button
 					>
 				</div>
 			{/if}
-			<Button icon={ArrowLeft} onclick={goBack} disabled={cursor === 0}>Back</Button>
+			<Button icon={ArrowLeft} onclick={goBack} disabled={cursor === 0}>Previous job</Button>
 			<div class="hidden flex-1 md:block"></div>
 			<Button icon={SkipForward} onclick={() => decide('skip')}>Skip job</Button>
 			<Button onclick={() => decide('base_cv')}>Use base CV</Button>
-			<Button kind="primary" icon={CheckCircle2} onclick={() => decide('approved')}>Approve changes →</Button>
+			<Button kind="primary" icon={CheckCircle2} onclick={() => decide('approved')}>Approve changes</Button>
 		</div>
 	{:else if panelPhase === 'confirm'}
 		<Card
@@ -322,14 +331,15 @@
 				{/each}
 			</Rows>
 			<div class="flex flex-wrap gap-2.5">
-				<Button kind="primary" onclick={runApplications}>Run {approvedMatches.length} applications →</Button>
+				<Button kind="primary" onclick={runApplications}>Run {approvedMatches.length} applications</Button>
 				<Button
+					icon={ArrowLeft}
 					onclick={() => {
 						cursor = 0;
 						panelPhase = 'review';
 					}}
 				>
-					← Back to review
+					Back to review
 				</Button>
 			</div>
 		</Card>
@@ -345,7 +355,7 @@
 					{#each runResults as r (r.matchId)}
 						<Row title={r.msg}>
 							{#snippet side()}
-								<Chip tone={r.ok ? 'good' : 'bad'}>{r.ok ? 'Started' : 'Not confirmed'}</Chip>
+								<Chip tone={r.ok ? 'good' : r.chip === 'Not confirmed' ? 'warn' : 'bad'}>{r.chip}</Chip>
 							{/snippet}
 						</Row>
 					{/each}

@@ -127,7 +127,7 @@
 		<div role="status" class="hidden min-h-9 items-center gap-3 px-3 text-xs text-muted-foreground md:flex">
 			{#if $wsStatus === 'connected'}
 				<span class="grid w-[18px] place-items-center"><span class="h-2 w-2 rounded-full bg-emerald-400"></span></span>
-				<span>Live{#if $dailyLimit !== null && path !== '/'}<span class="tabular-nums">, {$dailyLimit.used} of {$dailyLimit.limit} today</span>{/if}</span>
+				<span>Live{#if $dailyLimit !== null && path !== '/'}<span class="tabular-nums">, {$dailyLimit.used} of {$dailyLimit.limit} places used today</span>{/if}</span>
 			{:else if $wsStatus === 'reconnecting'}
 				<LoaderCircle size={18} class="animate-spin text-amber-400" aria-hidden="true" />
 				<span>Reconnecting…</span>

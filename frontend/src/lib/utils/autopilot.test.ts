@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AutopilotStatus } from '$lib/types/assist';
-import { OPTIONS, disclosure, formOf, newlyAllowed, pickHint, shownLevel, stateText, withLevel } from './autopilot';
+import { OPTIONS, disclosure, formOf, newlyAllowed, pickHint, picksItself, shownLevel, stateText, withLevel } from './autopilot';
 
 const status = (overrides: Partial<AutopilotStatus> = {}): AutopilotStatus => ({
 	on: false, source: 'off', stage: 'off', chosen: true, level: 'off', paused: false, accept_terms: false, auto_pick: false, send_written: false, site_profile: false,
@@ -109,6 +109,14 @@ describe('autopilot', () => {
 		// At Prepare, picking does not depend on auto_pick or on sending.
 		expect(pickHint(status({ stage: 'prepare', apply_first: 0, maybe: 0 }))).toContain('nothing to pick');
 		expect(pickHint(status({ stage: 'prepare', paused: true, apply_first: 0, maybe: 0 }))).toBe('');
+	});
+	it('knows whether the next job comes without the owner', () => {
+		expect(picksItself(sendStatus({ auto_pick: true, maybe: 3 }))).toBe(true);
+		expect(picksItself(status({ stage: 'prepare', maybe: 3 }))).toBe(true);
+		expect(picksItself(sendStatus({ auto_pick: true, maybe: 0, apply_first: 0 }))).toBe(false);
+		expect(picksItself(sendStatus({ auto_pick: true, maybe: 3, paused: true }))).toBe(false);
+		expect(picksItself(sendStatus({ maybe: 3 }))).toBe(false);
+		expect(picksItself(status({ stage: 'find', maybe: 3 }))).toBe(false);
 	});
 	it('says plainly whether JobPilot sends', () => {
 		expect(stateText(status())).toBe('Automation is off: nothing starts by itself.');

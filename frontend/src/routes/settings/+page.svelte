@@ -68,11 +68,15 @@
 	<Tabs label="Settings" items={groups} current={open} onpick={pickGroup} link={stay} />
 	<nav aria-label="{place.group.label}: sections" class="flex flex-wrap gap-x-1">
 		{#each place.group.sections as section (section.id)}
+			{@const on = section.id === place.section}
 			<a
 				href="/settings?tab={section.id}"
+				aria-current={on ? 'true' : undefined}
 				{...stay}
 				onclick={() => press(place.group, section.id)}
-				class="inline-flex min-h-11 items-center rounded-pill px-3.5 text-sm text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
+				class="inline-flex min-h-11 items-center rounded-pill px-3.5 text-sm transition-colors hover:bg-card hover:text-foreground {on
+					? 'font-semibold text-foreground'
+					: 'text-muted-foreground'}"
 			>
 				{section.label}
 			</a>

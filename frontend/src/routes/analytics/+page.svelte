@@ -3,6 +3,8 @@
 	import { apiFetch } from '$lib/api';
 	import SetupWizard from '$lib/components/SetupWizard.svelte';
 	import { Button, Card, Empty, Loading, Notice, PageHead, Tile } from '$lib/components/ui';
+	import { shortDate } from '$lib/utils/dates';
+	import { errorText } from '$lib/utils/formModel';
 	import type { SetupStatus } from '$lib/types/api';
 
 	interface Summary {
@@ -42,8 +44,8 @@
 			trends = t.trends ?? [];
 			setupStatus = status;
 			showWizard = !status.setup_complete;
-		} catch (e: any) {
-			error = e.message ?? 'Failed to load analytics';
+		} catch (e) {
+			error = errorText(e);
 		} finally {
 			loading = false;
 		}
@@ -51,8 +53,8 @@
 
 	const maxCount = $derived(Math.max(...trends.map((t) => t.count), 1));
 
-	const shortDate = (date: string) =>
-		new Date(`${date}T12:00:00`).toLocaleDateString([], { day: 'numeric', month: 'short' });
+	/** Noon: a day keeps its name in every time zone. */
+	const dayName = (date: string) => shortDate(`${date}T12:00:00Z`);
 
 	onMount(load);
 </script>
@@ -72,11 +74,18 @@
 		{/if}
 	</PageHead>
 
-	{#if error}<Notice kind="bad" onclose={() => (error = '')}>{error}</Notice>{/if}
+	{#if error}
+		<Notice kind="bad">
+			<div class="flex flex-wrap items-center gap-3">
+				<p class="min-w-0 flex-1">The statistics could not be read. {error}</p>
+				<Button kind="quiet" onclick={load}>Try again</Button>
+			</div>
+		</Notice>
+	{/if}
 
 	{#if loading}
 		<Loading label="Loading statistics" rows={4} />
-	{:else}
+	{:else if !error}
 		{#if summary}
 			<div class="grid grid-cols-2 gap-3 md:gap-5 lg:grid-cols-4">
 				<Tile label="Sent in all" value={summary.total_apps} />
@@ -84,7 +93,7 @@
 				<Tile
 					label="Response rate"
 					value={`${summary.response_rate}%`}
-					note="Sent ones with an interview, offer or rejection"
+					note="Interview, offer or rejection"
 				/>
 				<Tile
 					label="Average match score"
@@ -103,7 +112,7 @@
 						{#each trends as day (day.date)}
 							<div
 								class="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1"
-								title="{shortDate(day.date)}: {day.count}"
+								title="{dayName(day.date)}: {day.count}"
 							>
 								{#if day.count > 0}
 									<span class="text-[13px] tabular-nums text-muted-foreground">{day.count}</span>
@@ -116,9 +125,9 @@
 						{/each}
 					</div>
 					<div class="mt-1.5 flex justify-between text-[13px] text-muted-foreground">
-						<span>{shortDate(trends[0].date)}</span>
-						<span>{shortDate(trends[Math.floor(trends.length / 2)].date)}</span>
-						<span>{shortDate(trends[trends.length - 1].date)}</span>
+						<span>{dayName(trends[0].date)}</span>
+						<span>{dayName(trends[Math.floor(trends.length / 2)].date)}</span>
+						<span>{dayName(trends[trends.length - 1].date)}</span>
 					</div>
 				</div>
 			{/if}

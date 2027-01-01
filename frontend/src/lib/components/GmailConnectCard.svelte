@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { errorText } from '$lib/utils/formModel';
+	import { dateTime } from '$lib/utils/dates';
 	import { onMount } from 'svelte';
 	import { Mail, RefreshCw, Unplug } from 'lucide-svelte';
 	import { Button, Card, Chip, Loading, Notice } from '$lib/components/ui';
@@ -20,7 +22,7 @@
 		try {
 			status = await fetchGmailStatus();
 		} catch (e) {
-			error = (e as Error).message;
+			error = errorText(e);
 		} finally {
 			loading = false;
 		}
@@ -41,7 +43,7 @@
 			await disconnect(status.email_address);
 			await refresh();
 		} catch (e) {
-			error = (e as Error).message;
+			error = errorText(e);
 		} finally {
 			busy = false;
 		}
@@ -55,7 +57,7 @@
 			alert(`Synced ${synced} new message(s)`);
 			await refresh();
 		} catch (e) {
-			error = (e as Error).message;
+			error = errorText(e);
 		} finally {
 			busy = false;
 		}
@@ -83,7 +85,7 @@
 			</p>
 			<p class="text-xs text-muted-foreground">
 				{status.message_count} message{status.message_count === 1 ? '' : 's'} cached{#if status.last_synced_at}
-					· Last sync: {new Date(status.last_synced_at).toLocaleString()}{/if}
+					· Last sync: {dateTime(status.last_synced_at)}{/if}
 			</p>
 		</div>
 		<div class="flex flex-wrap gap-2">

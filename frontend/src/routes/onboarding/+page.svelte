@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { errorText } from '$lib/utils/formModel';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { apiFetch } from '$lib/api';
@@ -107,7 +108,7 @@
 			// Resume on the first step that still needs attention.
 			step = firstIncompleteStep(status, profile);
 		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Failed to load setup status';
+			error = errorText(e);
 		} finally {
 			loading = false;
 		}
@@ -143,7 +144,7 @@
 			setProfile(details);
 			return true;
 		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Failed to save profile';
+			error = errorText(e);
 			return false;
 		} finally {
 			profileSaving = false;
@@ -204,7 +205,7 @@
 		try {
 			status = await apiFetch<SetupStatus>('/api/settings/status');
 		} catch (e: unknown) {
-			toolsError = e instanceof Error ? e.message : 'Failed to check tools';
+			toolsError = errorText(e);
 		} finally {
 			toolsRefreshing = false;
 		}
@@ -236,7 +237,7 @@
 			);
 			cvDone = true;
 		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Upload failed';
+			error = errorText(e);
 		} finally {
 			cvUploading = false;
 		}
@@ -262,7 +263,7 @@
 			});
 			keywordsSaved = true;
 		} catch (e: unknown) {
-			error = e instanceof Error ? e.message : 'Failed to save keywords';
+			error = errorText(e);
 		} finally {
 			keywordsSaving = false;
 		}
@@ -285,7 +286,7 @@
 			if (e instanceof Error && e.message.includes('409')) {
 				batchLaunched = true;
 			} else {
-				error = e instanceof Error ? e.message : 'Failed to launch first batch';
+				error = errorText(e);
 			}
 		} finally {
 			launching = false;
@@ -487,6 +488,9 @@
 					</Rows>
 				{/if}
 			</div>
+			<p class="max-w-[72ch] text-sm">
+				Sign in to Google with <code>./jobpilot setup</code>: Google refuses a sign-in in this window.
+			</p>
 			<div class="flex flex-wrap gap-2.5">
 				{#if browser?.view_url}
 					<Button href={browser.view_url} target="_blank" rel="noopener" onclick={() => { void refreshBrowser(true); }}>Open the Chrome view</Button>
@@ -504,8 +508,8 @@
 			{/if}
 			<Fold label="How to sign in to Google">
 				<p class="max-w-[72ch] text-muted-foreground">
-					Google refuses a sign-in in the window that JobPilot controls: run
-					<code>./jobpilot setup</code> to sign in (with Docker, use the Chrome view), then refresh here.
+					Google refuses a sign-in in the window that JobPilot controls. Run <code>./jobpilot setup</code>,
+					sign in there, then press Refresh here. With Docker, sign in in the Chrome view.
 				</p>
 			</Fold>
 		</Card>

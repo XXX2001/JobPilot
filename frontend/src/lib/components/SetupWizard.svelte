@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { errorText } from '$lib/utils/formModel';
 	import CriteriaTab from '$lib/components/settings/CriteriaTab.svelte';
 	import FormModelTab from '$lib/components/settings/FormModelTab.svelte';
 	import BrowserLogins from '$lib/components/BrowserLogins.svelte';
@@ -64,7 +65,7 @@ FORM_MODEL_API_KEY=`;
 			error = '';
 			void result; // path available if needed for display
 		} catch (e: any) {
-			error = e.message ?? 'Upload failed';
+			error = errorText(e);
 		} finally {
 			cvUploading = false;
 		}

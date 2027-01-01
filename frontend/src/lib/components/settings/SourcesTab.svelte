@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { errorText } from '$lib/utils/formModel';
+	import { dateTime } from '$lib/utils/dates';
 	import { onMount } from 'svelte';
 	import { apiFetch } from '$lib/api';
 	import { newSite } from '$lib/utils/newSite';
@@ -77,7 +79,7 @@
 				//
 			}
 		} catch (e: any) {
-			error = e.message ?? 'Connection test failed';
+			error = errorText(e);
 		} finally {
 			testing = false;
 		}
@@ -106,11 +108,7 @@
 
 	// The server sends UTC without a zone.
 	function shortTime(at: string | null): string {
-		if (!at) return 'never';
-		return new Date(at.endsWith('Z') ? at : at + 'Z').toLocaleString([], {
-			dateStyle: 'medium',
-			timeStyle: 'short'
-		});
+		return at ? dateTime(at) : 'never';
 	}
 
 	const STATES: Record<CustomSiteItem['state'], { label: string; tone: 'plain' | 'good' | 'warn' | 'info' }> = {
@@ -133,7 +131,7 @@
 			await loadCustomSites();
 			void visitCustomSite(added.id);
 		} catch (e: any) {
-			error = e.message ?? 'Add failed';
+			error = errorText(e);
 		} finally {
 			addingCustomSite = false;
 		}
@@ -149,7 +147,7 @@
 			);
 			customSitesList = customSitesList.map((site) => (site.id === id ? seen : site));
 		} catch (e: any) {
-			error = e.message ?? 'The visit failed';
+			error = errorText(e);
 		} finally {
 			visiting = visiting.filter((other) => other !== id);
 		}
@@ -160,7 +158,7 @@
 			await apiFetch(`/api/settings/custom-sites/${id}`, { method: 'DELETE' });
 			await loadCustomSites();
 		} catch (e: any) {
-			error = e.message ?? 'Delete failed';
+			error = errorText(e);
 		}
 	}
 

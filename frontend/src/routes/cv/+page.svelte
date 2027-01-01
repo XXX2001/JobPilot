@@ -3,7 +3,9 @@
 	import { apiFetch } from '$lib/api';
 	import { Upload, Eye, GitCompare } from 'lucide-svelte';
 	import { Button, Card, Empty, Fold, Loading, Notice, PageHead, Row, Rows } from '$lib/components/ui';
-	import { fileName, loadJobNames, shortDate, type JobName } from '$lib/utils/documentJobs';
+	import { shortDate } from '$lib/utils/dates';
+	import { fileName, loadJobNames, type JobName } from '$lib/utils/documentJobs';
+	import { errorText } from '$lib/utils/formModel';
 	import type { Document } from '$lib/types/api';
 
 	let documents = $state<Document[]>([]);
@@ -15,14 +17,18 @@
 	let dragOver = $state(false);
 	let currentCvPath = $state('');
 	let profileLoading = $state(true);
+	/** Not read is not the same as none. */
+	let profileFailed = $state(false);
+	let docsFailed = $state(false);
 
 	async function loadProfile() {
 		profileLoading = true;
+		profileFailed = false;
 		try {
 			const p = await apiFetch<{ base_cv_path?: string }>('/api/settings/profile');
 			currentCvPath = p.base_cv_path ?? '';
 		} catch {
-			//
+			profileFailed = true;
 		} finally {
 			profileLoading = false;
 		}
@@ -30,13 +36,14 @@
 
 	async function loadDocs() {
 		docsLoading = true;
+		docsFailed = false;
 		try {
 			const docs = await apiFetch<Document[]>('/api/documents');
 			const cvs = docs.filter((d) => d.doc_type === 'cv');
 			names = await loadJobNames(cvs.map((d) => d.job_match_id));
 			documents = cvs;
 		} catch {
-			//
+			docsFailed = true;
 		} finally {
 			docsLoading = false;
 		}
@@ -57,9 +64,10 @@
 			);
 
 			currentCvPath = result.path;
+			profileFailed = false;
 			successMsg = 'CV saved.';
-		} catch (e: any) {
-			error = e.message ?? 'Upload failed';
+		} catch (e) {
+			error = errorText(e);
 		} finally {
 			uploading = false;
 		}
@@ -92,6 +100,13 @@
 	});
 </script>
 
+{#snippet unread(text: string, again: () => void)}
+	<div role="alert" class="flex flex-wrap items-center gap-x-3 gap-y-1">
+		<p class="text-base">{text}</p>
+		<Button kind="quiet" onclick={again}>Try again</Button>
+	</div>
+{/snippet}
+
 <div class="page">
 	<PageHead
 		title="CV"
@@ -110,7 +125,9 @@
 	<Card title="Base CV">
 		<div class="grid gap-3 md:grid-cols-2 md:items-center md:gap-5">
 			<div class="min-w-0">
-				{#if !profileLoading && currentCvPath}
+				{#if profileFailed}
+					{@render unread('The CV could not be read.', loadProfile)}
+				{:else if !profileLoading && currentCvPath}
 					<p class="text-base [overflow-wrap:anywhere]">{fileName(currentCvPath)}</p>
 					<Fold>{currentCvPath}</Fold>
 				{:else if !profileLoading}
@@ -150,6 +167,8 @@
 	<Card title="Tailored CVs">
 		{#if docsLoading}
 			<Loading rows={5} />
+		{:else if docsFailed}
+			{@render unread('The tailored CVs could not be read.', loadDocs)}
 		{:else if documents.length === 0}
 			<Empty title="No tailored CV yet." text="One is made when a search matches a job." />
 		{:else}

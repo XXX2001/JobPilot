@@ -46,9 +46,5 @@ export async function loadJobNames(
 	return names;
 }
 
-/** "30 Dec" */
-export const shortDate = (iso: string): string =>
-	new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-
 /** The file name of a path, without its folders. */
 export const fileName = (path: string): string => path.split(/[\\/]/).pop() ?? path;

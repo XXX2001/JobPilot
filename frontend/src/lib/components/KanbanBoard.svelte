@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { createEventDispatcher } from 'svelte';
-	import { Button, Card, Chip, Fold, Menu, Row, Rows } from '$lib/components/ui';
-	import { dateTime, webLink } from '$lib/utils/sentList';
-	import { serverDate } from '$lib/utils/prepare';
+	import { Card, Fold, Menu, Row, Rows } from '$lib/components/ui';
+	import { dateTime, shortDate } from '$lib/utils/dates';
+	import { unsentWord, webLink } from '$lib/utils/sentList';
 	import type { Application } from '$lib/types/api';
 	import SentButtons from './SentButtons.svelte';
 	import { columnFor, needsUserAction, stateOf, statusForColumn } from '$lib/utils/trackerColumns';
@@ -14,8 +14,8 @@
 		{ id: 'interview', label: 'Interview' },
 		{ id: 'offer', label: 'Offer' },
 		{ id: 'rejected', label: 'Rejected' },
-		{ id: 'to_submit', label: 'To submit', heading: 'Not recorded as sent', folded: true },
-		{ id: 'not_submitted', label: 'Not submitted', folded: true }
+		{ id: 'to_submit', label: 'To submit', heading: 'Not confirmed', folded: true },
+		{ id: 'not_submitted', label: 'Not submitted', heading: 'Not sent', folded: true }
 	];
 
 	let { applications = [] }: { applications: Application[] } = $props();
@@ -81,9 +81,6 @@
 	function addEvent(appId: number, eventType: string) {
 		dispatch('addEvent', { id: appId, event_type: eventType });
 	}
-
-	const shortDate = (iso: string) =>
-		serverDate(iso).toLocaleDateString([], { day: 'numeric', month: 'short' });
 </script>
 
 {#snippet rows(items: Application[])}
@@ -100,19 +97,15 @@
 				class="cursor-grab active:cursor-grabbing {draggedId === app.id ? 'opacity-40' : ''}"
 				data-application={app.id}
 			>
-				{#snippet side()}
-					{#if app.status === 'needs_verification'}
-						<span title={app.confirmation_evidence ?? ''}><Chip tone="warn">unverified</Chip></span>
-					{:else if app.status === 'awaiting_submission'}
-						<Chip>prepared</Chip>
-					{/if}
-					<span>{shortDate(app.applied_at ?? app.created_at)}</span>
-				{/snippet}
+				{#snippet side()}{shortDate(app.applied_at ?? app.created_at)}{/snippet}
 				<div class="space-y-3">
 					<p class="text-xs text-muted-foreground">
-						{app.applied_at ? 'Sent' : 'Prepared'}
+						{app.applied_at ? 'Sent' : unsentWord(app.status)}
 						{dateTime(app.applied_at ?? app.created_at)} · <span class="capitalize">{app.method}</span>
 					</p>
+					{#if app.status === 'needs_verification' && app.confirmation_evidence}
+						<p class="max-w-[72ch] text-sm [overflow-wrap:anywhere]">{app.confirmation_evidence}</p>
+					{/if}
 					{#if needsUserAction(app.status)}
 						<div class="[&_button]:min-h-11 [&_button]:text-sm">
 							<SentButtons

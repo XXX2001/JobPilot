@@ -585,7 +585,7 @@ def refusal_rank(name: str) -> int | None:
     if name and _REFUSAL.fullmatch(name):
         return 0
     if _NEEDED_ONLY.search(name) and (_SAYS_NO.search(name) or re.search(
-            r"\b(?:only|nur|uniquement|seulement)\b", name)):
+            r"\b(?:only|nur|uniquement|seulement|accept|allow|accepter|akzeptieren)\b(?!.*\b(?:marketing|other|optional)\b)", name)):
         return 1
     if _SAYS_NO.search(name) and (not _ACCEPT.search(name) or not re.search(
             r"\b(?:reject|refuse|decline|deny|refuser|rejeter|ablehnen)\b", name)):

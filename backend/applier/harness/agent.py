@@ -3120,8 +3120,8 @@ class _Run:
 
     def partners_way(self, action: Control) -> bool:
         """A way through another company's account; that company's own site is no such case."""
-        return action.get("role") in {"button", "link"} and not _answers(action) and (
-            matches_words(action, PARTNER)
+        return action.get("role") in {"button", "link"} and (
+            not _answers(action) and matches_words(action, PARTNER)
             or matches_words(action, UPLOAD) and matches_words(action, PARTNER_FILE)) and (
             site_policy.site_of(self.page.url) in {"known_system", "other"})
 
@@ -3164,7 +3164,7 @@ class _Run:
             and not matches_words(action, SUBMIT_PATTERN) and COOKIE_ACCEPT.search(label)):
             # "Accept and continue" of a banner moves no form on. A notice with a choice beside
             # it is not accepted: it is refused there, or left alone.
-            return "skip" if leaves_a_choice(action) else None
+            return "skip" if leaves_a_choice(action) and refusal_rank(label) is None else None
         on_form = self.form_context(snap, self.page_kind)
         identity = identity_of(snap, action)
         if self.account is None and not on_form and not action.get("submits") and (

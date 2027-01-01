@@ -323,7 +323,7 @@ async def test_a_question_over_the_page_is_not_refused(page, said, names):  # no
 
 @pytest.mark.parametrize("refusal", ["Deny", "Non merci", "Nein, danke", "Tout rejeter", "Nur notwendige Cookies",
     "Use necessary cookies only", "Nur essenzielle Cookies akzeptieren", "Do not consent", "Nicht zustimmen",
-    "Continuer sans consentir", "Tout interdire", "Je n'accepte pas", "Decline optional and accept necessary",
+    "Continuer sans consentir", "Accept necessary", "Tout interdire", "Je n'accepte pas", "Decline optional and accept necessary",
     "Alle ablehnen und nur notwendige akzeptieren"])
 async def test_the_refusal_is_taken_when_the_model_would_accept(page, refusal):  # noqa: F811
     await page.set_content(over(FORM, ("Accept all", GONE), (refusal, GONE), said="Cookies help us."))
@@ -398,7 +398,8 @@ async def test_an_upload_without_a_name_gets_the_cv_only_when_nothing_names_it( 
     assert await page.evaluate("document.querySelector('[type=file]').files.length") == files
 
 
-@pytest.mark.parametrize("name", ["Add LinkedIn CV", "CV aus Ihrem XING-Profil importieren", "Upload CV via Dropbox"])
+@pytest.mark.parametrize("name", ["Add LinkedIn CV", "CV aus Ihrem XING-Profil importieren", "Upload CV via Dropbox",
+                                  "Attach CV via Box", "Upload CV from iCloud"])
 async def test_a_partner_on_an_upload_button_is_never_taken(page, cv, name):  # noqa: F811
     await page.set_content(f"""<script>window.sent = 0; window.got = []</script><form>{NAME}
         <button type=button onclick="got.push(1)">{name}</button>{SEND}</form>""")

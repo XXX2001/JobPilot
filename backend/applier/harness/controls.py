@@ -285,7 +285,7 @@ PARTNER = re.compile(
     r"(?:linked\s?in|indeed|xing|google|facebook|apple)\b", re.I)
 # On a button that takes a file, the name alone tells whose way it is.
 PARTNER_FILE = re.compile(
-    r"\b(?:linked\s?in|indeed|xing|google|facebook|apple|dropbox|one\s?drive|monster|stepstone|glassdoor|icloud|viadeo|box|github)\b", re.I)
+    r"\b(?:linked\s?in|indeed|xing|google|facebook|apple|dropbox|one\s?drive|monster|stepstone|glassdoor|icloud|viadeo|(?:via|from|depuis|von|aus) box|github)\b", re.I)
 MAILBOX = re.compile(r"^(?:mail|webmail|outlook|messagerie)\.|(?:^|\.)outlook\.", re.I)
 NON_SUBMIT_ROLES = {
     "checkbox",

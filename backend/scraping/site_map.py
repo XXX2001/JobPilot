@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 
 _FILE = "site_maps.json"
 MAX_CARDS = 200
+#: What a map names, for the model's answer.
+PARTS = ("card", "id", "title", "company", "place", "link")
 #: After a repair that failed, the model is not asked again about this site for this long.
 REPAIR_PAUSE_S = 6 * 3600
 _pause_until: dict[str, float] = {}

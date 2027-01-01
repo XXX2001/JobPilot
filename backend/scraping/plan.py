@@ -14,10 +14,11 @@ budget of its own. The signed-out requests to that site are then search pages on
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from lxml import etree
@@ -43,7 +44,7 @@ from backend.monitor.store import (
     rescore_all,
     upsert_discovered,
 )
-from backend.scraping import boards, budget, chrome_reader
+from backend.scraping import boards, budget, chrome_reader, site_map
 from backend.scraping.boards import PACED_SITES, is_paced
 from backend.scraping.deduplicator import is_aggregator
 from backend.scraping.details import DETAIL_ADAPTERS, posting_ref
@@ -140,6 +141,27 @@ def _says_empty(html: str) -> bool:
             element.drop_tree()
     text = " ".join(tree.xpath("//text()")).casefold().replace("’", "'")
     return bool(_EMPTY_PAGE_RE.search(" ".join(text.split())))
+
+
+def _local_day(when: datetime) -> date:
+    """The owner's calendar day of a stored UTC time."""
+    return when.replace(tzinfo=timezone.utc).astimezone().date()
+
+
+async def _ask_for_map(prompt: str) -> str:
+    """Ask the owner's form model for a site map (``backend/scraping/site_map.py``)."""
+    from backend.llm import usage  # noqa: PLC0415 - only when a map has to be written
+    from backend.monitor.shortlist import _models  # noqa: PLC0415 - cycle
+
+    schema = {
+        "type": "object", "additionalProperties": False,
+        "properties": {name: {"type": "string"} for name in site_map.PARTS},
+        "required": list(site_map.PARTS),
+    }
+    with usage.purpose("site map"):
+        for model in await _models():
+            return json.dumps(await model.complete_json(prompt, schema, timeout=120))
+    raise RuntimeError("no model")
 
 
 def _keywords(row: SearchSettings | None) -> list[str]:
@@ -267,15 +289,24 @@ class PacedSearch:
             ).all()
         # Each board by itself: one that keeps refusing must not hold the others back.
         boards: dict[int, list] = {}
+        daily: dict[int, str] = {}  # the ones searched in the signed-in Chrome
         for pending, asked, source in rows:
             if is_paced(source):
                 boards.setdefault(source.id, []).append((pending, asked))
+                if self.chrome is not None and hours == 24 and self.chrome.searches(source.name):
+                    daily[source.id] = source.name
         now, due = naive_utc_now(), set()
         for board, searches in boards.items():
             last = max((asked for _pending, asked in searches if asked is not None), default=None)
-            if not any(pending for pending, _asked in searches) and (
-                last is None or now - last >= timedelta(hours=hours)
-            ):
+            if board in daily and last is not None:
+                # Once a day, from the day's own time: not 24 hours after the last page, which
+                # would move the searches later each day.
+                waited = _local_day(last) < _local_day(now) and (
+                    chrome_reader.search_hours(daily[board], chrome_reader._local_now())
+                )
+            else:
+                waited = last is None or now - last >= timedelta(hours=hours)
+            if waited and not any(pending for pending, _asked in searches):
                 due.add(board)
         if due:
             logger.info("Search plan: %d boards start again after %.1f h", len(due), hours)
@@ -295,6 +326,7 @@ class PacedSearch:
                 if await autopilot.asleep(db):
                     return
             await self._repeat_if_due()
+            await self._search_in_chrome()
             searches = await self._next_searches()
             budgets = {row.host: row for row in await budget.snapshot()}
             signed_out = await budget.enriched_today() < settings.ENRICH_DAILY_MAX
@@ -337,8 +369,18 @@ class PacedSearch:
         finally:
             self._running = False
 
-    async def _next_searches(self) -> dict[str, int]:
+    def _chrome_url(self, source: JobSource, item: SearchPlanItem, max_age: int | None) -> str:
+        """The address of this search in the signed-in Chrome, or "" when it runs signed out:
+        the board is not searched there, or the place has no known code."""
+        if self.chrome is None or not self.chrome.searches(source.name):
+            return ""
+        return chrome_reader.results_url(
+            source.name, item.keyword, item.location, max_age, item.page
+        )
+
+    async def _next_searches(self, in_chrome: bool = False) -> dict[str, int]:
         """Per site, the search that waits and was fetched longest ago (never first).
+        ``in_chrome``: the ones of the signed-in Chrome, else only the signed-out ones.
 
         First pages come before further pages, so that every keyword and place is reached
         before any of them is read deeper.
@@ -363,12 +405,74 @@ class PacedSearch:
         for item, source in rows:
             if not is_paced(source):
                 continue
+            if bool(self._chrome_url(source, item, max_age)) != in_chrome:
+                continue
+            if in_chrome:
+                first.setdefault(source.name, item.id)
+                continue
             try:
                 host = budget.site_key(self.search_url(source, item, max_age))
             except ValueError:
                 continue
             first.setdefault(host, item.id)
         return first
+
+    async def _search_in_chrome(self) -> None:
+        """Open at most one results page per board in the signed-in Chrome, when it is the
+        time for it. A failure here never stops the signed-out requests of the tick."""
+        for name, item_id in (await self._next_searches(in_chrome=True)).items():
+            try:
+                if self.chrome is not None and (
+                    await self.chrome.search_state(name) == chrome_reader.READY
+                ):
+                    await self._search_page(item_id)
+            except budget.BudgetWait:
+                continue  # another caller was first: nothing was opened
+            except Exception as exc:  # noqa: BLE001 - one site must not stop the others
+                logger.warning("Search plan: %s failed: %s", name, type(exc).__name__)
+                await self._mark(item_id, error=type(exc).__name__, failed=True)
+
+    async def _search_page(self, item_id: int) -> None:
+        """One search in the signed-in Chrome. Code reads the page with the site's saved map;
+        a model is asked only when there is no map, or the map no longer reads the page."""
+        async with AsyncSessionLocal() as db:
+            item = await db.get(SearchPlanItem, item_id)
+            source = await db.get(JobSource, item.source_id) if item else None
+            row = (await db.scalars(select(SearchSettings).limit(1))).first()
+        if item is None or source is None or not item.pending or self.chrome is None:
+            return
+        max_age = getattr(row, "max_job_age_days", None)
+        url = self._chrome_url(source, item, max_age)
+        if not url:
+            return
+        name = SITE_CONFIGS.get(source.name, {}).get("display_name") or source.name
+        what = f"{name} in the JobPilot Chrome, “{item.keyword}” in {item.location}"
+        outcome = await self.chrome.search(url, source.name)
+        if outcome.kind in ("busy", "away", "cut"):
+            return  # not searched: it waits for the Chrome
+        if outcome.kind == "objection":
+            until = _local(outcome.until) if outcome.until else "tomorrow"
+            await self._mark(item_id, error=f"The site showed {outcome.note}", keep=True)
+            self._health(source.name, "error", error=f"Blocked: {outcome.note}")
+            await self._say(f"{what}: {outcome.note}. Nothing is opened there before {until}.")
+            return
+        if outcome.kind != "read":
+            await self._mark(item_id, error="The results page did not load", failed=True)
+            await self._say(f"{what}: the page did not load.")
+            return
+        host, problem = site_map.host_of(url), ""
+        saved = site_map.load(host)
+        # The cards come before the words: a full page can say "no results" about a filter.
+        jobs = site_map.read_cards(outcome.page, saved, source.name) if saved else []
+        if jobs or not _says_empty(outcome.page):
+            jobs, problem = await site_map.read(outcome.page, host, source.name, _ask_for_map)
+        if problem:
+            # Not read is never "0 jobs".
+            await self._mark(item_id, error=f"The page was not read: {problem}")
+            self._health(source.name, "error", error=problem)
+            await self._say(f"{what}: the page was not read. {problem}")
+            return
+        await self._found(source, item, jobs, max_age, what)
 
     async def _search(self, item_id: int) -> None:
         async with AsyncSessionLocal() as db:
@@ -422,12 +526,19 @@ class PacedSearch:
             self._health(source.name, "error", error=error)
             await self._say(f"{what}: the page was not recognised.")
             return
+        await self._found(source, item, jobs, max_age, what)
+
+    async def _found(
+        self, source: JobSource, item: SearchPlanItem, jobs: list[RawJob],
+        max_age: int | None, what: str,
+    ) -> None:
+        """Store the jobs of one search that was read, and say so."""
         code, known = _country(source, item.location)
         found, new = await store_cards(source.id, jobs, code if known else "", max_age)
         size = boards.PAGE_SIZE.get(source.name, 10)
         pages = max(1, min(int((source.config or {}).get("max_pages", 1) or 1), MAX_PAGES))
         more = found >= size and new > 0 and item.page < pages
-        await self._mark(item_id, found=found, new=new, next_page=more)
+        await self._mark(item.id, found=found, new=new, next_page=more)
         self._health(source.name, "ok" if found else "empty", job_count=found)
         await self._say(
             f"{what}: {found} job{'s' * (found != 1)} found, {new} new match{'es' * (new != 1)}."
@@ -789,7 +900,8 @@ class PacedSearch:
                 continue
             entry = boards_seen.setdefault(source.id, {
                 "name": SITE_CONFIGS.get(source.name, {}).get("display_name") or source.name,
-                "done": 0, "waiting": 0, "failed": 0, "host": None,
+                "done": 0, "waiting": 0, "failed": 0, "host": None, "chrome": 0,
+                "source": source.name,
             })
             status.total += 1
             if entry["host"] is None:
@@ -799,6 +911,7 @@ class PacedSearch:
                     pass
             if item.pending:
                 entry["waiting"] += 1
+                entry["chrome"] += bool(self._chrome_url(source, item, max_age))
                 status.waiting += 1
             elif item.last_error:
                 entry["failed"] += 1
@@ -844,6 +957,13 @@ class PacedSearch:
                     parts.append(f"{entry['name']} allows few requests: {counts}, {when}")
                 else:
                     parts.append(f"{entry['name']} {why}: {counts}")
+            if entry["chrome"]:
+                start = chrome_reader.search_start(
+                    entry["source"], chrome_reader._local_now().date()
+                )
+                parts.append(
+                    f"{entry['chrome']} of them in the JobPilot Chrome, from {start:%H:%M}"
+                )
             if chrome_text:
                 parts.append(chrome_text)
         if boards_seen:

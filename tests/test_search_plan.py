@@ -20,7 +20,7 @@ from backend.models.assist import AutopilotSetting
 from backend.models.job import HostBudget, Job, JobMatch, JobSource, SearchPlanItem
 from backend.models.user import SearchSettings
 from backend.monitor import shortlist
-from backend.scraping import boards, budget, chrome_reader, plan
+from backend.scraping import boards, budget, chrome_reader, plan, site_map
 from backend.scraping.boards import MemberPosting
 from backend.scraping.plan import PacedSearch
 from backend.scraping.scrapling_fetcher import ScraplingFetcher
@@ -1195,3 +1195,80 @@ async def test_maybe_described_matches_no_longer_count_as_undecided():
     await _add_described_matches(2, None, digest)  # unjudged: still undecided
     async with AsyncSessionLocal() as db:
         assert await plan.undecided_waiting(db) == 2
+
+
+# ── Results pages in the signed-in JobPilot Chrome ────────────────────────────
+
+
+def results_page(titles) -> str:
+    return "<html><body><main>" + "".join(
+        f"<div data-job='{4200000000 + i}'><h3>{title}</h3><p>Co {i}</p><em>Lyon</em></div>"
+        for i, title in enumerate(titles)
+    ) + "</main><p>No results for your saved filter</p></body></html>"
+
+
+@pytest.fixture
+def chrome_search(monkeypatch, chrome):
+    """Searches in the signed-in Chrome switched on, at any hour; ``results`` is the page."""
+    monkeypatch.setattr(settings, "CHROME_SEARCH_SITES", ("linkedin",))
+    monkeypatch.setattr(chrome_reader, "search_hours", lambda *_: True)
+    chrome.results, chrome.searched = results_page(["Robotics Engineer", "ROS Developer"]), []
+
+    async def read_results(_context, url, seen=None):
+        chrome.searched.append(url)
+        if isinstance(chrome.results, Exception):
+            raise chrome.results
+        return chrome.results
+
+    monkeypatch.setattr(chrome_reader, "read_results", read_results)
+    site_map.save("www.linkedin.com", site_map.SiteMap(
+        card="//div[@data-job]", id=r"^(\d+)$", title=".//h3", company=".//p", place=".//em",
+        link="https://www.linkedin.com/jobs/view/{}/",
+    ))
+    return chrome
+
+
+async def test_a_known_place_is_searched_in_the_chrome_and_another_one_signed_out(
+    searches_only, clock, board, chrome_search
+):
+    await setup(["robotics engineer"], ("France", "Greece"))
+    board.pages["/jobs/search/"] = titles_page(["Control Engineer"])
+    paced = search(board, chrome=chrome_search)
+    status = await paced.top_up()
+    assert "1 of them in the JobPilot Chrome, from " in status.text
+    await paced.tick()
+    assert len(chrome_search.searched) == 1 and "geoId=105015875" in chrome_search.searched[0]
+    assert len(board.requests) == 1 and "location=Greece" in board.requests[0][1]
+    assert {i.location: (i.pending, i.last_found) for i in await items()} == {
+        "France": (False, 2), "Greece": (False, 1)}
+    found = {job.title: job.url for _match, job in await matches()}
+    assert found["ROS Developer"] == "https://www.linkedin.com/jobs/view/4200000001/"
+
+
+async def test_a_results_page_that_cannot_be_read_is_an_error_and_never_zero_jobs(
+    searches_only, clock, board, chrome_search, monkeypatch
+):
+    monkeypatch.setattr(shortlist, "_models", AsyncMock(return_value=[]))
+    chrome_search.results = "<html><body>A new layout</body></html>"
+    await setup(["robotics engineer"], ("France",))
+    paced = search(board, chrome=chrome_search)
+    await paced.top_up()
+    await paced.tick()
+    (item,) = await items()
+    assert item.last_found is None and item.last_error.startswith("The page was not read")
+    assert board.requests == []  # and it is not asked for signed out instead
+
+
+async def test_the_chrome_is_not_searched_outside_its_hours_or_when_it_is_not_switched_on(
+    searches_only, clock, board, chrome_search, monkeypatch
+):
+    monkeypatch.setattr(chrome_reader, "search_hours", lambda *_: False)
+    await setup(["robotics engineer"], ("France",))
+    board.pages["/jobs/search/"] = titles_page(["Control Engineer"])
+    paced = search(board, chrome=chrome_search)
+    await paced.top_up()
+    await paced.tick()
+    assert chrome_search.searched == [] and board.requests == []
+    monkeypatch.setattr(settings, "CHROME_SEARCH_SITES", ())
+    await paced.tick()
+    assert chrome_search.searched == [] and len(board.requests) == 1

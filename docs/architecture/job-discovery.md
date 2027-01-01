@@ -168,7 +168,7 @@ A refused search stays in the plan and is asked again after the wait. A search w
 
 `backend/scraping/plan.py#PacedSearch.status` gives the state in numbers and in one sentence, for example "LinkedIn allows few requests: 5 of 24 searches done, next at 28 Dec 21:40". `GET /api/queue/status` returns it as `plan`, and the queue page shows it.
 
-**Site maps, not connected yet.** `backend/scraping/site_map.py` reads the job cards of any results page with a small saved map: four XPaths, a pattern for the job id and the form of the link. A model writes the map once, and code follows it with no model call (`backend/scraping/site_map.py#read`). A map is saved only when it reads the page it was written for: three cards or more, most with a company, links on the same host (`backend/scraping/site_map.py#fault`). When a site changes, the map is repaired and the old one is kept beside it. After a repair that failed, the model is not asked again for six hours. Cards that a person cannot see are skipped. Nothing in the search plan uses this module yet.
+**Site maps.** `backend/scraping/site_map.py` reads the job cards of any results page with a small saved map: four XPaths, a pattern for the job id and the form of the link. A model writes the map once, and code follows it with no model call (`backend/scraping/site_map.py#read`). A map is saved only when it reads the page it was written for: three cards or more, most with a company, links on the same host (`backend/scraping/site_map.py#fault`). When a site changes, the map is repaired and the old one is kept beside it. After a repair that failed, the model is not asked again for six hours. Cards that a person cannot see are skipped. The searches in the signed-in Chrome use this module.
 
 **How long a cycle takes.** With 12 keywords and 2 places a cycle is 24 searches on one board. At the default gap that is about 4 hours when no description is read, and about 8 hours while a description is read between every two searches. A cycle runs once per refresh. From the automation level Find on, each board starts again by itself `SEARCH_REPEAT_HOURS` after its last search (0 means 24 once a level is saved, and never before that), once none of its own searches waits (`backend/scraping/plan.py#PacedSearch._repeat_if_due`). A board that keeps refusing does not hold the others back. At the level Off, the plan sends nothing, also no reading of a posting, until the owner presses "Scan for Jobs" (`backend/applier/autopilot.py#asleep`).
 
@@ -185,6 +185,15 @@ A board card has no description, so its match starts with a provisional score. T
 - The stored description is then scored (`backend/monitor/poller.py#rescore_match`). The shortlist picks the match up on its next tick, because its text became longer.
 
 `POST /api/queue/{match_id}/enrich-description` reads one posting on request, signed out, through the budget of the searches. It answers HTTP 429 with `Retry-After` when the site has to wait. Because the owner asks for it, it ignores the title rule and the daily number. It does not use the signed-in Chrome.
+
+### Searching in the signed-in Chrome
+
+Off by default. For a board in `CHROME_SEARCH_SITES` (LinkedIn only today), the results pages are opened in the JobPilot Chrome instead of signed out (`backend/scraping/plan.py#PacedSearch._search_in_chrome`). The conditions, the pace, the daily number and the stops are the ones of the posting reader below: a search and a posting share them, and an objection to one stops both for a day.
+
+- **Place.** Only a place whose code on the site is known is searched here (`backend/scraping/chrome_reader.py#PLACE_CODES`; France today). With the bare word "France", LinkedIn searched India. Another place stays signed out.
+- **Time.** The day's searches start at a time drawn for that day between 8h and 15h, and none starts after 20h (`backend/scraping/chrome_reader.py#search_start`). A day that was missed in the morning is searched later. With a daily repeat, the board starts again on the next calendar day, not 24 hours after its last page.
+- **Reading.** One page is opened, waited for until its text stays the same, and closed. Nothing is clicked or scrolled: on LinkedIn all 25 cards were there before any scroll. Code reads the page with the site's map; a model is asked only when there is no map or it no longer fits. A page that is not read is an error, never "0 jobs".
+- **No fallback.** While the Chrome is away, busy or stopped, the search waits. It is not sent signed out instead.
 
 ### Reading postings in the signed-in Chrome
 
@@ -316,6 +325,7 @@ Routes are listed in [api-routes](../reference/generated/api-routes.md), columns
 - An objection found just before a form starts is not lost. `tests/test_chrome_reader.py#test_an_objection_found_just_before_a_form_starts_still_stops_the_reader`
 - After an objection the older reader of the monitor opens nothing either. `backend/monitor/poller.py#_read_linkedin_pages`, `tests/test_monitor_poller.py#test_linkedin_reader_opens_nothing_for_a_day_after_the_site_objected`
 - A read leaves no tab behind, also when it is stopped. `backend/browser/quiet.py#own_tab`, `tests/test_chrome_reader.py#test_the_posting_is_read_and_the_tab_is_closed`, `tests/test_chrome_reader.py#test_a_read_that_is_stopped_closes_its_tab`
+- A search in the signed-in Chrome is never sent signed out instead, and a page that is not read is never "0 jobs". `backend/scraping/plan.py#PacedSearch._search_page`, `tests/test_search_plan.py#test_a_results_page_that_cannot_be_read_is_an_error_and_never_zero_jobs`, `tests/test_search_plan.py#test_the_chrome_is_not_searched_outside_its_hours_or_when_it_is_not_switched_on`
 - A sign-in or check page is an objection and is never loaded. `backend/browser/quiet.py#guard_documents`, `tests/test_chrome_reader.py#test_a_sign_in_or_check_page_is_an_objection_and_is_never_loaded`
 - An objection stops the signed-in reads of the site for a day, and the owner sees it. `backend/scraping/chrome_reader.py#ChromePostings.read`, `tests/test_search_plan.py#test_an_objection_stops_the_signed_in_reads_for_a_day_and_the_owner_sees_it`, `tests/test_chrome_reader.py#test_an_objection_stops_the_reader_for_a_day`
 - A Chrome that is closed or signed out opens no page and uses none of the day's reads. `tests/test_chrome_reader.py#test_a_chrome_that_is_signed_out_opens_no_page_and_uses_no_read`, `tests/test_search_plan.py#test_without_a_usable_chrome_the_site_waits_and_is_not_read_signed_out`
@@ -356,6 +366,7 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 | `ENRICH_DAILY_MAX` | posting pages asked for signed out per day |
 | `CHROME_READ_GAP_SECONDS` | shortest and longest wait between two posting pages read in the signed-in Chrome |
 | `CHROME_READ_DAILY` | posting pages read in the signed-in Chrome per site and day; 0 switches that reader off |
+| `CHROME_SEARCH_SITES` | boards whose results pages are opened in the signed-in Chrome; empty: none |
 | `jobpilot_scraper_headless` | whether the search browser agent shows a window |
 
 ## Tests

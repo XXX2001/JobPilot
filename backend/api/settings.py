@@ -296,8 +296,8 @@ async def list_models(
         form = await load_form_config()
         if not form.url.strip():
             return ModelListResponse(error="No model server address is configured.")
-        models, error = await served(form.url, form.plain_http_ok)
-        return ModelListResponse(models=models, error=error)
+        found = await served(form.url, form.plain_http_ok)
+        return ModelListResponse(models=found.models, error=found.error)
     url = base.rstrip("/") + "/models"
     key = settings.LLM_API_KEY.get_secret_value() or settings.OPENAI_API_KEY.get_secret_value()
     try:

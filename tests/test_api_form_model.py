@@ -208,8 +208,8 @@ async def test_address_visibility(peer, host, forwarded, visible):
         headers.append((forwarded.encode(), b""))
     request = Request({"type": "http", "client": (peer, 1), "headers": headers})
     result = await api.get_form_model(request)
-    assert result["url"] == ("https://example.test/v1" if visible else None)
-    assert result["url_hidden"] is (not visible)
+    assert result.url == ("https://example.test/v1" if visible else None)
+    assert result.url_hidden is (not visible)
 
 
 @pytest.mark.parametrize("failure", ["success", "wrong_model", "wrong_answer", "timeout"])

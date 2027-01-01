@@ -27,12 +27,15 @@ or a log line. Remote access stays unsupported: it needs real authentication.
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import logging
 import os
 import secrets
 from pathlib import Path
 from typing import Iterable
 from urllib.parse import urlsplit
+
+from fastapi import Request
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +85,22 @@ def _forwarded(headers) -> str:
                 if part.strip().lower().startswith("for=")
             ]
     return ",".join(found)
+
+
+def _loopback(host: str) -> bool:
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host == "localhost"
+    return (getattr(address, "ipv4_mapped", None) or address).is_loopback
+
+
+def asked_on_this_computer(request: Request) -> bool:
+    """A page here asked, and no proxy passes the question on for another computer."""
+    if any(name in request.headers for name in ("forwarded", "x-forwarded-for", "x-real-ip")):
+        return False
+    peer = request.client.host if request.client else ""
+    return _loopback(peer) and _loopback(_host_only(request.headers.get("host", "")))
 
 
 def _cookie(header: str, name: str) -> str | None:

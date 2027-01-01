@@ -29,13 +29,12 @@ What the [paced board search](../architecture/job-discovery.md#the-paced-board-s
 ## Not built
 
 - **A CV in advance for matches of the board search.** The batch run produces CVs for its own matches. A board match gets its description later, and no CV until the application is prepared.
-- **Code readers for the other boards.** Indeed, Google Jobs, Welcome to the Jungle and Glassdoor are planned and paced; the writing model reads each of their search pages, and their posting pages are not read.
+- **Posting pages of the other boards.** Indeed, Google Jobs, Welcome to the Jungle and Glassdoor are planned and paced. The writing model reads each of their search pages, and their posting pages are not read.
 - **A closed posting.** The signed-out posting reader does not recognise "no longer accepting applications", and a 404 page goes to the model. The reader of the signed-in page does not recognise it either: the saved page is an open posting, so no sign that does not depend on the language could be taken from it. A posting that answers HTTP 404 or 410 there counts as a try without text.
 - **LinkedIn's own form on the signed-in page.** The saved page is a posting with the employer's form. The words "Easy Apply" appear on it only in the cards of other jobs. The reader therefore stores `external` when it sees the link to the employer, and stores nothing otherwise; `easy_apply` is never concluded from this page.
 - **The employer's address.** The signed-in page holds the address of the employer's form inside LinkedIn's redirect link. It is not stored in `jobs.apply_url`.
 - **A separate budget per kind of page.** A refused signed-out posting page stops the whole site for the back-off time, searches included, and doubles the gap of the searches too. After that the searches go first. Where the postings are read in the signed-in Chrome, the signed-out requests are searches only.
 - **`.env.example`.** It does not list `CHROME_READ_GAP_SECONDS` and `CHROME_READ_DAILY`. [Configuration](../configuration.md#paced-search-of-the-job-boards) and the generated settings reference do.
-- **The way into LinkedIn's form.** `backend/applier/harness/site_entry.py` looks for the apply button by a class name of the older interface (`jobs-apply-button`). The signed-in page saved on 2026-12-29 holds generated class names only, and not that one; it is a posting with the employer's form, so it shows no button of LinkedIn's own form. Whether the form driver still finds that button is not established; this note only records the observation.
 - **The daily allowance on the clock that cannot be set.** A wall clock set forward by a day gives a second allowance; the gap and the silence after a refusal are not affected.
 - **A lower bound on `BOARD_GAP_SECONDS`.** `0,0` is accepted (the tests use it). The back-off has a floor in code.
 - **The dry-run preview** covers the custom sites only.

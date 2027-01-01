@@ -2,7 +2,7 @@
 
 > Developer workflow for JobPilot: repo layout, local setup, the test suite, and quality tooling. For the full contributor guide see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-JobPilot is a single-user, self-hosted app: a **FastAPI** backend (Python 3.12) that also serves a compiled **SvelteKit** frontend (Node 20), backed by **SQLite** and the **Tectonic** LaTeX compiler. The launcher (`start.py`) runs both halves from one process.
+JobPilot is a single-user, self-hosted app: a **FastAPI** backend (Python 3.12) that also serves a compiled **SvelteKit** frontend (Node 20), backed by **SQLite** and the **Tectonic** LaTeX compiler. One backend process serves both.
 
 ---
 
@@ -10,15 +10,16 @@ JobPilot is a single-user, self-hosted app: a **FastAPI** backend (Python 3.12) 
 
 | Path | What lives there |
 | --- | --- |
-| `backend/` | FastAPI app. Subpackages: `api/` (routers + WebSocket), `applier/` (apply engine), `scraping/` (job-source orchestrator + fetchers), `latex/` (CV tailoring → Tectonic compile), `llm/` (provider factory, CV editor, prompts), `matching/` (fit engine), `gmail/`, `models/` (SQLAlchemy + schema), `scheduler/`, `security/`, `utils/`. Entry point is `backend/main.py:app`; settings in `backend/config.py`; DB engine in `backend/database.py`. |
+| `backend/` | FastAPI app. Every file is in the generated [module map](reference/generated/module-map.md). Entry point `backend/main.py`, settings `backend/config.py`, database engine `backend/database.py`. |
 | `frontend/` | SvelteKit app. Source under `src/`; the compiled site lands in `frontend/build/` (served by the backend in production). `npm run dev` runs Vite with hot reload. |
-| `tests/` | Pytest suite (~90 files). `conftest.py` handles DB isolation; `factories.py` builds fixtures; `integration/` holds real-network tests. |
+| `tests/` | Pytest suite. `conftest.py` handles DB isolation; `factories.py` builds fixtures; `integration/` holds real-network tests. |
 | `alembic/` + `alembic.ini` | Database migrations. The test bootstrap runs `init_db()` which exercises the migration path. |
 | `scripts/` | Operational scripts: `download_tectonic.py`, `backup_db.py`, `migrate_legacy_applied.py`, plus `install.sh`/`install.ps1` and `setup.sh`/`setup.ps1`. |
-| `bin/` | Bundled native binaries (the downloaded `tectonic` engine). |
+| `bin/` | Downloaded native binaries (the downloaded `tectonic` engine). |
 | `data/` | Runtime data — `jobpilot.db`, generated CVs/letters, browser sessions, logs. Created on first run. |
 | `docs/` | Architecture, subsystem, and reference documentation. |
-| `start.py` | Launcher: prerequisite checks, port handling, `uvicorn` boot. |
+| `jobpilot`, `scripts/launcher/` | The native launcher ([runtime](architecture/runtime.md)). |
+| `start.py` | Second, simpler launcher. |
 | `pyproject.toml` | Python deps, dev tools, pytest/coverage/ruff config. |
 | `Dockerfile`, `docker-compose.yml` | Container build (pins the same Tectonic version as `download_tectonic.py`). |
 
@@ -39,7 +40,7 @@ uv run python scripts/download_tectonic.py
 cd frontend && npm ci && npm run build && cd ..
 
 # 4. Environment
-cp .env.example .env   # then fill LLM_API_KEY
+cp .env.example .env   # then set your writer, see llm-providers.md
 ```
 
 `download_tectonic.py` fetches the platform-correct Tectonic binary into `bin/tectonic` (or `bin/tectonic.exe` on Windows) and skips if a working binary already exists. Its version pin must stay aligned with the `TECTONIC_VERSION` ARG in `Dockerfile` so local dev and the container install the same engine.
@@ -47,12 +48,12 @@ cp .env.example .env   # then fill LLM_API_KEY
 ### Running the app
 
 ```bash
-uv run python start.py            # serves the built frontend at http://localhost:8000
+./jobpilot start                  # the usual way, see runtime
+uv run python start.py            # or the simple launcher
 ```
 
-`start.py:main` (`start.py:100`) first runs `check_prerequisites()` (`start.py:17`), which fails fast if the `frontend/build/` output, or the `tectonic` binary are missing. It honors `JOBPILOT_HOST` / `JOBPILOT_PORT` (the same vars `backend/config.py` reads), stops if the target port is in use (`check_port()`), opens a browser tab, then boots `backend.main:app` under uvicorn.
-
-For frontend work, run the dev server instead, which proxies API calls to the backend on port 8000:
+For frontend work, run the Vite server. It has no proxy, so set `VITE_API_BASE_URL` to the address of
+the backend ([frontend](architecture/frontend.md#build-and-serving)).
 
 ```bash
 cd frontend && npm run dev
@@ -124,16 +125,6 @@ CI (`.github/workflows/ci.yml`) runs once per change, on the pull request and on
 
 - **Ruff** is the backend linter/formatter (`[tool.ruff]` in `pyproject.toml`): `line-length = 100`, rule sets `E`, `F`, `I` (pycodestyle, pyflakes, isort). Run with `uv run ruff check backend/ tests/`.
 - **Vulture** is used ad hoc for dead-code sweeps (unused functions, unreachable code) at `--min-confidence 80`, paired with ruff `--fix` for unused imports/bindings. It is not wired into CI; run it manually when doing a cleanup pass.
-- **Codegraph index** — the repo ships a `.codegraph/` SQLite knowledge graph of every symbol/edge/file, queryable via the codegraph MCP tools for fast code navigation. It is regenerated by a file watcher and is gitignored; it is a developer convenience, not a build dependency.
-
-### Pre-commit credential guard
-
-A local (not version-controlled) `.git/hooks/pre-commit` hook blocks secrets from being committed. It:
-
-1. Rejects any staged `.env` / `.env.*` file (but allows `.env.example`).
-2. Scans **added lines only** for credential-shaped values — Google AI keys (`AIza…`), OpenAI (`sk-…`), Anthropic (`sk-ant-…`), and PEM private keys — skipping `.env.example` and `*.lock`/`uv.lock`.
-
-It aborts the commit on a match. For a genuine false positive, bypass with `git commit --no-verify`. Because the hook is not in version control, install it manually after cloning.
 
 ### Commit style
 
@@ -147,5 +138,5 @@ Conventional-Commits — `type(scope): summary`, e.g. `feat(scraping): add batch
 - [README.md](../README.md) — project overview, install, and quick start.
 - [docs/architecture/](architecture/README.md) — system internals and request lifecycles.
 - [docs/api-reference.md](api-reference.md) — REST + WebSocket reference.
-- [docs/file-map.md](file-map.md) — every backend file and its responsibility.
+- [Module map](reference/generated/module-map.md): every Python file.
 - [docs/index.md](index.md) — full documentation index.

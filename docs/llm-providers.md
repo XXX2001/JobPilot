@@ -25,38 +25,13 @@ BROWSER_LLM_PROVIDER ─► make_browser_llm() ─► browser_use Chat* (ChatOpe
                                                 └─ auto_apply / assisted_apply browser-use fallback
 ```
 
-## The contracts: `base.py`
+## Clients and errors
 
-[`backend/llm/base.py`](../backend/llm/base.py) defines two runtime-checkable
-Protocols and the **neutral exception types** that every adapter raises (so
-callers catch one set of errors regardless of provider).
-
-### `LLMClient` Protocol (`base.py`)
-
-```python
-async def generate_text(self, prompt, *, response_mime_type=None, response_schema=None) -> str
-async def generate_json(self, prompt, schema: Type[T]) -> T
-```
-
-`generate_text` is the primitive; `generate_json` builds on it (validating
-against a Pydantic model). `response_mime_type="application/json"` is the
-cross-provider signal that JSON output is wanted — each adapter implements that
-however its provider allows (see the adapter table below).
-
-### Neutral exceptions (`base.py`)
-
-| Exception | Meaning |
-|---|---|
-| `LLMRateLimitError` | Provider returned a 429 / rate-limit error |
-| `LLMCallFailed` | Non-rate-limit failure (bad key, network, 5xx) |
-| `LLMJSONError` | Returned text could not be parsed as the expected JSON |
-
-`parse_json_response` (`base.py`) is a shared helper that strips ```` ```json ````
-fences before `json.loads`, used by every adapter.
+The client protocol, the neutral errors, which task uses which model, the time limits and the record of calls are on the [language models page](architecture/llm.md).
 
 ## The factory: `factory.py`
 
-Both raise a descriptive `ValueError` on an unknown value. Imports are deferred inside each branch so an unused provider's SDK never needs to be installed.
+Both factory functions raise a `ValueError` on an unknown value. Imports are deferred inside each branch so an unused provider's SDK is not imported.
 
 ### `make_llm_client()` — generation
 
@@ -86,7 +61,7 @@ model defaults to `gpt-4o`.
 
 The Claude calls run with no tools, no settings sources, no MCP servers and no session persistence, with the prompt on stdin, in a temporary directory.
 
-The shortlist uses the confirmed form model too, and falls back to the writing model while the form model is off. What is sent in each mode: [applying.md](applying.md#form-model-modes).
+The shortlist, the title gate and the site maps of the board search use the confirmed form model too, and fall back to the writing model while it is off. What is sent in each mode: [applying.md](applying.md#form-model-modes).
 
 ## The adapters
 
@@ -95,7 +70,7 @@ The shortlist uses the confirmed form model too, and falls back to the writing m
 Adapter for **any** OpenAI-compatible endpoint — hosted OpenAI, DeepSeek, or a
 local server (Ollama, LM Studio, vLLM) via `LLM_BASE_URL`.
 
-- Generation default model `gpt-4o-mini`; JSON via `response_format={"type": "json_object"}`.
+- Generation default model `gpt-4o-mini`. How it asks for JSON is on the [language models page](architecture/llm.md#the-adapters).
 - Key resolution: `LLM_API_KEY` → `OPENAI_API_KEY`, falling back to `"not-needed"`
   for keyless local servers (`openai_compat.py`).
 
@@ -112,8 +87,8 @@ Generation-only adapter over the Anthropic Messages API.
 - Key resolution: `LLM_API_KEY` → `ANTHROPIC_API_KEY`.
 - **No JSON-mode flag exists** on Anthropic, so JSON requests are steered with a
   system instruction (`"Respond with only a single valid JSON object…"`) and
-  parsed downstream; unlike the other two adapters there is **no prose-retry**
-  on parse failure — it raises `LLMJSONError` immediately (`anthropic_client.py`).
+  parsed downstream. It does not ask again after a parse failure: it raises
+  `LLMJSONError` (`anthropic_client.py`).
 
 ## Provider × role support matrix
 
@@ -125,42 +100,21 @@ Generation-only adapter over the Anthropic Messages API.
 
 > Any other vendor exposing an OpenAI-compatible endpoint is reached through the `openai` provider by setting `*_BASE_URL` — it needs no dedicated adapter.
 
-## The consumers (none hard-bind to a provider)
-
-Each consumer accepts an injected client (defaulting to the factory) or calls a
-factory directly — none imports a concrete provider class.
-
-| Consumer | Role | Wiring |
-|---|---|---|
-| `CVEditor` | generation | `client or make_llm_client()` — `cv_editor.py` |
-| `CVModifier` | generation | `client or make_llm_client()` — `cv_modifier.py` |
-| `JobAnalyzer` | generation | `client or make_llm_client()` — `job_analyzer.py` |
-| `ScraplingFetcher` | generation | `__init__(llm_client: LLMClient)`, wired with `gen_client` in `main.py` |
-| `PlaywrightFormFiller` | generation | `llm_client=make_llm_client()` — `auto_apply.py`, `assisted_apply.py` |
-| `AutoApply` (browser fallback) | browser | `make_browser_llm()` — `auto_apply.py` |
-| `AssistedApply` (browser fallback) | browser | `make_browser_llm()` — `assisted_apply.py` |
-| `AdaptiveScraper` | browser | `_make_llm()` → `make_browser_llm()` — `adaptive_scraper.py` |
-
-`backend/main.py` builds one shared `gen_client = make_llm_client()` (`main.py`)
-and threads it into `CVEditor`, `JobAnalyzer`, `CVModifier`, and `ScraplingFetcher`. (Note: the
-`gen_client` is still stored as `app.state.llm` for historical reasons, but
-it may be any provider.)
-
 ## Startup validation: `Settings.validate_runtime_config`
 
 [`backend/config.py`](../backend/config.py) returns a list of human-readable
 generation problems (empty == ready). It is **provider-aware**: it validates only the
-credentials the *chosen* provider for each role needs, so a fully-local OpenAI
-setup is never asked for a hosted key. The app lifespan calls it fail-fast and
-aborts startup if it returns anything (`main.py`).
+credentials the *chosen* provider needs, so a fully-local OpenAI
+setup is never asked for a hosted key. The app lifespan stops the startup if it
+returns anything (`main.py`).
 
 Checks per role:
 
-- **Generation** — `auto` needs nothing; `claude` and `codex` need the program on PATH. `openai` needs `LLM_BASE_URL`
+- **Generation** (stops the startup): `auto` needs nothing; `claude` and `codex` need the program on PATH. `openai` needs `LLM_BASE_URL`
   (local) **or** `LLM_API_KEY`/`OPENAI_API_KEY` (hosted); `anthropic` needs
   `ANTHROPIC_API_KEY` (or `LLM_API_KEY`).
-- **Browser** — must be `openai`; needs `BROWSER_LLM_BASE_URL`
-  or an OpenAI key.
+- **Browser** (`validate_browser_llm_config`, only warns): `openai` needs `BROWSER_LLM_BASE_URL`,
+  `BROWSER_LLM_API_KEY` or `OPENAI_API_KEY`; `anthropic` needs `BROWSER_LLM_BASE_URL`.
 
 The `_openai_compatible_ok` helper (`config.py`) encodes the rule that a
 configured `*_BASE_URL` (a self-hosted server) satisfies the credential check

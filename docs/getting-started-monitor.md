@@ -2,7 +2,7 @@
 
 This guide takes you from a fresh clone to your first job notification on your phone.
 
-The discovery monitor runs inside JobPilot all the time. It checks job sources on a short timer, scores every new posting against your skills, and tells your phone about the suitable ones. Polling and scoring use no AI model. Sorting the new jobs afterwards does (see [the shortlist](#the-shortlist-apply-maybe-skip)).
+The discovery monitor runs inside JobPilot. It polls unless the [automation level](applying.md#autopilot) is **Off**. It checks job sources on a short timer, scores every new posting against your skills, and tells your phone about the suitable ones. Polling and scoring use no AI model. Sorting the new jobs afterwards does (see [the shortlist](#the-shortlist-apply-maybe-skip)).
 
 > **Monitor mode or batch mode?** JobPilot also has an older **batch mode**: you click **Scan for Jobs**, it scrapes a set of boards once (with an AI model for some sites), and fills the queue. Batch mode still works. The monitor is the always-on alternative: it polls by itself, uses plain web requests only, and tells you within minutes when a matching job appears. You can use both.
 
@@ -60,7 +60,7 @@ NTFY_URL=https://ntfy.sh/<your-topic>
 | `MONITOR_TICK_SECONDS` | `30` | How often JobPilot looks for sources that are due. Each source also has its own interval (see Step 6). |
 | `MONITOR_MAX_CONCURRENCY` | `8` | How many sources are polled at the same time. |
 
-Leave `JOBPILOT_AUTO_SUBMIT_ENABLED` at `false` (the default). With it and Autopilot off, JobPilot never clicks the final *Submit* button for you.
+Leave `JOBPILOT_AUTO_SUBMIT_ENABLED` at `false` (the default). With it off and the automation level below **Send**, JobPilot never clicks the final *Submit* button for you.
 
 **Restart JobPilot** after any change to `.env`. Settings are read only at startup.
 
@@ -70,7 +70,7 @@ To check: open **Settings → Search → Monitor** in the web app. It should say
 
 ## Step 3: tell JobPilot what you are looking for
 
-1. Upload your CV in the onboarding wizard (`/onboarding`) or on the **CV** page (`/cv`).
+1. Upload your CV in the onboarding wizard (`/onboarding`) or under **Documents → CV** (`/cv`).
 2. In **Settings → Search**, fill in:
    - **Keywords to include**: the job titles or fields you want (for example "data engineer").
    - **Locations**: cities or countries (for example "Paris" or "France"). The watchlist import in Step 6 needs at least one.
@@ -241,7 +241,7 @@ Each job is matched once. A job you have already seen, or one reposted with the 
 
 ## The shortlist: apply, maybe, skip
 
-Give your criteria in **Settings → You → Criteria**. Every 2 minutes JobPilot sorts up to 5 new matches, newest first, also those from a first poll. For SmartRecruiters, Greenhouse, Ashby and Lever it first reads the full public posting. Each job gets **apply**, **maybe** or **skip**, with a reason. A job known only by its title is marked as title only. The shortlist does not judge it. For the cards of a job board's own search, the [title gate](architecture/matching-and-shortlist.md#the-title-gate) does judge the title: it keeps the ones worth opening, and takes the others out of the queue.
+Give your criteria in **Settings → You → Criteria**. Every 2 minutes JobPilot sorts up to 5 new matches, newest posting first, also those from a first poll. For SmartRecruiters, Greenhouse, Ashby and Lever it first reads the full public posting. Each job gets **apply**, **maybe** or **skip**, with a reason. A job known only by its title is marked as title only. The shortlist does not judge it. For the cards of a job board's own search, the [title gate](architecture/matching-and-shortlist.md#the-title-gate) does judge the title: it keeps the ones worth opening, and takes the others out of the queue.
 
 **What goes to a model:** the posting, your criteria, your search keywords and the text of your CV, with contact details removed as far as they can be recognised. It goes to the form model you confirmed in **Settings → Automation → Form model**, or to your writing model while that is off.
 
@@ -317,4 +317,4 @@ LinkedIn prohibits automation and may restrict your account. When it is on, JobP
 - **Applying**: see [applying](applying.md) and the [user guide](user-guide.md).
 - **Welcome to the Jungle** as a monitor source (it is still in batch mode).
 - **Teamtailor and Personio** company boards.
-- **Automatic sending** is off by default (`JOBPILOT_AUTO_SUBMIT_ENABLED=false`, and Settings → Automation).
+- **Automatic sending** is off by default (`JOBPILOT_AUTO_SUBMIT_ENABLED=false`, and no **Send** level in Settings → Automation).

@@ -31,7 +31,7 @@ The runtime starts one FastAPI process (the backend) on the loopback address and
 |---|---|---|
 | `--chrome-profile PATH` | `start`, `setup` | Yes, for every later command (`backend/browser/choices.py#remember_profile`) |
 | `--sites LIST` | `start`, `setup` | Yes; Settings has the same switches (`backend/browser/choices.py#remember_sites`) |
-| `--autopilot` | `start` | No. It sets `JOBPILOT_AUTOPILOT` for this start only. After any restart, also the service's own restart after a crash, it is off; autopilot switched on in Settings stays on |
+| `--autopilot` | `start` | No. It sets `JOBPILOT_AUTOPILOT` for this start only. After any restart, also the service's own restart after a crash, it is off; the level chosen in Settings stays |
 
 `scripts/launcher/main.py#remember_options` checks every option before it writes the first one. It refuses a new profile while the backend or the JobPilot Chrome runs, and `--autopilot` while the backend runs. A relative `--chrome-profile` path is read from the folder you are in.
 
@@ -115,6 +115,8 @@ cvs/  letters/  templates/     documents
 attempts/                      frozen copies of documents used in applications
 my_skills.txt, skills.txt      optional, you write them
 title_brief.json               the title gate's brief of your search
+site_maps.json                 how to read the results pages of a job board
+usage/                         one line per model call: numbers and labels only
 browser_profiles/  browser_sessions/   per-site browser state of the older fillers
 chrome-view.password, credential.key, desktop.lock   container only
 ```

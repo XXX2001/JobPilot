@@ -55,7 +55,7 @@ secure"). `./jobpilot setup` therefore does this:
    Chrome, and prints the session states.
 
 `./jobpilot setup` and `./jobpilot status` also say whether forms give the address of the mailbox
-that JobPilot reads, and the dashboard shows a line when they do not. When that cannot be read,
+that JobPilot reads, and the Today screen shows a line when they do not. When that cannot be read,
 the command prints the profile e-mail and asks you to check it. Nothing is changed for you.
 
 While that window is open JobPilot starts no Chrome on the profile. If setup is interrupted, close
@@ -164,9 +164,9 @@ The welcome page's first step ("You") and the setup wizard show the login state 
 
 This is off by default. It needs both `LINKEDIN_READER_ENABLED=true` and LinkedIn switched on. LinkedIn prohibits automation and may restrict your account.
 
-The logged-out guest search gives cards without a description (spec D7: discovery is always logged out). After a `linkedin_guest` poll is committed, the cards that matched are opened once each in the owner's logged-in Chrome, the way the owner would open them. Pages are only read for jobs that already matched, a few at a time. The caller is `_read_linkedin_pages` in the poller ([monitor.md](monitor.md#linkedin-page-reading)).
+The logged-out guest search gives cards without a description (the monitor adapters are signed out; the older rule that all discovery is signed out is [withdrawn](decisions-2027-01-01.md#decided-by-the-owner)). After a `linkedin_guest` poll is committed, the cards that matched are opened once each in the owner's logged-in Chrome, the way the owner would open them. Pages are only read for jobs that already matched, a few at a time. The caller is `_read_linkedin_pages` in the poller ([monitor.md](monitor.md#linkedin-page-reading)).
 
-`read_jobs(urls, *, today=None) -> dict[url, Detail]` (`linkedin_detail.py:69`):
+`backend/monitor/linkedin_detail.py#read_jobs`:
 
 - Returns `{}` without opening anything when `running_endpoint()` is `None`, the URL list is empty, or the budget is spent. Budget = `min(MAX_PER_POLL, MAX_PER_DAY − opened today)`.
 - Attaches with `chrome.attach` and uses `browser.contexts[0]`, the owner's session. Each URL gets a new tab, and the tab is closed in `finally`. The context is never closed.
@@ -175,7 +175,7 @@ The logged-out guest search gives cards without a description (spec D7: discover
 - Login wall: if the page URL lands on `/login`, `/authwall`, `/checkpoint`, `/uas/login` or `/signup` (`_WALL`), it logs a warning and stops reading for this poll. The next poll tries again and spends one page of the cap.
 - A page that fails to load or parse is logged and skipped.
 
-`parse(main_text) -> Detail(description, apply_method)` (`linkedin_detail.py:50`) works on the visible text of `main`, in English and French:
+`backend/monitor/linkedin_detail.py#parse` returns a description and an apply method. It works on the visible text of `main`, in English and French:
 
 - Description: the text between "About the job" / "À propos de l'offre d'emploi" and the first end marker ("Set alert for similar jobs", "About the company", Premium upsell, or their French forms). Empty when there is no "About the job" heading.
 - `apply_method`, from the text above that heading: `closed` ("No longer accepting applications", …), else `easy_apply`, else `external` (a bare "Apply" / "Postuler" line), else `unknown`.
@@ -190,7 +190,7 @@ What the poller does with it:
 | Closed, or the new score is below `min_score` | as above. The match stays in the queue as `new` | no |
 | Seeding poll | Nothing read | nothing is notified on a seed |
 
-This is the only automated use of a logged-in account in discovery. It is bounded by the caps above, and it never searches or paginates while logged in.
+This reader never searches or paginates while signed in. It is not the only signed-in use in discovery: the search plan also reads posting pages in this Chrome, and with `CHROME_SEARCH_SITES` (empty by default) it opens LinkedIn results pages there. Owner: [job discovery](architecture/job-discovery.md#reading-postings-in-the-signed-in-chrome).
 
 ## Form driver
 
@@ -204,7 +204,7 @@ AUTO stays off by default (`JOBPILOT_AUTO_SUBMIT_ENABLED=false`). [Autopilot](ap
 
 ## Job-site accounts
 
-Accounts are created while a form is being filled: for a job you picked, and for a job that autopilot picked only when it may accept required terms.
+Accounts are created while a form is being filled: for a job you picked, and for a job that JobPilot picked only at the Send level with permission to accept required terms.
 
 Set your profile email and sign in to Google (Gmail) in the JobPilot Chrome from the
 welcome page's **You** step. When an isolated job-site account page offers **Sign in
@@ -226,7 +226,7 @@ Successful Google sign-in appears in **Settings → Search → Sites** with meth
 `google`, the profile email, and status `signed_in`. If Google cannot finish, the
 harness uses the site's password form when available; otherwise it reports
 **Sign-in needed on &lt;host&gt;** and leaves sign-in to the owner. Google account pages
-are never handled by a model. For a job that autopilot picked without the permission to
+are never handled by a model. For a job that JobPilot picked without the Send level and the permission to
 accept terms, Google is used only where an account is already on record: a first Google
 sign-in would open a new account.
 
@@ -292,7 +292,7 @@ The address must be HTTPS on a name that ends in `.ts.net`, or a loopback or Tai
 1. The form in "JobPilot fills these" shows what waits and the link. With `NTFY_URL` set, the alert on your phone carries the same link; whoever can read that ntfy topic gets it too.
 2. Open the link. The page shows the tab.
 3. Choose what your finger does: **Tap and drag** acts in the tab, **Scroll** scrolls it, **Move view** moves the picture. **+** and **−** change the size of the picture. To type, tap the field in the picture, write in the text box and press **Type**.
-4. Do the step yourself. JobPilot and its models do nothing in the tab while you are there.
+4. Do the step yourself. JobPilot and its models do nothing in the tab while you are there. If you press something besides the CAPTCHA in a form that holds typed text, JobPilot may treat the form as yours and not send it.
 5. Press **Done**. JobPilot reads the page again and goes on. If the step is not finished, it asks again with a new link.
 
 If you do the step at the computer before you open the link, JobPilot goes on by itself as before.

@@ -6,7 +6,7 @@ This page lists every boundary and the page that owns it. The details are on the
 
 ## HTTP API and WebSocket
 
-The backend serves JSON routes under `/api`, one WebSocket at `/ws` and the built frontend (`backend/api/ws.py#websocket_endpoint`). Commands and the WebSocket need a session secret (`backend/api/access.py#AccessBoundary`). Owner: [API](api.md). Access rules: [security](security.md#access-boundary). All routes: [API routes](../reference/generated/api-routes.md). The client side: [frontend](frontend.md).
+The backend serves JSON routes under `/api`, one WebSocket at `/ws` and the built frontend (`backend/api/ws.py#websocket_endpoint`). It also serves the [phone page](phone-handover.md) at `/handover`, with its own access rules. Commands and the WebSocket need a session secret (`backend/api/access.py#AccessBoundary`). Owner: [API](api.md). Access rules: [security](security.md#access-boundary). All routes: [API routes](../reference/generated/api-routes.md). The client side: [frontend](frontend.md).
 
 ## Chrome DevTools Protocol
 
@@ -31,7 +31,7 @@ Two separate paths:
 
 ## Job sources and employer sites
 
-The discovery monitor calls public feeds and pages logged out. The page scraper of the batch search may load a sign-in that it saved for another site ([security](security.md#which-service-receives-which-data)). The optional LinkedIn reader uses the owner's session. Owner: [job discovery](job-discovery.md). Forms are filled on employer and job sites: [form driver](form-driver.md).
+The discovery monitor calls public feeds and pages logged out. The page scraper of the batch search may load a sign-in that it saved for another site ([security](security.md#which-service-receives-which-data)). The optional LinkedIn reader and the [signed-in reader of the board search](job-discovery.md#reading-postings-in-the-signed-in-chrome) use the owner's session. Owner: [job discovery](job-discovery.md). Forms are filled on employer and job sites: [form driver](form-driver.md).
 
 ## Files
 

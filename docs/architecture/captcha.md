@@ -11,19 +11,21 @@ Who clears it depends on what fills the form.
 | A **form model**, on a form that the owner sends | The owner clears it, by hand |
 | The decision model (`DECISION_MODEL_URL`) without a form model, with the phone page off | One automated attempt at a reCAPTCHA v2, then the owner |
 | The same, with a phone link for this wait | The owner clears it |
-| The older form filler, when neither model is set | One automated attempt at a reCAPTCHA v2, then the owner |
+| The older form filler Tier 1 in `auto`, when neither model is set | One automated attempt at a reCAPTCHA v2, then the owner |
+| Tier 1 in `assisted`, and the browser agent (Tier 2) | No CAPTCHA step of JobPilot's own. The owner clears it |
 
 With a form model the attempt is `backend/applier/harness/agent.py#_Run.solve_captcha`.
 It comes last: an open CAPTCHA is the only thing the form lacks, and every check
-before a send has passed (`may_solve` in `backend/applier/harness/runner.py#_review`).
+before a send has passed (`may_solve` in `backend/applier/harness/runner.py#_harness_apply`).
+A run makes one attempt, of at most 150 seconds (`backend/applier/harness/agent.py#_CAPTCHA_TRY_S`).
 There are two reasons. The widget's own script may send the form as soon as it is
 answered, and the answer of a reCAPTCHA ends after about two minutes. A CAPTCHA that
 stands in front of a form goes to the owner.
 
 From the attempt until the click that sends, the driver watches the page
 (`backend/applier/harness/agent.py#SendWatch`). A press or a submit outside the
-widget, or a request that carries the answer, counts as a send, and the form is not
-sent a second time. A page that only checks the answer with its server looks the
+widget, a reload of the page, or a request that carries the answer counts as a send,
+and the form is not sent a second time. A page that only checks the answer with its server looks the
 same, so such a form goes to the owner too. The click on the widget is made only when
 nothing lies over it
 (`backend/applier/recaptcha_inpage/humanize.py#human_click_box`). Afterwards the page
@@ -47,7 +49,9 @@ the automated attempt.
 ## The entry point
 
 That path starts at `backend/applier/captcha_handler.py#check_and_handle_captcha`.
-The form driver and the older filler (`backend/applier/form_filler.py`) call it. It
+The form driver without a form model and the older filler
+(`backend/applier/form_filler.py`) call it. With a form model the driver calls
+`backend/applier/captcha_handler.py#try_solver`, the automated try alone. The function
 first asks `backend/applier/captcha_handler.py#detect_any_block` whether the
 page is blocked:
 
@@ -81,7 +85,7 @@ flowchart TD
 The solver lives in `backend/applier/recaptcha_inpage/` and runs in JobPilot's
 own Playwright page — it never opens a second browser. The handler drives it
 through `backend/applier/captcha_handler.py#_try_inpage_solve`, which never
-raises: on any problem it returns `False` and the handler falls through to the
+raises: on any problem it returns an empty string and the handler falls through to the
 human wait, so a broken or absent model cannot break the form.
 
 ### What it handles
@@ -166,6 +170,9 @@ also when `captcha_solver_enabled` is off.
 
 ## Limits
 
+- **Verified live on one page only.** On 2027-01-01 the solver passed on Google's
+  public demo page; the answer came after 67 seconds. The try inside an application
+  form is not yet tried on an employer's form.
 - **The solve rate is bounded by the decision model.** All four methods, the
   band re-ask and image upscaling are in place, but whether a challenge is solved
   depends on the model picking the right tiles; when it does not, every round is

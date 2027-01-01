@@ -23,7 +23,3 @@ What the first version of the [phone hand-over](../architecture/phone-handover.m
 - **The alert carries the link.** Everyone who reads the ntfy topic of `NTFY_URL` gets the link. They still need a path to the address. A private topic or a self-hosted server is the owner's choice.
 - **The count of wrong links.** It is kept for each asker, and an asker is the connection's address plus the `X-Forwarded-For` text (`backend/api/handover.py#_asker`). A program on this computer can invent that text and reach the limit for everyone (`backend/applier/handover.py#WRONG_MAX_ALL`), which refuses the owner's link for a minute. Such a program can already do more harm than that.
 - **Who is served, behind uvicorn's defaults.** The server takes the connection's address from `X-Forwarded-For` when the connection comes from loopback. Both checks of the rule then read the forwarded address, and a request passes only when it is private. A connection from elsewhere keeps its true address. The result is the same as without that default.
-
-## After the merge
-
-- `docs/reference/generated/` is not part of the commit. Run `tools/gen_reference.py` and commit its output; until then `tests/test_docs.py#test_generated_reference_is_current` fails.

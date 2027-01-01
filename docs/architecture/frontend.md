@@ -50,6 +50,8 @@ All settings sections stay mounted and only the active group is visible, so unsa
 | `ShortlistRow.svelte`, `CVReviewPanel.svelte`, `ApplyReviewModal.svelte`, `DiffBlock.svelte` | Pick jobs, check documents, approve a filled form |
 | `KanbanBoard.svelte`, `LinkApplicationModal.svelte` | Tracker and mail linking |
 | `LoginRequiredModal.svelte`, `StatusBar.svelte`, `HotkeyHelp.svelte` | Global, mounted by the layout |
+| `TodayLoop.svelte`, `ReadyStrip.svelte`, `NewMatchesFeed.svelte`, `WeekStats.svelte`, `SourceHealthPills.svelte` | The parts of Today |
+| `AutopilotBar.svelte`, `BatchPipelineTracker.svelte`, `StepTrace.svelte` | State of automation and of a search on Jobs; the steps of one form |
 | `BrowserLogins.svelte`, `GmailConnectCard.svelte`, `SetupWizard.svelte` | Set-up |
 
 ### Look

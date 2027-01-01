@@ -58,7 +58,7 @@ Reserved → CaptchaCheck → Filling → AwaitingConfirm → Submitting → Rec
 
 ### What each state actually does
 
-Most middle states (`CaptchaCheck`, `Filling`, `AwaitingConfirm`, `Submitting`) are **pass-through observability hooks** — they only log and advance. The real work happens in `RECORDING.on_enter` (`recording_on_enter`, `engine.py`), which calls `self._dispatch(ctx)` to run the chosen strategy. The middle states exist so the lifecycle is visible to tests/monitoring and provide hook points (e.g. a human captcha-solver pause).
+Most middle states (`CaptchaCheck`, `Filling`, `AwaitingConfirm`, `Submitting`) are **pass-through observability hooks** — they only log and advance. The real work happens in `RECORDING.on_enter` (`recording_on_enter`, `engine.py`), which calls `self._dispatch(ctx)` to run the chosen strategy. The middle states exist so the lifecycle is visible to tests and logs.
 
 `recording_next` (`engine.py`) maps the strategy result to a terminal:
 
@@ -159,7 +159,7 @@ The reserved placeholder is later updated in place by the recorder, or released 
 
 ## Form driver
 
-`backend/applier/harness/`. It opens its own tab in the JobPilot Chrome (see [browser.md](browser.md)) and works step by step. Native installs without a running JobPilot Chrome use a per-site profile.
+`backend/applier/harness/`. It opens its own tab in the JobPilot Chrome, which it starts when needed (see [browser.md](browser.md)), and works step by step. Where no Google Chrome is installed, an employer's site gets a per-site profile.
 
 ### Form model modes
 
@@ -183,7 +183,7 @@ The address and model name are stored in the database. An optional key comes onl
 The model gets a numbered list of the controls, a screenshot with the same numbers, and your facts. It answers with a page kind, one operation, one control number and one fact identifier. It never returns coordinates, and code types the fact's value. Only a written answer is free text, and it is always marked as new.
 
 - A choice needs a fact about that very question. Without one the question is collected for you.
-- The second model takes over, on the same page, after a connection error, a timeout (45 s; 120 s for the last model, which nobody follows), two invalid answers or two steps without effect.
+- The second model takes over, on the same page, after a failed call, a timeout (45 s; 120 s for the last model, which nobody follows), two invalid answers or two steps without effect.
 - No screenshot is taken on account, code, sign-in or mail pages.
 - Personal data is typed only on the host of your apply link, a host reached from it by the posting's apply button, or a known application system.
 - A phone field beside a dialling code that the page shows, such as "+33", gets your number as it is dialled in that country, without the code. When the page shows another country, JobPilot first chooses the country of your number in the page's own list. When it cannot, the field is left to you, and the message names the code on the page and your stored number. Beside such a code, a number stored without its country is not typed at all: store your phone number with its country code ("+33 ..."). In any phone field, the digits of the whole number without their "+" do not count as your number.
@@ -329,6 +329,8 @@ With `NTFY_URL` set, sign-ins, CAPTCHAs and a button you must press are announce
 
 Off by default. At the **Send** level of **Settings → Automation**, the prepare queue also sends (`autopilot.py`, `/api/autopilot`). The Settings page shows what you allow, and each part needs your confirmation.
 
+**Settings → Automation → Level** has four levels: **Off**, **Find** (searches every day), **Prepare** (also picks the best jobs and fills their forms; you press Send) and **Send**. What each level starts: [the automation level](architecture/prepare-queue-and-autopilot.md#the-automation-level).
+
 **The rule.** JobPilot may send without you when autopilot is confirmed in Settings, or `JOBPILOT_AUTOPILOT=true` for this run, and it is not paused. Pause always wins. `JOBPILOT_AUTO_SUBMIT_ENABLED` is another permission: it lets JobPilot send a form that you review first. Only the prepare queue sends without you, and only with a form model. **Apply** always asks you.
 
 | Option, off by default | What it adds |
@@ -343,7 +345,7 @@ Off by default. At the **Send** level of **Settings → Automation**, the prepar
 
 ### When a form is sent
 
-1. The [ready check](#ready-check) passes and nothing is left to you.
+1. The [ready check](#ready-check) passes and nothing is left to you. One gap may remain: a CAPTCHA that is all the form lacks gets [one automated try](architecture/captcha.md) after the checks below have passed. You also must not have pressed anything in the tab while a model was asked.
 2. Every answer comes from a stored fact, a stored answer (also through the [persona](#the-persona-answers-to-usual-questions)) or your CV (`harness/unattended.py`). The question must name the same thing as the fact: "City" is not answered by "City of birth". The title above the field and its hints count too: your name is not sent under "Emergency contact" or "Referee", nor under a title inside the form that JobPilot does not know. A value the site filled in itself must match one of them; a prefilled date, a slider, a hidden value or a hidden ticked box goes to you. One hidden value passes: the country that a phone widget sets by itself in its list of countries, when it is the country of the stored number that JobPilot typed beside it. A list that the site set, whose label holds only words for a phone, a country or a dialling code, also passes when its entry shows the dialling code with its "+" of your stored number, or its value is the two-letter code of that country. The stored number needs its own "+" or "00". An entry that only names the country does not pass.
 3. The answer is not one that identifies you: date or place of birth, passport, identity, social security or tax number, bank details. These are always yours, also when you stored them. So is nationality, except a plain question for it or for EU citizenship that your stored [nationality](#the-persona-answers-to-usual-questions) answers. A nationality that the site filled in by itself still waits for you.
 4. The field shows exactly what JobPilot typed. Only spaces and the writing of a phone number may differ. Beside a dialling code on the page, the field must hold your number under the code of its own country.
@@ -351,7 +353,7 @@ Off by default. At the **Send** level of **Settings → Automation**, the prepar
 6. The page does not say that a document or profile it already holds goes along, and shows no file name other than that of the document JobPilot attached. A summary line such as "First name: Bob" must show the value that JobPilot typed.
 7. Every part of the page can be read. A closed shadow root that shows something holds the form.
 8. The checks between review and click pass: same documents, same button, same values, no invalid field.
-9. Read again from the database: autopilot is on, the options still hold, the daily limit is not reached (counted again at the click), the application is still being filled, and a job it picked is still in "Apply first" and passes the hard filters.
+9. Read again from the database: autopilot is on, the options still hold, the form check was not switched on after the form started, the daily limit is not reached (counted again at the click), the application is still being filled, and a job it picked is still in "Apply first" and passes the hard filters.
 10. Last, the whole page is read again and must be the page of points 1 to 7: its words, every field with the hidden ones, and what its forms do. Then JobPilot clicks.
 
 **A form in a dialog.** Some sites show the form in a dialog over their own page, with their menu, their offers and the job text behind it. When the browser itself holds that dialog modal (a `<dialog>` opened with `showModal()`), nobody can press or fill what stands outside it. On the own form of a job site where this was looked at on the live page (LinkedIn), "the page" in points 5 to 7 and 10 is then the dialog and what is sent with it: the dialog itself with its name, its words and its fields; a popover that is shown over it; every form that a field or button of the dialog belongs to, wherever that form stands, with its words and all its fields; and the frames in the dialog. Behind the dialog, a box that is ticked holds the form, whatever its words: nobody ticked it in this form. So does a field there that is not shown and says yes to something, whatever its kind. Three more things are judged there like the form: every line that speaks of applying or of sending, is an agreement ("By continuing you accept ..."), or names what is yours (papers, answers, data, profile, name, contact details; "the information you provide", "personal data"), also when it is not shown, stands in an attribute or is drawn by a style sheet, and with such a line what stands under it when it is a heading ("When you apply" over a list), up to the next heading of its rank, with what a shadow root or a closed box holds there, the text of a picture, a tip, a text that a style sheet draws, and, when a frame stands under such a heading, every frame behind the dialog in full; a line that is shown there in so many words and names a price that is no pay; and what is chosen there in another way (a radio button, a pressed switch, an entry of a list or of a menu, the current item, the text of a list that shows its choice, what a field that is shown holds), by its words under the names of all the groups around it, or under the plain text right before a set of radio buttons that no group names. A frame behind the dialog is read in the same way. Such a line is kept from every step: a later step may take it away. A field there that changes between the check and the click holds the form, in a frame there as well. The rest behind the dialog is not judged: the names of links, buttons and choices, lines without any of those marks (the site's offers, the job text), and pictures. On a tab where JobPilot itself filled or chose something that stood in no modal dialog, answered there by a button or uploaded a file there, the page is the form and a dialog only its last step: everything is read, also after the page drew its fields again or put a summary in their place. A box that only calls itself a dialog, a dialog that is open without being modal, and two modal dialogs at once change nothing either: the whole page is read. On every other site the whole page is read as well, with or without a modal dialog: what such a page keeps behind its dialog was never looked at, and a form there may wait for you over the words of the page around it. Nothing treats a modal dialog in a special way there: the page reader sees what stands behind it, a field under the dialog counts as covered, and a heading of the page stands above a field in the dialog ("Emergency contact", then "First name"). An employer's frame on a page of LinkedIn is read whole too.
@@ -370,7 +372,7 @@ Otherwise the tab stays open for you and the queue goes on with other jobs. Afte
 
 With "Accept required privacy notices and terms", JobPilot may create the account that an employer's site asks for, and the form then goes on. Without it, a job that JobPilot picked gets no account, also not through "Sign in with Google"; it still signs in, by password or with Google, where an account is already on record. A job you queued gets one, but with autopilot on its form waits for you, because the account accepted terms. All jobs share one limit of 10 new accounts a day. When a form runs unattended, the sign-up page is read with the same list of words before the account is made, also what stands behind it when it is a modal dialog: a fee, a subscription or a ticked newsletter leaves it to you.
 
-When a site has signed you out, its jobs stay in the queue, also the one that found it out. They take no room from other jobs, no more jobs of that site are picked, and the queue page says what to do.
+When a site has signed you out, its jobs stay in the queue, also the one that found it out. They take no room from other jobs, no more jobs of that site are picked, and the Jobs screen says what to do.
 
 ### What autopilot does not see
 
@@ -389,14 +391,14 @@ Some harmless pages always wait for you: those with a running clock, and those w
 | Limit | Value |
 | --- | --- |
 | Active hours | 08:30 to 20:30 local time. Each day starts up to 45 minutes later, drawn from the date |
-| Pause between two sites | `OTHER_HOST_GAP_SECONDS` plus up to half of it, drawn from the number of the last form |
+| Pause between two sites, at Prepare or Send | `OTHER_HOST_GAP_SECONDS` plus up to half of it, drawn from the number of the last form |
 | Filled tabs waiting for you | `AUTOPILOT_TABS_MAX`, 6. When they are full, the tab that waited longest, at least 3 hours, is closed; its application stays unresolved until you say Sent or Not sent. JobPilot cannot tell whether you are typing in that tab |
 
-The other limits of the [pace](#pace) stay the same. While autopilot is on and in its active hours, it opens the JobPilot Chrome again when it was closed. The hours hold back the start of a form, and a form that is ready after them waits for you. Autopilot does not hide that the browser is automated.
+The other limits of the [pace](#pace) stay the same. At Prepare or Send, not paused and inside the active hours, JobPilot opens the JobPilot Chrome again when it was closed. At Send the hours hold back the start of every queued form; at Prepare only of the jobs JobPilot picked. At Send, a form that is ready after them waits for you. Autopilot does not hide that the browser is automated.
 
 ## CAPTCHA handling (`captcha_handler.py`)
 
-The form driver hands a CAPTCHA to you and waits, after [one attempt](architecture/captcha.md) on a form that autopilot may send. `captcha_handler.py` serves the older tiers. It detects CAPTCHAs (selector-based, `_CAPTCHA_SELECTORS`) and Cloudflare/bot block pages (title/body text, `_BLOCK_TITLE_FRAGMENTS`). Key functions:
+With a form model, the form driver hands a CAPTCHA to you and waits; only on a form that autopilot may send, and only when nothing else is missing, it tries [once by itself](architecture/captcha.md). `captcha_handler.py` holds that try (`try_solver`). It also serves the older tiers and the decision model path. It detects CAPTCHAs (selector-based, `_CAPTCHA_SELECTORS`) and Cloudflare/bot block pages (title/body text, `_BLOCK_TITLE_FRAGMENTS`). Key functions:
 
 - `site_profile_key(url)` (`captcha_handler.py`) — the **canonical** profile-dir key (lowercase host, `www.` stripped, dots → underscores, e.g. `linkedin_com`). It is the single source of truth shared by both tiers and the form filler, so Tier 2 looks in the same profile directory as Tier 1 rather than silently running as a guest.
 - `check_and_handle_captcha` / `wait_for_captcha_resolution` (`captcha_handler.py`) — broadcast a `CaptchaDetected` WS message, poll until the user solves it in the visible browser (or the `cancel_event` fires), then `save_session` persists the storage state so future visits skip the challenge.

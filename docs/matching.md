@@ -6,7 +6,7 @@ The `backend/matching/` package contains two distinct scoring layers:
 
 | Layer | Entry point | Inputs | Output | Used for |
 | --- | --- | --- | --- | --- |
-| **Match score** | `JobMatcher.score` / `explain` (`backend/matching/matcher.py`) | `JobDetails` + `JobFilters` | `0–100` score, or a `ScoreResult` with the reasons | Deciding which discovered jobs become matches, and their order |
+| **Match score** | `JobMatcher.score` / `explain` (`backend/matching/matcher.py`) | `JobDetails` + `JobFilters` | `0–100` score, or a `ScoreResult` with the reasons | Deciding which discovered jobs become matches (except those of a board's own search), and their order |
 | **Fit / gap analysis** | `FitEngine.assess` (`backend/matching/fit_engine.py`) | posting skills + `CVProfile` | `FitAssessment` (severity, ATS score, gaps) | Deciding whether to tailor the CV per job |
 
 Both layers read skills through the same gazetteer. The monitor (`backend/monitor/store.py`) and the batch (`backend/scheduler/batch_runner.py`) score through `load_matcher`, which builds one `JobMatcher` from the owner's base CV and search keywords.
@@ -36,7 +36,7 @@ The location filter splits the configured locations into places ("Paris") and co
 - `JobDetails.country`;
 - when none of those names a country, a major city from `backend/matching/data/cities.txt` (capitals and large metros: "London" is in the United Kingdom).
 
-A town neither table knows ("Massy", "Remote") cannot be placed: it passes with `location_unverified=True`, which is stored on the match, shown in the queue and added to the notification title. A job with no location passes. Both files are `code | name | name` lines; their headers list the names left out because they are more often something else (Georgia, Jersey, York, Porto, Vienne).
+A town neither table knows ("Massy", "Remote") cannot be placed: it passes with `location_unverified=True`, which is stored on the match and shown in the queue. A job with no location passes. Both files are `code | name | name` lines; their headers list the names left out because they are more often something else (Georgia, Jersey, York, Porto, Vienne).
 
 **Coverage** (`scorer.coverage`) is the criticality-weighted share of the posting's skills the CV covers. Each posting skill earns `1.0` when the CV names it, `0.5` when the CV names a skill of the same `@family`, else `0`. Required skills (criticality `1.0`) and the rest are averaged separately and combined `0.65 / 0.35`; a pseudo-weight in each denominator keeps a posting that names few skills from scoring high: `1.0` for the match score (two covered skills reach 67%, not 80%), `0.5` for the fit assessment.
 
@@ -50,7 +50,7 @@ A town neither table knows ("Massy", "Remote") cannot be placed: it passes with 
 
 `ScoreResult` also carries `covered`, `partial` (same-family credit) and `missing` (sorted by criticality). `JobMatch.keyword_hits` stores `covered + partial`.
 
-**What is not in the score:** recency (applied at read time), salary and experience. `JobFilters` (`backend/matching/filters.py`) still carries `experience_range` and `languages`; the scorer does not read them.
+**What is not in the score:** recency, salary and experience. `JobFilters` (`backend/matching/filters.py`) still carries `experience_range` and `languages`; the scorer does not read them.
 
 **Stale scores.** Each match stores `score_basis` = hash of (`SCORER_VERSION`, CV text, keywords) + the hash of the active vocabulary file (the bundled `skills.txt`, or `<data dir>/skills.txt`); the hashed text is `my_skills.txt` instead of the CV when that file is in use. Bump `SCORER_VERSION` in `scorer.py` when a scoring rule or the location data changes. `rescore_all` (`backend/monitor/store.py`) recomputes the `new` matches whose basis differs; it runs at startup and after a CV or settings save (`rescore_stale` in `backend/monitor/poller.py`). `rescore_stale` then scores the stored jobs that have no match and were stored in the last 30 days, so a job the old CV or keywords left out gets a match (without a notification). At startup that sweep runs only when a stored score was stale.
 
@@ -197,7 +197,7 @@ What the first run (before the review fixes) showed, and what was done about it:
 
 Still open:
 
-- **Provisional cards scored a flat 70 in this run, above every described posting but one.** Since lowered to 50 (40 for a title skill); the match records `provisional`, the queue lists provisional matches after described ones, and the notification says "title only". 7 of the 14 name a title skill the CV does not have ("Software Engineer C++").
+- **Provisional cards scored a flat 70 in this run, above every described posting but one.** Since lowered to 50 (40 for a title skill); the match records `provisional` and the queue lists provisional matches after described ones. 7 of the 14 name a title skill the CV does not have ("Software Engineer C++").
 - **Management and intern titles are not down-weighted**, and "Data Analyst" or "Legal Tech Backend Engineer" are treated as non-technical. Only the non-technical title list changes `T`.
 - **A bare two-letter code is ambiguous.** US states and Canadian provinces are handled ("Denver, CO" is the United States or Colombia); Indian and Australian state codes are not.
 
@@ -206,6 +206,8 @@ No held-out set built from the owner's real CV exists yet; these numbers come fr
 ---
 
 ## Related
+
+- [Matching and shortlist](architecture/matching-and-shortlist.md): the title rank, the title gate and the model verdict
 
 - [Architecture overview](architecture/README.md)
 - [API reference](api-reference.md)

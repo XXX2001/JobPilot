@@ -76,10 +76,10 @@ JobPilot works in tabs it opens itself.
 - On your own tabs, `attach` adds a dialog listener that does nothing, so the dialog is not dismissed.
 - Callers close the tab they opened, never the attached context.
 
-Two readers that run by themselves use the running Chrome for a page of JobPilot's own: the mail list ([Gmail](gmail.md)) and the posting pages of the search plan ([job discovery](job-discovery.md#reading-postings-in-the-signed-in-chrome)). These two go through `backend/browser/quiet.py`. The older reader of LinkedIn pages (`backend/monitor/linkedin_detail.py`) and the reader of a verification mail during a form open their tab themselves.
+Two readers that run by themselves use the running Chrome for a page of JobPilot's own: the mail list ([Gmail](gmail.md)) and the posting pages of the search plan ([job discovery](job-discovery.md#reading-postings-in-the-signed-in-chrome)), with its results pages for a board in `CHROME_SEARCH_SITES`. These two go through `backend/browser/quiet.py`. The older reader of LinkedIn pages (`backend/monitor/linkedin_detail.py`) and the reader of a verification mail during a form open their tab themselves.
 
 - `backend/browser/quiet.py#running_chrome` attaches to the Chrome that runs, and gives nothing when none runs. A read never starts it.
-- `backend/browser/quiet.py#busy` and `backend/browser/quiet.py#handed_over` say whether a form is being filled or was just left to you. A reader opens nothing then.
+- `backend/browser/quiet.py#busy` and `backend/browser/quiet.py#handed_over` say whether a form is being filled, a phone link is live, or a form was just left to you. A reader opens nothing then.
 - `backend/browser/quiet.py#own_tab` opens one background tab and closes it when the read ends, also when the read is cancelled while the tab opens.
 - `backend/browser/quiet.py#until_stopped` starts no read once a form has the Chrome, and ends a read when a form starts: it looks every half second, then cancels the read and waits until its tab is closed. The form does not wait for that.
 - `backend/browser/quiet.py#guard_documents` fails a page that the tab asks for and that the reader refuses, before the request leaves. It also sees the next page of a redirect. The posting reader uses it; the mail reader has its own guard for Gmail (`backend/applier/harness/mailbox.py#keep_on_gmail`).
@@ -113,6 +113,8 @@ LinkedIn, Indeed and Welcome to the Jungle are used only when switched on.
 ### Apply runs
 
 `backend/browser/chrome.py#open_context` returns the JobPilot Chrome context, starting Chrome when needed. In the container it fails when the supervised Chrome does not answer. Only where no Google Chrome is found, a site without your sign-in gets a Playwright profile of its own. The browser-agent filler never attaches to the JobPilot Chrome and cannot run in the container (`backend/applier/_strategy_common.py#build_browser`).
+
+At the Prepare or Send level, the prepare tick opens a closed JobPilot Chrome again inside the active hours (`backend/applier/prepare.py#_reopen_chrome`).
 
 ### Close
 

@@ -30,11 +30,6 @@ While writing and verifying the pages under [architecture](../architecture/READM
 - backend/applier/harness/send_guard.py holds only step evidence; the click guard itself is _Run.click_stop in agent.py.
   Rejected: a naming remark. A rename touches every import and test for no change in behaviour; the form driver page says where the click guard is.
 
-## Discovery, matching and batch
-
-- The batch path and backend/api/jobs.py#search_jobs store no source_id. search_jobs is a third way jobs enter the database (no match is created), and no file in frontend/src calls it.
-  Rejected: `source_id` with `external_id` is the monitor's identity for a posting; setting it from the batch would change how the monitor refreshes and closes rows. Removing the unused search route changes the API.
-
 ## Documents, models and Gmail
 
 - backend/api/ws.py#broadcast_gmail_message_received never sets linked_application_id, so the toast in stores/websocket.ts always links to /inbox.

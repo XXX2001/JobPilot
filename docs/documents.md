@@ -11,7 +11,7 @@ Document generation has two pipelines, both in `backend/latex/pipeline.py`:
 | CV tailoring | `CVPipeline` (`pipeline.py`) | `cv.pdf` + diff | `JobAnalyzer` → `CVModifier` → `CVApplicator` |
 | Cover letter | `LetterPipeline` (`pipeline.py`) | `letter.pdf` | `CVEditor.edit_letter` → `LaTeXInjector` |
 
-Both follow the same skeleton: **copy** the base `.tex` (never mutate the original) into an output dir, copy its support files, run the LLM stage on the body, write the result back, and **compile** with Tectonic. If the LLM stage fails, the pipeline falls back to the un-tailored base document so a PDF is always produced.
+Both follow the same skeleton: **copy** the base `.tex` (never mutate the original) into an output dir, copy its support files, run the LLM stage on the body, write the result back, and **compile** with Tectonic. If the LLM stage fails, the pipeline falls back to the un-tailored base document so a model failure still gives a PDF. A compile error can still fail a document.
 
 Pipelines are wired in `backend/main.py`. They share one LLM client built by `make_llm_client()` (`main.py`):
 
@@ -65,7 +65,7 @@ The analyze+modify block is wrapped so a model failure never blocks the PDF (`pi
 
 `backend/llm/validators.py` defines the structured-output schemas:
 
-- `CVReplacement` (`validators.py`): `section` is restricted to `Literal["Profile", "Skills", "Additional Information"]`; `original_text` must be a verbatim CV substring; `replacement_text` is the substitution; plus `reason`, `job_requirement_matched`, and `confidence` (clamped to 0.0–1.0). `is_applicable()` gates on `confidence >= 0.7`.
+- `CVReplacement` (`validators.py`): `section` is one of `"Profile"`, `"Skills"`, `"Additional Information"`; another heading of the CV is mapped to one of them; `original_text` must be a verbatim CV substring; `replacement_text` is the substitution; plus `reason`, `job_requirement_matched`, and `confidence` (clamped to 0.0–1.0). `is_applicable()` gates on `confidence >= 0.7`.
 - `CVModifierOutput` (`validators.py`): `top_three()` filters to applicable items, sorts by confidence desc, and caps at 3.
 - `LetterEdit` (`validators.py`): `edited_paragraph` + `company_name`, used by the letter pipeline.
 
@@ -77,6 +77,8 @@ The analyze+modify block is wrapped so a model failure never blocks the PDF (`pi
 2. `original_text` must exist in the document body, or else in the preamble; line breaks may differ, comments are ignored. Skip if not found.
 3. `fit_latex_edit` (`backend/latex/escaping.py`) escapes new `%`, `&`, `#`, `_`, `$` and similar characters, leaves existing escapes alone, and rejects an edit that adds LaTeX commands or changes table cells, comments or environments.
 
+More checks protect whole sections and refuse some edits: see [the safety gate](architecture/documents.md#the-safety-gate-on-a-cv-edit). The CV of a prepared form is chosen by [its own rules](architecture/documents.md#the-cv-of-a-prepared-form).
+
 Each surviving replacement replaces exactly the text that was found, and the `applied` list that becomes the diff records the text really inserted.
 
 ## Cover-letter flow
@@ -85,7 +87,7 @@ Each surviving replacement replaces exactly the text that was found, and the `ap
 
 1. Copy base letter → `output_dir/letter.tex` and support files.
 2. `LaTeXParser.extract_sections` (`backend/latex/parser.py`) pulls the editable paragraph from JOBPILOT comment markers.
-3. If markers exist, `CVEditor.edit_letter` (`backend/llm/cv_editor.py`) runs the `MOTIVATION_LETTER_PROMPT` and returns a `LetterEdit`. `fit_latex_edit` escapes new prose and keeps existing commands and `{company_name}`; an edit that does not fit is rejected and the original kept. The job description is truncated to `MAX_DESCRIPTION_CHARS = 500`.
+3. If markers exist, `CVEditor.edit_letter` (`backend/llm/cv_editor.py`) runs the `MOTIVATION_LETTER_PROMPT` and returns a `LetterEdit`. `fit_latex_edit` escapes new prose and keeps existing commands and `{company_name}`; an edit that does not fit is rejected and the original kept. The job description is cut at 6,000 characters (`backend/llm/cv_editor.py#CVEditor`).
 4. `LaTeXInjector.inject_letter_edit` (`backend/latex/injector.py`) swaps the paragraph between `JOBPILOT:LETTER:PARA:START`/`END` markers and replaces the literal `{company_name}` placeholder, escaping it with `_escape_latex` (`injector.py`) so the company name can't inject LaTeX.
 5. Compile and return `TailoredLetter` (`pipeline.py`).
 
@@ -112,7 +114,7 @@ The **CV** pipeline is marker-free (it relies on verbatim substring substitution
 
 ## Template resolution & custom templates
 
-Both the API (`backend/api/documents.py`) and the batch runner resolve the base templates the same way:
+The API (`backend/api/documents.py`) and the batch runner resolve the base templates with `backend/latex/artifacts.py#resolve_base_source`. The batch runner resolves only the CV.
 
 - **CV**: profile's `base_cv_path` (absolute, or relative to the data dir) if it exists; otherwise the alphabetically first `*.tex` under `<data_dir>/templates/` (`documents.py`).
 - **Letter**: profile's `base_letter_path`; otherwise the first `*letter*.tex` under `<data_dir>/templates/` (`documents.py`).
@@ -121,7 +123,7 @@ To bring your own CV/letter design, drop a `.tex` (plus any `.cls`/`.sty`/image 
 
 ## Uploading a base CV
 
-`POST /api/settings/profile/cv-upload` accepts `.tex`, `.cls`, `.pdf`, and `.docx` files, up to 5 MB.
+The **Documents → CV** screen offers `.tex` and `.cls`. The route `POST /api/settings/profile/cv-upload` accepts `.tex`, `.cls`, `.pdf`, and `.docx` files, up to 5 MB.
 
 - A `.tex`/`.cls` file is stored as-is.
 - A `.pdf`/`.docx` is text-extracted (pypdf / python-docx), then converted into the bundled LaTeX `resume.cls` template by the configured LLM. The converted LaTeX is compile-validated with Tectonic before being accepted.

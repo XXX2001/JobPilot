@@ -47,7 +47,7 @@ All routes, with methods and paths, are in [api-routes.md](../reference/generate
 
 | Module | Subject |
 |---|---|
-| `backend/api/jobs.py` | Scraped jobs, ad-hoc search, score detail |
+| `backend/api/jobs.py` | Score detail of a job |
 | `backend/api/queue.py` | Today's matches, batch trigger and status, source health, match status |
 | `backend/api/today.py` | The dashboard summary |
 | `backend/api/shortlist.py` | Criteria and the owner's labels |

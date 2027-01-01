@@ -15,8 +15,8 @@ from PIL import Image, ImageDraw
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from backend import database
-from backend.api.answers import PrivateValidationRoute
 from backend.api.access import asked_on_this_computer
+from backend.api.answers import PrivateValidationRoute
 from backend.api.deps import DBSession
 from backend.applier.harness.form_config import (
     PLAIN_HTTP,

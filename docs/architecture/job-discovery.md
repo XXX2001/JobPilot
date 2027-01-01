@@ -281,7 +281,7 @@ Batch limits: `max_results_per_source` is split across keywords, with at least 5
 | Error of kind `auth` (HTTP 401) | the source is disabled and an alert is pushed |
 | HTTP 403, 429, 999, a redirect to a login wall, a page without cards, HTML instead of data | kind `blocked`: backoff, the source stays enabled |
 | Network error, HTTP 5xx or other 4xx, unexpected body, unknown adapter, any other exception | backoff, the source stays enabled |
-| Owner pauses it (`backend/api/monitor.py#pause`) | disabled until resumed; resume clears the failure count |
+| Owner pauses it (`backend/api/monitor.py#switch`) | disabled until resumed; resume clears the failure count |
 
 The classification is in `backend/scraping/sources/base.py#classify_response`. The LinkedIn adapter classifies its own statuses and never raises `auth`.
 

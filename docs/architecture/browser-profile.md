@@ -136,7 +136,7 @@ Callers: the form driver, the direct filler, the LinkedIn reader, the prepare qu
 - Do not answer dialogs on your tabs. `tests/test_browser_attach.py#test_attach_leaves_owner_dialog_open`.
 - A JobPilot tab does not take the front. `tests/test_browser_attach.py#test_new_tab_leaves_the_owners_tab_in_front`.
 - Never dump the cookies of the attached Chrome to a file. `backend/applier/captcha_handler.py#save_session`; `tests/test_browser_attach.py#test_save_session_never_dumps_the_owners_cookies`.
-- A status read does not start Chrome. `tests/test_browser_api.py#test_status_does_not_start_chrome`.
+- A status read does not start Chrome. `tests/test_api_browser.py#test_status_does_not_start_chrome`.
 - In the container, no other Chrome is ever launched. `tests/test_container_browser.py#test_container_ensure_cannot_launch_another_chrome`.
 - A lost session is told once. `tests/test_browser_attach.py#test_a_lost_session_pauses_the_site_and_is_told_once`.
 
@@ -155,7 +155,7 @@ The profile folder is a remembered choice, not an environment setting.
 
 ## Tests
 
-`tests/test_browser_attach.py` (some tests start a real Chrome and local pages, and skip without Chrome), `tests/test_browser_api.py`, `tests/test_api_browser.py`, `tests/test_choices.py`, `tests/test_container_browser.py`.
+`tests/test_browser_attach.py` (some tests start a real Chrome and local pages, and skip without Chrome), `tests/test_api_browser.py`, `tests/test_choices.py`, `tests/test_container_browser.py`.
 
 ## Known limits
 

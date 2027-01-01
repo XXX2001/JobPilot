@@ -181,7 +181,7 @@ Names only; values are in [config variables](../reference/generated/config-vars.
 | `tests/test_harness_mailbox.py` | Code and link choice, feed reading, tab handling | Local Chromium, every request routed |
 | `tests/test_job_site_accounts.py` | Password storage, registry, migration | Test database |
 
-`tests/test_browser_api.py` covers `session_state`; `tests/test_autopilot_holds.py` covers what the queue does with a signed-out site.
+`tests/test_api_browser.py` covers `session_state`; `tests/test_autopilot_holds.py` covers what the queue does with a signed-out site.
 
 ## Known limits
 

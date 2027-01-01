@@ -1,157 +1,56 @@
-"""GET /api/applications/export — CSV export of all applications (qw-6).
-
-Kept separate from applications.py so the apply-flow module stays focused.
-Streams via StreamingResponse; uses Python csv stdlib (no pandas).
-"""
+"""GET /api/applications/export: every application as one CSV file."""
 
 from __future__ import annotations
 
 import csv
 import io
-import logging
-from datetime import datetime, timezone
-from typing import AsyncIterator
+from datetime import UTC, datetime
+from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query  # type: ignore
-from fastapi.responses import StreamingResponse  # type: ignore
+from fastapi import APIRouter, Response
 from sqlalchemy import select
 
 from backend.api.deps import DBSession
 from backend.models.application import Application, ApplicationEvent
 from backend.models.job import Job, JobMatch
 
-logger = logging.getLogger(__name__)
-
 router = APIRouter(prefix="/api/applications", tags=["applications"], redirect_slashes=False)
 
-# Columns emitted in the CSV, in spec order.
-_COLUMNS = [
-    "applied_at",
-    "status",
-    "method",
-    "company",
-    "title",
-    "location",
-    "salary_text",
-    "job_url",
-    "score",
-    "ats_score",
-    "last_event_type",
-    "last_event_at",
-    "last_event_details",
-]
-
-
-def _iso(dt: datetime | None) -> str:
-    """Return an ISO 8601 string for *dt*, or an empty string for NULL.
-
-    Application timestamps are stored naive-UTC; we attach `+00:00` so the
-    serialized value is unambiguous to spreadsheet/DB importers.
-    """
-    if dt is None:
-        return ""
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.isoformat()
-
-
-def _str(value: object) -> str:
-    """Return str(value), or empty string for None."""
-    if value is None:
-        return ""
-    return str(value)
-
-
-@router.get(
-    "/export",
-    response_class=StreamingResponse,
-    responses={400: {"description": "Unknown format — only 'csv' is supported"}},
+# Each column and where it is read, in the order of the file.
+_COLUMNS = (
+    Application.applied_at, Application.status, Application.method,
+    Job.company, Job.title, Job.location, Job.salary_text, Job.url.label("job_url"),
+    JobMatch.score, JobMatch.ats_score,
+    ApplicationEvent.event_type.label("last_event_type"),
+    ApplicationEvent.event_date.label("last_event_at"),
+    ApplicationEvent.details.label("last_event_details"),
 )
-async def export_applications(
-    db: DBSession,
-    format: str = Query(..., description="Export format — only 'csv' is supported"),
-) -> StreamingResponse:
-    """Stream all applications as a CSV file.
 
-    Query params:
-    - ``format=csv`` (required; anything else → 400)
 
-    The response uses ``Content-Disposition: attachment`` so browsers trigger a
-    download.  The filename is ``jobpilot-applications-YYYYMMDD.csv`` (UTC date,
-    no time component, no user-ID — single-user product).
-    """
-    if format != "csv":
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported format {format!r}. Only 'csv' is supported.",
-        )
-
-    # ── Fetch all applications + joined job data in one query ────────────────
-    stmt = (
-        select(Application, JobMatch, Job)
+@router.get("/export", response_class=Response)
+async def export_applications(db: DBSession, format: Literal["csv"]) -> Response:  # noqa: ARG001
+    newest_event = (
+        select(ApplicationEvent.id)
+        .where(ApplicationEvent.application_id == Application.id)
+        .order_by(ApplicationEvent.event_date.desc(), ApplicationEvent.id.desc())
+        .limit(1).correlate(Application).scalar_subquery()
+    )
+    rows = await db.execute(
+        select(*_COLUMNS).select_from(Application)
         .outerjoin(JobMatch, Application.job_match_id == JobMatch.id)
         .outerjoin(Job, JobMatch.job_id == Job.id)
-        .order_by(Application.created_at.asc())
+        .outerjoin(ApplicationEvent, ApplicationEvent.id == newest_event)
+        .order_by(Application.created_at)
     )
-    result = await db.execute(stmt)
-    rows = result.all()
-
-    # ── Batch-fetch events, then find the most-recent per application ────────
-    app_ids = [app.id for app, *_ in rows]
-
-    # last_event_by_app: app_id → ApplicationEvent with greatest event_date
-    last_event_by_app: dict[int, ApplicationEvent] = {}
-    if app_ids:
-        events_stmt = (
-            select(ApplicationEvent)
-            .where(ApplicationEvent.application_id.in_(app_ids))
-            .order_by(ApplicationEvent.application_id, ApplicationEvent.event_date.asc())
-        )
-        events_result = await db.execute(events_stmt)
-        for ev in events_result.scalars().all():
-            # Later rows overwrite earlier ones (ordered asc → last write = newest)
-            last_event_by_app[ev.application_id] = ev
-
-    # ── Build the streaming generator ────────────────────────────────────────
-    today_utc = datetime.now(timezone.utc).strftime("%Y%m%d")
-    filename = f"jobpilot-applications-{today_utc}.csv"
-
-    async def _generate() -> AsyncIterator[str]:
-        buf = io.StringIO()
-        writer = csv.writer(buf)
-
-        # Header row
-        writer.writerow(_COLUMNS)
-        yield buf.getvalue()
-        buf.seek(0)
-        buf.truncate()
-
-        # Data rows
-        for app, jm, job in rows:
-            last_ev = last_event_by_app.get(app.id)
-            writer.writerow(
-                [
-                    _iso(app.applied_at),
-                    _str(app.status),
-                    _str(app.method),
-                    _str(job.company if job is not None else None),
-                    _str(job.title if job is not None else None),
-                    _str(job.location if job is not None else None),
-                    _str(job.salary_text if job is not None else None),
-                    _str(job.url if job is not None else None),
-                    _str(jm.score if jm is not None else None),
-                    _str(jm.ats_score if jm is not None else None),
-                    _str(last_ev.event_type if last_ev is not None else None),
-                    _iso(last_ev.event_date if last_ev is not None else None),
-                    _str(last_ev.details if last_ev is not None else None),
-                ]
-            )
-            yield buf.getvalue()
-            buf.seek(0)
-            buf.truncate()
-
-    return StreamingResponse(
-        _generate(),
-        media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    file = io.StringIO()
+    writer = csv.writer(file)
+    writer.writerow(rows.keys())
+    for row in rows:
+        # Stored times are naive UTC: a spreadsheet is told so. An empty cell is a null.
+        writer.writerow([value.replace(tzinfo=UTC).isoformat() if isinstance(value, datetime)
+                         else value for value in row])
+    return Response(
+        file.getvalue(), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition":
+                 f'attachment; filename="jobpilot-applications-{datetime.now(UTC):%Y%m%d}.csv"'},
     )

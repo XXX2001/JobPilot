@@ -10,8 +10,6 @@ the application, the errors and the WebSocket are on [API](architecture/api.md).
 
 | Method | Path | Response model | Purpose |
 |---|---|---|---|
-| GET | `/api/jobs` | `JobListOut` | List/paginate scraped jobs |
-| GET | `/api/jobs/{job_id}` | `JobOut` | Fetch a single job |
 | GET | `/api/jobs/{job_id}/score` | `JobScoreOut` | Fit/ATS score for a job |
 
 ## Queue — `/api/queue`
@@ -43,7 +41,7 @@ Split across two routers (`applications_export.py` mounted first).
 
 | Method | Path | Response model | Purpose |
 |---|---|---|---|
-| GET | `/api/applications/export` | `StreamingResponse` (CSV) | Stream all applications as CSV download; `?format=csv` required, else `400` (`backend/api/applications_export.py`) |
+| GET | `/api/applications/export` | `StreamingResponse` (CSV) | Stream all applications as CSV download; `format` is `csv` or left out, else `422` (`backend/api/applications_export.py`) |
 | POST | `/api/applications` | `ApplicationOut` (201) | Create an application record |
 | GET | `/api/applications` | `ApplicationListOut` | List applications |
 | GET | `/api/applications/limit-status` | `LimitStatusOut` | Daily apply-limit status |
@@ -100,7 +98,6 @@ A request has `id`, `job_match_id`, `title`, `company`, `apply_url`, `host`, `st
 | POST | `/api/answers` | Add one (201): `meaning`, `value`, `answer_class` (`fact`, `changes`, `company`, `written`), `language`, `company` |
 | PUT | `/api/answers/{answer_id}` | Replace one |
 | DELETE | `/api/answers/{answer_id}` | Remove one (204) |
-| GET | `/api/answers/open` | Questions that forms asked and no answer covers |
 | POST | `/api/answers/open/{question_id}` | `{value, remember, meaning, answer_class}` → `{"remembered": bool}`. Consent and sensitive answers are not stored |
 | GET | `/api/answers/starter` | Common questions, each with `answered` |
 
@@ -117,7 +114,7 @@ A conflicting value gives 409. Invalid input gives 422 with only "Invalid reques
 
 ## Browser — `/api/browser`
 
-`GET /status`, `GET /mailbox`, `POST /open`, `POST /show-app`, `GET /signed-in-sites` and `PUT /signed-in-sites` (the switches), see [browser.md](browser.md#api-and-setup-wizard). The monitor routes are in [monitor.md](monitor.md#api).
+`GET /status`, `GET /mailbox`, `POST /open`, `GET /signed-in-sites` and `PUT /signed-in-sites` (the switches), see [browser.md](browser.md#api-and-setup-wizard). The monitor routes are in [monitor.md](monitor.md#api).
 
 ## Phone hand-over — `/api/handover`
 

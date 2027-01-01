@@ -55,7 +55,7 @@ A status is a string with a database check constraint.
 
 #### Job
 
-A job has no status. It is created by the monitor store (`backend/monitor/store.py#upsert_discovered`), the batch (`backend/scheduler/batch_runner.py`) or the manual search (`backend/api/jobs.py`), which adds no match. Its identity is the source with the source's own id, else a hash for the same job from several sources (`backend/models/job.py#Job`). Polls update `last_seen_at` and the text.
+A job has no status. It is created by the monitor store (`backend/monitor/store.py#upsert_discovered`), for every way to search. Its identity is the source with the source's own id, else a hash for the same job from several sources (`backend/models/job.py#Job`). Polls update `last_seen_at` and the text.
 
 #### Match
 

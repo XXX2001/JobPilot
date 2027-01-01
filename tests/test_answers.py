@@ -251,13 +251,9 @@ def test_answer_http_statuses_and_duplicates(test_app):
 
 async def test_open_http_remembered_is_truthful(db, test_app):
     row = await opened(db, "Health")
-    response = test_app.get("/api/answers/open")
-    assert response.status_code == 200
-    assert response.json()[0]["company"] == "Fable Labs"
     path = f"/api/answers/open/{row.id}"
     assert test_app.post(path, json={"value": "private"}).json() == {"remembered": False}
     assert test_app.post(path, json={}).status_code == 409
-    assert test_app.get("/api/answers/open").json() == []
 
 
 def test_starter(test_app):

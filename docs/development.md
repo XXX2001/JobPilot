@@ -65,7 +65,7 @@ cd frontend && npm run dev
 
 ```bash
 tools/check.sh                     # before a push: what the change touches, a few minutes
-uv run pytest tests/test_smoke.py  # a single file
+uv run pytest tests/test_health.py # a single file
 uv run pytest                      # full suite, close to an hour: leave it to CI
 ```
 
@@ -90,9 +90,8 @@ Shared fixtures: `test_app` (a Starlette `TestClient` over `backend.main:app`) a
 
 Two custom markers are registered. **`serial`** is for tests that depend on short delays in a page: `tools/check.sh` runs them alone, after the others. **`integration`** is for "real-network integration tests; auto-skip when the endpoint is unreachable."
 
-- `tests/integration/test_full_pipeline.py` exercises the end-to-end pipeline.
 - `tests/test_local_provider_smoke.py` is marked `integration` **and** `skipif` on a reachability probe (`_endpoint_reachable`, `tests/test_local_provider_smoke.py:35`): it hits a local OpenAI-compatible LLM endpoint and skips cleanly when nothing is listening, so the default suite stays green offline.
-- Plain unit-level smoke files (`test_smoke.py`, `test_provider_smoke.py`, `test_gmail_smoke.py`) are unmarked and always run.
+- Plain unit-level smoke files (`test_provider_smoke.py`, `test_gmail_smoke.py`) are unmarked and always run.
 
 ### Coverage
 

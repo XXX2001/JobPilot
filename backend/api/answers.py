@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.api.deps import DBSession
 from backend.applier import answers
 from backend.applier.harness.form_model import _normal
-from backend.models import Job, JobMatch, OpenQuestion, StoredAnswer
+from backend.models import OpenQuestion, StoredAnswer
 
 
 class PrivateValidationRoute(APIRoute):
@@ -77,19 +77,6 @@ class AnswerOut(BaseModel):
     expired: bool = False
 
 
-class OpenQuestionOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    job_match_id: int
-    question: str
-    options: list[Any]
-    kind: str
-    created_at: datetime
-    title: str = ""
-    company: str = ""
-
-
 class AnsweredOut(BaseModel):
     remembered: bool
 
@@ -129,21 +116,6 @@ async def create_answer(body: AnswerInput, db: DBSession) -> AnswerOut:
         return _output(await answers.save_answer(db, **body.model_dump()))
     except ValueError as exc:
         raise _error(exc) from None
-
-
-@router.get("/open")
-async def list_open(db: DBSession) -> list[OpenQuestionOut]:
-    rows = await db.execute(
-        select(OpenQuestion, Job.title, Job.company)
-        .join(JobMatch, JobMatch.id == OpenQuestion.job_match_id)
-        .join(Job, Job.id == JobMatch.job_id)
-        .where(OpenQuestion.status == "open")
-        .order_by(OpenQuestion.created_at, OpenQuestion.id)
-    )
-    return [
-        OpenQuestionOut.model_validate(row).model_copy(update=dict(title=title, company=company))
-        for row, title, company in rows
-    ]
 
 
 @router.post("/open/{question_id}")

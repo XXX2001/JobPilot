@@ -277,10 +277,10 @@ The page also counts real presses of a key or the mouse. A press while a model i
 
 ### Hand-overs
 
-- **Sign-in or CAPTCHA** (`backend/applier/harness/agent.py#_Run.handoff`, `backend/applier/harness/agent.py#_Run.owner_handoff`): the owner is notified, and the loop polls every 5 seconds. It goes on when the page changes, or gives up after 600 seconds (60 unattended). A form that autopilot may send gets one automated try at a CAPTCHA at the very end. How that is decided: [captcha and bot-block](captcha.md).
+- **Sign-in or CAPTCHA** (`backend/applier/harness/agent.py#_Run.handoff`, `backend/applier/harness/agent.py#_Run.owner_handoff`): the owner is notified, and the loop polls every 5 seconds. It goes on when the page changes, or gives up after 600 seconds (60 unattended, 20 for a form that JobPilot picked, for which the owner is not notified). A form that autopilot may send gets one automated try at a CAPTCHA at the very end. How that is decided: [captcha and bot-block](captcha.md).
 - **Advance button** (`backend/applier/harness/agent.py#_Run.owner_advance`): the owner presses it in the tab, and the loop goes on when the step changes. Why the press is the owner's is kept in `backend/applier/harness/outcome.py#HarnessResult.press_why`; the trace line and the owner's message say it.
-- **From a phone**: when the owner switched it on, each of the two waits above gets a link to a page that shows the tab and passes the owner's input on. The wait then lasts as long as the link and ends with the owner's Done. Owner: [Phone hand-over](phone-handover.md).
-- **Questions**: `ASK_OWNER` does not wait. The question is collected, the rest of the form is filled, and open questions are stored for Settings (`backend/applier/answers.py#save_open`).
+- **From a phone**: when the owner switched it on, each of the two waits above gets a link to a page that shows the tab and passes the owner's input on. The wait then lasts as long as the link and ends with the owner's Done. A form that JobPilot picked gets no link. Owner: [Phone hand-over](phone-handover.md).
+- **Questions**: `ASK_OWNER` does not wait. The question is collected, the rest of the form is filled, and open questions are stored for Settings (`backend/applier/answers.py#save_open`). The questions of a picked form are not stored.
 
 ### Review and the send click
 
@@ -307,6 +307,8 @@ The loop stops with one of these values of `stop`:
 The loop can also end with `waiting_for` set to `captcha` or `permission`, with `login_host` set, or with an exception: `backend/applier/harness/outcome.py#HarnessBlocked` (owner needed) or `backend/applier/harness/outcome.py#HarnessStuck` (a limit).
 
 `backend/applier/harness/runner.py#Filling.finished` and `backend/applier/harness/runner.py#Filling.stopped` check in this order. The first row that matches wins. The status values are defined in `backend/applier/__init__.py#RESULT_CONFIRMED` and its neighbours.
+
+The table is for forms that may wait for the owner. A form that JobPilot picked does not wait: `backend/applier/harness/runner.py#Filling.without_owner` closes its tab and ends it as `failed` with a reason that begins with "Not sent", or as `needs_verification` when it may have been sent.
 
 | Ending | Result status | Tab stays open |
 | --- | --- | --- |

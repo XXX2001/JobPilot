@@ -52,7 +52,7 @@ Split across two routers (`applications_export.py` mounted first).
 | GET | `/api/applications/{job_id}/review-state` | _(dict)_ | Review state for a job |
 | POST | `/api/applications/{application_id}/confirm-submitted` | `ApplicationOut` | **Sent**: you attest that an `awaiting_submission` or `needs_verification` application, or a `pending` one that is no longer running, was submitted → `applied` with `confirmation_source=user`; 409 otherwise |
 | POST | `/api/applications/{application_id}/not-sent` | `ApplicationOut` | **Not sent**: cancels the unresolved application, closes its tab and frees the job. **409** `{detail, can_confirm}` when the tab cannot be closed, seems to show a confirmation or is not known; with `can_confirm`, repeat with `?sure=true` |
-| POST | `/api/applications/{match_id}/apply` | `ApplicationResult` | Run the apply engine for a match (`method`: `manual`, `assisted`, `auto`). `auto` returns **409** unless `JOBPILOT_AUTO_SUBMIT_ENABLED=true` or the automation level is **Send**. **409** too when the job, or another listing with the same application link, has an unresolved or sent application |
+| POST | `/api/applications/{match_id}/apply` | `ApplicationResult` | Run the apply engine for a match (`method`: `manual`, `assisted`, `auto`). `auto` returns **409** unless `JOBPILOT_AUTO_SUBMIT_ENABLED=true` or the automation level is **Send**. **409** too when the job, or another listing with the same application link, has an unresolved or sent application. Without a form model, `auto` and `assisted` fill nothing and answer `failed` with the link |
 
 **Document selection on apply (W04).** The apply body accepts `cv_document_id` (a reviewed tailored CV of this match) **or** `use_base_cv: true`, plus an optional `letter_document_id`. With an explicit selection the engine receives read-only, attempt-owned copies of exactly those PDFs (`<data>/attempts/<id>/`, verified against the stored hash) and no letter unless one is named; each is checked against the match, the document type, the file on disk and its recorded `pdf_sha256`, and any mismatch returns **409** before anything is uploaded. The base CV is compiled from its `.tex` source into `cvs/base/<source-hash>/cv.pdf` and reused while the source is unchanged. Without a selection (legacy callers), the newest *valid* tailored CV/letter is used, else the compiled base CV; a `.tex` source or an unrelated `templates/*.pdf` is never uploaded.
 
@@ -153,7 +153,7 @@ Profile, search config, sources, custom sites, and the onboarding/setup status p
 | PUT | `/api/settings/profile` | `ProfileOut` | Update profile |
 | GET | `/api/settings/search` | `SearchSettingsOut` | Read search settings |
 | PUT | `/api/settings/search` | `SearchSettingsOut` | Update search settings |
-| GET | `/api/settings/sources` | `SourcesOut` | Read enabled job sources |
+| GET | `/api/settings/sources` | `SourcesOut` | Whether a writing model is set up |
 | GET | `/api/settings/status` | `SetupStatus` | Onboarding/setup completeness (config presence only), plus `auto_submit_enabled` (whether the UI may offer Auto apply) |
 | POST | `/api/settings/test-connection` | _(dict)_ | Live-probe the configured generation endpoint (actually calls it) |
 | GET | `/api/settings/models` | _(dict)_ | List model ids advertised by the configured endpoint's `/models` route (`?role=llm`) |
@@ -162,6 +162,7 @@ Profile, search config, sources, custom sites, and the onboarding/setup status p
 | PUT | `/api/settings/sites/{site_name}` | `SiteToggleResponse` | Enable/disable a site |
 | GET | `/api/settings/custom-sites` | `list[CustomSiteOut]` | List custom (lab-website) sources |
 | POST | `/api/settings/custom-sites` | `CustomSiteOut` | Add a custom source |
+| POST | `/api/settings/custom-sites/{site_id}/visit` | `CustomSiteOut` | Visit the site now and learn the way to its jobs. It takes a minute or two. `?confirm=true` accepts the other host that the site leads to. 404 unknown site, 409 a visit is under way, 429 with `Retry-After` |
 | DELETE | `/api/settings/custom-sites/{site_id}` | `CustomSiteDeleteResponse` | Delete a custom source |
 
 ### `POST /api/settings/test-connection`

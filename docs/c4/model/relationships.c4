@@ -9,15 +9,15 @@ model {
   jobpilot.launcher -[proc]-> jobpilot.backend "starts and waits for health" { metadata { evidence 'scripts/launcher/main.py:510 | subprocess.Popen(' } }
   jobpilot.launcher -[proc]-> jobpilot.chrome "opens the app in it" { metadata { evidence 'scripts/launcher/main.py:352 | browser().show_app(url)' } }
   jobpilot.spa -[http]-> jobpilot.backend.shell.access "REST and live events" { metadata { evidence ['frontend/src/lib/api.ts:57 | fetch(BASE + path', 'frontend/src/lib/stores/websocket.ts:66 | new WebSocket(wsUrl)'] } }
-  jobpilot.backend.shell.access -> jobpilot.backend.shell.api "admits commands with a session" { metadata { evidence 'backend/main.py:220 | AccessBoundary,' } }
+  jobpilot.backend.shell.access -> jobpilot.backend.shell.api "admits commands with a session" { metadata { evidence 'backend/main.py:225 | AccessBoundary,' } }
 
   // timers
-  jobpilot.backend.shell.scheduler -[timer]-> jobpilot.backend.discovery.plan "search_tick, 30 s" { metadata { evidence 'backend/main.py:177 | search_plan.tick' } }
-  jobpilot.backend.shell.scheduler -[timer]-> jobpilot.backend.discovery.monitor "monitor_tick, 30 s" { metadata { evidence 'backend/main.py:174 | settings.MONITOR_TICK_SECONDS' } }
-  jobpilot.backend.shell.scheduler -[timer]-> jobpilot.backend.discovery.shortlist "shortlist_tick, 120 s" { metadata { evidence 'backend/main.py:169 | shortlist_tick, settings.SHORTLIST_TICK_SECONDS' } }
-  jobpilot.backend.shell.scheduler -[timer]-> jobpilot.backend.apply.queue "prepare_tick, 15 s" { metadata { evidence 'backend/main.py:170 | prepare_tick, settings.PREPARE_TICK_SECONDS' } }
-  jobpilot.backend.shell.scheduler -[timer]-> jobpilot.backend.mail.mailbox "mailbox_poll" { metadata { evidence 'backend/main.py:167 | mailbox_tick, TICK_SECONDS' } }
-  jobpilot.backend.shell.scheduler -[timer]-> jobpilot.backend.mail.gmailSync "gmail_poll" { metadata { evidence 'backend/main.py:111 | await sync_account(' } }
+  jobpilot.backend.shell.scheduler -[timer]-> jobpilot.backend.discovery.plan "search_tick, 30 s" { metadata { evidence 'backend/main.py:182 | search_plan.tick' } }
+  jobpilot.backend.shell.scheduler -[timer]-> jobpilot.backend.discovery.monitor "monitor_tick, 30 s" { metadata { evidence 'backend/main.py:179 | settings.MONITOR_TICK_SECONDS' } }
+  jobpilot.backend.shell.scheduler -[timer]-> jobpilot.backend.discovery.shortlist "shortlist_tick, 120 s" { metadata { evidence 'backend/main.py:174 | shortlist_tick, settings.SHORTLIST_TICK_SECONDS' } }
+  jobpilot.backend.shell.scheduler -[timer]-> jobpilot.backend.apply.queue "prepare_tick, 15 s" { metadata { evidence 'backend/main.py:175 | prepare_tick, settings.PREPARE_TICK_SECONDS' } }
+  jobpilot.backend.shell.scheduler -[timer]-> jobpilot.backend.mail.mailbox "mailbox_poll" { metadata { evidence 'backend/main.py:172 | mailbox_tick, TICK_SECONDS' } }
+  jobpilot.backend.shell.scheduler -[timer]-> jobpilot.backend.mail.gmailSync "gmail_poll" { metadata { evidence 'backend/main.py:116 | await sync_account(' } }
 
   // API to services
   jobpilot.backend.shell.api -> jobpilot.backend.discovery.plan "search button fills the plan" { metadata { evidence 'backend/api/queue.py:217 | search_plan.top_up()' } }

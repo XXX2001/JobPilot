@@ -114,7 +114,7 @@ Checks per role:
 - **Browser** (`validate_browser_llm_config`, only warns): `openai` needs `BROWSER_LLM_BASE_URL`,
   `BROWSER_LLM_API_KEY` or `OPENAI_API_KEY`; `anthropic` needs `BROWSER_LLM_BASE_URL`.
 
-The `_openai_compatible_ok` helper (`config.py`) encodes the rule that a
+The `Settings._usable` helper (`config.py`) encodes the rule that a
 configured `*_BASE_URL` (a self-hosted server) satisfies the credential check
 even without an API key.
 

@@ -182,7 +182,7 @@ The owner can label a match `want` or `reject`. `backend/api/shortlist.py#get_re
 
 ## Interfaces
 
-- Offered: `load_matcher`, `JobMatcher.explain` for the monitor and the batch run; the `triage` fields on each match for `GET /api/queue`, the Today screen (`backend/api/today.py#get_today`) and autopilot (`backend/applier/autopilot.py#_wanted`), which takes only `apply` verdicts under the current criteria.
+- Offered: `load_matcher`, `JobMatcher.explain` for the monitor and the batch run; the `triage` fields on each match for `GET /api/queue`, the Today screen (`backend/api/today.py#get_today`) and autopilot (`backend/applier/autopilot.py#_wanted`), which takes `apply` and then `maybe` verdicts under the current criteria.
 - Routes: `backend/api/shortlist.py#router`, listed in [api-routes](../reference/generated/api-routes.md). Columns: [db-tables](../reference/generated/db-tables.md).
 - Called: the details readers, the model clients, `backend/monitor/notify.py#notify_new_match`, `backend/monitor/awake.py#stay_awake`.
 

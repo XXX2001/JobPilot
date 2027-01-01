@@ -5,7 +5,7 @@ form sits behind a CAPTCHA.
 
 | The form | What happens at a CAPTCHA |
 |---|---|
-| The autopilot may send it | One automated attempt at a reCAPTCHA v2, when nothing else is missing. Else the owner |
+| The autopilot may send it | One automated attempt at a reCAPTCHA v2, when nothing else is missing. Else the owner; a form that JobPilot picked is closed as not sent |
 | The owner sends it | The owner clears it, by hand or from the phone page |
 
 Without a chosen form model JobPilot fills nothing, so it meets no CAPTCHA.
@@ -86,7 +86,7 @@ hand-over (`backend/applier/harness/agent.py#_Run.owner_handoff`) tells the
 owner, reads the page every few seconds and goes on when the page changes or the
 challenge is gone. It waits 600 seconds, or 60 when no owner is expected
 (`backend/applier/harness/runner.py#UNATTENDED_WAIT_S`); with a phone link, as
-long as the link works. After that the form stays open for the owner.
+long as the link works. After that the form stays open for the owner. A form that JobPilot picked waits 20 seconds, gets no link and is closed.
 
 The hand-over is described on [form driver](form-driver.md#hand-overs), the
 owner's part on [phone hand-over](phone-handover.md).

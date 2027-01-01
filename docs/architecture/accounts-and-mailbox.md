@@ -132,7 +132,7 @@ After an application is sent, a second reader can look at the same mailbox for t
 
 The mailbox is read at most once per run. A page that still asks for a code afterwards is left to the loop.
 
-The owner has 600 seconds (60 unattended) in the open tab. Then the result is "Sign-in needed on" the host, with the status `awaiting_user_submission`.
+The owner has 600 seconds (60 unattended) in the open tab. Then the result is "Sign-in needed on" the host, with the status `awaiting_user_submission`. A form that JobPilot picked waits 20 seconds. Then its tab is closed and it ends as not sent, or as `needs_verification` when something may have been sent.
 
 ## Interfaces
 

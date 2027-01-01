@@ -118,8 +118,8 @@ stateDiagram-v2
   [*] --> queued
   [*] --> filling : direct apply
   filling --> closed : confirmed or cancelled
-  ready --> failed : tab parked
-  needs_owner --> failed : tab parked
+  ready --> failed : picked form left open before, closed
+  needs_owner --> failed : picked form left open before, closed
   failed --> queued : sign-in wait
   queued --> filling : queue starts it
   filling --> ready : filled, owner reviews

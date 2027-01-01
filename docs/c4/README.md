@@ -6,7 +6,7 @@ The model is a map of the code as [LikeC4](https://likec4.dev) text files in `mo
 and its defaults, not one installation. The [architecture pages](../architecture/README.md) say how each module
 behaves; when they differ, the code wins.
 
-Checked against the code of commit `5f8532e` (2027-01-01).
+The arrows are checked against the code of version 1.0.0 (2027-01-02).
 
 ## Open it
 
@@ -55,7 +55,7 @@ BROKEN or missing evidence, not on MOVED. Set the new line number in `model/rela
 What the check does not prove:
 
 - that an arrow or a description still means the same, or that the code has nothing new;
-- the line numbers in the notes of the dynamic views (`model/views.c4`) and the counts in descriptions: they
-  were read by hand.
+- the notes of the dynamic views (`model/views.c4`), which name files and no lines, and the counts in
+  descriptions: they were read by hand.
 
 CI validates the model when a file under `docs/c4/` changes. It does not run the evidence check.

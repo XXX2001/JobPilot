@@ -6,7 +6,7 @@ This page tells what happens between an "Apply" request and the stored applicati
 
 ## What it is
 
-The engine takes one job match and one mode (`backend/applier/engine.py#ApplyMode`): `auto`, `assisted` or `manual`. It keeps one form at a time, holds the pace and the daily limit, and records the outcome. It does not read or fill form fields itself: the form driver does that (`backend/applier/harness/runner.py#harness_apply`; see [applying.md](../applying.md#form-driver)). Without a chosen form model JobPilot fills nothing and gives the owner the link. A CAPTCHA (a test that a person is at the browser) is the owner's, except for one automated try at a reCAPTCHA in the case on [captcha and bot-block](captcha.md).
+The engine takes one job match and one mode (`backend/applier/engine.py#ApplyMode`): `auto`, `assisted` or `manual`. It keeps one form at a time, holds the pace and the daily limit, and records the outcome. It does not read or fill form fields itself: the form driver does that (`backend/applier/harness/runner.py#harness_apply`; see [applying.md](../applying.md#form-driver)). Without a chosen form model JobPilot fills nothing and gives the owner the link. A CAPTCHA (a test that a person is at the browser) is the owner's, except for one automated try at a reCAPTCHA in the case on [captcha and bot-block](captcha.md). A form that JobPilot picked does not wait for the owner: it ends as not sent.
 
 ## What lives where
 
@@ -65,7 +65,7 @@ flowchart TD
     MAN --> R
 ```
 
-- **auto** fills, then waits for the owner's approval of a review before it sends. The one exception is an unattended form of the queue. A form that is not ready or waits for the owner gets no review: the tab is left to him (`backend/applier/harness/runner.py#Filling.finished`).
+- **auto** fills, then waits for the owner's approval of a review before it sends. The one exception is an unattended form of the queue. A form that is not ready or waits for the owner gets no review. The tab is left to him, except for a form that JobPilot picked: its tab is closed (`backend/applier/harness/runner.py#Filling.finished`).
 - **assisted** fills and leaves the tab for the owner.
 - **manual** (`backend/applier/manual_apply.py#open_for_owner`) copies the documents to `~/Downloads` and opens the link in the default browser, also a link to a site that JobPilot does not open otherwise. It takes no form lock, no pace, no reservation and no queue row. The engine still refuses a job that was or may still be sent. It records `awaiting_submission`.
 
@@ -90,7 +90,7 @@ In `auto`, the runner publishes a snapshot of the filled fields and a screenshot
 
 ### CAPTCHA
 
-The form driver sees a CAPTCHA, waits for the owner and, on a form that autopilot may send, tries a reCAPTCHA once. Details: [captcha and bot-block](captcha.md).
+The form driver sees a CAPTCHA, waits for the owner and, on a form that autopilot may send, tries a reCAPTCHA once. For a form that JobPilot picked it waits 20 seconds only. Details: [captcha and bot-block](captcha.md).
 
 ### Sites
 

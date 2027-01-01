@@ -6,7 +6,7 @@ All settings are defined as fields of `backend/config.py#Settings` and loaded fr
 
 A setting that you give only in the environment of one launch holds for that run. The next start, the installed service or a start from another shell does not have it, and the default applies again. The service passes only `JOBPILOT_PORT`. Put a setting that must stay into `.env`. Because matching is case-insensitive, the lowercase field `jobpilot_host` reads the env var `JOBPILOT_HOST`, and so on.
 
-Almost nothing is *required at the type level* — every credential field defaults to an empty string. The app can boot with a logged-in CLI, a local model, or no writing model. Explicit generation-provider requirements are enforced at startup by `Settings.validate_runtime_config()`, called from the FastAPI lifespan. Browser-model problems only produce warnings and disable Tier 2.
+Almost nothing is *required at the type level* — every credential field defaults to an empty string. The app can boot with a logged-in CLI, a local model, or no writing model. Explicit generation-provider requirements are enforced at startup by `Settings.validate_runtime_config()`, called from the FastAPI lifespan. Browser-model problems only produce warnings: the sites that could not be learnt are then not searched by a browser agent.
 
 ---
 
@@ -229,7 +229,7 @@ A job board accepts few signed-out requests. These settings keep JobPilot inside
 | `BOARD_BACKOFF_SECONDS` | `BOARD_BACKOFF_SECONDS` | `7200` | Silence after a refusal (HTTP 403, 429 or 999, a sign-in wall, a check page) that names no wait. Doubled at each refusal in a row. Never shorter than the longest gap. A `Retry-After` header is honoured |
 | `BOARD_BACKOFF_MAX_SECONDS` | `BOARD_BACKOFF_MAX_SECONDS` | `86400` | Longest silence after repeated refusals |
 | `SEARCH_TICK_SECONDS` | `SEARCH_TICK_SECONDS` | `30` | How often the search plan looks for a request it may send. A tick sends at most one request per site, and most ticks send none |
-| `SEARCH_REPEAT_HOURS` | `SEARCH_REPEAT_HOURS` | `0` | Hours after which the finished searches of a board start again by themselves, from the automation level **Find** on. `0` means 24. At the level **Off**, a cycle starts only when you press "Scan for Jobs". While no level was ever saved, `0` means never Where JobPilot picks the jobs itself, a search also waits until the jobs already found are done (`backend/scraping/jobs_left.py`). |
+| `SEARCH_REPEAT_HOURS` | `SEARCH_REPEAT_HOURS` | `0` | Hours after which the finished searches of a board start again by themselves, from the automation level **Find** on. `0` means 24. At the level **Off**, a cycle starts only when you press "Scan for Jobs". While no level was ever saved, `0` means never. Where JobPilot picks the jobs itself, a search also waits until the jobs already found are done (`backend/scraping/jobs_left.py`). |
 | `ENRICH_DAILY_MAX` | `ENRICH_DAILY_MAX` | `50` | Posting pages asked for signed out per day to read descriptions, best title first. Reading also stops while three times your daily application limit of jobs in "Apply first" wait, or ten times that limit of described jobs wait for a verdict |
 | `CHROME_READ_GAP_SECONDS` | `CHROME_READ_GAP_SECONDS` | `120,300` | Shortest and longest wait, in seconds, between two pages (postings or searches) opened in the signed-in JobPilot Chrome. Only for a site that you allowed JobPilot to use with your sign-in. Each wait is drawn at random between the two |
 | `CHROME_READ_DAILY` | `CHROME_READ_DAILY` | `150` | Pages opened in the signed-in JobPilot Chrome per site and day (UTC): postings, and searches where `CHROME_SEARCH_SITES` allows them. `0` switches that reader off: posting pages are then asked for signed out |
@@ -245,7 +245,7 @@ Applied on restart. With the defaults, 12 keywords in 2 places are 24 searches o
 
 `./jobpilot install-service` (Linux) starts JobPilot with your session, restarts it after a failure and checks it every 15 minutes. It prints the three unit files before it writes them; `./jobpilot uninstall-service` removes them and stops JobPilot. Run `uv sync` first. Run the command again after you change the port.
 
-The check sends one `NTFY_URL` alert when JobPilot does not answer or cannot read its database, and, with `MONITOR_ENABLED=true`, when no search has ever completed or no source has worked for 3 hours. It waits 10 minutes and checks again before it sends. It sends one more alert when JobPilot works again. The computer is not woken for it. While postings are read and forms are filled, JobPilot asks GNOME not to suspend; without `gnome-session-inhibit` this does nothing.
+The check sends one `NTFY_URL` alert when JobPilot does not answer or cannot read its database, and, with `MONITOR_ENABLED=true`, when no search has ever completed or no source has worked for 3 hours. It waits 10 minutes and checks again before it sends. It sends one more alert when JobPilot works again. The computer is not woken for it. While postings are read and forms are filled, and during the active hours while JobPilot picks and sends by itself and the limits of the day are not reached, JobPilot asks GNOME not to suspend and not to go idle, so the screen stays on. Without `gnome-session-inhibit` this does nothing ([one tick](architecture/prepare-queue-and-autopilot.md#one-tick)).
 
 ## Files in the data directory
 
@@ -288,7 +288,7 @@ All optional — leave empty to disable. Obtain client credentials at `console.c
 
 ## Startup validation rules (`validate_runtime_config`)
 
-`Settings.validate_runtime_config()` returns a list of human-readable generation-provider problems; the lifespan **refuses to start** if non-empty. `auto` with no available writer is allowed and logs a warning. `Settings.validate_browser_llm_config()` checks the browser role separately; its problems warn and disable Tier 2.
+`Settings.validate_runtime_config()` returns a list of human-readable generation-provider problems; the lifespan **refuses to start** if non-empty. `auto` with no available writer is allowed and logs a warning. `Settings.validate_browser_llm_config()` checks the browser role separately; its problems warn: there is no browser agent for the custom sites.
 
 The credential helper `is_configured()` (`backend/config.py#Settings.is_configured`) treats `""` and the literal `"placeholder"` as not-configured, and transparently unwraps `SecretStr`.
 

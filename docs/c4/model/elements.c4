@@ -195,7 +195,7 @@ model {
         }
         autopilot = component "Autopilot policy" {
           #gate
-          description "Holds the automation level (Off, Find, Prepare, Send), six permissions and active hours. Picks jobs (only judged apply, one retry after a failure) and gives the last permission before the click."
+          description "Holds the automation level (Off, Find, Prepare, Send), six permissions and active hours. Picks jobs (judged apply first, then maybe; one retry after a failure) and gives the last permission before the click."
           technology "applier/autopilot.py"
           link ../../../backend/applier/autopilot.py
         }

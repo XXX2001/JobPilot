@@ -4,7 +4,7 @@ This guide takes you from a fresh clone to your first job notification on your p
 
 The discovery monitor runs inside JobPilot. It polls unless the [automation level](applying.md#autopilot) is **Off**. It checks job sources on a short timer, scores every new posting against your skills, and tells your phone about the suitable ones. Polling and scoring use no AI model. Sorting the new jobs afterwards does (see [the shortlist](#the-shortlist-apply-maybe-skip)).
 
-> **Monitor mode or batch mode?** JobPilot also has an older **batch mode**: you click **Scan for Jobs**, it scrapes a set of boards once (with an AI model for some sites), and fills the queue. Batch mode still works. The monitor is the always-on alternative: it polls by itself, uses plain web requests only, and tells you within minutes when a matching job appears. You can use both.
+> **Monitor or Scan for Jobs?** **Scan for Jobs** queues searches of the job boards, which are sent a few per hour, and searches your own sites. The monitor polls by itself with plain web requests. Where JobPilot picks the jobs itself, no source is polled again while jobs found earlier still wait; a newly added source is still polled once. You can use both.
 
 ---
 
@@ -268,7 +268,7 @@ SIGNED_IN_SITES=linkedin
 LINKEDIN_READER_ENABLED=true
 ```
 
-LinkedIn prohibits automation and may restrict your account. When it is on, JobPilot opens the page of a matched job in a new tab, reads the description and whether the job is closed, and rescores it. It reads at most 5 pages per poll and 80 per day (a restart resets the count), 6 to 18 seconds apart. Nothing is read on a source's first poll. If the Chrome is closed or LinkedIn shows a login or security check, reading stops for that poll.
+LinkedIn prohibits automation and may restrict your account. When it is on, JobPilot opens the page of a matched job in a new tab, reads the description and whether the job is closed, and rescores it. It reads at most 5 pages per poll and 80 per day (a restart resets the count), 6 to 18 seconds apart. Nothing is read on a source's first poll. If the Chrome is closed or LinkedIn shows a login or security check, reading stops for that poll. After LinkedIn objects to a form or to a signed-in read of the search plan, no page is read for 24 hours.
 
 ---
 
@@ -315,6 +315,6 @@ LinkedIn prohibits automation and may restrict your account. When it is on, JobP
 ## Not covered here, or not built yet
 
 - **Applying**: see [applying](applying.md) and the [user guide](user-guide.md).
-- **Welcome to the Jungle** as a monitor source (it is still in batch mode).
+- **Welcome to the Jungle** as a monitor source (the paced board search covers it).
 - **Teamtailor and Personio** company boards.
 - **Automatic sending** is off by default (`JOBPILOT_AUTO_SUBMIT_ENABLED=false`, and no **Send** level in Settings → Automation).

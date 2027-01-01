@@ -13,16 +13,16 @@ Document generation has two pipelines, both in `backend/latex/pipeline.py`:
 
 Both follow the same skeleton: **copy** the base `.tex` (never mutate the original) into an output dir, copy its support files, run the LLM stage on the body, write the result back, and **compile** with Tectonic. If the LLM stage fails, the pipeline falls back to the un-tailored base document so a model failure still gives a PDF. A compile error can still fail a document.
 
-Pipelines are wired in `backend/main.py`. They share one LLM client built by `make_llm_client()` (`main.py`):
+Pipelines are wired in `backend/main.py`. They share one LLM client built by `writing_client()` (`main.py`):
 
 ```python
-gen_client = make_llm_client()
+writer = factory.writing_client()
 cv_pipeline = CVPipeline(
-    job_analyzer=JobAnalyzer(client=gen_client),
-    cv_modifier=CVModifier(client=gen_client),
+    job_analyzer=JobAnalyzer(client=writer),
+    cv_modifier=CVModifier(client=writer),
     cv_applicator=CVApplicator(),
 )
-letter_pipeline = LetterPipeline(cv_editor=CVEditor(client=gen_client))
+letter_pipeline = LetterPipeline(cv_editor=CVEditor(client=writer))
 ```
 
 The same pipelines are also driven from `backend/scheduler/batch_runner.py` (batch runs) and `backend/api/documents.py` (on-demand regeneration via the API).
@@ -88,7 +88,7 @@ Each surviving replacement replaces exactly the text that was found, and the `ap
 1. Copy base letter → `output_dir/letter.tex` and support files.
 2. `letter_marks.paragraph_of` (`backend/latex/letter_marks.py`) pulls the editable paragraph from JOBPILOT comment markers.
 3. If markers exist, `CVEditor.edit_letter` (`backend/llm/cv_editor.py`) runs the `MOTIVATION_LETTER_PROMPT` and returns a `LetterEdit`. `fit_latex_edit` escapes new prose and keeps existing commands and `{company_name}`; an edit that does not fit is rejected and the original kept. The job description is cut at 6,000 characters (`backend/llm/cv_editor.py#CVEditor`).
-4. `letter_marks.filled` (`backend/latex/letter_marks.py`) swaps the paragraph between `JOBPILOT:LETTER:PARA:START`/`END` markers and replaces the literal `{company_name}` placeholder, escaping it with `_escape_latex` (`injector.py`) so the company name can't inject LaTeX.
+4. `letter_marks.filled` (`backend/latex/letter_marks.py`) swaps the paragraph between `JOBPILOT:LETTER:PARA:START`/`END` markers and replaces the literal `{company_name}` placeholder, escaping it with `escape_latex` (`backend/latex/escaping.py`) so the company name can't inject LaTeX.
 5. Compile and return `TailoredLetter` (`pipeline.py`).
 
 The same graceful-degradation `try/except` (`pipeline.py`) keeps the base letter on LLM failure.

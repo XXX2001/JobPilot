@@ -6,7 +6,7 @@ This page gives the states of a queued form, the pace rules and every condition 
 
 ## What it is
 
-The prepare queue fills the picked jobs one at a time and leaves each tab for the owner. Every form JobPilot fills has a `prepare_requests` row, also one started with "Apply" (`backend/applier/prepare.py#begin`). Autopilot is the owner's permission for the queue to send a form without a review, and optionally to pick jobs itself. "Apply" never sends without a review, also with autopilot on. Autopilot does permit its `auto` method (`backend/applier/autopilot.py#may_press_send`). Below the Send level, the [Prepare level](#the-automation-level) picks and fills without sending. On this page, "autopilot on" means the Send level.
+The prepare queue fills the picked jobs one at a time. A form waits in its tab for the owner, except a form that JobPilot picked with autopilot on. Every form JobPilot fills has a `prepare_requests` row, also one started with "Apply" (`backend/applier/prepare.py#begin`). Autopilot is the owner's permission for the queue to send a form without a review, and optionally to pick jobs itself. "Apply" never sends without a review, also with autopilot on. Autopilot does permit its `auto` method (`backend/applier/autopilot.py#may_press_send`). Below the Send level, the [Prepare level](#the-automation-level) picks and fills without sending. On this page, "autopilot on" means the Send level.
 
 ## What lives where
 
@@ -74,7 +74,7 @@ One tick (`backend/applier/prepare.py#prepare_tick`, scheduled every `PREPARE_TI
 4. At the Prepare or Send level, not paused and inside the active hours, it reopens a closed JobPilot Chrome (`backend/applier/prepare.py#_reopen_chrome`), ends picked forms that were left open before (`backend/applier/prepare.py#_end_picked`) and picks new jobs (`backend/applier/autopilot.py#pick`). The reopening is tried at most once in 10 minutes. It does nothing in the container setup (`JOBPILOT_CHROME_VIEW_URL`), and nothing while a Chrome that was opened by hand holds the profile.
 5. `backend/applier/prepare.py#plan_next` names the request that may start, or the reason why none does.
 6. It checks what every form needs: a form driver that is set up and the JobPilot Chrome, and in `local` mode that the server offers the model (`backend/applier/prepare.py#_obstacle`). On Linux it also waits for a way to the internet, which is missing in the seconds after a sleep (`backend/applier/prepare.py#_offline`). If one is missing, the requests keep their place, and the text on the screen says what to do. In `auto` mode a server that is off stops nothing: the form starts and Claude fills it (`backend/applier/harness/form_config.py#usable_models`).
-7. It claims the row and runs the form (`backend/applier/prepare.py#_fill`). The mode is `auto` and unattended when autopilot is on and the form model mode is not `off`. Otherwise it is `assisted`. Before the form opens, `backend/applier/tailor.py#choose_cv` decides which CV goes along and writes it on the request (`cv_note`); see [Documents](documents.md#the-cv-of-a-prepared-form).
+7. It claims the row and runs the form (`backend/applier/prepare.py#_fill`). The mode is `auto` and unattended when autopilot is on. Otherwise it is `assisted`. Without a form model no form starts. Before the form opens, `backend/applier/tailor.py#choose_cv` decides which CV goes along and writes it on the request (`cv_note`); see [Documents](documents.md#the-cv-of-a-prepared-form).
 
 One tick fills one whole form, so the scheduler skips every tick in between. Its warning about that ("maximum number of running instances reached") is dropped for this job only (`backend/applier/prepare.py#_BusyTick`).
 
@@ -104,9 +104,9 @@ The tick adds `form_model` and `chrome` (`backend/applier/prepare.py#_obstacle`)
 
 - **Other site:** `OTHER_HOST_GAP_SECONDS` after the last form ended. At Prepare or Send, up to half as much again (`backend/applier/autopilot.py#site_gap`).
 - **Same site:** a gap drawn from `SAME_HOST_GAP_SECONDS`. The draw is seeded with the row number, so a restart keeps it.
-- **Site pause:** 15 minutes after a block, doubled for each block in a row, at most 24 hours. A form that went through ends the series; a failed or cancelled one does not. The form driver records a block when the first page answers HTTP 403 or 429, and when it hands a CAPTCHA to the owner (`backend/applier/prepare.py#note_blocked`). The block counts for the site of that page and for the site that the form began on, except a job board that only led to the page. The CAPTCHA wait of the older decision-model path and of the older fillers records nothing.
+- **Site pause:** 15 minutes after a block, doubled for each block in a row, at most 24 hours. A form that went through ends the series; a failed or cancelled one does not. The form driver records a block when the first page answers HTTP 403 or 429, and when it hands a CAPTCHA to the owner (`backend/applier/prepare.py#note_blocked`). The block counts for the site of that page and for the site that the form began on, except a job board that only led to the page.
 
-- **The owner's account on LinkedIn:** the forms and the [signed-in reader](job-discovery.md#reading-postings-in-the-signed-in-chrome) use one account, so they share one stop of 24 hours (`backend/scraping/budget.py#objection`). HTTP 401, 403, 429 or 999, a check page or a sign-in page on LinkedIn ends the form before anything is filled, and its job goes back to its place in the queue (`backend/applier/harness/runner.py#Filling.stop_if_objected`). Until the stop ends no form starts there, also not by "Apply" (`backend/applier/prepare.py#check_start`). If the site's own apply button was pressed before the objection, the form stays a possible send and waits for the owner. A page that the reader could not read stops the reader only. Each form counts as one page of the reader's day, but the day's number never holds a form.
+- **The owner's account on LinkedIn:** the forms and the [signed-in reader](job-discovery.md#reading-postings-in-the-signed-in-chrome) use one account, so they share one stop of 24 hours (`backend/scraping/budget.py#objection`). HTTP 401, 403, 429 or 999, a check page or a sign-in page on LinkedIn ends the form before anything is filled, and its job goes back to its place in the queue (`backend/applier/harness/runner.py#Filling.stop_if_objected`). Until the stop ends no form starts there, also not by "Apply" (`backend/applier/prepare.py#check_start`). If the site's own apply button was pressed before the objection, the form stays a possible send: a form that you started waits for you, a picked form is closed as `needs_verification`. A page that the reader could not read stops the reader only. Each form counts as one page of the reader's day, but the day's number never holds a form.
 
 The "Apply" button uses the same rules for tabs, blocks and gaps, but waits only for a short gap and refuses otherwise. It ignores the active hours (see [Apply engine](apply-engine.md)).
 
@@ -220,6 +220,8 @@ The retry is an autopilot pick. The job must not be rejected or closed and pass 
 
 ### When a form is sent without the owner
 
+In this section, "goes to the owner" means for a picked form that it ends as not sent, or as `needs_verification`, and its tab is closed.
+
 All of these must hold. If one fails before the click, a form that the owner started waits for them, and a picked one ends [not sent](#nothing-waits-for-the-owner), unless this section says otherwise.
 
 #### 1. The form runs unattended
@@ -325,7 +327,7 @@ Any difference leaves the form to the owner. The waiting-tab limit is not checke
 
 #### After the click
 
-A click that went through is written to the history (`backend/applier/autopilot.py#note_pressed`). Only a confirmation on the page makes the outcome `confirmed` (`backend/applier/harness/runner.py#_submit`). Otherwise it is `needs_verification`, the tab stays, and nothing sends it again. If the button could not be clicked and the page shows that the form is still unsent, the form goes to the owner. The words the owner is taken to have accepted by sending are kept only after `confirmed` or `needs_verification` (`backend/applier/harness/runner.py#_save_request`).
+A click that went through is written to the history (`backend/applier/autopilot.py#note_pressed`). Only a confirmation on the page makes the outcome `confirmed` (`backend/applier/harness/runner.py#_submit`). Otherwise it is `needs_verification` and nothing sends it again. The tab of a picked form is closed; any other tab stays for the owner. If the button could not be clicked and the page shows that the form is still unsent, the form goes to the owner. The words the owner is taken to have accepted by sending are kept only after `confirmed` or `needs_verification` (`backend/applier/harness/runner.py#_save_request`).
 
 ## Interfaces
 

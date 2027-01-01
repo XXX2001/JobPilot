@@ -5,7 +5,7 @@
 
 **A self-hostable, provider-agnostic AI assistant for the entire job-application cycle — discover, score, tailor, and apply, all on your own machine.**
 
-JobPilot is a single-user web app that discovers job listings from the sources you enable, scores how well each one fits your profile, tailors your LaTeX CV and cover letter for every match using the AI provider *you* choose (any OpenAI-compatible endpoint, a local model, or Anthropic), and fills application forms that you check and send yourself. Automatic sending exists and is off by default. It runs as one process: a FastAPI backend serves both the REST/WebSocket API and the compiled SvelteKit frontend, backed by a single SQLite database and the Tectonic LaTeX compiler. No authentication layer (so it listens on localhost only), no mandatory cloud. Data leaves your computer only for services you configure: the AI provider(s) for generation and the browser agent (which receive CV, profile and job text), the form model you confirm (form pages, stored answers, profile, your CV source when a form asks an open question, and your CV text for the shortlist), the job-search sources you enable, the career sites you apply to, and Gmail if you connect it. Third-party library telemetry (browser-use/PostHog) is forced off at startup.
+JobPilot is a single-user web app that discovers job listings from the sources you enable, scores how well each one fits your profile, tailors your LaTeX CV and cover letter for every match using the AI provider *you* choose (any OpenAI-compatible endpoint, a local model, or Anthropic), and fills application forms. By default you check and send each form; at the level **Send** it sends them itself. Version 1.0.0 ([changes](CHANGELOG.md), [what is proven](docs/status.md)). It runs as one process: a FastAPI backend serves both the REST/WebSocket API and the compiled SvelteKit frontend, backed by a single SQLite database and the Tectonic LaTeX compiler. No authentication layer (so it listens on localhost only), no mandatory cloud. Data leaves your computer only for services you configure: the AI provider(s) for generation and the browser agent (which receive CV, profile and job text), the decision model if you set one (a brief of what you look for, job titles, companies and places, and pictures of a CAPTCHA it tries), the form model you confirm (form pages, stored answers, profile, your CV source when a form asks an open question, and your CV text for the shortlist), the job-search sources you enable, the career sites you apply to, and Gmail if you connect it. Third-party library telemetry (browser-use/PostHog) is forced off at startup.
 
 ---
 
@@ -144,23 +144,24 @@ for Tailscale and the settings needed when using a private proxy.
 
 ## What it does
 
-- **Form filling** — choose a form model in **Settings, Automation, Form model**: off (default), automatic (your server first, then Claude), local only or Claude only. JobPilot fills the form in its own Chrome and leaves the tab open. Consent, signatures, sensitive questions, CAPTCHAs and unanswered questions are left to you. At the level **Send**, JobPilot sends a finished form itself and tries a reCAPTCHA once when nothing else is missing. See [applying](docs/applying.md).
-- **Prepare queue** — pick several jobs; JobPilot fills them one at a time, with a pause between forms, at most 3 waiting tabs and your daily limit. You send each one and say **Sent** or **Not sent**.
+- **Form filling** — choose a form model in **Settings, Automation, Form model**: off (default), automatic (your server first, then Claude), local only or Claude only. JobPilot fills the form in its own Chrome. For a form that you started, consent, signatures, sensitive questions, CAPTCHAs and open questions are left to you in the tab. See [applying](docs/applying.md).
+- **Levels** — **Off**, **Find**, **Prepare** or **Send** ([what each starts](docs/user-guide.md#3-choose-how-far-jobpilot-goes)). At Send, a form that JobPilot picked ends sent, not sent with a reason, or not confirmed (it may have been sent); nothing of it waits for you.
+- **Prepare queue** — JobPilot fills one form at a time, with a pause between forms and within your daily limit. Forms that wait for you get **Sent** or **Not sent**.
 - **Shortlist** — with the monitor on, new postings are sorted into apply, maybe and skip against your criteria, with a reason and a quote.
-- **Stored answers** — answers you gave once are reused for the same question. Consent and sensitive answers are never stored.
+- **Stored answers** — answers you gave once are reused for the same question. A question without one may be answered from your CV, answers and the posting, with a second check ([inferred answers](docs/applying.md#inferred-answers)). Consent and sensitive answers are never stored.
 - **First-run onboarding wizard** (`/onboarding`) — guides you through API keys, CV upload, keywords, and your first batch.
 - **Discovery monitor** (optional, always on) — polls company boards (Greenhouse, Ashby, SmartRecruiters, Lever) and saved Indeed and LinkedIn searches on a short timer, logged out and with no AI model in the poll. A phone alert through ntfy goes out for a new job that the shortlist marks as apply. See [Getting started with the monitor](docs/getting-started-monitor.md).
-- **Batch job discovery** from browser-scraped boards (LinkedIn, Indeed, Glassdoor, Welcome to the Jungle, Google Jobs) plus custom "lab" URLs, via a cheap-first tiered scraper.
+- **Job discovery** — a paced search of job boards (LinkedIn, Indeed, Glassdoor, Welcome to the Jungle, Google Jobs), and of the sites you add by their address. Each site is read with a saved map; a model writes a map for a page that none reads. A site that cannot be learnt is searched by a browser agent when you press **Scan for Jobs**.
 - **Match scoring** with a curated skill list and no AI model: hard filters (location, excluded keywords and companies), then how many of the posting's skills you have (required skills count more) and whether the title fits. A **"Why this score"** breakdown is on each job's detail page.
 - **Fit check** — compares the posting's skills with your CV's using the same skill list, and decides whether a CV even needs tailoring (skipping unnecessary LLM calls).
 - **AI CV tailoring** — surgical, safety-gated LaTeX replacements compiled to PDF via Tectonic.
 - **AI cover letters** — marker-delimited paragraph editing, viewable and regenerable.
-- **On-demand batch runs** with a **dry-run preview** (scrape + match only, nothing written to the database).
+- **Scan for Jobs** starts a search now; the boards are asked a few requests an hour. **Preview today's matches** looks only at your own sites that JobPilot has not learnt, and saves nothing.
 - **Apply modes** — **assisted** (fill, you send), **manual** (open the link) and **auto** (off by default; you approve before it sends), driven by an explicit application state machine.
 - **CV editor** (`/cv`) and **Letters view** (`/letters`) with one-click regeneration, plus a **template compile-test** button in Settings → You → Profile.
-- **Application tracker** (`/tracker`) for following each application's status, with CSV export and follow-up reminders.
+- **Application tracker** (`/tracker`) — opens on the list of sent applications, with a "Not confirmed" group, a status board, CSV export and follow-up reminders.
 - **Gmail integration** (optional) — connect a mailbox read-only to surface and classify application-related correspondence, with a phone alert for an interview invitation or offer.
-- **LinkedIn and Indeed automation** is a switch of yours, off by default (`./jobpilot start --sites` or Settings, Search, Sites). Both sites prohibit automation. While a site is off, paste the employer's own application link.
+- **LinkedIn and Indeed automation** is a switch of yours, off by default (`./jobpilot start --sites` or Settings, Search, Sites). Both sites prohibit automation. Their public pages are searched signed out. While a site is off, paste the employer's own application link.
 - **Provider-agnostic AI** — generation and the browser agent each select a provider independently in `.env`; switch any role without touching code.
 
 Your database stays on your machine. Data leaves your computer for the AI and job-search services you configure, the form model you confirm, the career sites you apply to, Gmail if connected, and your ntfy server if set.
@@ -211,7 +212,7 @@ JobPilot is one FastAPI process. The browser talks to it over REST and a single 
 
 - **Frontend → API/WS.** The SvelteKit SPA is built to static assets and served by FastAPI itself; it calls REST endpoints through one `apiFetch` helper and subscribes to a typed, discriminated-union WebSocket protocol for live updates (apply progress, sync status, new matches).
 - **Subsystems.** `scraping` discovers and dedupes jobs; `monitor` polls the always-on sources and sends notifications; `matching` ranks jobs and computes skill fit; `scheduler`'s `BatchRunner` orchestrates an end-to-end run; `latex` turns a base template plus a posting into a tailored PDF; `applier` drives a Reserved→…→Recording state machine across auto/assisted/manual strategies; `gmail` ingests and classifies correspondence read-only.
-- **Provider factory.** `make_llm_client` and `make_browser_llm` each read a matching `*_PROVIDER` env var and return a provider-neutral client. Every consumer (CV editor/modifier, job analyzer, form filler, both appliers, scrapling fetcher, adaptive scraper) injects a Protocol, so the two AI roles — generation, browser agent — can use different providers at once. Job scoring uses no model.
+- **Provider factory.** `make_llm_client` and `make_browser_llm` each read a matching `*_PROVIDER` env var and return a provider-neutral client. Consumers take a Protocol, so the two AI roles — generation, browser agent — can use different providers at once. The form model is chosen in the app. Job scoring uses no model.
 - **Persistence.** A single async SQLite database (WAL + enforced foreign keys), migrated by a linear Alembic chain on startup.
 
 For the deep dive, see [Architecture](docs/architecture/README.md) and the per-subsystem docs in [Documentation](#documentation).
@@ -251,7 +252,7 @@ unavailable. An explicitly selected writer must have its executable or configura
 | **OpenAI-compatible API** | `OPENAI_API_KEY` (or `LLM_API_KEY`) | Set `LLM_PROVIDER=openai`. Covers both roles — generation and the browser agent. Any OpenAI-compatible endpoint works too: set `LLM_BASE_URL` (e.g. DeepSeek, or any other vendor exposing an OpenAI-compatible endpoint). |
 | **Anthropic** | `ANTHROPIC_API_KEY` | Generation only — browser-use ships no Anthropic client, so the browser agent uses an OpenAI-compatible endpoint. |
 
-Optional integrations (SerpAPI fallback, Gmail) have their own keys — see `.env.example` and the [Configuration reference](docs/configuration.md).
+Gmail, an optional integration, has its own keys — see `.env.example` and the [Configuration reference](docs/configuration.md).
 
 ---
 
@@ -321,7 +322,7 @@ start.py       Legacy foreground launcher
 - **Frontend:** SvelteKit 2 + Svelte 5, `adapter-static`, TypeScript, Vite.
 - **AI:** provider-agnostic via `backend/llm/` — any OpenAI-compatible endpoint (incl. DeepSeek, Ollama, LM Studio, vLLM) and Anthropic; browser automation via `browser-use` + Playwright/Chromium.
 - **Documents:** LaTeX compiled to PDF by Tectonic.
-- **Scraping:** monitor adapters over plain HTTP (httpx, no model); batch mode uses Scrapling (Tier 1 HTTP fetch) + browser-use agent (Tier 2), optional SerpAPI.
+- **Scraping:** monitor adapters over plain HTTP (httpx, no model); a paced search plan that reads pages with saved maps (Scrapling or the signed-in Chrome); a browser-use agent for custom sites that could not be learnt.
 - **Notifications:** ntfy (optional) and the app's WebSocket.
 - **Runtime:** FastAPI, SQLite (WAL), native launcher; optional multi-stage Docker image with supervised Chrome and Compose v2.
 
@@ -371,7 +372,7 @@ For a full walkthrough of every feature, see the [user guide](docs/user-guide.md
 
 JobPilot can find jobs in two ways:
 
-- **Batch mode** (the original way): you click **Scan for Jobs**, JobPilot scrapes the enabled boards once, partly with an AI model, and fills the queue.
+- **Search plan**: from the level Find on, and when you click **Scan for Jobs**, JobPilot searches the enabled boards one request at a time, inside a budget for each site. It repeats once a day and, where JobPilot picks the jobs, only when no found job is left.
 - **Monitor mode** (new, off by default): JobPilot polls its sources by itself, every minute for company boards and every few minutes for Indeed and LinkedIn searches. It uses plain web requests, logged out, with no AI model. Each new job is scored and shown live on the Today page. The shortlist then judges it, and a suitable one is announced on your phone through [ntfy](https://ntfy.sh).
 
 To turn the monitor on, set `MONITOR_ENABLED=true` (and `NTFY_URL` for phone pushes) in `.env` and restart. Then add sources: import a list of company boards with `scripts/import_watchlist.py`, or add a LinkedIn or Indeed search through the API. You can see and pause each source in **Settings → Search → Monitor**.

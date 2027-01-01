@@ -5,7 +5,7 @@ Left open by the change that ends filled forms, lets the local model write, and 
 ## For the owner to decide
 
 - **A "want" label on a job in "Maybe".** Settled on 2027-01-01: autopilot takes the jobs in "Maybe" after those in "Apply first", with or without a label.
-- **A ready form after the no-progress stop.** Such a form goes to the owner, also with autopilot on, because the model never said it was done. If real forms show that the stop fires mostly on complete forms, code's own ready check could be trusted there.
+- **A ready form after the no-progress stop.** A form that you started goes to you. A form that JobPilot picked with autopilot on is closed, as not sent or possibly sent, because the model never said it was done. If real forms show that the stop fires mostly on complete forms, code's own ready check could be trusted there.
 
 ## Not established
 
@@ -22,7 +22,7 @@ Found by the critic pass of this change and not closed:
 - A CV edit made only of the CV's own words can still state something false ("head of laboratory").
 - The trace keeps the name of a control that repeats a value JobPilot does not hold.
 - A required field that the page marks only by colour or by a background picture is read as optional.
-- After the no-progress stop, a form in several steps always goes to the owner: code does not press "Next" for a model that stopped answering.
+- After the no-progress stop, a form in several steps does not go on: code does not press "Next" for a model that stopped answering.
 - The strict check on a CV edit applies to the prepare queue only; a batch and a regeneration keep the lighter gate, with a diff for the owner.
 - Attempt folders (`data/attempts/`) with the pinned documents and the trace are never deleted.
 - The trace is written for forms started by the prepare queue and by the apply routes alike, but only the prepare queue has a screen for it.

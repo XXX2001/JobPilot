@@ -296,7 +296,8 @@ async def left(reason: str, status: str, application: str, steps=STEPS, **values
 class Tab:
     def __init__(self, text: str, form: bool = True, *, still=3600, **state):
         self.page, self.open = {"text": text, "form": form, "invalid": 0, "url": ""}, True
-        self.state = {"same": True, "submitted": 0, "used": False, "still": still} | state
+        self.state = {"same": True, "submitted": 0, "used": False, "still": still, "text": text,
+                      "hidden": False, "known": True} | state
 
     async def evaluate(self, script):
         return json.dumps(self.state) if "__jobpilotHarness" in script else self.page
@@ -320,6 +321,12 @@ THANKS = "Thank you for applying! Similar jobs: Engineer. Apply now"
     # A page that thanks also has a job search and a button for the next job.
     ("Questions.", "needs_owner", "awaiting_submission", Tab(THANKS), STEPS, False),
     ("Questions.", "needs_owner", "awaiting_submission", Tab("First name", submitted=1), STEPS, False),
+    ("Questions.", "needs_owner", "awaiting_submission", Tab("First name", known=False), STEPS, False),
+    ("Questions.", "needs_owner", "awaiting_submission", Tab("First name", hidden=True), STEPS, False),
+    *[("Questions.", "needs_owner", "awaiting_submission", Tab(said), STEPS, False) for said in (
+        "Wir haben Ihre Bewerbung erhalten", "Votre candidature est bien arrivée",
+        "We received your application", "You have already applied to this job",
+        "Votre candidature a bien été envoyée. Erreur ? Contactez-nous")],
     ("It may be sent.", "needs_owner", "needs_verification", Tab("First name"), STEPS, False),
     ("interrupted", "failed", "pending", Tab("First name"), STEPS[:-1], False),
 ])
@@ -345,7 +352,8 @@ async def test_forms_that_waited_before_are_ended(
 @pytest.mark.parametrize("state, closed", [
     ({"still": 300}, False),  # the first look was minutes ago
     ({"still": 7200, "used": True}, False), ({"still": 7200, "same": False}, False),
-    ({"still": 90000, "used": True}, True), ({"still": 90000, "same": False}, True)])
+    ({"still": 90000, "used": True}, True), ({"still": 90000, "same": False}, True),
+    ({"still": "?"}, False)])  # it could not be read this time
 async def test_a_tab_that_somebody_used_stays_a_day_and_is_never_tried_again(
         monkeypatch, state, closed):
     tab_ = Tab("Ihre Unterlagen", **state)
@@ -358,14 +366,50 @@ async def test_a_tab_that_somebody_used_stays_a_day_and_is_never_tried_again(
     assert tab_.open is not closed and (request.reason == MAYBE_SENT) is closed
 
 
-async def test_the_mark_in_the_page_sees_what_somebody_types(tab):  # noqa: F811
-    await tab.page.set_content("<input id=a><input id=b type=checkbox>")
+@pytest.mark.parametrize("target, after, free", [
+    ("Apply", "entry", True), ("Apply manually", "check", True), ("Next", "check", True),
+    ("Apply", "check", False), ("Submit application", "entry", False),
+    ("Submit application manually", "check", False), ("Envoyez ma candidature", "check", False),
+    ("Je valide", "check", False), ("Übermitteln", "check", False), ("Abschließen", "check", False),
+    ("Create Account", "check", False), ("I'm interested", "check", False)])
+async def test_the_steps_prove_that_no_sending_button_was_pressed(target, after, free):
+    folder = Path(settings.jobpilot_data_dir) / "attempts" / "0123456789ab"
+    folder.mkdir(parents=True, exist_ok=True)
 
-    async def look():
-        return json.loads(await tab.page.evaluate(prepare._TAB_JS))
-    assert [(await look())[key] for key in ("used", "same")] == [False, False]
-    await tab.page.fill("#a", "typed by the owner")
+    def proved(*before):
+        steps = [*before, {"kind": "click", "target": target}, {"kind": after, "target": ""}, STEPS[-1]]
+        (folder / "steps.jsonl").write_text("".join(json.dumps(step) + "\n" for step in steps))
+        return prepare._never_sent_by_jobpilot("0123456789ab")
+    assert proved() is free
+    assert not proved({"kind": "fill", "target": "Name"}) or target == "Next"
+
+
+async def test_the_mark_in_the_page_sees_what_somebody_does(tab):  # noqa: F811
+    page = tab.page
+
+    async def look(script=prepare._LEFT_JS):
+        return json.loads(await page.evaluate(script))
+
+    async def show(html, driver):
+        await page.goto("about:blank")
+        await page.set_content(html)
+        await page.evaluate(f"window.__jobpilotHarness = {driver}")
+    form_ = "<input id=a><input type=hidden id=token><iframe srcdoc='<p>inside</p><input id=b>'></iframe>"
+    await show(form_, "{presses: 0, submitted: 0}")
+    await page.frames[1].wait_for_selector("#b")
+    first = await look()
+    assert first["same"] and first["known"] and not first["used"] and "inside" in first["text"]
+    await page.evaluate("token.value = 'new'")  # the page itself, every few minutes
+    assert not (await look())["used"]
+    await page.frames[1].fill("#b", "typed by the owner")
     assert (await look())["used"] and (await look())["used"]
+    # Pressed before the first look: by JobPilot or by the owner, nobody can tell.
+    await show(form_, "{presses: 1, submitted: 0}")
+    assert not (await look())["known"]
+    await show(form_, "{presses: 1, submitted: 0, touched: new WeakSet([a])}")
+    assert (await look())["known"]
+    await show(form_, "{presses: 1, submitted: 0}")
+    assert (await look(prepare._HANDED_JS))["known"] and (await look())["known"]
 
 
 @pytest.mark.parametrize("hours, newer_code, again", [(3, False, False), (25, False, True),
@@ -715,6 +759,45 @@ async def test_a_level_belongs_to_the_language_before_it(line):
         assert bool(allowed(question, [], said, papers)) is right, (question, answer)
 
 
+@pytest.mark.parametrize("line", [
+    "German A2, Norwegian C1", "German A2; Hungarian native", "A2 German C1 English",
+    "C1 English, A2 German, B1 Spanish", "English | French | German\nC1 | Native | A2",
+    "German A2\nDriving licence C1, C1E", "German (A2, course towards C1)", "German A2\nGerman C1",
+    "German Norwegian C1"])
+async def test_a_level_that_stands_elsewhere_proves_no_german(line):
+    papers = Papers(line)
+    for question, answer in (("Are you fluent in German?", "Yes"), ("What is your level of German?", "C1")):
+        for quote in (line, line.split("\n")[0]):
+            said = Proposal(answer=answer, basis="stated", about="German", quote=quote)
+            assert allowed(question, [], said, papers) is None, (question, quote)
+
+
+@pytest.mark.parametrize("line, fluent", [
+    ("Fluent in English", "English"), ("English: fluent; German: A2", "English"),
+    ("Anglais : niveau C1", "English"), ("Languages: German (native), English (C1)", "German")])
+async def test_a_level_beside_its_language_is_one(line, fluent):
+    said = Proposal(answer="Yes", basis="stated", about=fluent, quote=line)
+    assert allowed(f"Are you fluent in {fluent}?", [], said, Papers(line)) == "Yes"
+
+
+DONE = "Master of Science in Biology, 2019 - 2021"
+
+
+@pytest.mark.parametrize("entry, finished", [
+    *[(entry, False) for entry in (
+        "PhD in Robotics | Oct. 2024 - Sept. 2097", "PhD in Robotics\n10/2024 - 09/2097",
+        "2024 - 2097\nPhD in Robotics", "PhD in Robotics 2024-97", "PhD in Robotics 2024/2097",
+        "PhD in Robotics, started 2025", "PhD in Robotics, 2nd year", "PhD in Robotics, defence 2098",
+        "PhD in Robotics, 2024 -", "PhD in Robotics")],
+    ("PhD in Robotics, 2015 - 2018\nResearch engineer, Acme, since 2022", True),
+    ("PhD in Robotics, defended 2024", True), ("PhD in Robotics\nExample University\n2015 - 2018", True)])
+async def test_a_degree_counts_when_the_cv_gives_its_end(entry, finished):
+    papers = Papers(f"{DONE}\n{entry}")
+    for question, answer in (("Do you have a PhD?", "Yes"), ("What is your highest degree?", "PhD")):
+        said = Proposal(answer=answer, basis="stated", about="PhD", quote="PhD in Robotics")
+        assert bool(allowed(question, [], said, papers)) is finished, question
+
+
 async def test_a_cv_in_latex_is_read_as_a_person_reads_it():
     cv = r"""\documentclass[11pt]{article}
 \newcommand{\skill}[1]{\textbf{#1}}
@@ -730,6 +813,7 @@ async def test_a_cv_in_latex_is_read_as_a_person_reads_it():
 
 @pytest.mark.parametrize("question, options, answer", [
     ("Are you willing to travel?", ["Yes, I have a driving licence and a car", "No"], 0),
+    ("Are you willing to work at night?", ["Yes, I work nights now", "No"], 0),
     ("Are you willing to relocate?", ["Yes, I already live in Munich", "No"], 0),
     ("Are you open to work in this location?", ["Yes, I have a work permit", "No"], 0)])
 async def test_a_yes_that_claims_more_is_not_chosen(question, options, answer):
@@ -747,7 +831,15 @@ async def test_a_yes_that_claims_more_is_not_chosen(question, options, answer):
     ("Do you have experience with ABB robots?", "no experience with ABB robots"),
     ("Do you have a PhD?", "PhD in Biology 2024 - 2097"),
     ("Do you have a PhD?", "PhD in Biology, since 2024"),
-    ("Are you a registered nurse?", "registered nurse's assistant")])
+    ("Are you a registered nurse?", "registered nurse's assistant"),
+    ("Do you have a PMP certification?", "Certifications I don't hold: PMP certification"),
+    ("Do you have a driving licence?", "Driving licence: pending"),
+    ("Do you have a driving licence?", "Driving licence B (valid until 2020)"),
+    ("Do you hold the CACES?", "CACES R489 (2019-2024)"),
+    ("Do you hold the CACES?", "CACES : à venir"),
+    ("Do you hold a PMP certification?", "PMP certification, exam in June"),
+    ("Do you have a driving licence?", "Driving licence: taking lessons"),
+    ("Do you have experience with SolidWorks?", "Hope to learn SolidWorks")])
 async def test_what_is_denied_or_unfinished_is_no_yes(question, line):
     words = [" ".join(line.split()[i:j]) for i in range(len(line.split())) for j in range(
         i + 1, len(line.split()) + 1)]
@@ -758,6 +850,49 @@ async def test_what_is_denied_or_unfinished_is_no_yes(question, line):
             assert allowed(question, [yes, "No"], said, Papers(line)) is None, (quote, about)
             skill = topic(question, "")
             assert not skill or accepted(skill, [yes, "No"], said, line) is None, (quote, about)
+
+
+@pytest.mark.parametrize("value, yes", [("B", True), ("Yes, B", True), ("next summer", False), ("B, expired", False)])
+async def test_a_stored_licence_is_a_yes_only_in_plain_words(value, yes):
+    said = Proposal(answer="Yes", basis="stated", about="driving licence", quote="driving licence")
+    papers = Papers("Analyst", [Fact("answer_1", "Driving licence", value)])
+    assert bool(allowed("Do you have a driving licence?", ["Yes", "No"], said, papers)) is yes
+
+
+async def test_a_doubt_in_another_entry_or_word_stops_no_true_answer():
+    cv = ("Motion planning with ROS 2, machine learning in Python\nMaster of Science, 2019 - 2021\n"
+          "Research engineer, Acme, since 2022")
+    for question, about, quote in (("Do you have experience with ROS 2?", "ROS 2", "Motion planning with ROS 2"),
+                                   ("Do you have experience with Python?", "Python", "machine learning in Python")):
+        said = Proposal(answer="Yes", basis="stated", about=about, quote=quote)
+        assert accepted(topic(question, ""), ["Yes", "No"], said, cv) == "Yes"
+    said = Proposal(answer="Yes", basis="stated", about="Master's degree", quote="Master of Science, 2019 - 2021")
+    assert allowed("Do you have a Master's degree?", ["Yes", "No"], said, Papers(cv)) == "Yes"
+
+
+@pytest.mark.parametrize("question, about", [
+    ("Have you worked for Fictive Foods or one of its subsidiaries?", "Fictive Foods"),
+    ("Are you a current or former employee of Fictive Foods?", "Fictive Foods"),
+    ("Avez-vous déjà travaillé chez Fictive Foods ou l'une de ses filiales ?", "Fictive Foods"),
+    ("What is your professional registration number?", "professional registration number")])
+async def test_an_earlier_job_and_a_number_are_denied_also_in_longer_words(question, about):
+    options = ["Oui", "Non"] if "vous" in question else ["Yes", "No"] if "Fictive" in question else []
+    no = Proposal(answer=options[1] if options else "none", basis="absent", about=about)
+    assert allowed(question, options, no, PAPERS)
+
+
+@pytest.mark.parametrize("question, about, cv", [
+    ("Do you have a bachelor's degree?", "bachelor's degree", "M.Eng. in Robotics"),
+    ("Haben Sie einen Master?", "Master", "Diplom Maschinenbau"),
+    ("Do you have a PhD?", "PhD", "Docteur en robotique"),
+    ("Do you have a PhD?", "PhD", "Dr.-Ing. in Robotics"),
+    ("Is there any reason you cannot work with a licence?", "licence", ""),
+    ("Do you have a DBS certificate?", "DBS certificate", ""),
+    ("Votre permis a-t-il été annulé ?", "permis", ""), ("Is your driving licence valid?", "driving licence", "")])
+async def test_no_is_not_said_where_the_papers_cannot_tell(question, about, cv):
+    for no in ("No", "Non", "Nein"):
+        said = Proposal(answer=no, basis="absent", about=about)
+        assert allowed(question, [], said, Papers(cv or "Analyst", company="Fictive Foods")) is None
 
 
 @pytest.mark.parametrize("question, about", [

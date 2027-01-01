@@ -39,27 +39,45 @@ DRAWN_WITHIN_S = 25.0
 MOVED_WITHIN_S = 8.0  # after Enter, for the address of the search
 _POLL_S = 0.5
 _ONE_AT_A_TIME = asyncio.Lock()
-# The form around a text box, in words. Without a form, what the box says of itself.
+# What Enter in a text box does: it presses the first submit button of the form of the box.
+# Without a form a script answers; then the part of the page around the box tells what it is.
 _FORM_OF = """box => {
-  const form = box.form, all = form ? [form, ...form.elements] : [box];
-  const around = box.closest('[role=search], search');
-  const names = ['id', 'name', 'action', 'class', 'placeholder', 'aria-label', 'title', 'value'];
+  const form = box.form;
+  let part = box.parentElement;
+  while (!form && part.parentElement && !part.querySelector('button, [role=button], [type=submit]'))
+    part = part.parentElement;
+  const fields = [...(form ? form.elements : part.querySelectorAll('*'))];
+  const button = fields.find(field => (field.type === 'submit' || field.type === 'image')
+    && !field.disabled && field.matches('button, input'));
+  const say = (part, names) => part
+    ? names.map(name => part.getAttribute(name) || '').join(' ') + ' ' + (part.innerText || '')
+    : '';
+  const naming = ['id', 'name', 'class', 'placeholder', 'aria-label', 'title', 'value'];
+  const label = [...(box.labels || [])].map(label => label.innerText).join(' ');
   return {
-    personal: !!form?.querySelector('input[type=email], input[type=password], input[type=file],'
-      + 'input[type=tel], input[name*=email i], input[autocomplete=email], textarea'),
-    search: !!around || box.type === 'search' || box.getAttribute('role') === 'searchbox',
-    get: !!form?.hasAttribute('action') && form.method === 'get',
-    words: (all.flatMap(part => names.map(name => part.getAttribute(name) || '')).join(' ')
-      + ' ' + (form?.innerText || '')).slice(0, 20000),
+    personal: fields.some(field => field.type !== 'hidden' && field.matches(
+      'input[type=email], input[type=password], input[type=file], input[type=tel], textarea,'
+      + 'input[name*=email i], input[autocomplete=email]')),
+    search: !!box.closest('[role=search], search') || box.type === 'search'
+      || box.getAttribute('role') === 'searchbox',
+    get: !!form && form.hasAttribute('action')
+      && (button?.hasAttribute('formmethod') ? button.formMethod : form.method) === 'get',
+    sends: !!form,
+    action: [form?.getAttribute('action') || '', button?.getAttribute('formaction') || '',
+      say(button, naming)].join(' '),
+    box: say(box, naming) + ' ' + label,
+    around: form ? '' : (part.innerText || '').slice(0, 2000),
   };
 }"""
 _SIGNS_UP = re.compile(
-    r"e-?mail|alert|subscri|newsletter|abonne|notif|benachricht|suscri|iscriv|register|sign[- ]?up"
-    r"|job[- ]?agent|talent[- ]?(?:pool|community|network)|s'inscrire|inscription",
-    re.IGNORECASE)
+    r"e-?mail|alert|subscri|newsletter|abonn|\babo\b|notif|benachricht|suscri|iscriv|register"
+    r"|sign[- ]?up|talent[- ]?(?:pool|community|network)|s'inscrire", re.IGNORECASE)
 _SEARCHES = re.compile(
-    r"search|recherch|trouver|keyword|mots?[- ]?cl|\bsuch(?:e|en|begriff)?\b(?! as)|stichw"
-    r"|busca|cerca|ricerca|zoek|pesquis|s[øö]k|\bfind\b|\bquery\b|αναζ", re.IGNORECASE)
+    r"search|recherch|trouver|\bsuch(?:e|en|begriff)?\b(?! as)|stichw|busca|cerca|ricerca|zoek"
+    r"|pesquis|s[øö]k|\bfind\b|\bquery\b|αναζ", re.IGNORECASE)
+_OF_JOBS = re.compile(
+    r"keyword|mots?[- ]?cl|job|m[ée]tier|poste|comp[ée]tence|skill|beruf|stelle|emploi",
+    re.IGNORECASE)
 _IS_TEXT_BOX = "box => box.matches('input:not([type]), input[type=text], input[type=search]')"
 
 
@@ -142,13 +160,18 @@ async def _drawn(page: Page, turned_away: Callable[[], str]) -> None:
         await asyncio.sleep(_POLL_S)
 
 
-def _no_job_search(form: dict[str, Any]) -> str:
-    """Why Enter is not pressed in this text box: it submits the form that holds the box."""
-    if form["personal"] or _SIGNS_UP.search(form["words"]):
-        return "its form signs up for something, or asks for an address"
-    if not (form["search"] or form["get"] or _SEARCHES.search(form["words"])):
-        return "its form does not say that it is a search"
-    return ""
+def _no_search(form: dict[str, Any]) -> str:
+    """Why Enter is not pressed in this text box, or ""."""
+    if form["personal"]:
+        return "its form asks for more than a search does"
+    if form["get"]:
+        return ""  # it only opens an address
+    if _SIGNS_UP.search(" ".join((form["action"], form["box"], form["around"]))):
+        return "its form signs up for something"
+    asks = form["action"] if form["sends"] else form["box"]
+    if form["search"] or _SEARCHES.search(asks) or not form["sends"] and _OF_JOBS.search(asks):
+        return ""
+    return "its form does not say that it is a search"
 
 
 async def _search(page: Page, words: list[Typed]) -> None:
@@ -158,7 +181,7 @@ async def _search(page: Page, words: list[Typed]) -> None:
         box = page.locator(f"xpath={typed.box}").first
         if not await box.evaluate(_IS_TEXT_BOX, timeout=5_000):
             raise NoAnswer("the search box of the site was not found")
-        if (why := _no_job_search(await box.evaluate(_FORM_OF, timeout=5_000))):
+        if (why := _no_search(await box.evaluate(_FORM_OF, timeout=5_000))):
             raise NoAnswer(why)
         await box.fill(typed.word, timeout=5_000)
     await first.press("Enter", timeout=5_000)

@@ -41,9 +41,9 @@ Relationships: 123, of which 0 tagged `assumed`.
 | Signed-in page reader | Site request budget | asks, with a separate signed-in key |  | backend/scraping/chrome_reader.py:504 | OK |
 | Signed-in page reader | Site maps | reads a posting |  | backend/scraping/chrome_reader.py:453 | OK |
 | Signed-in page reader | JobPilot Chrome | opens a posting or a results page | cdp | backend/scraping/chrome_reader.py:252 | OK |
-| First visit | Application sites | opens pages, signed out | http | backend/scraping/first_visit.py:132 | OK |
-| First visit | Site request budget | takes one turn for the visit |  | backend/scraping/first_visit.py:112 | OK |
-| First visit | Site maps | has the maps written |  | backend/scraping/first_visit.py:185 | OK |
+| First visit | Application sites | opens pages, signed out | http | backend/scraping/first_visit.py:135 | OK |
+| First visit | Site request budget | takes one turn for the visit |  | backend/scraping/first_visit.py:115 | OK |
+| First visit | Site maps | has the maps written |  | backend/scraping/first_visit.py:205 | OK |
 | Discovery monitor | Autopilot policy | does nothing at level Off |  | backend/monitor/poller.py:306 | OK |
 | Discovery monitor | Source adapters | polls the sources that are due |  | backend/monitor/poller.py:171 | OK |
 | Discovery monitor | Older LinkedIn reader | reads LinkedIn cards |  | backend/monitor/poller.py:260 | OK |
@@ -52,14 +52,14 @@ Relationships: 123, of which 0 tagged `assumed`.
 | Board page reader | Job boards | signed-out GET | http | backend/scraping/scrapling_fetcher.py:96 | OK |
 | Board page reader | Site request budget | asks for each request |  | backend/scraping/scrapling_fetcher.py:148 | OK |
 | Board page reader | Writing clients | extracts jobs when no parser exists | llm | backend/scraping/scrapling_fetcher.py:121 | OK |
-| Paced search plan | Application sites | reads learnt sites, signed out | http | backend/scraping/plan.py:467<br>backend/scraping/plan.py:465 | OK<br>OK |
+| Paced search plan | Application sites | reads learnt sites, signed out | http | backend/scraping/plan.py:460<br>backend/scraping/plan.py:458 | OK<br>OK |
 | Paced search plan | Autopilot policy | reads the level and the jobs left to pick |  | backend/scraping/plan.py:316<br>backend/scraping/readings.py:71 | OK<br>OK |
-| Paced search plan | Signed-in page reader | opens one results page (off by default) |  | backend/scraping/plan.py:513 | OK |
+| Paced search plan | Signed-in page reader | opens one results page (off by default) |  | backend/scraping/plan.py:506 | OK |
 | Paced search plan | Signed-in page reader | reads one known posting |  | backend/scraping/readings.py:240 | OK |
-| Paced search plan | First visit | learns a site of the owner |  | backend/scraping/plan.py:636 | OK |
-| Paced search plan | Board page reader | fetches a search page or a posting |  | backend/scraping/plan.py:463<br>backend/scraping/readings.py:207 | OK<br>OK |
-| Paced search plan | Site maps | reads the cards of a signed-in results page (off by default) |  | backend/scraping/plan.py:531<br>backend/scraping/plan.py:540 | OK<br>OK |
-| Paced search plan | Job store | stores cards and descriptions |  | backend/scraping/plan.py:707 | OK |
+| Paced search plan | First visit | learns a site of the owner |  | backend/scraping/plan.py:629 | OK |
+| Paced search plan | Board page reader | fetches a search page or a posting |  | backend/scraping/plan.py:456<br>backend/scraping/readings.py:207 | OK<br>OK |
+| Paced search plan | Site maps | reads the cards of a signed-in results page (off by default) |  | backend/scraping/plan.py:524<br>backend/scraping/plan.py:533 | OK<br>OK |
+| Paced search plan | Job store | stores cards and descriptions |  | backend/scraping/plan.py:703 | OK |
 | Paced search plan | Database | stores the search list | sql | backend/scraping/plan.py:282 | OK |
 | Shortlist | Company job APIs | fetches missing descriptions | http | backend/monitor/shortlist.py:133 | OK |
 | Shortlist | Form models | apply, maybe or skip? | llm | backend/monitor/judge.py:120 | OK |
@@ -68,7 +68,7 @@ Relationships: 123, of which 0 tagged `assumed`.
 | Shortlist | Database | writes the verdict | sql | backend/monitor/shortlist.py:246 | OK |
 | Shortlist | Owner's phone | alerts on a new match | http | backend/monitor/shortlist.py:256 | OK |
 | Site maps | Form models | writes a map when needed | llm | backend/scraping/site_map.py:111 | OK |
-| Site maps | Data folder | keeps the map |  | backend/scraping/site_map.py:753 | OK |
+| Site maps | Data folder | keeps the map |  | backend/scraping/site_map.py:758 | OK |
 | Job store | Matcher | scores each job |  | backend/monitor/store.py:323 | OK |
 | Job store | Database | inserts jobs and matches | sql | backend/monitor/store.py:130<br>backend/monitor/store.py:329 | OK<br>OK |
 | Title gate | Decision model server | rejects clear misfits | llm | backend/monitor/title_gate.py:124 | OK |

@@ -104,6 +104,9 @@ class _Walk:
         self.tickets: dict[str, budget.Ticket] = {}  # by site
         self.site = ""  # that was asked last
         self.list_url = ""  # of the page whose map was learnt
+        self.map_before: object = None  # what was known of its host before
+        self.link = ""  # to the jobs, where a search is tried first
+        self.with_place: tuple[Shown, str] | None = None  # the search in a place, its template
 
     async def turn(self, url: str) -> budget.Ticket:
         """The grant of this site, asked for once."""
@@ -158,7 +161,9 @@ class _Walk:
             except NoAnswer:
                 if not self.words:
                     raise
-                return self._end("Its search box could not be used")
+                if done := self._without_search("Its search box could not be used"):
+                    return done
+                continue
             if done := await self._look(shown):
                 return done
         return self._end("The list of jobs was not found")
@@ -167,23 +172,41 @@ class _Walk:
         """Find out what the page is. None: go on, to ``url`` with ``words``."""
         address, only = ways.learn(
             shown.url, self.query, typed_at=self.url if self.words else None)
-        if len(self.words) == 2 and PLACE not in address:
-            # The site has names of its own for the place, which fit no other place.
+        if len(self.words) == 2:
+            # The same search without the place shows what else in the address belongs to it.
             self.words = self.words[:1]
+            self.with_place = (shown, address) if PLACE in address else None
             return None
         if self.words and KEYWORD not in address:
             # The search cannot be made again from its address.
-            return self._end("The address after a search does not hold the words of the search")
-        if feed := await self._feed(shown, only):
+            return self._without_search(
+                "The address after a search does not hold the words of the search")
+        if self.with_place:
+            (placed, other), self.with_place = self.with_place, None
+            if ways.only_the_place_differs(other, address) and (
+                    found := await self._read(placed, Pages(address=other), beside=shown)):
+                return found
+        return await self._read(shown, Pages(address=address, only=only))
+
+    async def _read(
+        self, shown: Shown, way: Pages, beside: Shown | None = None
+    ) -> Visited | None:
+        """Read the jobs of this page. ``beside``: the same search without the place, which is
+        read next when this one shows no jobs."""
+        if feed := await self._feed(shown, way, beside):
             return feed
-        way = Pages(address=address, only=only)
         if self.words and self.list_url:
             jobs, _ = await site_map.read_cards(
                 shown.html, shown.url, self.source.name, self.company)
             if jobs:
                 return await self._tried(way, shown, jobs)
-        return await self._take(shown, way, await site_map.learn_first(
-            shown.html, shown.url, self.source.name, self.company))
+        if not self.list_url:
+            self.map_before = site_map.known(shown.url)
+        answer = await site_map.learn_first(
+            shown.html, shown.url, self.source.name, self.company)
+        if beside and not isinstance(answer, site_map.Listed | site_map.Wall):
+            return None  # the site may not know the place in these words
+        return await self._take(shown, way, answer)
 
     async def _tried(self, way: Pages, shown: Shown, jobs: list[RawJob]) -> Visited:
         """The way in, once its address was opened. A session and the like are left out of it, so
@@ -209,9 +232,6 @@ class _Walk:
         match answer:
             case site_map.Wall():
                 raise Objection("a notice")
-            case site_map.Empty() | site_map.Nothing() if len(self.words) == 2:
-                self.words = self.words[:1]  # the site may not know the place in these words
-                return None
             case site_map.Empty():
                 return (self._learnt(way, []) if KEYWORD in way.address
                         else self._end("The page says that there are no jobs"))
@@ -225,13 +245,20 @@ class _Walk:
                 self.listed = found if isinstance(found.visit, Learnt) else None
                 return self._search(shown, boxes)
             case site_map.Leads(address=link, boxes=boxes):
-                return (self._search(shown, boxes) if boxes.keyword and not self.words
-                        else self._follow(link))
+                if not boxes.keyword or self.words:
+                    return self._follow(link)
+                self.link = link
+                return self._search(shown, boxes)
 
     def _search(self, shown: Shown, boxes: site_map.Boxes) -> None:
         self.url, self.words = shown.url, [Typed(boxes.keyword, self.query.keyword)]
         if boxes.place and self.query.place:
             self.words.append(Typed(boxes.place, self.query.place))
+
+    def _without_search(self, why: str) -> Visited | None:
+        """A search could not be made: go on with the link to the jobs, where there is one."""
+        link, self.link = self.link, ""
+        return self._follow(link) if link and not self.listed else self._end(why)
 
     def _follow(self, link: str) -> Visited | None:
         if not link:
@@ -241,13 +268,16 @@ class _Walk:
         self.url, self.words = link, []
         return None
 
-    async def _feed(self, shown: Shown, only: str) -> Visited | None:
+    async def _feed(self, shown: Shown, page: Pages, beside: Shown | None) -> Visited | None:
         """The feed of this search, where the page names one that can be trusted with it."""
         link = feeds.named(shown.html, shown.url)
         typed_at = self.url if self.words else None
         address, limit = ways.learn(link, self.query, typed_at) if link else ("", "")
-        if KEYWORD not in address or (limit and not only):
+        if KEYWORD not in address or (limit and not page.only):
             return None  # a feed of the whole site can be news; one of one place hides the others
+        if beside and not ways.only_the_place_differs(address, ways.template(
+                feeds.named(beside.html, beside.url), self.query, typed_at)):
+            return None
         way = Feed(address=address, only=limit)
         link = way.at(self.query)
         await asyncio.sleep(random.uniform(*PAUSE_S))
@@ -276,7 +306,7 @@ class _Walk:
         if real:
             return visited
         if self.list_url:
-            site_map.forget(self.list_url)
+            site_map.put_back(self.list_url, self.map_before)
         return Visited(NotLearnt(why="What looked like a list of jobs holds no postings"))
 
     async def _posting(self, job: RawJob) -> str | site_map.Nothing | None:

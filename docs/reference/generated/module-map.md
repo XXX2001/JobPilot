@@ -248,23 +248,23 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/scraping/deduplicator.py` | 77 | Recognises the same job found twice and keeps the better link. |
 | `backend/scraping/empty_page.py` | 51 | What a page itself says to its reader: that there is no result, above all. |
 | `backend/scraping/feeds.py` | 178 | Read the RSS or Atom feed with which a site answers a search: one plain request, no page. |
-| `backend/scraping/first_visit.py` | 301 | The first visit to a site that the owner added: find its jobs, and the way back to them. |
+| `backend/scraping/first_visit.py` | 331 | The first visit to a site that the owner added: find its jobs, and the way back to them. |
 | `backend/scraping/html_text.py` | 25 | Convert visible job-description HTML to Markdown. |
 | `backend/scraping/jobs_left.py` | 85 | The jobs found earlier that JobPilot still works on. No new search starts before they are done. |
 | `backend/scraping/json_utils.py` | 138 | Jobs and dates out of the answer of a model. |
 | `backend/scraping/known_sites.py` | 166 | What JobPilot knows about each job board: how to reach a search there and how to read it. |
 | `backend/scraping/page_maps.py` | 145 | The types of a site map: what fixed code follows to read a page of one site. |
 | `backend/scraping/places.py` | 54 | Did the site search the country that it was asked for? By the words of the cards themselves. |
-| `backend/scraping/plain_browser.py` | 239 | Open the pages of a site that the owner added: signed out, in a Chromium of JobPilot's own. |
-| `backend/scraping/plan.py` | 716 | The paced search of the job boards. |
+| `backend/scraping/plain_browser.py` | 262 | Open the pages of a site that the owner added: signed out, in a Chromium of JobPilot's own. |
+| `backend/scraping/plan.py` | 712 | The paced search of the job boards. |
 | `backend/scraping/plan_status.py` | 202 | Where the paced search stands, in numbers and in one line of text per board. |
-| `backend/scraping/public_net.py` | 114 | The way to the internet for pages of sites that the owner added, and to nowhere else. |
+| `backend/scraping/public_net.py` | 104 | The way to the internet for pages of sites that the owner added, and to nowhere else. |
 | `backend/scraping/readings.py` | 288 | Which posting is read next, how it is read, and what becomes of its text. |
 | `backend/scraping/scrapling_fetcher.py` | 168 | Signed-out page reader for the job boards: one plain HTTP request, then code or a model. |
-| `backend/scraping/site_map.py` | 806 | Read the pages of a job site with a saved map, and have a model write the map when it is missing. |
+| `backend/scraping/site_map.py` | 811 | Read the pages of a job site with a saved map, and have a model write the map when it is missing. |
 | `backend/scraping/site_prompts.py` | 151 | What the app knows about each job site: addresses, countries and prompts. Data only. |
 | `backend/scraping/source_health.py` | 56 | How the last searches of each source ended. In memory only: it starts empty with the app. |
-| `backend/scraping/ways.py` | 194 | The way into a site that the owner added: what its first visit learnt, or how that ended. |
+| `backend/scraping/ways.py` | 223 | The way into a site that the owner added: what its first visit learnt, or how that ended. |
 
 ## backend/scraping/sources
 

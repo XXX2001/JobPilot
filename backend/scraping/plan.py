@@ -357,7 +357,6 @@ class PacedSearch:
         readings = await self.readings.next(await self._kept_for_searches())
         budgets = await budget.snapshot()
         waiting = await self._waiting(in_chrome=False)  # now: a page in Chrome takes minutes
-        added: dict[str, Search | Reading] = {}
         for site in sorted(waiting.keys() | readings.keys()):
             reading, search = readings.get(site), waiting.get(site)
             if reading is not None and reading.in_chrome:
@@ -367,21 +366,15 @@ class PacedSearch:
             turn = _turn(reading, search, budgets.get(site))
             if turn is None or await budget.waits(site) is not None:
                 continue
-            if _on_added_site(turn):
-                added[site] = turn
-            else:
+            if not _on_added_site(turn):
                 await self._guarded(site, self._do(turn))
-        if added and (self._added is None or self._added.done()):
-            self._added = asyncio.create_task(self._on_added_sites(added))
+            elif self._added is None or self._added.done():
+                # One at a time, beside the ticks: a site that is slow to answer holds up neither
+                # the boards nor the JobPilot Chrome. The others have their turn at a later tick.
+                self._added = asyncio.create_task(self._guarded(site, self._do(turn)))
 
     def _do(self, turn: Search | Reading) -> Coroutine[Any, Any, None]:
         return self._run(turn) if isinstance(turn, Search) else self._read(turn)
-
-    async def _on_added_sites(self, work: dict[str, Search | Reading]) -> None:
-        """One after the other, beside the ticks: a site that is slow to answer holds up neither
-        the boards nor the JobPilot Chrome."""
-        for site, turn in work.items():
-            await self._guarded(site, self._do(turn))
 
     async def _waiting(self, *, in_chrome: bool) -> dict[str, Search]:
         """The next search of each site."""
@@ -642,31 +635,34 @@ class PacedSearch:
                 return None
             row.config = (row.config or {}) | {
                 "hosts": hosts, "visit": visited.visit.model_dump(mode="json")}
+            if isinstance(visited.visit, Learnt):
+                await self._plan_later(db, row, prefs)
             await db.commit()
         if isinstance(visited.visit, Learnt):
             await self._keep_first_jobs(source_id, visited, query)
         return visited.visit
 
+    @staticmethod
+    async def _plan_later(db: AsyncSession, source: JobSource, prefs: SearchPrefs) -> None:
+        """Put the searches of a learnt site into the plan, as finished ones: they wait for the
+        next round. The owner asked for the visit only, so it neither starts them nor wakes a
+        plan that is off."""
+        wanted = dict.fromkeys(_wanted(source, prefs))
+        for item in await db.scalars(
+                select(SearchPlanItem).where(SearchPlanItem.source_id == source.id)):
+            key = source.id, item.keyword, item.location
+            if item.page == 1 and key in wanted:
+                del wanted[key]
+            else:
+                await db.delete(item)
+        db.add_all(SearchPlanItem(
+            source_id=source.id, keyword=keyword, location=place, page=1, pending=False)
+            for _, keyword, place in wanted)
+
     async def _keep_first_jobs(
         self, source_id: int, visited: first_visit.Visited, query: Query
     ) -> None:
-        """Take the jobs of the search just made. The other searches of the site wait in the plan
-        for the next round, as finished ones do: the owner asked for this visit only, so it
-        neither starts them nor wakes a plan that is off."""
-        async with write_lock(), AsyncSessionLocal() as db:
-            row, prefs = await db.get(JobSource, source_id), await load_prefs(db)
-            wanted = dict.fromkeys(_wanted(row, prefs) if row is not None else ())
-            for item in await db.scalars(
-                    select(SearchPlanItem).where(SearchPlanItem.source_id == source_id)):
-                key = source_id, item.keyword, item.location
-                if item.page == 1 and key in wanted:
-                    del wanted[key]
-                else:
-                    await db.delete(item)
-            db.add_all(SearchPlanItem(
-                source_id=source_id, keyword=keyword, location=place, page=1, pending=False)
-                for _, keyword, place in wanted)
-            await db.commit()
+        """Take the jobs of the search just made."""
         made = [s for s in await self.searches() if s.source.id == source_id
                 and s.way is not None and s.url == s.way.at(query)]
         for search in made[:1]:

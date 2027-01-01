@@ -19,35 +19,25 @@ logger = logging.getLogger(__name__)
 
 CONNECT_WITHIN_S = 15.0
 _CHUNK = 65_536
-_NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 
 async def _lookup(host: str) -> list[str]:
+    """Its IPv4 addresses. One of IPv6 can be public and still belong to a machine at home."""
     found = await asyncio.get_running_loop().getaddrinfo(
-        host, None, type=socket.SOCK_STREAM)
-    return list(dict.fromkeys(str(entry[4][0]).partition("%")[0] for entry in found))
-
-
-def _is_public(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    if isinstance(address, ipaddress.IPv6Address):
-        # An IPv4 address can be written inside one of IPv6: then that is where it leads.
-        inner = address.ipv4_mapped or address.sixtofour or (
-            ipaddress.IPv4Address(address.packed[-4:]) if address in _NAT64 else None)
-        if inner is not None:
-            return _is_public(inner)
-    return address.is_global and not address.is_multicast
+        host, None, family=socket.AF_INET, type=socket.SOCK_STREAM)
+    return list(dict.fromkeys(str(entry[4][0]) for entry in found))
 
 
 async def public_address(host: str) -> str:
     """An address of this host on the internet. Raises ``OSError`` when it has none, or also one
     on this computer or a private network: a name that leads there is no employer's."""
     try:
-        addresses = [ipaddress.ip_address(text) for text in await _lookup(host)]
+        addresses = [ipaddress.IPv4Address(text) for text in await _lookup(host)]
     except (UnicodeError, ValueError) as exc:
         raise OSError(f"{host} is no host name") from exc
-    if not addresses or not all(map(_is_public, addresses)):
+    if not addresses or not all(at.is_global and not at.is_multicast for at in addresses):
         raise OSError(f"{host} is not on the internet")
-    return str(min(addresses, key=lambda address: address.version))  # IPv4 works everywhere
+    return str(addresses[0])
 
 
 async def _open(address: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:

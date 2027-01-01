@@ -94,9 +94,12 @@ _OF_ONE_VISIT = re.compile(
     re.IGNORECASE)
 _WORD = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])")
 _OF_A_PLACE = frozenset({
-    "address", "city", "commune", "country", "departement", "department", "geo", "geolocation",
-    "lat", "latitude", "lieu", "lng", "loc", "location", "locations", "lon", "long", "longitude",
-    "ort", "pays", "place", "places", "region", "standort", "ville", "zip", "zipcode"})
+    "bundesland", "cities", "city", "ciudad", "commune", "coordinate", "countries", "country",
+    "cp", "departement", "geo", "geolocation", "land", "lat", "latitude", "lieu", "lieux", "ll",
+    "lng", "loc", "localisation", "location", "lon", "longitude", "office", "ort", "pais", "pays",
+    "place", "plz", "postal", "postalcode", "postcode", "province", "region", "standort", "state",
+    "ville", "zip", "zipcode"})
+_HOW_NEAR = frozenset({"type", "radius", "distance", "count"})  # "locationRadius=50"
 _SESSION_IN_PATH = re.compile(r";jsessionid=[^/?#]*", re.IGNORECASE)
 
 
@@ -118,25 +121,51 @@ def template(address: str, query: Query, typed_at: str | None = None) -> str:
         + ("#" + _path(route, query, own) + _values(mark, values, query) if route else ""))
 
 
+def _pairs(address: str) -> list[tuple[str, str]]:
+    """The names and values in an address that have a value, in plain letters."""
+    parts = urlsplit(address)
+    pairs = (pair.partition("=") for text in (parts.query, parts.fragment.partition("?")[2])
+             for pair in text.split("&"))
+    return [(unquote_plus(name), unquote_plus(value)) for name, _, value in pairs if value]
+
+
+def _steps(address: str) -> list[str]:
+    """The parts of its path, in plain letters."""
+    parts = urlsplit(address)
+    return [unquote(step) for path in (parts.path, parts.fragment.partition("?")[0])
+            for step in path.split("/") if step]
+
+
+def only_the_place_differs(placed: str, plain: str) -> bool:
+    """Whether the template of a search in a place says no more about it than ``{place}``,
+    compared with that of the same search without a place. Else the rest ("France/287/2",
+    "lat=48.8", "12781--Lyon") would stay there in the search for another place."""
+    def fixed(address: str) -> tuple[list[str], set[tuple[str, str]]]:
+        return (
+            [step for step in _steps(address) if KEYWORD not in step and PLACE not in step],
+            {(name, value) for name, value in _pairs(address)
+             if KEYWORD not in value and PLACE not in value})
+
+    numbered = any(
+        PLACE in text and re.search(r"\d", text)
+        for text in (*_steps(placed), *(value for _, value in _pairs(placed))))
+    return not numbered and fixed(placed) == fixed(plain)
+
+
 def _place_in(address: str) -> list[str]:
     """What is left in the template of an address and belongs to one place: by the name of the
     value ("countryCode=FR", "lat=48.8"), or because it names a country or a large city."""
-    parts = urlsplit(address)
     found: list[str] = []
-    for text in (parts.query, parts.fragment.partition("?")[2]):
-        for pair in text.split("&"):
-            name, _, value = pair.partition("=")
-            name, value = unquote_plus(name), unquote_plus(value)
-            words = {word.lower() for word in _WORD.findall(name)}
-            named = words & _OF_A_PLACE or "country" in name.lower() or name.lower().startswith(
-                ("location", "place"))
-            left = value.replace(KEYWORD, " ").replace(PLACE, " ")
-            if value and (named and left == value or _names_place(left)):
-                found.append(f"{name}={value}")
-    for path in (parts.path, parts.fragment.partition("?")[0]):
-        found += [name for part in path.split("/")
-                  if KEYWORD not in part and _names_place(name := unquote(part))]
-    return found
+    for name, value in _pairs(address):
+        words = {word.lower() for word in _WORD.findall(name)}
+        words |= {word.removesuffix("s") for word in words}
+        named = not words & _HOW_NEAR and value.lower() != "remote" and (
+            bool(words & _OF_A_PLACE) or "country" in name.lower())
+        left = value.replace(KEYWORD, " ").replace(PLACE, " ")
+        if named and left == value or _names_place(left):
+            found.append(f"{name}={value}")
+    return found + [
+        step for step in _steps(address) if KEYWORD not in step and _names_place(step)]
 
 
 def _names_place(text: str) -> bool:

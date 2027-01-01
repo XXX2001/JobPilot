@@ -154,9 +154,6 @@ def model(monkeypatch):
         if card := re.search(r"<(\w+) class=\"job-card\"", page):
             answer = {"kind": "list", "card": f"//{card[1]}[@class='job-card']", "title": ".//a",
                       "place": ".//span", "link": ".//a/@href"}
-            if "keyword_box" in empty and "type=\"search\"" in page:
-                answer["keyword_box"] = "//input[@name='word']"
-                answer["place_box"] = "//input[@name='place']" * ("name=\"place" in page)
         elif "job-text" in page:
             answer = {"kind": "posting", "text": "//main"}
         elif LINKS.search(page):
@@ -165,6 +162,10 @@ def model(monkeypatch):
             answer = {"kind": "wall"}
         else:
             answer = {"kind": "empty"}
+        if answer["kind"] in ("list", "leads") and "keyword_box" in empty and (
+                "type=\"search\"" in page):
+            answer["keyword_box"] = "//input[@name='word']"
+            answer["place_box"] = "//input[@name='place']" * ("name=\"place" in page)
         said.append(answer["kind"])
         return empty | answer
 
@@ -394,8 +395,9 @@ async def test_a_page_reaches_neither_this_computer_nor_a_second_tab(employer, m
 
 async def test_only_addresses_on_the_internet_are_public(monkeypatch):
     for host in ("127.0.0.1", "localhost", "192.168.1.1", "100.100.1.1", "::1", "0.0.0.0",
-                 "::ffff:127.0.0.1", "224.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::"):
-        with pytest.raises(OSError, match="not on the internet"):
+                 "::ffff:127.0.0.1", "224.0.0.1", "2a00:1450:4007:80e::200e"):
+        # IPv6: also a machine at home has a public address of it.
+        with pytest.raises(OSError, match="(?i)internet|address|name"):
             await public_net.public_address(host)
     monkeypatch.setattr(public_net, "_lookup", AsyncMock(return_value=[PUBLIC, "10.0.0.1"]))
     with pytest.raises(OSError, match="not on the internet"):  # one address is enough
@@ -616,17 +618,27 @@ async def test_a_slow_site_of_the_owner_does_not_hold_up_a_tick(employer, model,
     assert (await searches())["welder"] == (False, 3, None)
 
 
-SIGN_UP = "<input type=email name=mail><button>Create job alert</button>"
+ALERT = "<button>Create job alert</button>"
+MAIL = "<input type=email name=mail>"
 
 
 @pytest.mark.parametrize("form, pressed", [
-    ("<form method=post action=/alerts>{box}" + SIGN_UP + "</form>", False),
-    ("<form method=post action=/go>{box}<button>Create job alert</button></form>", False),
+    ("<form method=post action=/search>{box}" + MAIL + ALERT + "</form>", False),
+    ("<form method=post action=/search>{box}" + ALERT + "</form>", False),
     ("<form method=post action=/newsletter>{box}</form>", False),
-    ("<form method=post action=/go>{box}<button>Send</button></form>", False),
+    ("<form method=post action=/go>{box}<button>Job-Abo einrichten</button></form>", False),
+    ("<form method=post action=/go>Did you find it?{box}<button>Send</button></form>", False),
+    ("<form action=/found>{box}<button formmethod=post>Recevoir les offres</button></form>", False),
+    ("<form id=f action=/found>{box}<button>Search</button></form><input type=email form=f>",
+     False),
+    ("<div>{box}" + MAIL + "<button>Search</button></div>", False),
     ("<form method=post action=/search>{box}<button>Search</button></form>", True),
     ("<form method=post action=/search role=search>{box}</form>", True),
-    ("<form action=/found>{box}</form>", True),
+    ("<form action=/found class=jobAlerts>{box}<input type=hidden name=email value=0>"
+     "<a href=/alerts>Create a job alert</a></form>", True),
+    ("<div><label>Job title {box}</label><button>Go</button></div><footer>" + MAIL + "</footer>"
+     "<script>document.querySelector('[name=word]').onkeydown = e => "
+     "e.key === 'Enter' && (location = '/found')</script>", True),
 ])
 async def test_enter_is_pressed_only_in_a_form_that_is_a_search(employer, form, pressed):
     box = "<input type=text name=word>"
@@ -666,3 +678,49 @@ async def test_a_menu_that_the_model_calls_a_list_is_not_learnt(employer, model)
     visit = await new_plan().first_visit(await add(HOME + "careers"))
     assert visit.kind == "not_learnt" and await jobs() == {}
     assert site_map._store() == {}
+
+
+@pytest.mark.parametrize("placed, plain, same", [
+    ("/j?q={keyword}&l={place}&sort=date", "/j?q={keyword}&l=&sort=date", True),
+    ("/rss?q=({keyword})+AND+at:({place})", "/rss?q=({keyword})", True),
+    ("/jobs/{keyword}/{place}", "/jobs/{keyword}", True),
+    ("/jobs/{keyword}/{place}/287/2/46/2", "/jobs/{keyword}/287/1", False),
+    ("/j?q={keyword}&l={place}&lat=45.7", "/j?q={keyword}", False),
+    ("/j?q={keyword}&l=12781--{place}", "/j?q={keyword}", False),
+])
+def test_what_comes_with_a_place_shows_beside_the_search_without_it(placed, plain, same):
+    site = "https://a.example"
+    assert ways.only_the_place_differs(site + placed, site + plain) is same
+
+
+async def test_a_place_with_numbers_of_its_own_is_left_out_of_the_search(employer, model):
+    employer.pages["www.employer.example/careers"] = results().replace(
+        "name=word>", "name=word><input type=text name=place><button>Search</button>")
+    employer.pages["www.employer.example/search/welder/France"] = (
+        HOME + "search/welder/France/287/2")
+    employer.pages["www.employer.example/search/welder/France/287/2"] = results("welder")
+    visit = await new_plan().first_visit(await add(HOME + "careers"))
+    assert visit.way == ways.Pages(address="http://www.employer.example/search/{keyword}")
+
+
+async def test_the_link_to_the_jobs_is_followed_when_the_search_box_is_none(employer, model):
+    employer.pages["www.employer.example/"] = document(
+        "<form method=post action=/alerts><input type=search name=word>" + ALERT + "</form>"
+        "<a href=/careers>Our jobs</a>")
+    visit = await new_plan().first_visit(await add())
+    assert visit.kind == "learnt" and employer.posted == ["word=welder"]  # the search of /careers
+
+
+async def test_a_visit_that_finds_a_menu_keeps_the_map_from_before(employer, model, clock):
+    plan, source_id = new_plan(), await add(HOME + "careers")
+    await plan.first_visit(source_id)
+    before = site_map._store()["www.employer.example"]
+    menu = "".join(f"<a class='x' href='/{name}'>{name}</a>" for name in ("about", "press"))
+    employer.pages["www.employer.example/careers"] = document(
+        "<ul>" + "".join(f"<section class='job-card'><a href='/{name}'>{name}</a><span></span>"
+                         "</section>" for name in ("about-us", "press", "contact")) + "</ul>" + menu)
+    for name in ("about-us", "press", "contact"):
+        employer.pages[f"www.employer.example/{name}"] = document(f"<p>{name} {TEXT}</p>")
+    clock.pass_time(800)
+    assert (await plan.first_visit(source_id)).kind == "not_learnt"
+    assert site_map._store()["www.employer.example"] == before

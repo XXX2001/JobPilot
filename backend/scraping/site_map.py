@@ -685,11 +685,16 @@ def like_postings(jobs: list[RawJob]) -> bool:
     return numbered(jobs) or bool(jobs) and all(_JOB_WORDS.search(path) for path in above)
 
 
-def forget(url: str) -> None:
-    """Drop the maps of the results pages of this host: they did not read jobs."""
+def known(url: str) -> object:
+    """What is saved for the results pages of this host, for :func:`put_back`."""
+    return _store().get(host_of(url))
+
+
+def put_back(url: str, before: object) -> None:
+    """Undo what was learnt for the results pages of this host: it did not read jobs."""
     store = _store()
-    if store.pop(host_of(url), None) is not None:
-        _write(store)
+    store.pop(host_of(url), None)
+    _write(store | ({host_of(url): before} if before else {}))
 
 
 async def posting_text(

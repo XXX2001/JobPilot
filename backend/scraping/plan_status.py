@@ -48,11 +48,12 @@ class _Board:
     failed: int = 0
     signed_out: int = 0  # wait for a signed-out request
     in_chrome: list[Search] = field(default_factory=list["Search"])  # wait for the Chrome
+    held: int = 0  # wait for the jobs already found
     to_read: int = 0  # posting pages
 
     @property
     def counts(self) -> str:
-        asked = self.done + self.failed + self.signed_out + len(self.in_chrome)
+        asked = self.done + self.failed + self.signed_out + len(self.in_chrome) + self.held
         if not asked:
             return "searched in the next round"
         text = f"{self.done} of {_count(asked, 'search', 'es')} done"
@@ -121,11 +122,20 @@ def _chrome_text(plan: PacedSearch, board: _Board, hold: Hold | None) -> list[st
     return texts
 
 
-def _add(status: PlanStatus, board: _Board, search: Search) -> None:
+def _too_late_today(search: Search) -> bool:
+    """Whether its hours in the Chrome are over, so that tomorrow it is left over."""
+    clock, name = chrome_reader.local_now(), search.source.name
+    return search.in_chrome and not chrome_reader.search_hours(name, clock) and (
+        clock >= chrome_reader.search_start(name, clock.date()))
+
+
+def _add(status: PlanStatus, board: _Board, search: Search, *, jobs_first: bool) -> None:
     item = search.item
     if item.pending:
         status.waiting += 1
-        if search.in_chrome:
+        if jobs_first and (search.left_over or _too_late_today(search)):
+            board.held += 1
+        elif search.in_chrome:
             board.in_chrome.append(search)
         else:
             board.signed_out += 1
@@ -145,6 +155,7 @@ async def _say(
     """What is said about one board, and when it may be asked again."""
     in_chrome = plan.chrome.allowed(f"https://{board.site}/")
     texts, times = [f"{board.name}: {board.counts}"], list[datetime]()
+    held = f"{_count(board.held, 'search', 'es')} wait{'s' * (board.held == 1)}"
     if board.signed_out or (board.to_read and may_read and not in_chrome):
         wait = await budget.waits(board.site)
         texts = [_signed_out_text(board, wait)]
@@ -154,7 +165,7 @@ async def _say(
         texts += _chrome_text(plan, board, hold)
         if board.to_read and hold and hold.kind == "pace" and hold.until:
             times.append(hold.until)
-    return texts, times
+    return texts + [held] * bool(board.held), times
 
 
 async def status(plan: PacedSearch) -> PlanStatus:
@@ -163,10 +174,11 @@ async def status(plan: PacedSearch) -> PlanStatus:
         out.text = "The job boards are not searched: SCRAPLING_ENABLED is off."
         return out
     found: dict[int, _Board] = {}
+    left = await jobs_left.count(plan.readings)
     for search in sorted(await plan.searches(), key=lambda s: s.item.id):
         board = found.setdefault(
             search.source.id, _Board(search.name, search.site))
-        _add(out, board, search)
+        _add(out, board, search, jobs_first=bool(left))
     async with AsyncSessionLocal() as db:
         prefs = await load_prefs(db)
         asleep = await autopilot.asleep(db)
@@ -196,7 +208,7 @@ async def status(plan: PacedSearch) -> PlanStatus:
                else " (the day's number is reached)" if signed_out and used_up else "")
         parts.append(f"{_count(out.read_today, 'posting page')} asked for today, "
                      f"{_count(out.to_read, 'match', 'es')} without a description{why}")
-    if repeats and found and not out.waiting and (left := await jobs_left.count(plan.readings)):
+    if left and (repeats and found and not out.waiting or any(b.held for b in found.values())):
         parts.append(left.text)
     out.text = "; ".join(parts) + "."
     return out

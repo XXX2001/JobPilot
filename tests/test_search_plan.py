@@ -1202,6 +1202,22 @@ async def test_no_search_starts_before_the_found_jobs_are_read_judged_and_applie
     assert await _requests_of_the_next_day(paced, clock, board) == 1
 
 
+async def test_what_a_round_left_over_waits_for_the_found_jobs_the_next_day(
+    searches_only, clock, board, monkeypatch
+):
+    """Seen live: two searches of yesterday's round were to run beside 93 jobs to apply to."""
+    await setup(["x", "y"])
+    await _work_by_itself(monkeypatch)
+    paced = await _searched_once(board)
+    await _add_described_matches(1, "apply", shortlist.criteria_hash({}))
+    assert await _requests_of_the_next_day(paced, clock, board) == 0
+    text = (await paced.status()).text
+    assert "1 search waits" in text and "1 to apply to" in text and "within a minute" not in text
+    await paced.top_up()  # the owner asks for it himself
+    await paced.tick()
+    assert [i.pending for i in await items()] == [False, False]
+
+
 async def test_an_unread_job_holds_the_searches_back_but_not_while_its_site_refuses(
     searches_only, clock, board, monkeypatch
 ):

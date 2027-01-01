@@ -247,9 +247,10 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/scraping/deduplicator.py` | 71 | Recognises the same job found twice and keeps the better link. |
 | `backend/scraping/empty_page.py` | 46 | Does a results page itself say that there is no result? |
 | `backend/scraping/html_text.py` | 25 | Convert visible job-description HTML to Markdown. |
+| `backend/scraping/jobs_left.py` | 80 | The jobs found earlier that JobPilot still works on. No new search starts before they are done. |
 | `backend/scraping/json_utils.py` | 138 | Jobs and dates out of the answer of a model. |
-| `backend/scraping/plan.py` | 541 | The paced search of the job boards. |
-| `backend/scraping/plan_status.py` | 198 | Where the paced search stands, in numbers and in one line of text per board. |
+| `backend/scraping/plan.py` | 546 | The paced search of the job boards. |
+| `backend/scraping/plan_status.py` | 201 | Where the paced search stands, in numbers and in one line of text per board. |
 | `backend/scraping/readings.py` | 250 | Which posting is read next, how it is read, and what becomes of its text. |
 | `backend/scraping/scrapling_fetcher.py` | 185 | Signed-out page reader for the job boards: one plain HTTP request, then code or a model. |
 | `backend/scraping/search_urls.py` | 74 | The signed-out search address of each job board. |

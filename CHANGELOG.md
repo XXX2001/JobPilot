@@ -4,6 +4,12 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## Apply first, then search — 2027-01-01
+
+- **No search starts before the jobs already found are done:** read, judged and applied to. The search still starts once
+  a day at most. What JobPilot cannot do by itself holds nothing back: jobs in Maybe, forms left to you, and sites that
+  refuse. Your own click on the search button searches at once.
+
 ## A simpler backend — 2027-01-01
 
 - **One path fills a form**, one path stores a found job, and one reader knows LinkedIn's job cards. Second

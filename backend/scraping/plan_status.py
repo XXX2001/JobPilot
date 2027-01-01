@@ -10,7 +10,7 @@ from backend.applier import autopilot
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.matching.prefs import load_prefs
-from backend.scraping import budget, chrome_reader, readings
+from backend.scraping import budget, chrome_reader, jobs_left, readings
 from backend.scraping.site_prompts import display_name
 from backend.utils.time import naive_utc_now
 
@@ -169,6 +169,7 @@ async def status(plan: PacedSearch) -> PlanStatus:
     async with AsyncSessionLocal() as db:
         prefs = await load_prefs(db)
         asleep = await autopilot.asleep(db)
+        repeats = (await autopilot.load(db)).repeat_hours > 0
         enough = (await readings.demand(db, prefs)).why_enough
         to_read = {s: len(rows) for s, rows in (await plan.readings.candidates(db, prefs)).items()}
     out.to_read = sum(to_read.values())
@@ -194,5 +195,7 @@ async def status(plan: PacedSearch) -> PlanStatus:
                else " (the day's number is reached)" if signed_out and used_up else "")
         parts.append(f"{_count(out.read_today, 'posting page')} asked for today, "
                      f"{_count(out.to_read, 'match', 'es')} without a description{why}")
+    if repeats and found and not out.waiting and (left := await jobs_left.count(plan.readings)):
+        parts.append(left.text)
     out.text = "; ".join(parts) + "."
     return out

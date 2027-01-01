@@ -45,12 +45,12 @@ Relationships: 113, of which 0 tagged `assumed`.
 | Board page reader | Job boards | signed-out GET | http | backend/scraping/scrapling_fetcher.py:113 | OK |
 | Board page reader | Site request budget | asks for each request |  | backend/scraping/scrapling_fetcher.py:165 | OK |
 | Board page reader | Writing clients | extracts jobs when no parser exists | llm | backend/scraping/scrapling_fetcher.py:138 | OK |
-| Paced search plan | Autopilot policy | reads the level and the jobs left to pick |  | backend/scraping/plan.py:263<br>backend/scraping/readings.py:67 | OK<br>OK |
-| Paced search plan | Signed-in page reader | opens one results page (off by default) |  | backend/scraping/plan.py:428 | OK |
+| Paced search plan | Autopilot policy | reads the level and the jobs left to pick |  | backend/scraping/plan.py:264<br>backend/scraping/readings.py:67 | OK<br>OK |
+| Paced search plan | Signed-in page reader | opens one results page (off by default) |  | backend/scraping/plan.py:433 | OK |
 | Paced search plan | Signed-in page reader | reads one known posting |  | backend/scraping/readings.py:202 | OK |
-| Paced search plan | Board page reader | fetches a search page or a posting |  | backend/scraping/plan.py:396<br>backend/scraping/readings.py:184 | OK<br>OK |
-| Paced search plan | Site maps | reads the cards of a signed-in results page (off by default) |  | backend/scraping/plan.py:445<br>backend/scraping/plan.py:453 | OK<br>OK |
-| Paced search plan | Job store | stores cards and descriptions |  | backend/scraping/plan.py:532 | OK |
+| Paced search plan | Board page reader | fetches a search page or a posting |  | backend/scraping/plan.py:401<br>backend/scraping/readings.py:184 | OK<br>OK |
+| Paced search plan | Site maps | reads the cards of a signed-in results page (off by default) |  | backend/scraping/plan.py:450<br>backend/scraping/plan.py:458 | OK<br>OK |
+| Paced search plan | Job store | stores cards and descriptions |  | backend/scraping/plan.py:537 | OK |
 | Paced search plan | Database | stores the search list | sql | backend/scraping/plan.py:230 | OK |
 | Shortlist | Company job APIs | fetches missing descriptions | http | backend/monitor/shortlist.py:150 | OK |
 | Shortlist | Form models | apply, maybe or skip? | llm | backend/monitor/judge.py:120 | OK |

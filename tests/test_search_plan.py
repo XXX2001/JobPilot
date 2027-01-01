@@ -19,11 +19,20 @@ from backend.applier import autopilot
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.matching.prefs import load_prefs
-from backend.models.assist import AutopilotSetting
+from backend.models.assist import AutopilotSetting, PrepareRequest
 from backend.models.job import HostBudget, Job, JobMatch, JobSource, SearchPlanItem
 from backend.models.user import SearchSettings
 from backend.monitor import form_models, shortlist
-from backend.scraping import boards, budget, chrome_reader, plan, plan_status, readings, site_map
+from backend.scraping import (
+    boards,
+    budget,
+    chrome_reader,
+    jobs_left,
+    plan,
+    plan_status,
+    readings,
+    site_map,
+)
 from backend.scraping.boards import MemberPosting
 from backend.scraping.chrome_reader import ChromePostings
 from backend.scraping.empty_page import says_empty
@@ -1120,6 +1129,106 @@ async def test_reading_stops_for_actionable_or_undecided_jobs_and_never_for_mayb
     await _add_described_matches(1, "apply", digest)
     assert await why() == "6 jobs are ready to apply"
     assert await paced.readings.next({}) == {}
+
+
+# ── No new search before the jobs already found are done ──
+
+
+async def _work_by_itself(monkeypatch, **level) -> None:
+    async with AsyncSessionLocal() as db:
+        db.add(AutopilotSetting(id=1, **{"enabled": True, "auto_pick": True, **level}))
+        await db.commit()
+    monkeypatch.setattr(settings, "SEARCH_REPEAT_HOURS", 12)
+
+
+async def _requests_of_the_next_day(paced, clock, board) -> int:
+    before = len(board.requests)
+    clock.pass_time(25 * 3600)
+    await paced.tick()
+    return len(board.requests) - before
+
+
+async def _change(model, **values) -> None:
+    async with AsyncSessionLocal() as db:
+        for row in await db.scalars(select(model)):
+            for name, value in values.items():
+                setattr(row, name, value)
+        await db.commit()
+
+
+async def _searched_once(board):
+    """One search was made; its page had no job."""
+    board.pages["/jobs/search/"] = (200, {}, "<html><p>No jobs found</p></html>")
+    paced = search(board)
+    await paced.top_up()
+    await paced.tick()
+    return paced
+
+
+async def test_no_search_starts_before_the_found_jobs_are_read_judged_and_applied_to(
+    searches_only, clock, board, monkeypatch
+):
+    criteria = {"contracts": ["permanent"]}
+    await setup(["x"], criteria=criteria)
+    await _work_by_itself(monkeypatch)
+    paced = await _searched_once(board)
+
+    await _add_described_matches(1, None, shortlist.criteria_hash(criteria))
+    assert await _requests_of_the_next_day(paced, clock, board) == 0
+    assert "starts after the jobs already found: 1 to judge" in (await paced.status()).text
+    await _change(JobMatch, triage="apply")
+    assert await _requests_of_the_next_day(paced, clock, board) == 0
+    assert "1 to apply to" in (await paced.status()).text
+    match = (await matches())[0][0]
+    async with AsyncSessionLocal() as db:
+        db.add(PrepareRequest(job_match_id=match.id, apply_url="https://jobs.test/1",
+                              host="jobs.test", status="queued"))
+        await db.commit()
+    assert await _requests_of_the_next_day(paced, clock, board) == 0
+    await _change(PrepareRequest, status="needs_owner")  # the owner's turn holds nothing back
+    assert await _requests_of_the_next_day(paced, clock, board) == 1
+
+
+async def test_an_unread_job_holds_the_searches_back_but_not_while_its_site_refuses(
+    searches_only, clock, board, monkeypatch
+):
+    await setup(["x"])
+    await _work_by_itself(monkeypatch)
+    paced = await _searched_once(board)
+    async with AsyncSessionLocal() as db:
+        job = make_job(unique=True, title="Robotics", description="",
+                       url=f"{board.url}/jobs/view/1/")
+        db.add(job)
+        await db.flush()
+        db.add(make_job_match(job_id=job.id, status="new", triage="title_only"))
+        await db.commit()
+    assert await _requests_of_the_next_day(paced, clock, board) == 0
+    left = await jobs_left.count(paced.readings)
+    assert left == jobs_left.JobsLeft(to_read=1)
+
+    async def refused(_site):
+        return budget.BudgetWait("127.0.0.1", clock.now, "refused", kind="refused")
+
+    monkeypatch.setattr(budget, "waits", refused)
+    assert not await jobs_left.count(paced.readings)
+
+
+@pytest.mark.parametrize("triage, level, link", [
+    ("maybe", {}, "https://jobs.test/1"),  # JobPilot never applies to these by itself
+    ("apply", {"auto_pick": False}, "https://jobs.test/1"),  # the owner picks
+    ("apply", {}, "https://www.indeed.com/viewjob?jk=1"),
+])
+async def test_what_jobpilot_cannot_do_itself_holds_no_search_back(
+    searches_only, clock, board, monkeypatch, triage, level, link
+):
+    criteria = {"contracts": ["permanent"]}
+    await setup(["x"], criteria=criteria)
+    await _work_by_itself(monkeypatch, **level)
+    monkeypatch.setattr(jobs_left, "may_automate", lambda url: "indeed" not in url)
+    paced = await _searched_once(board)
+    await _add_described_matches(1, triage, shortlist.criteria_hash(criteria))
+    await _change(Job, apply_url=link)
+    assert await _requests_of_the_next_day(paced, clock, board) == 1
 
 
 @pytest.mark.parametrize("html, expected", [

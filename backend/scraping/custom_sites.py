@@ -27,7 +27,6 @@ logger = logging.getLogger(__name__)
 
 RETRY_AFTER_S = 2.0
 RUN_TIMEOUT_S = 180
-MAX_STEPS = 20
 
 
 def _prompt(source: JobSource, prefs: SearchPrefs) -> str:
@@ -51,9 +50,12 @@ async def _ask_agent(prompt: str) -> str:
     )
     try:
         agent = Agent(task=prompt, llm=make_browser_llm(), browser=browser)
-        history = await asyncio.wait_for(agent.run(max_steps=MAX_STEPS), timeout=RUN_TIMEOUT_S)
+        history = await asyncio.wait_for(agent.run(), timeout=RUN_TIMEOUT_S)
     finally:
-        await browser.stop()
+        try:
+            await browser.stop()
+        except Exception as exc:  # noqa: BLE001 - the answer is there already
+            logger.warning("The agent's browser did not close: %s", exc)
     return history.final_result() or ""
 
 

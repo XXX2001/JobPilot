@@ -201,7 +201,7 @@ class _SmartRecruiters(_Posting):
 class _Categories(Item):
     location: str = ""
     commitment: str = ""
-    all_locations: list[str] = Field(default=[], alias="allLocations")
+    all_locations: list[str | None] = Field(default=[], alias="allLocations")
 
 
 class _List(Item):

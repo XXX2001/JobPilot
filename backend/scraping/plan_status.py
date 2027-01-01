@@ -158,6 +158,9 @@ async def _say(
 
 async def status(plan: PacedSearch) -> PlanStatus:
     out = PlanStatus()
+    if not settings.SCRAPLING_ENABLED:
+        out.text = "The job boards are not searched: SCRAPLING_ENABLED is off."
+        return out
     found: dict[int, _Board] = {}
     for search in sorted(await plan.searches(), key=lambda s: s.item.id):
         board = found.setdefault(

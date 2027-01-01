@@ -12,7 +12,7 @@ from backend.matching.filters import JobFilters
 from backend.matching.prefs import SearchPrefs
 from backend.models.job import JobSource
 from backend.scraping import custom_sites
-from backend.scraping.json_utils import extract_json_from_text
+from backend.scraping.json_utils import extract_json_from_text, parse_jobs_from_json
 from backend.scraping.source_health import SourceHealthTracker
 
 JOB = {"title": "ML Engineer", "company": "Lab", "url": "https://lab.test/1"}
@@ -73,9 +73,15 @@ async def test_a_prompt_of_the_owner_with_unknown_fields_is_sent_as_it_is(agent)
 @pytest.mark.parametrize("text, found", [
     ("", None), ("no JSON {here", None), ('[{"a": 1}]', [{"a": 1}]),
     ('Done.\n```json\n[{"a": 1}]\n```', [{"a": 1}]),
+    ('[{"a": 1}, {"b": "cut', None),  # a part is not taken for the whole list
 ])
 def test_the_job_list_is_found_in_the_answer(text, found):
     assert extract_json_from_text(text) == found
+
+
+def test_a_job_with_a_link_that_is_none_does_not_cost_the_others():
+    jobs = parse_jobs_from_json([{"title": "A", "url": "//[x"}, {"title": "B"}], "https://a.test/")
+    assert [job.title for job in jobs] == ["B"]
 
 
 def test_a_saved_sign_in_is_found_in_both_places(monkeypatch, tmp_path):

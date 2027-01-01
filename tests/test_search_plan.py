@@ -1117,6 +1117,7 @@ async def test_reading_stops_for_actionable_or_undecided_jobs_and_never_for_mayb
     ("<h1>0 résultats</h1>", True),
     ("<p>No<b> jobs</b> found</p>", True),
     ("No jobs found", True),
+    ("<?xml version='1.0' encoding='utf-8'?><html><p>No jobs found</p></html>", True),
     ("", False),
     ("<title>Just a moment...</title>", False),
     ("<p>10 offres</p>", False),
@@ -1165,6 +1166,27 @@ def chrome_search(monkeypatch, chrome):
         link="https://www.linkedin.com/jobs/view/{}/",
     ))
     return chrome
+
+
+async def test_a_search_that_breaks_is_counted_and_lets_the_next_one_go(
+    searches_only, clock, board, chrome_search, monkeypatch
+):
+    await setup(["robotics engineer", "ros developer"], ("France",))
+    monkeypatch.setattr(chrome_reader, "read_results", AsyncMock(side_effect=ZeroDivisionError))
+    paced = search(board, chrome=chrome_search)
+    await paced.top_up()
+    for _ in range(2):
+        await paced.tick()
+        clock.pass_time(4000)
+    assert [item.fail_count for item in await items()] == [1, 1]
+
+
+async def test_nothing_is_queued_while_the_page_fetcher_is_off(board, monkeypatch):
+    await setup(["robotics engineer"])
+    monkeypatch.setattr(settings, "SCRAPLING_ENABLED", False)
+    status = await search(board).top_up()
+    assert (status.waiting, await items()) == (0, [])
+    assert "SCRAPLING_ENABLED is off" in status.text
 
 
 async def test_a_known_place_is_searched_in_the_chrome_and_another_one_signed_out(

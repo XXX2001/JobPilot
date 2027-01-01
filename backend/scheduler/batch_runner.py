@@ -191,12 +191,12 @@ class BatchRunner:
                 try:
                     document = as_document(match.id, await self._one_cv(
                         match, job, source, fits.get(match.id), prefs, run))
+                    async with AsyncSessionLocal() as db:
+                        db.add(document)
+                        await db.commit()
                 except Exception as exc:  # noqa: BLE001 - one CV must not stop the others
                     logger.error("CV generation failed for match_id=%d: %s", match.id, exc)
                     return False
-            async with AsyncSessionLocal() as db:
-                db.add(document)
-                await db.commit()
             return True
 
         made = await asyncio.gather(*(make(match, job) for match, job in todo))
@@ -225,7 +225,8 @@ async def _store(found: SiteJobs, prefs: SearchPrefs) -> tuple[int, list[int]]:
             row = await db.get(JobSource, source.id)
             if row is None:
                 continue  # removed meanwhile
-            stored = await ingest(db, row, raw, prefs, matcher, floor=prefs.filters.min_score)
+            stored = await ingest(db, row, raw, prefs, matcher,
+                                  floor=prefs.filters.min_score, all_known=True)
             for match, _job in stored.matches:
                 match.criteria_hash = ALERT_PENDING  # the shortlist may alert on it
             new += len(stored.matches)

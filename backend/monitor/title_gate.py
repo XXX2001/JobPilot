@@ -15,8 +15,9 @@ import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, BeforeValidator, ConfigDict
 from sqlalchemy import Select, and_, func, or_, select
 
 from backend.applier.recaptcha_inpage.decisions import DecisionError, decide
@@ -139,15 +140,21 @@ async def _clear_misfits(jobs: list[tuple[int, str]], search: str) -> set[int]:
     return rejected
 
 
+def _closed(schema: dict[str, Any]) -> None:
+    """Asked for without other keys; an answer that has one is still read."""
+    schema.update(additionalProperties=False, required=list(schema["properties"]))
+
+
 class _Said(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(json_schema_extra=_closed)
 
     id: int
-    open: bool
+    # One odd verdict must not cost the other 79: it counts as worth opening.
+    open: Annotated[bool, BeforeValidator(lambda said: said is not False)] = True
 
 
 class _Answer(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(json_schema_extra=_closed)
 
     verdicts: list[_Said]
 

@@ -234,6 +234,15 @@ def _is_running(pid):
         return False
 
 
+async def _ends(pid):
+    # A killed process closes its pipes a moment before the kernel has ended it.
+    for _ in range(200):
+        if not _is_running(pid):
+            return True
+        await asyncio.sleep(0.01)
+    return False
+
+
 async def _cleanup_process_tree(capture, task):
     # Keep the regression tests bounded and leak-free even against the broken implementation.
     if capture.exists():
@@ -261,8 +270,8 @@ async def test_cli_timeout_kills_group_with_grandchild_holding_stdout(
             task.result()
         record = json.loads(capture.read_text())
         assert record["sid"] == record["pgid"] == record["pid"]
-        assert not _is_running(record["pid"])
-        assert not _is_running(record["grandchild_pid"])
+        assert await _ends(record["pid"])
+        assert await _ends(record["grandchild_pid"])
     finally:
         await _cleanup_process_tree(capture, task)
 
@@ -279,8 +288,8 @@ async def test_cli_cancellation_kills_process_group(cli_process_tree, name, clie
         with pytest.raises(asyncio.CancelledError):
             task.result()
         assert record["sid"] == record["pgid"] == record["pid"]
-        assert not _is_running(record["pid"])
-        assert not _is_running(record["grandchild_pid"])
+        assert await _ends(record["pid"])
+        assert await _ends(record["grandchild_pid"])
     finally:
         await _cleanup_process_tree(capture, task)
 

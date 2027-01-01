@@ -665,7 +665,7 @@ def test_two_starts_at_once_give_one_chrome(tmp_path, monkeypatch):
     def launch(data_dir, *args):
         time.sleep(0.3)
         launched.append(data_dir)
-        return {"port": 5, "reused": False}
+        return {"port": 5}
 
     monkeypatch.setattr(chrome, "_launch", launch)
     monkeypatch.setattr(chrome, "_active", lambda _: {"port": 5} if launched else None)

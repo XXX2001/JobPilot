@@ -33,7 +33,7 @@ _PROMPT_SYNTAX_RE = re.compile(
 _SEPARATOR_RE = re.compile(r"^\s*(?:-{3,}|={3,})\s*$")
 
 
-def sanitize_for_prompt(text: str, max_len: int, field_name: str = "") -> str:
+def sanitize_for_prompt(text: object, max_len: int, field_name: str = "") -> str:
     """Keep job content while neutralising syntax used to frame model prompts.
 
     Remove controls and invisible characters, collapse excessive whitespace,
@@ -42,7 +42,7 @@ def sanitize_for_prompt(text: str, max_len: int, field_name: str = "") -> str:
     field, suspicious-line count and first 100 characters of the first match.
     Truncate last so removed characters do not consume the length budget.
     """
-    text = _CONTROL_CHAR_RE.sub("", text)
+    text = _CONTROL_CHAR_RE.sub("", str(text))
     text = _INVISIBLE_RE.sub("", text)
     text = _EXCESSIVE_WHITESPACE_RE.sub(" ", text)
     text = _PROMPT_SYNTAX_RE.sub("[...]", text)
@@ -62,7 +62,7 @@ def wrap_untrusted(text: str, label: str) -> str:
     return f'<untrusted_data label="{label}">\n{text}\n</untrusted_data>'
 
 
-def sanitize_url(url: str, max_len: int = MAX_LEN_APPLY_URL) -> str:
+def sanitize_url(url: object, max_len: int = MAX_LEN_APPLY_URL) -> str:
     """Validate and sanitize a URL.
 
     Returns the sanitized URL string, or an empty string if invalid.
@@ -70,7 +70,8 @@ def sanitize_url(url: str, max_len: int = MAX_LEN_APPLY_URL) -> str:
     - Newlines and control characters are stripped.
     - Truncated to *max_len* (returns empty string if too long).
     """
-    # Strip newlines and control chars
+    if not isinstance(url, str):
+        return ""
     url = _CONTROL_CHAR_RE.sub("", url).replace("\n", "").replace("\r", "")
     url = url.strip()
     if len(url) > max_len:

@@ -251,7 +251,11 @@ async def waits(url_or_host: str) -> BudgetWait | None:
         if row is None:
             return None
         _repair_clock(row, _now())
-        return held(row)
+        answer, repaired = held(row), db.is_modified(row)
+    if repaired:  # kept: computed again at each call, the wait would never end
+        async with _row(host):
+            pass
+    return answer
 
 
 def _count(row: HostBudget, now: datetime, gap: float) -> None:

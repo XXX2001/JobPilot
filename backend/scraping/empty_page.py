@@ -37,7 +37,7 @@ def says_empty(html: str) -> bool:
     if not html.strip():
         return False
     try:
-        tree = lxml_html.fromstring(html, parser=lxml_html.HTMLParser(encoding="utf-8"))
+        tree = lxml_html.fromstring(html.encode(), parser=lxml_html.HTMLParser(encoding="utf-8"))
     except (etree.ParserError, ValueError):
         return False
     if tree.xpath(f"self::*[{_UNSEEN}]"):

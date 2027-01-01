@@ -125,6 +125,14 @@ async def test_a_clock_set_back_neither_sends_early_nor_waits_for_ever(clock, bo
     assert len(board.requests) == 2
 
 
+async def test_a_clock_set_back_also_ends_for_a_caller_that_only_looks(clock, board):
+    await budget.settle(await budget.reserve(board.url, "search"), refused=False)
+    clock.now -= timedelta(hours=6)
+    assert await budget.waits(board.url) is not None
+    clock.pass_time(429)
+    assert await budget.waits(board.url) is None
+
+
 async def test_429_with_retry_after_stops_the_site_for_that_long(clock, board):
     board.pages["/search"] = (429, {"Retry-After": "900"}, "<title>Too many requests</title>")
     with pytest.raises(SiteBlocked):

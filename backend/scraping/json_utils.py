@@ -9,8 +9,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urljoin
 
-from pydantic import ValidationError
-
 from backend.models.schemas import RawJob
 from backend.security.sanitizer import sanitize_for_prompt, sanitize_url
 from backend.utils.time import naive_utc_now
@@ -76,15 +74,15 @@ def parse_posted_date(value: object) -> datetime | None:
 
 
 def extract_json_from_text(text: str) -> object:
-    """The largest list or object in the answer of a model, or None: the answer may be fenced
-    or have a sentence around it."""
+    """The largest list or object in the answer of a model: it may be fenced or have a sentence
+    around it. None when a list or object in it is damaged or cut off: its parts are not taken
+    for the whole."""
     best, best_length, position = None, 0, 0
     while start := _OPENS.search(text, position):
         try:
             value, position = _DECODER.raw_decode(text, start.start())
         except json.JSONDecodeError:
-            position = start.end()
-            continue
+            return None
         if position - start.start() > best_length:
             best, best_length = value, position - start.start()
     return best
@@ -132,6 +130,6 @@ def parse_jobs_from_json(
         if isinstance(item, dict):
             try:
                 jobs.append(_job(item, source_url, source_name))
-            except ValidationError as exc:
+            except ITEM_ERRORS as exc:
                 logger.debug("A job of %s is left out: %s", source_url, exc)
     return jobs

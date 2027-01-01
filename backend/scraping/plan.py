@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.api.ws import broadcast_status
 from backend.api.ws_models import Status
 from backend.applier import autopilot
+from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.matching.matcher import load_matcher
 from backend.matching.prefs import load_prefs
@@ -140,7 +141,8 @@ async def _ask_for_map(prompt: str) -> str:
 
 def _country(source: JobSource, place: str) -> str:
     """Where the jobs of this search are, when the source or the place says it."""
-    return country_of(str((source.config or {}).get("country") or "")) or country_of(place)
+    code = str((source.config or {}).get("country") or "").strip().lower()
+    return code if len(code) == 2 and code.isalpha() else country_of(place)
 
 
 class PacedSearch:
@@ -197,6 +199,8 @@ class PacedSearch:
         request to a site. Sends nothing itself. *only*: the groups whose finished searches
         start again; None is all of them.
         """
+        if not settings.SCRAPLING_ENABLED:
+            return await self.status()
         now = naive_utc_now()
         # One at a time: two refreshes at once must not both insert the same search.
         async with write_lock(), AsyncSessionLocal() as db:
@@ -292,17 +296,14 @@ class PacedSearch:
             self._running = False
 
     async def _one_request_per_site(self) -> None:
-        waiting: dict[tuple[str, bool], Search] = {}
-        for search in await self.searches():
-            if search.item.pending:
-                waiting.setdefault((search.site, search.in_chrome), search)
-        for (site, in_chrome), search in waiting.items():
-            if in_chrome and await self._chrome_can_search(search):
+        for site, search in (await self._waiting(in_chrome=True)).items():
+            if await self._chrome_can_search(search):
                 await self._guarded(site, self._run(search))
         readings = await self.readings.next(await self._kept_for_searches())
         budgets = await budget.snapshot()
-        for site in sorted({site for site, in_chrome in waiting if not in_chrome} | set(readings)):
-            reading, search = readings.get(site), waiting.get((site, False))
+        waiting = await self._waiting(in_chrome=False)  # now: a page in Chrome takes minutes
+        for site in sorted(waiting.keys() | readings.keys()):
+            reading, search = readings.get(site), waiting.get(site)
             if reading is not None and reading.in_chrome:
                 # Its own budget: the signed-out request of this tick is a search.
                 await self._guarded(site, self._read(reading))
@@ -318,6 +319,14 @@ class PacedSearch:
                 await self._guarded(site, self._read(reading))
             elif search is not None:
                 await self._guarded(site, self._run(search))
+
+    async def _waiting(self, *, in_chrome: bool) -> dict[str, Search]:
+        """The next search of each site."""
+        waiting: dict[str, Search] = {}
+        for search in await self.searches():
+            if search.item.pending and search.in_chrome == in_chrome:
+                waiting.setdefault(search.site, search)
+        return waiting
 
     @staticmethod
     async def _guarded(site: str, work: Coroutine[Any, Any, None]) -> None:
@@ -350,15 +359,17 @@ class PacedSearch:
     async def _run(self, search: Search) -> None:
         """Make one search, store what it found and say so."""
         name = search.source.name
-        if search.in_chrome:
-            answer = await self._open_in_chrome(search)
-        else:
-            answer = await self._ask_signed_out(search)
+        try:
+            answer = await self._answer(search)
+        except budget.BudgetWait:
+            raise
+        except Exception as exc:  # it counts: else this search would hold back those behind it
+            logger.exception("Search plan: %s failed", search.words)
+            answer = Failed(f"the search failed ({type(exc).__name__})")
         match answer:
             case NotOpened():
                 return  # it waits for the Chrome
-            case list():
-                answer = await self._store(search, answer)
+            case Found():
                 self.health.record(
                     name, outcome="ok" if answer.jobs else "empty", job_count=answer.jobs)
                 event = (
@@ -372,6 +383,12 @@ class PacedSearch:
                 assert_never(answer)
         await self._mark(search.item.id, answer)
         await self._say(f"{search.words}: {event}")
+
+    async def _answer(self, search: Search) -> Found | Missed | NotOpened:
+        """Ask for the results page and store its cards."""
+        ask = self._open_in_chrome if search.in_chrome else self._ask_signed_out
+        answer = await ask(search)
+        return await self._store(search, answer) if isinstance(answer, list) else answer
 
     async def _ask_signed_out(self, search: Search) -> list[RawJob] | Missed:
         name = search.source.name

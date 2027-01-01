@@ -255,3 +255,10 @@ async def test_brief_is_saved_and_reused_for_the_same_search(tmp_path, monkeypat
     before = path.read_bytes()
     assert await title_gate._brief([FailingModel()], "search three") == ""
     assert path.read_bytes() == before
+
+
+async def test_an_odd_verdict_counts_as_open_and_does_not_cost_the_others():
+    answer = {"verdicts": [{"id": 1, "open": False, "why": "sales"}, {"id": 2, "open": None}]}
+    model = AsyncMock(model="local", complete_json=AsyncMock(return_value=answer))
+    verdicts = await title_gate._ask([model], [(1, "Sales"), (2, "Robots")], "Robotics")
+    assert verdicts == {1: False, 2: True}

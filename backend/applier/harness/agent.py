@@ -45,6 +45,7 @@ from .account_flow import (
     site_host,
 )
 from .decide import Decision, DecisionError, RequestTooLong, classify_page, decide, pick_slot
+from .entry_guard import EntryGuard
 from .execute import (
     ChoiceRefused,
     InputInterrupted,
@@ -366,6 +367,7 @@ _STORED_PROFILE = re.compile(
 _MAILBOX = re.compile(r"^(?:mail|webmail|outlook|messagerie)\.|(?:^|\.)outlook\.", re.I)
 # How long a form may take to appear after the press of its button: 16 looks, half a second each.
 _ENTRY_LOOKS, _ENTRY_WAIT_S = 16, 0.5
+MAX_ENTRIES = 2  # a page that changes its address at each press is not pressed for ever
 _MAY_HAVE_SENT = "The page may have sent the application while JobPilot filled it in"
 _NON_SUBMIT_ROLES = {
     "checkbox",
@@ -1550,7 +1552,7 @@ class _Run:
     followed: set = field(default_factory=set)
     #: "Apply" buttons of a page without a form that were pressed once, with sending cut off.
     entries: set = field(default_factory=set)
-    guards: list = field(default_factory=list)  # what refuses their repeated requests
+    guard: EntryGuard | None = None  # refuses what such a press would send
     own_files: set = field(default_factory=set)
     # The sets of choices that an upload of JobPilot went to: the first list that is settled
     # after an upload. A list of another set that shows the same name later is another list.
@@ -1664,6 +1666,7 @@ class _Run:
 
     def allow_input(self, frame):
         self.note_arrival()
+        self.open_guard(form=True)
         self.arrival_host = None
         while frame.parent_frame is not None and frame.url in {"about:blank", "about:srcdoc"}:
             frame = frame.parent_frame
@@ -3381,6 +3384,7 @@ class _Run:
                     self.result.owner_used |= await watch.sent()
 
     async def owner_handoff(self, kind, note, phone):
+        self.open_guard()
         self.entered = None
         self.idle, self.mark, self.acted = 0, None, False  # The owner's turn is no idle step.
         await self.note("owner", "sign-in" if kind == "login_wall" else "captcha", "waiting")
@@ -3774,6 +3778,7 @@ class _Run:
         A press can send the application without any visible change, so the evidence stays
         set in every case: the runner must never fill the same form again.
         """
+        self.open_guard()
         doubted = self.in_doubt()
         self.before_upload = None
         self.result.clicked_submit = True
@@ -4054,98 +4059,63 @@ class _Run:
         return True
 
     async def press_entry(self, snap, action):
-        """Press the "Apply" button of a job page while the browser lets nothing out.
+        """Press the "Apply" button of a job page while nothing can leave (see `EntryGuard`).
 
-        Such a button mostly opens the form, and it could send a stored profile (live
-        2027-01-01: two employer pages waited for the owner at a button that only opened the
-        form). Nobody can tell by its name, so the press is made harmless: until fields are
-        there, every request that is not a plain read is refused, also of a tab that the press
-        opens. What was refused stays refused while the form is filled in, so that a page that
-        tries again sends nothing either. Once for a button of a page, and never on a site where
-        the applicant has an account.
+        Live 2027-01-01: two employer pages waited for the owner at a button that only opened
+        the form. Never on a site where the applicant has an account, and twice in a run.
         """
-        entry = (self.page.url, action.get("full_label", ""))
-        if entry in self.entries:
+        label, start = action.get("full_label", ""), self.page.url
+        if (start, label) in self.entries:
             self.held("JobPilot pressed it with sending cut off, and no form came")
             return False
         if not (
             self.chain and self.account is None and action.get("role") in {"button", "link"}
             # One field is a newsletter or a sign-in, not the form.
-            and not (self.result.typed or self.result.uploads or self.chose_field)
+            and not self.form_started() and (self.guard is None or self.guard.shut)
             and not snap["uploads"] and self.fields_of(snap) <= 1
+            and len(self.entries) < MAX_ENTRIES
             and _matches(action, _APPLY) and not _matches(action, _STORED_PROFILE)
             and not about_cookies(action) and not self.in_doubt()
-            and self.page.url.startswith(("http://", "https://"))
-            and site_policy.site_of(self.page.url) in {"known_system", "other"}
+            and start.startswith(("http://", "https://"))
+            and site_policy.site_of(start) in {"known_system", "other"}
         ):
             return False
         registry = self.account_flow.registry
-        if await registry.find_account(registry.site_key(self.page.url)) is not None:
+        if await registry.find_account(registry.site_key(start)) is not None:
             return False
-        with suppress(PlaywrightError):
-            # A service worker sends by itself: the guard would not see all of it.
-            if await self.page.evaluate("async () => !!(await navigator.serviceWorker"
-                                        "?.getRegistrations())?.length"):
-                return False
         await self.require_fresh(snap, action)
         self.check_limits()
-        self.entries.add(entry)
-        before, context = self.fields_of(snap), self.page.context
-        others = [tab for tab in context.pages if tab is not self.page]
-        cut, opening, connected = set(), True, []
-
-        async def reads_only(route):
-            request = route.request
-            key = request.url, request.post_data_buffer
-            try:
-                foreign = request.frame.page in others
-            except PlaywrightError:
-                foreign = False  # The first request of a new tab has no frame yet.
-            if foreign or request.method in {"GET", "HEAD", "OPTIONS"} or not (
-                    opening or key in cut):
-                await route.fallback()
-                return
-            cut.add(key)
-            # Any other reason puts an error page in the place of the job page.
-            await route.abort("aborted")
-
-        def connects(socket):
-            connected.append(socket.url)
-
-        self.arrival_host = site_host(self.page.url)
-        await context.route("**/*", reads_only)
-        self.guards.append(reads_only)
-        self.page.on("websocket", connects)
-        opened = False
+        guard = self.guard = self.guard or await EntryGuard.start(self.page)
+        if guard is None:
+            return False
+        before = self.fields_of(snap)
+        self.arrival_host, opened = site_host(start), False
         try:
             self.pressed_when = time.monotonic()
-            self.result.clicked += 1
             await act(self.page, snap, action)
+            self.entries.add((start, label))
+            self.result.clicked += 1
             for _ in range(_ENTRY_LOOKS):
                 await asyncio.sleep(_ENTRY_WAIT_S)
-                if len(context.pages) > len(others) + 1:
+                if len(self.page.context.pages) > len(guard.others) + 1:
                     await self.one_tab()
                 with suppress(PlaywrightError, StalePage):  # The page is changing now.
                     if self.fields_of(await observe(self.page, lists=False)) > before:
                         opened = True
                         break
-            if not opened and cut:
-                # The page may thank for what never left: it is shown as it was.
+            if not opened and guard.cut:
+                # The page may thank for what never left, or try again: the job page comes back.
                 with suppress(PlaywrightError):
-                    await self.page.reload(wait_until="domcontentloaded")
+                    await self.page.goto("about:blank")
+                    await self.page.goto(start, wait_until="domcontentloaded")
+                    guard.renewed = True
+                _append_once(self.result.needs_you, f'"{action["label"]}": JobPilot pressed it '
+                             "with sending cut off and no form came. Nothing was sent by that")
         except StalePage:
-            self.entries.discard(entry)  # Nothing was pressed.
-            raise
+            raise  # Nothing was pressed.
         except BaseException:
             self.result.maybe_sent = True
             raise
-        finally:
-            opening = False
-            self.page.remove_listener("websocket", connects)
-        if not opened:
-            await self.lift_guards()  # The next press is the owner's.
-        # A connection that is no request can carry anything.
-        self.result.maybe_sent = self.result.maybe_sent or bool(connected)
         if site_host(self.page.url) == self.arrival_host:
             self.arrival_host = None
         self.result.steps += 1
@@ -4154,11 +4124,13 @@ class _Run:
                         if opened else "opened no form, with sending cut off", changed=opened)
         return True
 
-    async def lift_guards(self):
-        for guard in self.guards:
-            with suppress(PlaywrightError):
-                await self.page.context.unroute("**/*", guard)
-        self.guards.clear()
+    def form_started(self):
+        return bool(self.result.typed or self.result.uploads or self.chose_field)
+
+    def open_guard(self, *, form=False):
+        """The form is being filled in, it is the owner's turn, or the run ends."""
+        if self.guard is not None and self.guard.shut and self.guard.open(form):
+            self.result.maybe_sent = True
 
     @staticmethod
     def fields_of(snap):
@@ -5097,6 +5069,7 @@ class _Run:
                         skipped = True
                     else:
                         if self.account:
+                            self.open_guard(form=True)
                             await self.account_flow.before_click(self.page, action, self.account)
                         if action.get("role") in _CHOICE_ROLES | {"option", "menuitemradio"} or (
                             _answers(action)
@@ -5455,7 +5428,9 @@ async def run_harness(
             return work.result()
         finally:
             page.remove_listener("filechooser", run.filechooser)
-            await run.lift_guards()
+            if run.guard is not None:
+                run.open_guard()
+                await run.guard.stop()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

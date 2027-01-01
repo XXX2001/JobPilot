@@ -275,7 +275,7 @@ Excel / Microsoft Excel: 1; laboratory analysis: 2; anything else: 0
 A required question about one named skill ("How many years with X?", "Do you have experience with X?", in English, French and German) without a stored answer is first put to your CV (`backend/applier/harness/infer.py#topic`, `backend/applier/harness/infer.py#infer`).
 
 1. The form model proposes a short answer and quotes the line that proves it.
-2. Code checks it (`backend/applier/harness/infer.py#accepted`): the quote stands in the CV and a number of years stands in the quote. A skill is denied, "0" or "No", only when neither the CV nor an answer of yours names it.
+2. Code checks it (`backend/applier/harness/infer.py#accepted`): the quote stands in the CV and names the skill, and a number of years stands in the quote. A skill is denied, "0" or "No", only when neither the CV nor an answer of yours has a word of its name.
 3. A second call, which sees the CV, the answer and the quote, tries to refute it. In doubt the question stays yours.
 4. The answer is stored and used again (`backend/applier/answers.py#keep_inferred`). Settings shows it as written by JobPilot; **Still correct** or **Edit** makes it yours. It never replaces an answer of yours, and one that you delete does not come back. It is asked again after 90 days.
 

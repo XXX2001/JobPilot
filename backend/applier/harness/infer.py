@@ -6,8 +6,9 @@ it, and the accepted answer is kept, so that the same question gets the same ans
 Only two questions are understood: "how many years with X" and "do you have experience with X".
 A list of what may not be asked can never be complete; a list of what may is short. One call
 proposes, a second call that sees the CV and the quote tries to refute it, and code checks what
-it can: a claim needs a passage of the CV, a number of years must stand in that passage, and a
-skill is denied only when neither the CV nor an answer of the applicant names it.
+it can: a claim needs a passage of the CV that names the skill, a number of years must stand in
+that passage, and a skill is denied only when neither the CV nor an answer of the applicant has
+a word of its name.
 """
 
 import json
@@ -23,23 +24,24 @@ from backend.applier import experience
 from backend.applier.harness.form_model import Fact, _normal, match_option, owner_only
 
 logger = logging.getLogger(__name__)
-_MIN_QUOTE = 4
 _HAS = [re.compile(pattern) for pattern in (
     r"(?:do you have|have you got) (?:any |an? )?(?:(?:work|professional|practical|previous) )?"
     r"experience (?:with|in|using) (?P<x>.+)",
-    r"(?:are you familiar with|have you (?:ever )?used|do you know how to use) (?P<x>.+)",
+    r"(?:are you familiar with|do you know how to use) (?P<x>.+)",
     r"avez-vous (?:deja )?(?:une |de l')?experience (?:professionnelle |pratique )?"
     r"(?:en|avec|dans|sur) (?P<x>.+)",
-    r"(?:maitrisez-vous|avez-vous deja utilise|savez-vous utiliser) (?P<x>.+)",
+    r"(?:maitrisez-vous|savez-vous utiliser) (?P<x>.+)",
     r"haben sie (?:bereits )?(?:berufs)?erfahrung (?:mit|in|im) (?P<x>.+)",
 )]
-# Words that point at the job or the form instead of naming a skill.
+# Words that point at the job or the form instead of naming a skill, and private matters.
 _NO_NAME = re.compile(
     r"\b(?:this|these|that|such|similar|same|above|below|following|required|relevant|our|us|your|"
     r"any|anyone|someone|role|position|job|field|domain|sector|industry|skills?|tools?|area|"
     r"company|team|ce|cet|cette|ces|nos|notre|votre|poste|metier|domaine|secteur|competences?|"
     r"outils?|similaires?|suivante?s?|requise?s?|equipe|entreprise|diese\w*|unser\w*|stelle|"
-    r"bereich|branche|position|drugs?|drogues?|drogen)\b")
+    r"bereich|branche|position|it|them|what|we|they|ca|cela|eux|es|sie|drugs?|drogues?|drogen|"
+    r"cannabis|cocaine|alcohol|alcool|alkohol|addictions?|depression\w*|antidepress\w*|abuse|"
+    r"violence|force|names?|noms?|stamps|illness|maladie\w*|therap\w*)\b")
 _NO = {"0", "no", "non", "nein", "none", "aucun", "aucune", "keine"}
 _YES = {"yes", "oui", "ja"}
 
@@ -80,8 +82,15 @@ def topic(question: str, company: str = "") -> Topic | None:
     return Topic(kind, skill)
 
 
-def _names(text: str, skill: str) -> bool:
-    return bool(re.search(r"(?<!\w)" + re.escape(skill) + r"(?!\w)", _normal(text)))
+def _stems(skill: str) -> list[str]:
+    """The start of each word: "culture cellulaire" and "cell cultures" are one skill."""
+    return [word[:4] for word in re.findall(r"\w+", skill) if len(word) > 2] or [skill]
+
+
+def _names(text: str, skill: str) -> list[bool]:
+    """For each word of the skill, whether the text has it. A name of one letter stands alone."""
+    return [bool(re.search(r"(?<!\w)" + re.escape(stem) + ("" if len(stem) > 2 else r"(?!\w)"),
+                           _normal(text))) for stem in _stems(skill)]
 
 
 def accepted(asked: Topic, options: Sequence[str], proposal: Proposal, cv_text: str,
@@ -97,9 +106,11 @@ def accepted(asked: Topic, options: Sequence[str], proposal: Proposal, cv_text: 
     if proposal.basis == "absent":
         known = [cv_text, *(f"{fact.meaning} {fact.value}" for fact in facts)]
         denied = said == "0" if asked.kind == "years" else said in _NO - {"0"}
-        return answer if denied and not any(_names(text, asked.skill) for text in known) else None
+        return answer if denied and not any(map(any, (
+            _names(text, asked.skill) for text in known))) else None
     quote = _normal(proposal.quote).strip()
-    if proposal.basis != "stated" or len(quote) < _MIN_QUOTE or quote not in _normal(cv_text):
+    if proposal.basis != "stated" or quote not in _normal(cv_text) or not all(
+            _names(quote, asked.skill)):
         return None
     if asked.kind == "years":
         # "15" with the quote "2 years" is no proof.

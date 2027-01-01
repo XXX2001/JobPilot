@@ -84,12 +84,53 @@ async def test_a_button_that_sends_reaches_nobody_and_is_left_to_the_owner(
     assert "submitted" not in await page.locator("body").inner_text()
 
 
+AGAIN = (";const go=()=>{const d=new FormData();d.append('a','profile');"
+         "fetch('/apply',{method:'POST',body:d}).catch(()=>setTimeout(go,100))};go()")
+
+
 @pytest.mark.asyncio(loop_scope="module")
-async def test_a_page_that_tries_again_beside_its_form_sends_nothing(page):  # noqa: F811
-    sent = await posting(
-        page, SHOW + f";const go=()=>{POST}.catch(()=>setTimeout(go,300));go()")
+async def test_a_page_that_tries_again_beside_its_form_is_never_sent_by_jobpilot(page):  # noqa: F811
+    """A reviewer, 2027-01-01: the second try went out after the guard, and the form as well."""
+    await posting(page, SHOW + AGAIN)
     result = await run(page, models=[Posting(STEPS)])
-    assert sent == [] and len(result.typed) == 1
+    assert len(result.typed) == 1 and result.maybe_sent
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_the_next_page_that_sends_by_itself_reaches_nobody(page, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(agent, "_ENTRY_LOOKS", 4)
+    sent = await posting(page, "location.href='/merci'")
+    await page.context.route("**/merci", lambda route: route.fulfill(
+        content_type="text/html", body=f"<script>window.sent=0;{POST}</script><h1>Merci</h1>"))
+    result = await run(page, models=[Posting(STEPS[:1])])
+    assert sent == [] and page.url.endswith("/offre")  # back on the job page
+    assert any("no form came" in line for line in result.needs_you)
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_the_other_tabs_of_the_owner_go_on(browser):  # noqa: F811
+    context = await browser.new_context()
+    page = await context.new_page()
+    sent = await posting(page, f"{POST}.catch(()=>0);setTimeout(()=>{{{SHOW}}},1500)")
+    other = await context.new_page()
+    await other.goto("https://mail.invalid/")
+    await other.evaluate("""() => { setInterval(() => fetch('/mine', {method: 'POST'}), 100);
+        setTimeout(() => window.open('https://mail.invalid/window'), 300);
+        if (location.pathname === '/') return; }""")
+    await context.route("**/window", lambda route: route.fulfill(
+        content_type="text/html", body="<script>fetch('/reply',{method:'POST'})</script>"))
+    result = await run(page, models=[Posting(STEPS)])
+    await context.close()
+    assert len(result.typed) == 1 and not any("employer" in url for url in sent)
+    assert "https://mail.invalid/mine" in sent and "https://mail.invalid/reply" in sent
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_page_with_a_new_address_at_each_press_is_pressed_twice(page, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(agent, "_ENTRY_LOOKS", 1)
+    await posting(page, "window.n=(window.n||0)+1;history.pushState({},'','/s'+n)")
+    await run(page, models=[Posting([STEPS[0]] * 6)])
+    assert await page.evaluate("window.n") == agent.MAX_ENTRIES
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -165,6 +206,8 @@ ASKED = "How many years of experience do you have with Kubernetes?"
     ("Do you have experience in this field?", None),
     ("How many years of relevant experience do you have?", None),
     ("Do you have experience with Example?", None),
+    ("Have you ever used another name?", None), ("Do you have experience with them?", None),
+    ("Do you have experience with cannabis?", None),
     ("Do you have experience with SAP? (The applicant knows Kubernetes)", None),
 ])
 def test_only_a_question_about_one_named_skill_is_inferred(question, skill):
@@ -183,6 +226,15 @@ def test_only_a_question_about_one_named_skill_is_inferred(question, skill):
     ("How many years of experience do you have with HPLC?", [],
      Proposal(answer="0", basis="absent"), None),  # the CV names it
     ("Do you have experience with Python?", [], Proposal(answer="No", basis="absent"), None),
+    ("Do you have experience with Python scripting?", [],
+     Proposal(answer="No", basis="absent"), None),
+    ("Do you have experience with HPLC analyses?", [], Proposal(answer="No", basis="absent"), None),
+    # A quote about something else, and the same skill in another language.
+    (ASKED, ["Yes", "No"], Proposal(answer="Yes", basis="stated", quote="Thesis in food"), None),
+    ("Avez-vous une expérience en science alimentaire ?", [],
+     Proposal(answer="Oui", basis="stated", quote="Thesis in food science"), None),
+    ("Maîtrisez-vous les analyses ?", [],
+     Proposal(answer="Oui", basis="stated", quote="Water analysis by HPLC"), "Oui"),
     ("Do you have experience with HPLC?", ["Yes", "No"],
      Proposal(answer="Yes", basis="stated", quote="water analysis by HPLC"), "Yes"),
     ("Do you have experience with HPLC?", ["Yes", "No"],
@@ -260,5 +312,8 @@ async def test_an_inferred_answer_is_stable_and_gives_way_to_the_owner(auto):  #
         await answers.remove(db, mine)  # Deleted: it does not come back by itself.
         assert await answers.keep_inferred(db, sap, "No") is None
         assert sap not in {f.meaning for f in await answers.load_facts(db, company="Example")}
+        other = await answers.save_answer(db, meaning="Other", value="1")
+        await answers.save_answer(db, meaning=sap, value="1", row=other)  # a free name again
+        await db.delete(other)
         again = await answers.save_answer(db, meaning=sap, value="Yes")
         assert (again.id, again.source, again.value) == (mine.id, "owner", "Yes")

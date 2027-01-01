@@ -290,8 +290,8 @@ async def _save_answer(
     for other in await db.scalars(select(StoredAnswer)):
         if not is_mirror(other) and (row is None or other.id != row.id):
             if (_normal(other.meaning), _scope(other.language), _scope(other.company)) == scope:
-                if row is None and not other.value:
-                    row = other  # The mark of a deleted answer: the owner gives one again.
+                if not other.value:  # The mark of a deleted answer: the owner gives one again.
+                    row = row or other
                     continue
                 raise DuplicateAnswer("An answer with this meaning and scope already exists")
     if row is None:
@@ -425,7 +425,8 @@ async def answer_open(db, question_id, value, *, remember, meaning, answer_class
             rows = [
                 r
                 for r in await db.scalars(select(StoredAnswer).order_by(StoredAnswer.id))
-                if not is_mirror(r) and not r.language and _normal(r.meaning) == _normal(meaning)
+                if not is_mirror(r) and not r.language and r.value
+                and _normal(r.meaning) == _normal(meaning)
             ]
             own = next(
                 (r for r in rows if r.company and _scope(r.company) == _scope(company)), None

@@ -11,6 +11,7 @@
 
 <script lang="ts">
 	import { apiFetch } from '$lib/api';
+	import { Button, Fold } from '$lib/components/ui';
 	import type { AnswerClass, OpenAnswerBody, PrepareQuestion } from '$lib/types/assist';
 	import { errorText } from '$lib/utils/formModel';
 
@@ -28,9 +29,6 @@
 		['company', 'For this company only'],
 		['written', 'A written text']
 	];
-	const field =
-		'w-full min-w-0 rounded-md border border-border bg-background px-2.5 py-1.5 text-sm focus:border-primary/50 focus:outline-none disabled:opacity-50';
-
 	let busy = $state<number | null>(null);
 	let errors = $state<Record<number, string>>({});
 	let answered = $state<{ id: number; question: string; value: string; remembered: boolean }[]>([]);
@@ -82,9 +80,9 @@
 </script>
 
 {#if inTab.length}
-	<div class="rounded-md border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs">
-		<p class="font-medium">Only you answer these, in the tab. JobPilot does not store them.</p>
-		<ul class="mt-1 list-disc space-y-0.5 pl-4">
+	<div class="rounded-[18px] bg-amber-500/15 px-4 py-3 text-sm">
+		<p class="font-semibold">Answer these in the tab. JobPilot does not store them.</p>
+		<ul class="mt-1.5 list-disc space-y-1 pl-5">
 			{#each inTab as question (question.id)}<li class="break-words">{question.question}</li>{/each}
 		</ul>
 	</div>
@@ -94,18 +92,18 @@
 	{@const now = draft(question.id)}
 	{@const id = `${uid}-${question.id}`}
 	<form
-		class="space-y-1.5"
+		class="max-w-xl space-y-1.5"
 		onsubmit={(e) => {
 			e.preventDefault();
 			save(question);
 		}}
 	>
-		<label for={id} class="block break-words text-xs font-medium">{question.question}</label>
+		<label for={id} class="block break-words text-sm font-medium">{question.question}</label>
 		<div class="flex gap-2">
 			{#if question.options.filter((o) => o.trim()).length}
 				<select
 					{id}
-					class={field}
+					class="field"
 					disabled={busy === question.id}
 					value={now.value}
 					onchange={(e) => write(question.id, { value: e.currentTarget.value })}
@@ -120,7 +118,7 @@
 					{id}
 					rows={now.value.length > 60 ? 4 : 1}
 					maxlength="20000"
-					class={field}
+					class="field"
 					readonly={busy === question.id}
 					value={now.value}
 					oninput={(e) => write(question.id, { value: e.currentTarget.value })}
@@ -131,33 +129,27 @@
 					}}
 				></textarea>
 			{/if}
-			<button
+			<Button
 				type="submit"
 				disabled={busy !== null}
 				aria-label="Save the answer: {question.question}"
-				class="border-border hover:bg-accent shrink-0 self-start rounded-md border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50"
+				class="self-start"
 			>
 				{busy === question.id ? 'Saving…' : 'Save'}
-			</button>
+			</Button>
 		</div>
 		{#if errors[question.id]}
-			<p role="alert" class="break-words text-xs text-red-600 dark:text-red-400">{errors[question.id]}</p>
+			<p role="alert" class="break-words text-sm text-red-600 dark:text-red-400">{errors[question.id]}</p>
 		{/if}
-		<details
-			class="text-xs"
-			open={now.open}
-			ontoggle={(e) => {
-				if (e.currentTarget.open !== now.open) write(question.id, { open: e.currentTarget.open });
-			}}
+		<Fold
+			label="How to store it"
+			bind:open={() => now.open, (open) => open !== draft(question.id).open && write(question.id, { open })}
 		>
-			<summary class="text-muted-foreground hover:text-foreground w-fit cursor-pointer">
-				How to store it
-			</summary>
-			<div class="mt-1.5 grid gap-2 sm:grid-cols-2">
+			<div class="grid gap-5 sm:grid-cols-2">
 				<label class="space-y-1">
 					<span class="text-muted-foreground">Use it again</span>
 					<select
-						class={field}
+						class="field"
 						value={now.answerClass}
 						onchange={(e) =>
 							write(question.id, { answerClass: e.currentTarget.value as Draft['answerClass'] })}
@@ -172,18 +164,18 @@
 						type="text"
 						maxlength="1000"
 						placeholder={question.question}
-						class={field}
+						class="field"
 						value={now.meaning}
 						oninput={(e) => write(question.id, { meaning: e.currentTarget.value })}
 					/>
 				</label>
 			</div>
-		</details>
+		</Fold>
 	</form>
 {/each}
 
 {#if answered.length}
-	<div role="status" class="space-y-1 text-xs">
+	<div role="status" class="space-y-1 text-sm">
 		{#each answered as item (item.id)}
 			<p class="break-words">
 				<span class="text-muted-foreground">{item.question}</span>

@@ -6,7 +6,9 @@ import type { PrepareRequest } from '$lib/types/assist';
 
 import {
 	atMostEvery,
+	briefReason,
 	errorBody,
+	formLists,
 	groupRequests,
 	knownAnswers,
 	linkFailed,
@@ -17,7 +19,8 @@ import {
 	reasonText,
 	refreshDelay,
 	shortlist,
-	traceLine
+	traceLine,
+	triedAgain
 } from './prepare';
 
 function request(over: Partial<PrepareRequest> = {}): PrepareRequest {
@@ -243,10 +246,56 @@ describe('reasonText', () => {
 	});
 });
 
+describe('forms that are not in line', () => {
+	const failed = (id: number, over: Partial<PrepareRequest>) =>
+		request({ id, status: 'failed', application_status: 'cancelled', ...over });
+	const lists = (...rows: PrepareRequest[]) => {
+		const { open, doubtful, notSent } = formLists(groupRequests(rows));
+		return [open, doubtful, notSent].map((list) => list.map((row) => row.id));
+	};
+
+	it('never calls a form "not sent" that may have been sent, whoever started it', () => {
+		expect(
+			lists(
+				failed(1, { auto_picked: true, application_status: 'needs_verification' }),
+				failed(2, { application_status: 'awaiting_submission' }),
+				failed(3, { application_status: 'pending' }),
+				failed(4, { auto_picked: true }),
+				failed(5, { application_id: null, application_status: null }),
+				request({ id: 6, status: 'ready' }),
+				request({ id: 7, status: 'queued' })
+			)
+		).toEqual([[6], [2, 3, 1], [5, 4]]);
+	});
+
+	it('lists what was not sent with the latest first, also across the two kinds', () => {
+		expect(
+			lists(
+				failed(1, { finished_at: '2026-12-30T10:00:00' }),
+				failed(2, { auto_picked: true, finished_at: '2026-12-31T10:00:00' }),
+				failed(3, { auto_picked: true, finished_at: '2027-01-01T10:00:00' })
+			)[2]
+		).toEqual([3, 2, 1]);
+	});
+
+	it('gives the reason in a few words, without the words of the list', () => {
+		expect(briefReason(request({ reason: 'Not sent: the form was left open.' }))).toBe('The form was left open');
+		expect(briefReason(request({ reason: 'The form model stopped: DONE. The tab stays open.' }))).toBe('The form model stopped');
+		expect(briefReason(request({ reason: 'x'.repeat(90) }))).toHaveLength(69);
+		expect(briefReason(request())).toBe('');
+	});
+
+	it('promises another try only to a picked form that was not sent', () => {
+		expect(triedAgain(request({ auto_picked: true, reason: 'Not sent: no answer.' }))).toBe(true);
+		expect(triedAgain(request({ auto_picked: true, reason: 'This job is no longer open.' }))).toBe(false);
+		expect(triedAgain(request({ reason: 'Not sent: no answer.' }))).toBe(false);
+	});
+});
+
 describe('localTime', () => {
 	const now = new Date('2026-12-28T10:00:00Z');
 	const clock = (date: string) =>
-		new Date(date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+		new Date(date).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 	it('reads a time without zone as UTC', () => {
 		expect(localTime('2026-12-28T10:20:00', now)).toBe(clock('2026-12-28T10:20:00Z'));
 		expect(localTime('2026-12-28T10:20:00Z', now)).toBe(clock('2026-12-28T10:20:00Z'));

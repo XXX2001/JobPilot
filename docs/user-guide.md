@@ -61,17 +61,17 @@ During the active hours JobPilot keeps the computer awake while it picks and sen
 
 | When | What happens |
 | --- | --- |
-| All day, also outside the active hours | Searching, reading postings and sorting run in their own pace (searches in the signed-in Chrome only by day). Each job is sorted into **apply**, **maybe** or **skip** |
+| All day, also outside the active hours | Searching, reading postings and sorting run in their own pace (searches in the signed-in Chrome only by day). Each job is sorted into **Apply first**, **Worth a look** or **Probably not** (apply, maybe and skip in the code) |
 | From the start of the active hours | JobPilot picks jobs and fills one form at a time, with a pause between forms. It sends each form that passes [every check](architecture/prepare-queue-and-autopilot.md#when-a-form-is-sent-without-the-owner) |
 | End of the active hours | No form starts. A form that is ready later is not sent |
 
-**Order of the jobs.** Jobs that you ticked go first. Then the jobs in **apply**, then those in **maybe**, each best score first. A job in **skip**, a closed job, a job that a filter excludes and a job that you rejected or applied to are not picked. A second try waits until the jobs that had no form yet are done.
+**Order of the jobs.** Jobs that you ticked go first. Then the jobs in **Apply first**, then those in **Worth a look**, each best score first. A job in **Probably not**, a closed job, a job that a filter excludes and a job that you rejected or applied to are not picked. A second try waits until the jobs that had no form yet are done.
 
 **Limits of a day.** A day here begins at midnight UTC.
 
 | Limit | Value | Holds |
 | --- | --- | --- |
-| Sent, or possibly sent | Your daily limit, 10 unless you change it | All queued forms |
+| Sent, or not confirmed | Your daily limit, 10 unless you change it | All queued forms |
 | Forms started, sent or not | 30 (`ATTEMPTS_PER_DAY_MAX`) | Only the jobs JobPilot picked |
 | Second tries | 10 | Only the jobs JobPilot picked |
 | New site accounts | 10 | All forms. This one counts from your local midnight |
@@ -90,23 +90,23 @@ For a job that JobPilot picked, at the level Send:
 
 | Ending | Meaning | Where you see it | What happens next |
 | --- | --- | --- | --- |
-| **Sent** | The site showed a confirmation | **Applications, Tracker, Sent** | Nothing. It is never applied to again |
-| **Maybe sent** | It may have gone out and no confirmation was seen | **Applications, Tracker, Maybe sent** | Never tried again. Say **Sent** or **Not sent** if you know, for example from the employer's mail |
-| **Not sent**, with a reason | Nothing was sent. The tab is closed | **Jobs**, "Ended without a confirmed application" | At most one second try |
+| **Sent** | The site showed a confirmation | **Today**, "Sent today"; **Applications, Tracker, Sent** | Nothing. It is never applied to again |
+| **Not confirmed** | It may have gone out and no confirmation was seen | **Jobs**, "Forms not confirmed"; **Applications, Tracker**, "Not confirmed" | Never tried again. Say **Sent** or **Not sent** if you know, for example from the employer's mail |
+| **Not sent**, with a reason | Nothing was sent. The tab is closed | **Today**, "Stopped today"; **Jobs**, "Not sent" | At most one second try |
 | Back in the queue | The site signed you out, or LinkedIn objected before anything was filled | **Jobs** | It starts when you sign in again, or after the 24 hours of the stop |
 
-A form that you started (you ticked the job, or pressed an apply button) keeps its tab and waits under **Waiting for you**. Press **Sent** or **Not sent** when you have dealt with it. A closed tab proves nothing.
+A form that you started (you ticked the job, or pressed an apply button) keeps its tab. A filled one waits on **Jobs** under **Filled forms**; one that stopped is under **Not sent** or **Forms not confirmed**. Press **Sent** or **Not sent** when you have dealt with it. A closed tab proves nothing.
 
 ## 6. Why was a job not sent
 
-1. **Jobs**, "Ended without a confirmed application": read the reason. "What it did" lists the steps.
-2. No entry there: the job was never started. Check these in order.
+1. **Jobs**, **Not sent** (or **Forms not confirmed**): open the job and read the reason. "What it did" lists the steps.
+2. No entry there, and you did not press **Close** on it: the job was never started. Check these in order.
 
 | Check | Cause |
 | --- | --- |
 | The job's sorting and its reason on **Jobs** | It is in **skip**, closed, rejected by you, or a hard filter excludes it. Or it is not sorted yet |
-| The message under "JobPilot fills these" on **Jobs**, shown while forms are queued | The queue stands still: pause, outside the active hours, daily limit, 30 started forms, no form model, pace, a site that waits or needs your sign-in |
-| **Sent today** on **Today**, and the time | With nothing queued there may be no message: the daily limit or the 30 started forms are used up, or the active hours are over |
+| The message under **Next in line** on **Jobs**, shown while forms are queued | The queue stands still: pause, outside the active hours, daily limit, 30 started forms, no form model, pace, a site that waits or needs your sign-in |
+| The sentence on top of **Today** and the count under **Sent today** | With nothing queued there may be no message: the daily limit or the 30 started forms are used up, or the active hours are over |
 | **Settings, Search, Sites** | The job's site is switched off. Its jobs are not picked; paste the employer's own application link |
 | The level | Only at **Prepare** and **Send** does JobPilot pick jobs |
 | `./jobpilot logs` | Errors of the app |
@@ -117,16 +117,20 @@ Common reasons for **Not sent**: a required question that no stored answer, CV o
 
 | Screen | What you do there |
 | --- | --- |
-| **Today** | New jobs, sent today out of the limit, what waits for you and why, the level. Click a line to go there |
-| **Jobs** | The list, each job with apply, maybe or skip and the reason. Tick jobs and press **Prepare**. **Scan for Jobs** starts a search. **Preview today's matches** looks at your own sites that JobPilot has not learnt, and saves nothing. Closed and refused jobs are behind their own button. **Waiting for you** lists filled forms and questions of forms that you started. "Ended without a confirmed application" lists the picked forms that were closed |
+| **Today** | In one sentence: what was sent today out of the limit, and what was stopped. Then what comes next, **Sent today**, **Stopped today** with the reasons, **Next in line** and **What's new**. **Not confirmed** holds what waits for you. The **Automation** button leads to the level |
+| **Jobs** | What is filled now or next, then the jobs in three groups: **Apply first**, **Worth a look**, **Probably not**. Press a job to see the reason and its buttons. Tick jobs and press **Prepare**. **Scan for Jobs** starts a search. **Preview today's matches** (under the three dots) looks at your own sites that JobPilot has not learnt, and saves nothing. Closed and refused jobs are behind their own button. **Filled forms** holds forms with an open tab and their questions. **Not sent** says why a form was not sent. **Forms not confirmed** holds those that may have been sent |
 | **Job page** | The posting, "Why this score", the CV changes, and **Assisted Apply** (filled, you send), **Open & Apply** (you do everything) and **Auto Apply** (filled, you approve a review, JobPilot sends; only when sending is permitted) |
-| **Applications** | **Tracker** (**Sent**: what reached an employer, when, the proof and the reply; **Maybe sent**: say which it was. The board with status and notes is the next tab), **Inbox** (mail about applications), **Statistics** |
+| **Applications** | **Tracker** (**Sent**: what reached an employer, when, the proof and the reply; **Not confirmed**: prepared or tried, you can say **Sent** or **Not sent**. All applications by state, with notes, are the next tab), **Inbox** (mail about applications), **Statistics** |
 | **Documents** | **CV** and **Letters**: view, compare with your base file, make again |
 | **Settings** | **You** (profile, criteria, answers), **Search** (preferences, sites, sources, monitor), **Automation** (level, form model, phone page), **System** (integrations, status) |
+
+The screens are dark until you choose light.
 
 ## 8. What waits for you, and why
 
 Only forms that you started wait, and at the levels Find and Prepare the forms that JobPilot filled.
+
+On **Today** these stand under **Not confirmed**; an expired login stands by itself.
 
 | Today says | Why | What to do |
 | --- | --- | --- |
@@ -135,7 +139,7 @@ Only forms that you started wait, and at the levels Find and Prepare the forms t
 | A form needs a step from you | A button, box, consent, signature or page that JobPilot leaves to you | Do it in the tab |
 | A form waits for a CAPTCHA | The automated try is only for a reCAPTCHA v2 that is the last thing missing | Solve it in the tab |
 | A form waits for you to sign in | The site asks for a login or a code | Sign in in the tab |
-| A form stopped: say if it was sent | The form stopped and it may have gone out | Look on the site, then **Sent** or **Not sent** |
+| A form stopped and may have been sent | The form stopped and it may have gone out | Look on the site, then **Sent** or **Not sent** |
 | A site login has expired | The site signed you out | **Settings, Search, Sites** |
 
 **Sent** records the application as yours. **Not sent** closes the tab and frees the job.

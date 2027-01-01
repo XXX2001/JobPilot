@@ -3,6 +3,8 @@
 import { ApiError } from '$lib/api';
 import type { QueueMatch } from '$lib/types/api';
 import type { PrepareAnswer, PrepareRequest, SignedInSites, TraceStep } from '$lib/types/assist';
+import { clock, serverDate } from './dates';
+import { needsUserAction } from './trackerColumns';
 
 // ── The forms ────────────────────────────────────────────────────────────────
 
@@ -29,6 +31,31 @@ export function groupRequests(requests: PrepareRequest[]): RequestGroups {
 		else if (request.status === 'failed') groups[request.auto_picked ? 'ended' : 'failed'].push(request);
 	}
 	return groups;
+}
+
+/** Nobody but the owner can know whether this form was sent. */
+export const notConfirmed = (request: PrepareRequest): boolean =>
+	request.application_id !== null && needsUserAction(request.application_status ?? '');
+
+export interface FormLists {
+	/** Filled forms whose tab is open. */
+	open: PrepareRequest[];
+	/** Forms that stopped and may have been sent, the latest first. */
+	doubtful: PrepareRequest[];
+	/** Forms that ended without being sent, the latest first. */
+	notSent: PrepareRequest[];
+}
+
+/** The forms that are not in line, by what is known of them and not by who started them. */
+export function formLists(groups: RequestGroups): FormLists {
+	const rows = [...groups.ready, ...groups.questions, ...groups.signin, ...groups.failed, ...groups.ended];
+	const at = (row: PrepareRequest) => serverDate(row.finished_at ?? row.requested_at).getTime();
+	const stopped = rows.filter((row) => row.status === 'failed').sort((a, b) => at(b) - at(a));
+	return {
+		open: rows.filter((row) => row.status !== 'failed'),
+		doubtful: stopped.filter(notConfirmed),
+		notSent: stopped.filter((row) => !notConfirmed(row))
+	};
 }
 
 export const newAnswers = (request: PrepareRequest): PrepareAnswer[] =>
@@ -112,6 +139,21 @@ export function reasonText(request: PrepareRequest): { text: string; details: st
 		.replace(/(?:Filled|Generated answers|Chosen|Filled by the site): none\.\s*/g, '');
 	return { text: [text, dialog].filter(Boolean).join(' ').trim(), details: details.trim() };
 }
+
+/** The reason in a few words, for a closed row. */
+export function briefReason(request: PrepareRequest): string {
+	const { text } = reasonText(request);
+	// "Not sent" is what the list says already.
+	const said = text.replace(/^Not sent:\s*/, '');
+	const first = said === text ? (text.split(/(?<=[.:;])\s/)[0] ?? '') : said;
+	const words = first.replace(/[.:;]$/, '');
+	const brief = words.charAt(0).toUpperCase() + words.slice(1);
+	return brief.length > 70 ? `${brief.slice(0, 68).trimEnd()}…` : brief;
+}
+
+/** A form that JobPilot picked and did not send gets one more try; a closed job or a form of the owner does not. */
+export const triedAgain = (request: PrepareRequest): boolean =>
+	request.auto_picked && /^Not sent\b/.test(request.reason ?? '');
 
 /** Whether another application link is the way on, so that its field is open at once. */
 export const linkFailed = (request: PrepareRequest): boolean =>
@@ -237,16 +279,11 @@ export function shortlist(
 
 // ── Words ────────────────────────────────────────────────────────────────────
 
-/** A time of the server. Without an offset it is UTC. */
-export const serverDate = (iso: string): Date =>
-	new Date(/(?:Z|[+-]\d{2}:\d{2})$/i.test(iso) ? iso : `${iso}Z`);
-
 /** A time of the API, which is UTC and may lack its zone, on the owner's clock. */
 export function localTime(iso: string, now = new Date()): string {
 	const date = serverDate(iso);
-	const clock = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-	if (date.toDateString() === now.toDateString()) return clock;
-	return `${date.toLocaleDateString([], { weekday: 'long' })} ${clock}`;
+	if (date.toDateString() === now.toDateString()) return clock(date);
+	return `${date.toLocaleDateString('en-GB', { weekday: 'long' })} ${clock(date)}`;
 }
 
 /** The parts of a refusal that a screen acts on. Its text comes from `errorText`. */

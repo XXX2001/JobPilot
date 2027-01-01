@@ -134,7 +134,7 @@ async def open_queue(queue, pending=False):
             "sessionStorage.setItem('jobpilot:pending-reviews', '[101]')"
         )
     await queue.page.goto(queue.url + "/queue")
-    await expect(queue.page.get_by_role("button", name="Review & Apply (2) →")).to_be_visible()
+    await expect(queue.page.get_by_role("button", name="Review & Apply (2)")).to_be_visible()
 
 
 async def settle_keys(page):
@@ -146,10 +146,10 @@ async def test_queue_and_review_shortcuts(queue):
     await open_queue(queue)
     page = queue.page
     selected = re.compile(r".*bg-primary/10.*", re.S)
-    await expect(page.get_by_role("button", name="Auto", exact=True).first).to_have_class(selected)
-    await page.keyboard.press("j")
+    await page.keyboard.press("j")  # The focused row opens.
     card = page.locator("main .ring-2")
     await expect(card).to_contain_text("Example role 101")
+    await expect(page.get_by_role("button", name="Auto", exact=True).first).to_have_class(selected)
     await page.keyboard.press("m")
     await expect(card.get_by_role("button", name="Manual")).to_have_class(selected)
     await page.keyboard.press("Enter")
@@ -164,7 +164,7 @@ async def test_queue_and_review_shortcuts(queue):
     await settle_keys(page)
     assert queue.writes == []
     await page.keyboard.press("ArrowLeft")
-    await expect(page.get_by_text("🖱 Manual apply")).to_be_visible()
+    await expect(page.get_by_text("Manual apply", exact=True)).to_be_visible()
     await page.keyboard.press("1")
     await page.keyboard.press("1")
     await expect(page.get_by_text("2 jobs approved · 0 skipped")).to_be_visible()
@@ -189,11 +189,12 @@ async def test_scan_disables_selection_shortcuts(queue):
 async def test_enter_on_button_only_activates_button(queue):
     await open_queue(queue)
     page = queue.page
+    await page.keyboard.press("j")
     manual = page.get_by_role("button", name="Manual", exact=True).first
     await manual.focus()
     await page.keyboard.press("Enter")
     await expect(manual).to_have_class(re.compile(r".*bg-primary/10.*", re.S))
-    await expect(page.get_by_role("button", name="Review & Apply (2) →")).to_be_visible()
+    await expect(page.get_by_role("button", name="Review & Apply (2)")).to_be_visible()
     await expect(page.get_by_text("Reviewing 1 of 2")).to_have_count(0)
     assert queue.writes == []
 
@@ -227,7 +228,7 @@ async def test_confirmation_blocks_keys_and_help_escape(queue, review):
         await expect(page.get_by_role("button", name="Auto", exact=True).first).to_have_class(
             re.compile(r".*bg-primary/10.*", re.S)
         )
-        await expect(page.get_by_role("button", name="Review & Apply (2) →")).to_be_visible()
+        await expect(page.get_by_role("button", name="Review & Apply (2)")).to_be_visible()
 
     await page.keyboard.press("?")
     help_dialog = page.get_by_role("dialog", name="Keyboard shortcuts")
@@ -262,7 +263,7 @@ async def test_tick_and_prepare_by_keyboard(queue):
         await page.keyboard.press(key)
     await expect(page.get_by_role("button", name="Prepare (1)")).to_be_visible()
     # Review & Apply takes the ticked jobs.
-    await expect(page.get_by_role("button", name="Review & Apply (1) →")).to_be_visible()
+    await expect(page.get_by_role("button", name="Review & Apply (1)")).to_be_visible()
     await page.keyboard.press("p")
     await expect(page.get_by_role("button", name="Prepare (1)")).to_have_count(0)
     assert queue.writes == [("POST", "/api/prepare", {"match_ids": [102], "links": {}})]
@@ -306,6 +307,7 @@ async def test_enter_in_an_answer_saves_only_the_answer(queue):
     }]}
     await open_queue(queue)
     page = queue.page
+    await page.get_by_role("button", name="Invented form").click()
     await expect(page.get_by_text("I accept the terms")).to_be_visible()
     await expect(page.get_by_label("I accept the terms")).to_have_count(0)
     await page.get_by_label("Notice period?", exact=True).fill("sax")

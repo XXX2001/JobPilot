@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Application } from '$lib/types/api';
-import { maybeSent, proofText, replyOf, sentCounts, sentRows, webLink } from './sentList';
+import { notConfirmed, proofText, replyOf, sentCounts, sentRows, unsentWord, webLink } from './sentList';
 
 const app = (id: number, status: string, more: Partial<Application> = {}): Application => ({
 	id,
@@ -33,7 +33,10 @@ describe('sent list', () => {
 			app(9, 'offer', { applied_at: '2027-01-01T08:00:00' })
 		];
 		expect(sentRows(rows).map((row) => row.id)).toEqual([8, 2, 1, 9]);
-		expect(maybeSent(rows).map((row) => row.id)).toEqual([7]);
+		expect(notConfirmed(rows).map((row) => row.id)).toEqual([3, 6, 7]);
+		expect(['awaiting_submission', 'pending', 'needs_verification', 'cancelled', 'failed'].map(unsentWord)).toEqual(
+			['Prepared', 'Started', 'Tried', 'Stopped', 'Stopped']
+		);
 	});
 
 	it('counts today from local midnight and the week as seven days', () => {
@@ -66,6 +69,7 @@ describe('sent list', () => {
 		const mail = { reply_at: '2027-01-05T09:00:00', reply_category: 'rejection' };
 		expect(replyOf(app(1, 'applied', mail))).toEqual({
 			text: 'Mail looks like a rejection',
+			chip: 'Maybe rejected',
 			date: mail.reply_at,
 			counted: true
 		});
@@ -77,7 +81,7 @@ describe('sent list', () => {
 		expect(replyOf(app(1, 'offer', mail))?.date).toBeNull();
 		expect(replyOf(app(1, 'rejected', mail))?.date).toBe(mail.reply_at);
 		const unsorted = app(1, 'applied', { reply_at: mail.reply_at, reply_category: 'unknown' });
-		expect(replyOf(unsorted)).toMatchObject({ text: 'A mail arrived', counted: false });
+		expect(replyOf(unsorted)).toMatchObject({ text: 'A mail arrived', chip: 'Mail', counted: false });
 		expect(sentCounts([unsorted]).replies).toBe(0);
 	});
 

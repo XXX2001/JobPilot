@@ -1,19 +1,21 @@
 <script lang="ts">
 	import { createEventDispatcher } from 'svelte';
-	import { Briefcase, Clock, GripVertical, ChevronDown } from 'lucide-svelte';
-	import { getRejectionMilestone } from '$lib/utils/easterEggs';
+	import { Card, Fold, Menu, Row, Rows } from '$lib/components/ui';
+	import { dateTime, shortDate } from '$lib/utils/dates';
+	import { unsentWord, webLink } from '$lib/utils/sentList';
 	import type { Application } from '$lib/types/api';
 	import SentButtons from './SentButtons.svelte';
 	import { columnFor, needsUserAction, stateOf, statusForColumn } from '$lib/utils/trackerColumns';
 
-	const COLUMNS: { id: string; label: string; color: string }[] = [
-		{ id: 'to_submit', label: 'To submit', color: 'border-zinc-500/40' },
-		{ id: 'applied', label: 'Applied', color: 'border-blue-500/40' },
-		{ id: 'heard_back', label: 'Heard Back', color: 'border-yellow-500/40' },
-		{ id: 'interview', label: 'Interview', color: 'border-purple-500/40' },
-		{ id: 'offer', label: 'Offer', color: 'border-green-500/40' },
-		{ id: 'rejected', label: 'Rejected', color: 'border-red-500/40' },
-		{ id: 'not_submitted', label: 'Not submitted', color: 'border-zinc-700/40' }
+	/** In the order of the page. The two folded ones hold what did not go out. */
+	const COLUMNS: { id: string; label: string; heading?: string; folded?: boolean }[] = [
+		{ id: 'applied', label: 'Applied' },
+		{ id: 'heard_back', label: 'Heard Back' },
+		{ id: 'interview', label: 'Interview' },
+		{ id: 'offer', label: 'Offer' },
+		{ id: 'rejected', label: 'Rejected' },
+		{ id: 'to_submit', label: 'To submit', heading: 'Not confirmed', folded: true },
+		{ id: 'not_submitted', label: 'Not submitted', heading: 'Not sent', folded: true }
 	];
 
 	let { applications = [] }: { applications: Application[] } = $props();
@@ -27,7 +29,6 @@
 	let draggedId = $state<number | null>(null);
 	let dragOverCol = $state<string | null>(null);
 	let noteInputs = $state<Record<number, string>>({});
-	let showEventMenu = $state<number | null>(null);
 
 	const byColumn = $derived(() => {
 		const map: Record<string, Application[]> = {};
@@ -37,19 +38,6 @@
 		}
 		return map;
 	});
-
-	let rejectedCount = $derived((byColumn()['rejected'] ?? []).length);
-	let rejectionMessage = $derived(
-		(() => {
-			const thresholds = [200, 150, 100, 75, 50, 25, 10];
-			for (const t of thresholds) {
-				if (rejectedCount >= t) {
-					return getRejectionMilestone(t);
-				}
-			}
-			return null;
-		})()
-	);
 
 	function onDragStart(e: DragEvent, id: number) {
 		draggedId = id;
@@ -92,162 +80,150 @@
 
 	function addEvent(appId: number, eventType: string) {
 		dispatch('addEvent', { id: appId, event_type: eventType });
-		showEventMenu = null;
 	}
-
-	const timeAgo = (dateStr: string) => {
-		const d = new Date(dateStr);
-		const now = new Date();
-		const days = Math.floor((now.getTime() - d.getTime()) / 86400000);
-		if (days === 0) return 'today';
-		if (days === 1) return 'yesterday';
-		return `${days}d ago`;
-	};
-
-	const methodBadge: Record<string, string> = {
-		auto: 'bg-green-500/10 text-green-400',
-		assisted: 'bg-blue-500/10 text-blue-400',
-		manual: 'bg-muted text-muted-foreground'
-	};
 </script>
 
-<div class="flex gap-3 h-full overflow-x-auto pb-2">
-	{#each COLUMNS as col}
-		{@const items = byColumn()[col.id] ?? []}
-		<div
-			class="flex flex-col flex-shrink-0 w-60 overflow-hidden rounded-lg border {dragOverCol === col.id
-				? 'border-primary/50 bg-primary/5'
-				: 'border-border bg-card'} transition-colors"
-			ondragover={(e) => onDragOver(e, col.id)}
-			ondrop={(e) => onDrop(e, col.id)}
+{#snippet rows(items: Application[])}
+	<Rows>
+		{#each items as app (app.id)}
+			{@const title = app.job_title ?? 'Unknown Position'}
+			{@const link = webLink(app.url)}
+			<Row
+				{title}
+				sub={app.company ?? '—'}
+				draggable="true"
+				ondragstart={(e: DragEvent) => onDragStart(e, app.id)}
+				ondragend={onDragEnd}
+				class="cursor-grab active:cursor-grabbing {draggedId === app.id ? 'opacity-40' : ''}"
+				data-application={app.id}
+			>
+				{#snippet side()}{shortDate(app.applied_at ?? app.created_at)}{/snippet}
+				<div class="space-y-3">
+					<p class="text-xs text-muted-foreground">
+						{app.applied_at ? 'Sent' : unsentWord(app.status)}
+						{dateTime(app.applied_at ?? app.created_at)} · <span class="capitalize">{app.method}</span>
+					</p>
+					{#if app.status === 'needs_verification' && app.confirmation_evidence}
+						<p class="max-w-[72ch] text-sm [overflow-wrap:anywhere]">{app.confirmation_evidence}</p>
+					{/if}
+					{#if needsUserAction(app.status)}
+						<div class="[&_button]:min-h-11 [&_button]:text-sm">
+							<SentButtons
+								applicationId={app.id}
+								job={app.job_title ?? 'this application'}
+								onresolved={(_, application) => dispatch('resolved', { application })}
+							/>
+						</div>
+					{/if}
+					{#if (app.events?.length ?? 0) > 0}
+						<ul class="max-w-[72ch] space-y-1 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+							{#each (app.events ?? []).slice(-2) as evt (evt.id)}
+								<li class="line-clamp-2">
+									<span class="capitalize">{evt.event_type.replace('_', ' ')}</span>
+									{#if evt.details} · {evt.details}{/if}
+								</li>
+							{/each}
+						</ul>
+					{/if}
+					<div class="flex max-w-lg items-center gap-2">
+						<input
+							type="text"
+							placeholder="Add note…"
+							value={noteInputs[app.id] ?? ''}
+							oninput={(e) => {
+								noteInputs = { ...noteInputs, [app.id]: (e.target as HTMLInputElement).value };
+							}}
+							onkeydown={(e) => e.key === 'Enter' && addNote(app.id)}
+							class="field min-w-0 flex-1"
+						/>
+						<Menu label="Add event">
+							{#each [['heard_back', 'Heard Back'], ['interview', 'Interview'], ['offer', 'Offer'], ['rejected', 'Rejection']] as [et, label] (et)}
+								<button type="button" class="menuitem" onclick={() => addEvent(app.id, et)}>{label}</button>
+							{/each}
+						</Menu>
+					</div>
+					<div class="flex flex-col items-start">
+						{#if app.job_match_id || link}
+							<a
+								href={app.job_match_id ? `/jobs/${app.job_match_id}` : link}
+								target={app.job_match_id ? undefined : '_blank'}
+								rel={app.job_match_id ? undefined : 'noopener noreferrer'}
+								class="inline-flex min-h-11 items-center text-sm font-semibold text-primary hover:underline"
+								>Job page<span class="sr-only">: {title}</span></a
+							>
+						{/if}
+						{#if app.accepted_terms?.length || (app.method === 'auto' && app.notes)}
+							<Fold label="What JobPilot did">
+								<div class="max-w-[72ch] space-y-2">
+									{#if app.accepted_terms?.length}
+										<p>Accepted for you: {app.accepted_terms.join('; ')}</p>
+									{/if}
+									{#if app.method === 'auto' && app.notes}
+										<p class="whitespace-pre-wrap text-muted-foreground">{app.notes}</p>
+									{/if}
+								</div>
+							</Fold>
+						{/if}
+					</div>
+				</div>
+			</Row>
+		{/each}
+	</Rows>
+{/snippet}
+
+<div class="flex min-w-0 flex-col gap-5">
+	{#each COLUMNS.filter((c) => !c.folded && byColumn()[c.id].length) as col (col.id)}
+		<Card
 			role="region"
 			aria-label="{col.label} column"
+			aria-labelledby={undefined}
+			ondragover={(e: DragEvent) => onDragOver(e, col.id)}
+			ondrop={(e: DragEvent) => onDrop(e, col.id)}
+			class={dragOverCol === col.id ? 'bg-accent' : ''}
 		>
-			<!-- Column header -->
-			<div class="flex items-center gap-2 px-3 py-2.5 border-b border-l-4 {col.color}">
-				<span class="text-xs font-medium flex-1">{col.label}</span>
-				<span class="text-xs px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground">{items.length}</span>
-			</div>
+			<h2 class="flex items-baseline gap-2 text-[17px] font-semibold leading-snug">
+				{col.label}
+				<span class="text-xs font-normal tabular-nums text-muted-foreground">
+					{byColumn()[col.id].length}
+				</span>
+			</h2>
+			{@render rows(byColumn()[col.id])}
+		</Card>
+	{/each}
 
-			{#if col.id === 'rejected' && rejectionMessage}
-				<div class="px-3 py-1.5 text-xs italic text-amber-400 border-b border-border bg-amber-500/5">
-					{rejectionMessage.emoji} {rejectionMessage.message}
+	{#if COLUMNS.some((c) => !byColumn()[c.id].length)}
+		<!-- The empty columns: one quiet card, and each line takes a dropped application. -->
+		<Card class="gap-0 py-2 md:py-2.5">
+			{#each COLUMNS.filter((c) => !byColumn()[c.id].length) as col (col.id)}
+				<div
+					role="region"
+					aria-label="{col.label} column"
+					ondragover={(e) => onDragOver(e, col.id)}
+					ondrop={(e) => onDrop(e, col.id)}
+					class="-mx-2.5 flex min-h-11 items-center justify-between gap-3 rounded-[14px] px-2.5 text-sm text-muted-foreground {dragOverCol ===
+					col.id
+						? 'bg-accent'
+						: ''}"
+				>
+					<span>{col.heading ?? col.label}</span>
+					<span class="text-xs">{draggedId === null ? 'None' : 'Drop here'}</span>
 				</div>
-			{/if}
+			{/each}
+		</Card>
+	{/if}
 
-			<!-- Cards -->
-			<div class="flex-1 overflow-y-auto p-2 space-y-2">
-				{#each items as app (app.id)}
-					<div
-						draggable="true"
-						ondragstart={(e) => onDragStart(e, app.id)}
-						ondragend={onDragEnd}
-						class="group bg-card border border-border rounded-md p-3 cursor-grab active:cursor-grabbing hover:border-border/80 transition-colors {draggedId === app.id ? 'opacity-40' : ''}"
-						role="article"
-					>
-						<!-- Drag handle + title -->
-						<div class="flex items-start gap-1.5">
-							<GripVertical size={12} class="text-muted-foreground mt-0.5 flex-shrink-0 group-hover:text-muted-foreground transition-colors" />
-							<div class="flex-1 min-w-0">
-								{#if app.job_match_id}
-									<a href="/jobs/{app.job_match_id}" class="text-xs font-medium line-clamp-1 hover:text-primary hover:underline transition-colors">{app.job_title ?? 'Unknown Position'}</a>
-								{:else}
-									<p class="text-xs font-medium line-clamp-1">{app.job_title ?? 'Unknown Position'}</p>
-								{/if}
-								<div class="flex items-center gap-1.5 mt-0.5 text-xs text-muted-foreground">
-									<Briefcase size={10} />
-									<span class="truncate">{app.company ?? '—'}</span>
-								</div>
-							</div>
-						</div>
-
-						<!-- Meta row -->
-						<div class="flex items-center gap-2 mt-2">
-							<span class="text-xs px-1.5 py-0.5 rounded capitalize {methodBadge[app.method] ?? methodBadge.manual}">{app.method}</span>
-							{#if app.status === 'needs_verification'}
-								<span class="text-xs px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400" title={app.confirmation_evidence ?? ''}>unverified</span>
-							{:else if app.status === 'awaiting_submission'}
-								<span class="text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground">prepared</span>
-							{/if}
-							<span class="flex items-center gap-1 text-xs text-muted-foreground ml-auto">
-								<Clock size={9} />
-								{timeAgo(app.applied_at ?? app.created_at)}
-							</span>
-						</div>
-
-						{#if app.accepted_terms?.length || (app.method === 'auto' && app.notes)}
-							<details class="mt-2 text-xs">
-								<summary class="text-muted-foreground hover:text-foreground w-fit cursor-pointer">What JobPilot did</summary>
-								{#if app.accepted_terms?.length}
-									<p class="mt-1 break-words">Accepted for you: {app.accepted_terms.join('; ')}</p>
-								{/if}
-								{#if app.method === 'auto' && app.notes}<p class="text-muted-foreground mt-1 whitespace-pre-wrap break-words">{app.notes}</p>{/if}
-							</details>
-						{/if}
-
-						{#if needsUserAction(app.status)}
-							<div class="mt-2">
-								<SentButtons
-									applicationId={app.id}
-									job={app.job_title ?? 'this application'}
-									onresolved={(_, application) => dispatch('resolved', { application })}
-								/>
-							</div>
-						{/if}
-
-						<!-- Events -->
-						{#if (app.events?.length ?? 0) > 0}
-							<div class="mt-2 pt-2 border-t border-border/50 space-y-1">
-								{#each (app.events ?? []).slice(-2) as evt}
-									<p class="text-xs text-muted-foreground truncate">
-										<span class="capitalize">{evt.event_type.replace('_', ' ')}</span>
-										{#if evt.details} · {evt.details}{/if}
-									</p>
-								{/each}
-							</div>
-						{/if}
-
-						<!-- Note input -->
-						<div class="mt-2 flex gap-1">
-							<input
-								type="text"
-								placeholder="Add note…"
-								value={noteInputs[app.id] ?? ''}
-								oninput={(e) => {
-									noteInputs = { ...noteInputs, [app.id]: (e.target as HTMLInputElement).value };
-								}}
-								onkeydown={(e) => e.key === 'Enter' && addNote(app.id)}
-								class="min-w-0 flex-1 text-xs px-2 py-1 bg-muted/50 border border-border rounded text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary/50"
-							/>
-							<div class="relative">
-								<button
-									onclick={() => (showEventMenu = showEventMenu === app.id ? null : app.id)}
-									class="text-xs px-1.5 py-1 border border-border rounded hover:bg-accent transition-colors"
-									title="Add event"
-								>
-									<ChevronDown size={11} />
-								</button>
-								{#if showEventMenu === app.id}
-									<div class="absolute right-0 bottom-full mb-1 w-36 bg-popover border border-border rounded-md shadow-lg py-1 z-20">
-										{#each [['heard_back', 'Heard Back'], ['interview', 'Interview'], ['offer', 'Offer'], ['rejected', 'Rejection']] as [et, label]}
-											<button
-												onclick={() => addEvent(app.id, et)}
-												class="w-full text-left px-3 py-1.5 text-xs hover:bg-accent transition-colors"
-											>{label}</button>
-										{/each}
-									</div>
-								{/if}
-							</div>
-						</div>
-					</div>
-				{/each}
-
-				{#if items.length === 0}
-					<div class="flex items-center justify-center py-8 text-muted-foreground text-xs">
-						Drop here
-					</div>
-				{/if}
-			</div>
-		</div>
+	{#each COLUMNS.filter((c) => c.folded && byColumn()[c.id].length) as col (col.id)}
+		<Card
+			role="region"
+			aria-label="{col.label} column"
+			aria-labelledby={undefined}
+			ondragover={(e: DragEvent) => onDragOver(e, col.id)}
+			ondrop={(e: DragEvent) => onDrop(e, col.id)}
+			class="py-2 md:py-2.5 {dragOverCol === col.id ? 'bg-accent' : ''}"
+		>
+			<Fold label={col.heading ?? col.label} count={byColumn()[col.id].length}>
+				{@render rows(byColumn()[col.id])}
+			</Fold>
+		</Card>
 	{/each}
 </div>

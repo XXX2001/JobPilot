@@ -145,7 +145,7 @@ for Tailscale and the settings needed when using a private proxy.
 ## What it does
 
 - **Form filling** — choose a form model in **Settings, Automation, Form model**: off (default), automatic (your server first, then Claude), local only or Claude only. JobPilot fills the form in its own Chrome. For a form that you started, consent, signatures, sensitive questions, CAPTCHAs and open questions are left to you in the tab. See [applying](docs/applying.md).
-- **Levels** — **Off**, **Find**, **Prepare** or **Send** ([what each starts](docs/user-guide.md#3-choose-how-far-jobpilot-goes)). At Send, a form that JobPilot picked ends sent, not sent with a reason, or possibly sent; nothing of it waits for you.
+- **Levels** — **Off**, **Find**, **Prepare** or **Send** ([what each starts](docs/user-guide.md#3-choose-how-far-jobpilot-goes)). At Send, a form that JobPilot picked ends sent, not sent with a reason, or not confirmed (it may have been sent); nothing of it waits for you.
 - **Prepare queue** — JobPilot fills one form at a time, with a pause between forms and within your daily limit. Forms that wait for you get **Sent** or **Not sent**.
 - **Shortlist** — with the monitor on, new postings are sorted into apply, maybe and skip against your criteria, with a reason and a quote.
 - **Stored answers** — answers you gave once are reused for the same question. A question without one may be answered from your CV, answers and the posting, with a second check ([inferred answers](docs/applying.md#inferred-answers)). Consent and sensitive answers are never stored.
@@ -159,7 +159,7 @@ for Tailscale and the settings needed when using a private proxy.
 - **Scan for Jobs** starts a search now; the boards are asked a few requests an hour. **Preview today's matches** looks only at your own sites that JobPilot has not learnt, and saves nothing.
 - **Apply modes** — **assisted** (fill, you send), **manual** (open the link) and **auto** (off by default; you approve before it sends), driven by an explicit application state machine.
 - **CV editor** (`/cv`) and **Letters view** (`/letters`) with one-click regeneration, plus a **template compile-test** button in Settings → You → Profile.
-- **Application tracker** (`/tracker`) — opens on the list of sent applications, with a "Maybe sent" group, a status board, CSV export and follow-up reminders.
+- **Application tracker** (`/tracker`) — opens on the list of sent applications, with a "Not confirmed" group, a status board, CSV export and follow-up reminders.
 - **Gmail integration** (optional) — connect a mailbox read-only to surface and classify application-related correspondence, with a phone alert for an interview invitation or offer.
 - **LinkedIn and Indeed automation** is a switch of yours, off by default (`./jobpilot start --sites` or Settings, Search, Sites). Both sites prohibit automation. Their public pages are searched signed out. While a site is off, paste the employer's own application link.
 - **Provider-agnostic AI** — generation and the browser agent each select a provider independently in `.env`; switch any role without touching code.

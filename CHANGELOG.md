@@ -11,11 +11,12 @@ The first release with a version number. The entries below tell how it was built
 **What JobPilot does.** It searches job sites and the sites you add by their address, reads and sorts the postings,
 adapts your CV to a job where that is needed and passes its checks, and fills the application form in its own Chrome.
 At the level **Send** it sends the form itself and asks nothing: a form it picked ends sent, not sent with a reason, or
-possibly sent (never tried again). The Tracker lists what was sent. You choose the models; the owner runs it with
+not confirmed (it may have been sent; never tried again). Today and the Tracker list what was sent. You choose the models; the owner runs it with
 Claude Sonnet and a small decision model.
 
 **The daily routine.** From the level Find on, each board is searched again once a day. Where JobPilot picks the jobs,
-it first finishes the jobs already found, and within the active hours applies to those in "Apply first", then "Maybe":
+it first finishes the jobs already found, and within the active hours applies to those in "Apply first", then
+"Worth a look":
 by default at most 10 sent and 30 forms started a day, and a second try for some failed forms. It keeps the computer
 awake meanwhile (GNOME, the screen stays on), and waits when no model answers or the network is not back.
 
@@ -28,6 +29,19 @@ the opening of a form behind an "Apply" button have not run on a live form. What
 [status](docs/status.md).
 
 ---
+
+## A calmer look — 2027-01-02
+
+- **Every screen has a new look:** larger text, cards without borders, one sentence on top that says what matters now,
+  and rows that open for their detail. Dark until you choose light. On a phone the five screens are tabs at the bottom.
+- **Today says what was sent, what was stopped and why, and what comes next.** What works is folded; what is broken shows.
+- **Three words for a form or an application, the same on every screen:** sent, not sent, not confirmed. A form that may
+  have been sent is never listed as not sent, and has **Sent** and **Not sent** to press.
+- **CVs and letters are listed by job title and employer**, no longer by a number.
+- **Errors are sentences**, and a list that could not be read no longer looks like an empty one.
+- **Moved:** the reason, the labels, Skip and the link of a job are in its opened row; "Preview today's matches" is under
+  the three dots on Jobs; long explanations and technical details are folded. Nothing that you could do is gone.
+- **Removed:** jokes, emoji, and figures that said the same thing twice.
 
 ## A day without you — 2027-01-02
 

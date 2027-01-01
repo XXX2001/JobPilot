@@ -13,6 +13,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { apiFetch } from '$lib/api';
+	import { Button } from '$lib/components/ui';
 	import { messages, onWsConnect, send } from '$lib/stores/websocket';
 	import { focusTrap } from '$lib/utils/focusTrap';
 	import { errorText } from '$lib/utils/formModel';
@@ -135,11 +136,11 @@
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
-		class="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+		class="fixed inset-0 z-50 flex items-end justify-center bg-black/60 md:items-center md:p-6"
 		onclick={(e) => { if (e.target === e.currentTarget) decide('cancel'); }}
 	>
 		<div
-			class="bg-card border-border mx-4 w-full max-w-lg overflow-hidden rounded-xl border shadow-2xl"
+			class="flex max-h-[88dvh] w-full flex-col rounded-t-card bg-card shadow-2xl md:max-w-lg md:rounded-card"
 			role="dialog"
 			tabindex="-1"
 			aria-modal="true"
@@ -147,58 +148,44 @@
 			aria-describedby="confirm-apply-desc"
 			use:focusTrap
 		>
-			<div class="border-border border-b p-5">
-				<h2 id="confirm-apply-title" class="font-semibold">Confirm Auto Apply</h2>
-				<p id="confirm-apply-desc" class="text-muted-foreground mt-1 text-xs">Review the filled fields before submitting.</p>
+			<div class="px-6 pb-3 pt-6">
+				<h2 id="confirm-apply-title" class="text-xl font-semibold">Confirm Auto Apply</h2>
+				<p id="confirm-apply-desc" class="mt-1 text-sm text-muted-foreground">Review the filled fields before submitting.</p>
 			</div>
-			{#if review.note}
-				<p class="mx-4 mt-3 rounded border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300" role="status">
-					{review.note}
-				</p>
-			{/if}
-			{#if review.screenshot}
-				<div class="px-5 pt-4">
+			<div class="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-6 pb-3">
+				{#if review.note}
+					<p class="rounded-[18px] bg-amber-500/15 px-4 py-3 text-sm text-amber-700 dark:text-amber-300" role="status">
+						{review.note}
+					</p>
+				{/if}
+				{#if review.screenshot}
 					<img
 						src="data:image/png;base64,{review.screenshot}"
 						alt="Form preview"
-						class="border-border w-full max-h-48 rounded border object-cover"
+						class="max-h-48 w-full rounded-[14px] object-cover"
 					/>
-				</div>
-			{/if}
-			{#if review.fields && Object.keys(review.fields).length > 0}
-				<div class="px-5 pb-2 pt-4">
-					<dl class="space-y-1">
+				{/if}
+				{#if review.fields && Object.keys(review.fields).length > 0}
+					<dl class="space-y-2.5">
 						{#each Object.keys(review.fields) as k}
-							<div class="flex items-center gap-2 text-xs">
-								<dt class="text-muted-foreground w-28 flex-shrink-0">{k}</dt>
-								<dd class="flex-1">
-									<input
-										bind:value={review.fields[k]}
-										class="border-border bg-background focus:ring-ring w-full rounded border px-2 py-1 text-xs focus:outline-none focus:ring-1"
-										aria-label={k}
-									/>
+							<div class="space-y-1">
+								<dt class="text-sm text-muted-foreground [overflow-wrap:anywhere]">{k}</dt>
+								<dd>
+									<input bind:value={review.fields[k]} class="field" aria-label={k} />
 								</dd>
 							</div>
 						{/each}
 					</dl>
-				</div>
-			{/if}
+				{/if}
+			</div>
 			{#if decisionError}
-				<p class="px-4 text-xs text-red-400" role="alert">{decisionError}</p>
+				<p class="px-6 text-sm text-red-600 dark:text-red-400" role="alert">{decisionError}</p>
 			{/if}
-			<div class="flex justify-end gap-2 p-4">
-				<button
-					onclick={() => decide('cancel')}
-					disabled={deciding}
-					class="border-border hover:bg-accent rounded-md border px-4 py-2 text-xs transition-colors disabled:opacity-50"
-					>Cancel</button
-				>
-				<button
-					onclick={() => decide('approve')}
-					disabled={deciding}
-					class="bg-primary text-primary-foreground hover:bg-primary/90 rounded-md px-4 py-2 text-xs transition-colors disabled:opacity-50"
-					>{deciding ? 'Waiting for confirmation…' : 'Confirm Submit'}</button
-				>
+			<div class="flex flex-wrap justify-end gap-2.5 px-6 pb-6 pt-3">
+				<Button onclick={() => decide('cancel')} disabled={deciding}>Cancel</Button>
+				<Button kind="primary" onclick={() => decide('approve')} disabled={deciding}>
+					{deciding ? 'Waiting for confirmation…' : 'Confirm Submit'}
+				</Button>
 			</div>
 		</div>
 	</div>

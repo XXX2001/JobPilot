@@ -32,16 +32,24 @@ describe('waitingForOwner', () => {
 			'1 form needs a step from you /queue',
 			'1 form waits for a CAPTCHA /queue',
 			'1 form waits for you to sign in /queue',
-			'1 form stopped: say if it was sent /queue'
+			'1 form stopped and may have been sent /queue'
 		]);
 	});
 
 	it('counts an application once, and keeps what only the tracker knows', () => {
 		expect(lines([form({})], [pending(1)])).toEqual(['1 form is filled: check it and send it /queue']);
 		const unrecorded = form({ status: 'failed', application_status: 'pending' });
-		expect(lines([unrecorded], [pending(1)])[1]).toBe('1 application: say if you sent it /tracker');
-		expect(lines([form({})], [pending(3)])[1]).toBe('2 applications: say if you sent them /tracker');
-		expect(lines([], [pending(1)])).toEqual(['1 application: say if you sent it /tracker']);
+		expect(lines([unrecorded], [pending(1)])[1]).toBe('1 application is not confirmed as sent /tracker');
+		expect(lines([form({})], [pending(3)])[1]).toBe('2 applications are not confirmed as sent /tracker');
+		expect(lines([], [pending(1)])).toEqual(['1 application is not confirmed as sent /tracker']);
+	});
+
+	it('counts a picked form that may have been sent beside the count of the server, which leaves it out', () => {
+		const picked = form({ status: 'failed', auto_picked: true, application_status: 'needs_verification' });
+		expect(lines([picked, form({ status: 'failed', auto_picked: true, application_status: 'cancelled' })], [pending(2)])).toEqual([
+			'1 form stopped and may have been sent /queue',
+			'2 applications are not confirmed as sent /tracker'
+		]);
 	});
 
 	it('leads an expired login to its section, and keeps the words of a kind it does not know', () => {

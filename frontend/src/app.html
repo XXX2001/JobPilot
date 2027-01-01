@@ -3,6 +3,17 @@
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<script>
+			// Dark until somebody chooses. mode-watcher alone stores "system" on a first visit.
+			try {
+				const key = 'mode-watcher-mode';
+				const chosen = localStorage.getItem(key) === 'light' ? 'light' : 'dark';
+				localStorage.setItem(key, chosen);
+				document.documentElement.classList.toggle('dark', chosen === 'dark');
+			} catch {
+				// No storage: the page stays dark.
+			}
+		</script>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">

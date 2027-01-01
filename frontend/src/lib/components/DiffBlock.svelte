@@ -13,24 +13,21 @@
 	let spans: DiffSpan[] = $derived(wordDiff(originalText, editedText));
 </script>
 
-<div class="border-border overflow-hidden rounded-lg border">
-	<!-- Section header -->
-	<div class="border-border bg-muted/30 border-b px-3 py-1.5">
-		<span class="text-xs font-medium">{section}</span>
-		{#if reason}
-			<span class="text-muted-foreground ml-2 text-xs">— {reason}</span>
-		{/if}
-	</div>
+<div class="min-w-0 rounded-[14px] bg-press px-4 py-3">
+	<p class="text-sm font-semibold">{section}</p>
+	{#if reason}
+		<p class="mt-0.5 text-xs text-muted-foreground">{reason}</p>
+	{/if}
 
 	<!-- Inline word-level diff -->
-	<div class="p-3 font-mono text-xs leading-relaxed">
+	<div class="mt-2 text-sm leading-relaxed [overflow-wrap:anywhere]">
 		{#each spans as span}
 			{#if span.type === 'removed'}
-				<span class="bg-red-500/20 text-red-400 line-through">{span.text}</span>
+				<del class="rounded bg-red-500/20 text-red-400">{span.text}</del>
 			{:else if span.type === 'added'}
-				<span class="bg-green-500/20 text-green-300">{span.text}</span>
+				<ins class="rounded bg-green-500/20 text-green-400 no-underline">{span.text}</ins>
 			{:else}
-				<span class="text-foreground">{span.text}</span>
+				<span>{span.text}</span>
 			{/if}
 			{' '}
 		{/each}

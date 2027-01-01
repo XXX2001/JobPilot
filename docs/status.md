@@ -1,6 +1,6 @@
 # Status
 
-**Audience:** everyone. The state on 2027-01-02, version 1.0.0, after pull request #73. Change this page when one of these lines changes.
+**Audience:** everyone. The state on 2027-01-02, version 1.0.0, after pull request #74. Change this page when one of these lines changes.
 
 ## What works
 
@@ -17,12 +17,12 @@
 | Usual questions answered from stored answers | [the persona](applying.md#the-persona-answers-to-usual-questions) |
 | The computer kept awake during the active hours (GNOME); no form while no model answers | [one tick](architecture/prepare-queue-and-autopilot.md#one-tick) |
 | Prepare queue; one level Off, Find, Prepare, Send; jobs in "Maybe" after "Apply first" | [autopilot](architecture/prepare-queue-and-autopilot.md#what-autopilot-adds) |
-| A form that JobPilot picked ends sent, not sent with a reason, or possibly sent; second tries | [nothing waits](architecture/prepare-queue-and-autopilot.md#nothing-waits-for-the-owner) |
+| A form that JobPilot picked ends sent, not sent with a reason, or not confirmed; second tries | [nothing waits](architecture/prepare-queue-and-autopilot.md#nothing-waits-for-the-owner) |
 | Answers that no stored answer gives, from the CV, stored answers and posting | [inferred answers](applying.md#inferred-answers) |
 | Notices about cookies refused, "apply manually" chosen, a form behind an "Apply" button opened | [form driver](architecture/form-driver.md#apply-on-a-page-without-fields) |
 | One stop for the LinkedIn account, for forms and reader | [pace rules](architecture/prepare-queue-and-autopilot.md#pace-rules) |
 | One automated try at a reCAPTCHA v2 before a send | [captcha](architecture/captcha.md) |
-| Five screens: Today, Jobs, Applications, Documents, Settings; the Tracker opens on the list of sent applications | [frontend](architecture/frontend.md) |
+| Five screens: Today, Jobs, Applications, Documents, Settings, dark until you choose light; the Tracker opens on the list of sent applications | [frontend](architecture/frontend.md) |
 
 ## Off until it is switched on
 
@@ -69,13 +69,13 @@ Live means on a real site or service, not on an invented page. Each line says wh
 - The title rejection was measured on 160 real titles: no good job lost, 34 of 80 wrong ones rejected. The change of #47 ran once on a copy of the database with the real models.
 - The site maps were checked on results pages saved from two sites (#49). Its reading of live pages was tried on 2027-01-01 (above). A full day of the search plan with it has not been observed.
 - The automated CAPTCHA try inside a form (#50) was not tried on an employer's form.
-- The five screens were checked on a copy of the data, not with screen readers, the review window of a live form or the CV comparison view (#51).
+- The screens with the new look (#74) were checked with tests and a browser run on invented data, wide and phone, in dark and light. They were not observed with the real data over a live day, nor with a screen reader.
 - The form check was measured with Claude Sonnet on invented pages ([2026-12-31](decisions-2026-12-31.md#before-and-after-on-the-25-invented-forms)).
 
 ## Known limits
 
 - The daily limit of the queue and of "Apply" count different rows ([autopilot limits](architecture/prepare-queue-and-autopilot.md#known-limits)).
-- A page that only checks a CAPTCHA answer with its server looks like a send; that form counts as possibly sent.
+- A page that only checks a CAPTCHA answer with its server looks like a send; that form counts as not confirmed.
 - A reCAPTCHA inside an embedded form is not found. Cloudflare checks and hCaptcha are not solved: such a form is not sent, or waits for the owner who started it.
 - A title (Mr/Ms) is answered only from a stored answer and is never inferred.
 - A LinkedIn form with extra questions had not been sent on 2026-12-30. Whether one has been sent since is not established.

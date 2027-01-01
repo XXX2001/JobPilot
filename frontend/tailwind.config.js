@@ -76,8 +76,8 @@ const config = {
 				DEFAULT: "0.5rem"
 			},
 			fontFamily: { sans: font, mono: font },
+			// text-xs is in app.css, with the other measures of the shared parts.
 			fontSize: {
-				xs: ["0.8125rem", "1.2rem"],
 				sm: ["0.9375rem", "1.4rem"],
 			},
 			// Flat cards; what floats above the page keeps its shadow.

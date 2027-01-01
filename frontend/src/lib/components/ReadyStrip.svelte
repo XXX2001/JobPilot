@@ -3,6 +3,7 @@
 	import { apiFetch } from '$lib/api';
 	import type { BrowserStatus, SetupStatus } from '$lib/types/api';
 	import type { FormModelStatus, PrepareQueue } from '$lib/types/assist';
+	import { Button, Fold } from '$lib/components/ui';
 
 	// "Am I ready to apply?" at a glance: each item is done, or names the one thing to do.
 	type Item = { label: string; ok: boolean; hint: string; href?: string };
@@ -13,6 +14,8 @@
 	let formModel = $state<FormModelStatus | null>(null);
 	/** The profile e-mail, set only when JobPilot reads the mailbox of another account. */
 	let otherMailbox = $state('');
+
+	const broken = $derived(items.filter((item) => !item.ok));
 
 	async function load() {
 		// On its own: asking your model server can take seconds.
@@ -99,63 +102,49 @@
 </script>
 
 {#if busy && !items.length}
-	<p role="status" class="text-muted-foreground mb-6 text-xs">Checking…</p>
+	<p role="status" class="flex min-h-11 items-center text-xs text-muted-foreground">Checking connections…</p>
 {:else if items.length || error}
-	<div class="mb-6 flex flex-wrap gap-2" aria-label="Setup status">
-		{#each items as item}
-			{#if item.ok}
-				<span
-					class="rounded-full border border-green-500/30 bg-green-500/10 px-3 py-1 text-xs text-green-400"
-				>
-					✓ {item.label}
-				</span>
-			{:else if !item.href}
-				<span
-					class="rounded-full border border-yellow-500/40 bg-yellow-500/10 px-3 py-1 text-xs text-yellow-400"
-				>
-					{item.hint}
-				</span>
-			{:else}
-				<a
-					href={item.href}
-					class="rounded-full border border-yellow-500/40 bg-yellow-500/10 px-3 py-1 text-xs text-yellow-400 hover:bg-yellow-500/20"
-				>
-					{item.hint} →
-				</a>
-			{/if}
-		{/each}
-		{#if !signedIn}
-			<button
-				onclick={() => refresh(true)}
-				disabled={busy}
-				class="border-border hover:bg-accent rounded-full border px-3 py-1 text-xs disabled:opacity-50"
-			>
-				Open sign-in pages
-			</button>
-			<button
-				onclick={() => refresh()}
-				disabled={busy}
-				class="border-border hover:bg-accent rounded-full border px-3 py-1 text-xs disabled:opacity-50"
-			>
-				Refresh
-			</button>
+	<div class="flex min-w-0 flex-col items-start gap-1 {broken.length || otherMailbox || formModel?.warning || error || !signedIn ? 'basis-full' : ''}" role="group" aria-label="Setup status">
+		{#if broken.length || !signedIn}
+			<div class="flex flex-wrap items-center gap-2.5">
+				{#each broken as item (item.label)}
+					{#if !item.href}
+						<span class="rounded-pill bg-amber-500/15 px-4 py-2.5 text-sm text-amber-400">{item.hint}</span>
+					{:else}
+						<a href={item.href} class="inline-flex min-h-11 items-center rounded-pill bg-amber-500/15 px-4 text-sm font-semibold text-amber-400">{item.hint}</a>
+					{/if}
+				{/each}
+				{#if !signedIn}
+					<Button {busy} onclick={() => refresh(true)}>Open sign-in pages</Button>
+					<Button kind="quiet" disabled={busy} onclick={() => refresh()}>Refresh</Button>
+				{/if}
+			</div>
 		{/if}
 		{#if otherMailbox}
-			<p role="alert" class="w-full text-xs text-yellow-400">
+			<p role="alert" class="max-w-[72ch] text-sm text-amber-400">
 				Forms give {otherMailbox}, but JobPilot reads the mailbox of another account: codes and
 				answers will not be seen.
 			</p>
 		{/if}
-		{#if formModel?.filling}
-			<p class="text-muted-foreground w-full text-xs">Forms are filled by: {formModel.filling}</p>
-		{/if}
 		{#if formModel?.warning}
-			<p role="alert" class="w-full text-xs text-yellow-400">
-				{formModel.warning} <a href="/settings?tab=form-model" class="underline">Form model settings</a>
+			<p role="alert" class="max-w-[72ch] text-sm text-amber-400">
+				{formModel.warning} <a href="/settings?tab=form-model" class="inline-flex min-h-11 items-center underline">Form model settings</a>
 			</p>
 		{/if}
 		{#if error}
-			<p role="alert" class="w-full text-xs text-red-400">{error}</p>
+			<p role="alert" class="text-sm text-red-400">{error}</p>
+		{/if}
+		{#if items.length > broken.length}
+			<Fold label={broken.length ? 'Working connections' : 'Connections work'} count={items.length - broken.length}>
+				<ul class="text-muted-foreground">
+					{#each items.filter((item) => item.ok) as item (item.label)}
+						<li>{item.label}</li>
+					{/each}
+				</ul>
+				{#if formModel?.filling}
+					<p class="text-muted-foreground">Forms are filled by: {formModel.filling}</p>
+				{/if}
+			</Fold>
 		{/if}
 	</div>
 {/if}

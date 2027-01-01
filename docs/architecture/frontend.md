@@ -17,6 +17,7 @@ Paths are under `frontend/src/`. Every route is listed in [frontend-routes.md](.
 | `frontend/src/routes/+layout.svelte` | Navigation (five screens, and the tabs of a grouped screen), toasts, global dialogs, status bar, hotkey wiring | Global UI lives here, once |
 | `frontend/src/routes/` | One folder per screen | A screen loads its own data |
 | `frontend/src/lib/components/` | Shared components; `settings/` has one component per settings section | Commands go through `apiFetch` |
+| `frontend/src/lib/components/ui/` | The parts every screen is built from ([Look](#look)) | No call to the backend; imported from `frontend/src/lib/components/ui/index.ts` |
 | `frontend/src/lib/stores/` | `websocket.ts`, `toast.ts`, `dailyLimit.ts`; patterns in `frontend/src/lib/stores/README.md` | Components read stores, they do not open sockets |
 | `frontend/src/lib/api.ts`, `frontend/src/lib/api/gmail.ts` | HTTP client and Gmail calls | One place for the session |
 | `frontend/src/lib/types/` | Hand-written types for REST (`api.ts`, `today.ts`, `assist.ts`) and WebSocket (`ws.ts`) | Kept in step with the backend by hand |
@@ -28,16 +29,16 @@ The navigation has five screens. `frontend/src/lib/utils/screens.ts#SCREENS` say
 
 | Route | Screen | What it is for |
 |---|---|---|
-| `/` | `frontend/src/routes/+page.svelte` | Today: the loop (`frontend/src/lib/components/TodayLoop.svelte`: new jobs, sent, waiting for you, automation), readiness strip, source health, new matches, week figures. While set-up is incomplete, sends the user to onboarding once per session |
+| `/` | `frontend/src/routes/+page.svelte` | Today: one sentence (sent out of the limit, stopped), what comes next, then the jobs behind it: sent, stopped with the reason, next in line, not confirmed, new (`frontend/src/lib/components/TodayLoop.svelte`). Connections and sources show only what is broken; the rest is folded. While set-up is incomplete, sends the user to onboarding once per session |
 | `/onboarding` | `frontend/src/routes/onboarding/+page.svelte` | First run in four steps: you, CV, keywords, a source and a first batch |
-| `/queue` | `frontend/src/routes/queue/+page.svelte` | Jobs: shortlist, prepare queue, autopilot bar, batch progress, review of documents, apply |
+| `/queue` | `frontend/src/routes/queue/+page.svelte` | Jobs: what is filled now or next, autopilot bar, forms in line, filled forms, shortlist, forms not sent with the reason, forms not confirmed (folded), batch progress, review of documents, apply |
 | `/jobs/[id]` | `frontend/src/routes/jobs/[id]/+page.svelte` | One match: description, score explanation, CV differences, linked mails, apply |
-| `/tracker` | `frontend/src/routes/tracker/+page.svelte` | What was sent and what may have been; the applications as a Kanban board, follow-ups, notes |
+| `/tracker` | `frontend/src/routes/tracker/+page.svelte` | What was sent and what is not confirmed; all applications by state, one card each, with drag and drop, follow-ups, notes |
 | `/inbox` | `frontend/src/routes/inbox/+page.svelte` | Mails not linked to an application |
-| `/cv` | `frontend/src/routes/cv/+page.svelte` | Upload of the base CV and history of tailored CVs |
-| `/letters` | `frontend/src/routes/letters/+page.svelte` | Letter history, preview, regeneration |
+| `/cv` | `frontend/src/routes/cv/+page.svelte` | Upload of the base CV and the tailored CVs, each by job title and employer (`frontend/src/lib/utils/documentJobs.ts#loadJobNames`) |
+| `/letters` | `frontend/src/routes/letters/+page.svelte` | The letters by job title and employer, preview, regeneration |
 | `/settings` | `frontend/src/routes/settings/+page.svelte` | Four groups: You (profile, criteria, answers), Search (preferences, sites, sources, monitor), Automation (level, form model, phone page), System (integrations, status). `?tab=` names a section: it opens the group and scrolls to the section (`frontend/src/lib/utils/screens.ts#settingsPlace`) |
-| `/analytics` | `frontend/src/routes/analytics/+page.svelte` | Statistics: counts, trends and a set-up wizard |
+| `/analytics` | `frontend/src/routes/analytics/+page.svelte` | Statistics: counts, applications per day and a set-up wizard |
 | error | `frontend/src/routes/+error.svelte` | Error page |
 
 All settings sections stay mounted and only the active group is visible, so unsaved edits survive a change of group.
@@ -48,7 +49,7 @@ All settings sections stay mounted and only the active group is visible, so unsa
 |---|---|
 | `PrepareList.svelte`, `OpenQuestions.svelte`, `SentButtons.svelte`, `LinkPrompt.svelte` | Forms being filled, their questions, "sent or not sent", a missing employer link |
 | `ShortlistRow.svelte`, `CVReviewPanel.svelte`, `ApplyReviewModal.svelte`, `DiffBlock.svelte` | Pick jobs, check documents, approve a filled form |
-| `SentList.svelte`, `KanbanBoard.svelte`, `LinkApplicationModal.svelte` | Tracker and mail linking |
+| `SentList.svelte`, `KanbanBoard.svelte` (the cards by state), `LinkApplicationModal.svelte` | Tracker and mail linking |
 | `LoginRequiredModal.svelte`, `StatusBar.svelte`, `HotkeyHelp.svelte` | Global, mounted by the layout |
 | `TodayLoop.svelte`, `ReadyStrip.svelte`, `NewMatchesFeed.svelte`, `WeekStats.svelte`, `SourceHealthPills.svelte` | The parts of Today |
 | `AutopilotBar.svelte`, `BatchPipelineTracker.svelte`, `StepTrace.svelte` | State of automation and of a search on Jobs; the steps of one form |
@@ -56,7 +57,28 @@ All settings sections stay mounted and only the active group is visible, so unsa
 
 ### Look
 
-The colours are CSS variables in `frontend/src/app.css`, one set for dark and one for light. `frontend/tailwind.config.js#tone` maps the Tailwind colour names to them: green is good, amber and yellow warn, red is bad, blue informs. Use those names, not hex values, so a screen follows both modes. There is one font, from the system, and no decorative animation. The look asks nothing of the network.
+The screens look like Brain, the owner's assistant app: a dark ground, large cards without a border, one green for actions, one sentence on top that says what matters now, and rows that open for their detail.
+
+The parts are in `frontend/src/lib/components/ui/`, and a screen is built from them:
+
+| Part | Use |
+|---|---|
+| `PageHead`, `Lead` | The title with its buttons; the sentence on top and the line below it |
+| `Card`, `Rows`, `Row`, `Fold` | A group; its rows, each with an optional detail, buttons and a checkbox; a closed part |
+| `Button`, `Menu`, `Chip`, `Tabs` | `primary` is the one main action of a page; a chip says a state; the edge of a tab bar fades while more tabs follow |
+| `Field`, `Dialog`, `Notice`, `Empty`, `Loading`, `Tile`, `Progress` | Form fields, dialogs, messages, empty and loading states, figures |
+
+- **Sizes and colours** are in `frontend/src/app.css`: CSS variables for dark and light, and the classes `page`, `field`, `check`, `menuitem`, `bg-press`, `rounded-card` and `rounded-pill`. What is pressed is at least 44 px high. Nothing to read is under 14 px, except chips and the tab bar of a phone.
+- **Colour names:** `frontend/tailwind.config.js#tone` maps the Tailwind names to the variables. Green is good, amber and yellow warn, red is bad, blue informs. Use those names, not hex values, so a screen follows both modes.
+- **Dark until somebody chooses.** No control stores the mode "system", so that stored value counts as no choice (`frontend/src/app.html#mode-watcher-mode`).
+- There is one font, from the system. The look asks nothing of the network.
+
+### Words
+
+- **Three states of a form or an application.** "Sent" reached the employer. "Not sent" did not. "Not confirmed" is every application for which only the owner can say it (`frontend/src/lib/utils/trackerColumns.ts#needsUserAction`). The same rule sorts the forms on Jobs (`frontend/src/lib/utils/prepare.ts#formLists`), whoever started them.
+- **A job is named by its title and employer**, never by a number. An address, a proof, a letter or a list of steps is folded.
+- **Dates and times** come from `frontend/src/lib/utils/dates.ts`: "30 Dec", "31 Dec 2026, 18:36", a clock of 24 hours.
+- **An error is a sentence** (`frontend/src/lib/utils/formModel.ts#errorText`). "Could not be read" is not shown as "none yet".
 
 ## How it works
 
@@ -140,13 +162,14 @@ The settings the screens edit belong to the backend: see [config-vars.md](../ref
 
 ## Known limits
 
-- "Sent today" on the Today page counts the applications that reached an employer (`frontend/src/lib/utils/todayLoop.ts#sentToday`), among the 200 newest. "Today's quota" and the count in the sidebar come from `/api/applications/limit-status`, which counts a form that is being filled and not one that the owner sent from its tab. The two can differ.
+- "Sent today" on Today counts the applications that reached an employer (`frontend/src/lib/utils/todayLoop.ts#sentToday`), among the 200 newest. The "places used" on Today and in the sidebar come from `/api/applications/limit-status`, which counts a form that is being filled and not one that the owner sent from its tab. The two can differ; Today then shows both.
 - The `messages` store is typed `any[]`, so the compiler does not catch such drift.
-- In the tracker, "Add note", the menu entry "Heard Back" and a drag to the "Heard Back" column always fail with HTTP 422: the API accepts neither the event types `note` and `heard_back` nor the status `heard_back` (`frontend/src/lib/components/KanbanBoard.svelte#heard_back`, `backend/api/applications.py#CreateEventRequest`). Nothing is changed by the failure.
+- In the tracker, "Add note", the menu entry "Heard Back" and a drag to the "Heard Back" card always fail with HTTP 422: the API accepts neither the event types `note` and `heard_back` nor the status `heard_back` (`frontend/src/lib/components/KanbanBoard.svelte#heard_back`, `backend/api/applications.py#CreateEventRequest`). Nothing is changed by the failure.
 - No screen handles `captcha_resolved`; the CAPTCHA toast leaves by itself. A CAPTCHA (human verification check) also shows in the prepare list through the request's `waiting_for` field.
 - The mail toast links to the tracker when `linked_application_id` is not null. Only the reader of the JobPilot Chrome sets that field (`backend/gmail/mailbox_tracking.py#store`); for the Gmail connection the toast points to the inbox.
 - The PDF frame of the Letters page and the CV link of a job page are relative addresses, so they ignore `VITE_API_BASE_URL`.
 - No screen calls CV regeneration (`/api/documents/{match_id}/regenerate`).
+- A job description is shown as the source gave it, with marks such as `**`.
 - Behaviour of the development set-up with two origins was not run for this page.
 
 ## Related

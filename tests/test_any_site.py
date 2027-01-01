@@ -315,6 +315,10 @@ async def test_the_way_of_a_partner_is_never_taken(page):  # noqa: F811
     ("We call you about your file and add you to our job alerts.", ("Decline", "OK")),
     ("Contrat de six mois, 39 heures.<footer>Ce site utilise des cookies.</footer>", ("Je refuse", "J'accepte")),
     ("You start at 5 a.m. Do you agree?<footer>This site uses cookies.</footer>", ("Disagree", "Agree")),
+    ("Nous utilisons des cookies pour garder votre candidature.", ("Refuser", "Accepter")),
+    ("Nous utilisons des cookies. Un recrutement de nuit vous convient ?", ("Refuser", "Accepter")),
+    ("We use cookies and keep your CV for future recruitment.", ("Decline", "Accept")),
+    ("Nous utilisons des cookies.<br>Travail de nuit<br>", ("Refuser", "Accepter", "En savoir plus sur le travail de nuit")),
     ("Can you drive?<footer>Ce site utilise des cookies.</footer>", ("Je refuse", "OK")),
 ])
 async def test_a_question_over_the_page_is_not_refused(page, said, names):  # noqa: F811
@@ -373,6 +377,15 @@ async def test_the_names_of_buttons_do_not_hide_what_a_notice_is_about(page, sai
     await page.set_content(over(FORM, *((name, GONE) for name in names), said=said))
     result = await run(page, [("CLICK", names[0], "none")], facts=FACTS)
     assert await page.evaluate("pressed") == [names[0]] and result.report.ready
+
+
+async def test_the_notice_of_a_job_site_may_speak_of_recruitment(page):  # noqa: F811
+    """Live 2027-01-01: the words of its other buttons stand on two lines each."""
+    await page.set_content(over(FORM, ("Continuer sans accepter", GONE), ("Tout accepter", GONE), said=(
+        "D'autres cookies sont déposés pour mesurer nos campagnes de communication concernant le recrutement."
+        "<button type=button>Personnaliser<br>les paramètres de confidentialité</button>")))
+    result = await run(page, [("CLICK", "Continuer sans accepter", "none")], facts=FACTS)
+    assert await page.evaluate("pressed") == ["Continuer sans accepter"] and result.report.ready
 
 
 @pytest.mark.parametrize("onward", ["Save and continue", "Étape suivante", "Speichern und weiter", "Valider"])

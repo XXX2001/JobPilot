@@ -231,6 +231,7 @@ from .send_guard import (
     watch_step,
 )
 from .snapshot import ADVANCE_PATTERN, SUBMIT_PATTERN, fresh, match_option, observe
+from .stranger import MARK, PRESSABLE, Here, here
 from .trace import StepTrace
 from .unattended import (
     account_asks_more,
@@ -287,6 +288,20 @@ _CARRIES = r"""const f=e.form;
     if (!f || e.type==='button' || (e.getAttribute('formmethod') || f.method).toLowerCase()!=='get') return false;
     return [...f.elements].some(a=>a.name && a!==e && !a.disabled && !['hidden','submit','button'].includes(a.type) &&
         (['checkbox','radio'].includes(a.type) ? a.checked : String(a.value||'').trim()));"""
+# A press on this button sends its form with a POST.
+_POSTS = """return !!e.form && e.type==='submit' &&
+    (e.getAttribute('formmethod') || e.form.method).toLowerCase()==='post';"""
+# The visible controls of the page that do not stand in a list or below a heading such as "Similar
+# jobs": place, name, and whether it is below the screen.
+_ENTRIES = r"""all => {
+    const other=/similar|similaire|\bautres? (?:offre|poste|emploi|job)|\bother (?:job|position|opening|role)|related|recomm[ae]nd|ähnlich|weitere (?:stellen|jobs)/i;
+    const heading=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading]')].find(
+        h=>h.checkVisibility() && other.test(h.textContent));
+    return all.flatMap((e,i)=>!e.checkVisibility() || e.closest('li,article,aside,nav,footer,[role=listitem],[role=complementary]') ||
+        heading && heading.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING ? [] :
+        [[i, (e.innerText || e.value || e.getAttribute('aria-label') || '').trim(), e.getBoundingClientRect().bottom > innerHeight]]);
+}"""
+_EXPLAINS = re.compile(r"\W*(?:how|comment|wie|why|pourquoi|warum)\b", re.I)
 MAX_ENTRIES = 2  # a page that changes its address at each press is not pressed for ever
 CLOSES_NOTICE = re.compile(r"close|dismiss|fermer|schlie(?:\u00df|ss)en|[\u00d7\u2715x]", re.I)
 _MAY_HAVE_SENT = "The page may have sent the application while JobPilot filled it in"
@@ -358,6 +373,9 @@ class Setup:
     may_solve: Callable[[HarnessResult, str], Awaitable[bool]] | None = None
     notify: Callable[[str, str], Awaitable[None]] | None = None
     arrived: Callable[[str], None] | None = None
+    #: Where a button of the job page (page, mark, language) leads a visitor who is signed in
+    #: nowhere, or ""; None when no search found the job.
+    stranger: Callable[[Here, str, str], Awaitable[str]] | None = None
     #: Makes the phone link of a wait (page, kind); None when the owner has it switched off.
     open_phone: Callable[[Page, str], Awaitable[Handover | None]] | None = None
     pause: Callable[[bool], float] | None = None
@@ -438,6 +456,9 @@ class _Run:
     followed: set[str] = field(default_factory=set[str])
     #: "Apply" buttons of a page without a form that were pressed once, with sending cut off.
     entries: set[tuple[str, str]] = field(default_factory=set[tuple[str, str]])
+    shown_entries: set[str] = field(default_factory=set[str])  # addresses, see `show_entry`
+    strangers: set[tuple[str, str]] = field(default_factory=set[tuple[str, str]])  # pressed in another browser
+    led: str = ""  # the page that such a press led to
     guard: EntryGuard | None = None  # refuses what such a press would send
     choice_beside: bool = False  # the cookie notice just read offers more than to accept it
     refusals: list[Identity] = field(default_factory=list[Identity])  # pressed on notices over the page
@@ -2992,16 +3013,39 @@ class _Run:
         self.followed.add(address)
         await self.require_fresh(snap, action)
         self.check_limits()
+        return await self.open_address(address, action["label"], "opened by the address of the link")
+
+    async def open_address(self, address: str, label: str, how: str) -> bool:
+        """Load the page of the form in this tab, with a plain read."""
         self.arrival_host = site_host(self.page.url)
         try:
             await self.page.goto(address, wait_until="domcontentloaded")
         except PlaywrightError:
             return False  # The owner's press, as before.
         await self.stop_if_sent()
-        self.took_step("click", action["label"], changed=True)
-        await self.note("entry", action["label"], "opened by the address of the link",
-                        changed=True)
+        self.took_step("click", label, changed=True)
+        await self.note("entry", label, how, changed=True)
         return True
+
+    async def as_stranger(self, label: str, start: str, mark: str | None) -> bool:
+        """Open the form at the address where the button leads a visitor who is signed in nowhere.
+
+        Live 2027-01-01: the job pages of two systems answer "Postuler" only to a POST. Here it
+        stays refused, because the site may know the applicant. Another browser, which holds
+        nothing of his, presses the button once (see `stranger`).
+        """
+        ask = self.setup.stranger
+        if ask is None or mark is None or (start, label) in self.strangers or (
+                len(self.strangers) >= MAX_ENTRIES):
+            return False
+        self.strangers.add((start, label))
+        address = await ask(await here(self.page), mark, await self.page.evaluate("navigator.language"))
+        if not address:
+            await self.note("entry", label, "another browser, signed out, found no form behind it")
+            return False
+        opened = await self.open_address(address, label, "opened where it leads any visitor")
+        self.led = self.page.url if opened else ""
+        return opened
 
     async def press_entry(self, snap: Snapshot, action: Control, *, beside_files: bool = False):
         """Press the "Apply" button of a job page while nothing can leave (see `EntryGuard`).
@@ -3025,7 +3069,13 @@ class _Run:
             and site_policy.site_of(start) in {"known_system", "other"}
         ):
             return False
-        flow = self.setup.account_flow
+        flow, identity = self.setup.account_flow, identity_of(snap, action)
+        # After a sign-in of this run the address may be the applicant's own.
+        mark: str | None = None if beside_files or flow.key or action["frame"] else (
+            await on_node(identity, f"return JSON.stringify({MARK})"))
+        if (action.get("link_to") or await on_node(identity, _POSTS)) and (
+                await self.as_stranger(action["label"], start, mark)):
+            return True
         site = flow.registry.site_key(start)
         if flow.key == site or await flow.registry.find_account(site) is not None:
             return False
@@ -3034,7 +3084,7 @@ class _Run:
         guard = self.guard = self.guard or await EntryGuard.start(self.page)
         if guard is None or await guard.worker():
             return False
-        if await on_node(identity_of(snap, action), _CARRIES):
+        if await on_node(identity, _CARRIES):
             return False
         before = self.fields_of(snap)
         self.arrival_host, opened = site_host(start), False
@@ -3056,6 +3106,8 @@ class _Run:
             if not opened and guard.cut:
                 # The page may thank for what never left, or try again: the job page comes back.
                 await self.load_again(start)
+                if guard.held() and await self.as_stranger(action["label"], start, mark):
+                    return True
                 append_once(self.result.needs_you, f'"{action["label"]}": JobPilot pressed it '
                              "with sending cut off and no form came" + (
                                  "" if guard.doubt() else ". Nothing was sent by that"))
@@ -3089,6 +3141,32 @@ class _Run:
         return bool(
             len(ways) == 1 and snap["private_boxes"] and self.fields_of(snap) == len(snap["uploads"])
             and await self.press_entry(snap, ways[0], beside_files=True))
+
+    async def show_entry(self) -> bool:
+        """Bring an "Apply" button into view that stands outside the screen, once.
+
+        The form model sees the screen only, and says that it is done above the button.
+        """
+        if (self.account is not None or self.form_started() or self.result.maybe_sent
+                or self.page.url in self.shown_entries):
+            return False
+        names: list[tuple[int, str, bool]] = await self.page.locator(PRESSABLE).evaluate_all(_ENTRIES)
+        ways = [(place, name, below) for place, name, below in names
+                if APPLY.search(name) and not STORED_PROFILE.search(name) and not _EXPLAINS.match(name)]
+        # One above and one below the text belong to this job, more are a list of jobs.
+        if not 0 < len(ways) <= 2 or len({name for _, name, _ in ways}) > 1 or not all(
+                below for _, _, below in ways):
+            return False
+        place, name, _ = ways[0]
+        self.shown_entries.add(self.page.url)
+        try:
+            await self.page.locator(PRESSABLE).nth(place).evaluate(
+                "e => e.scrollIntoView({block:'center',behavior:'instant'})")
+        except PlaywrightError:
+            return False  # The page drew this part again.
+        self.took_step("scroll", "Scroll down", changed=True)
+        await self.note("scroll", name, "brought into view", changed=True)
+        return True
 
     async def load_again(self, url: str):
         """Drop what the page holds back, and show it as it was."""
@@ -3677,6 +3755,8 @@ class _Run:
             await self.handoff(kind, await why_no_account(self.page) if kind == "login_wall" else "")
             return None
         if kind == "application_received" and not fields and not self.sending(snap):
+            if self.page.url == self.led:  # It thanks the visitor of the other browser.
+                raise HarnessBlocked(self.no_form() or "The button led to a page without a form")
             self.result.stop = "already_received"
             return self.result
         on_form = self.form_context(snap, kind)
@@ -3691,6 +3771,8 @@ class _Run:
                 await self.handoff("login_wall", "Complete sign-in in the open tab")
                 return None
             if not on_form:
+                if await self.show_entry():
+                    return None
                 raise HarnessBlocked(self.no_form() or "DONE outside an application form")
             if await self.scroll_for_more(snap):
                 return None

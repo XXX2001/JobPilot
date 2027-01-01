@@ -278,6 +278,10 @@ _LEGAL = re.compile(
 )
 _COOKIE = re.compile(r"\b(?:cookies?|biscuits?|traceurs?)\b")
 _APPLICANT = re.compile(r"candidat|applicant|application|recruit|recrut|bewerb|embauche")
+# What the advertisements of a job site are about, which is not the applicant.
+_ITS_CAMPAIGNS = re.compile(
+    r"\bcampa(?:gnes?|igns?)(?: (?:de|communication|concernant|sur|pour|les?|nos|about|for|on|our|of|the)){1,6} "
+    r"(?:recrutements?|recruitment|recruiting)\b")
 # A notice that mentions cookies and also asks for one of these is no cookie banner. A banner may
 # link to a privacy policy or say that it shares how the site is used, so neither counts.
 _MORE_THAN_COOKIES = re.compile(
@@ -564,10 +568,14 @@ def _layer_text(action: Control) -> str:
         return ""
     # A link called "Cookies" by itself makes no notice of a form: lines of names alone are left out.
     alone = rf"(?:\W*(?:{'|'.join(map(re.escape, names)) or '(?!)'}))"
-    text = "\n".join(re.sub(rf"{alone}{{2,}}\W*$", "", line) for line in map(_normal, layer["text"].splitlines())
+    said = "\n".join(map(_normal, layer["text"].splitlines()))
+    for name in names:  # One name can stand on two lines: "Tout accepter", ": consentir au...".
+        said = re.sub(r"\s*".join(map(re.escape, name.split())),
+                      lambda found: "\n" if "\n" in found[0] else found[0], said)
+    text = "\n".join(re.sub(rf"{alone}{{2,}}\W*$", "", line) for line in said.splitlines()
                      if not re.fullmatch(rf"{alone}*\W*", line))
     sentences = [part for part in re.split(r"[.!?\n]", text) if re.search(r"\w", part)]
-    if _APPLICANT.search(text) or _MORE_THAN_COOKIES.search(text) or not any(
+    if _APPLICANT.search(_ITS_CAMPAIGNS.sub("", text)) or _MORE_THAN_COOKIES.search(text) or not any(
             map(_SITE_USES.search, sentences)) or not all(
             _SITE_USES.search(part) or _OF_A_NOTICE.search(part) for part in sentences):
         return ""

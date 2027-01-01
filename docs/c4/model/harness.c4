@@ -82,6 +82,11 @@ model {
       technology "harness/entry_guard.py"
       link ../../../backend/applier/harness/entry_guard.py
     }
+    stranger = component "Press by a stranger" {
+      description "Presses an Apply button that sends a POST in a browser that holds nothing of the applicant. Only the address that it led to comes back."
+      technology "harness/stranger.py"
+      link ../../../backend/applier/harness/stranger.py
+    }
     account = component "Accounts and codes" {
       description "Signs in or signs up on an employer site and reads the emailed code in the Gmail tab. For a job that JobPilot picked, it opens a new account only with autopilot on and the permission to accept terms."
       technology "harness/account_flow.py, mailbox.py"

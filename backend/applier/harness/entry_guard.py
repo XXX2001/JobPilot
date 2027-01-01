@@ -74,6 +74,10 @@ class EntryGuard:
         self.shut = False
         return self.doubt()
 
+    def held(self) -> int:
+        """How many requests it refused that were more than statistics."""
+        return sum(count for address, count in self.cut.items() if not _counts(address))
+
     def doubt(self) -> bool:
         return self.unknown or not all(
             _counts(request.url) for request in self.heard - self.judged) or any(

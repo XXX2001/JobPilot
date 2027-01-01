@@ -18,10 +18,20 @@ from .form_model import (
 from .page_types import (
     Control,
     Identity,
+    Snapshot,
+    controls,
 )
 from .send_guard import (
     StepPlace,
 )
+
+
+#: How the reason of a form begins that JobPilot ended without the owner, and that it did not
+#: send. The queue reads it: such a job may be tried once more.
+NOT_SENT = "Not sent: "
+#: The same where a send cannot be excluded. Such a job is never tried again.
+MAYBE_SENT = ("This form may have been sent, so JobPilot does not try it again. "
+              "An answer of the employer by e-mail settles it.")
 
 
 class HarnessBlocked(RuntimeError):
@@ -49,6 +59,34 @@ class SiteObjected(HarnessBlocked):
 
 class HarnessStuck(HarnessBlocked):
     """The harness exhausted a progress, action, request, or time limit."""
+
+
+async def used_since(snap: Snapshot) -> bool:
+    """Whether anybody used the form since *snap*, at a time when JobPilot pressed nothing.
+
+    True also when that cannot be told: a page of its fields that is another one now may be
+    what came after a send.
+    """
+    def has_fields(index: int) -> bool:
+        return any(a["kind"] in {"fill", "select"} and a["frame"] == index
+                   for a in controls(snap))
+
+    try:
+        for index, (frame, state) in enumerate(zip(snap["_frame_refs"], snap["frames"])):
+            if state is None or frame.is_detached() and not has_fields(index):
+                continue
+            origin, used = await frame.evaluate("""() => {
+                const c = window.__jobpilotHarness;
+                return [performance.timeOrigin, c ? c.presses + c.submitted : 0];
+            }""")
+            if origin != state["page_key"][0]:
+                if frame.parent_frame is None or has_fields(index):
+                    return True
+            elif used > state["presses"] + state["submitted"]:
+                return True
+    except PlaywrightError:
+        return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -241,6 +279,7 @@ class HarnessResult:
     chosen: list[str] = field(default_factory=list[str])
     login_host: str = ""
     login_note: str = ""
+    no_form: str = ""  # that the run ended before a form, and where it stood
     open_questions: list[OpenQuestion] = field(default_factory=list[OpenQuestion])
     answers_used: list[Answer] = field(default_factory=list[Answer])
     model: str = ""
@@ -296,6 +335,8 @@ class HarnessResult:
     interrupted: list[str] = field(default_factory=list[str])
     # The owner pressed a key or the mouse in the form while a model was asked: maybe he sent it.
     owner_used: bool = False
+    # At the ready check; JobPilot presses nothing after it. Page data, so never in a message.
+    last_look: Snapshot | None = field(default=None, repr=False)
     # From the automated try at a CAPTCHA until the click that sends.
     send_watch: SendWatch | None = field(default=None, repr=False, compare=False)
     # The steps in a row that changed nothing when the run was stopped for that; 0 otherwise.

@@ -177,6 +177,20 @@ RESTLESS = """<style>@keyframes restless { from { transform: translateX(0) }
  .iti li { animation: restless 40ms linear infinite alternate }</style>"""
 
 
+async def test_a_plain_button_with_a_code_opens_the_list_of_the_page(page):  # noqa: F811
+    """Seen 2027-01-01: "+33 keyboard_arrow_down", no word of a list, and the list in a layer."""
+    entries = "".join(f'<div role=option data-iso={iso}>{label} +{dial}</div>'
+                      for iso, label, dial in COUNTRIES)
+    await content(page, (
+        "<div><button type=button id=code onclick='layer.hidden=false'><span>+33</span>"
+        "<i>keyboard_arrow_down</i></button><input type=tel aria-label=Phone required></div>"
+        + SEND + f"<div id=layer hidden onclick=\"code.firstChild.textContent = '+' + "
+        f"event.target.textContent.split('+')[1]; layer.hidden = true\">{entries}</div>"))
+    await run(page, [*TYPE, *TYPE], facts=FACTS)
+    assert await page.locator("#code span").inner_text() == "+30"
+    assert await page.locator("input[type=tel]").input_value() == "6005550199"
+
+
 async def test_a_list_that_never_stands_still_is_pressed_all_the_same(page):  # noqa: F811
     await content(page, RESTLESS + widget("fr") + SEND)
     result = await run(page, [*TYPE, *TYPE], facts=FACTS)

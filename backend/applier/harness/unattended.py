@@ -39,13 +39,14 @@ from .form_model import (
     plain_identity,
     statement,
     ticks_all,
+    withholds,
 )
 from .page_types import Control, Link
 from .phone import abroad, under_code
 from .snapshot import match_option
 
 if TYPE_CHECKING:
-    from .outcome import HarnessResult, Titles
+    from .outcome import Answer, HarnessResult, Titles
 
 # ── Required terms ────────────────────────────────────────────────────────────
 
@@ -136,7 +137,7 @@ _WORDS = frozenset(
     i we you have has been be is are am the a an and or to of in with for by on at as this these
     that it its our your my their under read reviewed agree agreed accept accepted
     acknowledge consent understand understood confirm give hereby privacy policy policies notice
-    notices terms conditions use service services general data personal
+    notices content contents part terms conditions use service services general data personal
     protection processing process processed collection gdpr applicant applicants
     candidate candidates application applications recruitment recruiting hiring purpose purposes
     website site company accordance described regarding concerning required mandatory submit
@@ -732,6 +733,33 @@ _FROM_PARTNERS = re.compile(
 )
 
 
+# The box says itself that it comes with the application: without it there is none.
+_BY_APPLYING = re.compile(
+    r"\b(?:by (?:applying|submitting|sending)|en (?:postulant|soumettant|envoyant|deposant|"
+    r"validant)|mit (?:der |meiner |dem )?(?:bewerbung|absenden|einreichen))\b")
+# These serve the site and not the application, whatever the box is called: never ticked.
+_FOR_THE_SITE = re.compile(
+    r"\bcookies?\b|\btraceurs?\b|\badvertis\w*|\bpublicit\w*|\bwerbung\b|\btracking\b|"
+    r"\bouverture des e-?mails?\b|\bopen(?:ing|s)?\b.{0,20}\be-?mails?\b|"
+    r"\b(?:stay|keep me|remain) (?:signed|logged) in\b|\bremember me\b|\brester connecte\w*|"
+    r"\bse souvenir de moi\b|\bangemeldet bleiben\b|\bpreferred name\b|"
+    r"\b(?:save|sauvegarder|enregistrer|ajouter) (?:this|the|cette|l') ?(?:job|offer|offre)\b")
+
+
+def comes_with_applying(action: Control) -> bool:
+    return bool(_BY_APPLYING.search(_normal(_words(action))))
+
+
+def for_the_site(action: Control) -> bool:
+    words = _words(action)
+    return bool(_FOR_THE_SITE.search(_normal(words)) or OPT_IN_WORDS.search(words))
+
+
+def withheld(entry: Answer) -> bool:
+    """A private question that got the site's own "I prefer not to say"."""
+    return (entry.get("fact_id") or "").startswith("withheld_") and withholds(entry["value"])
+
+
 def _only_offers(words: str) -> bool:
     """Whether a label offers news, a talent pool or a page to follow, in one sentence, no more."""
     text = _normal(words)
@@ -1030,6 +1058,8 @@ _SHARE_ON = re.compile(
     rf" (?:on|by|via|sur|par|auf|per|uber|bei) (?:{_NETWORK})|"
     rf"(?:diese\w* (?:stelle|seite) )?(?:auf|per|via|uber|bei) (?:{_NETWORK}) teilen)\W*"
 )
+# The box of a sign-in, alone on its line: "signed" there is no signature.
+_STAY = re.compile(r"\W*(?:(?:stay|keep me|remain) (?:signed|logged) in|angemeldet bleiben)\W*")
 # "Share on:" over these buttons is their heading: a line of its own, on a page that has
 # such a button. A line that ends in ":" would run into the next one. The same words with
 # anything after them on their line are a sentence.
@@ -1179,7 +1209,8 @@ def _binds(sentence: str, measured: bool = False) -> bool:
     bare count ("1 notification") is the site's counter, unless a line above gives it to the
     applicant (`_given`). On every other page a count is judged by its words, as any line.
     """
-    if _SHARE_ON.fullmatch(_dashes(sentence)) or measured and _COUNT.fullmatch(sentence):
+    if (_SHARE_ON.fullmatch(_dashes(sentence)) or _STAY.fullmatch(sentence)
+            or measured and _COUNT.fullmatch(sentence)):
         return False
     for own in _OWN_SHARING:
         found = own.search(sentence)
@@ -2484,6 +2515,34 @@ _PROVES_ADDRESS = re.compile(
     r"\b(?:verif\w*|confirm\w*|bestatig\w*|uberpruf\w*|check (?:your|the)|members?)\b")
 
 
+# "By creating an account you agree to ...": the press of that page, as "by applying" is of a form.
+_MY_ACCOUNT = (r"(?:(?:an?|my|your|this|new|un|mon|votre|ce|ein(?:es)?|ihre?s?) )*"
+               r"(?:account|profile|compte|profil|espace candidat|kontos?|profils?)\b")
+_BY_JOINING = re.compile(
+    rf"\b(?:by|when) (?:creating|opening|registering(?: for)?|signing up(?: for)?)(?: {_MY_ACCOUNT})?|"
+    rf"\bby (?:clicking|pressing)(?: on)? \W*(?:create|open|register|sign up)(?: {_MY_ACCOUNT})?|"
+    rf"\ben (?:creant|ouvrant) {_MY_ACCOUNT}|\ben (?:vous|m') ?inscrivant|"
+    rf"\b(?:mit der|durch die) (?:erstellung|eroffnung|registrierung)(?: {_MY_ACCOUNT})?")
+# Advertising that comes with the account, whatever the same sentence says about its proof.
+_ADVERTISES = re.compile(
+    r"\b(?:marketing|offers?|offres?|partner\w*|partenaires?|commercial\w*|promotion\w*|newsletters?|"
+    r"weekly|daily|monthly|werbung|angebot\w*|publicit\w*|alerts?|alertes?)\b(?=.*\be-?mails?\b)|"
+    r"\be-?mails?\b(?=.*\b(?:marketing|offers?|offres?|partner\w*|partenaires?|commercial\w*|"
+    r"promotion\w*|newsletters?|weekly|werbung|angebot\w*)\b)")
+_PROMISES = re.compile(
+    r"\b(?:you (?:will|ll) (?:receive|get)|we (?:will|ll) send|vous recevrez|nous vous enverrons|"
+    r"sie erhalten|wir senden)\b")
+# The mail that proves the address of the new account.
+_PROOF_MAIL = re.compile(
+    r"\b(?:you (?:will|ll) (?:then )?(?:receive|get)|we (?:will|ll) send you|vous (?:recevrez|allez recevoir)|"
+    r"sie erhalten)\b[^.]{0,30}\b(?:e-?mails?|link|lien)\b(?=[^.]*\b(?:verif\w*|confirm\w*|activ\w*|"
+    r"bestatig\w*|aktivier\w*)\b)")
+
+
+def _joins_only(sentence: str) -> bool:
+    return notice_only(_BY_JOINING.sub(" ", _normal(sentence)))
+
+
 async def account_asks_more(page: Page) -> list[str]:
     """What a sign-up page would bind the owner to beside its terms and privacy notice."""
     read = await read_page(page)
@@ -2493,8 +2552,14 @@ async def account_asks_more(page: Page) -> list[str]:
     # Judged as on any page, on a job site that was read live as well: JobPilot opens no
     # account there, and what such a page excused would be kept nowhere.
     found = accepted_by_sending([*read.words, *read.beyond, *read.apart], left)
+    offered = {_normal(label) for label in left}
+    found += [s for text in (*read.words, *read.beyond, *read.apart)
+              for s in re.split(r"(?<=[.!?;])\s+|\n", _normal(text))
+              if _PROMISES.search(s) and _ADVERTISES.search(s) and not any(s in box for box in offered)]
     said = [s for s in dict.fromkeys(found)
-            if not notice_only(s) and _says_more(_PROVES_ADDRESS.sub(" ", s))]
+            if not (notice_only(s) or _joins_only(s))
+            and (_ADVERTISES.search(_normal(s))
+                 or _says_more(_PROVES_ADDRESS.sub(" ", _PROOF_MAIL.sub(" ", s))))]
     return list(dict.fromkeys([
         *said, *read.unlisted, *unproven_countries(read.countries),
         *(["a part of the page could not be read"] if read.closed else []),
@@ -3160,6 +3225,8 @@ def unproven(
         question, titles = entry["question"], _without_name_card(entry.get("above"), name)
         over = [title for where, said in titles.items() if where != "sentence" for title in said]
         sentences = titles.get("sentence", [])
+        if withheld(entry):
+            continue
         # The title of a list of choices is often the question itself.
         spoken = [t for t in (*titles.get("inside", ()), *sentences)
                   if _content(t) != _content(question)]

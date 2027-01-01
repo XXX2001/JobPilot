@@ -9,6 +9,7 @@
 	const classes: AnswerClass[] = ['fact', 'changes', 'company', 'written'];
 	const inputClass = 'w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all shadow-sm';
 	const buttonClass = 'text-sm font-medium px-4 py-2 rounded-lg border border-border/60 hover:bg-accent disabled:opacity-50';
+	const byJobPilot = (row: AnswerRow) => row.source === 'inferred' || row.source === 'default';
 	let rows = $state<AnswerRow[]>([]);
 	let starters = $state<StarterEntry[]>([]);
 	let values = $state<Record<string, string>>({});
@@ -175,10 +176,10 @@
 					{:else}
 						<h4 class="font-medium break-words">{row.meaning}</h4>
 						<p class="whitespace-pre-wrap break-words text-sm">{row.value}</p>
-						<div class="text-xs text-muted-foreground space-y-1 break-words"><p>{labels[row.answer_class]}</p>{#if row.source === 'inferred'}<p>Written by JobPilot from your CV and checked by a second look. Press Still correct or Edit to make it yours.</p>{/if}{#if row.company}<p>Company: {row.company}</p>{/if}{#if row.language}<p>Language: {row.language}</p>{/if}<p>{row.source === 'inferred' ? 'Saved' : 'Confirmed'} {date(row.confirmed_at)}</p></div>
+						<div class="text-xs text-muted-foreground space-y-1 break-words"><p>{labels[row.answer_class]}</p>{#if byJobPilot(row)}<p>{row.source === 'default' ? 'Chosen by JobPilot because it keeps the application open.' : 'Written by JobPilot from your CV, your answers or the posting, and checked by a second look.'} Press Still correct or Edit to make it yours.</p>{/if}{#if row.company}<p>Company: {row.company}</p>{/if}{#if row.language}<p>Language: {row.language}</p>{/if}<p>{byJobPilot(row) ? 'Saved' : 'Confirmed'} {date(row.confirmed_at)}</p></div>
 						{#if row.expired}<p class="text-sm font-medium rounded-lg border border-amber-500/40 bg-amber-500/10 p-2">Needs a new look</p>{/if}
 						<div class="flex flex-wrap gap-2">
-							{#if row.expired || row.source === 'inferred'}<button type="button" disabled={busy !== null} onclick={() => stillCorrect(row)} class={buttonClass}>Still correct</button>{/if}
+							{#if row.expired || byJobPilot(row)}<button type="button" disabled={busy !== null} onclick={() => stillCorrect(row)} class={buttonClass}>Still correct</button>{/if}
 							<button type="button" disabled={busy !== null} onclick={() => openEdit(row)} class={buttonClass}>Edit</button>
 							<button type="button" disabled={busy !== null} onclick={() => remove(row)} class={buttonClass}>Delete</button>
 						</div>

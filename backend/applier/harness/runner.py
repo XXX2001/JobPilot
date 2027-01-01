@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import platform
@@ -48,7 +49,7 @@ from backend.applier.site_policy import (
     site_of,
     unwrap_linkedin_redirect,
 )
-from backend.applier.verification import page_text, verify_page
+from backend.applier.verification import classify_page, page_text, verify_page
 from backend.browser.choices import SITES
 from backend.browser.chrome import DIALOG_OPEN, dialog_left_open, dialog_note, owner_answers
 from backend.browser.sessions import NAMES, objected
@@ -58,8 +59,11 @@ from backend.latex.artifacts import resolve_base_source, sha256_file
 from backend.latex.letter_file import make_letter_file
 from backend.llm import usage
 from backend.llm.chain import LETTER_TOKENS, TEXT_TOKENS, WritingChain
-from backend.models.assist import PrepareRequest
+from backend.matching.cv_parser import readable
+from backend.matching.prefs import load_prefs
+from backend.models.assist import PrepareRequest, StoredAnswer
 from backend.monitor.awake import stay_awake
+from backend.monitor.judge import given
 from backend.scraping import budget
 from backend.scraping.chrome_reader import ONE_STOP, objection_on, objections
 from backend.utils.time import naive_utc_now
@@ -78,9 +82,12 @@ from .agent import (
 from .controls import CLEAR_SEND, check_this_field, markers, saved_question
 from .execute import act
 from .form_config import LOCAL_ONLY_HINT, FormModelConfig, load_form_config, usable_models
-from .form_model import CONCERNS, Fact, ModelChain
-from .infer import infer
+from .form_model import CONCERNS, NO_ANSWER, Fact, ModelChain, _normal
+from .denials import asks_application
+from .infer import WITH_THEM, Papers, company_names, heard_of_it, infer
 from .outcome import (
+    MAYBE_SENT,
+    NOT_SENT,
     Doubt,
     HarnessBlocked,
     HarnessResult,
@@ -88,6 +95,7 @@ from .outcome import (
     SiteObjected,
     was_pressed,
     watch_press,
+    used_since,
 )
 from .page_types import Control, Identity, Snapshot, controls, identity_of
 from .phone import wrong_under
@@ -126,6 +134,8 @@ PAGE_CHANGED = (
 )
 #: Unattended, a page that waits for the owner goes to him after this time, and the queue goes on.
 UNATTENDED_WAIT_S = 60
+#: The same where nobody comes: a check page often passes by itself after some seconds.
+ALONE_WAIT_S = 20
 #: How long the page is read again for its confirmation after a send, and how often.
 CONFIRMATION_WAIT_S = 20.0
 _CONFIRMATION_LOOK_S = 0.5
@@ -342,14 +352,17 @@ async def _job_context(job_id: int | None):
     return (job.title if job else "", job.company if job else "", cv_text)
 
 
-async def _job_countries(db: AsyncSession, job_id: int | None) -> frozenset[str]:
-    """Where the job is, for a question on "the country of this job"."""
+async def _posting(db: AsyncSession, job_id: int | None) -> tuple[frozenset[str], str, str]:
+    """The countries of the job, for a question on "the country of this job", its text, and the
+    job site where it was found, by name."""
     from sqlalchemy import select
 
     from backend.models.job import Job, JobMatch
 
-    return persona.job_countries(await db.scalar(
-        select(Job.location).join(JobMatch).where(JobMatch.id == job_id)))
+    row = (await db.execute(select(Job.location, Job.description, Job.url).join(JobMatch).where(
+        JobMatch.id == job_id))).first()
+    return persona.job_countries(row.location if row else None), (
+        row.description or "" if row else ""), NAMES.get(site_of(row.url or "") if row else "", "")
 
 
 class _WritingContext(TypedDict):
@@ -1027,7 +1040,7 @@ def _owner_message(result: HarnessResult) -> str:
     checks = [check_this_field(name) for name in result.interrupted]
     if report is not None:
         if not report.filled:
-            reasons.append('nothing was filled')
+            reasons.append(result.no_form or 'nothing was filled')
         missing = [name for name in report.missing if name not in questions + checks]
         for label, values in [('still open', missing), ('not valid', report.invalid),
                               ('changed after filling', report.not_read_back)]:
@@ -1038,7 +1051,7 @@ def _owner_message(result: HarnessResult) -> str:
         if report.next_step:
             reasons.append(f'more steps follow: "{report.next_step}"')
     elif not (result.typed or result.answers_used or result.uploads or result.site_filled):
-        reasons.append('nothing was filled')
+        reasons.append(result.no_form or 'nothing was filled')
     reasons.extend(checks)
     if questions:
         reasons.append('questions for you: ' + ', '.join(questions))
@@ -1048,6 +1061,84 @@ def _owner_message(result: HarnessResult) -> str:
             if result.press_why and result.stop == "submit_point" else ""))
     detail = '; '.join(reasons or ['check the remaining fields'])
     return 'Finish the form in the open tab: ' + detail + '. ' + empty + _summary(result)
+
+
+# The send check speaks to an owner who looks at the tab. Of a closed form it only tells why.
+_TOLD = (
+    ("check these answers: ", "no stored answer proves the answer to: "),
+    ("left for you: ", "no answer for: "),
+    ("read this on the page first: ", "the page says: "),
+    ("read this on the page: ", "the page says: "),
+    ("read the texts JobPilot wrote: ", "JobPilot may not send texts that it wrote: "),
+    ("look at the button ", "it is not clear what this button sends: "),
+    ("check what the page filled in: ", "the page filled in what no stored answer proves: "),
+    (", read it: ", ": "), (": review the open tab", ""),
+    ("; review and submit in the open tab", ""), ("Review and submit in the open tab.", ""),
+    ("; check the open tab", ""), ("JobPilot did not send this form: ", ""),
+    ("The page changed after your review — check it again.", "The page changed."),
+    (" — fix them before approving", ""),
+)
+
+
+# The sentence or the end of one that asks somebody to go on by hand.
+_FOR_OWNER = re.compile(
+    r"(?:^|(?<=[.:])|(?<=, )|;)[^.:;]*\b(?:open tab|your mailbox|Settings|your existing browser)\b[^.]*\.?", re.I)
+
+
+def _told(said: str) -> str:
+    for asks, told in _TOLD:
+        said = said.replace(asks, told)
+    return said.strip()
+
+
+async def forget_refuted(inferred: dict[int, str], why: str) -> None:
+    """An answer of JobPilot that the send check did not let through is kept for no form."""
+    said = _normal(why)
+    async with AsyncSessionLocal() as db:
+        for number, question in inferred.items():
+            if _normal(question) in said and (row := await db.get(StoredAnswer, number)) and (
+                    row.source in answers.GIVEN_BY_JOBPILOT):
+                await db.delete(row)
+        await db.commit()
+
+
+def why_unsent(result: HarnessResult | None, held: Sequence[str]) -> str:
+    """Why a form that nobody will finish was not sent, in words that ask for nothing."""
+    if result is None:
+        return ""
+    if result.login_host:
+        return f"{result.login_host} asks for a sign-in" + (
+            f" ({note})" if (note := _told(_FOR_OWNER.sub("", result.login_note))) else "")
+    if result.waiting_for == "captcha":
+        return "the site asks for a CAPTCHA that JobPilot does not solve"
+    if result.waiting_for == "permission":
+        return "the form stands on a site that JobPilot does not know, so no data was entered"
+    if result.no_form and not held and not _finding(result):
+        button = result.submit_action and f'"{result.submit_action["label"]}"'
+        return result.no_form + (
+            f"; {button} was not pressed: {result.press_why}" if button and result.press_why else "")
+    reasons: list[str] = []
+    reasons += map(_told, held)
+    if found := _finding(result):
+        reasons.append(found)
+    report = result.report
+    asked = [q["question"] for q in result.open_questions if not q.get("settled")]
+    if left := [name for name in asked if not any(name in reason for reason in reasons)]:
+        reasons.append("no answer for: " + ", ".join(left))
+    reasons += [check_this_field(name) for name in result.interrupted]
+    if report is not None:
+        for said, names in (("empty", report.missing), ("not valid", report.invalid),
+                            ("the page changed", report.not_read_back)):
+            if names := [name for name in names if name not in asked and not any(
+                    name in reason for reason in reasons)]:
+                reasons.append(f"{said}: " + ", ".join(names))
+        if report.cv is False:
+            reasons.append("the CV could not be attached")
+    if not reasons and result.press_why and result.submit_action:
+        reasons.append(f'"{result.submit_action["label"]}" was not pressed: {result.press_why}')
+    if result.no_progress and not reasons:
+        reasons.append(f"{NO_PROGRESS}: {MAX_IDLE_STEPS} steps in a row changed nothing")
+    return "; ".join(dict.fromkeys(reasons))
 
 
 def _put_in(result: HarnessResult) -> bool:
@@ -1110,6 +1201,7 @@ class RequestState:
     target_id: str | None = None
     closed: bool = False  # JobPilot closed the tab itself
     result: HarnessResult | None = None
+    alone: bool = False  # nothing of it waits for the owner
 
 
 async def _save_request(outcome: ApplicationResult, state: RequestState) -> None:
@@ -1121,7 +1213,7 @@ async def _save_request(outcome: ApplicationResult, state: RequestState) -> None
             ready = result is not None and result.report is not None and result.report.ready
             status = 'ready' if ready else 'needs_owner'
         case 'needs_verification':
-            status = 'needs_owner'
+            status = 'failed' if state.alone else 'needs_owner'
         case 'confirmed' | 'cancelled':
             status = 'closed'
         case 'failed':
@@ -1252,7 +1344,9 @@ async def harness_apply(
                 mode=mode, apply_url=apply_url, match_id=job_id, applicant=applicant,
                 cv_pdf=cv_pdf, letter_pdf=letter_pdf, attempt=attempt, models=models,
                 state=state, unattended=unattended).run()
-            outcome.message = note + outcome.message
+            # The start of the reason says whether the job may be tried again.
+            outcome.message = (f"{outcome.message} {note}".strip() if outcome.message.startswith(
+                (NOT_SENT, MAYBE_SENT)) else note + outcome.message)
             await _save_request(outcome, state)
             return outcome
         except asyncio.CancelledError:
@@ -1290,6 +1384,9 @@ class Filling:
     started: bool = False  # the form driver had the page
     keep_open: bool = False
     picked: bool = False  # the night queue chose this job
+    held: list[str] = field(default_factory=list[str])  # what the send check found
+    stop_reason: str = ""  # what ended the form driver early
+    inferred: dict[int, str] = field(default_factory=dict[int, str])  # stored answers of JobPilot, with their question
     chain: ModelChain = field(init=False)
     result: HarnessResult | None = None
 
@@ -1307,14 +1404,54 @@ class Filling:
             page = await self.open()
             self.started = True
             self.result = await run_harness(page, self.setup())
-            return await self.finished(page, self.result)
+            return await self.without_owner(await self.finished(page, self.result))
         except AttachBlocked as exc:  # Only the owner can close the dialog.
             return self.outcome(RESULT_FAILED, str(exc), keep=False)
         except Exception as exc:
             self.result = getattr(exc, "result", None) or self.result
-            return await self.stopped(exc, self.result)
+            return await self.without_owner(await self.stopped(exc, self.result))
         finally:
             await self.close()
+
+    @property
+    def alone(self) -> bool:
+        """JobPilot chose the job and sends by itself: nothing of it is left to the owner."""
+        return self.unattended and self.picked
+
+    async def without_owner(self, ended: ApplicationResult) -> ApplicationResult:
+        """A form that nobody will finish ends here, sent or not sent, and its tab is closed.
+
+        Only where nothing can have been sent is the job free again. Whoever used the tab, and
+        a page that shows a confirmation, leave a doubt, and then it is never tried again.
+        """
+        if not self.alone or not (self.keep_open or ended.status in {
+                RESULT_AWAITING_USER, RESULT_NEEDS_VERIFICATION}):
+            return ended
+        self.keep_open, page, result = False, self.page, self.result
+        doubt = ended.maybe_sent or result is not None and bool(
+            result.maybe_sent or result.owner_used or result.owner_pressed
+            or result.last_look is not None and await used_since(result.last_look))
+        if not doubt and page is not None:
+            try:
+                text = await page_text(page)
+                doubt = text is None or classify_page(
+                    text=text, invalid_count=0, url=page.url).outcome == "confirmed"
+            except Exception:  # noqa: BLE001 - a page that cannot be read proves nothing
+                doubt = True
+        why = self.flow.clean(why_unsent(result, self.held) or self.stop_reason or _told(
+            ended.evidence) or "the form could not be finished")
+        if NO_ANSWER in (self.stop_reason or "") and NO_ANSWER not in why:
+            # No fault of the form: the queue waits for the model, and the job keeps its try.
+            why = f"{NO_ANSWER} {why}"
+        await forget_refuted(self.inferred, why)
+        if doubt:
+            return ApplicationResult(
+                status=RESULT_NEEDS_VERIFICATION, method=self.mode, next_action_url=self.apply_url,
+                message=f"{MAYBE_SENT} {ended.evidence or why}".strip()[:600],
+                evidence=ended.evidence or "a step of this form may have sent it")
+        return ApplicationResult(
+            status=RESULT_FAILED, method=self.mode, next_action_url=self.apply_url,
+            message=f"{NOT_SENT}{why.rstrip(' .')}."[:900])
 
     def outcome(
         self, status: ResultStatus, message: str, *, evidence: str = "", keep: bool, url: str = "",
@@ -1339,7 +1476,8 @@ class Filling:
 
     async def load(self) -> None:
         """The job, the owner's facts and his permissions, from the database."""
-        self.title, self.company, self.cv_text = await _job_context(self.match_id)
+        self.title, self.company, source = await _job_context(self.match_id)
+        self.cv_text = readable(source)
         self.auto, cv_note = autopilot.Autopilot(), ""
         if self.state.wanted is not None:
             async with AsyncSessionLocal() as db:
@@ -1348,6 +1486,7 @@ class Filling:
                 if row is not None:
                     self.picked, cv_note = bool(row.auto_picked), row.cv_note or ""
         self.unattended = self.unattended and self.auto.on
+        self.state.alone = self.alone
         if host := urlsplit(self.apply_url).hostname:
             self.state.reached.add(host)
         self.flow = AccountFlow(
@@ -1367,7 +1506,11 @@ class Filling:
             allow=self.chain.count_call)
         async with AsyncSessionLocal() as db:
             self.facts = await answers.load_facts(db, company=self.company)
-            self.countries = await _job_countries(db, self.match_id)
+            self.countries, self.posting, self.board = await _posting(db, self.match_id)
+            prefs = await load_prefs(db)
+            self.looks_for = json.dumps(
+                {"places": prefs.filters.locations, "remote only": prefs.filters.remote_only,
+                 **given(prefs.criteria)}, ensure_ascii=False)
         self.text_context = await _writing_context(self.match_id)
         self.folder = attempt_folder(self.cv_pdf)
         await _note_attempt(self.folder, self.state.wanted)
@@ -1481,11 +1624,12 @@ class Filling:
             letter_file=self.letter_file, known=self.known, infer=self.infer_answer,
             may_solve=self.may_solve if self.unattended else None,
             notify=self.notify, arrived=self.arrived, pause=human_pause, trace=self.trace,
-            open_phone=lambda tab, kind: handover.start(tab, kind, request_id=self.state.wanted),
+            open_phone=None if self.alone else (
+                lambda tab, kind: handover.start(tab, kind, request_id=self.state.wanted)),
             cancel_event=self.attempt.cancel, max_actions=settings.HARNESS_MAX_ACTIONS,
             work_seconds=settings.FORM_WORK_SECONDS,
-            handoff_s=UNATTENDED_WAIT_S if self.unattended else None,
-            unattended=self.unattended, accept_terms=auto.accept_terms,
+            handoff_s=ALONE_WAIT_S if self.alone else UNATTENDED_WAIT_S if self.unattended else None,
+            unattended=self.unattended, alone=self.alone, accept_terms=auto.accept_terms,
             declare_notices=auto.declare_notices, verify_forms=auto.verify_forms,
         )
 
@@ -1498,14 +1642,39 @@ class Filling:
         async with AsyncSessionLocal() as db:
             return await answers.is_known(db, question, options, fact, option)
 
-    async def infer_answer(self, question: str, options: list[str]) -> Fact | None:
-        value = await infer(
-            self.writing, question, options, cv_text=self.cv_text, facts=self.facts,
-            company=self.company)
-        if value is None:
-            return None
+    async def applied_before(self) -> bool:
+        """Whether the tracker holds an application to this employer, sent or perhaps sent."""
         async with AsyncSessionLocal() as db:
-            return await answers.keep_inferred(db, question, value)
+            names = await answers.employers_applied_to(db)
+        ours = company_names(self.company)
+        # An application whose employer is not on record can be one to this employer.
+        return not ours or any(not name or any(own.search(_normal(name)) for own in ours)
+                               for name in names)
+
+    async def infer_answer(
+        self, question: str, options: list[str], like: str | None = None,
+    ) -> Fact | None:
+        # What holds for this one posting is shown with the application and not kept.
+        once = Fact("once_" + hashlib.sha256(question.encode()).hexdigest()[:12],
+                    question.strip().rstrip(" *:"), "", by_jobpilot=True)
+        if like is None and (place := heard_of_it(question, options, self.board)):
+            return replace(once, value=place)
+        found = await infer(self.writing, question, options, Papers(
+            self.cv_text, self.facts, self.posting, self.company, self.looks_for,
+            await self.applied_before() if asks_application(question) else None))
+        if found is None or like is not None and _normal(found.value) != _normal(like):
+            return None
+        if found.basis == "posting":
+            return replace(once, value=found.value)
+        theirs = WITH_THEM.search(_normal(question)) or answers.of_one_employer(
+            question, options, found.value, self.company)
+        async with AsyncSessionLocal() as db:
+            kept = await answers.keep_inferred(
+                db, question, found.value, company=self.company if theirs else None,
+                source=answers.DEFAULT if found.basis == "willing" else answers.INFERRED)
+        if kept is not None:
+            self.inferred[int(kept.id.removeprefix("answer_"))] = question.strip().rstrip(" *:")
+        return kept
 
     async def write(self, wanted: TextWanted) -> Text:
         """A text for the form. A letter that goes along as a file may be longer."""
@@ -1556,6 +1725,8 @@ class Filling:
         if kind == "captcha":
             await _note_blocked(self.state, page.url)
         await self.note_objection(page)  # The page says it, not the model that called for help.
+        if self.alone:
+            return
         try:
             site, message = clean(urlsplit(page.url).hostname or ""), clean(message)
             match kind:
@@ -1668,6 +1839,7 @@ class Filling:
         if not for_owner and self.unattended:
             check = await self.check(result)
             check.note(result)
+            self.held = check.reasons
         if for_owner or check.reasons:
             held = (f"JobPilot did not send it by itself: {'; '.join(check.reasons)}. "
                     if check.reasons else "")
@@ -1701,6 +1873,7 @@ class Filling:
         if self.started and page is not None and await dialog_left_open(page):
             return self.dialog_result()
         reason = " ".join(self.flow.clean(_plain(exc)).split())[:300].rstrip('.')
+        self.stop_reason = reason
         open_tab = "The tab stays open. " if page is not None else ""
         if self.started if partial is None else partial.maybe_sent:
             waiting = _owner_message(partial) if partial is not None and partial.waiting_for else ""
@@ -1763,7 +1936,8 @@ class Filling:
             if self.match_id is not None:
                 try:
                     async with AsyncSessionLocal() as db:
-                        await answers.save_open(db, self.match_id, [
+                        # Nobody is asked about a form that is closed: its reason names them.
+                        await answers.save_open(db, self.match_id, [] if self.alone else [
                             {**q, 'question': saved_question(q)}
                             for q in result.open_questions if not q.get('settled')])
                 except Exception as exc:

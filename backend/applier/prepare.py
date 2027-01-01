@@ -17,6 +17,7 @@ import time
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal
@@ -41,12 +42,14 @@ from backend.applier import (
 )
 from backend.applier.daily_limit import quota_day_start, resolve_daily_limit
 from backend.applier.harness.form_model import NO_ANSWER
+from backend.applier.harness.outcome import MAYBE_SENT, NOT_SENT
 from backend.applier.manual_apply import SENT_PERHAPS
-from backend.applier.recorder import mark_submitted
+from backend.applier.recorder import ApplicationRecorder, mark_submitted
 from backend.applier.site_policy import may_automate, owner_message, site_of
 from backend.applier.verification import PROBE_JS, classify_page
 from backend.browser import choices, chrome, sessions
 from backend.config import settings
+from backend.matching.gazetteer import fold
 from backend.models import (
     Application,
     ApplicationEvent,
@@ -98,23 +101,19 @@ TAB_CONFIRMS = (
 CHROME_SILENT = (
     "The JobPilot Chrome does not answer. Close any open dialog box there, then try again."
 )
+#: Until 2027-01-01 a form that waited too long ended so, and its job waited for the owner.
 PARKED = (
     "This form waited too long and JobPilot closed its tab to save memory. JobPilot did not send "
     "it. Say Not sent to start it again."
-)
-PARKED_UNSURE = (
-    "This form may have been sent, and its tab is closed. Look on the job site "
-    "or in your e-mail, then say whether it was sent."
 )
 #: A form that the owner has not dealt with, also one that was interrupted.
 _UNANSWERED = or_(
     PrepareRequest.status.in_(WAITING),
     and_(PrepareRequest.status == "failed", Application.status.in_(UNRESOLVED_STATUSES)),
 )
-_HAS_A_TAB = func.coalesce(PrepareRequest.reason, "").not_in((PARKED, PARKED_UNSURE))
-#: A filled tab keeps its place at least this long before autopilot may close it. With three
-#: hours, six forms that waited for the owner stopped a whole morning (2027-01-01).
-PARK_AFTER = timedelta(hours=1)
+_HAS_A_TAB = or_(PrepareRequest.status.in_(WAITING), PrepareRequest.target_id.is_not(None))
+#: A picked form from before autopilot was on: the owner may be at work in its tab.
+LEFT_OPEN = timedelta(hours=1)
 # After a form that no model answered for, autopilot's picks wait: each would fail the same way.
 MODEL_PAUSE = timedelta(minutes=30)
 TAB_OPEN = "JobPilot could not close the filled tab. Close it in the JobPilot Chrome, then try again."
@@ -294,12 +293,17 @@ async def note_blocked(request_id: int, url: str) -> None:
             await db.commit()
 
 
+def _for_owner(auto: autopilot.Autopilot):
+    """The forms that may wait for the owner: with autopilot on, only the ones they started."""
+    return and_(_UNANSWERED, PrepareRequest.auto_picked.is_(False)) if auto.on else _UNANSWERED
+
+
 async def waiting_tabs(db: AsyncSession) -> int:
-    """Filled tabs the owner has not dealt with, also those of a form cut off by a restart."""
+    """Filled tabs that wait for the owner, also those of a form cut off by a restart."""
     return await db.scalar(
         select(func.count(PrepareRequest.id))
         .outerjoin(Application, Application.id == PrepareRequest.application_id)
-        .where(_UNANSWERED, _HAS_A_TAB)
+        .where(_for_owner(await autopilot.load(db)), _HAS_A_TAB)
     ) or 0
 
 
@@ -309,42 +313,175 @@ async def tabs_max(db: AsyncSession) -> int:
     return settings.WAITING_TABS_MAX
 
 
-async def _park(db: AsyncSession) -> None:
-    """With autopilot on and every place taken, close the tab that has waited longest.
+# A button that can send a form or a profile, and the ones that only open a form.
+_SENDING = re.compile(
+    r"\b(?:submit\w*|send\w*|envo\w*|soume\w*|transme\w*|depose\w*|valid\w*|confirm\w*|finish|complete|"
+    r"finali[sz]\w*|termine\w*|absenden|abschicken|einreichen|ubermitteln|abschlie\w*|fertigstellen|"
+    r"einsenden|versenden|enviar|verzenden|deliver|process (?:my |the |your )?application|"
+    r"(?:create|share|send) (?:my |your )?profile|"
+    r"place (?:your |my )?application|interested|interess\w*|create (?:an |my )?account|register|sign up|creer (?:un|mon) compte|"
+    r"s'inscrire|registrieren|konto (?:erstellen|anlegen))\b")
+_APPLYING = re.compile(r"\b(?:apply|postule\w*|candidat\w*|bewerb\w*)\b")
+_BY_HAND = re.compile(r"\b(?:manual(?:ly)?|manuellement|manuell)\b")
+_FILLS = frozenset({"fill", "select", "write", "upload"})
+# What a page says once an application arrived, in words too loose to call it sent.
+_A_RECEIPT = re.compile(
+    r"\b(?:applications?|applied|applying|candidature|postule|bewerbung|unterlagen|dossier)\b.{0,80}"
+    r"\b(?:received|submitted|sent|arrived|already|recue?s?|arrivee?s?|envoyee?s?|transmise?s?|enregistree?s?|"
+    r"prise en compte|on its way|eingegangen|erhalten|ubermittelt|gesendet|abgeschickt)\b|"
+    r"\b(?:received|submitted|sent|already|thanks?|recu|deja|merci (?:pour|d'avoir)|erhalten|bereits|dank\w*)\b"
+    r".{0,80}\b(?:application|applied|applying|candidature|postule|bewerbung|unterlagen|dossier|beworben)\b")
 
-    Its application stays unanswered, so nothing starts it again before the owner says whether
-    it was sent. A tab that shows a confirmation is recorded, not parked.
+
+def _never_sent_by_jobpilot(attempt_id: str | None) -> bool:
+    """Whether the steps of an attempt are all there, and none pressed a button that can send.
+
+    Two presses on such words are a way in: "Apply manually", and "Apply" when the next step
+    notes that it opened the form in another tab. Both only before anything was put in.
     """
-    if not (await autopilot.load(db)).on or await waiting_tabs(db) < await tabs_max(db):
+    if not re.fullmatch(r"[0-9a-f]{12}", attempt_id or ""):
+        return False
+    path = Path(settings.jobpilot_data_dir) / "attempts" / str(attempt_id) / "steps.jsonl"
+    try:
+        steps = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        if not steps or steps[-1]["kind"] != "end":
+            return False
+        filled = False
+        for step, after in pairwise(steps):
+            filled = filled or step["kind"] in _FILLS
+            words = fold(step["target"]).replace("\u2019", "'") if step["kind"] == "click" else ""
+            if _SENDING.search(words) or _APPLYING.search(words) and (
+                    filled or not _BY_HAND.search(words) and after["kind"] != "entry"):
+                return False
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return True
+
+
+#: How long nothing may move in a tab before it counts as left.
+IDLE = timedelta(minutes=10)
+#: A tab that somebody used after JobPilot stays open this long after the last change in it.
+THEIRS = timedelta(days=1)
+# The first look leaves a mark in the page, which a restart of JobPilot does not lose. It reads
+# the frames as well. `same`: these are still the documents that the form driver read; `known`: no
+# one can have pressed anything before the first look, because that was when JobPilot handed the tab
+# over, or because nothing was pressed at all.
+_TAB_JS = r"""handed => {
+    const pages = [], texts = [], fields = [], seen = e => e.getClientRects().length > 0;
+    let hidden = false;
+    const walk = (w, root) => {  // the page, its open shadow roots and the frames in both
+        texts.push((root.body || root).innerText ?? [...root.children].map(e => e.innerText || '').join('\n'));
+        for (const e of root.querySelectorAll('*')) {
+            if (e.shadowRoot) walk(w, e.shadowRoot);
+            if (e.matches('input, textarea, select') && e.type !== 'hidden' && seen(e)) fields.push(e);
+            if (!e.matches('iframe, frame') || !seen(e)) continue;
+            let inside = null;
+            try { inside = e.contentDocument && e.contentWindow; } catch {}
+            if (inside) { pages.push(inside); walk(inside, inside.document); }
+            else if (!/captcha|^challenges\.cloudflare/i.test(URL.parse?.(e.src)?.host || '')) hidden = true;
+        }
+    };
+    pages.push(window);
+    walk(window, document);
+    const drivers = pages.map(w => w.__jobpilotHarness).filter(Boolean);
+    const sum = key => drivers.reduce((n, d) => n + (d[key] || 0), 0);
+    const mark = JSON.stringify([pages.length, sum('presses') + sum('submitted'), ...fields.map(e =>
+        e.type === 'password' ? e.value.length : [e.checked, e.value])]);
+    const same = drivers.length === pages.length;  // a frame that loaded anew has no driver
+    const left = window.__jobpilotLeft ??= {
+        mark, since: Date.now(), used: false, known: same && (handed || !sum('presses'))};
+    if (left.mark !== mark) Object.assign(left, {mark, since: Date.now(), used: true});
+    return JSON.stringify({same, submitted: sum('submitted'), hidden, known: left.known, used: left.used,
+        still: (Date.now() - left.since) / 1000, text: texts.join('\n').slice(0, 60000)});
+}"""
+_LEFT_JS, _HANDED_JS = f"() => ({_TAB_JS})(false)", f"() => ({_TAB_JS})(true)"
+type LeftTab = Literal["gone", "unreadable", "in use", "used", "sent", "untouched"]
+
+
+async def _left_tab(target: str) -> LeftTab:
+    """What became of the tab of a form that JobPilot left open.
+
+    "sent": a form was submitted, or words of a receipt stand there, also beside a job search or
+    similar jobs. "used": somebody typed or pressed there, or opened another page, or may have done
+    so before the first look, and then left it for a day.
+    """
+    try:
+        tab = await find_tab(target)
+        if tab is None:
+            return "gone"
+        async with asyncio.timeout(10):
+            state = json.loads(await tab.evaluate(_LEFT_JS))
+        still = timedelta(seconds=state["still"])
+    except Exception:  # noqa: BLE001 - an open dialog, or a page that is loading
+        return "unreadable"
+    if still < IDLE:
+        return "in use"
+    if state["submitted"] or _A_RECEIPT.search(fold(state["text"])) or (
+            classify_page(text=state["text"], invalid_count=0, url="").outcome == "confirmed"):
+        return "sent"
+    if state["used"] or state["hidden"] or not state["same"] or not state["known"]:
+        return "used" if still >= THEIRS else "in use"
+    return "untouched"
+
+
+async def _end_picked(db: AsyncSession) -> None:
+    """With autopilot on, end the picked forms that an earlier version or level left open.
+
+    A form that JobPilot picks now ends by itself, sent or not sent. What is left here is closed
+    the same way, and nobody is asked. The job is free again only where the steps prove that
+    JobPilot pressed no button that can send, and the tab, if it is still open, is the page that
+    JobPilot read and shows no confirmation. Otherwise it is never tried again. A tab in which
+    somebody works is left alone.
+    """
+    if not (await autopilot.load(db)).on:
         return
-    rows = list(await db.scalars(
-        select(PrepareRequest)
+    now = naive_utc_now()
+    rows = list(await db.execute(
+        select(PrepareRequest, Application.status)
         .outerjoin(Application, Application.id == PrepareRequest.application_id)
-        .where(_UNANSWERED, _HAS_A_TAB,
-               PrepareRequest.finished_at <= naive_utc_now() - PARK_AFTER)
-        # A form that may have been sent is the last one to lose its page.
-        .order_by(Application.status == STATUS_NEEDS_VERIFICATION, PrepareRequest.finished_at)
+        .where(_UNANSWERED, PrepareRequest.auto_picked,
+               func.coalesce(PrepareRequest.reason, "").not_like(f"{MAYBE_SENT}%"),
+               PrepareRequest.finished_at <= now - LEFT_OPEN)
     ))
-    for row in rows:
-        # A form prepared for the owner can carry the doubt in its message only.
-        sent_perhaps = SENT_PERHAPS in (row.reason or "") or await db.scalar(
-            select(Application.status).where(Application.id == row.application_id)
-        ) == STATUS_NEEDS_VERIFICATION
-        seen = await _confirmed(db, row)
-        if seen == "confirmed":
-            await _settle(db)
-            await db.commit()
-            return
-        if not sent_perhaps and await _looks_sent(row.target_id):
-            continue  # The owner may have sent it: he looks at it first.
+    for row, application in rows:
+        # The message of a form that was prepared for the owner can carry the doubt alone.
+        doubt = (SENT_PERHAPS in (row.reason or "") or application == STATUS_NEEDS_VERIFICATION
+                 or not await asyncio.to_thread(_never_sent_by_jobpilot, row.attempt_id))
+        if row.target_id:
+            if await _confirmed(db, row) == "confirmed":
+                await _settle(db)
+                await db.commit()
+                continue
+            await db.refresh(row)
+            tab = await _left_tab(row.target_id or "")
+            if tab == "in use" or tab == "unreadable" and (
+                    row.finished_at is None or row.finished_at > now - THEIRS):
+                continue
+            doubt = doubt or tab in {"unreadable", "used", "sent"}
         if not await close_tab(row.target_id):
-            continue
+                continue
         row.status, row.target_id = "failed", None
-        # A tab that was gone already may have been sent by the owner before he closed it.
-        sure = seen == "open" and not sent_perhaps
-        row.reason = PARKED if sure else PARKED_UNSURE
+        row.reason = MAYBE_SENT if doubt else f"{NOT_SENT}the form was left open and not finished."
+        if not doubt:
+            await db.execute(update(JobMatch).where(
+                JobMatch.id == row.job_match_id, JobMatch.status == "applying",
+            ).values(status="new"))  # Else the job is never picked again.
         await db.commit()
-        return
+        if not doubt and row.application_id is not None:
+            await ApplicationRecorder().release_reserved_slot(
+                db, row.application_id, reason=row.reason)
+    if rows:
+        picked = select(PrepareRequest.job_match_id).where(PrepareRequest.auto_picked)
+        waiting = (
+            select(PrepareRequest.job_match_id)
+            .outerjoin(Application, Application.id == PrepareRequest.application_id)
+            .where(_UNANSWERED, _HAS_A_TAB))
+        await db.execute(
+            update(OpenQuestion)
+            .where(OpenQuestion.status == "open", OpenQuestion.job_match_id.in_(picked),
+                   OpenQuestion.job_match_id.not_in(waiting))
+            .values(status="dropped"))
+        await db.commit()
 
 
 def _tabs_message(limit: int) -> str:
@@ -426,7 +563,9 @@ async def plan_next(db: AsyncSession, now: datetime) -> tuple[PrepareRequest | N
         own = [] if auto.on else [row for row in queued if not row.auto_picked]
         if auto.works and not (queued := own):
             return None, Pause("hours", "Autopilot works during its active hours.", opens)
-    if await waiting_tabs(db) >= (most := await tabs_max(db)):
+    if await waiting_tabs(db) >= (most := await tabs_max(db)) and not (
+            # A form that JobPilot picked leaves no tab.
+            queued := [row for row in queued if auto.on and row.auto_picked]):
         return None, Pause("tabs", _tabs_message(most))
     limit = await resolve_daily_limit(db)
     if await _used_today(db) >= limit:
@@ -789,7 +928,11 @@ async def check_start(match_id: int, apply_url: str, *, fills: bool = True) -> N
             raise Refused(owner_message(apply_url))
         if fills and (stop := (await chrome_reader.objections()).get(site := site_of(apply_url))):
             raise Refused(sessions.objected(site, stop.note) + ".")
-        if fills and await waiting_tabs(db) >= (most := await tabs_max(db)):
+        leaves_no_tab = (await autopilot.load(db)).on and await db.scalar(
+            select(PrepareRequest.id).where(
+                PrepareRequest.job_match_id == match_id, PrepareRequest.status == "filling",
+                PrepareRequest.auto_picked).limit(1)) is not None
+        if fills and not leaves_no_tab and await waiting_tabs(db) >= (most := await tabs_max(db)):
             raise Refused(_tabs_message(most))
 
 
@@ -865,7 +1008,13 @@ async def finish(request_id: int, status: str, message: str) -> None:
         row = await db.get(PrepareRequest, request_id)
         if row is None:
             return
-        if row.status == "filling" or status == RESULT_FAILED:
+        if row.status == "filling" and status in {
+                RESULT_AWAITING_USER, RESULT_NEEDS_VERIFICATION} and (
+                row.auto_picked and (await autopilot.load(db)).on):
+            # Its own end was not saved, and nobody is asked: what is not known counts as sent.
+            row.status, row.reason, row.finished_at = "failed", MAYBE_SENT, naive_utc_now()
+            await db.commit()
+        elif row.status == "filling" or status == RESULT_FAILED:
             row.status = {
                 RESULT_AWAITING_USER: "needs_owner",
                 RESULT_NEEDS_VERIFICATION: "needs_owner",
@@ -885,6 +1034,8 @@ async def finish(request_id: int, status: str, message: str) -> None:
             page = await _probe(tab) if tab is not None else {}
             if page.get("form"):
                 _handed_over[target_id] = str(page.get("text", ""))
+            if tab is not None:
+                await tab.evaluate(_HANDED_JS)
         except Exception as exc:  # noqa: BLE001 - the owner is asked instead
             logger.info("Could not read the tab handed over: %s", type(exc).__name__)
 
@@ -934,7 +1085,7 @@ async def _tick(app) -> None:
         auto = await autopilot.load(db)
         if auto.works and autopilot.opens_at(auto, naive_utc_now()) is None:
             await _reopen_chrome()
-            await _park(db)
+            await _end_picked(db)
             if auto.picks:
                 await autopilot.pick(db, await _room(db))
         row, pause = await plan_next(db, naive_utc_now())
@@ -1118,7 +1269,10 @@ def _count(number: int, one: str, many: str) -> list[str]:
 
 
 async def _daily_alert(db: AsyncSession) -> None:
-    """One summary a day, in the daytime, and only when something new waits. Counts, no names."""
+    """One summary a day, in the daytime, and only when something new waits. Counts, no names.
+
+    With autopilot on only a form that the owner started themselves can wait for them.
+    """
     from backend.monitor.notify import notify_text
 
     global _alert_after
@@ -1134,7 +1288,8 @@ async def _daily_alert(db: AsyncSession) -> None:
         return
     waiting = list(await db.scalars(
         select(PrepareRequest)
-        .where(PrepareRequest.status.in_(WAITING), PrepareRequest.application_id.is_not(None))
+        .where(PrepareRequest.status.in_(WAITING), PrepareRequest.application_id.is_not(None),
+               *([PrepareRequest.auto_picked.is_(False)] if (await autopilot.load(db)).on else []))
         .order_by(PrepareRequest.finished_at.desc())
     ))
     newest = waiting[0].finished_at if waiting else None

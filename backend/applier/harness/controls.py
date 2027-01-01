@@ -288,7 +288,7 @@ NON_SUBMIT_ROLES = {
 }
 CHOICE_ROLES = {"radio", "checkbox", "switch"}
 SEARCH_FIELD = re.compile(
-    r"\b(?:search|rechercher?|recherche par|suche|suchen|keywords?|mot-clé|mots-clés)\b", re.I
+    r"\b(?:search|rechercher?|recherche par|suche|suchen|keywords?|mots?[\s-]clés?)\b", re.I
 )
 UPLOAD_TARGET = """e => ({
     label: window.__jobpilotHarness?.guard(e, true)?.[2] || '',
@@ -589,6 +589,16 @@ ALL_REQUIRED = (
     r"(?:tous les champs|all (?:the )?fields|every field|alle felder|champs ci-dessous|"
     r"champs suivants|fields below|following fields)[^*]{0,80}"
     r"(?:obligatoire|required|mandatory|compulsory|pflicht|erforderlich)"
+)
+# A sentence that marks only what may stay empty: then a field without a mark is required.
+MARKS_OPTIONAL = (
+    r"(?:optional|optionnel\w*|facultati\w*|freiwillig\w*|optionale?)\b.{0,40}"
+    r"\b(?:marked|indicated|labell?ed|noted|marqu\w*|indiqu\w*|signal\w*|gekennzeichnet|markiert)|"
+    r"without (?:a|any) (?:mark|star|asterisk).{0,40}\b(?:must|required|mandatory)|"
+    r"(?:sauf|unless|except|otherwise|ausser|außer|sofern nicht)\b.{0,80}"
+    r"\b(?:obligatoires?|required|mandatory|optional|facultati\w*|pflicht\w*|erforderlich)|"
+    r"\b(?:obligatoires?|required|mandatory|erforderlich)\b.{0,20}"
+    r"\b(?:sauf|unless|except|ausser|außer|sofern nicht)\b"
 )
 
 PAGE_MARK = r"""() => {

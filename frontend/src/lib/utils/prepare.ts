@@ -12,18 +12,21 @@ export interface RequestGroups {
 	/** A sign-in or a CAPTCHA comes before the form. */
 	signin: PrepareRequest[];
 	working: PrepareRequest[];
+	/** A form of the owner that stopped. */
 	failed: PrepareRequest[];
+	/** A form that JobPilot picked and ended without sending it: nothing is asked about it. */
+	ended: PrepareRequest[];
 }
 
 export function groupRequests(requests: PrepareRequest[]): RequestGroups {
-	const groups: RequestGroups = { ready: [], questions: [], signin: [], working: [], failed: [] };
+	const groups: RequestGroups = { ready: [], questions: [], signin: [], working: [], failed: [], ended: [] };
 	for (const request of requests) {
 		if (request.waiting_for) groups.signin.push(request);
 		else if (request.status === 'ready') groups.ready.push(request);
 		else if (request.status === 'needs_owner') groups.questions.push(request);
 		else if (request.status === 'filling') groups.working.unshift(request);
 		else if (request.status === 'queued') groups.working.push(request);
-		else if (request.status === 'failed') groups.failed.push(request);
+		else if (request.status === 'failed') groups[request.auto_picked ? 'ended' : 'failed'].push(request);
 	}
 	return groups;
 }
@@ -41,7 +44,7 @@ const KINDS: Record<string, string> = {
 	wait: 'Waited',
 	upload: 'Attached',
 	write: 'Wrote a text for',
-	ask: 'Left for you',
+	ask: 'No answer for',
 	leave: 'Left empty',
 	check: 'Checked the form',
 	owner: 'Waited for you',

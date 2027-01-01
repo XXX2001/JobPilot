@@ -4,6 +4,34 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## Nothing waits for you — 2027-01-01
+
+- **A form that JobPilot picked ends sent, or not sent with a reason.** Its tab is closed at once, and no question or
+  alert goes to you. A job that was not sent is tried once more after a day or an update. One that may have been sent is
+  never tried again. Forms that you started keep their tab.
+- **JobPilot answers what you stored no answer for:** yes to nights, travel, mobility and an early start; no to a licence,
+  a registration, an earlier job or a relative in the company that your CV and answers do not show (to nothing outside
+  this short list); your languages only at the level that is asked for; and any fact that
+  they or the posting state. A second look tries to refute each answer. All are listed in Settings, Answers.
+- **Never made up:** work permit, nationality, age, health, criminal record, pay and private matters. "Prefer not to say" is
+  chosen where the form offers it.
+- **An answer of yours is a limit.** With a notice period stored, JobPilot does not say that you can start at once, and
+  with "only within Lyon" stored it does not say that you are mobile.
+- **Left alone:** stay signed in, newsletters, tracking, "I have a preferred name", save this job, optional documents.
+- **Fixed:** a privacy notice that speaks of its "content", terms accepted "by applying" in a box without a mark, and
+  the country of a phone number behind a plain button that shows only a code.
+- **Accounts on employer sites work on more pages:** a hidden box for robots made JobPilot miss the account page of a
+  common application system, so no account was ever opened there. It also follows "Sign in with e-mail", and signs in
+  after a sign-up that ends on the sign-in page.
+- **Fixed:** a consent that JobPilot had accepted was open again on the last page of a form, which was then not sent.
+  The last page is also read to its end at once, not with one look of the form model per screen.
+- **The sign-in box and the job search of a site are no longer taken for the form.** "Stay signed in" is not asked.
+- **Picked forms that were left open before are closed.** Their jobs get a second try only where the record of the form
+  proves that no sending button was pressed and the tab shows no confirmation. A tab that you use is left alone.
+- **Second tries wait for new jobs** and are at most ten a day. A model that stops answering costs a job no try.
+- **A sign-up whose end JobPilot did not see is not made twice**, and one that also took your name or a file and led to
+  no form counts as possibly sent.
+
 ## A first visit to your own sites — 2027-01-01
 
 - **Adding a site takes one address.** Its names come from the address, and a company name can be added.

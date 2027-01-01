@@ -421,6 +421,32 @@
 	</section>
 {/if}
 
+{#if groups.ended.length}
+	<details class="mb-6 max-w-3xl">
+		<summary class="w-fit cursor-pointer text-sm font-semibold tracking-tight">
+			Ended without a confirmed application ({groups.ended.length})
+		</summary>
+		<p class="text-muted-foreground mb-2 mt-0.5 text-xs">
+			JobPilot picked these jobs and closed their tabs. There is nothing for you to do. Where it says
+			"Not sent", JobPilot tries once more after a day or after an update.
+		</p>
+		<ul class="border-border bg-card divide-border divide-y rounded-lg border">
+			{#each groups.ended.toReversed() as row (row.id)}
+				<li class="space-y-1 px-4 py-2" data-request={row.id}>
+					<div class="flex flex-wrap items-baseline justify-between gap-x-3">
+						<h3 id="request-{row.id}" class="min-w-0 break-words text-sm font-medium">{row.title}</h3>
+						<button type="button" disabled={busy !== null} onclick={() => close(row)} aria-describedby="request-{row.id}" title="Takes it off this list, and its next try too" class={quiet}>Close</button>
+					</div>
+					<p class="text-muted-foreground break-words text-xs">{row.company} · {row.host}</p>
+					<p class="break-words text-xs">{reasonText(row).text}</p>
+					<StepTrace requestId={row.id} steps={row.steps} />
+					{@render error(row.id)}
+				</li>
+			{/each}
+		</ul>
+	</details>
+{/if}
+
 {#if groups.working.length}
 	<section aria-labelledby="working-title" class="mb-6 max-w-3xl">
 		<h2 id="working-title" class="text-sm font-semibold tracking-tight">

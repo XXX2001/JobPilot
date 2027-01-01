@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from backend.applier import autopilot, prepare
 from backend.config import settings
@@ -559,40 +559,6 @@ async def test_autopilot_goes_on_with_more_waiting_tabs_but_not_without_end(alwa
     assert (await next_at())[1].reason == "tabs"
 
 
-async def test_the_tab_that_waited_longest_is_closed_and_nothing_is_claimed(
-    queue, always, monkeypatch  # noqa: F811
-):
-    closed = AsyncMock(return_value=True)
-    monkeypatch.setattr(prepare, "close_tab", closed)
-    monkeypatch.setattr(prepare, "_confirmed", AsyncMock(return_value="open"))
-    first, *_ = await waiting(6, 4)
-    await switch()
-    await enqueue(await seed(link(1)))
-    await queue.tick()
-    found = {row.id: row for row in await rows()}
-    assert found[first].status == "failed" and found[first].reason == prepare.PARKED
-    assert closed.await_count >= 1 and queue.filled == [link(1)]
-    applications = {row.id: row for row in await rows(Application)}
-    parked = applications[found[first].application_id]
-    assert parked.status == "awaiting_submission"  # Only the owner says what became of it.
-    async with AsyncSessionLocal() as db:
-        await prepare.release_not_sent(db, await db.get(Application, parked.id))
-    assert (await rows(Application))[0].status == "cancelled"
-
-
-async def test_a_tab_the_owner_closed_may_have_been_sent(queue, always, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(prepare, "_confirmed", AsyncMock(return_value="closed"))
-    monkeypatch.setattr(prepare, "close_tab", AsyncMock(return_value=True))
-    first, *_ = await waiting(6, 4)
-    await switch()
-    await queue.tick()
-    row = next(r for r in await rows() if r.id == first)
-    assert row.reason == prepare.PARKED_UNSURE
-    async with AsyncSessionLocal() as db:
-        with pytest.raises(prepare.Refused):
-            await prepare.release_not_sent(db, await db.get(Application, row.application_id))
-
-
 async def test_interrupted_forms_do_not_stop_autopilot_for_ever(
     queue, always, monkeypatch  # noqa: F811
 ):
@@ -625,34 +591,21 @@ async def test_a_picked_job_that_is_not_wanted_any_more_is_taken_back(
     assert queue.filled == [] and await rows() == []
 
 
-async def test_young_tabs_and_open_tabs_that_do_not_close_are_not_parked(
+async def test_young_tabs_and_open_tabs_that_do_not_close_are_not_ended(
     queue, always, monkeypatch  # noqa: F811
 ):
-    monkeypatch.setattr(prepare, "PARK_AFTER", timedelta(hours=3))
-    await waiting(6, 1)
+    await waiting(2, 1)
+    async with AsyncSessionLocal() as db:
+        await db.execute(update(PrepareRequest).values(auto_picked=True))
+        await db.commit()
     await switch()
+    monkeypatch.setattr(prepare, "LEFT_OPEN", timedelta(hours=3))
     await queue.tick()
     assert {row.status for row in await rows()} == {"needs_owner"}
-    monkeypatch.setattr(prepare, "PARK_AFTER", timedelta(0))
+    monkeypatch.setattr(prepare, "LEFT_OPEN", timedelta(0))
     monkeypatch.setattr(prepare, "close_tab", AsyncMock(return_value=False))
     await queue.tick()
     assert {row.status for row in await rows()} == {"needs_owner"}
-
-
-async def test_a_form_that_may_have_been_sent_is_parked_last_and_says_so(
-    queue, always, monkeypatch  # noqa: F811
-):
-    monkeypatch.setattr(prepare, "close_tab", AsyncMock(return_value=True))
-    monkeypatch.setattr(prepare, "PARK_AFTER", timedelta(hours=3))
-    unsure = (await waiting(5, 9, "needs_verification"))
-    (plain,) = await waiting(1, 4)
-    await switch()
-    await queue.tick()
-    assert next(r for r in await rows() if r.id == plain).status == "failed"
-    await waiting(1, 1)
-    await queue.tick()
-    row = next(r for r in await rows() if r.id == unsure[0])
-    assert row.reason == prepare.PARKED_UNSURE and "may have been sent" in row.reason
 
 
 async def test_alerts_hold_counts_only(queue, always, monkeypatch):  # noqa: F811

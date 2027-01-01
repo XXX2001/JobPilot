@@ -18,6 +18,7 @@ from backend.applier import STATUS_AWAITING_SUBMISSION, STATUS_NEEDS_VERIFICATIO
 from backend.applier.daily_limit import DailyLimitGuard
 from backend.browser import saved_sessions
 from backend.models.application import Application
+from backend.models.assist import PrepareRequest
 from backend.models.job import Job, JobMatch
 from backend.models.user import SiteCredential, UserProfile
 from backend.utils.time import utc_now
@@ -113,9 +114,14 @@ async def _blocked(db: DBSession) -> list[BlockedAction]:
     logins = await db.scalars(
         select(SiteCredential.site_name).where(SiteCredential.method.is_(None)))
     expired = sum(not saved_sessions.has_session(site) for site in set(logins))
-    # Prepared or possibly sent applications that the owner has to finish or check.
+    # Prepared or possibly sent applications that the owner has to finish or check. A form that
+    # JobPilot picked and ended by itself asks nothing of them.
+    ended = select(PrepareRequest.application_id).where(
+        PrepareRequest.auto_picked, PrepareRequest.status == "failed",
+        PrepareRequest.application_id.is_not(None))
     waiting = await db.scalar(select(func.count(Application.id)).where(
-        Application.status.in_([STATUS_AWAITING_SUBMISSION, STATUS_NEEDS_VERIFICATION]))) or 0
+        Application.status.in_([STATUS_AWAITING_SUBMISSION, STATUS_NEEDS_VERIFICATION]),
+        Application.id.not_in(ended))) or 0
     actions = [
         BlockedAction(kind="broken_session", count=expired, href="/settings",
                       label=f"{expired} site login{'s' * (expired != 1)} expired"),

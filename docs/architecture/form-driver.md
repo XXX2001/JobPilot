@@ -99,7 +99,8 @@ The button that closes a dialog box is not in the offered list when the box hold
 
 - `backend/applier/experience.py#answer` makes a fact from "Years of experience by skill" for a typed field.
 - `backend/applier/persona.py#answer`, called by `backend/applier/harness/agent.py#_Run.add_persona_facts`, makes a fact for the very question of a typed field, a list or a set of choices. Under a group question, a field with its own label ("If not, explain") gets none.
-- `backend/applier/harness/agent.py#_Run.infer_answer` asks for an [inferred answer](../applying.md#inferred-answers) before a question is left to the owner, once for a question.
+- `backend/applier/harness/agent.py#_Run.infer_answer` asks for an [inferred answer](../applying.md#inferred-answers) before a question is left open, once for a question. In an unattended form it is also asked when the model chose a stored answer whose question has other words: the send check proves by words (`backend/applier/harness/agent.py#_Run.proved_anew`).
+- `backend/applier/harness/agent.py#_Run.do_without` leaves a control of an unattended form alone for good: one that asks nothing, a field that the page does not require, a box that serves the site. `backend/applier/harness/agent.py#_Run.spare_owner` does it for the private and consent questions that the page reader found.
 - The fact is needed because the send check proves an answer by the words of its question: "Quel est votre préavis ?" shares no word with "Notice period". The facts go into the run's own list, so the send check proves them like stored ones.
 - The country of the job comes from the location of the match (`backend/applier/persona.py#job_countries`).
 - A plain nationality or citizenship question with such a fact is the one private question that autopilot accepts (`backend/applier/persona.py#states_nationality`).
@@ -121,7 +122,7 @@ The button that closes a dialog box is not in the offered list when the box hold
 - **After a step was refused.** See [A step that the page refuses](#a-step-that-the-page-refuses).
 - **Cookie banners.** The refusing control of the banner replaces an accepting one (`backend/applier/harness/agent.py#_Run.cookie_refusal`). When the banner has none, the accepting control can be pressed (`backend/applier/harness/agent.py#_Run.click_stop`).
 - **One tab.** A press that opens another tab does not move the form there: the tab is closed and its address is opened in the form's own tab (`backend/applier/harness/agent.py#_Run.one_tab`). Only a tab that came within ten seconds of JobPilot's own press; any other tab is the owner's.
-- **A choice drawn again.** A page made of components can replace a question after a choice. The new control is the old one when the old one is gone and exactly one control of the same document has its role, name and words and shows the choice; a box that was accepted must also keep its links (`backend/applier/harness/agent.py#_Run.keep_redrawn`). Otherwise it is a new question.
+- **A choice drawn again.** A page made of components can replace a question after a choice. The new control is the old one when the old one is gone and exactly one control of the same document has its role, name and words and shows the choice; a box that was accepted must also keep its links and have no new words around it (`backend/applier/harness/agent.py#_Run.keep_redrawn`). Otherwise it is a new question. The same holds for a notice that JobPilot accepted: when the page was read between the press and the new drawing and the box was empty then, a second question may stand for the same box. It is settled with the first one, so an accepted consent is not open again on the last page.
 - **Ready.** Code decides it. See below.
 
 ### Lists behind a search box
@@ -174,7 +175,7 @@ After each observation the loop takes a mark that does not change when the page 
 
 A step that the model chose and that leaves this mark as it was is an idle step. After `backend/applier/harness/agent.py#MAX_IDLE_STEPS` (4) idle steps in a row the model is not asked again. Code goes on as if the model had answered `DONE`:
 
-- it scrolls on while fields can be below;
+- it scrolls on while fields can be below, without the form model as long as the screen holds only text, buttons and links, and no button that sends, opens a list or answers a question (`backend/applier/harness/agent.py#_Run.scroll_for_more`);
 - it presses nothing, also no "Next" of a form in several steps;
 - then the ready check runs. A form that is not ready goes to the owner at once, without another try at its open fields (`last` in `backend/applier/harness/agent.py#_Run.finish`);
 - the result carries `no_progress`, and `backend/applier/harness/runner.py#Filling.finished` gives such a form to the owner also when it is ready: autopilot does not send a form whose model never said it was done. The message begins with "JobPilot stopped: no progress".
@@ -336,11 +337,15 @@ A job page often shows no field, only a control named "Apply" or "Postuler". It 
 
 A link with a script of its own is not pressed either: the script could send a stored profile. When its name is an apply word ("Apply", "Postuler", "Bewerben") without a word of a stored profile ("easy", "quick", "with", "profile"), `_Run.follow_link` opens the address of the link in the same tab instead, once for an address. That is what a plain link does, and no script of the page runs. The trace shows it as `entry`, "opened by the address of the link". Seen on the same job page: the page's framework puts a click script on every link, so the link to the form was never a plain one. On a form, "Apply" sends what was filled in and is never opened this way.
 
-A button without an address is pressed behind a guard (`backend/applier/harness/agent.py#_Run.press_entry`, `backend/applier/harness/entry_guard.py#EntryGuard`): every request of the tab, and of a tab that the press opens, that is not a plain read is refused. The guard opens when JobPilot is about to enter the first value, or when it is the owner's turn. The other tabs of the owner are not touched. When something was refused and no form came, the job page is loaded again and the press stays with the owner. A refused request counts as "may have been sent", because the page may try it again after the guard: JobPilot then does not send that form. Only statistics and videos do not count, and a page that was loaded again and asked for nothing more. Live 2027-01-01 on two employer systems: the button opened the form, and the only refused requests were statistics.
+A button without an address is pressed behind a guard (`backend/applier/harness/agent.py#_Run.press_entry`, `backend/applier/harness/entry_guard.py#EntryGuard`): every request of the tab, and of a tab that the press opens, that is not a plain read is refused. The guard opens when JobPilot is about to enter the first value, or when it is the owner's turn. The other tabs of the owner are not touched. When something was refused and no form came, the job page is loaded again and the press stays with the owner. A refused request counts as "may have been sent", because the page may try it again after the guard: JobPilot then does not send that form. Only statistics and videos do not count, and a page that was loaded again and asked for nothing more. Live 2027-01-01 on two employer systems: the button opened the form, and the only refused requests were statistics. It is not pressed when it would send a field that already holds a value, or where an account of this run or an earlier one exists.
 
 Not pressed: a name with a word of a stored profile, a site where JobPilot has an account on record, LinkedIn, Indeed and Welcome to the Jungle, and a site with a service worker. Not seen by the guard: a shared worker, a WebSocket that was open before, a site that sends by a plain read, and a page without a form that sends only after JobPilot has left it.
 
 The same holds for a `<button>` that stands in no form and names, in its own `href`, another http(s) address of the same origin (`addressOf` in `backend/applier/harness/snapshot.js`): the button is not pressed, its address is opened.
+
+### What the site has around the form
+
+A header, menu, search area or footer outside a form, a sign-in box (a form with one password, at most one name and nothing else to fill in) and the site's job search (key words and a search button, with no other button, file or address) are not the application (`around` in `backend/applier/harness/snapshot.js`). They are no sign of a form, never asked about and never filled. So "Apply" on such a posting counts as the way to the form, and it is pressed once with sending cut off. When no form comes, the reason says that none was reached, where, and the last button (`backend/applier/harness/agent.py#_Run.no_form`).
 
 ### One file for each upload field
 
@@ -468,6 +473,7 @@ The tests use local Chromium, invented pages and scripted model answers. None co
 | `tests/test_harness_letter_file.py`, `tests/test_letter_file_autopilot.py` | A letter asked as a file: which field, written once, reported, refused; from the queue to the click, on `tests/fixtures/harness/letter_upload.html` |
 | `tests/test_harness_runner.py` | Results, review, send |
 | `tests/test_fewer_stops.py` | The entry guard and inferred answers |
+| `tests/test_nothing_waits.py` | A picked form ends sent or not sent; the retry; forms left open before |
 | `tests/test_harness_send_guard.py` | Step evidence and the owner's press |
 | `tests/test_harness_snapshot.py` | Reader and executor |
 | `tests/test_harness_pace.py` | Text entry and pacing |

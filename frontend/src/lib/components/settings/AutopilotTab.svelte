@@ -87,7 +87,7 @@
 					{/each}
 				</div>
 				<p aria-live="polite" class="mt-2 text-sm">
-					{#if level === 'send' && OPTIONS.some(([name]) => !form?.[name])}Some options under Advanced are off: those forms wait for you.{/if}
+					{#if level === 'send' && OPTIONS.some(([name]) => !form?.[name])}Some options under Advanced are off: forms that need them are not sent.{/if}
 					{#if more.length}Read "What you allow" below, then confirm and save.{/if}
 				</p>
 			</fieldset>

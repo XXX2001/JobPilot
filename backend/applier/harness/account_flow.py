@@ -6,6 +6,7 @@ import logging
 import re
 import secrets
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from difflib import SequenceMatcher
@@ -21,7 +22,7 @@ from backend.scraping.site_prompts import SITE_CONFIGS
 from . import accounts, mailbox
 from .execute import enter_text
 from .page_types import Control, Snapshot, controls
-from .snapshot import StalePage
+from .snapshot import TRAP_WORDS, StalePage, observe
 
 logger = logging.getLogger(__name__)
 
@@ -31,8 +32,10 @@ _SIGNIN = (
     r"connexion|se connecter|me connecter|s['’]identifier|sign in|log in|login|anmelden|einloggen"
 )
 _SIGNUP = (
-    r"créer (?:un|mon) compte|s['’]inscrire|inscription|create (?:an )?account|"
-    r"sign up|register|registrieren|konto erstellen"
+    r"créer (?:un|mon|votre) (?:compte|espace)(?: candidat)?|"
+    r"je (?:me )?crée (?:un|mon) (?:compte|espace)(?: candidat)?|s['’]inscrire|je m['’]inscris|"
+    r"inscription|create (?:an |my |your |new )?account|sign up|register(?: now)?|"
+    r"(?:jetzt )?registrieren|(?:neues )?konto (?:erstellen|anlegen)"
 )
 SIGNIN_WORDS = re.compile(rf"^(?:{_SIGNIN})$", re.I)
 SIGNUP_WORDS = re.compile(rf"^(?:{_SIGNUP})$", re.I)
@@ -81,6 +84,11 @@ _GOOGLE_START_TIMEOUT_S = 15
 _GOOGLE_FINISH_TIMEOUT_S = 30
 _SIGNIN_ONLY = SIGNIN_WORDS
 _SIGNUP_ONLY = SIGNUP_WORDS
+# The way to the e-mail form on a page that lists several ways to sign in.
+_BY_EMAIL = re.compile(
+    r"^(?:(?:sign in|log in|continue|se connecter|continuer|s['’]identifier) (?:with|using|by|avec|par) "
+    r"(?:an |your |my |un |une |votre |mon |l['’])?(?:adresse )?e-?mail(?: address)?|"
+    r"mit (?:der )?e-?mail(?:-adresse)? (?:anmelden|fortfahren|weiter))$", re.I)
 OPT_IN_WORDS = re.compile(
     r"newsletter|marketing|offres|alertes|partenaires|promotional|job\s*alerts?|"
     r"recevoir|receive|e-?mails|communications|actualités|news|updates|Neuigkeiten|"
@@ -93,11 +101,20 @@ _TERMS = re.compile(
     re.I,
 )
 _ERROR = re.compile(
+    r"already (?:in use|registered|taken)|déjà (?:utilisé|inscrit|pris|enregistré)|bereits verwendet|"
     r"incorrect|invalide|invalid|introuvable|n['’]existe pas|already exists|existe déjà|"
     r"bereits (?:registriert|vorhanden)|(?:konto|account).*existiert bereits|"
     r"ungültig|falsch|nicht gefunden",
     re.I,
 )
+
+# What a page says instead of the form when a sign-up did not work.
+_NOT_OPENED = re.compile(
+    r"(?:could not|couldn['’]t|cannot|unable to) (?:open|create|register|complete|process)|"
+    r"(?:temporarily|currently) unavailable|try again later|something went wrong|"
+    r"n['’]a pas pu|impossible de (?:créer|traiter)|(?:temporairement|actuellement) indisponible|"
+    r"réessaye[rz]|une erreur (?:est survenue|s['’]est produite)|"
+    r"(?:konnte|könnte) nicht|nicht (?:verfügbar|möglich)|später erneut|fehler aufgetreten", re.I)
 
 # No values, HTML, or password-bearing attributes are returned. Include open shadow roots.
 _DOM = r"""
@@ -126,7 +143,13 @@ _DOM = r"""
              (!/postal|postcode|zip/i.test(hint) &&
               /\b(code|otp|bestätigungscode)\b|verification[ _-]?code/i.test(hint)));
     };
+    // A box that only a robot fills in is no field of any form.
+    const trap = e => e.matches('input') && ['text','email','tel','url'].includes(e.type) &&
+        !e.required && new RegExp(String.raw`__TRAP_WORDS__`, 'i').test(
+            [label(e), e.name, e.id, e.placeholder, e.getAttribute('data-automation-id')].join(' ')
+                .normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
     const accountField = e => {
+        if (trap(e)) return true;
         if (e.matches('textarea, [contenteditable], input[type=file]')) return false;
         if (e.matches('input[type=hidden]'))
             return !/\b(application|apply|candidature|bewerbung|dossier)\b/i
@@ -144,13 +167,31 @@ _DOM = r"""
             'familyname|surname|nom|fullname|name|nomcomplet|vorname|nachname|phone|' +
             'phonenumber|telephone|tel|telefon|telefonnummer|country|countryname|pays|land)$');
         const named = label(e);
-        return named ? allowed.test(normalize(named)) :
+        // "Username (your e-mail address)": what stands in brackets explains the name.
+        return named ? allowed.test(normalize(named)) || /^(identifiant|username|user|email|emailorusername|usernameoremail|emailouidentifiant|mobilenumber)$/
+                .test(normalize(named.replace(/\([^)]*\)/g, ''))) :
             [e.autocomplete, e.name, e.id, e.placeholder].some(s => allowed.test(normalize(s)));
     };
+    // The job search and the language list around the page, and the hidden answer of a captcha.
+    const beside = e => /captcha/i.test([e.name, e.id].join(' ')) && !visible(e) ||
+        !!window.__jobpilotHarness?.around?.(e) &&
+        !(e.form || e.closest('form'))?.querySelector('input[type=password]');
+    // The choices of a cookie notice are no application.
+    const notice = form => /cookie|traceurs/i.test(form.textContent) && fields(form).every(e =>
+        e.matches('input[type=hidden], input[type=checkbox], input[type=radio], ' +
+                  '[role=checkbox], [role=radio], [role=switch]'));
     const fields = root => query(root, 'input, select, textarea, [contenteditable], ' +
         '[role=textbox], [role=combobox], [role=checkbox], [role=radio], [role=switch], ' +
         '[role=slider], [role=spinbutton]')
-        .filter(e => !e.matches('input[type=submit], input[type=button], input[type=reset]'));
+        .filter(e => !e.matches('input[type=submit], input[type=button], input[type=reset]') &&
+            !trap(e) && !beside(e));
+    // A form of its own beside the sign-in box of the site: the page is about that form.
+    const ownForm = () => {
+        const signIn = query(document, 'input[type=password]').map(e => e.form).filter(Boolean);
+        return signIn.length > 0 && query(document, 'form').some(f => !signIn.includes(f) && !notice(f) &&
+            [...f.elements].filter(e => visible(e) && fields(f).includes(e) &&
+                !/search/i.test(e.type) && e.type !== 'email' && !/mail/i.test(label(e))).length > 0);
+    };
     const accountElement = (e, allowCode) =>
         e.matches('button, input[type=submit], input[type=button], input[type=reset]') ||
         (e.matches('input, select') && (accountField(e) || (allowCode && code(e))));
@@ -207,7 +248,7 @@ _DOM = r"""
         if (container && (
             [...(container.elements || query(container, '*').filter(c =>
                 c.matches('input, select, textarea, button, fieldset, output, object') ||
-                c.constructor.formAssociated))].some(c => !accountElement(c, allowCode)) ||
+                c.constructor.formAssociated))].some(c => !beside(c) && !accountElement(c, allowCode)) ||
             fields(container).some(c => !accountField(c) && !(allowCode && code(c)))
         )) return false;
         return !applicationText(accountText(e));
@@ -222,7 +263,8 @@ _DOM = r"""
             /__GOOGLE_BUTTON_WORDS__/i.test(s)) &&
             !names.some(s => /\bapply\b|postul|candidat|bewerben|submit/i.test(s));
     };
-""".replace("__GOOGLE_BUTTON_WORDS__", GOOGLE_BUTTON_WORDS.pattern)
+""".replace("__GOOGLE_BUTTON_WORDS__", GOOGLE_BUTTON_WORDS.pattern).replace(
+    "__TRAP_WORDS__", TRAP_WORDS)
 ACCOUNT_PAGE_JS = (
     "() => {"
     + _DOM
@@ -245,20 +287,37 @@ ACCOUNT_PAGE_JS = (
             /check (your )?(e-?mail|inbox)/i,
             /v[ée]rifiez (votre |vos )?(e-?mail|messagerie)/i,
             /consultez (votre |vos )?(e-?mail|messagerie)/i,
-            /prüfen sie.*(e-mail|postfach)/i
+            /prüfen sie.*(e-mail|postfach)/i,
+            /e-?mail (has been|was|is being) sent|sent (you )?an? (\w+ )?e-?mail/i,
+            /e-?mail .{0,40}a été envoyé|envoyé un e-?mail/i, /e-mail .{0,40}(gesendet|geschickt)/i,
+            /(verify|activate|confirm) your (e-?mail|account)/i,
+            /(activez|confirmez|validez) votre (compte|adresse)/i
         ].some(pattern => pattern.test(document.body?.innerText || '')),
         input_count: fields(document).filter(e => !e.matches('input[type=hidden]')).length,
         code_count: codes.length,
-        application: query(document, 'input[type=file], textarea, [contenteditable]').length > 0 ||
+        unknown: [...new Set(fields(document).filter(e => visible(e) && !accountField(e) && !code(e))
+            .map(e => label(e) || e.name || e.type))].slice(0, 3),
+        sends: [...passwords, ...codes].some(e => applicationText(accountText(e))),
+        application: query(document, 'input[type=file], textarea, [contenteditable]')
+                .some(e => !beside(e)) || ownForm() ||
             fields(document).some(e => !accountField(e) && !code(e)) ||
             query(document, 'form').some(f =>
-                [...f.elements].some(e => !accountElement(e, true))) ||
+                [...f.elements].some(e => !beside(e) && !accountElement(e, true))) ||
             [...passwords, ...codes, ...controls.filter(e =>
                 !e.form && !e.closest('form, fieldset, dialog, section') &&
                 /__ACCOUNT_WORDS__/i.test(label(e)))].some(e => !accountContainer(e, true))
     };
 }"""
 ).replace("__ACCOUNT_WORDS__", rf"^(?:{_SIGNIN}|{_SIGNUP})$")
+_FIELDS_JS = "() => {" + _DOM + "return fields(document).filter(visible).length; }"
+# What a sign-up page took beside the account: a file, or a name or a phone number. The site can
+# take it for an application.
+_BESIDE_ACCOUNT_JS = "() => {" + _DOM + r"""
+    if (query(document, 'input[type=file]').some(e => e.files.length)) return 'file';
+    return fields(document).some(e => visible(e) && e.value &&
+        !e.matches('input[type=password], input[type=email], input[type=checkbox], input[type=hidden]') &&
+        !/mail|courriel|user|identifiant|benutzer/i.test([label(e), e.name, e.id].join(' ')))
+        ? 'fields' : ''; }"""
 _LABEL_JS = "e => {" + _DOM + "return label(e); }"
 _CODE_JS = "e => {" + _DOM + "return code(e); }"
 _ACCOUNT_CONTROL_JS = "(e, allowCode) => {" + _DOM + "return accountContainer(e, allowCode); }"
@@ -283,15 +342,20 @@ _APPLICATION_SEEN_JS = (
     + _DOM
     + r"""
     if (query(document, 'input[type=file], textarea, [contenteditable]').length) return true;
+    // Neither is what the site has around the page.
+    const around = e => !!window.__jobpilotHarness?.around?.(e);
     if (query(document, 'input[type=radio], input[type=checkbox], [role=radio], ' +
-        '[role=checkbox], [role=switch]').some(e => e.form || e.closest('form'))) return true;
+        '[role=checkbox], [role=switch]').some(e => {
+            const form = e.form || e.closest('form');
+            return form && !around(e) && !notice(form);
+        })) return true;
     const search = e => e.type === 'search' || e.getAttribute('role') === 'searchbox' ||
         e.closest('[role=search], form[action*="search" i]') ||
         /\b(search|rechercher?|recherche par|suche|suchen|keywords?|mot-clé|mots-clés)\b/i
             .test(label(e));
     return nodes.some(node => {
         const e = window.__jobpilotHarness?.nodes.get(node);
-        return e?.isConnected && !search(e);
+        return e?.isConnected && !search(e) && !around(e);
     });
 }"""
 )
@@ -386,6 +450,7 @@ async def _account_page(
     try:
         for frame in page.frames:
             state = await frame.evaluate(ACCOUNT_PAGE_JS)
+            del state["unknown"], state["sends"]
             if state.pop("application"):
                 return None
             input_count += state.pop("input_count")
@@ -413,6 +478,20 @@ async def _account_page(
         )
         else None
     )
+
+
+async def why_no_account(page: Page) -> str:
+    """Why a sign-in page was not taken for one: the next such page can be understood from it."""
+    unknown: list[str] = []
+    sends = False
+    with suppress(PlaywrightError):
+        for frame in page.frames:
+            state = await frame.evaluate(ACCOUNT_PAGE_JS)
+            unknown += state["unknown"]
+            sends = sends or state["sends"]
+    if unknown:
+        return "it also asks for " + ", ".join(f'"{name[:60]}"' for name in unknown[:3])
+    return "its text speaks of sending an application" if sends else ""
 
 
 def google_host(url: str) -> bool:
@@ -782,6 +861,9 @@ class AccountFlow:
     pending: bool = field(default=False, init=False)
     attempted: bool = field(default=False, init=False)
     signup_since: datetime | None = field(default=None, init=False)
+    refused: bool = field(default=False, init=False)  # the site said no to the sign-up
+    beside_account: str = field(default="", init=False)  # what the sign-up sent with it
+    signed_up: bool = field(default=False, init=False)  # a sign-up was pressed in this run
     verification_read: bool = field(default=False, init=False)
     verified: bool = field(default=False, init=False)
     failed: bool = field(default=False, init=False)
@@ -865,8 +947,8 @@ class AccountFlow:
 
     async def _choose_mode(self) -> None:
         row = await self.registry.find_account(self.key)
-        # A sign-up whose outcome nobody saw proves no account: the site says if one exists.
-        self.known = bool(row) and getattr(row, "status", "") != ATTEMPTED
+        # Also a sign-up whose outcome nobody saw: one sign-in tells, and no second sign-up.
+        self.known = bool(row)
         self.mode = "signin" if self.known else "signup"
 
     async def _recorded_method(self, page: Page) -> str | None:
@@ -884,6 +966,49 @@ class AccountFlow:
             and await self.registry.new_accounts_today() >= MAX_NEW_ACCOUNTS_PER_DAY
         ):
             raise AccountHandoff("Daily limit of 10 new accounts reached")
+
+    async def press_way(self, page: Page) -> str:
+        """Press the way to the account form on a page without a password; its name, or "".
+
+        A known account looks for the sign-in, another one for the sign-up first. A control that
+        sends a form with something to fill in is no way but an answer."""
+        if not (self.password and self.email and account_allowed(page.url)) or (
+                self.application_started or self.application_seen or self.attempted):
+            return ""
+        try:
+            known = await self.registry.find_account(self.registry.site_key(page.url))
+        except ValueError:
+            return ""
+        if not (known or self.new_accounts):
+            return ""
+        words = (SIGNIN_WORDS, _BY_EMAIL) if known else (SIGNUP_WORDS, _BY_EMAIL, SIGNIN_WORDS)
+        found: list[tuple[int, ElementHandle, str]] = []
+        for frame in await _writable_frames(page):
+            for control in await frame.locator(
+                "a:visible, button:visible, [role=button]:visible, [role=link]:visible"
+            ).element_handles():
+                name = " ".join((await control.evaluate(_SWITCH_STATE_JS))["label"].split())
+                rank = next((i for i, word in enumerate(words) if word.fullmatch(name)), None)
+                if rank is None or (page.url, "way", name) in self.form_switches:
+                    await control.dispose()
+                    continue
+                found.append((rank, control, name))
+        try:
+            for _, control, name in sorted(found, key=lambda each: each[0]):
+                if await control.evaluate(
+                    "(e, name) => {" + _DOM + f"const state = ({_SWITCH_STATE_JS})(e); "
+                    "return e.isConnected && visible(e) && !googleControl(e) && "
+                    "state.label.replace(/\\s+/g, ' ').trim() === name && !(state.submits && "
+                    "fields(e.form).some(c => !c.matches('input[type=hidden]'))); }", name):
+                    self.form_switches.add((page.url, "way", name))
+                    await control.click(timeout=1500)
+                    await page.wait_for_load_state("domcontentloaded")
+                    return name
+        finally:
+            for _, control, _ in found:
+                with suppress(PlaywrightError):
+                    await control.dispose()
+        return ""
 
     async def _switch_form(self, page: Page, acct: AccountPage) -> bool:
         controls: list[tuple[ElementHandle, str, bool]] = []
@@ -913,6 +1038,13 @@ class AccountFlow:
             or acct.password_inputs > 1
             or any(submits and _SIGNUP_ONLY.fullmatch(label) for _, label, submits in controls)
         )
+        if self.mode == "signup" and self.attempted and self.signup_since and not signup and (
+                acct.has_password):
+            # The sign-up was sent, and the site now shows its sign-in. Only a sign-in that
+            # works proves the account, and one that is refused leads to no second sign-up.
+            if self.verified:
+                await self.record("verified")
+            self.mode, self.known, self.switched = "signin", self.verified, True
         desired = _SIGNUP_ONLY if self.mode == "signup" else _SIGNIN_ONLY
         if signup == (self.mode == "signup"):
             return False
@@ -952,6 +1084,11 @@ class AccountFlow:
         return False
 
     async def detect(self, page: Page) -> AccountPage | None:
+        # A page that is loading now is no account page yet; the next look reads it.
+        with suppress(PlaywrightError, StalePage):
+            if not (self.application_started or self.application_seen) and not await page.evaluate(
+                    "!!window.__jobpilotHarness"):
+                await observe(page)  # It tells the site's own search and lists from the fields.
         return (
             None
             if self.application_started or self.application_seen
@@ -998,9 +1135,14 @@ class AccountFlow:
                 for line in lines[start:end]
             )
             if _ERROR.search(new_text):
-                if self.switched or self.verification_read or acct is None:
+                both = self.signed_up and self.mode == "signin"  # no second sign-up after that
+                if self.switched or self.verification_read or acct is None or both:
                     self.failed = True
-                    await self.record("failed")
+                    # Said no to neither: nobody saw whether the sign-up worked. After a clear
+                    # refusal the record keeps the next job from a second sign-up.
+                    unproved = (self.mode == "signin" and not self.known and self.signed_up
+                                and not self.refused)
+                    await self.record(ATTEMPTED if unproved else "failed")
                     raise AccountHandoff("Account sign-in failed")
                 if self.known:
                     # One account per site: a refused sign-in never leads to a second one.
@@ -1010,10 +1152,18 @@ class AccountFlow:
                         "The site refused the sign-in to the account JobPilot has on record. "
                         "Sign in in the open tab, or remove the site from the accounts in "
                         "Settings, Sites if no account exists there")
-                self.mode = "signup" if self.mode == "signin" else "signin"
+                self.refused = self.mode == "signup"
+                self.mode = "signin" if self.refused else "signup"
                 self.switched = True
                 self.signup_since = None
         if acct is None:
+            if (self.attempted and self.mode == "signup" and not self.verified
+                    and not await page.evaluate(_FIELDS_JS)
+                    and _NOT_OPENED.search(await _page_text(page))):
+                self.failed = True  # The record stays "attempted": it claims no account.
+                if self.beside_account != "file":
+                    self.beside_account = ""
+                raise AccountHandoff("The site did not open the account")
             if self.attempted and not self.failed:
                 await self.record(
                     "verified"
@@ -1093,7 +1243,8 @@ class AccountFlow:
         if self.failed:
             raise AccountHandoff("Account sign-in failed")
         await self._cap()
-        if self.signup_since is not None and (acct.code_field or acct.check_email_text):
+        if self.signup_since is not None and (acct.code_field or acct.check_email_text) and not (
+                self.verified and acct.has_password):  # Confirmed: now the sign-in.
             if not self.verification_read:
                 self.verification_read = True
                 await self.record("created")
@@ -1170,6 +1321,7 @@ class AccountFlow:
         self.before_text = self.clean(await _page_text(page))
         self.pending = self.attempted = True
         if self.mode == "signup" and self.signup_since is None:
-            self.signup_since = datetime.now(UTC)
+            self.signup_since, self.signed_up = datetime.now(UTC), True
+            self.beside_account = await page.evaluate(_BESIDE_ACCOUNT_JS)
             # Before the press: a run that ends here still counts in today's new accounts.
             await self.record(ATTEMPTED)

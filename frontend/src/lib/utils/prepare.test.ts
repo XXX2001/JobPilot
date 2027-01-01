@@ -71,7 +71,8 @@ describe('groupRequests', () => {
 			request({ id: 5, waiting_for: 'signin' }),
 			request({ id: 6, waiting_for: 'captcha' }),
 			request({ id: 7, status: 'failed' }),
-			request({ id: 8, status: 'closed' })
+			request({ id: 8, status: 'closed' }),
+			request({ id: 9, status: 'failed', auto_picked: true })
 		]);
 		const by = Object.fromEntries(
 			Object.entries(groups).map(([name, rows]: [string, PrepareRequest[]]) => [
@@ -80,7 +81,7 @@ describe('groupRequests', () => {
 			])
 		);
 		// The form being filled comes before those that wait for their turn.
-		expect(by).toEqual({ ready: [3], questions: [4], signin: [5, 6], working: [2, 1], failed: [7] });
+		expect(by).toEqual({ ready: [3], questions: [4], signin: [5, 6], working: [2, 1], failed: [7], ended: [9] });
 	});
 });
 

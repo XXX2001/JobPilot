@@ -13,7 +13,7 @@ from backend.applier import answers, experience
 from backend.applier.harness import agent
 from backend.applier.harness import infer as inference
 from backend.applier.harness.form_model import Fact
-from backend.applier.harness.infer import Proposal, Review
+from backend.applier.harness.infer import Papers, Proposal, Review
 from backend.database import AsyncSessionLocal
 from backend.models.assist import StoredAnswer
 from tests.test_autopilot_send import FILL, NAME, auto, form  # noqa: F401
@@ -299,7 +299,140 @@ def test_code_decides_what_an_inferred_answer_may_say(question, options, proposa
     assert asked and inference.accepted(asked, options, proposal, CV, known) == answer
 
 
-class Papers:
+KNOWN = Papers(
+    "Master of Science, Example University, 2021\nTechnician at Sample Labs 2021-2024, HPLC for 2 years.",
+    [Fact("a", "Driving licence", "B"), Fact("b", "Languages spoken and levels", "English C1")],
+    "Fictive Pharma seeks a technician for its department Quality Control.", "Fictive Pharma SAS")
+YES_NO = ["Yes", "No"]
+
+
+@pytest.mark.parametrize("question, options, proposal, answer", [
+    # What the applicant would accept: the answer that keeps the application open.
+    ("Are you willing to work on weekends?", ["Yes"], Proposal(answer="Yes", basis="willing"), "Yes"),
+    ("Êtes-vous mobile en France ?", ["Oui", "Non"], Proposal(answer="Oui", basis="willing"), "Oui"),
+    ("Êtes-vous prêt(e) à travailler de nuit ?", [], Proposal(answer="Oui", basis="willing"), "Oui"),
+    ("Are you willing to work at night?", YES_NO, Proposal(answer="No", basis="willing"), None),
+    ("Would you accept an unpaid trial?", YES_NO, Proposal(answer="Yes", basis="willing"), None),
+    ("Are you willing to sign our clause?", YES_NO, Proposal(answer="Yes", basis="willing"), None),
+    ("Are you a team leader?", YES_NO, Proposal(answer="Yes", basis="willing"), None),
+    # What no paper shows is a no; what one shows is not.
+    ("Possédez-vous un numéro ADELI ?", ["oui", "non"],
+     Proposal(answer="non", basis="absent", about="numéro ADELI"), "non"),
+    ("Have you previously been employed with us?", YES_NO,
+     Proposal(answer="No", basis="absent", about="employed with us"), "No"),
+    ("Do you have a relative in our company?", YES_NO,
+     Proposal(answer="No", basis="absent", about="relative"), "No"),
+    ("Have you worked at Sample Labs?", YES_NO,
+     Proposal(answer="No", basis="absent", about="Sample Labs"), None),
+    ("Do you have a driving licence?", YES_NO,
+     Proposal(answer="No", basis="absent", about="driving licence"), None),
+    ("Possédez-vous un numéro ADELI ?", ["oui", "non"],
+     Proposal(answer="oui", basis="absent", about="numéro ADELI"), None),
+    ("Have you ever used another name?", YES_NO,
+     Proposal(answer="No", basis="absent", about="another name"), None),  # silence is no answer
+    # A passage has to say it: no diploma, level or number that is not there.
+    ("Niveau d'études", ["Bac+3", "Bac+5"],
+     Proposal(answer="Bac+5", basis="stated", quote="Master of Science"), "Bac+5"),
+    ("Niveau d'études", ["Bac+3", "Bac+8"],
+     Proposal(answer="Bac+8", basis="stated", quote="Master of Science"), None),
+    ("Do you have a pharmacist diploma?", YES_NO, Proposal(
+        answer="Yes", basis="stated", about="pharmacist diploma", quote="Master of Science"), None),
+    ("English level", ["B2", "C2"],
+     Proposal(answer="C2", basis="stated", quote="English C1"), None),
+    ("Last employer", [], Proposal(answer="Sample Labs", basis="stated", quote="at Sample Labs"),
+     "Sample Labs"),
+    ("Last employer", [], Proposal(answer="Sample Labs", basis="stated", quote="at Sample Lab Ltd"),
+     None),
+    ("Which department is this job in?", [], Proposal(
+        answer="Quality Control", basis="posting", quote="department Quality Control"),
+     "Quality Control"),
+    ("Do you know our department?", YES_NO, Proposal(
+        answer="Yes", basis="posting", quote="department Quality Control"), None),
+])
+def test_code_decides_what_any_other_answer_may_say(question, options, proposal, answer):
+    assert inference.allowed(question, options, proposal, KNOWN) == answer
+
+
+@pytest.mark.parametrize("question", [
+    "Disposez-vous d'un niveau B2 en allemand ?", "Disposez-vous d'un CACES 3 ?",
+    "Are you comfortable speaking German?", "Are you comfortable lifting 25 kg on night shifts?",
+    "Are you able to work in Germany?", "Do you have a car and are you willing to travel?",
+    "Are you fluent in German and available to start in May?",
+    "Are you willing to assign all your inventions to us?",
+    "Are you open to signing a two-year commitment for this role?",
+    "Is there anything that would prevent you from being able to travel?",
+    "Are you willing to work nights?",  # the applicant stored a no to shifts
+])
+def test_a_claim_or_a_commitment_is_no_question_of_willingness(question):
+    papers = Papers("German A2", [Fact("n", "Night shifts", "No")])
+    willing = Proposal(answer="Yes", basis="willing")
+    assert inference.allowed(question, YES_NO, willing, papers) is None
+    assert inference.allowed("Are you willing to relocate?", YES_NO, willing, papers) == "Yes"
+
+
+STUDENT = Papers(
+    "3rd year PhD candidate. Permis B. English C1, German A2. Robotics engineer 2022-2024.",
+    [Fact("p", "Do you hold a PMP", "No"),
+     Fact("d", "Comfortable working in German", "Yes", by_jobpilot=True)])
+
+
+@pytest.mark.parametrize("question, options, proposal", [
+    ("Highest degree obtained", ["Master", "PhD"],
+     Proposal(answer="PhD", basis="stated", quote="PhD candidate")),
+    ("Do you have a PhD?", YES_NO,
+     Proposal(answer="Yes", basis="stated", about="PhD", quote="PhD candidate")),
+    ("Do you have a B2 level of German?", YES_NO,
+     Proposal(answer="Yes", basis="stated", about="German", quote="German A2")),
+    ("Do you speak fluent German?", YES_NO,
+     Proposal(answer="Yes", basis="stated", about="German", quote="English C1, German A2")),
+    ("German level", ["A2", "C1"],
+     Proposal(answer="C1", basis="stated", about="German", quote="English C1, German A2")),
+    ("Do you have at least 5 years in robotics?", YES_NO,
+     Proposal(answer="Yes", basis="stated", about="robotics", quote="Robotics engineer 2022-2024")),
+    ("Are you PMP certified?", YES_NO,
+     Proposal(answer="Yes", basis="stated", about="PMP", quote="Do you hold a PMP")),
+    ("Do you speak German?", YES_NO,
+     Proposal(answer="Yes", basis="stated", about="German", quote="Comfortable working in German")),
+    ("Do you have a driving licence?", YES_NO,
+     Proposal(answer="No", basis="absent", about="driving licence")),
+    ("Can you confirm you have no relatives working here?", YES_NO,
+     Proposal(answer="No", basis="absent", about="relatives")),
+])
+def test_a_passage_proves_no_more_than_it_says(question, options, proposal):
+    assert inference.allowed(question, options, proposal, STUDENT) is None
+
+
+@pytest.mark.parametrize("question", [
+    "Are you legally entitled to work in the UK?", "Do you need a visa?", "What is your gender?",
+    "Do you have a criminal record?", "Do you have a disability?", "Nationality",
+    "Are you subject to a non-compete clause?", "What are your pay expectations?",
+    "Date of birth", "Do you accept our terms of use?", "Dürfen Sie in Deutschland arbeiten?",
+    "Have you been subject to disciplinary action by an employer?",
+    "Are you bound by a confidentiality agreement with a former employer?",
+])
+def test_some_questions_are_answered_by_the_owner_or_not_at_all(question):
+    assert inference.owners_alone(question)
+
+
+@pytest.mark.parametrize("question, options, place", [
+    ("How did you hear about us?", [], "LinkedIn"),
+    ("Par quel moyen avez-vous pris connaissance de l'offre ?", ["Salon", "LinkedIn"], "LinkedIn"),
+    ("Where did you find this job?", ["Friend", "Job board", "Other"], "Job board"),
+    ("Where did you find this job?", ["Friend", "Other"], "Other"),
+    ("Where did you find this job?", ["Friend", "Fair"], None),
+    ("Where did you study?", ["LinkedIn"], None),
+    ("Wie haben Sie von uns gehört?", [], "LinkedIn"),
+    # Questions of an interview, and about the applicant's own past.
+    ("Where do you see yourself in our company in five years?", [], None),
+    ("How did you find working in your last job?", [], None),
+    ("How did you learn to handle conflict in your last position?", [], None),
+])
+def test_where_the_posting_was_found_is_said_as_it_is(question, options, place):
+    assert inference.heard_of_it(question, options, "LinkedIn") == place
+    assert inference.heard_of_it(question, options, "") is None
+
+
+class Said:
     def __init__(self, *said):
         self.said, self.prompts = list(said), []
 
@@ -320,8 +453,9 @@ class Papers:
     ([Proposal(answer="0", basis="absent"), TimeoutError()], None, 2),
 ])
 async def test_both_looks_have_to_agree(said, value, calls):
-    papers = Papers(*said)
-    assert await inference.infer(papers, ASKED, [], cv_text=CV, facts=FACTS) == value
+    papers = Said(*said)
+    found = await inference.infer(papers, ASKED, [], Papers(CV, FACTS))
+    assert (found and found.value) == value
     assert len(papers.prompts) == calls and LIST not in "".join(papers.prompts)
 
 
@@ -332,7 +466,7 @@ async def test_both_looks_have_to_agree(said, value, calls):
 ])
 async def test_autopilot_sends_an_inferred_answer_and_keeps_it(  # noqa: F811
         auto, monkeypatch, said, sent):  # noqa: F811
-    papers = Papers(*said)
+    papers = Said(*said)
 
     async def context(job_id):
         return "Technician", "Example", CV

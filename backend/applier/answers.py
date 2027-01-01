@@ -7,16 +7,19 @@ import json
 import re
 from datetime import timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.applier import POSSIBLY_SUBMITTED_STATUSES
 from backend.applier.harness.form_model import Fact, _normal, owner_only, topics, yes_no
 from backend.applier.harness.snapshot import match_option
-from backend.models import AnswerWording, Job, JobMatch, OpenQuestion, StoredAnswer, UserProfile
+from backend.models import AnswerWording, Application, Job, JobMatch, OpenQuestion, PrepareRequest, StoredAnswer, UserProfile
 from backend.utils.time import naive_utc_now
 
-#: The source of an answer that no person gave.
-INFERRED = "inferred"
+#: The sources of an answer that no person gave: read from the papers, or chosen because it
+#: keeps the application open.
+INFERRED, DEFAULT = "inferred", "default"
+GIVEN_BY_JOBPILOT = frozenset({INFERRED, DEFAULT})
 
 
 class DuplicateAnswer(ValueError):
@@ -54,7 +57,7 @@ def expired(row):
 
 def row_fact(row):
     meaning = row.meaning + (f" ({row.language})" if row.language else "")
-    return Fact(f"answer_{row.id}", meaning, row.value)
+    return Fact(f"answer_{row.id}", meaning, row.value, row.source in GIVEN_BY_JOBPILOT)
 
 
 def _scalar(value: str):
@@ -104,6 +107,31 @@ async def _profile_facts(db: AsyncSession) -> list[Fact]:
     return facts
 
 
+async def employers_applied_to(db: AsyncSession) -> list[str | None]:
+    """The employer of each application that was sent, or may have been; None where none is known.
+
+    A form whose own text says that it may have been sent counts, whatever its tracker entry says.
+    """
+    tracked = (select(Job.company).select_from(Application)
+               .outerjoin(JobMatch, JobMatch.id == Application.job_match_id)
+               .outerjoin(Job, Job.id == JobMatch.job_id)
+               .where(Application.status.in_(POSSIBLY_SUBMITTED_STATUSES)))
+    forms = (select(Job.company).select_from(PrepareRequest)
+             .outerjoin(JobMatch, JobMatch.id == PrepareRequest.job_match_id)
+             .outerjoin(Job, Job.id == JobMatch.job_id)
+             .where(or_(PrepareRequest.reason.icontains("may have been s"),
+                        PrepareRequest.reason.icontains("cannot be ruled out"))))
+    return [*await db.scalars(tracked), *await db.scalars(forms)]
+
+
+def _holds(row: StoredAnswer, company: str) -> bool:
+    """Whether a kept answer of JobPilot may be used as it is. The owner's always may."""
+    from backend.applier.harness.infer import still_allowed  # it reads this module's readers
+
+    return row.source not in GIVEN_BY_JOBPILOT or still_allowed(
+        row.meaning, row.value, company, willing=row.source == DEFAULT)
+
+
 async def load_facts(db: AsyncSession, *, company: str) -> list[Fact]:
     """The profile and the stored answers that may be used for this company today."""
     facts = {_normal(fact.meaning): fact for fact in await _profile_facts(db)}
@@ -116,6 +144,8 @@ async def load_facts(db: AsyncSession, *, company: str) -> list[Fact]:
             if not _normal(row.company) or _normal(row.company) != _normal(company):
                 continue
         elif row.answer_class == "company":
+            continue
+        if not _holds(row, company):
             continue
         fact = row_fact(row)
         facts[_normal(fact.meaning)] = fact
@@ -170,8 +200,17 @@ async def is_known(
     )
 
 
-async def keep_inferred(db: AsyncSession, question: str, value: str) -> Fact | None:
-    """Store an answer about a named skill that JobPilot inferred; the owner can change it.
+def of_one_employer(question: str, options: list[str], value: str, company: str) -> bool:
+    return _guess_class(question, options, value, company) == "company"
+
+
+async def keep_inferred(
+    db: AsyncSession, question: str, value: str, *, source: str = INFERRED,
+    company: str | None = None,
+) -> Fact | None:
+    """Store an answer that JobPilot gave itself; the owner can change it.
+
+    With a *company* it is kept for that employer alone.
 
     The first answer stays until it expires, so that the same question gets the same answer. An
     answer of the owner, also an emptied one ("do not answer this"), is never replaced.
@@ -179,21 +218,25 @@ async def keep_inferred(db: AsyncSession, question: str, value: str) -> Fact | N
     meaning = question.strip().rstrip(" *:")
     if any(_normal(fact.meaning) == _normal(meaning) for fact in await _profile_facts(db)):
         return None
+    scoped = (company or "").strip() or None
     same = [r for r in await db.scalars(select(StoredAnswer))
-            if not is_mirror(r) and _normal(r.meaning) == _normal(meaning)]
-    row = next((r for r in same if r.source == INFERRED), None)
+            if not is_mirror(r) and _normal(r.meaning) == _normal(meaning)
+            and (r.company is None or _scope(r.company) == _scope(scoped))]
+    row = next((r for r in same if r.source in GIVEN_BY_JOBPILOT
+                and _scope(r.company) == _scope(scoped)), None)
     if len(same) > (row is not None):
         return None
-    if row is None or expired(row):
+    if row is None or expired(row) or not _holds(row, company or ""):
         # It changes: a new CV can say more.
-        row = await save_answer(db, meaning=meaning, value=value, answer_class="changes",
-                                row=row, source=INFERRED)
+        row = await save_answer(
+            db, meaning=meaning, value=value, answer_class="company" if scoped else "changes",
+            company=scoped, row=row, source=source)
     return row_fact(row)
 
 
 async def remove(db: AsyncSession, row) -> None:
     """Delete an answer. An inferred one leaves an empty mark, or it would come back."""
-    if row.source == INFERRED:
+    if row.source in GIVEN_BY_JOBPILOT:
         row.value, row.source = "", "owner"
     else:
         await db.delete(row)
@@ -310,7 +353,7 @@ async def _save_answer(
         language,
     ):
         await db.execute(delete(AnswerWording).where(AnswerWording.answer_id == row.id))
-    if row.source == INFERRED:
+    if row.source in GIVEN_BY_JOBPILOT:
         row.source = source  # Seen and saved by the owner, it is the owner's answer.
     row.meaning, row.value, row.answer_class = meaning, value, answer_class
     row.language, row.company = language, company

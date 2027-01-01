@@ -7,7 +7,7 @@ The monitor finds new postings within minutes, stores each once and scores it. T
 | `backend/monitor/poller.py` | `monitor_tick`, `poll_source`, `next_due`, `rescore_stale`, the write lock |
 | `backend/monitor/store.py` | `upsert_discovered`, `match_new`, `rescore_all`, `raw_to_details` |
 | `backend/monitor/shortlist.py` | Fetches the full posting, judges it, sends the alerts |
-| `backend/monitor/awake.py` | `stay_awake` while a form is filled or the shortlist runs |
+| `backend/monitor/awake.py` | `stay_awake` while a form is filled or the shortlist runs, `keep_awake` during the active hours of autopilot |
 | `backend/monitor/notify.py` | `notify_new_match` (WebSocket + ntfy), `notify_text` |
 | `backend/monitor/linkedin_detail.py` | Reads matched LinkedIn cards in the JobPilot Chrome ([browser.md](browser.md)) |
 | `backend/scraping/sources/` | One adapter per source, registered in `ADAPTERS` |

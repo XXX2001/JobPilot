@@ -55,7 +55,9 @@ A sent application cannot be taken back.
 
 The default active hours are 08:30 to 20:30. To start earlier, for example at 07:30, set **From** under **Settings, Automation**. Each day starts up to 45 minutes after that time.
 
-The computer must be on, and JobPilot must be running.
+The computer must be on, and JobPilot must be running. JobPilot cannot wake a computer that sleeps.
+
+During the active hours JobPilot keeps the computer awake while it picks and sends by itself and the limits of the day are not reached. The screen stays on too. This works with GNOME only; elsewhere, switch automatic suspend off yourself. Outside these hours the computer may sleep. On Linux, no form starts after a sleep before the network is back.
 
 | When | What happens |
 | --- | --- |
@@ -76,9 +78,11 @@ The computer must be on, and JobPilot must be running.
 
 30 started forms do not mean 10 sent ones: on many days fewer are sent.
 
-**Second tries.** A job whose form failed is tried once more, only when nothing can have been sent and nobody typed or clicked in its tab. A form that ended "Not sent" waits a day, or less when the code of the forms changed on your computer. Another failure waits an hour. A try that ended because no form model answered does not count, up to 5 forms of one job; JobPilot then waits 30 minutes.
+**Second tries.** A job whose form failed is tried once more, only when nothing can have been sent and nobody typed or clicked in its tab. A form that ended "Not sent" waits a day, or less when the code of the forms changed on your computer. Another failure waits an hour. A try that ended because no form model answered does not count, up to 5 forms of one job.
 
-**When the next search starts.** From the level Find on, each board searches again 24 hours after its last search (`SEARCH_REPEAT_HOURS` changes the time). Where JobPilot picks the jobs itself, it also waits until nothing is left to read, to sort or to apply to. **Scan for Jobs** starts a search now; the boards are asked a few requests an hour.
+**When the next search starts.** From the level Find on, each board searches again 24 hours after its last search (`SEARCH_REPEAT_HOURS` changes the time). Where JobPilot picks the jobs itself, it first finishes the jobs already found: nothing is left to read, to sort or to apply to. A search round has one day: in the signed-in Chrome until the next 20:00, else 24 hours. What is left of it then waits for the found jobs too, and the whole round starts again. **Scan for Jobs** starts a search as soon as the search hours allow; the boards are asked a few requests an hour.
+
+**When no model answers.** A form for which no form model answered does not use up the job's try. The jobs that JobPilot picked then wait 30 minutes. After that a model has to answer one small question before the next one starts, asked every 30 minutes. A job that you ticked still starts.
 
 ## 5. How a form ends
 

@@ -1,6 +1,6 @@
 # Status
 
-**Audience:** everyone. The state on 2027-01-02, version 1.0.0, after pull request #71. Change this page when one of these lines changes.
+**Audience:** everyone. The state on 2027-01-02, version 1.0.0, after pull request #73. Change this page when one of these lines changes.
 
 ## What works
 
@@ -15,6 +15,7 @@
 | CV and letter for a job | [documents](architecture/documents.md) |
 | Filling a form, the ready check, hand-overs | [form driver](architecture/form-driver.md) |
 | Usual questions answered from stored answers | [the persona](applying.md#the-persona-answers-to-usual-questions) |
+| The computer kept awake during the active hours (GNOME); no form while no model answers | [one tick](architecture/prepare-queue-and-autopilot.md#one-tick) |
 | Prepare queue; one level Off, Find, Prepare, Send; jobs in "Maybe" after "Apply first" | [autopilot](architecture/prepare-queue-and-autopilot.md#what-autopilot-adds) |
 | A form that JobPilot picked ends sent, not sent with a reason, or possibly sent; second tries | [nothing waits](architecture/prepare-queue-and-autopilot.md#nothing-waits-for-the-owner) |
 | Answers that no stored answer gives, from the CV, stored answers and posting | [inferred answers](applying.md#inferred-answers) |
@@ -61,6 +62,7 @@ Live means on a real site or service, not on an invented page. Each line says wh
 
 ## Checked, but not on a live site
 
+- The daily routine (#73: awake during the active hours, a search round of one day, the question to a silent model, the wait for the network) was checked with tests and a simulation on a copy of a database, with a movable clock and invented browser and models. It was not observed over a live day.
 - Account creation on an employer's site, second tries and the newest rules for forms (#67, #68, #70) have not run on a real employer's form.
 - A form behind an "Apply" button that sends a POST (#71) was tried on recordings of public pages with simulated answers only, never on a live form. What the live sites answer is not known.
 - The Indeed and Welcome to the Jungle search in the signed-in Chrome has not been tried live.

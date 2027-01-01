@@ -245,7 +245,7 @@ Applied on restart. With the defaults, 12 keywords in 2 places are 24 searches o
 
 `./jobpilot install-service` (Linux) starts JobPilot with your session, restarts it after a failure and checks it every 15 minutes. It prints the three unit files before it writes them; `./jobpilot uninstall-service` removes them and stops JobPilot. Run `uv sync` first. Run the command again after you change the port.
 
-The check sends one `NTFY_URL` alert when JobPilot does not answer or cannot read its database, and, with `MONITOR_ENABLED=true`, when no search has ever completed or no source has worked for 3 hours. It waits 10 minutes and checks again before it sends. It sends one more alert when JobPilot works again. The computer is not woken for it. While postings are read and forms are filled, JobPilot asks GNOME not to suspend; without `gnome-session-inhibit` this does nothing.
+The check sends one `NTFY_URL` alert when JobPilot does not answer or cannot read its database, and, with `MONITOR_ENABLED=true`, when no search has ever completed or no source has worked for 3 hours. It waits 10 minutes and checks again before it sends. It sends one more alert when JobPilot works again. The computer is not woken for it. While postings are read and forms are filled, and during the active hours while JobPilot picks and sends by itself and the limits of the day are not reached, JobPilot asks GNOME not to suspend and not to go idle, so the screen stays on. Without `gnome-session-inhibit` this does nothing ([one tick](architecture/prepare-queue-and-autopilot.md#one-tick)).
 
 ## Files in the data directory
 

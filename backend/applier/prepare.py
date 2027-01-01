@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from pydantic import BaseModel
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -49,6 +50,10 @@ from backend.applier.site_policy import may_automate, owner_message, site_of
 from backend.applier.verification import PROBE_JS, classify_page
 from backend.browser import choices, chrome, sessions
 from backend.config import settings
+from backend.llm import usage
+from backend.llm.base import LLMJSONError
+from backend.llm.structured import NO_ANSWER as NO_REPLY
+from backend.llm.structured import ask
 from backend.matching.gazetteer import fold
 from backend.models import (
     Application,
@@ -58,6 +63,7 @@ from backend.models import (
     OpenQuestion,
     PrepareRequest,
 )
+from backend.monitor.awake import keep_awake
 from backend.scraping import chrome_reader
 from backend.security.sanitizer import sanitize_url
 from backend.utils.time import naive_utc_now
@@ -116,6 +122,7 @@ _HAS_A_TAB = or_(PrepareRequest.status.in_(WAITING), PrepareRequest.target_id.is
 LEFT_OPEN = timedelta(hours=1)
 # After a form that no model answered for, autopilot's picks wait: each would fail the same way.
 MODEL_PAUSE = timedelta(minutes=30)
+MODELS_SILENT = "No form model answers. JobPilot tries again by itself."
 TAB_OPEN = "JobPilot could not close the filled tab. Close it in the JobPilot Chrome, then try again."
 
 # The page text of each tab when JobPilot handed it over. A confirmation counts only when it
@@ -123,6 +130,7 @@ TAB_OPEN = "JobPilot could not close the filled tab. Close it in the JobPilot Ch
 _handed_over: dict[str, str] = {}
 # Why the last tick could not begin although a request was due; the requests keep their place.
 _stopped: "Pause | None" = None
+_models_asked_after = 0.0
 _alert_after = 0.0
 _chrome_try_after = 0.0
 
@@ -580,16 +588,10 @@ async def plan_next(db: AsyncSession, now: datetime) -> tuple[PrepareRequest | N
             "attempts", f"JobPilot started {attempts} forms today, its limit.",
             quota_day_start() + timedelta(days=1),
         )
-    last = await db.scalar(
-        select(PrepareRequest).where(PrepareRequest.finished_at.is_not(None))
-        .order_by(PrepareRequest.finished_at.desc(), PrepareRequest.id.desc()).limit(1)
-    )
-    if (last is not None and last.finished_at is not None
-            and NO_ANSWER in (last.reason or "") and last.finished_at + MODEL_PAUSE > now):
+    silent = await _silent_since(db)
+    if silent is not None and silent + MODEL_PAUSE > now:
         if not (queued := [row for row in queued if not row.auto_picked]):
-            return None, Pause(
-                "form_model", "No form model answers. JobPilot tries again by itself.",
-                last.finished_at + MODEL_PAUSE)
+            return None, Pause("form_model", MODELS_SILENT, silent + MODEL_PAUSE)
     # A site whose sign-in is gone keeps its jobs in the queue until the owner signs in again.
     paused = choices.paused_sites()
     if paused and not (queued := [row for row in queued if site_of(row.apply_url) not in paused]):
@@ -615,6 +617,15 @@ async def plan_next(db: AsyncSession, now: datetime) -> tuple[PrepareRequest | N
             until,
         )
     return None, Pause("pace", "JobPilot waits between two forms, as a person would.", until)
+
+
+async def _silent_since(db: AsyncSession) -> datetime | None:
+    """When the last form ended, if no form model answered for it."""
+    last = await db.scalar(
+        select(PrepareRequest).where(PrepareRequest.finished_at.is_not(None))
+        .order_by(PrepareRequest.finished_at.desc(), PrepareRequest.id.desc()).limit(1)
+    )
+    return last.finished_at if last is not None and NO_ANSWER in (last.reason or "") else None
 
 
 async def next_request(db: AsyncSession, now: datetime) -> PrepareRequest | None:
@@ -1048,9 +1059,28 @@ async def prepare_tick() -> None:
     from backend.main import app
 
     try:
+        async with database.AsyncSessionLocal() as db:
+            wanted = await _day_goes_on(db)
+        await keep_awake(wanted)
+    except Exception as exc:  # noqa: BLE001 - a comfort: the forms go on without it
+        logger.warning("Prepare queue: could not keep the computer awake: %s", type(exc).__name__)
+    try:
         await _tick(app)
     except Exception as exc:  # noqa: BLE001 - the text could hold the owner's data
         logger.warning("Prepare queue: tick could not finish: %s", type(exc).__name__)
+
+
+async def _day_goes_on(db: AsyncSession) -> bool:
+    """Whether JobPilot may still start a form by itself today, so the computer must not sleep.
+
+    Also while no job is left: then the day's search brings the next ones.
+    """
+    auto = await autopilot.load(db)
+    return (
+        auto.on and auto.picks and autopilot.opens_at(auto, naive_utc_now()) is None
+        and await _used_today(db) < await resolve_daily_limit(db)
+        and await _attempts_today(db) < settings.ATTEMPTS_PER_DAY_MAX
+    )
 
 
 async def _reopen_chrome() -> None:
@@ -1090,7 +1120,8 @@ async def _tick(app) -> None:
                 await autopilot.pick(db, await _room(db))
         row, pause = await plan_next(db, naive_utc_now())
         if row is not None:
-            pause = _stopped = await _obstacle()
+            pause = _stopped = await _obstacle() or (
+                await _models_silent(db) if row.auto_picked else None)
         if row is None or pause is not None:
             if pause is None or pause.reason != "pace":
                 await _daily_alert(db)
@@ -1120,6 +1151,28 @@ async def _room(db: AsyncSession) -> int:
     )
 
 
+_ROUTES = Path("/proc/net")
+
+
+def _offline() -> bool:
+    """Whether the computer has no way to the internet, as in the seconds after a sleep.
+
+    Only Linux tells it here. A lost line behind the router is not seen.
+    """
+    seen = False
+    for name, column, anywhere, device in (
+            ("route", 1, "00000000", 0), ("ipv6_route", 0, "0" * 32, -1)):
+        try:
+            lines = (_ROUTES / name).read_text(encoding="ascii").splitlines()
+        except (OSError, ValueError):
+            continue
+        seen = True
+        for words in map(str.split, lines):
+            if words and words[column] == anywhere and words[device] != "lo":
+                return False
+    return seen
+
+
 async def _obstacle() -> Pause | None:
     """What every form needs. Without it the requests keep their place instead of failing."""
     from backend.applier.harness.form_config import (
@@ -1131,6 +1184,8 @@ async def _obstacle() -> Pause | None:
 
     if not await form_driver_enabled():
         return Pause("form_model", "Choose a form model in Settings first.")
+    if _offline():
+        return Pause("chrome", "This computer has no internet connection. JobPilot waits for it.")
     config = await load_form_config()
     if config.mode == "local":  # In "auto", Claude takes over.
         problem = ""
@@ -1157,6 +1212,37 @@ async def _obstacle() -> Pause | None:
         logger.warning("Prepare queue: no JobPilot Chrome: %s", type(exc).__name__)
         return Pause("chrome", "The JobPilot Chrome could not be started. JobPilot tries again.")
     return None
+
+
+async def _models_silent(db: AsyncSession) -> Pause | None:
+    """After a form for which no model answered, a model has to answer a small question first:
+    an outage of hours, such as a used-up allowance, would else cost a form every half hour."""
+    from backend.applier.harness.form_config import load_form_config, usable_models
+
+    global _models_asked_after
+    if await _silent_since(db) is None:
+        return None
+    if time.monotonic() >= _models_asked_after:
+        try:
+            models = usable_models(await load_form_config())[0]
+        except ValueError:
+            models = []
+        for model in models:
+            try:
+                with usage.purpose("connection test"):
+                    await ask(model, "Say that you are ready.", _Ready, timeout=45)
+                return None
+            except (LLMJSONError, *NO_REPLY):
+                continue
+            finally:
+                if (client := getattr(model, "_client", None)) is not None:
+                    await client.close()
+        _models_asked_after = time.monotonic() + MODEL_PAUSE.total_seconds()
+    return Pause("form_model", MODELS_SILENT)
+
+
+class _Ready(BaseModel):
+    ready: bool
 
 
 class _NotNow(Exception):

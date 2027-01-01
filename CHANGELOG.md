@@ -16,7 +16,8 @@ Claude Sonnet and a small decision model.
 
 **The daily routine.** From the level Find on, each board is searched again once a day. Where JobPilot picks the jobs,
 it first finishes the jobs already found, and within the active hours applies to those in "Apply first", then "Maybe":
-by default at most 10 sent and 30 forms started a day, and a second try for some failed forms.
+by default at most 10 sent and 30 forms started a day, and a second try for some failed forms. It keeps the computer
+awake meanwhile (GNOME, the screen stays on), and waits when no model answers or the network is not back.
 
 **Limits.** It runs only while the computer is on and JobPilot runs. It never makes up an answer on your right to
 work, nationality, health, criminal record or pay. LinkedIn and Indeed prohibit automation: their public pages are searched
@@ -27,6 +28,18 @@ the opening of a form behind an "Apply" button have not run on a live form. What
 [status](docs/status.md).
 
 ---
+
+## A day without you — 2027-01-02
+
+- **The computer stays awake during the active hours** while JobPilot picks and sends by itself and the limits of the
+  day are not reached, also in the wait between two forms. At night it may sleep. The screen stays on meanwhile, because
+  a power saver that runs as root saw only that kind of hold.
+- **What a search round left over waits for the next day's jobs too.** Two searches of yesterday could run beside jobs
+  that were still to be applied to. A round has one day, also one of "Scan for Jobs". The status line says what the
+  rest waits for.
+- **A form model that is silent for hours costs one form, not one each half hour.** JobPilot first asks it one small
+  question, and the job keeps its try.
+- **After a sleep no form starts before the network is back** (Linux).
 
 ## Forms behind a button that sends — 2027-01-01
 

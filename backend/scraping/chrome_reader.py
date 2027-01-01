@@ -209,10 +209,19 @@ def search_start(site: str, day: date) -> datetime:
     return datetime.combine(day, datetime.min.time()) + timedelta(hours=drawn)
 
 
+def _last_search(day: date) -> datetime:
+    return datetime.combine(day, datetime.min.time()) + timedelta(hours=SEARCH_UNTIL_H)
+
+
+def search_end(asked: datetime) -> datetime:
+    """When the first search hours after this local time end."""
+    end = _last_search(asked.date())
+    return end if asked < end else _last_search(asked.date() + timedelta(days=1))
+
+
 def search_hours(site: str, now: datetime) -> bool:
     """Whether a results page may be opened at this local time."""
-    until = datetime.combine(now.date(), datetime.min.time()) + timedelta(hours=SEARCH_UNTIL_H)
-    return search_start(site, now.date()) <= now < until
+    return search_start(site, now.date()) <= now < _last_search(now.date())
 
 
 def _same_posting(asked: str, shown: str) -> bool:

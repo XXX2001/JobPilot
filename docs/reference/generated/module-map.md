@@ -109,7 +109,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/recaptcha_inpage/solve_tiles.py` | 287 | Turn one challenge grid image into a per-tile click list (Python port of |
 | `backend/applier/recaptcha_inpage/solver.py` | 545 | In-page reCAPTCHA v2 solve loop (Python port of Captain's ``solve.ts`` + |
 | `backend/applier/recaptcha_inpage/tiles.py` | 254 | Pure tile helpers (Python port of the pure parts of Captain's ``tiles.ts``). |
-| `backend/applier/recaptcha_inpage/widget.py` | 256 | What the widget's own XHR responses and visible text say (Python port of |
+| `backend/applier/recaptcha_inpage/widget.py` | 259 | What the widget's own XHR responses and visible text say (Python port of |
 
 ## backend/browser
 

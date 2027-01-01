@@ -740,3 +740,24 @@ async def test_a_click_lands_on_the_widget_or_is_not_made(covered):
             assert not covered
         assert await page.evaluate("window.hit") is None
         await browser.close()
+
+
+async def test_waiting_for_a_finished_reading_ends():
+    """Seen live 2027-01-01: the wait never ended and held the event loop, time limit included."""
+    import asyncio
+    import signal
+    from unittest.mock import MagicMock
+
+    from backend.applier.recaptcha_inpage.widget import WidgetWatch
+
+    watch = WidgetWatch(MagicMock())
+    done = asyncio.ensure_future(asyncio.sleep(0))
+    await done
+    watch._tasks.add(done)
+    signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(AssertionError("no end")))
+    signal.alarm(3)
+    try:
+        await watch.idle()
+    finally:
+        signal.alarm(0)
+    assert not watch._tasks

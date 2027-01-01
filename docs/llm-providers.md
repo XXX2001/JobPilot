@@ -75,7 +75,7 @@ model defaults to `gpt-4o`.
 
 ## Form model
 
-`backend/applier/harness/form_model.py` and `form_config.py`. It is chosen and confirmed in **Settings, Form model**, separately from `LLM_PROVIDER`. There are two providers:
+`backend/applier/harness/form_model.py` and `form_config.py`. It is chosen and confirmed in **Settings, Automation, Form model**, separately from `LLM_PROVIDER`. There are two providers:
 
 | Provider | What it is |
 |---|---|

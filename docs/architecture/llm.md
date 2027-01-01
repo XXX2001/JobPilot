@@ -111,7 +111,7 @@ The Anthropic API adapter and the `codex` program do not record their calls.
 - Offers `LLMClient` to the document, scraping, apply and shortlist code, and a browser-use chat object to the browser agent. For `anthropic`, the browser role needs an OpenAI-compatible address, because it uses the OpenAI class of browser-use.
 - Routes: the form model page under `/api/form-model` (read, save, test) and the connection test in settings. See [api-routes.md](../reference/generated/api-routes.md). The test of the form model sends invented facts only (`backend/api/form_model.py#test_form_model`).
 - What is sent in each form mode is listed in `backend/api/form_model.py#WHAT_IS_SENT`.
-- `GET /api/usage` gives the totals of the record of calls (`backend/api/usage.py#read_usage`). Settings → Form model shows them (`frontend/src/lib/components/settings/ModelUse.svelte`), and `./jobpilot status` prints today's line (`scripts/launcher/main.py#usage_line`).
+- `GET /api/usage` gives the totals of the record of calls (`backend/api/usage.py#read_usage`). Settings → Automation → Form model shows them (`frontend/src/lib/components/settings/ModelUse.svelte`), and `./jobpilot status` prints today's line (`scripts/launcher/main.py#usage_line`).
 
 ## Rules
 

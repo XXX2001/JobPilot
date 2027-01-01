@@ -14,9 +14,9 @@ Paths are under `frontend/src/`. Every route is listed in [frontend-routes.md](.
 
 | File or folder | What it holds | Rule it must keep |
 |---|---|---|
-| `frontend/src/routes/+layout.svelte` | Sidebar, toasts, global dialogs, status bar, hotkey wiring | Global UI lives here, once |
+| `frontend/src/routes/+layout.svelte` | Navigation (five screens, and the tabs of a grouped screen), toasts, global dialogs, status bar, hotkey wiring | Global UI lives here, once |
 | `frontend/src/routes/` | One folder per screen | A screen loads its own data |
-| `frontend/src/lib/components/` | Shared components; `settings/` has one component per settings tab | Commands go through `apiFetch` |
+| `frontend/src/lib/components/` | Shared components; `settings/` has one component per settings section | Commands go through `apiFetch` |
 | `frontend/src/lib/stores/` | `websocket.ts`, `toast.ts`, `dailyLimit.ts`; patterns in `frontend/src/lib/stores/README.md` | Components read stores, they do not open sockets |
 | `frontend/src/lib/api.ts`, `frontend/src/lib/api/gmail.ts` | HTTP client and Gmail calls | One place for the session |
 | `frontend/src/lib/types/` | Hand-written types for REST (`api.ts`, `today.ts`, `assist.ts`) and WebSocket (`ws.ts`) | Kept in step with the backend by hand |
@@ -24,21 +24,23 @@ Paths are under `frontend/src/`. Every route is listed in [frontend-routes.md](.
 
 ### Screens
 
+The navigation has five screens. `frontend/src/lib/utils/screens.ts#SCREENS` says which routes each one groups: Today (`/`), Jobs (`/queue`, `/jobs/[id]`), Applications (`/tracker`, `/inbox`, `/analytics`), Documents (`/cv`, `/letters`) and Settings. A grouped screen shows its routes as tabs. The routes did not move, so notifications and old links open the same page.
+
 | Route | Screen | What it is for |
 |---|---|---|
-| `/` | `frontend/src/routes/+page.svelte` | Today: new matches, blocked actions, week figures, source health, readiness strip. While set-up is incomplete, sends the user to onboarding once per session |
+| `/` | `frontend/src/routes/+page.svelte` | Today: the loop (`frontend/src/lib/components/TodayLoop.svelte`: found, sent, waiting for you, automation), readiness strip, source health, new matches, week figures. While set-up is incomplete, sends the user to onboarding once per session |
 | `/onboarding` | `frontend/src/routes/onboarding/+page.svelte` | First run in four steps: you, CV, keywords, a source and a first batch |
-| `/queue` | `frontend/src/routes/queue/+page.svelte` | Shortlist, prepare queue, autopilot bar, batch progress, review of documents, apply |
+| `/queue` | `frontend/src/routes/queue/+page.svelte` | Jobs: shortlist, prepare queue, autopilot bar, batch progress, review of documents, apply |
 | `/jobs/[id]` | `frontend/src/routes/jobs/[id]/+page.svelte` | One match: description, score explanation, CV differences, linked mails, apply |
 | `/tracker` | `frontend/src/routes/tracker/+page.svelte` | Applications as a Kanban board, follow-ups, notes |
 | `/inbox` | `frontend/src/routes/inbox/+page.svelte` | Mails not linked to an application |
 | `/cv` | `frontend/src/routes/cv/+page.svelte` | Upload of the base CV and history of tailored CVs |
 | `/letters` | `frontend/src/routes/letters/+page.svelte` | Letter history, preview, regeneration |
-| `/settings` | `frontend/src/routes/settings/+page.svelte` | Tabs: profile, search, criteria, form model, autopilot, answers, sites, sources, monitor, integrations, system. `?tab=` opens one |
-| `/analytics` | `frontend/src/routes/analytics/+page.svelte` | Counts, trends and a set-up wizard |
+| `/settings` | `frontend/src/routes/settings/+page.svelte` | Four groups: You (profile, criteria, answers), Search (preferences, sites, sources, monitor), Automation (level, form model, phone page), System (integrations, status). `?tab=` names a section: it opens the group and scrolls to the section (`frontend/src/lib/utils/screens.ts#settingsPlace`) |
+| `/analytics` | `frontend/src/routes/analytics/+page.svelte` | Statistics: counts, trends and a set-up wizard |
 | error | `frontend/src/routes/+error.svelte` | Error page |
 
-All settings tabs stay mounted and only the active one is visible, so unsaved edits survive a tab change.
+All settings sections stay mounted and only the active group is visible, so unsaved edits survive a change of group.
 
 ### Shared components
 
@@ -49,6 +51,10 @@ All settings tabs stay mounted and only the active one is visible, so unsaved ed
 | `KanbanBoard.svelte`, `LinkApplicationModal.svelte` | Tracker and mail linking |
 | `LoginRequiredModal.svelte`, `StatusBar.svelte`, `HotkeyHelp.svelte` | Global, mounted by the layout |
 | `BrowserLogins.svelte`, `GmailConnectCard.svelte`, `SetupWizard.svelte` | Set-up |
+
+### Look
+
+The colours are CSS variables in `frontend/src/app.css`, one set for dark and one for light. `frontend/tailwind.config.js#tone` maps the Tailwind colour names to them: green is good, amber and yellow warn, red is bad, blue informs. Use those names, not hex values, so a screen follows both modes. There is one font, from the system, and no decorative animation. The look asks nothing of the network.
 
 ## How it works
 

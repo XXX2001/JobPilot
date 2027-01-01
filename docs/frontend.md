@@ -41,31 +41,31 @@ If `frontend/build/` does not exist, the mount is skipped with a warning (`backe
 
 ## Routes (pages)
 
-SvelteKit file-based routing under `frontend/src/routes/`. The root layout `+layout.svelte` wraps every page with a fixed left sidebar.
+SvelteKit file-based routing under `frontend/src/routes/`. The root layout `+layout.svelte` wraps every page with the navigation: a sidebar on a desktop, a bar at the bottom on a phone. It has five screens, listed in `lib/utils/screens.ts`: Today, Jobs (`/queue`), Applications (`/tracker`, `/inbox`, `/analytics`), Documents (`/cv`, `/letters`) and Settings. The routes of a grouped screen are tabs at its top.
 
 | Route | File | Purpose |
 | --- | --- | --- |
-| `/` | `routes/+page.svelte` | **Today** dashboard — blocked actions, new matches, week stats, source health. Also the first-run gate. |
-| `/queue` | `routes/queue/+page.svelte` | Classic apply **queue** — pick auto/manual/skip per match (auto only when enabled), run a batch, live apply-review modal. |
+| `/` | `routes/+page.svelte` | **Today** — the loop (found, sent, waiting for you, automation), readiness, source health, new matches, week stats. Also the first-run gate. |
+| `/queue` | `routes/queue/+page.svelte` | **Jobs** — pick auto/manual/skip per match (auto only when enabled), run a batch, live apply-review modal. |
 | `/tracker` | `routes/tracker/+page.svelte` | Kanban **application tracker**. |
 | `/inbox` | `routes/inbox/+page.svelte` | Unlinked Gmail **inbox**. |
-| `/cv` | `routes/cv/+page.svelte` | CV manager / tailoring review. |
+| `/cv` | `routes/cv/+page.svelte` | Base **CV** and tailored CVs. |
 | `/letters` | `routes/letters/+page.svelte` | Cover-letter management. |
-| `/settings` | `routes/settings/+page.svelte` | Tabbed settings (profile, search, criteria, form model, answers, sites, sources, monitor, integrations, system). |
-| `/analytics` | `routes/analytics/+page.svelte` | Stats / charts. |
+| `/settings` | `routes/settings/+page.svelte` | Four groups: You (profile, criteria, answers), Search (preferences, sites, sources, monitor), Automation (level, form model, phone page), System (integrations, status). `?tab=<section>` opens the group and scrolls to the section. |
+| `/analytics` | `routes/analytics/+page.svelte` | **Statistics**: counts and charts. |
 | `/onboarding` | `routes/onboarding/+page.svelte` | Four-step first-run wizard. |
 | `/jobs/[id]` | `routes/jobs/[id]/+page.svelte` | Per-job detail view (largest page). |
 | — | `routes/+error.svelte` | Error boundary. |
 
 ### Layout shell
 
-`routes/+layout.svelte` defines the sidebar `navLinks` (`+layout.svelte:40-49`), renders the toast stack (top-right, fed by `pushToast`), mounts global `LoginRequiredModal` and `HotkeyHelp`, wires `<svelte:window onkeydown={hotkeyHandle}>` to the hotkey dispatcher, and shows three persistent status widgets:
+`routes/+layout.svelte` draws the navigation from `SCREENS` (`lib/utils/screens.ts`), renders the toast stack (top-right, fed by `pushToast`), mounts global `LoginRequiredModal` and `HotkeyHelp`, wires `<svelte:window onkeydown={hotkeyHandle}>` to the hotkey dispatcher, and shows three persistent status widgets:
 
-- **WebSocket status** pill (`Connected` / `Reconnecting…` / `Offline`) bound to `$wsStatus`.
-- **Daily limit** pill `used / limit today`, colour-coded by `limitColour` (`+layout.svelte:145-151`).
+- **WebSocket status** (`Live` / `Reconnecting…` / `Offline`) bound to `$wsStatus`.
+- **Daily limit** pill `used / limit today`, colour-coded by `limitColour`.
 - **Dark/light** toggle via `mode-watcher`.
 
-`onMount` calls `connectWs()`, and an `$effect` keeps the hotkey dispatcher's current route in sync with `$page.route.id` (`+layout.svelte:31-38`).
+`onMount` calls `connectWs()`, and an `$effect` keeps the hotkey dispatcher's current route in sync with `$page.route.id`.
 
 ## Talking to the backend
 
@@ -109,16 +109,16 @@ Pages consume the stream reactively. For example, `queue/+page.svelte:52-73` run
 - **`BatchPipelineTracker.svelte`** — visualizes scrape→match→tailor batch progress from WS `status` frames.
 - **`LoginRequiredModal.svelte`** — driven by the `loginPrompt` store; sends `login_done` / `login_cancel`.
 - **`GmailConnectCard.svelte`** — Gmail OAuth connect flow (paired with `lib/api/gmail.ts`).
-- **`NewMatchesFeed.svelte`, `BlockedActionsStrip.svelte`, `WeekStats.svelte`, `SourceHealthPills.svelte`** — the Today dashboard widgets.
+- **`TodayLoop.svelte`, `ReadyStrip.svelte`, `NewMatchesFeed.svelte`, `WeekStats.svelte`, `SourceHealthPills.svelte`** — the Today dashboard widgets.
 - **`StatusBar.svelte`** — bottom status bar reading the WS message stream.
 - **`HotkeyHelp.svelte`** — the `?` shortcut overlay.
 - **`LinkApplicationModal.svelte`** — links an inbox message to an application.
-- Settings tabs under `components/settings/`: `ProfileTab`, `SearchTab`, `CriteriaTab`, `FormModelTab`, `AutopilotTab`, `AnswersTab`, `SitesTab`, `SourcesTab`, `MonitorTab`, `IntegrationsTab`, `SystemTab`.
+- Settings sections under `components/settings/`: `ProfileTab`, `SearchTab`, `CriteriaTab`, `FormModelTab`, `AutopilotTab`, `AnswersTab`, `SitesTab`, `SourcesTab`, `MonitorTab`, `PhonePage`, `IntegrationsTab`, `SystemTab`.
 - Flourishes: `FloatingEmoji.svelte`, `EasterEggToast.svelte` (see `utils/easterEggs.ts`).
 
 ### Utilities (`src/lib/utils/`)
 
-`hotkeys.ts` (route-aware single-key dispatcher; ignores keys while inputs are focused, `?` opens help), `backoff.ts` (reconnect delay), `focusTrap.ts` (modal focus), `onboarding.ts`, `pendingReview.ts`, `scoreBreakdown.ts`, `wordDiff.ts`, `easterEggs.ts`. Several ship with co-located Vitest specs (`*.test.ts`).
+`hotkeys.ts` (route-aware single-key dispatcher; ignores keys while inputs are focused, `?` opens help), `backoff.ts` (reconnect delay), `focusTrap.ts` (modal focus), `onboarding.ts`, `pendingReview.ts`, `scoreBreakdown.ts`, `wordDiff.ts`, `easterEggs.ts`, `screens.ts` (navigation and settings groups), `keepInView.ts` (keeps a section in view while the ones above it load), `todayLoop.ts` (what waits for the owner). Several ship with co-located Vitest specs (`*.test.ts`).
 
 ## Onboarding wizard
 

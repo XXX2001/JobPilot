@@ -4,6 +4,16 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## Simpler screens — 2027-01-01
+
+- **Five screens in the menu instead of eight:** Today, Jobs, Applications (tracker, inbox, statistics),
+  Documents (CV, letters) and Settings. Every old address still works.
+- **Today starts with the loop:** found, sent today out of the limit, what waits for you and why, and
+  the automation level.
+- **Settings has four groups instead of eleven tabs.** Old `?tab=` links open the right section.
+- **A flat look** in dark and light: one font, one green accent, no decorative animation, and no request to a font
+  service.
+
 ## Adzuna removed — 2026-12-28
 
 - The Adzuna job source, its keys and `POST /api/jobs/search` are gone. Old `ADZUNA_*` lines in `.env` are ignored.

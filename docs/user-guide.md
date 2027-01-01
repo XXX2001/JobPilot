@@ -23,26 +23,41 @@ The setup wizard also asks for your shortlist criteria and the form model. You c
 
 ## 2. Configure profile, keywords, and sources (Settings)
 
-The **Settings** page is split into focused tabs. Each tab loads and saves independently, so your unsaved edits in one tab are preserved while you switch around.
+The menu has five screens: **Today**, **Jobs**, **Applications** (tracker, inbox and statistics), **Documents** (CV and letters) and **Settings**. Today starts with the loop: what was found, what was sent today out of your limit, what waits for you and why, and how far JobPilot goes by itself.
+
+The **Settings** page has four groups. Links under the group names jump to a section. Each section loads and saves by itself, and your unsaved edits stay while you switch groups.
+
+**You**
 
 - **Profile** — Your name, email, phone, and location (these get injected into application forms), plus the **Base CV Path** and base letter path. This is also where the **template compile-test** button lives (see [section 6](#6-cv-and-letters-editors)).
-- **Search** — Keywords (include / exclude), locations, countries, salary minimum, the per-day application limit, and the minimum match score below which jobs are discarded.
 - **Criteria** — Contract types, level, technician jobs, regions and lowest salary. The shortlist sorts new jobs with these. An empty criterion never causes a skip.
-- **Form model** — Who fills forms: off (default), automatic, local only or Claude only. The screen says what is sent before you confirm.
 - **Answers** — The answers JobPilot may reuse in forms, and common questions to fill in once. Consent and sensitive answers are never stored. For the exact names that answer the usual questions, see [the persona](applying.md#the-persona-answers-to-usual-questions).
+
+**Search**
+
+- **Preferences** — Keywords (include / exclude), locations, countries, salary minimum, the per-day application limit, and the minimum match score below which jobs are discarded.
 - **Sites** — Toggle the built-in job boards (used by the search, without your account), see the job-site accounts, and see whether JobPilot may use LinkedIn or Indeed with your sign-in.
 - **Sources** — Manage discovery sources, including adding your own custom "lab" URLs (company or research-lab pages) to scrape.
 - **Monitor** — The sources that are polled for new postings, and their state.
-- **Integrations** — Connect or disconnect Gmail (see [section 9](#9-gmail-integration)).
-- **System** — App-level status and information.
 
-Spend a moment in **Search** and **Sources**: keywords and enabled sources are what every batch run depends on.
+**Automation**
+
+- **Level** — How far JobPilot goes by itself (see [Autopilot](#autopilot)).
+- **Form model** — Who fills forms: off (default), automatic, local only or Claude only. The screen says what is sent before you confirm.
+- **Phone page** — A link that opens a waiting form on your phone (see [the phone page](browser.md#switch-it-on)).
+
+**System**
+
+- **Integrations** — Connect or disconnect Gmail (see [section 9](#9-gmail-integration)).
+- **Status** — The state of the app, its keys and its tools.
+
+Spend a moment in **Preferences** and **Sources**: keywords and enabled sources are what every batch run depends on.
 
 ---
 
 ## 3. Running a batch and the dry-run preview
 
-Batches run only when you trigger them. The separate [monitor](getting-started-monitor.md), off by default, looks for new postings by itself. From the **Queue** page you have two buttons:
+Batches run only when you trigger them. The separate [monitor](getting-started-monitor.md), off by default, looks for new postings by itself. From the **Jobs** page you have two buttons:
 
 - **Preview today's matches** (dry run) — Runs the scrape + match/rank steps **inline** and shows you what today's batch *would* surface, **without writing anything to the database and without making the CV-tailoring AI calls**. Use this to sanity-check your keywords and sources before committing. The preview lists each candidate match with its title, company, location, and score. Dismiss it when you're done.
 - **Refresh / Scan for jobs** — Triggers the real batch in the background and returns immediately. The pipeline scrapes your enabled sources, deduplicates, scores against your search settings, stores the survivors, and pre-generates tailored CVs for the top matches. Progress is pushed live to the UI over a WebSocket, and the queue reloads when it finishes.
@@ -53,7 +68,7 @@ If a batch is already running, a second trigger is rejected (you'll see a "searc
 
 ## 4. Reviewing the queue and applying
 
-The **Queue** page lists your matches.
+The **Jobs** page lists your matches.
 
 ### The shortlist and Prepare
 
@@ -69,11 +84,11 @@ JobPilot fills one form at a time, keeps at most 3 filled tabs waiting, pauses b
 
 ### Autopilot
 
-One setting, **Settings → Automation**, says how far JobPilot goes by itself. **Off**: nothing starts by itself. **Find**: it searches the job sites every day. **Prepare**: it also picks the best jobs and fills their forms, and you press Send. **Send**: it also sends the ready forms without showing them to you, within your daily limit and active hours. At that level, the switches under **Advanced** let it accept required terms, pick jobs from "Apply first", send texts it wrote, and send on LinkedIn, Indeed and Welcome to the Jungle with the profile you keep there. It holds a form as soon as the page mentions money, marketing, sharing or an agreement, so expect some harmless forms to wait for you. A form with anything left to you still waits in **Waiting for you**. **Pause** on the queue page stops it before the next send. The tracker shows what it filled and accepted. See [autopilot](applying.md#autopilot).
+One setting, **Settings → Automation**, says how far JobPilot goes by itself. **Off**: nothing starts by itself. **Find**: it searches the job sites every day. **Prepare**: it also picks the best jobs and fills their forms, and you press Send. **Send**: it also sends the ready forms without showing them to you, within your daily limit and active hours. At that level, the switches under **Advanced** let it accept required terms, pick jobs from "Apply first", send texts it wrote, and send on LinkedIn, Indeed and Welcome to the Jungle with the profile you keep there. It holds a form as soon as the page mentions money, marketing, sharing or an agreement, so expect some harmless forms to wait for you. A form with anything left to you still waits in **Waiting for you**. **Pause** on the Jobs page stops it before the next send. The tracker shows what it filled and accepted. See [autopilot](applying.md#autopilot).
 
 With a form model, consent boxes, signatures, sensitive questions, CAPTCHAs and questions without a stored answer are yours. One exception: the required terms of an employer account that JobPilot creates are ticked and listed for you. See [what is left to you](applying.md#what-is-always-left-to-you).
 
-JobPilot does not open LinkedIn, Indeed or Welcome to the Jungle with your sign-in unless you switch the site on in **Settings, Sites** or with `./jobpilot start --sites`. LinkedIn and Indeed prohibit automation and may restrict or close your account. While a site is off, paste the employer's own application link.
+JobPilot does not open LinkedIn, Indeed or Welcome to the Jungle with your sign-in unless you switch the site on in **Settings, Search, Sites** or with `./jobpilot start --sites`. LinkedIn and Indeed prohibit automation and may restrict or close your account. While a site is off, paste the employer's own application link.
 
 ### The review modal (Auto only)
 
@@ -102,15 +117,15 @@ The detail page includes a **"Why this score"** panel that explains the relevanc
 - **CV editor (`/cv`)** — Browse your tailored CV history, preview the generated PDFs, and inspect the diff between your base template and each tailored version. You can **regenerate** a tailored CV for a match if you want a fresh pass.
 - **Letters view (`/letters`)** — The cover-letter counterpart of the CV editor. View the tailored letter PDFs and **regenerate** the customized paragraph when you want a different take.
 
-### Template compile-test (Settings → Profile)
+### Template compile-test (Settings → You → Profile)
 
-Before relying on your template in a batch, use the **compile-test** button on **Settings → Profile**. It compiles your current base CV template with Tectonic and reports success or the compilation error — a quick way to catch a broken `.tex` template before it blocks an application. For template requirements, see [Custom CV templates](custom-templates.md).
+Before relying on your template in a batch, use the **compile-test** button on **Settings → You → Profile**. It compiles your current base CV template with Tectonic and reports success or the compilation error — a quick way to catch a broken `.tex` template before it blocks an application. For template requirements, see [Custom CV templates](custom-templates.md).
 
 ---
 
 ## 7. The application tracker
 
-The **Tracker** page (`/tracker`) is your record of everything you've applied to. A filled form waits as prepared until you say **Sent** or **Not sent** (**Mark submitted** in the tracker). Each application then moves through statuses — applied, interview, offer, rejected, and so on — and you can update an application's status and add notes or events as your job hunt progresses. This is where you keep the human side of the pipeline organized.
+The **Tracker** (`/tracker`, under **Applications**) is your record of everything you've applied to. A filled form waits as prepared until you say **Sent** or **Not sent** (**Mark submitted** in the tracker). Each application then moves through statuses — applied, interview, offer, rejected, and so on — and you can update an application's status and add notes or events as your job hunt progresses. This is where you keep the human side of the pipeline organized.
 
 ---
 
@@ -123,7 +138,7 @@ The **Tracker** page (`/tracker`) is your record of everything you've applied to
 
 ## 9. Gmail integration
 
-Gmail is **optional** and disabled until you configure it. To use it, set the Gmail OAuth values in `.env` (see the Gmail section of `.env.example`), then connect from **Settings → Integrations**:
+Gmail is **optional** and disabled until you configure it. To use it, set the Gmail OAuth values in `.env` (see the Gmail section of `.env.example`), then connect from **Settings → System → Integrations**:
 
 1. Click **Connect** to start the OAuth flow. JobPilot requests read-only mailbox access.
 2. Once connected, JobPilot can sync recent mail and surface application-related correspondence, which you can review and link to specific applications (the **Inbox** view, `/inbox`).

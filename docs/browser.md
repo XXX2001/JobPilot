@@ -149,7 +149,7 @@ The CDP port listens on 127.0.0.1 without authentication. Any local process can 
 | `POST /open` (`open_browser`) | `ensure_chrome_running(chrome_dir())` in a thread (503 if Chrome does not start). Then opens a tab (`PUT /json/new?<url>`) on each login page in `LOGIN_PAGES` whose site is not logged in: Google/Gmail, and the sites switched on. A site that has a tab gets no second one. Needs the local session, like every POST under `/api` |
 | `GET /mailbox` | `{"state": "same" \| "other" \| "unknown", "email"}`: whether the profile e-mail is one of the accounts whose mail JobPilot can read. It reads the title of the Gmail feeds in a background tab and opens no mail; an answer is kept 10 minutes. Addresses are not logged |
 | `GET /signed-in-sites` | `{"linkedin": bool, "indeed": bool, "wttj": bool}` |
-| `PUT /signed-in-sites` | The switches of Settings, Sites. Takes any of the three; one left out keeps its state |
+| `PUT /signed-in-sites` | The switches of Settings, Search, Sites. Takes any of the three; one left out keeps its state |
 
 In Docker, both responses also include `view_url` from `JOBPILOT_CHROME_VIEW_URL`
 and `view_password_hint: "data/chrome-view.password"`, never the password itself.
@@ -194,7 +194,7 @@ This is the only automated use of a logged-in account in discovery. It is bounde
 
 ## Form driver
 
-A confirmed form model (**Settings, Form model**) or `DECISION_MODEL_URL` turns on the form driver for every site. What it does, what it sends and what it leaves to you is in [applying.md](applying.md#form-driver).
+A confirmed form model (**Settings, Automation, Form model**) or `DECISION_MODEL_URL` turns on the form driver for every site. What it does, what it sends and what it leaves to you is in [applying.md](applying.md#form-driver).
 
 It opens its own tab through `open_context`, in the dedicated JobPilot Chrome, which it starts when needed. Docker fails if its supervised Chrome is unavailable. It never closes an attached context. The filled tab stays open for you. With a launched per-site browser, the driver keeps Playwright, the context and the page in memory until the application process exits. With the attached JobPilot Chrome, it disconnects Playwright; Chrome and your tab stay open.
 
@@ -222,7 +222,7 @@ account, password prompt, identity/2-step verification, or captcha stops this pa
 The harness waits up to 15 seconds for the Google window and up to 30 seconds for
 the site to leave its account page. A closed popup alone is not success.
 
-Successful Google sign-in appears in **Settings → Job-site accounts** with method
+Successful Google sign-in appears in **Settings → Search → Sites** with method
 `google`, the profile email, and status `signed_in`. If Google cannot finish, the
 harness uses the site's password form when available; otherwise it reports
 **Sign-in needed on &lt;host&gt;** and leaves sign-in to the owner. Google account pages
@@ -233,7 +233,7 @@ sign-in would open a new account.
 For the password flow, set the shared job-site password on the welcome page
 (`JOB_SITE_PASSWORD` is the environment fallback). Code fills password
 inputs, required terms are listed in the review, and marketing opt-ins stay
-unticked. **Settings, Sites** can also
+unticked. **Settings, Search, Sites** can also
 generate a strong one. Email verification uses Gmail in the same browser; see below. Passwords never enter
 model requests or review summaries. New accounts are capped at 10 per local day.
 

@@ -59,8 +59,10 @@ from backend.latex.artifacts import resolve_base_source, sha256_file
 from backend.latex.letter_file import make_letter_file
 from backend.llm import usage
 from backend.llm.chain import LETTER_TOKENS, TEXT_TOKENS, WritingChain
+from backend.matching.prefs import load_prefs
 from backend.models.assist import PrepareRequest
 from backend.monitor.awake import stay_awake
+from backend.monitor.judge import given
 from backend.scraping import budget
 from backend.scraping.chrome_reader import SIGN_IN_SITES, objection_on, objections
 from backend.utils.time import naive_utc_now
@@ -79,8 +81,8 @@ from .agent import (
 from .controls import CLEAR_SEND, check_this_field, markers, saved_question
 from .execute import act
 from .form_config import LOCAL_ONLY_HINT, FormModelConfig, load_form_config, usable_models
-from .form_model import CONCERNS, Fact, ModelChain
-from .infer import Papers, heard_of_it, infer
+from .form_model import CONCERNS, Fact, ModelChain, _normal
+from .infer import WITH_THEM, Papers, heard_of_it, infer
 from .outcome import (
     MAYBE_SENT,
     NOT_SENT,
@@ -91,6 +93,7 @@ from .outcome import (
     SiteObjected,
     was_pressed,
     watch_press,
+    used_since,
 )
 from .page_types import Control, Identity, Snapshot, controls, identity_of
 from .phone import wrong_under
@@ -347,16 +350,17 @@ async def _job_context(job_id: int | None):
     return (job.title if job else "", job.company if job else "", cv_text)
 
 
-async def _posting(db: AsyncSession, job_id: int | None) -> tuple[frozenset[str], str]:
-    """The countries of the job, for a question on "the country of this job", and its text."""
+async def _posting(db: AsyncSession, job_id: int | None) -> tuple[frozenset[str], str, str]:
+    """The countries of the job, for a question on "the country of this job", its text, and the
+    job site where it was found, by name."""
     from sqlalchemy import select
 
     from backend.models.job import Job, JobMatch
 
-    row = (await db.execute(select(Job.location, Job.description).join(JobMatch).where(
+    row = (await db.execute(select(Job.location, Job.description, Job.url).join(JobMatch).where(
         JobMatch.id == job_id))).first()
     return persona.job_countries(row.location if row else None), (
-        row.description or "" if row else "")
+        row.description or "" if row else ""), NAMES.get(site_of(row.url or "") if row else "", "")
 
 
 class _WritingContext(TypedDict):
@@ -1066,7 +1070,17 @@ _TOLD = (
     ("look at the button ", "it is not clear what this button sends: "),
     ("check what the page filled in: ", "the page filled in what no stored answer proves: "),
     (", read it: ", ": "), (": review the open tab", ""),
+    ("; review and submit in the open tab", ""), ("Review and submit in the open tab.", ""),
+    ("; check the open tab", ""), ("JobPilot did not send this form: ", ""),
+    ("The page changed after your review — check it again.", "The page changed."),
+    (" — fix them before approving", ""),
 )
+
+
+def _told(said: str) -> str:
+    for asks, told in _TOLD:
+        said = said.replace(asks, told)
+    return said.strip()
 
 
 def why_unsent(result: HarnessResult | None, held: Sequence[str]) -> str:
@@ -1081,10 +1095,7 @@ def why_unsent(result: HarnessResult | None, held: Sequence[str]) -> str:
     if result.waiting_for == "permission":
         return "the form stands on a site that JobPilot does not know, so no data was entered"
     reasons: list[str] = []
-    for reason in held:
-        for said, told in _TOLD:
-            reason = reason.replace(said, told)
-        reasons.append(reason)
+    reasons += map(_told, held)
     if found := _finding(result):
         reasons.append(found)
     report = result.report
@@ -1349,6 +1360,7 @@ class Filling:
     keep_open: bool = False
     picked: bool = False  # the night queue chose this job
     held: list[str] = field(default_factory=list[str])  # what the send check found
+    stop_reason: str = ""  # what ended the form driver early
     chain: ModelChain = field(init=False)
     result: HarnessResult | None = None
 
@@ -1390,8 +1402,9 @@ class Filling:
                 RESULT_AWAITING_USER, RESULT_NEEDS_VERIFICATION}):
             return ended
         self.keep_open, page, result = False, self.page, self.result
-        doubt = ended.maybe_sent or result is not None and (
-            result.maybe_sent or result.owner_used or result.owner_pressed)
+        doubt = ended.maybe_sent or result is not None and bool(
+            result.maybe_sent or result.owner_used or result.owner_pressed
+            or result.last_look is not None and await used_since(result.last_look))
         if not doubt and page is not None:
             try:
                 text = await page_text(page)
@@ -1399,7 +1412,8 @@ class Filling:
                     text=text, invalid_count=0, url=page.url).outcome == "confirmed"
             except Exception:  # noqa: BLE001 - a page that cannot be read proves nothing
                 doubt = True
-        why = self.flow.clean(why_unsent(result, self.held) or ended.message)
+        why = self.flow.clean(why_unsent(result, self.held) or self.stop_reason or _told(
+            ended.evidence) or "the form could not be finished")
         if doubt:
             return ApplicationResult(
                 status=RESULT_NEEDS_VERIFICATION, method=self.mode, next_action_url=self.apply_url,
@@ -1461,7 +1475,11 @@ class Filling:
             allow=self.chain.count_call)
         async with AsyncSessionLocal() as db:
             self.facts = await answers.load_facts(db, company=self.company)
-            self.countries, self.posting = await _posting(db, self.match_id)
+            self.countries, self.posting, self.board = await _posting(db, self.match_id)
+            prefs = await load_prefs(db)
+            self.looks_for = json.dumps(
+                {"places": prefs.filters.locations, "remote only": prefs.filters.remote_only,
+                 **given(prefs.criteria)}, ensure_ascii=False)
         self.text_context = await _writing_context(self.match_id)
         self.folder = attempt_folder(self.cv_pdf)
         await _note_attempt(self.folder, self.state.wanted)
@@ -1593,20 +1611,25 @@ class Filling:
         async with AsyncSessionLocal() as db:
             return await answers.is_known(db, question, options, fact, option)
 
-    async def infer_answer(self, question: str, options: list[str]) -> Fact | None:
-        site = site_of(self.apply_url)
-        if (board := NAMES.get(site or "")) and (
-                place := heard_of_it(question, options, board)):
-            # Another job comes from another site: this answer is not kept.
-            return Fact("heard_" + hashlib.sha256(question.encode()).hexdigest()[:12],
-                        question.strip().rstrip(" *:"), place)
+    async def infer_answer(
+        self, question: str, options: list[str], like: str | None = None,
+    ) -> Fact | None:
+        # What holds for this one posting is shown with the application and not kept.
+        once = Fact("once_" + hashlib.sha256(question.encode()).hexdigest()[:12],
+                    question.strip().rstrip(" *:"), "", by_jobpilot=True)
+        if like is None and (place := heard_of_it(question, options, self.board)):
+            return replace(once, value=place)
         found = await infer(self.writing, question, options, Papers(
-            self.cv_text, self.facts, self.posting, self.company))
-        if found is None:
+            self.cv_text, self.facts, self.posting, self.company, self.looks_for))
+        if found is None or like is not None and _normal(found.value) != _normal(like):
             return None
+        if found.basis == "posting":
+            return replace(once, value=found.value)
+        theirs = WITH_THEM.search(_normal(question)) or answers.of_one_employer(
+            question, options, found.value, self.company)
         async with AsyncSessionLocal() as db:
             return await answers.keep_inferred(
-                db, question, found.value, options=options, company=self.company,
+                db, question, found.value, company=self.company if theirs else None,
                 source=answers.DEFAULT if found.basis == "willing" else answers.INFERRED)
 
     async def write(self, wanted: TextWanted) -> Text:
@@ -1806,6 +1829,7 @@ class Filling:
         if self.started and page is not None and await dialog_left_open(page):
             return self.dialog_result()
         reason = " ".join(self.flow.clean(_plain(exc)).split())[:300].rstrip('.')
+        self.stop_reason = reason
         open_tab = "The tab stays open. " if page is not None else ""
         if self.started if partial is None else partial.maybe_sent:
             waiting = _owner_message(partial) if partial is not None and partial.waiting_for else ""

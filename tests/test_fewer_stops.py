@@ -354,10 +354,61 @@ def test_code_decides_what_any_other_answer_may_say(question, options, proposal,
 
 
 @pytest.mark.parametrize("question", [
+    "Disposez-vous d'un niveau B2 en allemand ?", "Disposez-vous d'un CACES 3 ?",
+    "Are you comfortable speaking German?", "Are you comfortable lifting 25 kg on night shifts?",
+    "Are you able to work in Germany?", "Do you have a car and are you willing to travel?",
+    "Are you fluent in German and available to start in May?",
+    "Are you willing to assign all your inventions to us?",
+    "Are you open to signing a two-year commitment for this role?",
+    "Is there anything that would prevent you from being able to travel?",
+    "Are you willing to work nights?",  # the applicant stored a no to shifts
+])
+def test_a_claim_or_a_commitment_is_no_question_of_willingness(question):
+    papers = Papers("German A2", [Fact("n", "Night shifts", "No")])
+    willing = Proposal(answer="Yes", basis="willing")
+    assert inference.allowed(question, YES_NO, willing, papers) is None
+    assert inference.allowed("Are you willing to relocate?", YES_NO, willing, papers) == "Yes"
+
+
+STUDENT = Papers(
+    "3rd year PhD candidate. Permis B. English C1, German A2. Robotics engineer 2022-2024.",
+    [Fact("p", "Do you hold a PMP", "No"),
+     Fact("d", "Comfortable working in German", "Yes", by_jobpilot=True)])
+
+
+@pytest.mark.parametrize("question, options, proposal", [
+    ("Highest degree obtained", ["Master", "PhD"],
+     Proposal(answer="PhD", basis="stated", quote="PhD candidate")),
+    ("Do you have a PhD?", YES_NO,
+     Proposal(answer="Yes", basis="stated", about="PhD", quote="PhD candidate")),
+    ("Do you have a B2 level of German?", YES_NO,
+     Proposal(answer="Yes", basis="stated", about="German", quote="German A2")),
+    ("Do you speak fluent German?", YES_NO,
+     Proposal(answer="Yes", basis="stated", about="German", quote="English C1, German A2")),
+    ("German level", ["A2", "C1"],
+     Proposal(answer="C1", basis="stated", about="German", quote="English C1, German A2")),
+    ("Do you have at least 5 years in robotics?", YES_NO,
+     Proposal(answer="Yes", basis="stated", about="robotics", quote="Robotics engineer 2022-2024")),
+    ("Are you PMP certified?", YES_NO,
+     Proposal(answer="Yes", basis="stated", about="PMP", quote="Do you hold a PMP")),
+    ("Do you speak German?", YES_NO,
+     Proposal(answer="Yes", basis="stated", about="German", quote="Comfortable working in German")),
+    ("Do you have a driving licence?", YES_NO,
+     Proposal(answer="No", basis="absent", about="driving licence")),
+    ("Can you confirm you have no relatives working here?", YES_NO,
+     Proposal(answer="No", basis="absent", about="relatives")),
+])
+def test_a_passage_proves_no_more_than_it_says(question, options, proposal):
+    assert inference.allowed(question, options, proposal, STUDENT) is None
+
+
+@pytest.mark.parametrize("question", [
     "Are you legally entitled to work in the UK?", "Do you need a visa?", "What is your gender?",
     "Do you have a criminal record?", "Do you have a disability?", "Nationality",
     "Are you subject to a non-compete clause?", "What are your pay expectations?",
     "Date of birth", "Do you accept our terms of use?", "Dürfen Sie in Deutschland arbeiten?",
+    "Have you been subject to disciplinary action by an employer?",
+    "Are you bound by a confidentiality agreement with a former employer?",
 ])
 def test_some_questions_are_answered_by_the_owner_or_not_at_all(question):
     assert inference.owners_alone(question)
@@ -370,6 +421,11 @@ def test_some_questions_are_answered_by_the_owner_or_not_at_all(question):
     ("Where did you find this job?", ["Friend", "Other"], "Other"),
     ("Where did you find this job?", ["Friend", "Fair"], None),
     ("Where did you study?", ["LinkedIn"], None),
+    ("Wie haben Sie von uns gehört?", [], "LinkedIn"),
+    # Questions of an interview, and about the applicant's own past.
+    ("Where do you see yourself in our company in five years?", [], None),
+    ("How did you find working in your last job?", [], None),
+    ("How did you learn to handle conflict in your last position?", [], None),
 ])
 def test_where_the_posting_was_found_is_said_as_it_is(question, options, place):
     assert inference.heard_of_it(question, options, "LinkedIn") == place

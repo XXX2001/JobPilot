@@ -56,7 +56,7 @@ def expired(row):
 
 def row_fact(row):
     meaning = row.meaning + (f" ({row.language})" if row.language else "")
-    return Fact(f"answer_{row.id}", meaning, row.value)
+    return Fact(f"answer_{row.id}", meaning, row.value, row.source in GIVEN_BY_JOBPILOT)
 
 
 def _scalar(value: str):
@@ -172,13 +172,17 @@ async def is_known(
     )
 
 
+def of_one_employer(question: str, options: list[str], value: str, company: str) -> bool:
+    return _guess_class(question, options, value, company) == "company"
+
+
 async def keep_inferred(
-    db: AsyncSession, question: str, value: str, *, options: list[str] | None = None,
-    source: str = INFERRED, company: str | None = None,
+    db: AsyncSession, question: str, value: str, *, source: str = INFERRED,
+    company: str | None = None,
 ) -> Fact | None:
     """Store an answer that JobPilot gave itself; the owner can change it.
 
-    With a *company*, a question about that employer is kept for it alone.
+    With a *company* it is kept for that employer alone.
 
     The first answer stays until it expires, so that the same question gets the same answer. An
     answer of the owner, also an emptied one ("do not answer this"), is never replaced.
@@ -186,8 +190,7 @@ async def keep_inferred(
     meaning = question.strip().rstrip(" *:")
     if any(_normal(fact.meaning) == _normal(meaning) for fact in await _profile_facts(db)):
         return None
-    scoped = company if company and _guess_class(
-        meaning, options or [], value, company) == "company" else None
+    scoped = (company or "").strip() or None
     same = [r for r in await db.scalars(select(StoredAnswer))
             if not is_mirror(r) and _normal(r.meaning) == _normal(meaning)
             and (r.company is None or _scope(r.company) == _scope(scoped))]

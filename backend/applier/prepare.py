@@ -312,13 +312,23 @@ async def tabs_max(db: AsyncSession) -> int:
 
 
 async def _untouched(row: PrepareRequest) -> bool:
-    """Whether the tab still shows the form that JobPilot left, or never got anything."""
+    """Whether the tab proves that nothing was sent: it still shows the form or the sign-in page
+    that JobPilot left, or nobody pressed anything in this document since JobPilot read it."""
     try:
         tab = await find_tab(row.target_id)
-        page = await _probe(tab) if tab is not None else {}
+        if tab is None:
+            return False
+        page = await _probe(tab)
+        if page.get("form"):
+            return True
+        unused, sign_in = json.loads(await tab.evaluate("""() => {
+            const c = window.__jobpilotHarness;
+            return JSON.stringify([!!c && c.presses + c.submitted === 0,
+                [...document.querySelectorAll('input[type=password]')].some(e => e.checkVisibility())]);
+        }"""))
+        return unused or sign_in and "Sign-in needed on " in (row.reason or "")
     except Exception:  # noqa: BLE001 - a page that cannot be read proves nothing
         return False
-    return bool(page) and bool(page.get("form") or not row.new_answers)
 
 
 async def _end_picked(db: AsyncSession) -> None:
@@ -896,7 +906,13 @@ async def finish(request_id: int, status: str, message: str) -> None:
         row = await db.get(PrepareRequest, request_id)
         if row is None:
             return
-        if row.status == "filling" or status == RESULT_FAILED:
+        if row.status == "filling" and status in {
+                RESULT_AWAITING_USER, RESULT_NEEDS_VERIFICATION} and (
+                row.auto_picked and (await autopilot.load(db)).on):
+            # Its own end was not saved, and nobody is asked: what is not known counts as sent.
+            row.status, row.reason, row.finished_at = "failed", MAYBE_SENT, naive_utc_now()
+            await db.commit()
+        elif row.status == "filling" or status == RESULT_FAILED:
             row.status = {
                 RESULT_AWAITING_USER: "needs_owner",
                 RESULT_NEEDS_VERIFICATION: "needs_owner",

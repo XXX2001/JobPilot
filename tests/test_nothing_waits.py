@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from unittest.mock import AsyncMock
 
@@ -16,7 +17,16 @@ from backend.database import AsyncSessionLocal
 from backend.models import Application, OpenQuestion, PrepareRequest
 from backend.models.assist import StoredAnswer
 from backend.utils.time import naive_utc_now
-from tests.test_autopilot_send import FILL, NAME, auto, by_itself, form  # noqa: F401
+from tests.test_autopilot_send import (  # noqa: F401
+    BY_SCRIPT,
+    FILL,
+    NAME,
+    RESETS,
+    auto,
+    by_itself,
+    form,
+    silent,
+)
 from tests.test_harness_runner import browser, offline, tab  # noqa: F401
 from tests.test_prepare import rows, seed
 
@@ -136,9 +146,9 @@ async def test_what_the_form_can_do_without_is_left_alone(
 
 
 async def test_the_source_is_the_job_site_of_the_posting(auto, by_itself, papers, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(runner, "site_of", lambda url: "linkedin")
+    monkeypatch.setattr(runner, "_posting", AsyncMock(return_value=(frozenset(), "", "LinkedIn")))
     asked = "How did you hear about us?"
-    found = "heard_" + runner.hashlib.sha256(asked.encode()).hexdigest()[:12]
+    found = "once_" + runner.hashlib.sha256(asked.encode()).hexdigest()[:12]
     await auto.run(form(NAME, f"<label>{asked} <input name=h required></label>"), [
         *FILL, ("ASK_OWNER", asked, "needs_owner"), ("TYPE_TEXT", asked, found)], **ALL)
     (request,) = await rows()
@@ -180,6 +190,52 @@ async def test_a_press_that_may_have_sent_is_never_tried_again(auto, by_itself, 
         assert await autopilot._retryable(db) == set()
 
 
+@pytest.mark.parametrize("html", [RESETS, BY_SCRIPT, form(NAME, after="Ihre Bewerbung ist da.")],
+                         ids=["resets", "script", "unknown words"])
+async def test_a_form_the_owner_sent_meanwhile_is_never_tried_again(auto, by_itself, html):  # noqa: F811
+    async def owner():
+        await auto.tab.page.fill("[name=first]", "Ada")
+        await auto.tab.page.click("#submit")
+
+    application, request = await auto.run(html, models=[silent(first=owner)], **ALL)
+    assert application.status == "needs_verification" and request.status == "failed"
+    assert request.reason.startswith(MAYBE_SENT), request.reason
+
+
+async def test_no_answer_of_the_owner_is_replaced(auto, by_itself, papers):  # noqa: F811
+    asked = "Would you be prepared to do night shifts?"
+    papers(Proposal(answer="Yes", basis="willing"), HOLDS)
+    stored_no = [("Comfortable with late hours", "No")]  # other words: code sees no common subject
+    application, request = await auto.run(
+        form(NAME, radios(asked, "Yes", "No")),
+        [*FILL, ("CLICK", "No", "answer_1", asked)], facts=stored_no, **ALL)
+    assert (application.status, request.status) == ("cancelled", "failed"), request.reason
+    assert all(answer["value"] != "Yes" for answer in request.new_answers)
+
+
+@pytest.mark.parametrize("hint", ["Optional fields are marked (optional).",
+                                  "Les champs sont obligatoires sauf mention facultatif."])
+async def test_a_page_that_marks_what_is_optional_requires_the_rest(auto, by_itself, papers, hint):  # noqa: F811
+    papers(*[Proposal()] * 3)
+    asked = "Do you own a boat?"
+    application, request = await auto.run(
+        form(NAME, radios(asked, "Yes", "No", required=False), more=f"<p>{hint}</p>"),
+        [*FILL, ("ASK_OWNER", "Yes", "needs_owner", asked)], **ALL)
+    assert application.status == "cancelled" and asked in request.reason, request.reason
+
+
+async def test_what_one_posting_says_is_not_kept_for_another(auto, by_itself, papers, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(runner, "_posting", AsyncMock(
+        return_value=(frozenset(), "Our site in Lyon seeks an analyst.", "")))
+    asked = "Which site are you applying to?"
+    papers(Proposal(answer="Lyon", basis="posting", quote="site in Lyon"), HOLDS)
+    found = "once_" + runner.hashlib.sha256(asked.encode()).hexdigest()[:12]
+    application, request = await auto.run(form(NAME, f"<label>{asked} <input name=s required></label>"), [
+        *FILL, ("ASK_OWNER", asked, "needs_owner"), ("TYPE_TEXT", asked, found)], **ALL)
+    assert application.status == "applied", request.reason
+    assert await stored() == []
+
+
 async def test_a_form_the_owner_started_keeps_its_tab_and_its_question(auto, papers):  # noqa: F811
     asked = "Do you have a criminal record?"
     _, request = await auto.run(
@@ -212,11 +268,12 @@ async def left(reason: str, status: str, application: str, **values) -> int:
 
 
 class Tab:
-    def __init__(self, text: str, form: bool = True):
+    def __init__(self, text: str, form: bool = True, *, unused=False, sign_in=False):
         self.page, self.open = {"text": text, "form": form, "invalid": 0, "url": ""}, True
+        self.harness = json.dumps([unused, sign_in])
 
     async def evaluate(self, script):
-        return self.page
+        return self.harness if "__jobpilotHarness" in script else self.page
 
     async def close(self):
         self.open = False
@@ -228,6 +285,13 @@ class Tab:
     ("Questions are open.", "needs_owner", "awaiting_submission", None, False),  # tab gone
     ("Questions are open.", "needs_owner", "awaiting_submission",
      Tab("Thank you for applying!", form=False), False),
+    # No known word of a confirmation, and no form any more: the owner may have sent it.
+    ("Sign-in needed on x.example", "needs_owner", "awaiting_submission",
+     Tab("Ihre Bewerbung ist da.", form=False), False),
+    ("Sign-in needed on x.example", "needs_owner", "awaiting_submission",
+     Tab("Sign in", form=False, sign_in=True), True),
+    ("Nothing was filled.", "needs_owner", "awaiting_submission",
+     Tab("The posting", form=False, unused=True), True),
     ("It may be sent.", "needs_owner", "needs_verification", Tab("First name"), False),
     ("interrupted", "failed", "pending", Tab("First name"), False),
 ])

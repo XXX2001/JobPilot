@@ -189,17 +189,17 @@ A question without a stored answer is put to your CV, your stored answers and th
 
 | Basis | For example | What code demands |
 | --- | --- | --- |
-| The papers say it | Last employer, level of study | The passage stands there word for word. It names what a "yes" claims, and holds every number and word of another answer |
-| The posting says it | The department of the job | The same, for a question about the job. Never a yes or no |
+| The papers say it | Last employer, level of study | The passage stands there word for word. It names what a "yes" claims, with its level and number, and holds every number and word of another answer. A degree still going on proves no degree, and an answer that JobPilot gave proves nothing |
+| The posting says it | The department of the job | The same, for a question about the job. Never a yes or no. It counts for this application only |
 | No paper shows it | A registration number, a licence, a diploma, an earlier job or a relative there | The answer is no, none or 0, and neither the CV nor an answer of yours names it |
-| What you would accept | Nights, weekends, travel, mobility, a start soon | The answer that keeps the application open, unless an answer of yours says otherwise. Not for pay, fees, contracts, licences or languages |
+| What you would accept | Nights, weekends, travel, mobility, a start soon | The answer that keeps the application open, unless an answer of yours or your search criteria say otherwise. Not for pay, fees, contracts, licences, languages, a car, rights that you would give away, or the right to work somewhere |
 
 3. A second call, which sees the same papers, tries to refute it. In doubt there is no answer.
 4. The answer is stored and used again (`backend/applier/answers.py#keep_inferred`). Settings shows it as written or chosen by JobPilot; **Still correct** or **Edit** makes it yours, and a change counts for later forms. It never replaces an answer of yours, and one that you delete does not come back. It is asked again after 90 days.
 
 A question about one named skill ("How many years with X?", in English, French and German) has a stricter check (`backend/applier/harness/infer.py#accepted`): "Java" does not prove "JavaScript", and a skill is denied only when no paper has a word of its name.
 
-Some things only a stored answer of yours settles (`backend/applier/harness/infer.py#owners_alone`): work permit, nationality, criminal record, health, pay, a clause that binds you, and every private matter. Where the form offers "I prefer not to say", a private question gets that (`backend/applier/harness/agent.py#_Run.withhold`). "How did you hear about us" gets the job site of the posting, or the nearest entry (`backend/applier/harness/infer.py#heard_of_it`).
+Some things only a stored answer of yours settles (`backend/applier/harness/infer.py#owners_alone`): work permit, nationality, criminal record, health, pay, a clause that binds you, and every private matter. Where the form offers "I prefer not to say", a private question gets that (`backend/applier/harness/agent.py#_Run.withhold`). "How did you hear about us" gets the job site of the posting, or the nearest entry (`backend/applier/harness/infer.py#heard_of_it`). Such an answer is listed with its application and not stored.
 
 #### Without an answer
 

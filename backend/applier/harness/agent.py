@@ -73,6 +73,7 @@ from .controls import (
     INTEREST,
     LATER,
     LETTER,
+    MARKS_OPTIONAL,
     MAILBOX,
     NAMED_HERE,
     NO_STEP,
@@ -172,6 +173,7 @@ from .outcome import (
     open_question,
     was_pressed,
     watch_press,
+    used_since,
 )
 from .page_types import (
     Action,
@@ -333,7 +335,7 @@ class Setup:
     #: Whether the owner approved an answer before (question, options, fact, value).
     known: Callable[[str, list[str], Fact, str], Awaitable[bool]] | None = None
     #: Answers a question from the papers, after a second look; None leaves it to the owner.
-    infer: Callable[[str, list[str]], Awaitable[Fact | None]] | None = None
+    infer: Callable[[str, list[str], str | None], Awaitable[Fact | None]] | None = None
     #: Whether nothing but the CAPTCHA keeps the form from being sent; *label*: a button that waits.
     may_solve: Callable[[HarnessResult, str], Awaitable[bool]] | None = None
     notify: Callable[[str, str], Awaitable[None]] | None = None
@@ -971,12 +973,13 @@ class _Run:
         frame = snap["_frame_refs"][members[0]["frame"]]
         try:
             return await frame.evaluate(
-                r"""([nodes, all]) => { const c=window.__jobpilotHarness;
+                r"""([nodes, all, unmarked]) => { const c=window.__jobpilotHarness;
                     // "All fields below are mandatory", with no word about a mark.
                     const text=document.body ? document.body.innerText : '';
                     if(text.split(/[.!?\n]+/).some(s => new RegExp(all,'i').test(s) &&
                         !/\*|ast[ée]ris|marqu|marked|signal|suivi|\bstars?\b|stern|gekennzeichnet/i.test(s)))
                         return true;
+                    if(text.split(/[.!?\n]+/).some(s => new RegExp(unmarked,'i').test(s))) return true;
                     return nodes.some(node => { const e=c?.nodes.get(node);
                         if(!e?.isConnected || c.required(e) || e.matches(':invalid')) return true;
                         // A mark drawn as a picture in the field's own label cannot be read.
@@ -984,7 +987,7 @@ class _Run:
                             ...(e.getAttribute('aria-labelledby')||'').split(/\s+/)
                                 .map(id => id && document.getElementById(id))].filter(Boolean);
                         return named.some(l => l.querySelector('img,svg,i[class]')); }); }""",
-                [[a["node"] for a in members], ALL_REQUIRED])
+                [[a["node"] for a in members], ALL_REQUIRED, MARKS_OPTIONAL])
         except PlaywrightError:
             return True
 
@@ -1068,7 +1071,9 @@ class _Run:
 
         The send check proves an answer by its words alone. The model found a stored answer that
         fits in its judgement only, so the papers are asked for an answer to this very question;
-        True when there is one, or when the field stays empty instead.
+        True when there is one, or when the field stays empty instead. It never says
+        anything else than the stored answer of the owner: then that one stays, and the send
+        check holds the form.
         """
         fact = self.fact(step)
         if (fact is None or not self.setup.unattended or self.setup.infer is None
@@ -1081,7 +1086,9 @@ class _Run:
         if (proven(question, value, fact) or is_number(value)
                 or await self.approved(question, options, fact, value)):
             return False
-        return await self.infer_answer(snap, action) or await self.do_without(snap, action)
+        return await self.infer_answer(
+            snap, action, like=None if fact.by_jobpilot else value
+        ) or await self.do_without(snap, action)
 
     async def ask_owner(self, snap: Snapshot, action: Control, *, no_fact: bool = False):
         """Leave a question to the owner.
@@ -1103,8 +1110,10 @@ class _Run:
         self.took_step("ask", f"Left for the owner: {action['label']}", skipped=True)
         await self.note("ask", target_of(action).removeprefix("Open "), "left for the owner")
 
-    async def infer_answer(self, snap: Snapshot, action: Control):
-        """Give a question without a fact to the papers once; True: the model now has a fact."""
+    async def infer_answer(self, snap: Snapshot, action: Control, *, like: str | None = None):
+        """Give a question without a fact to the papers once; True: the model now has a fact.
+
+        *like*: what an answer of the owner says here. Only the same answer counts."""
         key = self.question_key(snap, action)
         if (self.setup.infer is None or self.account is not None or key in self.inferred
                 or key in self.questions or _owner_control(action) or action.get("submits")
@@ -1115,7 +1124,7 @@ class _Run:
         self.inferred.add(key)
         question, options = await self.question_data(snap, action)
         with self.off_clock():
-            fact = await self.setup.infer(question, options)
+            fact = await self.setup.infer(question, options, like)
         await self.note("infer", question, "answered from the CV, after a second look"
                         if fact else "no answer that holds: it is the owner's")
         if fact is None:
@@ -1606,8 +1615,13 @@ class _Run:
             if not self.result.owner_used:
                 self.result.owner_used = await self.pressed_since(snap)
         except CallLimit as exc:
+            self.result.owner_used |= await used_since(snap)
             raise HarnessStuck(str(exc)) from exc
+        except asyncio.CancelledError:  # The time is up, or the request was closed.
+            self.result.owner_used |= await used_since(snap)
+            raise
         except FormModelError as exc:
+            self.result.owner_used |= await used_since(snap)
             for found in self.setup.chain.raised if self.setup.verify_forms else ():
                 self.result.judged(found)
             raise HarnessBlocked(str(exc)) from exc
@@ -3902,3 +3916,5 @@ async def run_harness(page: Page, setup: Setup) -> HarnessResult:
                                     not_read_back=clean(report.not_read_back))
         for item in dataclass_fields(result):
             setattr(result, item.name, clean(getattr(result, item.name)))
+        if ended == result.stop and result.report is not None:
+            result.last_look = run.ready_snapshot

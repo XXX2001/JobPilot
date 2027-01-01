@@ -7,7 +7,7 @@ import re
 import time
 import unicodedata
 from collections.abc import Callable, Collection, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import cast
 
 from backend.llm import usage
@@ -37,6 +37,7 @@ class Fact:
     id: str
     meaning: str
     value: str
+    by_jobpilot: bool = field(default=False, compare=False)  # an answer that no person gave
 
 
 #: What a form model may find wrong with a form, the worst first.
@@ -954,7 +955,8 @@ def build_question(
         + "\n\nGoal: "
         + encoded(cleaned(goal))
         + "\nFacts (id, meaning, value): "
-        + encoded(cleaned([asdict(f) for f in facts]))
+        + encoded(cleaned([
+            {"id": f.id, "meaning": f.meaning, "value": f.value} for f in facts]))
         + "\n<page_data>"
         + encoded(page)
         + "</page_data>"

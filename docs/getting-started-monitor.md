@@ -253,7 +253,7 @@ To fill forms for the jobs you choose, use **Prepare** on the Jobs page ([Prepar
 
 Title `New match`, text `A new job looks suitable. Open JobPilot to read it.` It is sent only for a job marked **apply** that passed your filters and was matched less than 24 hours ago. If no model has answered for an hour, one message says that new matches are waiting.
 
-A notification titled **Source disabled** means a source was refused with an authorisation error (for example, Indeed's app key stopped working). It names the adapter, not the source. That source is not retried until you resume it.
+A notification titled **Source disabled** means a source was refused with an authorisation error (for example, Indeed's app key stopped working). It names no source; the log does. That source is not retried until you resume it.
 
 ---
 

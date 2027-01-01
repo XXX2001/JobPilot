@@ -32,7 +32,7 @@ Not decided. Do not record an answer as the owner's, and do not change the behav
 
 ## The fixed rules at the send
 
-`backend/applier/harness/runner.py#_left_to_owner` has 17 reasons to hold a finished form. One is the [judgement of the form model](architecture/prepare-queue-and-autopilot.md#what-autopilot-adds). Two cannot fire at Full: the permission for the site's profile and the one for written texts are on there. The other 14 stand below in three groups. The grouping belongs to this page, not to the code.
+`backend/applier/harness/runner.py#_left_to_owner` has 18 reasons to hold a finished form. One is the [judgement of the form model](architecture/prepare-queue-and-autopilot.md#what-autopilot-adds). Two cannot fire at Full: the permission for the site's profile and the one for written texts are on there. The other 15 stand below in three groups. The grouping belongs to this page, not to the code.
 
 **A. Sending would bind the applicant**
 
@@ -56,6 +56,7 @@ Not decided. Do not record an answer as the owner's, and do not change the behav
 12. An earlier step could not be read.
 13. A picture has no text description.
 14. The form stands partly on a job site and partly elsewhere.
+15. You pressed a key or the mouse in the form while JobPilot filled it.
 
 Why they exist: until 28 December a person reviewed each form. Commit `437991a` let JobPilot send with no review, and these rules took the place of the review. A sent application cannot be recalled. Most later changes in `backend/applier/harness/unattended.py` came from a false hold seen live, or from a page that a critic built. They are recorded in the decision records of [28](decisions-2026-12-28.md), [29](decisions-2026-12-29.md) and [30 December](decisions-2026-12-30.md).
 

@@ -70,6 +70,7 @@ Live means on a real site or service, not on an invented page. Each line says wh
 - A LinkedIn form with extra questions had not been sent on 2026-12-30. Whether one has been sent since is not established.
 - Real forms of Indeed and Welcome to the Jungle are not captured; their handling is tested on invented copies.
 - The figure "Sent today" on Today and the counter of the limit can differ: the counter leaves out forms that the owner sent from the tab.
+- The report line "Left unticked" may name a box that the page ticked again. Not investigated.
 - Each module page lists its own limits; other open points are under [work](work/README.md).
 
 ## Tests that fail now and then

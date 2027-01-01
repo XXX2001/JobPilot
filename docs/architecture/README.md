@@ -58,7 +58,7 @@ The diagram shows the main calls, not every import. Each file is listed in the [
 
 ## A day, from start to end
 
-This follows one job from the search to the follow-up, at the level **Send**. At **Prepare** JobPilot stops after step 9 and you press Send. At **Find** it stops after step 4. At **Off** nothing starts by itself (`backend/applier/autopilot.py#asleep`). The owner's own search and picked jobs still run.
+This follows one job from the search to the follow-up, at the level **Send**. At **Prepare** JobPilot stops after step 7, the filled form, and you press Send. At **Find** it stops after step 4. At **Off** nothing starts by itself (`backend/applier/autopilot.py#asleep`). The owner's own search and picked jobs still run.
 
 ### What runs all day
 
@@ -101,7 +101,7 @@ The queue chooses which CV goes along before the form opens (`backend/applier/ta
 
 ### 7. Form
 
-The engine reserves a place in the daily limit (`backend/applier/engine.py#ApplicationEngine.apply`). The form driver opens a tab in the JobPilot Chrome and fills the form step by step (`backend/applier/harness/runner.py#_harness_apply`, `backend/applier/harness/form_model.py#ModelChain.step`). Stored answers and the profile are the only facts (`backend/applier/answers.py#load_facts`). It ends with a ready report (`backend/applier/harness/agent.py#check_ready`). [Form driver](form-driver.md).
+The engine reserves a place in the daily limit (`backend/applier/engine.py#ApplicationEngine.apply`). The form driver opens a tab in the JobPilot Chrome and fills the form step by step (`backend/applier/harness/runner.py#_harness_apply`, `backend/applier/harness/form_model.py#ModelChain.step`). Answers come from the profile, stored answers (`backend/applier/answers.py#load_facts`) and your CV. It ends with a ready report (`backend/applier/harness/agent.py#check_ready`). [Form driver](form-driver.md).
 
 ### 8. Checks before the send
 

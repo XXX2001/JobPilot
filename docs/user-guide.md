@@ -22,7 +22,7 @@ The app is at `http://127.0.0.1:8000` (`JOBPILOT_PORT` changes the port). On Lin
 
 ## 2. Set up once
 
-1. On the welcome page (`/onboarding`), fill in **You**: name, email and the writing model. Then add your base CV (a LaTeX `.tex` file, see [custom templates](custom-templates.md)) and search keywords.
+1. On the welcome page (`/onboarding`), fill in **You**: name, email and the writing model. Then add your base CV (a LaTeX `.tex` file; a PDF or DOCX is converted to LaTeX by the writing model; see [custom templates](custom-templates.md)) and search keywords.
 2. Sign in by hand in JobPilot's own Chrome: `./jobpilot setup`. JobPilot types no password there. Keep Chrome Sync off.
 3. In **Settings, Search, Preferences**, set keywords, places and the daily application limit.
 4. In **Settings, You, Criteria**, set contract, level, regions and lowest salary. The shortlist does nothing until criteria are saved.
@@ -40,12 +40,12 @@ Some settings stand in the file `.env` ([configuration](configuration.md)). `CAP
 | --- | --- | --- |
 | **Off** | Nothing. **Scan for Jobs** and the jobs you pick still run | Everything else |
 | **Find** | The daily search and sorting | Pick jobs, press **Prepare**, send |
-| **Prepare** | Also picks the best jobs and fills their forms, inside the active hours. Never sends, and opens no new site account | Check each filled form and press send in its tab |
-| **Send** | Also sends ready forms without showing them to you, within the daily limit and active hours | Answer what waits for you |
+| **Prepare** | Also picks the best jobs and fills their forms, inside the active hours. Never sends, and opens no new site account for a job it picked itself | Check each filled form and press send in its tab |
+| **Send** | Also accepts required terms, creates site accounts and sends ready forms without showing them to you, within the daily limit and active hours. A job you tick and **Prepare** is sent the same way | Answer what waits for you |
 
-Going up to Prepare or Send asks you to read what you allow and to confirm it. At Send, **Advanced** has six switches: accept required privacy notices and terms; pick jobs by itself; send texts the form model wrote; send on LinkedIn, Indeed and Welcome to the Jungle; tick "I have read and accept" boxes; verify each form. With a switch off, JobPilot does not do that thing, and the forms that need it wait for you. Their exact effect: [autopilot](applying.md#autopilot).
+Going up to Prepare or Send asks you to read what you allow and to confirm it. The first time you choose Send, all six switches under **Advanced** are on: switch off what you do not allow before you confirm. They are: accept required privacy notices and terms; pick jobs by itself; send texts the form model wrote; send on LinkedIn, Indeed and Welcome to the Jungle; tick "I have read and accept" boxes; verify each form. With a switch off, JobPilot does not do that thing, and the forms that need it wait for you. Their exact effect: [autopilot](applying.md#autopilot).
 
-**Pause** (on Jobs and in Settings) stops picking, filling and sending before the next send; a form being filled goes to you. Pause does not stop the search. The level **Off** (or **Switch off**) stops the search too. Active hours are 08:30 to 20:30 unless you change them, and each day starts up to 45 minutes late.
+**Pause** (on Jobs and in Settings) stops JobPilot picking jobs, filling the jobs it picked, and sending; a form being filled goes to you. Jobs you ticked yourself are still filled and wait for you. Pause does not stop the search. The level **Off** (or **Switch off**) stops the search too. Active hours are 08:30 to 20:30 unless you change them, and each day starts up to 45 minutes late.
 
 A sent application cannot be taken back.
 
@@ -64,7 +64,7 @@ A sent application cannot be taken back.
 
 | Today says | Why | What to do |
 | --- | --- | --- |
-| A form is filled: check it and send it | The level is Prepare, or you picked the job, or a check held the form | Open its tab in the JobPilot Chrome, check, press send. Come back, and press **Sent** or **Not sent** if asked |
+| A form is filled: check it and send it | The level is Find or Prepare, or a check held the form | Open its tab in the JobPilot Chrome, check, press send. Come back, and press **Sent** or **Not sent** if asked |
 | A form needs an answer from you | No stored answer proves it | Answer; you may store the answer for next time |
 | A form needs a step from you | A button, box, consent, signature or page that JobPilot leaves to you | Do it in the tab |
 | A form waits for a CAPTCHA | The automated try is only for a reCAPTCHA v2 that is the last thing missing | Solve it in the tab |
@@ -81,7 +81,7 @@ JobPilot fills one form at a time, keeps only a few filled tabs waiting, pauses 
 ## 6. Optional
 
 - **Employers' replies** (**Settings, System, Integrations**): connect Gmail read-only, or switch on mailbox tracking, to see replies in the Inbox. No mail changes an application's status. Not checked live ([Gmail](gmail.md)).
-- **Phone alerts**: set `NTFY_URL`. Alerts name no job or employer, except "Source disabled", which names the source.
+- **Phone alerts**: set `NTFY_URL`. Alerts about jobs, forms, mail and sources name no job, employer or source.
 - **Phone page**: act on a waiting tab from your phone ([how](browser.md#from-your-phone)).
 - **Monitor**: polls public job feeds, off by default ([set-up](getting-started-monitor.md)).
 

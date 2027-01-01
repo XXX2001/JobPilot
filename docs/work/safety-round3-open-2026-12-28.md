@@ -36,7 +36,3 @@ The rate on real sites is not known.
 
 - The catch at pace 0, the text of the stored open question, the required mark by class and the second check of the active hours. Each has a test.
 - The Chrome, launcher and site-entry parts of d0151ce, and 3ac4ce7 outside the sentence, summary and account paths.
-
-## Older browser agent
-
-- `disable_security=True` and `--no-sandbox` of the older browser agent are unchanged: no test here runs that agent.

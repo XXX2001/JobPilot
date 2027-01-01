@@ -1,6 +1,6 @@
 # Discovery monitor — architecture
 
-The monitor finds new postings within minutes, stores each once and scores it. The [shortlist](#shortlist) then sorts them and decides which one is worth a phone alert. It runs inside the app process on the app's APScheduler: no second process, no queue broker, no model in the poll path (spec D1). Design record: [decision log](decisions-2026-11-14.md). Operator view (sources, status API, settings, measurements): [scraping.md](scraping.md#the-discovery-monitor).
+The monitor finds new postings within minutes, stores each once and scores it. The [shortlist](#shortlist) then sorts them and decides which one is worth a phone alert. It runs inside the app process on the app's APScheduler: no second process, no queue broker, no model in the poll path (spec D1). Where JobPilot picks the jobs itself, it polls a known source again only when no found job is left (`backend/scraping/jobs_left.py`). Design record: [decision log](decisions-2026-11-14.md). Operator view (sources, status API, settings, measurements): [scraping.md](scraping.md#the-discovery-monitor).
 
 | Module | Role |
 |---|---|
@@ -20,6 +20,7 @@ The monitor finds new postings within minutes, stores each once and scores it. T
 APScheduler "monitor_tick" (every MONITOR_TICK_SECONDS, max_instances=1, coalesce=True)
   monitor_tick                                         poller.py#monitor_tick
     returns at once at the automation level Off
+    while found jobs are left to read, judge or apply to, only a source never polled stays due
     due = enabled job_sources rows with config["adapter"] and next_poll_at NULL or past
     gather(poll_one(...)) under Semaphore(MONITOR_MAX_CONCURRENCY), one shared httpx client (20 s timeout)
       poll_source(db, source, client, notify_text)                     poller.py#poll_source

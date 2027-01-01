@@ -171,6 +171,7 @@ The logged-out guest search gives cards without a description (the monitor adapt
 - Pacing: `GAP_S = (6, 18)` s uniform between two pages, plus a 1.5–4 s dwell after the content loads. `goto` waits for `domcontentloaded` (30 s timeout). It then waits until `main` holds more than 400 characters (15 s).
 - Caps: `MAX_PER_POLL = 5`, `MAX_PER_DAY = 80`. Each navigation counts, a login wall included. The day counter `_opened` is in memory and resets on restart.
 - Login wall: if the page URL lands on `/login`, `/authwall`, `/checkpoint`, `/uas/login` or `/signup` (`_WALL`), it logs a warning and stops reading for this poll. The next poll tries again and spends one page of the cap.
+- After LinkedIn objects to a form or to a signed-in read of the search plan, the poller does not call this reader for 24 hours.
 - A page that fails to load or parse is logged and skipped.
 
 `backend/monitor/linkedin_detail.py#parse` returns a description and an apply method. It works on the visible text of `main`, in English and French:
@@ -195,6 +196,8 @@ This reader never searches or paginates while signed in. It is not the only sign
 A confirmed form model (**Settings, Automation, Form model**) turns on the form driver for every site. What it does, what it sends and what it leaves to you is in [applying.md](applying.md#form-driver).
 
 It opens its own tab through `open_context`, in the dedicated JobPilot Chrome, which it starts when needed. Docker fails if its supervised Chrome is unavailable. It never closes an attached context. The filled tab stays open for you. With a launched per-site browser, the driver keeps Playwright, the context and the page in memory until the application process exits. With the attached JobPilot Chrome, it disconnects Playwright; Chrome and your tab stay open.
+
+When "Apply" sends a POST, the button is pressed once in a second, signed-out Chromium, and only the address comes back ([form driver](architecture/form-driver.md#apply-on-a-page-without-fields)).
 
 Fields below the fold are found by scrolling: first the panels that hold form fields (a modal, an inner pane), then the document. Lists of buttons outside a form are never scrolled to complete a form.
 

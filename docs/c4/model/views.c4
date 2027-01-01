@@ -82,93 +82,93 @@ views {
     variant sequence
     title "8a. A day, from search to send"
     description "Level Send with the permission to pick jobs (auto_pick). File and line are in each note. By default pages are fetched signed out."
-    jobpilot.backend.shell.scheduler -> jobpilot.backend.discovery.plan "every 30 s" { notes "main.py:175" }
-    jobpilot.backend.discovery.plan -> jobpilot.backend.apply.autopilot "is a daily search due?" { notes "plan.py:255. Off: nothing. Else SEARCH_REPEAT_HOURS, or 24 h once a level is saved." }
-    jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.pageReader "one results page" { notes "plan.py:379. With LinkedIn allowed as a signed-in site and CHROME_SEARCH_SITES=linkedin, the signed-in Chrome and a site map are used instead (plan.py:411)." }
-    jobpilot.backend.discovery.pageReader -> boards "signed-out GET, if the budget allows" { notes "scrapling_fetcher.py:165, 113" }
-    jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.store "job cards" { notes "plan.py:516. A board search match is kept whatever its score." }
-    jobpilot.backend.discovery.shortlist -> jobpilot.backend.discovery.titleGate "judge the bare titles" { notes "shortlist.py:374. Needs saved criteria." }
-    jobpilot.backend.discovery.titleGate -> decisionModel "reject clear misfits" { notes "title_gate.py:123" }
-    jobpilot.backend.discovery.titleGate -> formModels "judge the rest" { notes "title_gate.py:165. When unsure: open." }
-    jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.pageReader "read the posting, signed out" { notes "readings.py:183. The default." }
-    jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.chromeReader "or signed in, if the owner allowed the site" { notes "readings.py:202. No site is allowed by default (config.py:110)." }
-    jobpilot.backend.discovery.shortlist -> formModels "apply, maybe or skip?" { notes "judge.py:120" }
-    jobpilot.backend.discovery.shortlist -> jobpilot.db "verdict" { notes "shortlist.py:265" }
-    jobpilot.backend.apply.queue -> jobpilot.backend.apply.autopilot "pick jobs judged apply" { notes "prepare.py:910, every 15 s in active hours" }
-    jobpilot.backend.apply.queue -> jobpilot.backend.apply.tailor "choose the CV" { notes "prepare.py:1004" }
-    jobpilot.backend.apply.queue -> jobpilot.backend.apply.engine "start one attempt" { notes "prepare.py:1022" }
-    jobpilot.backend.apply.engine -> jobpilot.backend.apply.recorder "reserve a daily slot" { notes "engine.py:224" }
-    jobpilot.backend.apply.engine -> jobpilot.backend.harness.runner "Auto, unattended: fill the form" { notes "engine.py:259" }
-    jobpilot.backend.harness.runner -> jobpilot.backend.harness.loop "steps, see 8b" { notes "runner.py:1260" }
-    jobpilot.backend.harness.runner -> jobpilot.backend.harness.sendGate "may it be sent?" { notes "runner.py:1574 and 1590. See 8c for every check." }
-    jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.executor "click Send" { notes "runner.py:541" }
-    jobpilot.backend.harness.sendGate -> jobpilot.backend.apply.verifier "new confirmation text?" { notes "runner.py:538" }
-    jobpilot.backend.apply.engine -> jobpilot.backend.apply.recorder "applied or needs_verification" { notes "engine.py:282" }
+    jobpilot.backend.shell.scheduler -> jobpilot.backend.discovery.plan "every 30 s" { notes "main.py" }
+    jobpilot.backend.discovery.plan -> jobpilot.backend.apply.autopilot "is a daily search due?" { notes "plan.py. Off: nothing. Else SEARCH_REPEAT_HOURS, or 24 h once a level is saved." }
+    jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.pageReader "one results page" { notes "plan.py. With LinkedIn allowed as a signed-in site and CHROME_SEARCH_SITES=linkedin, the signed-in Chrome and a site map are used instead (plan.py)." }
+    jobpilot.backend.discovery.pageReader -> boards "signed-out GET, if the budget allows" { notes "scrapling_fetcher.py" }
+    jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.store "job cards" { notes "plan.py. A board search match is kept whatever its score." }
+    jobpilot.backend.discovery.shortlist -> jobpilot.backend.discovery.titleGate "judge the bare titles" { notes "shortlist.py. Needs saved criteria." }
+    jobpilot.backend.discovery.titleGate -> decisionModel "reject clear misfits" { notes "title_gate.py" }
+    jobpilot.backend.discovery.titleGate -> formModels "judge the rest" { notes "title_gate.py. When unsure: open." }
+    jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.pageReader "read the posting, signed out" { notes "readings.py. The default." }
+    jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.chromeReader "or signed in, if the owner allowed the site" { notes "readings.py. No site is allowed by default (config.py)." }
+    jobpilot.backend.discovery.shortlist -> formModels "apply, maybe or skip?" { notes "judge.py" }
+    jobpilot.backend.discovery.shortlist -> jobpilot.db "verdict" { notes "shortlist.py" }
+    jobpilot.backend.apply.queue -> jobpilot.backend.apply.autopilot "pick jobs judged apply, then maybe" { notes "prepare.py, every 15 s in active hours" }
+    jobpilot.backend.apply.queue -> jobpilot.backend.apply.tailor "choose the CV" { notes "prepare.py" }
+    jobpilot.backend.apply.queue -> jobpilot.backend.apply.engine "start one attempt" { notes "prepare.py" }
+    jobpilot.backend.apply.engine -> jobpilot.backend.apply.recorder "reserve a daily slot" { notes "engine.py" }
+    jobpilot.backend.apply.engine -> jobpilot.backend.harness.runner "Auto, unattended: fill the form" { notes "engine.py" }
+    jobpilot.backend.harness.runner -> jobpilot.backend.harness.loop "steps, see 8b" { notes "runner.py" }
+    jobpilot.backend.harness.runner -> jobpilot.backend.harness.sendGate "may it be sent?" { notes "runner.py. See 8c for every check." }
+    jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.executor "click Send" { notes "runner.py" }
+    jobpilot.backend.harness.sendGate -> jobpilot.backend.apply.verifier "new confirmation text?" { notes "runner.py" }
+    jobpilot.backend.apply.engine -> jobpilot.backend.apply.recorder "applied or needs_verification" { notes "engine.py" }
   }
 
   dynamic view oneStep {
     variant sequence
     title "8b. One step of a form"
     description "The model chooses the step and writes the text of open questions. Everything else is code."
-    jobpilot.backend.harness.loop -> jobpilot.backend.harness.account "account page first" { notes "agent.py:3419" }
-    jobpilot.backend.harness.loop -> jobpilot.backend.harness.reader "number the controls" { notes "agent.py:528" }
-    jobpilot.backend.harness.reader -> jobpilot.chrome "read every frame" { notes "snapshot.py:227" }
-    jobpilot.backend.harness.loop -> jobpilot.backend.apply.answers "known questions, by code" { notes "agent.py:522" }
-    jobpilot.backend.harness.loop -> jobpilot.backend.harness.consent "tick a permitted notice" { notes "agent.py:832" }
-    jobpilot.backend.harness.loop -> jobpilot.backend.harness.chain "offered controls and a screenshot" { notes "agent.py:1482" }
-    jobpilot.backend.harness.chain -> formModels "THE MODEL DECIDES: operation, target, which fact, concern" { notes "form_model.py:1088" }
-    jobpilot.backend.harness.loop -> jobpilot.backend.harness.consent "no concern: tick a held consent box?" { notes "agent.py:3333, accept_terms verified. Only with no concern on any step." }
-    jobpilot.backend.harness.loop -> jobpilot.backend.harness.clickPolicy "is this click allowed?" { notes "agent.py:3536. Code can overrule the model here." }
-    jobpilot.backend.harness.clickPolicy -> jobpilot.backend.harness.stepGuard "does it send, or go on?" { notes "agent.py:2802" }
-    jobpilot.backend.harness.loop -> jobpilot.backend.harness.executor "if the model chose a button: click it" { notes "agent.py:3662, only if the click was allowed." }
-    jobpilot.backend.harness.loop -> jobpilot.backend.harness.worker "or if it chose a field: fill it" { notes "agent.py:3137" }
-    jobpilot.backend.harness.worker -> formModels "for an open question only: write the text" { notes "agent.py:2972 written_text; runner.py:1314 WritingChain." }
-    jobpilot.backend.harness.worker -> jobpilot.backend.harness.executor "type or select" { notes "agent.py:3137" }
-    jobpilot.backend.harness.executor -> jobpilot.chrome "mouse and keys" { notes "execute.py:466" }
+    jobpilot.backend.harness.loop -> jobpilot.backend.harness.account "account page first" { notes "agent.py" }
+    jobpilot.backend.harness.loop -> jobpilot.backend.harness.reader "number the controls" { notes "agent.py" }
+    jobpilot.backend.harness.reader -> jobpilot.chrome "read every frame" { notes "snapshot.py" }
+    jobpilot.backend.harness.loop -> jobpilot.backend.apply.answers "known questions, by code" { notes "agent.py" }
+    jobpilot.backend.harness.loop -> jobpilot.backend.harness.consent "tick a permitted notice" { notes "agent.py" }
+    jobpilot.backend.harness.loop -> jobpilot.backend.harness.chain "offered controls and a screenshot" { notes "agent.py" }
+    jobpilot.backend.harness.chain -> formModels "THE MODEL DECIDES: operation, target, which fact, concern" { notes "form_model.py" }
+    jobpilot.backend.harness.loop -> jobpilot.backend.harness.consent "no concern: tick a held consent box?" { notes "agent.py, accept_terms verified. Only with no concern on any step." }
+    jobpilot.backend.harness.loop -> jobpilot.backend.harness.clickPolicy "is this click allowed?" { notes "agent.py. Code can overrule the model here." }
+    jobpilot.backend.harness.clickPolicy -> jobpilot.backend.harness.stepGuard "does it send, or go on?" { notes "agent.py" }
+    jobpilot.backend.harness.loop -> jobpilot.backend.harness.executor "if the model chose a button: click it" { notes "agent.py, only if the click was allowed." }
+    jobpilot.backend.harness.loop -> jobpilot.backend.harness.worker "or if it chose a field: fill it" { notes "agent.py" }
+    jobpilot.backend.harness.worker -> formModels "for an open question only: write the text" { notes "agent.py written_text; runner.py WritingChain." }
+    jobpilot.backend.harness.worker -> jobpilot.backend.harness.executor "type or select" { notes "agent.py" }
+    jobpilot.backend.harness.executor -> jobpilot.chrome "mouse and keys" { notes "execute.py" }
   }
 
   dynamic view formToSend {
     variant sequence
     title "8c. One form, every check before the send"
     description "A form that autopilot started. Any failed check leaves the tab to the owner, or records that it may have been sent."
-    jobpilot.backend.apply.queue -> jobpilot.backend.apply.autopilot "level and active hours" { notes "prepare.py plan_next (389)." }
-    jobpilot.backend.apply.queue -> jobpilot.backend.apply.queue "pace, tabs, limit, attempts, sign-in; form model and Chrome answer; site allowed, no earlier application" { notes "prepare.py:389 plan_next, 942 _obstacle, 985 _fill." }
-    jobpilot.backend.apply.queue -> jobpilot.backend.apply.engine "start" { notes "prepare.py:1022" }
-    jobpilot.backend.apply.engine -> jobpilot.backend.apply.queue "may it still start?" { notes "engine.py:217 check_start, asked again after a wait (220)." }
-    jobpilot.backend.apply.engine -> jobpilot.backend.apply.recorder "reserve a daily slot" { notes "engine.py:224" }
-    jobpilot.backend.harness.runner -> jobpilot.backend.apply.chromeAdapter "open the tab; is the site allowed?" { notes "runner.py:1354, 1360" }
-    jobpilot.backend.harness.runner -> jobpilot.backend.harness.loop "fill the form" { notes "runner.py:1260" }
-    jobpilot.backend.harness.loop -> jobpilot.backend.harness.chain "each step: next action and concern" { notes "agent.py:1482. The worst concern of all steps is kept." }
-    jobpilot.backend.harness.chain -> formModels "page and screenshot" { notes "form_model.py:1088" }
-    jobpilot.backend.harness.loop -> jobpilot.backend.harness.clickPolicy "may this button be pressed?" { notes "agent.py:3536" }
-    jobpilot.backend.harness.loop -> jobpilot.backend.harness.runner "ready report and submit button" { notes "agent.py:2922 finish" }
-    jobpilot.backend.harness.runner -> jobpilot.backend.harness.runner "check 1: sign-in or dialog, already received, owner pressed, sent meanwhile, cancelled, not ready" { notes "runner.py:1540-1574. Ready means: not assisted, not waiting, report ready, button found, no changed field, no halted run." }
-    jobpilot.backend.harness.runner -> jobpilot.backend.harness.sendGate "check 2: check_send" { notes "runner.py:1574. First, in check_send itself (619): owner touched it? concern? site profile? new account terms?" }
-    jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.provenance "is every answer proven?" { notes "runner.py:641 unproven()" }
-    jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.consent "page read: button words, unread parts, pictures, stored files, what sending accepts" { notes "runner.py:656-756" }
-    jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.sendGate "check 3: _review" { notes "runner.py:764. Same submit button, phone code, page and fields unchanged, no dialog, no invalid field, same documents." }
-    jobpilot.backend.harness.sendGate -> jobpilot.backend.apply.autopilot "check 4: last permission" { notes "autopilot.py:253 before_click: still in the queue, daily limit, on, active hours, job still wanted, permissions, form check, application still pending." }
-    jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.consent "check 5: read the page once more" { notes "runner.py:956" }
-    jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.sendWatch "sent meanwhile?" { notes "runner.py:961" }
-    jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.executor "the only Send click" { notes "runner.py:541" }
-    jobpilot.backend.harness.executor -> jobpilot.chrome "click" { notes "execute.py:466" }
-    jobpilot.backend.harness.sendGate -> jobpilot.backend.apply.autopilot "note the click, at once" { notes "runner.py:553, before the page is checked." }
-    jobpilot.backend.harness.sendGate -> jobpilot.backend.apply.verifier "new confirmation text on the page?" { notes "runner.py:538. No model decides this." }
+    jobpilot.backend.apply.queue -> jobpilot.backend.apply.autopilot "level and active hours" { notes "prepare.py plan_next." }
+    jobpilot.backend.apply.queue -> jobpilot.backend.apply.queue "pace, tabs, limit, attempts, sign-in; form model and Chrome answer; site allowed, no earlier application" { notes "prepare.py plan_next, _obstacle, _fill." }
+    jobpilot.backend.apply.queue -> jobpilot.backend.apply.engine "start" { notes "prepare.py" }
+    jobpilot.backend.apply.engine -> jobpilot.backend.apply.queue "may it still start?" { notes "engine.py check_start, asked again after a wait." }
+    jobpilot.backend.apply.engine -> jobpilot.backend.apply.recorder "reserve a daily slot" { notes "engine.py" }
+    jobpilot.backend.harness.runner -> jobpilot.backend.apply.chromeAdapter "open the tab; is the site allowed?" { notes "runner.py" }
+    jobpilot.backend.harness.runner -> jobpilot.backend.harness.loop "fill the form" { notes "runner.py" }
+    jobpilot.backend.harness.loop -> jobpilot.backend.harness.chain "each step: next action and concern" { notes "agent.py. The worst concern of all steps is kept." }
+    jobpilot.backend.harness.chain -> formModels "page and screenshot" { notes "form_model.py" }
+    jobpilot.backend.harness.loop -> jobpilot.backend.harness.clickPolicy "may this button be pressed?" { notes "agent.py" }
+    jobpilot.backend.harness.loop -> jobpilot.backend.harness.runner "ready report and submit button" { notes "agent.py finish" }
+    jobpilot.backend.harness.runner -> jobpilot.backend.harness.runner "check 1: sign-in or dialog, already received, owner pressed, sent meanwhile, cancelled, not ready" { notes "runner.py. Ready means: not assisted, not waiting, report ready, button found, no changed field, no halted run." }
+    jobpilot.backend.harness.runner -> jobpilot.backend.harness.sendGate "check 2: check_send" { notes "runner.py. First, in check_send itself: owner touched it? concern? site profile? new account terms?" }
+    jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.provenance "is every answer proven?" { notes "runner.py unproven()" }
+    jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.consent "page read: button words, unread parts, pictures, stored files, what sending accepts" { notes "runner.py" }
+    jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.sendGate "check 3: _review" { notes "runner.py. Same submit button, phone code, page and fields unchanged, no dialog, no invalid field, same documents." }
+    jobpilot.backend.harness.sendGate -> jobpilot.backend.apply.autopilot "check 4: last permission" { notes "autopilot.py before_click: still in the queue, daily limit, on, active hours, job still wanted, permissions, form check, application still pending." }
+    jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.consent "check 5: read the page once more" { notes "runner.py" }
+    jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.sendWatch "sent meanwhile?" { notes "runner.py" }
+    jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.executor "the only Send click" { notes "runner.py" }
+    jobpilot.backend.harness.executor -> jobpilot.chrome "click" { notes "execute.py" }
+    jobpilot.backend.harness.sendGate -> jobpilot.backend.apply.autopilot "note the click, at once" { notes "runner.py, before the page is checked." }
+    jobpilot.backend.harness.sendGate -> jobpilot.backend.apply.verifier "new confirmation text on the page?" { notes "runner.py. No model decides this." }
   }
 
   dynamic view captchaTry {
     variant sequence
     title "8d. The one CAPTCHA try"
     description "reCAPTCHA v2, on a form autopilot may send, when the CAPTCHA is the only thing missing."
-    jobpilot.backend.harness.loop -> jobpilot.backend.harness.runner "only the CAPTCHA is missing: may I try?" { notes "agent.py:2056 solve_captcha; runner.py:1508 may_solve." }
-    jobpilot.backend.harness.runner -> jobpilot.backend.harness.sendGate "would anything else hold the form?" { notes "runner.py:1515, on a copy of the result" }
-    jobpilot.backend.harness.runner -> jobpilot.backend.apply.autopilot "would the click be permitted?" { notes "runner.py:1516, before_click without recording" }
-    jobpilot.backend.harness.loop -> jobpilot.backend.harness.sendWatch "start watching" { notes "agent.py:2070" }
-    jobpilot.backend.harness.loop -> jobpilot.backend.apply.captcha "one try, at most 150 s" { notes "agent.py:2070" }
-    jobpilot.backend.apply.captcha -> decisionModel "which tiles?" { notes "decisions.py:134" }
+    jobpilot.backend.harness.loop -> jobpilot.backend.harness.runner "only the CAPTCHA is missing: may I try?" { notes "agent.py solve_captcha; runner.py may_solve." }
+    jobpilot.backend.harness.runner -> jobpilot.backend.harness.sendGate "would anything else hold the form?" { notes "runner.py, on a copy of the result" }
+    jobpilot.backend.harness.runner -> jobpilot.backend.apply.autopilot "would the click be permitted?" { notes "runner.py, before_click without recording" }
+    jobpilot.backend.harness.loop -> jobpilot.backend.harness.sendWatch "start watching" { notes "agent.py" }
+    jobpilot.backend.harness.loop -> jobpilot.backend.apply.captcha "one try, at most 150 s" { notes "agent.py" }
+    jobpilot.backend.apply.captcha -> decisionModel "which tiles?" { notes "decisions.py" }
     jobpilot.backend.apply.captcha -> jobpilot.chrome "click the widget and the tiles" { notes "solver.py, widget.py" }
-    jobpilot.backend.harness.loop -> jobpilot.backend.harness.sendWatch "did anything send it?" { notes "agent.py:2073. If yes the run stops: may have been sent." }
-    jobpilot.backend.harness.loop -> jobpilot.backend.harness.runner "solved: every check runs (8c). Failed: not ready, the tab is left to the owner" { notes "agent.py:2948; runner.py:1564 for_owner." }
+    jobpilot.backend.harness.loop -> jobpilot.backend.harness.sendWatch "did anything send it?" { notes "agent.py. If yes the run stops: may have been sent." }
+    jobpilot.backend.harness.loop -> jobpilot.backend.harness.runner "solved: every check runs (8c). Failed: not ready; a picked form is closed as not sent, else the tab is left to the owner" { notes "agent.py; runner.py for_owner." }
   }
 
   deployment view deployment {

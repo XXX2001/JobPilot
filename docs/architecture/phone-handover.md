@@ -68,10 +68,10 @@ A filled form that waits in its tab after the run has ended gets no link: no run
 
 ### What the driver does during the wait
 
-- With a link, the end of the wait is never asked of a model. On the decision-model path the page classification is replaced by the comparison the form-model path uses (`backend/applier/harness/agent.py#_Run.owner_handoff`).
+- With a link, the end of the wait is never asked of a model. It is read from the page (`backend/applier/harness/agent.py#_Run.owner_handoff`).
 - Until the owner opens the page, the driver reads the tab every 5 seconds as before, and the wait also ends when the page changes: the owner may do the step at the computer. The link ends with the wait.
 - Once the owner's page has shown the tab (`backend/applier/handover.py#Handover.attach`), the driver reads nothing more. Only Done, the end of the link, a closed tab or a cancelled form ends the wait.
-- The wait lasts as long as the link, also for an unattended form, which otherwise waits 60 seconds (`backend/applier/harness/agent.py#_Run.owner_wait_s`).
+- The wait lasts as long as the link, also for an unattended form, which otherwise waits 60 seconds (`backend/applier/harness/agent.py#_Run.owner_wait_s`). A form that JobPilot picked gets no link.
 - When the link ends without Done (the phone lost the network, the page was closed), the driver reads the tab a few more times (`backend/applier/harness/agent.py#_LINK_ENDED_POLLS`). A step the owner did is then found by the same comparison, and the form goes on.
 - A file chooser that opens during the wait is dropped: JobPilot attaches nothing (`backend/applier/harness/agent.py#_Run.filechooser`).
 

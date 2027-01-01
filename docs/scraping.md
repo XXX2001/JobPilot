@@ -12,7 +12,7 @@ Off by default. Set `MONITOR_ENABLED=true` and restart: the app's APScheduler th
 
 ### What one tick does
 
-`monitor_tick` (`backend/monitor/poller.py`) selects the enabled `job_sources` rows that carry an adapter and are due (`next_poll_at` null or past), and polls them concurrently, at most `MONITOR_MAX_CONCURRENCY` at a time. It does nothing while the automation level is Off. For each source, `poll_source`:
+`monitor_tick` (`backend/monitor/poller.py`) selects the enabled `job_sources` rows that carry an adapter and are due (`next_poll_at` null or past), and polls them concurrently, at most `MONITOR_MAX_CONCURRENCY` at a time. It does nothing while the automation level is Off. Where JobPilot picks the jobs itself, and jobs found earlier still wait to be read, judged or applied to, it polls only a source that was never polled. For each source, `poll_source`:
 
 1. Calls the adapter with the stored `etag` and `last_scraped_at`. A `304 Not Modified` ends the poll there.
 2. `upsert_discovered` stores the jobs. Identity is `(source, external_id)`, with `dedup_hash` as the cross-source fallback; a job already stored is not inserted again.
@@ -99,7 +99,7 @@ A source of type `lab_url` or `custom` is an address that the owner added. JobPi
 
 A site that could not be learnt is given to a [browser-use](https://github.com/browser-use/browser-use) agent by `backend/scraping/custom_sites.py`, with the owner's keywords, and the answer is a list of jobs. The prompt is the owner's own for that source, else the one of `backend/scraping/site_prompts.py`. The sites are searched one after the other, each inside its request budget, and one that fails does not stop the others. The agent starts without a saved sign-in. How a run goes on with what it finds is in [batch search](architecture/batch-scheduler.md).
 
-The last outcomes of each source are kept in memory (`backend/scraping/source_health.py`) and shown as a green, yellow or red mark on the queue page (`GET /api/queue/source-health`): yellow after a run that found nothing, red after three.
+The last outcomes of each source are kept in memory (`backend/scraping/source_health.py`) and shown as a green, yellow or red mark on the Today page (`GET /api/queue/source-health`): yellow after a run that found nothing, red after three.
 
 ## The page fetcher
 

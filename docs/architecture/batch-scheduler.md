@@ -76,7 +76,7 @@ flowchart LR
 
 - The batch run, the monitor and the paced board search are independent writers of the same tables. They share the dedup key and the write lock, so a job is one row. See [job discovery](job-discovery.md).
 - A match found by the board search gets no CV from a run. Its description arrives later, and the CV is produced when the owner or autopilot prepares the application.
-- The batch run does not enqueue any form. The owner picks matches on the queue screen, or autopilot, at the Prepare level or set to pick at Send, inside its hours, queues `apply` verdicts in the prepare tick (`backend/applier/autopilot.py#pick`). See [applying](../applying.md).
+- The batch run does not enqueue any form. The owner picks matches on the queue screen, or autopilot, at the Prepare level or set to pick at Send, inside its hours, queues `apply` and then `maybe` verdicts in the prepare tick (`backend/applier/autopilot.py#pick`). See [applying](../applying.md).
 
 ### Scheduled jobs
 

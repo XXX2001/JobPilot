@@ -68,7 +68,7 @@ Interval jobs in the backend (`backend/main.py#lifespan`): the search plan, the 
 
 ### 1. Search
 
-- From the level Find on, each board searches again about a day after its last search (`backend/scraping/plan.py#PacedSearch._repeat_if_due`, `backend/applier/autopilot.py#Autopilot.repeat_hours`).
+- From the level Find on, each board searches again about a day after its last search (`backend/scraping/plan.py#PacedSearch._repeat_if_due`, `backend/applier/autopilot.py#Autopilot.repeat_hours`). Where JobPilot picks the jobs, it also waits until the jobs already found are read, judged and applied to (`backend/scraping/jobs_left.py#count`).
 - One request or page at a time, inside a budget per site (`backend/scraping/plan.py#PacedSearch.tick`, `backend/scraping/budget.py#reserve`). Signed out, or in the signed-in Chrome when `CHROME_SEARCH_SITES` names the board (`backend/scraping/plan.py#PacedSearch._open_in_chrome`, `backend/scraping/site_map.py#read_cards`).
 - Cards are stored (`backend/scraping/plan.py#store_cards`). The monitor stores public feeds beside this (`backend/monitor/poller.py#monitor_tick`).
 
@@ -116,7 +116,7 @@ The whole list: [when a form is sent without the owner](prepare-queue-and-autopi
 
 ### 9. Send
 
-One click on the send button (`backend/applier/harness/runner.py#_submit`). The click is written to the history (`backend/applier/autopilot.py#note_pressed`). A form that fails a check waits for you in its tab instead.
+One click on the send button (`backend/applier/harness/runner.py#_submit`). The click is written to the history (`backend/applier/autopilot.py#note_pressed`). A form that fails a check is not sent. A form that JobPilot picked is closed with the reason. Any other waits for you in its tab.
 
 ### 10. Result
 

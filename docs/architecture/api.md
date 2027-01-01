@@ -57,10 +57,14 @@ All routes, with methods and paths, are in [api-routes.md](../reference/generate
 | `backend/api/autopilot.py` | Automation level, options, active hours, pause |
 | `backend/api/usage.py` | What the model calls of the last days used |
 | `backend/api/handover.py` | Phone hand-over: setting, link, and the phone page with its socket |
-| `backend/api/applications.py` | Application records, apply, review decision, sent or not sent |
+| `backend/api/applications.py` | Application records, sent or not sent |
+| `backend/api/apply.py` | Apply, review state and review decision |
 | `backend/api/applications_export.py` | CSV (comma-separated values) export |
 | `backend/api/documents.py` | CVs and letters: PDF files, differences, regeneration |
-| `backend/api/settings.py` | Profile, search, sources, sites, job-site accounts, set-up status |
+| `backend/api/settings.py` | Profile, search, skills, sources, connection test, set-up status |
+| `backend/api/sites.py` | Site switches, custom sites and their first visit |
+| `backend/api/job_site_accounts.py` | Job-site password and accounts |
+| `backend/api/cv_upload.py` | Upload of the base CV |
 | `backend/api/analytics.py` | Counts and trends |
 | `backend/api/gmail_auth.py`, `backend/api/gmail.py` | Gmail connection (OAuth), status, forced sync |
 | `backend/api/correspondence.py` | Links between mails and applications |

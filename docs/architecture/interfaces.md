@@ -31,7 +31,7 @@ Two separate paths:
 
 ## Job sources and employer sites
 
-The discovery monitor calls public feeds and pages logged out. The page scraper of the batch search may load a sign-in that it saved for another site ([security](security.md#which-service-receives-which-data)). The optional LinkedIn reader and the [signed-in reader of the board search](job-discovery.md#reading-postings-in-the-signed-in-chrome) use the owner's session. Owner: [job discovery](job-discovery.md). Forms are filled on employer and job sites: [form driver](form-driver.md).
+The discovery monitor calls public feeds and pages logged out. A first visit to an added site uses a separate signed-out browser. The optional LinkedIn reader and the [signed-in reader of the board search](job-discovery.md#reading-postings-in-the-signed-in-chrome) use the owner's session. Owner: [job discovery](job-discovery.md). Forms are filled on employer and job sites: [form driver](form-driver.md).
 
 ## Files
 

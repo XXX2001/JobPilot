@@ -13,7 +13,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/database.py` | 136 | The database: its engine, its sessions, and the migrations at the start. |
 | `backend/defaults.py` | 27 | Shared default values and length limits. |
 | `backend/logging_config.py` | 62 | One JSON object per log line, on stderr and in ``<data>/logs/jobpilot.log``. |
-| `backend/main.py` | 364 | The FastAPI application: startup, middleware, routers, health and static files. |
+| `backend/main.py` | 369 | The FastAPI application: startup, middleware, routers, health and static files. |
 
 ## backend/api
 

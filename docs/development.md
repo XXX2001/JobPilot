@@ -12,7 +12,7 @@ JobPilot is a single-user, self-hosted app: a **FastAPI** backend (Python 3.12) 
 | --- | --- |
 | `backend/` | FastAPI app. Every file is in the generated [module map](reference/generated/module-map.md). Entry point `backend/main.py`, settings `backend/config.py`, database engine `backend/database.py`. |
 | `frontend/` | SvelteKit app. Source under `src/`; the compiled site lands in `frontend/build/` (served by the backend in production). `npm run dev` runs Vite with hot reload. |
-| `tests/` | Pytest suite. `conftest.py` handles DB isolation; `factories.py` builds fixtures; `integration/` holds real-network tests. |
+| `tests/` | Pytest suite. `conftest.py` handles DB isolation; `factories.py` builds fixtures. |
 | `alembic/` + `alembic.ini` | Database migrations. The test bootstrap runs `init_db()` which exercises the migration path. |
 | `scripts/` | Operational scripts: `download_tectonic.py`, `backup_db.py`, `migrate_legacy_applied.py`, plus `install.sh`/`install.ps1` and `setup.sh`/`setup.ps1`. |
 | `bin/` | Downloaded native binaries (the downloaded `tectonic` engine). |

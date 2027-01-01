@@ -13,7 +13,7 @@ Jobs enter the database by three ways:
 | | Monitor | Paced board search | Batch search |
 |---|---|---|---|
 | Trigger | a scheduled tick, when `MONITOR_ENABLED` is on | `POST /api/queue/refresh` fills the plan; a scheduled tick works through it | `POST /api/queue/refresh` |
-| Sources | `job_sources` rows with `config.adapter` | enabled job boards (`backend/scraping/known_sites.py#SITES`) | enabled rows of type `lab_url`, and `browser` sources that are not such boards |
+| Sources | `job_sources` rows with `config.adapter` | enabled job boards (`backend/scraping/known_sites.py#SITES`) | enabled rows of type `lab_url` or `custom` that the first visit could not learn |
 | Model | none | none when the page is read in code; the writing model otherwise, and the [form model](matching-and-shortlist.md#which-model) for a site map | reads pages |
 | Writes through | `backend/monitor/store.py#ingest` | `backend/scraping/plan.py#store_cards`, which calls `upsert_discovered` | `backend/monitor/store.py#ingest` |
 | Stores | every unseen posting | every unseen posting | every unseen posting |

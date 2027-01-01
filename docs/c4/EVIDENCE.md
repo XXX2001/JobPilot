@@ -114,7 +114,7 @@ Relationships: 125, of which 0 tagged `assumed`.
 | Field and upload worker | Executor | fills |  | backend/applier/harness/agent.py:3543<br>backend/applier/harness/agent.py:2170 | OK<br>OK |
 | Gmail API sync | Gmail and Google sign-in | Gmail API, read only | http | backend/gmail/client.py:9 | OK |
 | Mailbox read in Chrome | JobPilot Chrome | reads the Gmail page | cdp | backend/gmail/chrome_list.py:171 | OK |
-| Access boundary | REST routers | admits commands with a session |  | backend/main.py:220 | OK |
+| Access boundary | REST routers | admits commands with a session |  | backend/main.py:225 | OK |
 | REST routers | Autopilot policy | reads and sets permissions |  | backend/api/autopilot.py:88 | OK |
 | REST routers | Application engine | apply now, review decision |  | backend/api/apply.py:225<br>backend/api/apply.py:280 | OK<br>OK |
 | REST routers | Phone hand-over | claims the phone link |  | backend/api/handover.py:143 | OK |
@@ -124,12 +124,12 @@ Relationships: 125, of which 0 tagged `assumed`.
 | REST routers | Paced search plan | asks for a first visit |  | backend/api/sites.py:149 | OK |
 | REST routers | Paced search plan | search button fills the plan |  | backend/api/queue.py:217 | OK |
 | REST routers | Document pipelines | letters and regeneration |  | backend/api/documents.py:226 | OK |
-| Timers | Prepare queue | prepare_tick, 15 s | timer | backend/main.py:170 | OK |
-| Timers | Discovery monitor | monitor_tick, 30 s | timer | backend/main.py:174 | OK |
-| Timers | Paced search plan | search_tick, 30 s | timer | backend/main.py:177 | OK |
-| Timers | Shortlist | shortlist_tick, 120 s | timer | backend/main.py:169 | OK |
-| Timers | Gmail API sync | gmail_poll | timer | backend/main.py:111 | OK |
-| Timers | Mailbox read in Chrome | mailbox_poll | timer | backend/main.py:167 | OK |
+| Timers | Prepare queue | prepare_tick, 15 s | timer | backend/main.py:175 | OK |
+| Timers | Discovery monitor | monitor_tick, 30 s | timer | backend/main.py:179 | OK |
+| Timers | Paced search plan | search_tick, 30 s | timer | backend/main.py:182 | OK |
+| Timers | Shortlist | shortlist_tick, 120 s | timer | backend/main.py:174 | OK |
+| Timers | Gmail API sync | gmail_poll | timer | backend/main.py:116 | OK |
+| Timers | Mailbox read in Chrome | mailbox_poll | timer | backend/main.py:172 | OK |
 | JobPilot Chrome | Job boards | signed-in posting pages | http | backend/scraping/chrome_reader.py:252 | OK |
 | JobPilot Chrome | Application sites | shows and submits forms | http | backend/applier/harness/runner.py:1582 | OK |
 | Launcher | Backend | starts and waits for health | proc | scripts/launcher/main.py:510 | OK |

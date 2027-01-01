@@ -33,7 +33,7 @@ A protocol here is a typed list of methods; any class with those methods fits. `
 | Role | Chosen by | Built by | Used for |
 |---|---|---|---|
 | Writing | `LLM_PROVIDER` | `backend/llm/factory.py#make_llm_client` | CV and letter, CV import, job page extraction, description enrichment, shortlist while the form model is off, connection test |
-| Browser agent | `BROWSER_LLM_PROVIDER` | `backend/llm/factory.py#make_browser_llm` | The browser-use library: custom sites and the fallback for search sites |
+| Browser agent | `BROWSER_LLM_PROVIDER` | `backend/llm/factory.py#make_browser_llm` | The browser-use library: the custom sites that the first visit could not learn |
 | Form model | Settings page, stored in the database | `backend/applier/harness/form_config.py#form_models` | Each step of the form driver, open answers on forms, the CV adapted for a form, the shortlist, the title gate, site maps |
 | Image decision model | `captcha_model_url` | `backend/applier/recaptcha_inpage/decisions.py#decide` | The in-page [CAPTCHA](captcha.md) solver, and the [title gate](matching-and-shortlist.md#the-title-gate), which rejects clear misfits with it |
 
@@ -149,7 +149,6 @@ The form model mode, address and name are in the database, not in the environmen
 
 - The `claude` and `codex` programs change outside this repository; the tests use fakes.
 - The writing, browser and decision settings come from the environment; only the form model can be changed in the app.
-- The decision endpoint does not record where an answer comes from, so autopilot does not use it for unattended sending (`backend/applier/prepare.py#_fill`).
 - Whether a given local server honours the reasoning flags is not established.
 - The record of calls has no limit: nothing stops the calls when a day's use is high.
 - The record is never shortened. One month is one file.

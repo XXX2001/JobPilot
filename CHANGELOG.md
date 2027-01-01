@@ -1,6 +1,29 @@
 # Changelog
 
-All notable changes to JobPilot are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/); the project does not yet ship versioned releases, so entries are grouped by sprint with the date the merge landed on `main`.
+All notable changes to JobPilot are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/); version 1.0.0 is the first release. The entries below it are grouped by change, with the date the merge landed on `main`.
+
+---
+
+## 1.0.0 — 2027-01-02
+
+The first release with a version number. The entries below tell how it was built.
+
+**What JobPilot does.** It searches job sites and the sites you add by their address, reads and sorts the postings,
+makes a CV for each job, and fills the application form in its own signed-in Chrome. At the level **Send** it sends
+the form itself and asks nothing: a form it picked ends sent, or not sent with a reason. The Tracker lists what was
+sent. The models are Claude Sonnet and a small decision model.
+
+**The daily routine.** Every search repeats once a day, and only when no found job is left to read, sort or apply to.
+Within the active hours JobPilot applies to the jobs in "Apply first", then "Maybe": by default at most 10 sent and
+30 forms started a day, and a second try for some failed forms.
+
+**Limits.** It runs only while the computer is on and JobPilot runs. It never makes up an answer on your right to
+work, nationality, health, criminal record or pay. LinkedIn and Indeed prohibit automation and are off until you switch
+them on. A sent application cannot be recalled.
+
+**Not proven.** Few real applications have been sent. Account creation, second tries, the newest rules for forms and
+the opening of a form behind an "Apply" button have not run on a live form. What was seen live is in
+[status](docs/status.md).
 
 ---
 

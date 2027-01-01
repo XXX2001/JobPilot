@@ -116,8 +116,10 @@ Code decides *ready*, not the model. It scrolls through the form and needs: at l
 - A title such as Madame or Mr when no answer states it.
 - A question that no stored fact answers.
 - Sign-ins, two-factor codes on a phone, and CAPTCHAs. One exception: on a form that autopilot may send, JobPilot tries a reCAPTCHA once when nothing else is missing ([how](architecture/captcha.md)).
-- On a page without a form, buttons such as "Postuler" that could send a stored profile. JobPilot follows links, and opens the address that an "Apply" button of the same site carries itself. Else it names the button.
+- On a page without a form, buttons such as "Postuler" that could send a stored profile. JobPilot follows links, and opens the address that an "Apply" button of the same site carries itself. Else it names the button. An "Apply" button that sends a request is pressed once in a second, signed-out browser with none of your data, and only the address that it leads to is opened ([form driver](architecture/form-driver.md#apply-on-a-page-without-fields)).
 - A **Next** without proof that another step follows.
+
+For a form that JobPilot picked at the level Send, "left to you" means that the form is not sent and its tab is closed ([nothing waits](architecture/prepare-queue-and-autopilot.md#nothing-waits-for-the-owner)).
 
 Code enforces these by reading the wording; it does not rely on the model.
 
@@ -228,11 +230,11 @@ A field that the page does not require stays empty. So do boxes that serve the s
 
 | Site | What JobPilot does |
 | --- | --- |
-| Employer sites and application systems | Fills the form, only for a job you picked |
+| Employer sites and application systems | Fills the form, only for a job in the queue (yours or one that JobPilot picked) |
 | LinkedIn, Indeed | Off: opens nothing of theirs in your session; paste the employer's own link. On (`--sites` or Settings, Search, Sites): opens the posting with your sign-in. An employer's link there is followed; their own form is filled step by step once it is open. Both sites prohibit automation and may restrict your account |
-| Welcome to the Jungle | The same switch. Off: not opened to apply. The batch search reads its public listings; switch that off in **Settings, Search, Sites** |
+| Welcome to the Jungle | The same switch. Off: not opened to apply. The search reads its public listings; switch that off in **Settings, Search, Sites** |
 
-The same applies when a short link or redirect leads to one of these sites. JobPilot may create an employer account only while it fills a job you picked. It ticks the required terms, lists them in the review and leaves marketing unticked (see [browser.md](browser.md#job-site-accounts)).
+The same applies when a short link or redirect leads to one of these sites. JobPilot may create an employer account only while it fills a queued job. It ticks the required terms, lists them in the review and leaves marketing unticked (see [browser.md](browser.md#job-site-accounts)).
 
 ## Prepare queue
 
@@ -308,7 +310,7 @@ On a job site, the form model is not offered the stored files to choose from. Wi
 
 **Offers that come ticked.** A box that comes ticked is unticked only when every word of it belongs to a short list (a verb such as follow, subscribe, send me, receive; newsletter, job alerts, page, talent pool; small words) or to the employer's name: "Follow Example to stay up to date with their page", "Subscribe to the newsletter", "Send me job alerts". Any other word leaves the box as the site set it, and it is yours: less of something or another rhythm ("weekly instead of daily"), news of this application, of one job ("news about this job"), from the employer ("news from the employer", "company updates", "follow up with me") or of an offer ("your job offers", "offers from this employer"), an undertaking ("Follow the instructions on this page"), a list that keeps mail away, another name than the employer's. A box that the page ticks again after JobPilot unticked it is yours as well: the form waits, and when a later look sees the tick, the box is taken off "Left unticked" ([known limit](status.md#known-limits)). The send check reads the boxes in the page itself, by every name they have: those that are scrolled out of sight, those that another element names, and those behind a dialog.
 
-Otherwise the tab stays open for you and the queue goes on with other jobs. After the click, only a confirmation on the page makes it "sent". Anything else is `needs_verification` and is never tried again by itself. The history gets "Autopilot pressed the button that sends" after the click, never before. A restart during the send has the same result.
+Otherwise a form that JobPilot picked is closed as not sent, a form that you started keeps its tab for you, and the queue goes on with other jobs. After the click, only a confirmation on the page makes it "sent". Anything else is `needs_verification` and is never tried again by itself. The history gets "Autopilot pressed the button that sends" after the click, never before. A restart during the send has the same result.
 
 ### New accounts and lost sign-ins
 

@@ -53,7 +53,7 @@ A CV that the prepare queue attaches without your reading it is checked more str
 
 ## Optional: JOBPILOT Markers
 
-You can add comment markers to explicitly define editable regions. This is optional — the AI works without them — but markers help the cover letter pipeline identify sections precisely.
+You can add comment markers to explicitly define editable regions. The CV works without markers. A cover letter is rewritten only between the `LETTER:PARA` markers; without them only `{company_name}` is filled.
 
 ```latex
 % --- JOBPILOT:SUMMARY:START ---
@@ -71,7 +71,7 @@ Customizable motivation letter paragraph.
 % --- JOBPILOT:LETTER:PARA:END ---
 ```
 
-Supported marker names: `SUMMARY`, `EXPERIENCE`, `LETTER:PARA`
+`LETTER:PARA` marks the letter paragraph that is rewritten. `EXPERIENCE` marks text that no edit may touch
 
 You can validate your markers via the API:
 

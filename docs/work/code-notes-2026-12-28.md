@@ -6,8 +6,6 @@ While writing and verifying the pages under [architecture](../architecture/READM
 
 ## Sending, autopilot and the apply engine
 
-- auto_apply.py and assisted_apply.py start the browser-use agent with disable_security=True, and build_browser adds --no-sandbox with chromium_sandbox=False.
-  Open: valid for the older browser-agent path. No test here runs that agent, so the flags are not changed blind; `--no-sandbox` is also what lets it start in a container. Listed under Known limits in docs/architecture/apply-engine.md.
 - Two different daily counts: prepare._used_today counts waiting filled forms and owner-confirmed sends; DailyLimitGuard.used_today counts only reservations, so a form the owner sends himself never counts against the guard.
   Rejected: on purpose. The guard counts what JobPilot may send; a form the owner sends himself is his own act and the queue count already holds it back from new fills.
 - With autopilot on, the active hours also delay queued jobs the owner picked himself, while the Apply button ignores them.
@@ -16,10 +14,6 @@ While writing and verifying the pages under [architecture](../architecture/READM
   Rejected: the tab holds a file that is no longer the approved one, so leaving it open for a click would send the stale file. Closing it is the safe end.
 - backend/applier/answers.py approve() has no caller in backend/ (answer_open uses _approve).
   Rejected: a thin committing form of `_approve` that the tests use to store an approved answer; no behaviour depends on it.
-- The older Tier 1 assisted path (PlaywrightFormFiller.fill_only) passes no additional answers and has no CAPTCHA check.
-  Rejected: this path runs only without a form model, fills and stops. The owner reads the page and sends, so a CAPTCHA or an unanswered question is in front of him.
-- state.py CAPTCHA_CHECK, FILLING, AWAITING_CONFIRM and SUBMITTING are pass-through states; all work happens in RECORDING's on_enter.
-  Rejected: cosmetic. The states are logged steps and docs/applying.md says so.
 - Code behaviour: manual mode opens blocked sites in the default browser (manual_apply.py).
   Rejected: manual mode automates nothing. It opens the link for the owner in his own browser, which is what a blocked site allows.
 

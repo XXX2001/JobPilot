@@ -35,9 +35,9 @@ An approval of a filled form:
 
 1. The browser holds the session cookie from `GET /api/session` (`backend/main.py#establish_session`).
 2. It posts the decision. `backend/api/access.py#AccessBoundary` checks `Host`, `Origin`, `Sec-Fetch-Site` and the secret.
-3. FastAPI validates the body against `backend/api/applications.py#ReviewDecisionRequest`.
-4. `backend/api/applications.py#decide_review` renews the daily-limit reservation and calls the engine.
-5. It returns `backend/api/applications.py#ReviewDecisionAck`, or 409 for a stale, unknown or already decided review, or for an approval when the daily limit is reached.
+3. FastAPI validates the body against `backend/api/apply.py#ReviewDecisionRequest`.
+4. `backend/api/apply.py#decide_review` renews the daily-limit reservation and calls the engine.
+5. It returns `backend/api/apply.py#ReviewDecisionAck`, or 409 for a stale, unknown or already decided review, or for an approval when the daily limit is reached.
 
 ## Interfaces
 
@@ -86,12 +86,12 @@ The body shape depends on where the error comes from.
 | Access boundary | 401 or 403 | `{"detail": "..."}` |
 | FastAPI validation | 422 | `{"detail": [...]}` |
 | Validation on routes with `backend/api/answers.py#PrivateValidationRoute` | 422 | `{"detail": "Invalid request fields"}` |
-| Job-site password routes (`backend/api/settings.py#_PasswordRoute`) | 422 or 500 | `{"detail": "..."}`, fixed text |
+| Job-site password routes (`backend/api/job_site_accounts.py#PasswordIn`) | 422 or 500 | `{"detail": "..."}`, fixed text |
 | `backend/llm/base.py#LLMRateLimitError` | 429 | `{"error", "code": "rate_limit"}` |
 | `backend/llm/base.py#LLMCallFailed` | 502 | `{"error", "code": "llm_unreachable"}` |
 | `backend/llm/base.py#LLMJSONError` | 500 | `{"error", "code": "llm_json_error"}` |
 | `backend/latex/compiler.py#LaTeXCompilationError` | 422 | `{"error", "code": "latex_compile_error"}` |
-| Any other exception (`backend/main.py#_generic_error_handler`) | 500 | `{"error", "code": "internal_error"}` |
+| Any other exception (`backend/main.py#_unhandled`) | 500 | `{"error", "code": "internal_error"}` |
 
 Some refusals carry extra fields next to `detail`: the prepare queue adds `match_ids` and `needs_link` (`backend/api/prepare.py#add_requests`), and "not sent" adds `can_confirm` (`backend/api/applications.py#not_sent`). 409 means that the current state does not allow the command.
 
@@ -103,13 +103,12 @@ Server to client. Each message has a `type` field, which tells the models apart 
 
 | `type` | Model | Sent by |
 |---|---|---|
-| `status` | `backend/api/ws_models.py#Status` | `backend/scheduler/batch_runner.py#BatchRunner`, `backend/scraping/orchestrator.py#ScrapingOrchestrator`, `backend/scraping/plan.py#PacedSearch`, `backend/browser/sessions.py#note_state`, `backend/applier/harness/account_flow.py#_tell` |
-| `job_progress` | `backend/api/ws_models.py#JobAssessment` | The batch runner, through `backend/api/ws.py#broadcast_job_assessment` |
+| `status` | `backend/api/ws_models.py#Status` | `backend/scheduler/batch_runner.py#BatchRunner`, `backend/scraping/plan.py#PacedSearch`, `backend/browser/sessions.py#note_state`, `backend/applier/harness/account_flow.py#_tell` |
 | `apply_review` | `backend/api/ws_models.py#ApplyReview` | `backend/applier/auto_apply.py`, `backend/applier/form_filler.py` |
-| `login_required` | `backend/api/ws_models.py#LoginRequired` | `backend/scraping/session_manager.py#BrowserSessionManager`, `backend/applier/harness/runner.py` |
+| `login_required` | `backend/api/ws_models.py#LoginRequired` | `backend/applier/harness/runner.py` |
 | `captcha_detected` | `backend/api/ws_models.py#CaptchaDetected` | `backend/applier/captcha_handler.py`, `backend/applier/harness/runner.py` |
 | `captcha_resolved` | `backend/api/ws_models.py#CaptchaResolved` | `backend/applier/captcha_handler.py` |
-| `gmail_sync_status`, `gmail_message_received` | `backend/api/ws_models.py#GmailSyncStatus`, `backend/api/ws_models.py#GmailMessageReceived` | `backend/gmail/sync.py#GmailSyncWorker` |
+| `gmail_sync_status`, `gmail_message_received` | `backend/api/ws_models.py#GmailSyncStatus`, `backend/api/ws_models.py#GmailMessageReceived` | `backend/gmail/sync.py#sync_account` |
 | `new_match` | `backend/api/ws_models.py#NewMatch` | `backend/monitor/notify.py` |
 | `pong` | `backend/api/ws_models.py#Pong` | Reply to `ping` |
 
@@ -118,10 +117,10 @@ Client to server:
 | `type` | Effect |
 |---|---|
 | `ping` | Server replies `pong` |
-| `login_done`, `login_cancel` | Confirms or cancels a wait in the session manager |
+| `login_done`, `login_cancel` | None: a form that waits for a sign-in looks at the page itself |
 | `cancel_apply` | Cancels the application attempt for a job |
 
-An unknown type is logged and ignored. The handlers are a registry: `backend/api/ws.py#ConnectionManager.register_handler` maps a type to a function, and `backend/main.py#lifespan` fills it. Review approval is not a WebSocket message; it is the HTTP command above, which is acknowledged.
+An unknown type is logged and ignored. `backend/api/ws.py#_answer` has one branch per type, and the type checker refuses a type without one. Review approval is not a WebSocket message; it is the HTTP command above, which is acknowledged.
 
 ### Access: no accounts, a local boundary
 
@@ -146,7 +145,7 @@ Loopback rules:
 | Batch search | `backend/api/queue.py#refresh_queue` starts a task and returns `started`; progress arrives as `status` messages; `progress` 1.0 is the end and a negative value an error; `backend/api/queue.py#get_batch_status` gives the state |
 | CV regeneration | `backend/api/documents.py#regenerate_documents` returns 202 with an operation identifier; the client polls `backend/api/documents.py#get_operation` |
 | Prepare queue | The client polls `backend/api/prepare.py#list_requests`; each request has a status, and `pause` says why nothing starts |
-| Apply with review | `backend/api/applications.py#apply_to_job` stays open; `apply_review` arrives on the WebSocket; the decision is a second HTTP call; `backend/api/applications.py#get_review_state` recovers a lost message |
+| Apply with review | `backend/api/apply.py#apply_to_job` stays open; `apply_review` arrives on the WebSocket; the decision is a second HTTP call; `backend/api/apply.py#get_review_state` recovers a lost message |
 | Dry run of a search | Runs inside the request and returns the preview |
 
 ## Rules
@@ -155,7 +154,7 @@ Loopback rules:
 - An untrusted origin cannot change state, even with the session. `tests/test_access_boundary.py#test_untrusted_origin_cannot_change_state_even_with_session`
 - An unknown `Host` is refused for reads too. `tests/test_access_boundary.py#test_unknown_host_header_is_rejected_for_reads_too`
 - The WebSocket needs the session and a trusted origin. `tests/test_access_boundary.py#test_websocket_requires_session_and_trusted_origin`
-- WebSocket payloads are models (`backend/api/ws.py#ConnectionManager._encode`). `tests/test_ws_broadcaster.py#test_broadcast_encodes_pydantic_model_as_json`
+- WebSocket messages are models, in both directions (`backend/api/ws_models.py#WSMessage`, `backend/api/ws_models.py#ClientMessage`). `tests/test_websocket.py`
 - A change in `backend/api/ws_models.py` needs the same change in `frontend/src/lib/types/ws.ts`, including `frontend/src/lib/types/ws.ts#asWSMessage`. No code generation exists and no test compares the two.
 - Validation errors of the answers, prepare, autopilot, form-model, handover and job-site password routes do not repeat the submitted values. Other routes keep FastAPI's default 422 body, which can echo the input. `tests/test_answers.py#test_error_text_does_not_echo_submitted_value`, `tests/test_job_site_accounts.py#test_malformed_json_never_echoes_password`
 - A review approval names a review and a revision, and a retry with the same key returns the same answer. `tests/test_review_decision.py#test_stale_revision_is_rejected`, `tests/test_review_decision.py#test_duplicate_command_returns_the_saved_ack_once`
@@ -175,7 +174,7 @@ Values and defaults are in [config-vars.md](../reference/generated/config-vars.m
 ## Tests
 
 - `tests/test_access_boundary.py`: the boundary.
-- `tests/test_websocket.py`, `tests/test_ws_broadcaster.py`, `tests/test_gmail_ws.py`: the WebSocket and its models.
+- `tests/test_websocket.py`: the WebSocket.
 - `tests/test_health.py`, `tests/test_error_handling.py`: health and error handlers.
 - `tests/test_api_routes.py`, `tests/test_api_jobs.py`, `tests/test_api_monitor.py`, `tests/test_api_form_model.py`, `tests/test_api_browser.py`, `tests/test_review_decision.py`: route behaviour.
 
@@ -186,7 +185,6 @@ They run against the application in process. The shared fixtures are in `tests/c
 - Remote access is not supported. It needs real authentication.
 - `GET` routes are not guarded. `GET /api/today` writes the "last seen" time, except for a request that the browser marks cross-site (`backend/api/today.py#get_today`). CORS stops another site from reading an answer, not from sending the request.
 - Two error body shapes exist (`detail` and `error`). The frontend's `frontend/src/lib/utils/formModel.ts#errorText` reads `detail` only.
-- `login_done` reaches only the session manager (`backend/scraping/session_manager.py#BrowserSessionManager.confirm_login`). Its effect on a sign-in hand-off raised by the form driver is not established.
 
 ## Related
 

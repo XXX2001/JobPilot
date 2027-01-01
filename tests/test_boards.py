@@ -175,4 +175,3 @@ def test_a_page_without_the_description_box_is_not_read_as_a_signed_in_posting()
     assert boards.read_member_posting("linkedin", page("linkedin_posting.html")) is None
     assert boards.read_member_posting("linkedin", "") is None
     assert boards.read_member_posting("indeed", html) is None
-    assert boards.has_member_reader("linkedin") and not boards.has_member_reader("indeed")

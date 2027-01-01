@@ -67,7 +67,7 @@ Interval jobs in the backend (`backend/main.py#lifespan`): the search plan, the 
 ### 1. Search
 
 - From the level Find on, each board searches again about a day after its last search (`backend/scraping/plan.py#PacedSearch._repeat_if_due`, `backend/applier/autopilot.py#Autopilot.repeat_hours`).
-- One request or page at a time, inside a budget per site (`backend/scraping/plan.py#PacedSearch.tick`, `backend/scraping/budget.py#reserve`). Signed out, or in the signed-in Chrome when `CHROME_SEARCH_SITES` names the board (`backend/scraping/plan.py#PacedSearch._search_in_chrome`, `backend/scraping/site_map.py#read`).
+- One request or page at a time, inside a budget per site (`backend/scraping/plan.py#PacedSearch.tick`, `backend/scraping/budget.py#reserve`). Signed out, or in the signed-in Chrome when `CHROME_SEARCH_SITES` names the board (`backend/scraping/plan.py#PacedSearch._open_in_chrome`, `backend/scraping/site_map.py#read`).
 - Cards are stored (`backend/scraping/plan.py#store_cards`). The monitor stores public feeds beside this (`backend/monitor/poller.py#monitor_tick`).
 
 Owner pages: [job discovery](job-discovery.md).
@@ -76,13 +76,13 @@ Owner pages: [job discovery](job-discovery.md).
 
 - A card that passes the hard filters gets a match, whatever its score (`backend/monitor/store.py#match_new`).
 - At the start of each shortlist tick the decision model rejects clear misfits by their title, and the form model judges the rest (`backend/monitor/title_gate.py#run`).
-- An approved posting is read next (`backend/scraping/plan.py#PacedSearch._next_readings`) and scored on its text (`backend/monitor/poller.py#rescore_match`).
+- An approved posting is read next (`backend/scraping/readings.py#Readings.candidates`) and scored on its text (`backend/monitor/store.py#rescore_match`).
 
 Owner pages: [title gate](matching-and-shortlist.md#the-title-gate), [score](matching-and-shortlist.md#the-score).
 
 ### 3. Shortlist
 
-A model answers apply, maybe or skip, with a reason and a quote from the posting (`backend/monitor/shortlist.py#shortlist_tick`, `backend/monitor/shortlist.py#judge`). Code checks the quote. [Shortlist](matching-and-shortlist.md#the-shortlist).
+A model answers apply, maybe or skip, with a reason and a quote from the posting (`backend/monitor/shortlist.py#shortlist_tick`, `backend/monitor/judge.py#judge`). Code checks the quote. [Shortlist](matching-and-shortlist.md#the-shortlist).
 
 ### 4. Alert
 

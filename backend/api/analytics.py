@@ -12,8 +12,8 @@ from sqlalchemy import func, select
 
 from backend.api.deps import DBSession
 from backend.applier import POSSIBLY_SUBMITTED_STATUSES, STATUS_NEEDS_VERIFICATION
-from backend.utils.time import utc_now
 from backend.models.application import Application
+from backend.utils.time import utc_now
 
 logger = logging.getLogger(__name__)
 

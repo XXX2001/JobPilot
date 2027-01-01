@@ -144,7 +144,7 @@ The settings the screens edit belong to the backend: see [config-vars.md](../ref
 - The `messages` store is typed `any[]`, so the compiler does not catch such drift.
 - In the tracker, "Add note", the menu entry "Heard Back" and a drag to the "Heard Back" column always fail with HTTP 422: the API accepts neither the event types `note` and `heard_back` nor the status `heard_back` (`frontend/src/lib/components/KanbanBoard.svelte#heard_back`, `backend/api/applications.py#CreateEventRequest`). Nothing is changed by the failure.
 - No screen handles `captcha_resolved`; the CAPTCHA toast leaves by itself. A CAPTCHA (human verification check) also shows in the prepare list through the request's `waiting_for` field.
-- The mail toast links to the tracker when `linked_application_id` is not null. The backend helper never sets that field (`backend/api/ws.py#broadcast_gmail_message_received`), so the toast always points to the inbox.
+- The mail toast links to the tracker when `linked_application_id` is not null. Only the reader of the JobPilot Chrome sets that field (`backend/gmail/mailbox_tracking.py#store`); for the Gmail connection the toast points to the inbox.
 - The PDF frame of the Letters page and the CV link of a job page are relative addresses, so they ignore `VITE_API_BASE_URL`.
 - No screen calls CV regeneration (`/api/documents/{match_id}/regenerate`).
 - Behaviour of the development set-up with two origins was not run for this page.

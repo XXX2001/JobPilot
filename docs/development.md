@@ -128,7 +128,7 @@ CI (`.github/workflows/ci.yml`) runs once per change, on the pull request and on
 
 ### Commit style
 
-Conventional-Commits — `type(scope): summary`, e.g. `feat(scraping): add batch dry-run preview` or `fix(config): add missing SERPAPI_KEY to .env.example`. Run `git log --oneline -20` for the live convention.
+Conventional-Commits — `type(scope): summary`, e.g. `feat(scraping): add batch dry-run preview` or `fix(config): name the setting that is missing`. Run `git log --oneline -20` for the live convention.
 
 ---
 

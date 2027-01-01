@@ -1,39 +1,51 @@
-"""CLI generation stays offline: every subprocess runs a temporary fake executable."""
+"""The CLI clients stay offline here: every subprocess runs a temporary fake executable."""
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import signal
 import sys
 from copy import deepcopy
 from pathlib import Path
+from time import monotonic
 from unittest.mock import Mock
 
 import pytest
 from pydantic import BaseModel, SecretStr
 
-from backend.config import Settings, settings
+from backend.config import settings
 from backend.llm import factory
 from backend.llm.base import LLMCallFailed, LLMClient, LLMJSONError
-from backend.llm.providers.cli_agents import ClaudeCLIClient, CodexCLIClient
+from backend.llm.providers.cli_agents import (
+    CLAUDE_SYSTEM,
+    ClaudeCLIClient,
+    CodexCLIClient,
+    one_at_a_time,
+)
 
-
-class Answer(BaseModel):
-    answer: int
+both = pytest.mark.parametrize(
+    "name,client_cls", [("claude", ClaudeCLIClient), ("codex", CodexCLIClient)]
+)
+KEYS = ("PYTHONPATH", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "LLM_API_KEY", "BROWSER_LLM_API_KEY")
 
 
 class Detail(BaseModel):
     value: int = 4
 
 
-class NestedAnswer(BaseModel):
+class Answer(BaseModel):
     details: list[Detail] | None = None
+
+
+DETAILS = {"details": [{"value": 4}]}
 
 
 @pytest.fixture
 def fake_cli(tmp_path, monkeypatch):
+    """``fake_cli(name, body)`` writes the program and returns the record of its last call."""
     monkeypatch.setenv("PATH", str(tmp_path))
     capture = tmp_path / "capture.json"
 
@@ -45,10 +57,8 @@ def fake_cli(tmp_path, monkeypatch):
             "from pathlib import Path\n"
             "args = sys.argv[1:]\n"
             "record = {'argv': args, 'stdin': sys.stdin.read(), 'cwd': os.getcwd(), "
-            "'pid': os.getpid(), 'sid': os.getsid(0), 'pgid': os.getpgrp(), "
-            "'env': {key: os.environ.get(key) for key in "
-            "('PYTHONPATH', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'LLM_API_KEY', "
-            "'BROWSER_LLM_API_KEY', 'HOME', 'CODEX_HOME')}}\n"
+            "'files': os.listdir('.'), 'pid': os.getpid(), 'sid': os.getsid(0), "
+            "'pgid': os.getpgrp(), 'env': dict(os.environ)}\n"
             "if '--output-schema' in args:\n"
             "    schema_path = Path(args[args.index('--output-schema') + 1])\n"
             "    record['schema'] = json.loads(schema_path.read_text())\n"
@@ -62,285 +72,132 @@ def fake_cli(tmp_path, monkeypatch):
     return write
 
 
-def _output(name, value):
-    if name == "claude":
-        return f"print({value!r})\n"
-    return f"Path(args[args.index('-o') + 1]).write_text({value!r})\n"
+def _events(*events):
+    return "".join(f"print({json.dumps(event)!r}, flush=True)\n" for event in events)
 
 
-def _no_keys(monkeypatch):
-    monkeypatch.setattr(settings, "LLM_PROVIDER", "auto")
-    monkeypatch.setattr(settings, "BROWSER_LLM_PROVIDER", "openai")
-    for name in ("LLM_BASE_URL", "BROWSER_LLM_BASE_URL"):
-        monkeypatch.setattr(settings, name, "")
-    for name in ("LLM_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "BROWSER_LLM_API_KEY"):
-        monkeypatch.setattr(settings, name, SecretStr(""))
-
-
-async def test_claude_generate_text_reads_result(fake_cli):
-    capture = fake_cli(
-        "claude",
-        _output(
-            "claude", '{"type":"result","subtype":"success","is_error":false,"result":"hello"}'
-        ),
-    )
-    client = ClaudeCLIClient()
-    assert isinstance(client, LLMClient)
-    assert await client.generate_text("hello\nfrom stdin") == "hello"
-    record = json.loads(capture.read_text())
-    args = record["argv"]
-    assert "-p" in args
-    for flag, value in (
-        ("--output-format", "json"),
-        ("--tools", ""),
-        ("--setting-sources", ""),
-        ("--model", "sonnet"),
-    ):
-        assert args[args.index(flag) + 1] == value
-    assert "--strict-mcp-config" in args
-    assert "--no-session-persistence" in args
-    assert record["stdin"] == "hello\nfrom stdin"
-
-
-async def test_claude_generate_json_reads_structured_output(fake_cli):
-    capture = fake_cli(
-        "claude",
-        _output("claude", '{"result":"","structured_output":{"answer":4},"is_error":false}'),
-    )
-    assert await ClaudeCLIClient().generate_json("answer", Answer) == Answer(answer=4)
-    args = json.loads(capture.read_text())["argv"]
-    assert json.loads(args[args.index("--json-schema") + 1]) == Answer.model_json_schema()
-
-
-async def test_codex_generate_json_uses_output_schema_and_last_message(fake_cli):
-    capture = fake_cli(
-        "codex", _output("codex", '{"answer":4}') + "print('event stream, not the answer')\n"
-    )
-    client = CodexCLIClient()
-    assert isinstance(client, LLMClient)
-    assert await client.generate_json("answer", Answer) == Answer(answer=4)
-    record = json.loads(capture.read_text())
-    args = record["argv"]
-    assert args[0] == "exec"
-    assert "--json" in args
-    assert "--skip-git-repo-check" in args
-    assert "--ephemeral" in args
-    assert args[args.index("-s") + 1] == "read-only"
-    assert "--output-schema" in args
-    assert "-o" in args
-    assert args[-1] == "-"
-    assert record["schema"] == {**Answer.model_json_schema(), "additionalProperties": False}
-    directory = args[args.index("-C") + 1]
-    assert record["cwd"] == directory
-    assert not Path(directory).exists()  # workspace and output files are cleaned up
-
-
-@pytest.mark.parametrize(
-    "name,client_cls", [("claude", ClaudeCLIClient), ("codex", CodexCLIClient)]
-)
-async def test_generate_json_nested_schema_with_defaults(fake_cli, name, client_cls):
-    answer = {"details": [{"value": 4}]}
-    payload = {"structured_output": answer} if name == "claude" else answer
-    capture = fake_cli(name, _output(name, json.dumps(payload)))
-    assert await client_cls().generate_json("answer", NestedAnswer) == NestedAnswer(**answer)
-    record = json.loads(capture.read_text())
-    expected = NestedAnswer.model_json_schema()
-    if name == "claude":
-        actual = json.loads(record["argv"][record["argv"].index("--json-schema") + 1])
-    else:
-        actual = record["schema"]
-        expected["additionalProperties"] = False
-        expected["required"] = ["details"]
-        del expected["properties"]["details"]["default"]
-        detail = expected["$defs"]["Detail"]
-        detail["additionalProperties"] = False
-        detail["required"] = ["value"]
-        del detail["properties"]["value"]["default"]
-    assert actual == expected
-
-
-async def test_codex_strict_schema_walks_inline_items_and_anyof_without_mutating_input(fake_cli):
-    capture = fake_cli("codex", _output("codex", '{"answers":[]}'))
-    schema = {
-        "type": "object",
-        "properties": {
-            "answers": {
-                "type": "array",
-                "items": {
-                    "anyOf": [
-                        {"type": "null"},
-                        {
-                            "type": "object",
-                            "additionalProperties": True,
-                            "properties": {"default": {"type": "integer", "default": 4}},
-                        },
-                    ]
-                },
-            }
-        },
-    }
-    original = deepcopy(schema)
-    await CodexCLIClient().generate_text("answer", response_schema=schema)
-    assert schema == original
-    expected = deepcopy(original)
-    expected.update(additionalProperties=False, required=["answers"])
-    item = expected["properties"]["answers"]["items"]["anyOf"][1]
-    item.update(additionalProperties=False, required=["default"])
-    del item["properties"]["default"]["default"]
-    assert json.loads(capture.read_text())["schema"] == expected
-
-
-async def test_codex_isolates_config_tools_and_prompt(fake_cli):
-    capture = fake_cli(
-        "codex",
-        "assert not list(Path.cwd().iterdir())\n" + _output("codex", "hello"),
-    )
-    await CodexCLIClient().generate_text("hello\nfrom stdin")
-    record = json.loads(capture.read_text())
-    args = record["argv"]
-    assert "--ignore-user-config" in args
-    assert {args[i + 1] for i, flag in enumerate(args) if flag == "--disable"} == {
-        "browser_use",
-        "browser_use_external",
-        "computer_use",
-        "in_app_browser",
-        "apps",
-    }
-    assert args[args.index("-s") + 1] == "read-only"
-    assert record["cwd"] == args[args.index("-C") + 1]
-    assert record["stdin"] == (
-        "Answer from the text below only. Do not run commands, read files or browse.\n"
-        "hello\nfrom stdin"
-    )
-
-
-@pytest.mark.parametrize(
-    "name,client_cls", [("claude", ClaudeCLIClient), ("codex", CodexCLIClient)]
-)
-async def test_generate_text_passes_response_schema(fake_cli, name, client_cls):
-    payload = {"structured_output": {"answer": 4}} if name == "claude" else {"answer": 4}
-    capture = fake_cli(name, _output(name, json.dumps(payload)))
-    text = await client_cls().generate_text("answer", response_schema=Answer.model_json_schema())
-    assert json.loads(text) == {"answer": 4}
-    record = json.loads(capture.read_text())
-    schema = record.get("schema")
-    if name == "claude":
-        schema = json.loads(record["argv"][record["argv"].index("--json-schema") + 1])
-    expected = Answer.model_json_schema()
+def _answer(name, text="", structured=None):
     if name == "codex":
-        expected["additionalProperties"] = False
-    assert schema == expected
+        text = json.dumps(structured) if structured is not None else text
+        return f"Path(args[args.index('-o') + 1]).write_text({text!r})\n"
+    return _events({"type": "system"}, {"type": "result", "result": text}
+                   | ({"structured_output": structured} if structured is not None else {}))
 
 
-async def test_codex_generate_text_uses_default_or_explicit_model(fake_cli):
-    capture = fake_cli("codex", _output("codex", "hello"))
-    assert await CodexCLIClient().generate_text("hello") == "hello"
-    first = json.loads(capture.read_text())
-    assert "--model" not in first["argv"]
-    assert await CodexCLIClient(model="test-model").generate_text("hello") == "hello"
-    second = json.loads(capture.read_text())
-    assert second["argv"][second["argv"].index("--model") + 1] == "test-model"
-    assert second["cwd"] != first["cwd"]
+def _after(record, flag):
+    return record["argv"][record["argv"].index(flag) + 1]
 
 
-@pytest.mark.parametrize(
-    "name,client_cls", [("claude", ClaudeCLIClient), ("codex", CodexCLIClient)]
-)
-async def test_cli_nonzero_exit_raises_llm_call_failed(fake_cli, name, client_cls):
-    fake_cli(name, "print('not JSON'); sys.stderr.write('x' * 5000 + 'stderr tail'); sys.exit(2)\n")
-    with pytest.raises(LLMCallFailed, match="stderr tail") as exc:
-        await client_cls().generate_text("hello")
-    assert len(str(exc.value)) < 2500
+async def test_claude_sees_the_text_and_nothing_of_this_computer(fake_cli):
+    capture = fake_cli("claude", _events(
+        {"type": "result", "structured_output": {"answer": "old"}},
+        {"type": "assistant"},
+        {"type": "result", "structured_output": {"answer": "Mira"}},
+        {"type": "status"},
+    ))
+    client = ClaudeCLIClient(model="test-model")
+    schema = {"type": "object"}
+    assert await client.complete_json('First "name"\nplease', schema, b"png") == {
+        "answer": "Mira"}
+    record = json.loads(capture.read_text())
+    assert record["argv"] == [
+        "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+        "--tools", "", "--setting-sources", "", "--strict-mcp-config",
+        "--no-session-persistence", "--model", "test-model", "--system-prompt", CLAUDE_SYSTEM,
+        "--json-schema", '{"type":"object"}',
+    ]
+    assert len(record["stdin"].splitlines()) == 1
+    assert json.loads(record["stdin"])["message"]["content"] == [
+        {"type": "text", "text": 'First "name"\nplease'},
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                     "data": base64.b64encode(b"png").decode()}},
+    ]
+    assert record["files"] == [] and not Path(record["cwd"]).exists()
 
 
-async def test_claude_nonzero_exit_prefers_stdout_error_result(fake_cli):
-    fake_cli(
-        "claude",
-        'print(json.dumps({"is_error": True, "result": "subscription login required"}))\n'
-        "sys.stderr.write('unhelpful stderr'); sys.exit(1)\n",
-    )
-    with pytest.raises(LLMCallFailed, match="subscription login required") as exc:
-        await ClaudeCLIClient().generate_text("hello")
-    assert "unhelpful stderr" not in str(exc.value)
+async def test_codex_reads_and_runs_nothing(fake_cli):
+    capture = fake_cli("codex", _answer("codex", "hello"))
+    assert await CodexCLIClient().generate_text("the text") == "hello"
+    record = json.loads(capture.read_text())
+    assert "--ignore-user-config" in record["argv"] and "--ephemeral" in record["argv"]
+    assert "--model" not in record["argv"] and _after(record, "-s") == "read-only"
+    assert {value for flag, value in zip(record["argv"], record["argv"][1:], strict=False)
+            if flag == "--disable"} == {
+        "browser_use", "browser_use_external", "computer_use", "in_app_browser", "apps"}
+    assert record["cwd"] == _after(record, "-C") and not Path(record["cwd"]).exists()
+    assert record["files"] == [] and record["stdin"].endswith("browse.\nthe text")
+    await CodexCLIClient(model="test-model").generate_text("hello")
+    assert _after(json.loads(capture.read_text()), "--model") == "test-model"
 
 
-@pytest.mark.parametrize(
-    "events",
-    [
-        [
-            {"type": "error", "message": "old error"},
-            {"type": "turn.failed", "error": {"message": "final error"}},
-        ],
-        [
-            {"type": "turn.failed", "error": {"message": "old error"}},
-            {"type": "error", "message": "final error"},
-        ],
-        [{"type": "turn.failed", "message": "final error"}],
-    ],
-)
-async def test_codex_nonzero_exit_prefers_last_stdout_error(fake_cli, events):
-    stdout = "diagnostic, not JSON\n" + "\n".join(
-        json.dumps(event) for event in [*events, {"type": "thread.started"}, []]
-    )
-    fake_cli("codex", f"print({stdout!r})\nsys.stderr.write('unhelpful stderr'); sys.exit(1)\n")
-    with pytest.raises(LLMCallFailed, match="final error") as exc:
-        await CodexCLIClient().generate_text("hello")
-    assert "old error" not in str(exc.value)
-    assert "unhelpful stderr" not in str(exc.value)
+@both
+async def test_text_and_json_come_back(fake_cli, name, client_cls):
+    client = client_cls()
+    assert isinstance(client, LLMClient)
+    fake_cli(name, _answer(name, "hello"))
+    assert await client.generate_text("hi") == "hello"
+    capture = fake_cli(name, _answer(name, structured=DETAILS))
+    assert await client.generate_json("hi", Answer) == Answer(details=[Detail()])
+    record = json.loads(capture.read_text())
+    if name == "claude":
+        assert json.loads(_after(record, "--json-schema")) == Answer.model_json_schema()
 
 
-@pytest.mark.parametrize(
-    "name,client_cls", [("claude", ClaudeCLIClient), ("codex", CodexCLIClient)]
-)
-@pytest.mark.parametrize("payload", ["not json", '{"answer":"invalid"}'])
-async def test_cli_bad_json_raises_llm_json_error(fake_cli, name, client_cls, payload):
-    if name == "claude" and payload.startswith("{"):
-        payload = json.dumps({"structured_output": json.loads(payload)})
-    fake_cli(name, _output(name, payload))
-    with pytest.raises(LLMJSONError):
-        await client_cls().generate_json("answer", Answer)
+async def test_codex_gets_its_strict_form_of_a_schema(fake_cli):
+    """Codex takes no default and wants every name as required, at each depth."""
+    capture = fake_cli("codex", _answer("codex", "{}"))
+    default = {"type": "object", "additionalProperties": True,
+               "properties": {"default": {"type": "integer", "default": 4}}}
+    schema = {"type": "object", "$defs": {"D": default}, "properties": {
+        "answers": {"type": "array", "items": {"anyOf": [{"type": "null"}, default]}}}}
+    before = deepcopy(schema)
+    await CodexCLIClient().generate_text("answer", response_schema=schema)
+    assert schema == before
+    strict = {"type": "object", "additionalProperties": False, "required": ["default"],
+              "properties": {"default": {"type": "integer"}}}
+    assert json.loads(capture.read_text())["schema"] == {
+        "type": "object", "additionalProperties": False, "required": ["answers"],
+        "$defs": {"D": strict}, "properties": {
+            "answers": {"type": "array", "items": {"anyOf": [{"type": "null"}, strict]}}}}
 
 
-async def test_claude_error_result_raises_llm_call_failed(fake_cli):
-    fake_cli("claude", _output("claude", '{"is_error":true,"result":"login required"}'))
-    with pytest.raises(LLMCallFailed, match="login required"):
-        await ClaudeCLIClient().generate_text("hello")
-
-
-@pytest.mark.parametrize(
-    "name,client_cls", [("claude", ClaudeCLIClient), ("codex", CodexCLIClient)]
-)
-async def test_child_env_has_no_pythonpath_or_api_keys(fake_cli, monkeypatch, name, client_cls):
-    excluded = (
-        "PYTHONPATH",
-        "ANTHROPIC_API_KEY",
-        "OPENAI_API_KEY",
-        "LLM_API_KEY",
-        "BROWSER_LLM_API_KEY",
-    )
-    for key in excluded:
+@both
+async def test_no_key_of_the_app_reaches_the_cli(fake_cli, monkeypatch, name, client_cls):
+    for key in KEYS:
         monkeypatch.setenv(key, "must-not-reach-child")
-    payload = '{"result":"hello"}' if name == "claude" else "hello"
-    capture = fake_cli(name, _output(name, payload))
+    capture = fake_cli(name, _answer(name, "hello"))
     await client_cls().generate_text("hello")
-    child_env = json.loads(capture.read_text())["env"]
-    for key in excluded:
-        assert child_env[key] is None
-        assert os.environ[key] == "must-not-reach-child"
-    for key in ("HOME", "CODEX_HOME"):
-        assert child_env[key] == os.environ.get(key)
+    child = json.loads(capture.read_text())["env"]
+    assert not set(KEYS) & set(child) and child["HOME"] == os.environ["HOME"]
 
 
-@pytest.mark.parametrize(
-    "name,client_cls", [("claude", ClaudeCLIClient), ("codex", CodexCLIClient)]
-)
-async def test_cli_timeout_kills_child(fake_cli, name, client_cls):
-    capture = fake_cli(name, "time.sleep(30)\n")
-    with pytest.raises(LLMCallFailed, match="timed out"):
-        await client_cls(timeout=0.5).generate_text("hello")
-    pid = json.loads(capture.read_text())["pid"]
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+@pytest.mark.parametrize("name, body, error, message", [
+    ("claude", "sys.stderr.write('x' * 5000 + 'the tail'); sys.exit(2)", LLMCallFailed,
+     "exited with 2: x+the tail$"),
+    ("codex", "print('no JSON'); sys.stderr.write('the tail'); sys.exit(2)", LLMCallFailed,
+     "the tail"),
+    ("claude", _events({"type": "result", "is_error": True, "result": "old"},
+                       {"type": "result", "is_error": True, "result": "sign in"}, [])
+     + "sys.exit(1)", LLMCallFailed, "sign in"),
+    ("claude", _events({"type": "result", "is_error": True, "result": "sign in"}),
+     LLMCallFailed, "^sign in$"),
+    ("codex", _events({"type": "error", "message": "old"},
+                      {"type": "turn.failed", "error": {"message": "final"}},
+                      {"type": "thread.started"}) + "sys.exit(1)", LLMCallFailed, ": final$"),
+    ("claude", "", LLMJSONError, "Missing"),
+    ("claude", _events({"type": "assistant"}), LLMJSONError, "Missing"),
+    ("claude", _events({"type": "result", "structured_output": []}), LLMJSONError, "Invalid"),
+    ("claude", _events({"type": "result"}), LLMJSONError, "not an object"),
+    ("codex", _answer("codex", "not JSON"), LLMJSONError, "not JSON"),
+    ("codex", _answer("codex", '{"details": "private"}'), LLMJSONError,
+     "^Answer: details does not fit$"),
+])
+async def test_what_a_failed_call_says(fake_cli, name, body, error, message):
+    fake_cli(name, body + "\n")
+    client = ClaudeCLIClient() if name == "claude" else CodexCLIClient()
+    with pytest.raises(error, match=message) as caught:
+        await client.generate_json("hello", Answer)
+    assert len(str(caught.value)) < 2500
 
 
 @pytest.fixture
@@ -391,9 +248,7 @@ async def _cleanup_process_tree(capture, task):
     await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 5)
 
 
-@pytest.mark.parametrize(
-    "name,client_cls", [("claude", ClaudeCLIClient), ("codex", CodexCLIClient)]
-)
+@both
 async def test_cli_timeout_kills_group_with_grandchild_holding_stdout(
     cli_process_tree, name, client_cls
 ):
@@ -413,9 +268,7 @@ async def test_cli_timeout_kills_group_with_grandchild_holding_stdout(
         await _cleanup_process_tree(capture, task)
 
 
-@pytest.mark.parametrize(
-    "name,client_cls", [("claude", ClaudeCLIClient), ("codex", CodexCLIClient)]
-)
+@both
 async def test_cli_cancellation_kills_process_group(cli_process_tree, name, client_cls):
     capture = cli_process_tree(name)
     task = asyncio.create_task(client_cls(timeout=60).generate_text("hello"))
@@ -433,50 +286,63 @@ async def test_cli_cancellation_kills_process_group(cli_process_tree, name, clie
         await _cleanup_process_tree(capture, task)
 
 
-@pytest.mark.parametrize("client_cls", [ClaudeCLIClient, CodexCLIClient])
-async def test_missing_cli_raises_llm_call_failed(fake_cli, client_cls):
-    with pytest.raises(LLMCallFailed):
+@both
+async def test_a_cli_that_is_not_installed_is_a_failed_call(fake_cli, name, client_cls):
+    with pytest.raises(LLMCallFailed, match=f"Could not start {name}"):
         await client_cls().generate_text("hello")
 
 
-def test_auto_provider_prefers_claude_then_codex_then_keys(fake_cli, monkeypatch, tmp_path):
-    _no_keys(monkeypatch)
+async def test_form_questions_to_claude_go_one_at_a_time_and_the_wait_costs_no_time(fake_cli):
+    fake_cli("claude", "time.sleep(0.3)\n" + _answer("claude", structured={"a": 1}))
+    started = monotonic()
+    assert await asyncio.gather(*(
+        ClaudeCLIClient().complete_json("x", {}, timeout=0.55) for _ in range(2)
+    )) == [{"a": 1}] * 2
+    assert monotonic() - started >= 0.6
+
+
+def test_a_lock_belongs_to_its_event_loop():
+    async def lock():
+        assert one_at_a_time("first") is one_at_a_time("first") is not one_at_a_time("second")
+        return one_at_a_time("first")
+
+    assert asyncio.run(lock()) is not asyncio.run(lock())
+
+
+@pytest.fixture
+def no_keys(monkeypatch):
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "auto")
+    monkeypatch.setattr(settings, "BROWSER_LLM_PROVIDER", "openai")
+    for name in ("LLM_BASE_URL", "BROWSER_LLM_BASE_URL", "LLM_CLI_MODEL"):
+        monkeypatch.setattr(settings, name, "")
+    for name in KEYS[1:]:
+        monkeypatch.setattr(settings, name, SecretStr(""))
+
+
+def test_auto_takes_claude_then_codex_then_a_key(fake_cli, no_keys, monkeypatch, tmp_path):
     fake_cli("claude", "")
     fake_cli("codex", "")
-    monkeypatch.setattr(settings, "OPENAI_API_KEY", SecretStr("test-key"))
-    monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", SecretStr("test-key"))
-    assert factory.resolve_llm_provider() == "claude"
+    for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.setattr(settings, name, SecretStr("test-key"))
+    client = factory.make_llm_client()
+    assert isinstance(client, ClaudeCLIClient) and client.model == "sonnet"
     (tmp_path / "claude").unlink()
-    assert factory.resolve_llm_provider() == "codex"
+    assert isinstance(factory.make_llm_client(), CodexCLIClient)
     (tmp_path / "codex").unlink()
-    assert factory.resolve_llm_provider() == "openai"
+    assert type(factory.make_llm_client()).__name__ == "OpenAICompatClient"
     monkeypatch.setattr(settings, "OPENAI_API_KEY", SecretStr(""))
-    assert factory.resolve_llm_provider() == "anthropic"
+    assert type(factory.make_llm_client()).__name__ == "AnthropicClient"
     monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", SecretStr(""))
-    assert factory.resolve_llm_provider() == "none"
-    assert not settings.writing_model_available()
+    assert settings.validate_runtime_config() == [] and not settings.writing_model_available()
     with pytest.raises(ValueError, match="^no writing model$"):
         factory.make_llm_client()
 
 
-def test_startup_needs_no_key(fake_cli, monkeypatch, tmp_path):
-    _no_keys(monkeypatch)
-    assert Settings.model_fields["LLM_PROVIDER"].default == "auto"
-    fake_cli("claude", "")
-    assert settings.validate_runtime_config() == []
-    assert settings.writing_model_available()
-    assert settings.llm_configured()
-    (tmp_path / "claude").unlink()
-    assert settings.validate_runtime_config() == []
-    assert not settings.llm_configured()
-
-
-def test_lifespan_without_writing_model_keeps_services_available(fake_cli, monkeypatch, capfd):
+def test_lifespan_without_writing_model_keeps_services_available(fake_cli, no_keys, capfd):
     from starlette.testclient import TestClient
 
     from backend.main import app
 
-    _no_keys(monkeypatch)
     with TestClient(app) as client:
         assert client.get("/api/health").json()["llm_key_set"] is False
         assert app.state.apply_engine is not None

@@ -1,13 +1,15 @@
-"""Shared JSON extraction and job-parsing utilities for all scraper tiers."""
+"""Jobs and dates out of the answer of a model."""
 
 from __future__ import annotations
 
 import json
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
+
+from pydantic import ValidationError
 
 from backend.models.schemas import RawJob
 from backend.security.sanitizer import sanitize_for_prompt, sanitize_url
@@ -15,7 +17,8 @@ from backend.utils.time import naive_utc_now
 
 logger = logging.getLogger(__name__)
 
-
+_OPENS = re.compile(r"[\[{]")
+_DECODER = json.JSONDecoder()
 _RELATIVE_UNITS = (
     (r"minutes?|mins?", timedelta(minutes=1)),
     (r"hours?|heures?|h", timedelta(hours=1)),
@@ -36,171 +39,89 @@ def _parse_posted_date(value: Any) -> datetime | None:
     relative strings like '2 days ago', 'il y a 3 jours', 'yesterday'.
     Returns None on failure.
     """
-    if value is None:
-        return None
-    raw = str(value).strip()
-    s = raw.lower()
-    if not s or s == "null" or s == "none":
-        return None
-
+    raw = str(value or "").strip()
     try:
-        parsed = datetime.fromisoformat(raw[:-1] + "+00:00" if raw[-1] in "Zz" else raw)
+        parsed = datetime.fromisoformat(raw)
+        return parsed.astimezone(UTC).replace(tzinfo=None) if parsed.tzinfo else parsed
+    except OverflowError:  # year 1 or 9999 pushed out of range by the offset
+        return None
     except ValueError:
         pass
-    else:
-        if parsed.tzinfo is not None:
-            try:
-                parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
-            except OverflowError:  # year 1 or 9999 pushed out of range by the offset
-                return None
-        return parsed
-
-    for fmt in ("%d/%m/%Y", "%m/%d/%Y", "%B %d, %Y", "%d %B %Y"):
+    words = raw.lower()
+    for form in ("%d/%m/%Y", "%m/%d/%Y", "%B %d, %Y", "%d %B %Y"):
         try:
-            return datetime.strptime(s, fmt)
+            return datetime.strptime(words, form)
         except ValueError:
             continue
-
-    # Relative dates: "X days ago", "yesterday", "today", etc.
     now = naive_utc_now()
-    if "today" in s or "just posted" in s or "just now" in s:
+    if re.search("today|just (posted|now)", words):
         return now
-    if "yesterday" in s:
+    if "yesterday" in words:
         return now - timedelta(days=1)
     for pattern, step in _RELATIVE_RES:
-        m = pattern.search(s)
-        if m:
+        if found := pattern.search(words):
             try:
-                return now - int(m.group(1)) * step
+                return now - int(found[1]) * step
             except OverflowError:  # an absurd count
                 return None
-
     return None
 
 
 def extract_json_from_text(text: str) -> Any:
-    """Robustly extract a JSON value (array or object) from arbitrary LLM output.
-
-    Tries a series of extraction strategies before giving up.
-    Moved from adaptive_scraper.py for reuse across scraper tiers.
-    """
-    if not text:
-        return None
-
-    # Strategy 1: direct parse
-    stripped = text.strip()
-    try:
-        return json.loads(stripped)
-    except json.JSONDecodeError:
-        pass
-
-    # Strategy 2: extract from ```json ... ``` fences
-    fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", stripped)
-    if fence_match:
+    """The largest list or object in the answer of a model, or None: the answer may be fenced
+    or have a sentence around it."""
+    best, best_length, position = None, 0, 0
+    while start := _OPENS.search(text, position):
         try:
-            return json.loads(fence_match.group(1).strip())
+            value, position = _DECODER.raw_decode(text, start.start())
         except json.JSONDecodeError:
-            pass
-
-    # Strategy 3: find first [ ... ] block
-    array_match = re.search(r"(\[[\s\S]*\])", stripped)
-    if array_match:
-        try:
-            return json.loads(array_match.group(1))
-        except json.JSONDecodeError:
-            pass
-
-    # Strategy 4: find first { ... } block
-    obj_match = re.search(r"(\{[\s\S]*\})", stripped)
-    if obj_match:
-        try:
-            return json.loads(obj_match.group(1))
-        except json.JSONDecodeError:
-            pass
-
-    return None
+            position = start.end()
+            continue
+        if position - start.start() > best_length:
+            best, best_length = value, position - start.start()
+    return best
 
 
-def parse_jobs_from_json(
-    parsed: Any,
-    source_url: str = "",
-    source_name: str = "browser",
-) -> list[RawJob]:
-    """Convert parsed JSON (list or dict with jobs key) into sanitized RawJob objects.
+def _job(item: dict[str, Any], page_url: str, source_name: str) -> RawJob:
+    def text(name: str, limit: int, default: str = "") -> str:
+        return sanitize_for_prompt(str(item.get(name) or default), limit, name)
 
-    Extracted from AdaptiveScraper._parse_agent_result() for reuse across tiers.
-    Never raises — returns empty list on any malformed input.
-    """
-    if parsed is None:
-        logger.warning("Could not parse JSON from result (url=%s)", source_url)
-        return []
+    def link(name: str) -> str:
+        found = str(item.get(name) or "")
+        return sanitize_url(urljoin(page_url, found) if found.startswith("/") else found)
 
-    # Normalise: may be a dict with a 'jobs' key, or a bare list
+    apply_url = link("apply_url")
+    # Without a link of its own, the page it was found on: never as the link of its form.
+    url = link("url") or apply_url or sanitize_url(page_url)
+    return RawJob(
+        title=text("title", 300, "Unknown Title"),
+        company=text("company", 200, "Unknown Company"),
+        location=text("location", 200),
+        salary_text=text("salary", 100),
+        description=text("description", 5000) or text("description_preview", 5000),
+        url=url,
+        apply_url=apply_url or url,
+        apply_method=text("apply_method", 50),
+        posted_at=_parse_posted_date(item.get("posted_date") or item.get("posted_at")),
+        source_name=source_name,
+        raw_data=item,
+    )
+
+
+def parse_jobs_from_json(parsed: Any, source_url: str = "", source_name: str = "") -> list[RawJob]:
+    """The jobs of a model's answer: a list, an object that holds one, or a single job.
+    What is not a job is left out."""
     if isinstance(parsed, dict):
-        for key in ("jobs", "results", "listings", "data"):
-            if isinstance(parsed.get(key), list):
-                parsed = parsed[key]
-                break
-        else:
-            # Single job dict?
-            parsed = [parsed]
-
+        names = ("jobs", "results", "listings", "data")
+        parsed = next((parsed[n] for n in names if isinstance(parsed.get(n), list)), [parsed])
     if not isinstance(parsed, list):
-        logger.warning("Result is not a list (url=%s)", source_url)
+        logger.warning("No list of jobs in the answer (url=%s)", source_url)
         return []
-
     jobs: list[RawJob] = []
     for item in parsed:
-        if not isinstance(item, dict):
-            continue
-        try:
-            raw_apply = str(item.get("apply_url") or "")
-            raw_url = str(item.get("url") or "")
-            # Resolve relative URLs (e.g. /viewjob?jk=abc) against source origin
-            if raw_apply.startswith("/") and source_url:
-                parsed_src = urlparse(source_url)
-                raw_apply = urljoin(f"{parsed_src.scheme}://{parsed_src.netloc}", raw_apply)
-            if raw_url.startswith("/") and source_url:
-                parsed_src = urlparse(source_url)
-                raw_url = urljoin(f"{parsed_src.scheme}://{parsed_src.netloc}", raw_url)
-            # Prefer per-job URLs; only fall back to source_url for the
-            # generic url field, never for apply_url (source_url is typically
-            # a search page, not a specific job listing).
-            clean_apply = sanitize_url(raw_apply)
-            clean_url = sanitize_url(raw_url) or sanitize_url(raw_apply) or sanitize_url(source_url)
-            job = RawJob(
-                title=sanitize_for_prompt(
-                    str(item.get("title") or "Unknown Title"), 300, "title"
-                ),
-                company=sanitize_for_prompt(
-                    str(item.get("company") or "Unknown Company"), 200, "company"
-                ),
-                location=sanitize_for_prompt(
-                    str(item.get("location") or ""), 200, "location"
-                ),
-                salary_text=sanitize_for_prompt(
-                    str(item.get("salary") or ""), 100, "salary"
-                ),
-                description=sanitize_for_prompt(
-                    str(
-                        item.get("description") or item.get("description_preview") or ""
-                    ),
-                    5000,
-                    "description",
-                ),
-                url=clean_url,
-                apply_url=clean_apply or clean_url,
-                apply_method=str(item.get("apply_method") or ""),
-                posted_at=_parse_posted_date(item.get("posted_date") or item.get("posted_at")),
-                source_name=source_name,
-                raw_data=item,
-            )
-            jobs.append(job)
-        except Exception as exc:
-            logger.debug("Skipping malformed job item: %s — %s", item, exc)
-            continue
-
+        if isinstance(item, dict):
+            try:
+                jobs.append(_job(item, source_url, source_name))
+            except ValidationError as exc:
+                logger.debug("A job of %s is left out: %s", source_url, exc)
     return jobs
-
-
-__all__ = ["extract_json_from_text", "parse_jobs_from_json"]

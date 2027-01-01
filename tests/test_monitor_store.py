@@ -13,13 +13,13 @@ from backend.database import AsyncSessionLocal
 from backend.matching import matcher as matcher_module
 from backend.matching.filters import JobFilters
 from backend.matching.matcher import JobMatcher
+from backend.matching.prefs import SearchPrefs
 from backend.models.job import Job, JobMatch, JobSource
-from backend.models.schemas import JobDetails, RawJob
+from backend.models.schemas import RawJob
 from backend.models.user import SearchSettings
 from backend.monitor import store
-from backend.monitor.store import match_new, raw_to_details, upsert_discovered
+from backend.monitor.store import match_new, raw_to_details
 from backend.scheduler import batch_runner
-from backend.scheduler.batch_runner import BatchRunner
 
 
 @pytest.fixture(autouse=True)
@@ -46,6 +46,10 @@ async def source(db, name: str = "gh-acme", type_: str = "greenhouse") -> JobSou
     db.add(src)
     await db.flush()
     return src
+
+
+async def upsert_discovered(db, source, jobs) -> list[Job]:
+    return (await store.upsert_discovered(db, source, jobs)).inserted
 
 
 async def count(db, model) -> int:
@@ -483,109 +487,27 @@ def test_raw_to_details_accepts_a_job_row_with_nulls():
     assert (details.location, details.description, details.apply_url) == ("", "", "")
 
 
-# ── batch path (spec D3) ─────────────────────────────────────────────────────
+# ── the owner's own sites (``batch_runner._store``) ───────────────────────────
 
 
-def _freeze_batch_day(monkeypatch, day: date) -> None:
-    class _Date(date):
-        @classmethod
-        def today(cls):
-            return day
-
-    monkeypatch.setattr(batch_runner, "date", _Date)
-
-
-def _runner() -> BatchRunner:
-    return BatchRunner(
-        scraper=None, matcher=JobMatcher(), cv_pipeline=None, db_factory=AsyncSessionLocal
-    )
-
-
-async def test_batch_path_does_not_requeue_next_day(monkeypatch):
-    runner = _runner()
-    ranked = [(JobDetails(title="Robotics Engineer", company="ACME", location="Paris"), 80.0)]
-
-    _freeze_batch_day(monkeypatch, date(2026, 11, 14))
+async def _store_batch(*jobs: RawJob) -> tuple[int, list[int]]:
+    """One run that found ``jobs`` on a custom site. Returns (new matches, matches for a CV)."""
     async with AsyncSessionLocal() as db:
-        first = await runner._store_matches(db, ranked, JobFilters())
-    _freeze_batch_day(monkeypatch, date(2026, 11, 15))
+        site = (await db.scalars(select(JobSource).where(JobSource.type == "custom"))).first()
+        site = site or await source(db, "own", "custom")
+        await db.commit()
+    prefs = SearchPrefs(filters=JobFilters(min_score=0))
+    return await batch_runner._store([(site, list(jobs))], prefs)
+
+
+async def test_a_job_found_again_by_a_later_run_keeps_its_one_match():
+    assert await _store_batch(raw()) == (1, [1])
+    assert await _store_batch(raw(title="robotics  engineer ", company="acme")) == (0, [1])
     async with AsyncSessionLocal() as db:
-        second = await runner._store_matches(db, ranked, JobFilters())
         assert await count(db, JobMatch) == 1
-        match = (await db.execute(select(JobMatch))).scalar_one()
-
-    assert [m.match_id for m in second] == [m.match_id for m in first] == [match.id]
-    assert match.batch_date == date(2026, 11, 14)
-    # The closing status counts the first as new and the second as already in the queue.
-    assert [m.created for m in first] == [True] and [m.created for m in second] == [False]
-
-
-async def test_batch_path_tolerates_legacy_per_day_matches(monkeypatch):
-    """Rows written before D3 (one match per day) must not break the lookup."""
-    runner = _runner()
-    jd = JobDetails(title="Robotics Engineer", company="ACME", location="Paris")
-    async with AsyncSessionLocal() as db:
-        job = Job(
-            title=jd.title,
-            company=jd.company,
-            location=jd.location,
-            url="",
-            dedup_hash=store.dedup_key(jd.company, jd.title, jd.location),
-        )
-        db.add(job)
-        await db.flush()
-        db.add_all(
-            [
-                JobMatch(job_id=job.id, score=50.0, batch_date=date(2026, 11, 12)),
-                JobMatch(job_id=job.id, score=50.0, batch_date=date(2026, 11, 13)),
-            ]
-        )
+        (await db.get(JobMatch, 1)).status = "rejected"  # takes no CV slot of a later run
         await db.commit()
-
-    _freeze_batch_day(monkeypatch, date(2026, 11, 14))
-    async with AsyncSessionLocal() as db:
-        stored = await runner._store_matches(db, [(jd, 80.0)], JobFilters())
-        assert len(stored) == 1 and await count(db, JobMatch) == 2
-
-
-async def test_batch_path_does_not_return_a_rejected_job(monkeypatch):
-    """A rejected job must not take a top-N CV slot on every later batch."""
-    runner = _runner()
-    ranked = [(JobDetails(title="Robotics Engineer", company="ACME", location="Paris"), 80.0)]
-
-    _freeze_batch_day(monkeypatch, date(2026, 11, 14))
-    async with AsyncSessionLocal() as db:
-        (first,) = await runner._store_matches(db, ranked, JobFilters())
-        (await db.get(JobMatch, first.match_id)).status = "rejected"
-        await db.commit()
-    _freeze_batch_day(monkeypatch, date(2026, 11, 15))
-    async with AsyncSessionLocal() as db:
-        assert await runner._store_matches(db, ranked, JobFilters()) == []
-        assert await count(db, JobMatch) == 1
-
-
-async def test_batch_path_finds_a_monitor_job_despite_case_and_spacing():
-    """The batch runner hashes with ``dedup_key``, not its former un-normalised md5."""
-    async with AsyncSessionLocal() as db:
-        src = await source(db)
-        jobs = await upsert_discovered(db, src, [raw(external_id="a")])
-        (match,) = await match_new(db, jobs, JobFilters(), 0)
-        await db.commit()
-    dirty = JobDetails(title="robotics  engineer ", company="acme", location="PARIS")
-    async with AsyncSessionLocal() as db:
-        (stored,) = await _runner()._store_matches(db, [(dirty, 80.0)], JobFilters())
-        assert stored.match_id == match.id
-        assert (await count(db, Job), await count(db, JobMatch)) == (1, 1)
-
-
-def test_batch_runner_uses_the_shared_conversion():
-    assert not hasattr(BatchRunner, "_raw_to_details")
-    details = raw_to_details(raw(external_id="x", description="d"))
-    assert (details.title, details.company, details.description) == (
-        "Robotics Engineer",
-        "ACME",
-        "d",
-    )
+    assert await _store_batch(raw()) == (0, [])
 
 
 @pytest.mark.parametrize("employer_first", [False, True])
@@ -623,20 +545,17 @@ async def test_changed_reports_existing_scoring_changes_once_but_not_inserted_ro
     async with AsyncSessionLocal() as db:
         src = await source(db)
         (old,) = await upsert_discovered(db, src, [raw(external_id="old", description="stub")])
-        changed = []
-        inserted = await upsert_discovered(db, src, [
+        found = await store.upsert_discovered(db, src, [
             raw(external_id="old", description="longer description"),
             raw(external_id="old", title="Retitled", location="Lyon", description="even longer description"),
             raw(external_id="new", title="New"),
             raw(external_id="new", title="New retitled", description="long description"),
-        ], changed=changed)
-        assert changed == [old]
-        assert len(inserted) == 1 and inserted[0] not in changed
-        changed = []
-        await upsert_discovered(db, src, [raw(external_id="old", title="Retitled", location="Lyon")], changed=changed)
-        assert changed == []
-        await upsert_discovered(db, src, [raw(external_id="old", title="Retitled again", location="Lyon")], changed=changed)
-        assert changed == [old]
+        ])
+        assert found.changed == [old] and len(found.inserted) == 1
+        for title, changed in (("Retitled", []), ("Retitled again", [old])):
+            found = await store.upsert_discovered(
+                db, src, [raw(external_id="old", title=title, location="Lyon")])
+            assert found.changed == changed
 
 
 async def test_rescore_all_limits_ids_and_preserves_other_statuses():

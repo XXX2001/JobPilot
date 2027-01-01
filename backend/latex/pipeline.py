@@ -1,289 +1,33 @@
-"""Builds the CV and letter for one job."""
+"""Builds the CV and the letter for one job, from the owner's LaTeX files."""
 
 from __future__ import annotations
 
 import logging
+import re
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from time import monotonic
 
+from backend.latex.applicator import CVApplicator
+from backend.latex.artifacts import ArtifactError, diff_to_json, pdf_sha256
 from backend.latex.compiler import LaTeXCompilationError, LaTeXCompiler
-from backend.latex.injector import LaTeXInjector
-from backend.latex.parser import LaTeXParser
+from backend.latex.letter_marks import filled, paragraph_of
 from backend.latex.support_files import copy_support_files
 from backend.llm.base import LLMJSONError, LLMRateLimitError
+from backend.llm.cv_editor import CVEditor
+from backend.llm.cv_modifier import CVModifier
+from backend.llm.job_analyzer import JobAnalyzer
+from backend.llm.validators import CVModifierOutput, LetterEdit
+from backend.matching.fit_engine import FitAssessment
+from backend.models.document import TailoredDocument
 from backend.models.schemas import JobDetails
 
 logger = logging.getLogger(__name__)
 
 
-@dataclass
-class TailoredCV:
-    """Result of a successful CV tailoring run."""
-
-    job_id: int | None
-    tex_path: Path
-    pdf_path: Path
-    diff: list["DiffEntry"]
-    cv_tailored: bool = True  # False when LLM editing failed and base CV was used
-    note: str = ""  # why the CV is the base CV unchanged, when it is
-
-
-@dataclass
-class TailoredLetter:
-    """Result of a successful letter tailoring run."""
-
-    job_id: int | None
-    tex_path: Path
-    pdf_path: Path
-
-
-class CVPipeline:
-    """Generates a tailored CV PDF for a job from a base LaTeX template.
-
-    New architecture (marker-free):
-    1. Copy base CV .tex to output_dir/cv.tex
-    2. Run JobAnalyzer → JobContext (cached per job_id)
-    3. Run CVModifier (whole CV text + context) → CVModifierOutput
-    4. Run CVApplicator → apply validated replacements
-    5. Compile with Tectonic
-    6. Return TailoredCV with paths and diff
-    """
-
-    def __init__(
-        self,
-        compiler: LaTeXCompiler | None = None,
-        job_analyzer=None,
-        cv_modifier=None,
-        cv_applicator=None,
-    ) -> None:
-        self._compiler = compiler or LaTeXCompiler()
-        self._job_analyzer = job_analyzer   # backend.llm.job_analyzer.JobAnalyzer
-        self._cv_modifier = cv_modifier     # backend.llm.cv_modifier.CVModifier
-        self._cv_applicator = cv_applicator # backend.latex.applicator.CVApplicator
-        self._context_cache: dict[int, tuple[float, object]] = {}  # job_id → (timestamp, context)
-
-    async def generate_base_cv(
-        self,
-        base_cv_path: Path,
-        job: JobDetails,
-        output_dir: Path,
-        additional_context: str = "",
-    ) -> TailoredCV:
-        """Copy base CV and compile PDF without any LLM modification."""
-        pdf_path = await self.compile_base_cv(base_cv_path, output_dir)
-
-        return TailoredCV(
-            job_id=job.id,
-            tex_path=output_dir / "cv.tex",
-            pdf_path=pdf_path,
-            diff=[],
-            cv_tailored=False,
-        )
-
-    async def compile_base_cv(self, base_cv_path: Path, output_dir: Path) -> Path:
-        """Compile the unmodified base CV (plus its support files) into *output_dir*."""
-        output_dir.mkdir(parents=True, exist_ok=True)
-        dest_tex = output_dir / "cv.tex"
-        shutil.copy2(base_cv_path, dest_tex)
-        copy_support_files(base_cv_path.parent, output_dir)
-        return await self._compiler.compile(dest_tex, output_dir)
-
-    async def generate_tailored_cv(
-        self,
-        base_cv_path: Path,
-        job: JobDetails,
-        output_dir: Path,
-        additional_context: str = "",
-        fit_assessment=None,  # Optional FitAssessment
-    ) -> TailoredCV:
-        output_dir.mkdir(parents=True, exist_ok=True)
-        dest_tex = output_dir / "cv.tex"
-
-        # 1. Copy — never mutate the base file.
-        shutil.copy2(base_cv_path, dest_tex)
-        copy_support_files(base_cv_path.parent, output_dir)
-        cv_tex = dest_tex.read_text(encoding="utf-8")
-
-        diff: list[DiffEntry] = []
-        cv_tailored = False
-        note = "no writing model is set up" if self._cv_modifier is None else ""
-
-        # 2-4. Analyze + modify
-        if self._cv_modifier is not None and self._cv_applicator is not None:
-            try:
-                if fit_assessment is not None and hasattr(self._cv_modifier, "modify_from_assessment"):
-                    # Assessment-driven path — skip JobAnalyzer entirely
-                    modifier_output = await self._cv_modifier.modify_from_assessment(
-                        job, cv_tex, fit_assessment, additional_context=additional_context
-                    )
-                elif self._job_analyzer is not None:
-                    # Fallback path — original JobAnalyzer + CVModifier flow
-                    job_id = job.id
-                    context = None
-                    if job_id is not None and job_id in self._context_cache:
-                        ts, cached = self._context_cache[job_id]
-                        if monotonic() - ts < 3600:
-                            context = cached
-                        else:
-                            del self._context_cache[job_id]
-                    if context is None:
-                        context = await self._job_analyzer.analyze(job, cv_content=cv_tex)
-                        if job_id is not None:
-                            if len(self._context_cache) >= 100:
-                                oldest_key = next(iter(self._context_cache))
-                                del self._context_cache[oldest_key]
-                            self._context_cache[job_id] = (monotonic(), context)
-
-                    modifier_output = await self._cv_modifier.modify(
-                        job, cv_tex, context, additional_context=additional_context
-                    )
-                else:
-                    modifier_output = None
-
-                if modifier_output is not None:
-                    if getattr(self._cv_applicator, "strict", False):
-                        cv_tex, applied = self._cv_applicator.apply(
-                            cv_tex, modifier_output.replacements, known=additional_context
-                        )
-                    else:
-                        cv_tex, applied = self._cv_applicator.apply(
-                            cv_tex, modifier_output.replacements
-                        )
-                    diff = [
-                        DiffEntry(
-                            section=r.section,
-                            original_text=r.original_text,
-                            edited_text=r.replacement_text,
-                            change_description=r.reason,
-                        )
-                        for r in applied
-                    ]
-                    cv_tailored = bool(diff)
-                    if not diff:
-                        refused = getattr(self._cv_applicator, "refused", None)
-                        note = (
-                            "; ".join(dict.fromkeys(refused)) if isinstance(refused, list)
-                            and refused else "the model proposed no usable edit"
-                        )
-
-            except (LLMRateLimitError, LLMJSONError) as exc:
-                logger.warning("CV modifier LLM error (%s); using base CV unchanged.", exc)
-                cv_tex = dest_tex.read_text(encoding="utf-8")
-                diff = []
-                note = (
-                    "the writing model is over its limit" if isinstance(exc, LLMRateLimitError)
-                    else "the model's answer was not the JSON that was asked for"
-                )
-            except Exception as exc:
-                logger.error(
-                    "CV modifier unexpected failure (%s: %s); using base CV unchanged.",
-                    type(exc).__name__, exc, exc_info=True,
-                )
-                cv_tex = dest_tex.read_text(encoding="utf-8")
-                diff = []
-                note = f"the writing model failed ({type(exc).__name__})"
-
-        base_tex = dest_tex.read_text(encoding="utf-8")
-        dest_tex.write_text(cv_tex, encoding="utf-8")
-        try:
-            pdf_path = await self._compiler.compile(dest_tex, output_dir)
-        except LaTeXCompilationError as exc:
-            if not diff:
-                raise
-            logger.warning("Edited CV does not compile (%s); using base CV unchanged.", exc)
-            dest_tex.write_text(base_tex, encoding="utf-8")
-            diff, cv_tailored = [], False
-            note = "the edited CV did not compile"
-            pdf_path = await self._compiler.compile(dest_tex, output_dir)
-
-        return TailoredCV(
-            job_id=job.id,
-            tex_path=dest_tex,
-            pdf_path=pdf_path,
-            diff=diff,
-            cv_tailored=cv_tailored,
-            note="" if cv_tailored else note or "the model proposed no usable edit",
-        )
-
-
-class LetterPipeline:
-    """Generates a tailored motivation letter PDF for a job."""
-
-    def __init__(
-        self,
-        compiler: LaTeXCompiler | None = None,
-        parser: LaTeXParser | None = None,
-        injector: LaTeXInjector | None = None,
-        cv_editor=None,
-    ) -> None:
-        self._compiler = compiler or LaTeXCompiler()
-        self._parser = parser or LaTeXParser()
-        self._injector = injector or LaTeXInjector()
-        self._cv_editor = cv_editor
-
-    async def generate_tailored_letter(
-        self,
-        base_letter_path: Path,
-        job: JobDetails,
-        output_dir: Path,
-    ) -> TailoredLetter:
-        """Produce a tailored letter PDF."""
-        output_dir.mkdir(parents=True, exist_ok=True)
-        dest_tex = output_dir / "letter.tex"
-
-        shutil.copy2(base_letter_path, dest_tex)
-        copy_support_files(base_letter_path.parent, output_dir)
-        tex_content = dest_tex.read_text(encoding="utf-8")
-        sections = self._parser.extract_sections(tex_content)
-
-        # Defaults used when there's no cv_editor, or the LLM call fails —
-        # {company_name} is a template placeholder, not AI-editable content,
-        # so it must always get substituted with *some* value. Previously it
-        # sat inside the try/except below alongside the paragraph edit, so an
-        # LLM failure left the literal, uncompilable "{company_name}" in the
-        # output (the compile error then misleadingly looked like a template
-        # bug rather than an LLM/auth failure).
-        final_paragraph = sections.letter_paragraph
-        final_company = job.company
-
-        if sections.letter_paragraph is not None and self._cv_editor is not None:
-            try:
-                letter_edit = await self._cv_editor.edit_letter(job, sections)
-                if letter_edit:
-                    if letter_edit.edited_paragraph:
-                        final_paragraph = letter_edit.edited_paragraph
-                    if letter_edit.company_name:
-                        final_company = letter_edit.company_name
-            except (LLMRateLimitError, LLMJSONError) as exc:
-                logger.warning("Letter editor LLM error (%s); using base letter.", exc)
-            except Exception as exc:
-                logger.error(
-                    "Letter editor unexpected failure (%s: %s); using base letter.",
-                    type(exc).__name__, exc, exc_info=True,
-                )
-
-        tex_content = self._injector.inject_letter_edit(
-            tex_content, final_paragraph, final_company
-        )
-
-        dest_tex.write_text(tex_content, encoding="utf-8")
-        pdf_path = await self._compiler.compile(dest_tex, output_dir)
-
-        return TailoredLetter(
-            job_id=job.id,
-            tex_path=dest_tex,
-            pdf_path=pdf_path,
-        )
-
-
-# ─── Diff helpers ────────────────────────────────────────────────────────────
-
-
-@dataclass
+@dataclass(frozen=True)
 class DiffEntry:
-    """One changed section between original and edited CV/letter."""
+    """One edit of the CV, as it stands in the file."""
 
     section: str
     original_text: str
@@ -291,8 +35,156 @@ class DiffEntry:
     change_description: str
 
 
-# NOTE: ``generate_diff`` (and the implicit two-call edits-tuple flow it
-# depended on) was removed in the 2026-05-24 dead-code purge. It referenced
-# ``CVSummaryEdit`` / ``CVExperienceEdit`` types that were never defined in
-# ``backend.llm.validators``. The current pipeline builds the diff inline in
-# ``CVPipeline.generate_tailored_cv`` from ``CVApplicator`` output.
+@dataclass(frozen=True)
+class TailoredCV:
+    tex_path: Path
+    pdf_path: Path
+    diff: list[DiffEntry] = field(default_factory=list)
+    note: str = ""  # why it is the base CV unchanged, when it is
+
+    @property
+    def cv_tailored(self) -> bool:
+        return bool(self.diff)
+
+
+@dataclass(frozen=True)
+class TailoredLetter:
+    tex_path: Path
+    pdf_path: Path
+
+
+@dataclass(frozen=True)
+class _Edited:
+    tex: str
+    diff: list[DiffEntry]
+    note: str = ""
+
+
+def job_folder(data_dir: Path, kind: str, match_id: int, title: str, attempt: str) -> Path:
+    """Where one attempt writes. Each has its own folder: none overwrites a PDF that an
+    earlier document points at."""
+    slug = re.sub(r"[^\w]+", "_", title.lower()).strip("_")[:50]
+    return data_dir / kind / f"{match_id}_{slug}" / attempt
+
+
+def as_document(match_id: int, made: TailoredCV | TailoredLetter) -> TailoredDocument:
+    """The row of a document that was made; refuses a file that is no PDF."""
+    digest = pdf_sha256(made.pdf_path)
+    if digest is None:
+        raise ArtifactError("No valid PDF was made.")
+    return TailoredDocument(
+        job_match_id=match_id,
+        doc_type="cv" if isinstance(made, TailoredCV) else "letter",
+        tex_path=str(made.tex_path),
+        pdf_path=str(made.pdf_path),
+        pdf_sha256=digest,
+        diff_json=diff_to_json(made) if isinstance(made, TailoredCV) else None,
+    )
+
+
+def _copy(source: Path, folder: Path, name: str) -> Path:
+    """The owner's file and what it needs, in *folder*. The original is never changed."""
+    folder.mkdir(parents=True, exist_ok=True)
+    copy_support_files(source.parent, folder)
+    return Path(shutil.copy2(source, folder / name))
+
+
+class CVPipeline:
+    """Base CV → at most three checked edits by the writing model → PDF.
+
+    Whatever goes wrong with the model or its edits, the result is the base CV and a note.
+    """
+
+    def __init__(
+        self, *, job_analyzer: JobAnalyzer, cv_modifier: CVModifier, cv_applicator: CVApplicator,
+        compiler: LaTeXCompiler | None = None,
+    ) -> None:
+        self._compiler = compiler or LaTeXCompiler()
+        self._analyzer = job_analyzer
+        self._modifier = cv_modifier
+        self._applicator = cv_applicator
+
+    async def compile_base_cv(self, base_cv_path: Path, output_dir: Path) -> Path:
+        return await self._compiler.compile(
+            _copy(base_cv_path, output_dir, "cv.tex"), output_dir
+        )
+
+    async def generate_tailored_cv(
+        self, base_cv_path: Path, job: JobDetails, output_dir: Path,
+        additional_context: str = "", fit_assessment: FitAssessment | None = None,
+    ) -> TailoredCV:
+        """*fit_assessment*: the gaps that code found; without it the model reads the job first."""
+        tex_path = _copy(base_cv_path, output_dir, "cv.tex")
+        original = tex_path.read_text(encoding="utf-8")
+        edited = await self._edit(original, job, additional_context, fit_assessment)
+        tex_path.write_text(edited.tex, encoding="utf-8")
+        try:
+            pdf = await self._compiler.compile(tex_path, output_dir)
+        except LaTeXCompilationError as exc:
+            if not edited.diff:
+                raise
+            logger.warning("The edited CV does not compile (%s): the base CV is used", exc)
+            edited = _Edited(original, [], "the edited CV did not compile")
+            tex_path.write_text(original, encoding="utf-8")
+            pdf = await self._compiler.compile(tex_path, output_dir)
+        return TailoredCV(tex_path, pdf, edited.diff, edited.note)
+
+    async def _edit(
+        self, tex: str, job: JobDetails, context: str, fit: FitAssessment | None
+    ) -> _Edited:
+        try:
+            proposed = await self._propose(tex, job, context, fit)
+            changed, applied = self._applicator.apply(tex, proposed.replacements, known=context)
+        except LLMRateLimitError:
+            return _Edited(tex, [], "the writing model is over its limit")
+        except LLMJSONError:
+            return _Edited(tex, [], "the model's answer was not the JSON that was asked for")
+        except Exception as exc:
+            logger.exception("Tailoring failed: the base CV is used")
+            return _Edited(tex, [], f"the writing model failed ({type(exc).__name__})")
+        if not applied:
+            why = "; ".join(dict.fromkeys(self._applicator.refused))
+            return _Edited(tex, [], why or "the model proposed no usable edit")
+        return _Edited(changed, [
+            DiffEntry(edit.section, edit.original_text, edit.replacement_text, edit.reason)
+            for edit in applied
+        ])
+
+    async def _propose(
+        self, tex: str, job: JobDetails, context: str, fit: FitAssessment | None
+    ) -> CVModifierOutput:
+        if fit is not None:
+            return await self._modifier.modify_from_assessment(tex, fit, context)
+        needs = await self._analyzer.analyze(job, cv_content=tex)
+        return await self._modifier.modify(job, tex, needs, context)
+
+
+class LetterPipeline:
+    """The owner's letter template with its marked paragraph written for the job."""
+
+    def __init__(self, *, cv_editor: CVEditor, compiler: LaTeXCompiler | None = None) -> None:
+        self._compiler = compiler or LaTeXCompiler()
+        self._editor = cv_editor
+
+    async def generate_tailored_letter(
+        self, base_letter_path: Path, job: JobDetails, output_dir: Path
+    ) -> TailoredLetter:
+        tex_path = _copy(base_letter_path, output_dir, "letter.tex")
+        tex = tex_path.read_text(encoding="utf-8")
+        paragraph = paragraph_of(tex)
+        if paragraph is None:
+            # {company_name} is a place in the template, not a text of the model: it is always
+            # filled, also when the model fails.
+            tex = filled(tex, None, job.company)
+        else:
+            edit = await self._edit(job, paragraph)
+            tex = filled(tex, edit.edited_paragraph, edit.company_name)
+        tex_path.write_text(tex, encoding="utf-8")
+        return TailoredLetter(tex_path, await self._compiler.compile(tex_path, output_dir))
+
+    async def _edit(self, job: JobDetails, paragraph: str) -> LetterEdit:
+        try:
+            return await self._editor.edit_letter(job, paragraph)
+        except Exception:
+            logger.warning("Writing the letter failed: its own text is used", exc_info=True)
+            return LetterEdit(edited_paragraph=paragraph, company_name=job.company)

@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import logging
-import platform
 import shutil
 from pathlib import Path
 
-logger = logging.getLogger(__name__)
+from backend.config import PROJECT_ROOT, settings
 
 
 class LaTeXCompilationError(Exception):
@@ -23,95 +21,45 @@ class LaTeXCompiler:
     """Async wrapper around the Tectonic LaTeX compiler."""
 
     def _find_tectonic(self) -> str | None:
-        """Locate the tectonic binary.
-
-        Search order:
-        1. System PATH
-        2. <project root>/bin/tectonic (or tectonic.exe on Windows)
-        """
-        # Check PATH first
-        binary = shutil.which("tectonic")
-        if binary:
-            return binary
-
-        # Check local bin/ directory relative to this file's project root
-        is_windows = platform.system() == "Windows"
-        exe_suffix = ".exe" if is_windows else ""
-        bin_name = f"tectonic{exe_suffix}"
-
-        # Walk up from this file to find project root (has pyproject.toml)
-        here = Path(__file__).resolve()
-        for parent in here.parents:
-            candidate = parent / "bin" / bin_name
-            if candidate.exists():
-                return str(candidate)
-
-        return None
+        """On the PATH, else the copy that the setup puts in the project's ``bin``."""
+        return shutil.which("tectonic") or shutil.which("tectonic", path=PROJECT_ROOT / "bin")
 
     async def compile(
         self, tex_path: Path, output_dir: Path | None = None, *, untrusted: bool = False
     ) -> Path:
-        """Compile a .tex file using Tectonic.
+        """The PDF of *tex_path*, in *output_dir* (the folder of the source by default).
 
-        Args:
-            tex_path: Path to the .tex file to compile.
-            output_dir: Directory to write the PDF. Defaults to tex_path's parent.
-            untrusted: The source holds text that nobody read (a letter that a model wrote).
-                Tectonic then refuses every feature it knows to be insecure, whatever its
-                other options say. It still reads and writes files that a command names:
-                such a source must hold no command that comes from the text.
-
-        Returns:
-            Path to the compiled PDF file.
-
-        Raises:
-            LaTeXCompilationError: If Tectonic is not found or compilation fails.
+        *untrusted*: the source holds text that nobody read (a letter that a model wrote).
+        Tectonic then refuses every feature it knows to be insecure, whatever its other options
+        say. It still reads and writes files that a command names: such a source must hold no
+        command that comes from the text.
         """
         tectonic = self._find_tectonic()
         if tectonic is None:
             raise LaTeXCompilationError(
-                "Tectonic not found. Run 'python scripts/download_tectonic.py' or add tectonic to PATH."
+                "Tectonic not found. Run 'python scripts/download_tectonic.py' or add tectonic "
+                "to PATH."
             )
-
-        if output_dir is None:
-            output_dir = tex_path.parent
-
+        output_dir = output_dir or tex_path.parent
         output_dir.mkdir(parents=True, exist_ok=True)
-
-        cmd = [tectonic, *(["--untrusted"] if untrusted else []),
-               "--outdir", str(output_dir), str(tex_path)]
-        logger.info("Compiling %s with tectonic -> %s", tex_path.name, output_dir)
-
-        from backend.config import settings
-
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        process = await asyncio.create_subprocess_exec(
+            tectonic, *(["--untrusted"] if untrusted else []),
+            "--outdir", str(output_dir), str(tex_path),
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
         )
+        limit = settings.TECTONIC_TIMEOUT_SECONDS
         try:
-            stdout, stderr = await asyncio.wait_for(
-                proc.communicate(), timeout=settings.TECTONIC_TIMEOUT_SECONDS
-            )
-        except asyncio.TimeoutError as exc:
-            proc.kill()
-            # Reap the killed child so its transport is closed (no ResourceWarning).
-            await proc.wait()
+            _, errors = await asyncio.wait_for(process.communicate(), timeout=limit)
+        except TimeoutError as exc:
+            process.kill()
+            await process.wait()
             raise LaTeXCompileTimeout(
-                f"Tectonic timed out after {settings.TECTONIC_TIMEOUT_SECONDS}s "
-                f"compiling {tex_path.name}"
+                f"Tectonic timed out after {limit}s compiling {tex_path.name}"
             ) from exc
-
-        if proc.returncode != 0:
-            stderr_text = stderr.decode("utf-8", errors="replace")
-            raise LaTeXCompilationError(f"Tectonic exited {proc.returncode}:\n{stderr_text}")
-
-        # Tectonic writes <stem>.pdf in output_dir
-        pdf_path = output_dir / (tex_path.stem + ".pdf")
-        if not pdf_path.exists():
-            raise LaTeXCompilationError(
-                f"Compilation appeared to succeed but PDF not found at {pdf_path}"
-            )
-
-        logger.info("PDF written to %s (%d bytes)", pdf_path, pdf_path.stat().st_size)
-        return pdf_path
+        if process.returncode != 0:
+            text = errors.decode("utf-8", errors="replace")
+            raise LaTeXCompilationError(f"Tectonic exited {process.returncode}:\n{text}")
+        pdf = output_dir / f"{tex_path.stem}.pdf"
+        if not pdf.exists():
+            raise LaTeXCompilationError(f"Tectonic made no PDF at {pdf}")
+        return pdf

@@ -1,108 +1,63 @@
-"""Tests for WebSocket endpoint (T16)."""
+"""The WebSocket: what the open pages are told, and what they may ask."""
 
 from __future__ import annotations
 
-import json
-import pytest
-from starlette.testclient import TestClient
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+from pydantic import TypeAdapter
+
+from backend.api.ws import ConnectionManager
+from backend.api.ws_models import Status, WSMessage
 
 
-def test_websocket_connect_and_disconnect(test_app: TestClient):
-    """WebSocket endpoint accepts and closes connections cleanly."""
+def test_ping_is_answered_and_an_unknown_message_is_ignored(test_app):
     with test_app.websocket_connect("/ws") as ws:
-        # Connection established — just close it
-        pass  # No exception = success
+        for bad in ({"type": "unknown_event"}, [], {"type": "cancel_apply"}):
+            ws.send_json(bad)
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json() == {"type": "pong"}
 
 
-def test_websocket_ping_pong(test_app: TestClient):
-    """WebSocket endpoint responds to ping with pong."""
+def test_cancel_in_the_review_window_reaches_the_form(test_app, monkeypatch):
+    engine = MagicMock()
+    monkeypatch.setattr(test_app.app.state, "apply_engine", engine)
     with test_app.websocket_connect("/ws") as ws:
-        ws.send_text(json.dumps({"type": "ping"}))
-        response = ws.receive_text()
-        data = json.loads(response)
-        assert data.get("type") == "pong"
+        ws.send_json({"type": "cancel_apply", "job_id": 7})
+        ws.send_json({"type": "login_done", "site": "linkedin"})
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json() == {"type": "pong"}
+    engine.signal_cancel.assert_called_once_with(7)
 
 
-def test_websocket_ignores_unknown_message(test_app: TestClient):
-    """WebSocket endpoint does not crash on unknown message types."""
+def test_a_page_that_opens_during_a_run_is_told_its_last_line(test_app, monkeypatch):
+    runner = SimpleNamespace(running=True, last_status=Status(message="Searching", progress=0.3))
+    monkeypatch.setattr(test_app.app.state, "batch_runner", runner)
     with test_app.websocket_connect("/ws") as ws:
-        ws.send_text(json.dumps({"type": "unknown_event", "payload": "test"}))
-        # Send a ping to confirm connection is still alive
-        ws.send_text(json.dumps({"type": "ping"}))
-        response = ws.receive_text()
-        data = json.loads(response)
-        assert data.get("type") == "pong"
+        assert ws.receive_json() == {"type": "status", "message": "Searching", "progress": 0.3}
 
 
-def test_broadcast_status_helper():
-    """broadcast_status helper sends to all active connections."""
-    import asyncio
-    from backend.api.ws import broadcast_status, manager, ConnectionManager
-
-    # Create a fresh manager for isolation
-    test_manager = ConnectionManager()
-    received: list[str] = []
-
-    class FakeWS:
-        async def send_text(self, data: str):
-            received.append(data)
-
-    async def run():
-        # Manually inject a fake websocket
-        test_manager.active_connections["test-client"] = FakeWS()  # type: ignore
-        # Call broadcast_status using the real manager (integration check)
-        # Here we test the logic by using the helper directly
-        payload = json.dumps({"type": "status", "message": "test", "progress": 0.5})
-        await FakeWS().send_text(payload)
-        return payload
-
-    result = asyncio.run(run())
-    data = json.loads(result)
-    assert data["type"] == "status"
-    assert data["message"] == "test"
-    assert data["progress"] == 0.5
+async def test_a_page_that_is_gone_is_dropped_and_the_others_are_told():
+    manager = ConnectionManager()
+    gone, page = AsyncMock(), AsyncMock()
+    gone.send_text.side_effect = RuntimeError("closed")
+    manager.clients |= {gone, page}
+    await manager.broadcast(Status(message="hello"))
+    assert manager.clients == {page}
+    sent = TypeAdapter(WSMessage).validate_json(page.send_text.await_args.args[0])
+    assert sent == Status(message="hello")
 
 
-def test_new_match_validates_against_ws_union():
-    """A broadcast ``new_match`` frame parses back through the WSMessage union."""
-    import asyncio
-    from datetime import datetime
+def test_every_declared_server_message_is_sent():
+    """A frame that no code sends is a promise the frontend waits on for nothing."""
+    from pathlib import Path
+    from typing import get_args
 
-    from pydantic import TypeAdapter, ValidationError
+    from backend.api import ws_models
 
-    from backend.api.ws import broadcast_new_match, manager
-    from backend.api.ws_models import NewMatch, WSMessage
-
-    sent: list[str] = []
-
-    class FakeWS:
-        async def send_text(self, data: str):
-            sent.append(data)
-
-    message = NewMatch(
-        match_id=3,
-        job_id=7,
-        title="Robotics Engineer",
-        company="Mirakl",
-        location="Paris",
-        score=87.4,
-        source="greenhouse:mirakl",
-        posted_at=datetime(2026, 11, 14, 8, 30),
-        url="https://example.test/jobs/7",
+    backend = Path(ws_models.__file__).parents[1]
+    code = "".join(
+        p.read_text(encoding="utf-8") for p in backend.rglob("*.py") if p.name != "ws_models.py"
     )
-    manager.active_connections.clear()
-    manager.active_connections["c1"] = FakeWS()  # type: ignore[assignment]
-    try:
-        asyncio.run(broadcast_new_match(message))
-    finally:
-        manager.active_connections.clear()
-
-    adapter = TypeAdapter(WSMessage)
-    parsed = adapter.validate_json(sent[0])
-    assert isinstance(parsed, NewMatch) and parsed == message
-    assert json.loads(sent[0])["type"] == "new_match"
-
-    # posted_at is optional; the other fields are not
-    assert adapter.validate_python({**message.model_dump(), "posted_at": None}).posted_at is None
-    with pytest.raises(ValidationError):
-        adapter.validate_python({"type": "new_match", "match_id": 3})
+    models = get_args(get_args(ws_models.WSMessage)[0])
+    assert models and [m.__name__ for m in models if f"{m.__name__}(" not in code] == []

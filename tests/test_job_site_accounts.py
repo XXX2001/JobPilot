@@ -186,15 +186,6 @@ def test_malformed_json_never_echoes_password(test_app, caplog):
     assert PASSWORD not in response.text + caplog.text + repr(caplog.records)
 
 
-def test_password_model_repr_masks_secret():
-    from backend.api import settings as settings_api
-
-    model = getattr(settings_api, "JobSitePasswordUpdate", None)
-    assert model is not None
-    request = model(password=PASSWORD)
-    assert PASSWORD not in repr(request) + str(request)
-
-
 def test_credential_failure_does_not_expose_password_or_exception_chain(test_app, monkeypatch, caplog):
     service = accounts_module()
 

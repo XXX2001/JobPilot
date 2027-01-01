@@ -76,41 +76,19 @@ def test_garbage_is_none(value):
     assert _parse_posted_date(value) is None
 
 
-async def test_orchestrator_age_filter_accepts_naive_posted_at():
-    """The post-scrape cutoff compares against the naive datetimes the parser returns."""
-    from unittest.mock import MagicMock
-
+def test_age_limit_accepts_naive_posted_at():
+    """The cutoff compares against the naive datetimes the parser returns."""
     from backend.models.schemas import RawJob
-    from backend.scraping.orchestrator import ScrapingOrchestrator
+    from backend.scraping.custom_sites import recent
     from backend.utils.time import naive_utc_now
 
-    def job(n: int, posted) -> RawJob:
-        return RawJob(title=f"Job {n}", company="ACME", url=f"https://x.test/{n}", posted_at=posted)
-
-    jobs = [
-        job(1, _parse_posted_date("2 days ago")),
-        job(2, _parse_posted_date("3 weeks ago")),
-        job(3, None),
-        job(4, naive_utc_now().replace(tzinfo=timezone.utc)),
-    ]
-
-    class Adaptive:
-        async def scrape_job_listings(self, **kwargs):
-            return jobs
-
-    class Dedup:
-        def deduplicate(self, items):
-            return items
-
-    src = MagicMock(type="lab_url", url="https://lab.example.com", prompt_template=None)
-    src.name = "lab"
-    orchestrator = ScrapingOrchestrator(adaptive_scraper=Adaptive(), deduplicator=Dedup())
-    kept = await orchestrator.scrape_batch(
-        keywords=["python"],
-        sources=[src],
-        max_age_days=7,
-    )
-    assert sorted(j.title for j in kept) == ["Job 1", "Job 3", "Job 4"]
+    dates = {
+        "new": _parse_posted_date("2 days ago"), "old": _parse_posted_date("3 weeks ago"),
+        "undated": None, "aware": naive_utc_now().replace(tzinfo=timezone.utc),
+    }
+    jobs = [RawJob(title=title, company="ACME", url="https://x.test", posted_at=posted)
+            for title, posted in dates.items()]
+    assert [job.title for job in recent(jobs, 7)] == ["new", "undated", "aware"]
 
 
 @pytest.mark.parametrize(

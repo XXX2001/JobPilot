@@ -14,7 +14,7 @@ import pytest
 from backend.api.ws import manager
 from backend.config import settings
 from backend.models.job import Job, JobMatch
-from backend.monitor import notify, poller, shortlist
+from backend.monitor import form_models, notify, poller, shortlist
 from backend.monitor.notify import notify_new_match, notify_text
 
 NTFY_URL = "https://ntfy.test/jobpilot"
@@ -31,10 +31,9 @@ class FakeWS:
 @pytest.fixture
 def ws():
     fake = FakeWS()
-    manager.active_connections.clear()
-    manager.active_connections["c1"] = fake  # type: ignore[assignment]
+    manager.clients.add(fake)
     yield fake
-    manager.active_connections.clear()
+    manager.clients.clear()
 
 
 class Recorder(list):
@@ -268,7 +267,7 @@ async def test_hanging_ntfy_does_not_hold_up_the_tick(ws, monkeypatch):
     answer = {"quote": "Build robots with our team.", "missing": [], "reason": "It fits.",
               "skip_because": "none", "decision": "apply"}
     model = SimpleNamespace(model="reader", complete_json=AsyncMock(return_value=answer))
-    monkeypatch.setattr(shortlist, "_models", AsyncMock(return_value=[model]))
+    monkeypatch.setattr(form_models, "available", AsyncMock(return_value=[model]))
 
     async def ticks() -> None:
         await poller.monitor_tick()

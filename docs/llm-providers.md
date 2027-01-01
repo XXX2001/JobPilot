@@ -21,7 +21,7 @@ LLM_PROVIDER ─► make_llm_client() ─► LLMClient  (Claude CLI | Codex CLI 
 
             ┌─────────────────── role: browser agent ────────────────┐
 BROWSER_LLM_PROVIDER ─► make_browser_llm() ─► browser_use Chat* (ChatOpenAI)
-                                                ├─ AdaptiveScraper
+                                                ├─ custom sites  
                                                 └─ auto_apply / assisted_apply browser-use fallback
 ```
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime, timedelta
+from unittest.mock import AsyncMock
 
 from sqlalchemy import select
 
@@ -14,7 +15,7 @@ from backend.llm.base import LLMCallFailed
 from backend.models import PrepareRequest
 from backend.models.job import Job, JobMatch, JobSource
 from backend.models.user import SearchSettings
-from backend.monitor import shortlist, store, title_gate
+from backend.monitor import form_models, shortlist, store, title_gate
 
 CRITERIA = {"levels": ["engineer"]}
 
@@ -81,14 +82,12 @@ def gate(monkeypatch, model, rejected=(), search_of=None):
     async def brief(models, search):
         return "Robotics work. Not wanted: sales."
 
-    async def models():
-        return [model]
-
+    monkeypatch.setattr(form_models, "available", AsyncMock(return_value=[model]))
     monkeypatch.setattr(settings, "captcha_model_url", "http://decision.test")
     monkeypatch.setattr(title_gate, "_brief", brief)
     monkeypatch.setattr(title_gate, "_clear_misfits", misfits)
     monkeypatch.setattr(title_gate, "_not_before", 0.0)
-    return lambda: title_gate.run(models, search_of or _search)
+    return lambda: title_gate.run(search_of or _search)
 
 
 async def states(ids):
@@ -217,12 +216,10 @@ async def test_title_gate_model_failure_changes_nothing(monkeypatch):
         async def complete_json(self, prompt, schema, timeout=120):
             raise LLMCallFailed("down")
 
-    async def models():
-        return [FailingModel()]
-
+    monkeypatch.setattr(form_models, "available", AsyncMock(return_value=[FailingModel()]))
     monkeypatch.setattr(title_gate, "_clear_misfits", no_rejects)
     monkeypatch.setattr(title_gate, "_not_before", 0.0)
-    assert await title_gate.run(models, _search) == 0
+    assert await title_gate.run(_search) == 0
     async with AsyncSessionLocal() as db:
         matches = (await db.execute(select(JobMatch))).scalars().all()
     assert len(matches) == 3

@@ -71,7 +71,7 @@ Job pages and mail are data written by strangers. `backend/security/sanitizer.py
 
 | Service | When | What it receives |
 |---|---|---|
-| Job source APIs and public pages (Greenhouse, Lever, Ashby, SmartRecruiters, LinkedIn guest search, Indeed, custom sites) | Discovery | Search words and location. The monitor adapters are logged out. The page scraper of the batch search may load a sign-in that it saved for a site other than LinkedIn, Indeed and Welcome to the Jungle (`backend/scraping/adaptive_scraper.py#session_allowed`) |
+| Job source APIs and public pages (Greenhouse, Lever, Ashby, SmartRecruiters, LinkedIn guest search, Indeed, custom sites) | Discovery | Search words and location. The monitor adapters are logged out. The browser agent of the custom sites starts without any saved sign-in (`backend/scraping/custom_sites.py#search_site`) |
 | LinkedIn job pages in your session | Monitor matches: only with the reader and the switch on | Page views from your account |
 | LinkedIn pages in your session | Board search: the sign-in switch on; results pages also need `CHROME_SEARCH_SITES` ([job discovery](job-discovery.md#reading-postings-in-the-signed-in-chrome)) | Page views from your account, and for a search the search words and place (`backend/scraping/chrome_reader.py#ChromePostings`) |
 | Employer and job sites | Filling or sending a form | The values and documents typed or uploaded into that form |
@@ -81,7 +81,7 @@ Job pages and mail are data written by strangers. `backend/security/sanitizer.py
 | Writing model (Claude or Codex program, OpenAI-compatible or Anthropic API) | CV and letter generation, CV import, description enrichment, web page extraction, older fillers, free-text answers without a form model, shortlist when the form model is off | Job text and your CV or CV body; the import sends the text of your PDF; page extraction sends page content; fillers send form content and your details |
 | Browser-agent model (`BROWSER_LLM_*`) | Older browser-agent filler | Page content and your details |
 | ntfy (`NTFY_URL`) | Alerts | With the [phone page](phone-handover.md) on: the link of a waiting tab. Short texts: new match, sign-in needed, CAPTCHA, your click needed, employer answered, waiting form counts, model outage, watchdog state, and "Source disabled" without the source name or the error |
-| Gmail API | Mailbox connected | Read-only access; JobPilot asks for headers and the snippet and classifies them locally (`backend/gmail/sync.py#GmailSyncWorker`) |
+| Gmail API | Mailbox connected | Read-only access; JobPilot asks for headers and the snippet and classifies them locally (`backend/gmail/sync.py#sync_account`) |
 | Gmail in the JobPilot Chrome | Account sign-up needs a code or link | JobPilot reads unread mail in your signed-in mailbox; a mail that it opens becomes read (`backend/applier/harness/mailbox.py#wait_for_verification`) |
 | Gmail in the JobPilot Chrome | Reply tracking switched on in Settings, no Gmail connection | Google receives page views of your own mailbox, a request for the unread feed of each account signed in to this Chrome (to find the one with your address), and one search that holds a date only. JobPilot reads the mail list (sender, subject, preview line, date, unread), opens no mail and changes nothing. Rows that fit no sent application are dropped in memory; the kept ones are stored on this computer and sorted there without a model. Nothing of them goes to another service; the alert through ntfy is a fixed text (`backend/gmail/mailbox_tracking.py#decide`, [gmail.md](gmail.md#replies-read-in-the-jobpilot-chrome)) |
 | Google sign-in | Employer site offers it | The account you are signed in with; JobPilot types nothing on Google pages |
@@ -109,7 +109,7 @@ The middleware is added in `backend/main.py`. The frontend obtains the session f
 - The mailbox reader stores and logs no mail that fits no sent application. `tests/test_mailbox_tracking.py#test_private_mail_is_not_stored_and_not_logged`.
 - The mailbox reader opens no mail and types nothing on a Google page. `tests/test_gmail_chrome_list.py#test_the_list_is_read_without_opening_a_mail`, `tests/test_gmail_chrome_list.py#test_a_signed_out_mailbox_is_not_readable_and_nothing_is_typed`.
 - Adapter requests carry no cookie or authorization. `tests/test_source_contract.py#test_request_carries_no_cookie_or_auth_header`.
-- Child programs get no writing-model or browser-model API keys. `tests/test_cli_agents.py#test_child_env_has_no_pythonpath_or_api_keys`.
+- Child programs get no writing-model or browser-model API keys. `tests/test_cli_agents.py#test_no_key_of_the_app_reaches_the_cli`.
 
 ## Settings
 

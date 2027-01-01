@@ -1,15 +1,5 @@
-"""Regression tests for the ease-of-use ameliorations.
-
-Covers: CV-edit whitespace-tolerant matching (#6), disable-thinking passthrough
-(#3a), actionable timeout wrapping (#5), and the test-connection (#2) and
-model-detect (#4) endpoints.
-"""
+"""An edit of the CV found in spite of its spaces, and the connection test of the settings."""
 from __future__ import annotations
-
-from unittest.mock import AsyncMock, MagicMock
-
-import httpx
-import pytest
 
 
 # ── #6: whitespace-tolerant CV-edit matching ────────────────────────────────
@@ -48,109 +38,16 @@ def test_applicator_still_skips_genuinely_absent_text():
     assert out == cv
 
 
-# ── #3a: disable-thinking passthrough ────────────────────────────────────────
-@pytest.mark.asyncio
-async def test_disable_thinking_sets_extra_body(monkeypatch):
-    import backend.config as cfg
-    from backend.llm.providers.openai_compat import OpenAICompatClient
-
-    monkeypatch.setattr(cfg.settings, "LLM_DISABLE_THINKING", True)
-
-    captured: dict = {}
-
-    async def fake_create(**kw):
-        captured.update(kw)
-        msg = MagicMock()
-        msg.content = "ok"
-        choice = MagicMock()
-        choice.message = msg
-        resp = MagicMock()
-        resp.choices = [choice]
-        return resp
-
-    client = OpenAICompatClient.__new__(OpenAICompatClient)
-    client._model = "m"
-    client._base_url = None
-    client._client = MagicMock()
-    client._client.chat.completions.create = fake_create
-
-    await client.generate_text("hi")
-    assert captured.get("extra_body") == {"chat_template_kwargs": {"enable_thinking": False}}
-
-
-@pytest.mark.asyncio
-async def test_thinking_enabled_by_default_no_extra_body(monkeypatch):
-    import backend.config as cfg
-    from backend.llm.providers.openai_compat import OpenAICompatClient
-
-    monkeypatch.setattr(cfg.settings, "LLM_DISABLE_THINKING", False)
-    captured: dict = {}
-
-    async def fake_create(**kw):
-        captured.update(kw)
-        msg = MagicMock()
-        msg.content = "ok"
-        choice = MagicMock()
-        choice.message = msg
-        resp = MagicMock()
-        resp.choices = [choice]
-        return resp
-
-    client = OpenAICompatClient.__new__(OpenAICompatClient)
-    client._model = "m"
-    client._base_url = None
-    client._client = MagicMock()
-    client._client.chat.completions.create = fake_create
-    await client.generate_text("hi")
-    assert "extra_body" not in captured
-
-
-# ── #5: actionable timeout/connection wrapping ───────────────────────────────
-@pytest.mark.asyncio
-async def test_timeout_error_is_actionable():
-    from openai import APITimeoutError
-
-    from backend.llm.base import LLMCallFailed
-    from backend.llm.providers.openai_compat import OpenAICompatClient
-
-    client = OpenAICompatClient.__new__(OpenAICompatClient)
-    client._model = "m"
-    client._base_url = "http://localhost:8080/v1"
-    client._client = MagicMock()
-    client._client.chat.completions.create = AsyncMock(
-        side_effect=APITimeoutError(request=httpx.Request("POST", "http://localhost:8080/v1"))
-    )
-    with pytest.raises(LLMCallFailed) as ei:
-        await client.generate_text("hi")
-    assert "LLM_TIMEOUT_SECONDS" in str(ei.value) or "LLM_DISABLE_THINKING" in str(ei.value)
-
-
-@pytest.mark.asyncio
-async def test_connection_error_names_endpoint():
-    from openai import APIConnectionError
-
-    from backend.llm.base import LLMCallFailed
-    from backend.llm.providers.openai_compat import OpenAICompatClient
-
-    client = OpenAICompatClient.__new__(OpenAICompatClient)
-    client._model = "m"
-    client._base_url = "http://localhost:9999/v1"
-    client._client = MagicMock()
-    client._client.chat.completions.create = AsyncMock(
-        side_effect=APIConnectionError(request=httpx.Request("POST", "http://localhost:9999/v1"))
-    )
-    with pytest.raises(LLMCallFailed) as ei:
-        await client.generate_text("hi")
-    assert "9999" in str(ei.value)
-
-
 # ── #4: model-detect parsing + endpoint ──────────────────────────────────────
 def test_parse_model_ids_handles_both_shapes():
-    from backend.api.settings import _parse_model_ids
+    from backend.api.settings import _Models
 
-    assert _parse_model_ids({"data": [{"id": "gpt-4o"}, {"id": "emb"}]}) == ["gpt-4o", "emb"]
-    assert _parse_model_ids({"models": [{"model": "qwen"}, {"name": "q2"}]}) == ["qwen", "q2"]
-    assert _parse_model_ids({"nope": 1}) == []
+    for answer, names in (
+        ({"data": [{"id": "gpt-4o", "object": "model"}, {"id": "emb"}]}, ["gpt-4o", "emb"]),
+        ({"models": [{"model": "qwen"}, {"name": "q2"}]}, ["qwen", "q2"]),
+        ({"nope": 1}, []),
+    ):
+        assert _Models.model_validate(answer).names() == names
 
 
 def test_models_endpoint_no_base_url(test_app):

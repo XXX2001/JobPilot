@@ -97,7 +97,7 @@ async def put_label(match_id: int, body: LabelIn, db: DBSession) -> LabelOut:
         raise HTTPException(status_code=404, detail="Match not found")
     match.owner_label = body.label
     await db.commit()
-    return LabelOut(id=match.id, owner_label=match.owner_label)
+    return LabelOut(id=match.id, owner_label=body.label)
 
 
 @router.get("/sample", response_model=SampleOut)

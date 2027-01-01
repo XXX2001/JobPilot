@@ -14,7 +14,6 @@ from PIL import Image, ImageDraw
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from backend import database
-from backend.llm import usage
 from backend.api.answers import PrivateValidationRoute
 from backend.api.deps import DBSession
 from backend.applier.harness.form_config import (
@@ -35,6 +34,7 @@ from backend.applier.harness.form_model import (
 from backend.applier.harness.marks import draw_marks
 from backend.browser import choices
 from backend.config import settings
+from backend.llm import usage
 from backend.llm.base import LLMCallFailed, LLMJSONError, LLMRateLimitError
 from backend.models import FormModelSetting
 from backend.utils.time import naive_utc_now

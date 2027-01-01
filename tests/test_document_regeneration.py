@@ -7,12 +7,12 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from starlette.testclient import TestClient
 
 from backend.config import DATA_DIR
+from backend.latex.pipeline import TailoredCV
 from tests.pdfs import real_pdf
 
 
@@ -76,7 +76,7 @@ class _FakeGeneration:
         if self.fail:
             raise RuntimeError("tectonic: undefined control sequence")
         pdf = _pdf(output_dir / "cv.pdf", f"NEW for {job.title}")
-        return SimpleNamespace(tex_path=output_dir / "cv.tex", pdf_path=pdf, diff=[])
+        return TailoredCV(output_dir / "cv.tex", pdf)
 
 
 @pytest.fixture

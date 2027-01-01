@@ -9,6 +9,9 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from backend.api.deps import DBSession
+from backend.browser import choices
+from backend.gmail import mailbox_tracking as tracking
+from backend.gmail.sync import sync_account
 from backend.models.gmail import GmailCredential, GmailMessage
 
 router = APIRouter(prefix="/api/gmail", tags=["gmail"])
@@ -62,17 +65,12 @@ class MailboxTrackingIn(BaseModel):
 @router.get("/mailbox", response_model=MailboxTrackingOut)
 async def mailbox_tracking(db: DBSession) -> MailboxTrackingOut:
     """Whether replies are read in the JobPilot Chrome's mailbox, and how the last read went."""
-    from backend.gmail import mailbox_tracking as tracking
-
     return MailboxTrackingOut(**await tracking.status(db))
 
 
 @router.put("/mailbox", response_model=MailboxTrackingOut)
 async def set_mailbox_tracking(body: MailboxTrackingIn, db: DBSession) -> MailboxTrackingOut:
     """The owner's switch. Off also forgets the last problem; stored mail rows stay."""
-    from backend.browser import choices
-    from backend.gmail import mailbox_tracking as tracking
-
     choices.remember_mailbox_tracking(on=body.on, problem="", other_mailbox=False)
     return MailboxTrackingOut(**await tracking.status(db))
 
@@ -87,10 +85,6 @@ async def sync_now(request: Request, db: DBSession) -> SyncOut:
     cred = (await db.execute(select(GmailCredential).limit(1))).scalar_one_or_none()
     if cred is None:
         raise HTTPException(404, "no gmail account connected")
-    token_mgr = getattr(request.app.state, "gmail_token_manager", None)
-    if token_mgr is None:
-        raise HTTPException(503, "gmail integration not initialised")
-    from backend.gmail.sync import GmailSyncWorker
-    worker = GmailSyncWorker(token_manager=token_mgr)
-    n = await worker.sync_now(cred.email_address)
-    return SyncOut(synced=n)
+    return SyncOut(
+        synced=await sync_account(request.app.state.gmail_token_manager, cred.email_address)
+    )

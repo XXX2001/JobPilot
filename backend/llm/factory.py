@@ -3,56 +3,77 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, assert_never
+
+from pydantic import BaseModel
 
 from backend.config import settings
+from backend.llm.base import LLMCallFailed, LLMClient, Schema
+
+if TYPE_CHECKING:
+    from browser_use.llm.models import ChatOpenAI
 
 logger = logging.getLogger(__name__)
 
 
-def resolve_llm_provider() -> str:
-    return settings.resolve_llm_provider()
+def make_llm_client() -> LLMClient:
+    """The writing model of ``LLM_PROVIDER``. Each provider is imported when it is used."""
+    limit = settings.LLM_TIMEOUT_SECONDS
+    match settings.resolve_llm_provider():
+        case "claude":
+            from backend.llm.providers.cli_agents import ClaudeCLIClient
+
+            return ClaudeCLIClient(settings.LLM_CLI_MODEL or "sonnet", limit)
+        case "codex":
+            from backend.llm.providers.cli_agents import CodexCLIClient
+
+            return CodexCLIClient(settings.LLM_CLI_MODEL, limit)
+        case "openai":
+            from backend.llm.providers.openai_compat import OpenAICompatClient
+
+            return OpenAICompatClient()
+        case "anthropic":
+            from backend.llm.providers.anthropic_client import AnthropicClient
+
+            return AnthropicClient()
+        case "none":
+            raise ValueError("no writing model")
+        case never:
+            assert_never(never)
 
 
-def make_llm_client():
-    """Return an LLMClient for the configured LLM_PROVIDER."""
-    provider = resolve_llm_provider()
-    if provider == "claude":
-        from backend.llm.providers.cli_agents import ClaudeCLIClient
-        return ClaudeCLIClient(model=settings.LLM_CLI_MODEL or "sonnet", timeout=settings.LLM_TIMEOUT_SECONDS)
-    if provider == "codex":
-        from backend.llm.providers.cli_agents import CodexCLIClient
-        return CodexCLIClient(model=settings.LLM_CLI_MODEL, timeout=settings.LLM_TIMEOUT_SECONDS)
-    if provider == "none":
-        raise ValueError("no writing model")
-    if provider == "openai":
-        from backend.llm.providers.openai_compat import OpenAICompatClient
-        return OpenAICompatClient()
-    if provider == "anthropic":
-        from backend.llm.providers.anthropic_client import AnthropicClient
-        return AnthropicClient()
-    raise ValueError(f"Unknown LLM_PROVIDER: {provider!r} (auto|claude|codex|openai|anthropic)")
+class NoWriter:
+    """Stands in when no writing model is set up: the app starts, and a text says what is
+    missing."""
+
+    async def generate_text(
+        self, prompt: str, *, response_mime_type: str | None = None,
+        response_schema: Schema | None = None,
+    ) -> str:
+        raise LLMCallFailed("no writing model")
+
+    async def generate_json[T: BaseModel](self, prompt: str, schema: type[T]) -> T:
+        raise LLMCallFailed("no writing model")
 
 
-def make_browser_llm():
-    """Return a browser-use Chat* instance for the configured BROWSER_LLM_PROVIDER."""
-    problems = settings.validate_browser_llm_config()
-    if problems:
+def writing_client() -> LLMClient:
+    """The client for the life of the app."""
+    if settings.resolve_llm_provider() == "none":
+        logger.warning("no writing model — generation is unavailable")
+        return NoWriter()
+    return make_llm_client()
+
+
+def make_browser_llm() -> ChatOpenAI:
+    """The model of the browser-use form filler, always over an OpenAI-compatible address."""
+    if problems := settings.validate_browser_llm_config():
         raise ValueError("; ".join(problems))
-    provider = (settings.BROWSER_LLM_PROVIDER or "openai").lower()
-    if provider in ("openai", "anthropic"):
-        from browser_use.llm.models import ChatOpenAI
-        base_url = settings.BROWSER_LLM_BASE_URL
-        if provider == "anthropic" and not base_url:
-            raise ValueError(
-                "BROWSER_LLM_PROVIDER=anthropic needs a base_url (set BROWSER_LLM_BASE_URL); "
-                "browser-use ships no ChatAnthropic; use an OpenAI-compatible endpoint"
-            )
-        key = (settings.BROWSER_LLM_API_KEY.get_secret_value()
-               or settings.OPENAI_API_KEY.get_secret_value()
-               or settings.ANTHROPIC_API_KEY.get_secret_value())
-        kwargs: dict[str, Any] = {"model": settings.BROWSER_LLM_MODEL or "gpt-4o", "api_key": key}
-        if base_url:
-            kwargs["base_url"] = base_url
-        return ChatOpenAI(**kwargs)
-    raise ValueError(f"Unknown BROWSER_LLM_PROVIDER: {provider!r} (openai)")
+    from browser_use.llm.models import ChatOpenAI
+
+    return ChatOpenAI(
+        model=settings.BROWSER_LLM_MODEL or "gpt-4o",
+        api_key=settings.BROWSER_LLM_API_KEY.get_secret_value()
+        or settings.OPENAI_API_KEY.get_secret_value()
+        or settings.ANTHROPIC_API_KEY.get_secret_value(),
+        base_url=settings.BROWSER_LLM_BASE_URL or None,
+    )

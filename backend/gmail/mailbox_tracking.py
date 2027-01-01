@@ -17,8 +17,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 
+from backend.api.ws import manager
+from backend.api.ws_models import GmailMessageReceived
 from backend.applier.harness.mailbox import _registrable_domain, _system
 from backend.applier.site_policy import _GENUINE
 from backend.browser import choices
@@ -28,10 +29,10 @@ from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.gmail.chrome_list import NotReadable, Row, read_list
 from backend.gmail.classifier_heuristics import about_an_application, classify, job_advert
-from backend.gmail.sync import ALERT_TEXT, _is_gmail_dedup_violation
+from backend.gmail.sync import ALERT_TEXT, store_mail
 from backend.models.application import Application, ApplicationEvent
 from backend.models.assist import PrepareRequest
-from backend.models.gmail import ApplicationCorrespondence, GmailCredential, GmailMessage
+from backend.models.gmail import ApplicationCorrespondence, GmailCredential
 from backend.models.job import Job, JobMatch
 from backend.models.user import UserProfile
 from backend.monitor.notify import notify_text
@@ -427,79 +428,63 @@ async def followed_threads(db, applications: list[Tracked]) -> dict[str, int]:
     return {thread: application_id for thread, application_id in rows if thread}
 
 
-@dataclass(frozen=True)
-class Stored:
-    message: GmailMessage
-    application_id: int | None = None  # the application it was attached to
-    method: str = ""
-
-
-async def store(kept: Kept, account_email: str) -> Stored | None:
-    """Save one kept row, and its link when it has an application. None when it was stored."""
+async def store(kept: Kept, account_email: str) -> GmailMessageReceived | None:
+    """Save one kept row, and its link when it has an application. None when it was stored
+    before; otherwise what the open pages are told."""
+    row = kept.row
     async with AsyncSessionLocal() as db:
-        if await db.scalar(
-            select(GmailMessage.id).where(GmailMessage.gmail_message_id == kept.row.message_id)
-        ):
-            return None
-        message = GmailMessage(
-            gmail_message_id=kept.row.message_id,
-            gmail_thread_id=kept.row.thread_id,
+        message = await store_mail(
+            db,
+            gmail_message_id=row.message_id,
+            gmail_thread_id=row.thread_id,
             account_email=account_email,
             from_address=kept.from_address,
-            from_domain=kept.row.sender_address.rsplit("@", 1)[-1],
-            subject=kept.row.subject or None,
-            snippet=kept.row.snippet or None,
-            received_at=kept.row.received,
+            from_domain=row.sender_address.rsplit("@", 1)[-1],
+            subject=row.subject or None,
+            snippet=row.snippet or None,
+            received_at=row.received,
             category=kept.category,
             category_confidence=kept.confidence,
-            classified_by="heuristic",
             ats_vendor=kept.vendor,
         )
-        db.add(message)
-        try:
-            await db.flush()
-        except IntegrityError as exc:
-            await db.rollback()
-            if _is_gmail_dedup_violation(exc):
-                return None
-            raise
-        application_id, method, confidence = (
-            kept.application_id,
-            kept.method,
-            kept.link_confidence,
-        )
-        application = await db.get(Application, application_id) if application_id else None
+        if message is None:
+            return None
+        application = await db.get(Application, kept.application_id or 0)
         if application is not None:
             db.add(
                 ApplicationCorrespondence(
                     application_id=application.id,
                     message_id=message.id,
-                    gmail_thread_id=message.gmail_thread_id,
+                    gmail_thread_id=row.thread_id,
                     direction="inbound",
-                    link_confidence=confidence,
-                    link_method=method,
-                    confirmed_by_user=False,
+                    link_confidence=kept.link_confidence,
+                    link_method=kept.method,
                 )
             )
             application.last_correspondence_at = max(
-                application.last_correspondence_at or kept.row.received, kept.row.received
+                application.last_correspondence_at or row.received, row.received
             )
             # The category only: the words of the mail stay in the mail tables.
+            what = _LABEL.get(kept.category)
             db.add(
                 ApplicationEvent(
                     application_id=application.id,
                     event_type="mail",
-                    details=f"The employer's mail looks like {_LABEL[kept.category]}"
-                    if kept.category in _LABEL
+                    details=f"The employer's mail looks like {what}"
+                    if what
                     else "A mail about this application arrived",
                 )
             )
         await db.commit()
-        await db.refresh(message)
-        db.expunge(message)
-        if application is None:
-            return Stored(message)
-        return Stored(message, application.id, method)
+        return GmailMessageReceived(
+            gmail_message_id=row.message_id,
+            from_address=kept.from_address,
+            subject=row.subject or None,
+            category=kept.category,
+            category_confidence=kept.confidence,
+            linked_application_id=application.id if application else None,
+            link_confidence=kept.link_confidence if application else None,
+        )
 
 
 # ── When a read may run ───────────────────────────────────────────────────────
@@ -650,13 +635,13 @@ async def tick(app, *, now: datetime | None = None, open_chrome=_chrome) -> str:
             # needs no alert.
             if (
                 kept.rings
-                and saved.application_id is not None
+                and saved.linked_application_id is not None
                 and kept.row.unread
                 and last_read is not None
                 and kept.row.received >= last_read - timedelta(hours=1)
             ):
                 alert += 1
-            await _announce(saved, kept.link_confidence)
+            await manager.broadcast(saved)
     finally:
         if alert:  # One for the whole read, also when a later row failed.
             try:
@@ -681,24 +666,6 @@ async def tick(app, *, now: datetime | None = None, open_chrome=_chrome) -> str:
         "" if read.complete else "; older mail of the search was not read",
     )
     return "read"
-
-
-async def _announce(saved: Stored, confidence: float) -> None:
-    message, application_id = saved.message, saved.application_id
-    try:
-        from backend.api.ws import broadcast_gmail_message_received
-
-        await broadcast_gmail_message_received(
-            gmail_message_id=message.gmail_message_id,
-            from_address=message.from_address,
-            subject=message.subject,
-            category=message.category,
-            category_confidence=message.category_confidence,
-            linked_application_id=application_id,
-            link_confidence=confidence if application_id is not None else None,
-        )
-    except Exception as exc:  # noqa: BLE001 - the open pages are told at their next load
-        logger.debug("Mailbox tracking: no page was told: %s", type(exc).__name__)
 
 
 async def status(db) -> dict:

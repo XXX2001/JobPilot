@@ -57,10 +57,8 @@ def test_today_only_counts_legacy_credentials_as_expired_logins(
     from backend.config import settings
     from backend.database import db_session
     from backend.models.user import SiteCredential
-    from backend.scraping.session_manager import BrowserSessionManager
 
     monkeypatch.setattr(settings, "CREDENTIAL_KEY", SecretStr(Fernet.generate_key().decode()))
-    monkeypatch.setattr(BrowserSessionManager, "list_sessions", lambda self: [])
 
     async def seed():
         await record_account(

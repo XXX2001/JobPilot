@@ -80,12 +80,9 @@ A backend is "owned" when the stored record matches the live process in PID, sta
 | Check the writing model settings (`backend/config.py#Settings.validate_runtime_config`) | Startup fails |
 | Build the long-lived objects, store them on `app.state`, resume document operations (`backend/latex/regeneration.py#resume_pending`) | Startup fails |
 | Scan for overdue follow-ups (`backend/applier/follow_up.py#scan_overdue`) | Warning |
-| Register WebSocket message handlers | Warning |
-| Create the Gmail token manager | Warning |
-| Add one periodic job | Warning that names the job; the other jobs run (`backend/main.py#_add_periodic`) |
-| Start the scheduler | Warning; the app serves without background jobs |
+| Add the periodic jobs and start the scheduler (`backend/main.py#_start_scheduler`) | Startup fails |
 
-Without a writing model the app starts with a stand-in client that fails each generation (`backend/main.py#_UnavailableWritingClient`). The session secret is created earlier, when the module is imported (see [security.md](security.md)).
+Without a writing model the app starts with a stand-in client that fails each generation (`backend/llm/factory.py#NoWriter`). The session secret is created earlier, when the module is imported (see [security.md](security.md)).
 
 ### Background jobs
 

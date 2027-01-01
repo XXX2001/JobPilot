@@ -440,56 +440,20 @@ def test_retry_after_forms():
     assert budget.retry_after_seconds({}) is None and budget.retry_after_seconds(None) is None
 
 
-# ── Fix 2: a durable site-level stop an accepted request cannot clear ─────────
-
-
-async def _object(clock, url: str) -> tuple[str, "datetime"]:
-    """Record a signed-in objection as the chrome reader does (``stop=True``) and return
-    (the budget key, the stop time)."""
+async def test_an_objection_holds_for_a_day_against_a_late_answer_and_a_restart(
+    clock, monkeypatch
+):
+    monkeypatch.setattr(settings, "CHROME_READ_GAP_SECONDS", (120, 300))
+    url = "https://www.linkedin.com/jobs/view/1/"
     key = budget.signed_in_key(url)
     ticket = await budget.reserve(url, "enrich", signed_in=True)
-    until = await budget.settle(ticket, refused=True, note="a sign-in page", stop=True)
-    assert until is not None
-    return key, until
-
-
-async def test_a_durable_stop_is_not_cleared_by_a_later_successful_settle(clock, monkeypatch):
-    monkeypatch.setattr(settings, "CHROME_READ_GAP_SECONDS", (120, 300))
-    monkeypatch.setattr(settings, "CHROME_READ_DAILY", 3)
-    key, until = await _object(clock, "https://www.linkedin.com/jobs/view/1/")
-    stored = await row(key)
-    assert stored.stopped_until == until and stored.blocked_until == until
-    # A successful settle that races in after the stop (a read reserved just before the
-    # objection) must not shorten, forgive or clear it.
-    stray = budget.Ticket(key, 100.0, "enrich")
-    assert await budget.settle(stray, refused=False, note="read") == until
-    stored = await row(key)
-    assert stored.stopped_until == until  # untouched by the success
-    held = await budget.waits(key)
-    assert held is not None and held.kind == "refused" and "a sign-in page" in held.reason
-
-
-async def test_a_durable_stop_survives_a_restart(clock, monkeypatch):
-    monkeypatch.setattr(settings, "CHROME_READ_GAP_SECONDS", (120, 300))
-    key, until = await _object(clock, "https://www.linkedin.com/jobs/view/2/")
-    budget._locks.clear()  # a new process keeps nothing in memory: only the database row
-    held = await budget.waits(key)
-    assert held is not None and held.kind == "refused" and held.until == until
-    clock.pass_time(budget.SIGNED_IN_STOP_S - 1)  # still inside the stop
-    with pytest.raises(budget.BudgetWait) as wait:
-        await budget.reserve("https://www.linkedin.com/jobs/view/2/", "enrich", signed_in=True)
-    assert wait.value.kind == "refused"
-    clock.pass_time(2)  # past the mandatory wait: the stop ends on its own
+    until = await budget.settle(ticket, refused=True, note="a sign-in page")
+    # A read that was granted just before the objection ends well after it.
+    assert await budget.settle(budget.Ticket(key, 100.0, "enrich"), refused=False) == until
+    budget._locks.clear()  # a new process knows only the database row
+    clock.pass_time(budget.SIGNED_IN_STOP_S - 1)
+    with pytest.raises(budget.BudgetWait, match="a sign-in page") as wait:
+        await budget.reserve(url, "enrich", signed_in=True)
+    assert wait.value.kind == "refused" and wait.value.until == until
+    clock.pass_time(2)
     assert await budget.waits(key) is None
-
-
-async def test_only_an_explicit_resume_clears_a_durable_stop(clock, monkeypatch):
-    monkeypatch.setattr(settings, "CHROME_READ_GAP_SECONDS", (120, 300))
-    key, _until = await _object(clock, "https://www.linkedin.com/jobs/view/3/")
-    assert await budget.waits(key) is not None
-    await budget.resume(key)
-    assert await budget.waits(key) is None
-    assert (await row(key)).stopped_until is None
-    # The site can be read again at once: the leftover gap was dropped with the stop.
-    again = await budget.reserve("https://www.linkedin.com/jobs/view/3/", "enrich", signed_in=True)
-    assert again.host == key

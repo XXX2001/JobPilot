@@ -12,7 +12,6 @@ from backend.matching.cv_parser import CVParser
 from backend.matching.fit_engine import FitAssessment, FitEngine
 from backend.matching.gazetteer import Gazetteer
 from backend.matching.job_skills import extract_job_skills
-from backend.models.schemas import JobDetails
 
 SAMPLE_CV = r"""
 \begin{rSection}{Profile}
@@ -104,10 +103,8 @@ async def test_tailoring_prompt_gets_canonical_gap_names_only(g):
     """Posting text must not reach the CV tailoring prompt as a "gap"."""
     client = MagicMock()
     client.generate_json = AsyncMock(return_value=CVModifierOutput(replacements=[]))
-    job = JobDetails(title="Platform Engineer", company="ACME", description=GAP_JOB)
-
     await CVModifier(client=client).modify_from_assessment(
-        job, SAMPLE_CV, _assess(SAMPLE_CV, GAP_JOB, g)
+        SAMPLE_CV, _assess(SAMPLE_CV, GAP_JOB, g)
     )
 
     prompt = client.generate_json.await_args.args[0]

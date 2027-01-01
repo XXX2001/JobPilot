@@ -26,7 +26,7 @@ A third reading is separate: the form driver reads verification mail through the
 | `backend/gmail/credentials.py` | Encrypted refresh token | Never stored in clear |
 | `backend/gmail/auth.py` | Access token cache | Access tokens stay in memory |
 | `backend/gmail/client.py` | Gmail REST calls | Read calls only; metadata format |
-| `backend/gmail/sync.py` | `GmailSyncWorker` | The cursor moves only after a complete pass |
+| `backend/gmail/sync.py` | `sync_account`, `store_mail` | The cursor moves only after a complete pass |
 | `backend/gmail/classifier_heuristics.py` | Categories | No model, no network |
 | `backend/gmail/chrome_list.py` | Reads the mail list in a tab of the JobPilot Chrome | No click, no typing; nothing kept when the list is not as expected |
 | `backend/gmail/mailbox_tracking.py` | Which rows are kept, the store, the links, when a read runs | A row that fits no sent application is dropped at once |
@@ -41,13 +41,13 @@ A third reading is separate: the form driver reads verification mail through the
 
 ### Sync
 
-A scheduler job runs `backend/main.py#_run_gmail_poll` for each enabled account. The button calls `backend/api/gmail.py#sync_now`. Both reach `backend/gmail/sync.py#GmailSyncWorker.sync_now`.
+A scheduler job runs `backend/main.py#_run_gmail_poll` for each enabled account. The button calls `backend/api/gmail.py#sync_now`. Both reach `backend/gmail/sync.py#sync_account`.
 
 1. The first pass lists messages of the Primary tab from the last `GMAIL_BACKFILL_DAYS` days, and remembers the account's history id.
 2. Later passes ask only for messages added since that id. If Google no longer has it (HTTP 404), the first pass runs again.
 3. Messages already stored are not downloaded again.
-4. Each message is fetched as metadata. Rate limits, server errors and lost connections are retried twice (`backend/gmail/sync.py#GmailSyncWorker._safe_get`). A message that Gmail will never serve is skipped.
-5. Sent, draft, spam, trash and non-personal category mail is dropped (`backend/gmail/sync.py#GmailSyncWorker._persist_one`).
+4. Each message is fetched as metadata. Rate limits, server errors and lost connections are retried twice (`backend/gmail/sync.py#_download`). A message that Gmail will never serve is skipped.
+5. Sent, draft, spam, trash and non-personal category mail is dropped (`backend/gmail/sync.py#_Mail`).
 6. The row is classified and saved. A WebSocket event tells the open pages.
 7. If any download failed, the history id stays, so the next pass tries again.
 
@@ -148,7 +148,7 @@ The alert is the same fixed text as for the connection (`backend/gmail/sync.py#A
 
 - The only scope asked is read-only. `backend/api/gmail_auth.py#PHASE_1_SCOPES`.
 - A callback with a bad or old state is refused. `backend/api/gmail_auth.py#_verify_state`; `tests/test_gmail_oauth_routes.py#test_oauth_callback_with_bad_state_rejects`.
-- The history id does not move past a download that failed and could succeed later, or that failed on the account (HTTP 401, 403). A message Gmail will never serve does not hold it. `backend/gmail/sync.py#GmailSyncWorker`; `tests/test_gmail_sync.py#test_download_errors_persist_others_and_only_permanent_ones_allow_cursor_advance`.
+- The history id does not move past a download that failed and could succeed later, or that failed on the account (HTTP 401, 403). A message Gmail will never serve does not hold it. `backend/gmail/sync.py#sync_account`; `tests/test_gmail_sync.py#test_download_errors_persist_others_and_only_permanent_ones_allow_cursor_advance`.
 - The first pass sends no alert. `tests/test_gmail_sync.py#test_first_sync_sends_no_alert`.
 - An alert holds no private text. `tests/test_gmail_sync.py#test_alert_contains_no_private_text`.
 - A matching word alone does not alert. `tests/test_gmail_sync.py#test_private_mail_with_a_matching_word_does_not_alert`.
@@ -187,7 +187,7 @@ Values and defaults: [config-vars.md](../reference/generated/config-vars.md). Go
 
 ## Tests
 
-`tests/test_gmail_auth.py`, `tests/test_gmail_classifier.py`, `tests/test_gmail_classifier_property.py`, `tests/test_gmail_credentials.py`, `tests/test_gmail_models.py`, `tests/test_gmail_oauth_routes.py`, `tests/test_gmail_scheduler.py`, `tests/test_gmail_smoke.py`, `tests/test_gmail_sync.py`, `tests/test_gmail_ws.py`. Google is faked.
+`tests/test_gmail_auth.py`, `tests/test_gmail_classifier.py`, `tests/test_gmail_classifier_property.py`, `tests/test_gmail_credentials.py`, `tests/test_gmail_models.py`, `tests/test_gmail_oauth_routes.py`, `tests/test_gmail_scheduler.py`, `tests/test_gmail_smoke.py`, `tests/test_gmail_sync.py`. Google is faked.
 
 For the reader: `tests/test_gmail_chrome_list.py` (local Chromium; every request is answered by a local copy of the list, `tests/fixtures/harness/mailbox_list.html`) and `tests/test_mailbox_tracking.py` (the list reader is replaced by rows).
 

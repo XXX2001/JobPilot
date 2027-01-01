@@ -50,7 +50,8 @@ def _map_dict(tag="article", **overrides):
 
 
 def test_read_cards_skips_hidden_and_duplicate_ids():
-    jobs = sm.read_cards(_page(hidden=True, duplicate=True), sm.SiteMap(**_map_dict()), "example")
+    sm.save("example.com", sm.SiteMap(**_map_dict()))
+    jobs, _ = sm.read_saved(_page(hidden=True, duplicate=True), "example.com", "example")
     assert [job.external_id for job in jobs] == ["example-1001", "example-1003", "example-1004"]
     first = jobs[0]
     assert first.title == "Engineer 1"

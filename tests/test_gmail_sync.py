@@ -1,10 +1,4 @@
-"""Gmail sync worker tests — refactored to drop the ``sync-uN`` prefix workaround.
-
-Pre-T8 every credential email was prefixed (``sync-u1``, ``sync-u2``, …) so
-the unique constraint on ``gmail_credentials.email_address`` wouldn't
-collide across the shared session-DB. T8's per-test wipe means every test
-starts at a clean DB; the plain ``user@example.com`` address is enough.
-"""
+"""The sync of the connected Gmail account."""
 
 from __future__ import annotations
 
@@ -12,13 +6,16 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-
+from pydantic import TypeAdapter
 from sqlalchemy import select
 
+from backend.api.ws import manager
+from backend.api.ws_models import WSMessage
 from backend.database import AsyncSessionLocal
 from backend.gmail.credentials import save_credential
-from backend.gmail.sync import GmailSyncWorker
+from backend.gmail.sync import store_mail, sync_account
 from backend.models.gmail import GmailCredential, GmailMessage
+from backend.utils.time import naive_utc_now
 
 EMAIL = "user@example.com"
 
@@ -45,14 +42,6 @@ def _msg_payload(mid: str, thread: str, sender: str, subject: str, snippet: str 
 
 
 class _FakeClient:
-    """Async-context-manager-shaped stub for backend.gmail.client.GmailRestClient.
-
-    NOTE: when this fake gets used in two places (here + test_gmail_ws.py +
-    test_gmail_smoke.py) it should move to ``tests/fakes/gmail.py``. We
-    keep it inline here as the exemplar refactor; the broader DRY pass is
-    out of scope for T8.
-    """
-
     def __init__(self, *, list_pages, history_pages, get_messages):
         self._list_pages = list_pages
         self._history_pages = history_pages
@@ -98,161 +87,70 @@ def _no_retry_delay(monkeypatch):
     monkeypatch.setattr("backend.gmail.sync._RETRY_DELAYS_S", (0, 0))
 
 
-async def test_first_run_backfills_from_messages_list():
+async def test_first_run_stores_the_last_weeks_and_tells_the_open_pages():
     await _seed_credential()
-
-    fake_msgs = {
-        "m-1": _msg_payload(
-            "m-1", "t-1", "no-reply@greenhouse.io", "We received your application"
-        ),
-        "m-2": _msg_payload("m-2", "t-2", "friend@gmail.com", "lunch?"),
-    }
     fake = _FakeClient(
-        list_pages=[
-            {
-                "messages": [{"id": "m-1"}, {"id": "m-2"}],
-                "nextPageToken": None,
-            }
-        ],
+        list_pages=[{"messages": [{"id": "m-1"}, {"id": "m-2"}]}],
         history_pages=[],
-        get_messages=fake_msgs,
-    )
-
-    with patch("backend.gmail.sync.GmailRestClient", return_value=fake):
-        worker = GmailSyncWorker(
-            token_manager=AsyncMock(access_token=AsyncMock(return_value="tok"))
-        )
-        synced = await worker.sync_now(EMAIL)
-    assert synced == 2
-    assert fake.calls[:2] == ["profile", "list"]
-
-    async with AsyncSessionLocal() as session:
-        rows = (
-            await session.execute(
-                select(GmailMessage).where(GmailMessage.account_email == EMAIL)
-            )
-        ).scalars().all()
-        assert {r.gmail_message_id for r in rows} == {"m-1", "m-2"}
-        m1 = next(r for r in rows if r.gmail_message_id == "m-1")
-        assert m1.category == "ats_ack"
-        assert m1.classified_by == "heuristic"
-        assert m1.from_domain == "greenhouse.io"
-        cred = (
-            await session.execute(
-                select(GmailCredential).where(GmailCredential.email_address == EMAIL)
-            )
-        ).scalar_one()
-        assert cred.history_id == "12345"
-        assert cred.last_synced_at is not None
-
-
-async def test_second_run_uses_history_list_delta():
-    await _seed_credential()
-    # Pre-seed history_id so we go down the delta path.
-    async with AsyncSessionLocal() as session:
-        cred = (
-            await session.execute(
-                select(GmailCredential).where(GmailCredential.email_address == EMAIL)
-            )
-        ).scalar_one()
-        cred.history_id = "100"
-        await session.commit()
-
-    fake = _FakeClient(
-        list_pages=[],
-        history_pages=[
-            {
-                "history": [
-                    {"messagesAdded": [{"message": {"id": "m-3", "threadId": "t-3"}}]}
-                ],
-                "historyId": "150",
-            }
-        ],
         get_messages={
-            "m-3": _msg_payload(
-                "m-3", "t-3", "recruiter@acme.com", "Interview invitation — next steps"
-            )
+            "m-1": _msg_payload("m-1", "t-1", "no-reply@greenhouse.io",
+                                "We received your application"),
+            "m-2": _msg_payload("m-2", "t-2", "friend@gmail.com", "lunch?"),
         },
     )
-    with patch("backend.gmail.sync.GmailRestClient", return_value=fake):
-        worker = GmailSyncWorker(
-            token_manager=AsyncMock(access_token=AsyncMock(return_value="tok"))
-        )
-        synced = await worker.sync_now(EMAIL)
-    assert synced == 1
-    assert fake.history_calls == ["100"]
-
+    page = AsyncMock()
+    with patch.object(manager, "clients", {page}):
+        assert await _run_fake(fake) == 2
+    assert fake.calls[:2] == ["profile", "list"]
     async with AsyncSessionLocal() as session:
-        m3 = (
-            await session.execute(
-                select(GmailMessage).where(GmailMessage.gmail_message_id == "m-3")
-            )
-        ).scalar_one()
-        assert m3.category == "interview_invite"
+        first, _ = await session.scalars(select(GmailMessage).order_by(GmailMessage.id))
+    assert (first.gmail_message_id, first.category, first.classified_by, first.from_domain) == (
+        "m-1", "ats_ack", "heuristic", "greenhouse.io")
+    cred = await _credential()
+    assert cred.history_id == "12345" and cred.last_synced_at is not None
+    told = [TypeAdapter(WSMessage).validate_json(c.args[0]) for c in page.send_text.await_args_list]
+    assert [message.type for message in told] == [
+        "gmail_message_received", "gmail_message_received", "gmail_sync_status"]
+    assert told[-1].messages_synced == 2 and told[-1].last_history_id == "12345"
 
 
-async def test_dedup_via_unique_constraint_doesnt_crash():
-    """Re-syncing a message we've already stored is a no-op, not a crash."""
+async def test_second_run_asks_for_the_changes_and_stores_a_message_once():
+    """Gmail serves a stored message again when its labels change."""
     await _seed_credential()
-    fake_msgs = {
-        "m-4": _msg_payload(
-            "m-4", "t-4", "no-reply@greenhouse.io", "We received your app"
-        )
-    }
-    fake_a = _FakeClient(
-        list_pages=[
-            {
-                "messages": [{"id": "m-4"}],
-                "nextPageToken": None,
-            }
-        ],
-        history_pages=[],
-        get_messages=fake_msgs,
-    )
-    with patch("backend.gmail.sync.GmailRestClient", return_value=fake_a):
-        worker = GmailSyncWorker(
-            token_manager=AsyncMock(access_token=AsyncMock(return_value="tok"))
-        )
-        await worker.sync_now(EMAIL)
+    await _set_cursor()
+    message = _msg_payload("m-3", "t-3", "recruiter@acme.com", "Interview invitation — next steps")
 
-    # Pretend Gmail re-served the same message via history.list (it does this
-    # when labels change). The second sync MUST swallow the IntegrityError.
-    fake_b = _FakeClient(
-        list_pages=[],
-        history_pages=[
-            {
-                "history": [
-                    {"messagesAdded": [{"message": {"id": "m-4", "threadId": "t-4"}}]}
-                ],
-                "historyId": "20",
-            }
-        ],
-        get_messages=fake_msgs,
-    )
-    with patch("backend.gmail.sync.GmailRestClient", return_value=fake_b):
-        worker = GmailSyncWorker(
-            token_manager=AsyncMock(access_token=AsyncMock(return_value="tok"))
+    def fake():
+        return _FakeClient(
+            list_pages=[],
+            history_pages=[{"history": [{"messagesAdded": [{"message": {"id": "m-3"}}]}],
+                            "historyId": "150"}],
+            get_messages={"m-3": message},
         )
-        synced = await worker.sync_now(EMAIL)
-    assert synced == 0  # zero NEW rows
+
+    first = fake()
+    assert (await _run_fake(first), first.history_calls) == (1, ["100"])
+    assert await _run_fake(fake()) == 0
+    async with AsyncSessionLocal() as session:
+        assert [m.category for m in await session.scalars(select(GmailMessage))] == [
+            "interview_invite"]
+
+
+async def test_a_mail_that_is_stored_already_is_no_error():
+    """The mail list of the JobPilot Chrome may have stored it a moment before."""
+    values = dict(gmail_message_id="m", gmail_thread_id="t", account_email=EMAIL,
+                  from_address="a@b.c", from_domain="b.c", received_at=naive_utc_now())
+    async with AsyncSessionLocal() as db:
+        assert await store_mail(db, **values) is not None
+        assert await store_mail(db, **values) is None
 
 
 async def test_sync_skipped_when_credential_disabled():
     await _seed_credential()
     async with AsyncSessionLocal() as session:
-        cred = (
-            await session.execute(
-                select(GmailCredential).where(GmailCredential.email_address == EMAIL)
-            )
-        ).scalar_one()
-        cred.enabled = False
+        (await session.scalar(select(GmailCredential))).enabled = False
         await session.commit()
-
-    fake = _FakeClient(list_pages=[], history_pages=[], get_messages={})
-    with patch("backend.gmail.sync.GmailRestClient", return_value=fake):
-        worker = GmailSyncWorker(token_manager=AsyncMock())
-        synced = await worker.sync_now(EMAIL)
-    assert synced == 0
+    assert await _run_fake(_FakeClient(list_pages=[], history_pages=[], get_messages={})) == 0
 
 
 def _http_error(status):
@@ -277,8 +175,8 @@ async def _credential():
 
 async def _run_fake(fake):
     with patch("backend.gmail.sync.GmailRestClient", return_value=fake):
-        worker = GmailSyncWorker(AsyncMock(access_token=AsyncMock(return_value="tok")))
-        return await worker.sync_now(EMAIL)
+        tokens = AsyncMock(access_token=AsyncMock(return_value="tok"))
+        return await sync_account(tokens, EMAIL)
 
 
 async def test_profile_client_endpoint():
@@ -376,12 +274,12 @@ async def test_download_errors_persist_others_and_only_permanent_ones_allow_curs
         get_messages={mid: _msg_payload(mid, "t", "sender@example.test", "Hello") for mid in ids},
     )
     fake._get["missing"] = httpx.ReadTimeout("timeout") if error == "timeout" else _http_error(error)
-    with patch("backend.gmail.sync.broadcast_gmail_sync_status", new_callable=AsyncMock) as status:
+    with patch.object(manager, "broadcast", AsyncMock()) as told:
         assert await _run_fake(fake) == 2
     cred = await _credential()
     expected = ("150" if delta else "12345") if error in {400, 404, 410} else old.history_id
     assert cred.history_id == expected
-    assert status.await_args.kwargs["last_history_id"] == expected
+    assert told.await_args.args[0].last_history_id == expected
     if error not in {400, 404, 410}:
         assert cred.last_synced_at == old.last_synced_at
     else:
@@ -557,7 +455,7 @@ async def test_alert_is_sent_after_commit_before_later_failure(alerts, monkeypat
 
     alerts.side_effect = notified
     broadcast = AsyncMock(side_effect=RuntimeError("invented broadcast failure"))
-    monkeypatch.setattr("backend.gmail.sync.broadcast_gmail_message_received", broadcast)
+    monkeypatch.setattr(manager, "broadcast", broadcast)
     with pytest.raises(RuntimeError, match="invented broadcast failure"):
         await _run_fake(_answers_client({"one": _answer("one"), "two": _answer("two")}))
     alerts.assert_awaited_once()
@@ -594,14 +492,14 @@ async def test_answer_in_the_thread_of_an_application_alerts(alerts):
     alerts.assert_awaited_once()
 
 
-async def test_two_workers_never_sync_one_account_at_once():
+async def test_one_account_is_never_synced_twice_at_once():
     """The poll and the "sync now" route each build a worker of their own."""
     import asyncio
 
     running: list[int] = []
     peak = 0
 
-    async def fake(self, email):
+    async def fake(tokens, email):
         nonlocal peak
         running.append(1)
         peak = max(peak, len(running))
@@ -609,8 +507,6 @@ async def test_two_workers_never_sync_one_account_at_once():
         running.pop()
         return 0
 
-    with patch.object(GmailSyncWorker, "_sync_locked", fake):
-        await asyncio.gather(*(
-            GmailSyncWorker(token_manager=AsyncMock()).sync_now("me@example.com") for _ in range(2)
-        ))
+    with patch("backend.gmail.sync._sync", fake):
+        await asyncio.gather(*(sync_account(AsyncMock(), EMAIL) for _ in range(2)))
     assert peak == 1

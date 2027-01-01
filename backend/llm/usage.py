@@ -7,27 +7,107 @@ provider writes the line with :func:`record` once the call has ended, also when 
 
 from __future__ import annotations
 
-import json
-import math
 import logging
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Self
+
+from pydantic import AwareDatetime, BaseModel, ValidationError
+
+from backend.config import DATA_DIR
 
 logger = logging.getLogger(__name__)
 
 _PURPOSE: ContextVar[str] = ContextVar("llm_call_purpose", default="other")
 _lock = threading.Lock()
-_COUNTS = ("input_tokens", "cache_write_tokens", "cache_read_tokens", "output_tokens")
+
+
+class Counts(BaseModel):
+    """What a provider says a call used. None: it does not say."""
+
+    input_tokens: int | None = None
+    cache_write_tokens: int | None = None
+    cache_read_tokens: int | None = None
+    output_tokens: int | None = None
+    #: Part of the output tokens: what the model reasoned before it answered.
+    thinking_tokens: int | None = None
+    #: What the call would cost at list price; a subscription is not billed per call.
+    cost_usd: float | None = None
+    api_ms: int | None = None
+    turns: int | None = None
+    served_model: str | None = None
+
+    @property
+    def read_and_written(self) -> tuple[int | None, int | None] | None:
+        """Everything the model read for the call, cached or not, and what it wrote."""
+        read = [
+            count
+            for count in (self.input_tokens, self.cache_write_tokens, self.cache_read_tokens)
+            if count is not None
+        ]
+        if not read and self.output_tokens is None:
+            return None
+        return (sum(read) if read else None), self.output_tokens
+
+
+class Call(Counts):
+    t: AwareDatetime
+    purpose: str = "other"
+    provider: str = ""
+    model: str = ""
+    ok: bool = False
+    seconds: float = 0
+    error: str | None = None
+    image: bool | None = None
+
+    @property
+    def day(self) -> str:
+        return self.t.date().isoformat()
+
+
+class Total(BaseModel):
+    calls: int
+    failed: int
+    seconds: float
+    cost_usd: float
+    input_tokens: int
+    cache_write_tokens: int
+    cache_read_tokens: int
+    output_tokens: int
+
+    @classmethod
+    def of(cls, calls: list[Call], **more: str) -> Self:
+        return cls(
+            calls=len(calls),
+            failed=sum(not call.ok for call in calls),
+            seconds=round(sum(call.seconds for call in calls), 1),
+            cost_usd=round(sum(call.cost_usd or 0 for call in calls), 4),
+            input_tokens=sum(call.input_tokens or 0 for call in calls),
+            cache_write_tokens=sum(call.cache_write_tokens or 0 for call in calls),
+            cache_read_tokens=sum(call.cache_read_tokens or 0 for call in calls),
+            output_tokens=sum(call.output_tokens or 0 for call in calls),
+            **more,
+        )
+
+
+class NamedTotal(Total):
+    name: str
+
+
+class Summary(BaseModel):
+    today: Total
+    by_purpose: list[NamedTotal]
+    by_model: list[NamedTotal]
+    by_day: list[NamedTotal]
+    recent: list[Call]
 
 
 def _folder() -> Path:
-    from backend.config import DATA_DIR
-
-    return Path(DATA_DIR) / "usage"
+    return DATA_DIR / "usage"
 
 
 @contextmanager
@@ -40,136 +120,61 @@ def purpose(name: str) -> Iterator[None]:
         _PURPOSE.reset(token)
 
 
-def current_purpose() -> str:
-    return _PURPOSE.get()
-
-
-def claude_numbers(result: dict | None) -> dict:
-    """The counts in the result object that the Claude CLI prints at the end of a call."""
-    if not isinstance(result, dict):
-        return {}
-    raw_used, raw_models = result.get("usage"), result.get("modelUsage")
-    used: dict = raw_used if isinstance(raw_used, dict) else {}
-    models: dict = raw_models if isinstance(raw_models, dict) else {}
-    details = used.get("output_tokens_details")
-    numbers = {
-        "input_tokens": used.get("input_tokens"),
-        "cache_write_tokens": used.get("cache_creation_input_tokens"),
-        "cache_read_tokens": used.get("cache_read_input_tokens"),
-        "output_tokens": used.get("output_tokens"),
-        # Part of the output tokens: what the model reasoned before it answered.
-        "thinking_tokens": details.get("thinking_tokens") if isinstance(details, dict) else None,
-        # What the call would cost at list price; a subscription is not billed per call.
-        "cost_usd": result.get("total_cost_usd"),
-        "api_ms": result.get("duration_api_ms"),
-        "turns": result.get("num_turns"),
-        "served_model": next(iter(models), None),
-    }
-    return {key: value for key, value in numbers.items() if value is not None}
-
-
-def prompt_tokens(numbers: dict) -> int | None:
-    """Everything the model read for the call: new input and both kinds of cached input."""
-    parts = [numbers.get(key) for key in _COUNTS[:3]]
-    return sum(part for part in parts if part) if any(part is not None for part in parts) else None
-
-
 def record(
-    *,
-    provider: str,
-    model: str,
-    seconds: float,
-    ok: bool,
-    error: str = "",
-    image: bool = False,
-    **numbers,
+    *, provider: str, model: str, seconds: float, counts: Counts | None = None,
+    error: str = "", image: bool = False,
 ) -> None:
     """Append one call. A record that cannot be written never fails the call."""
-    line = {
-        "t": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "purpose": current_purpose(),
-        "provider": provider,
-        "model": str(model).rsplit("/", 1)[-1],
-        "ok": bool(ok),
-        "seconds": round(float(seconds), 2),
-    }
-    if error:
-        line["error"] = str(error)[:60]
-    if image:
-        line["image"] = True
-    # A count is a number or it is left out: a server, or a test double, may give anything.
-    line.update({key: value for key, value in numbers.items()
-                 if isinstance(value, (int, float, str)) and not isinstance(value, bool)
-                 and (isinstance(value, str) or math.isfinite(value))})
+    call = Call(
+        t=datetime.now(UTC).replace(microsecond=0), purpose=_PURPOSE.get(), provider=provider,
+        model=model.rsplit("/", 1)[-1], ok=not error, seconds=round(seconds, 2),
+        error=error[:60] or None, image=image or None,
+        **(counts or Counts()).model_dump(),
+    )
     try:
-        folder = _folder()
         with _lock:
-            folder.mkdir(parents=True, exist_ok=True)
-            path = folder / f"calls-{line['t'][:7]}.jsonl"
-            with path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
-    except Exception as exc:  # noqa: BLE001 - the record is a by-product of the call
-        logger.warning("Could not record a model call: %s", type(exc).__name__)
+            _folder().mkdir(parents=True, exist_ok=True)
+            with (_folder() / f"calls-{call.t:%Y-%m}.jsonl").open("a", encoding="utf-8") as file:
+                file.write(call.model_dump_json(exclude_none=True) + "\n")
+    except OSError:
+        logger.warning("Could not record a model call", exc_info=True)
 
 
-def read(since: datetime) -> list[dict]:
+def read(since: datetime) -> list[Call]:
     """The recorded calls from *since* (UTC) on, oldest first."""
-    since = since.astimezone(timezone.utc)
-    found: list[dict] = []
-    folder = _folder()
-    if not folder.is_dir():
-        return found
-    first = since.strftime("calls-%Y-%m.jsonl")
-    for path in sorted(folder.glob("calls-*.jsonl")):
-        if path.name < first:
+    found: list[Call] = []
+    for path in sorted(_folder().glob("calls-*.jsonl")):
+        if path.name < f"calls-{since:%Y-%m}.jsonl":
             continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        for raw in text.splitlines():
+        for line in path.read_text(encoding="utf-8").splitlines():
             try:
-                line = json.loads(raw)
-                when = datetime.fromisoformat(line["t"])
-            except (ValueError, KeyError, TypeError):
+                call = Call.model_validate_json(line)
+            except ValidationError:  # a line that was cut off
                 continue
-            if when >= since:
-                found.append(line)
+            if call.t >= since:
+                found.append(call)
     return found
 
 
-def _total(lines: list[dict]) -> dict:
-    total = {
-        "calls": len(lines),
-        "failed": sum(1 for line in lines if not line.get("ok")),
-        "seconds": round(sum(line.get("seconds") or 0 for line in lines), 1),
-        "cost_usd": round(sum(line.get("cost_usd") or 0 for line in lines), 4),
-    }
-    for key in _COUNTS:
-        total[key] = sum(line.get(key) or 0 for line in lines)
-    return total
+def _by(calls: list[Call], name_of: Callable[[Call], str]) -> list[NamedTotal]:
+    groups: dict[str, list[Call]] = {}
+    for call in calls:
+        groups.setdefault(name_of(call), []).append(call)
+    return [NamedTotal.of(groups[name], name=name) for name in sorted(groups)]
 
 
-def summary(days: int = 7, *, now: datetime | None = None, recent: int = 30) -> dict:
+def summary(days: int = 7, *, now: datetime | None = None, recent: int = 30) -> Summary:
     """Totals for today, per purpose today, per model today and per day, with the last calls.
 
     A day is a UTC day, as in the request budget of the board search.
     """
-    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    lines = read(start - timedelta(days=max(1, days) - 1))
-    today = [line for line in lines if line["t"][:10] == start.date().isoformat()]
-
-    def grouped(rows: list[dict], key) -> list[dict]:
-        groups: dict[str, list[dict]] = {}
-        for row in rows:
-            groups.setdefault(key(row), []).append(row)
-        return [{"name": name, **_total(group)} for name, group in sorted(groups.items())]
-
-    return {
-        "today": _total(today),
-        "by_purpose": grouped(today, lambda row: row.get("purpose") or "other"),
-        "by_model": grouped(today, lambda row: row.get("served_model") or row.get("model") or ""),
-        "by_day": grouped(lines, lambda row: row["t"][:10]),
-        "recent": lines[-recent:] if recent > 0 else [],
-    }
+    start = (now or datetime.now(UTC)).replace(hour=0, minute=0, second=0, microsecond=0)
+    calls = read(start - timedelta(days=days - 1))
+    today = [call for call in calls if call.day == start.date().isoformat()]
+    return Summary(
+        today=Total.of(today),
+        by_purpose=_by(today, lambda call: call.purpose),
+        by_model=_by(today, lambda call: call.served_model or call.model),
+        by_day=_by(calls, lambda call: call.day),
+        recent=calls[-recent:] if recent else [],
+    )

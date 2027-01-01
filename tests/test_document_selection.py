@@ -242,7 +242,7 @@ def test_diff_reports_the_reviewed_document_id_with_several_versions(client):
 
 
 def test_explicit_base_cv_without_a_base_source_is_rejected(client, monkeypatch):
-    import backend.api.applications as apps
+    import backend.api.apply as apps
 
     mid = asyncio.run(_seed(base_cv_path="does/not/exist.tex"))
     monkeypatch.setattr(apps, "DATA_DIR", DATA_DIR / f"empty-{uuid.uuid4().hex[:6]}")

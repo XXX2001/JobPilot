@@ -19,10 +19,10 @@ Every field of the settings class (`backend/config.py#Settings`). Each one is re
 | `BROWSER_LLM_API_KEY` | `SecretStr` | secret, not shown |  |
 | `BROWSER_LLM_BASE_URL` | `str` | `''` |  |
 | `BROWSER_LLM_MODEL` | `str` | `''` |  |
-| `BROWSER_LLM_PROVIDER` | `str` | `'openai'` | Browser agent: an OpenAI-compatible endpoint, or "anthropic" with BROWSER_LLM_BASE_URL. openai \| anthropic |
+| `BROWSER_LLM_PROVIDER` | `str` | `'openai'` | Browser agent: an OpenAI-compatible endpoint, or "anthropic" with BROWSER_LLM_BASE_URL. Any word starts the app: one that is not known only switches the browser agent off. openai \| anthropic |
 | `CHROME_READ_DAILY` | `int` | `150` (ge=0) | per site and day, searches included |
 | `CHROME_READ_GAP_SECONDS` | `tuple[int, int]` | `(120, 300)` | Posting pages read in the signed-in JobPilot Chrome (backend/scraping/chrome_reader.py) Only for a site the owner allowed JobPilot to use with their sign-in, and only while that Chrome runs, is signed in and is not busy with a form. The wait between two reads is drawn between the two values, in seconds. At the first sign that the site objects (a sign-in or check page, HTTP 429 or 999) nothing is read there for 24 hours. |
-| `CHROME_SEARCH_SITES` | `tuple[str, ...]` | `()` | Boards whose results pages are opened in that Chrome too, instead of signed out, for the places whose code is known (chrome_reader.py#PLACE_CODES). Only "linkedin" works today. |
+| `CHROME_SEARCH_SITES` | `tuple[Literal['linkedin'], ...]` | `()` | Boards whose results pages are opened in that Chrome too, instead of signed out, for the places whose code is known (chrome_reader.py#PLACE_CODES). Only "linkedin" works today. |
 | `CREDENTIAL_KEY` | `SecretStr` | secret, not shown | Fernet key for encrypting stored credentials |
 | `DECISION_MODEL_API_KEY` | `SecretStr` | secret, not shown |  |
 | `DECISION_MODEL_NAME` | `str` | `'jev-latest'` |  |
@@ -46,7 +46,7 @@ Every field of the settings class (`backend/config.py#Settings`). Each one is re
 | `LLM_CLI_MODEL` | `str` | `''` | Claude: sonnet; Codex: its configured default |
 | `LLM_DISABLE_THINKING` | `bool` | `False` | Reasoning models (Qwen3, DeepSeek-R1, …) emit a long chain-of-thought before the answer, which can make a single CV-tailoring call take 100s+. When true, the adapter asks the server to skip "thinking" via chat_template_kwargs.enable_thinking=false (supported by llama.cpp/vLLM/ Ollama for these models) — typically a ~10x latency win. No effect on models/servers that don't recognise the flag. |
 | `LLM_MODEL` | `str` | `''` | provider default if empty |
-| `LLM_PROVIDER` | `str` | `'auto'` | Multi-provider LLM selection (applied on restart) Generation. "openai" means ANY OpenAI-compatible endpoint — hosted OpenAI, a local server (Ollama, LM Studio, vLLM, llama.cpp), or any other vendor exposing an OpenAI-compatible endpoint, selected with LLM_BASE_URL. auto \| claude \| codex \| openai \| anthropic |
+| `LLM_PROVIDER` | `Literal['auto'] \| Writer` | `'auto'` | Multi-provider LLM selection (applied on restart) Generation. "openai" means ANY OpenAI-compatible endpoint — hosted OpenAI, a local server (Ollama, LM Studio, vLLM, llama.cpp), or any other vendor exposing an OpenAI-compatible endpoint, selected with LLM_BASE_URL. |
 | `LLM_TIMEOUT_SECONDS` | `float` | `180.0` | Per-request LLM timeout. Default sized for local/self-hosted *reasoning* models (Qwen, DeepSeek-R1, etc.), where a single CV-tailoring call can spend 100s+ generating a chain-of-thought before the answer. Hosted models answer in a few seconds, so this only delays surfacing a genuine hang; lower it (e.g. 45) if you exclusively use a fast hosted endpoint. |
 | `MAILBOX_LOOKBACK_DAYS` | `int` | `60` (ge=1, le=365) |  |
 | `MAILBOX_POLL_INTERVAL_MINUTES` | `int` | `30` (ge=5) | Replies read in the JobPilot Chrome's mailbox, without the Gmail connection. Off until the owner switches it on in Settings. |
@@ -61,10 +61,9 @@ Every field of the settings class (`backend/config.py#Settings`). Each one is re
 | `SCRAPLING_ENABLED` | `bool` | `True` | The paced, signed-out search of the job boards (backend/scraping/plan.py). Off: the boards are not searched at all; a browser agent keeps no request budget. |
 | `SEARCH_REPEAT_HOURS` | `float` | `0` | From the automation level Find on, a board starts again this many hours after its last search; 0 means 24, or never while no level was saved. |
 | `SEARCH_TICK_SECONDS` | `int` | `30` |  |
-| `SERPAPI_KEY` | `SecretStr` | secret, not shown | Optional |
 | `SHORTLIST_TICK_SECONDS` | `int` | `120` |  |
-| `SIGNED_IN_SITES` | `tuple[str, ...]` | `()` | Sites JobPilot may open in the owner's session ("linkedin,indeed,wttj"). LinkedIn and Indeed prohibit automation and may restrict the account, so none by default. A choice made with "./jobpilot start --sites" or in Settings replaces it: browser/choices.py. |
-| `TECTONIC_TIMEOUT_SECONDS` | `float` | `60.0` | Timeouts (seconds) — fail loudly instead of hanging forever. (Field name already maps to the env var; no need for a deprecated env=.) |
+| `SIGNED_IN_SITES` | `tuple[Literal['linkedin', 'indeed', 'wttj'], ...]` | `()` | Sites JobPilot may open in the owner's session ("linkedin,indeed,wttj"). LinkedIn and Indeed prohibit automation and may restrict the account, so none by default. A choice made with "./jobpilot start --sites" or in Settings replaces it: browser/choices.py. |
+| `TECTONIC_TIMEOUT_SECONDS` | `float` | `60.0` | Timeouts (seconds) — fail loudly instead of hanging forever. |
 | `WAITING_TABS_MAX` | `int` | `3` |  |
 | `captcha_band_high` | `float` | `0.65` |  |
 | `captcha_band_low` | `float` | `0.35` | The uncertainty band: a tile whose probability lands in [low, high] is re-asked on its own as a clean cropped tile, and that answer decides. |
@@ -88,7 +87,7 @@ Every field of the settings class (`backend/config.py#Settings`). Each one is re
 | `jobpilot_auto_submit_enabled` | `bool` | `False` | W02 containment (F02/F03/F05): automatic FINAL submission is opt-in. Until destination verification and correction gating exist, `auto` apply is refused; assisted (prefill + you submit) and manual remain. |
 | `jobpilot_autopilot` | `bool` | `False` | Autopilot for this run only, as if the owner had confirmed it in Settings (backend/applier/autopilot.py). A stored pause still wins. |
 | `jobpilot_data_dir` | `str` | `'./data'` |  |
-| `jobpilot_host` | `str` | `'127.0.0.1'` | App settings with sensible defaults. With ``case_sensitive=False`` (see model_config) pydantic-settings resolves each field from the uppercased env var automatically — e.g. ``jobpilot_host`` reads ``JOBPILOT_HOST`` — so the deprecated ``env=`` kwarg is unnecessary. |
+| `jobpilot_host` | `str` | `'127.0.0.1'` |  |
 | `jobpilot_log_level` | `str` | `'info'` |  |
 | `jobpilot_port` | `int` | `8000` |  |
 | `jobpilot_scraper_headless` | `bool` | `True` |  |

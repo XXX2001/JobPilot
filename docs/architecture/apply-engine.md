@@ -36,9 +36,9 @@ The engine takes one job match and one mode (`backend/applier/engine.py#ApplyMod
 
 This is the path with a form model set up.
 
-1. The job page sends `POST /api/applications/{match_id}/apply` with `method` (`frontend/src/routes/jobs/[id]/+page.svelte#applyWith`). The route is `backend/api/applications.py#apply_to_job`.
+1. The job page sends `POST /api/applications/{match_id}/apply` with `method` (`frontend/src/routes/jobs/[id]/+page.svelte#applyWith`). The route is `backend/api/apply.py#apply_to_job`.
 2. The route refuses with 409 when the job, or the same link, has an application that was or may still be sent (`backend/applier/prepare.py#blocking_application`). For `auto` it also refuses when nothing permits JobPilot to send (`backend/applier/autopilot.py#may_press_send`).
-3. It takes the link from the request or the job. It builds the applicant, the CV and the letter (`backend/api/applications.py#application_inputs`). Selected documents are validated and pinned. Without a selection it takes the newest valid tailored CV and letter, else the base CV (`backend/api/applications.py#_select_documents`).
+3. It takes the link from the request or the job. It builds the applicant, the CV and the letter (`backend/api/apply.py#application_inputs`). Selected documents are validated and pinned. Without a selection it takes the newest valid tailored CV and letter, else the base CV (`backend/api/apply.py#_Documents`).
 4. `backend/applier/engine.py#ApplicationEngine.apply` refuses a second attempt on the same job, also through another match of it. It refuses when another form is being filled.
 5. Under the form lock it asks the queue whether a form may start (`backend/applier/prepare.py#check_start`): no earlier application, no blocked site, a free place among the waiting tabs.
 6. It waits for the pace (`backend/applier/engine.py#ApplicationEngine._pace`). A wait longer than the longest gap between two sites is refused with the time at which it works. Then it checks again.
@@ -109,7 +109,7 @@ For the first three rows the mapping is `backend/applier/__init__.py#normalize_r
 
 ### The review before a send
 
-In `auto`, the strategy publishes a snapshot of the filled fields and a screenshot. The engine gives it a `review_id` and a `revision` (`backend/applier/engine.py#ApplicationEngine.record_pending_review`) and keeps it for `GET /api/applications/{id}/review-state`. The owner answers with `POST /api/applications/{id}/review-decision` (`backend/api/applications.py#decide_review`, `backend/applier/engine.py#ApplicationEngine.decide`). The `{id}` in these two routes is the match id. Corrections travel inside the approval. A correction leads to a new review. The wait ends after 30 minutes (`backend/applier/form_filler.py#_wait_decision`). The form driver and the Tier 2 agent then end as `cancelled`. Tier 1 raises instead, so the attempt goes on to Tier 2, which fills the form again (`backend/applier/auto_apply.py#AutoApplyStrategy.apply`). A running form is cancelled with the WebSocket message `cancel_apply` (`backend/applier/engine.py#ApplicationEngine.signal_cancel`).
+In `auto`, the strategy publishes a snapshot of the filled fields and a screenshot. The engine gives it a `review_id` and a `revision` (`backend/applier/engine.py#ApplicationEngine.record_pending_review`) and keeps it for `GET /api/applications/{id}/review-state`. The owner answers with `POST /api/applications/{id}/review-decision` (`backend/api/apply.py#decide_review`, `backend/applier/engine.py#ApplicationEngine.decide`). The `{id}` in these two routes is the match id. Corrections travel inside the approval. A correction leads to a new review. The wait ends after 30 minutes (`backend/applier/form_filler.py#_wait_decision`). The form driver and the Tier 2 agent then end as `cancelled`. Tier 1 raises instead, so the attempt goes on to Tier 2, which fills the form again (`backend/applier/auto_apply.py#AutoApplyStrategy.apply`). A running form is cancelled with the WebSocket message `cancel_apply` (`backend/applier/engine.py#ApplicationEngine.signal_cancel`).
 
 ### The older fillers
 
@@ -134,7 +134,7 @@ Tier 1 falls back to Tier 2 only for an error raised before the click, and not f
 
 ### Follow-up reminders
 
-`backend/applier/follow_up.py#scan_overdue` adds one `follow_up_due` event to each `applied` application with no news for 7 days. It runs at startup (`backend/main.py#lifespan`) and at the start of a batch run (`backend/scheduler/batch_runner.py#BatchRunner._run_batch_inner`).
+`backend/applier/follow_up.py#scan_overdue` adds one `follow_up_due` event to each `applied` application with no news for 7 days. It runs at startup (`backend/main.py#lifespan`) and at the start of a batch run (`backend/scheduler/batch_runner.py#BatchRunner.run_batch`).
 
 ## Interfaces
 
@@ -151,7 +151,7 @@ Called: the form driver, the document pipeline, the model factory in `backend/ll
 
 - One attempt per job and one form at a time (`backend/applier/engine.py#ApplicationEngine.apply`). Tests: `tests/test_apply_safety.py#test_same_job_through_two_match_ids_is_applied_once` (one attempt per job), `tests/test_apply_safety.py#test_a_second_form_is_refused_while_one_is_being_filled` (one form at a time).
 - No new attempt while an application of the job or posting is unresolved or possibly sent (`backend/applier/__init__.py#BLOCKS_NEW_ATTEMPT`). Test: `tests/test_prepare.py#test_unresolved_or_sent_application_blocks_every_way_in`.
-- The `auto` route needs a permission to send (`backend/api/applications.py#apply_to_job`). Test: `tests/test_apply_http.py#test_auto_apply_rejected_while_auto_submit_disabled`.
+- The `auto` route needs a permission to send (`backend/api/apply.py#apply_to_job`). Test: `tests/test_apply_http.py#test_auto_apply_rejected_while_auto_submit_disabled`.
 - Only destination evidence or the owner makes an application `applied` (`backend/applier/recorder.py#mark_submitted`). Test: `tests/test_submission_outcomes.py#test_prepared_application_is_not_applied`.
 - After a click was dispatched, the outcome is final. No tier or round clicks again (`backend/applier/auto_apply.py#_tier1_result`). Test: `tests/test_submission_outcomes.py#test_tier1_outcome_after_click_never_falls_back_to_tier2`.
 - A strategy does not raise after a click: an escaping error ends in `FAILED`, which releases the slot (`backend/applier/state.py#Statechart.run`).

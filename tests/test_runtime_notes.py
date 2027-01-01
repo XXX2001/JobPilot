@@ -168,18 +168,3 @@ def test_backup_reads_the_data_folder_from_the_env_file(tmp_path: Path):
         assert result.returncode == 0, result.stderr
     backup = next((tmp_path / "mine" / "backups").iterdir())
     assert stat.S_IMODE(backup.stat().st_mode) & 0o077 == 0
-
-
-def test_one_broken_periodic_job_leaves_the_others_and_is_named(monkeypatch):
-    from backend import main
-    from backend.config import settings
-
-    warnings: list[tuple] = []
-    monkeypatch.setattr(main.logger, "warning", lambda *args, **kwargs: warnings.append(args))
-    monkeypatch.setattr(settings, "MONITOR_ENABLED", True)
-    monkeypatch.setattr(settings, "MONITOR_TICK_SECONDS", "broken")
-    with TestClient(main.app) as client:
-        ids = {job.id for job in client.app.state.scheduler.get_jobs()}  # type: ignore[attr-defined]
-    assert {"gmail_poll", "shortlist_tick", "prepare_tick"} <= ids
-    assert "monitor_tick" not in ids
-    assert any("monitor_tick" in args for args in warnings)

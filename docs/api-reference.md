@@ -148,7 +148,7 @@ Generated CVs, cover letters, and template validation. PDF routes return `FileRe
 
 ## Settings — `/api/settings`
 
-Profile, search config, sources, credentials, custom sites, and the onboarding/setup status probe.
+Profile, search config, sources, custom sites, and the onboarding/setup status probe.
 
 | Method | Path | Response model | Purpose |
 |---|---|---|---|
@@ -157,16 +157,12 @@ Profile, search config, sources, credentials, custom sites, and the onboarding/s
 | GET | `/api/settings/search` | `SearchSettingsOut` | Read search settings |
 | PUT | `/api/settings/search` | `SearchSettingsOut` | Update search settings |
 | GET | `/api/settings/sources` | `SourcesOut` | Read enabled job sources |
-| PUT | `/api/settings/sources` | `SourcesUpdateResponse` | Saves nothing; answers with guidance |
 | GET | `/api/settings/status` | `SetupStatus` | Onboarding/setup completeness (config presence only), plus `auto_submit_enabled` (whether the UI may offer Auto apply) |
 | POST | `/api/settings/test-connection` | _(dict)_ | Live-probe the configured generation endpoint (actually calls it) |
 | GET | `/api/settings/models` | _(dict)_ | List model ids advertised by the configured endpoint's `/models` route (`?role=llm`) |
 | POST | `/api/settings/profile/cv-upload` | `CvUploadResponse` | Upload base CV (multipart `UploadFile`) |
 | GET | `/api/settings/sites` | `list[SiteOut]` | List configured sites |
 | PUT | `/api/settings/sites/{site_name}` | `SiteToggleResponse` | Enable/disable a site |
-| GET | `/api/settings/credentials` | `list[CredentialOut]` | List site credentials (email masked) |
-| PUT | `/api/settings/credentials/{site_name}` | `CredentialSaveResponse` | Answers 410: site passwords are not stored |
-| DELETE | `/api/settings/credentials/{site_name}/session` | `SessionClearResponse` | Clear a saved browser session |
 | GET | `/api/settings/custom-sites` | `list[CustomSiteOut]` | List custom (lab-website) sources |
 | POST | `/api/settings/custom-sites` | `CustomSiteOut` | Add a custom source |
 | DELETE | `/api/settings/custom-sites/{site_id}` | `CustomSiteDeleteResponse` | Delete a custom source |

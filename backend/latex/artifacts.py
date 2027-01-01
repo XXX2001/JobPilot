@@ -18,7 +18,13 @@ import shutil
 import unicodedata
 import uuid
 from pathlib import Path
-from typing import Awaitable, Callable, Optional
+from typing import TYPE_CHECKING, Awaitable, Callable
+
+from pypdf import PdfReader
+
+if TYPE_CHECKING:
+    from backend.latex.pipeline import TailoredCV
+    from backend.models.document import TailoredDocument
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +37,7 @@ class ArtifactError(Exception):
     """A selected document cannot be used; the message is user-facing."""
 
 
-def resolve_data_path(raw: Optional[str], data_dir: Path) -> Optional[Path]:
+def resolve_data_path(raw: str | None, data_dir: Path) -> Path | None:
     """Resolve a stored path (absolute, or relative to *data_dir*) to an existing file."""
     if not raw:
         return None
@@ -40,7 +46,7 @@ def resolve_data_path(raw: Optional[str], data_dir: Path) -> Optional[Path]:
     return candidate if candidate.is_file() else None
 
 
-def resolve_base_source(raw: Optional[str], data_dir: Path, pattern: str) -> Optional[Path]:
+def resolve_base_source(raw: str | None, data_dir: Path, pattern: str) -> Path | None:
     """Return the base LaTeX source: the profile path if it exists, else the
     alphabetically first ``templates/<pattern>`` (deterministic)."""
     found = resolve_data_path(raw, data_dir)
@@ -62,7 +68,7 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def pdf_sha256(path: Optional[Path]) -> Optional[str]:
+def pdf_sha256(path: Path | None) -> str | None:
     """Hash of a real PDF file, or ``None`` if *path* is missing or not a PDF.
 
     "Real" = the magic bytes match and pypdf parses it with at least one page
@@ -75,8 +81,6 @@ def pdf_sha256(path: Optional[Path]) -> Optional[str]:
         if f.read(len(PDF_MAGIC)) != PDF_MAGIC:
             return None
     try:
-        from pypdf import PdfReader
-
         if len(PdfReader(path).pages) < 1:
             return None
     except Exception:  # noqa: BLE001 — any parse failure means "not a usable PDF"
@@ -84,7 +88,9 @@ def pdf_sha256(path: Optional[Path]) -> Optional[str]:
     return sha256_file(path)
 
 
-def validate_document(doc, *, match_id: int, doc_type: str, data_dir: Path) -> Path:
+def validate_document(
+    doc: TailoredDocument | None, *, match_id: int, doc_type: str, data_dir: Path
+) -> Path:
     """Return the PDF path of a selected ``TailoredDocument`` or raise ArtifactError."""
     label = "CV" if doc_type == "cv" else "cover letter"
     if doc is None:
@@ -142,16 +148,9 @@ async def ensure_base_cv_pdf(source: Path, data_dir: Path, compile_base_cv: Comp
     return published
 
 
-def diff_to_json(tailored) -> list | None:
-    """Serialize a generation result's diff entries for ``TailoredDocument.diff_json``."""
-    diff = getattr(tailored, "diff", None)
-    if not diff:
-        return None
-    try:
-        return [d.__dict__ if hasattr(d, "__dict__") else str(d) for d in diff]
-    except Exception:
-        logger.warning("Could not serialize document diff", exc_info=True)
-        return None
+def diff_to_json(tailored: TailoredCV) -> list[dict[str, str]] | None:
+    """The edits as ``TailoredDocument.diff_json`` keeps them."""
+    return [vars(entry) for entry in tailored.diff] or None
 
 
 def cv_file_name(

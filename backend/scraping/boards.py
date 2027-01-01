@@ -16,8 +16,9 @@ from urllib.parse import parse_qs, urlsplit
 from lxml import html as lxml_html
 
 from backend.defaults import MAX_LEN_DESCRIPTION
+from backend.models.job import JobSource
 from backend.models.schemas import RawJob
-from backend.scraping.budget import site_key
+from backend.scraping.budget import Kind, site_key
 from backend.scraping.html_text import html_to_markdown
 from backend.scraping.sources.base import ITEM_ERRORS, skip_item
 from backend.scraping.sources.linkedin_guest import URN_PREFIX, _posted_at, _text
@@ -29,7 +30,7 @@ PACED_SITES: frozenset[str] = frozenset(
 )
 
 
-def is_paced(source) -> bool:
+def is_paced(source: JobSource) -> bool:
     """Is this job source a job board, searched only by the paced plan?
 
     Also with the page fetcher switched off: a board is then not searched at all, because
@@ -56,7 +57,7 @@ def _tree(page: str):
         return None
 
 
-def _linkedin_cards(page: str, page_url: str) -> list[RawJob] | None:  # noqa: ARG001
+def _linkedin_cards(page: str) -> list[RawJob] | None:
     """The cards of a signed-out LinkedIn search page, or of its "more jobs" fragment."""
     tree = _tree(page)
     if tree is None:
@@ -145,12 +146,10 @@ _TEXT_BOX = "@data-testid='expandable-text-box'"
 _MORE_BUTTON = "@data-testid='expandable-text-button'"
 _COMPANY_BLOCK = "starts-with(@componentkey, 'JobDetails_AboutTheCompany')"
 # The same two, for a script in the page: whether the description is drawn yet.
-MEMBER_TEXT_BOX_CSS = {
-    "linkedin": (
-        '[data-testid="expandable-text-box"]',
-        '[componentkey^="JobDetails_AboutTheCompany"]',
-    )
-}
+MEMBER_TEXT_BOX_CSS = (
+    '[data-testid="expandable-text-box"]',
+    '[componentkey^="JobDetails_AboutTheCompany"]',
+)
 # LinkedIn sends a member to another site through this address, with the target in ``url``.
 _LEAVES_LINKEDIN = "/safety/go"
 
@@ -200,16 +199,28 @@ def _linkedin_member_address(url: str) -> str | None:
     return LINKEDIN_POSTING.format(found.group(1)) if found else None
 
 
-_CARD_READERS: dict[str, Callable[[str, str], list[RawJob] | None]] = {
-    "linkedin": _linkedin_cards,
+@dataclass(frozen=True)
+class _Board:
+    """What is known in code about the pages of one board."""
+
+    page_size: int  # cards on a full search page: a shorter page is the last one
+    cards: Callable[[str], list[RawJob] | None]
+    posting: Callable[[str], str | None]
+    member_posting: Callable[[str], MemberPosting | None]
+    member_address: Callable[[str], str | None]
+    # What a real page holds even when its class names have changed: a link to a posting on a
+    # search page, the structured-data type on a posting page.
+    search_hint: str
+    posting_hint: str
+
+
+BOARDS = {
+    "linkedin": _Board(
+        25, _linkedin_cards, _linkedin_posting, _linkedin_member_posting,
+        _linkedin_member_address, "/jobs/view/", "JobPosting",
+    ),
 }
-_POSTING_READERS: dict[str, Callable[[str], str | None]] = {"linkedin": _linkedin_posting}
-_MEMBER_POSTING_READERS: dict[str, Callable[[str], MemberPosting | None]] = {
-    "linkedin": _linkedin_member_posting,
-}
-_MEMBER_ADDRESSES: dict[str, Callable[[str], str | None]] = {"linkedin": _linkedin_member_address}
-# Cards on a full search page: a shorter page is the last one.
-PAGE_SIZE = {"linkedin": 25}
+DEFAULT_PAGE_SIZE = 10
 
 
 def site_of(url: str) -> str | None:
@@ -220,22 +231,10 @@ def site_of(url: str) -> str | None:
         return None
 
 
-def has_card_reader(site: str) -> bool:
-    return site in _CARD_READERS
-
-
-def has_member_reader(site: str | None) -> bool:
-    """Can a posting page of this board be read as the signed-in member sees it?"""
-    return site in _MEMBER_POSTING_READERS
-
-
 _WALL = re.compile(r"""type\s*=\s*["']?password|authwall""", re.IGNORECASE)
-# What a real page of the board holds even when its class names have changed: a link to a
-# posting on a search page, the structured-data type on a posting page.
-_CONTENT_HINTS = {"linkedin": {"search": "/jobs/view/", "enrich": "JobPosting"}}
 
 
-def is_wall(site: str | None, kind: str, page: str) -> bool:
+def is_wall(site: str | None, kind: Kind, page: str) -> bool:
     """Is this page of a known board a sign-in wall served in place of the content?
 
     True only when all three hold: the page asks to sign in, the code reader does not find
@@ -243,61 +242,41 @@ def is_wall(site: str | None, kind: str, page: str) -> bool:
     can carry a sign-in form too, and a real page whose class names changed must still go
     to the model, so the form alone and the reader alone prove nothing.
     """
-    hint = _CONTENT_HINTS.get(site or "", {}).get("enrich" if kind == "enrich" else "search")
-    if not site or not hint or hint in (page or "") or not _WALL.search(page or ""):
+    board = BOARDS.get(site or "")
+    if board is None or not _WALL.search(page):
         return False
     if kind == "enrich":
-        return site in _POSTING_READERS and read_posting(site, page) is None
-    return site in _CARD_READERS and read_cards(site, page) is None
+        return board.posting_hint not in page and board.posting(page) is None
+    return board.search_hint not in page and board.cards(page) is None
 
 
-def read_cards(site: str, page: str, page_url: str = "") -> list[RawJob] | None:
+def read_cards(site: str, page: str) -> list[RawJob] | None:
     """The jobs of a search page, or None when ``site`` has no reader or the page is not
     the one the reader knows."""
-    reader = _CARD_READERS.get(site)
-    return reader(page, page_url) if reader else None
+    board = BOARDS.get(site)
+    return board.cards(page) if board else None
 
 
 def read_posting(site: str | None, page: str) -> str | None:
     """The text of a posting page, or None when it cannot be read in code."""
-    reader = _POSTING_READERS.get(site or "")
-    return reader(page) if reader else None
+    board = BOARDS.get(site or "")
+    return board.posting(page) if board else None
 
 
 def member_posting_url(url: str) -> str | None:
     """The address at which a signed-in member opens this posting, or None when the link
-    is not a posting of a board with such a reader.
+    is not a posting of a known board.
 
     A stored link can name a country host of the board or carry the title before the
     number. The owner's session belongs to the main host, so the posting is opened there,
     by its number.
     """
-    try:
-        address = _MEMBER_ADDRESSES.get(site_of(url) or "")
-        return address(url) if address else None
-    except ValueError:
-        return None
+    board = BOARDS.get(site_of(url) or "")
+    return board.member_address(url) if board else None
 
 
-def read_member_posting(site: str | None, page: str) -> MemberPosting | None:
+def read_member_posting(site: str, page: str) -> MemberPosting | None:
     """The posting on a page of the signed-in JobPilot Chrome, or None when the page does
     not show a description where the reader knows it."""
-    reader = _MEMBER_POSTING_READERS.get(site or "")
-    return reader(page) if reader else None
-
-
-__all__ = [
-    "MEMBER_TEXT_BOX_CSS",
-    "PACED_SITES",
-    "PAGE_SIZE",
-    "MemberPosting",
-    "has_card_reader",
-    "has_member_reader",
-    "is_paced",
-    "is_wall",
-    "member_posting_url",
-    "read_cards",
-    "read_member_posting",
-    "read_posting",
-    "site_of",
-]
+    board = BOARDS.get(site)
+    return board.member_posting(page) if board else None

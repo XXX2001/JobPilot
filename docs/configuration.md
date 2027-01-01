@@ -154,7 +154,6 @@ LLM_MODEL=Qwen3.6-27B-MTP                  # must match the served model id
 |---|---|---|---|
 | `OPENAI_API_KEY` | `OPENAI_API_KEY` (secret) | `""` | Fallback key for `openai`-provider roles when the generic `*_API_KEY` is empty |
 | `ANTHROPIC_API_KEY` | `ANTHROPIC_API_KEY` (secret) | `""` | Required if generation provider is `anthropic` (or set `LLM_API_KEY`) |
-| `SERPAPI_KEY` | `SERPAPI_KEY` (secret) | `""` | Declared in the settings; no code reads it |
 | `CREDENTIAL_KEY` | `CREDENTIAL_KEY` (secret) | `""` → auto-generated | See below |
 
 `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` are per-provider keys used when the generic role key (`LLM_API_KEY` etc.) is empty.

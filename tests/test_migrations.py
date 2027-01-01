@@ -4,12 +4,12 @@ from __future__ import annotations
 import tempfile
 
 import pytest
-from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy import create_engine, text
 
+from alembic import command
 from backend.config import PROJECT_ROOT
 from backend.models import Base
 
@@ -573,17 +573,3 @@ def test_r08_starts_every_site_at_the_pace_of_before_and_can_run_twice(tmp_path)
         kept = [tuple(r) for r in c.execute(text(budget))]
     eng.dispose()
     assert "gap_factor" not in columns and kept == before
-
-
-def test_keys_of_a_removed_source_in_env_file_are_ignored(tmp_path, monkeypatch):
-    """An old ``.env`` that still has the job-API keys must not stop the start."""
-    from backend.config import Settings
-
-    env_file = tmp_path / ".env"
-    env_file.write_text("ADZUNA_APP_ID=old-id\nADZUNA_APP_KEY=old-key\nSERPAPI_KEY=serp\n")
-    monkeypatch.delenv("SERPAPI_KEY", raising=False)
-
-    settings = Settings(_env_file=env_file)
-
-    assert settings.SERPAPI_KEY.get_secret_value() == "serp"
-    assert not hasattr(settings, "ADZUNA_APP_ID")

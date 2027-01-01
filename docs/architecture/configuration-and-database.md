@@ -25,7 +25,7 @@ One settings object holds the values from the environment and `.env`. One SQLite
 
 ### Reading settings
 
-`backend/config.py#Settings` is a Pydantic settings class (typed fields filled from the environment). Names are case-insensitive, the environment wins over `.env`, and unknown keys are ignored. Secrets use a masked string type, so printing the object does not show them. `backend/config.py#_load_settings` turns a validation error into a short message and exits. `backend/config.py#Settings.is_configured` treats an empty value and the word "placeholder" as not set.
+`backend/config.py#Settings` is a Pydantic settings class (typed fields filled from the environment). Names are case-insensitive, the environment wins over `.env`, and unknown keys are ignored. Secrets use a masked string type, so printing the object does not show them. `backend/config.py#_load_settings` turns a validation error into a short message and exits. An empty value and the word "placeholder" count as not set.
 
 Provider checks: `backend/config.py#Settings.resolve_llm_provider` picks a writing model without contacting it. `backend/config.py#Settings.validate_runtime_config` returns problems that stop the start. `backend/config.py#Settings.validate_browser_llm_config` returns problems that only disable the browser agent.
 
@@ -61,8 +61,8 @@ Offers `settings`, `DATA_DIR`, `PROJECT_ROOT` and database sessions to the whole
 
 ## Rules
 
-- Importing the settings needs no credential. `backend/config.py#Settings`. A local model also passes the provider check without a cloud key: `tests/test_config_validation.py#test_local_openai_model_needs_no_cloud_key`.
-- Unknown `.env` keys do not stop the start. `tests/test_config_validation.py#test_startup_tolerates_leftover_embedding_env`.
+- Importing the settings needs no credential. `backend/config.py#Settings`. A local model also passes the provider check without a cloud key: `tests/test_config.py#test_only_what_the_chosen_writer_needs_is_required`.
+- Unknown `.env` keys do not stop the start. `tests/test_config.py#test_names_of_an_older_version_do_not_stop_the_app`.
 - The migrations and the models agree. `tests/test_migrations.py#test_upgrade_head_is_clean_and_in_sync`.
 - A migration failure stops the start. `backend/database.py#_alembic_upgrade_head`; `tests/test_main_lifespan.py#test_zz_migration_failure_aborts_startup`.
 - Foreign keys are on. `tests/test_db_integrity.py#test_foreign_keys_pragma_is_on`.
@@ -80,7 +80,7 @@ The other settings belong to their module pages; the full list is in [config-var
 
 ## Tests
 
-`tests/test_config.py`, `tests/test_config_validation.py`, `tests/test_config_scraper_headless.py`, `tests/test_migrations.py`, `tests/test_db_integrity.py`, `tests/test_ops_t9.py` (backup and data update scripts). `tests/conftest.py` gives each test worker its own temporary data folder.
+`tests/test_config.py`, `tests/test_migrations.py`, `tests/test_db_integrity.py`, `tests/test_ops_t9.py` (backup and data update scripts). `tests/conftest.py` gives each test worker its own temporary data folder.
 
 ## Known limits
 

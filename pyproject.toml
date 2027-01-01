@@ -9,7 +9,6 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0",
     "aiosqlite>=0.20",
     "browser-use>=0.13.1",
-    "texsoup>=0.3",
     "httpx>=0.27",
     "python-dotenv>=1.0",
     "pydantic>=2.0",

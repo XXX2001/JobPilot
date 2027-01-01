@@ -469,23 +469,23 @@ async def test_tick_polls_fetch_together_but_write_one_at_a_time(monkeypatch):
     freeze(monkeypatch)
     both_fetched = asyncio.Barrier(2)  # the fetches do overlap
     events: list[str] = []
-    real_upsert, real_commit = poller.upsert_discovered, poller.AsyncSession.commit
+    real_ingest, real_commit = poller.ingest, poller.AsyncSession.commit
 
     async def poll(client, cfg, etag, last_scraped_at) -> PollResult:
         await both_fetched.wait()
         return PollResult(jobs=[raw_job(cfg["slug"], f"Job {cfg['slug']}")])
 
-    async def upsert(db, source, jobs, **kwargs):
+    async def ingest(db, source, jobs, *args, **kwargs):
         events.append(f"write {source.name}")
         await asyncio.sleep(0.01)  # room for the other poll to start writing
-        return await real_upsert(db, source, jobs, **kwargs)
+        return await real_ingest(db, source, jobs, *args, **kwargs)
 
     async def commit(self):
         await real_commit(self)
         events.append("commit")
 
     monkeypatch.setitem(ADAPTERS, "fake", poll)
-    monkeypatch.setattr(poller, "upsert_discovered", upsert)
+    monkeypatch.setattr(poller, "ingest", ingest)
     async with AsyncSessionLocal() as db:
         await add_fake(db, "a")
         await add_fake(db, "b")
@@ -552,7 +552,7 @@ async def test_db_error_mid_poll_rolls_back_then_recovers(monkeypatch):
 
     freeze(monkeypatch)
     alert = AsyncMock()
-    real_match_new = poller.match_new
+    real_match_new = store.match_new
 
     async def locked(*args, **kw):
         raise OperationalError("INSERT INTO job_matches", {}, Exception("database is locked"))
@@ -562,7 +562,7 @@ async def test_db_error_mid_poll_rolls_back_then_recovers(monkeypatch):
         await poll_source(db, src, board_client(), alert)  # seed
         etag = src.etag
 
-        monkeypatch.setattr(poller, "match_new", locked)
+        monkeypatch.setattr(store, "match_new", locked)
         changed = board_client(board_with_extra_job(), 'W/"v2"')
         n = await poll_source(db, src, changed, alert)
         assert n == 0 and len(await pending()) == 0
@@ -574,7 +574,7 @@ async def test_db_error_mid_poll_rolls_back_then_recovers(monkeypatch):
         stored = await db.get(JobSource, src.id)
         assert (stored.fail_count, stored.etag, stored.last_scraped_at) == (1, etag, NOW)
 
-        monkeypatch.setattr(poller, "match_new", real_match_new)
+        monkeypatch.setattr(store, "match_new", real_match_new)
         n = await poll_source(
             db, stored, board_client(board_with_extra_job(), 'W/"v2"'), alert
         )

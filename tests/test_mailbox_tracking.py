@@ -445,7 +445,7 @@ async def test_a_kept_row_is_stored_once_with_its_link_and_an_event():
         row(subject="Interview invitation", snippet="Are you available?"), [acme(id=application)]
     )
     saved = await tracking.store(kept, "ada@gmail.com")
-    assert saved and (saved.application_id, saved.method) == (application, "sender_domain")
+    assert saved and (saved.linked_application_id, saved.link_confidence) == (application, 0.9)
     assert await tracking.store(kept, "ada@gmail.com") is None
     (message,) = await _rows(GmailMessage)
     assert (message.from_address, message.from_domain, message.category) == (
@@ -479,7 +479,7 @@ async def test_a_later_mail_of_an_attached_conversation_follows_it():
         snippet="Interview invitation",
     )
     first = tracking.decide(row(**look_alike, n=1), applications)
-    assert (await tracking.store(first, "ada@gmail.com")).application_id is None
+    assert (await tracking.store(first, "ada@gmail.com")).linked_application_id is None
     async with AsyncSessionLocal() as db:  # The owner attaches it in the Inbox.
         message = (await db.execute(select(GmailMessage))).scalar_one()
         db.add(
@@ -505,7 +505,7 @@ async def test_a_later_mail_of_an_attached_conversation_follows_it():
     later = tracking.decide(answer(**short), applications, threads)
     assert (later.application_id, later.method, later.rings) == (application, "thread", False)
     saved = await tracking.store(later, "ada@gmail.com")
-    assert (saved.application_id, saved.method) == (application, "thread")
+    assert (saved.linked_application_id, saved.link_confidence) == (application, 0.7)
     # The number of a conversation lets nobody else in.
     assert (
         tracking.decide(

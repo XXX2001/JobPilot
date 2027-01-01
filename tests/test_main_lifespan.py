@@ -42,9 +42,8 @@ def test_happy_path_lifespan_populates_app_state(test_app: TestClient) -> None:
         "llm",
         "cv_pipeline",
         "letter_pipeline",
-        "adaptive_scraper",
-        "session_manager",
-        "scraping_orchestrator",
+        "source_health",
+        "search_plan",
         "apply_engine",
         "batch_runner",
     ):

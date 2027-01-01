@@ -7,10 +7,8 @@ section "T3 — Silent-failure elimination". Each test should fail on
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-from collections import deque
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -47,7 +45,7 @@ async def test_tectonic_timeout_raises_latex_compile_timeout(tmp_path, monkeypat
     """A hung tectonic call must raise ``LaTeXCompileTimeout`` after the
     configured budget, not block the worker forever."""
     from backend.config import settings
-    from backend.latex.compiler import LaTeXCompileTimeout, LaTeXCompiler
+    from backend.latex.compiler import LaTeXCompiler, LaTeXCompileTimeout
 
     # Speed up the test — 0.1 s budget instead of 60.
     monkeypatch.setattr(settings, "TECTONIC_TIMEOUT_SECONDS", 0.1)
@@ -100,48 +98,6 @@ def test_llm_client_installs_timeout(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Deliverable 3 — LLM error wrapping: non-429 surfaces as LLMCallFailed
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_llm_non_429_raises_call_failed():
-    """A non-429 failure (invalid API key, network, backend 500) must NOT be
-    wrapped as a rate-limit error — that hid broken keys for ages."""
-    from backend.llm.base import LLMCallFailed, LLMRateLimitError
-    from backend.llm.providers.openai_compat import OpenAICompatClient
-
-    client = OpenAICompatClient.__new__(OpenAICompatClient)
-    client._model = "model-a"
-    client._client = MagicMock()
-    client._client.chat.completions.create = AsyncMock(
-        side_effect=RuntimeError("403 PERMISSION_DENIED: API key invalid.")
-    )
-
-    with pytest.raises(LLMCallFailed) as excinfo:
-        await client.generate_text("ping")
-    assert not isinstance(excinfo.value, LLMRateLimitError)
-
-
-@pytest.mark.asyncio
-async def test_llm_429_raises_rate_limit_error():
-    """The 429 branch must raise the rate-limit class — don't break the
-    legitimate rate-limit path."""
-    from backend.llm.base import LLMRateLimitError
-    from backend.llm.providers.openai_compat import OpenAICompatClient
-
-    client = OpenAICompatClient.__new__(OpenAICompatClient)
-    client._model = "model-a"
-    client._client = MagicMock()
-    client._client.chat.completions.create = AsyncMock(
-        side_effect=RuntimeError("429 RESOURCE_EXHAUSTED: quota exceeded")
-    )
-
-    with pytest.raises(LLMRateLimitError):
-        await client.generate_text("ping")
-
-
-# ---------------------------------------------------------------------------
 # Deliverable 4 — Form-filler logs WARN on fill failure (not DEBUG)
 # ---------------------------------------------------------------------------
 
@@ -162,60 +118,6 @@ def test_form_filler_logs_warning_on_fill_failure():
     assert "Form fill failed: selector=" in src
     assert "CV upload failed: selector=" in src
     assert "Letter upload failed: selector=" in src
-
-
-# ---------------------------------------------------------------------------
-# Deliverable 5 — GmailSync IntegrityError narrowing
-# ---------------------------------------------------------------------------
-
-
-def test_gmail_sync_recognises_dedup_violation():
-    """The dedup predicate must accept SQLite's UNIQUE error text."""
-    from sqlalchemy.exc import IntegrityError
-
-    from backend.gmail.sync import _is_gmail_dedup_violation
-
-    exc = IntegrityError(
-        statement="INSERT ...",
-        params={},
-        orig=Exception("UNIQUE constraint failed: gmail_messages.gmail_message_id"),
-    )
-    assert _is_gmail_dedup_violation(exc) is True
-
-
-def test_gmail_sync_does_not_swallow_fk_violation():
-    """A FK violation (post-T2a) must NOT be classified as the dedup error."""
-    from sqlalchemy.exc import IntegrityError
-
-    from backend.gmail.sync import _is_gmail_dedup_violation
-
-    exc = IntegrityError(
-        statement="INSERT ...",
-        params={},
-        orig=Exception("FOREIGN KEY constraint failed"),
-    )
-    assert _is_gmail_dedup_violation(exc) is False
-
-
-# ---------------------------------------------------------------------------
-# Deliverable 6 — WS unknown-type logging
-# ---------------------------------------------------------------------------
-
-
-def test_ws_unknown_message_type_logs_warning(test_app, caplog):
-    """Sending an unknown discriminator must emit a WARN log instead of
-    silently dropping the message."""
-    caplog.set_level(logging.WARNING, logger="backend.api.ws")
-    with test_app.websocket_connect("/ws") as ws:
-        ws.send_text(json.dumps({"type": "definitely_not_real_event"}))
-        # Round-trip a ping so we know the receive loop has processed our msg.
-        ws.send_text(json.dumps({"type": "ping"}))
-        pong = ws.receive_text()
-        assert json.loads(pong).get("type") == "pong"
-    warns = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert any("definitely_not_real_event" in r.getMessage() for r in warns), (
-        "WS unknown-type warning was not logged"
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -251,92 +153,13 @@ def test_oauth_callback_bad_state_redirects_with_gmail_error(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_scrapling_fetcher_warns_on_selector_miss(caplog):
-    """ScraplingFetcher._clean_html must WARN (not silently fall back) the
-    first time a configured selector returns no nodes for a site."""
-    from backend.scraping.scrapling_fetcher import ScraplingFetcher
+def test_a_content_selector_without_a_match_warns_and_reads_the_whole_page(caplog):
+    from backend.scraping.scrapling_fetcher import page_text
 
-    fetcher = ScraplingFetcher(llm_client=MagicMock())
-
-    # google_jobs has a content selector configured but our HTML contains
-    # none of those nodes — so the selector pass will miss.
-    caplog.set_level(logging.WARNING, logger="backend.scraping.scrapling_fetcher")
-    html = "<html><body><div>no jobs here</div></body></html>"
-    out = fetcher._clean_html(html, site="google_jobs")
-    assert out, "fallback should still produce some text"
-    assert fetcher._selector_miss_counts.get("google_jobs", 0) == 1
-    warn_msgs = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert any("selector" in m and "google_jobs" in m for m in warn_msgs), (
-        f"expected selector-miss WARN, got: {warn_msgs!r}"
-    )
-
-
-def test_scrapling_fetcher_resets_counter_after_match():
-    """If the selector matches on a later call, the miss counter resets."""
-    from backend.scraping.scrapling_fetcher import ScraplingFetcher
-    from backend.scraping.site_prompts import SITE_CONTENT_SELECTORS
-
-    fetcher = ScraplingFetcher(llm_client=MagicMock())
-    fetcher._selector_miss_counts["google_jobs"] = 3
-
-    sel = SITE_CONTENT_SELECTORS.get("google_jobs", "").split(",")[0].strip()
-    if not sel:
-        pytest.skip("google_jobs has no content selector configured")
-    # Build HTML that includes the first selector.
-    if sel.startswith("."):
-        cls = sel[1:]
-        html = f"<html><body><div class='{cls}'>job content</div></body></html>"
-    elif sel.startswith("#"):
-        ident = sel[1:]
-        html = f"<html><body><div id='{ident}'>job content</div></body></html>"
-    else:
-        html = f"<html><body><{sel}>job content</{sel}></body></html>"
-
-    fetcher._clean_html(html, site="google_jobs")
-    assert fetcher._selector_miss_counts.get("google_jobs", 0) == 0
-
-
-# ---------------------------------------------------------------------------
-# Deliverable 9 — LaTeX escape audit on {company_name}
-# ---------------------------------------------------------------------------
-
-
-def test_inject_letter_edit_escapes_hostile_company_name():
-    """A company name with LaTeX-special chars (including ``\\input{...}``)
-    must be escaped so the substitution cannot inject live commands."""
-    from backend.latex.injector import LaTeXInjector, _escape_latex
-
-    tex = (
-        "Some preface.\n"
-        "% --- JOBPILOT:LETTER:PARA:START ---\n"
-        "OLD\n"
-        "% --- JOBPILOT:LETTER:PARA:END ---\n"
-        "Dear hiring team at {company_name},\n"
-    )
-    hostile = r"Acme \\ \input{evil}"
-    injector = LaTeXInjector()
-    out = injector.inject_letter_edit(tex, new_paragraph="NEW", company_name=hostile)
-
-    # The raw \input must NOT appear unescaped in the output.
-    assert "\\input{evil}" not in out, (
-        f"hostile LaTeX command leaked through: {out!r}"
-    )
-    # And the escaped form should be present.
-    assert _escape_latex(hostile) in out
-
-
-def test_escape_latex_round_trip():
-    """Spot-check every special char gets its replacement."""
-    from backend.latex.injector import _escape_latex
-
-    assert _escape_latex("A & B") == r"A \& B"
-    assert _escape_latex("50%") == r"50\%"
-    assert _escape_latex("$cash") == r"\$cash"
-    assert _escape_latex("a_b") == r"a\_b"
-    assert _escape_latex("#ref") == r"\#ref"
-    assert _escape_latex("{x}") == r"\{x\}"
-    # Backslash MUST be replaced before the others so we don't double-escape.
-    assert _escape_latex("a\\b") == r"a\textbackslash{}b"
+    with caplog.at_level(logging.WARNING, logger="backend.scraping.scrapling_fetcher"):
+        assert "no jobs here" in page_text("<html><body><p>no jobs here</p></body></html>",
+                                           "google_jobs")
+    assert "google_jobs: no content selector matches" in caplog.text
 
 
 # ---------------------------------------------------------------------------

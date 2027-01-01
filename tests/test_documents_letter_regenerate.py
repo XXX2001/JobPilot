@@ -20,6 +20,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 from starlette.testclient import TestClient
 
+from tests.pdfs import real_pdf
+
 
 # ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -84,12 +86,12 @@ def _install_mock_letter_pipeline(test_app: TestClient) -> MagicMock:
     tex_path = out_dir / "letter.tex"
     pdf_path = out_dir / "letter.pdf"
     tex_path.write_text("tex", encoding="utf-8")
-    pdf_path.write_bytes(b"%PDF-1.4 fake")
+    pdf_path.write_bytes(real_pdf("letter"))
 
     mock_pipeline = MagicMock(spec=LetterPipeline)
 
     async def _fake_generate(*, base_letter_path, job, output_dir):  # noqa: ANN001
-        return TailoredLetter(job_id=job.id, tex_path=tex_path, pdf_path=pdf_path)
+        return TailoredLetter(tex_path=tex_path, pdf_path=pdf_path)
 
     mock_pipeline.generate_tailored_letter = AsyncMock(side_effect=_fake_generate)
     test_app.app.state.letter_pipeline = mock_pipeline  # type: ignore[attr-defined]
@@ -139,8 +141,8 @@ def test_letter_regeneration_adds_a_version_and_keeps_the_previous_one(test_app:
         calls["n"] += 1
         output_dir.mkdir(parents=True, exist_ok=True)
         pdf = output_dir / "letter.pdf"
-        pdf.write_bytes(f"%PDF-1.4 version {calls['n']}".encode())
-        return TailoredLetter(job_id=job.id, tex_path=output_dir / "letter.tex", pdf_path=pdf)
+        pdf.write_bytes(real_pdf(f"version {calls['n']}"))
+        return TailoredLetter(tex_path=output_dir / "letter.tex", pdf_path=pdf)
 
     pipeline = MagicMock(spec=LetterPipeline)
     pipeline.generate_tailored_letter = AsyncMock(side_effect=_gen)
@@ -150,8 +152,8 @@ def test_letter_regeneration_adds_a_version_and_keeps_the_previous_one(test_app:
     second = test_app.post(f"/api/documents/{match_id}/letter/regenerate").json()
 
     assert first["doc_id"] != second["doc_id"]
-    assert Path(first["pdf_path"]).read_bytes().endswith(b"version 1")
+    assert Path(first["pdf_path"]).read_bytes().count(b"version 1")
     latest = test_app.get(f"/api/documents/{match_id}/letter/pdf")
-    assert latest.content.endswith(b"version 2")
+    assert b"version 2" in latest.content
     old = test_app.get(f"/api/documents/{match_id}/letter/pdf?document_id={first['doc_id']}")
-    assert old.status_code == 200 and old.content.endswith(b"version 1")
+    assert old.status_code == 200 and b"version 1" in old.content

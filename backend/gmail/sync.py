@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta, timezone
+from collections import defaultdict
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
-from typing import Any, Optional
+from typing import Any
 
 import httpx
+from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.api.ws import manager
+from backend.api.ws_models import GmailMessageReceived, GmailSyncStatus
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.gmail.auth import GmailTokenManager
@@ -23,302 +28,248 @@ from backend.models.gmail import GmailMessage
 from backend.monitor.notify import notify_text
 from backend.utils.time import naive_utc_now
 
-try:
-    from backend.api.ws import (
-        broadcast_gmail_message_received,
-        broadcast_gmail_sync_status,
-    )
-except Exception:
-    async def broadcast_gmail_sync_status(*a, **k) -> None: ...
-    async def broadcast_gmail_message_received(*a, **k) -> None: ...
-
 logger = logging.getLogger(__name__)
 
-_CONCURRENCY = 10
 # The whole alert: it names no sender and no subject, whichever source saw the mail.
 ALERT_TEXT = "An employer answered. Open your mail."
 _RETRY_DELAYS_S = (1.0, 4.0)
+_DOWNLOADS = 10
+_LEFT_OUT = {"SENT", "DRAFT", "SPAM", "TRASH"}
+# The poll and the "sync now" button may ask for one account at the same time.
+_account_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
 
-def _is_gmail_dedup_violation(exc: IntegrityError) -> bool:
-    """True only for the gmail_messages dedup UNIQUE violation.
+class _Header(BaseModel):
+    name: str = ""
+    value: str = ""
 
-    A FK violation (post-T2a) must NOT be classified as dedup — that would
-    silently swallow a real referential-integrity bug.
+
+class _Headers(BaseModel):
+    headers: list[_Header] = []
+
+
+class _Mail(BaseModel):
+    """A message as Gmail describes it: headers and preview line, never the body."""
+
+    id: str
+    thread_id: str = Field(default="", alias="threadId")
+    labels: list[str] = Field(default=[], alias="labelIds")
+    snippet: str | None = None
+    payload: _Headers = _Headers()
+    internal_date: object = Field(default=None, alias="internalDate")  # ms since 1970, as text
+
+    def header(self, name: str) -> str | None:
+        found = (h.value for h in self.payload.headers if h.name.lower() == name)
+        return next(found, None)
+
+    @property
+    def arrived(self) -> datetime | None:
+        """When Gmail received it: the sender does not write this one."""
+        if not isinstance(self.internal_date, str):
+            return None
+        try:
+            return datetime(1970, 1, 1) + timedelta(milliseconds=int(self.internal_date))
+        except (ValueError, OverflowError):
+            return None
+
+    @property
+    def dated(self) -> datetime:
+        try:
+            date = parsedate_to_datetime(self.header("date") or "")
+        except ValueError:
+            return self.arrived or naive_utc_now()
+        return date.astimezone(UTC).replace(tzinfo=None) if date.tzinfo else date
+
+    @property
+    def from_employers(self) -> bool:
+        """Not the owner's own mail, and in no category but the personal one."""
+        return not any(
+            label in _LEFT_OUT
+            or (label.startswith("CATEGORY_") and label != "CATEGORY_PERSONAL")
+            for label in self.labels
+        )
+
+
+async def store_mail(db: AsyncSession, **values: Any) -> GmailMessage | None:
+    """Add one mail; None when it was stored before. The caller commits."""
+    row = insert(GmailMessage).values(**values, classified_by="heuristic")
+    row = row.on_conflict_do_nothing(index_elements=["gmail_message_id"]).returning(GmailMessage)
+    return await db.scalar(row)
+
+
+async def sync_account(tokens: GmailTokenManager, email: str) -> int:
+    """Copy the new mail of one account. Returns how many messages are new."""
+    async with _account_locks[email]:
+        return await _sync(tokens, email)
+
+
+async def _sync(tokens: GmailTokenManager, email: str) -> int:
+    async with AsyncSessionLocal() as db:
+        account = await load_credential(db, email)
+    if account is None or not account.enabled:
+        return 0
+    async with GmailRestClient(await tokens.access_token(email)) as client:
+        ids, cursor = await _new_ids(client, account.history_id)
+        ids = await _not_stored(ids)
+        slots = asyncio.Semaphore(_DOWNLOADS)
+        answers = await asyncio.gather(
+            *(_download(client, slots, mail_id) for mail_id in ids), return_exceptions=True
+        )
+    # The first sync, and mail from long before the last one, are no news.
+    news_since = (
+        account.last_synced_at - timedelta(hours=1)
+        if account.history_id and account.last_synced_at
+        else datetime.max
+    )
+    inserted, alerted = 0, False
+    for mail in answers:
+        if not isinstance(mail, _Mail) or not mail.from_employers:
+            continue
+        row = await _store(email, mail)
+        if row is None:
+            continue
+        inserted += 1
+        # After the commit, before a later message or broadcast can fail.
+        if not alerted and (mail.arrived or datetime.min) >= news_since and await _rings(row):
+            alerted = True
+            await _alert()
+        await manager.broadcast(
+            GmailMessageReceived(
+                gmail_message_id=row.gmail_message_id,
+                from_address=row.from_address,
+                subject=row.subject,
+                category=row.category,
+                category_confidence=row.category_confidence,
+            )
+        )
+    if any(isinstance(answer, BaseException) for answer in answers):
+        cursor = account.history_id  # the next sync asks for the same mail again
+    else:
+        await _move_cursor(email, cursor)
+    await manager.broadcast(
+        GmailSyncStatus(messages_synced=inserted, progress=1.0, last_history_id=cursor)
+    )
+    return inserted
+
+
+async def _new_ids(client: GmailRestClient, start: str | None) -> tuple[list[str], str]:
+    """The mail since the cursor *start*, and the new cursor. Without a cursor, or with one
+    that Gmail has forgotten (404), the last weeks of mail."""
+    if start is not None:
+        try:
+            return await _since(client, start)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 404:
+                raise
+            logger.info("Gmail history cursor expired; backfilling from a fresh profile")
+    cursor = str((await client.get_profile())["historyId"])
+    query = f"newer_than:{settings.GMAIL_BACKFILL_DAYS}d category:primary"
+    ids: list[str] = []
+    token: str | None = None
+    while True:
+        page = await client.messages_list(q=query, page_token=token)
+        ids += [message["id"] for message in page.get("messages", [])]
+        token = page.get("nextPageToken")
+        if not token:
+            return ids, cursor
+
+
+async def _since(client: GmailRestClient, start: str) -> tuple[list[str], str]:
+    ids: list[str] = []
+    cursor, token = start, None
+    while True:
+        page = await client.history_list(start, page_token=token)
+        for entry in page.get("history", []):
+            ids += [added["message"]["id"] for added in entry.get("messagesAdded", [])]
+        cursor = str(page.get("historyId", cursor))
+        token = page.get("nextPageToken")
+        if not token:
+            return ids, cursor
+
+
+async def _not_stored(ids: Iterable[str]) -> list[str]:
+    """Without the messages that an earlier, partly failed sync stored."""
+    ids = list(dict.fromkeys(ids))
+    known: set[str] = set()
+    async with AsyncSessionLocal() as db:
+        for start in range(0, len(ids), 500):
+            some = GmailMessage.gmail_message_id.in_(ids[start : start + 500])
+            known.update(await db.scalars(select(GmailMessage.gmail_message_id).where(some)))
+    return [mail_id for mail_id in ids if mail_id not in known]
+
+
+async def _download(
+    client: GmailRestClient, slots: asyncio.Semaphore, mail_id: str
+) -> _Mail | None:
+    """One message, or None when Gmail will never serve it.
+
+    Rate limits, server errors and lost connections are tried again, then raised, so that the
+    cursor stays. So are 401 and 403: they concern the account, not this message.
     """
-    text = str(getattr(exc, "orig", exc)).lower()
-    return "unique constraint failed" in text and "gmail_message" in text
-
-
-def _header(headers: list[dict], name: str) -> Optional[str]:
-    name_lower = name.lower()
-    for h in headers:
-        if h.get("name", "").lower() == name_lower:
-            return h.get("value")
+    async with slots:
+        for delay in (*_RETRY_DELAYS_S, None):
+            try:
+                return _Mail.model_validate(await client.messages_get(mail_id))
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                logger.warning("Gmail message %s: HTTP %s", mail_id, status)
+                if status in {401, 403} or delay is None:
+                    raise
+                if status < 500 and status not in {408, 429}:
+                    return None
+            except httpx.TransportError as exc:
+                logger.warning("Gmail message %s: %s", mail_id, type(exc).__name__)
+                if delay is None:
+                    raise
+            await asyncio.sleep(delay)
     return None
 
 
-def _domain_of(addr: str) -> str:
-    if "<" in addr and ">" in addr:
-        addr = addr.split("<", 1)[1].split(">", 1)[0]
-    return addr.split("@")[-1].strip().lower()
-
-
-def _parse_date(value: Optional[str], fallback_ms: Optional[str]) -> datetime:
-    if value:
-        try:
-            dt = parsedate_to_datetime(value)
-            if dt.tzinfo is not None:
-                dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
-            return dt
-        except Exception:
-            pass
-    if fallback_ms:
-        try:
-            return datetime.fromtimestamp(int(fallback_ms) / 1000, tz=timezone.utc).replace(tzinfo=None)
-        except Exception:
-            pass
-    return naive_utc_now()
-
-
-# Shared by every worker: the poll and "sync now" each build their own.
-_account_locks: dict[str, asyncio.Lock] = {}
-
-
-class GmailSyncWorker:
-    """One worker per process — `sync_now(email)` is idempotent and re-entrant-safe per account."""
-
-    def __init__(self, token_manager: GmailTokenManager) -> None:
-        self._tokens = token_manager
-        self._semaphore = asyncio.Semaphore(_CONCURRENCY)
-
-    def _lock_for(self, email: str) -> asyncio.Lock:
-        return _account_locks.setdefault(email, asyncio.Lock())
-
-    async def sync_now(self, email: str) -> int:
-        """Return the number of NEW rows inserted (after dedup)."""
-        async with self._lock_for(email):
-            return await self._sync_locked(email)
-
-    async def _sync_locked(self, email: str) -> int:
-        async with AsyncSessionLocal() as session:
-            cred = await load_credential(session, email)
-            if cred is None or not cred.enabled:
-                return 0
-            start_history_id = cred.history_id
-            last_synced_at = cred.last_synced_at
-
-        access = await self._tokens.access_token(email)
-
-        async with GmailRestClient(access) as client:
-            if start_history_id is None:
-                msg_ids, new_history_id = await self._first_run_ids(client)
-            else:
-                try:
-                    msg_ids, new_history_id = await self._delta_ids(client, start_history_id)
-                except httpx.HTTPStatusError as exc:
-                    if exc.response.status_code != 404:
-                        raise
-                    logger.info("Gmail history cursor expired; backfilling from a fresh profile")
-                    msg_ids, new_history_id = await self._first_run_ids(client)
-
-            msg_ids = await self._not_stored(list(dict.fromkeys(msg_ids)))
-            if not msg_ids:
-                await self._update_cursor(email, new_history_id)
-                await broadcast_gmail_sync_status(
-                    messages_synced=0, progress=1.0, last_history_id=new_history_id,
-                )
-                return 0
-
-            payloads = await asyncio.gather(
-                *(self._safe_get(client, mid) for mid in msg_ids), return_exceptions=True
-            )
-
-        alerted = False
-
-        async def alert(category: str, internal_date: object) -> None:
-            nonlocal alerted
-            if (alerted or start_history_id is None or last_synced_at is None
-                    or category not in {"interview_invite", "offer"}):
-                return
-            if isinstance(internal_date, bool) or not isinstance(internal_date, (str, int)):
-                return
-            try:
-                received = datetime(1970, 1, 1) + timedelta(milliseconds=int(internal_date))
-            except (ValueError, OverflowError):
-                return
-            if received < last_synced_at - timedelta(hours=1):
-                return
-            alerted = True
-            try:
-                await notify_text("JobPilot", ALERT_TEXT)
-            except Exception as exc:
-                logger.warning("Gmail alert failed: %s", type(exc).__name__)
-
-        inserted = 0
-        failed = any(isinstance(payload, BaseException) for payload in payloads)
-        for payload in payloads:
-            if payload is None or isinstance(payload, BaseException):
-                continue
-            if await self._persist_one(email, payload, alert):
-                inserted += 1
-
-        if not failed:
-            await self._update_cursor(email, new_history_id)
-        await broadcast_gmail_sync_status(
-            messages_synced=inserted, progress=1.0,
-            last_history_id=start_history_id if failed else new_history_id,
-        )
-        return inserted
-
-    async def _first_run_ids(
-        self, client: GmailRestClient
-    ) -> tuple[list[str], Optional[str]]:
-        ids: list[str] = []
-        profile = await client.get_profile()
-        latest_history = str(profile["historyId"])
-        page_token: Optional[str] = None
-        q = f"newer_than:{settings.GMAIL_BACKFILL_DAYS}d category:primary"
-        while True:
-            page = await client.messages_list(q=q, page_token=page_token)
-            ids.extend(m["id"] for m in page.get("messages", []))
-            page_token = page.get("nextPageToken")
-            if not page_token:
-                break
-        return ids, latest_history
-
-    async def _delta_ids(
-        self, client: GmailRestClient, start: str
-    ) -> tuple[list[str], Optional[str]]:
-        ids: list[str] = []
-        latest_history: Optional[str] = start
-        page_token: Optional[str] = None
-        while True:
-            page = await client.history_list(start, page_token=page_token)
-            for entry in page.get("history", []):
-                for added in entry.get("messagesAdded", []):
-                    msg = added.get("message") or {}
-                    if msg.get("id"):
-                        ids.append(msg["id"])
-            latest_history = page.get("historyId", latest_history)
-            page_token = page.get("nextPageToken")
-            if not page_token:
-                break
-        return ids, latest_history
-
-    async def _not_stored(self, msg_ids: list[str]) -> list[str]:
-        """Drop messages an earlier, partly failed sync already stored."""
-        known: set[str] = set()
-        async with AsyncSessionLocal() as session:
-            for start in range(0, len(msg_ids), 500):
-                rows = await session.scalars(
-                    select(GmailMessage.gmail_message_id).where(
-                        GmailMessage.gmail_message_id.in_(msg_ids[start : start + 500])
-                    )
-                )
-                known.update(rows)
-        return [mid for mid in msg_ids if mid not in known]
-
-    async def _safe_get(self, client: GmailRestClient, mid: str) -> Optional[dict[str, Any]]:
-        """Return the message, or None when Gmail will never serve it.
-
-        Rate limits, server errors and lost connections are retried, then raised so
-        the cursor stays put. 401 and 403 concern the account, not this message.
-        """
-        async with self._semaphore:
-            for delay in (*_RETRY_DELAYS_S, None):
-                try:
-                    return await client.messages_get(mid)
-                except Exception as exc:
-                    logger.warning("messages.get(%s) failed: %s", mid, exc)
-                    status = (
-                        exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-                    )
-                    if status and 400 <= status < 500 and status not in {401, 403, 408, 429}:
-                        return None
-                    transient = isinstance(exc, httpx.TransportError) or (
-                        status is not None and (status in {408, 429} or status >= 500)
-                    )
-                    if delay is None or not transient:
-                        raise
-                await asyncio.sleep(delay)
-        return None
-
-    async def _persist_one(
-        self, account_email: str, payload: dict[str, Any],
-        on_stored: Callable[[str, object], Awaitable[None]],
-    ) -> bool:
-        labels = payload.get("labelIds") or []
-        if any(label in {"SENT", "DRAFT", "SPAM", "TRASH"}
-               or (label.startswith("CATEGORY_") and label != "CATEGORY_PERSONAL")
-               for label in labels):
-            return False
-        headers = (payload.get("payload") or {}).get("headers") or []
-        from_address = _header(headers, "From") or ""
-        subject = _header(headers, "Subject")
-        snippet = payload.get("snippet")
-        received_at = _parse_date(
-            _header(headers, "Date"), payload.get("internalDate")
-        )
-
-        category, confidence, vendor = classify(from_address, subject, snippet)
-
-        row = GmailMessage(
-            gmail_message_id=payload["id"],
-            gmail_thread_id=payload.get("threadId", payload["id"]),
+async def _store(account_email: str, mail: _Mail) -> GmailMessage | None:
+    sender, subject = mail.header("from") or "", mail.header("subject")
+    category, confidence, vendor = classify(sender, subject, mail.snippet)
+    async with AsyncSessionLocal() as db:
+        row = await store_mail(
+            db,
+            gmail_message_id=mail.id,
+            gmail_thread_id=mail.thread_id or mail.id,
             account_email=account_email,
-            from_address=from_address,
-            from_domain=_domain_of(from_address),
-            to_address=_header(headers, "To"),
+            from_address=sender,
+            from_domain=sender.rstrip("> ").rsplit("@", 1)[-1].lower(),
+            to_address=mail.header("to"),
             subject=subject,
-            snippet=snippet,
-            received_at=received_at,
+            snippet=mail.snippet,
+            received_at=mail.dated,
             category=category,
             category_confidence=confidence,
-            classified_by="heuristic",
             ats_vendor=vendor,
         )
-        async with AsyncSessionLocal() as session:
-            session.add(row)
-            try:
-                await session.commit()
-            except IntegrityError as exc:
-                await session.rollback()
-                if _is_gmail_dedup_violation(exc):
-                    return False
-                raise
-        # Notify after commit, before any later message or broadcast can fail.
-        if category in {"interview_invite", "offer"} and await self._concerns_application(row):
-            await on_stored(category, payload.get("internalDate"))
-        await broadcast_gmail_message_received(
-            gmail_message_id=row.gmail_message_id,
-            from_address=row.from_address,
-            subject=row.subject,
-            category=row.category,
-            category_confidence=row.category_confidence,
-        )
-        return True
+        await db.commit()
+    return row
 
-    async def _concerns_application(self, row: GmailMessage) -> bool:
-        """The mail itself, or an earlier one of its thread, is about an application."""
-        if about_an_application(row.from_address, row.subject, row.snippet):
-            return True
-        async with AsyncSessionLocal() as session:
-            earlier = await session.execute(
-                select(GmailMessage.from_address, GmailMessage.subject, GmailMessage.snippet).where(
-                    GmailMessage.gmail_thread_id == row.gmail_thread_id,
-                    GmailMessage.gmail_message_id != row.gmail_message_id,
-                )
-            )
-            return any(about_an_application(*mail) for mail in earlier)
 
-    async def _update_cursor(self, email: str, new_history_id: Optional[str]) -> None:
-        if not new_history_id:
-            return
-        async with AsyncSessionLocal() as session:
-            cred = await load_credential(session, email)
-            if cred is None:
-                return
-            cred.history_id = new_history_id
-            cred.last_synced_at = naive_utc_now()
-            await session.commit()
+async def _rings(row: GmailMessage) -> bool:
+    """An invitation or an offer, when this mail or an earlier one of its thread is about an
+    application."""
+    if row.category not in {"interview_invite", "offer"}:
+        return False
+    texts = select(GmailMessage.from_address, GmailMessage.subject, GmailMessage.snippet)
+    async with AsyncSessionLocal() as db:
+        thread = await db.execute(texts.where(GmailMessage.gmail_thread_id == row.gmail_thread_id))
+    return any(about_an_application(*mail) for mail in thread)
+
+
+async def _alert() -> None:
+    try:
+        await notify_text("JobPilot", ALERT_TEXT)
+    except Exception as exc:  # noqa: BLE001 - a lost alert must not stop the sync
+        logger.warning("Gmail alert failed: %s", type(exc).__name__)  # the text may be private
+
+
+async def _move_cursor(email: str, cursor: str) -> None:
+    async with AsyncSessionLocal() as db:
+        account = await load_credential(db, email)
+        if account is not None:
+            account.history_id = cursor
+            account.last_synced_at = naive_utc_now()
+            await db.commit()

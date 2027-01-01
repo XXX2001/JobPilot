@@ -6,8 +6,6 @@ import hashlib
 import re
 from urllib.parse import urlsplit
 
-from backend.models.schemas import RawJob
-
 _COUNTRY_DOMAINS = (
     "com", "fr", "de", "co.uk", "es", "it", "nl", "be", "ca", "ch", "at", "pl",
     "com.au", "co.nz", "sg", "co.za", "in", "com.br",
@@ -71,31 +69,3 @@ def dedup_key(company: str | None, title: str | None, location: str | None) -> s
         return re.sub(r"\s+", " ", (s or "").lower()).strip()
     city = (location or "").split(",")[0]
     return hashlib.md5(f"{_norm(company)}|{_norm(title)}|{_norm(city)}".encode()).hexdigest()
-
-
-class JobDeduplicator:
-    """Deduplicates jobs by normalized (company, title, location) MD5 hash."""
-
-    def _make_key(self, job: RawJob) -> str:
-        """Normalize and hash: company + title + location."""
-        return dedup_key(job.company, job.title, job.location)
-
-    def deduplicate(self, jobs: list[RawJob]) -> list[RawJob]:
-        """Keep job with longer description when duplicates found."""
-        seen: dict[str, RawJob] = {}
-        for job in jobs:
-            key = self._make_key(job)
-            if key not in seen:
-                seen[key] = job
-            else:
-                kept, dropped = seen[key], job
-                if len(job.description or "") > len(kept.description or ""):
-                    kept, dropped = job, kept
-                if better_link(kept.apply_url or kept.url, dropped.apply_url or dropped.url,
-                               dropped.source_name):
-                    kept = kept.model_copy(update={
-                        "apply_url": dropped.apply_url or dropped.url,
-                        "apply_method": dropped.apply_method or "external",
-                    })
-                seen[key] = kept
-        return list(seen.values())

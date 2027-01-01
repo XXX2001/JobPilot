@@ -653,7 +653,7 @@ async def test_switching_it_off_during_a_read_keeps_nothing_of_it(monkeypatch, a
     assert choices.mailbox_tracking().last_read == NOW - timedelta(hours=1)
 
 
-@pytest.mark.parametrize(("minutes_ago", "answer"), [(5, "busy"), (20, "read")])
+@pytest.mark.parametrize(("minutes_ago", "answer"), [(2, "busy"), (20, "read")])
 async def test_a_form_just_left_to_the_owner_keeps_the_chrome_theirs(reads, minutes_ago, answer):
     application = await _application()
     choices.remember_mailbox_tracking(on=True)

@@ -428,6 +428,14 @@ async def test_a_form_left_to_the_owner_a_moment_ago_keeps_the_chrome_theirs(
     assert site.requests == [] and await budget_row() is None and only_the_owners_tab(site)
 
 
+def test_forms_that_stop_one_after_the_other_leave_the_search_a_turn():
+    """Live 2027-01-01: each form kept the Chrome longer than the gap to the next one."""
+    shortest_gap = type(settings).model_fields["SAME_HOST_GAP_SECONDS"].default[0]
+    longest_read_gap = type(settings).model_fields["CHROME_READ_GAP_SECONDS"].default[1]
+    kept = chrome_reader.quiet.HANDED_OVER_MINUTES * 60
+    assert kept + longest_read_gap <= shortest_gap
+
+
 @pytest.mark.asyncio(loop_scope="module")
 async def test_an_objection_found_just_before_a_form_starts_still_stops_the_reader(
     site, reader, monkeypatch

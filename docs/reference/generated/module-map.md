@@ -107,9 +107,9 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/applier/recaptcha_inpage/__init__.py` | 1 | One automated try at a reCAPTCHA v2, in the page that JobPilot already has open. |
 | `backend/applier/recaptcha_inpage/decisions.py` | 156 | The small decision model: one request with images and named questions, one answer for each. |
-| `backend/applier/recaptcha_inpage/solver.py` | 152 | Answer a reCAPTCHA v2 on an open page: tick the box, pick the tiles, verify, read the verdict. |
+| `backend/applier/recaptcha_inpage/solver.py` | 157 | Answer a reCAPTCHA v2 on an open page: tick the box, pick the tiles, verify, read the verdict. |
 | `backend/applier/recaptcha_inpage/tiles.py` | 137 | Which tiles of a challenge hold the object that it asks for. |
-| `backend/applier/recaptcha_inpage/widget.py` | 251 | The reCAPTCHA v2 widget on a page: what it shows, what its server says, and how to press it. |
+| `backend/applier/recaptcha_inpage/widget.py` | 249 | The reCAPTCHA v2 widget on a page: what it shows, what its server says, and how to press it. |
 
 ## backend/browser
 

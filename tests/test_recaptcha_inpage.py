@@ -142,6 +142,9 @@ async def test_every_method_finds_the_white_tile(method, requests):
     ("userverify", ["uvresp", "x", True], (None, "")), ("userverify", "no list", (None, "")),
     ("userverify", ["uvresp", "x", 0, 0, 0, 0, 0, json.dumps(["rresp", 0, 0, 0, [], "dynamic"])],
      (False, "dynamic")),
+    ("userverify", ["uvresp", "x", 0, 0, 0, 0, 0, ["rresp", 0, 0, 0, [], "dynamic"]],
+     (False, "dynamic")),
+    ("userverify", ["uvresp", "x", 0, 0, 0, 0, 0, ""], (False, "")),
     ("reload", ["rresp", "x", None, 120, ["pmeta"], "dynamic"], (None, "dynamic")),
     ("reload", [], (None, "")),
 ])

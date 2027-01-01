@@ -96,10 +96,12 @@ async def _solve(page: Page, watch: widget.Watch, ask: Ask) -> str:
     pace = settings.captcha_solver_pace
     await widget.click_checkbox(page, pace)
     if not await _first_challenge(page):
+        logger.info("reCAPTCHA: no challenge came up after the tick")
         return await widget.token(page, 5) if await widget.solved(page) else ""
-    for _ in range(settings.captcha_max_rounds):
+    for turn in range(1, settings.captcha_max_rounds + 1):
         shown = await widget.drawn(page)
         if not shown or not shown["tiles"] or "try again later" in shown["text"].lower():
+            logger.info("reCAPTCHA: no grid or too many tries, in round %d", turn)
             return ""
         dynamic = watch.kind == "dynamic" or len(shown["tiles"]) <= 9 and bool(
             re.search(r"none left|until there are none", shown["prompt"], re.I))
@@ -116,7 +118,9 @@ async def _solve(page: Page, watch: widget.Watch, ask: Ask) -> str:
             r"next|próxim|weiter|suivant|skip|pular|überspringen|ignorer", before["button"], re.I)
         if await widget.press(
                 page, "verify", "payload|userverify" if series else "userverify", pace):
-            match await _verdict(page, watch, before):
+            said = await _verdict(page, watch, before)
+            logger.info("reCAPTCHA: round %d of %d tiles: %s", turn, len(shown["tiles"]), said)
+            match said:
                 case "solved":
                     return await widget.token(page, 5)
                 case "blocked":
@@ -128,6 +132,7 @@ async def _solve(page: Page, watch: widget.Watch, ask: Ask) -> str:
                     pass
         # The same grid again would repeat the miss: take a new challenge.
         if not await widget.press(page, "reload", "reload", pace):
+            logger.info("reCAPTCHA: the widget did not answer in round %d", turn)
             return ""
         await widget.pause(600, 1000, pace)
     return ""

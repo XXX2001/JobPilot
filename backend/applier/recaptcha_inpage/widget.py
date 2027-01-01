@@ -186,16 +186,14 @@ def parse(kind: str, body: str) -> tuple[bool | None, str]:
     The body is a list: ["uvresp", answer, 0 or 1, ..., the next challenge] after a press of
     "verify", ["rresp", ..., kind] for a challenge. Its strings are never kept or logged.
     """
-    try:
-        said = json.loads(re.sub(r"^\)\]\}'\s*", "", body))
+    prefix, verdict, kind_of_next = r"^\)\]\}'\s*", None, ""
+    with suppress(ValueError, TypeError, LookupError):
+        after = said = json.loads(re.sub(prefix, "", body))
         if kind == "userverify":
             verdict = said[2] if said[0] == "uvresp" else None
-            after = json.loads(said[7]) if len(said) > 7 and isinstance(said[7], str) else None
-        else:
-            verdict, after = None, said
-        kind_of_next = after[5] if after and after[0] == "rresp" and len(after) > 5 else ""
-    except (ValueError, TypeError, LookupError):
-        return None, ""
+            after = said[7] if said[0] == "uvresp" else ""  # a list, or the text of one
+            after = json.loads(re.sub(prefix, "", after)) if isinstance(after, str) else after
+        kind_of_next = after[5] if after[0] == "rresp" else ""
     return (
         bool(verdict) if type(verdict) is int and verdict in (0, 1) else None,
         kind_of_next if isinstance(kind_of_next, str) else "")

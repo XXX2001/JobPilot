@@ -78,36 +78,29 @@
 	onMount(load);
 </script>
 
-<style>
-	@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap');
-	.font-heading {
-		font-family: 'Outfit', sans-serif;
-	}
-</style>
-
 {#if loading}
-	<div class="space-y-4 animate-pulse"><div class="h-96 bg-card/50 border border-border/30 rounded-2xl"></div></div>
+	<div class="space-y-4 animate-pulse"><div class="h-96 bg-card border border-border/30 rounded-2xl"></div></div>
 {:else if loadError}
 	<div role="alert" class="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm">
 		<p>{loadError}</p><button type="button" onclick={load} class="mt-3 rounded-lg border border-border px-4 py-2 hover:bg-accent">Retry</button>
 	</div>
 {:else}
 	<form onsubmit={(e) => { e.preventDefault(); save(); }} class="space-y-6">
-		<div class="bg-card/40 border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm space-y-6">
+		<div class="bg-card border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm space-y-6">
 			<div class="space-y-2">
-				<h2 class="text-xl font-semibold font-heading">Criteria</h2>
+				<h2 class="text-xl font-semibold">Criteria</h2>
 				<p class="text-sm text-muted-foreground">JobPilot sorts new jobs into apply, maybe and skip with these. A criterion left empty is never a reason to skip a job.</p>
 				<p class="text-xs text-muted-foreground">{confirmed ? `Confirmed ${date(confirmed)}` : 'Not given yet'}</p>
 			</div>
 			<div class="space-y-2">
-				<h3 class="font-heading font-semibold text-sm">What is sent</h3>
+				<h3 class="font-semibold text-sm">What is sent</h3>
 				<p class="text-sm text-muted-foreground">To sort a job, JobPilot sends the posting, these criteria and the text of your CV to a model. Contact details are removed from that text as far as they can be recognised. The model is the one you confirmed under Form model, or your writing model while that is off.</p>
 			</div>
 			<fieldset disabled={saving} class="space-y-6">
 				<legend class="sr-only">Job criteria</legend>
 				{#each groups as group}
 					<div class="space-y-2">
-						<label for={`${id}-${group.key}`} class="text-sm font-medium text-foreground/90">{group.label}</label>
+						<label for={`${id}-${group.key}`} class="text-sm font-medium text-foreground">{group.label}</label>
 						<div class="flex flex-wrap gap-2 p-2.5 bg-background/50 border border-border/60 rounded-lg min-h-[46px] focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary/50 shadow-sm">
 							{#each chips[group.key] as chip}
 								<span class="inline-flex max-w-full items-center gap-1.5 text-xs font-medium bg-primary/15 text-primary border border-primary/20 px-2.5 py-1 rounded-md">

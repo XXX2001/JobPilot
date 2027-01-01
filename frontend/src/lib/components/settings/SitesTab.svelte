@@ -108,28 +108,20 @@
 	});
 </script>
 
-<style>
-	@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap');
-
-	.font-heading {
-		font-family: 'Outfit', sans-serif;
-	}
-</style>
-
 {#if sitesLoading}
 	<div class="space-y-3 animate-pulse">
-		{#each Array(4) as _}<div class="h-20 bg-card/50 border border-border/30 rounded-xl"></div>{/each}
+		{#each Array(4) as _}<div class="h-20 bg-card border border-border/30 rounded-xl"></div>{/each}
 	</div>
 {:else}
 	<div class="space-y-4">
 		<div class="mb-6">
-			<h2 class="text-xl font-semibold font-heading mb-1">Job Sources</h2>
+			<h2 class="text-xl font-semibold mb-1">Job Sources</h2>
 			<p class="text-sm text-muted-foreground">Enable or disable job source sites. Disabled sites will be skipped during the scraping batch.</p>
 		</div>
 		
 		<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
 			{#each sitesList as site}
-				<div class="group flex items-center justify-between p-4 bg-card/40 border border-border/50 rounded-xl hover:bg-card/80 hover:border-border transition-all shadow-sm hover:shadow-md">
+				<div class="group flex items-center justify-between p-4 bg-card border border-border/50 rounded-xl hover:bg-card/80 hover:border-border transition-all shadow-sm hover:shadow-md">
 					<div class="flex items-center gap-4 overflow-hidden">
 						<div class="w-10 h-10 rounded-full bg-background flex items-center justify-center border border-border/60 shadow-inner flex-shrink-0">
 							<Globe size={18} class="text-muted-foreground group-hover:text-primary transition-colors duration-300" />
@@ -138,7 +130,7 @@
 							<div class="flex items-center gap-2">
 								<p class="text-sm font-semibold text-foreground truncate">{site.display_name}</p>
 								{#if site.has_session}
-									<span class="flex items-center gap-1 text-[9px] uppercase tracking-wider font-bold text-green-400 bg-green-500/10 border border-green-500/20 px-1.5 py-0.5 rounded-md flex-shrink-0">
+									<span class="flex items-center gap-1 text-[11px] uppercase tracking-wider font-bold text-green-400 bg-green-500/10 border border-green-500/20 px-1.5 py-0.5 rounded-md flex-shrink-0">
 						<CheckCircle2 size={10} />Session</span>
 								{/if}
 							</div>
@@ -159,8 +151,8 @@
 	</div>
 {/if}
 
-<section class="mt-8 rounded-xl border border-border/50 bg-card/40 p-5">
-	<h2 class="mb-4 text-xl font-semibold font-heading">Job-site accounts</h2>
+<section class="mt-8 rounded-xl border border-border/50 bg-card p-5">
+	<h2 class="mb-4 text-xl font-semibold">Job-site accounts</h2>
 	{#if accountsLoading}
 		<p class="text-sm text-muted-foreground">Loading accounts…</p>
 	{:else if accounts.length === 0}

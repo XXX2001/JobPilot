@@ -102,17 +102,17 @@
 
 {#if sources.length > 0}
 	<div class="mb-3 flex flex-wrap items-center gap-1.5">
-		<span class="text-muted-foreground text-[10px] uppercase tracking-wide">Sources</span>
+		<span class="text-muted-foreground text-[11px] uppercase tracking-wide">Sources</span>
 		{#each sources as src (src.source)}
 			{@const Icon = statusIcon(src.status)}
 			<span
-				class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium {pillClass(src.status)}"
+				class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium {pillClass(src.status)}"
 				title={tooltipFor(src)}
 			>
 				<Icon size={10} />
 				{shortName(src.source)}
 				{#if src.last_job_count > 0}
-					<span class="opacity-70">·&nbsp;{src.last_job_count}</span>
+					<span>·&nbsp;{src.last_job_count}</span>
 				{/if}
 			</span>
 		{/each}

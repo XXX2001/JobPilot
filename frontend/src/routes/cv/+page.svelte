@@ -101,7 +101,7 @@
 
 <!-- Header -->
 <div class="mb-6">
-	<h1 class="text-xl font-semibold tracking-tight">CV Manager</h1>
+	<h1 class="text-3xl font-semibold tracking-tight">CV</h1>
 	<p class="text-xs text-muted-foreground mt-0.5">Upload your base LaTeX CV template and view tailored versions.</p>
 </div>
 
@@ -137,7 +137,7 @@
 		<div
 			class="relative border-2 border-dashed rounded-lg p-8 text-center transition-colors {dragOver
 				? 'border-primary bg-primary/5'
-				: 'border-border hover:border-border/60 bg-card/50'}"
+				: 'border-border hover:border-border/60 bg-card'}"
 			ondragover={onDragOver}
 			ondragleave={onDragLeave}
 			ondrop={onDrop}

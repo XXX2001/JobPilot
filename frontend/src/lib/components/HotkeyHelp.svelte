@@ -28,7 +28,7 @@
 		aria-modal="true"
 		aria-label="Keyboard shortcuts"
 		tabindex="-1"
-		class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+		class="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
 		use:focusTrap
 	>
 		<!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -55,7 +55,7 @@
 				{#each grouped as [group, bindings]}
 					<div>
 						<p class="text-muted-foreground mb-2 text-xs font-semibold uppercase tracking-wide">
-							{group === '/' ? 'Job Queue' : group}
+							{group === '/' ? 'Jobs' : group}
 						</p>
 						<div class="space-y-1.5">
 							{#each bindings as { key, label }}

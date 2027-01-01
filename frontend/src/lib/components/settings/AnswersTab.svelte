@@ -112,16 +112,9 @@
 	onMount(load);
 </script>
 
-<style>
-	@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap');
-	.font-heading {
-		font-family: 'Outfit', sans-serif;
-	}
-</style>
-
 {#snippet answerForm()}
 	<form onsubmit={(e) => { e.preventDefault(); save(); }} class="space-y-4">
-		<h3 class="font-heading font-semibold">{editing === null ? 'Add answer' : 'Edit answer'}</h3>
+		<h3 class="font-semibold">{editing === null ? 'Add answer' : 'Edit answer'}</h3>
 		<fieldset disabled={busy !== null} class="space-y-4">
 			<legend class="sr-only">Answer details</legend>
 			<div class="space-y-1.5"><label for={`${id}-meaning`} class="text-sm font-medium">Meaning</label><input id={`${id}-meaning`} type="text" required maxlength="1000" bind:value={meaning} class={inputClass} /></div>
@@ -143,19 +136,19 @@
 {/snippet}
 
 {#if loading}
-	<div class="space-y-3 animate-pulse">{#each Array(4) as _}<div class="h-20 bg-card/50 border border-border/30 rounded-xl"></div>{/each}</div>
+	<div class="space-y-3 animate-pulse">{#each Array(4) as _}<div class="h-20 bg-card border border-border/30 rounded-xl"></div>{/each}</div>
 {:else if loadError}
 	<div role="alert" class="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm"><p>{loadError}</p><button type="button" onclick={load} class={`mt-3 ${buttonClass}`}>Retry</button></div>
 {:else}
 	<div class="space-y-6">
 		<div class="space-y-2">
-			<h2 class="text-xl font-semibold font-heading">Answers</h2>
+			<h2 class="text-xl font-semibold">Answers</h2>
 			<p class="text-sm text-muted-foreground">Facts JobPilot may type into forms. Consent and sensitive questions (health, disability, origin, criminal record) are never stored; you answer those in the form.</p>
 		</div>
 		{#if expiredCount}<p class="text-sm rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">{expiredCount === 1 ? 'One stored answer needs' : `${expiredCount} stored answers need`} a new look. Until you confirm again, JobPilot leaves such a question open.</p>{/if}
 		{#if success}<p role="status" class="text-sm">{success}</p>{/if}
-		<section class="bg-card/40 border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm space-y-5">
-			<h3 class="font-heading font-semibold">Common questions</h3>
+		<section class="bg-card border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm space-y-5">
+			<h3 class="font-semibold">Common questions</h3>
 			{#if !common.length}<p class="text-sm text-muted-foreground">No common questions left to add.</p>{/if}
 			{#each common as entry, index (entry.meaning)}
 				<form onsubmit={(e) => { e.preventDefault(); saveStarter(entry); }} class="space-y-2">
@@ -173,10 +166,10 @@
 			{/each}
 		</section>
 		<section class="space-y-4">
-			<h3 class="font-heading font-semibold">Stored answers</h3>
+			<h3 class="font-semibold">Stored answers</h3>
 			{#if !rows.length}<p class="text-sm text-muted-foreground">No answers stored yet.</p>{/if}
 			{#each sorted as row (row.id)}
-				<article class="bg-card/40 border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm space-y-3 min-w-0">
+				<article class="bg-card border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm space-y-3 min-w-0">
 					{#if editing === row.id}
 						{@render answerForm()}
 					{:else}
@@ -194,6 +187,6 @@
 				</article>
 			{/each}
 		</section>
-		{#if editing === null}<section class="bg-card/40 border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm">{@render answerForm()}</section>{/if}
+		{#if editing === null}<section class="bg-card border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm">{@render answerForm()}</section>{/if}
 	</div>
 {/if}

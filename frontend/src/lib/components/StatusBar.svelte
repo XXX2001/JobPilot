@@ -11,7 +11,7 @@
 </script>
 
 <div
-	class="border-t border-border px-4 py-1.5 flex items-center gap-3 text-xs text-muted-foreground bg-background/80 backdrop-blur-sm"
+	class="border-t border-border px-4 py-1.5 flex items-center gap-3 text-xs text-muted-foreground bg-background"
 >
 	{#if $wsStatus === 'connected'}
 		<span class="inline-block w-1.5 h-1.5 rounded-full bg-green-500"></span>
@@ -38,7 +38,6 @@
 						class="h-full bg-primary transition-all duration-300"
 						style="width: {$lastMessage.progress * 100}%"
 					></div>
-					<div class="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent animate-progress-shimmer"></div>
 				</div>
 				<span class="tabular-nums">{Math.round($lastMessage.progress * 100)}%</span>
 			{/if}

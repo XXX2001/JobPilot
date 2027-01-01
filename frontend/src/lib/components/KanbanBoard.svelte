@@ -115,22 +115,22 @@
 	{#each COLUMNS as col}
 		{@const items = byColumn()[col.id] ?? []}
 		<div
-			class="flex flex-col flex-shrink-0 w-60 rounded-lg border {dragOverCol === col.id
+			class="flex flex-col flex-shrink-0 w-60 overflow-hidden rounded-lg border {dragOverCol === col.id
 				? 'border-primary/50 bg-primary/5'
-				: 'border-border bg-card/50'} transition-colors"
+				: 'border-border bg-card'} transition-colors"
 			ondragover={(e) => onDragOver(e, col.id)}
 			ondrop={(e) => onDrop(e, col.id)}
 			role="region"
 			aria-label="{col.label} column"
 		>
 			<!-- Column header -->
-			<div class="flex items-center gap-2 px-3 py-2.5 border-b border-border {col.color} border-l-4">
+			<div class="flex items-center gap-2 px-3 py-2.5 border-b border-l-4 {col.color}">
 				<span class="text-xs font-medium flex-1">{col.label}</span>
 				<span class="text-xs px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground">{items.length}</span>
 			</div>
 
 			{#if col.id === 'rejected' && rejectionMessage}
-				<div class="px-3 py-1.5 text-xs italic text-amber-400/70 border-b border-border bg-amber-500/5">
+				<div class="px-3 py-1.5 text-xs italic text-amber-400 border-b border-border bg-amber-500/5">
 					{rejectionMessage.emoji} {rejectionMessage.message}
 				</div>
 			{/if}
@@ -147,7 +147,7 @@
 					>
 						<!-- Drag handle + title -->
 						<div class="flex items-start gap-1.5">
-							<GripVertical size={12} class="text-muted-foreground/40 mt-0.5 flex-shrink-0 group-hover:text-muted-foreground transition-colors" />
+							<GripVertical size={12} class="text-muted-foreground mt-0.5 flex-shrink-0 group-hover:text-muted-foreground transition-colors" />
 							<div class="flex-1 min-w-0">
 								{#if app.job_match_id}
 									<a href="/jobs/{app.job_match_id}" class="text-xs font-medium line-clamp-1 hover:text-primary hover:underline transition-colors">{app.job_title ?? 'Unknown Position'}</a>
@@ -217,7 +217,7 @@
 									noteInputs = { ...noteInputs, [app.id]: (e.target as HTMLInputElement).value };
 								}}
 								onkeydown={(e) => e.key === 'Enter' && addNote(app.id)}
-								class="min-w-0 flex-1 text-xs px-2 py-1 bg-muted/50 border border-border rounded text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:border-primary/50"
+								class="min-w-0 flex-1 text-xs px-2 py-1 bg-muted/50 border border-border rounded text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary/50"
 							/>
 							<div class="relative">
 								<button
@@ -243,7 +243,7 @@
 				{/each}
 
 				{#if items.length === 0}
-					<div class="flex items-center justify-center py-8 text-muted-foreground/40 text-xs">
+					<div class="flex items-center justify-center py-8 text-muted-foreground text-xs">
 						Drop here
 					</div>
 				{/if}

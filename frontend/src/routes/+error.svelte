@@ -10,7 +10,7 @@
 	<FloatingEmoji emoji="🗺️" size="lg" />
 
 	<div class="space-y-2">
-		<h1 class="text-6xl font-bold text-foreground/20 animate-gentle-bounce">
+		<h1 class="text-6xl font-bold text-muted-foreground">
 			{$page.status}
 		</h1>
 		<p class="text-sm text-muted-foreground font-medium max-w-xs">
@@ -22,6 +22,6 @@
 		href="/"
 		class="mt-4 text-xs px-4 py-2 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
 	>
-		Back to Job Queue
+		Back to Today
 	</a>
 </div>

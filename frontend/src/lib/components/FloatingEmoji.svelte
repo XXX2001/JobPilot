@@ -10,6 +10,6 @@
 	const sizes = { sm: 'text-2xl', md: 'text-4xl', lg: 'text-5xl' };
 </script>
 
-<div class="animate-float inline-block {sizes[size]}">
+<div class="inline-block {sizes[size]}">
 	{emoji}
 </div>

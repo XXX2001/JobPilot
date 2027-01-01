@@ -11,22 +11,8 @@
 	import HotkeyHelp from '$lib/components/HotkeyHelp.svelte';
 	import { page } from '$app/stores';
 	import { handle as hotkeyHandle, setCurrentRoute } from '$lib/utils/hotkeys';
-	import {
-		LayoutDashboard,
-		KanbanSquare,
-		Route,
-		FileText,
-		Mail,
-		Settings,
-		BarChart2,
-		Inbox,
-		Compass,
-		Sun,
-		Moon,
-		Wifi,
-		WifiOff,
-		Loader2
-	} from 'lucide-svelte';
+	import { SCREENS, screenOf } from '$lib/utils/screens';
+	import { Briefcase, Compass, FileText, House, Loader2, Moon, Send, Settings, Sun, WifiOff } from 'lucide-svelte';
 
 	let { children } = $props();
 
@@ -39,16 +25,14 @@
 		setCurrentRoute($page.route.id ?? '/');
 	});
 
-	const navLinks = [
-		{ href: '/', label: 'Today', icon: LayoutDashboard },
-		{ href: '/queue', label: 'Queue', icon: KanbanSquare },
-		{ href: '/tracker', label: 'Tracker', icon: Route },
-		{ href: '/inbox', label: 'Inbox', icon: Inbox },
-		{ href: '/cv', label: 'CV Manager', icon: FileText },
-		{ href: '/letters', label: 'Letters', icon: Mail },
-		{ href: '/settings', label: 'Settings', icon: Settings },
-		{ href: '/analytics', label: 'Analytics', icon: BarChart2 }
-	];
+	const icons: Record<string, typeof House> = {
+		'/': House,
+		'/queue': Briefcase,
+		'/tracker': Send,
+		'/cv': FileText,
+		'/settings': Settings
+	};
+	const screen = $derived(screenOf($page.url.pathname));
 </script>
 
 <svelte:head>
@@ -68,7 +52,7 @@
 		{#each $toasts as t (t.id)}
 			<div
 				role="status"
-				class="rounded-lg border px-4 py-3 shadow-lg backdrop-blur-sm bg-card/95 animate-fade-in-up
+				class="rounded-lg border px-4 py-3 shadow-lg bg-card/95
 					{t.kind === 'success'
 						? 'border-emerald-500/30'
 						: t.kind === 'warning'
@@ -104,38 +88,34 @@
 {/if}
 
 <div class="flex h-dvh flex-col text-foreground overflow-hidden md:flex-row">
-	<!-- Sidebar; on a phone, a row of icons that names the open page -->
-	<aside class="glass flex flex-shrink-0 items-center gap-0.5 overflow-x-auto border-x-0 border-t-0 border-b px-2 py-1.5 md:w-[224px] md:flex-col md:items-stretch md:overflow-visible md:border-b-0 md:border-r md:px-3 md:py-5">
+	<!-- Sidebar; on a phone, a bar at the bottom -->
+	<aside class="order-last flex flex-shrink-0 border-t bg-background px-1 py-1 md:order-none md:w-[224px] md:flex-col md:gap-1 md:border-t-0 md:px-4 md:py-6">
 		<!-- Wordmark -->
-		<div class="px-3 py-2 mb-4 hidden items-center gap-2.5 md:flex">
-			<span
-				class="grid h-8 w-8 place-items-center rounded-xl aurora-ring aurora-glow text-primary"
-			>
-				<Compass size={17} strokeWidth={2.25} />
+		<div class="mb-5 hidden items-center gap-2.5 px-3 md:flex">
+			<span class="grid h-7 w-7 place-items-center rounded-[9px] bg-primary text-primary-foreground">
+				<Compass size={16} strokeWidth={2.25} />
 			</span>
-			<span class="font-display text-[1.35rem] font-semibold leading-none text-aurora">JobPilot</span>
+			<span class="text-xl font-bold leading-none tracking-tight">JobPilot</span>
 		</div>
 
-		<!-- Nav links -->
-		{#each navLinks as link}
-			{@const isActive = $page.url.pathname === link.href}
-			<a
-				href={link.href}
-				aria-label={link.label}
-				aria-current={isActive ? 'page' : undefined}
-				class="group relative flex flex-shrink-0 items-center gap-2 px-2.5 py-2 md:gap-3 md:px-3 rounded-lg text-sm transition-all duration-200
-					{isActive
-					? 'glass aurora-ring text-foreground font-medium shadow-aurora'
-					: 'text-muted-foreground hover:text-foreground hover:bg-accent/60'}"
-			>
-				{#if isActive}
-					<span class="absolute left-0 top-1/2 hidden md:block -translate-y-1/2 h-5 w-[3px] rounded-full"
-						style="background:linear-gradient(hsl(var(--aurora-from)),hsl(var(--aurora-to)))"></span>
-				{/if}
-				<link.icon size={16} class={isActive ? 'text-primary' : 'transition-transform group-hover:scale-110'} />
-				<span class={isActive ? '' : 'hidden md:inline'}>{link.label}</span>
-			</a>
-		{/each}
+		<!-- The five screens -->
+		<nav aria-label="Screens" class="flex flex-1 md:flex-none md:flex-col md:gap-1">
+			{#each SCREENS as link (link.href)}
+				{@const isActive = screen === link}
+				{@const Icon = icons[link.href]}
+				<a
+					href={link.href}
+					aria-current={isActive ? 'page' : undefined}
+					class="flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 rounded-md text-[11px] transition-colors md:flex-none md:flex-row md:justify-start md:gap-3 md:px-3 md:text-sm
+						{isActive
+						? 'font-semibold text-foreground md:bg-accent'
+						: 'text-muted-foreground hover:text-foreground md:hover:bg-card'}"
+				>
+					<Icon size={18} class={isActive ? 'text-primary' : ''} />
+					{link.label}
+				</a>
+			{/each}
+		</nav>
 
 		<!-- Spacer -->
 		<div class="hidden flex-1 md:block"></div>
@@ -143,10 +123,7 @@
 		<!-- WS status indicator -->
 		<div class="px-3 py-2 hidden items-center gap-2.5 text-xs text-muted-foreground md:flex">
 			{#if $wsStatus === 'connected'}
-				<span class="relative inline-flex h-2 w-2 items-center justify-center">
-					<span class="animate-ping-soft text-emerald-400"></span>
-					<span class="relative h-2 w-2 rounded-full bg-emerald-400"></span>
-				</span>
+				<span class="h-2 w-2 rounded-full bg-emerald-400"></span>
 				<span>Live</span>
 			{:else if $wsStatus === 'reconnecting'}
 				<Loader2 size={14} class="animate-spin text-amber-400" />
@@ -169,8 +146,8 @@
 		<!-- Dark mode toggle -->
 		<button
 			onclick={toggleMode}
-			class="mx-3 hidden items-center gap-2 px-3 py-2 md:flex rounded-md text-sm text-muted-foreground
-				hover:text-foreground hover:bg-accent/50 transition-colors"
+			class="hidden items-center gap-3 px-3 py-2 md:flex rounded-md text-sm text-muted-foreground
+				hover:text-foreground hover:bg-card transition-colors"
 		>
 			<Sun size={16} class="dark:hidden" />
 			<Moon size={16} class="hidden dark:block" />
@@ -183,6 +160,22 @@
 	<div class="flex min-h-0 min-w-0 flex-col flex-1 overflow-hidden">
 		<!-- Page content -->
 		<main class="flex-1 overflow-y-auto p-4 md:p-6">
+			{#if screen?.tabs}
+				<nav aria-label={screen.label} class="mb-6 flex w-fit gap-1 rounded-xl bg-card p-1">
+					{#each screen.tabs as tab (tab.href)}
+						{@const isOpen = $page.url.pathname === tab.href}
+						<a
+							href={tab.href}
+							aria-current={isOpen ? 'page' : undefined}
+							class="rounded-lg px-4 py-2 text-sm transition-colors {isOpen
+								? 'bg-accent font-semibold text-foreground'
+								: 'text-muted-foreground hover:text-foreground'}"
+						>
+							{tab.label}
+						</a>
+					{/each}
+				</nav>
+			{/if}
 			{@render children()}
 		</main>
 
@@ -190,4 +183,3 @@
 		<StatusBar />
 	</div>
 </div>
-

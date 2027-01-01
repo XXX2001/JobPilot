@@ -92,7 +92,7 @@
 				<span class="font-medium text-red-400">Pipeline Error</span>
 			{:else}
 				<span class="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse"></span>
-				<span class="font-mono font-medium text-amber-400">BATCH IN PROGRESS</span>
+				<span class="font-mono font-medium text-amber-400">Search in progress</span>
 			{/if}
 			<span class="text-muted-foreground">·</span>
 			<span class="font-mono text-muted-foreground tabular-nums">{formatElapsed(elapsed)}</span>
@@ -136,7 +136,7 @@
 						</div>
 					{:else if status === 'active'}
 						<div class="relative flex h-[17px] w-[17px] items-center justify-center">
-							<div class="absolute inset-0 rounded-full bg-amber-500/20 ring-1 ring-amber-500/50 animate-glow-pulse"></div>
+							<div class="absolute inset-0 rounded-full bg-amber-500/20 ring-1 ring-amber-500/50"></div>
 							<div class="h-[7px] w-[7px] rounded-full bg-amber-400 animate-pulse"></div>
 						</div>
 					{:else}
@@ -157,22 +157,22 @@
 									? 'text-amber-400'
 									: status === 'error'
 										? 'text-red-400'
-										: 'text-muted-foreground/40'}
+										: 'text-muted-foreground'}
 						/>
 						<span
 							class="text-sm font-medium {status === 'done'
-								? 'text-green-400/80'
+								? 'text-green-400'
 								: status === 'active'
 									? 'text-foreground'
 									: status === 'error'
 										? 'text-red-400'
-										: 'text-muted-foreground/40'}"
+										: 'text-muted-foreground'}"
 						>
 							{step.label}
 						</span>
 
 						{#if status === 'done'}
-							<span class="text-[10px] font-mono text-green-500/50 uppercase tracking-wider">done</span>
+							<span class="text-[11px] font-mono text-green-500 uppercase tracking-wider">done</span>
 						{/if}
 					</div>
 
@@ -188,18 +188,17 @@
 							<div class="flex items-center gap-3">
 								<div class="relative h-1 flex-1 overflow-hidden rounded-full bg-muted/30">
 									<div
-										class="h-full rounded-full bg-gradient-to-r from-amber-500 to-amber-400 transition-all duration-500 ease-out"
+										class="h-full rounded-full bg-amber-500 transition-all duration-500 ease-out"
 										style="width: {stepProgress * 100}%"
 									></div>
-									<div class="absolute inset-0 bg-gradient-to-r from-transparent via-white/[0.07] to-transparent animate-progress-shimmer"></div>
 								</div>
-								<span class="font-mono text-[10px] text-amber-400/70 tabular-nums w-8 text-right">
+								<span class="font-mono text-[11px] text-amber-400 tabular-nums w-8 text-right">
 									{Math.round(progress * 100)}%
 								</span>
 							</div>
 						</div>
 					{:else if status === 'error'}
-						<p class="mt-2 font-mono text-xs text-red-400/80 leading-relaxed">
+						<p class="mt-2 font-mono text-xs text-red-400 leading-relaxed">
 							{statusMessage}
 						</p>
 					{/if}
@@ -211,7 +210,7 @@
 	<!-- Overall progress -->
 	{#if !isError && !isComplete}
 		<div class="mt-8 border-t border-border/30 pt-4">
-			<div class="flex items-center justify-between text-[10px] font-mono text-muted-foreground/60 uppercase tracking-widest">
+			<div class="flex items-center justify-between text-[11px] font-mono text-muted-foreground uppercase tracking-widest">
 				<span>Overall</span>
 				<span class="tabular-nums">{Math.round(progress * 100)}%</span>
 			</div>
@@ -228,7 +227,7 @@
 	{#if isComplete}
 		<div class="mt-6 rounded-lg border border-green-500/15 bg-green-500/5 px-4 py-3 text-center">
 			<p class="text-sm font-medium text-green-400">All steps complete</p>
-			<p class="mt-0.5 text-xs text-green-400/60">{statusMessage}</p>
+			<p class="mt-0.5 text-xs text-green-400">{statusMessage}</p>
 		</div>
 	{/if}
 </div>

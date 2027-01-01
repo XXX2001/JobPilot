@@ -62,7 +62,7 @@
 	{:else}<p class="text-sm text-muted-foreground">Loading…</p>{/if}
 {:else}
 	<form onsubmit={(e) => { e.preventDefault(); save(); }} class="space-y-6">
-		<div class="bg-card/40 border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm space-y-6">
+		<div class="bg-card border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm space-y-6">
 			<div class="space-y-3">
 				<h2 class="text-xl font-semibold">Automation</h2>
 				<p class="text-sm">{stateText(status)}</p>

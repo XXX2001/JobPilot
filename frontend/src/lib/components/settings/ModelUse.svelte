@@ -29,10 +29,10 @@
 	</table>
 {/snippet}
 
-<div class="bg-card/40 border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4">
+<div class="bg-card border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4">
 	<div class="flex items-start justify-between gap-4">
 		<div class="space-y-1">
-			<h2 class="text-xl font-semibold font-heading">Model use</h2>
+			<h2 class="text-xl font-semibold">Model use</h2>
 			<p class="text-sm text-muted-foreground">Every call JobPilot makes to a model, counted by what it was for. The price is Claude's list price for the same tokens: a Claude plan is not billed per call. Days are UTC days.</p>
 		</div>
 		<button type="button" onclick={load} class="shrink-0 rounded-lg border border-border/60 px-3 py-1.5 text-sm hover:bg-accent">Refresh</button>

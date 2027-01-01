@@ -124,30 +124,22 @@
 	});
 </script>
 
-<style>
-	@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap');
-
-	.font-heading {
-		font-family: 'Outfit', sans-serif;
-	}
-</style>
-
 {#if sourcesLoading}
 	<div class="space-y-4 animate-pulse">
-		{#each Array(2) as _}<div class="h-24 bg-card/50 border border-border/30 rounded-xl"></div>{/each}
+		{#each Array(2) as _}<div class="h-24 bg-card border border-border/30 rounded-xl"></div>{/each}
 	</div>
 {:else}
 	<div class="space-y-8">
 		<!-- API Configs -->
 		<section>
 			<div class="mb-4">
-				<h2 class="text-xl font-semibold font-heading mb-1">API Integrations</h2>
+				<h2 class="text-xl font-semibold mb-1">API Integrations</h2>
 				<p class="text-sm text-muted-foreground">Manage your third-party API configurations via the <code class="text-xs bg-muted px-1 py-0.5 rounded text-foreground">.env</code> file.</p>
 			</div>
 			
 			<div class="grid grid-cols-1 gap-4">
 				<!-- LLM provider -->
-				<div class="p-5 bg-card/40 border border-border/50 rounded-xl shadow-sm relative overflow-hidden group hover:border-border transition-colors">
+				<div class="p-5 bg-card border border-border/50 rounded-xl shadow-sm relative overflow-hidden group hover:border-border transition-colors">
 					<div class="absolute top-0 right-0 w-32 h-32 bg-accent/5 rounded-full blur-2xl -mr-10 -mt-10 group-hover:bg-accent/10 transition-colors"></div>
 					<div class="relative flex flex-col h-full">
 						<div class="flex items-start justify-between mb-4">
@@ -161,19 +153,19 @@
 								</div>
 							</div>
 							{#if sources?.llm?.configured}
-								<span class="flex items-center gap-1 text-[10px] uppercase tracking-wider font-bold text-green-400 bg-green-500/10 border border-green-500/20 px-2 py-1 rounded-md">
+								<span class="flex items-center gap-1 text-[11px] uppercase tracking-wider font-bold text-green-400 bg-green-500/10 border border-green-500/20 px-2 py-1 rounded-md">
 									<CheckCircle2 size={12} /> Configured
 								</span>
 							{:else}
-								<span class="flex items-center gap-1 text-[10px] uppercase tracking-wider font-bold text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 px-2 py-1 rounded-md">
+								<span class="flex items-center gap-1 text-[11px] uppercase tracking-wider font-bold text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 px-2 py-1 rounded-md">
 									<AlertCircle size={12} /> Missing
 								</span>
 							{/if}
 						</div>
 						
 						<div class="mt-auto pt-2">
-							<p class="text-xs text-muted-foreground/80 leading-relaxed mt-2">
-								Uses your logged-in Claude Code or Codex CLI (no key), or <code class="text-[10px] bg-muted px-1 py-0.5 rounded text-foreground">LLM_API_KEY</code> / <code class="text-[10px] bg-muted px-1 py-0.5 rounded text-foreground">LLM_BASE_URL</code> if set. Used for CV tailoring.
+							<p class="text-xs text-muted-foreground leading-relaxed mt-2">
+								Uses your logged-in Claude Code or Codex CLI (no key), or <code class="text-[11px] bg-muted px-1 py-0.5 rounded text-foreground">LLM_API_KEY</code> / <code class="text-[11px] bg-muted px-1 py-0.5 rounded text-foreground">LLM_BASE_URL</code> if set. Used for CV tailoring.
 							</p>
 
 							<button type="button" onclick={testConnection} disabled={testing}
@@ -196,14 +188,14 @@
 												{#if r.ok}
 													<span class="text-muted-foreground"> — {r.detail}{#if r.latency_ms != null} ({r.latency_ms} ms){/if}</span>
 												{:else}
-													<span class="text-red-400/90 break-words"> — {r.error}</span>
+													<span class="text-red-400 break-words"> — {r.error}</span>
 												{/if}
 											</div>
 										</div>
 									{/each}
 									{#if detectedModels.length > 0}
-										<p class="text-muted-foreground/80 pt-1">
-											Models at endpoint: <code class="text-[10px] bg-muted px-1 py-0.5 rounded text-foreground">{detectedModels.slice(0, 6).join(', ')}</code>
+										<p class="text-muted-foreground pt-1">
+											Models at endpoint: <code class="text-[11px] bg-muted px-1 py-0.5 rounded text-foreground">{detectedModels.slice(0, 6).join(', ')}</code>
 										</p>
 									{/if}
 								</div>
@@ -223,15 +215,15 @@
 		<section>
 			<div class="mb-4 flex items-center justify-between">
 				<div>
-					<h3 class="text-xl font-semibold font-heading mb-1">Custom Websites</h3>
+					<h3 class="text-xl font-semibold mb-1">Custom Websites</h3>
 					<p class="text-sm text-muted-foreground">Add any job board, careers page, or company website URL to scrape for job listings.</p>
 				</div>
 			</div>
 
 			{#if customSitesLoading}
-				<div class="h-16 bg-card/50 rounded-xl animate-pulse border border-border/30"></div>
+				<div class="h-16 bg-card rounded-xl animate-pulse border border-border/30"></div>
 			{:else}
-				<div class="bg-card/30 border border-border/50 rounded-xl overflow-hidden shadow-sm">
+				<div class="bg-card border border-border/50 rounded-xl overflow-hidden shadow-sm">
 					{#if customSitesList.length > 0}
 						<div class="divide-y divide-border/40">
 							{#each customSitesList as site}
@@ -258,7 +250,7 @@
 					{/if}
 					
 					<form onsubmit={(e) => { e.preventDefault(); addCustomSite(); }} class="p-4 bg-muted/10">
-						<p class="text-xs font-medium text-foreground/80 mb-3 uppercase tracking-wider">Add New Source</p>
+						<p class="text-xs font-medium text-foreground mb-3 uppercase tracking-wider">Add New Source</p>
 						<div class="flex flex-col md:flex-row gap-3">
 							<input type="text" placeholder="Short id (e.g. company_careers)" bind:value={newCustomSite.name} required
 								class="flex-1 min-w-[140px] text-sm px-3.5 py-2.5 bg-background border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all shadow-sm" />

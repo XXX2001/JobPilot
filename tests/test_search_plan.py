@@ -1122,8 +1122,8 @@ async def _add_described_matches(n: int, triage: str | None, digest: str) -> Non
 
 
 async def test_reading_stops_for_actionable_or_undecided_jobs_and_never_for_maybe(clock, board):
-    """Seen live: 26 "maybe" and 4 "apply" throttled the reading; the autopilot never picks a
-    "maybe". The undecided ones have a cap of their own, so reading cannot run away."""
+    """Seen live: 26 "maybe" and 4 "apply" throttled the reading: better jobs must
+    still be found while the "maybe" ones are worked off. The undecided ones have a cap of their own, so reading cannot run away."""
     criteria = {"must_have": ["robotics"]}
     digest = shortlist.criteria_hash(criteria)
     await setup(["x"], criteria=criteria, daily_limit=2)
@@ -1232,7 +1232,7 @@ async def test_an_unread_job_holds_the_searches_back_but_not_while_its_site_refu
 
 
 @pytest.mark.parametrize("triage, level, link", [
-    ("maybe", {}, "https://jobs.test/1"),  # JobPilot never applies to these by itself
+    ("skip", {}, "https://jobs.test/1"),
     ("apply", {"auto_pick": False}, "https://jobs.test/1"),  # the owner picks
     ("apply", {}, "https://www.indeed.com/viewjob?jk=1"),
 ])

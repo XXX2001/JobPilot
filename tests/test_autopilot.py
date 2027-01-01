@@ -291,10 +291,10 @@ async def test_nothing_is_picked_without_the_option_or_while_paused(
     assert await rows() == [] and queue.filled == []
 
 
-async def test_only_open_jobs_of_apply_first_that_nobody_touched_are_picked(always):
-    good = await judged(1, 60)
+async def test_open_jobs_that_nobody_touched_are_picked_apply_first_before_maybe(always):
+    good, maybe = await judged(1, 60), await judged(2, 95, triage="maybe")
     for number, more in enumerate((
-        dict(triage="maybe"), dict(triage="skip"), dict(triage="title_only"), dict(triage=None),
+        dict(triage="skip"), dict(triage="title_only"), dict(triage=None),
         dict(triage="closed"), dict(owner_label="reject"), dict(digest="older criteria"),
         dict(status="skipped"), dict(status="applied"),
     ), start=10):
@@ -313,8 +313,8 @@ async def test_only_open_jobs_of_apply_first_that_nobody_touched_are_picked(alwa
         job = await db.get(Job, (await db.get(JobMatch, await judged(33, 95))).job_id)
         job.url = job.apply_url = ""
         await db.commit()
-        assert await autopilot.pick(db, 5) == 1
-    assert [row.job_match_id for row in await rows() if row.status == "queued"] == [good]
+        assert await autopilot.pick(db, 5) == 2
+    assert [row.job_match_id for row in await rows() if row.status == "queued"] == [good, maybe]
 
 
 @pytest.mark.parametrize("extra, app_status, hours_ago, offered, event, target_id", [
@@ -410,11 +410,38 @@ async def test_a_withdrawn_retry_is_offered_again_when_the_match_returns_to_appl
         (await db.get(JobMatch, match)).triage = "maybe"
         await db.commit()
         await autopilot.withdraw(db)
+    assert any(row.status == "queued" for row in await rows())
+    async with AsyncSessionLocal() as db:
+        (await db.get(JobMatch, match)).triage = "skip"
+        await db.commit()
+        await autopilot.withdraw(db)
     assert not any(row.status == "queued" for row in await rows())
     async with AsyncSessionLocal() as db:
         (await db.get(JobMatch, match)).triage = "apply"
         await db.commit()
         assert match in await autopilot.candidates(db)
+
+
+@pytest.mark.parametrize("verdict, said", [
+    ("apply", ""), ("maybe", ""), ("skip", "rejected"), ("closed", "rejected"),
+])
+async def test_a_picked_job_is_sent_unless_it_was_rejected_or_closed_since(
+    always, verdict, said
+):
+    await switch()
+    match = await judged(1, 60, triage=verdict)
+    async with AsyncSessionLocal() as db:
+        application = Application(job_match_id=match, method="auto", status="pending",
+                                  quota_reserved_at=naive_utc_now())
+        db.add(application)
+        await db.flush()
+        request = PrepareRequest(job_match_id=match, application_id=application.id,
+                                 apply_url=link(1), host="x", status="filling", auto_picked=True)
+        db.add(request)
+        await db.commit()
+    answer = await autopilot.before_click(
+        request.id, accepted=[], written=False, verified=True, record=False)
+    assert (said in answer if said else not answer), answer
 
 
 async def test_a_try_without_a_form_model_does_not_count_as_the_retry():

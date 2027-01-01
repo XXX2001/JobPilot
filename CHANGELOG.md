@@ -23,8 +23,10 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 ## Apply first, then search — 2027-01-01
 
 - **No search starts before the jobs already found are done:** read, judged and applied to. The search still starts once
-  a day at most. What JobPilot cannot do by itself holds nothing back: jobs in Maybe, forms left to you, and sites that
+  a day at most. What JobPilot cannot do by itself holds nothing back: forms left to you, and sites that
   refuse. Your own click on the search button searches at once.
+- **JobPilot also applies to the jobs in "Maybe"**, after those in "Apply first". Only a job that the model rejected is
+  left out.
 
 ## A simpler backend — 2027-01-01
 

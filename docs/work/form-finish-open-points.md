@@ -4,7 +4,7 @@ Left open by the change that ends filled forms, lets the local model write, and 
 
 ## For the owner to decide
 
-- **A "want" label on a job in "Maybe".** Autopilot picks jobs from "Apply first" only (`backend/applier/autopilot.py#_wanted`). The label is used for the shortlist's report, not for picking. The dashboard therefore says "prepare the Maybe jobs you want yourself". Letting a label make autopilot pick and send a job would widen what autopilot sends, so it was not changed.
+- **A "want" label on a job in "Maybe".** Settled on 2027-01-01: autopilot takes the jobs in "Maybe" after those in "Apply first", with or without a label.
 - **A ready form after the no-progress stop.** Such a form goes to the owner, also with autopilot on, because the model never said it was done. If real forms show that the stop fires mostly on complete forms, code's own ready check could be trusted there.
 
 ## Not established

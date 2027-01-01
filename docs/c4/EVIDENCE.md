@@ -13,7 +13,7 @@ Relationships: 116, of which 0 tagged `assumed`.
 
 | From | To | What | Kind | Evidence | Status |
 |---|---|---|---|---|---|
-| Autopilot policy | Database | reads the jobs judged apply | sql | backend/applier/autopilot.py:347 | OK |
+| Autopilot policy | Database | reads the jobs judged apply or maybe | sql | backend/applier/autopilot.py:349 | OK |
 | In-page captcha solver | Decision model server | classifies image tiles | llm | backend/applier/recaptcha_inpage/decisions.py:134 | OK |
 | Chrome adapter and site policy | JobPilot Chrome | starts and attaches | cdp | backend/browser/chrome.py:358<br>backend/browser/chrome.py:84 | OK<br>OK |
 | Application engine | Manual apply | manual mode: opens the link |  | backend/applier/engine.py:212 | OK |

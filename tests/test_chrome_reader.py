@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -297,6 +297,48 @@ async def test_a_read_uses_the_budget_of_the_signed_in_reads(site, reader):
     assert len(site.requests) == 1 and only_the_owners_tab(site)
     # The signed-out budget of the site was not touched.
     assert await budget.waits("linkedin.com") is None
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_results_page_is_read_inside_the_same_budget(site, reader, monkeypatch):
+    monkeypatch.setattr(chrome_reader, "RESULTS_STILL_S", 0.6)
+    url = chrome_reader.results_url("linkedin", "lab technician", "France", None, 1)
+    site.pages[url] = html("<div id=a>One job</div><script>setTimeout(() => "
+                           "{document.body.append('a late job')}, 400)</script>")
+    outcome = await reader.search(url, "linkedin")
+    assert outcome.kind == "read" and "a late job</body>" in outcome.page
+    row = await budget_row()
+    assert (row.day_count, row.day_enriched, row.last_note) == (1, 0, "searched")
+    assert await reader.state(POSTING) == chrome_reader.WAIT  # a posting waits for its turn too
+    assert [u for _m, u in site.requests] == [url] and only_the_owners_tab(site)
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_the_jobs_home_page_instead_of_results_is_not_read(site, reader, monkeypatch):
+    monkeypatch.setattr(chrome_reader, "RESULTS_STILL_S", 0.6)
+    url = chrome_reader.results_url("linkedin", "lab technician", "France", None, 1)
+    site.pages[url] = html("Jobs for you<script>history.replaceState(0, '', '/jobs/')</script>")
+    assert (await reader.search(url, "linkedin")).kind == "no_text"
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_check_page_instead_of_results_stops_the_site_for_a_day(site, reader):
+    url = chrome_reader.results_url("linkedin", "lab technician", "France", None, 1)
+    site.pages[url] = (302, SITE + "/checkpoint/challenge/AbCd")
+    assert (await reader.search(url, "linkedin")).kind == "objection"
+    assert await reader.state(POSTING) == chrome_reader.AWAY
+    assert [u for _m, u in site.requests] == [url] and only_the_owners_tab(site)
+
+
+def test_the_searches_start_at_another_time_each_day_and_only_where_the_place_is_known():
+    days = [date(2027, 1, d) for d in range(1, 29)]
+    starts = [chrome_reader.search_start("linkedin", day) for day in days]
+    assert all(8 <= s.hour < 15 and s.date() == d for s, d in zip(starts, days, strict=True))
+    assert len({(s.hour, s.minute) for s in starts}) > 20
+    assert not chrome_reader.search_hours("linkedin", starts[0] - timedelta(minutes=1))
+    assert chrome_reader.search_hours("linkedin", starts[0])
+    assert not chrome_reader.search_hours("linkedin", starts[0].replace(hour=20, minute=0))
+    assert chrome_reader.results_url("linkedin", "lab technician", "Atlantis", None, 1) == ""
 
 
 @pytest.mark.asyncio(loop_scope="module")

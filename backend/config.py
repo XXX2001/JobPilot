@@ -142,7 +142,10 @@ class Settings(BaseSettings):
     # is drawn between the two values, in seconds. At the first sign that the site objects
     # (a sign-in or check page, HTTP 429 or 999) nothing is read there for 24 hours.
     CHROME_READ_GAP_SECONDS: Annotated[tuple[int, int], NoDecode] = (120, 300)
-    CHROME_READ_DAILY: int = Field(default=150, ge=0)  # per site and day
+    CHROME_READ_DAILY: int = Field(default=150, ge=0)  # per site and day, searches included
+    # Boards whose results pages are opened in that Chrome too, instead of signed out, for the
+    # places whose code is known (chrome_reader.py#PLACE_CODES). Only "linkedin" works today.
+    CHROME_SEARCH_SITES: Annotated[tuple[str, ...], NoDecode] = ()
     # Feature flag: enable Tier 1 Playwright direct filler (mirrors SCRAPLING_ENABLED)
     APPLY_TIER1_ENABLED: bool = True
     # Tier 2 (browser agent) caps per agent run. Past either one the run fails
@@ -237,16 +240,19 @@ class Settings(BaseSettings):
     def empty_form_model_key(cls, value):
         return None if value == "" else value
 
-    @field_validator("SIGNED_IN_SITES", mode="before")
+    @field_validator("SIGNED_IN_SITES", "CHROME_SEARCH_SITES", mode="before")
     @classmethod
-    def parse_signed_in_sites(cls, value):
+    def parse_signed_in_sites(cls, value, info):
         if isinstance(value, str):
             value = [site for site in value.split(",") if site.strip()]
         if isinstance(value, (tuple, list)):
             if any(not isinstance(site, str) for site in value):
-                raise ValueError("SIGNED_IN_SITES accepts only linkedin, indeed and wttj")
+                raise ValueError(f"{info.field_name} accepts only linkedin, indeed and wttj")
             sites = tuple(dict.fromkeys(site.strip().lower() for site in value))
-            if any(site not in ("linkedin", "indeed", "wttj") for site in sites):
+            if info.field_name == "CHROME_SEARCH_SITES":
+                if set(sites) - {"linkedin"}:
+                    raise ValueError("CHROME_SEARCH_SITES accepts only linkedin")
+            elif any(site not in ("linkedin", "indeed", "wttj") for site in sites):
                 raise ValueError("SIGNED_IN_SITES accepts only linkedin, indeed and wttj")
             return sites
         return value

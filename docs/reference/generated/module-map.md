@@ -9,7 +9,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/__init__.py` | 10 |  |
-| `backend/config.py` | 452 | Settings from the environment and ``.env``, and the paths built from them. |
+| `backend/config.py` | 458 | Settings from the environment and ``.env``, and the paths built from them. |
 | `backend/database.py` | 157 | Database utilities for JobPilot. |
 | `backend/defaults.py` | 27 | Shared default values and length limits. |
 | `backend/logging_config.py` | 238 | Structured JSON logging configuration for JobPilot. |
@@ -238,15 +238,16 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/scraping/adaptive_scraper.py` | 307 | Adaptive browser-use scraper that works on any website. |
 | `backend/scraping/boards.py` | 303 | Read the pages of job boards whose structure is regular, in code. |
 | `backend/scraping/budget.py` | 501 | One request budget per job site, for signed-out page requests. |
-| `backend/scraping/chrome_reader.py` | 449 | Read a posting page in the signed-in JobPilot Chrome, the way the owner would open it. |
+| `backend/scraping/chrome_reader.py` | 620 | Read a posting or a results page in the signed-in JobPilot Chrome, as the owner opens it. |
 | `backend/scraping/deduplicator.py` | 101 | Recognises the same job found twice and keeps the better link. |
 | `backend/scraping/details.py` | 185 | Read public posting evidence without borrowing the owner's site credentials. |
 | `backend/scraping/html_text.py` | 25 | Convert visible job-description HTML to Markdown. |
 | `backend/scraping/json_utils.py` | 206 | Shared JSON extraction and job-parsing utilities for all scraper tiers. |
 | `backend/scraping/orchestrator.py` | 335 | Scraping orchestrator — the sources one batch run searches at once. |
-| `backend/scraping/plan.py` | 1040 | The paced search of the job boards. |
+| `backend/scraping/plan.py` | 1238 | The paced search of the job boards. |
 | `backend/scraping/scrapling_fetcher.py` | 432 | Signed-out page reader for the job boards: one plain HTTP request, then code or a model. |
 | `backend/scraping/session_manager.py` | 252 | Browser session manager — persists login state across scraping runs. |
+| `backend/scraping/site_map.py` | 464 | A saved map that fixed code follows to read a job site's results page. |
 | `backend/scraping/site_prompts.py` | 690 | Site-specific prompt templates for the adaptive browser-use scraper. |
 | `backend/scraping/source_health.py` | 159 | Per-source health tracker for the scraping subsystem. |
 

@@ -1,11 +1,15 @@
-"""Read a posting page in the signed-in JobPilot Chrome, the way the owner would open it.
+"""Read a posting or a results page in the signed-in JobPilot Chrome, as the owner opens it.
 
 Only for a site that the owner allowed JobPilot to use with their sign-in, and only while
 that Chrome runs, is signed in to the site and is not busy with a form. One page per read,
 in a background tab of JobPilot's own that is closed afterwards. The page is opened and
-read: nothing is clicked, typed or scrolled. The tab loads the posting only: a sign-in page,
-a check page or a page of another site that the posting leads to is refused before the
+read: nothing is clicked, typed or scrolled. The tab loads the site only: a sign-in page,
+a check page or a page of another site that the address leads to is refused before the
 request leaves.
+
+Results pages are searched here only for the sites in ``CHROME_SEARCH_SITES`` (none by
+default), from a time of the day that differs each day, and only for a place whose code on
+the site is known: with the bare word "France" LinkedIn searched India.
 
 The reads have a request budget of their own (``backend/scraping/budget.py#signed_in_key``),
 apart from the signed-out requests. Nothing is done to pass for somebody else: no changed
@@ -18,12 +22,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+import random
+from collections.abc import Callable, Coroutine
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from playwright.async_api import BrowserContext, Page
 from playwright.async_api import Error as PlaywrightError
@@ -55,6 +60,14 @@ UNREADABLE_IN_A_ROW = 2
 # pause the reader for SILENT_PAUSE_S: a site that stalls is not asked at the full pace.
 SILENT_IN_A_ROW = 3
 SILENT_PAUSE_S = 3600.0
+# The results page: its text has to stay the same this long before it is read.
+RESULTS_WAIT_S = 30.0
+RESULTS_STILL_S = 3.0
+# The day's searches start at a time drawn between these hours, and none starts after the
+# last one. A day that was missed in the morning is searched later the same day.
+SEARCH_FROM_H, SEARCH_START_BY_H, SEARCH_UNTIL_H = 8.0, 15.0, 20.0
+RESULTS_AGE_DAYS = 7  # without an age limit of the owner: a daily search needs no more
+PLACE_CODES = {"linkedin": {"france": "105015875"}}  # seen in a live results address
 # The site refuses.
 _OBJECTION_STATUS = frozenset({401, 403, 429, 999})
 _GONE_STATUS = frozenset({404, 410})
@@ -78,6 +91,14 @@ _SIGNS = """([box, apart]) => {
     password: !!document.querySelector('input[type="password"]'),
   };
 }"""
+
+
+# The same for a results page: how much text it shows.
+_PAGE_SIGNS = """() => ({
+  size: document.body ? document.body.innerText.length : 0,
+  title: document.title || '',
+  password: !!document.querySelector('input[type="password"]'),
+})"""
 
 
 class Objection(RuntimeError):
@@ -113,6 +134,7 @@ class Outcome:
 
     kind: str
     posting: MemberPosting | None = None
+    page: str = ""  # the results page that was read
     note: str = ""
     until: datetime | None = None
     tried: bool = False  # whether this counts as a try of the posting itself
@@ -152,15 +174,55 @@ def _authorized(asked: str, other: str) -> bool:
     return got.scheme == "https" and got_host == want_host and not odd_port
 
 
+def results_url(site: str, keyword: str, place: str, max_age_days: int | None, page: int) -> str:
+    """The address of one search on the site's signed-in results page, or "" when the
+    place has no known code there."""
+    code = PLACE_CODES.get(site, {}).get(place.strip().lower())
+    if not code or not keyword.strip():
+        return ""
+    query = {
+        "keywords": keyword.strip(), "geoId": code,
+        "f_TPR": f"r{(max_age_days or RESULTS_AGE_DAYS) * 86400}", "sortBy": "DD",
+    }
+    if page > 1:
+        query["start"] = str((page - 1) * boards.PAGE_SIZE[site])
+    return "https://www.linkedin.com/jobs/search-results/?" + urlencode(query)
+
+
+def _same_search(asked: str, shown: str) -> bool:
+    """Whether the page that is shown is a results page for the words that were asked for."""
+    want, got = urlsplit(asked), urlsplit(shown)
+    words = parse_qs(got.query).get("keywords")
+    return got.path.rstrip("/") in ("/jobs/search", "/jobs/search-results") and (
+        words is None or words == parse_qs(want.query).get("keywords")
+    )
+
+
+def _local_now() -> datetime:
+    return budget._now().replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+
+
+def search_start(site: str, day: date) -> datetime:
+    """When the day's searches of this site start, in local time. The same all day long."""
+    drawn = random.Random(f"{site} {day.isoformat()}").uniform(SEARCH_FROM_H, SEARCH_START_BY_H)
+    return datetime.combine(day, datetime.min.time()) + timedelta(hours=drawn)
+
+
+def search_hours(site: str, now: datetime) -> bool:
+    """Whether a results page may be opened at this local time."""
+    until = datetime.combine(now.date(), datetime.min.time()) + timedelta(hours=SEARCH_UNTIL_H)
+    return search_start(site, now.date()) <= now < until
+
+
 def _same_posting(asked: str, shown: str) -> bool:
     """Whether the page that is shown is the posting that was asked for."""
     wanted, found = boards.member_posting_url(asked), boards.member_posting_url(shown)
     return wanted is not None and wanted == found
 
 
-async def _read_tab(context: BrowserContext, page: Page, url: str, site: str) -> str | None:
-    """Load the posting in ``page`` and return its HTML once the description is drawn.
-    None when the page is not that posting or shows no description."""
+async def _arrive(context: BrowserContext, page: Page, url: str) -> Callable[[], bool]:
+    """Load ``url`` in ``page``. Returns what tells, now and later, whether the page led to
+    another site; that call and this one raise when the site objects."""
     kept_from: list[str] = []  # the pages that the tab asked for and did not get
 
     def refuse(address: str) -> bool:
@@ -170,7 +232,7 @@ async def _read_tab(context: BrowserContext, page: Page, url: str, site: str) ->
         return False
 
     def turned_away() -> bool:
-        """Whether the posting led somewhere else. A sign-in or check page is an objection."""
+        """Whether the page led somewhere else. A sign-in or check page is an objection."""
         for address in kept_from:
             if wall := _wall(address):
                 raise Objection(wall)
@@ -184,7 +246,7 @@ async def _read_tab(context: BrowserContext, page: Page, url: str, site: str) ->
             raise
         response = None  # the page that it led to was refused
     if turned_away():
-        return None  # the posting leads to another site: there is nothing to read
+        return turned_away
     status = response.status if response is not None else 200
     if status in _OBJECTION_STATUS:
         raise Objection(f"HTTP {status}")
@@ -194,6 +256,24 @@ async def _read_tab(context: BrowserContext, page: Page, url: str, site: str) ->
         raise Gone(f"HTTP {status}")
     if status >= 400:
         raise NoAnswer(f"HTTP {status}")
+    return turned_away
+
+
+def _objects(signs: dict) -> None:
+    """Raise when a page without the expected content asks for a password or names a check
+    in its title: that is the site's objection. Any other page is only not read."""
+    if _CHALLENGE_TITLE.match(str(signs.get("title", "")).strip()):
+        raise Objection("a check page")
+    if signs.get("password") is True:
+        raise Objection("a sign-in page")
+
+
+async def _read_tab(context: BrowserContext, page: Page, url: str, site: str) -> str | None:
+    """Load the posting in ``page`` and return its HTML once the description is drawn.
+    None when the page is not that posting or shows no description."""
+    turned_away = await _arrive(context, page, url)
+    if turned_away():
+        return None  # the posting leads to another site: there is nothing to read
     loop = asyncio.get_running_loop()
     end = loop.time() + TEXT_WAIT_S
     size, signs = -2, {}
@@ -213,17 +293,63 @@ async def _read_tab(context: BrowserContext, page: Page, url: str, site: str) ->
                 break  # the description is there and no longer grows
             size = drawn
         if loop.time() >= end:
-            # No description. A page that asks for a password or names a check in its
-            # title is the site's objection; any other page is not read.
-            if _CHALLENGE_TITLE.match(str(signs.get("title", "")).strip()):
-                raise Objection("a check page")
-            if signs.get("password") is True:
-                raise Objection("a sign-in page")
+            _objects(signs)
             return None
         await asyncio.sleep(_POLL_S)
     if not _same_posting(url, page.url):
         return None
     return await page.content()
+
+
+async def _results_tab(context: BrowserContext, page: Page, url: str) -> str | None:
+    """Load a results page in ``page`` and return its HTML once its text stays the same.
+    None when it led to another page of the site or to another site."""
+    turned_away = await _arrive(context, page, url)
+    loop = asyncio.get_running_loop()
+    end, size, since, signs = loop.time() + RESULTS_WAIT_S, -1, loop.time(), {}
+    while not turned_away():
+        if wall := _wall(page.url):
+            raise Objection(wall)
+        try:
+            found = await page.evaluate(_PAGE_SIGNS)
+        except PlaywrightError:
+            found = None  # the page is still loading, or it moved
+        if isinstance(found, dict):
+            signs = found
+            if found.get("size", 0) != size:
+                size, since = found.get("size", 0), loop.time()
+        if loop.time() >= end or size > 0 and loop.time() - since >= RESULTS_STILL_S:
+            _objects(signs)
+            # A search that the site answers with its home page or a notice is not read.
+            return await page.content() if size > 0 and _same_search(url, page.url) else None
+        await asyncio.sleep(_POLL_S)
+    return None
+
+
+async def _in_own_tab(
+    context: BrowserContext,
+    load: Callable[[Page], Coroutine[Any, Any, str | None]],
+    seen: list[str] | None,
+) -> str | None:
+    """Run ``load`` in a tab that is closed afterwards. ``seen``: see :func:`read_page`."""
+    try:
+        async with asyncio.timeout(READ_TIMEOUT_S), quiet.own_tab(context) as page:
+            try:
+                return await load(page)
+            except Objection as objection:
+                if seen is not None:
+                    seen.append(objection.note)
+                raise
+    except (TimeoutError, PlaywrightError) as exc:
+        raise NoAnswer(type(exc).__name__) from None
+
+
+async def read_results(
+    context: BrowserContext, url: str, seen: list[str] | None = None
+) -> str | None:
+    """The HTML of a results page, opened in a tab of its own. Raises like
+    :func:`read_page`."""
+    return await _in_own_tab(context, lambda page: _results_tab(context, page, url), seen)
 
 
 async def read_page(
@@ -239,16 +365,7 @@ async def read_page(
     ``seen`` receives the note of an objection as soon as it is found, before the tab is
     closed: a caller that ends the read at that moment still learns of it.
     """
-    try:
-        async with asyncio.timeout(READ_TIMEOUT_S), quiet.own_tab(context) as page:
-            try:
-                html = await _read_tab(context, page, url, site)
-            except Objection as objection:
-                if seen is not None:
-                    seen.append(objection.note)
-                raise
-    except (TimeoutError, PlaywrightError) as exc:
-        raise NoAnswer(type(exc).__name__) from None
+    html = await _in_own_tab(context, lambda page: _read_tab(context, page, url, site), seen)
     return boards.read_member_posting(site, html) if html is not None else None
 
 
@@ -305,12 +422,22 @@ class ChromePostings:
         address = boards.member_posting_url(url)
         if not self.allowed(url) or address is None:
             return OFF
-        site = boards.site_of(url) or ""
+        return await self._state(boards.site_of(url) or "", address)
+
+    async def search_state(self, source: str) -> str:
+        """The same for a results page of this board. WAIT also outside the day's hours."""
+        if not self.searches(source):
+            return OFF
+        if not search_hours(source, _local_now()):
+            return WAIT
+        return await self._state(source, f"https://www.{source}.com/")
+
+    async def _state(self, site: str, address: str) -> str:
         await self._save_stop(site)
         held = await budget.waits(budget.signed_in_key(address))
         if held is not None:
             return AWAY if held.kind == "refused" else WAIT
-        if self.away(url) is not None:
+        if self.away(address) is not None:
             return AWAY
         if await self.held_by_a_form():
             return BUSY
@@ -333,10 +460,57 @@ class ChromePostings:
         board's main host, by its number: that is where the owner's session is.
         """
         site = boards.site_of(url) or ""
-        name = SIGN_IN_SITES[site]
         address = boards.member_posting_url(url)
         if address is None:
             return Outcome("away")
+        ended, posting, ticket = await self._open(
+            site, address, "enrich", lambda context, seen: read_page(context, address, site, seen)
+        )
+        if ended is not None:
+            return ended
+        if posting is None or not posting.text:
+            return await self._not_read(
+                ticket, site, "no description", "pages without a description"
+            )
+        self._unreadable[site] = 0
+        await budget.settle(ticket, refused=False, note="read")
+        return Outcome("read", posting)
+
+    def searches(self, source: str) -> bool:
+        """Whether this board's results pages are opened in the signed-in Chrome."""
+        return source in settings.CHROME_SEARCH_SITES and source in PLACE_CODES and (
+            self.allowed(f"https://www.{source}.com/")
+        )
+
+    async def search(self, url: str, source: str) -> Outcome:
+        """Open one results page (:func:`results_url`) under the same rules, pace and daily
+        number as a posting. The caller reads the jobs from ``Outcome.page``."""
+        ended, page, ticket = await self._open(
+            source, url, "search", lambda context, seen: read_results(context, url, seen)
+        )
+        if ended is not None:
+            return ended
+        if not page:
+            return await self._not_read(ticket, source, "not a results page", "unknown pages")
+        self._unreadable[source] = 0
+        await budget.settle(ticket, refused=False, note="searched")
+        return Outcome("read", page=page)
+
+    async def _not_read(self, ticket: budget.Ticket, site: str, note: str, many: str) -> Outcome:
+        """A page that loaded and was not what was asked for. Two in a row stop the reader."""
+        count = self._unreadable[site] = self._unreadable.get(site, 0) + 1
+        if count >= UNREADABLE_IN_A_ROW:
+            return await self._stopped(ticket, site, many, True)
+        await budget.settle(ticket, refused=False, note=note)
+        return Outcome("no_text", tried=True)
+
+    async def _open(
+        self, site: str, address: str, kind: str,
+        read: Callable[[BrowserContext, list[str]], Coroutine[Any, Any, Any]],
+    ) -> tuple[Outcome | None, Any, Any]:
+        """Run ``read`` when the Chrome is there, signed in and free, inside the budget.
+        Returns (how it ended, None, None), or (None, what was read, its budget ticket)."""
+        name = SIGN_IN_SITES[site]
         seen: list[str] = []  # an objection that the read found, also when it was then cut
 
         def stop() -> BaseException | None:
@@ -345,50 +519,43 @@ class ChromePostings:
         async with self.open_chrome() as context:
             if context is None:
                 self._leave(site, AWAY_RETRY_S, "the JobPilot Chrome is not running")
-                return Outcome("away")
+                return Outcome("away"), None, None
             session = await sessions.session_state(context, name)
             await sessions.note_state(name, session)  # the owner is told once
             if session != "signed_in":
                 self._leave(site, AWAY_RETRY_S, "the JobPilot Chrome is not signed in there")
-                return Outcome("away")
+                return Outcome("away"), None, None
             if await self.held_by_a_form():
-                return Outcome("busy")
-            ticket = await budget.reserve(address, "enrich", signed_in=True)
+                return Outcome("busy"), None, None
+            ticket = await budget.reserve(address, kind, signed_in=True)
             try:
                 # The read's tab is closed before this goes on.
-                posting = await quiet.until_stopped(
-                    read_page(context, address, site, seen),
+                found = await quiet.until_stopped(
+                    read(context, seen),
                     stop,
                     poll_s=quiet.BUSY_POLL_S,
                     expected=(Objection, NoAnswer, Gone),
                 )
             except _FormStarted:
                 if seen:  # the site objected just before the form started
-                    return await self._stopped(ticket, site, seen[0])
+                    return await self._stopped(ticket, site, seen[0]), None, None
                 # The page may have been asked for: the wait between two reads holds.
                 await budget.settle(ticket, refused=False, note="a form started", answered=False)
-                return Outcome("cut")
+                return Outcome("cut"), None, None
             except NoAnswer:
-                return await self._silence(ticket, site, "no answer", tried=False)
+                return await self._silence(ticket, site, "no answer", tried=False), None, None
             except Gone:
                 # The site answered, about this posting only.
                 await budget.settle(ticket, refused=False, note="gone")
-                return Outcome("no_text", tried=True)
+                return Outcome("no_text", tried=True), None, None
             except Objection as exc:
-                return await self._stopped(ticket, site, exc.note)
+                return await self._stopped(ticket, site, exc.note), None, None
             except Exception as exc:  # noqa: BLE001 - the same posting must not be reopened for ever
                 logger.warning("Posting reader: %s failed: %s", site, type(exc).__name__)
-                return await self._silence(ticket, site, "the reader failed", tried=True)
+                ended = await self._silence(ticket, site, "the reader failed", tried=True)
+                return ended, None, None
         self._silent[site] = 0
-        if posting is None or not posting.text:
-            count = self._unreadable[site] = self._unreadable.get(site, 0) + 1
-            if count >= UNREADABLE_IN_A_ROW:
-                return await self._stopped(ticket, site, "pages without a description", True)
-            await budget.settle(ticket, refused=False, note="no description")
-            return Outcome("no_text", tried=True)
-        self._unreadable[site] = 0
-        await budget.settle(ticket, refused=False, note="read")
-        return Outcome("read", posting)
+        return None, found, ticket
 
     async def _silence(
         self, ticket: budget.Ticket, site: str, note: str, *, tried: bool
@@ -446,4 +613,8 @@ __all__ = [
     "Objection",
     "Outcome",
     "read_page",
+    "read_results",
+    "results_url",
+    "search_hours",
+    "search_start",
 ]

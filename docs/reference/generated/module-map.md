@@ -76,7 +76,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/applier/harness/__init__.py` | 1 | Code-owned browser observations and actions for the OpenJev harness. |
-| `backend/applier/harness/account_flow.py` | 1325 | Code-owned account preparation; no secret enters the decision model. |
+| `backend/applier/harness/account_flow.py` | 1327 | Code-owned account preparation; no secret enters the decision model. |
 | `backend/applier/harness/accounts.py` | 204 | Encrypted job-site credentials and the password-free account registry. |
 | `backend/applier/harness/agent.py` | 4206 | Observe, choose, and execute bounded application steps up to owner review. |
 | `backend/applier/harness/controls.py` | 795 | What a control of a page is, judged by its words: a button, a field, a place for a file. |

@@ -1084,9 +1084,11 @@ class AccountFlow:
         return False
 
     async def detect(self, page: Page) -> AccountPage | None:
-        if not (self.application_started or self.application_seen) and not await page.evaluate(
-                "!!window.__jobpilotHarness"):
-            await observe(page)  # It tells the site's own search and lists from the page's fields.
+        # A page that is loading now is no account page yet; the next look reads it.
+        with suppress(PlaywrightError, StalePage):
+            if not (self.application_started or self.application_seen) and not await page.evaluate(
+                    "!!window.__jobpilotHarness"):
+                await observe(page)  # It tells the site's own search and lists from the fields.
         return (
             None
             if self.application_started or self.application_seen

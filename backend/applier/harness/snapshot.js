@@ -792,6 +792,22 @@
   };
   cache.around=e=>!cache.touched.has(e) && e.type!=='file' && field(e) &&
     (signInBox(e) || !cache.required(e) && (cache.ofSite(e) || siteSearch(e)));
+  // A box over the page that asks for nothing to be typed: a notice, a hint, an offer.
+  const layers=new Map();
+  const layer = e => {
+    let box=parent(e);
+    while (box && !box.matches('body,html,dialog,[role="dialog"],[role="alertdialog"],[aria-modal="true"]') &&
+      getComputedStyle(box).position!=='fixed') box=parent(box);
+    if (!box || box.matches('body,html')) return null;
+    if (!layers.has(box)) {
+      const within=c=>{ for (let p=c;p;p=parent(p)) if (p===box) return true; return false; };
+      const inside=allControls.filter(c=>within(c) && (c.type==='file' || rendered(c))), text=(box.innerText||'').split('\n').map(clean).filter(Boolean).join('\n');
+      layers.set(box,text.length>6000 || [...box.querySelectorAll('iframe')].some(rendered) || inside.some(c=>c.type==='file' || c.matches('select') || typed(c) ||
+        role(c)==='radio') ? null :
+        {text,names:inside.filter(c=>['button','link'].includes(role(c))).slice(0,30).map(c=>clean(name(c)))});
+    }
+    return layers.get(box);
+  };
   const required = (e,ctx,label) => !cache.apart(e) && isRequired(e,ctx,label);
   const isRequired = (e,ctx,label) => !!e.required || e.getAttribute('aria-required')==='true' ||
     closest(e,'[role="radiogroup"]')?.getAttribute('aria-required')==='true' ||
@@ -949,6 +965,7 @@
       submit_type:submitType(e),
       ...(rname==='button' && formBox(e) ? {form_box:true} : {}),
       ...(cache.around(e) ? {around:true} : {}),
+      ...(layer(e) ? {layer:layer(e)} : {}),
       ...(pick ? {picker:true,typed:String(e.value)} : {}),
       ...(cache.entries.get(e)?.isConnected ? {owner:identity(cache.entries.get(e))} : {}),
       rect:rectOf(target),point,clip:c,required:needed,invalid:invalid(e),prefilled:prefilled(e),

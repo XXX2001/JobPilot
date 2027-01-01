@@ -274,6 +274,18 @@ STORED_PROFILE = re.compile(
     r"\b(?:quick|easy|express|instant|rapide|simplifiée?|schnell\w*|(?:one|1)[\s-]?click|en (?:un|1) clic|"
     r"saved|stored|enregistrée?|gespeichert\w*|with|avec|mit|profil\w*)\b", re.I
 )
+# "Apply by hand": it opens the empty form, and sends no stored profile.
+BY_HAND = re.compile(
+    r"\b(?:manually|by hand|as (?:a )?guest|without (?:an )?account|manuellement|à la main|"
+    r"sans compte|en tant qu['’]invité|manuell|ohne (?:konto|registrierung)|als gast)\b", re.I)
+# The way of another company into a form: it would hand over the owner's account there.
+PARTNER = re.compile(
+    r"\b(?:(?:with|from|via|using|through|avec|depuis|par|de|mit|über|von|aus)\s+(?:my\s+|your\s+|"
+    r"mon\s+|votre\s+)?|(?:use|import|utiliser|importer)\s+(?:my|your|mon|votre)\s+(?:profile?\s+)?)"
+    r"(?:linked\s?in|indeed|xing|google|facebook|apple)\b", re.I)
+# On a button that takes a file, the name alone tells whose way it is.
+PARTNER_FILE = re.compile(
+    r"\b(?:linked\s?in|indeed|xing|google|facebook|apple|dropbox|one\s?drive|monster|stepstone|glassdoor|icloud|viadeo|(?:via|from|depuis|von|aus) box|github)\b", re.I)
 MAILBOX = re.compile(r"^(?:mail|webmail|outlook|messagerie)\.|(?:^|\.)outlook\.", re.I)
 NON_SUBMIT_ROLES = {
     "checkbox",

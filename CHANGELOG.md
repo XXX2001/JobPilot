@@ -4,6 +4,13 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## Forms on any site — 2027-01-01
+
+- **A notice about cookies or tracking is refused in many more words** ("Je refuse", "Non merci"). A notice that only
+  offers "Accept" and "Manage" is left alone, and its switches are no questions.
+- **A page that asks how you want to apply:** JobPilot takes "Apply manually", else your CV from the device. It never
+  takes the way of LinkedIn, Indeed, Google and alike on an employer's site.
+
 ## Nothing waits for you — 2027-01-01
 
 - **A form that JobPilot picked ends sent, or not sent with a reason.** Its tab is closed at once, and no question or

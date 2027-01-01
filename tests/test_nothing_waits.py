@@ -321,7 +321,7 @@ THANKS = "Thank you for applying! Similar jobs: Engineer. Apply now"
     # A page that thanks also has a job search and a button for the next job.
     ("Questions.", "needs_owner", "awaiting_submission", Tab(THANKS), STEPS, False),
     ("Questions.", "needs_owner", "awaiting_submission", Tab("First name", submitted=1), STEPS, False),
-    ("Questions.", "needs_owner", "awaiting_submission", Tab("First name", known=False), STEPS, False),
+    ("Questions.", "needs_owner", "awaiting_submission", Tab("First name", known=False, still=90000), STEPS, False),
     ("Questions.", "needs_owner", "awaiting_submission", Tab("First name", hidden=True, still=90000), STEPS, False),
     *[("Questions.", "needs_owner", "awaiting_submission", Tab(said), STEPS, False) for said in (
         "Wir haben Ihre Bewerbung erhalten", "Votre candidature est bien arrivée",
@@ -834,6 +834,73 @@ async def test_other_studies_are_not_taken_from_a_cv(question, line):
         for about in ("BTS", "diploma in welding", "first aid training"):
             said = Proposal(answer="Yes", basis="stated", about=about, quote=quote)
             assert allowed(question, [], said, Papers(line)) is None
+
+
+@pytest.mark.parametrize("question, about", [
+    ("Do you have a Master's degree and at least 5 years of experience?", "Master's degree"),
+    ("Do you have a Master's degree and a driving licence?", "Master's degree"),
+    ("Do you have a Finance Master's degree?", "Master's degree"),
+    ("Do you have a Master's degree (mechanical engineering)?", "Master's degree"),
+    ("Do you have a Master's degree in finance?", "Master's degree"),
+    ("Are you a Master's student?", "Master's"),
+    ("Do you have a Master's degree or equivalent in finance?", "Master's degree"),
+    ("Are you German?", "German"), ("Is German your mother tongue?", "German"),
+    ("Are you a native German speaker?", "German"), ("Do you know German labour law?", "German"),
+    ("Have you worked with German standards (DIN)?", "German"),
+    ("Have you given lectures in German?", "German"), ("Are you fluent in German and a good driver?", "German"),
+    ("Do you have experience with Python and team management?", "Python")])
+async def test_a_question_that_asks_for_more_is_not_proved(question, about):
+    cv = "Master in Robotics, INSA Lyon, 2019 - 2021\nGerman: C1\nPython"
+    for quote in ("Master in Robotics", "German: C1", "Python"):
+        said = Proposal(answer="Yes", basis="stated", about=about, quote=quote)
+        assert allowed(question, [], said, Papers(cv)) is None
+
+
+@pytest.mark.parametrize("question, about", [
+    ("Do you have a Master's degree in robotics?", "Master's degree"), ("Are you fluent in German?", "German"),
+    ("Do you hold a Master's degree or higher?", "Master's degree"), ("Is your German at least B2?", "German"),
+    ("Do you have a Bachelor's degree?", "Bachelor's degree"), ("Sprechen Sie Deutsch auf Niveau B2?", "Deutsch")])
+async def test_a_plain_question_about_a_degree_or_a_language_is_answered(question, about):
+    cv = "Master in Robotics, INSA Lyon, 2019 - 2021\nGerman: C1"
+    assert any(allowed(question, [], Proposal(answer="Yes", basis="stated", about=about, quote=quote), Papers(cv))
+               for quote in ("Master in Robotics", "German: C1"))
+
+
+@pytest.mark.parametrize("meaning, value", [
+    ("Current studies", "PhD in Robotics"), ("Desired degree", "PhD"), ("Are you doing a PhD?", "Yes"),
+    ("PhD student", "Yes"), ("Education", "Master in Robotics, 2026 - 2098"), ("Highest degree", "Master, dropped out"),
+    ("Highest degree", "Master in Robotics, started 2026"), ("Are you enrolled in a Master's degree?", "Yes"),
+    ("Education", "BTS électrotechnique, 2026 - 2098"), ("Driving licence", "B"), ("Do you need a driving licence?", "Yes"),
+    ("Which languages are you learning?", "German: C1"), ("Level of German you want to reach", "C1")])
+async def test_a_stored_answer_about_something_else_proves_nothing(meaning, value):
+    papers = Papers("Analyst", [Fact("answer_1", meaning, value)])
+    for question, about in (
+            ("Do you have a PhD?", "PhD"), ("Do you have a Master's degree?", "Master's degree"), ("Avez-vous un BTS ?", "BTS"),
+            ("Do you have a driving licence of category C?", "driving licence"), ("Are you fluent in German?", "German")):
+        for quote in (value, meaning, f"{meaning}: {value}"):
+            said = Proposal(answer="Yes", basis="stated", about=about, quote=quote)
+            assert allowed(question, [], said, papers) is None, question
+
+
+@pytest.mark.parametrize("line", [
+    "German (C1, exam in June)", "German: C1, expected June 2098", "Sprachen: Deutsch (C1, angestrebt)",
+    "German (C1, reading only)", "German (C1, B2 speaking)", "Learning:\nGerman C1", "Team languages\nGerman C1"])
+async def test_a_level_with_a_limit_beside_it_is_not_read(line):
+    for quote in (line, "German", "German C1", "C1"):
+        said = Proposal(answer="Yes", basis="stated", about="German", quote=quote)
+        assert allowed("Are you fluent in German?", [], said, Papers(line)) is None
+
+
+@pytest.mark.parametrize("question, about, cv", [
+    ("Do you have a forklift licence?", "forklift licence", "CACES R489"),
+    ("Do you have a first aid certificate?", "first aid certificate", "Sauveteur secouriste (SST)"),
+    ("Do you have a PhD?", "PhD", "Promotion in Physik, 2010"),
+    ("Have you worked for Globex or been employed by another robotics company?", "Globex", "Engineer at Acme"),
+    ("Have you worked for Globex or ever been employed in the car industry?", "Globex", "Engineer at Acme"),
+    ("Are you certified or have you worked for Globex?", "Globex", "Engineer at Acme")])
+async def test_no_is_not_said_beside_another_name_or_a_second_matter(question, about, cv):
+    said = Proposal(answer="No", basis="absent", about=about)
+    assert allowed(question, [], said, Papers(cv, company="Globex")) is None
 
 
 async def test_two_languages_are_not_proved_by_one():

@@ -78,13 +78,13 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/__init__.py` | 1 | Code-owned browser observations and actions for the OpenJev harness. |
 | `backend/applier/harness/account_flow.py` | 1325 | Code-owned account preparation; no secret enters the decision model. |
 | `backend/applier/harness/accounts.py` | 204 | Encrypted job-site credentials and the password-free account registry. |
-| `backend/applier/harness/agent.py` | 4213 | Observe, choose, and execute bounded application steps up to owner review. |
-| `backend/applier/harness/controls.py` | 774 | What a control of a page is, judged by its words: a button, a field, a place for a file. |
+| `backend/applier/harness/agent.py` | 4206 | Observe, choose, and execute bounded application steps up to owner review. |
+| `backend/applier/harness/controls.py` | 795 | What a control of a page is, judged by its words: a button, a field, a place for a file. |
 | `backend/applier/harness/entry_guard.py` | 144 | Lets nothing out of the browser between the press of an "Apply" button and the first value. |
 | `backend/applier/harness/execute.py` | 513 | Execute only observed DOM targets through async Playwright. |
 | `backend/applier/harness/form_config.py` | 138 | Load the owner's confirmed form model selection for each use. |
-| `backend/applier/harness/form_model.py` | 1248 | Keep form choices within observed controls and owner-supplied facts. |
-| `backend/applier/harness/infer.py` | 984 | Answer a question that no stored answer covers from the papers, instead of asking the owner. |
+| `backend/applier/harness/form_model.py` | 1314 | Keep form choices within observed controls and owner-supplied facts. |
+| `backend/applier/harness/infer.py` | 1079 | Answer a question that no stored answer covers from the papers, instead of asking the owner. |
 | `backend/applier/harness/mailbox.py` | 685 | Read verification mail through the existing Chrome session, without clicking mail. |
 | `backend/applier/harness/marks.py` | 113 | Add shared control numbers without hiding the controls themselves. |
 | `backend/applier/harness/outcome.py` | 378 | What a run of the form driver gives back, and how it stops. |

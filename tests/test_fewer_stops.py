@@ -300,7 +300,7 @@ def test_code_decides_what_an_inferred_answer_may_say(question, options, proposa
 
 
 KNOWN = Papers(
-    "Master of Science, Example University. Technician at Sample Labs 2021-2024, HPLC for 2 years.",
+    "Master of Science, Example University, 2021\nTechnician at Sample Labs 2021-2024, HPLC for 2 years.",
     [Fact("a", "Driving licence", "B"), Fact("b", "Languages spoken and levels", "English C1")],
     "Fictive Pharma seeks a technician for its department Quality Control.", "Fictive Pharma SAS")
 YES_NO = ["Yes", "No"]

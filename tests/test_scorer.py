@@ -167,6 +167,8 @@ def test_remote_only_needs_a_remote_marker(g, cv):
         # "City, Country": the city decides
         (["Paris, France"], "Paris", "", True),
         (["Paris, France"], "Paris, 75, FR", "", True),
+        (["France"], "Boué, FRA, 02450", "", True),
+        (["Italy"], "Milano, MI, 20121", "", True),
         (["Paris, France"], "Paris, Île-de-France, France", "", True),
         (["Paris, France"], "Lyon, France", "", False),
         # hyphen and space are the same, accents fold

@@ -10,6 +10,7 @@ import shutil
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from functools import partial
 from typing import Literal
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -169,7 +170,8 @@ def _periodic_jobs(app: FastAPI) -> dict[str, tuple[Callable[[], Awaitable[objec
         "prepare_tick": (prepare.prepare_tick, settings.PREPARE_TICK_SECONDS),
     }
     if settings.MONITOR_ENABLED:
-        jobs["monitor_tick"] = (monitor_tick, settings.MONITOR_TICK_SECONDS)
+        jobs["monitor_tick"] = (
+            partial(monitor_tick, app.state.search_plan.readings), settings.MONITOR_TICK_SECONDS)
     if settings.SCRAPLING_ENABLED:
         # At most one request per site and tick. Sends nothing until a search was asked for.
         jobs["search_tick"] = (app.state.search_plan.tick, settings.SEARCH_TICK_SECONDS)

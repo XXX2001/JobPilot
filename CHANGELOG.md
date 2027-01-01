@@ -20,6 +20,8 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 - **Accounts on employer sites work on more pages:** a hidden box for robots made JobPilot miss the account page of a
   common application system, so no account was ever opened there. It also follows "Sign in with e-mail", and signs in
   after a sign-up that ends on the sign-in page.
+- **Fixed:** a consent that JobPilot had accepted was open again on the last page of a form, which was then not sent.
+  The last page is also read to its end at once, not with one look of the form model per screen.
 - **The sign-in box and the job search of a site are no longer taken for the form.** "Stay signed in" is not asked.
 - Picked forms that were left open before are closed, and their jobs get their second try.
 
@@ -28,6 +30,23 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 - **Fixed:** a site that puts a new, empty upload field in place of the old one after each file got the same CV again
   and again, until the form stopped (57 times on one form). Each field now gets its document once, and once more only
   when the page neither shows nor refuses it. An older file of the same name on the page no longer counts as the new one.
+
+=======
+## Job sites as data — 2027-01-01
+
+- **A job board is now one entry of data:** how its search is written as an address, and how its pages are read. One
+  algorithm searches and reads them all.
+- **Indeed and Welcome to the Jungle can be searched in the JobPilot Chrome** like LinkedIn (`CHROME_SEARCH_SITES`).
+  Nothing is switched on by this change, and neither has been tried live.
+- **A page that JobPilot cannot read is shown to the model once**, which writes a new map or says that it is a notice.
+  A notice stops the site at once. The model no longer gets the parts of a signed-in page with your name and messages.
+- **Fixed:** a site that searched another country than yours no longer fills the queue with jobs marked as yours.
+- **Fixed:** "Paris (On-site)" and "Paris" are one place, so one job found twice is one job. Stored jobs are updated.
+- **Fixed:** a posting waits up to 30 minutes until its title was judged, which saves pages on jobs that are rejected.
+- **Fixed:** countries written with three letters ("FRA") are understood.
+- **Public job feeds take turns.** One request every 2 to 5 seconds per host, and a refusal stops every feed of that
+  host for as long as it asks. They also wait until the jobs already found are done.
+- **Custom sites are visited one after the other**, and a site that refuses gets no second attempt.
 
 ## What was sent — 2027-01-01
 

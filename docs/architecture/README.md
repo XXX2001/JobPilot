@@ -69,7 +69,7 @@ Interval jobs in the backend (`backend/main.py#lifespan`): the search plan, the 
 ### 1. Search
 
 - From the level Find on, each board searches again about a day after its last search (`backend/scraping/plan.py#PacedSearch._repeat_if_due`, `backend/applier/autopilot.py#Autopilot.repeat_hours`).
-- One request or page at a time, inside a budget per site (`backend/scraping/plan.py#PacedSearch.tick`, `backend/scraping/budget.py#reserve`). Signed out, or in the signed-in Chrome when `CHROME_SEARCH_SITES` names the board (`backend/scraping/plan.py#PacedSearch._open_in_chrome`, `backend/scraping/site_map.py#read`).
+- One request or page at a time, inside a budget per site (`backend/scraping/plan.py#PacedSearch.tick`, `backend/scraping/budget.py#reserve`). Signed out, or in the signed-in Chrome when `CHROME_SEARCH_SITES` names the board (`backend/scraping/plan.py#PacedSearch._open_in_chrome`, `backend/scraping/site_map.py#read_cards`).
 - Cards are stored (`backend/scraping/plan.py#store_cards`). The monitor stores public feeds beside this (`backend/monitor/poller.py#monitor_tick`).
 
 Owner pages: [job discovery](job-discovery.md).

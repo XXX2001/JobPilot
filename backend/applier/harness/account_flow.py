@@ -101,6 +101,7 @@ _TERMS = re.compile(
     re.I,
 )
 _ERROR = re.compile(
+    r"already (?:in use|registered|taken)|déjà (?:utilisé|inscrit|pris|enregistré)|bereits verwendet|"
     r"incorrect|invalide|invalid|introuvable|n['’]existe pas|already exists|existe déjà|"
     r"bereits (?:registriert|vorhanden)|(?:konto|account).*existiert bereits|"
     r"ungültig|falsch|nicht gefunden",
@@ -1006,9 +1007,11 @@ class AccountFlow:
         )
         if self.mode == "signup" and self.attempted and self.signup_since and not signup and (
                 acct.has_password):
-            # The sign-up was sent, and the site now shows its sign-in: the account is there.
-            await self.record("verified" if self.verified else "created")
-            self.mode, self.known = "signin", True
+            # The sign-up was sent, and the site now shows its sign-in. Only a sign-in that
+            # works proves the account, and one that is refused leads to no second sign-up.
+            if self.verified:
+                await self.record("verified")
+            self.mode, self.known, self.switched = "signin", self.verified, True
         desired = _SIGNUP_ONLY if self.mode == "signup" else _SIGNIN_ONLY
         if signup == (self.mode == "signup"):
             return False
@@ -1096,7 +1099,8 @@ class AccountFlow:
             if _ERROR.search(new_text):
                 if self.switched or self.verification_read or acct is None:
                     self.failed = True
-                    await self.record("failed")
+                    unproved = self.mode == "signin" and not self.known and self.signup_since
+                    await self.record(ATTEMPTED if unproved else "failed")
                     raise AccountHandoff("Account sign-in failed")
                 if self.known:
                     # One account per site: a refused sign-in never leads to a second one.

@@ -43,8 +43,8 @@ The contract is in `backend/scraping/sources/base.py`:
 
 - `PollFn = (client, cfg, etag, last_scraped_at) -> Awaitable[PollResult]` (`base.py`). `cfg` is the source's `config` JSON plus `window_hours` when the row sets one (`backend/monitor/poller.py#poll_source`).
 - `PollResult(jobs, not_modified, etag, truncated)` (`base.py`). `truncated` means the page or limit cap was hit.
-- `SourceError(kind, detail)` (`base.py`), `kind` in `"blocked" | "auth" | "transient"`. `classify_response` (`base.py`) maps 401 to `auth`; 403, 429 and 999 to `blocked`; other 4xx and 5xx to `transient`; and a `text/html` body where JSON was expected to `blocked` (a challenge page often answers 200).
-- `send_logged_out` (`base.py`) is the only way an adapter sends a request. It removes the `cookie` and `authorization` headers, sends with `auth=None` and does not follow redirects, because httpx would add the cookie jar back on the next hop (spec D7). Transport errors become `transient`.
+- `SourceError(kind, detail, until)` (`base.py`), `kind` in `"blocked" | "auth" | "transient" | "waits"`. `send_logged_out` raises `blocked` for 403, 429 and 999 and for a `text/html` body where JSON was expected (a challenge page often answers 200), and `waits` when the host still has to wait after such a refusal; `until` is the end of that wait. `classify_response` maps 401 to `auth` and other 4xx and 5xx to `transient`.
+- `send_logged_out` (`base.py`) is the only way an adapter sends a request. It waits for the turn of the host (2 to 5 s between two requests), removes the `cookie` and `authorization` headers, sends with `auth=None` and does not follow redirects, because httpx would add the cookie jar back on the next hop (spec D7). Transport errors become `transient`.
 - A malformed item is skipped (`ITEM_ERRORS`, `skip_item`). One bad item never fails the poll.
 
 | Adapter | Request | Conditional GET | Window | `truncated` when |
@@ -213,7 +213,7 @@ Each is marked `ponytail:` in the code. The shortcut is deliberate; the upgrade 
 | `_opened` in `linkedin_detail.py` | Daily page cap counted in memory | Resets on restart | Persist it |
 | `_job_stats` in `api/monitor.py` | Seeding poll = the source's earliest `first_seen_at` | A source whose first poll found nothing loses its first real batch from the median | Use `job_sources.first_polled_at`. The column exists since m02, so this is now cheap |
 | `dedup_key` in `deduplicator.py` | City = text before the first comma | Paris, France and Paris, Texas at one company merge; "Paris (75)" ≠ "Paris" | Normalise through a gazetteer |
-| `scripts/import_watchlist.py` | Country names from the orchestrator's small `LOCATION_TO_COUNTRY` table | Few cities per country | Use `backend/matching/data/countries.txt` / `cities.txt` (Phase 2 has landed) |
+| `scripts/import_watchlist.py` | Country names from the script's own small `LOCATION_TO_COUNTRY` table | Few cities per country | Use `backend/matching/data/countries.txt` / `cities.txt` (Phase 2 has landed) |
 
 Matching-side shortcuts are listed in [matching and shortlist](architecture/matching-and-shortlist.md#known-limits).
 

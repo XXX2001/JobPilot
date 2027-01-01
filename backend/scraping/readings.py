@@ -42,6 +42,9 @@ _CANDIDATE_LIMIT = 2000
 # reading stops: an ordinary backlog never does, and reading cannot run away.
 _UNDECIDED_DAYS = 10
 _READY_DAYS = 3
+# A title that the title gate has not judged is not opened before the gate had this time for it:
+# of the titles that it leaves out, none deserves a page.
+_GATE_TIME = timedelta(minutes=30)
 _TEXT_LENGTH = func.length(func.trim(func.coalesce(Job.description, "")))
 
 
@@ -90,6 +93,10 @@ def _approved(match: JobMatch) -> bool:
         "title:") not in ("", match.triage_model)
 
 
+def _waits_for_the_gate(match: JobMatch) -> bool:
+    return match.triage_model == "title:" and match.matched_at > naive_utc_now() - _GATE_TIME
+
+
 def _unread() -> Select[tuple[JobMatch, Job, dict[str, Any] | None]]:
     """New matches without a usable description that may be tried (again), the best first."""
     again = naive_utc_now() - RETRY_AFTER
@@ -130,12 +137,18 @@ class Readings:
             url = sanitize_url(job.url or "")
             public = posting_ref(job.apply_url) or posting_ref(url) or (
                 job.external_id and config and config.get("adapter") in ATS_BOARDS)
-            if (not url or public or boards.site_of(url) is None
-                    or title_fails(job.title or "", prefs.criteria)
-                    or (self.chrome.allowed(url) and boards.member_posting_url(url) is None)):
+            if not url or public or not self._opens(url) or title_fails(
+                    job.title or "", prefs.criteria):
                 continue
             by_site.setdefault(budget.site_key(url), []).append((match, job))
         return by_site
+
+    def _opens(self, url: str) -> bool:
+        """Whether JobPilot has a way to this posting: the JobPilot Chrome where the owner allowed
+        it, else a signed-out request to a board whose pages are read in code."""
+        if self.chrome.allowed(url):
+            return boards.posting_address(url) is not None
+        return boards.site_of(url) in boards.READ_IN_CODE
 
     async def next(self, kept_for_searches: dict[str, int]) -> dict[str, Reading]:
         """Per site, the posting to read now: approved titles first, then the best title rank,
@@ -146,7 +159,10 @@ class Readings:
             prefs = await load_prefs(db)
             if (await demand(db, prefs)).why_enough:
                 return {}
-            for site, pairs in (await self.candidates(db, prefs)).items():
+            for site, waiting in (await self.candidates(db, prefs)).items():
+                pairs = [pair for pair in waiting if not _waits_for_the_gate(pair[0])]
+                if not pairs:
+                    continue
                 address = f"https://{site}/"
                 in_chrome = self.chrome.allowed(address)
                 kept = kept_for_searches.get(boards.site_of(address) or "", 0)
@@ -199,7 +215,7 @@ class Readings:
         return f"Description read: {reading.title}" if stored else ""
 
     async def _read_in_chrome(self, reading: Reading) -> str:
-        match await self.chrome.read(reading.url):
+        match await self.chrome.read(reading.url, reading.title):
             case MemberPosting(text=text, apply_method=how):
                 if await save(reading.match_id, text, apply_method=how):
                     return f"Description read in the JobPilot Chrome: {reading.title}"

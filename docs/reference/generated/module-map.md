@@ -9,11 +9,11 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/__init__.py` | 10 |  |
-| `backend/config.py` | 355 | Settings from the environment and ``.env``, and the paths built from them. |
+| `backend/config.py` | 357 | Settings from the environment and ``.env``, and the paths built from them. |
 | `backend/database.py` | 136 | The database: its engine, its sessions, and the migrations at the start. |
 | `backend/defaults.py` | 27 | Shared default values and length limits. |
 | `backend/logging_config.py` | 62 | One JSON object per log line, on stderr and in ``<data>/logs/jobpilot.log``. |
-| `backend/main.py` | 362 | The FastAPI application: startup, middleware, routers, health and static files. |
+| `backend/main.py` | 364 | The FastAPI application: startup, middleware, routers, health and static files. |
 
 ## backend/api
 
@@ -63,7 +63,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/follow_up.py` | 111 | Follow-up reminder scanner. |
 | `backend/applier/handover.py` | 461 | The owner acts in one waiting tab from a phone: a link, the tab's picture, the owner's input. |
 | `backend/applier/manual_apply.py` | 79 | The outcome of an attempt, and the manual way: JobPilot only opens the link. |
-| `backend/applier/persona.py` | 482 | Answer the usual form questions from the stored persona, however a form words them. |
+| `backend/applier/persona.py` | 483 | Answer the usual form questions from the stored persona, however a form words them. |
 | `backend/applier/prepare.py` | 1242 | The prepare queue: which form may be filled next, and what becomes of each filled tab. |
 | `backend/applier/recorder.py` | 316 | ApplicationRecorder — extracted from engine._record_application. |
 | `backend/applier/review.py` | 99 | One live attempt: the owner's signals and the filled form he is asked about. |
@@ -76,15 +76,15 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/applier/harness/__init__.py` | 1 | Code-owned browser observations and actions for the OpenJev harness. |
-| `backend/applier/harness/account_flow.py` | 1272 | Code-owned account preparation; no secret enters the decision model. |
+| `backend/applier/harness/account_flow.py` | 1276 | Code-owned account preparation; no secret enters the decision model. |
 | `backend/applier/harness/accounts.py` | 204 | Encrypted job-site credentials and the password-free account registry. |
-| `backend/applier/harness/agent.py` | 4133 | Observe, choose, and execute bounded application steps up to owner review. |
+| `backend/applier/harness/agent.py` | 4157 | Observe, choose, and execute bounded application steps up to owner review. |
 | `backend/applier/harness/controls.py` | 736 | What a control of a page is, judged by its words: a button, a field, a place for a file. |
 | `backend/applier/harness/entry_guard.py` | 140 | Lets nothing out of the browser between the press of an "Apply" button and the first value. |
 | `backend/applier/harness/execute.py` | 513 | Execute only observed DOM targets through async Playwright. |
 | `backend/applier/harness/form_config.py` | 138 | Load the owner's confirmed form model selection for each use. |
 | `backend/applier/harness/form_model.py` | 1204 | Keep form choices within observed controls and owner-supplied facts. |
-| `backend/applier/harness/infer.py` | 521 | Answer a question that no stored answer covers from the papers, instead of asking the owner. |
+| `backend/applier/harness/infer.py` | 578 | Answer a question that no stored answer covers from the papers, instead of asking the owner. |
 | `backend/applier/harness/mailbox.py` | 685 | Read verification mail through the existing Chrome session, without clicking mail. |
 | `backend/applier/harness/marks.py` | 113 | Add shared control numbers without hiding the controls themselves. |
 | `backend/applier/harness/outcome.py` | 378 | What a run of the form driver gives back, and how it stops. |
@@ -93,7 +93,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/phone.py` | 415 | A phone number beside a dialling code that the page shows. |
 | `backend/applier/harness/picks.py` | 275 | Choose an entry in a list that is opened by a search box of the page. |
 | `backend/applier/harness/ready.py` | 488 | Whether the form is complete: every field read from the page again, before a send. |
-| `backend/applier/harness/runner.py` | 1923 | Run the form driver for one application, then review or send the filled form. |
+| `backend/applier/harness/runner.py` | 1929 | Run the form driver for one application, then review or send the filled form. |
 | `backend/applier/harness/send_guard.py` | 591 | Visible step evidence and progress during an owner's advance click. |
 | `backend/applier/harness/site_entry.py` | 129 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
 | `backend/applier/harness/snapshot.py` | 369 | Frame-aware DOM snapshots and semantic freshness checks. |
@@ -194,7 +194,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/matching/matcher.py` | 119 | Scores a job and says why. |
 | `backend/matching/prefs.py` | 72 | What the owner searches for: the one reader of the ``search_settings`` row. |
 | `backend/matching/prescore.py` | 156 | Rank a posting on its title alone, before its description is known. |
-| `backend/matching/scorer.py` | 352 | Score a posting against the CV's skills: hard filters, coverage, title factor. |
+| `backend/matching/scorer.py` | 365 | Score a posting against the CV's skills: hard filters, coverage, title factor. |
 
 ## backend/models
 
@@ -222,9 +222,9 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/monitor/judge.py` | 131 | One posting against the owner's criteria and profile. The model has to quote the posting. |
 | `backend/monitor/linkedin_detail.py` | 122 | Read a LinkedIn job page in the owner's logged-in JobPilot Chrome. |
 | `backend/monitor/notify.py` | 88 | Monitor notifications: a ``new_match`` WebSocket frame plus one ntfy POST (spec D16). |
-| `backend/monitor/poller.py` | 324 | Monitor poller: one scheduler tick polls the sources that are due. |
+| `backend/monitor/poller.py` | 336 | Monitor poller: one scheduler tick polls the sources that are due. |
 | `backend/monitor/profile_text.py` | 90 | The owner's professional profile as text for a model, without recognisable contact details. |
-| `backend/monitor/shortlist.py` | 379 | Judge full postings outside discovery, then alert only on fresh apply decisions. |
+| `backend/monitor/shortlist.py` | 359 | Judge full postings outside discovery, then alert only on fresh apply decisions. |
 | `backend/monitor/store.py` | 387 | Monitor store: one row per job, one match per job (spec D2, D3). |
 | `backend/monitor/title_gate.py` | 251 | Judge the titles of the jobs a board's own search found, in batches. |
 
@@ -240,22 +240,25 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/scraping/__init__.py` | 3 | Job discovery from APIs and web pages for the batch search. |
-| `backend/scraping/boards.py` | 245 | Read the pages of job boards whose structure is regular, in code. |
-| `backend/scraping/budget.py` | 412 | One request budget per job site, for signed-out page requests. |
-| `backend/scraping/chrome_reader.py` | 563 | Read a posting or a results page in the signed-in JobPilot Chrome, as the owner opens it. |
-| `backend/scraping/custom_sites.py` | 105 | Search the owner's own sites: one run of the browser agent per site, all at once. |
-| `backend/scraping/deduplicator.py` | 71 | Recognises the same job found twice and keeps the better link. |
-| `backend/scraping/empty_page.py` | 46 | Does a results page itself say that there is no result? |
+| `backend/scraping/blocks.py` | 73 | One rule for every way into a site: what a page is when the site objects instead of answering. |
+| `backend/scraping/boards.py` | 217 | Read the signed-out pages of LinkedIn in code, and say which board a link belongs to. |
+| `backend/scraping/budget.py` | 440 | One request budget per job site, for signed-out page requests. |
+| `backend/scraping/chrome_reader.py` | 587 | Read a posting or a results page in the signed-in JobPilot Chrome, as the owner opens it. |
+| `backend/scraping/custom_sites.py` | 149 | Search the owner's own sites: one run of the browser agent per site, one after the other. |
+| `backend/scraping/deduplicator.py` | 77 | Recognises the same job found twice and keeps the better link. |
+| `backend/scraping/empty_page.py` | 51 | What a page itself says to its reader: that there is no result, above all. |
 | `backend/scraping/html_text.py` | 25 | Convert visible job-description HTML to Markdown. |
-| `backend/scraping/jobs_left.py` | 80 | The jobs found earlier that JobPilot still works on. No new search starts before they are done. |
+| `backend/scraping/jobs_left.py` | 85 | The jobs found earlier that JobPilot still works on. No new search starts before they are done. |
 | `backend/scraping/json_utils.py` | 138 | Jobs and dates out of the answer of a model. |
+| `backend/scraping/known_sites.py` | 161 | What JobPilot knows about each job board: how to reach a search there and how to read it. |
+| `backend/scraping/page_maps.py` | 145 | The types of a site map: what fixed code follows to read a page of one site. |
+| `backend/scraping/places.py` | 54 | Did the site search the country that it was asked for? By the words of the cards themselves. |
 | `backend/scraping/plan.py` | 546 | The paced search of the job boards. |
 | `backend/scraping/plan_status.py` | 201 | Where the paced search stands, in numbers and in one line of text per board. |
-| `backend/scraping/readings.py` | 250 | Which posting is read next, how it is read, and what becomes of its text. |
-| `backend/scraping/scrapling_fetcher.py` | 185 | Signed-out page reader for the job boards: one plain HTTP request, then code or a model. |
-| `backend/scraping/search_urls.py` | 74 | The signed-out search address of each job board. |
-| `backend/scraping/site_map.py` | 420 | A saved map that fixed code follows to read a job site's results page. |
-| `backend/scraping/site_prompts.py` | 180 | What the app knows about each job site: addresses, countries and prompts. Data only. |
+| `backend/scraping/readings.py` | 266 | Which posting is read next, how it is read, and what becomes of its text. |
+| `backend/scraping/scrapling_fetcher.py` | 168 | Signed-out page reader for the job boards: one plain HTTP request, then code or a model. |
+| `backend/scraping/site_map.py` | 668 | Read the pages of a job site with a saved map, and have a model write the map when it is missing. |
+| `backend/scraping/site_prompts.py` | 151 | What the app knows about each job site: addresses, countries and prompts. Data only. |
 | `backend/scraping/source_health.py` | 56 | How the last searches of each source ended. In memory only: it starts empty with the app. |
 
 ## backend/scraping/sources
@@ -264,9 +267,9 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/scraping/sources/__init__.py` | 14 | Deterministic source adapters, by the name in ``JobSource.config["adapter"]``. |
 | `backend/scraping/sources/ats.py` | 396 | The public job boards of four application systems: a whole board, or one posting of it. |
-| `backend/scraping/sources/base.py` | 131 | Source contract: every adapter is one deterministic ``poll()`` — no LLM, no browser. |
+| `backend/scraping/sources/base.py` | 157 | Source contract: every adapter is one deterministic ``poll()`` — no LLM, no browser. |
 | `backend/scraping/sources/indeed.py` | 205 | Indeed mobile GraphQL API: one POST returns the jobs published in a time window. |
-| `backend/scraping/sources/linkedin_guest.py` | 95 | LinkedIn guest job search: a logged-out GET returns an HTML fragment of ten job cards. |
+| `backend/scraping/sources/linkedin_guest.py` | 96 | LinkedIn guest job search: a logged-out GET returns an HTML fragment of ten job cards. |
 
 ## backend/security
 
@@ -289,7 +292,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `scripts/backup_db.py` | 153 | Hot-online SQLite backup for JobPilot. |
 | `scripts/download_tectonic.py` | 221 | Download the Tectonic LaTeX engine binary for the current platform. |
-| `scripts/import_watchlist.py` | 161 | Import a company watchlist CSV as monitor sources. |
+| `scripts/import_watchlist.py` | 180 | Import a company watchlist CSV as monitor sources. |
 | `scripts/migrate_legacy_applied.py` | 120 | One-shot data migration: legacy Application.status aliases → canonical. |
 
 ## scripts/diagnostics

@@ -102,7 +102,7 @@ model {
         }
         budget = component "Site request budget" {
           #gate
-          description "Grants or refuses each request per site: gap, daily cap, doubling block after a 429. Signed-in pages have their own budget and a 24 h stop that survives a restart."
+          description "Grants or refuses each request per site: gap, daily cap, doubling block after a 429. Signed-in pages have their own budget and a 24 h stop that holds the whole site and survives a restart. Public interfaces have a short gap per host."
           technology "scraping/budget.py"
           link ../../../backend/scraping/budget.py
         }
@@ -114,13 +114,13 @@ model {
         }
         chromeReader = component "Signed-in page reader" {
           #dormant
-          description "Opens one page in the signed-in Chrome, only for a site the owner allowed (in Settings, with --sites, or first by SIGNED_IN_SITES) and while CHROME_READ_DAILY is above 0: a known posting, or, when CHROME_SEARCH_SITES=linkedin is also set, a LinkedIn results page for France or Greece. Off by default. Nothing is clicked, typed or scrolled. Reading of live results pages was tried on 2027-01-01, not as a run of the search plan."
+          description "Opens one page in the signed-in Chrome, only for a site the owner allowed (in Settings, with --sites, or first by SIGNED_IN_SITES) and while CHROME_READ_DAILY is above 0: a known posting, or, when CHROME_SEARCH_SITES names the board, a results page (LinkedIn: France or Greece). Off by default. Nothing is clicked, typed or scrolled. Reading of live results pages was tried on 2027-01-01, not as a run of the search plan."
           technology "scraping/chrome_reader.py"
           link ../../../backend/scraping/chrome_reader.py
         }
         monitor = component "Discovery monitor" {
           #dormant
-          description "Second discovery system, with its own backoff. Off unless MONITOR_ENABLED; does nothing at level Off."
+          description "Second discovery system, with its own backoff. Off unless MONITOR_ENABLED; does nothing at level Off, and waits until the jobs found earlier are done."
           technology "monitor/poller.py"
           link ../../../backend/monitor/poller.py
         }
@@ -143,7 +143,7 @@ model {
         }
         agentScraper = component "Browser-agent scraping" {
           #model
-          description "browser-use agent for the sites the owner added, in a separate browser."
+          description "browser-use agent for the sites the owner added, in a separate browser, one site at a time. A refusal ends the visit."
           technology "scraping/custom_sites.py"
           link ../../../backend/scraping/custom_sites.py
         }
@@ -166,7 +166,7 @@ model {
         }
         siteMap = component "Site maps" {
           #model #dormant
-          description "Used by the signed-in search only. Fixed code reads the job cards of a results page with a small saved map. A model writes the map once, and again only when it no longer reads the page."
+          description "Used by the signed-in pages only. Fixed code reads the job cards of a results page, or the text of a posting, with a small map. A model writes a map once, and again only when it no longer reads the page. The LinkedIn maps are shipped."
           technology "scraping/site_map.py"
           link ../../../backend/scraping/site_map.py
         }

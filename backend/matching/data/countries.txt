@@ -1,4 +1,4 @@
-# ISO 3166-1 countries for the location filter: code | English name | French name | other
+# ISO 3166-1 countries for the location filter: two codes | English name | French name | other
 # spellings. Names are matched accent-folded, hyphen = space, as whole words.
 #
 # Left out on purpose, because the name is more often something else in a job location:
@@ -7,246 +7,246 @@
 #   Saint-Martin-d'Hères). A name after "New" (New Mexico, New England) is never a country.
 # The French overseas departments count as France.
 
-fr | France | Guadeloupe | Martinique | Guyane | French Guiana | La Réunion | Mayotte
-ad | Andorra | Andorre
-ae | United Arab Emirates | Émirats arabes unis | UAE
-af | Afghanistan
-ag | Antigua and Barbuda | Antigua-et-Barbuda
-ai | Anguilla
-al | Albania | Albanie
-am | Armenia | Arménie
-ao | Angola
-aq | Antarctica | Antarctique
-ar | Argentina | Argentine
-as | American Samoa | Samoa américaines
-at | Austria | Autriche | Österreich
-au | Australia | Australie
-aw | Aruba
-ax | Åland Islands | Åland
-az | Azerbaijan | Azerbaïdjan
-ba | Bosnia and Herzegovina | Bosnie-Herzégovine | Bosnia | Bosnie
-bb | Barbados | Barbade
-bd | Bangladesh
-be | Belgium | Belgique | België
-bf | Burkina Faso
-bg | Bulgaria | Bulgarie
-bh | Bahrain | Bahreïn
-bi | Burundi
-bj | Benin | Bénin
-bl | Saint Barthélemy | Saint-Barthélemy
-bm | Bermuda | Bermudes
-bn | Brunei
-bo | Bolivia | Bolivie
-bq | Bonaire
-br | Brazil | Brésil | Brasil
-bs | Bahamas
-bt | Bhutan | Bhoutan
-bv | Bouvet Island
-bw | Botswana
-by | Belarus | Biélorussie
-bz | Belize
-ca | Canada
-cc | Cocos Islands
-cd | Democratic Republic of the Congo | République démocratique du Congo | DR Congo | RD Congo | Congo-Kinshasa
-cf | Central African Republic | République centrafricaine | Centrafrique
-cg | Republic of the Congo | République du Congo | Congo-Brazzaville | Congo
-ch | Switzerland | Suisse | Schweiz
-ci | Ivory Coast | Côte d'Ivoire | Côte d’Ivoire | Cote d Ivoire
-ck | Cook Islands | Îles Cook
-cl | Chile | Chili
-cm | Cameroon | Cameroun
-cn | China | Chine
-co | Colombia | Colombie
-cr | Costa Rica
-cu | Cuba
-cv | Cape Verde | Cap-Vert | Cabo Verde
-cw | Curaçao
-cx | Christmas Island
-cy | Cyprus | Chypre
-cz | Czech Republic | Czechia | République tchèque | Tchéquie
-de | Germany | Allemagne | Deutschland
-dj | Djibouti
-dk | Denmark | Danemark | Danmark
-dm | Dominica
-do | Dominican Republic | République dominicaine
-dz | Algeria | Algérie
-ec | Ecuador | Équateur
-ee | Estonia | Estonie
-eg | Egypt | Égypte
-eh | Western Sahara | Sahara occidental
-er | Eritrea | Érythrée
-es | Spain | Espagne | España
-et | Ethiopia | Éthiopie
-fi | Finland | Finlande | Suomi
-fj | Fiji | Fidji
-fk | Falkland Islands | Îles Malouines
-fm | Micronesia | Micronésie
-fo | Faroe Islands | Îles Féroé
-ga | Gabon
-gb | United Kingdom | Royaume-Uni | UK | Great Britain | Grande-Bretagne | England | Angleterre | Scotland | Écosse | Pays de Galles | Northern Ireland | Irlande du Nord
-gd | Grenada
-ge | Géorgie
-gg | Guernsey | Guernesey
-gh | Ghana
-gi | Gibraltar
-gl | Greenland | Groenland
-gm | Gambia | Gambie
-gn | Guinea | Guinée
-gq | Equatorial Guinea | Guinée équatoriale
-gr | Greece | Grèce
-gs | South Georgia and the South Sandwich Islands
-gt | Guatemala
-gu | Guam
-gw | Guinea-Bissau | Guinée-Bissau
-gy | Guyana
-hk | Hong Kong | Hongkong
-hm | Heard Island and McDonald Islands
-hn | Honduras
-hr | Croatia | Croatie
-ht | Haiti | Haïti
-hu | Hungary | Hongrie
-id | Indonesia | Indonésie
-ie | Ireland | Irlande
-il | Israel | Israël
-im | Isle of Man | Île de Man
-in | India | Inde
-io | British Indian Ocean Territory
-iq | Iraq | Irak
-ir | Iran
-is | Iceland | Islande
-it | Italy | Italie | Italia
-jm | Jamaica | Jamaïque
-jo | Jordan | Jordanie
-jp | Japan | Japon
-ke | Kenya
-kg | Kyrgyzstan | Kirghizistan
-kh | Cambodia | Cambodge
-ki | Kiribati
-km | Comoros | Comores
-kn | Saint Kitts and Nevis | Saint-Christophe-et-Niévès
-kp | North Korea | Corée du Nord
-kr | South Korea | Corée du Sud | Republic of Korea | Korea | Corée
-kw | Kuwait | Koweït
-ky | Cayman Islands | Îles Caïmans
-kz | Kazakhstan
-la | Laos
-lb | Lebanon | Liban
-lc | Saint Lucia
-li | Liechtenstein
-lk | Sri Lanka
-lr | Liberia | Libéria
-ls | Lesotho
-lt | Lithuania | Lituanie
-lu | Luxembourg
-lv | Latvia | Lettonie
-ly | Libya | Libye
-ma | Morocco | Maroc
-mc | Monaco
-md | Moldova | Moldavie
-me | Montenegro | Monténégro
-mg | Madagascar
-mh | Marshall Islands | Îles Marshall
-mk | North Macedonia | Macédoine du Nord | Macedonia | Macédoine
-ml | Mali
-mm | Myanmar | Burma | Birmanie
-mn | Mongolia | Mongolie
-mo | Macau | Macao
-mp | Northern Mariana Islands
-mr | Mauritania | Mauritanie
-ms | Montserrat
-mt | Malta | Malte
-mu | Mauritius | Île Maurice
-mv | Maldives
-mw | Malawi
-mx | Mexico | Mexique | México
-my | Malaysia | Malaisie
-mz | Mozambique
-na | Namibia | Namibie
-nc | New Caledonia | Nouvelle-Calédonie
-ne | Niger
-nf | Norfolk Island
-ng | Nigeria | Nigéria
-ni | Nicaragua
-nl | Netherlands | Pays-Bas | Holland | Nederland
-no | Norway | Norvège | Norge
-np | Nepal | Népal
-nr | Nauru
-nu | Niue
-nz | New Zealand | Nouvelle-Zélande
-om | Oman
-pa | Panama
-pe | Peru | Pérou
-pf | French Polynesia | Polynésie française
-pg | Papua New Guinea | Papouasie-Nouvelle-Guinée
-ph | Philippines
-pk | Pakistan
-pl | Poland | Pologne | Polska
-pm | Saint Pierre and Miquelon | Saint-Pierre-et-Miquelon
-pn | Pitcairn
-pr | Puerto Rico | Porto Rico
-ps | Palestine
-pt | Portugal
-pw | Palau | Palaos
-py | Paraguay
-qa | Qatar
-ro | Romania | Roumanie | România
-rs | Serbia | Serbie
-ru | Russia | Russie | Russian Federation
-rw | Rwanda
-sa | Saudi Arabia | Arabie saoudite | KSA
-sb | Solomon Islands | Îles Salomon
-sc | Seychelles
-sd | Sudan | Soudan
-se | Sweden | Suède | Sverige
-sg | Singapore | Singapour
-sh | Saint Helena | Sainte-Hélène
-si | Slovenia | Slovénie
-sj | Svalbard
-sk | Slovakia | Slovaquie
-sl | Sierra Leone
-sm | San Marino | Saint-Marin
-sn | Senegal | Sénégal
-so | Somalia | Somalie
-sr | Suriname
-ss | South Sudan | Soudan du Sud
-st | São Tomé and Príncipe | Sao Tomé-et-Principe
-sv | El Salvador
-sx | Sint Maarten
-sy | Syria | Syrie
-sz | Eswatini | Swaziland
-tc | Turks and Caicos Islands
-td | Chad | Tchad
-tf | French Southern Territories | Terres australes françaises
-tg | Togo
-th | Thailand | Thaïlande
-tj | Tajikistan | Tadjikistan
-tk | Tokelau
-tl | East Timor | Timor-Leste | Timor oriental
-tm | Turkmenistan | Turkménistan
-tn | Tunisia | Tunisie
-to | Tonga
-tr | Turkey | Turquie | Türkiye
-tt | Trinidad and Tobago | Trinité-et-Tobago
-tv | Tuvalu
-tw | Taiwan | Taïwan
-tz | Tanzania | Tanzanie
-ua | Ukraine
-ug | Uganda | Ouganda
-um | United States Minor Outlying Islands
-us | United States | États-Unis | USA | United States of America | U.S.
-uy | Uruguay
-uz | Uzbekistan | Ouzbékistan
-va | Vatican | Holy See | Saint-Siège
-vc | Saint Vincent and the Grenadines | Saint-Vincent-et-les-Grenadines
-ve | Venezuela
-vg | British Virgin Islands
-vi | US Virgin Islands
-vn | Vietnam | Viet Nam
-vu | Vanuatu
-wf | Wallis and Futuna | Wallis-et-Futuna
-ws | Samoa
+fr fra | France | Guadeloupe | Martinique | Guyane | French Guiana | La Réunion | Mayotte
+ad and | Andorra | Andorre
+ae are | United Arab Emirates | Émirats arabes unis | UAE
+af afg | Afghanistan
+ag atg | Antigua and Barbuda | Antigua-et-Barbuda
+ai aia | Anguilla
+al alb | Albania | Albanie
+am arm | Armenia | Arménie
+ao ago | Angola
+aq ata | Antarctica | Antarctique
+ar arg | Argentina | Argentine
+as asm | American Samoa | Samoa américaines
+at aut | Austria | Autriche | Österreich
+au aus | Australia | Australie
+aw abw | Aruba
+ax ala | Åland Islands | Åland
+az aze | Azerbaijan | Azerbaïdjan
+ba bih | Bosnia and Herzegovina | Bosnie-Herzégovine | Bosnia | Bosnie
+bb brb | Barbados | Barbade
+bd bgd | Bangladesh
+be bel | Belgium | Belgique | België
+bf bfa | Burkina Faso
+bg bgr | Bulgaria | Bulgarie
+bh bhr | Bahrain | Bahreïn
+bi bdi | Burundi
+bj ben | Benin | Bénin
+bl blm | Saint Barthélemy | Saint-Barthélemy
+bm bmu | Bermuda | Bermudes
+bn brn | Brunei
+bo bol | Bolivia | Bolivie
+bq bes | Bonaire
+br bra | Brazil | Brésil | Brasil
+bs bhs | Bahamas
+bt btn | Bhutan | Bhoutan
+bv bvt | Bouvet Island
+bw bwa | Botswana
+by blr | Belarus | Biélorussie
+bz blz | Belize
+ca can | Canada
+cc cck | Cocos Islands
+cd cod | Democratic Republic of the Congo | République démocratique du Congo | DR Congo | RD Congo | Congo-Kinshasa
+cf caf | Central African Republic | République centrafricaine | Centrafrique
+cg cog | Republic of the Congo | République du Congo | Congo-Brazzaville | Congo
+ch che | Switzerland | Suisse | Schweiz
+ci civ | Ivory Coast | Côte d'Ivoire | Côte d’Ivoire | Cote d Ivoire
+ck cok | Cook Islands | Îles Cook
+cl chl | Chile | Chili
+cm cmr | Cameroon | Cameroun
+cn chn | China | Chine
+co col | Colombia | Colombie
+cr cri | Costa Rica
+cu cub | Cuba
+cv cpv | Cape Verde | Cap-Vert | Cabo Verde
+cw cuw | Curaçao
+cx cxr | Christmas Island
+cy cyp | Cyprus | Chypre
+cz cze | Czech Republic | Czechia | République tchèque | Tchéquie
+de deu | Germany | Allemagne | Deutschland
+dj dji | Djibouti
+dk dnk | Denmark | Danemark | Danmark
+dm dma | Dominica
+do dom | Dominican Republic | République dominicaine
+dz dza | Algeria | Algérie
+ec ecu | Ecuador | Équateur
+ee est | Estonia | Estonie
+eg egy | Egypt | Égypte
+eh esh | Western Sahara | Sahara occidental
+er eri | Eritrea | Érythrée
+es esp | Spain | Espagne | España
+et eth | Ethiopia | Éthiopie
+fi fin | Finland | Finlande | Suomi
+fj fji | Fiji | Fidji
+fk flk | Falkland Islands | Îles Malouines
+fm fsm | Micronesia | Micronésie
+fo fro | Faroe Islands | Îles Féroé
+ga gab | Gabon
+gb gbr | United Kingdom | Royaume-Uni | UK | Great Britain | Grande-Bretagne | England | Angleterre | Scotland | Écosse | Pays de Galles | Northern Ireland | Irlande du Nord
+gd grd | Grenada
+ge geo | Géorgie
+gg ggy | Guernsey | Guernesey
+gh gha | Ghana
+gi gib | Gibraltar
+gl grl | Greenland | Groenland
+gm gmb | Gambia | Gambie
+gn gin | Guinea | Guinée
+gq gnq | Equatorial Guinea | Guinée équatoriale
+gr grc | Greece | Grèce
+gs sgs | South Georgia and the South Sandwich Islands
+gt gtm | Guatemala
+gu gum | Guam
+gw gnb | Guinea-Bissau | Guinée-Bissau
+gy guy | Guyana
+hk hkg | Hong Kong | Hongkong
+hm hmd | Heard Island and McDonald Islands
+hn hnd | Honduras
+hr hrv | Croatia | Croatie
+ht hti | Haiti | Haïti
+hu hun | Hungary | Hongrie
+id idn | Indonesia | Indonésie
+ie irl | Ireland | Irlande
+il isr | Israel | Israël
+im imn | Isle of Man | Île de Man
+in ind | India | Inde
+io iot | British Indian Ocean Territory
+iq irq | Iraq | Irak
+ir irn | Iran
+is isl | Iceland | Islande
+it ita | Italy | Italie | Italia
+jm jam | Jamaica | Jamaïque
+jo jor | Jordan | Jordanie
+jp jpn | Japan | Japon
+ke ken | Kenya
+kg kgz | Kyrgyzstan | Kirghizistan
+kh khm | Cambodia | Cambodge
+ki kir | Kiribati
+km com | Comoros | Comores
+kn kna | Saint Kitts and Nevis | Saint-Christophe-et-Niévès
+kp prk | North Korea | Corée du Nord
+kr kor | South Korea | Corée du Sud | Republic of Korea | Korea | Corée
+kw kwt | Kuwait | Koweït
+ky cym | Cayman Islands | Îles Caïmans
+kz kaz | Kazakhstan
+la lao | Laos
+lb lbn | Lebanon | Liban
+lc lca | Saint Lucia
+li lie | Liechtenstein
+lk lka | Sri Lanka
+lr lbr | Liberia | Libéria
+ls lso | Lesotho
+lt ltu | Lithuania | Lituanie
+lu lux | Luxembourg
+lv lva | Latvia | Lettonie
+ly lby | Libya | Libye
+ma mar | Morocco | Maroc
+mc mco | Monaco
+md mda | Moldova | Moldavie
+me mne | Montenegro | Monténégro
+mg mdg | Madagascar
+mh mhl | Marshall Islands | Îles Marshall
+mk mkd | North Macedonia | Macédoine du Nord | Macedonia | Macédoine
+ml mli | Mali
+mm mmr | Myanmar | Burma | Birmanie
+mn mng | Mongolia | Mongolie
+mo mac | Macau | Macao
+mp mnp | Northern Mariana Islands
+mr mrt | Mauritania | Mauritanie
+ms msr | Montserrat
+mt mlt | Malta | Malte
+mu mus | Mauritius | Île Maurice
+mv mdv | Maldives
+mw mwi | Malawi
+mx mex | Mexico | Mexique | México
+my mys | Malaysia | Malaisie
+mz moz | Mozambique
+na nam | Namibia | Namibie
+nc ncl | New Caledonia | Nouvelle-Calédonie
+ne ner | Niger
+nf nfk | Norfolk Island
+ng nga | Nigeria | Nigéria
+ni nic | Nicaragua
+nl nld | Netherlands | Pays-Bas | Holland | Nederland
+no nor | Norway | Norvège | Norge
+np npl | Nepal | Népal
+nr nru | Nauru
+nu niu | Niue
+nz nzl | New Zealand | Nouvelle-Zélande
+om omn | Oman
+pa pan | Panama
+pe per | Peru | Pérou
+pf pyf | French Polynesia | Polynésie française
+pg png | Papua New Guinea | Papouasie-Nouvelle-Guinée
+ph phl | Philippines
+pk pak | Pakistan
+pl pol | Poland | Pologne | Polska
+pm spm | Saint Pierre and Miquelon | Saint-Pierre-et-Miquelon
+pn pcn | Pitcairn
+pr pri | Puerto Rico | Porto Rico
+ps pse | Palestine
+pt prt | Portugal
+pw plw | Palau | Palaos
+py pry | Paraguay
+qa qat | Qatar
+ro rou | Romania | Roumanie | România
+rs srb | Serbia | Serbie
+ru rus | Russia | Russie | Russian Federation
+rw rwa | Rwanda
+sa sau | Saudi Arabia | Arabie saoudite | KSA
+sb slb | Solomon Islands | Îles Salomon
+sc syc | Seychelles
+sd sdn | Sudan | Soudan
+se swe | Sweden | Suède | Sverige
+sg sgp | Singapore | Singapour
+sh shn | Saint Helena | Sainte-Hélène
+si svn | Slovenia | Slovénie
+sj sjm | Svalbard
+sk svk | Slovakia | Slovaquie
+sl sle | Sierra Leone
+sm smr | San Marino | Saint-Marin
+sn sen | Senegal | Sénégal
+so som | Somalia | Somalie
+sr sur | Suriname
+ss ssd | South Sudan | Soudan du Sud
+st stp | São Tomé and Príncipe | Sao Tomé-et-Principe
+sv slv | El Salvador
+sx sxm | Sint Maarten
+sy syr | Syria | Syrie
+sz swz | Eswatini | Swaziland
+tc tca | Turks and Caicos Islands
+td tcd | Chad | Tchad
+tf atf | French Southern Territories | Terres australes françaises
+tg tgo | Togo
+th tha | Thailand | Thaïlande
+tj tjk | Tajikistan | Tadjikistan
+tk tkl | Tokelau
+tl tls | East Timor | Timor-Leste | Timor oriental
+tm tkm | Turkmenistan | Turkménistan
+tn tun | Tunisia | Tunisie
+to ton | Tonga
+tr tur | Turkey | Turquie | Türkiye
+tt tto | Trinidad and Tobago | Trinité-et-Tobago
+tv tuv | Tuvalu
+tw twn | Taiwan | Taïwan
+tz tza | Tanzania | Tanzanie
+ua ukr | Ukraine
+ug uga | Uganda | Ouganda
+um umi | United States Minor Outlying Islands
+us usa | United States | États-Unis | USA | United States of America | U.S.
+uy ury | Uruguay
+uz uzb | Uzbekistan | Ouzbékistan
+va vat | Vatican | Holy See | Saint-Siège
+vc vct | Saint Vincent and the Grenadines | Saint-Vincent-et-les-Grenadines
+ve ven | Venezuela
+vg vgb | British Virgin Islands
+vi vir | US Virgin Islands
+vn vnm | Vietnam | Viet Nam
+vu vut | Vanuatu
+wf wlf | Wallis and Futuna | Wallis-et-Futuna
+ws wsm | Samoa
 xk | Kosovo
-ye | Yemen | Yémen
-za | South Africa | Afrique du Sud
-zm | Zambia | Zambie
-zw | Zimbabwe
+ye yem | Yemen | Yémen
+za zaf | South Africa | Afrique du Sud
+zm zmb | Zambia | Zambie
+zw zwe | Zimbabwe

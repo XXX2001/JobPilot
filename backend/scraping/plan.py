@@ -14,7 +14,6 @@ Where the owner allowed it, a search runs in the signed-in JobPilot Chrome inste
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Coroutine
 from contextlib import suppress
@@ -35,16 +34,24 @@ from backend.matching.prefs import load_prefs
 from backend.models.job import JobSource, SearchPlanItem
 from backend.models.schemas import RawJob
 from backend.monitor.store import ALERT_PENDING, ingest, raw_to_details, write_lock
-from backend.scraping import boards, budget, chrome_reader, jobs_left, plan_status, site_map
+from backend.scraping import (
+    boards,
+    budget,
+    chrome_reader,
+    jobs_left,
+    places,
+    plan_status,
+    site_map,
+)
 from backend.scraping.boards import is_paced
 from backend.scraping.chrome_reader import ChromePostings, NotOpened, Silent, Stopped, Unread
 from backend.scraping.custom_sites import recent
 from backend.scraping.empty_page import says_empty
+from backend.scraping.known_sites import SITES, Query
 from backend.scraping.plan_status import PlanStatus
 from backend.scraping.readings import Reading, Readings
 from backend.scraping.scrapling_fetcher import ScraplingFetcher, SiteBlocked
-from backend.scraping.search_urls import SEARCH_URLS, Query
-from backend.scraping.site_prompts import SITE_CONFIGS, country_of, display_name
+from backend.scraping.site_prompts import SITE_CONFIGS, display_name
 from backend.scraping.source_health import SourceHealthTracker
 from backend.utils.time import naive_utc_now
 
@@ -123,26 +130,10 @@ def _local_day(when: datetime) -> date:
     return when.replace(tzinfo=UTC).astimezone().date()
 
 
-async def _ask_for_map(prompt: str) -> str:
-    """Ask the owner's form model for a site map (``backend/scraping/site_map.py``)."""
-    from backend.llm import usage
-    from backend.monitor import form_models
-
-    schema = {
-        "type": "object", "additionalProperties": False,
-        "properties": {name: {"type": "string"} for name in site_map.PARTS},
-        "required": list(site_map.PARTS),
-    }
-    with usage.purpose("site map"):
-        for model in await form_models.available():
-            return json.dumps(await model.complete_json(prompt, schema, timeout=120))
-    raise RuntimeError("no model")
-
-
 def _country(source: JobSource, place: str) -> str:
-    """Where the jobs of this search are, when the source or the place says it."""
+    """Where the jobs of this search are, when the place or else the source says it."""
     code = str((source.config or {}).get("country") or "").strip().lower()
-    return code if len(code) == 2 and code.isalpha() else country_of(place)
+    return places.country_of(place) or (code if len(code) == 2 and code.isalpha() else "")
 
 
 class PacedSearch:
@@ -162,18 +153,16 @@ class PacedSearch:
     # ── The plan ──
 
     def _search(self, item: SearchPlanItem, source: JobSource, max_age: int | None) -> Search:
-        """In the signed-in Chrome where the board is searched there and the place has a known
-        code; else signed out."""
+        """In the signed-in Chrome where the board is searched there and knows the place; else
+        signed out."""
+        site = SITES[source.name]
+        country = _country(source, item.location) or SITE_CONFIGS[source.name]["country_codes"][0]
+        query = Query(item.keyword, item.location, country, max_age, item.page)
         if self.chrome.searches(source.name):
-            url = chrome_reader.results_url(
-                source.name, item.keyword, item.location, max_age, item.page)
+            url = (site.signed_in or site.signed_out).address(query)
             if url:
                 return Search(item, source, url, in_chrome=True)
-        codes = SITE_CONFIGS[source.name]["country_codes"]
-        url = SEARCH_URLS[source.name](Query(
-            item.keyword, item.location, _country(source, item.location) or codes[0], max_age,
-            item.page))
-        return Search(item, source, url, in_chrome=False)
+        return Search(item, source, site.signed_out.address(query), in_chrome=False)
 
     async def searches(self) -> list[Search]:
         """Every search of the enabled boards, in the order in which they are made: first pages
@@ -410,7 +399,7 @@ class PacedSearch:
         except Exception as exc:  # noqa: BLE001 - asking the site again would not read it
             return NotRead(f"the page could not be read ({type(exc).__name__})")
         # Without a job the page has to say so itself: to the reader of its board, or in words.
-        known = boards.read_cards(name, html) is not None if name in boards.PAGE_SIZES else (
+        known = boards.read_cards(name, html) is not None if name in boards.READ_IN_CODE else (
             says_empty(html))
         return jobs if jobs or known else NotRead("the page was not recognised")
 
@@ -427,7 +416,8 @@ class PacedSearch:
         while ago, and there is none, or the last two pages were not read."""
         host = site_map.host_of(search.url)
         return site_map.paused(host) and (
-            site_map.load(host) is None or self._unread.get(host, 0) >= 2)
+            not site_map.card_maps(search.url, search.source.name)
+            or self._unread.get(host, 0) >= 2)
 
     async def _open_in_chrome(self, search: Search) -> list[RawJob] | Missed | NotOpened:
         match answer := await self.chrome.search(search.url, search.source.name):
@@ -442,27 +432,39 @@ class PacedSearch:
             case _:
                 assert_never(answer)
 
-    async def _read_results(self, page: str, search: Search) -> list[RawJob] | Failed:
-        """Code reads the page with the site's saved map; a model is asked only when there is no
-        map, or the map no longer reads the page."""
-        host, name = site_map.host_of(search.url), search.source.name
-        mapped = site_map.load(host) is not None
-        jobs, problem = site_map.read_saved(page, host, name)
+    async def _read_results(self, page: str, search: Search) -> list[RawJob] | Missed:
+        """Code reads the page with the site's map; a model is asked only when there is no map, or
+        the map no longer reads the page."""
+        url, name, host = search.url, search.source.name, site_map.host_of(search.url)
+        mapped = bool(site_map.card_maps(url, name))
+        jobs, why = await site_map.read_cards(page, url, name)
+        answer: list[RawJob] | site_map.Wall | site_map.Nothing = jobs
         # "No result" counts only from a page without a list, on a site whose map has worked:
         # a full page can say it about a filter, or stand in a layout that is new.
-        if not jobs and mapped and says_empty(page) and not site_map.lists_ids(page):
-            problem = ""
-        elif not jobs and (not mapped or search.item.fail_count):
-            # With a map, a page is opened once more before a model is asked: it may only have
-            # been slow.
-            jobs, problem = await site_map.read(page, host, name, _ask_for_map)
-        self._unread[host] = self._unread.get(host, 0) + 1 if problem else 0
-        return Failed(f"the page was not read: {problem}") if problem else jobs
+        if jobs or (mapped and says_empty(page) and not site_map.lists_ids(page)):
+            pass
+        elif mapped and not search.item.fail_count:
+            answer = site_map.Nothing(why)  # it may only have been slow: opened once more first
+        else:
+            answer = await site_map.learn_cards(page, url, name, why)
+        self._unread[host] = (
+            self._unread.get(host, 0) + 1 if isinstance(answer, site_map.Nothing) else 0)
+        match answer:
+            case site_map.Wall():
+                stopped = await self.chrome.objected(url, "search")
+                return Refused(f"the site showed {stopped.note}")
+            case site_map.Nothing(why=why):
+                return Failed(f"the page was not read: {why}")
+            case list():
+                return answer
 
-    async def _store(self, search: Search, jobs: list[RawJob]) -> Found:
+    async def _store(self, search: Search, jobs: list[RawJob]) -> Found | NotRead:
         item, source = search.item, search.source
-        count, new = await store_cards(source.id, jobs, _country(source, item.location))
-        full = count >= boards.PAGE_SIZES.get(source.name, boards.DEFAULT_PAGE_SIZE)
+        country = _country(source, item.location)
+        if not places.stamp(jobs, country):
+            return NotRead(f"the site searched another country than {item.location or country}")
+        count, new = await store_cards(source.id, jobs)
+        full = count >= SITES[source.name].page_size
         pages = min(int((source.config or {}).get("max_pages") or 1), MAX_PAGES)
         return Found(count, new, deeper=full and new > 0 and item.page < pages)
 
@@ -519,7 +521,7 @@ class PacedSearch:
             logger.warning("Search plan: status not sent", exc_info=True)
 
 
-async def store_cards(source_id: int, jobs: list[RawJob], country: str = "") -> tuple[int, int]:
+async def store_cards(source_id: int, jobs: list[RawJob]) -> tuple[int, int]:
     """Store the cards of one results page and match every job that has no match yet.
     Returns (jobs inside the age limit, new matches).
 
@@ -532,8 +534,6 @@ async def store_cards(source_id: int, jobs: list[RawJob], country: str = "") -> 
         if source is None:
             return 0, 0  # removed meanwhile
         jobs = recent(jobs, prefs.max_age_days)
-        for job in jobs:
-            job.country = job.country or country
         stored = await ingest(db, source, jobs, prefs, matcher, floor=0.0, all_known=True)
         for match, job in stored.matches:
             match.criteria_hash = ALERT_PENDING

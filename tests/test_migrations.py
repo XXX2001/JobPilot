@@ -612,3 +612,24 @@ def test_r08_starts_every_site_at_the_pace_of_before_and_can_run_twice(tmp_path)
         kept = [tuple(r) for r in c.execute(text(budget))]
     eng.dispose()
     assert "gap_factor" not in columns and kept == before
+
+
+def test_x02_drops_the_bracket_after_the_city_and_keeps_every_job(tmp_path):
+    db = tmp_path / "x02.db"
+    cfg = _alembic_config(f"sqlite+aiosqlite:///{db}")
+    command.upgrade(cfg, "x01_automation_stage")
+    eng = create_engine(f"sqlite:///{db}")
+    old = {1: ("Lyon (On-site)", "old-1"), 2: ("Lyon", dedup_key("Acme", "Dev", "Lyon")),
+           3: ("Paris (Hybrid)", "old-3"), 4: ("Nantes", "kept")}
+    with eng.begin() as c:
+        for i, (location, key) in old.items():
+            c.execute(text(
+                "INSERT INTO jobs (id, title, company, location, url, dedup_hash, scraped_at)"
+                " VALUES (:i, 'Dev', 'Acme', :l, :u, :h, '2026-12-01')"),
+                {"i": i, "l": location, "u": f"https://jobs.test/{i}", "h": key})
+    command.upgrade(cfg, "x02_city_without_brackets")
+    with eng.connect() as c:
+        keys = {row[0]: row[1] for row in c.execute(text("SELECT id, dedup_hash FROM jobs"))}
+    eng.dispose()
+    # Job 1 is the same opening as job 2. Both rows stay, and the next find is job 2.
+    assert keys == {1: "old-1", 2: old[2][1], 3: dedup_key("Acme", "Dev", "Paris"), 4: "kept"}

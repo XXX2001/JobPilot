@@ -12,6 +12,7 @@ import logging
 import random
 from collections.abc import Awaitable, Callable
 from datetime import datetime, time, timedelta
+from typing import TYPE_CHECKING
 
 import httpx
 from sqlalchemy import or_, select
@@ -40,6 +41,9 @@ from backend.scraping.deduplicator import is_aggregator
 from backend.scraping.sources import ADAPTERS, SourceError
 from backend.scraping.sources.base import Config
 from backend.utils.time import naive_utc_now
+
+if TYPE_CHECKING:
+    from backend.scraping.readings import Readings
 
 logger = logging.getLogger(__name__)
 
@@ -221,11 +225,15 @@ async def _failed_poll(
         logger.error("monitor: source %s failed unexpectedly", source.name, exc_info=exc)
     source.last_error = error[:MAX_ERROR_CHARS]
     disabled = isinstance(exc, SourceError) and exc.kind == "auth"
+    until = exc.until if isinstance(exc, SourceError) else None
     if disabled:
         source.enabled = False
+    elif until is not None and isinstance(exc, SourceError) and exc.kind == "waits":
+        source.next_poll_at = until  # nothing was sent: no failure of this source
     else:
         source.fail_count = (source.fail_count or 0) + 1
-        source.next_poll_at = next_due(now, interval_s, source.fail_count, _rng)
+        due = next_due(now, interval_s, source.fail_count, _rng)
+        source.next_poll_at = max(due, until or due)  # the host can ask for a longer wait
     await db.commit()
     logger.warning("monitor: source %s: %s", source.name, error)
     return disabled
@@ -287,9 +295,11 @@ async def _safely(call: Awaitable[object], what: str, source_name: str) -> None:
         logger.exception("monitor: %s failed for source %s", what, source_name)
 
 
-async def monitor_tick() -> None:
-    """Poll every enabled adapter source that is due, a few at a time."""
+async def monitor_tick(reader: Readings) -> None:
+    """Poll every enabled adapter source that is due, a few at a time. While jobs that were
+    found before still wait for JobPilot, only a source that the owner just added is polled."""
     from backend.applier import autopilot
+    from backend.scraping import jobs_left
 
     now = naive_utc_now()
     async with AsyncSessionLocal() as db:
@@ -297,14 +307,16 @@ async def monitor_tick() -> None:
             return  # The owner chose Off.
         rows = (
             await db.execute(
-                select(JobSource.id, JobSource.config).where(
+                select(JobSource.id, JobSource.config, JobSource.first_polled_at).where(
                     JobSource.enabled.is_(True),
                     or_(JobSource.next_poll_at.is_(None), JobSource.next_poll_at <= now),
                 )
             )
         ).all()
     # Sources of the old batch path carry no adapter: they are not the monitor's.
-    due = [sid for sid, cfg in rows if cfg and cfg.get("adapter")]
+    due = {sid: polled for sid, cfg, polled in rows if cfg and cfg.get("adapter")}
+    if any(due.values()) and await jobs_left.count(reader):
+        due = {sid: polled for sid, polled in due.items() if polled is None}
     if not due:
         return
 

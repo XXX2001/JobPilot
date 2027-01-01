@@ -148,10 +148,12 @@ class Settings(BaseSettings):
     # (a sign-in or check page, HTTP 429 or 999) nothing is read there for 24 hours.
     CHROME_READ_GAP_SECONDS: Annotated[tuple[int, int], NoDecode] = (120, 300)
     CHROME_READ_DAILY: int = Field(default=150, ge=0)  # per site and day, searches included
-    # Boards whose results pages are opened in that Chrome too, instead of signed out, for the
-    # places whose code is known (chrome_reader.py#PLACE_CODES). Only "linkedin" works today.
+    # Boards whose results pages are opened in that Chrome too, instead of signed out: any of
+    # the boards with a sign-in (known_sites.py). Name one only after you signed in there in the
+    # JobPilot Chrome: for a board other than LinkedIn this also opens its postings there.
     CHROME_SEARCH_SITES: Annotated[
-        tuple[Literal["linkedin"], ...], NoDecode, BeforeValidator(_names)
+        tuple[Literal["linkedin", "indeed", "welcome_to_the_jungle"], ...],
+        NoDecode, BeforeValidator(_names),
     ] = ()
 
     # Timeouts (seconds) — fail loudly instead of hanging forever.

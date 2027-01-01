@@ -108,6 +108,15 @@ export interface Application {
 	// Denormalised fields for display (injected by parent components).
 	job_title?: string | null;
 	company?: string | null;
+	location?: string | null;
+	url?: string | null;
+	/** The filled form, for its steps at `/api/prepare/{request_id}/trace`. */
+	request_id?: number | null;
+	steps?: number;
+	cv_note?: string | null;
+	/** The newest linked mail that answers, and when it arrived (naive UTC). */
+	reply_category?: string | null;
+	reply_at?: string | null;
 }
 
 // ─── Settings ───────────────────────────────────────────────────────────────

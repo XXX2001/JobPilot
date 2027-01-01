@@ -28,6 +28,7 @@ from backend.models import (
     SearchSettings,
     UserProfile,
 )
+from backend.scraping import chrome_reader
 from backend.utils.time import naive_utc_now
 from tests.test_autopilot_send import FILL, NAME, auto, events, form  # noqa: F401
 from tests.test_harness_facts import ScriptedModel
@@ -577,7 +578,8 @@ def site(auto, monkeypatch, tmp_path):  # noqa: F811
     async def serve(route):
         url = urlsplit(route.request.url)
         body = pages.get((url.hostname, url.path)) or pages.get(url.hostname)
-        await (route.fulfill(content_type="text/html; charset=utf-8", body=body) if body
+        answer = body if isinstance(body, dict) else {"body": body}
+        await (route.fulfill(content_type="text/html; charset=utf-8", **answer) if body
                else route.abort())
 
     async def run(url, model=Applicant, cv=True, picked=False, **options):
@@ -1452,6 +1454,78 @@ async def test_the_job_that_finds_the_sign_out_waits_like_the_others(auto, monke
         choices.remember_paused(set())
         found, pause = await prepare.plan_next(db, naive_utc_now())
     assert found is not None and found.id == request.id, pause
+
+
+@pytest.mark.parametrize("answer, note", [
+    (dict(status=999, body="no"), "HTTP 999"),
+    (dict(status=429, body="no"), "HTTP 429"),
+    (dict(body="<script>location.replace('/checkpoint/challenge/1')</script>"), "a check page"),
+    (dict(body="<label>Password<input type=password></label>"), "a sign-in page"),
+])
+async def test_a_form_that_meets_an_objection_stops_untouched_and_so_does_the_reader(
+    site, auto, answer, note,  # noqa: F811
+):
+    """Nothing is filled, the job keeps its place, and the same account is left alone by all."""
+    site.pages["www.linkedin.com"] = answer
+    site.pages["www.linkedin.com", "/checkpoint/challenge/1"] = "<h1>Quick check</h1>"
+    model = AsyncMock(side_effect=AssertionError("no model looks at this page"))
+
+    class NoLook(Applicant):
+        complete_json = model
+
+    request, _ = await site.run(LINKEDIN, NoLook, site_profile=True)
+    assert (request.status, request.started_at, model.await_count) == ("queued", None, 0)
+    await auto.tick()
+    assert len(auto.tab.launches) == 1 and site.pressed == []
+    async with AsyncSessionLocal() as db:
+        pause = (await prepare.plan_next(db, naive_utc_now()))[1]
+    assert pause.reason == "site_blocked" and note in pause.message
+    reader = chrome_reader.ChromePostings(SimpleNamespace(state=SimpleNamespace()))
+    hold = await reader.hold(LINKEDIN)
+    assert (hold.kind, hold.until) == ("stopped", pause.until) and note in hold.why
+
+
+async def test_a_check_page_after_the_press_stops_the_site_and_stays_a_possible_send(site):
+    site.pages["www.linkedin.com"] = (
+        "<h1>Engineer</h1><button onclick=\"location.href='/checkpoint/challenge/1'\">"
+        "Easy Apply</button>")
+    site.pages["www.linkedin.com", "/checkpoint/challenge/1"] = "<h1>Quick check</h1>"
+    request, application = await site.run(LINKEDIN, Exact, site_profile=True)
+    assert (request.status, application.status) == ("needs_owner", "needs_verification")
+    assert (await chrome_reader.objections())["linkedin"].note == "a check page"
+
+
+async def test_a_sign_in_box_behind_the_apply_button_stays_a_possible_send(site):
+    site.pages["www.linkedin.com"] = (
+        "<h1>Engineer</h1><button onclick='box.showModal()'>Easy Apply</button>"
+        "<dialog id=box role=dialog aria-label='Sign in to apply'><h2>Sign in to apply</h2>"
+        "<label>E-mail<input></label><label>Password<input type=password></label></dialog>")
+    request, application = await site.run(LINKEDIN, Exact, site_profile=True)
+    assert (request.status, application.status) == ("needs_owner", "needs_verification")
+    assert (await chrome_reader.objections())["linkedin"].note == "a sign-in page"
+
+
+async def test_a_form_counts_for_the_reader(site):
+    from backend.scraping import budget
+
+    site.pages["www.linkedin.com"] = "<h1>Engineer</h1>"
+    await site.run(LINKEDIN, Exact, site_profile=True)
+    assert (await budget.snapshot())[budget.signed_in_key("linkedin.com")].day_count == 1
+
+
+async def test_a_form_looks_for_a_stop_just_before_it_opens_the_site(site, monkeypatch):
+    from backend.scraping import budget
+
+    ready = runner._ready_models
+
+    async def late(config):  # the reader met it while the models were started
+        await budget.form_refused("linkedin.com", "HTTP 999")
+        return await ready(config)
+
+    monkeypatch.setattr(runner, "_ready_models", late)
+    request, _ = await site.run(LINKEDIN, Exact, site_profile=True)  # no page is served
+    assert (request.status, site.pressed) == ("queued", [])
+    assert (await budget.snapshot())[budget.signed_in_key("linkedin.com")].day_count == 0
 
 
 def test_the_queue_answers_for_every_reason_to_wait(test_app, monkeypatch):

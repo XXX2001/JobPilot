@@ -32,7 +32,7 @@ The navigation has five screens. `frontend/src/lib/utils/screens.ts#SCREENS` say
 | `/onboarding` | `frontend/src/routes/onboarding/+page.svelte` | First run in four steps: you, CV, keywords, a source and a first batch |
 | `/queue` | `frontend/src/routes/queue/+page.svelte` | Jobs: shortlist, prepare queue, autopilot bar, batch progress, review of documents, apply |
 | `/jobs/[id]` | `frontend/src/routes/jobs/[id]/+page.svelte` | One match: description, score explanation, CV differences, linked mails, apply |
-| `/tracker` | `frontend/src/routes/tracker/+page.svelte` | Applications as a Kanban board, follow-ups, notes |
+| `/tracker` | `frontend/src/routes/tracker/+page.svelte` | What was sent and what may have been; the applications as a Kanban board, follow-ups, notes |
 | `/inbox` | `frontend/src/routes/inbox/+page.svelte` | Mails not linked to an application |
 | `/cv` | `frontend/src/routes/cv/+page.svelte` | Upload of the base CV and history of tailored CVs |
 | `/letters` | `frontend/src/routes/letters/+page.svelte` | Letter history, preview, regeneration |
@@ -48,7 +48,7 @@ All settings sections stay mounted and only the active group is visible, so unsa
 |---|---|
 | `PrepareList.svelte`, `OpenQuestions.svelte`, `SentButtons.svelte`, `LinkPrompt.svelte` | Forms being filled, their questions, "sent or not sent", a missing employer link |
 | `ShortlistRow.svelte`, `CVReviewPanel.svelte`, `ApplyReviewModal.svelte`, `DiffBlock.svelte` | Pick jobs, check documents, approve a filled form |
-| `KanbanBoard.svelte`, `LinkApplicationModal.svelte` | Tracker and mail linking |
+| `SentList.svelte`, `KanbanBoard.svelte`, `LinkApplicationModal.svelte` | Tracker and mail linking |
 | `LoginRequiredModal.svelte`, `StatusBar.svelte`, `HotkeyHelp.svelte` | Global, mounted by the layout |
 | `TodayLoop.svelte`, `ReadyStrip.svelte`, `NewMatchesFeed.svelte`, `WeekStats.svelte`, `SourceHealthPills.svelte` | The parts of Today |
 | `AutopilotBar.svelte`, `BatchPipelineTracker.svelte`, `StepTrace.svelte` | State of automation and of a search on Jobs; the steps of one form |

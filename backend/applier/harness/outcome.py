@@ -43,6 +43,10 @@ class PostingClosed(HarnessBlocked):
         self.sentence = sentence
 
 
+class SiteObjected(HarnessBlocked):
+    """The job site objected to its page in the owner's session, before the form was touched."""
+
+
 class HarnessStuck(HarnessBlocked):
     """The harness exhausted a progress, action, request, or time limit."""
 

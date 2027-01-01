@@ -33,6 +33,7 @@ from backend.models import (
     SearchPlanItem,
     SearchSettings,
 )
+from backend.scraping import chrome_reader
 from backend.utils.time import naive_utc_now
 
 #: Application event: autopilot pressed the button that sends.
@@ -456,7 +457,7 @@ async def left_to_pick(db: AsyncSession) -> tuple[int, int]:
 async def candidates(db: AsyncSession) -> list[int]:
     """The best match of each wanted job that nobody has queued or applied to."""
     best = await _untried(db)
-    if not (paused := choices.paused_sites()):
+    if not (paused := choices.paused_sites() | set(await chrome_reader.objections())):
         return list(best.values())
     # They take no room in the queue, so all of them would be queued while the owner is away.
     links = {match_id: link for match_id, link in await db.execute(

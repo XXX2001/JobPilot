@@ -26,6 +26,9 @@ def test_an_application_from_its_first_state_to_the_answer(test_app):
     assert test_app.patch(url, json={"status": "not-a-status"}).status_code == 422
     event = {"event_type": "follow_up", "details": "Sent a polite nudge"}
     assert test_app.post(f"{url}/events", json=event).status_code == 201
+    for kind in ("heard_back", "note"):  # The board sends these; both were refused.
+        assert test_app.post(f"{url}/events", json={"event_type": kind}).status_code == 201
+    assert test_app.post(f"{url}/events", json={"event_type": "other"}).status_code == 422
     shown = test_app.get(url).json()
     assert shown["status"] == "interview" and "follow_up" in str(shown["events"])
     for wanted, number in (("interview", 1), ("offer", 0)):

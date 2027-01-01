@@ -262,11 +262,35 @@ async def _arrive(context: BrowserContext, page: Page, url: str) -> Callable[[],
     return turned_away
 
 
+def _refusal(status: int, shown: str) -> str:
+    """What the site objects with in its answer or by the address it shows; else ""."""
+    return f"HTTP {status}" if status in _OBJECTION_STATUS else _wall(shown)
+
+
+async def objection_on(page: Page, status: int = 200) -> str:
+    """What the site objects with on the page that a form shows, in words; else "". A field for
+    a password counts when it is visible: a job site's own form asks for none."""
+    if refusal := _refusal(status, page.url):
+        return refusal
+    try:
+        if CHALLENGE_TITLE.match((await page.title()).strip()):
+            return "a check page"
+        asks = page.locator('input[type="password"]').locator("visible=true")
+        return "a sign-in page" if await asks.count() else ""
+    except PlaywrightError:  # the page moves or is closed
+        return _wall(page.url)
+
+
+async def objections() -> dict[str, budget.BudgetWait]:
+    """The sites that objected to a page in the owner's session less than a day ago. Neither
+    the reader nor a form opens them before that time."""
+    return {site: stop for site in sorted(SIGN_IN_SITES)
+            if (stop := await budget.objection(f"{site}.com")) is not None}
+
+
 def _check_answer(status: int, shown: str) -> None:
-    if status in _OBJECTION_STATUS:
-        raise Objection(f"HTTP {status}")
-    if wall := _wall(shown):
-        raise Objection(wall)
+    if refusal := _refusal(status, shown):
+        raise Objection(refusal)
     if status in _GONE_STATUS:
         raise Gone(f"HTTP {status}")
     if status >= 400:
@@ -399,8 +423,7 @@ class ChromePostings:
         await self._save_stop(site)
         wait = await budget.waits(budget.signed_in_key(url))
         if wait is not None and wait.kind == "refused":
-            note = wait.reason.removeprefix("refused (").removesuffix(")")
-            return Hold("stopped", f"showed {note}", wait.until)
+            return Hold("stopped", f"showed {wait.note}", wait.until)
         if site.hold is not None and site.hold_ends > budget._monotonic():
             return site.hold
         if await self._form_has_it():
@@ -498,8 +521,7 @@ class ChromePostings:
         """A page that is not the one asked for. Several in a row count as an objection."""
         site.unreadable += 1
         if site.unreadable >= UNREADABLE_IN_A_ROW:
-            what = "pages without a description" if kind == "enrich" else "unknown pages"
-            return await self._stop(site, ticket, what, tried=True)
+            return await self._stop(site, ticket, budget.UNREADABLE[kind], tried=True)
         await budget.settle(ticket, refused=False, note="not the page that was asked for")
         return Unread()
 

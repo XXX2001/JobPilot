@@ -51,7 +51,7 @@ from backend.applier.site_policy import (
 from backend.applier.verification import page_text, verify_page
 from backend.browser.choices import SITES
 from backend.browser.chrome import DIALOG_OPEN, dialog_left_open, dialog_note, owner_answers
-from backend.browser.sessions import NAMES
+from backend.browser.sessions import NAMES, objected
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.latex.artifacts import resolve_base_source, sha256_file
@@ -60,6 +60,8 @@ from backend.llm import usage
 from backend.llm.chain import LETTER_TOKENS, TEXT_TOKENS, WritingChain
 from backend.models.assist import PrepareRequest
 from backend.monitor.awake import stay_awake
+from backend.scraping import budget
+from backend.scraping.chrome_reader import SIGN_IN_SITES, objection_on, objections
 from backend.utils.time import naive_utc_now
 
 from . import accounts, mailbox, pace
@@ -83,6 +85,7 @@ from .outcome import (
     HarnessBlocked,
     HarnessResult,
     PostingClosed,
+    SiteObjected,
     was_pressed,
     watch_press,
 )
@@ -1172,14 +1175,25 @@ async def _note_tab(page: Page, state: RequestState) -> None:
         logger.warning('Could not save the tab: %s', type(exc).__name__)
 
 
-async def _note_blocked(state: RequestState) -> None:
+async def _note_blocked(state: RequestState, url: str) -> None:
     from backend.applier.prepare import note_blocked
 
     if state.wanted is not None:
         try:
-            await note_blocked(state.wanted)
+            await note_blocked(state.wanted, url)
         except Exception as exc:
             logger.warning('Could not save the refusal of the site: %s', type(exc).__name__)
+
+
+async def _saved(write: Callable[[], Awaitable[None]], what: str) -> None:
+    """A note for the next forms and reads. A database that is busy does not end this form."""
+    for left in (2, 1, 0):
+        try:
+            return await write()
+        except Exception as exc:
+            logger.warning('Could not save %s: %s', what, type(exc).__name__)
+        if left:
+            await asyncio.sleep(1)
 
 
 # Anyone who knows the topic can read a phone alert: it names no site, employer or button.
@@ -1394,21 +1408,64 @@ class Filling:
         page = self.page = await new_tab(self.context)
         site_policy.watch(page)  # before the first address: every page of this tab counts
         await _note_tab(page, self.state)
+        if (site := site_of(self.apply_url)) in SIGN_IN_SITES:
+            # The reader can have met an objection since this form was let through.
+            if stop := (await objections()).get(site):
+                raise SiteObjected(objected(site, stop.note) + ".")
+            await _saved(lambda: budget.form_visit(f"{site}.com"), "the visit of the site")
         response = await page.goto(
             self.apply_url, wait_until="domcontentloaded", timeout=20_000)
-        if response is not None and response.status in {403, 429}:
-            await _note_blocked(self.state)
+        status = response.status if response is not None else 200
+        await self.stop_if_objected(page, status)
+        if status in {403, 429}:
+            await _note_blocked(self.state, page.url)
         refuse_blocked_site(page.url)  # A redirect alone does not make its host a known one.
+        try:
+            pressed = await self.to_form(page)
+        except (HarnessBlocked, PlaywrightError) as exc:
+            if getattr(exc, "result", None) is None:
+                await self.stop_if_objected(page)
+            else:  # A press counts as a possible send, whatever the page shows after it.
+                await self.note_objection(page)
+            raise
+        await self.stop_if_objected(page, pressed=pressed)
+        return page
+
+    async def to_form(self, page: Page) -> bool:
+        """From the posting to its form, where the page names one way; True after a press of the
+        site's own apply button."""
         await _follow_offsite_apply(page, self.arrived)
         # LinkedIn and Indeed keep their form behind the posting's own apply button.
         try:
-            if await open_site_form(page, self.arrived):
+            pressed = await open_site_form(page, self.arrived)
+            if pressed:
                 await self.trace.add("entry", "the site's apply button", "form opened")
         except HarnessBlocked:
             await self.trace.add("entry", "the site's apply button", "pressed, no form seen")
             await self.trace.flush()
             raise
-        return page
+        return pressed
+
+    async def note_objection(self, page: Page, status: int = 200) -> str:
+        """What a site that JobPilot reads in the owner's session objects with on this page, in
+        words, else "". The reader and the other forms stop too."""
+        if (site := site_of(page.url)) not in SIGN_IN_SITES:
+            return ""
+        if note := await objection_on(page, status):
+            await _saved(
+                lambda: budget.form_refused(f"{site}.com", note), "the refusal of the site")
+        return note
+
+    async def stop_if_objected(
+        self, page: Page, status: int = 200, *, pressed: bool = False,
+    ) -> None:
+        """*pressed*: the site's apply button was pressed, so its form counts as maybe sent."""
+        if note := await self.note_objection(page, status):
+            await self.trace.add("entry", "the job site's page", f"objection: {note}")
+            await self.trace.flush()
+            raise SiteObjected(
+                objected(site_of(page.url), note) + ".", result=HarnessResult(
+                    "ready", None, {}, [], [], [], 0, doubt=Doubt("page")) if pressed else None)
 
     def setup(self) -> Setup:
         about, auto = self.applicant, self.auto
@@ -1497,7 +1554,8 @@ class Filling:
         page, clean = self.page, self.flow.clean
         assert page is not None
         if kind == "captcha":
-            await _note_blocked(self.state)
+            await _note_blocked(self.state, page.url)
+        await self.note_objection(page)  # The page says it, not the model that called for help.
         try:
             site, message = clean(urlsplit(page.url).hostname or ""), clean(message)
             match kind:
@@ -1653,6 +1711,8 @@ class Filling:
                 f"{open_tab}JobPilot stopped: {reason}. {_warning(partial)}{waiting}")
         if self.attempt.cancel.is_set():
             return self.outcome(RESULT_CANCELLED, "Cancelled by user.", keep=False)
+        if isinstance(exc, SiteObjected):
+            return self.outcome(RESULT_FAILED, str(exc), keep=False, url=self.apply_url)
         if isinstance(exc, PostingClosed) and not (partial and _put_in(partial)):
             await _mark_closed(self.match_id)
             return self.outcome(

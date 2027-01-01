@@ -39,7 +39,7 @@ Generated files (`.svelte-kit/`, `node_modules/`) and config files (`app.html`, 
 | `components/SetupWizard.svelte` | Setup wizard: AI and keys, CV template, keywords, criteria, form model, accounts | `components/settings/{CriteriaTab,FormModelTab}`, `components/BrowserLogins` | `/api/settings/*`, `/api/shortlist/criteria`, `/api/form-model` |
 | `components/BrowserLogins.svelte` | Sign-in state of the JobPilot Chrome, per site | `lib/api` | `GET /api/browser/status`, `POST /api/browser/open` |
 | `components/settings/SessionSites.svelte` | The three site switches and the job-site password | `lib/api` | `/api/browser/signed-in-sites`, `/api/settings/job-site-password` |
-| `components/TodayLoop.svelte` | Top of Today: found, sent out of the limit, waiting for you, automation level | `lib/api`, `stores/dailyLimit`, `utils/{autopilot,prepare,todayLoop}` | `GET /api/queue/status`, `GET /api/prepare`, `GET /api/autopilot` |
+| `components/TodayLoop.svelte` | Top of Today: new jobs, sent out of the limit, waiting for you, automation level | `lib/api`, `stores/dailyLimit`, `utils/{autopilot,prepare,todayLoop}` | `GET /api/queue`, `GET /api/queue/status`, `GET /api/applications`, `GET /api/prepare`, `GET /api/autopilot` |
 | `components/ReadyStrip.svelte` | What is ready or missing, on the Today page | `lib/api` | `/api/browser/status`, `/api/monitor/status`, `/api/settings/status` |
 | `components/settings/CriteriaTab.svelte` | Shortlist criteria and what is sent to sort jobs | `lib/api`, `types/assist`, `utils/formModel` | `GET/PUT /api/shortlist/criteria` |
 | `components/settings/FormModelTab.svelte` | Form model mode, server, what is sent, confirmation and test | `lib/api`, `types/assist`, `utils/formModel` | `GET/PUT /api/form-model`, `POST /api/form-model/test` |
@@ -68,7 +68,7 @@ Generated files (`.svelte-kit/`, `node_modules/`) and config files (`app.html`, 
 | `utils/autopilot.ts` | What a change newly allows, and its texts (tests in `autopilot.test.ts`) | `types/assist` | — |
 | `utils/screens.ts` | The five screens, their routes, and the groups of Settings (tests in `screens.test.ts`) | — | — |
 | `utils/keepInView.ts` | Scrolls to a section and keeps it in view while the page above it loads | — | — |
-| `utils/todayLoop.ts` | What waits for the owner, counted once (tests in `todayLoop.test.ts`) | `types/{assist,today}` | — |
+| `utils/todayLoop.ts` | What is new and sent today, and what waits for the owner, counted once (tests in `todayLoop.test.ts`) | `types/{assist,today}` | — |
 | `utils/wordDiff.ts` | LCS-based word-level diff: `wordDiff(original, edited) → DiffSpan[]` | — | — |
 
 ---

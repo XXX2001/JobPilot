@@ -86,7 +86,7 @@ How the score works, in short: JobPilot reads the skills a posting asks for, usi
 
 Polling needs no sign-in. The JobPilot Chrome is used to fill applications; it has its own profile in `data/jobpilot-chrome` and is never your everyday Chrome profile. Sign in to Google there for job-site Google sign-in and verification mail:
 
-1. Open **Settings → Search → Sites** and find the **JobPilot browser** card.
+1. Open **Settings → Search → Sites** and find the card **Sign-ins and password for employer sites**.
 2. Click **Open the JobPilot browser** and sign in by hand.
 3. Click **Check logins**.
 

@@ -45,7 +45,7 @@ SvelteKit file-based routing under `frontend/src/routes/`. The root layout `+lay
 
 | Route | File | Purpose |
 | --- | --- | --- |
-| `/` | `routes/+page.svelte` | **Today** — the loop (found, sent, waiting for you, automation), readiness, source health, new matches, week stats. Also the first-run gate. |
+| `/` | `routes/+page.svelte` | **Today** — the loop (new jobs, sent, waiting for you, automation), readiness, source health, new matches, week stats. Also the first-run gate. |
 | `/queue` | `routes/queue/+page.svelte` | **Jobs** — pick auto/manual/skip per match (auto only when enabled), run a batch, live apply-review modal. |
 | `/tracker` | `routes/tracker/+page.svelte` | Kanban **application tracker**. |
 | `/inbox` | `routes/inbox/+page.svelte` | Unlinked Gmail **inbox**. |
@@ -118,7 +118,7 @@ Pages consume the stream reactively. For example, `queue/+page.svelte:52-73` run
 
 ### Utilities (`src/lib/utils/`)
 
-`hotkeys.ts` (route-aware single-key dispatcher; ignores keys while inputs are focused, `?` opens help), `backoff.ts` (reconnect delay), `focusTrap.ts` (modal focus), `onboarding.ts`, `pendingReview.ts`, `scoreBreakdown.ts`, `wordDiff.ts`, `easterEggs.ts`, `screens.ts` (navigation and settings groups), `keepInView.ts` (keeps a section in view while the ones above it load), `todayLoop.ts` (what waits for the owner). Several ship with co-located Vitest specs (`*.test.ts`).
+`hotkeys.ts` (route-aware single-key dispatcher; ignores keys while inputs are focused, `?` opens help), `backoff.ts` (reconnect delay), `focusTrap.ts` (modal focus), `onboarding.ts`, `pendingReview.ts`, `scoreBreakdown.ts`, `wordDiff.ts`, `easterEggs.ts`, `screens.ts` (navigation and settings groups), `keepInView.ts` (keeps a section in view while the ones above it load), `todayLoop.ts` (new and sent today, what waits for the owner). Several ship with co-located Vitest specs (`*.test.ts`).
 
 ## Onboarding wizard
 

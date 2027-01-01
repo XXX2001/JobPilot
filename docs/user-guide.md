@@ -23,7 +23,7 @@ The setup wizard also asks for your shortlist criteria and the form model. You c
 
 ## 2. Configure profile, keywords, and sources (Settings)
 
-The menu has five screens: **Today**, **Jobs**, **Applications** (tracker, inbox and statistics), **Documents** (CV and letters) and **Settings**. Today starts with the loop: what was found, what was sent today out of your limit, what waits for you and why, and how far JobPilot goes by itself.
+The menu has five screens: **Today**, **Jobs**, **Applications** (tracker, inbox and statistics), **Documents** (CV and letters) and **Settings**. Today starts with the loop: how many jobs joined your list today, what was sent out of your limit, what waits for you and why, and how far JobPilot goes by itself.
 
 The **Settings** page has four groups. Links under the group names jump to a section. Each section loads and saves by itself, and your unsaved edits stay while you switch groups.
 

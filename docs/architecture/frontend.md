@@ -28,7 +28,7 @@ The navigation has five screens. `frontend/src/lib/utils/screens.ts#SCREENS` say
 
 | Route | Screen | What it is for |
 |---|---|---|
-| `/` | `frontend/src/routes/+page.svelte` | Today: the loop (`frontend/src/lib/components/TodayLoop.svelte`: found, sent, waiting for you, automation), readiness strip, source health, new matches, week figures. While set-up is incomplete, sends the user to onboarding once per session |
+| `/` | `frontend/src/routes/+page.svelte` | Today: the loop (`frontend/src/lib/components/TodayLoop.svelte`: new jobs, sent, waiting for you, automation), readiness strip, source health, new matches, week figures. While set-up is incomplete, sends the user to onboarding once per session |
 | `/onboarding` | `frontend/src/routes/onboarding/+page.svelte` | First run in four steps: you, CV, keywords, a source and a first batch |
 | `/queue` | `frontend/src/routes/queue/+page.svelte` | Jobs: shortlist, prepare queue, autopilot bar, batch progress, review of documents, apply |
 | `/jobs/[id]` | `frontend/src/routes/jobs/[id]/+page.svelte` | One match: description, score explanation, CV differences, linked mails, apply |
@@ -138,6 +138,7 @@ The settings the screens edit belong to the backend: see [config-vars.md](../ref
 
 ## Known limits
 
+- "Sent today" on the Today page counts the applications that reached an employer (`frontend/src/lib/utils/todayLoop.ts#sentToday`), among the 200 newest. "Today's quota" and the count in the sidebar come from `/api/applications/limit-status`, which counts a form that is being filled and not one that the owner sent from its tab. The two can differ.
 - The `messages` store is typed `any[]`, so the compiler does not catch such drift.
 - In the tracker, "Add note", the menu entry "Heard Back" and a drag to the "Heard Back" column always fail with HTTP 422: the API accepts neither the event types `note` and `heard_back` nor the status `heard_back` (`frontend/src/lib/components/KanbanBoard.svelte#heard_back`, `backend/api/applications.py#CreateEventRequest`). Nothing is changed by the failure.
 - No screen handles `captcha_resolved`; the CAPTCHA toast leaves by itself. A CAPTCHA (human verification check) also shows in the prepare list through the request's `waiting_for` field.

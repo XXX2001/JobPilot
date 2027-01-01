@@ -6,7 +6,7 @@ This guide explains how to use your own LaTeX CV template with JobPilot and what
 
 1. Place your `.tex` file in `data/templates/`
 2. If your template uses a custom document class (`.cls`) or packages (`.sty`), place those files alongside it
-3. Go to **Settings > Profile** and set the **Base CV Path** to your file, or let JobPilot auto-detect it (it picks the first `.tex` file alphabetically)
+3. Go to **Settings > You > Profile** and set the **Base CV Path** to your file, or let JobPilot auto-detect it (it picks the first `.tex` file alphabetically)
 
 ## How the Pipeline Works
 
@@ -88,7 +88,7 @@ JobPilot ships with a `resume.cls` document class at `scripts/defaults/templates
 
 ## Disabling AI Tailoring
 
-If you hit the daily AI call limit or prefer to always use your base CV unchanged, go to **Settings > Search Preferences** and turn off the **AI CV Tailoring** toggle. Your CV will still be compiled to PDF for each job — it just won't be modified by the AI.
+If you hit the daily AI call limit or prefer to always use your base CV unchanged, go to **Settings > Search > Preferences** and turn off the **Adapt the CV to each job** switch. Your CV will still be compiled to PDF for each job — it just won't be modified by the AI.
 
 ## Supported File Types in the Template Directory
 
@@ -115,5 +115,5 @@ For a bundled font, load it by file name with `fontspec`:
 |---------|----------|
 | PDF not generated | Run `tectonic your_cv.tex` locally to check for compilation errors |
 | AI changes not applied | Check the diff view — changes may have been rejected by validation (low confidence or text not found) |
-| "No base CV path configured" | Place a `.tex` file in `data/templates/` or set the path in Settings > Profile |
+| "No base CV path configured" | Place a `.tex` file in `data/templates/` or set the path in Settings > You > Profile |
 | Custom fonts not found | Place `.ttf` / `.otf` files next to the `.tex`, load them by file name with `fontspec`, and avoid `fonts/` paths; or use standard LaTeX fonts |

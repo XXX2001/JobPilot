@@ -120,7 +120,7 @@ The button that closes a dialog box is not in the offered list when the box hold
 - **Search boxes of a list.** See [Lists behind a search box](#lists-behind-a-search-box).
 - **Before a step is left.** An advance button is not pressed while a required field is empty, also when the field is out of view (`beyond` in `backend/applier/harness/snapshot.py`, `backend/applier/harness/agent.py#_Run.gaps`). Such a field is brought into view once (`backend/applier/harness/agent.py#_Run.reveal`) and answered, or left to the owner. If it stays empty, the ready check runs and names it.
 - **After a step was refused.** See [A step that the page refuses](#a-step-that-the-page-refuses).
-- **Cookie banners.** The refusing control of the banner replaces an accepting one (`backend/applier/harness/agent.py#_Run.cookie_refusal`). When the banner has none, the accepting control can be pressed (`backend/applier/harness/agent.py#_Run.click_stop`).
+- **Cookie banners.** The refusing control of the banner replaces an accepting one (`backend/applier/harness/agent.py#_Run.cookie_refusal`). When the banner has none, the accepting control can be pressed (`backend/applier/harness/agent.py#_Run.click_stop`), unless a button for the choices stands beside it ("Manage cookies"): such a notice is left alone. The switches of a cookie notice are never pressed and never asked about.
 - **One tab.** A press that opens another tab does not move the form there: the tab is closed and its address is opened in the form's own tab (`backend/applier/harness/agent.py#_Run.one_tab`). Only a tab that came within ten seconds of JobPilot's own press; any other tab is the owner's.
 - **A choice drawn again.** A page made of components can replace a question after a choice. The new control is the old one when the old one is gone and exactly one control of the same document has its role, name and words and shows the choice; a box that was accepted must also keep its links (`backend/applier/harness/agent.py#_Run.keep_redrawn`). Otherwise it is a new question. The same holds for a notice that JobPilot accepted: when the page was read between the press and the new drawing and the box was empty then, a second question may stand for the same box. It is settled with the first one, so an accepted consent is not open again on the last page.
 - **Ready.** Code decides it. See below.
@@ -347,6 +347,18 @@ The same holds for a `<button>` that stands in no form and names, in its own `hr
 
 A header, menu, search area or footer outside a form, a sign-in box (a form with one password, at most one name and nothing else to fill in) and the site's job search (key words and a search button, with no other button, file or address) are not the application (`around` in `backend/applier/harness/snapshot.js`). They are no sign of a form, never asked about and never filled. So "Apply" on such a posting counts as the way to the form, and it is pressed once with sending cut off. When no form comes, the reason says that none was reached, where, and the last button (`backend/applier/harness/agent.py#_Run.no_form`).
 
+### What the site lays over the form
+
+The page reader marks a control `layer` when it stands in a dialog, or in a box fixed over the page, that holds no text field, list, radio or file input (`backend/applier/harness/snapshot.js`). In such a box the form model may press a refusal in any wording, also "Je refuse" or "Continuer sans accepter" (`backend/applier/harness/form_model.py#refuses`). All of this must hold: the accessible name and the visible words both begin with a refusal and accept nothing after it, the same box also offers to accept or to choose, the button sends nothing and opens no page, and the text does not speak of the application. One button is pressed twice at most; a notice that stays is left alone.
+
+### Several ways into a form
+
+Some sites first ask how to apply: sign in, a CV from the device, the profile of a partner, or by hand.
+
+- **By hand** goes first, when the page has a sign-in box, no other field, and exactly one way that says "apply" and "by hand" or "as a guest" (`backend/applier/harness/agent.py#_Run.by_hand`). It is pressed behind the entry guard.
+- **A CV from the device** is given by the normal upload code where there is no way by hand.
+- **The way of a partner** (LinkedIn, Indeed, Xing, Google, Facebook, Apple) is never pressed on an employer's page or an application system, neither by the form model nor as an upload button (`backend/applier/harness/agent.py#_Run.partners_way`).
+
 ### One file for each upload field
 
 Common upload libraries throw their file input away after each file and put an empty one in its place, sometimes without its name or label. Other pages load themselves again. So JobPilot does not try to recognise an input: it counts (`backend/applier/harness/agent.py#Asked`). As many fields as asked for the document at the first look at a step of the form, so many files go in (`backend/applier/harness/agent.py#_Run.still_asking`):
@@ -447,6 +459,8 @@ The model chain moves to the next provider after a call failure or timeout (45 s
 | Without a text or a valid one-page file nothing is attached, and the owner gets the reason | `backend/applier/harness/agent.py#_Run.write_letter` | `tests/test_harness_letter_file.py#test_no_text_from_the_writer_leaves_the_upload_to_the_owner`, `tests/test_harness_letter_file.py#test_a_letter_that_is_no_valid_page_is_not_attached` |
 | Autopilot sends a written letter file only with the permission for texts | `backend/applier/harness/unattended.py#written` | `tests/test_letter_file_autopilot.py#test_a_written_letter_file_waits_without_the_permission`, `tests/test_letter_file_autopilot.py#test_a_written_letter_file_is_sent_with_the_permission` |
 | The trace holds the length of a letter, never its text | `backend/applier/harness/agent.py#_Run.write_letter` | `tests/test_harness_letter_file.py#test_the_trace_names_the_letter_and_holds_no_part_of_it` |
+| A notice over the page is refused in any wording, and nothing else of it is pressed | `backend/applier/harness/form_model.py#refuses` | `tests/test_any_site.py#test_a_notice_over_the_page_is_refused_whatever_its_words`, `tests/test_any_site.py#test_other_buttons_of_a_notice_with_a_choice_are_not_pressed` |
+| The way by hand goes first, the way of a partner never | `backend/applier/harness/agent.py#_Run.by_hand`, `backend/applier/harness/agent.py#_Run.partners_way` | `tests/test_any_site.py#test_a_page_of_ways_is_filled_by_hand_where_it_offers_that`, `tests/test_any_site.py#test_the_way_of_a_partner_is_never_taken` |
 
 ## Settings
 

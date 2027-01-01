@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -107,7 +108,8 @@ def test_a_sign_in_page_in_place_of_the_content_is_a_wall():
 
 def member_posting(html: str) -> boards.MemberPosting | None:
     """The page as the JobPilot Chrome reads it, with the map that JobPilot ships."""
-    text = site_map.read_posting(html, "https://www.linkedin.com/jobs/view/4100000001/", "linkedin")
+    text = asyncio.run(site_map.read_posting(
+        html, "https://www.linkedin.com/jobs/view/4100000001/", "linkedin"))
     return boards.MemberPosting(text, boards.linkedin_apply_method(html)) if text else None
 
 

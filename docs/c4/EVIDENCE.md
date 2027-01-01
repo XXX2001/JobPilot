@@ -52,15 +52,15 @@ Relationships: 125, of which 0 tagged `assumed`.
 | Board page reader | Job boards | signed-out GET | http | backend/scraping/scrapling_fetcher.py:96 | OK |
 | Board page reader | Site request budget | asks for each request |  | backend/scraping/scrapling_fetcher.py:148 | OK |
 | Board page reader | Writing clients | extracts jobs when no parser exists | llm | backend/scraping/scrapling_fetcher.py:121 | OK |
-| Paced search plan | Application sites | reads learnt sites, signed out | http | backend/scraping/plan.py:503<br>backend/scraping/plan.py:501 | OK<br>OK |
-| Paced search plan | Autopilot policy | reads the level and the jobs left to pick |  | backend/scraping/plan.py:336<br>backend/scraping/readings.py:71 | OK<br>OK |
-| Paced search plan | Signed-in page reader | opens one results page (off by default) |  | backend/scraping/plan.py:549 | OK |
+| Paced search plan | Application sites | reads learnt sites, signed out | http | backend/scraping/plan.py:507<br>backend/scraping/plan.py:505 | OK<br>OK |
+| Paced search plan | Autopilot policy | reads the level and the jobs left to pick |  | backend/scraping/plan.py:340<br>backend/scraping/readings.py:71 | OK<br>OK |
+| Paced search plan | Signed-in page reader | opens one results page (off by default) |  | backend/scraping/plan.py:553 | OK |
 | Paced search plan | Signed-in page reader | reads one known posting |  | backend/scraping/readings.py:240 | OK |
-| Paced search plan | First visit | learns a site of the owner |  | backend/scraping/plan.py:672 | OK |
-| Paced search plan | Board page reader | fetches a search page or a posting |  | backend/scraping/plan.py:499<br>backend/scraping/readings.py:207 | OK<br>OK |
-| Paced search plan | Site maps | reads the cards of a signed-in results page (off by default) |  | backend/scraping/plan.py:567<br>backend/scraping/plan.py:576 | OK<br>OK |
-| Paced search plan | Job store | stores cards and descriptions |  | backend/scraping/plan.py:746 | OK |
-| Paced search plan | Database | stores the search list | sql | backend/scraping/plan.py:302 | OK |
+| Paced search plan | First visit | learns a site of the owner |  | backend/scraping/plan.py:676 | OK |
+| Paced search plan | Board page reader | fetches a search page or a posting |  | backend/scraping/plan.py:503<br>backend/scraping/readings.py:207 | OK<br>OK |
+| Paced search plan | Site maps | reads the cards of a signed-in results page (off by default) |  | backend/scraping/plan.py:571<br>backend/scraping/plan.py:580 | OK<br>OK |
+| Paced search plan | Job store | stores cards and descriptions |  | backend/scraping/plan.py:750 | OK |
+| Paced search plan | Database | stores the search list | sql | backend/scraping/plan.py:306 | OK |
 | Shortlist | Company job APIs | fetches missing descriptions | http | backend/monitor/shortlist.py:133 | OK |
 | Shortlist | Form models | apply, maybe or skip? | llm | backend/monitor/judge.py:120 | OK |
 | Shortlist | Autopilot policy | asleep at level Off? |  | backend/monitor/shortlist.py:351 | OK |

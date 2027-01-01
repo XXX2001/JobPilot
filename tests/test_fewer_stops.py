@@ -224,3 +224,4 @@ async def test_an_answer_of_the_owner_is_never_replaced(auto):  # noqa: F811
         assert await answers.keep_inferred(
             db, mine.meaning, ["Yes", "No"], "Yes", company="Example") is None
     assert {f.value for f in facts if f.meaning == ASKED} == {"4"}
+    assert any(f.meaning == "Do you know SAP?" for f in facts)

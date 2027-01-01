@@ -173,12 +173,17 @@ async def keep_inferred(db, question, options, value, *, company) -> Fact | None
     """
     meaning = question.strip().rstrip(" *:")
     kind = _guess_class(question, options, value, company)
+    if kind == "company" and not (_names(company, question) or _COMPANY.search(_normal(question))):
+        kind = "fact"  # "Do you know SAP? No" holds for every employer: the papers said it.
     scope = company if kind == "company" else None
     if kind == "company" and not _scope(company):
         return None
-    row = next((r for r in await db.scalars(select(StoredAnswer).where(
-        StoredAnswer.source == INFERRED)) if _normal(r.meaning) == _normal(meaning)
-        and _scope(r.company) == _scope(scope)), None)
+    same = [r for r in await db.scalars(select(StoredAnswer))
+            if not is_mirror(r) and _normal(r.meaning) == _normal(meaning)
+            and _scope(r.company) in {_scope(None), _scope(scope)}]
+    if any(r.source != INFERRED for r in same):
+        return None
+    row = next((r for r in same if _scope(r.company) == _scope(scope)), None)
     try:
         row = await save_answer(db, meaning=meaning, value=value, answer_class=kind,
                                 company=scope, row=row, source=INFERRED)

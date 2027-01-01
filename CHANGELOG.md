@@ -23,6 +23,12 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 - **The sign-in box and the job search of a site are no longer taken for the form.** "Stay signed in" is not asked.
 - Picked forms that were left open before are closed, and their jobs get their second try.
 
+## One file for each upload field — 2027-01-01
+
+- **Fixed:** a site that puts a new, empty upload field in place of the old one after each file got the same CV again
+  and again, until the form stopped (57 times on one form). Each field now gets its document once, and once more only
+  when the page neither shows nor refuses it. One page gets the same document 4 times at most.
+
 ## Apply first, then search — 2027-01-01
 
 - **No search starts before the jobs already found are done:** read, judged and applied to. The search still starts once

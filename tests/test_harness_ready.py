@@ -14,6 +14,7 @@ from playwright.async_api import async_playwright
 from backend.applier.harness import agent, controls, outcome, ready
 from backend.applier.harness.account_flow import AccountFlow
 from backend.applier.harness.form_model import Fact, ModelChain
+from backend.applier.harness.page_types import slot_of
 from backend.applier.harness.runner import _owner_message
 from backend.applier.harness.writing import Text
 from tests.form_driver import setup, worker
@@ -613,7 +614,9 @@ async def test_cv_must_still_be_attached(page, shown, kind):
         <label>CV<input type="file"></label><p>{shown}</p>''')
     current = worker(page)
     snap = await current.observation()
-    current.attached_names[agent.identity_of(snap, snap["uploads"][0])] = "robin-cv.pdf"
+    upload = snap["uploads"][0]
+    current.attached[slot_of(snap, upload)] = agent.Attached(
+        agent.identity_of(snap, upload), "cv", "robin-cv.pdf")
     current.result.uploads.append("cv")
     report = await ready.check_ready(current)
     assert report.cv is bool(kind) and report.ready is bool(kind)

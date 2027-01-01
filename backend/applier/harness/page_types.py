@@ -7,7 +7,7 @@ What can be done on it is one union, told apart by ``kind``.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Literal, NotRequired, TypedDict, cast
+from typing import Literal, NamedTuple, NotRequired, TypedDict, cast
 
 from playwright.async_api import Frame
 
@@ -157,6 +157,7 @@ class Upload(Target):
     kind: Literal["upload"]
     id: str
     label: str
+    own: str  # its own accessible name, without the words of the box around it
     name: str
     input_id: str
     accept: str
@@ -281,6 +282,26 @@ def identity_of(snap: Snapshot, target: Target) -> Identity:
     """The same element at a later look, and never another one after a navigation."""
     return (snap["_frame_refs"][target["frame"]],
             frame_state(snap, target["frame"])["page_key"][0], target["node"])
+
+
+class UploadSlot(NamedTuple):
+    """What a file input is for. A page that redraws the input keeps the slot."""
+
+    frame: Frame
+    document: object
+    name: str
+    own: str
+    accept: str
+    place: int  # among inputs that are equal in all of this
+
+
+def slot_of(snap: Snapshot, upload: Upload) -> UploadSlot:
+    def key(other: Upload):
+        return other["frame"], other["name"], other["own"], other["accept"]
+
+    frame, document, _ = identity_of(snap, upload)
+    equals = [other["node"] for other in snap["uploads"] if key(other) == key(upload)]
+    return UploadSlot(frame, document, *key(upload)[1:], equals.index(upload["node"]))
 
 
 def frame_state(snap: Snapshot, index: int) -> FrameState:

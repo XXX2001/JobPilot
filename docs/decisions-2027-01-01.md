@@ -17,6 +17,7 @@ The exact words stay with the owner. "Not recorded" means that no reason of the 
 | One clear automation level | Not recorded. The change: one setting says how far JobPilot goes by itself | Built (#48): Off, Find, Prepare, Send |
 | The models are Claude Sonnet and the small decision model. Muse is for coding only | The decision model does well when it gets the context it needs | A setting, not a code rule: in automatic mode a local form server is still asked before Claude when one is set ([which model](architecture/matching-and-shortlist.md#which-model)) |
 | An inferred answer is allowed after a second agent has criticized it. It is then saved | Later answers must agree with earlier ones | Built ([inferred answers](applying.md#inferred-answers)). The second look is a separate call to the same model, and code checks the proof |
+| JobPilot applies to every job the decision model recommends, and nothing waits for the owner | In their words: "I'm not very strict about choosing. Nothing should wait for me" | Built ([nothing waits](architecture/prepare-queue-and-autopilot.md#nothing-waits-for-the-owner)). What no paper shows is a no; private matters and the right to work are never made up |
 | Fewer automated tests, more live trials | Bugs are found faster | A way of working; no code |
 | Nothing that is already built is removed | Not recorded | The five screens keep every old address |
 

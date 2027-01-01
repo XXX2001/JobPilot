@@ -1,0 +1,286 @@
+"""A form that JobPilot picked ends sent or not sent: nothing of it waits for the owner."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlalchemy import select
+
+from backend.applier import answers, autopilot, prepare
+from backend.applier.harness import runner
+from backend.applier.harness.infer import Proposal, Review
+from backend.applier.harness.outcome import MAYBE_SENT, NOT_SENT
+from backend.database import AsyncSessionLocal
+from backend.models import Application, OpenQuestion, PrepareRequest
+from backend.models.assist import StoredAnswer
+from backend.utils.time import naive_utc_now
+from tests.test_autopilot_send import FILL, NAME, auto, by_itself, form  # noqa: F401
+from tests.test_harness_runner import browser, offline, tab  # noqa: F401
+from tests.test_prepare import rows, seed
+
+pytestmark = pytest.mark.asyncio(loop_scope="module")
+CV = "Ada Example. Laboratory Analyst at Sample Labs. Master of Science."
+ALL = dict.fromkeys(autopilot.OPTIONS, True)
+HOLDS = Review(holds=True)
+
+
+def radios(question: str, *options: str, more: str = "", required: bool = True) -> str:
+    name = "".join(filter(str.isalpha, question))
+    return f"<fieldset><legend>{question}</legend>" + "".join(
+        f'<label><input type=radio name="{name}" value="{o}" {"required" if required else ""}>'
+        f"{o}</label>" for o in options) + more + "</fieldset>"
+
+
+@pytest.fixture
+def papers(monkeypatch):
+    """What the two calls of an inferred answer say, one after the other."""
+    monkeypatch.setattr(runner, "ALONE_WAIT_S", 0.2)
+    monkeypatch.setattr(
+        runner, "_job_context", AsyncMock(return_value=("Technician", "Fictive Foods", CV)))
+
+    def say(*said):
+        ahead = list(said)
+
+        async def generate_json(self, prompt, schema):
+            return ahead.pop(0)
+        monkeypatch.setattr(runner.WritingChain, "generate_json", generate_json)
+    say()
+    return say
+
+
+async def stored():
+    async with AsyncSessionLocal() as db:
+        return [(a.meaning, a.value, a.source, a.company)
+                for a in await db.scalars(select(StoredAnswer).order_by(StoredAnswer.id))]
+
+
+WEEKENDS, NUMBER = "Are you willing to work on weekends?", "Do you hold an ADELI number?"
+
+
+async def test_a_willing_and_an_absent_answer_send_the_form_and_are_kept(auto, by_itself, papers):  # noqa: F811
+    papers(Proposal(answer="Yes", basis="willing"), HOLDS,
+           Proposal(answer="No", basis="absent", about="ADELI number"), HOLDS)
+    application, request = await auto.run(
+        form(NAME, radios(WEEKENDS, "Yes", "No"), radios(NUMBER, "Yes", "No")), [
+            *FILL, ("ASK_OWNER", "Yes", "needs_owner", WEEKENDS), ("CLICK", "Yes", "answer_1", WEEKENDS),
+            ("ASK_OWNER", "Yes", "needs_owner", NUMBER), ("CLICK", "No", "answer_2", NUMBER)], **ALL)
+    assert application.status == "applied" and auto.clicks == 1, request.reason
+    assert [(said, source) for _, said, source, _ in await stored()] == [
+        ("Yes", answers.DEFAULT), ("No", answers.INFERRED)]
+
+
+async def test_a_required_question_without_an_answer_ends_the_form_unsent(auto, by_itself, papers):  # noqa: F811
+    asked = "Do you have a criminal record?"
+    application, request = await auto.run(
+        form(NAME, radios(asked, "Yes", "No")),
+        [*FILL, ("ASK_OWNER", "Yes", "needs_owner", asked)], **ALL)
+    assert (application.status, request.status, request.target_id) == ("cancelled", "failed", None)
+    assert request.reason.startswith(NOT_SENT) and asked in request.reason, request.reason
+    assert auto.clicks == 0 and await rows(OpenQuestion) == []
+
+
+async def test_a_private_question_gets_the_answer_that_says_nothing(auto, by_itself, papers):  # noqa: F811
+    asked = "What is your gender?"
+    application, request = await auto.run(
+        form(NAME, radios(asked, "Female", "Male", "I prefer not to say")),
+        [*FILL, ("ASK_OWNER", "Female", "needs_owner", asked)], **ALL)
+    assert application.status == "applied", request.reason
+    assert (asked, "I prefer not to say") in [
+        (a["question"], a["value"]) for a in request.new_answers]
+    assert await stored() == []
+
+
+async def test_a_private_list_gets_the_entry_that_says_nothing(auto, by_itself, papers):  # noqa: F811
+    asked = "What is your gender?"
+    application, request = await auto.run(form(NAME, (
+        f"<label>{asked} <select name=g required><option value=''>Select an option</option>"
+        "<option>Female</option><option>Male</option><option>Prefer not to say</option></select>"
+        "</label>")), **ALL)
+    assert application.status == "applied", request.reason
+    assert (asked, "Prefer not to say") in [(a["question"], a["value"]) for a in request.new_answers]
+
+
+async def test_a_stored_answer_in_other_words_is_proved_for_this_question(auto, by_itself, papers):  # noqa: F811
+    """The send check knows an answer by its words: the papers give one to this very question."""
+    asked = "Most recent company"
+    papers(Proposal(answer="Sample Labs", basis="stated", quote="Last employer: Sample Labs"), HOLDS)
+    application, request = await auto.run(
+        form(NAME, f"<label>{asked} <input name=c required></label>"),
+        [*FILL, ("TYPE_TEXT", asked, "answer_1"), ("TYPE_TEXT", asked, "answer_2")],
+        facts=[("Last employer", "Sample Labs")], **ALL)
+    assert application.status == "applied", request.reason
+    assert [row[1:3] for row in await stored()] == [
+        ("Sample Labs", "owner"), ("Sample Labs", answers.INFERRED)]
+
+
+@pytest.mark.parametrize("extra, label, sent", [
+    # Not required, and the page marks what is: left alone.
+    ("<label>Nickname <input name=nick></label>", "Nickname", True),
+    (radios("Do you own a boat?", "Yes", "No", required=False), "Yes", True),
+    ("<button type=button>Upload cover letter</button>", "Upload cover letter", True),
+    # It serves the site.
+    ("<p><label><input type=checkbox name=s>Stay signed in</label></p>", "Stay signed in", True),
+    ("<label><input type=checkbox name=s>Save this job</label>", "Save this job", True),
+    # Required: nobody knows it, so the form is not sent.
+    ("<label>Nickname <input name=nick required></label>", "Nickname", False),
+])
+async def test_what_the_form_can_do_without_is_left_alone(
+        auto, by_itself, papers, extra, label, sent):  # noqa: F811
+    papers(*[Proposal()] * 3)
+    application, request = await auto.run(
+        form(NAME, extra), [*FILL, ("ASK_OWNER", label, "needs_owner")], **ALL)
+    assert (application.status == "applied") is sent, request.reason
+    assert request.status == ("closed" if sent else "failed") and await rows(OpenQuestion) == []
+
+
+async def test_the_source_is_the_job_site_of_the_posting(auto, by_itself, papers, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(runner, "site_of", lambda url: "linkedin")
+    asked = "How did you hear about us?"
+    found = "heard_" + runner.hashlib.sha256(asked.encode()).hexdigest()[:12]
+    await auto.run(form(NAME, f"<label>{asked} <input name=h required></label>"), [
+        *FILL, ("ASK_OWNER", asked, "needs_owner"), ("TYPE_TEXT", asked, found)], **ALL)
+    (request,) = await rows()
+    assert (asked, "LinkedIn") in [(a["question"], a["value"]) for a in request.new_answers]
+    assert await stored() == []  # Another job comes from another site.
+
+
+NOTICE_89 = ("<label><input type=checkbox name=n required>I have read, understand and accept the "
+             "content of the Privacy Notice and I consent to the processing of my data as part of "
+             "this application.</label>")
+BY_APPLYING = ("<label><input type=checkbox name=n>En postulant, vous acceptez les conditions "
+               "générales d'utilisation et la politique de confidentialité du site.</label>")
+
+
+@pytest.mark.parametrize("box", [NOTICE_89, BY_APPLYING])
+async def test_the_terms_of_the_application_itself_are_accepted(auto, by_itself, papers, box):  # noqa: F811
+    application, request = await auto.run(form(NAME, box), **ALL)
+    assert application.status == "applied", request.reason
+    assert len(application.accepted_terms) == 1
+
+
+async def test_a_sign_in_page_ends_the_form_and_keeps_no_tab(auto, by_itself, papers):  # noqa: F811
+    application, request = await auto.run(
+        "<form><label>E-mail <input type=email name=e></label><label>Password "
+        "<input type=password name=p></label><button>Sign in</button></form>", [], **ALL)
+    assert (application.status, request.status, request.target_id) == ("cancelled", "failed", None)
+    assert "asks for a sign-in" in request.reason, request.reason
+
+
+async def test_a_press_that_may_have_sent_is_never_tried_again(auto, by_itself, papers):  # noqa: F811
+    application, request = await auto.run(
+        form(NAME).replace("event.preventDefault();", "event.preventDefault(); return;"), **ALL)
+    assert auto.clicks == 1 and application.status == "needs_verification"
+    assert (request.status, request.target_id) == ("failed", None)
+    assert request.reason.startswith(MAYBE_SENT)
+    async with AsyncSessionLocal() as db:
+        (await db.get(PrepareRequest, request.id)).finished_at -= timedelta(days=9)
+        await db.commit()
+        assert await autopilot._retryable(db) == set()
+
+
+async def test_a_form_the_owner_started_keeps_its_tab_and_its_question(auto, papers):  # noqa: F811
+    asked = "Do you have a criminal record?"
+    _, request = await auto.run(
+        form(NAME, radios(asked, "Yes", "No")),
+        [*FILL, ("ASK_OWNER", "Yes", "needs_owner", asked)], **ALL)
+    assert request.status == "needs_owner" and len(await rows(OpenQuestion)) == 1
+
+
+# ── The queue ─────────────────────────────────────────────────────────────────
+
+
+async def left(reason: str, status: str, application: str, **values) -> int:
+    """A form of the time before: it waits for the owner."""
+    (match,) = await seed("https://jobs.example.com/left")
+    async with AsyncSessionLocal() as db:
+        from backend.models import AutopilotSetting
+
+        db.add(AutopilotSetting(id=1, enabled=True, auto_pick=True))
+        row = Application(job_match_id=match, method="auto", status=application)
+        db.add(row)
+        await db.flush()
+        db.add(OpenQuestion(job_match_id=match, question="Nights?", kind="fact", status="open"))
+        request = PrepareRequest(**({
+            "job_match_id": match, "application_id": row.id, "host": "jobs.example.com",
+            "apply_url": "https://jobs.example.com/left", "status": status, "reason": reason,
+            "auto_picked": True, "finished_at": naive_utc_now() - timedelta(hours=3)} | values))
+        db.add(request)
+        await db.commit()
+        return request.id
+
+
+class Tab:
+    def __init__(self, text: str, form: bool = True):
+        self.page, self.open = {"text": text, "form": form, "invalid": 0, "url": ""}, True
+
+    async def evaluate(self, script):
+        return self.page
+
+    async def close(self):
+        self.open = False
+
+
+@pytest.mark.parametrize("reason, status, application, tab_, free", [
+    (prepare.PARKED, "failed", "awaiting_submission", None, True),
+    ("Questions are open.", "needs_owner", "awaiting_submission", Tab("First name"), True),
+    ("Questions are open.", "needs_owner", "awaiting_submission", None, False),  # tab gone
+    ("Questions are open.", "needs_owner", "awaiting_submission",
+     Tab("Thank you for applying!", form=False), False),
+    ("It may be sent.", "needs_owner", "needs_verification", Tab("First name"), False),
+    ("interrupted", "failed", "pending", Tab("First name"), False),
+])
+async def test_forms_that_waited_before_are_ended(
+        monkeypatch, reason, status, application, tab_, free):
+    target = None if reason == prepare.PARKED else "tab-1"
+    monkeypatch.setattr(prepare, "find_tab", AsyncMock(
+        side_effect=lambda target: tab_ if tab_ is not None and tab_.open else None))
+    await left(reason, status, application, target_id=target)
+    async with AsyncSessionLocal() as db:
+        await prepare._end_picked(db)
+    (request,), (row,), (question,) = await rows(), await rows(Application), await rows(OpenQuestion)
+    assert (request.status, request.target_id, question.status) == ("failed", None, "dropped")
+    assert request.reason.startswith(NOT_SENT if free else MAYBE_SENT)
+    assert row.status == ("cancelled" if free else application)
+    assert tab_ is None or not tab_.open
+    monkeypatch.setattr(autopilot, "_forms_changed", lambda: naive_utc_now())
+    async with AsyncSessionLocal() as db:
+        assert bool(await autopilot._retryable(db)) is free
+
+
+@pytest.mark.parametrize("hours, newer_code, again", [(3, False, False), (25, False, True),
+                                                      (3, True, True)])
+async def test_an_unsent_form_gets_one_more_try_after_a_day_or_a_version(
+        monkeypatch, hours, newer_code, again):
+    now = naive_utc_now()
+    monkeypatch.setattr(
+        autopilot, "_forms_changed", lambda: now if newer_code else now - timedelta(days=30))
+    await left(prepare.PARKED, "failed", "awaiting_submission")
+    async with AsyncSessionLocal() as db:
+        await prepare._end_picked(db)
+        (request,) = list(await db.scalars(select(PrepareRequest)))
+        request.finished_at = now - timedelta(hours=hours)
+        await db.commit()
+        assert bool(await autopilot._retryable(db)) is again
+        db.add(PrepareRequest(
+            job_match_id=request.job_match_id, host="x", apply_url="x", status="failed",
+            reason=request.reason, auto_picked=True, finished_at=request.finished_at))
+        await db.commit()
+        assert await autopilot._retryable(db) == set()  # once
+
+
+async def test_a_waiting_form_of_the_owner_stops_no_picked_one(monkeypatch):
+    monkeypatch.setattr(autopilot, "opens_at", lambda state, now: None)
+    monkeypatch.setattr(prepare, "tabs_max", AsyncMock(return_value=1))
+    await left("Questions are open.", "needs_owner", "awaiting_submission",
+               auto_picked=False, target_id="t", finished_at=naive_utc_now() - timedelta(days=1))
+    first, second = await seed("https://a.example.com/1", "https://b.example.com/2")
+    async with AsyncSessionLocal() as db:
+        await prepare.enqueue(db, [first], {})
+        assert (await prepare.plan_next(db, naive_utc_now()))[1].reason == "tabs"
+        await prepare.enqueue(db, [second], {}, auto_picked=True)
+        row, _ = await prepare.plan_next(db, naive_utc_now())
+        assert row.job_match_id == second
+        await prepare._end_picked(db)  # the owner's own form keeps its tab
+        assert (await db.scalar(select(PrepareRequest).order_by(PrepareRequest.id))).target_id == "t"

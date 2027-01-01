@@ -7,6 +7,7 @@ https://github.com/browser-use/jev-ultrafast
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import random
@@ -152,6 +153,7 @@ from .form_model import (
     supports,
     supports_box,
     ticks_all,
+    withholds,
     yes_no,
 )
 from .marks import black_out, draw_marks
@@ -220,13 +222,16 @@ from .snapshot import ADVANCE_PATTERN, SUBMIT_PATTERN, fresh, match_option, obse
 from .trace import StepTrace
 from .unattended import (
     account_asks_more,
+    comes_with_applying,
     dialog_open,
+    for_the_site,
     hides_more,
     kept_words,
     names_outside_lists,
     of_two_sites,
     optional_offer,
     page_texts,
+    proven,
     read_step,
     required_terms,
     same_value,
@@ -342,6 +347,8 @@ class Setup:
     work_seconds: float = 300
     handoff_s: float | None = None
     unattended: bool = False  # nobody reviews this form
+    #: JobPilot chose this job itself: nobody presses or answers anything in the tab either.
+    alone: bool = False
     accept_terms: bool = False
     #: The Full level ticks a box that only declares having read a notice or the terms.
     declare_notices: bool = False
@@ -825,7 +832,9 @@ class _Run:
             return False
         for action in controls(snap):
             words = required_terms(
-                action, setup.company, declare=setup.declare_notices, accept=setup.accept_terms)
+                cast(Control, {**action, "required": True}) if comes_with_applying(action)
+                else action, setup.company,
+                declare=setup.declare_notices, accept=setup.accept_terms)
             identity = words and identity_of(snap, action)
             # One press per box: a box that comes back unticked after it is the owner's.
             said: tuple[object, ...] = (
@@ -954,9 +963,14 @@ class _Run:
             for a in members
         ):
             return False
-        frame = snap["_frame_refs"][action["frame"]]
+        return not await self.page_requires(snap, members) and (
+            await self.unanswered(snap, action) is True)
+
+    async def page_requires(self, snap: Snapshot, members: list[Control]) -> bool:
+        """Whether the page says that this field needs an answer; True also in doubt."""
+        frame = snap["_frame_refs"][members[0]["frame"]]
         try:
-            required = await frame.evaluate(
+            return await frame.evaluate(
                 r"""([nodes, all]) => { const c=window.__jobpilotHarness;
                     // "All fields below are mandatory", with no word about a mark.
                     const text=document.body ? document.body.innerText : '';
@@ -972,8 +986,102 @@ class _Run:
                         return named.some(l => l.querySelector('img,svg,i[class]')); }); }""",
                 [[a["node"] for a in members], ALL_REQUIRED])
         except PlaywrightError:
+            return True
+
+    async def withhold(self, snap: Snapshot, members: list[Control]) -> bool:
+        """Choose "I prefer not to say", where a private question offers it."""
+        found = [a for a in members if withholds(_option_text(a))]
+        if len(found) != 1 or not any(_owner_control(a) == "sensitive" for a in members):
             return False
-        return not required and await self.unanswered(snap, action) is True
+        action = found[0]
+        question, _ = await self.question_data(snap, action)
+        fact = Fact("withheld_" + hashlib.sha256(question.encode()).hexdigest()[:12],
+                    question.strip().rstrip(" *:"), _option_text(action))
+        self.setup.facts[:] = [f for f in self.setup.facts if f.id != fact.id] + [fact]
+        operation = "SELECT" if action["kind"] == "select" else "CLICK"
+        step = Step(self.page_kind, operation, action, fact.value, fact.id, False, "", 0)
+        if action["kind"] == "select":
+            await self.select(snap, action, step)
+        else:
+            if not await self.press_box(snap, action, lambda _: None):
+                return False
+            await self.record_answer(snap, action, step, fact.value)
+            await self.stop_if_sent()
+        await self.note("leave", question, "chose not to say")
+        return True
+
+    async def do_without(self, snap: Snapshot, action: Control) -> bool:
+        """Leave a control alone for good, when nobody is asked and the form can do without it.
+
+        A control that asks nothing is passed by. A question may stay empty when the page does
+        not require it: for a choice, the page must mark others as required, so that the missing
+        mark says something, or the box must serve the site and not the application.
+        """
+        key = self.question_key(snap, action)
+        if not self.setup.unattended or self.account is not None:
+            return False
+        members = self.members(snap, key) or [action]
+        if any(a.get("submits") for a in members):
+            return False
+        if await self.withhold(snap, members):
+            why = "a private question: the applicant does not say"
+        elif not any(a["kind"] != "click" or _answers(a) or a.get("role") == "combobox"
+                     or "expanded" in a for a in members):
+            why = "it asks nothing"
+        elif any(a.get("required") or a.get("invalid") or comes_with_applying(a)
+                 for a in members) or await self.page_requires(snap, members):
+            return False
+        elif any(_answers(a) for a in members) and not all(
+                a.get("role") in {"checkbox", "switch"} and for_the_site(a) for a in members) and not any(
+                a.get("required") for a in [*controls(snap), *snap.get("beyond", ())]):
+            return False
+        elif await self.unanswered(snap, action) is not True:
+            return False  # The page put something there, or cannot be read.
+        else:
+            why = "left empty: not required, and no paper answers it"
+        if key in self.questions:
+            self.questions[key][2]["settled"] = True
+        self.skipped.update(control_key(snap, a) for a in members)
+        self.took_step("ask", f"Left alone: {action['label']}", skipped=True)
+        await self.note("leave", name_of(action).removeprefix("Open "), why)
+        return True
+
+    async def spare_owner(self, snap: Snapshot) -> bool:
+        """Settle one private or consent question that the form can do without, if there is one.
+
+        The page reader leaves each of them to the owner as soon as it sees it.
+        """
+        for action in controls(snap) if self.setup.unattended else []:
+            entry = self.questions.get(self.question_key(snap, action), (None, None, None))[2]
+            if entry is not None and not entry["settled"] and "note" not in entry and (
+                    _owner_control(action) and await self.do_without(snap, action)):
+                return True
+        return False
+
+    async def give_up(self, snap: Snapshot, action: Control) -> None:
+        """No value went into this field: the form does without it, or it is an open question."""
+        if not await self.do_without(snap, action):
+            await self.leave_question(snap, action)
+
+    async def proved_anew(self, snap: Snapshot, action: Control, step: Step) -> bool:
+        """Whether a stored answer to another question waits for a second look at this one.
+
+        The send check proves an answer by its words alone. The model found a stored answer that
+        fits in its judgement only, so the papers are asked for an answer to this very question;
+        True when there is one, or when the field stays empty instead.
+        """
+        fact = self.fact(step)
+        if (fact is None or not self.setup.unattended or self.setup.infer is None
+                or self.account is not None or step.operation not in {"TYPE_TEXT", "SELECT", "CLICK"}
+                or self.question_key(snap, action) in self.inferred
+                or asks_country(name_of(action))):
+            return False
+        question, options = await self.question_data(snap, action)
+        value = fact.value if step.operation == "TYPE_TEXT" else _option_text(action)
+        if (proven(question, value, fact) or is_number(value)
+                or await self.approved(question, options, fact, value)):
+            return False
+        return await self.infer_answer(snap, action) or await self.do_without(snap, action)
 
     async def ask_owner(self, snap: Snapshot, action: Control, *, no_fact: bool = False):
         """Leave a question to the owner.
@@ -989,7 +1097,7 @@ class _Run:
             await self.note("leave", name_of(action).removeprefix("Open "),
                             "left empty: optional, no stored value")
             return
-        if await self.infer_answer(snap, action):
+        if await self.infer_answer(snap, action) or await self.do_without(snap, action):
             return
         await self.leave_question(snap, action)
         self.took_step("ask", f"Left for the owner: {action['label']}", skipped=True)
@@ -1000,7 +1108,9 @@ class _Run:
         key = self.question_key(snap, action)
         if (self.setup.infer is None or self.account is not None or key in self.inferred
                 or key in self.questions or _owner_control(action) or action.get("submits")
-                or action.get("role") in {"checkbox", "switch"}):
+                or statement(action) or not (action["kind"] != "click" or _answers(action)
+                                             or "expanded" in action)
+                or action.get("role") in {"checkbox", "switch"} and not _question(action)):
             return False
         self.inferred.add(key)
         question, options = await self.question_data(snap, action)
@@ -3087,7 +3197,7 @@ class _Run:
         if self.account is None and action.get("submits"):
             value = ""  # Typing here sends the form.
         if not value:
-            await self.leave_question(snap, action)
+            await self.give_up(snap, action)
             self.excluded.add(identity_of(snap, action))
             return None, False
         if self.account is None:
@@ -3166,7 +3276,7 @@ class _Run:
             numbers = {(number.country_code, national(number)): (text, number)
                        for text, number in stored.items()}
             if len(numbers) != 1 or name in self.countries_chosen:
-                await self.leave_question(snap, action)
+                await self.give_up(snap, action)
                 return None, False
             (text, number), = numbers.values()
             chosen = picks.country_of(number)(shown) == 0 and len(shown) == 1
@@ -3189,7 +3299,7 @@ class _Run:
         fact = self.fact(step)
         if step.written or shown or identity in self.searched:
             # Another entry is chosen already, or the list was opened before without an answer.
-            await self.leave_question(snap, action)
+            await self.give_up(snap, action)
             return None, False
         self.searched.add(identity)
         await self.start_list(snap, action)
@@ -3207,7 +3317,7 @@ class _Run:
             await self.record_answer(
                 snap, action, replace(step, operation="SELECT"), got.chosen)
         elif not got.opened:
-            await self.leave_question(snap, action)
+            await self.give_up(snap, action)
             return None, False
         return value, True
 
@@ -3283,7 +3393,8 @@ class _Run:
                 return await self.finish(snap)
             if self.unchanged >= 3:
                 raise HarnessStuck("Three unchanged steps made no progress")
-        if await self.accept_terms(snap) or await self.untick_offers(snap):
+        if await self.accept_terms(snap) or await self.untick_offers(snap) or (
+                await self.spare_owner(snap)):
             return None
         await self.count_idle(snap)
         if flow.google_failed:
@@ -3359,6 +3470,9 @@ class _Run:
             operation = "CLICK"
         if action is None or action not in offered["actions"]:
             raise HarnessBlocked("The decision has no observed target")
+        if step is not None and operation != "ASK_OWNER" and (
+                await self.proved_anew(snap, action, step)):
+            return None
         match operation:
             case "ASK_OWNER":
                 assert step is not None
@@ -3576,6 +3690,8 @@ class _Run:
         if matches_words(action, STRICT_SUBMIT) and not (
                 self.account is None and not self.form_context(snap)):
             return await self.finish(snap, "submit_point", action)
+        if self.setup.alone:
+            return self.result  # Nobody will press it.
         outcome = await self.owner_advance(snap, action, again=again)
         if outcome != "changed":
             if outcome == "confirmed":
@@ -3706,6 +3822,9 @@ class _Run:
             if await self.give_back(refused):
                 return None
             self.held(await self.leave_refused(refused))
+            if self.setup.alone:
+                self.result.stop, self.result.submit_action = "submit_point", action
+                return self.result
         outcome = await self.owner_advance(snap, action, None if refused else baseline)
         if outcome != "changed":
             self.result.stop = "already_received" if outcome == "confirmed" else "submit_point"

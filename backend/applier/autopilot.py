@@ -12,6 +12,8 @@ import logging
 import random
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
+from functools import cache
+from pathlib import Path
 from typing import Literal, cast
 
 from sqlalchemy import func, or_, select
@@ -20,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend import database
 from backend.applier import BLOCKS_NEW_ATTEMPT, STATUS_CANCELLED, STATUS_FAILED, STATUS_PENDING
 from backend.applier.daily_limit import DailyLimitExceeded, DailyLimitGuard, resolve_daily_limit
+from backend.applier.harness.outcome import NOT_SENT
 from backend.applier.site_policy import site_of
 from backend.browser import choices
 from backend.config import settings
@@ -42,6 +45,9 @@ logger = logging.getLogger(__name__)
 START_SPREAD_MINUTES = 45
 SITE_GAP_SPREAD = 0.5  # up to half of the gap more
 RETRY_AFTER = timedelta(hours=1)  # Wait after a failed form before its one retry.
+#: The same after a form that ended not sent for a reason: what it met is hardly gone in an hour.
+#: A later version of the form code may do better at once.
+NOT_SENT_RETRY_AFTER = timedelta(days=1)
 MODEL_TRIES = 5  # Forms of one job at most, when no form model answered for them.
 
 CONFIRMATION = {
@@ -58,9 +64,17 @@ CONFIRMATION = {
         "It sends at most your daily limit of applications, and starts forms only during the "
         "active hours.",
         "It sends a form only when every required field is filled and each answer is one that you "
-        "stored or approved, or stands in your profile. Any other form waits for you.",
-        f"It keeps at most {settings.AUTOPILOT_TABS_MAX} waiting forms open. When they "
-        "are full, it closes the oldest one after 3 hours and you start that form again.",
+        "stored or approved, stands in your profile, or that JobPilot chose by these rules.",
+        "It answers what you stored no answer for. To what you would accept (nights, travel, a "
+        "start soon) it gives the answer that keeps the application open. What your CV, your "
+        "answers or the posting show, it says. A diploma, a licence, a registration, an earlier "
+        "job or a relative there that they do not show is answered with no. A second look tries "
+        "to refute each answer. You find them under Settings, Answers, and can change them there.",
+        "It never makes up an answer on your right to work, nationality, health, criminal record, "
+        "pay or a private matter. It chooses \"prefer not to say\" where the form offers it.",
+        "No form that JobPilot picked waits for you. One that it cannot finish is closed without "
+        "being sent, with the reason, and may be tried once more after a day or an update. One "
+        "that may have been sent is never tried again. A form that you started keeps its tab.",
         "It attaches the newest CV that JobPilot made for the job, or your own CV, even when you "
         "have not looked at it.",
         "A sent application cannot be taken back. Pause stops JobPilot before the next one.",
@@ -76,7 +90,7 @@ CONFIRMATION = {
         'JobPilot takes jobs from "Apply first" by itself, best first, up to your daily limit.',
         "When an employer's site needs an account, JobPilot may create one with your e-mail "
         "address and job-site password, at most 10 new accounts a day. It does this for a job it "
-        "picked only when it may also accept required terms; otherwise the sign-in waits for you.",
+        "picked only when it may also accept required terms; otherwise that form is not sent.",
     ],
     "send_written": [
         "JobPilot sends texts that the form model wrote from your CV and profile: answers to "
@@ -87,13 +101,12 @@ CONFIRMATION = {
         "JobPilot sends applications on LinkedIn, Indeed and Welcome to the Jungle. The profile "
         "you keep on that site goes to the employer with the application, as it is there. "
         "JobPilot does not read or check it.",
-        "A form there that would send a document other than the one JobPilot attached still waits "
-        "for you.",
+        "A form there that would send a document other than the one JobPilot attached is not sent.",
         "If you also let JobPilot accept required privacy notices, it accepts this notice of "
         "LinkedIn's own form for you, word for word, and sends the form: \"Your answers and "
         "resume will be saved to simplify future applications and personalize your experience. "
         "Learn more about how LinkedIn uses your data in AI-Assisted features that connect "
-        "hirers and job seekers.\" A notice with other words waits for you.",
+        "hirers and job seekers.\" With a notice in other words the form is not sent.",
     ],
     "declare_notices": [
         "JobPilot ticks a required box that only declares, in your name, that you have read and "
@@ -103,7 +116,7 @@ CONFIRMATION = {
     ],
     "verify_forms": [
         "At each step, JobPilot asks the form model whether the form is a genuine "
-        "application for that job. It holds the form for you, instead of sending it, when the "
+        "application for that job. It does not send the form when the "
         "form asks you to pay or buy, sells or shares your data beyond the application, looks "
         "like a scam, is not an application for this job, or cannot be judged.",
         "One finding at any step of the form is enough, whatever the model says of the steps "
@@ -115,7 +128,7 @@ CONFIRMATION = {
         "required box accepts a privacy notice or terms, and other words stand beside it that "
         "JobPilot's fixed rules do not know. When you also let JobPilot accept or declare such "
         "notices, and the model has found nothing wrong with the form so far, JobPilot ticks the "
-        "box. It still leaves the box to you when its fixed rules find words about money, offers, "
+        "box. It still leaves the box empty, and does not send the form, when its fixed rules find words about money, offers, "
         "a talent pool, a declaration of fact or an obligation there.",
     ],
 }
@@ -365,6 +378,22 @@ async def _wanted(db: AsyncSession, triage: str = "apply") -> dict[int, int]:
     return {match_id: job.id for match_id, job in rows if job.id in passed}
 
 
+@cache
+def _forms_changed() -> datetime:
+    """When the code that fills forms last changed on this computer (naive UTC)."""
+    newest = max(path.stat().st_mtime for path in Path(__file__).parent.rglob("*.py"))
+    return datetime.fromtimestamp(newest, timezone.utc).replace(tzinfo=None)
+
+
+def _may_try_again(last: PrepareRequest, now: datetime) -> bool:
+    """Whether enough has changed since this failed form for its one retry."""
+    if last.status != "failed" or last.finished_at is None or last.target_id is not None:
+        return False
+    if (last.reason or "").startswith(NOT_SENT):
+        return last.finished_at <= max(now - NOT_SENT_RETRY_AFTER, _forms_changed())
+    return last.finished_at <= now - RETRY_AFTER
+
+
 async def _retryable(db: AsyncSession) -> set[int]:
     """Jobs whose last form failed, tried once, with nothing that may have been sent.
 
@@ -379,15 +408,11 @@ async def _retryable(db: AsyncSession) -> set[int]:
         .order_by(PrepareRequest.id)
     ):
         requests.setdefault(job_id, []).append(request)
-    cutoff = naive_utc_now() - RETRY_AFTER
-    ready = set()
+    now, ready = naive_utc_now(), set()
     for job_id, tries in requests.items():
         last = tries[-1]
         counted = sum(prepare.NO_ANSWER not in (request.reason or "") for request in tries)
-        if (last.status == "failed" and last.finished_at is not None
-                and last.finished_at <= cutoff and last.target_id is None
-                and last.reason not in (prepare.PARKED, prepare.PARKED_UNSURE)
-                and counted <= 1 and len(tries) < MODEL_TRIES):
+        if _may_try_again(last, now) and counted <= 1 and len(tries) < MODEL_TRIES:
             ready.add(job_id)
     if not ready:
         return set()

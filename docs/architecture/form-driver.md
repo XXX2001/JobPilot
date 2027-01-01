@@ -99,7 +99,8 @@ The button that closes a dialog box is not in the offered list when the box hold
 
 - `backend/applier/experience.py#answer` makes a fact from "Years of experience by skill" for a typed field.
 - `backend/applier/persona.py#answer`, called by `backend/applier/harness/agent.py#_Run.add_persona_facts`, makes a fact for the very question of a typed field, a list or a set of choices. Under a group question, a field with its own label ("If not, explain") gets none.
-- `backend/applier/harness/agent.py#_Run.infer_answer` asks for an [inferred answer](../applying.md#inferred-answers) before a question is left to the owner, once for a question.
+- `backend/applier/harness/agent.py#_Run.infer_answer` asks for an [inferred answer](../applying.md#inferred-answers) before a question is left open, once for a question. In an unattended form it is also asked when the model chose a stored answer whose question has other words: the send check proves by words (`backend/applier/harness/agent.py#_Run.proved_anew`).
+- `backend/applier/harness/agent.py#_Run.do_without` leaves a control of an unattended form alone for good: one that asks nothing, a field that the page does not require, a box that serves the site. `backend/applier/harness/agent.py#_Run.spare_owner` does it for the private and consent questions that the page reader found.
 - The fact is needed because the send check proves an answer by the words of its question: "Quel est votre préavis ?" shares no word with "Notice period". The facts go into the run's own list, so the send check proves them like stored ones.
 - The country of the job comes from the location of the match (`backend/applier/persona.py#job_countries`).
 - A plain nationality or citizenship question with such a fact is the one private question that autopilot accepts (`backend/applier/persona.py#states_nationality`).
@@ -456,6 +457,7 @@ The tests use local Chromium, invented pages and scripted model answers. None co
 | `tests/test_harness_letter_file.py`, `tests/test_letter_file_autopilot.py` | A letter asked as a file: which field, written once, reported, refused; from the queue to the click, on `tests/fixtures/harness/letter_upload.html` |
 | `tests/test_harness_runner.py` | Results, review, send |
 | `tests/test_fewer_stops.py` | The entry guard and inferred answers |
+| `tests/test_nothing_waits.py` | A picked form ends sent or not sent; the retry; forms left open before |
 | `tests/test_harness_send_guard.py` | Step evidence and the owner's press |
 | `tests/test_harness_snapshot.py` | Reader and executor |
 | `tests/test_harness_pace.py` | Text entry and pacing |

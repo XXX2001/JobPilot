@@ -203,7 +203,11 @@ _CONTROL = f"""node => {{{_HELPERS}
     const opens = /^(?:listbox|dialog|menu|tree|grid|true)$/.test(
         k.getAttribute('aria-haspopup') || '') || k.hasAttribute('aria-expanded') ||
         k.getAttribute('role') === 'combobox';
-    if (!opens || k.tagName === 'BUTTON' && k.type !== 'button' && k.form ||
+    // Without a word about a list, only a control that shows a code and nothing else: a country
+    // in two letters and the name of an icon ("keyboard_arrow_down") may stand beside it.
+    const plainCode = k.matches('button[type=button],[role=button]') && bare(k.innerText
+        .replace(/[a-z]+(?:_[a-z]+)+\\b/g, ' ').replace(/\\b[A-Z]{{2}}\\b/g, ' '));
+    if (!(opens || plainCode) || k.tagName === 'BUTTON' && k.type !== 'button' && k.form ||
         k.closest('a[href]') || !bare(k.innerText.replace(/\\p{{L}}+/gu, ' ')))
         return null;
     return k;
@@ -221,9 +225,12 @@ _ENTRY = f"""([k, country, region]) => {{{_HELPERS}
         ).toLowerCase();
     const named = o => iso(o) === region || !iso(o) && RegExp(
         `(?:^|[-_])${{region}}$`, 'i').test(o.id);
-    let entries = [...root.querySelectorAll('option,[role=option]')].filter(o =>
+    const listed = box => [...box.querySelectorAll('option,[role=option]')].filter(o =>
         (o.tagName === 'OPTION' || o.checkVisibility()) && !o.disabled &&
         o.getAttribute('aria-disabled') !== 'true' && carries(o));
+    let entries = listed(root);
+    // A list that is drawn apart from its button, in a layer of the page.
+    if (!entries.length && k.tagName !== 'SELECT') entries = listed(document);
     if (entries.length > 1) entries = entries.filter(named);
     // An entry that names another country is not the one, also when it is the only one.
     return entries.length === 1 && (!iso(entries[0]) || iso(entries[0]) === region) ?

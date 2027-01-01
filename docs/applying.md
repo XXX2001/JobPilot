@@ -182,14 +182,28 @@ Excel / Microsoft Excel: 1; laboratory analysis: 2; anything else: 0
 
 #### Inferred answers
 
-A required question about one named skill ("How many years with X?", "Do you have experience with X?", in English, French and German) without a stored answer is first put to your CV (`backend/applier/harness/infer.py#topic`, `backend/applier/harness/infer.py#infer`).
+A question without a stored answer is put to your CV, your stored answers and the posting before anything else (`backend/applier/harness/infer.py#infer`). Nobody has to be asked.
 
-1. The form model proposes a short answer and quotes the line that proves it.
-2. Code checks it (`backend/applier/harness/infer.py#accepted`): the quote stands in the CV and names the skill ("Java" does not prove "JavaScript"), and a number of years stands in the quote. A skill is denied, "0" or "No", only when neither the CV nor an answer of yours has a word of its name.
-3. A second call, which sees the CV, the answer and the quote, tries to refute it. In doubt the question stays yours.
-4. The answer is stored and used again (`backend/applier/answers.py#keep_inferred`). Settings shows it as written by JobPilot; **Still correct** or **Edit** makes it yours. It never replaces an answer of yours, and one that you delete does not come back. It is asked again after 90 days.
+1. The form model proposes a short answer with its basis, and copies the passage that proves it.
+2. Code checks it (`backend/applier/harness/infer.py#allowed`):
 
-Every other question stays yours: consent, private matters, salary, dates, permits, diplomas and motivation.
+| Basis | For example | What code demands |
+| --- | --- | --- |
+| The papers say it | Last employer, level of study | The passage stands there word for word. It names what a "yes" claims, and holds every number and word of another answer |
+| The posting says it | The department of the job | The same, for a question about the job. Never a yes or no |
+| No paper shows it | A registration number, a licence, a diploma, an earlier job or a relative there | The answer is no, none or 0, and neither the CV nor an answer of yours names it |
+| What you would accept | Nights, weekends, travel, mobility, a start soon | The answer that keeps the application open, unless an answer of yours says otherwise. Not for pay, fees, contracts, licences or languages |
+
+3. A second call, which sees the same papers, tries to refute it. In doubt there is no answer.
+4. The answer is stored and used again (`backend/applier/answers.py#keep_inferred`). Settings shows it as written or chosen by JobPilot; **Still correct** or **Edit** makes it yours, and a change counts for later forms. It never replaces an answer of yours, and one that you delete does not come back. It is asked again after 90 days.
+
+A question about one named skill ("How many years with X?", in English, French and German) has a stricter check (`backend/applier/harness/infer.py#accepted`): "Java" does not prove "JavaScript", and a skill is denied only when no paper has a word of its name.
+
+Some things only a stored answer of yours settles (`backend/applier/harness/infer.py#owners_alone`): work permit, nationality, criminal record, health, pay, a clause that binds you, and every private matter. Where the form offers "I prefer not to say", a private question gets that (`backend/applier/harness/agent.py#_Run.withhold`). "How did you hear about us" gets the job site of the posting, or the nearest entry (`backend/applier/harness/infer.py#heard_of_it`).
+
+#### Without an answer
+
+A field that the page does not require stays empty. So do boxes that serve the site and not the application: stay signed in, newsletters, tracking, a preferred name, save this job (`backend/applier/harness/unattended.py#for_the_site`). A required question without an answer ends a form that JobPilot picked as [not sent](architecture/prepare-queue-and-autopilot.md#nothing-waits-for-the-owner); a form that you started waits for you.
 
 #### Places
 
@@ -245,7 +259,7 @@ A closed tab proves nothing. After a restart in the middle of a form, the form i
 
 ### Alerts
 
-With `NTFY_URL` set, sign-ins, CAPTCHAs and a button you must press are announced at once. With the phone page switched on, that alert carries a link that shows the waiting tab on your phone: see [From your phone](browser.md#from-your-phone). Once a day, between 8:00 and 21:00, one summary counts the waiting forms and questions. Alerts about jobs, forms, mail and sources name no job, employer, site or source.
+With `NTFY_URL` set, sign-ins, CAPTCHAs and a button you must press are announced at once, except for a form that JobPilot picked at the level Send. With the phone page switched on, that alert carries a link that shows the waiting tab on your phone: see [From your phone](browser.md#from-your-phone). Once a day, between 8:00 and 21:00, one summary counts the waiting forms and questions, at Send only of forms that you started. Alerts about jobs, forms, mail and sources name no job, employer, site or source.
 
 ## Autopilot
 
@@ -253,12 +267,14 @@ Off by default. At the **Send** level of **Settings → Automation**, the prepar
 
 **Settings → Automation → Level** has four levels: **Off**, **Find** (searches every day), **Prepare** (also picks the best jobs and fills their forms; you press Send) and **Send**. What each level starts: [the automation level](architecture/prepare-queue-and-autopilot.md#the-automation-level).
 
+**Nothing waits for you.** At Send, a form that JobPilot picked ends sent, or not sent with a reason, and its tab is closed: [nothing waits](architecture/prepare-queue-and-autopilot.md#nothing-waits-for-the-owner). Where this page says that a form waits for you, it speaks of a form that you started.
+
 **The rule.** JobPilot may send without you when autopilot is confirmed in Settings, or `JOBPILOT_AUTOPILOT=true` for this run, and it is not paused. Pause always wins. `JOBPILOT_AUTO_SUBMIT_ENABLED` is another permission: it lets JobPilot send a form that you review first. Only the prepare queue sends without you, and only with a form model. **Apply** always asks you.
 
 | Option, off by default | What it adds |
 | --- | --- |
 | Accept required privacy notices and terms | The required boxes are ticked, and forms that say "by sending you accept" are sent. A required question with one answer, "Yes", is such a box ("Do you agree to the Terms and the Privacy Policy of X?"). So is a required box for the use of your data for this application only ("I agree that my data is used by the company to process my application"). The words are kept with the application (`accepted_terms`), with the addresses of the pages they link to |
-| Pick jobs from "Apply first" | The best jobs are queued up to the daily limit left. Never the other groups, a job you applied to or refused, a closed one, one that a hard filter now rejects, or one without a usable link. A form that failed with nothing filled in and nothing sent is picked [once more](architecture/prepare-queue-and-autopilot.md#one-retry) after an hour |
+| Pick jobs from "Apply first" | The best jobs are queued up to the daily limit left. Never the other groups, a job you applied to or refused, a closed one, one that a hard filter now rejects, or one without a usable link. A form that failed with nothing filled in and nothing sent is picked [once more](architecture/prepare-queue-and-autopilot.md#one-retry) after an hour, one that ended "Not sent" after a day or an update |
 | Send texts the form model wrote | Open questions such as a motivation, and a cover letter that JobPilot wrote because the form asks for it as a file. Without it these forms wait for you |
 | Send on LinkedIn, Indeed and Welcome to the Jungle | The profile you keep on that site goes with the application, as it is there. JobPilot does not check it. Without it, forms on these sites are filled and wait for you |
 | Verify each form before sending | At each step the form model says whether this is a genuine application for the job. One finding on any page holds the form: it asks for money, sells your data, looks like a scam, is about something else, or cannot be judged. It also permits one thing: with the first option or the one for declarations, a required notice box with unknown words beside it is ticked when the model found nothing wrong. See [the form verifier](architecture/prepare-queue-and-autopilot.md#what-autopilot-adds) |
@@ -314,9 +330,9 @@ Some harmless pages always wait for you: those with a running clock, and those w
 | --- | --- |
 | Active hours | 08:30 to 20:30 local time. Each day starts up to 45 minutes later, drawn from the date |
 | Pause between two sites, at Prepare or Send | `OTHER_HOST_GAP_SECONDS` plus up to half of it, drawn from the number of the last form |
-| Filled tabs waiting for you | `AUTOPILOT_TABS_MAX`, 6. When they are full, the tab that waited longest, at least 1 hour, is closed; its application stays unresolved until you say Sent or Not sent. JobPilot cannot tell whether you are typing in that tab |
+| Filled tabs waiting for you | Only of forms that you started: `AUTOPILOT_TABS_MAX`, 6. They hold back no job that JobPilot picks |
 
-The other limits of the [pace](#pace) stay the same. At Prepare or Send, not paused and inside the active hours, JobPilot opens the JobPilot Chrome again when it was closed. At Send the hours hold back the start of every queued form; at Prepare only of the jobs JobPilot picked. At Send, a form that is ready after them waits for you. Autopilot does not hide that the browser is automated.
+The other limits of the [pace](#pace) stay the same. At Prepare or Send, not paused and inside the active hours, JobPilot opens the JobPilot Chrome again when it was closed. At Send the hours hold back the start of every queued form; at Prepare only of the jobs JobPilot picked. At Send, a form that is ready after them is not sent. Autopilot does not hide that the browser is automated.
 
 ## CAPTCHA handling
 

@@ -39,13 +39,14 @@ from .form_model import (
     plain_identity,
     statement,
     ticks_all,
+    withholds,
 )
 from .page_types import Control, Link
 from .phone import abroad, under_code
 from .snapshot import match_option
 
 if TYPE_CHECKING:
-    from .outcome import HarnessResult, Titles
+    from .outcome import Answer, HarnessResult, Titles
 
 # ── Required terms ────────────────────────────────────────────────────────────
 
@@ -136,7 +137,7 @@ _WORDS = frozenset(
     i we you have has been be is are am the a an and or to of in with for by on at as this these
     that it its our your my their under read reviewed agree agreed accept accepted
     acknowledge consent understand understood confirm give hereby privacy policy policies notice
-    notices terms conditions use service services general data personal
+    notices content contents part terms conditions use service services general data personal
     protection processing process processed collection gdpr applicant applicants
     candidate candidates application applications recruitment recruiting hiring purpose purposes
     website site company accordance described regarding concerning required mandatory submit
@@ -732,6 +733,33 @@ _FROM_PARTNERS = re.compile(
 )
 
 
+# The box says itself that it comes with the application: without it there is none.
+_BY_APPLYING = re.compile(
+    r"\b(?:by (?:applying|submitting|sending)|en (?:postulant|soumettant|envoyant|deposant|"
+    r"validant)|mit (?:der |meiner |dem )?(?:bewerbung|absenden|einreichen))\b")
+# These serve the site and not the application, whatever the box is called: never ticked.
+_FOR_THE_SITE = re.compile(
+    r"\bcookies?\b|\btraceurs?\b|\badvertis\w*|\bpublicit\w*|\bwerbung\b|\btracking\b|"
+    r"\bouverture des e-?mails?\b|\bopen(?:ing|s)?\b.{0,20}\be-?mails?\b|"
+    r"\b(?:stay|keep me|remain) (?:signed|logged) in\b|\bremember me\b|\brester connecte\w*|"
+    r"\bse souvenir de moi\b|\bangemeldet bleiben\b|\bpreferred name\b|"
+    r"\b(?:save|sauvegarder|enregistrer|ajouter) (?:this|the|cette|l') ?(?:job|offer|offre)\b")
+
+
+def comes_with_applying(action: Control) -> bool:
+    return bool(_BY_APPLYING.search(_normal(_words(action))))
+
+
+def for_the_site(action: Control) -> bool:
+    words = _words(action)
+    return bool(_FOR_THE_SITE.search(_normal(words)) or OPT_IN_WORDS.search(words))
+
+
+def withheld(entry: Answer) -> bool:
+    """A private question that got the site's own "I prefer not to say"."""
+    return (entry.get("fact_id") or "").startswith("withheld_") and withholds(entry["value"])
+
+
 def _only_offers(words: str) -> bool:
     """Whether a label offers news, a talent pool or a page to follow, in one sentence, no more."""
     text = _normal(words)
@@ -1030,6 +1058,8 @@ _SHARE_ON = re.compile(
     rf" (?:on|by|via|sur|par|auf|per|uber|bei) (?:{_NETWORK})|"
     rf"(?:diese\w* (?:stelle|seite) )?(?:auf|per|via|uber|bei) (?:{_NETWORK}) teilen)\W*"
 )
+# The box of a sign-in, alone on its line: "signed" there is no signature.
+_STAY = re.compile(r"\W*(?:(?:stay|keep me|remain) (?:signed|logged) in|angemeldet bleiben)\W*")
 # "Share on:" over these buttons is their heading: a line of its own, on a page that has
 # such a button. A line that ends in ":" would run into the next one. The same words with
 # anything after them on their line are a sentence.
@@ -1179,7 +1209,8 @@ def _binds(sentence: str, measured: bool = False) -> bool:
     bare count ("1 notification") is the site's counter, unless a line above gives it to the
     applicant (`_given`). On every other page a count is judged by its words, as any line.
     """
-    if _SHARE_ON.fullmatch(_dashes(sentence)) or measured and _COUNT.fullmatch(sentence):
+    if (_SHARE_ON.fullmatch(_dashes(sentence)) or _STAY.fullmatch(sentence)
+            or measured and _COUNT.fullmatch(sentence)):
         return False
     for own in _OWN_SHARING:
         found = own.search(sentence)
@@ -3160,6 +3191,8 @@ def unproven(
         question, titles = entry["question"], _without_name_card(entry.get("above"), name)
         over = [title for where, said in titles.items() if where != "sentence" for title in said]
         sentences = titles.get("sentence", [])
+        if withheld(entry):
+            continue
         # The title of a list of choices is often the question itself.
         spoken = [t for t in (*titles.get("inside", ()), *sentences)
                   if _content(t) != _content(question)]

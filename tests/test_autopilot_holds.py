@@ -1397,8 +1397,8 @@ async def test_a_sign_up_that_asks_for_more_creates_no_account(site, monkeypatch
     request, application = await site.run(
         EMPLOYER + "/jobs/1", SignUp, cv=False, picked=True, auto_pick=True, accept_terms=True)
     assert "Create account" not in site.pressed and not await accounts.list_accounts()
-    assert request.status == "needs_owner" and "read this on the page first" in request.reason
-    assert application.status == "awaiting_submission"
+    assert request.reason.startswith("Not sent: ") and "read this on the page first" in request.reason
+    assert (request.status, application.status) == ("failed", "cancelled")
 
 
 def test_the_limit_of_new_accounts_is_the_one_the_owner_reads():
@@ -2052,9 +2052,10 @@ _YES_NO_BOXES = ("<label><input type=radio name=d value=1>Yes</label>"
 
 
 @pytest.mark.parametrize("inside, clicks", [
-    # A second question under the first one, and lists whose untouched entries say something.
+    # A private question that the page does not require stays empty. Lists whose untouched
+    # entries say something.
     ("<fieldset><legend>Where did you find this job?</legend><p>Do you have a disability?</p>"
-     + _YES_NO_BOXES + "</fieldset>", 0),
+     + _YES_NO_BOXES + "</fieldset>", 1),
     ("<label>Messages <select><option value=''>Select an option</option><option value=1>"
      "Never send me offers by SMS</option></select></label>", 0),
     ("<label>Where did you find this job, and what would you like from us? <select>"
@@ -2065,7 +2066,7 @@ _YES_NO_BOXES = ("<label><input type=radio name=d value=1>Yes</label>"
      "<option value=1>Newsletter Example</option></select></label>", 1),
 ])
 async def test_only_the_names_of_places_are_no_offer(auto, inside, clicks):  # noqa: F811
-    """The first three were sent by a first version of the rule, as a review proved."""
+    """The two lists were sent by a first version of the rule, as a review proved."""
     _, request = await auto.run(form(NAME, inside), FILL)
     assert auto.clicks == clicks, request.reason
 

@@ -4,6 +4,21 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## Nothing waits for you — 2027-01-01
+
+- **A form that JobPilot picked ends sent, or not sent with a reason.** Its tab is closed at once, and no question or
+  alert goes to you. A job that was not sent is tried once more after a day or an update. One that may have been sent is
+  never tried again. Forms that you started keep their tab.
+- **JobPilot answers what you stored no answer for:** yes to nights, travel, mobility and an early start; no to a licence,
+  a registration, an earlier job or a relative in the company that your CV and answers do not show; and any fact that
+  they or the posting state. A second look tries to refute each answer. All are listed in Settings, Answers.
+- **Never made up:** work permit, nationality, health, criminal record, pay and private matters. "Prefer not to say" is
+  chosen where the form offers it.
+- **Left alone:** stay signed in, newsletters, tracking, "I have a preferred name", save this job, optional documents.
+- **Fixed:** a privacy notice that speaks of its "content", terms accepted "by applying" in a box without a mark, and
+  the country of a phone number behind a plain button that shows only a code.
+- Picked forms that were left open before are closed, and their jobs get their second try.
+
 ## Apply first, then search — 2027-01-01
 
 - **No search starts before the jobs already found are done:** read, judged and applied to. The search still starts once

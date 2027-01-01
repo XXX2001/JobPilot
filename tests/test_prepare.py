@@ -214,6 +214,9 @@ async def test_tab_of_an_interrupted_form_still_counts(queue):
     for number in range(3):
         await ended(f"old{number}.example", seconds_ago=9999, status="failed",
                     application="needs_verification")
+    async with AsyncSessionLocal() as db:
+        await db.execute(update(PrepareRequest).values(target_id="tab"))
+        await db.commit()
     await enqueue(await seed(link(1)))
     assert (await next_at())[1].reason == "tabs"
 

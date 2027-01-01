@@ -15,8 +15,10 @@ from backend.applier.harness.snapshot import match_option
 from backend.models import AnswerWording, Job, JobMatch, OpenQuestion, StoredAnswer, UserProfile
 from backend.utils.time import naive_utc_now
 
-#: The source of an answer that no person gave.
-INFERRED = "inferred"
+#: The sources of an answer that no person gave: read from the papers, or chosen because it
+#: keeps the application open.
+INFERRED, DEFAULT = "inferred", "default"
+GIVEN_BY_JOBPILOT = frozenset({INFERRED, DEFAULT})
 
 
 class DuplicateAnswer(ValueError):
@@ -170,8 +172,13 @@ async def is_known(
     )
 
 
-async def keep_inferred(db: AsyncSession, question: str, value: str) -> Fact | None:
-    """Store an answer about a named skill that JobPilot inferred; the owner can change it.
+async def keep_inferred(
+    db: AsyncSession, question: str, value: str, *, options: list[str] | None = None,
+    source: str = INFERRED, company: str | None = None,
+) -> Fact | None:
+    """Store an answer that JobPilot gave itself; the owner can change it.
+
+    With a *company*, a question about that employer is kept for it alone.
 
     The first answer stays until it expires, so that the same question gets the same answer. An
     answer of the owner, also an emptied one ("do not answer this"), is never replaced.
@@ -179,21 +186,26 @@ async def keep_inferred(db: AsyncSession, question: str, value: str) -> Fact | N
     meaning = question.strip().rstrip(" *:")
     if any(_normal(fact.meaning) == _normal(meaning) for fact in await _profile_facts(db)):
         return None
+    scoped = company if company and _guess_class(
+        meaning, options or [], value, company) == "company" else None
     same = [r for r in await db.scalars(select(StoredAnswer))
-            if not is_mirror(r) and _normal(r.meaning) == _normal(meaning)]
-    row = next((r for r in same if r.source == INFERRED), None)
+            if not is_mirror(r) and _normal(r.meaning) == _normal(meaning)
+            and (r.company is None or _scope(r.company) == _scope(scoped))]
+    row = next((r for r in same if r.source in GIVEN_BY_JOBPILOT
+                and _scope(r.company) == _scope(scoped)), None)
     if len(same) > (row is not None):
         return None
     if row is None or expired(row):
         # It changes: a new CV can say more.
-        row = await save_answer(db, meaning=meaning, value=value, answer_class="changes",
-                                row=row, source=INFERRED)
+        row = await save_answer(
+            db, meaning=meaning, value=value, answer_class="company" if scoped else "changes",
+            company=scoped, row=row, source=source)
     return row_fact(row)
 
 
 async def remove(db: AsyncSession, row) -> None:
     """Delete an answer. An inferred one leaves an empty mark, or it would come back."""
-    if row.source == INFERRED:
+    if row.source in GIVEN_BY_JOBPILOT:
         row.value, row.source = "", "owner"
     else:
         await db.delete(row)
@@ -310,7 +322,7 @@ async def _save_answer(
         language,
     ):
         await db.execute(delete(AnswerWording).where(AnswerWording.answer_id == row.id))
-    if row.source == INFERRED:
+    if row.source in GIVEN_BY_JOBPILOT:
         row.source = source  # Seen and saved by the owner, it is the owner's answer.
     row.meaning, row.value, row.answer_class = meaning, value, answer_class
     row.language, row.company = language, company

@@ -354,6 +354,12 @@ _EXPERIENCE = re.compile(
     r"(?:berufs)?erfahrung\s+(?:in|im|mit))\b"
 )
 _WORK_TOPIC = re.compile(r"\b(?:health\w*|medical\w*|medic\w*|sante|gesundheit\w*|privacy)\b")
+# "Par quel moyen avez-vous pris connaissance de l'offre ?" asks for a fact: a question that
+# begins so agrees to nothing by these words. Every other word of an agreement still counts.
+_ASKS_HOW = re.compile(
+    r"\W*(?:how|where|which|comment|ou|(?:par|sur|via|dans|de) quel\w*|quel\w*|wie|wo|woher|"
+    r"wodurch|welche\w*)\b")
+_TOOK_NOTICE = re.compile(r"\bpris\s+connaissance\b|\bzur\s+kenntnis\b")
 
 
 def owner_only(question: str) -> str | None:
@@ -361,11 +367,32 @@ def owner_only(question: str) -> str | None:
     question = _normal(question)
     if _EXPERIENCE.search(question):
         question = _WORK_TOPIC.sub(" ", question)
+    if _ASKS_HOW.match(question):
+        question = _TOOK_NOTICE.sub(" ", question)
     if _SENSITIVE.search(question):
         return "sensitive"
     if _CONSENT.search(question):
         return "consent"
     return None
+
+
+# "I prefer not to say": the one answer to a private question that says nothing of the person.
+_WITHHOLDS = re.compile(
+    r"\W*(?:i\s+)?(?:(?:would\s+)?(?:prefer|rather|wish|choose|want)\s+not\s+to|(?:do\s+not|don'?t)\s+"
+    r"(?:wish|want)\s+to|decline\s+to)\s+(?:self[\s-]?identify|say|answer|disclose|state|share|specify|"
+    r"respond|declare|provide\b.{0,30})(?:\s+(?:this|it|my\s+\w+|this\s+information))?\W*|"
+    r"\W*(?:prefer\s+not\s+to\s+(?:say|answer|disclose)|not\s+disclosed|undisclosed|"
+    r"(?:je\s+)?(?:prefere|souhaite|veux)\s+ne\s+pas\s+(?:me\s+)?(?:repondre|le\s+dire|dire|preciser|"
+    r"(?:le\s+|la\s+)?(?:divulguer|communiquer|indiquer|prononcer|declarer))|"
+    r"(?:je\s+)?ne\s+(?:souhaite|veux)\s+pas\s+(?:me\s+)?(?:repondre|le\s+dire|dire|preciser|divulguer|"
+    r"communiquer|indiquer|prononcer|declarer)|"
+    r"(?:ich\s+mochte\s+)?(?:das\s+|dies\s+|es\s+)?(?:lieber\s+)?(?:keine\s+angabe|nicht\s+(?:angeben|"
+    r"sagen|beantworten))(?:\s+machen)?)\W*")
+
+
+def withholds(option: str) -> bool:
+    """Whether an entry says only that the applicant does not want to answer."""
+    return bool(_WITHHOLDS.fullmatch(_normal(option)))
 
 
 def sends_by_assent(action: Control) -> bool:

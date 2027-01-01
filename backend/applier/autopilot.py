@@ -18,10 +18,17 @@ from typing import Literal, cast
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from backend import database
 from backend.applier import BLOCKS_NEW_ATTEMPT, STATUS_CANCELLED, STATUS_FAILED, STATUS_PENDING
-from backend.applier.daily_limit import DailyLimitExceeded, DailyLimitGuard, resolve_daily_limit
+from backend.applier.daily_limit import (
+    DailyLimitExceeded,
+    DailyLimitGuard,
+    quota_day_start,
+    resolve_daily_limit,
+)
+from backend.applier.harness.form_model import NO_ANSWER
 from backend.applier.harness.outcome import NOT_SENT
 from backend.applier.site_policy import site_of
 from backend.browser import choices
@@ -48,6 +55,7 @@ RETRY_AFTER = timedelta(hours=1)  # Wait after a failed form before its one retr
 #: The same after a form that ended not sent for a reason: what it met is hardly gone in an hour.
 #: A later version of the form code may do better at once.
 NOT_SENT_RETRY_AFTER = timedelta(days=1)
+RETRIES_A_DAY = 10  # Second forms of a job at most, so that they do not take a whole day.
 MODEL_TRIES = 5  # Forms of one job at most, when no form model answered for them.
 
 CONFIRMATION = {
@@ -391,7 +399,7 @@ def _may_try_again(last: PrepareRequest, now: datetime) -> bool:
     """Whether enough has changed since this failed form for its one retry."""
     if last.status != "failed" or last.finished_at is None or last.target_id is not None:
         return False
-    if (last.reason or "").startswith(NOT_SENT):
+    if (last.reason or "").startswith(NOT_SENT) and NO_ANSWER not in (last.reason or ""):
         return last.finished_at <= max(now - NOT_SENT_RETRY_AFTER, _forms_changed())
     return last.finished_at <= now - RETRY_AFTER
 
@@ -401,7 +409,6 @@ async def _retryable(db: AsyncSession) -> set[int]:
 
     A try for which no form model answered does not count, up to ``MODEL_TRIES`` in all.
     """
-    from backend.applier import prepare  # noqa: PLC0415 - import cycle
 
     requests: dict[int, list[PrepareRequest]] = {}
     for job_id, request in await db.execute(
@@ -413,7 +420,7 @@ async def _retryable(db: AsyncSession) -> set[int]:
     now, ready = naive_utc_now(), set()
     for job_id, tries in requests.items():
         last = tries[-1]
-        counted = sum(prepare.NO_ANSWER not in (request.reason or "") for request in tries)
+        counted = sum(NO_ANSWER not in (request.reason or "") for request in tries)
         if _may_try_again(last, now) and counted <= 1 and len(tries) < MODEL_TRIES:
             ready.add(job_id)
     if not ready:
@@ -479,16 +486,32 @@ async def left_to_pick(db: AsyncSession) -> tuple[int, int]:
     return len(await _untried(db, "apply")), len(await _untried(db, "maybe"))
 
 
+async def _retries_today(db: AsyncSession) -> int:
+    """How many forms of today, also queued ones, are the second of their job."""
+    earlier = aliased(PrepareRequest)
+    return await db.scalar(select(func.count(PrepareRequest.id)).where(
+        PrepareRequest.auto_picked,
+        or_(PrepareRequest.status == "queued", PrepareRequest.started_at >= quota_day_start()),
+        select(earlier.id).where(
+            earlier.job_match_id == PrepareRequest.job_match_id,
+            earlier.id < PrepareRequest.id).exists())) or 0
+
+
 async def candidates(db: AsyncSession) -> list[int]:
     """The best match of each wanted job that nobody has queued or applied to."""
     best = await _untried(db)
-    if not (paused := choices.paused_sites() | set(await chrome_reader.objections())):
-        return list(best.values())
-    # They take no room in the queue, so all of them would be queued while the owner is away.
-    links = {match_id: link for match_id, link in await db.execute(
-        select(JobMatch.id, func.coalesce(Job.apply_url, Job.url))
-        .join(Job, Job.id == JobMatch.job_id).where(JobMatch.id.in_(best.values())))}
-    return [match_id for match_id in best.values() if site_of(links[match_id]) not in paused]
+    if paused := choices.paused_sites() | set(await chrome_reader.objections()):
+        # They take no room in the queue, so all of them would be queued while the owner is away.
+        links = {match_id: link for match_id, link in await db.execute(
+            select(JobMatch.id, func.coalesce(Job.apply_url, Job.url))
+            .join(Job, Job.id == JobMatch.job_id).where(JobMatch.id.in_(best.values())))}
+        best = {job_id: match_id for job_id, match_id in best.items()
+                if site_of(links[match_id]) not in paused}
+    # A job that had its first form waits for those that had none, and takes its share of a day.
+    tried = await _retryable(db)
+    again = [match_id for job_id, match_id in best.items() if job_id in tried]
+    room = max(0, RETRIES_A_DAY - await _retries_today(db)) if again else 0
+    return [match_id for job_id, match_id in best.items() if job_id not in tried] + again[:room]
 
 
 async def withdraw(db: AsyncSession) -> None:

@@ -87,7 +87,7 @@ The registry is the `SiteCredential` table (`backend/models/user.py#SiteCredenti
 
 A new sign-up does not start once 10 records were created on the local day (`backend/applier/harness/account_flow.py#MAX_NEW_ACCOUNTS_PER_DAY`, `backend/applier/harness/accounts.py#new_accounts_today`). The count includes failed attempts that were recorded, and first-time Google sign-ins.
 
-The sign-up click itself writes a record with the status `attempted` (`backend/applier/harness/account_flow.py#AccountFlow.before_click`, `backend/applier/harness/account_flow.py#ATTEMPTED`), so a run that ends right after the click still counts. Such a record proves no account: the next run does not treat it as known and asks the site again (`backend/applier/harness/account_flow.py#AccountFlow._choose_mode`).
+The sign-up click itself writes a record with the status `attempted` (`backend/applier/harness/account_flow.py#AccountFlow.before_click`, `backend/applier/harness/account_flow.py#ATTEMPTED`), so a run that ends right after the click still counts. The next run on that site tries one sign-in and presses no second sign-up (`backend/applier/harness/account_flow.py#AccountFlow._choose_mode`). When the sign-in fails, the form ends as not sent.
 
 ### The mailed code or link
 
@@ -153,7 +153,7 @@ The owner has 600 seconds (60 unattended) in the open tab. Then the result is "S
 | Such a job still signs in to a password account on record | `backend/applier/harness/account_flow.py#AccountFlow.prepare` | `tests/test_harness_account_flow.py#test_a_picked_job_without_the_terms_permission_signs_in_to_the_account_on_record` |
 | An account on record gets no second one on a page that offers only sign-up | `backend/applier/harness/account_flow.py#AccountFlow._switch_form_handles` | `tests/test_harness_account_flow.py#test_an_account_on_record_never_gets_a_second_one_on_a_sign_up_only_page`, `tests/test_harness_account_flow.py#test_a_sign_up_button_is_never_pressed_when_no_new_account_is_allowed` |
 | A code or link from a sender that only names the company is not used | `backend/applier/harness/mailbox.py#_read_mail` | `tests/test_harness_mailbox.py#test_a_code_or_link_of_a_sender_that_only_names_the_company_is_not_used` |
-| A sign-up click is recorded at once, and proves no account | `backend/applier/harness/account_flow.py#AccountFlow.before_click` | `tests/test_harness_account_flow.py#test_a_sign_up_whose_end_nobody_saw_proves_no_account` |
+| A sign-up click is recorded at once, and proves no account | `backend/applier/harness/account_flow.py#AccountFlow.before_click` | `tests/test_harness_account_flow.py#test_a_sign_up_whose_end_nobody_saw_is_not_made_again` |
 | A mail is opened only from the site or the system this application uses | `backend/applier/harness/mailbox.py#_of_application` | `tests/test_harness_mailbox.py#test_a_mail_is_opened_only_from_the_site_or_the_system_this_application_uses`, `tests/test_harness_mailbox.py#test_mail_of_a_system_this_application_does_not_use_is_never_opened` |
 | A link on another domain of the sender's own system is used | `backend/applier/harness/mailbox.py#pick_link` | `tests/test_harness_mailbox.py#test_a_link_on_another_domain_of_the_senders_own_system_is_used` |
 | A link that leads to another application system is stopped | `backend/applier/harness/mailbox.py#_on_site` | `tests/test_harness_mailbox.py#test_a_link_that_leads_to_a_system_this_application_does_not_use_is_stopped` |

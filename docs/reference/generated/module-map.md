@@ -55,7 +55,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/applier/__init__.py` | 194 | Applier package. |
 | `backend/applier/answers.py` | 541 | Keep reusable facts separate from decisions that belong to the owner. |
-| `backend/applier/autopilot.py` | 524 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
+| `backend/applier/autopilot.py` | 547 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
 | `backend/applier/captcha_handler.py` | 48 | The automated try at a CAPTCHA, and the browser profile of a site. |
 | `backend/applier/daily_limit.py` | 216 | Daily application limit enforcement. |
 | `backend/applier/engine.py` | 322 | The application engine: one attempt from the request to its recorded outcome. |
@@ -64,7 +64,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/handover.py` | 461 | The owner acts in one waiting tab from a phone: a link, the tab's picture, the owner's input. |
 | `backend/applier/manual_apply.py` | 79 | The outcome of an attempt, and the manual way: JobPilot only opens the link. |
 | `backend/applier/persona.py` | 483 | Answer the usual form questions from the stored persona, however a form words them. |
-| `backend/applier/prepare.py` | 1246 | The prepare queue: which form may be filled next, and what becomes of each filled tab. |
+| `backend/applier/prepare.py` | 1304 | The prepare queue: which form may be filled next, and what becomes of each filled tab. |
 | `backend/applier/recorder.py` | 316 | ApplicationRecorder — extracted from engine._record_application. |
 | `backend/applier/review.py` | 99 | One live attempt: the owner's signals and the filled form he is asked about. |
 | `backend/applier/site_policy.py` | 213 | Which sites may be opened and receive the owner's application details. |
@@ -76,15 +76,15 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/applier/harness/__init__.py` | 1 | Code-owned browser observations and actions for the OpenJev harness. |
-| `backend/applier/harness/account_flow.py` | 1314 | Code-owned account preparation; no secret enters the decision model. |
+| `backend/applier/harness/account_flow.py` | 1325 | Code-owned account preparation; no secret enters the decision model. |
 | `backend/applier/harness/accounts.py` | 204 | Encrypted job-site credentials and the password-free account registry. |
-| `backend/applier/harness/agent.py` | 4151 | Observe, choose, and execute bounded application steps up to owner review. |
+| `backend/applier/harness/agent.py` | 4156 | Observe, choose, and execute bounded application steps up to owner review. |
 | `backend/applier/harness/controls.py` | 726 | What a control of a page is, judged by its words: a button, a field, a place for a file. |
 | `backend/applier/harness/entry_guard.py` | 144 | Lets nothing out of the browser between the press of an "Apply" button and the first value. |
 | `backend/applier/harness/execute.py` | 513 | Execute only observed DOM targets through async Playwright. |
 | `backend/applier/harness/form_config.py` | 138 | Load the owner's confirmed form model selection for each use. |
 | `backend/applier/harness/form_model.py` | 1182 | Keep form choices within observed controls and owner-supplied facts. |
-| `backend/applier/harness/infer.py` | 750 | Answer a question that no stored answer covers from the papers, instead of asking the owner. |
+| `backend/applier/harness/infer.py` | 868 | Answer a question that no stored answer covers from the papers, instead of asking the owner. |
 | `backend/applier/harness/mailbox.py` | 685 | Read verification mail through the existing Chrome session, without clicking mail. |
 | `backend/applier/harness/marks.py` | 113 | Add shared control numbers without hiding the controls themselves. |
 | `backend/applier/harness/outcome.py` | 378 | What a run of the form driver gives back, and how it stops. |
@@ -93,12 +93,12 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/phone.py` | 415 | A phone number beside a dialling code that the page shows. |
 | `backend/applier/harness/picks.py` | 275 | Choose an entry in a list that is opened by a search box of the page. |
 | `backend/applier/harness/ready.py` | 488 | Whether the form is complete: every field read from the page again, before a send. |
-| `backend/applier/harness/runner.py` | 1931 | Run the form driver for one application, then review or send the filled form. |
+| `backend/applier/harness/runner.py` | 1952 | Run the form driver for one application, then review or send the filled form. |
 | `backend/applier/harness/send_guard.py` | 591 | Visible step evidence and progress during an owner's advance click. |
 | `backend/applier/harness/site_entry.py` | 129 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
 | `backend/applier/harness/snapshot.py` | 369 | Frame-aware DOM snapshots and semantic freshness checks. |
 | `backend/applier/harness/trace.py` | 94 | One line for each step of a form, so that a run can be read afterwards. |
-| `backend/applier/harness/unattended.py` | 3272 | What autopilot may accept, leave out and send without the owner. |
+| `backend/applier/harness/unattended.py` | 3286 | What autopilot may accept, leave out and send without the owner. |
 | `backend/applier/harness/writing.py` | 168 | The prompt for a text that JobPilot writes into a form: a letter or an open answer. |
 
 ## backend/applier/recaptcha_inpage
@@ -186,7 +186,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/matching/__init__.py` | 17 | Scoring of jobs against the owner's CV and filters. |
-| `backend/matching/cv_parser.py` | 110 | CV LaTeX parser: the gazetteer skills a CV names, tagged with where it names them. |
+| `backend/matching/cv_parser.py` | 137 | CV LaTeX parser: the gazetteer skills a CV names, tagged with where it names them. |
 | `backend/matching/filters.py` | 19 | The search filters that a job must pass. |
 | `backend/matching/fit_engine.py` | 79 | Fit Engine: gap severity from gazetteer coverage, and the CV modification decision. |
 | `backend/matching/gazetteer.py` | 254 | Curated bilingual skill gazetteer: exact/alias lookup over accent-folded tokens. |

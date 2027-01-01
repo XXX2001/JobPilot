@@ -59,8 +59,9 @@ from backend.latex.artifacts import resolve_base_source, sha256_file
 from backend.latex.letter_file import make_letter_file
 from backend.llm import usage
 from backend.llm.chain import LETTER_TOKENS, TEXT_TOKENS, WritingChain
+from backend.matching.cv_parser import readable
 from backend.matching.prefs import load_prefs
-from backend.models.assist import PrepareRequest
+from backend.models.assist import PrepareRequest, StoredAnswer
 from backend.monitor.awake import stay_awake
 from backend.monitor.judge import given
 from backend.scraping import budget
@@ -81,7 +82,7 @@ from .agent import (
 from .controls import CLEAR_SEND, check_this_field, markers, saved_question
 from .execute import act
 from .form_config import LOCAL_ONLY_HINT, FormModelConfig, load_form_config, usable_models
-from .form_model import CONCERNS, Fact, ModelChain, _normal
+from .form_model import CONCERNS, NO_ANSWER, Fact, ModelChain, _normal
 from .infer import WITH_THEM, Papers, heard_of_it, infer
 from .outcome import (
     MAYBE_SENT,
@@ -1089,6 +1090,17 @@ def _told(said: str) -> str:
     return said.strip()
 
 
+async def forget_refuted(inferred: dict[int, str], why: str) -> None:
+    """An answer of JobPilot that the send check did not let through is kept for no form."""
+    said = _normal(why)
+    async with AsyncSessionLocal() as db:
+        for number, question in inferred.items():
+            if _normal(question) in said and (row := await db.get(StoredAnswer, number)) and (
+                    row.source in answers.GIVEN_BY_JOBPILOT):
+                await db.delete(row)
+        await db.commit()
+
+
 def why_unsent(result: HarnessResult | None, held: Sequence[str]) -> str:
     """Why a form that nobody will finish was not sent, in words that ask for nothing."""
     if result is None:
@@ -1373,6 +1385,7 @@ class Filling:
     picked: bool = False  # the night queue chose this job
     held: list[str] = field(default_factory=list[str])  # what the send check found
     stop_reason: str = ""  # what ended the form driver early
+    inferred: dict[int, str] = field(default_factory=dict[int, str])  # stored answers of JobPilot, with their question
     chain: ModelChain = field(init=False)
     result: HarnessResult | None = None
 
@@ -1426,6 +1439,10 @@ class Filling:
                 doubt = True
         why = self.flow.clean(why_unsent(result, self.held) or self.stop_reason or _told(
             ended.evidence) or "the form could not be finished")
+        if NO_ANSWER in (self.stop_reason or "") and NO_ANSWER not in why:
+            # No fault of the form: the queue waits for the model, and the job keeps its try.
+            why = f"{NO_ANSWER} {why}"
+        await forget_refuted(self.inferred, why)
         if doubt:
             return ApplicationResult(
                 status=RESULT_NEEDS_VERIFICATION, method=self.mode, next_action_url=self.apply_url,
@@ -1458,7 +1475,8 @@ class Filling:
 
     async def load(self) -> None:
         """The job, the owner's facts and his permissions, from the database."""
-        self.title, self.company, self.cv_text = await _job_context(self.match_id)
+        self.title, self.company, source = await _job_context(self.match_id)
+        self.cv_text = readable(source)
         self.auto, cv_note = autopilot.Autopilot(), ""
         if self.state.wanted is not None:
             async with AsyncSessionLocal() as db:
@@ -1640,9 +1658,12 @@ class Filling:
         theirs = WITH_THEM.search(_normal(question)) or answers.of_one_employer(
             question, options, found.value, self.company)
         async with AsyncSessionLocal() as db:
-            return await answers.keep_inferred(
+            kept = await answers.keep_inferred(
                 db, question, found.value, company=self.company if theirs else None,
                 source=answers.DEFAULT if found.basis == "willing" else answers.INFERRED)
+        if kept is not None:
+            self.inferred[int(kept.id.removeprefix("answer_"))] = question.strip().rstrip(" *:")
+        return kept
 
     async def write(self, wanted: TextWanted) -> Text:
         """A text for the form. A letter that goes along as a file may be longer."""

@@ -25,7 +25,11 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 - **Fixed:** a consent that JobPilot had accepted was open again on the last page of a form, which was then not sent.
   The last page is also read to its end at once, not with one look of the form model per screen.
 - **The sign-in box and the job search of a site are no longer taken for the form.** "Stay signed in" is not asked.
-- Picked forms that were left open before are closed, and their jobs get their second try.
+- **Picked forms that were left open before are closed.** Their jobs get a second try only where the record of the form
+  proves that no sending button was pressed and the tab shows no confirmation. A tab that you use is left alone.
+- **Second tries wait for new jobs** and are at most ten a day. A model that stops answering costs a job no try.
+- **A sign-up whose end JobPilot did not see is not made twice**, and one that also took your name or a file and led to
+  no form counts as possibly sent.
 
 ## A first visit to your own sites — 2027-01-01
 

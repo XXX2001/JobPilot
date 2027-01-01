@@ -3712,6 +3712,7 @@ class _Run:
                 self.result.typed.pop(key, None)
                 self.read_back.pop(identity, None)
             self.account_fields.clear()
+            self.chose_field = self.chose_field and flow.application_started
         for term in terms:
             append_once(self.result.chosen, term)
             append_once(self.result.account_terms, term)
@@ -4130,6 +4131,10 @@ async def run_harness(page: Page, setup: Setup) -> HarnessResult:
         result.work_seconds = max(0, time.monotonic() - run.started_at - run.off_seconds)
         run.note_site_values()
         result.no_form = run.no_form()
+        if result.no_form and setup.account_flow is not None and setup.account_flow.beside_account:
+            # The sign-up took a CV or a name, and no form came after it: the page that follows
+            # may thank for an application in words that JobPilot does not know.
+            run.suspect("press")
         if setup.trace is not None:
             # The class of an error only: its text can hold what the page or the owner wrote.
             failure = sys.exc_info()[1]

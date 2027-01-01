@@ -310,6 +310,14 @@ ACCOUNT_PAGE_JS = (
 }"""
 ).replace("__ACCOUNT_WORDS__", rf"^(?:{_SIGNIN}|{_SIGNUP})$")
 _FIELDS_JS = "() => {" + _DOM + "return fields(document).filter(visible).length; }"
+# What a sign-up page took beside the account: a file, or a name or a phone number. The site can
+# take it for an application.
+_BESIDE_ACCOUNT_JS = "() => {" + _DOM + r"""
+    if (query(document, 'input[type=file]').some(e => e.files.length)) return 'file';
+    return fields(document).some(e => visible(e) && e.value &&
+        !e.matches('input[type=password], input[type=email], input[type=checkbox], input[type=hidden]') &&
+        !/mail|courriel|user|identifiant|benutzer/i.test([label(e), e.name, e.id].join(' ')))
+        ? 'fields' : ''; }"""
 _LABEL_JS = "e => {" + _DOM + "return label(e); }"
 _CODE_JS = "e => {" + _DOM + "return code(e); }"
 _ACCOUNT_CONTROL_JS = "(e, allowCode) => {" + _DOM + "return accountContainer(e, allowCode); }"
@@ -854,6 +862,7 @@ class AccountFlow:
     attempted: bool = field(default=False, init=False)
     signup_since: datetime | None = field(default=None, init=False)
     refused: bool = field(default=False, init=False)  # the site said no to the sign-up
+    beside_account: str = field(default="", init=False)  # what the sign-up sent with it
     signed_up: bool = field(default=False, init=False)  # a sign-up was pressed in this run
     verification_read: bool = field(default=False, init=False)
     verified: bool = field(default=False, init=False)
@@ -938,8 +947,8 @@ class AccountFlow:
 
     async def _choose_mode(self) -> None:
         row = await self.registry.find_account(self.key)
-        # A sign-up whose outcome nobody saw proves no account: the site says if one exists.
-        self.known = bool(row) and getattr(row, "status", "") != ATTEMPTED
+        # Also a sign-up whose outcome nobody saw: one sign-in tells, and no second sign-up.
+        self.known = bool(row)
         self.mode = "signin" if self.known else "signup"
 
     async def _recorded_method(self, page: Page) -> str | None:
@@ -970,7 +979,6 @@ class AccountFlow:
             known = await self.registry.find_account(self.registry.site_key(page.url))
         except ValueError:
             return ""
-        known = bool(known) and getattr(known, "status", "") != ATTEMPTED
         if not (known or self.new_accounts):
             return ""
         words = (SIGNIN_WORDS, _BY_EMAIL) if known else (SIGNUP_WORDS, _BY_EMAIL, SIGNIN_WORDS)
@@ -1151,6 +1159,8 @@ class AccountFlow:
                     and not await page.evaluate(_FIELDS_JS)
                     and _NOT_OPENED.search(await _page_text(page))):
                 self.failed = True  # The record stays "attempted": it claims no account.
+                if self.beside_account != "file":
+                    self.beside_account = ""
                 raise AccountHandoff("The site did not open the account")
             if self.attempted and not self.failed:
                 await self.record(
@@ -1310,5 +1320,6 @@ class AccountFlow:
         self.pending = self.attempted = True
         if self.mode == "signup" and self.signup_since is None:
             self.signup_since, self.signed_up = datetime.now(UTC), True
+            self.beside_account = await page.evaluate(_BESIDE_ACCOUNT_JS)
             # Before the press: a run that ends here still counts in today's new accounts.
             await self.record(ATTEMPTED)

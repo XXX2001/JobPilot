@@ -52,13 +52,13 @@ model {
   jobpilot.backend.shell.api -> jobpilot.backend.discovery.plan "asks for a first visit" { metadata { evidence 'backend/api/sites.py:148 | await plan.first_visit(site_id, confirmed=confirm)' } }
   jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.firstVisit "learns a site of the owner" { metadata { evidence 'backend/scraping/plan.py:599 | await first_visit.learn(source, query, start)' } }
   jobpilot.backend.discovery.firstVisit -> jobpilot.backend.discovery.budget "takes one turn for the visit" { metadata { evidence 'backend/scraping/first_visit.py:66 | await budget.reserve(start)' } }
-  jobpilot.backend.discovery.firstVisit -> jobpilot.backend.discovery.siteMap "has the maps written" { metadata { evidence 'backend/scraping/first_visit.py:66 | await site_map.learn_first(' } }
-  jobpilot.backend.discovery.plan -[http]-> employer "reads learnt sites, signed out" { metadata { evidence ['backend/scraping/plan.py:599 | await plain_browser.fetch_page(search.url)', 'backend/scraping/plan.py:599 | await feeds.fetch(search.url)'] } }
-  jobpilot.backend.discovery.firstVisit -[http]-> employer "opens pages, signed out" { metadata { evidence 'backend/scraping/first_visit.py:66 | await plain_browser.visit(self.context, url, words)' } }
-  jobpilot.backend.discovery.batch -> jobpilot.backend.discovery.plan "first visit of a new site" { metadata { evidence 'backend/scheduler/batch_runner.py:137 | await plan.first_visit(source_id)' } }
-  jobpilot.backend.discovery.batch -> jobpilot.backend.discovery.agentScraper "searches the custom sites" { metadata { evidence 'backend/scheduler/batch_runner.py:122 | await custom_sites.search_all(' } }
-  jobpilot.backend.discovery.batch -> jobpilot.backend.discovery.store "stores new jobs" { metadata { evidence 'backend/scheduler/batch_runner.py:248 | stored = await ingest(' } }
-  jobpilot.backend.discovery.batch -> jobpilot.backend.documents.pipeline "writes CVs in advance" { metadata { evidence 'backend/scheduler/batch_runner.py:233 | self._cv_pipeline.generate_tailored_cv(' } }
+  jobpilot.backend.discovery.firstVisit -> jobpilot.backend.discovery.siteMap "has the maps written" { metadata { evidence 'backend/scraping/first_visit.py:133 | await site_map.learn_first(' } }
+  jobpilot.backend.discovery.plan -[http]-> employer "reads learnt sites, signed out" { metadata { evidence ['backend/scraping/plan.py:433 | await plain_browser.fetch_page(search.url)', 'backend/scraping/plan.py:431 | await feeds.fetch(search.url)'] } }
+  jobpilot.backend.discovery.firstVisit -[http]-> employer "opens pages, signed out" { metadata { evidence 'backend/scraping/first_visit.py:104 | await plain_browser.visit(self.context, url, words)' } }
+  jobpilot.backend.discovery.batch -> jobpilot.backend.discovery.plan "first visit of a new site" { metadata { evidence 'backend/scheduler/batch_runner.py:136 | await plan.first_visit(source_id)' } }
+  jobpilot.backend.discovery.batch -> jobpilot.backend.discovery.agentScraper "searches the custom sites" { metadata { evidence 'backend/scheduler/batch_runner.py:121 | await custom_sites.search_all(' } }
+  jobpilot.backend.discovery.batch -> jobpilot.backend.discovery.store "stores new jobs" { metadata { evidence 'backend/scheduler/batch_runner.py:251 | stored = await ingest(' } }
+  jobpilot.backend.discovery.batch -> jobpilot.backend.documents.pipeline "writes CVs in advance" { metadata { evidence 'backend/scheduler/batch_runner.py:236 | self._cv_pipeline.generate_tailored_cv(' } }
   jobpilot.backend.discovery.store -[sql]-> jobpilot.db "inserts jobs and matches" { metadata { evidence ['backend/monitor/store.py:130 | insert(Job)', 'backend/monitor/store.py:329 | match = JobMatch('] } }
   jobpilot.backend.discovery.store -> jobpilot.backend.discovery.matcher "scores each job" { metadata { evidence 'backend/monitor/store.py:323 | result = matcher.explain(' } }
   jobpilot.backend.discovery.shortlist -[http]-> ats "fetches missing descriptions" { metadata { evidence 'backend/monitor/shortlist.py:133 | await fetch_detail(' } }

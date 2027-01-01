@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -132,9 +131,13 @@ class BatchRunner:
                 JobSource.enabled, JobSource.type.in_(["lab_url", "custom"]), JobSource.url != ""))
                 if ways.visit_of(source.config) is None]
         for source_id in new:
-            with suppress(BudgetWait):
-                await self._tell("Visiting a new site for the first time…", progress=0.02)
+            await self._tell("Visiting a new site for the first time…", progress=0.02)
+            try:
                 await plan.first_visit(source_id)
+            except BudgetWait:
+                continue  # another site of the same host was visited a moment ago
+            except Exception:  # one site does not stop the run
+                logger.exception("The first visit to site %s failed", source_id)
 
     async def _preview(self) -> list[PreviewMatch]:
         async with AsyncSessionLocal() as db:

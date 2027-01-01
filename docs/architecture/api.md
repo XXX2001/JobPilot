@@ -136,7 +136,7 @@ The secret is created once by `backend/api/access.py#load_or_create_secret` and 
 Loopback rules:
 
 - The launcher starts the server on 127.0.0.1 (`scripts/launcher/main.py#serve`). In Docker it listens on all interfaces inside the container, and `docker-compose.yml` publishes the port on loopback only.
-- `GET /api/form-model` shows the model server address only to a direct loopback caller (`backend/api/form_model.py#_local_caller`); a forwarding header counts as not local.
+- `GET /api/form-model` shows the model server address only to a direct loopback caller (`backend/api/access.py#asked_on_this_computer`); a forwarding header counts as not local.
 
 ### How a long action reports progress
 

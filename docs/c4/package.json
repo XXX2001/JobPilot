@@ -1,0 +1,14 @@
+{
+  "name": "jobpilot-c4",
+  "private": true,
+  "description": "JobPilot architecture as a LikeC4 model",
+  "scripts": {
+    "start": "likec4 start",
+    "validate": "likec4 validate --max-warnings 0",
+    "evidence": "python3 tools/check_evidence.py --write EVIDENCE.md",
+    "export": "likec4 export png --theme light --outdir export/png --flat -j 2 && likec4 build --output-single-file --base ./ --output export/site && rm -f export/site/404.html"
+  },
+  "devDependencies": {
+    "likec4": "1.62.0"
+  }
+}

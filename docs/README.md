@@ -11,7 +11,7 @@
 | Use the app | [user guide](user-guide.md), [monitor set-up](getting-started-monitor.md), [applying](applying.md), [deployment](deployment.md), [Docker](docker.md) |
 | Set up one part of the app | [configuration](configuration.md), [model providers](llm-providers.md), [browser](browser.md), [custom templates](custom-templates.md), [monitor](monitor.md) |
 | Follow a day from start to end | [a day from start to end](architecture/README.md#a-day-from-start-to-end) |
-| Understand the system | [system overview](architecture/README.md) |
+| Understand the system | [system overview](architecture/README.md), [architecture model](c4/README.md) |
 | Change the code | [development](development.md), [code review](code-review.md), [documentation rules](CLAUDE.md) |
 | Look up exact details | [reference](reference/README.md) |
 | Know why it is so | decisions: [2026-11-14](decisions-2026-11-14.md), [2026-12-27](decisions-2026-12-27.md), [2026-12-28](decisions-2026-12-28.md), [2026-12-28, sites](decisions-2026-12-28-sites.md), [2026-12-29](decisions-2026-12-29.md), [2026-12-29, captcha](decisions-2026-12-29-captcha.md), [2026-12-30](decisions-2026-12-30.md), [2026-12-31](decisions-2026-12-31.md), [2026-12-31 to 2027-01-01](decisions-2027-01-01.md) |
@@ -35,6 +35,7 @@ When two sources differ, the one higher in this list wins.
 | Place | Holds |
 |---|---|
 | `docs/architecture/` | one page per module, current behaviour; start at [the overview](architecture/README.md) |
+| `docs/c4/` | [the architecture model](c4/README.md): LikeC4 diagrams with the code line behind each arrow |
 | `docs/reference/` | complete lists, produced from the code |
 | `docs/work/` | open investigations, not shipped behaviour |
 | `docs/archive/` | superseded pages |

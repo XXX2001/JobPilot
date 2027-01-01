@@ -16,7 +16,7 @@ The exact words stay with the owner. "Not recorded" means that no reason of the 
 | A stable loop: search, then send | Not recorded. The change: the daily loop stopped too easily | Built (#47) |
 | One clear automation level | Not recorded. The change: one setting says how far JobPilot goes by itself | Built (#48): Off, Find, Prepare, Send |
 | The models are Claude Sonnet and the small decision model. Muse is for coding only | The decision model does well when it gets the context it needs | A setting, not a code rule: in automatic mode a local form server is still asked before Claude when one is set ([which model](architecture/matching-and-shortlist.md#which-model)) |
-| An inferred answer is allowed after a second agent has criticized it. It is then saved | Later answers must agree with earlier ones | **Not built.** No second agent and no saving of inferred answers exists. A send still needs an answer that a stored fact or an approval proves |
+| An inferred answer is allowed after a second agent has criticized it. It is then saved | Later answers must agree with earlier ones | Built ([inferred answers](applying.md#inferred-answers)). The second look is a separate call to the same model, and code checks the proof |
 | Fewer automated tests, more live trials | Bugs are found faster | A way of working; no code |
 | Nothing that is already built is removed | Not recorded | The five screens keep every old address |
 

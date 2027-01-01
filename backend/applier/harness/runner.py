@@ -1247,11 +1247,12 @@ async def _harness_apply(
             return await answers.is_known(db, question, options, fact, option)
 
     async def infer_answer(question, options):
-        value = await infer(writing, question, options, cv_text=cv_text, facts=facts)
+        value = await infer(writing, question, options, cv_text=cv_text, facts=facts,
+                            company=company)
         if value is None:
             return None
         async with AsyncSessionLocal() as db:
-            return await answers.keep_inferred(db, question, options, value, company=company)
+            return await answers.keep_inferred(db, question, value)
 
     account_flow = AccountFlow(password=None, email=applicant.email, company="")
 

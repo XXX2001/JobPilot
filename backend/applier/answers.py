@@ -166,26 +166,34 @@ async def is_known(db, question, options, fact, option) -> bool:
     )
 
 
-async def keep_inferred(db, question, options, value, *, company) -> Fact | None:
-    """Store an answer that JobPilot inferred and a second look accepted; the owner can change it.
+async def keep_inferred(db, question, value) -> Fact | None:
+    """Store an answer about a named skill that JobPilot inferred; the owner can change it.
 
-    An answer of the owner with this meaning is never replaced: then the question is theirs.
+    The first answer stays until it expires, so that the same question gets the same answer. An
+    answer of the owner, also an emptied one ("do not answer this"), is never replaced.
     """
     meaning = question.strip().rstrip(" *:")
-    kind = _guess_class(question, options, value, company)
-    scope = company if kind == "company" else None
-    if kind == "company" and not _scope(company):
+    if any(_normal(fact.meaning) == _normal(meaning) for fact in await _profile_facts(db)):
         return None
-    row = next((r for r in await db.scalars(select(StoredAnswer).where(
-        StoredAnswer.source == INFERRED)) if _normal(r.meaning) == _normal(meaning)
-        and _scope(r.company) == _scope(scope)), None)
-    try:
-        row = await save_answer(db, meaning=meaning, value=value, answer_class=kind,
-                                company=scope, row=row, source=INFERRED)
-    except ValueError:  # A duplicate, or a question that only the owner may answer.
-        await db.rollback()
+    same = [r for r in await db.scalars(select(StoredAnswer))
+            if not is_mirror(r) and _normal(r.meaning) == _normal(meaning)]
+    row = next((r for r in same if r.source == INFERRED), None)
+    if len(same) > (row is not None):
         return None
+    if row is None or expired(row):
+        # It changes: a new CV can say more.
+        row = await save_answer(db, meaning=meaning, value=value, answer_class="changes",
+                                row=row, source=INFERRED)
     return row_fact(row)
+
+
+async def remove(db, row) -> None:
+    """Delete an answer. An inferred one leaves an empty mark, or it would come back."""
+    if row.source == INFERRED:
+        row.value, row.source = "", "owner"
+    else:
+        await db.delete(row)
+    await db.commit()
 
 
 async def _approve(db, question, options, fact, option):
@@ -282,6 +290,9 @@ async def _save_answer(
     for other in await db.scalars(select(StoredAnswer)):
         if not is_mirror(other) and (row is None or other.id != row.id):
             if (_normal(other.meaning), _scope(other.language), _scope(other.company)) == scope:
+                if not other.value:  # The mark of a deleted answer: the owner gives one again.
+                    row = row or other
+                    continue
                 raise DuplicateAnswer("An answer with this meaning and scope already exists")
     if row is None:
         row = StoredAnswer(source=source)
@@ -414,7 +425,8 @@ async def answer_open(db, question_id, value, *, remember, meaning, answer_class
             rows = [
                 r
                 for r in await db.scalars(select(StoredAnswer).order_by(StoredAnswer.id))
-                if not is_mirror(r) and not r.language and _normal(r.meaning) == _normal(meaning)
+                if not is_mirror(r) and not r.language and r.value
+                and _normal(r.meaning) == _normal(meaning)
             ]
             own = next(
                 (r for r in rows if r.company and _scope(r.company) == _scope(company)), None

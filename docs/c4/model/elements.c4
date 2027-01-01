@@ -1,0 +1,298 @@
+// Elements of JobPilot. The model describes the code and its defaults, not one installation.
+// Harness internals are in harness.c4.
+model {
+  owner = actor "Owner" {
+    description "Sets criteria and the automation level (Off, Find, Prepare, Send), starts a search, handles held forms."
+  }
+  phone = external "Owner's phone" {
+    description "Receives alerts and can open one waiting tab through a 15-minute link."
+  }
+  boards = external "Job boards" {
+    description "LinkedIn, Indeed, Google Jobs, Welcome to the Jungle, Glassdoor. Which boards are searched is a setting."
+  }
+  ats = external "Company job APIs" {
+    description "Greenhouse, Ashby, Lever, SmartRecruiters: public postings, no login."
+  }
+  employer = external "Application sites" {
+    description "The pages where a form is filled: employer sites, Workday, LinkedIn Easy Apply."
+  }
+  google = external "Gmail and Google sign-in" {
+    description "Mailbox read by API or in Chrome; Google sign-in on employer sites."
+  }
+  formModels = external "Form models" {
+    description "The larger model: form steps, form check, job verdicts, title judging, site maps, adapted CV. Claude Sonnet through the claude CLI, or a local OpenAI-compatible server (modes claude, local and automatic; off until chosen)."
+  }
+  writerModels = external "Writing models" {
+    description "Claude CLI, Codex CLI, an OpenAI-compatible API or the Anthropic API, chosen in .env."
+  }
+  decisionModel = external "Decision model server" {
+    description "Small yes/no model. With CAPTCHA_MODEL_URL: rejects clearly wrong job titles and classifies captcha tiles. With DECISION_MODEL_URL: decides form steps, only when no form model is set."
+  }
+
+  agentModel = external "Browser-agent model" {
+    description "Third model setting, BROWSER_LLM_* in .env. Used only by the older browser-use agents."
+  }
+
+  jobpilot = system "JobPilot" {
+    description "Finds jobs, scores them, adapts the CV, fills and sends application forms. One local process, one database, one dedicated Chrome."
+
+    launcher = container "Launcher" {
+      description "./jobpilot start: checks the tools, starts uvicorn, waits for health, opens the app in the JobPilot Chrome."
+      technology "Python"
+      link ../../../scripts/launcher/main.py
+    }
+    spa = webapp "Web interface" {
+      description "Five screens: Today, Jobs, Applications (Tracker, Inbox, Statistics), Documents (CV, Letters), Settings (You, Search, Automation, System). File: frontend/src/lib/utils/screens.ts."
+      technology "SvelteKit 2, Svelte 5"
+      link ../../../frontend/src/routes
+    }
+    chrome = container "JobPilot Chrome" {
+      description "A real Google Chrome with its own profile, signed in by the owner. It outlives the backend."
+      technology "Google Chrome, CDP on a random port"
+      link ../../../backend/browser/chrome.py
+    }
+    db = store "Database" {
+      description "22 tables: jobs, matches, search plan, request budgets, applications, prepare queue, answers, settings."
+      technology "SQLite, WAL"
+      link ../../../backend/models
+    }
+    files = store "Data folder" {
+      description "CV and letter PDFs, templates, attempt traces, logs, Chrome profile, saved site maps, title brief."
+      technology "Files in data/"
+    }
+    tectonic = container "Tectonic" {
+      description "Compiles LaTeX to PDF, one subprocess per document."
+      technology "LaTeX"
+      link ../../../backend/latex/compiler.py
+    }
+
+    backend = container "Backend" {
+      description "One uvicorn process. Periodic jobs inside it drive everything, not separate workers."
+      technology "Python, FastAPI, APScheduler"
+      link ../../../backend/main.py
+
+      shell = area "App shell and API" {
+        description "Startup, timers, access check, API routers, live events."
+
+        scheduler = component "Timers" {
+          description "Periodic jobs: board search, monitor (only with MONITOR_ENABLED), shortlist, prepare queue, mailbox in Chrome, Gmail API."
+          technology "main.py"
+          link ../../../backend/main.py
+        }
+        access = component "Access boundary" {
+          description "Checks Host, Origin and the session cookie on commands and the WebSocket."
+          technology "api/access.py"
+          link ../../../backend/api/access.py
+        }
+        api = component "REST routers" {
+          description "Thin routes over the services; also the WebSocket hub that pushes events to the interface."
+          technology "api/"
+          link ../../../backend/api
+        }
+      }
+
+      discovery = area "Discovery and judging" {
+        description "How a job enters the database and becomes eligible. It never starts an application: the apply side pulls. It reads the automation level, and how much work already waits, from the apply side."
+
+        plan = component "Paced search plan" {
+          #gate
+          description "A stored list of keyword x place x page. A timer drains it, one request per site and tick. With a level other than Off it starts again by itself (24 h once a level is saved). It also picks which posting to read next, and stops reading while enough work already waits."
+          technology "scraping/plan.py"
+          link ../../../backend/scraping/plan.py
+        }
+        budget = component "Site request budget" {
+          #gate
+          description "Grants or refuses each request per site: gap, daily cap, doubling block after a 429. Signed-in pages have their own budget and a 24 h stop that survives a restart."
+          technology "scraping/budget.py"
+          link ../../../backend/scraping/budget.py
+        }
+        pageReader = component "Board page reader" {
+          #model
+          description "One signed-out GET. LinkedIn has a code parser; for other boards without one the writing model reads the page."
+          technology "scraping/scrapling_fetcher.py"
+          link ../../../backend/scraping/scrapling_fetcher.py
+        }
+        chromeReader = component "Signed-in page reader" {
+          #dormant
+          description "Opens one page in the signed-in Chrome, only for a site the owner allowed (in Settings, with --sites, or first by SIGNED_IN_SITES) and while CHROME_READ_DAILY is above 0: a known posting, or, when CHROME_SEARCH_SITES=linkedin is also set, a LinkedIn results page for France or Greece. Off by default. Nothing is clicked, typed or scrolled. Reading of live results pages was tried on 2027-01-01, not as a run of the search plan."
+          technology "scraping/chrome_reader.py"
+          link ../../../backend/scraping/chrome_reader.py
+        }
+        monitor = component "Discovery monitor" {
+          #dormant
+          description "Second discovery system, with its own backoff. Off unless MONITOR_ENABLED; does nothing at level Off."
+          technology "monitor/poller.py"
+          link ../../../backend/monitor/poller.py
+        }
+        adapters = component "Source adapters" {
+          #dormant
+          description "Greenhouse, Ashby, Lever, SmartRecruiters, Indeed and the LinkedIn guest API."
+          technology "scraping/sources/"
+          link ../../../backend/scraping/sources
+        }
+        oldReader = component "Older LinkedIn reader" {
+          #legacy #dormant
+          description "Does the same as the signed-in posting reader, for monitor cards, with its own cap kept in memory."
+          technology "monitor/linkedin_detail.py"
+          link ../../../backend/monitor/linkedin_detail.py
+        }
+        batch = component "Batch runner" {
+          description "Runs when the owner presses the button: custom sites, matching, CV gap assessment, CVs in advance."
+          technology "scheduler/batch_runner.py"
+          link ../../../backend/scheduler/batch_runner.py
+        }
+        agentScraper = component "Browser-agent scraping" {
+          #legacy #dormant #model
+          description "browser-use agent for custom sites, in a separate browser. Its path for boards is unreachable."
+          technology "scraping/adaptive_scraper.py"
+          link ../../../backend/scraping/adaptive_scraper.py
+        }
+        store = component "Job store" {
+          description "Inserts jobs, removes duplicates, creates and rescores matches. A job from a board search gets a match whatever its score; the hard filters still apply."
+          technology "monitor/store.py"
+          link ../../../backend/monitor/store.py
+        }
+        matcher = component "Matcher" {
+          #gate
+          description "Score from 0 to 100 by keyword lists and rules, no model. The minimum score drops jobs of other sources, not those of a board search."
+          technology "matching/matcher.py"
+          link ../../../backend/matching/matcher.py
+        }
+        titleGate = component "Title gate" {
+          #gate #model
+          description "Judges the bare titles of board searches in batches of 80. The small decision model only rejects; the form model judges the rest in one call, and when unsure says open. Without a model nothing is lost."
+          technology "monitor/title_gate.py"
+          link ../../../backend/monitor/title_gate.py
+        }
+        siteMap = component "Site maps" {
+          #model #dormant
+          description "Used by the signed-in search only. Fixed code reads the job cards of a results page with a small saved map. A model writes the map once, and again only when it no longer reads the page."
+          technology "scraping/site_map.py"
+          link ../../../backend/scraping/site_map.py
+        }
+        shortlist = component "Shortlist" {
+          #gate #model
+          description "First runs the title gate, then asks the form model about each posting: apply, maybe or skip, against the owner criteria. A posting without description stays title_only."
+          technology "monitor/shortlist.py"
+          link ../../../backend/monitor/shortlist.py
+        }
+      }
+
+      apply = area "Applying" {
+        description "Autopilot and applying: which form starts, who sends it, what is recorded."
+
+        queue = component "Prepare queue" {
+          #gate
+          description "Every 15 s: may a form start now? Checks level, hours, pace, open tabs, daily limit, attempts of the day and sign-in, then starts one."
+          technology "applier/prepare.py"
+          link ../../../backend/applier/prepare.py
+        }
+        autopilot = component "Autopilot policy" {
+          #gate
+          description "Holds the automation level (Off, Find, Prepare, Send), six permissions and active hours. Picks jobs (only judged apply, one retry after a failure) and gives the last permission before the click."
+          technology "applier/autopilot.py"
+          link ../../../backend/applier/autopilot.py
+        }
+        engine = component "Application engine" {
+          #gate
+          description "Single entry of every attempt: one form at a time, daily slot, choice of strategy, outcome."
+          technology "applier/engine.py"
+          link ../../../backend/applier/engine.py
+        }
+        strategies = component "Apply strategies" {
+          description "Manual, Assisted, Auto. Manual copies the documents and opens the posting. Assisted and Auto use the form harness when a form model or decision endpoint is set, else the older fillers."
+          technology "applier/auto_apply.py"
+          link ../../../backend/applier/auto_apply.py
+          link ../../../backend/applier/assisted_apply.py
+          link ../../../backend/applier/manual_apply.py
+        }
+        tailor = component "CV chooser" {
+          #model
+          description "Attaches a CV adapted to the job by the form model, or the base CV with the reason."
+          technology "applier/tailor.py"
+          link ../../../backend/applier/tailor.py
+        }
+        answers = component "Answers and persona" {
+          #gate
+          description "Stored facts and the usual wordings of questions, matched by code. A question with no stored fact becomes an open question for the owner."
+          technology "applier/answers.py, persona.py"
+          link ../../../backend/applier/answers.py
+          link ../../../backend/applier/persona.py
+        }
+        recorder = component "Recorder and daily limit" {
+          #gate
+          description "Reserves a daily slot, writes the outcome and the events. The daily limit counts sent and possibly sent forms; waiting forms do not count."
+          technology "applier/recorder.py, daily_limit.py"
+          link ../../../backend/applier/recorder.py
+          link ../../../backend/applier/daily_limit.py
+        }
+        verifier = component "Submission check" {
+          description "After the click: only a confirmation text that is new on the page counts as sent."
+          technology "applier/verification.py"
+          link ../../../backend/applier/verification.py
+        }
+        chromeAdapter = component "Chrome adapter and site policy" {
+          #gate
+          description "Starts or attaches to the JobPilot Chrome, and says which sites may be automated. It does not hide that the browser is automated."
+          technology "browser/chrome.py, applier/site_policy.py"
+          link ../../../backend/browser/chrome.py
+          link ../../../backend/applier/site_policy.py
+        }
+        handover = component "Phone hand-over" {
+          description "Shows one waiting tab on the phone for 15 minutes and relays touches."
+          technology "applier/handover.py"
+          link ../../../backend/applier/handover.py
+        }
+        legacyFill = component "Older fillers (Tier 1 and 2)" {
+          #legacy #model
+          description "Tier 1: one model call maps the fields. Tier 2: a browser-use agent. What Apply runs while no form model or decision endpoint is set, without the harness's checks. Never unattended."
+          technology "applier/form_filler.py"
+          link ../../../backend/applier/form_filler.py
+        }
+        captcha = component "In-page captcha solver" {
+          description "reCAPTCHA v2 only. With a form model, one try as the last step of a form that autopilot may send. Cloudflare, hCaptcha and forms the owner sends go to the owner. Needs CAPTCHA_MODEL_URL and captcha_solver_enabled (on by default)."
+          technology "applier/recaptcha_inpage/, captcha_handler.py"
+          link ../../../backend/applier/recaptcha_inpage
+        }
+      }
+
+      harness = area "Form harness" {
+        description "Fills one form step by step. A third of the backend."
+        link ../../../backend/applier/harness
+      }
+
+      documents = area "Documents and writing" {
+        description "CV and letter adaptation, LaTeX checks, model clients."
+
+        pipeline = component "Document pipelines" {
+          #model
+          description "Reads the job, asks for a few edits, checks them, compiles. The base CV is used when a step fails."
+          technology "latex/pipeline.py"
+          link ../../../backend/latex/pipeline.py
+        }
+        writer = component "Writing clients" {
+          #model
+          description "Chooses the provider from .env. This choice is separate from the form model (database) and the browser agent (BROWSER_LLM_*)."
+          technology "llm/factory.py"
+          link ../../../backend/llm/factory.py
+        }
+      }
+
+      mail = area "Mail tracking" {
+        description "Finds employer replies and links them to applications. Classification is by rules, no model."
+        gmailSync = component "Gmail API sync" {
+          #dormant
+          description "Read-only OAuth sync. Does nothing until an account is connected."
+          technology "gmail/sync.py"
+          link ../../../backend/gmail/sync.py
+        }
+        mailbox = component "Mailbox read in Chrome" {
+          #dormant
+          description "Second path: reads the Gmail page in the JobPilot Chrome, without OAuth. Off until switched on."
+          technology "gmail/mailbox_tracking.py"
+          link ../../../backend/gmail/mailbox_tracking.py
+        }
+      }
+    }
+  }
+}

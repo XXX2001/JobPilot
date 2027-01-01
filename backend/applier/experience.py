@@ -37,21 +37,31 @@ _MORE = re.compile(
 _KIND = {"work", "professional", "relevant", "total", "overall", "of", "previous", "prior"}
 
 
+# Brackets that only explain the name before them. "Excel (VBA macros)" asks for something else.
+_EXPLAINED = re.compile(
+    r"\s*\((?:programming language|langage de programmation|langage|programmiersprache|"
+    r"spreadsheet|tableur|tabellenkalkulation|software|logiciel)\)")
+
+
 def is_list(fact: Fact) -> bool:
-    return _normal(fact.meaning) == _normal(MEANING)
+    """Also the list for one language, whose name ends with that language."""
+    return _normal(fact.meaning).startswith(_normal(MEANING))
+
+
+def plain(question: str) -> str:
+    return _EXPLAINED.sub("", _normal(question)).strip(" *:?.")
+
+
+def one_subject(text: str) -> str | None:
+    x = re.sub(r"^(?:(?:the|le|la|les|du|de la|des)\s+|l')", "", text).strip()
+    return None if not x or x in _KIND or len(x.split()) > 5 or _MORE.search(x) else x
 
 
 def subject(question: str) -> str | None:
     """What the years are asked for, or None for another question."""
-    # "C (programming language)": the brackets only explain the name.
-    text = re.sub(r"\s*\([^()]*\)", "", _normal(question)).strip(" *:?.")
-    for pattern in _ASKED:
-        if found := pattern.fullmatch(text):
-            x = re.sub(r"^(?:(?:the|le|la|les|du|de la|des)\s+|l')", "", found["x"]).strip()
-            if not x or x in _KIND or len(x.split()) > 5 or _MORE.search(x):
-                return None
-            return x
-    return None
+    text = plain(question)
+    found = next((m for pattern in _ASKED if (m := pattern.fullmatch(text))), None)
+    return one_subject(found["x"]) if found else None
 
 
 def years_by_skill(value: str) -> dict[str, str]:

@@ -328,6 +328,12 @@ async def test_a_refused_posting_stops_the_site_but_what_was_learnt_stays(employ
     assert (await budget.waits(HOME)).kind == "refused"
 
 
+async def test_a_home_page_behind_a_sign_in_says_which_address_to_give(employer, model):
+    employer.pages["www.employer.example/"] = HOME + "login"
+    visit = await new_plan().first_visit(await add())
+    assert "add the site by that address" in visit.why and len(employer.asked) == 1
+
+
 async def test_a_search_that_is_refused_is_not_learnt(employer, model):
     employer.pages["www.employer.example/search/welder"] = 429
     visit = await new_plan().first_visit(await add(HOME + "careers"))

@@ -72,7 +72,9 @@ async def learn(source: JobSource, query: Query, hosts: list[str]) -> Visited:
             await walk.one_posting(visited.jobs)
     except Objection as exc:
         await walk.refused(exc)
-        visited = Visited(NotLearnt(why=f"The site refused the visit: {exc}"))
+        hint = (". Its list of jobs may be open: add the site by that address"
+                if exc.note == blocks.SIGN_IN_PAGE else "")
+        visited = Visited(NotLearnt(why=f"The site refused the visit: {exc}{hint}"))
     except SiteBlocked as exc:
         visited = Visited(NotLearnt(why=f"The site refused the visit: {exc}"))
     except (NoAnswer, Gone) as exc:

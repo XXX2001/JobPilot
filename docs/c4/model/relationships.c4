@@ -51,10 +51,10 @@ model {
   jobpilot.backend.discovery.oldReader -[cdp]-> jobpilot.chrome "reads postings" { metadata { evidence 'backend/monitor/linkedin_detail.py:92 | await attach(p' } }
   jobpilot.backend.shell.api -> jobpilot.backend.discovery.plan "asks for a first visit" { metadata { evidence 'backend/api/sites.py:148 | await plan.first_visit(site_id, confirmed=confirm)' } }
   jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.firstVisit "learns a site of the owner" { metadata { evidence 'backend/scraping/plan.py:610 | await first_visit.learn(source, query, hosts)' } }
-  jobpilot.backend.discovery.firstVisit -> jobpilot.backend.discovery.budget "takes one turn for the visit" { metadata { evidence 'backend/scraping/first_visit.py:110 | await budget.reserve(url)' } }
-  jobpilot.backend.discovery.firstVisit -> jobpilot.backend.discovery.siteMap "has the maps written" { metadata { evidence 'backend/scraping/first_visit.py:180 | await site_map.learn_first(' } }
+  jobpilot.backend.discovery.firstVisit -> jobpilot.backend.discovery.budget "takes one turn for the visit" { metadata { evidence 'backend/scraping/first_visit.py:112 | await budget.reserve(url)' } }
+  jobpilot.backend.discovery.firstVisit -> jobpilot.backend.discovery.siteMap "has the maps written" { metadata { evidence 'backend/scraping/first_visit.py:182 | await site_map.learn_first(' } }
   jobpilot.backend.discovery.plan -[http]-> employer "reads learnt sites, signed out" { metadata { evidence ['backend/scraping/plan.py:441 | await plain_browser.fetch_page(search.url)', 'backend/scraping/plan.py:439 | await feeds.fetch(search.url)'] } }
-  jobpilot.backend.discovery.firstVisit -[http]-> employer "opens pages, signed out" { metadata { evidence 'backend/scraping/first_visit.py:130 | await plain_browser.visit(self.context, url, words, self._may_open)' } }
+  jobpilot.backend.discovery.firstVisit -[http]-> employer "opens pages, signed out" { metadata { evidence 'backend/scraping/first_visit.py:132 | await plain_browser.visit(self.context, url, words, self._may_open)' } }
   jobpilot.backend.discovery.batch -> jobpilot.backend.discovery.plan "first visit of a new site" { metadata { evidence 'backend/scheduler/batch_runner.py:136 | await plan.first_visit(source_id)' } }
   jobpilot.backend.discovery.batch -> jobpilot.backend.discovery.agentScraper "searches the custom sites" { metadata { evidence 'backend/scheduler/batch_runner.py:121 | await custom_sites.search_all(' } }
   jobpilot.backend.discovery.batch -> jobpilot.backend.discovery.store "stores new jobs" { metadata { evidence 'backend/scheduler/batch_runner.py:251 | stored = await ingest(' } }

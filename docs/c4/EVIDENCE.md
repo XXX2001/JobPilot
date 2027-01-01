@@ -41,9 +41,9 @@ Relationships: 123, of which 0 tagged `assumed`.
 | Signed-in page reader | Site request budget | asks, with a separate signed-in key |  | backend/scraping/chrome_reader.py:481 | OK |
 | Signed-in page reader | Site maps | reads a posting |  | backend/scraping/chrome_reader.py:433 | OK |
 | Signed-in page reader | JobPilot Chrome | opens a posting or a results page | cdp | backend/scraping/chrome_reader.py:250 | OK |
-| First visit | Application sites | opens pages, signed out | http | backend/scraping/first_visit.py:130 | OK |
-| First visit | Site request budget | takes one turn for the visit |  | backend/scraping/first_visit.py:110 | OK |
-| First visit | Site maps | has the maps written |  | backend/scraping/first_visit.py:180 | OK |
+| First visit | Application sites | opens pages, signed out | http | backend/scraping/first_visit.py:132 | OK |
+| First visit | Site request budget | takes one turn for the visit |  | backend/scraping/first_visit.py:112 | OK |
+| First visit | Site maps | has the maps written |  | backend/scraping/first_visit.py:182 | OK |
 | Discovery monitor | Autopilot policy | does nothing at level Off |  | backend/monitor/poller.py:306 | OK |
 | Discovery monitor | Source adapters | polls the sources that are due |  | backend/monitor/poller.py:171 | OK |
 | Discovery monitor | Older LinkedIn reader | reads LinkedIn cards |  | backend/monitor/poller.py:260 | OK |

@@ -445,6 +445,8 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 - Indeed and Welcome to the Jungle have not been searched in the signed-in Chrome yet. Their first page will ask the model for a map. Glassdoor and Google Jobs have no sign-in switch, so they stay signed out.
 - A learnt site has one results page per search: the pages after the first are not opened.
 - A learnt site whose jobs only appear after scrolling or a click shows its first jobs only.
+- A home page that leads to a sign-in page ends the first visit. The owner gives the address of the list instead, after the wait of the site.
+- The first visits were tried on two real employer sites on 2027-01-01. One home page led to a search, its feed and 14 jobs with one model call. The other led to a sign-in page; its saved list page, served from this computer, gave 20 jobs and the address of the search. Later visits were tested on the invented employer only.
 - A learnt address is not tried with a second keyword before it is saved. When it does not fit, the next search shows an error at the site.
 - A name that answers with a public address first and a private one a moment later gets past the check of addresses for one request.
 - A search is learnt from a text box that answers to Enter and changes the address. Another search form leaves the site with its whole list.

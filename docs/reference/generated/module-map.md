@@ -247,8 +247,8 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/scraping/custom_sites.py` | 149 | Search the owner's own sites: one run of the browser agent per site, one after the other. |
 | `backend/scraping/deduplicator.py` | 77 | Recognises the same job found twice and keeps the better link. |
 | `backend/scraping/empty_page.py` | 46 | Does a results page itself say that there is no result? |
-| `backend/scraping/feeds.py` | 143 | Read the RSS or Atom feed with which a site answers a search: one plain request, no page. |
-| `backend/scraping/first_visit.py` | 263 | The first visit to a site that the owner added: find its jobs, and the way back to them. |
+| `backend/scraping/feeds.py` | 145 | Read the RSS or Atom feed with which a site answers a search: one plain request, no page. |
+| `backend/scraping/first_visit.py` | 265 | The first visit to a site that the owner added: find its jobs, and the way back to them. |
 | `backend/scraping/html_text.py` | 25 | Convert visible job-description HTML to Markdown. |
 | `backend/scraping/jobs_left.py` | 84 | The jobs found earlier that JobPilot still works on. No new search starts before they are done. |
 | `backend/scraping/json_utils.py` | 138 | Jobs and dates out of the answer of a model. |
@@ -263,7 +263,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/scraping/site_map.py` | 747 | Read the pages of a job site with a saved map, and have a model write the map when it is missing. |
 | `backend/scraping/site_prompts.py` | 151 | What the app knows about each job site: addresses, countries and prompts. Data only. |
 | `backend/scraping/source_health.py` | 56 | How the last searches of each source ended. In memory only: it starts empty with the app. |
-| `backend/scraping/ways.py` | 144 | The way into a site that the owner added: what its first visit learnt, or how that ended. |
+| `backend/scraping/ways.py` | 149 | The way into a site that the owner added: what its first visit learnt, or how that ended. |
 
 ## backend/scraping/sources
 

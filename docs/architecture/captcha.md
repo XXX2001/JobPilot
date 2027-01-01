@@ -7,21 +7,35 @@ Who clears it depends on what fills the form.
 
 | What fills the form | What happens at a captcha |
 |---|---|
-| A **form model** (Automatic, Local only or Claude only), so every form of the autopilot | The owner clears it, by hand. **The solver on this page is not called** |
+| A **form model**, on a form that the autopilot may send | One automated attempt at a reCAPTCHA v2, when nothing else is missing. Else the owner |
+| A **form model**, on a form that the owner sends | The owner clears it, by hand |
 | The decision model (`DECISION_MODEL_URL`) without a form model, with the phone page off | One automated attempt at a reCAPTCHA v2, then the owner |
 | The same, with a phone link for this wait | The owner clears it |
 | The older form filler, when neither model is set | One automated attempt at a reCAPTCHA v2, then the owner |
 
-The first and third rows are one condition in
-`backend/applier/harness/agent.py#_Run.owner_handoff`: with a form model or a
-phone link, the hand-over tells the owner, reads the page every few seconds and
-goes on when the challenge is gone. It waits 600 seconds, or 60 when no owner is
-expected (`backend/applier/harness/runner.py#UNATTENDED_WAIT_S`); with a phone
-link, as long as the link works. After that the form stays open for the owner. A
-Cloudflare check goes to the owner on every path, also one that needs only a
-single click. The switch `captcha_solver_enabled` is on by default, and it has no
-effect on a form that a form model fills. Whether the solver should be reached
-there is not decided.
+With a form model the attempt is `backend/applier/harness/agent.py#_Run.solve_captcha`.
+It comes last: an open CAPTCHA is the only thing the form lacks, and every check
+before a send has passed (`may_solve` in `backend/applier/harness/runner.py#_review`).
+There are two reasons. The widget's own script may send the form as soon as it is
+answered, and the answer of a reCAPTCHA ends after about two minutes. A CAPTCHA that
+stands in front of a form goes to the owner.
+
+During the attempt the driver watches the page. A press or a submit outside the
+widget, or a request that carries the answer, counts as a send, and the form is not
+sent a second time. The click on the widget is made only when nothing lies over it
+(`backend/applier/recaptcha_inpage/humanize.py#human_click_box`). Afterwards the page
+decides whether the CAPTCHA is done, not the solver, and every check runs again. An
+answer that ends before the click changes the page, and a changed page holds the form
+for the owner.
+
+After a failed attempt, with a phone link, or on a form the owner sends, the
+hand-over (`backend/applier/harness/agent.py#_Run.owner_handoff`) tells the owner,
+reads the page every few seconds and goes on when the challenge is gone. It waits
+600 seconds, or 60 when no owner is expected
+(`backend/applier/harness/runner.py#UNATTENDED_WAIT_S`); with a phone link, as long
+as the link works. After that the form stays open for the owner. A Cloudflare check
+goes to the owner on every path, also one that needs only a single click.
+`captcha_solver_enabled` (on by default) switches every automated attempt off.
 
 The hand-over is described on [form driver](form-driver.md), the owner's part on
 [phone hand-over](phone-handover.md). The rest of this page is about the path with

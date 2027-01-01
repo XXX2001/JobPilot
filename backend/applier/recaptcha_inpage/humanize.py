@@ -58,6 +58,15 @@ async def move_mouse_human(page: Any, target_x: float, target_y: float, pace: fl
     await page.mouse.move(target_x, target_y, steps=8 + random.randint(0, 5))
 
 
+async def _over_widget(page: Any, point: dict[str, float]) -> bool:
+    """Whether a click at this point reaches the widget's own frame. A bar of the page that
+    lies over it can hold the button that sends the form."""
+    return await page.evaluate("""({x, y}) => {
+        const e = document.elementFromPoint(x, y);
+        return !!e && e.tagName === 'IFRAME' && /recaptcha/i.test(e.src + ' ' + e.title);
+    }""", point)
+
+
 async def human_click_box(
     page: Any, box: Box2D | dict[str, float], pace: float = 1.0
 ) -> dict[str, float]:
@@ -66,5 +75,7 @@ async def human_click_box(
     point = random_point_in_box(box)
     await move_mouse_human(page, point["x"], point["y"], pace)
     await random_delay(60 * pace, 180 * pace)
+    if not await _over_widget(page, point):
+        raise RuntimeError("something else lies over the widget")
     await page.mouse.click(point["x"], point["y"])
     return point

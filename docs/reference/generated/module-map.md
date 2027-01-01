@@ -54,8 +54,8 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/answers.py` | 478 | Keep reusable facts separate from decisions that belong to the owner. |
 | `backend/applier/assisted_apply.py` | 374 | Assisted apply with the form driver, or the older tiers when it is off. |
 | `backend/applier/auto_apply.py` | 730 | Auto apply with the form driver, or the older two-tier flow when it is off. |
-| `backend/applier/autopilot.py` | 493 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
-| `backend/applier/captcha_handler.py` | 353 | CAPTCHA and Cloudflare block detection + manual-pause handler. |
+| `backend/applier/autopilot.py` | 495 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
+| `backend/applier/captcha_handler.py` | 360 | CAPTCHA and Cloudflare block detection + manual-pause handler. |
 | `backend/applier/daily_limit.py` | 216 | Daily application limit enforcement. |
 | `backend/applier/engine.py` | 752 | Application engine — routes apply requests to the right strategy. |
 | `backend/applier/experience.py` | 72 | Answer "how many years with X" from one stored list of skills and years. |
@@ -78,7 +78,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/__init__.py` | 1 | Code-owned browser observations and actions for the OpenJev harness. |
 | `backend/applier/harness/account_flow.py` | 1174 | Code-owned account preparation; no secret enters the decision model. |
 | `backend/applier/harness/accounts.py` | 204 | Encrypted job-site credentials and the password-free account registry. |
-| `backend/applier/harness/agent.py` | 5223 | Observe, choose, and execute bounded application steps up to owner review. |
+| `backend/applier/harness/agent.py` | 5313 | Observe, choose, and execute bounded application steps up to owner review. |
 | `backend/applier/harness/decide.py` | 305 | System One requests and validated, code-owned browser decisions. |
 | `backend/applier/harness/execute.py` | 509 | Execute only observed DOM targets through async Playwright. |
 | `backend/applier/harness/form_config.py` | 139 | Load the owner's confirmed form model selection for each use. |
@@ -89,12 +89,12 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/phone.py` | 402 | A phone number beside a dialling code that the page shows. |
 | `backend/applier/harness/picks.py` | 259 | Choose an entry in a list that is opened by a search box of the page. |
 | `backend/applier/harness/questions.py` | 45 | Instructions for the dynamic operation/element policy and the text helper. |
-| `backend/applier/harness/runner.py` | 1715 | Run the browser harness before the existing application tiers, with owner review. |
+| `backend/applier/harness/runner.py` | 1738 | Run the browser harness before the existing application tiers, with owner review. |
 | `backend/applier/harness/send_guard.py` | 567 | Visible step evidence and progress during an owner's advance click. |
 | `backend/applier/harness/site_entry.py` | 123 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
 | `backend/applier/harness/snapshot.py` | 351 | Frame-aware DOM snapshots and semantic freshness checks. |
 | `backend/applier/harness/trace.py` | 92 | One line for each step of a form, so that a run can be read afterwards. |
-| `backend/applier/harness/unattended.py` | 3202 | What autopilot may accept, leave out and send without the owner. |
+| `backend/applier/harness/unattended.py` | 3205 | What autopilot may accept, leave out and send without the owner. |
 | `backend/applier/harness/writing.py` | 152 | The prompt for a text that JobPilot writes into a form: a letter or an open answer. |
 
 ## backend/applier/recaptcha_inpage
@@ -104,8 +104,8 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/recaptcha_inpage/__init__.py` | 55 | In-page reCAPTCHA v2 solver. |
 | `backend/applier/recaptcha_inpage/crops.py` | 43 | Split a grid screenshot into per-tile crops (Python port of Captain's |
 | `backend/applier/recaptcha_inpage/decisions.py` | 409 | Decision-model client (Python port of Captain's ``core/model/decisions.ts``). |
-| `backend/applier/recaptcha_inpage/dom.py` | 488 | reCAPTCHA v2 widget DOM access (Python port of Captain's ``dom.ts`` plus the |
-| `backend/applier/recaptcha_inpage/humanize.py` | 70 | Humanised mouse input (Python port of the pointer parts of Captain's |
+| `backend/applier/recaptcha_inpage/dom.py` | 490 | reCAPTCHA v2 widget DOM access (Python port of Captain's ``dom.ts`` plus the |
+| `backend/applier/recaptcha_inpage/humanize.py` | 81 | Humanised mouse input (Python port of the pointer parts of Captain's |
 | `backend/applier/recaptcha_inpage/solve_tiles.py` | 287 | Turn one challenge grid image into a per-tile click list (Python port of |
 | `backend/applier/recaptcha_inpage/solver.py` | 545 | In-page reCAPTCHA v2 solve loop (Python port of Captain's ``solve.ts`` + |
 | `backend/applier/recaptcha_inpage/tiles.py` | 254 | Pure tile helpers (Python port of the pure parts of Captain's ``tiles.ts``). |

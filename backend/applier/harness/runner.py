@@ -1460,6 +1460,28 @@ async def _harness_apply(
             if path is not None and path.is_file()
         }
         client = None if chain else _DecisionClient()
+
+        async def may_solve(draft, label) -> bool:
+            """Whether every check before a send passes but the open CAPTCHA. On a copy: the
+            same checks run once more after it."""
+            probe = copy.copy(draft)
+            for name, value in vars(draft).items():
+                if isinstance(value, (list, dict, set)):
+                    setattr(probe, name, copy.copy(value))
+            if probe.submit_action is None and label:
+                probe.submit_action = {"label": label, "full_label": label}
+            if probe.submit_action is None or probe.interrupted or probe.no_progress or (
+                    cancel_event is not None and cancel_event.is_set()):
+                return False
+            site = next((s for s in (site_of(page.url), site_of(apply_url)) if s in SITES), "")
+            if await _left_to_owner(page, probe, facts, auto, company, title, site,
+                                    [path.name for path in documents.values()]):
+                return False
+            return not await autopilot.before_click(
+                request_id, written=bool(written(probe)), site_profile=bool(site),
+                accepted=[*probe.accepted_terms, *probe.accepted_by_sending, *probe.kept_by_site],
+                verified=auto.verify_forms, record=False)
+
         started = True
         result = await run_harness(
             page,
@@ -1488,6 +1510,7 @@ async def _harness_apply(
             company=company,
             job_countries=countries,
             handoff_s=UNATTENDED_WAIT_S if unattended else None,
+            may_solve=may_solve if unattended else None,
             open_phone=lambda tab, kind: handover.start(
                 tab, kind, request_id=(state or {}).get("wanted")),
             trace=trace,

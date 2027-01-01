@@ -1920,6 +1920,9 @@ READ_PAGE = r"""({whole, behind: allBehind, notice, found}) => {
         if (e.matches(':disabled') || ['submit', 'button', 'reset', 'image', 'file', 'password']
             .includes(e.type)) return;
         if (e.type === 'hidden') { hidden.push([e.name || e.id, e.value.slice(0, 200)]); return; }
+        // Where Google's widget keeps its answer: no answer of the applicant.
+        if (e.tagName === 'TEXTAREA' && e.name === 'g-recaptcha-response' && !e.checkVisibility())
+            return;
         if (choice) {
             if (e.checked && !listed(e)) {
                 values.push(named(e));

@@ -87,7 +87,7 @@ A local form model writes texts and CV edits with a token limit and low reasonin
 
 | Env var | Default | Effect |
 |---|---|---|
-| `CAPTCHA_MODEL_URL` | empty | A System One endpoint. The CAPTCHA solver of the older paths uses it, and the [title gate](architecture/matching-and-shortlist.md#the-title-gate) rejects clear misfits with it. Empty: neither uses it |
+| `CAPTCHA_MODEL_URL` | empty | A System One endpoint. The [CAPTCHA solver](architecture/captcha.md) uses it, on a form that autopilot may send and on the older paths, and the [title gate](architecture/matching-and-shortlist.md#the-title-gate) rejects clear misfits with it. Empty: neither uses it |
 | `CAPTCHA_MODEL_NAME` | `d1-2B` | Model name sent with each request |
 | `CAPTCHA_MODEL_API_KEY` | empty | Optional bearer key |
 

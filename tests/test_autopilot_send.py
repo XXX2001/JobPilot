@@ -1251,6 +1251,93 @@ async def test_a_captcha_goes_to_the_owner_and_blocks_the_site(auto):
     assert "CAPTCHA" in request.reason
 
 
+ROBOT = ("<div class='g-recaptcha' style='width:300px;height:70px'>robot</div>"
+         "<textarea name='g-recaptcha-response' hidden></textarea>")
+
+
+ANSWER = "document.querySelector('[name=g-recaptcha-response]').value = 'answer';"
+
+
+def solver(monkeypatch, script="", *, answers=True):
+    """The automated try, replaced: it writes the answer as the widget does, then *script*."""
+    async def answer(page, _job_id=None):
+        if answers:
+            await page.evaluate("() => {" + ANSWER + script + "}")
+        return answers
+
+    tried = AsyncMock(side_effect=answer)
+    monkeypatch.setattr(agent, "try_solver", tried)
+    return tried
+
+
+async def test_a_captcha_that_the_solver_answers_does_not_hold_the_form(auto, monkeypatch):
+    tried = solver(monkeypatch)
+    await auto.run(form(NAME, more=ROBOT))
+    assert auto.clicks == 1 and tried.await_count == 1
+
+
+async def test_the_statistics_of_a_page_during_the_try_are_not_a_send(auto, monkeypatch):
+    solver(monkeypatch, "fetch('/stats', {method: 'POST', body: 'mouse moved'}).catch(() => 0);")
+    await auto.run(form(NAME, more=ROBOT))
+    assert auto.clicks == 1
+
+
+async def test_a_send_button_that_waits_for_the_captcha_is_pressed_after_it(auto, monkeypatch):
+    solver(monkeypatch, "document.querySelector('#submit').disabled = false;")
+    await auto.run(form(NAME, more=ROBOT).replace('id="submit"', 'id="submit" disabled'))
+    assert auto.clicks == 1
+
+
+async def test_a_captcha_answer_that_ended_before_the_send_holds_the_form(auto, monkeypatch):
+    solver(monkeypatch)
+    read = runner._left_to_owner
+
+    async def late(page, *args, **kwargs):
+        reasons = await read(page, *args, **kwargs)
+        await page.evaluate("document.querySelector('[name=g-recaptcha-response]').value = ''")
+        return reasons
+
+    monkeypatch.setattr(runner, "_left_to_owner", late)
+    _application, request = await auto.run(form(NAME, more=ROBOT))
+    assert auto.clicks == 0 and "The page changed after the last check" in request.reason
+
+
+async def test_the_solver_tries_once_and_then_the_captcha_is_the_owners(auto, monkeypatch):
+    tried = solver(monkeypatch, answers=False)
+    _application, request = await auto.run(form(NAME, more=ROBOT))
+    assert auto.clicks == 0 and tried.await_count == 1 and "CAPTCHA" in request.reason
+
+
+@pytest.mark.parametrize("html, options", [
+    (form(NAME, more=ROBOT), {"enabled": False}),
+    # Held for its words: the widget's script could send it.
+    (form(NAME, "<p>By submitting this form you will receive our newsletter.</p>", more=ROBOT), {}),
+    (form(NAME, "<label>Salary <input required></label>", more=ROBOT), {}),
+])
+async def test_the_solver_never_touches_a_form_that_jobpilot_may_not_send(
+    auto, monkeypatch, html, options
+):
+    tried = solver(monkeypatch)
+    await auto.run(html, **options)
+    assert auto.clicks == 0 and tried.await_count == 0
+
+
+@pytest.mark.parametrize("script", [
+    "document.querySelector('form').requestSubmit();",  # the widget's own callback sends
+    "fetch('/apply', {method: 'POST', body: '{\"token\": \"answer\"}'}).catch(() => 0);",
+])
+async def test_a_form_that_is_sent_during_the_try_is_not_sent_again(auto, monkeypatch, script):
+    solver(monkeypatch, script)
+    page = ("<form onsubmit='event.preventDefault(); window.sends=(window.sends||0)+1'>"
+            "<p id=bar>Step 1 of 3</p><div id=one><label>First name <input required></label>"
+            "<button type=button onclick=\"bar.textContent='Step 3 of 3'; one.remove(); "
+            "two.hidden=false\">Next</button></div><div id=two hidden>"
+            "<p>Please review your application.</p>" + ROBOT + SEND + "</div></form>")
+    _application, request = await auto.run(page, [*FILL, ("CLICK", "Next", "none")])
+    assert (await auto.tab.page.evaluate("window.sends || 0")) <= 1 and auto.clicks == 0
+    assert "may have sent" in request.reason
+
+
 @pytest.mark.parametrize("html, option", [
     # Joining something by sending, or by the button.
     (form(NAME, "<p>By submitting this form you will receive our newsletter.</p>"), {}),

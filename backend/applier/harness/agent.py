@@ -12,7 +12,7 @@ import re
 import sys
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -21,7 +21,7 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 
 from backend.applier import experience, persona, site_policy, verification
-from backend.applier.captcha_handler import check_and_handle_captcha
+from backend.applier.captcha_handler import check_and_handle_captcha, try_solver
 from backend.applier.handover import Handover
 from backend.browser.chrome import owner_answers
 from backend.latex.letter_file import LetterError
@@ -926,6 +926,17 @@ def human_pause(changed):
     return min(3 * median, max(0.4 * median, random.lognormvariate(0, 0.45) * median))
 
 
+_CAPTCHA_TRY_S = 150  # the one automated try, all its rounds together
+_CAPTCHA_SETTLE_S = 1.0
+_WIDGET_HOSTS = frozenset({"www.google.com", "google.com", "www.recaptcha.net", "recaptcha.net"})
+
+
+def _widget_url(url: str) -> bool:
+    """Whether this is an address of Google's own reCAPTCHA widget."""
+    parts = urlsplit(url)
+    return parts.hostname in _WIDGET_HOSTS and parts.path.startswith("/recaptcha/")
+
+
 async def captcha_open(page):
     for frame in page.frames:
         if frame.parent_frame is not None:
@@ -1548,6 +1559,9 @@ class _Run:
     writer_failed_seconds: Callable[[], float] = lambda: 0
     off_depth: int = 0
     unattended: bool = False  # nobody reviews this form
+    captcha_tried: bool = False
+    # Whether nothing but the CAPTCHA keeps the form from being sent; *label*: a button that waits.
+    may_solve: Callable[[HarnessResult, str], Awaitable[bool]] | None = None
     accept_terms: bool = False
     #: The Full level ticks a box that only declares having read a notice or the terms.
     declare_notices: bool = False
@@ -3217,6 +3231,77 @@ class _Run:
             raise HarnessBlocked("Application tab closed during owner hand-off")
         return False
 
+    async def uses(self):
+        """What was pressed or submitted so far in every frame but the widget's own."""
+        return [await frame.evaluate("""() => {
+            const c=window.__jobpilotHarness;
+            return [performance.timeOrigin, c ? c.presses+c.submitted : 0];
+        }""") for frame in self.page.frames if not _widget_url(frame.url)]
+
+    def only_captcha(self, report) -> bool:
+        """Whether an open CAPTCHA is all that this form lacks. A send button may wait for it."""
+        rest = [m for m in report.missing if m != "CAPTCHA" and m != self.waiting_button(report)]
+        return ("CAPTCHA" in report.missing and not rest and not report.invalid
+                and not report.not_read_back and not report.next_step
+                and report.cv is not False and not self.in_doubt())
+
+    @staticmethod
+    def waiting_button(report) -> str:
+        return next((m for m in report.missing if m.endswith('" is still disabled')), "")
+
+    async def solve_captcha(self, report) -> bool:
+        """One automated try, as the last thing before JobPilot sends the form by itself.
+
+        Only when ``may_solve`` says that nothing else holds the form: the widget's own script
+        may send it. So whatever is pressed, submitted or posted meanwhile, by that script or by
+        the owner, counts as a send. After a failed try the CAPTCHA is the owner's.
+        """
+        if (not self.chain or self.may_solve is None or self.captcha_tried
+                or not self.only_captcha(report)):
+            return False
+        label = self.waiting_button(report).split('"')[1:2]
+        if not await self.may_solve(self.result, label[0] if label else ""):
+            return False
+        self.captcha_tried = True
+        posted = []
+
+        def watch(request):
+            if request.method in ("GET", "HEAD", "OPTIONS") or _widget_url(request.url):
+                return
+            body = request.post_data_buffer
+            # A form with a file cannot always be read here.
+            if body or "multipart" in request.headers.get("content-type", ""):
+                posted.append(body)
+
+        solved, before = False, await self.uses()
+        self.page.on("request", watch)
+        try:
+            with self.off_clock(), suppress(TimeoutError):
+                async with asyncio.timeout(_CAPTCHA_TRY_S):
+                    solved = await try_solver(self.page, self.job_id)
+            await asyncio.sleep(_CAPTCHA_SETTLE_S)  # A script of the widget runs just after it.
+            try:
+                used = await self.uses() != before
+                # A send carries the answer of the widget; the statistics of a page do not.
+                answers = [value.encode() for frame in self.page.frames
+                           if not _widget_url(frame.url) for value in await frame.evaluate(
+                               "() => [...document.querySelectorAll("
+                               "'[name=g-recaptcha-response]')].map(e => e.value)") if value]
+                used = used or any(
+                    body is None or b"recaptcha" in body.lower()
+                    or any(answer in body for answer in answers) for body in posted)
+            except PlaywrightError:
+                used = True  # The page moved on.
+        finally:
+            self.page.remove_listener("request", watch)
+        if used:
+            self.result.maybe_sent = True
+            raise HarnessBlocked(_MAY_HAVE_SENT)
+        # The page says whether it is done, not the solver.
+        solved = solved and not await captcha_open(self.page)
+        await self.note("check", "captcha", "solved" if solved else "left to the owner")
+        return solved
+
     async def handoff(self, kind, note=""):
         async with self.phone_link("signin" if kind == "login_wall" else "captcha") as phone:
             await self.owner_handoff(kind, note, phone)
@@ -4052,6 +4137,9 @@ class _Run:
             self.chain and self.in_doubt() and not self.own_fields())
         self.result.submit_action = next((a for a in current['actions'] if a['kind'] == 'click'
                                          and _identity(current, a) == identity), None)
+        if stop == "ready" and not self.result.form_gone and await self.solve_captcha(report):
+            # Read again: the button that sends may have waited for the answer.
+            return await self.finish(await self.observation(), decision, stop, action, last)
         if not last and await self.show_ticked_offer():
             return None
         problems = frozenset(self.problems)
@@ -5104,6 +5192,7 @@ async def run_harness(
     job_countries: frozenset[str] = frozenset(),
     handoff_s: float | None = None,
     open_phone: Callable[[Page, str], Awaitable[Handover | None]] | None = None,
+    may_solve: Callable[[HarnessResult, str], Awaitable[bool]] | None = None,
     trace: StepTrace | None = None,
     letter_file: Callable[[str], Awaitable] | None = None,
 ) -> HarnessResult:
@@ -5143,6 +5232,7 @@ async def run_harness(
         job_countries=job_countries,
         handoff_s=handoff_s,
         open_phone=open_phone,
+        may_solve=may_solve,
         trace=trace,
         letter_file=letter_file,
     )

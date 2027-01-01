@@ -324,6 +324,14 @@ async def _try_inpage_solve(page, job_id: int | None = None) -> bool:
     return True
 
 
+async def try_solver(page, job_id: int | None = None) -> bool:
+    """One automated try, when the owner left it on and a model is set. Never raises."""
+    return bool(
+        _settings.captcha_solver_enabled and _settings.captcha_model_url
+        and await _try_inpage_solve(page, job_id=job_id)
+    )
+
+
 async def check_and_handle_captcha(
     page,
     job_id: int | None = None,
@@ -343,10 +351,9 @@ async def check_and_handle_captcha(
         # In-page-first: try to solve a reCAPTCHA automatically inside JobPilot's
         # own page before pausing for the human. Gated on the flag so that, when
         # off (or with no model configured), the path below is exactly today's.
-        if _settings.captcha_solver_enabled and _settings.captcha_model_url:
-            if await _try_inpage_solve(page, job_id=job_id):
-                return True
-            # Could not solve automatically: fall through to the human wait below.
+        if await try_solver(page, job_id):
+            return True
+        # Could not solve automatically: fall through to the human wait below.
 
         with owner_answers(page):
             return await wait_for_captcha_resolution(page, job_id=job_id, cancel_event=cancel_event)

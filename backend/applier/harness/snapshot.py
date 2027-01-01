@@ -38,9 +38,15 @@ MAX_ACTIONS = 250
 # Page text kept per frame; longer text is cut and flagged as text_cut.
 PAGE_TEXT_LIMIT = 40_000
 
+# What marks a text box that is there to catch robots (no person sees or fills it).
+TRAP_WORDS = (r"\b(?:for robots|robots? only|if you(?:'re| are) (?:a )?human|honey ?pot|beecatcher|"
+              r"leave (?:this (?:field |box )?|it )?(?:blank|empty)(?! if)|"
+              r"(?:laisser?|laissez) (?:ce champ |cette case )?vide(?! si)|"
+              r"(?:dieses )?feld (?:bitte )?(?:frei|leer) ?lassen)\b")
 _READ_STATE = Path(__file__).with_name("snapshot.js").read_text()
 _LIMITS = {
     "submit_pattern": SUBMIT_PATTERN.pattern,
+    "trap": TRAP_WORDS,
     "label_chars": LABEL_CHARS,
     "nearby_chars": 200,
     "max_select_options": MAX_SELECT_OPTIONS,

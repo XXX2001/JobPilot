@@ -416,7 +416,12 @@
     while (hit && !(scroller(hit) && hit.scrollHeight>hit.clientHeight+2)) hit=parent(hit);
     return (hit||null)===(e||null);
   });
-  const allControls=query(document,selector);
+  const plain=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  // A text box that only a robot fills in. A person leaves it empty, and so does JobPilot.
+  const isTrap=e=>e.tagName==='INPUT' && ['text','email','tel','url'].includes(e.type) && !e.required &&
+    new RegExp(limits.trap,'i').test(plain([name(e),e.name,e.id,e.placeholder,
+      e.getAttribute('data-automation-id')].join(' ')));
+  const allControls=query(document,selector).filter(e=>!isTrap(e));
   // A password shown as text, or a code, stays private; a field that was one is remembered.
   cache.secret ||= new WeakSet();
   const secretName=/passw|pwd|passcode|kennwort|mot[\s_-]*de[\s_-]*passe|\bmdp\b|\botp\b|one[\s_-]?time|(?:verification|security|confirmation|sms|2fa)[\s_-]?code|code[\s_-]de[\s_-](?:v[ée]rification|s[ée]curit[ée]|confirmation)|(?:best[äa]tigungs|sicherheits)code/i;
@@ -752,6 +757,37 @@
     }
     return false;
   };
+  // The site's own header, menu, search and footer. What stands there is no sign of a form.
+  cache.ofSite=e=>{
+    const area=closest(e,'nav,footer,search,[role="banner"],[role="navigation"],[role="contentinfo"],[role="search"]') ||
+      closest(e,'header:not(:is(main,article,section,form,dialog,[role="dialog"]) header)');
+    return !!area && !closest(area,'form,dialog,[role="dialog"]');
+  };
+  const typed=c=>['textbox','searchbox','spinbutton','combobox','listbox'].includes(role(c));
+  // A form with one password, at most one name beside it and nothing else to fill in.
+  const signInBox=e=>{
+    const form=closest(e,'form'), inside=form ? fields.filter(c=>form.contains(c)) : [];
+    const secrets=inside.filter(c=>c.type==='password');
+    return secrets.length===1 && !/new-password/.test(secrets[0].autocomplete||'') &&
+      inside.filter(c=>c!==secrets[0] && typed(c)).length<=1 && inside.every(c=>c===secrets[0] ||
+        c.tagName==='INPUT' && ['text','email','tel','checkbox','hidden'].includes(c.type));
+  };
+  // The part of the page that searches the jobs of the site: key words and a search button,
+  // without a file, a person's address or a button that does anything else.
+  const searchWord=/\b(?:search|rechercher?|suchen?|suchbegriff\w*|keywords?|mots?[\s-]cles?|stichwort\w*)\b/;
+  const searchButton=/^\W*(?:search|find|go|(?:lancer la )?recherche[r]?|trouver|suchen?|finden|voir les offres|ok)\b.{0,25}$/;
+  const siteSearch=e=>{
+    for (let p=parent(e), up=0; p && up<12 && !p.matches('body,html'); p=parent(p), up++) {
+      const inside=allControls.filter(c=>p.contains(c));
+      if (inside.some(c=>['file','password','email','tel'].includes(c.type) || c.tagName==='TEXTAREA')) return false;
+      const buttons=inside.filter(c=>submitType(c));
+      if (buttons.some(c=>!searchButton.test(plain(name(c))))) return false;
+      if (buttons.length && inside.some(c=>typed(c) && searchWord.test(plain(name(c))))) return true;
+    }
+    return false;
+  };
+  cache.around=e=>!cache.touched.has(e) && e.type!=='file' && field(e) &&
+    (cache.ofSite(e) && !cache.required(e) || signInBox(e) || siteSearch(e));
   const required = (e,ctx,label) => !cache.apart(e) && isRequired(e,ctx,label);
   const isRequired = (e,ctx,label) => !!e.required || e.getAttribute('aria-required')==='true' ||
     closest(e,'[role="radiogroup"]')?.getAttribute('aria-required')==='true' ||
@@ -908,6 +944,7 @@
       submits:cache.entries.has(e) ? cache.entrySubmits(e) : submits(e),
       submit_type:submitType(e),
       ...(rname==='button' && formBox(e) ? {form_box:true} : {}),
+      ...(cache.around(e) ? {around:true} : {}),
       ...(pick ? {picker:true,typed:String(e.value)} : {}),
       ...(cache.entries.get(e)?.isConnected ? {owner:identity(cache.entries.get(e))} : {}),
       rect:rectOf(target),point,clip:c,required:needed,invalid:invalid(e),prefilled:prefilled(e),

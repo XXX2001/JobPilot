@@ -103,12 +103,14 @@ _PAGE_STATE = r"""() => {
                     around.contains(c.closest(e,'form')) &&
                     query(document,field).some(f=>c.visible(f) && !around.contains(f)))};
         });
+    // A menu of the site that holds nothing but a search or a language is no part of a form.
+    const ofForm=e=>!c.ofSite(e) || query(target(e) || e,field).some(f=>!c.around(f));
     const unopened=[
-        ...seen('details:not([open])').filter(holds)
+        ...seen('details:not([open])').filter(holds).filter(ofForm)
             .map(e=>name(e.querySelector('summary')||e)),
         ...seen('button[aria-expanded=false],[role=button][aria-expanded=false]')
             .filter(e=>!e.hasAttribute('aria-haspopup') && (target(e) ? holds(target(e)) :
-                inForm(e) && asks.test(name(e)))).map(name),
+                inForm(e) && asks.test(name(e)))).filter(ofForm).map(name),
         ...seen('[role=tab][aria-selected=false]').filter(e=>target(e) ? holds(target(e)) :
             inForm(e) && asks.test(name(e))).map(name)];
     return {buttons, unlisted:c.unlisted(), unopened:[...new Set(unopened)],

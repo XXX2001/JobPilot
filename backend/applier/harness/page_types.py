@@ -89,6 +89,7 @@ class _Element(Target):
     clip: NotRequired[Clip]
     box: NotRequired[Box | None]
     form_box: NotRequired[bool]
+    around: NotRequired[bool]  # of the site: its header, sign-in box, job search or footer
     picker: NotRequired[bool]  # a search box of a list
     typed: NotRequired[str]
     owner: NotRequired[int]

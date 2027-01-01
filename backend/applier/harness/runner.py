@@ -1038,7 +1038,7 @@ def _owner_message(result: HarnessResult) -> str:
     checks = [check_this_field(name) for name in result.interrupted]
     if report is not None:
         if not report.filled:
-            reasons.append('nothing was filled')
+            reasons.append(result.no_form or 'nothing was filled')
         missing = [name for name in report.missing if name not in questions + checks]
         for label, values in [('still open', missing), ('not valid', report.invalid),
                               ('changed after filling', report.not_read_back)]:
@@ -1049,7 +1049,7 @@ def _owner_message(result: HarnessResult) -> str:
         if report.next_step:
             reasons.append(f'more steps follow: "{report.next_step}"')
     elif not (result.typed or result.answers_used or result.uploads or result.site_filled):
-        reasons.append('nothing was filled')
+        reasons.append(result.no_form or 'nothing was filled')
     reasons.extend(checks)
     if questions:
         reasons.append('questions for you: ' + ', '.join(questions))
@@ -1094,6 +1094,10 @@ def why_unsent(result: HarnessResult | None, held: Sequence[str]) -> str:
         return "the site asks for a CAPTCHA that JobPilot does not solve"
     if result.waiting_for == "permission":
         return "the form stands on a site that JobPilot does not know, so no data was entered"
+    if result.no_form and not held and not _finding(result):
+        button = result.submit_action and f'"{result.submit_action["label"]}"'
+        return result.no_form + (
+            f"; {button} was not pressed: {result.press_why}" if button and result.press_why else "")
     reasons: list[str] = []
     reasons += map(_told, held)
     if found := _finding(result):

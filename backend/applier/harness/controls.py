@@ -268,7 +268,7 @@ NON_SUBMIT_ROLES = {
 }
 CHOICE_ROLES = {"radio", "checkbox", "switch"}
 SEARCH_FIELD = re.compile(
-    r"\b(?:search|rechercher?|recherche par|suche|suchen|keywords?|mot-clé|mots-clés)\b", re.I
+    r"\b(?:search|rechercher?|recherche par|suche|suchen|keywords?|mots?[\s-]clés?)\b", re.I
 )
 UPLOAD_TARGET = """e => ({
     label: window.__jobpilotHarness?.guard(e, true)?.[2] || '',

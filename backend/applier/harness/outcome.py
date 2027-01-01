@@ -279,6 +279,7 @@ class HarnessResult:
     chosen: list[str] = field(default_factory=list[str])
     login_host: str = ""
     login_note: str = ""
+    no_form: str = ""  # that the run ended before a form, and where it stood
     open_questions: list[OpenQuestion] = field(default_factory=list[OpenQuestion])
     answers_used: list[Answer] = field(default_factory=list[Answer])
     model: str = ""

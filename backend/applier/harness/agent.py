@@ -49,6 +49,7 @@ from .account_flow import (
     google_host,
     opt_in_click,
     site_host,
+    why_no_account,
 )
 from .controls import (
     ADVANCE_WORD,
@@ -438,6 +439,7 @@ class _Run:
     problems: list[Identity] = field(default_factory=list[Identity])
     asked_empty: set[Key] = field(default_factory=set[Key])  # questions whose field was empty when asked
     passed: set[Identity] = field(default_factory=set[Identity])  # values given on a step that is behind us
+    account_fields: dict[Identity, str] = field(default_factory=dict[Identity, str])  # typed on an account page
     last_problems: frozenset[Identity] | None = None
     upload_lines: dict[Identity, list[str]] = field(default_factory=dict[Identity, list[str]])  # what the page said before the upload
     tried_buttons: set[Identity] = field(default_factory=set[Identity])
@@ -600,6 +602,9 @@ class _Run:
                 await self.site_value(
                     identity, f'{name_of(action)}: {value}', identity in texts)
         if self.account is None:
+            # A site's job search box is never part of the application (live: FANUC's
+            # "Rechercher par lieu" got the owner's city), nor its sign-in box.
+            self.excluded.update(identity_of(snap, a) for a in controls(snap) if a.get("around"))
             for action in controls(snap):
                 if (
                     ("nearby" in action or "group" in action)
@@ -2697,8 +2702,12 @@ class _Run:
         except PlaywrightError:
             return True
 
-    def form_context(self, snap: Snapshot, page_kind: str = ""):
-        """Whether this is an application form; without the model's word, by its fields alone."""
+    def form_context(self, snap: Snapshot, page_kind: str = "", *, around: bool = False):
+        """Whether this is an application form; without the model's word, by its fields alone.
+
+        The sign-in box, the job search and the language list of the site are none of them,
+        unless *around*.
+        """
         return bool(
             page_kind == "application_form"
             or self.result.typed
@@ -2706,8 +2715,9 @@ class _Run:
             or self.chose_field
             or snap["uploads"]
             or any(
-                a["kind"] in {"fill", "select"}
-                or (a["kind"] == "click" and a.get("role") in CHOICE_ROLES)
+                (around or not a.get("around")) and (
+                    a["kind"] in {"fill", "select"}
+                    or a["kind"] == "click" and a.get("role") in CHOICE_ROLES)
                 for a in controls(snap)
             )
         )
@@ -2803,7 +2813,7 @@ class _Run:
         address = action.get("link_to")
         if not (
             self.account is None and address and address not in self.followed
-            and not action.get("submit_type") and not self.form_context(snap)
+            and not action.get("submit_type") and not self.form_context(snap, around=True)
             and matches_words(action, APPLY) and not matches_words(action, STORED_PROFILE)
             and not about_cookies(action)
         ):
@@ -2899,7 +2909,8 @@ class _Run:
     @staticmethod
     def fields_of(snap: Snapshot):
         return len(snap["uploads"]) + len({
-            (a["frame"], a["node"]) for a in controls(snap) if a["kind"] in {"fill", "select"}})
+            (a["frame"], a["node"]) for a in controls(snap)
+            if a["kind"] in {"fill", "select"} and not a.get("around")})
 
     async def step_follows(self, action: Target) -> bool:
         return another_step_follows(await step_evidence(self.page, action))
@@ -3244,6 +3255,8 @@ class _Run:
         typed = f"{action['frame']}:{action['node']}"
         if typed in self.result.passed:
             self.result.passed.remove(typed)
+        if self.account is not None:
+            self.account_fields[identity_of(snap, action)] = typed
         self.result.typed[typed] = {
             "label": action["label"],
             "value": value,
@@ -3392,8 +3405,6 @@ class _Run:
         await self.settle_press(snap)
         if self.account is None:
             await flow.observe_application(snap)
-        # A site's job search box is never part of the application (live: FANUC's
-        # "Rechercher par lieu" got the owner's city).
         self.excluded.update(
             identity_of(snap, a) for a in controls(snap) if a["kind"] == "fill" and (
                 a.get("role") == "searchbox" and not a.get("picker")
@@ -3406,7 +3417,7 @@ class _Run:
                 await self.require_fresh(snap)
                 return await self.finish(snap)
             if self.unchanged >= 3:
-                raise HarnessStuck("Three unchanged steps made no progress")
+                raise HarnessStuck(self.no_form() or "Three unchanged steps made no progress")
         if await self.accept_terms(snap) or await self.untick_offers(snap) or (
                 await self.spare_owner(snap)):
             return None
@@ -3448,7 +3459,9 @@ class _Run:
                 snap["private_boxes"] or len(fields) < 2) or kind == "captcha" and (
                 # A badge on a usable form blocks nothing (live Greenhouse).
                 not fields or await captcha_open(self.page)):
-            await self.handoff(kind)
+            if kind == "login_wall" and await self.way_to_account(snap):
+                return None
+            await self.handoff(kind, await why_no_account(self.page) if kind == "login_wall" else "")
             return None
         if kind == "application_received" and not fields and not self.sending(snap):
             self.result.stop = "already_received"
@@ -3465,7 +3478,7 @@ class _Run:
                 await self.handoff("login_wall", "Complete sign-in in the open tab")
                 return None
             if not on_form:
-                raise HarnessBlocked("DONE outside an application form")
+                raise HarnessBlocked(self.no_form() or "DONE outside an application form")
             if await self.scroll_for_more(snap):
                 return None
             self.going_on = False
@@ -3528,11 +3541,34 @@ class _Run:
         self.result.login_host = flow.clean(site_host(self.page.url)) if self.account else ""
         if not self.account:
             self.result.login_note = ""
+            # What went into the account page is no field of the form, also in one document.
+            for identity, key in self.account_fields.items():
+                self.result.typed.pop(key, None)
+                self.read_back.pop(identity, None)
+            self.account_fields.clear()
         for term in terms:
             append_once(self.result.chosen, term)
             append_once(self.result.account_terms, term)
         self.result.steps += changed
         return changed
+
+    async def way_to_account(self, snap: Snapshot) -> bool:
+        """Press "Sign in with e-mail" or "Create account" on a page that shows no password yet."""
+        flow = self.setup.account_flow
+        if self.form_started() or self.result.maybe_sent or snap["private_boxes"] or (
+                self.guard is not None and not self.guard.shut):
+            return False
+        guard = self.guard = self.guard or await EntryGuard.start(self.page)
+        if guard is None or await guard.worker():
+            return False
+        self.pressed_when = time.monotonic()
+        if not (pressed := await flow.press_way(self.page)):
+            return False
+        self.result.clicked += 1
+        self.took_step("click", pressed, changed=True)
+        await self.note("click", pressed, "ok, with sending cut off")
+        self.previous = None
+        return True
 
     def repeated(self, snap: Snapshot) -> bool:
         """Measure the last step by the page; True when two in a row changed nothing."""
@@ -3579,7 +3615,8 @@ class _Run:
         # The same halt twice, or a page that is no form: nothing more to try.
         if self.result.no_progress or not self.page_kind or (
                 not self.form_context(snap, self.page_kind)):
-            raise HarnessStuck(f"No progress: {MAX_IDLE_STEPS} steps in a row changed nothing")
+            raise HarnessStuck(self.no_form() or (
+                f"No progress: {MAX_IDLE_STEPS} steps in a row changed nothing"))
         # From here code goes on as after DONE, without the model.
         self.result.no_progress, self.halted = MAX_IDLE_STEPS, True
 
@@ -3590,6 +3627,18 @@ class _Run:
         self.result.steps += counts
         self.history.append(PastStep(action=label, kind=kind, text=text, page_changed=changed,
                                      skipped=skipped, click_id=click_id))
+
+    def no_form(self) -> str:
+        """That no form was reached and where the run stood, when nothing was put in or asked."""
+        result = self.result
+        if (self.form_started() or self.account is not None or result.open_questions
+                or result.site_filled or result.maybe_sent or result.waiting_for
+                or result.login_host):
+            return ""
+        last = next((step["action"] for step in reversed(self.history)
+                     if step["kind"] in {"click", "select"}), "")
+        return f"no application form was reached on {site_host(self.page.url)}" + (
+            f' (last seen: "{last[:80]}")' if last else "")
 
     async def acted_on(
         self, snap: Snapshot, action: Control, *, text: str | None = None, skipped: bool = False,
@@ -3642,7 +3691,7 @@ class _Run:
             stop = "skip"
         else:
             stop = await self.click_stop(snap, action)
-        if stop == "submit_point" and (
+        if stop in {"submit_point", "ready"} and (
                 await self.follow_link(snap, action) or await self.press_entry(snap, action)):
             return None
         if self.account is None and action.get("submits") and not moves and _answers(action):
@@ -3899,6 +3948,7 @@ async def run_harness(page: Page, setup: Setup) -> HarnessResult:
         result = run.result
         result.work_seconds = max(0, time.monotonic() - run.started_at - run.off_seconds)
         run.note_site_values()
+        result.no_form = run.no_form()
         if setup.trace is not None:
             # The class of an error only: its text can hold what the page or the owner wrote.
             failure = sys.exc_info()[1]

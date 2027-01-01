@@ -6,6 +6,7 @@ import logging
 import re
 import secrets
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from difflib import SequenceMatcher
@@ -21,7 +22,7 @@ from backend.scraping.site_prompts import SITE_CONFIGS
 from . import accounts, mailbox
 from .execute import enter_text
 from .page_types import Control, Snapshot, controls
-from .snapshot import StalePage
+from .snapshot import TRAP_WORDS, StalePage
 
 logger = logging.getLogger(__name__)
 
@@ -31,8 +32,10 @@ _SIGNIN = (
     r"connexion|se connecter|me connecter|s['’]identifier|sign in|log in|login|anmelden|einloggen"
 )
 _SIGNUP = (
-    r"créer (?:un|mon) compte|s['’]inscrire|inscription|create (?:an )?account|"
-    r"sign up|register|registrieren|konto erstellen"
+    r"créer (?:un|mon|votre) (?:compte|espace)(?: candidat)?|"
+    r"je (?:me )?crée (?:un|mon) (?:compte|espace)(?: candidat)?|s['’]inscrire|je m['’]inscris|"
+    r"inscription|create (?:an |my |your |new )?account|sign up|register(?: now)?|"
+    r"(?:jetzt )?registrieren|(?:neues )?konto (?:erstellen|anlegen)"
 )
 SIGNIN_WORDS = re.compile(rf"^(?:{_SIGNIN})$", re.I)
 SIGNUP_WORDS = re.compile(rf"^(?:{_SIGNUP})$", re.I)
@@ -81,6 +84,11 @@ _GOOGLE_START_TIMEOUT_S = 15
 _GOOGLE_FINISH_TIMEOUT_S = 30
 _SIGNIN_ONLY = SIGNIN_WORDS
 _SIGNUP_ONLY = SIGNUP_WORDS
+# The way to the e-mail form on a page that lists several ways to sign in.
+_BY_EMAIL = re.compile(
+    r"^(?:(?:sign in|log in|continue|se connecter|continuer|s['’]identifier) (?:with|using|by|avec|par) "
+    r"(?:an |your |my |un |une |votre |mon |l['’])?(?:adresse )?e-?mail(?: address)?|"
+    r"mit (?:der )?e-?mail(?:-adresse)? (?:anmelden|fortfahren|weiter))$", re.I)
 OPT_IN_WORDS = re.compile(
     r"newsletter|marketing|offres|alertes|partenaires|promotional|job\s*alerts?|"
     r"recevoir|receive|e-?mails|communications|actualités|news|updates|Neuigkeiten|"
@@ -126,7 +134,13 @@ _DOM = r"""
              (!/postal|postcode|zip/i.test(hint) &&
               /\b(code|otp|bestätigungscode)\b|verification[ _-]?code/i.test(hint)));
     };
+    // A box that only a robot fills in is no field of any form.
+    const trap = e => e.matches('input') && ['text','email','tel','url'].includes(e.type) &&
+        !e.required && new RegExp(String.raw`__TRAP_WORDS__`, 'i').test(
+            [label(e), e.name, e.id, e.placeholder, e.getAttribute('data-automation-id')].join(' ')
+                .normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
     const accountField = e => {
+        if (trap(e)) return true;
         if (e.matches('textarea, [contenteditable], input[type=file]')) return false;
         if (e.matches('input[type=hidden]'))
             return !/\b(application|apply|candidature|bewerbung|dossier)\b/i
@@ -144,13 +158,15 @@ _DOM = r"""
             'familyname|surname|nom|fullname|name|nomcomplet|vorname|nachname|phone|' +
             'phonenumber|telephone|tel|telefon|telefonnummer|country|countryname|pays|land)$');
         const named = label(e);
-        return named ? allowed.test(normalize(named)) :
+        // "Username (your e-mail address)": what stands in brackets explains the name.
+        return named ? allowed.test(normalize(named)) || /^(identifiant|username|user|email)$/
+                .test(normalize(named.replace(/\([^)]*\)/g, ''))) :
             [e.autocomplete, e.name, e.id, e.placeholder].some(s => allowed.test(normalize(s)));
     };
     const fields = root => query(root, 'input, select, textarea, [contenteditable], ' +
         '[role=textbox], [role=combobox], [role=checkbox], [role=radio], [role=switch], ' +
         '[role=slider], [role=spinbutton]')
-        .filter(e => !e.matches('input[type=submit], input[type=button], input[type=reset]'));
+        .filter(e => !e.matches('input[type=submit], input[type=button], input[type=reset]') && !trap(e));
     const accountElement = (e, allowCode) =>
         e.matches('button, input[type=submit], input[type=button], input[type=reset]') ||
         (e.matches('input, select') && (accountField(e) || (allowCode && code(e))));
@@ -222,7 +238,8 @@ _DOM = r"""
             /__GOOGLE_BUTTON_WORDS__/i.test(s)) &&
             !names.some(s => /\bapply\b|postul|candidat|bewerben|submit/i.test(s));
     };
-""".replace("__GOOGLE_BUTTON_WORDS__", GOOGLE_BUTTON_WORDS.pattern)
+""".replace("__GOOGLE_BUTTON_WORDS__", GOOGLE_BUTTON_WORDS.pattern).replace(
+    "__TRAP_WORDS__", TRAP_WORDS)
 ACCOUNT_PAGE_JS = (
     "() => {"
     + _DOM
@@ -245,10 +262,17 @@ ACCOUNT_PAGE_JS = (
             /check (your )?(e-?mail|inbox)/i,
             /v[ée]rifiez (votre |vos )?(e-?mail|messagerie)/i,
             /consultez (votre |vos )?(e-?mail|messagerie)/i,
-            /prüfen sie.*(e-mail|postfach)/i
+            /prüfen sie.*(e-mail|postfach)/i,
+            /e-?mail (has been|was|is being) sent|sent (you )?an? (\w+ )?e-?mail/i,
+            /e-?mail .{0,40}a été envoyé|envoyé un e-?mail/i, /e-mail .{0,40}(gesendet|geschickt)/i,
+            /(verify|activate|confirm) your (e-?mail|account)/i,
+            /(activez|confirmez|validez) votre (compte|adresse)/i
         ].some(pattern => pattern.test(document.body?.innerText || '')),
         input_count: fields(document).filter(e => !e.matches('input[type=hidden]')).length,
         code_count: codes.length,
+        unknown: [...new Set(fields(document).filter(e => visible(e) && !accountField(e) && !code(e))
+            .map(e => label(e) || e.name || e.type))].slice(0, 3),
+        sends: [...passwords, ...codes].some(e => applicationText(accountText(e))),
         application: query(document, 'input[type=file], textarea, [contenteditable]').length > 0 ||
             fields(document).some(e => !accountField(e) && !code(e)) ||
             query(document, 'form').some(f =>
@@ -283,15 +307,23 @@ _APPLICATION_SEEN_JS = (
     + _DOM
     + r"""
     if (query(document, 'input[type=file], textarea, [contenteditable]').length) return true;
+    // The choices of a cookie notice, and what the site has around the page, are no application.
+    const around = e => !!window.__jobpilotHarness?.around?.(e);
+    const notice = form => /cookie|traceurs/i.test(form.textContent) && fields(form).every(e =>
+        e.matches('input[type=hidden], input[type=checkbox], input[type=radio], ' +
+                  '[role=checkbox], [role=radio], [role=switch]'));
     if (query(document, 'input[type=radio], input[type=checkbox], [role=radio], ' +
-        '[role=checkbox], [role=switch]').some(e => e.form || e.closest('form'))) return true;
+        '[role=checkbox], [role=switch]').some(e => {
+            const form = e.form || e.closest('form');
+            return form && !around(e) && !notice(form);
+        })) return true;
     const search = e => e.type === 'search' || e.getAttribute('role') === 'searchbox' ||
         e.closest('[role=search], form[action*="search" i]') ||
         /\b(search|rechercher?|recherche par|suche|suchen|keywords?|mot-clé|mots-clés)\b/i
             .test(label(e));
     return nodes.some(node => {
         const e = window.__jobpilotHarness?.nodes.get(node);
-        return e?.isConnected && !search(e);
+        return e?.isConnected && !search(e) && !around(e);
     });
 }"""
 )
@@ -386,6 +418,7 @@ async def _account_page(
     try:
         for frame in page.frames:
             state = await frame.evaluate(ACCOUNT_PAGE_JS)
+            del state["unknown"], state["sends"]
             if state.pop("application"):
                 return None
             input_count += state.pop("input_count")
@@ -413,6 +446,20 @@ async def _account_page(
         )
         else None
     )
+
+
+async def why_no_account(page: Page) -> str:
+    """Why a sign-in page was not taken for one: the next such page can be understood from it."""
+    unknown: list[str] = []
+    sends = False
+    with suppress(PlaywrightError):
+        for frame in page.frames:
+            state = await frame.evaluate(ACCOUNT_PAGE_JS)
+            unknown += state["unknown"]
+            sends = sends or state["sends"]
+    if unknown:
+        return "it also asks for " + ", ".join(f'"{name[:60]}"' for name in unknown[:3])
+    return "its text speaks of sending an application" if sends else ""
 
 
 def google_host(url: str) -> bool:
@@ -885,6 +932,50 @@ class AccountFlow:
         ):
             raise AccountHandoff("Daily limit of 10 new accounts reached")
 
+    async def press_way(self, page: Page) -> str:
+        """Press the way to the account form on a page without a password; its name, or "".
+
+        A known account looks for the sign-in, another one for the sign-up first. A control that
+        sends a form with something to fill in is no way but an answer."""
+        if not (self.password and self.email and account_allowed(page.url)) or (
+                self.application_started or self.application_seen or self.attempted):
+            return ""
+        try:
+            known = await self.registry.find_account(self.registry.site_key(page.url))
+        except ValueError:
+            return ""
+        known = bool(known) and getattr(known, "status", "") != ATTEMPTED
+        if not (known or self.new_accounts):
+            return ""
+        words = (SIGNIN_WORDS, _BY_EMAIL) if known else (SIGNUP_WORDS, _BY_EMAIL, SIGNIN_WORDS)
+        found: list[tuple[int, ElementHandle, str]] = []
+        for frame in await _writable_frames(page):
+            for control in await frame.locator(
+                "a:visible, button:visible, [role=button]:visible, [role=link]:visible"
+            ).element_handles():
+                name = " ".join((await control.evaluate(_SWITCH_STATE_JS))["label"].split())
+                rank = next((i for i, word in enumerate(words) if word.fullmatch(name)), None)
+                if rank is None or (page.url, "way", name) in self.form_switches:
+                    await control.dispose()
+                    continue
+                found.append((rank, control, name))
+        try:
+            for _, control, name in sorted(found, key=lambda each: each[0]):
+                if await control.evaluate(
+                    "(e, name) => {" + _DOM + f"const state = ({_SWITCH_STATE_JS})(e); "
+                    "return e.isConnected && visible(e) && !googleControl(e) && "
+                    "state.label.replace(/\\s+/g, ' ').trim() === name && !(state.submits && "
+                    "fields(e.form).some(c => !c.matches('input[type=hidden]'))); }", name):
+                    self.form_switches.add((page.url, "way", name))
+                    await control.click(timeout=1500)
+                    await page.wait_for_load_state("domcontentloaded")
+                    return name
+        finally:
+            for _, control, _ in found:
+                with suppress(PlaywrightError):
+                    await control.dispose()
+        return ""
+
     async def _switch_form(self, page: Page, acct: AccountPage) -> bool:
         controls: list[tuple[ElementHandle, str, bool]] = []
         try:
@@ -913,6 +1004,11 @@ class AccountFlow:
             or acct.password_inputs > 1
             or any(submits and _SIGNUP_ONLY.fullmatch(label) for _, label, submits in controls)
         )
+        if self.mode == "signup" and self.attempted and self.signup_since and not signup and (
+                acct.has_password):
+            # The sign-up was sent, and the site now shows its sign-in: the account is there.
+            await self.record("verified" if self.verified else "created")
+            self.mode, self.known = "signin", True
         desired = _SIGNUP_ONLY if self.mode == "signup" else _SIGNIN_ONLY
         if signup == (self.mode == "signup"):
             return False
@@ -1093,7 +1189,8 @@ class AccountFlow:
         if self.failed:
             raise AccountHandoff("Account sign-in failed")
         await self._cap()
-        if self.signup_since is not None and (acct.code_field or acct.check_email_text):
+        if self.signup_since is not None and (acct.code_field or acct.check_email_text) and not (
+                self.verified and acct.has_password):  # Confirmed: now the sign-in.
             if not self.verification_read:
                 self.verification_read = True
                 await self.record("created")

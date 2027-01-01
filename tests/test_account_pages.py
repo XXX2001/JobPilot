@@ -1,0 +1,218 @@
+"""Account pages as application systems build them, and pages where the site's own sign-in box
+and job search stand around the posting. The markup follows what was seen on 2027-01-01; names
+and hosts are invented."""
+
+from __future__ import annotations
+
+import json
+from unittest.mock import AsyncMock
+
+import pytest
+
+from backend.applier import autopilot
+from backend.applier.harness import account_flow, accounts, agent, unattended
+from backend.applier.harness.account_flow import account_page, why_no_account
+from backend.applier.harness.snapshot import observe
+from backend.models import OpenQuestion
+from backend.models.user import SiteCredential
+from tests.form_driver import ScriptedClient, run, step
+from tests.test_autopilot_send import FILL, NAME, auto, by_itself, form, judging  # noqa: F401
+from tests.test_harness_account_flow import SECRET, URL, flow, page, services  # noqa: F401
+from tests.test_harness_facts import ScriptedModel
+from tests.test_harness_runner import browser, offline, tab  # noqa: F401
+from tests.test_prepare import rows
+
+pytestmark = pytest.mark.asyncio(loop_scope="module")
+
+ALL = dict.fromkeys(autopilot.OPTIONS, True)
+
+
+class Walled(ScriptedModel):
+    """A model that says "sign-in page" while the page shows one."""
+
+    async def complete_json(self, text, schema, image=None, timeout=45):
+        answer = await super().complete_json(text, schema, image, timeout)
+        walled = {"Create Account", "Sign in with email"} & {
+            e["label"] for e in self.pages[-1]["elements"]}
+        return answer | ({"page_kind": "login_wall"} if walled else {})
+
+
+TRAP = """<div style="position:absolute;width:1px;height:1px;overflow:hidden"><label for=w>Enter website.
+This input is for robots only, do not enter if you're human.</label><input id=w name=website
+data-automation-id=beecatcher type=text></div>"""
+
+
+def account(title: str, fields: str, then: str, more: str) -> str:
+    """The real button is hidden behind an element with the role of a button."""
+    return f"""<h2>{title}</h2><form onsubmit="event.preventDefault()">
+<label>Email Address* <input type=text autocomplete=email aria-required=true name=m></label>{fields}{TRAP}
+<div style="position:relative;width:200px;height:40px"><button type=submit aria-hidden=true tabindex=-2
+style="position:absolute;inset:0">{title}</button><div role=button tabindex=0 aria-label="{title}"
+style="position:absolute;inset:0;z-index:2" onclick="{then}"></div></div></form>{more}"""
+
+
+SIGN_UP = account("Create Account", """<label>Password* <input type=password autocomplete=new-password
+aria-required=true></label><label>Verify New Password* <input type=password autocomplete=new-password
+aria-required=true></label><label><input type=checkbox> I agree to the terms and the privacy notice</label>""",
+                  "window.signups=(window.signups||0)+1;{then}",
+                  "<button type=button>Sign In</button>")
+SIGN_IN = account("Sign In", """<label>Password* <input type=password autocomplete=current-password
+aria-required=true></label>""", "window.signins=(window.signins||0)+1;show('form')",
+                  "<button type=button onclick=\"show('up')\">Create Account</button>")
+FORM = ("<form onsubmit='return false'><label>First name <input name=f></label>"
+        "<label>Motivation<textarea></textarea></label><button>Submit application</button></form>")
+WAYS = ("<h2>Sign In</h2><button type=button>Sign in with LinkedIn</button>"
+        "<button type=button onclick=\"show('up')\">Sign in with email</button>")
+
+
+async def open_page(page, first: str, after_sign_up: str = "in"):  # noqa: F811
+    views = {"ways": WAYS, "up": SIGN_UP.replace("{then}", f"show('{after_sign_up}')"),
+             "in": SIGN_IN, "form": FORM}
+    await page.goto(URL + "/application")
+    await page.evaluate("""([views, first]) => {
+        window.show = name => { document.body.innerHTML = views[name]; }; show(first); }""",
+                        [views, first])
+
+
+STEPS = [step("TYPE_TEXT", "Email Address*", page_kind="login_wall"),
+         step("CLICK", "Create Account", page_kind="login_wall")]
+AGAIN = [step("TYPE_TEXT", "Email Address*", page_kind="login_wall"),
+         step("CLICK", "Sign In", page_kind="login_wall")]
+
+
+async def test_a_box_for_robots_does_not_hide_an_account_page(page):  # noqa: F811
+    await open_page(page, "up")
+    assert await account_page(page) is not None
+    assert all("robots" not in a["label"] for frame in (await observe(page))["frames"]
+               for a in frame["actions"])
+    await page.evaluate("document.querySelector('#w').labels[0].textContent = 'Website'; "
+                        "document.querySelector('#w').removeAttribute('data-automation-id')")
+    assert await account_page(page) is None and "Website" in await why_no_account(page)
+
+
+@pytest.mark.parametrize("first", ["up", "ways"])
+@pytest.mark.parametrize("after", ["form", "in"])
+async def test_an_account_is_opened_and_the_form_reached(page, services, first, after):  # noqa: F811
+    await open_page(page, first, after)
+    steps = [*([step("WAIT", page_kind="login_wall")] if first == "ways" else []), *STEPS,
+             *(AGAIN if after == "in" else [])]
+    registry, _ = services
+    await run(page, ScriptedClient(steps, slots={"Email Address*": "email"}), account_flow=flow(services))
+    assert await page.locator("textarea").count() == 1
+    assert await page.evaluate("[window.signups, window.signins || 0]") == [1, int(after == "in")]
+    recorded = [call.kwargs["status"] for call in registry.record_account.await_args_list]
+    assert recorded == ["attempted", "created"] + (["signed_in"] if after == "in" else [])
+    assert SECRET not in repr(registry.record_account.await_args_list)
+
+
+async def test_no_way_is_pressed_where_no_account_may_be_opened(page, services):  # noqa: F811
+    await open_page(page, "ways")
+    ways = flow(services)
+    ways.new_accounts = False
+    assert await ways.press_way(page) == ""
+
+
+#: One form around the whole page, as in the older application systems.
+POSTING = """<header><form action=/login method=post><fieldset><label>Username (e-mail, such as a@b.example)
+<input name=Login></label><label>Password <input type=password name=p></label><label><input type=checkbox
+name=s>Stay signed in</label><input type=submit value="Sign in"></fieldset></form></header>
+<form method=post action=/apply><fieldset><label>Keywords <input name=k></label>
+<label>Contract <select name=c><option></option><option>Permanent</option></select></label>
+<label>Place of work <select name=l><option></option><option>Lyon</option></select></label>
+<input type=submit value=Search></fieldset><h1>Analyst</h1>
+<input type=submit name=apply value=Apply></form>"""
+
+
+async def test_the_sign_in_box_and_the_search_of_the_site_are_no_form(page, services):  # noqa: F811
+    await page.goto(URL + "/application")
+    await page.set_content(POSTING)
+    snap = await observe(page)
+    fields = [a for frame in snap["frames"] for a in frame["actions"]
+              if a["kind"] in {"fill", "select"} or a.get("role") == "checkbox"]
+    assert len(fields) >= 5 and all(a.get("around") for a in fields), fields
+    assert agent._Run.fields_of(snap) == 0
+    acct = flow(services)
+    await acct.observe_application(snap)
+    assert not acct.application_seen
+
+
+@pytest.mark.parametrize("html", [
+    # A form with one button that is no search, and one whose field has a button to look it up.
+    POSTING.replace("<input type=submit value=Search></fieldset>", "</fieldset>"),
+    "<form><label>Keywords of your profile <input name=k></label><label>City <input name=c></label>"
+    "<button>Search</button><label>E-mail <input type=email name=e></label><button>Send</button></form>",
+])
+async def test_the_fields_of_an_application_still_count(page, html):  # noqa: F811
+    await page.goto(URL + "/application")
+    await page.set_content(html)
+    assert agent._Run.fields_of(await observe(page)) >= 2
+
+
+async def test_the_choices_of_a_cookie_notice_are_no_application(page, services):  # noqa: F811
+    await page.goto(URL + "/application")
+    await page.set_content("<form><p>We use cookies.</p><label><input type=checkbox>Audience</label></form>")
+    acct = flow(services)
+    await acct.observe_application(await observe(page))
+    assert not acct.application_seen
+
+
+@pytest.mark.parametrize("label, known", [
+    ("Je me crée un espace candidat", True), ("Create my account", True), ("Register now", True),
+    ("Create a job alert", False), ("Create an account and apply", False),
+])
+async def test_the_names_of_a_sign_up(label, known):
+    assert bool(account_flow.SIGNUP_WORDS.fullmatch(label)) is known
+
+
+def by_script(first: str, form: str, after: str) -> str:
+    views = {"ways": WAYS, "up": SIGN_UP.replace("{then}", f"show('{after}')"), "in": SIGN_IN,
+             "form": form}
+    return ("<body></body><script>const views=" + json.dumps(views).replace("</", "<\\/")
+            + ";window.show=name=>{document.body.innerHTML=views[name]};show(" + json.dumps(first)
+            + ")</script>")
+
+
+NOTICE = ("<p>By creating an account you agree to the processing of your personal data as "
+          "described in our privacy notice. <a href=/privacy>Privacy notice</a></p>")
+
+
+@pytest.mark.parametrize("first, after, notice", [
+    ("up", "form", ""), ("up", "in", NOTICE), ("ways", "in", "")])
+async def test_a_picked_job_opens_its_account_and_sends_its_form(
+        auto, by_itself, monkeypatch, first, after, notice):  # noqa: F811
+    monkeypatch.setattr(accounts, "job_site_password", AsyncMock(return_value=SECRET))
+    html = by_script(first, form(NAME), after).replace("<h2>Create", notice + "<h2>Create")
+    typed = ("TYPE_TEXT", "Email Address*", "profile_email")
+    steps = [*([("WAIT",)] if first == "ways" else []), typed, ("CLICK", "Create Account", "none"),
+             *([typed, ("CLICK", "Sign In", "none")] if after == "in" else []), *FILL]
+    application, request = await auto.run(html, models=[judging(Walled(steps), "none")], **ALL)
+    assert application.status == "applied", request.reason
+    (account_row,) = await rows(SiteCredential)
+    assert account_row.status == ("signed_in" if after == "in" else "created")
+
+
+async def test_a_posting_with_the_boxes_of_its_site_ends_unsent_with_the_reason(
+        auto, by_itself):  # noqa: F811
+    """Live: "Stay signed in" was asked and the key words were listed as left empty."""
+    application, request = await auto.run(
+        POSTING, [("CLICK", "Apply", "none")], **ALL)
+    assert (application.status, request.status) == ("cancelled", "failed")
+    assert "no application form was reached" in request.reason, request.reason
+    assert not any(word in request.reason for word in ("Keywords", "Stay signed in", "Username"))
+    assert await rows(OpenQuestion) == []
+
+
+@pytest.mark.parametrize("said, more", [
+    ("By creating an account, you agree to our terms of use and privacy policy.", False),
+    ("By clicking Create Account you accept the privacy notice.", False),
+    ("En créant un compte, vous acceptez nos conditions d'utilisation.", False),
+    ("You will receive an e-mail to verify your account.", False),
+    ("By creating an account you agree to pay a yearly fee.", True),
+    ("By creating an account you agree to receive our newsletter.", True),
+    ("You will receive an e-mail with our offers.", True),
+])
+async def test_what_a_sign_up_page_may_say(page, said, more):  # noqa: F811
+    await open_page(page, "up")
+    await page.evaluate("said => document.querySelector('form').insertAdjacentHTML("
+                        "'beforeend', `<p>${said}</p>`)", said)
+    assert bool(await unattended.account_asks_more(page)) is more

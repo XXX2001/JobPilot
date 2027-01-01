@@ -17,6 +17,10 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 - **Left alone:** stay signed in, newsletters, tracking, "I have a preferred name", save this job, optional documents.
 - **Fixed:** a privacy notice that speaks of its "content", terms accepted "by applying" in a box without a mark, and
   the country of a phone number behind a plain button that shows only a code.
+- **Accounts on employer sites work on more pages:** a hidden box for robots made JobPilot miss the account page of a
+  common application system, so no account was ever opened there. It also follows "Sign in with e-mail", and signs in
+  after a sign-up that ends on the sign-in page.
+- **The sign-in box and the job search of a site are no longer taken for the form.** "Stay signed in" is not asked.
 - Picked forms that were left open before are closed, and their jobs get their second try.
 
 ## Apply first, then search — 2027-01-01

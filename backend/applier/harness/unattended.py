@@ -2515,6 +2515,25 @@ _PROVES_ADDRESS = re.compile(
     r"\b(?:verif\w*|confirm\w*|bestatig\w*|uberpruf\w*|check (?:your|the)|members?)\b")
 
 
+# "By creating an account you agree to ...": the press of that page, as "by applying" is of a form.
+_MY_ACCOUNT = (r"(?:(?:an?|my|your|this|new|un|mon|votre|ce|ein(?:es)?|ihre?s?) )*"
+               r"(?:account|profile|compte|profil|espace candidat|kontos?|profils?)\b")
+_BY_JOINING = re.compile(
+    rf"\b(?:by|when) (?:creating|opening|registering(?: for)?|signing up(?: for)?)(?: {_MY_ACCOUNT})?|"
+    rf"\bby (?:clicking|pressing)(?: on)? \W*(?:create|open|register|sign up)(?: {_MY_ACCOUNT})?|"
+    rf"\ben (?:creant|ouvrant) {_MY_ACCOUNT}|\ben (?:vous|m') ?inscrivant|"
+    rf"\b(?:mit der|durch die) (?:erstellung|eroffnung|registrierung)(?: {_MY_ACCOUNT})?")
+# The mail that proves the address of the new account.
+_PROOF_MAIL = re.compile(
+    r"\b(?:you (?:will|ll) (?:then )?(?:receive|get)|we (?:will|ll) send you|vous (?:recevrez|allez recevoir)|"
+    r"sie erhalten)\b[^.]{0,30}\b(?:e-?mails?|link|lien)\b(?=[^.]*\b(?:verif\w*|confirm\w*|activ\w*|"
+    r"bestatig\w*|aktivier\w*)\b)")
+
+
+def _joins_only(sentence: str) -> bool:
+    return notice_only(_BY_JOINING.sub(" ", _normal(sentence)))
+
+
 async def account_asks_more(page: Page) -> list[str]:
     """What a sign-up page would bind the owner to beside its terms and privacy notice."""
     read = await read_page(page)
@@ -2525,7 +2544,8 @@ async def account_asks_more(page: Page) -> list[str]:
     # account there, and what such a page excused would be kept nowhere.
     found = accepted_by_sending([*read.words, *read.beyond, *read.apart], left)
     said = [s for s in dict.fromkeys(found)
-            if not notice_only(s) and _says_more(_PROVES_ADDRESS.sub(" ", s))]
+            if not (notice_only(s) or _joins_only(s))
+            and _says_more(_PROVES_ADDRESS.sub(" ", _PROOF_MAIL.sub(" ", s)))]
     return list(dict.fromkeys([
         *said, *read.unlisted, *unproven_countries(read.countries),
         *(["a part of the page could not be read"] if read.closed else []),

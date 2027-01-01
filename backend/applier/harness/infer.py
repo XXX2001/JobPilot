@@ -160,6 +160,40 @@ def _names(text: str, skill: str, *, closely: bool = False) -> list[bool]:
                            _normal(text))) for start in starts]
 
 
+def _written(text: str, skill: str) -> bool:
+    """Whether the text writes the skill with or without a space or hyphen: "ROS2", "ROS 2"."""
+    letters = re.sub(r"[\s-]", "", _normal(skill))
+    return bool(letters) and bool(re.search(
+        r"(?<!\w)" + (r"[\s-]?" if len(letters) > 2 else "").join(map(re.escape, letters)) + r"(?!\w)",
+        _normal(text)))
+
+
+# A broad word and what belongs to it. A CV that names a member is not silent about the field.
+_FIELDS = tuple((re.compile(rf"\b(?:{broad})\b"), re.compile(rf"(?<!\w)(?:{members})(?!\w)")) for broad, members in (
+    (r"program\w*|coding|scripting|software(?: development| engineering)?|developpement|codage|softwareentwicklung",
+     r"python|c\+\+|c#|java|javascript|typescript|matlab|rust|golang|go|php|ruby|kotlin|swift|scala|bash|c|r|sql|ros ?2?|git"),
+    (r"cad|cao|3d(?: modell?ing| design)?|(?:mechanical |technical )?(?:design|drawings?)|konstruktion|conception",
+     r"solid ?works|catia|autocad|inventor|fusion ?360|creo|nx|rhino|freecad|onshape|siemens nx|revit"),
+    (r"containers?|containeri[sz]ation|devops|virtuali[sz]ation", r"docker|podman|kubernetes|jenkins|ansible|gitlab|terraform"),
+    (r"cloud(?: computing| platforms?)?", r"aws|azure|gcp|google cloud|kubernetes"),
+    (r"databases?|sql|bases? de donnees|datenbank\w*", r"sql|mysql|postgres\w*|sqlite|mongodb|oracle|redis"),
+    (r"version control(?: systems?)?|versionsverwaltung|gestion de versions", r"git|github|gitlab|svn|mercurial"),
+    (r"robot\w*|automation|automatisierung\w*|automatisation", r"robot\w*|ros ?2?|moveit|gazebo|cobots?|plc|siemens"),
+    (r"plcs?|sps|automates?|(?:siemens )?plcs?(?: programming)?", r"siemens|tia portal|codesys|beckhoff|twincat|allen[ -]bradley|step ?7"),
+    (r"simulation\w*|simulators?", r"gazebo|isaac(?: sim)?|mujoco|simulink|ansys|abaqus|comsol|pybullet|genesis"),
+    (r"machine learning|deep learning|ai|ki|ia|artificial intelligence|neural networks?|maschinelles lernen|apprentissage automatique",
+     r"pytorch|tensorflow|keras|scikit-learn|machine learning|deep learning|computer vision|reinforcement learning"),
+    (r"linux|unix|operating systems?", r"linux|ubuntu|debian|bash|docker|ros ?2?"),
+    (r"research|recherche|forschung", r"ph\.?d|doctora\w*|doktor\w*|publications?|thesis|these|laborator\w*|laboratoire|labor"),
+    (r"teaching|training|enseignement|unterricht\w*", r"lectur\w*|tutor\w*|teach\w*|instructor|trainer|enseign\w*"),
+    (r"office|spreadsheets?|ms office|microsoft office|bureautique", r"excel|word|powerpoint|outlook|libreoffice"),
+))
+
+
+def _a_member(text: str, skill: str) -> bool:
+    return any(broad.search(_normal(skill)) and members.search(_normal(text)) for broad, members in _FIELDS)
+
+
 def accepted(asked: Topic, options: Sequence[str], proposal: Proposal, cv_text: str,
              facts: Sequence[Fact] = ()) -> str | None:
     """The answer in the words of the form, or None when code does not let it through."""
@@ -173,11 +207,12 @@ def accepted(asked: Topic, options: Sequence[str], proposal: Proposal, cv_text: 
     if proposal.basis == "absent":
         known = [cv_text, *(f"{fact.meaning} {fact.value}" for fact in facts)]
         denied = said == "0" if asked.kind == "years" else said in _NO - {"0"}
-        return answer if denied and not any(map(any, (
-            _names(text, asked.skill) for text in known))) else None
+        return answer if denied and not any(
+            any(_names(text, asked.skill)) or _a_member(text, asked.skill)
+            or any(_written(text, part) for part in re.split(r"[/,&]", asked.skill)) for text in known) else None
     quote = _normal(proposal.quote).strip()
-    if proposal.basis != "stated" or quote not in _normal(cv_text) or not all(
-            _names(quote, asked.skill, closely=True)) or any(
+    if proposal.basis != "stated" or quote not in _normal(cv_text) or not (
+            all(_names(quote, asked.skill, closely=True)) or _written(quote, asked.skill)) or any(
             _DOUBTFUL.search(text) or _WEAK.search(text) for found in _lines_of(quote, cv_text) for text in found):
         return None
     if asked.kind == "years":
@@ -850,7 +885,8 @@ def allowed(question: str, options: Sequence[str], proposal: Proposal, papers: P
         return None
     if about_languages(question, options, answer):
         return answer if (
-            proposal.basis == "stated" and papers.passages(_normal(proposal.quote).strip())
+            (proposal.basis == "stated" and papers.passages(_normal(proposal.quote).strip())
+             or proposal.basis == "absent" and said in _NO)
             and proves_language(question, answer, papers.cv, papers.owners)) else None
     about = _normal(proposal.about).strip()
     quote = _normal(proposal.quote).strip()
@@ -902,8 +938,8 @@ def proposal_prompt(question: str, options: Sequence[str], papers: Papers) -> st
         "quote.\n"
         '  "absent": no paper shows it, also not under another name. The answer is then no, none '
         "or 0. Only for an earlier job with this employer, a relative there, an earlier "
-        "application to it, a named licence, certificate or registration number, or a named "
-        "skill or tool.\n"
+        "application to it, a named licence, certificate or registration number, a named skill "
+        "or tool, or a language that a stored list of all languages does not name.\n"
         '  "willing": the question asks whether the applicant is willing, mobile, available or '
         "interested (nights, shifts, weekends, travel, a place, a start soon). Choose the answer "
         "that keeps the application open, unless a stored answer or LOOKS FOR says otherwise.\n"
@@ -957,9 +993,9 @@ def still_allowed(question: str, value: str, company: str, *, willing: bool = Fa
     """
     if about_languages(question, (), value):
         return False
-    said = _normal(value).strip(" .!")
+    first = re.split(r"[^\w]+", _normal(value).strip())[0]
     skill = topic(question, company)
-    return willing or said not in _NO or (
+    return willing or first not in _NO | {"οχι"} or (
         may_lack(skill.skill) if skill is not None else may_deny(question, company))
 
 

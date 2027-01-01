@@ -7,13 +7,13 @@ import json
 import re
 from datetime import timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.applier import STATUS_NEEDS_VERIFICATION, SUCCESS_STATUSES
+from backend.applier import POSSIBLY_SUBMITTED_STATUSES
 from backend.applier.harness.form_model import Fact, _normal, owner_only, topics, yes_no
 from backend.applier.harness.snapshot import match_option
-from backend.models import AnswerWording, Application, Job, JobMatch, OpenQuestion, StoredAnswer, UserProfile
+from backend.models import AnswerWording, Application, Job, JobMatch, OpenQuestion, PrepareRequest, StoredAnswer, UserProfile
 from backend.utils.time import naive_utc_now
 
 #: The sources of an answer that no person gave: read from the papers, or chosen because it
@@ -108,12 +108,20 @@ async def _profile_facts(db: AsyncSession) -> list[Fact]:
 
 
 async def employers_applied_to(db: AsyncSession) -> list[str | None]:
-    """The employer of each application that was sent, or may have been; None where none is known."""
-    return list(await db.scalars(
-        select(Job.company).select_from(Application)
-        .outerjoin(JobMatch, JobMatch.id == Application.job_match_id)
-        .outerjoin(Job, Job.id == JobMatch.job_id)
-        .where(Application.status.in_(SUCCESS_STATUSES | {STATUS_NEEDS_VERIFICATION}))))
+    """The employer of each application that was sent, or may have been; None where none is known.
+
+    A form whose own text says that it may have been sent counts, whatever its tracker entry says.
+    """
+    tracked = (select(Job.company).select_from(Application)
+               .outerjoin(JobMatch, JobMatch.id == Application.job_match_id)
+               .outerjoin(Job, Job.id == JobMatch.job_id)
+               .where(Application.status.in_(POSSIBLY_SUBMITTED_STATUSES)))
+    forms = (select(Job.company).select_from(PrepareRequest)
+             .outerjoin(JobMatch, JobMatch.id == PrepareRequest.job_match_id)
+             .outerjoin(Job, Job.id == JobMatch.job_id)
+             .where(or_(PrepareRequest.reason.icontains("may have been s"),
+                        PrepareRequest.reason.icontains("cannot be ruled out"))))
+    return [*await db.scalars(tracked), *await db.scalars(forms)]
 
 
 def _holds(row: StoredAnswer, company: str) -> bool:

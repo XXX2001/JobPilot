@@ -1114,6 +1114,29 @@ async def test_a_sent_application_is_on_record_for_its_employer():
         assert len(await answers.employers_applied_to(db)) == 1
 
 
+@pytest.mark.parametrize("status, reason, counts", [
+    ("interview", "", True), ("offer", "", True), ("rejected", "", True), ("cancelled", "", False),
+    ("awaiting_submission", MAYBE_SENT, True),
+    ("awaiting_submission", "This form may have been sent, and its tab is closed. Look on the job site.", True),
+    ("cancelled", "Application may have been submitted to the remote site.", True),
+    ("cancelled", f"{NOT_SENT}no answer for Shoe size", False)])
+async def test_whatever_may_have_been_sent_counts_as_an_earlier_application(status, reason, counts):
+    (match,) = await seed("https://a.example.com/1")
+    async with AsyncSessionLocal() as db:
+        db.add(Application(job_match_id=match, method="auto", status=status))
+        if reason:
+            db.add(PrepareRequest(job_match_id=match, host="a.example.com", apply_url="https://a.example.com/1",
+                                  status="failed", reason=reason))
+        await db.flush()
+        assert bool(await answers.employers_applied_to(db)) is counts
+
+
+@pytest.mark.parametrize("question", [
+    "Have you applied to any company of our group?", "Have you applied here now?", "Position applied for in our company"])
+async def test_the_records_answer_only_for_this_employer_and_an_earlier_time(question):
+    assert denied(question, applied=False) is None
+
+
 async def test_a_legal_status_is_no_skill_that_can_be_denied(papers):
     asked = "Do you have experience with working in the EU legally?"
     papers(Proposal(answer="No", basis="absent", about="EU"), HOLDS)
@@ -1143,6 +1166,7 @@ async def test_an_answer_that_an_earlier_version_kept_is_not_used_again():
             lift, "Do you have a green card?"}
         assert (await answers.keep_inferred(db, fluent, "English")).value == "English"
     assert not still_allowed(card, "No", "Fictive Foods")
+    assert not still_allowed(card, "No, I do not", "Fictive Foods")
 
 
 @pytest.mark.parametrize("meaning", [

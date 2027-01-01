@@ -54,7 +54,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/applier/__init__.py` | 194 | Applier package. |
-| `backend/applier/answers.py` | 561 | Keep reusable facts separate from decisions that belong to the owner. |
+| `backend/applier/answers.py` | 569 | Keep reusable facts separate from decisions that belong to the owner. |
 | `backend/applier/autopilot.py` | 549 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
 | `backend/applier/captcha_handler.py` | 48 | The automated try at a CAPTCHA, and the browser profile of a site. |
 | `backend/applier/daily_limit.py` | 216 | Daily application limit enforcement. |
@@ -80,13 +80,13 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/accounts.py` | 204 | Encrypted job-site credentials and the password-free account registry. |
 | `backend/applier/harness/agent.py` | 4156 | Observe, choose, and execute bounded application steps up to owner review. |
 | `backend/applier/harness/controls.py` | 726 | What a control of a page is, judged by its words: a button, a field, a place for a file. |
-| `backend/applier/harness/denials.py` | 123 | The few questions to which the silence of the papers is a "no". |
+| `backend/applier/harness/denials.py` | 127 | The few questions to which the silence of the papers is a "no". |
 | `backend/applier/harness/entry_guard.py` | 144 | Lets nothing out of the browser between the press of an "Apply" button and the first value. |
 | `backend/applier/harness/execute.py` | 513 | Execute only observed DOM targets through async Playwright. |
 | `backend/applier/harness/form_config.py` | 138 | Load the owner's confirmed form model selection for each use. |
 | `backend/applier/harness/form_model.py` | 1182 | Keep form choices within observed controls and owner-supplied facts. |
-| `backend/applier/harness/infer.py` | 986 | Answer a question that no stored answer covers from the papers, instead of asking the owner. |
-| `backend/applier/harness/languages.py` | 224 | What the papers prove about the languages a person speaks. |
+| `backend/applier/harness/infer.py` | 1022 | Answer a question that no stored answer covers from the papers, instead of asking the owner. |
+| `backend/applier/harness/languages.py` | 296 | What the papers prove about the languages a person speaks. |
 | `backend/applier/harness/mailbox.py` | 685 | Read verification mail through the existing Chrome session, without clicking mail. |
 | `backend/applier/harness/marks.py` | 113 | Add shared control numbers without hiding the controls themselves. |
 | `backend/applier/harness/outcome.py` | 378 | What a run of the form driver gives back, and how it stops. |

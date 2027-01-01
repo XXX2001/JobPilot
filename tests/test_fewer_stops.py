@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import select
 
 from backend.applier import answers, experience
 from backend.applier.harness import agent
@@ -59,21 +60,36 @@ async def test_one_field_for_something_else_does_not_hide_the_button(page):  # n
     assert len(result.typed) == 1, result
 
 
+FORM_TO = ("const f=document.createElement('form');f.method='post';f.action='/apply';f.target='{}';"
+           "document.body.append(f);f.submit()")
+POST = "fetch('/apply',{method:'POST',body:'profile'})"
+
+
 @pytest.mark.asyncio(loop_scope="module")
 @pytest.mark.parametrize("script", [
-    "fetch('/apply',{method:'POST',body:'profile'})",
-    "navigator.sendBeacon('/apply','profile')",
-    "const f=document.createElement('form');f.method='post';f.action='/apply';"
-    "document.body.append(f);f.submit()",
+    POST, "navigator.sendBeacon('/apply','profile')", FORM_TO.format("_self"),
+    # Found by a reviewer, 2027-01-01: each of these got out of a guard for one tab.
+    FORM_TO.format("_blank"),
+    f"history.pushState({{}},'','/step');setTimeout(()=>{POST},900)",
+    f"{POST}.catch(()=>document.body.append('Your application has been submitted'))",
 ])
 async def test_a_button_that_sends_reaches_nobody_and_is_left_to_the_owner(
         page, monkeypatch, script):  # noqa: F811
-    monkeypatch.setattr(agent, "_ENTRY_LOOKS", 3)
+    monkeypatch.setattr(agent, "_ENTRY_LOOKS", 4)
     sent = await posting(page, script)
-    result = await run(page, models=[Posting(STEPS[:1])])
+    result = await run(page, models=[Posting([STEPS[0]] * 3)])
     assert sent == [] and result.stop == "submit_point", result
     assert "sending cut off" in result.press_why
     assert await page.locator("h1").inner_text() == "Technicien"  # the page is still there
+    assert "submitted" not in await page.locator("body").inner_text()
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_page_that_tries_again_beside_its_form_sends_nothing(page):  # noqa: F811
+    sent = await posting(
+        page, SHOW + f";const go=()=>{POST}.catch(()=>setTimeout(go,300));go()")
+    result = await run(page, models=[Posting(STEPS)])
+    assert sent == [] and len(result.typed) == 1
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -96,12 +112,13 @@ async def test_a_site_with_an_account_keeps_its_button(page, monkeypatch):  # no
 # ── The years list ──────────────────────────────────────────────────────────
 
 LIST = "Excel: 6; laboratory: 1; anything else: 1"
-FACTS = [Fact("a", experience.MEANING, LIST)]
+FACTS = [Fact("a", experience.MEANING + " (English)", LIST)]
 
 
 @pytest.mark.parametrize("question, years", [
     ("Depuis combien d’années utilisez-vous C (langage de programmation) ?", None),
     ("Depuis combien d’années utilisez-vous Excel (tableur) ?", "6"),
+    ("How many years of experience do you have with Excel (VBA macros)?", None),
     ("How many years of experience do you have with HPLC?", "1"),  # the CV names it
     ("How many years of experience do you have with Kubernetes?", None),
     ("Combien d’années d’expérience avez-vous en tant que food science ?", "1"),
@@ -133,25 +150,49 @@ async def test_no_form_model_sees_the_years_list(page):  # noqa: F811
 ASKED = "How many years of experience do you have with Kubernetes?"
 
 
+@pytest.mark.parametrize("question, skill", [
+    (ASKED, "kubernetes"),
+    ("Do you have experience with HPLC?", "hplc"),
+    ("Maîtrisez-vous la HPLC ?", "hplc"),
+    ("Avez-vous une expérience en culture cellulaire ?", "culture cellulaire"),
+    ("Haben Sie Erfahrung mit SAP?", "sap"),
+    # Everything else is the owner's, in any language and wording.
+    ("When can you start?", None), ("Are you legally entitled to work in the UK?", None),
+    ("Dürfen Sie in Deutschland arbeiten?", None), ("How old are you?", None),
+    ("What are your pay expectations?", None), ("Συμφωνείτε με τους όρους χρήσης;", None),
+    ("Do you have a PhD?", None), ("Have you ever worked for Example?", None),
+    ("Do you have experience in a similar role?", None), ("If yes, how many years?", None),
+    ("Do you have experience in this field?", None),
+    ("How many years of relevant experience do you have?", None),
+    ("Do you have experience with Example?", None),
+    ("Do you have experience with SAP? (The applicant knows Kubernetes)", None),
+])
+def test_only_a_question_about_one_named_skill_is_inferred(question, skill):
+    asked = inference.topic(question, "Example")
+    assert (asked and asked.skill) == skill
+
+
 @pytest.mark.parametrize("question, options, proposal, answer", [
     (ASKED, [], Proposal(answer="0", basis="absent"), "0"),
-    (ASKED, [], Proposal(answer="2", basis="absent"), None),  # a claim without a proof
+    (ASKED, [], Proposal(answer="2", basis="absent"), None),
     (ASKED, [], Proposal(answer="2", basis="stated", quote="Kubernetes for 2 years"), None),
-    ("Do you know HPLC?", ["Yes", "No"],
+    ("How many years of experience do you have with HPLC?", [],
+     Proposal(answer="2", basis="stated", quote="HPLC for 2 years"), "2"),
+    ("How many years of experience do you have with HPLC?", [],
+     Proposal(answer="15", basis="stated", quote="HPLC for 2 years"), None),
+    ("How many years of experience do you have with HPLC?", [],
+     Proposal(answer="0", basis="absent"), None),  # the CV names it
+    ("Do you have experience with Python?", [], Proposal(answer="No", basis="absent"), None),
+    ("Do you have experience with HPLC?", ["Yes", "No"],
      Proposal(answer="Yes", basis="stated", quote="water analysis by HPLC"), "Yes"),
-    ("Do you know HPLC?", ["Yes", "No"],
+    ("Do you have experience with HPLC?", ["Yes", "No"],
      Proposal(answer="Maybe", basis="stated", quote="water analysis by HPLC"), None),
-    ("Is the site in Lyon?", ["Yes", "No"], Proposal(answer="No", basis="absent"), None),
-    ("What is your expected salary?", [], Proposal(answer="0", basis="absent"), None),
-    ("Do you have a disability?", ["Yes", "No"], Proposal(answer="No", basis="absent"), None),
-    ("Have you got a criminal record?", ["Yes", "No"],
-     Proposal(answer="No", basis="absent"), None),
-    ("Do you accept the terms?", ["Yes", "No"],
-     Proposal(answer="Yes", basis="stated", quote="Laboratory Analyst"), None),
     (ASKED, [], Proposal(), None),
 ])
 def test_code_decides_what_an_inferred_answer_may_say(question, options, proposal, answer):
-    assert inference.accepted(question, options, proposal, CV) == answer
+    asked = inference.topic(question)
+    known = [Fact("x", "Python years", "5")]  # said by the applicant elsewhere
+    assert asked and inference.accepted(asked, options, proposal, CV, known) == answer
 
 
 class Papers:
@@ -201,27 +242,23 @@ async def test_autopilot_sends_an_inferred_answer_and_keeps_it(  # noqa: F811
         steps.append(("TYPE_TEXT", ASKED, "answer_1"))
     application, request = await auto.run(html, steps)
     async with AsyncSessionLocal() as db:
-        stored = list((await db.scalars(StoredAnswer.__table__.select())).all())
         rows = [(r.meaning, r.value, r.source) for r in
                 (await db.execute(StoredAnswer.__table__.select())).all()]
     assert auto.clicks == (1 if sent else 0), request.reason
-    assert rows == ([(ASKED, "0", answers.INFERRED)] if sent else []), stored
+    assert rows == ([(ASKED, "0", answers.INFERRED)] if sent else [])
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_an_answer_of_the_owner_is_never_replaced(auto):  # noqa: F811
+async def test_an_inferred_answer_is_stable_and_gives_way_to_the_owner(auto):  # noqa: F811
+    sap = "Do you have experience with SAP?"
     async with AsyncSessionLocal() as db:
         await answers.save_answer(db, meaning=ASKED, value="4")
-        assert await answers.keep_inferred(db, ASKED, [], "0", company="Example") is None
-        other = await answers.keep_inferred(db, "Do you know SAP?", ["Yes", "No"], "No", company="Example")
-        again = await answers.keep_inferred(db, "Do you know SAP?", ["Yes", "No"], "Yes", company="Example")
-        assert (other.id, other.value, again.value) == (again.id, "No", "Yes")
-        facts = await answers.load_facts(db, company="Example")
-        row = await db.scalar(StoredAnswer.__table__.select().where(StoredAnswer.source == "inferred"))
-        mine = await db.get(StoredAnswer, row)
-        await answers.save_answer(db, meaning=mine.meaning, value="No", row=mine)
-        assert mine.source == "owner"  # confirmed or changed: JobPilot no longer replaces it
-        assert await answers.keep_inferred(
-            db, mine.meaning, ["Yes", "No"], "Yes", company="Example") is None
-    assert {f.value for f in facts if f.meaning == ASKED} == {"4"}
-    assert any(f.meaning == "Do you know SAP?" for f in facts)
+        assert await answers.keep_inferred(db, ASKED, "0") is None
+        first = await answers.keep_inferred(db, sap, "No")
+        assert await answers.keep_inferred(db, sap, "Yes") == first and first.value == "No"
+        mine = (await db.scalars(select(StoredAnswer).where(StoredAnswer.meaning == sap))).one()
+        await answers.remove(db, mine)  # Deleted: it does not come back by itself.
+        assert await answers.keep_inferred(db, sap, "No") is None
+        assert sap not in {f.meaning for f in await answers.load_facts(db, company="Example")}
+        again = await answers.save_answer(db, meaning=sap, value="Yes")
+        assert (again.id, again.source, again.value) == (mine.id, "owner", "Yes")

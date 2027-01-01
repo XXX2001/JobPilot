@@ -264,7 +264,7 @@ One answer holds the list, as `names: whole number` entries separated by ";". Se
 Excel / Microsoft Excel: 1; laboratory analysis: 2; anything else: 0
 ```
 
-- The subject of the question must be one of the names: "Excel VBA" is not "Excel". Words in brackets are left out: "C (programming language)" is "C". A skill that is not listed gets the number of `anything else` when that number is 0 or the CV names the skill; otherwise the list says nothing and the answer is [inferred](#inferred-answers).
+- The subject of the question must be one of the names: "Excel VBA" is not "Excel". A bracket that only explains the name is left out: "C (programming language)" is "C". A skill that is not listed gets the number of `anything else` when that number is 0 or the CV names the skill; otherwise the list says nothing and the answer is [inferred](#inferred-answers).
 - One entry that does not have this form makes the whole list unused.
 - It fills typed fields only, not a drop-down list or a set of choices. It knows English and French wordings (`backend/applier/experience.py#answer`).
 - A question on two subjects or on a level gets no answer from the list.
@@ -272,14 +272,14 @@ Excel / Microsoft Excel: 1; laboratory analysis: 2; anything else: 0
 
 #### Inferred answers
 
-A required question without a stored answer is first put to your papers: the CV and the answers you gave before (`backend/applier/harness/infer.py#infer`).
+A required question about one named skill ("How many years with X?", "Do you have experience with X?", in English, French and German) without a stored answer is first put to your CV (`backend/applier/harness/infer.py#topic`, `backend/applier/harness/infer.py#infer`).
 
 1. The form model proposes a short answer and quotes the line that proves it.
-2. Code checks the quote (`backend/applier/harness/infer.py#accepted`). What the papers do not mention can only be denied, "0" or "No", and only for a skill or experience.
-3. A second call, which sees the papers and the answer but not the first reasoning, tries to refute it. In doubt the question stays yours.
-4. The answer is stored and used again (`backend/applier/answers.py#keep_inferred`). Settings shows it as written by JobPilot; **Still correct** or **Edit** makes it yours. It never replaces an answer of yours.
+2. Code checks it (`backend/applier/harness/infer.py#accepted`): the quote stands in the CV and a number of years stands in the quote. A skill is denied, "0" or "No", only when neither the CV nor an answer of yours names it.
+3. A second call, which sees the CV, the answer and the quote, tries to refute it. In doubt the question stays yours.
+4. The answer is stored and used again (`backend/applier/answers.py#keep_inferred`). Settings shows it as written by JobPilot; **Still correct** or **Edit** makes it yours. It never replaces an answer of yours, and one that you delete does not come back. It is asked again after 90 days.
 
-Consent, private questions, salary, availability, permits and motivation are never inferred (`backend/applier/harness/infer.py#may_infer`).
+Every other question stays yours: consent, private matters, salary, dates, permits, diplomas and motivation.
 
 #### Places
 

@@ -156,6 +156,7 @@ class Upload(Target):
     kind: Literal["upload"]
     id: str
     label: str
+    own: str  # its own accessible name, without the words of the box around it
     name: str
     input_id: str
     accept: str

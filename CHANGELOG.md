@@ -20,6 +20,8 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 - **Accounts on employer sites work on more pages:** a hidden box for robots made JobPilot miss the account page of a
   common application system, so no account was ever opened there. It also follows "Sign in with e-mail", and signs in
   after a sign-up that ends on the sign-in page.
+- **Fixed:** a consent that JobPilot had accepted was open again on the last page of a form, which was then not sent.
+  The last page is also read to its end at once, not with one look of the form model per screen.
 - **The sign-in box and the job search of a site are no longer taken for the form.** "Stay signed in" is not asked.
 - Picked forms that were left open before are closed, and their jobs get their second try.
 

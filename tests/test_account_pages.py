@@ -102,7 +102,7 @@ async def test_an_account_is_opened_and_the_form_reached(page, services, first, 
     assert await page.locator("textarea").count() == 1
     assert await page.evaluate("[window.signups, window.signins || 0]") == [1, int(after == "in")]
     recorded = [call.kwargs["status"] for call in registry.record_account.await_args_list]
-    assert recorded == ["attempted", "created"] + (["signed_in"] if after == "in" else [])
+    assert recorded == ["attempted", "signed_in" if after == "in" else "created"]
     assert SECRET not in repr(registry.record_account.await_args_list)
 
 
@@ -235,3 +235,54 @@ async def test_what_a_sign_up_page_may_say(page, said, more):  # noqa: F811
     await page.evaluate("said => document.querySelector('form').insertAdjacentHTML("
                         "'beforeend', `<p>${said}</p>`)", said)
     assert bool(await unattended.account_asks_more(page)) is more
+
+
+@pytest.mark.parametrize("call", [
+    "fetch('/graphql', {method: 'POST', body: 'x'})", "navigator.sendBeacon('/events', 'x')"])
+async def test_a_page_that_posts_as_it_changes_is_no_sign_of_a_send(
+        auto, by_itself, monkeypatch, call):  # noqa: F811
+    monkeypatch.setattr(accounts, "job_site_password", AsyncMock(return_value=SECRET))
+    html = by_script("ways", form(NAME), "form").replace(
+        "window.show=name=>{", "window.show=name=>{" + call + ";")
+    steps = [("WAIT",), ("TYPE_TEXT", "Email Address*", "profile_email"),
+             ("CLICK", "Create Account", "none"), *FILL]
+    application, request = await auto.run(html, models=[judging(Walled(steps), "none")], **ALL)
+    assert application.status == "applied", request.reason
+
+
+@pytest.mark.parametrize("said", [
+    "We could not create your account. Please contact the employer.",
+    "This e-mail address is already in use."])
+async def test_a_refused_sign_up_is_no_account(auto, by_itself, monkeypatch, said):  # noqa: F811
+    monkeypatch.setattr(accounts, "job_site_password", AsyncMock(return_value=SECRET))
+    refused = f"<p>{said}</p>" + account(
+        "Sign In", "<label>Password* <input type=password autocomplete=current-password></label>",
+        "document.querySelector('#err').textContent='Invalid e-mail or password.'", "<p id=err></p>")
+    views = {"up": SIGN_UP.replace("{then}", "show('in')"), "in": refused}
+    html = ("<body></body><script>const views=" + json.dumps(views).replace("</", "<\\/")
+            + ";window.show=name=>{document.body.innerHTML=views[name]};show('up')</script>")
+    typed = ("TYPE_TEXT", "Email Address*", "profile_email")
+    steps = [typed, ("CLICK", "Create Account", "none"), typed, ("CLICK", "Sign In", "none")]
+    application, request = await auto.run(html, models=[judging(Walled(steps), "none")], **ALL)
+    assert (application.status, request.status) == ("cancelled", "failed")
+    assert "open tab" not in request.reason and "mailbox" not in request.reason
+    assert all(row.status not in {"created", "signed_in"} for row in await rows(SiteCredential))
+
+
+async def test_a_box_for_robots_is_never_offered(page):  # noqa: F811
+    await page.set_content("""<form><label>Name<input></label><label>Website. This input is for
+        robots only, do not enter if you're human.<input name=website></label></form>""")
+    assert not any("Website" in a["label"] for a in controls(await observe(page)))
+
+
+@pytest.mark.parametrize("html", [
+    "<form><label>E-mail<input name=u></label><label>Choose a password<input type=password></label>"
+    "<a href=/in>Already registered? Log in</a><button>Apply</button></form>",
+    "<form><fieldset><label>Search your university<input required></label><button>Search</button>"
+    "</fieldset><button>Apply</button></form>",
+    "<form><label>Keywords describing your profile<input></label><label>Notice period<input></label>"
+    "<button>OK</button></form>",
+])
+async def test_fields_of_a_form_are_no_boxes_of_the_site(page, html):  # noqa: F811
+    await page.set_content(f"<main>{html}</main>")
+    assert not any(a.get("around") for a in controls(await observe(page)))

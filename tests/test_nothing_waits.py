@@ -11,7 +11,15 @@ from sqlalchemy import select
 
 from backend.applier import answers, autopilot, prepare
 from backend.applier.harness import runner
-from backend.applier.harness.infer import Proposal, Review
+from backend.applier.harness.form_model import Fact
+from backend.applier.harness.infer import (
+    Papers,
+    Proposal,
+    Review,
+    allowed,
+    heard_of_it,
+    owners_alone,
+)
 from backend.applier.harness.outcome import MAYBE_SENT, NOT_SENT
 from backend.database import AsyncSessionLocal
 from backend.models import Application, OpenQuestion, PrepareRequest
@@ -348,3 +356,104 @@ async def test_a_waiting_form_of_the_owner_stops_no_picked_one(monkeypatch):
         assert row.job_match_id == second
         await prepare._end_picked(db)  # the owner's own form keeps its tab
         assert (await db.scalar(select(PrepareRequest).order_by(PrepareRequest.id))).target_id == "t"
+
+
+CONSENT = "I consent to the processing of my personal data for recruitment purposes."
+
+
+def reviewed(redraw: str) -> str:
+    """Live 2027-01-01: a dialog with a consent and then a long review page that repeats its words,
+    with the button that sends at the very end."""
+    parts = "".join(f"<section style='height:420px'><h3>Part {i}</h3><button type=button>Edit part {i}"
+                    "</button><p>What was entered before.</p></section>" for i in range(6))
+    return f"""<main role=dialog aria-modal=true><h2>Apply to Fictive Foods</h2>
+    <p id=at>Step 1 of 3</p><h3>Contact</h3><p>All about you</p>
+    <div id=list style="height:400px;overflow-y:auto"></div></main><script>
+    let on = false;
+    const box = () => `<input type=checkbox required ${{on ? 'checked' : ''}}> {CONSENT}`;
+    list.innerHTML = `{NAME}<label id=ask></label>
+      <button type=button onclick="review()">Review</button>`;
+    ask.innerHTML = box();
+    ask.onchange = () => {{ {redraw} }};
+    function review() {{ at.innerText = 'Step 3 of 3'; list.innerHTML = `<h3>Review your application</h3>{parts}
+      <section><h4>Additional questions</h4><p>{CONSENT}</p><p>Yes</p></section>
+      <button type=button id=submit onclick="document.body.innerHTML='<p>Thank you for applying!</p>'">
+      Submit application</button>`; list.scrollTop = 0; }}</script>"""
+
+
+@pytest.mark.parametrize("redraw", [
+    "on = true", "on = true; ask.innerHTML = box()",
+    # drawn without the tick first, and with it a moment later
+    "ask.innerHTML = box(); on = true; setTimeout(() => ask.innerHTML = box(), 700)"])
+async def test_an_accepted_consent_is_not_open_again_on_the_review_page(
+        auto, by_itself, papers, redraw):  # noqa: F811
+    calls = [*FILL, ("WAIT",), ("CLICK", "Review", "none")]  # DONE from there on
+    application, request = await auto.run(reviewed(redraw), calls, **ALL)
+    assert application.status == "applied", request.reason
+    assert await rows(OpenQuestion) == []
+    assert len(auto.model.pages) <= len(calls) + 3  # not one for each screen of the review page
+
+
+PAPERS = Papers("PhD in Biology, Example University\n2024 - present\nEnglish C1, German A2, Dutch: basic\n"
+                "Robotics engineer, Sample Labs", company="Fictive Foods")
+
+
+@pytest.mark.parametrize("basis, question, about, quote", [
+    ("stated", "Do you hold a robotics licence?", "robotics", "Robotics engineer"),
+    ("stated", "Do you have a robotics degree?", "robotics", "Robotics engineer"),
+    ("stated", "Do you have a PhD?", "PhD", "PhD in Biology"),  # it goes on, says the next line
+    ("stated", "Are you fluent in Dutch?", "Dutch", "Dutch: basic"),
+    ("stated", "Do you have a good command of German?", "German", "German A2"),
+    ("stated", "Do you have more than ten years of robotics behind you?", "robotics", "Robotics engineer"),
+    ("willing", "Are you comfortable coding in Python for this role?", "", ""),
+    ("willing", "Can you work unsupervised on shifts as a trained nurse?", "", ""),
+    ("willing", "Are you willing to relocate at your own expense?", "", ""),
+    ("willing", "Would you accept this role as a self-employed contractor?", "", ""),
+    ("willing", "Sind Sie nur in Teilzeit verfügbar?", "", ""),
+    ("willing", "Would you require relocation assistance?", "", ""),
+    ("absent", "Do you have a high school diploma?", "high school", ""),
+    ("absent", "Do you have family in France?", "France", ""),
+    ("absent", "Have you ever had a professional licence revoked?", "revoked", ""),
+    ("absent", "Were you employed during the last 6 months?", "last 6 months", ""),
+])
+async def test_code_lets_no_claim_through_that_the_papers_do_not_make(basis, question, about, quote):
+    answer = "No" if basis == "absent" else "Yes"
+    proposal = Proposal(answer=answer, basis=basis, about=about, quote=quote)
+    assert allowed(question, ["Yes", "No"], proposal, PAPERS) is None
+
+
+@pytest.mark.parametrize("question", [
+    "Sind Sie vorbestraft?", "Avez-vous déjà été condamné ?", "Are you an EU national?",
+    "Êtes-vous ressortissant de l'Union européenne ?", "Haben Sie eine gültige Arbeitsgenehmigung?",
+    "Do you have unrestricted working rights in the UK?", "Do you have the right to live in Germany?"])
+async def test_the_state_of_the_law_is_never_inferred(question):
+    assert owners_alone(question)
+
+
+@pytest.mark.parametrize("question", [
+    "Are you willing to relocate?", "Êtes-vous mobile géographiquement ?"])
+async def test_a_stored_limit_is_no_yes_to_any_place(question):
+    yes = Proposal(answer="Yes", basis="willing")
+    assert allowed(question, ["Yes", "No"], yes, PAPERS) == "Yes"
+    limited = Papers(PAPERS.cv, [Fact("k", "Relocation", "Only within Lyon")])
+    assert allowed(question, ["Yes", "No"], yes, limited) is None
+
+
+async def test_the_source_is_the_plainest_entry_and_answers_one_question():
+    options = ["LinkedIn employee referral", "LinkedIn"]
+    assert heard_of_it("How did you hear about us?", options, "LinkedIn") == "LinkedIn"
+    assert heard_of_it("How did you hear about us? What drives you?", [], "LinkedIn") is None
+
+
+@pytest.mark.parametrize("said, left", [
+    ("The job is in Lyon.", 1), ("By applying you agree to pay a fee of 50 euros.", 0)])
+async def test_a_form_that_reads_an_address_is_no_way_to_a_form(auto, by_itself, papers, said, left):  # noqa: F811
+    """Its one field came filled in: it goes through the send check like any form."""
+    gone = []
+    await auto.tab.page.context.route("**/done*", lambda route: (gone.append(1), route.fulfill(
+        content_type="text/html", body="<p>Thank you for applying!</p>"))[1])
+    application, request = await auto.run(
+        f"""<form action=/done><label>E-mail <input name=e value="ada@example.com" required></label>
+        <p>{said}</p><button id=submit>Apply</button></form>""", [], **ALL)
+    assert len(gone) == left, request.reason
+    assert application.status == ("applied" if left else "cancelled"), request.reason

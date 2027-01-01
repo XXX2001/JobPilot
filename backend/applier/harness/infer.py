@@ -194,7 +194,7 @@ _CONDITIONS = re.compile(
     r"(?:work|travailler|arbeiten) (?:in|from|at|a|en|au|dans)|"
     r"in \w+ (?:zu )?arbeiten)\b")
 _LANGUAGE = (r"german|french|english|spanish|italian|dutch|allemand|francais|anglais|espagnol|italien|"
-             r"neerlandais|deutsch\w*|franzosisch\w*|englisch\w*|spanisch\w*|italienisch\w*")
+             r"neerlandais|portug\w*|polish|polonais|polnisch\w*|arab\w*|greek|grec|chinese|chinois|deutsch\w*|franzosisch\w*|englisch\w*|spanisch\w*|italienisch\w*")
 # Words that make a claim, a commitment or a price of it, and words that turn it round.
 _BINDS = re.compile(
     r"\b(?:salar\w*|salair\w*|pay|paid|unpaid|gehalt\w*|remunerat\w*|fees?|frais|deposit\w*|cautions?|"
@@ -212,7 +212,13 @@ _BINDS = re.compile(
     r"(?:able to|can you|pouvez-vous|pourriez-vous)\b.{0,20}\b(?:work|travailler) "
     r"(?:in|a|en|au|dans)(?! (?:the office|person|shifts?|equipe))|konnen sie in \w+ arbeiten|"
     r"prevent\w*|empech\w*|hinder\w*|contraintes?|constraints?|restrict\w*|limit\w*|obstacles?|objections?|"
-    r"reluctan\w*|unwilling|unable|refus\w*|not|pas|nicht|kein\w*|problem\w*|issues?|against|contre)\b|"
+    r"reluctan\w*|unwilling|unable|refus\w*|not|pas|nicht|kein\w*|problem\w*|issues?|against|contre|"
+    r"only|solely|seulement|uniquement|exclusivement|nur|ausschliesslich|require[sd]?|need\w*|"
+    r"besoin|benotig\w*|brauch\w*|prefer\w*|prefer\w*|lieber|expenses?|depenses?|kosten|commission\w*|"
+    r"provision\w*|self-employed|freelance\w*|contractor|independant\w*|selbststandig\w*|"
+    r"(?:years?|ans|jahre\w*) (?:in|of|en|de|d'|als|in)\b|own (?:means|expense|cost)|operat\w*|driv\w*|us(?:e|ing)|coding|cod(?:er|e)|programm\w*|"
+    r"teach\w*|trained|qualified|duties|as an?|en tant que|als|because|credit|repay\w*|share|"
+    r"give up|probation|conduire|utilis\w*|bedien\w*|fahren)\b|"
     rf"[€$£]|\b(?:{_LANGUAGE})\b")
 # No paper settles these: a "no" would be a declaration in the owner's name, and a price is theirs.
 _DECLARED = re.compile(
@@ -222,6 +228,14 @@ _DECLARED = re.compile(
     r"licencie\w*|gekundigt|bankrupt\w*|bound by|obligations?|confidential\w*|geheimhaltung\w*|"
     r"agreements?|accords?|vereinbarung\w*|shares|shareholder\w*|actions|actionnaire\w*|aktien|"
     r"conflicts? of interests?|conflits? d'interets?|interessenkonflikt\w*)\b")
+# The state of the law and not of the papers: a right to work, a nationality, a criminal record.
+_LEGAL_STATUS = re.compile(
+    r"\b(?:vorbestraft\w*|vorstrafe\w*|straf(?:tat|regist)\w*|condamn\w*|casier|convict\w*|criminal\w*|"
+    r"offen[cs]es?|offenders?|nationals?|nationalit\w*|ressortissante?s?|citizen\w*|citoyen\w*|"
+    r"(?:eu-?|staats)burger\w*|staatsangehorig\w*|arbeitsgenehmigung\w*|arbeitserlaubnis\w*|"
+    r"aufenthalts\w*|working rights|rights? to (?:live|work|reside)|settled status|share code|"
+    r"leave to remain|refugee|blue card|residen(?:ce|cy|t)(?: permit| status)|titres? de sejour|permis de (?:travail|sejour)|"
+    r"(?:autorisation|permission|droit) de (?:travail\w*|sejour)|sponsor\w*|visas?|work permits?)\b")
 # A question that is put the other way round, so that a "no" to it claims something, or about an
 # earlier application, which no paper here would show.
 _TURNED = re.compile(
@@ -239,6 +253,15 @@ _WOULD_SHOW = re.compile(
     r"doctora\w*|regist\w*|immatricul\w*|adeli|rpps|habilitation\w*|accredit\w*|qualifi\w*|"
     r"zertifi\w*|fuhrerschein\w*|\w+schein|approbation|training|formation|ausbildung|experience|"
     r"erfahrung\w*)\b")
+# Of these only some forms would be shown: a family of their own, a licence that was withdrawn and
+# the time since the last job are nowhere in a CV.
+_NOT_SHOWN = re.compile(
+    r"\b(?:revok\w*|suspend\w*|withdrawn|points|clean|retire[rz]?|entzogen|(?:last|past|derni\w*|letzte\w*)"
+    r" (?:\d+ )?(?:six |twelve )?(?:months?|years?|weeks?|mois|ans?|annees?|monate?\w*|jahre?\w*)|"
+    r"a charge|dependants?|dependents?|competitors?|concurrents?|another name|autre nom|job seeker|"
+    r"high school|secondary|baccalaureat|abitur|teams?|equipe|customers?|clients?|kunden|at all|"
+    r"elsewhere|offender|vote|asked to leave)\b")
+_RELATIVES = re.compile(r"\b(?:relatives?|family|related to|proches?|famille|verwandt\w*|angehorig\w*|familie)\b")
 # Questions whose subject is the employer itself: the answer is for that one alone.
 WITH_THEM = re.compile(
     r"\b(?:us|our|nous|notre|nos|uns|unser\w*|this (?:company|group|employer|organi[sz]ation)|"
@@ -257,6 +280,15 @@ _GENERIC = frozenset("""
     employed worked work working job salarie travaille deja member membre experience
 """.split())
 _UNITS = frozenset("year years month months an ans annee annees mois jahr jahre monat monate".split())
+# A question about one of these is proved only by a passage that names the same kind of thing.
+_KINDS = tuple(re.compile(words) for words in (
+    r"\b(?:licen[cs]e[ds]?|permis|permits?|fuhrerschein\w*|\w*lizenz\w*|\w+schein)\b",
+    r"\b(?:degrees?|diplom\w*|abschluss\w*|studium|studies|studied|graduat\w*|phd|ph\.d|doctora\w*|"
+    r"masters?|bachelors?|bac|bts|dut|engineering school|ecole|university|universit\w*)\b",
+    r"\b(?:certif\w*|zertifi\w*|accredit\w*|habilit\w*)\b",
+    r"\b(?:regist\w*|inscri\w*|immatricul\w*|eingetragen)\b",
+    r"\b(?:manag\w*|supervis\w*|encadr\w*|geleitet|led|lead\w*|direct\w*|dirig\w*)\b",
+    r"\b(?:expert\w*|advanced|avance\w*|specialist\w*|specialis\w*)\b"))
 # The names of one level of study.
 _SAME_LEVEL = (
     ("master", "bac+5", "bac +5", "bac + 5", "m2", "msc", "ingenieur", "master's"),
@@ -271,6 +303,10 @@ _THIS = (r"(?:us|(?:this|the|our)\b.{0,40}\b(?:job|position|role|vacancy|posting
 _LANGUAGES = frozenset({"english", "french", "german", "spanish", "italian"})
 _FLUENT = re.compile(r"\b(?:fluen\w*|courant|couramment|fliessend|verhandlungssicher|native|bilingu\w*|"
                      r"maternelle|mother tongue|muttersprach\w*|c[12])\b")
+# A question that asks for more than a word of the language, in any language.
+_GOOD = re.compile(r"\b(?:proficien\w*|(?:good|excellent|strong|full|working) (?:command|knowledge|level)|"
+                   r"command of|(?:bonne?|excellente?) (?:maitrise|connaissance|niveau)|maitris\w*|"
+                   r"(?:sehr )?gute?\w* \w*kenntnisse|beherrsch\w*)\b")
 _DEGREE = re.compile(r"\b(?:phd|ph\.d|doctora\w*|promotion|masters?|bachelor\w*|degree|diplom\w*|qualification|education|level of study|niveau d'etudes?|"
                      r"abschluss|obtained|obtenu|graduat\w*)\b")
 _GOING_ON = re.compile(
@@ -286,6 +322,8 @@ _HEARD = re.compile(
 _OWN_PAST = re.compile(r"\b(?:your|ton|tes|votre|vos|ihre?\w*|last|previous|dernier\w*|ancien\w*|letzte\w*|yourself)\b")
 
 
+_BY_PERSON = re.compile(r"\b(?:referr\w*|recommend\w*|coopt\w*|cooptation|empfehl\w*|friend|amis?|"
+                        r"employee|salarie\w*|collegue|tv|television|radio)\b")
 # The entries that say it, from the exact one to the widest.
 _BOARD_KINDS = tuple(re.compile(words) for words in (
     r"\b(?:job ?(?:boards?|sites?|portals?)|sites? (?:d'emploi|emploi|de recrutement)|jobborsen?|"
@@ -298,13 +336,16 @@ _BOARD_KINDS = tuple(re.compile(words) for words in (
 def heard_of_it(question: str, options: Sequence[str], board: str) -> str | None:
     """Where the applicant found the job: the job site of the posting, or the nearest entry."""
     asked = _normal(question)
-    if not board or not _HEARD.search(asked) or _OWN_PAST.search(asked):
+    if not board or not _HEARD.search(asked) or _OWN_PAST.search(asked) or (
+            re.search(r"\?\W*\w|\bwho told\b", asked)):  # a second question beside it
         return None
     if not options:
         return board
     for words in (re.compile(rf"\b{re.escape(_normal(board))}\b"), *_BOARD_KINDS):
-        if found := [option for option in options if words.search(_normal(option))]:
-            return found[0]
+        # The shortest says the least beside it: "LinkedIn", not "LinkedIn employee referral".
+        if found := [option for option in options if words.search(_normal(option))
+                     and not _BY_PERSON.search(_normal(option))]:
+            return min(found, key=len)
     return None
 
 
@@ -313,7 +354,7 @@ def owners_alone(question: str) -> bool:
     from backend.applier.harness.unattended import private  # it reads form_model too
 
     return bool(owner_only(question) or private(question) or _topics(question) & _STATUS
-                or _DECLARED.search(_normal(question)))
+                or _DECLARED.search(_normal(question)) or _LEGAL_STATUS.search(_normal(question)))
 
 
 def _topics(question: str) -> frozenset[str]:
@@ -359,8 +400,10 @@ def _denied(question: str, about: str, papers: Papers) -> bool:
 
 
 def _unfinished(quote: str, cv: str) -> bool:
-    """Whether the line of the CV that holds the passage speaks of something still going on."""
-    return any(_GOING_ON.search(line) for line in map(_normal, cv.splitlines()) if quote in line)
+    """Whether the CV says, on the line of the passage or the next, that it still goes on."""
+    lines = [line for line in map(_normal, cv.splitlines()) if line.strip()]
+    return any(_GOING_ON.search(" ".join(lines[i:i + 2]))
+               for i, line in enumerate(lines) if quote in line)
 
 
 def _proved(asked: str, about: str, quote: str, answer: str, papers: Papers) -> bool:
@@ -375,8 +418,10 @@ def _proved(asked: str, about: str, quote: str, answer: str, papers: Papers) -> 
         # "English C1, German A2": only the part on the language that is asked about counts.
         proof = " ".join(part for part in re.split(r"[,;|/\n•]|\band\b|\bet\b|\bund\b", proof)
                          if spoken <= topics(part))
-        if not proof or _FLUENT.search(asked) and not _FLUENT.search(proof):
+        if not proof:
             return False
+    if (_FLUENT.search(asked) or _GOOD.search(asked)) and not _FLUENT.search(proof):
+        return False
     if _DEGREE.search(asked) and not _GOING_ON.search(asked) and _unfinished(quote, papers.cv):
         return False
     words = _words(about) if about and about in asked else []
@@ -384,18 +429,28 @@ def _proved(asked: str, about: str, quote: str, answer: str, papers: Papers) -> 
         counted = not said.isdigit() or any(_shown(word, proof, closely=True) for word in words)
         return said not in _NO and counted and _says(proof, answer)
     # "B2" and "5 years" in the question are part of what a yes claims.
-    measures = set(re.findall(r"\b(?:[abc][12]|\d+)\b", asked))
+    measures = set(re.findall(
+        r"\b(?:[abc][12]|\d+|two|three|five|ten|twenty|deux|trois|cinq|dix|zwei|drei|funf|zehn)\b", asked))
+    if any(kind.search(asked) and not kind.search(proof) for kind in _KINDS):
+        return False  # "Robotics engineer" is no robotics licence.
     return bool(words) and measures <= set(re.findall(r"\w+", proof)) and not (
         stored and stored.rsplit(": ", 1)[-1].strip(" .!") in _NO) and all(
         _shown(word, proof, closely=True) for word in words)
 
 
+_MOVES = re.compile(r"\b(?:relocat\w*|mobil\w*|mov(?:e|ing)|demenag\w*|umzu?zieh\w*|umzug\w*)\b")
+
+
 def _against(question: str, answer: str, papers: Papers) -> bool:
     """Whether an answer of the owner on the same matter speaks against a willing one."""
     for fact in papers.facts:
-        if fact.by_jobpilot or not _topics(question) & topics(fact.meaning):
+        if fact.by_jobpilot or not (
+                _topics(question) & topics(fact.meaning)
+                or _MOVES.search(_normal(question)) and _MOVES.search(_normal(fact.meaning))):
             continue
         value = _normal(fact.value).strip(" .!")
+        if _MOVES.search(_normal(fact.meaning)) and value not in _YES:
+            return True  # "Only within Lyon" is a limit, and no yes to any place.
         if value in _NO or _normal(answer).strip(" .!") not in _YES and not _says(value, answer):
             return True
     return False
@@ -423,7 +478,9 @@ def allowed(question: str, options: Sequence[str], proposal: Proposal, papers: P
         case "absent":
             return answer if (
                 said in _NO and about and about in asked and _WOULD_SHOW.search(asked)
-                and not _TURNED.search(asked.split("?")[0])
+                and not _TURNED.search(asked.split("?")[0]) and not _NOT_SHOWN.search(asked)
+                and (not _RELATIVES.search(asked) or WITH_THEM.search(asked)
+                     or bool(papers.company) and _normal(papers.company).strip() in asked)
                 and _denied(question, about, papers)) else None
         case "stated":
             return answer if _proved(asked, about, quote, answer, papers) else None

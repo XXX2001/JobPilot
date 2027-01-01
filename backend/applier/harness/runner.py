@@ -1065,6 +1065,7 @@ def _owner_message(result: HarnessResult) -> str:
 _TOLD = (
     ("check these answers: ", "no stored answer proves the answer to: "),
     ("left for you: ", "no answer for: "),
+    ("read this on the page first: ", "the page says: "),
     ("read this on the page: ", "the page says: "),
     ("read the texts JobPilot wrote: ", "JobPilot may not send texts that it wrote: "),
     ("look at the button ", "it is not clear what this button sends: "),
@@ -1075,6 +1076,11 @@ _TOLD = (
     ("The page changed after your review — check it again.", "The page changed."),
     (" — fix them before approving", ""),
 )
+
+
+# The sentence or the end of one that asks somebody to go on by hand.
+_FOR_OWNER = re.compile(
+    r"(?:^|(?<=[.:])|(?<=, )|;)[^.:;]*\b(?:open tab|your mailbox|Settings|your existing browser)\b[^.]*\.?", re.I)
 
 
 def _told(said: str) -> str:
@@ -1089,7 +1095,7 @@ def why_unsent(result: HarnessResult | None, held: Sequence[str]) -> str:
         return ""
     if result.login_host:
         return f"{result.login_host} asks for a sign-in" + (
-            f" ({result.login_note})" if result.login_note else "")
+            f" ({note})" if (note := _told(_FOR_OWNER.sub("", result.login_note))) else "")
     if result.waiting_for == "captcha":
         return "the site asks for a CAPTCHA that JobPilot does not solve"
     if result.waiting_for == "permission":

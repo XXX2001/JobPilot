@@ -271,6 +271,12 @@ MAX_UNFOLDS = 3
 _UNFOLD_WAIT_S = 0.3  # for a request that a script sends a moment after the press
 # How long a form may take to appear after the press of its button: 16 looks, half a second each.
 _ENTRY_LOOKS, _ENTRY_WAIT_S = 16, 0.5
+# Whether pressing it reads an address that holds what stands in the fields of its form: the
+# guard lets reads pass.
+_CARRIES = r"""const f=e.form;
+    if (!f || e.type==='button' || (e.getAttribute('formmethod') || f.method).toLowerCase()!=='get') return false;
+    return [...f.elements].some(a=>a.name && a!==e && !a.disabled && !['hidden','submit','button'].includes(a.type) &&
+        (['checkbox','radio'].includes(a.type) ? a.checked : String(a.value||'').trim()));"""
 MAX_ENTRIES = 2  # a page that changes its address at each press is not pressed for ever
 _MAY_HAVE_SENT = "The page may have sent the application while JobPilot filled it in"
 
@@ -660,9 +666,13 @@ class _Run:
                     if key in self.answers:
                         self.answers.setdefault(self.answer_key(snap, action), self.answers[key])
             for key, (seen, asked, entry) in list(self.questions.items()):
-                if identity_of(seen, asked) == old:
+                at = identity_of(seen, asked)
+                if at == old:
                     self.questions.setdefault(self.question_key(snap, action),
                                               (snap, action, entry))
+                elif (at[:2] == old[:2] and at not in shown and name_of(asked) == name
+                        and link_words(asked) == link_words(action)):
+                    entry["settled"] = True  # Seen empty between the press and the new drawing.
 
     def kept(self, value: str, shown: str | bool):
         """Nobody reviews an unattended form: what the page made of a value must be the value."""
@@ -944,8 +954,13 @@ class _Run:
             question, options = await self.question_data(snap, action)
             entry = open_question(question, options=options, kind=_owner_control(action) or "fact",
                                   required=bool(action.get("required")))
-            self.result.open_questions.append(entry)
             self.questions[key] = (snap, action, entry)
+            if identity_of(snap, action) in self.accepted_links:
+                # Drawn again after it was accepted, and now listed under its own words (live
+                # 2027-01-01: the consent of one step was open again at the last one).
+                entry["settled"] = True
+                return
+            self.result.open_questions.append(entry)
             if await self.unanswered(snap, action):
                 self.asked_empty.add(key)
             # "Yes" alone would tell the owner nothing.
@@ -2762,6 +2777,12 @@ class _Run:
         self.paused_step = -1
         self.completion_scrolls += 1
         await self.note("scroll", "Scroll down", "looked for more of the form", changed=True)
+        # A review page holds only text and "Edit" buttons, over many screens (live 2027-01-01:
+        # eight screens, each with a call to the model).
+        below = await self.observation()
+        if not any(a["kind"] != "click" or a.get("role") not in {"button", "link"} or
+                   self.sends_form(a) for a in controls(below)) and not below["uploads"]:
+            await self.scroll_for_more(below)
         return True
 
     def advances(self, action: Control):
@@ -2854,13 +2875,16 @@ class _Run:
             and site_policy.site_of(start) in {"known_system", "other"}
         ):
             return False
-        registry = self.setup.account_flow.registry
-        if await registry.find_account(registry.site_key(start)) is not None:
+        flow = self.setup.account_flow
+        site = flow.registry.site_key(start)
+        if flow.key == site or await flow.registry.find_account(site) is not None:
             return False
         await self.require_fresh(snap, action)
         self.check_limits()
         guard = self.guard = self.guard or await EntryGuard.start(self.page)
         if guard is None or await guard.worker():
+            return False
+        if await on_node(identity_of(snap, action), _CARRIES):
             return False
         before = self.fields_of(snap)
         self.arrival_host, opened = site_host(start), False
@@ -3553,20 +3577,20 @@ class _Run:
         return changed
 
     async def way_to_account(self, snap: Snapshot) -> bool:
-        """Press "Sign in with e-mail" or "Create account" on a page that shows no password yet."""
+        """Press "Sign in with e-mail" or "Create account" on a page that shows no password yet.
+
+        As the other switches of an account page it needs no guard: nobody is signed in, nothing
+        was entered, and its whole name says what it opens.
+        """
         flow = self.setup.account_flow
-        if self.form_started() or self.result.maybe_sent or snap["private_boxes"] or (
-                self.guard is not None and not self.guard.shut):
-            return False
-        guard = self.guard = self.guard or await EntryGuard.start(self.page)
-        if guard is None or await guard.worker():
+        if self.form_started() or self.result.maybe_sent or snap["private_boxes"]:
             return False
         self.pressed_when = time.monotonic()
         if not (pressed := await flow.press_way(self.page)):
             return False
         self.result.clicked += 1
         self.took_step("click", pressed, changed=True)
-        await self.note("click", pressed, "ok, with sending cut off")
+        await self.note("click", pressed, "ok")
         self.previous = None
         return True
 
@@ -3691,7 +3715,7 @@ class _Run:
             stop = "skip"
         else:
             stop = await self.click_stop(snap, action)
-        if stop in {"submit_point", "ready"} and (
+        if (stop == "submit_point" or stop == "ready" and not self.form_context(snap)) and (
                 await self.follow_link(snap, action) or await self.press_entry(snap, action)):
             return None
         if self.account is None and action.get("submits") and not moves and _answers(action):

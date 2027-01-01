@@ -772,14 +772,14 @@
     const secrets=inside.filter(c=>c.type==='password');
     return secrets.length===1 && !/new-password/.test(secrets[0].autocomplete||'') &&
       (/current-password/.test(secrets[0].autocomplete||'') ||
-        allControls.some(c=>form.contains(c) && !field(c) && signInWord.test(plain(name(c)||c.value||'')))) &&
+        allControls.some(c=>form.contains(c) && !field(c) && c.tagName!=='A' && signInWord.test(plain(name(c)||c.value||'')))) &&
       inside.filter(c=>c!==secrets[0] && typed(c)).length<=1 && inside.every(c=>c===secrets[0] ||
         c.tagName==='INPUT' && ['text','email','tel','checkbox','hidden'].includes(c.type));
   };
   // The part of the page that searches the jobs of the site: key words and a search button,
   // without a file, a person's address or a button that does anything else.
   const searchWord=/\b(?:search|rechercher?|suchen?|suchbegriff\w*|keywords?|mots?[\s-]cles?|stichwort\w*)\b/;
-  const searchButton=/^\W*(?:search|find|go|(?:lancer la )?recherche[r]?|trouver|suchen?|finden|voir les offres|ok)\b.{0,25}$/;
+  const searchButton=/^\W*(?:search|(?:lancer la )?recherche[r]?|trouver|suchen?|finden|voir les offres)\b.{0,25}$/;
   const siteSearch=e=>{
     for (let p=parent(e), up=0; p && up<12 && !p.matches('body,html'); p=parent(p), up++) {
       const inside=allControls.filter(c=>p.contains(c));
@@ -791,7 +791,7 @@
     return false;
   };
   cache.around=e=>!cache.touched.has(e) && e.type!=='file' && field(e) &&
-    (cache.ofSite(e) && !cache.required(e) || signInBox(e) || siteSearch(e));
+    (signInBox(e) || !cache.required(e) && (cache.ofSite(e) || siteSearch(e)));
   const required = (e,ctx,label) => !cache.apart(e) && isRequired(e,ctx,label);
   const isRequired = (e,ctx,label) => !!e.required || e.getAttribute('aria-required')==='true' ||
     closest(e,'[role="radiogroup"]')?.getAttribute('aria-required')==='true' ||
@@ -920,7 +920,7 @@
         submits:inputSubmits(e)});
       continue;
     }
-    if (!safe(e) || !usable(e) || e.matches(':disabled') || closest(e,'[aria-disabled="true"]')) continue;
+    if (isTrap(e) || !safe(e) || !usable(e) || e.matches(':disabled') || closest(e,'[aria-disabled="true"]')) continue;
     if (chosenEntry(e)) continue;
     const target=anchor(e), r=target.getBoundingClientRect(), rname=role(e);
     // The reader lists no date or time field, so nobody was offered this one.

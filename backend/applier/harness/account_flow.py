@@ -108,6 +108,14 @@ _ERROR = re.compile(
     re.I,
 )
 
+# What a page says instead of the form when a sign-up did not work.
+_NOT_OPENED = re.compile(
+    r"(?:could not|couldn['’]t|cannot|unable to) (?:open|create|register|complete|process)|"
+    r"(?:temporarily|currently) unavailable|try again later|something went wrong|"
+    r"n['’]a pas pu|impossible de (?:créer|traiter)|(?:temporairement|actuellement) indisponible|"
+    r"réessaye[rz]|une erreur (?:est survenue|s['’]est produite)|"
+    r"(?:konnte|könnte) nicht|nicht (?:verfügbar|möglich)|später erneut|fehler aufgetreten", re.I)
+
 # No values, HTML, or password-bearing attributes are returned. Include open shadow roots.
 _DOM = r"""
     const query = (root, selector) => [...root.querySelectorAll('*')].flatMap(e =>
@@ -160,14 +168,26 @@ _DOM = r"""
             'phonenumber|telephone|tel|telefon|telefonnummer|country|countryname|pays|land)$');
         const named = label(e);
         // "Username (your e-mail address)": what stands in brackets explains the name.
-        return named ? allowed.test(normalize(named)) || /^(identifiant|username|user|email)$/
+        return named ? allowed.test(normalize(named)) || /^(identifiant|username|user|email|emailorusername|usernameoremail|emailouidentifiant|mobilenumber)$/
                 .test(normalize(named.replace(/\([^)]*\)/g, ''))) :
             [e.autocomplete, e.name, e.id, e.placeholder].some(s => allowed.test(normalize(s)));
     };
+    // The job search and the language list around the page, and the hidden answer of a captcha.
+    const beside = e => /captcha/i.test([e.name, e.id].join(' ')) && !visible(e) ||
+        !!window.__jobpilotHarness?.around?.(e) &&
+        !(e.form || e.closest('form'))?.querySelector('input[type=password]');
     const fields = root => query(root, 'input, select, textarea, [contenteditable], ' +
         '[role=textbox], [role=combobox], [role=checkbox], [role=radio], [role=switch], ' +
         '[role=slider], [role=spinbutton]')
-        .filter(e => !e.matches('input[type=submit], input[type=button], input[type=reset]') && !trap(e));
+        .filter(e => !e.matches('input[type=submit], input[type=button], input[type=reset]') &&
+            !trap(e) && !beside(e));
+    // A form of its own beside the sign-in box of the site: the page is about that form.
+    const ownForm = () => {
+        const signIn = query(document, 'input[type=password]').map(e => e.form).filter(Boolean);
+        return signIn.length > 0 && query(document, 'form').some(f => !signIn.includes(f) &&
+            [...f.elements].filter(e => visible(e) && fields(f).includes(e) &&
+                !/search/i.test(e.type) && e.type !== 'email' && !/mail/i.test(label(e))).length > 0);
+    };
     const accountElement = (e, allowCode) =>
         e.matches('button, input[type=submit], input[type=button], input[type=reset]') ||
         (e.matches('input, select') && (accountField(e) || (allowCode && code(e))));
@@ -274,10 +294,11 @@ ACCOUNT_PAGE_JS = (
         unknown: [...new Set(fields(document).filter(e => visible(e) && !accountField(e) && !code(e))
             .map(e => label(e) || e.name || e.type))].slice(0, 3),
         sends: [...passwords, ...codes].some(e => applicationText(accountText(e))),
-        application: query(document, 'input[type=file], textarea, [contenteditable]').length > 0 ||
+        application: query(document, 'input[type=file], textarea, [contenteditable]')
+                .some(e => !beside(e)) || ownForm() ||
             fields(document).some(e => !accountField(e) && !code(e)) ||
             query(document, 'form').some(f =>
-                [...f.elements].some(e => !accountElement(e, true))) ||
+                [...f.elements].some(e => !beside(e) && !accountElement(e, true))) ||
             [...passwords, ...codes, ...controls.filter(e =>
                 !e.form && !e.closest('form, fieldset, dialog, section') &&
                 /__ACCOUNT_WORDS__/i.test(label(e)))].some(e => !accountContainer(e, true))
@@ -830,6 +851,7 @@ class AccountFlow:
     pending: bool = field(default=False, init=False)
     attempted: bool = field(default=False, init=False)
     signup_since: datetime | None = field(default=None, init=False)
+    signed_up: bool = field(default=False, init=False)  # a sign-up was pressed in this run
     verification_read: bool = field(default=False, init=False)
     verified: bool = field(default=False, init=False)
     failed: bool = field(default=False, init=False)
@@ -1099,7 +1121,7 @@ class AccountFlow:
             if _ERROR.search(new_text):
                 if self.switched or self.verification_read or acct is None:
                     self.failed = True
-                    unproved = self.mode == "signin" and not self.known and self.signup_since
+                    unproved = self.mode == "signin" and not self.known and self.signed_up
                     await self.record(ATTEMPTED if unproved else "failed")
                     raise AccountHandoff("Account sign-in failed")
                 if self.known:
@@ -1114,6 +1136,10 @@ class AccountFlow:
                 self.switched = True
                 self.signup_since = None
         if acct is None:
+            if self.attempted and self.mode == "signup" and not self.verified and (
+                    _NOT_OPENED.search(await _page_text(page))):
+                self.failed = True  # The record stays "attempted": it claims no account.
+                raise AccountHandoff("The site did not open the account")
             if self.attempted and not self.failed:
                 await self.record(
                     "verified"
@@ -1271,6 +1297,6 @@ class AccountFlow:
         self.before_text = self.clean(await _page_text(page))
         self.pending = self.attempted = True
         if self.mode == "signup" and self.signup_since is None:
-            self.signup_since = datetime.now(UTC)
+            self.signup_since, self.signed_up = datetime.now(UTC), True
             # Before the press: a run that ends here still counts in today's new accounts.
             await self.record(ATTEMPTED)

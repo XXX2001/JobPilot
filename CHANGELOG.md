@@ -12,8 +12,10 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 - **JobPilot answers what you stored no answer for:** yes to nights, travel, mobility and an early start; no to a licence,
   a registration, an earlier job or a relative in the company that your CV and answers do not show; and any fact that
   they or the posting state. A second look tries to refute each answer. All are listed in Settings, Answers.
-- **Never made up:** work permit, nationality, health, criminal record, pay and private matters. "Prefer not to say" is
+- **Never made up:** work permit, nationality, age, health, criminal record, pay and private matters. "Prefer not to say" is
   chosen where the form offers it.
+- **An answer of yours is a limit.** With a notice period stored, JobPilot does not say that you can start at once, and
+  with "only within Lyon" stored it does not say that you are mobile.
 - **Left alone:** stay signed in, newsletters, tracking, "I have a preferred name", save this job, optional documents.
 - **Fixed:** a privacy notice that speaks of its "content", terms accepted "by applying" in a box without a mark, and
   the country of a phone number behind a plain button that shows only a code.

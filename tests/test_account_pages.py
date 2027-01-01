@@ -12,6 +12,7 @@ import pytest
 from backend.applier import autopilot
 from backend.applier.harness import account_flow, accounts, agent, unattended
 from backend.applier.harness.account_flow import account_page, why_no_account
+from backend.applier.harness.outcome import HarnessBlocked
 from backend.applier.harness.page_types import controls
 from backend.applier.harness.snapshot import observe
 from backend.models import OpenQuestion
@@ -286,3 +287,44 @@ async def test_a_box_for_robots_is_never_offered(page):  # noqa: F811
 async def test_fields_of_a_form_are_no_boxes_of_the_site(page, html):  # noqa: F811
     await page.set_content(f"<main>{html}</main>")
     assert not any(a.get("around") for a in controls(await observe(page)))
+
+
+@pytest.mark.parametrize("label", ["S'inscrire", "Register now"])
+async def test_a_way_that_posts_and_opens_nothing_leaves_nothing(
+        auto, by_itself, monkeypatch, label):  # noqa: F811
+    monkeypatch.setattr(accounts, "job_site_password", AsyncMock(return_value=SECRET))
+    sent = []
+    await auto.tab.page.context.route("**/register-for-job", lambda route: (
+        sent.append(route.request.method), route.fulfill(body="{}"))[1])
+    application, request = await auto.run(
+        f"""<h1>Technician</h1><p>Sign in to go on</p><button type=button
+        onclick="fetch('/register-for-job', {{method: 'POST', body: 'x'}})">{label}</button>""",
+        models=[judging(Walled([("WAIT",)] * 3), "none")], **ALL)
+    assert sent == [] and (application.status, request.status) == ("cancelled", "failed"), request.reason
+
+
+@pytest.mark.parametrize("then", ["no", "in"])
+async def test_an_account_that_was_not_opened_is_not_on_record(page, services, then):  # noqa: F811
+    """The site failed, or refused the password and then the sign-in with it."""
+    await open_page(page, "up", then)
+    await page.evaluate("""() => { const show = window.show; window.show = name => {
+        if (name === 'no') document.body.innerHTML = '<h1>Sorry</h1><p>We could not open your account. '
+            + 'Please try again later.</p>';
+        else if (name === 'form') document.body.insertAdjacentHTML('beforeend',
+            '<p>Incorrect e-mail or password</p>');
+        else show(name); }; }""")
+    registry, _ = services
+    with pytest.raises(HarnessBlocked):
+        await run(page, ScriptedClient([*STEPS, *AGAIN], slots={"Email Address*": "email"}),
+                  account_flow=flow(services))
+    recorded = {call.kwargs["status"] for call in registry.record_account.await_args_list}
+    assert recorded == {"attempted"}
+
+
+async def test_a_short_form_beside_the_sign_in_box_of_the_site_is_the_form(page):  # noqa: F811
+    box = ("<header><form><label>E-mail<input name=Login></label><label>Password"
+           "<input type=password></label><button>Sign in</button></form></header>")
+    await page.set_content(box + "<form><label>First name<input></label><button>Apply</button></form>")
+    assert await account_page(page) is None
+    await page.set_content(SIGN_IN + "<textarea name=g-recaptcha-response style='display:none'></textarea>")
+    assert await account_page(page) is not None

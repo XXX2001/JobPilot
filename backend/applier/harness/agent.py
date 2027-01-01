@@ -446,7 +446,7 @@ class _Run:
     clicked_toggles: set[Identity] = field(default_factory=set[Identity])
     unticked: set[Identity] = field(default_factory=set[Identity])  # the offers that came ticked and were unticked
     shown_offers: set[Identity] = field(default_factory=set[Identity])  # brought into view to be unticked
-    accepted_links: dict[Identity, list[tuple[str, str]]] = field(default_factory=dict[Identity, list[tuple[str, str]]])  # where the links of an accepted box led
+    accepted: dict[Identity, tuple[object, ...]] = field(default_factory=dict[Identity, tuple[object, ...]])  # what an accepted box said, see `box_says`
     accepted_once: set[tuple[object, ...]] = field(default_factory=set[tuple[object, ...]])  # the boxes pressed, by what they say
     popups: list[tuple[Page, float]] = field(default_factory=list[tuple[Page, float]])  # (tab, when) for every tab this page opened
     watching_popups: bool = False
@@ -665,6 +665,12 @@ class _Run:
                 await self.read_conditions()
         return snap
 
+    def box_says(self, action: Control) -> tuple[object, ...]:
+        """What tells a box from another one with the same label: its links, the words around it
+        and the step of the form that it stands on."""
+        return (self.form_step, action.get("role"), name_of(action), *click_labels(action),
+                action.get("full_nearby", ""), *link_words(action))
+
     def keep_redrawn(self, snap: Snapshot):
         """A choice of JobPilot that the page drew again is still that choice.
 
@@ -688,10 +694,10 @@ class _Run:
             if len(twins) != 1:
                 continue
             new, action = twins[0]
-            if old in self.accepted_links and self.accepted_links[old] != link_words(action):
-                continue  # Other links than those accepted: a new question.
-            if old in self.accepted_links:
-                self.accepted_links[new] = self.accepted_links[old]
+            if old in self.accepted:
+                if self.accepted[old] != self.box_says(action):
+                    continue  # Other links or words around it, or a later step: a new question.
+                self.accepted[new] = self.accepted[old]
             self.read_back[new] = self.read_back.pop(old)
             if old in self.clicked_toggles:
                 self.clicked_toggles.add(new)
@@ -709,7 +715,7 @@ class _Run:
                     self.questions.setdefault(self.question_key(snap, action),
                                               (snap, action, entry))
                 elif (at[:2] == old[:2] and at not in shown and name_of(asked) == name
-                        and link_words(asked) == link_words(action)):
+                        and self.accepted.get(old) == self.box_says(cast(Control, asked))):
                     entry["settled"] = True  # Seen empty between the press and the new drawing.
 
     def kept(self, value: str, shown: str | bool):
@@ -892,8 +898,7 @@ class _Run:
                 declare=setup.declare_notices, accept=setup.accept_terms)
             identity = words and identity_of(snap, action)
             # One press per box: a box that comes back unticked after it is the owner's.
-            said: tuple[object, ...] = (
-                action.get("role"), name_of(action), *click_labels(action), *link_words(action))
+            said = self.box_says(action)
             if not words or identity in self.clicked_toggles or said in self.accepted_once:
                 continue
             entry = self.questions.get(self.question_key(snap, action), (None, None, None))[2]
@@ -907,7 +912,7 @@ class _Run:
 
             def remember(identity: Identity, action: Control = action,
                          said: tuple[object, ...] = said):
-                self.accepted_links[identity] = link_words(action)
+                self.accepted[identity] = said
                 self.accepted_once.add(said)
                 self.chose_field = True
 
@@ -993,7 +998,7 @@ class _Run:
             entry = open_question(question, options=options, kind=_owner_control(action) or "fact",
                                   required=bool(action.get("required")))
             self.questions[key] = (snap, action, entry)
-            if identity_of(snap, action) in self.accepted_links:
+            if identity_of(snap, action) in self.accepted:
                 # Drawn again after it was accepted, and now listed under its own words (live
                 # 2027-01-01: the consent of one step was open again at the last one).
                 entry["settled"] = True
@@ -2899,8 +2904,12 @@ class _Run:
         # A review page holds only text and "Edit" buttons, over many screens (live 2027-01-01:
         # eight screens, each with a call to the model).
         below = await self.observation()
-        if not any(a["kind"] != "click" or a.get("role") not in {"button", "link"} or
-                   self.sends_form(a) for a in controls(below)) and not below["uploads"]:
+        # Several buttons beside one question are its answers.
+        asks = Counter(text for a in controls(below) if re.search(r"[?*]", text := a.get("surround", "")))
+        if not below["uploads"] and not any(
+                a["kind"] != "click" or a.get("role") not in {"button", "link"}
+                or self.sends_form(a) or _answers(a) or a.get("nearby") or "expanded" in a
+                or asks[a.get("surround", "")] > 1 for a in controls(below)):
             await self.scroll_for_more(below)
         return True
 
@@ -3022,10 +3031,7 @@ class _Run:
                         break
             if not opened and guard.cut:
                 # The page may thank for what never left, or try again: the job page comes back.
-                with suppress(PlaywrightError):
-                    await self.page.goto("about:blank")
-                    await self.page.goto(start, wait_until="domcontentloaded")
-                    guard.renewed = True
+                await self.load_again(start)
                 append_once(self.result.needs_you, f'"{action["label"]}": JobPilot pressed it '
                              "with sending cut off and no form came" + (
                                  "" if guard.doubt() else ". Nothing was sent by that"))
@@ -3040,6 +3046,14 @@ class _Run:
         await self.note("entry", action["label"], "opened the form, with sending cut off"
                         if opened else "opened no form, with sending cut off", changed=opened)
         return True
+
+    async def load_again(self, url: str):
+        """Drop what the page holds back, and show it as it was."""
+        with suppress(PlaywrightError):
+            await self.page.goto("about:blank")
+            await self.page.goto(url, wait_until="domcontentloaded")
+            if self.guard is not None:
+                self.guard.renewed = True
 
     def form_started(self):
         return bool(self.result.typed or self.result.uploads or self.chose_field)
@@ -3698,16 +3712,31 @@ class _Run:
     async def way_to_account(self, snap: Snapshot) -> bool:
         """Press "Sign in with e-mail" or "Create account" on a page that shows no password yet.
 
-        As the other switches of an account page it needs no guard: nobody is signed in, nothing
-        was entered, and its whole name says what it opens.
+        With sending cut off, as in `press_entry`: "Register" on the page of a job may also send a
+        stored profile. A page that asks for a password after it knows nobody who could apply, so
+        what it held back was no application (live pages post as they change). When the press
+        showed neither that nor a new page, the old one is loaded again and the form ends there.
         """
         flow = self.setup.account_flow
         if self.form_started() or self.result.maybe_sent or snap["private_boxes"]:
             return False
+        start, guard = self.page.url, self.guard or await EntryGuard.start(self.page)
+        if guard is None or not guard.shut:
+            return False
+        self.guard, held = guard, guard.held()
+        document = await self.page.evaluate("performance.timeOrigin")
         self.pressed_when = time.monotonic()
         if not (pressed := await flow.press_way(self.page)):
             return False
         self.result.clicked += 1
+        await asyncio.sleep(_ENTRY_WAIT_S)
+        if guard.held() > held:
+            if (await self.page.evaluate("performance.timeOrigin") == document
+                    and await _account_page(self.page) is None):
+                await self.load_again(start)
+                await self.note("click", pressed, "opened no account page, with sending cut off")
+                return False
+            guard.renewed = True
         self.took_step("click", pressed, changed=True)
         await self.note("click", pressed, "ok")
         self.previous = None

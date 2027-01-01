@@ -122,7 +122,7 @@ The button that closes a dialog box is not in the offered list when the box hold
 - **After a step was refused.** See [A step that the page refuses](#a-step-that-the-page-refuses).
 - **Cookie banners.** The refusing control of the banner replaces an accepting one (`backend/applier/harness/agent.py#_Run.cookie_refusal`). When the banner has none, the accepting control can be pressed (`backend/applier/harness/agent.py#_Run.click_stop`).
 - **One tab.** A press that opens another tab does not move the form there: the tab is closed and its address is opened in the form's own tab (`backend/applier/harness/agent.py#_Run.one_tab`). Only a tab that came within ten seconds of JobPilot's own press; any other tab is the owner's.
-- **A choice drawn again.** A page made of components can replace a question after a choice. The new control is the old one when the old one is gone and exactly one control of the same document has its role, name and words and shows the choice; a box that was accepted must also keep its links (`backend/applier/harness/agent.py#_Run.keep_redrawn`). Otherwise it is a new question. The same holds for a notice that JobPilot accepted: when the page was read between the press and the new drawing and the box was empty then, a second question may stand for the same box. It is settled with the first one, so an accepted consent is not open again on the last page.
+- **A choice drawn again.** A page made of components can replace a question after a choice. The new control is the old one when the old one is gone and exactly one control of the same document has its role, name and words and shows the choice; a box that was accepted must also keep its links, the words around it and its step of the form (`backend/applier/harness/agent.py#_Run.keep_redrawn`). Otherwise it is a new question. The same holds for a notice that JobPilot accepted: when the page was read between the press and the new drawing and the box was empty then, a second question may stand for the same box. It is settled with the first one, so an accepted consent is not open again on the last page.
 - **Ready.** Code decides it. See below.
 
 ### Lists behind a search box
@@ -175,7 +175,7 @@ After each observation the loop takes a mark that does not change when the page 
 
 A step that the model chose and that leaves this mark as it was is an idle step. After `backend/applier/harness/agent.py#MAX_IDLE_STEPS` (4) idle steps in a row the model is not asked again. Code goes on as if the model had answered `DONE`:
 
-- it scrolls on while fields can be below, without the form model as long as the screen holds only text, buttons and links and no button that sends (`backend/applier/harness/agent.py#_Run.scroll_for_more`);
+- it scrolls on while fields can be below, without the form model as long as the screen holds only text, buttons and links, and no button that sends, opens a list or answers a question (`backend/applier/harness/agent.py#_Run.scroll_for_more`);
 - it presses nothing, also no "Next" of a form in several steps;
 - then the ready check runs. A form that is not ready goes to the owner at once, without another try at its open fields (`last` in `backend/applier/harness/agent.py#_Run.finish`);
 - the result carries `no_progress`, and `backend/applier/harness/runner.py#Filling.finished` gives such a form to the owner also when it is ready: autopilot does not send a form whose model never said it was done. The message begins with "JobPilot stopped: no progress".

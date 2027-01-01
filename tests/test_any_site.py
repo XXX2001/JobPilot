@@ -303,6 +303,15 @@ async def test_the_way_of_a_partner_is_never_taken(page):  # noqa: F811
     ("May we keep your CV for two years?", ("Decline", "Accept")),
     ("We use cookies.", ("Refuser et s'abonner pour 2 \u20ac", "Accepter")),
     ("We use cookies.", ("Refuse and delete my entries", "Accept")),
+    ("Notre usine de biscuits tourne la nuit. Cela vous convient ?", ("Je refuse", "OK")),
+    ("You will bake cookies from 4 a.m. Do you agree?", ("Disagree", "Agree")),
+    ("We push hard before a release: weekend work is part of this job.", ("I decline", "OK")),
+    ("We send the notification of your interview by SMS.", ("Decline", "OK")),
+    ("Ce poste en publicité demande des déplacements chez nos partenaires.", ("Je refuse", "OK")),
+    ("Please accept the terms of use of this career portal, including cookies.", ("Decline", "Accept")),
+    ("May we keep your CV for two years and send you our newsletter?", ("No thanks", "Accept")),
+    ("May we share your profile with partner companies, for instance in advertising?", ("Decline", "Accept")),
+    ("Can you drive?<footer>Ce site utilise des cookies.</footer>", ("Je refuse", "OK")),
 ])
 async def test_a_question_over_the_page_is_not_refused(page, said, names):  # noqa: F811
     """Only cookies, tracking and offers of the site are refused. The rest asks the applicant."""
@@ -312,12 +321,41 @@ async def test_a_question_over_the_page_is_not_refused(page, said, names):  # no
     assert await page.evaluate("pressed") == []
 
 
-@pytest.mark.parametrize("refusal", ["Deny", "Non merci", "Nein, danke", "Tout rejeter", "Nur notwendige Cookies"])
+@pytest.mark.parametrize("refusal", ["Deny", "Non merci", "Nein, danke", "Tout rejeter", "Nur notwendige Cookies",
+    "Use necessary cookies only", "Nur essenzielle Cookies akzeptieren", "Do not consent", "Nicht zustimmen",
+    "Continuer sans consentir", "Tout interdire", "Je n'accepte pas", "Decline optional and accept necessary",
+    "Alle ablehnen und nur notwendige akzeptieren"])
 async def test_the_refusal_is_taken_when_the_model_would_accept(page, refusal):  # noqa: F811
     await page.set_content(over(FORM, ("Accept all", GONE), (refusal, GONE), said="Cookies help us."))
     result = await run(page, [("CLICK", "Accept all", "none")], facts=FACTS)
     assert await page.evaluate("pressed") == [refusal]
     assert result.report.ready
+
+
+@pytest.mark.parametrize("other", ["Settings", "Cookie-Einstellungen", "Plus d'options", "Refuser et s'abonner pour 2 €"])
+async def test_accept_all_is_not_pressed_beside_another_way_out(page, other):  # noqa: F811
+    await page.set_content(over(FORM, ("Accept all", GONE), (other, GONE), said="This site uses cookies."))
+    with suppress(HarnessBlocked):
+        await run(page, [("CLICK", "Accept all", "none")], facts=FACTS)
+    assert await page.evaluate("pressed") == []
+
+
+@pytest.mark.parametrize("said, names", [
+    ("We use cookies for audience measurement.", ("Refuse", "OK")),
+    ("We use <a href=#x>cookies</a> to improve this site.", ("Reject all", "Accept all"))])
+async def test_the_names_of_buttons_do_not_hide_what_a_notice_is_about(page, said, names):  # noqa: F811
+    await page.set_content(over(FORM, *((name, GONE) for name in names), said=said))
+    result = await run(page, [("CLICK", names[0], "none")], facts=FACTS)
+    assert await page.evaluate("pressed") == [names[0]] and result.report.ready
+
+
+@pytest.mark.parametrize("onward", ["Save and continue", "Étape suivante", "Speichern und weiter", "Valider"])
+async def test_a_step_of_a_form_with_a_line_about_cookies_is_no_notice(page, onward):  # noqa: F811
+    await page.set_content(over("", ("Je refuse", GONE), ("OK", GONE), (onward, GONE),
+                                said="Un permis est demandé.<footer>Ce site utilise des cookies.</footer>"))
+    with suppress(HarnessBlocked):
+        await run(page, [("CLICK", "Je refuse", "none")], facts=FACTS)
+    assert await page.evaluate("pressed") == []
 
 
 async def test_a_required_box_of_a_form_in_a_fixed_container_stays_a_question(page):  # noqa: F811
@@ -342,6 +380,15 @@ UPLOAD = "<input type=file name=upload required>"
     ("<p id=why>Your identity card, both sides</p><input type=file required aria-describedby=why>", 0),
     (f"<div>{UPLOAD}</div><p>Copy of your residence permit</p>", 0),
     (f"<h2>Step 3: Photo of yourself</h2><div>{UPLOAD}</div>", 0),
+    (f"<h1>Application for review (m/f)</h1><h2>Your documents</h2><label>Upload file{UPLOAD}</label>", 1),
+    (f"<h1>Proof of residence</h1><div>{UPLOAD}</div>", 0),
+    (f"<h1>Lettre de motivation</h1><div>{UPLOAD}</div>", 0),
+    (f"<h1>Arbeitszeugnisse</h1><div>{UPLOAD}</div>", 0),
+    (f"<p>Diplôme</p><div><div>{UPLOAD}</div></div>", 0),
+    (f"<label>Carte d'identité</label><div><label>Upload file{UPLOAD}</label></div>", 0),
+    (f"<h2>Your documents</h2><p>Work record</p><div><div>{UPLOAD}</div></div>", 0),
+    (f"<p>Anschreiben</p><div><label>Drop file here{UPLOAD}</label></div>", 0),
+    (f"<div>{UPLOAD}</div><div>Your diploma <button type=button>?</button></div>", 0),
 ])
 async def test_an_upload_without_a_name_gets_the_cv_only_when_nothing_names_it(  # noqa: F811
         page, cv, field, files):

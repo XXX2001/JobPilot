@@ -154,9 +154,10 @@ from .form_model import (
     control_key,
     declares_by_pressing,
     guesses_title,
-    has_settings,
+    leaves_a_choice,
     in_cookie_layer,
     plain_identity,
+    refusal_rank,
     refuses,
     sends_by_assent,
     statement,
@@ -287,6 +288,7 @@ _CARRIES = r"""const f=e.form;
     return [...f.elements].some(a=>a.name && a!==e && !a.disabled && !['hidden','submit','button'].includes(a.type) &&
         (['checkbox','radio'].includes(a.type) ? a.checked : String(a.value||'').trim()));"""
 MAX_ENTRIES = 2  # a page that changes its address at each press is not pressed for ever
+CLOSES_NOTICE = re.compile(r"close|dismiss|fermer|schlie(?:\u00df|ss)en|[\u00d7\u2715x]", re.I)
 _MAY_HAVE_SENT = "The page may have sent the application while JobPilot filled it in"
 
 
@@ -1827,37 +1829,28 @@ class _Run:
         """The control of the same banner that refuses, or only closes, instead of accepting."""
         if not about_cookies(action) or not COOKIE_ACCEPT.search(action["full_label"]):
             return None
-        node = await snap['_frame_refs'][action['frame']].evaluate(r"""node => {
-            const c=window.__jobpilotHarness, e=c.nodes.get(node);
-            const rank=text=>{
-                if(/^\W*(?:deny|(?:no,? |non,? |nein,? )(?:thanks?|thank you|merci|danke)|(?:do not|don.t) accept|ne pas accepter)(?: all| cookies)?\W*$/i
-                    .test(text)) return 0;
-                // "Refuse and accept the terms" accepts.
-                if(/(?:reject|refuse|decline|refuser|rejeter|ablehnen).*(?:accept|agree|akzept|zustimm)/i
-                    .test(text)) return 9;
-                if(/reject|refuse|decline|refuser|rejeter|ablehnen/i.test(text)) return 0;
-                if(new RegExp('only necessary|necessary only|essential only|'+
-                    'uniquement.*nécess|seulement.*nécess|nur.*notwendig|nur.*erforderlich', 'i')
-                    .test(text)) return 1;
-                if(/without accepting|sans accepter|ohne.*akzept/i.test(text)) return 2;
-                if(/^(close|dismiss|fermer|schließen|schliessen|×|✕|x)$/i
-                    .test(text.trim())) return 3;
-                return 9;
-            };
-            const label=a=>c.guard(a)?.[2]||a.innerText, found=new Set();
+        found = await snap['_frame_refs'][action['frame']].evaluate(r"""node => {
+            const c=window.__jobpilotHarness, e=c.nodes.get(node), found=new Map();
             let named=false;  // once the banner's own text is reached, "Close" further out is not its
             for(let p=e.parentElement;p && !p.matches('body,html');p=p.parentElement) {
                 if(p.querySelector('input:not([type=hidden]):not([type=button])'+
                     ':not([type=submit]),textarea,select,[role=combobox]')) break;
                 for(const a of p.querySelectorAll('button,a[href],input[type=button],[role=button]'))
-                    if(c.usable(a) && !a.matches(':disabled') && rank(label(a))<(named ? 3 : 9))
-                        found.add(a);
+                    if(a!==e && c.usable(a) && !a.matches(':disabled') && !found.has(a))
+                        found.set(a, [c.ids.get(a), c.guard(a)?.[2] || a.innerText || '', named]);
                 if(p.matches('dialog,[role=dialog],[role=alertdialog]')) break;
                 named ||= /cookie|traceur/i.test(p.innerText.replace(e.innerText,''));
             }
-            const best=[...found].sort((a,b)=>rank(label(a))-rank(label(b)))[0];
-            return best ? c.ids.get(best) : null;
+            return [...found.values()];
         }""", action['node'])
+        ranked = []
+        for at, (node, name, outside) in enumerate(found):
+            rank = refusal_rank(name)
+            if rank is None and not outside and CLOSES_NOTICE.fullmatch(name.strip()):
+                rank = 3
+            if rank is not None and node:
+                ranked.append((rank, at, node))
+        node = min(ranked)[2] if ranked else None
         return next((a for a in snap['actions'] if a['kind'] == 'click' and a.get('node') == node
                      and a['frame'] == action['frame'] and not a.get('submits')
                      and not matches_words(a, SUBMIT_PATTERN)), None)
@@ -1997,7 +1990,7 @@ class _Run:
                      single_upload: bool = False, only_upload: bool = False):
         """The document that an upload gets, of those at hand."""
         kind = document_for(target, self.setup.documents, default=default,
-                            single_upload=single_upload, only_upload=only_upload)
+                            single_upload=single_upload, only_upload=only_upload, goal=self.setup.goal)
         if kind == "letter" and self.wrote_letter and not letter_alone(target):
             return None  # What JobPilot wrote goes only where a letter alone is asked.
         return kind
@@ -3171,7 +3164,7 @@ class _Run:
             and not matches_words(action, SUBMIT_PATTERN) and COOKIE_ACCEPT.search(label)):
             # "Accept and continue" of a banner moves no form on. A notice with a choice beside
             # it is not accepted: it is refused there, or left alone.
-            return "skip" if has_settings(action) else None
+            return "skip" if leaves_a_choice(action) else None
         on_form = self.form_context(snap, self.page_kind)
         identity = identity_of(snap, action)
         if self.account is None and not on_form and not action.get("submits") and (

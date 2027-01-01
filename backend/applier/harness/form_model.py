@@ -505,34 +505,99 @@ _REFUSAL = re.compile(
     r"(?:\s+(?:all|everything|tout|tous|toutes|alles?|the|les|cookies?|optional|optionnels|non-essential|"
     r"tracking|and|et|und|continue[rz]?|close|fermer|schliessen))*\W*"
 )
-# What such a box may be about, beside cookies: an offer of the site.
-_OFFER = re.compile(r"\b(?:newsletters?|infolettres?|push|notifications?|job alerts?|alertes? emploi|bons plans)\b")
+# What such a box may be about: cookies that the site uses ("You will bake cookies" are others), or
+# an offer of the site.
+_COOKIES_USED = re.compile(
+    r"\b(?:cookies?|traceurs?)\b(?=[^.!?\n]*\b(?:{0})\b)|\b(?:{0})\b[^.!?\n]*\b(?:cookies?|traceurs?)\b".format(
+        r"us(?:e|es|ed|ing|age)|utilis\w*|verwend\w*|nutz\w*|setz\w*|einsatz|helps?|needs?|requir\w*|stor\w*|"
+        r"plac\w*|depos\w*|accept\w*|consent\w*|analy\w*|improv\w*|amelior\w*|prefer\w*|settings|choices?|choix|"
+        r"parametr\w*|einstellung\w*|manag\w*|ger(?:er|ez)|personali[sz]\w*|personnali\w*|policy|polic(?:y|ies)|"
+        r"politique|richtlinie\w*|tracking|technolog\w*|necess\w*|essential\w*|notwendig\w*"))
+_OFFER = re.compile(r"\b(?:newsletters?|infolettres?|push notifications?|job alerts?|alertes? emploi|bons plans)\b")
+# What the site asks the applicant, also where a line about cookies stands below it.
+_ABOUT_WORK = re.compile(
+    r"\b(?:cv|resume|lebenslauf|interview|entretien|vorstellungsgesprach\w*|nights?|nuits?|nachts?|nachtschicht\w*|"
+    r"week-?ends?|wochenend\w*|shifts?|schicht\w*|poste|stelle|(?:the|this) (?:job|position|role)|"
+    r"you (?:would|will|have to)|vous (?:devrez|serez)|travaille[rz]|deplacements?|relocat\w*|salary|salaire|"
+    r"gehalt|(?:your|votre|ihr) profile?|"
+    r"(?:agreement|consent|accord|consentement|zustimmung) (?:is |est |ist )?(?:needed|required|necessaire|"
+    r"obligatoire|requis|erforderlich|notwendig))\b")
+_ASKS_TO_AGREE = re.compile(
+    r"\W*(?:(?:do|are) you (?:agree|accept|consent|ok|okay)(?: with (?:this|that))?|(?:l')?acceptez-vous|"
+    r"(?:etes-vous )?d'accord|(?:is that )?ok(?:ay)?|einverstanden|stimmen sie (?:dem )?zu)\W*")
 _MOVES_ON = re.compile(
-    r"\W*(?:next|suivante?|weiter|continue[rz]?|(?:submit|send|apply|postuler|envoyer|bewerb|absenden)\b.*)\W*")
+    r"\b(?:next|suivante?|weiter|continue[rz]?|submit|send|apply|postuler|envoyer|bewerben?|absenden|"
+    r"valide[rz]?|save|enregistrer|speichern)\b(?!.*\b(?:cookies?|choices?|choix|preferences|settings|selection|"
+    r"auswahl|einstellungen)\b)")
+_NEEDED_ONLY = re.compile(r"\b(?:necessary|essential|necessaires?|notwendig\w*|erforderlich\w*|essenziell\w*|essentiel\w*)\b")
+_ACCEPTS_ALL = re.compile(r"\b(?:accept|allow|agree to) all\b|\btout (?:accepter|autoriser)\b|\balles? (?:akzeptieren|zulassen)\b")
+_BUYS = re.compile(r"\b(?:subscri\w*|abonn\w*|pay|paye\w*|purchase|buy|kauf\w*|terms|conditions|agb|cgu)\b|[\u20ac$\u00a3]")
+_SAYS_NO = re.compile(
+    r"\b(?:reject|refuse|decline|deny|refuser|rejeter|ablehnen|interdire|verbieten)\b|"
+    r"\b(?:do not|don't|not|ne pas|n'\w+ pas|nicht|sans|without|ohne)\b(?: \w+)? ?\b(?:accept\w*|agree|consent\w*|"
+    r"akzept\w*|zustimm\w*|einwillig\w*)|\b(?:n'accepte|ne consens) pas\b|\bnicht (?:zustimmen|akzeptieren)\b")
 _AGREES_TO_LAYER = re.compile(r"\b(?:ok|okay|agree|allow\w*|autoriser|got\s+it|compris)\b")
 # The whole name of the button that opens the choices of a notice.
 _LAYER_SETTINGS = re.compile(
     r"\W*(?:modify|manage|customi[sz]e|change|adjust|set|cookie\s+(?:settings|preferences)|"
     r"personnaliser|gerer|parametrer|configurer|modifier|parametres|anpassen|verwalten|"
-    r"einstellungen)\b(?:\s+(?:my|your|the|mes|vos|les|cookies?|preferences|settings|choices|"
+    r"einstellungen|(?:cookie\W+)?(?:settings|einstellungen|preferences|options|optionen)|"
+    r"(?:more|plus d'|mehr|weitere)\s*(?:options|optionen)|preferences)\b(?:\s+(?:my|your|the|mes|vos|les|cookies?|preferences|settings|choices|"
     r"choix|parametres|einstellungen|optional|all|tous)\b)*\W*"
 )
 
 
 def _layer_text(action: Control) -> str:
-    """What the box over the page says, or "" when it may be about the application."""
+    """What the box over the page says, or "" when it asks the applicant something."""
     layer = action.get("layer")
-    text = _normal(layer["text"]) if layer else ""
-    if not layer or _APPLICANT.search(text) or any(_MOVES_ON.fullmatch(_normal(n)) for n in layer["names"]):
+    if not layer:
         return ""
-    for name in layer["names"]:  # A link called "Cookies" makes no notice of a form.
-        text = text.replace(_normal(name), " ") if name.strip() else text
+    names = sorted({_normal(name) for name in layer["names"]} - {""}, key=len, reverse=True)
+    if any(_MOVES_ON.search(name) and not _SAYS_NO.search(name) and not _ACCEPT.search(name)
+           and not _AGREES_TO_LAYER.search(name) for name in names):
+        return ""
+    lines = []
+    for line in map(_normal, layer["text"].splitlines()):
+        rest = line
+        for name in names:  # A link called "Cookies" by itself makes no notice of a form.
+            rest = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", " ", rest)
+        if re.search(r"\w", rest):
+            lines.append(line)
+    text = "\n".join(lines)
+    asked = re.findall(r"[^.!?\n]*\?", text)
+    if _APPLICANT.search(text) or _ABOUT_WORK.search(text) or _MORE_THAN_COOKIES.search(text) or any(
+            not (_COOKIES_USED.search(question) or _TRACKERS.search(question) or _OFFER.search(question)
+                 or _ASKS_TO_AGREE.fullmatch(question)) for question in asked):
+        return ""
     return text
 
 
 def in_cookie_layer(action: Control) -> bool:
     text = _layer_text(action)
-    return bool(_COOKIE.search(text) or _TRACKERS.search(text) and _TRACKED_FOR.search(text))
+    return bool(_COOKIES_USED.search(text) or _TRACKERS.search(text) and _TRACKED_FOR.search(text))
+
+
+def refusal_rank(name: str) -> int | None:
+    """How plainly a button of a cookie notice refuses: 0 is best, None is no refusal."""
+    name = _normal(name)
+    if _BUYS.search(name) or _ACCEPTS_ALL.search(name):
+        return None  # "Refuse and subscribe", "Refuse and accept the terms".
+    if name and _REFUSAL.fullmatch(name):
+        return 0
+    if _NEEDED_ONLY.search(name) and (_SAYS_NO.search(name) or re.search(
+            r"\b(?:only|nur|uniquement|seulement)\b", name)):
+        return 1
+    if _SAYS_NO.search(name) and (not _ACCEPT.search(name) or not re.search(
+            r"\b(?:reject|refuse|decline|deny|refuser|rejeter|ablehnen)\b", name)):
+        return 2
+    return None
+
+
+def leaves_a_choice(action: Control) -> bool:
+    """Whether the notice over the page offers anything beside accepting everything."""
+    layer = action.get("layer")
+    return has_settings(action) or bool(layer) and any(
+        _SAYS_NO.search(name) or _NEEDED_ONLY.search(name) for name in map(_normal, layer["names"]))
 
 
 def has_settings(action: Control) -> bool:
@@ -551,7 +616,7 @@ def _refuses_tracking(action: Control) -> bool:
             action.get("full_label") or action.get("label", ""), action.get("full_text", ""))
             if _normal(text).strip())
         and bool(_TRACKERS.search(around) and _TRACKED_FOR.search(around))
-        and not _APPLICANT.search(around)
+        and not _APPLICANT.search(around) and not _ABOUT_WORK.search(around)
     )
 
 
@@ -568,8 +633,9 @@ def _refuses_layer(action: Control) -> bool:
     layer, names = action.get("layer"), [
         name for text in (action.get("full_label") or action.get("label", ""),
                           action.get("full_text", "")) if (name := _normal(text)).strip()]
-    if not (layer and names and (in_cookie_layer(action) or _OFFER.search(_layer_text(action))) and action.get("role") in {"button", "link"}
-            and not action.get("submits") and not action.get("opens_page")):
+    if not (layer and names and action.get("role") in {"button", "link"}
+            and not action.get("submits") and not action.get("opens_page")
+            and (in_cookie_layer(action) or _OFFER.search(_layer_text(action)))):
         return False
     for name in names:  # The accessible name and the visible words must both refuse.
         if not _REFUSAL.fullmatch(name):

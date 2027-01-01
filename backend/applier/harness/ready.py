@@ -262,7 +262,7 @@ async def _check_ready(run: _Run) -> ReadyReport:
                 identity[2])
             wanted = document_for(target, {'cv': True, 'letter': True},
                                single_upload=len(seen['uploads']) == 1,
-                               only_upload=run.only_upload(seen))
+                               only_upload=run.only_upload(seen), goal=run.setup.goal)
             refusal = await run.upload_failed(identity, emptied=not action['filled'])
             if refusal:
                 append_once(invalid, refusal)

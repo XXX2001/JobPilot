@@ -39,7 +39,7 @@ class DiffEntry:
 class TailoredCV:
     tex_path: Path
     pdf_path: Path
-    diff: list[DiffEntry] = field(default_factory=list)
+    diff: list[DiffEntry] = field(default_factory=list[DiffEntry])
     note: str = ""  # why it is the base CV unchanged, when it is
 
     @property
@@ -117,6 +117,8 @@ class CVPipeline:
         tex_path = _copy(base_cv_path, output_dir, "cv.tex")
         original = tex_path.read_text(encoding="utf-8")
         edited = await self._edit(original, job, additional_context, fit_assessment)
+        if edited.note:
+            logger.warning("The base CV goes along unchanged: %s", edited.note)
         tex_path.write_text(edited.tex, encoding="utf-8")
         try:
             pdf = await self._compiler.compile(tex_path, output_dir)

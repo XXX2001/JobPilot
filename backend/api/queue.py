@@ -257,10 +257,12 @@ async def enrich_job_description(
     if not url:
         raise HTTPException(status_code=422, detail="Job has no URL to fetch description from")
     fetcher = request.app.state.search_plan.fetcher
-    site = boards.site_of(url)
+    site, stored = boards.site_of(url), False
     try:
         html = await fetcher.fetch_page(url, site=site or "", kind="enrich")
-        text = await fetcher.read_posting(html, site)
+        if html:
+            text = await fetcher.read_posting(html, site)
+            stored = await readings.save(match.id, text, tried=False, asked=True)
     except BudgetWait as exc:
         seconds = max(1, int(exc.seconds))
         raise HTTPException(
@@ -275,7 +277,8 @@ async def enrich_job_description(
     except Exception as exc:
         logger.warning("Failed to enrich description for match_id=%d", match.id, exc_info=True)
         raise HTTPException(status_code=502, detail="Enrichment failed") from exc
-    stored = await readings.save(match.id, text, tried=False)
+    if not html:
+        raise HTTPException(status_code=502, detail="Could not fetch job page")
     await db.refresh(job)
     return EnrichmentResponse(
         status="enriched" if stored else "no_change", description=job.description or "")

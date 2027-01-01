@@ -71,6 +71,22 @@ async def test_a_form_call_reads_the_last_result_event_and_marks_the_image(folde
     assert client.last_usage == (4043, 56)
 
 
+async def test_a_count_that_is_no_number_is_left_out_and_fails_nothing(folder, claude):
+    """CI: a test double gave its token counts as objects, and the text call failed on them."""
+    odd = RESULT | {"num_turns": 2, "total_cost_usd": True, "duration_api_ms": None,
+                    "modelUsage": None,
+                    "usage": {"input_tokens": {}, "output_tokens": "many",
+                              "output_tokens_details": None, "cache_read_input_tokens": 7}}
+    claude(f"print({json.dumps(odd)!r})\nprint(end='')\n")
+    assert await ClaudeCLIClient("sonnet").generate_text("x") == "hello"
+    claude(f"print({json.dumps(RESULT | {'usage': None})!r})\n")
+    assert await ClaudeCLIClient("sonnet").generate_text("x") == "hello"
+    line, bare = _lines(folder)
+    assert line["turns"] == 2 and line["cache_read_tokens"] == 7 and bare["turns"] == 2
+    assert not {"input_tokens", "output_tokens", "cost_usd", "served_model"} & set(line)
+    assert usage.Counts.model_validate({"cost_usd": float("nan")}).cost_usd is None
+
+
 async def test_a_failed_call_is_recorded_without_counts(folder, claude):
     claude("sys.stderr.write('boom')\nsys.exit(3)\n")
     client = ClaudeCLIClient("sonnet")

@@ -13,7 +13,7 @@ import time
 from collections.abc import Hashable, Iterator
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from weakref import WeakKeyDictionary
 
 from pydantic import BaseModel, ValidationError
@@ -21,6 +21,7 @@ from pydantic import BaseModel, ValidationError
 from backend.config import settings
 from backend.llm import usage
 from backend.llm.base import JSON_ONLY, LLMCallFailed, LLMJSONError, Schema, SchemaWriter
+from backend.llm.usage import LEFT_OUT, Count
 
 _locks: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[Hashable, asyncio.Lock]] = (
     WeakKeyDictionary()
@@ -93,15 +94,15 @@ async def _run_cli(argv: list[str], prompt: str, timeout: float, *, cwd: str) ->
 
 
 class _Thinking(BaseModel):
-    thinking_tokens: int | None = None
+    thinking_tokens: Count = None
 
 
 class _Tokens(BaseModel):
-    input_tokens: int | None = None
-    cache_creation_input_tokens: int | None = None
-    cache_read_input_tokens: int | None = None
-    output_tokens: int | None = None
-    output_tokens_details: _Thinking = _Thinking()
+    input_tokens: Count = None
+    cache_creation_input_tokens: Count = None
+    cache_read_input_tokens: Count = None
+    output_tokens: Count = None
+    output_tokens_details: Annotated[_Thinking | None, LEFT_OUT] = None
 
 
 class _ClaudeResult(BaseModel):
@@ -110,24 +111,25 @@ class _ClaudeResult(BaseModel):
     is_error: bool = False
     result: str | None = None
     structured_output: Schema | None = None
-    usage: _Tokens = _Tokens()
-    total_cost_usd: float | None = None
-    duration_api_ms: int | None = None
-    num_turns: int | None = None
-    modelUsage: dict[str, Any] = {}
+    usage: Annotated[_Tokens | None, LEFT_OUT] = None
+    total_cost_usd: object = None
+    duration_api_ms: object = None
+    num_turns: object = None
+    modelUsage: Annotated[dict[str, Any] | None, LEFT_OUT] = None
 
     def counts(self) -> usage.Counts:
-        return usage.Counts(
-            input_tokens=self.usage.input_tokens,
-            cache_write_tokens=self.usage.cache_creation_input_tokens,
-            cache_read_tokens=self.usage.cache_read_input_tokens,
-            output_tokens=self.usage.output_tokens,
-            thinking_tokens=self.usage.output_tokens_details.thinking_tokens,
+        used = self.usage or _Tokens()
+        return usage.Counts.model_validate(dict(
+            input_tokens=used.input_tokens,
+            cache_write_tokens=used.cache_creation_input_tokens,
+            cache_read_tokens=used.cache_read_input_tokens,
+            output_tokens=used.output_tokens,
+            thinking_tokens=(used.output_tokens_details or _Thinking()).thinking_tokens,
             cost_usd=self.total_cost_usd,
             api_ms=self.duration_api_ms,
             turns=self.num_turns,
-            served_model=next(iter(self.modelUsage), None),
-        )
+            served_model=next(iter(self.modelUsage or {}), None),
+        ))
 
 
 def _claude_result(stdout: str) -> _ClaudeResult:

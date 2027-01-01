@@ -156,12 +156,3 @@ max-statements = 40
 "tests/test_tailor.py" = ["PT011"]
 "tools/check_docs.py" = ["ANN"]
 "tools/gen_reference.py" = ["ANN", "B023", "C901", "PLR0912", "PLR0915"]
-
-# Strict, except a file that says "# pyright: basic" in its first line, which a new file never
-# does, and backend/applier.
-[tool.pyright]
-strict = [
-    "backend/*.py", "backend/api", "backend/browser", "backend/gmail", "backend/latex",
-    "backend/llm", "backend/matching", "backend/models", "backend/monitor", "backend/scheduler",
-    "backend/scraping", "backend/security", "backend/utils",
-]

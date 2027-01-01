@@ -30,6 +30,7 @@ def test_parse_model_ids_handles_both_shapes():
     for answer, names in (
         ({"data": [{"id": "gpt-4o", "object": "model"}, {"id": "emb"}]}, ["gpt-4o", "emb"]),
         ({"models": [{"model": "qwen"}, {"name": "q2"}]}, ["qwen", "q2"]),
+        ({"models": ["qwen", "q2"], "data": None}, ["qwen", "q2"]),
         ({"nope": 1}, []),
     ):
         assert _Models.model_validate(answer).names() == names
@@ -42,6 +43,14 @@ def test_models_endpoint_no_base_url(test_app):
     body = resp.json()
     assert body["models"] == []
     assert body["error"]
+
+
+def test_an_address_that_is_none_is_told_and_no_fault(test_app, monkeypatch):
+    from backend.config import settings
+
+    monkeypatch.setattr(settings, "LLM_BASE_URL", "http://[broken")
+    body = test_app.get("/api/settings/models?role=llm").json()
+    assert body["models"] == [] and body["error"]
 
 
 # ── #2: test-connection endpoint ─────────────────────────────────────────────

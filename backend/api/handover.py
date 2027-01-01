@@ -15,7 +15,7 @@ import re
 import secrets
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
@@ -139,7 +139,8 @@ async def _claim(socket: WebSocket) -> handover.Handover | None:
             first = await socket.receive_json()
     except (TimeoutError, ValueError, KeyError):
         return None  # no message in time, or not JSON
-    return handover.claim(first.get("token") if isinstance(first, dict) else None, _asker(socket))
+    token = cast(dict[str, object], first).get("token") if isinstance(first, dict) else None
+    return handover.claim(token, _asker(socket))
 
 
 async def _pictures(socket: WebSocket, found: handover.Handover, me: object) -> None:
@@ -164,7 +165,7 @@ async def _events(socket: WebSocket, found: handover.Handover, me: object) -> No
         event = await socket.receive_json()
         if found.viewer is not me:
             return
-        if isinstance(event, dict) and event.get("t") == "done":
+        if event == {"t": "done"}:
             found.finish()
             return
         await found.input(event)

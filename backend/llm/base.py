@@ -32,7 +32,7 @@ def parse_json_response(raw: str) -> Schema:
     """The object in a model's text, also between code fences."""
     text = raw.strip()
     if text.startswith("```"):
-        text = text.partition("\n")[2].rpartition("```")[0]
+        text = text.partition("\n")[2].removesuffix("```")
     try:
         found = json.loads(text)
     except ValueError:

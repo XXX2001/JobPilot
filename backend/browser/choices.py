@@ -135,7 +135,7 @@ def _write(**changes: object) -> None:
             remembered = _read()
             if remembered is None:
                 shutil.copy2(path, path.with_suffix(".old.json"))
-                remembered = {"sites": []}
+                remembered = dict[str, object](sites=[])
             out.write(json.dumps(remembered | changes, indent=2) + "\n")
         os.replace(temporary, path)
     except BaseException:

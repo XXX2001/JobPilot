@@ -87,8 +87,8 @@ class ProfileUpdate(BaseModel):
 class ProfileOut(ProfileUpdate):
     model_config = ConfigDict(from_attributes=True)
     id: int = 0  # 0: nothing saved yet
-    full_name: str = ""
-    email: str = ""
+    full_name: str | None = ""
+    email: str | None = ""
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 
@@ -136,7 +136,7 @@ class SearchSettingsOut(SearchSettingsUpdate):
     id: int
 
 
-_FIRST_SEARCH = {
+_FIRST_SEARCH: dict[str, Any] = {
     "keywords": {"include": []},
     "remote_only": False,
     "daily_limit": 10,
@@ -277,11 +277,13 @@ class _Model(BaseModel):
 class _Models(BaseModel):
     """What a server lists: in the OpenAI form, or in the one of Ollama."""
 
-    data: list[_Model] = []
-    models: list[_Model] = []
+    data: list[_Model | str] | None = None
+    models: list[_Model | str] | None = None
 
     def names(self) -> list[str]:
-        found = (entry.id or entry.model or entry.name for entry in self.data or self.models)
+        found = (
+            entry if isinstance(entry, str) else entry.id or entry.model or entry.name
+            for entry in self.data or self.models or [])
         return [name for name in dict.fromkeys(found) if name]
 
 
@@ -308,7 +310,7 @@ async def list_models(
         return ModelListResponse(
             base_url=base, models=_Models.model_validate_json(answer.content).names()
         )
-    except (httpx.HTTPError, ValueError) as exc:
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
         return ModelListResponse(base_url=base, error=str(exc)[:300])
 
 

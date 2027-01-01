@@ -36,8 +36,10 @@ def _error(error: Exception, timeout: float) -> Exception:
     """The failure in our words: the server's own can repeat the prompt or its address."""
     match error:
         case TimeoutError() | APITimeoutError():
-            return LLMCallFailed(f"timed out after {timeout:g} s (a local model that reasons "
-                                 "needs more LLM_TIMEOUT_SECONDS, or LLM_DISABLE_THINKING=true)")
+            hint = (" (a local model that reasons needs more LLM_TIMEOUT_SECONDS, or "
+                    "LLM_DISABLE_THINKING=true)")  # neither changes the limit of a form step
+            return LLMCallFailed(f"timed out after {timeout:g} s"
+                                 + hint * (timeout >= settings.LLM_TIMEOUT_SECONDS))
         case APIConnectionError():
             return LLMCallFailed("could not reach the model server")
         case APIStatusError(status_code=429):

@@ -67,7 +67,8 @@ def _tokens(text: str, lexer: re.Pattern[str], comments: bool) -> Iterator[tuple
         kind, value = str(match.lastgroup), match.group()
         if comments and kind == "char" and value == "%":
             # Comments end at the physical newline, regardless of apparent syntax inside.
-            kind, value = "comment", _LINE.match(text, position)[0]  # type: ignore[index]
+            line = _LINE.match(text, position)
+            kind, value = "comment", line[0] if line else value
         elif kind == "accent":
             # Keep accent braces intact while checking punctuation in their argument.
             accent_ends.add(match.end() - 1)

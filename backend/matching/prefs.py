@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import cast
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,8 +43,8 @@ def _distinct(values: list[str]) -> list[str]:
 def json_list(value: object, key: str) -> list[str]:
     """A list column holds a list, or ``{key: [...]}`` as the settings screen saves it."""
     if isinstance(value, dict):
-        value = value.get(key)
-    return list(value) if isinstance(value, list) else []
+        value = cast(dict[str, object], value).get(key)
+    return list(cast(list[str], value)) if isinstance(value, list) else []
 
 
 def prefs_of(row: SearchSettings | None) -> SearchPrefs:

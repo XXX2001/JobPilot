@@ -696,11 +696,21 @@ async def test_enrich_route_shares_the_budget(clock, board, test_app, monkeypatc
     assert waiting.status_code == 429 and int(waiting.headers["retry-after"]) >= 240
     assert len(board.requests) == 1
     clock.pass_time(421)
+    board.pages["/jobs/view/51/"] = (200, {}, "")
+    empty = test_app.post(f"/api/queue/{match.id}/enrich-description")
+    assert empty.json()["status"] == "no_change"
+    (match, _job), = await matches()
+    assert match.enriched_at is None  # the plan still reads it
+    board.pages["/jobs/view/51/"] = (200, {}, posting_page(POSTING))
+    clock.pass_time(421)
     done = test_app.post(f"/api/queue/{match.id}/enrich-description")
     assert done.status_code == 200 and done.json()["status"] == "enriched"
     assert board.paths[-1] == "/jobs/view/51/"
     (match, _job), = await matches()
     assert not match.provisional
+    short = "Robotics engineer in Paris. Python, ROS 2 and a robot arm."
+    assert not await readings.save(match.id, short)
+    assert await readings.save(match.id, short, asked=True)  # the owner wants the page as it is
 
 
 # ── Posting pages in the signed-in JobPilot Chrome ────────────────────────────

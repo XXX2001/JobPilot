@@ -113,6 +113,18 @@ async def test_first_run_stores_the_last_weeks_and_tells_the_open_pages():
     assert told[-1].messages_synced == 2 and told[-1].last_history_id == "12345"
 
 
+async def test_a_date_that_no_calendar_holds_is_read_as_the_arrival():
+    await _seed_credential()
+    mail = _msg_payload("m-1", "t-1", '"<a@b.example> via X" <jobs@c.example>', "Hello")
+    mail["payload"]["headers"][2]["value"] = "Fri, 31 Dec 9999 23:59:59 -0100"
+    pages = [{"messages": [{"id": "m-1"}]}]
+    assert await _run_fake(_FakeClient(
+        list_pages=pages, history_pages=[], get_messages={"m-1": mail})) == 1
+    async with AsyncSessionLocal() as session:
+        stored = (await session.scalars(select(GmailMessage))).one()
+    assert stored.received_at.year == 2025
+
+
 async def test_second_run_asks_for_the_changes_and_stores_a_message_once():
     """Gmail serves a stored message again when its labels change."""
     await _seed_credential()

@@ -131,13 +131,14 @@ def test_the_legacy_launcher_never_kills_what_holds_the_port(monkeypatch):
     assert killed == []
 
 
-def test_the_legacy_launcher_starts_without_a_data_folder(monkeypatch, tmp_path: Path):
+def test_the_legacy_launcher_starts_without_a_data_folder(monkeypatch, tmp_path: Path, capsys):
     import start
 
     (tmp_path / "frontend" / "build").mkdir(parents=True)
     monkeypatch.setattr(start, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(start, "_find_binary", lambda name: True)
-    start.check_prerequisites()
+    start.check_prerequisites()  # exits when something is missing
+    assert "data" not in capsys.readouterr().err
 
 
 def test_an_env_file_line_with_only_a_comment_is_empty(monkeypatch, tmp_path: Path):

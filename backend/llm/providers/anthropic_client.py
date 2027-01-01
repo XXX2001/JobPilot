@@ -33,8 +33,9 @@ class AnthropicClient(SchemaWriter):
             )
         except APIStatusError as exc:
             if exc.status_code == 429:
-                raise LLMRateLimitError(str(exc)) from exc
-            raise LLMCallFailed(str(exc), status=exc.status_code) from exc
+                raise LLMRateLimitError("Anthropic rate limit") from exc
+            raise LLMCallFailed(
+                f"Anthropic answered HTTP {exc.status_code}", status=exc.status_code) from exc
         except AnthropicError as exc:
-            raise LLMCallFailed(str(exc)) from exc
+            raise LLMCallFailed(f"Anthropic could not be asked ({type(exc).__name__})") from exc
         return "".join(block.text for block in reply.content if block.type == "text")

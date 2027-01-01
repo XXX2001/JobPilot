@@ -92,6 +92,16 @@ async def test_missing_program_does_nothing(inhibitor, missing):
     assert not marker.exists()
 
 
+async def test_a_program_that_cannot_start_does_not_stop_the_work(inhibitor):
+    from backend.monitor.awake import stay_awake
+
+    marker, script = inhibitor
+    script.write_text("#!/no/such/shell\n")
+    async with stay_awake("Working"):
+        done = True
+    assert done and not marker.exists()
+
+
 async def test_stubborn_inhibitor_is_killed(inhibitor):
     from backend.monitor.awake import stay_awake
 

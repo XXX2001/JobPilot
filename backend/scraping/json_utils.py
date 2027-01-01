@@ -6,7 +6,7 @@ import json
 import logging
 import re
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urljoin
 
 from backend.models.schemas import RawJob
@@ -120,16 +120,18 @@ def parse_jobs_from_json(
     """The jobs of a model's answer: a list, an object that holds one, or a single job.
     What is not a job is left out."""
     if isinstance(parsed, dict):
-        names = ("jobs", "results", "listings", "data")
-        parsed = next((parsed[n] for n in names if isinstance(parsed.get(n), list)), [parsed])
+        answer = cast(dict[str, object], parsed)
+        named = [answer.get(name) for name in ("jobs", "results", "listings", "data")]
+        lists: list[object] = [found for found in named if isinstance(found, list)]
+        parsed = lists[0] if lists else cast(object, [answer])
     if not isinstance(parsed, list):
         logger.warning("No list of jobs in the answer (url=%s)", source_url)
         return []
     jobs: list[RawJob] = []
-    for item in parsed:
+    for item in cast(list[object], parsed):
         if isinstance(item, dict):
             try:
-                jobs.append(_job(item, source_url, source_name))
+                jobs.append(_job(cast(dict[str, Any], item), source_url, source_name))
             except ITEM_ERRORS as exc:
                 logger.debug("A job of %s is left out: %s", source_url, exc)
     return jobs

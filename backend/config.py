@@ -5,7 +5,7 @@ import shutil
 import sys
 from contextlib import suppress
 from pathlib import Path
-from typing import Annotated, Literal, get_args
+from typing import Annotated, Literal, cast, get_args
 
 from cryptography.fernet import Fernet
 from dotenv import dotenv_values
@@ -34,10 +34,10 @@ def _or_auto(value: object) -> object:
 
 def _names(value: object) -> object:
     """``"LinkedIn, indeed"`` as a list of different names."""
-    parts = value.split(",") if isinstance(value, str) else value
+    parts: object = value.split(",") if isinstance(value, str) else value
     if not isinstance(parts, (list, tuple)):
         return value
-    names = [str(part).strip().lower() for part in parts]
+    names = [str(part).strip().lower() for part in cast(list[object], parts)]
     return tuple(dict.fromkeys(name for name in names if name))
 
 

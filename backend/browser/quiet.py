@@ -1,3 +1,6 @@
+# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false
+# pyright: reportUnknownArgumentType=false
+# Playwright returns what Chrome says as a bare dict.
 """Use the JobPilot Chrome for a read of JobPilot's own, without getting in a form's way.
 
 The Chrome belongs to the owner and to the forms. A reader (the mail list, a posting page of

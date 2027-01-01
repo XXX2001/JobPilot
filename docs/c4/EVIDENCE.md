@@ -15,7 +15,7 @@ Relationships: 117, of which 0 tagged `assumed`.
 |---|---|---|---|---|---|
 | Autopilot policy | Database | reads the jobs judged apply | sql | backend/applier/autopilot.py:346 | OK |
 | In-page captcha solver | Decision model server | classifies image tiles | llm | backend/applier/recaptcha_inpage/decisions.py:268 | OK |
-| Chrome adapter and site policy | JobPilot Chrome | starts and attaches | cdp | backend/browser/chrome.py:355<br>backend/browser/chrome.py:81 | OK<br>OK |
+| Chrome adapter and site policy | JobPilot Chrome | starts and attaches | cdp | backend/browser/chrome.py:358<br>backend/browser/chrome.py:84 | OK<br>OK |
 | Application engine | Prepare queue | checks pace and claims the row |  | backend/applier/engine.py:327<br>backend/applier/engine.py:379 | OK<br>OK |
 | Application engine | Recorder and daily limit | reserves a slot, writes the outcome |  | backend/applier/engine.py:368<br>backend/applier/engine.py:550 | OK<br>OK |
 | Application engine | Apply strategies | dispatches |  | backend/applier/engine.py:706 | OK |
@@ -33,7 +33,7 @@ Relationships: 117, of which 0 tagged `assumed`.
 | CV chooser | Document pipelines | adapts the CV |  | backend/applier/tailor.py:191 | OK |
 | Source adapters | Company job APIs | signed-out requests | http | backend/scraping/sources/base.py:55 | OK |
 | Source adapters | Job boards | Indeed and LinkedIn guest API, no shared budget | http | backend/scraping/sources/base.py:55 | OK |
-| Browser-agent scraping | Browser-agent model | drives a browser | llm | backend/scraping/custom_sites.py:53 | OK |
+| Browser-agent scraping | Browser-agent model | drives a browser | llm | backend/scraping/custom_sites.py:55 | OK |
 | Batch runner | Browser-agent scraping | searches the custom sites |  | backend/scheduler/batch_runner.py:118 | OK |
 | Batch runner | Job store | stores new jobs |  | backend/scheduler/batch_runner.py:228 | OK |
 | Batch runner | Document pipelines | writes CVs in advance |  | backend/scheduler/batch_runner.py:213 | OK |
@@ -48,27 +48,27 @@ Relationships: 117, of which 0 tagged `assumed`.
 | Board page reader | Job boards | signed-out GET | http | backend/scraping/scrapling_fetcher.py:113 | OK |
 | Board page reader | Site request budget | asks for each request |  | backend/scraping/scrapling_fetcher.py:165 | OK |
 | Board page reader | Writing clients | extracts jobs when no parser exists | llm | backend/scraping/scrapling_fetcher.py:138 | OK |
-| Paced search plan | Autopilot policy | reads the level and the jobs left to pick |  | backend/scraping/plan.py:259<br>backend/scraping/readings.py:67 | OK<br>OK |
-| Paced search plan | Signed-in page reader | opens one results page (off by default) |  | backend/scraping/plan.py:411 | OK |
+| Paced search plan | Autopilot policy | reads the level and the jobs left to pick |  | backend/scraping/plan.py:263<br>backend/scraping/readings.py:67 | OK<br>OK |
+| Paced search plan | Signed-in page reader | opens one results page (off by default) |  | backend/scraping/plan.py:428 | OK |
 | Paced search plan | Signed-in page reader | reads one known posting |  | backend/scraping/readings.py:202 | OK |
-| Paced search plan | Board page reader | fetches a search page or a posting |  | backend/scraping/plan.py:379<br>backend/scraping/readings.py:184 | OK<br>OK |
-| Paced search plan | Site maps | reads the cards of a signed-in results page (off by default) |  | backend/scraping/plan.py:428<br>backend/scraping/plan.py:436 | OK<br>OK |
-| Paced search plan | Job store | stores cards and descriptions |  | backend/scraping/plan.py:515 | OK |
-| Paced search plan | Database | stores the search list | sql | backend/scraping/plan.py:226 | OK |
+| Paced search plan | Board page reader | fetches a search page or a posting |  | backend/scraping/plan.py:396<br>backend/scraping/readings.py:184 | OK<br>OK |
+| Paced search plan | Site maps | reads the cards of a signed-in results page (off by default) |  | backend/scraping/plan.py:445<br>backend/scraping/plan.py:453 | OK<br>OK |
+| Paced search plan | Job store | stores cards and descriptions |  | backend/scraping/plan.py:532 | OK |
+| Paced search plan | Database | stores the search list | sql | backend/scraping/plan.py:230 | OK |
 | Shortlist | Company job APIs | fetches missing descriptions | http | backend/monitor/shortlist.py:150 | OK |
 | Shortlist | Form models | apply, maybe or skip? | llm | backend/monitor/judge.py:120 | OK |
 | Shortlist | Autopilot policy | asleep at level Off? |  | backend/monitor/shortlist.py:371 | OK |
 | Shortlist | Title gate | judges bare titles first |  | backend/monitor/shortlist.py:374 | OK |
 | Shortlist | Database | writes the verdict | sql | backend/monitor/shortlist.py:265 | OK |
 | Shortlist | Owner's phone | alerts on a new match | http | backend/monitor/shortlist.py:275 | OK |
-| Site maps | Form models | writes a map when needed | llm | backend/scraping/plan.py:137 | OK |
+| Site maps | Form models | writes a map when needed | llm | backend/scraping/plan.py:138 | OK |
 | Site maps | Data folder | keeps the map |  | backend/scraping/site_map.py:369 | OK |
 | Job store | Matcher | scores each job |  | backend/monitor/store.py:323 | OK |
 | Job store | Database | inserts jobs and matches | sql | backend/monitor/store.py:130<br>backend/monitor/store.py:329 | OK<br>OK |
-| Title gate | Decision model server | rejects clear misfits | llm | backend/monitor/title_gate.py:123 | OK |
-| Title gate | Form models | writes the brief, judges the rest | llm | backend/monitor/title_gate.py:97<br>backend/monitor/title_gate.py:165 | OK<br>OK |
-| Title gate | Database | keeps or skips the match | sql | backend/monitor/title_gate.py:211 | OK |
-| Title gate | Data folder | saves the brief |  | backend/monitor/title_gate.py:109 | OK |
+| Title gate | Decision model server | rejects clear misfits | llm | backend/monitor/title_gate.py:124 | OK |
+| Title gate | Form models | writes the brief, judges the rest | llm | backend/monitor/title_gate.py:98<br>backend/monitor/title_gate.py:172 | OK<br>OK |
+| Title gate | Database | keeps or skips the match | sql | backend/monitor/title_gate.py:218 | OK |
+| Title gate | Data folder | saves the brief |  | backend/monitor/title_gate.py:110 | OK |
 | Document pipelines | Writing clients | asks for edits (batch and letters) | llm | backend/llm/job_analyzer.py:31 | OK |
 | Document pipelines | Data folder | writes PDFs |  | backend/latex/pipeline.py:89 | OK |
 | Document pipelines | Tectonic | compiles | proc | backend/latex/compiler.py:45 | OK |
@@ -110,7 +110,7 @@ Relationships: 117, of which 0 tagged `assumed`.
 | Access boundary | REST routers | admits commands with a session |  | backend/main.py:218 | OK |
 | REST routers | Autopilot policy | reads and sets permissions |  | backend/api/autopilot.py:88 | OK |
 | REST routers | Application engine | apply now, review decision |  | backend/api/apply.py:225<br>backend/api/apply.py:280 | OK<br>OK |
-| REST routers | Phone hand-over | claims the phone link |  | backend/api/handover.py:142 | OK |
+| REST routers | Phone hand-over | claims the phone link |  | backend/api/handover.py:143 | OK |
 | REST routers | Prepare queue | adds jobs to prepare |  | backend/api/prepare.py:217 | OK |
 | REST routers | Batch runner | same button runs the batch |  | backend/api/queue.py:222 | OK |
 | REST routers | Board page reader | reads one description on request |  | backend/api/queue.py:262 | OK |
@@ -129,7 +129,7 @@ Relationships: 117, of which 0 tagged `assumed`.
 | Web interface | Access boundary | REST and live events | http | frontend/src/lib/api.ts:57<br>frontend/src/lib/stores/websocket.ts:66 | OK<br>OK |
 | Owner | Launcher | runs ./jobpilot start | proc | scripts/launcher/main.py:512 | OK |
 | Owner | Web interface | starts searches, reviews forms |  | frontend/src/routes/queue/+page.svelte:367 | OK |
-| Owner's phone | REST routers | opens one waiting tab | http | backend/api/handover.py:142 | OK |
+| Owner's phone | REST routers | opens one waiting tab | http | backend/api/handover.py:143 | OK |
 
 ## Elements (source links)
 

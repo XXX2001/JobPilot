@@ -33,10 +33,10 @@ class FitAssessment:
     severity: float  # 1 - coverage
     should_modify: bool
     simulated_ats_score: float  # 100 * coverage
-    covered_skills: list[str] = field(default_factory=list)  # on the CV, then same-family
-    partial_matches: list[str] = field(default_factory=list)  # the same-family ones
-    critical_gaps: list[SkillGap] = field(default_factory=list)
-    preferred_gaps: list[SkillGap] = field(default_factory=list)  # nice-to-have only
+    covered_skills: list[str] = field(default_factory=list[str])  # on the CV, then same-family
+    partial_matches: list[str] = field(default_factory=list[str])  # the same-family ones
+    critical_gaps: list[SkillGap] = field(default_factory=list[SkillGap])
+    preferred_gaps: list[SkillGap] = field(default_factory=list[SkillGap])  # nice-to-have only
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize for JSON storage in DB."""

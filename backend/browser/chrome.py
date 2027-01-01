@@ -1,3 +1,6 @@
+# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false
+# pyright: reportUnknownArgumentType=false
+# Playwright returns what Chrome says as a bare dict.
 """One long-lived genuine Chrome on a dedicated profile, attached to over CDP.
 
 ensure_chrome_running(data_dir) -> {"port", "ws"}, idempotent
@@ -109,7 +112,7 @@ def _leave_open(dialog: Dialog) -> None:
 class _Tab:
     """One of JobPilot's own tabs, with the popups it opened."""
 
-    said: list[str] = field(default_factory=list)  # in dialogs that JobPilot closed
+    said: list[str] = field(default_factory=list[str])  # in dialogs that JobPilot closed
     owner_turns: int = 0  # above 0: the owner uses it
     owner_dialog: bool = False  # it showed a dialog on their turn
 

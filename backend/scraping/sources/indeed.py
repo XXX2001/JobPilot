@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import math
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlparse
 
 import httpx
@@ -192,13 +192,14 @@ async def poll(
         body = r.json()
         if body.get("errors"):
             raise SourceError("transient", f"GraphQL errors: {str(body['errors'])[:200]}")
-        results = body["data"]["jobSearch"]["results"]
+        results: object = body["data"]["jobSearch"]["results"]
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise SourceError("transient", f"unexpected body: {type(exc).__name__}") from exc
     if not isinstance(results, list):
         raise SourceError("transient", "unexpected body: results is not a list")
 
-    jobs = read_jobs("indeed", results, lambda result: _read(result, country))
-    return PollResult(jobs=jobs, truncated=len(results) >= LIMIT)
+    found = cast(list[object], results)
+    jobs = read_jobs("indeed", found, lambda result: _read(result, country))
+    return PollResult(jobs=jobs, truncated=len(found) >= LIMIT)
 
 

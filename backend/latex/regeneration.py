@@ -104,7 +104,8 @@ def additional_context(profile: UserProfile | None) -> str:
         "Mobility / relocation": profile.mobility,
         **(profile.additional_info or {}),
     }
-    return "\n".join(f"{name}: {value}" for name, value in facts.items() if value)
+    return "\n".join(f"{name}: {value}" for name, value in facts.items()
+                     if value not in (None, ""))
 
 
 async def run_operation(

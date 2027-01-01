@@ -129,7 +129,7 @@ class Readings:
         for match, job, config in await db.execute(_unread()):
             url = sanitize_url(job.url or "")
             public = posting_ref(job.apply_url) or posting_ref(url) or (
-                job.external_id and (config or {}).get("adapter") in ATS_BOARDS)
+                job.external_id and config and config.get("adapter") in ATS_BOARDS)
             if (not url or public or boards.site_of(url) is None
                     or title_fails(job.title or "", prefs.criteria)
                     or (self.chrome.allowed(url) and boards.member_posting_url(url) is None)):
@@ -217,14 +217,16 @@ class Readings:
 
 
 async def save(
-    match_id: int, text: str = "", *, tried: bool = True, apply_method: str = ""
+    match_id: int, text: str = "", *, tried: bool = True, apply_method: str = "",
+    asked: bool = False,
 ) -> bool:
     """Count the attempt; store a text that is longer than the known one and score the match on
     it. Returns whether it was stored.
 
     ``tried=False``: the site gave no answer. The posting is asked for again after the usual
     delay, behind the others, and this was none of its tries. ``apply_method``: what the page
-    says about how to apply, kept only where nothing is known yet.
+    says about how to apply, kept only where nothing is known yet. ``asked``: by the owner, who
+    can want a shorter text in the place of a wrong one.
     """
     async with write_lock(), AsyncSessionLocal() as db:
         match = await db.get(JobMatch, match_id)
@@ -232,13 +234,15 @@ async def save(
         if match is None or job is None:
             return False
         match.enrich_tries += tried
-        match.enriched_at = naive_utc_now()
         boards_own_link = not job.apply_url or job.apply_url == job.url or is_aggregator(
             job.apply_url)
         if apply_method and boards_own_link and (job.apply_method or "unknown") == "unknown":
             job.apply_method = apply_method
         text = text.strip()
-        stored = len(text) >= PROVISIONAL_MIN_CHARS and len(text) > len(job.description or "")
+        known = len(job.description or "")
+        stored = len(text) > 50 if asked else len(text) >= max(PROVISIONAL_MIN_CHARS, known + 1)
+        if stored or not asked:
+            match.enriched_at = naive_utc_now()
         if stored:
             job.description = text
             rescore_match(match, job, await load_matcher(db), (await load_prefs(db)).filters)

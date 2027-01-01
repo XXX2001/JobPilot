@@ -209,7 +209,7 @@ async def upsert_discovered(
     """
     readable = {
         sid for sid, config in await db.execute(select(JobSource.id, JobSource.config))
-        if (config or {}).get("adapter") in ATS_BOARDS
+        if config and config.get("adapter") in ATS_BOARDS
     }
     about = _Source(source, {raw.external_id for raw in jobs}, source.id in readable, readable)
     inserted: dict[int, Job] = {}

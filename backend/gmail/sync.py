@@ -75,9 +75,9 @@ class _Mail(BaseModel):
     def dated(self) -> datetime:
         try:
             date = parsedate_to_datetime(self.header("date") or "")
-        except ValueError:
+            return date.astimezone(UTC).replace(tzinfo=None) if date.tzinfo else date
+        except (ValueError, OverflowError):  # the sender can write anything
             return self.arrived or naive_utc_now()
-        return date.astimezone(UTC).replace(tzinfo=None) if date.tzinfo else date
 
     @property
     def from_employers(self) -> bool:
@@ -227,6 +227,7 @@ async def _download(
 async def _store(account_email: str, mail: _Mail) -> GmailMessage | None:
     sender, subject = mail.header("from") or "", mail.header("subject")
     category, confidence, vendor = classify(sender, subject, mail.snippet)
+    address = sender.partition("<")[2].partition(">")[0] or sender
     async with AsyncSessionLocal() as db:
         row = await store_mail(
             db,
@@ -234,7 +235,7 @@ async def _store(account_email: str, mail: _Mail) -> GmailMessage | None:
             gmail_thread_id=mail.thread_id or mail.id,
             account_email=account_email,
             from_address=sender,
-            from_domain=sender.rstrip("> ").rsplit("@", 1)[-1].lower(),
+            from_domain=address.rpartition("@")[2].strip().lower(),
             to_address=mail.header("to"),
             subject=subject,
             snippet=mail.snippet,

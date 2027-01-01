@@ -14,9 +14,16 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Self
+from typing import Annotated, Self
 
-from pydantic import AwareDatetime, BaseModel, ValidationError
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    FiniteFloat,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    WrapValidator,
+)
 
 from backend.config import DATA_DIR
 
@@ -26,20 +33,33 @@ _PURPOSE: ContextVar[str] = ContextVar("llm_call_purpose", default="other")
 _lock = threading.Lock()
 
 
+def _or_none(value: object, read: ValidatorFunctionWrapHandler) -> object:
+    try:
+        return None if isinstance(value, bool) else read(value)
+    except ValidationError:
+        return None
+
+
+#: On a field that is only counted: a value of another kind is left out, and never fails a call
+#: that has its answer.
+LEFT_OUT = WrapValidator(_or_none)
+Count = Annotated[int | None, LEFT_OUT]
+
+
 class Counts(BaseModel):
     """What a provider says a call used. None: it does not say."""
 
-    input_tokens: int | None = None
-    cache_write_tokens: int | None = None
-    cache_read_tokens: int | None = None
-    output_tokens: int | None = None
+    input_tokens: Count = None
+    cache_write_tokens: Count = None
+    cache_read_tokens: Count = None
+    output_tokens: Count = None
     #: Part of the output tokens: what the model reasoned before it answered.
-    thinking_tokens: int | None = None
+    thinking_tokens: Count = None
     #: What the call would cost at list price; a subscription is not billed per call.
-    cost_usd: float | None = None
-    api_ms: int | None = None
-    turns: int | None = None
-    served_model: str | None = None
+    cost_usd: Annotated[FiniteFloat | None, LEFT_OUT] = None
+    api_ms: Count = None
+    turns: Count = None
+    served_model: Annotated[str | None, LEFT_OUT] = None
 
     @property
     def read_and_written(self) -> tuple[int | None, int | None] | None:

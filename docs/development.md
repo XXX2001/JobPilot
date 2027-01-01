@@ -91,7 +91,7 @@ Shared fixtures: `test_app` (a Starlette `TestClient` over `backend.main:app`) a
 Two custom markers are registered. **`serial`** is for tests that depend on short delays in a page: `tools/check.sh` runs them alone, after the others. **`integration`** is for "real-network integration tests; auto-skip when the endpoint is unreachable."
 
 - `tests/test_local_provider_smoke.py` is marked `integration` **and** `skipif` on a reachability probe (`_endpoint_reachable`, `tests/test_local_provider_smoke.py:35`): it hits a local OpenAI-compatible LLM endpoint and skips cleanly when nothing is listening, so the default suite stays green offline.
-- Plain unit-level smoke files (`test_provider_smoke.py`, `test_gmail_smoke.py`) are unmarked and always run.
+- The plain unit-level smoke file `test_gmail_smoke.py` is unmarked and always runs.
 
 ### Coverage
 
@@ -115,7 +115,7 @@ CI (`.github/workflows/ci.yml`) runs once per change, on the pull request and on
 
 ### Baselines
 
-- **pyright** carries pre-existing type debt. The ceiling is **16 errors / 0 warnings**, all in `backend/applier`, enforced by `tools/pyright_gate.sh` (which parses the pyright summary line and fails only if the counts regress above it). Keep this in sync with [CONTRIBUTING.md](../CONTRIBUTING.md). New errors must be fixed; reducing the count is welcome.
+- **pyright** carries pre-existing type debt. The ceiling is **67 errors / 0 warnings**: 16 in `backend/applier`, and 51 where the strict files call its functions that have no types yet; typing those functions removes both. The strict folders are named in `pyrightconfig.json` (pyright ignores a `[tool.pyright]` block as soon as that file exists). The ceiling is enforced by `tools/pyright_gate.sh` (which parses the pyright summary line and fails only if the counts regress above it). Keep this in sync with [CONTRIBUTING.md](../CONTRIBUTING.md). New errors must be fixed; reducing the count is welcome.
 - **svelte-check** is held at **0 errors / 0 warnings** — CI adds `--fail-on-warnings` since `svelte-check` does not fail on warnings by default.
 
 ### Linting and tooling

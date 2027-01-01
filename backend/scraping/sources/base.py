@@ -20,7 +20,7 @@ ErrorKind = Literal["blocked", "auth", "transient"]
 
 @dataclass
 class PollResult:
-    jobs: list[RawJob] = field(default_factory=list)
+    jobs: list[RawJob] = field(default_factory=list[RawJob])
     not_modified: bool = False
     etag: str | None = None
     truncated: bool = False  # result hit the source's page/limit cap

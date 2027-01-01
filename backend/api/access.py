@@ -74,7 +74,7 @@ def _host_only(value: str) -> str:
 
 def _forwarded(headers: Iterable[tuple[bytes, bytes]]) -> str:
     """Every address that a proxy named as the asker, from every such header line."""
-    found = []
+    found: list[str] = []
     for name, value in headers:
         name, text = name.lower(), value.decode("latin-1")
         if name == b"x-forwarded-for":

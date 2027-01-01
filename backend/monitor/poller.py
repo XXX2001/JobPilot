@@ -304,7 +304,7 @@ async def monitor_tick() -> None:
             )
         ).all()
     # Sources of the old batch path carry no adapter: they are not the monitor's.
-    due = [sid for sid, cfg in rows if isinstance(cfg, dict) and cfg.get("adapter")]
+    due = [sid for sid, cfg in rows if cfg and cfg.get("adapter")]
     if not due:
         return
 

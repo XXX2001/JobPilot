@@ -4,7 +4,7 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -32,7 +32,7 @@ class PrepareInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     match_ids: list[int] = Field(min_length=1, max_length=50)
-    links: dict[int, Link] = Field(default_factory=dict)
+    links: dict[int, Link] = Field(default_factory=dict[int, Link])
 
 
 class QuestionOut(BaseModel):
@@ -186,7 +186,7 @@ async def _output(db: AsyncSession, *conditions: ColumnElement[bool]) -> list[Re
                     written=answer.get("fact_id") is None,
                     model=str(answer["model"]) if answer.get("model") else None,
                 )
-                for answer in row.new_answers or []
+                for answer in cast(list[dict[str, Any]], row.new_answers or [])
             ],
         )
         for row, job_id, title, company, application_status, accepted_terms in rows

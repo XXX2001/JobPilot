@@ -5,7 +5,7 @@ model {
   // people, interface, processes
   owner -> jobpilot.spa "starts searches, reviews forms" { metadata { evidence 'frontend/src/routes/queue/+page.svelte:367 | /api/prepare' } }
   owner -[proc]-> jobpilot.launcher "runs ./jobpilot start" { metadata { evidence 'scripts/launcher/main.py:512 | subprocess.Popen(' } }
-  phone -[http]-> jobpilot.backend.shell.api "opens one waiting tab" { metadata { evidence 'backend/api/handover.py:142 | handover.claim(' } }
+  phone -[http]-> jobpilot.backend.shell.api "opens one waiting tab" { metadata { evidence 'backend/api/handover.py:143 | handover.claim(' } }
   jobpilot.launcher -[proc]-> jobpilot.backend "starts and waits for health" { metadata { evidence 'scripts/launcher/main.py:512 | subprocess.Popen(' } }
   jobpilot.launcher -[proc]-> jobpilot.chrome "opens the app in it" { metadata { evidence 'scripts/launcher/main.py:354 | browser().show_app(url)' } }
   jobpilot.spa -[http]-> jobpilot.backend.shell.access "REST and live events" { metadata { evidence ['frontend/src/lib/api.ts:57 | fetch(BASE + path', 'frontend/src/lib/stores/websocket.ts:66 | new WebSocket(wsUrl)'] } }
@@ -26,14 +26,14 @@ model {
   jobpilot.backend.shell.api -> jobpilot.backend.apply.queue "adds jobs to prepare" { metadata { evidence 'backend/api/prepare.py:217 | await prepare.enqueue(db, body.match_ids, body.links)' } }
   jobpilot.backend.shell.api -> jobpilot.backend.apply.engine "apply now, review decision" { metadata { evidence ['backend/api/apply.py:225 | return await engine.apply(', 'backend/api/apply.py:280 | engine.decide('] } }
   jobpilot.backend.shell.api -> jobpilot.backend.apply.autopilot "reads and sets permissions" { metadata { evidence 'backend/api/autopilot.py:88 | state = await autopilot.load(db)' } }
-  jobpilot.backend.shell.api -> jobpilot.backend.apply.handover "claims the phone link" { metadata { evidence 'backend/api/handover.py:142 | handover.claim(' } }
+  jobpilot.backend.shell.api -> jobpilot.backend.apply.handover "claims the phone link" { metadata { evidence 'backend/api/handover.py:143 | handover.claim(' } }
   jobpilot.backend.shell.api -> jobpilot.backend.documents.pipeline "letters and regeneration" { metadata { evidence 'backend/api/documents.py:226 | pipeline.generate_tailored_letter(' } }
 
   // discovery
-  jobpilot.backend.discovery.plan -[sql]-> jobpilot.db "stores the search list" { metadata { evidence 'backend/scraping/plan.py:226 | db.add(SearchPlanItem(' } }
-  jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.pageReader "fetches a search page or a posting" { metadata { evidence ['backend/scraping/plan.py:379 | self.fetcher.fetch_page(search.url, site=name)', 'backend/scraping/readings.py:184 | kind="enrich"'] } }
+  jobpilot.backend.discovery.plan -[sql]-> jobpilot.db "stores the search list" { metadata { evidence 'backend/scraping/plan.py:230 | db.add(SearchPlanItem(' } }
+  jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.pageReader "fetches a search page or a posting" { metadata { evidence ['backend/scraping/plan.py:396 | self.fetcher.fetch_page(search.url, site=name)', 'backend/scraping/readings.py:184 | kind="enrich"'] } }
   jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.chromeReader "reads one known posting" { metadata { evidence 'backend/scraping/readings.py:202 | await self.chrome.read(reading.url)' } }
-  jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.store "stores cards and descriptions" { metadata { evidence 'backend/scraping/plan.py:515 | await ingest(' } }
+  jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.store "stores cards and descriptions" { metadata { evidence 'backend/scraping/plan.py:532 | await ingest(' } }
   jobpilot.backend.discovery.pageReader -> jobpilot.backend.discovery.budget "asks for each request" { metadata { evidence 'backend/scraping/scrapling_fetcher.py:165 | await budget.reserve(url, kind)' } }
   jobpilot.backend.discovery.pageReader -[http]-> boards "signed-out GET" { metadata { evidence 'backend/scraping/scrapling_fetcher.py:113 | Fetcher.get(url, stealthy_headers=False, retries=1)' } }
   jobpilot.backend.discovery.pageReader -[llm]-> jobpilot.backend.documents.writer "extracts jobs when no parser exists" { metadata { evidence 'backend/scraping/scrapling_fetcher.py:138 | await self._llm.generate_text(prompt)' } }
@@ -69,7 +69,7 @@ model {
   jobpilot.backend.apply.strategies -> jobpilot.backend.apply.legacyFill "when neither is set" { metadata { evidence 'backend/applier/auto_apply.py:176 | result = await form_filler.fill_and_submit(' } }
   jobpilot.backend.apply.legacyFill -[llm]-> jobpilot.backend.documents.writer "maps the fields" { metadata { evidence 'backend/applier/form_filler.py:227 | raw = await self._llm.generate_text(prompt)' } }
   jobpilot.backend.apply.tailor -> jobpilot.backend.documents.pipeline "adapts the CV" { metadata { evidence 'backend/applier/tailor.py:191 | pipeline.generate_tailored_cv(' } }
-  jobpilot.backend.apply.chromeAdapter -[cdp]-> jobpilot.chrome "starts and attaches" { metadata { evidence ['backend/browser/chrome.py:355 | subprocess.Popen(', 'backend/browser/chrome.py:81 | pw.chromium.connect_over_cdp(endpoint'] } }
+  jobpilot.backend.apply.chromeAdapter -[cdp]-> jobpilot.chrome "starts and attaches" { metadata { evidence ['backend/browser/chrome.py:358 | subprocess.Popen(', 'backend/browser/chrome.py:84 | pw.chromium.connect_over_cdp(endpoint'] } }
   jobpilot.backend.apply.recorder -[sql]-> jobpilot.db "applications and events" { metadata { evidence 'backend/applier/recorder.py:132 | db.add(app)' } }
   jobpilot.backend.apply.captcha -[llm]-> decisionModel "classifies image tiles" { metadata { evidence 'backend/applier/recaptcha_inpage/decisions.py:268 | /api/v1/decisions' } }
 
@@ -115,24 +115,24 @@ model {
   // model calls
   jobpilot.backend.apply.tailor -[llm]-> formModels "adapts the CV" { metadata { evidence 'backend/applier/tailor.py:126 | WritingChain(models, timeout=MODEL_SECONDS)' } }
   jobpilot.backend.harness.worker -[llm]-> formModels "writes open answers and letters" { metadata { evidence 'backend/applier/harness/runner.py:1330 | writing = WritingChain(' } }
-  jobpilot.backend.discovery.agentScraper -[llm]-> agentModel "drives a browser" { metadata { evidence 'backend/scraping/custom_sites.py:53 | llm=make_browser_llm()' } }
+  jobpilot.backend.discovery.agentScraper -[llm]-> agentModel "drives a browser" { metadata { evidence 'backend/scraping/custom_sites.py:55 | llm=make_browser_llm()' } }
   jobpilot.backend.apply.legacyFill -[llm]-> agentModel "Tier 2" { metadata { evidence 'backend/applier/auto_apply.py:552 | llm=make_browser_llm()' } }
   jobpilot.backend.apply.legacyFill -> jobpilot.backend.apply.captcha "on a captcha" { metadata { evidence 'backend/applier/form_filler.py:194 | await check_and_handle_captcha(' } }
 
   jobpilot.backend.harness.loop -> jobpilot.backend.harness.executor "clicks the allowed button" { metadata { evidence 'backend/applier/harness/agent.py:5165 | await act(self.page, snap, action)' } }
 
   // automation level, title gate, site maps, CAPTCHA try
-  jobpilot.backend.discovery.plan -> jobpilot.backend.apply.autopilot "reads the level and the jobs left to pick" { metadata { evidence ['backend/scraping/plan.py:259 | repeat_hours', 'backend/scraping/readings.py:67 | await autopilot.left_to_pick(db)'] } }
+  jobpilot.backend.discovery.plan -> jobpilot.backend.apply.autopilot "reads the level and the jobs left to pick" { metadata { evidence ['backend/scraping/plan.py:263 | repeat_hours', 'backend/scraping/readings.py:67 | await autopilot.left_to_pick(db)'] } }
   jobpilot.backend.discovery.shortlist -> jobpilot.backend.apply.autopilot "asleep at level Off?" { metadata { evidence 'backend/monitor/shortlist.py:371 | await autopilot.asleep(db)' } }
   jobpilot.backend.discovery.monitor -> jobpilot.backend.apply.autopilot "does nothing at level Off" { metadata { evidence 'backend/monitor/poller.py:296 | .stopped_since is not None' } }
   jobpilot.backend.discovery.shortlist -> jobpilot.backend.discovery.titleGate "judges bare titles first" { metadata { evidence 'backend/monitor/shortlist.py:374 | await title_gate.run(' } }
-  jobpilot.backend.discovery.titleGate -[llm]-> decisionModel "rejects clear misfits" { metadata { evidence 'backend/monitor/title_gate.py:123 | result = await decide(' } }
-  jobpilot.backend.discovery.titleGate -[llm]-> formModels "writes the brief, judges the rest" { metadata { evidence ['backend/monitor/title_gate.py:97 | answer = await ask(model', 'backend/monitor/title_gate.py:165 | answer = await ask(model'] } }
-  jobpilot.backend.discovery.titleGate -[sql]-> jobpilot.db "keeps or skips the match" { metadata { evidence 'backend/monitor/title_gate.py:211 | match.status, match.triage = "new", "title_only"' } }
-  jobpilot.backend.discovery.titleGate -> jobpilot.files "saves the brief" { metadata { evidence 'backend/monitor/title_gate.py:109 | fresh.replace(path)' } }
-  jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.chromeReader "opens one results page (off by default)" { metadata { evidence 'backend/scraping/plan.py:411 | await self.chrome.search(' } }
-  jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.siteMap "reads the cards of a signed-in results page (off by default)" { metadata { evidence ['backend/scraping/plan.py:428 | site_map.read_saved(', 'backend/scraping/plan.py:436 | await site_map.read('] } }
-  jobpilot.backend.discovery.siteMap -[llm]-> formModels "writes a map when needed" { metadata { evidence 'backend/scraping/plan.py:137 | await model.complete_json(' } }
+  jobpilot.backend.discovery.titleGate -[llm]-> decisionModel "rejects clear misfits" { metadata { evidence 'backend/monitor/title_gate.py:124 | result = await decide(' } }
+  jobpilot.backend.discovery.titleGate -[llm]-> formModels "writes the brief, judges the rest" { metadata { evidence ['backend/monitor/title_gate.py:98 | answer = await ask(model', 'backend/monitor/title_gate.py:172 | answer = await ask(model'] } }
+  jobpilot.backend.discovery.titleGate -[sql]-> jobpilot.db "keeps or skips the match" { metadata { evidence 'backend/monitor/title_gate.py:218 | match.status, match.triage = "new", "title_only"' } }
+  jobpilot.backend.discovery.titleGate -> jobpilot.files "saves the brief" { metadata { evidence 'backend/monitor/title_gate.py:110 | fresh.replace(path)' } }
+  jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.chromeReader "opens one results page (off by default)" { metadata { evidence 'backend/scraping/plan.py:428 | await self.chrome.search(' } }
+  jobpilot.backend.discovery.plan -> jobpilot.backend.discovery.siteMap "reads the cards of a signed-in results page (off by default)" { metadata { evidence ['backend/scraping/plan.py:445 | site_map.read_saved(', 'backend/scraping/plan.py:453 | await site_map.read('] } }
+  jobpilot.backend.discovery.siteMap -[llm]-> formModels "writes a map when needed" { metadata { evidence 'backend/scraping/plan.py:138 | await model.complete_json(' } }
   jobpilot.backend.discovery.siteMap -> jobpilot.files "keeps the map" { metadata { evidence 'backend/scraping/site_map.py:369 | fresh.replace(path)' } }
   jobpilot.backend.harness.loop -> jobpilot.backend.apply.captcha "one try, last step before the send" { metadata { evidence 'backend/applier/harness/agent.py:3326 | await try_solver(self.page, self.job_id)' } }
   jobpilot.backend.harness.loop -> jobpilot.backend.harness.sendWatch "watches from the try to the click" { metadata { evidence ['backend/applier/harness/agent.py:3323 | await SendWatch.start(self.page)', 'backend/applier/harness/agent.py:3339 | await SendWatch.start(self.page)'] } }

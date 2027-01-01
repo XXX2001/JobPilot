@@ -12,6 +12,7 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
+from backend.config import settings
 from backend.llm import factory
 from backend.llm.base import LLMCallFailed, LLMJSONError, LLMRateLimitError
 from backend.llm.providers.anthropic_client import AnthropicClient
@@ -137,17 +138,20 @@ async def test_served_models():
         assert await client.served_models() == ["first", "second"]
 
 
-async def test_only_a_local_model_is_sent_its_own_limits():
+async def test_only_a_local_model_is_sent_its_own_limits(monkeypatch):
     async with server("letter") as (client, requests):
         assert await client.generate_text("p", max_tokens=700, low_reasoning=True) == "letter"
         await client.generate_text("p")
+        monkeypatch.setattr(settings, "LLM_DISABLE_THINKING", True)
+        await client.generate_text("p")
     assert requests[0]["max_tokens"] == 700 and "chat_template_kwargs" in requests[0]
     assert requests[1].keys() == {"model", "messages"}
+    assert requests[2]["chat_template_kwargs"] == {"enable_thinking": False}
 
 
 @pytest.mark.parametrize("replies, formats", [
     (['{"a": 1}'], ["json_schema"]),
-    ([400, '{"a": 1}', '```json\n{"a": 1}\n```'], ["json_schema", "json_object"]),
+    ([400, '{"a": 1}', '```json\n{"a": 1}'], ["json_schema", "json_object"]),
     (["no JSON", '{"b": 1}', '{"a": 1}'], ["json_schema", "json_object", None]),
 ])
 async def test_json_is_asked_in_the_strictest_form_that_works(replies, formats):

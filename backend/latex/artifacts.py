@@ -170,7 +170,7 @@ def cv_file_name(
     stem = ("CV_" + "_".join(words))[:80]
     if of := "_".join(_name_words(company))[:40].strip("_-"):
         stem += "_" + of
-    used = {path.name for path in attempts.glob("*/CV_*.pdf")} if attempts else set()
+    used = {path.name for path in attempts.glob("*/CV_*.pdf")} if attempts else set[str]()
     name, n = f"{stem}.pdf", 1
     while name in used:
         n += 1

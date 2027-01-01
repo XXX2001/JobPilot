@@ -10,7 +10,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 logger = logging.getLogger(__name__)
 
@@ -28,14 +28,14 @@ def add_bookmark(data_dir: Path, url: str, name: str = "JobPilot") -> bool:
     temporary = None
     try:
         try:
-            book = json.loads(path.read_text(encoding="utf-8"))
+            book: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             book = _empty()
-        bar = book["roots"]["bookmark_bar"]["children"]
+        bar: list[dict[str, Any]] = book["roots"]["bookmark_bar"]["children"]
         if any(node.get("url") == url for node in _nodes(bar)):
             return False
-        ids = [int(node["id"]) for root in book["roots"].values() if isinstance(root, dict)
-               for node in (root, *_nodes(root.get("children", [])))]
+        roots = [cast(dict[str, Any], r) for r in book["roots"].values() if isinstance(r, dict)]
+        ids = [int(node["id"]) for node in _nodes(roots)]
         bar.append({"date_added": str(int((time.time() + _EPOCH_1601_S) * 1_000_000)),
                     "guid": str(uuid.uuid4()), "id": str(max(ids, default=0) + 1),
                     "name": name, "type": "url", "url": url})

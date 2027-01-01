@@ -1,3 +1,6 @@
+# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false
+# pyright: reportUnknownArgumentType=false
+# browser-use types its agent in part.
 """Search the owner's own sites: one run of the browser agent per site, all at once.
 
 The job boards are not searched here: ``plan.py`` sends their searches one by one, inside each

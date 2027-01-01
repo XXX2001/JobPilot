@@ -2,15 +2,14 @@
 	import { onMount, onDestroy, tick } from 'svelte';
 	import { ApiError, apiFetch } from '$lib/api';
 	import { messages, onWsConnect } from '$lib/stores/websocket';
-	import { RefreshCw, AlertCircle, X, Eye } from 'lucide-svelte';
+	import { RefreshCw, X, Eye } from 'lucide-svelte';
+	import { Button, Card, Empty, Fold, Loading, Menu, Notice, PageHead, Row, Rows } from '$lib/components/ui';
 	import ApplyReviewModal, { type ApplyReview } from '$lib/components/ApplyReviewModal.svelte';
 	import CVReviewPanel from '$lib/components/CVReviewPanel.svelte';
-	import FloatingEmoji from '$lib/components/FloatingEmoji.svelte';
 	import BatchPipelineTracker from '$lib/components/BatchPipelineTracker.svelte';
 	import AutopilotBar from '$lib/components/AutopilotBar.svelte';
 	import PrepareList from '$lib/components/PrepareList.svelte';
 	import ShortlistRow, { type ApplyMode } from '$lib/components/ShortlistRow.svelte';
-	import { getEmptyState } from '$lib/utils/easterEggs';
 	import { errorText } from '$lib/utils/formModel';
 	import { register, deregister } from '$lib/utils/hotkeys';
 	import type { BindingHandle } from '$lib/utils/hotkeys';
@@ -416,7 +415,27 @@
 		prepare(rest);
 	}
 
-	const queueEmptyMessage = $derived(matches.length === 0 ? getEmptyState('queue') : '');
+	/** A long group shows its first rows; the rest on a press, or when the keyboard reaches them. */
+	const FIRST = 8;
+	let expanded = $state<Record<string, boolean>>({});
+	const cut = (title: string, group: QueueMatch[]) =>
+		expanded[title]
+			? group
+			: group.filter(
+					(match, at) =>
+						at < FIRST ||
+						match.id === focusedId ||
+						picked.includes(match.id) ||
+						!!refusals[match.id] ||
+						!!rowErrors[match.id]
+				);
+	const groups = $derived([
+		['Apply first', list.apply],
+		['Worth a look', list.maybe],
+		['Probably not', list.skip]
+	] as const);
+	/** The search plan in one sentence; the rest is folded. */
+	const planShort = $derived(`${planText.split(/;|\.(?=\s|$)/)[0]}.`);
 
 	function proceedToReview() {
 		phase = 'review';
@@ -437,11 +456,15 @@
 	);
 
 	/** Move keyboard focus to another visible card, round the ends. */
-	function moveFocus(step: 1 | -1) {
+	async function moveFocus(step: 1 | -1) {
 		if (!selectionActive || visible.length === 0) return;
 		const at = visible.findIndex((match) => match.id === focusedId);
 		const next = at < 0 ? (step > 0 ? 0 : visible.length - 1) : at + step;
 		focusedId = visible[(next + visible.length) % visible.length].id;
+		for (const [title, group] of groups) {
+			if (group.findIndex((match) => match.id === focusedId) >= FIRST) expanded[title] = true;
+		}
+		await tick();
 		document.getElementById(`job-${focusedId}`)?.scrollIntoView({ block: 'nearest' });
 	}
 
@@ -489,7 +512,7 @@
 </script>
 
 {#snippet rows(group: QueueMatch[])}
-	<div class="space-y-2">
+	<Rows>
 		{#each group as match (match.id)}
 			<ShortlistRow
 				{match}
@@ -515,272 +538,215 @@
 				onlabel={(label) => setLabel(match, label)}
 			/>
 		{/each}
-	</div>
+	</Rows>
 {/snippet}
 
-<!-- Header -->
-<div class="mb-5 flex flex-wrap items-center justify-between gap-3">
-	<div>
-		<h1 class="text-3xl font-semibold tracking-tight">Jobs</h1>
-		<p class="text-muted-foreground mt-0.5 text-xs">
-			{total} {total === 1 ? 'job' : 'jobs'} to look at
-		</p>
-	</div>
-	<div class="flex flex-wrap items-center gap-2">
-		<button
-			onclick={previewMatches}
-			disabled={previewing || refreshing}
-			class="border-border hover:bg-accent flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs transition-colors disabled:opacity-50"
-			title="Preview today's matches without saving anything"
-		>
-			<Eye size={13} class={previewing ? 'animate-pulse' : ''} />
-			{previewing ? 'Previewing…' : "Preview today's matches"}
-		</button>
-		<button
-			onclick={refreshQueue}
-			disabled={refreshing}
-			class="border-border hover:bg-accent flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs transition-colors disabled:opacity-50"
-		>
-			<RefreshCw size={13} class={refreshing ? 'animate-spin' : ''} />
-			{refreshing ? 'Scanning…' : 'Scan for Jobs'}
-		</button>
-	</div>
-</div>
-
-{#if planText}
-	<p class="text-muted-foreground mb-4 text-xs" data-testid="search-plan">{planText}</p>
-{/if}
-
-{#if error}
-	<div
-		role="alert"
-		class="mb-4 flex items-center gap-2 rounded-md border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-400"
-	>
-		<AlertCircle size={13} class="shrink-0" /><span class="min-w-0 break-words">{error}</span>
-		<button onclick={() => (error = '')} aria-label="Dismiss" class="ml-auto hover:text-red-300">✕</button>
-	</div>
-{/if}
-
-{#if previewError}
-	<div
-		class="mb-4 flex items-center gap-2 rounded-md border border-yellow-500/20 bg-yellow-500/10 px-3 py-2 text-xs text-yellow-400"
-	>
-		<AlertCircle size={13} />{previewError}
-		<button onclick={() => (previewError = '')} class="ml-auto hover:text-yellow-300">✕</button>
-	</div>
-{/if}
-
-{#if preview !== null}
-	<div class="border-border bg-card mb-4 rounded-lg border">
-		<div class="border-border flex items-center justify-between border-b px-4 py-2.5">
-			<div class="flex items-center gap-2">
-				<Eye size={14} class="text-muted-foreground" />
-				<span class="text-sm font-medium">Preview · {preview.length} match{preview.length === 1 ? '' : 'es'}</span>
-				<span class="text-muted-foreground text-xs">— nothing saved</span>
-			</div>
-			<button
-				onclick={dismissPreview}
-				class="text-muted-foreground hover:text-foreground rounded p-1 transition-colors"
-				aria-label="Dismiss preview"
-			>
-				<X size={14} />
-			</button>
-		</div>
-		{#if preview.length === 0}
-			<p class="text-muted-foreground px-4 py-6 text-center text-xs">
-				No jobs would match today's settings.
-			</p>
-		{:else}
-			<ul class="divide-border divide-y">
-				{#each preview as item, idx (idx)}
-					<li class="flex items-center gap-3 px-4 py-2.5">
-						<span
-							class="w-10 flex-shrink-0 text-center text-sm font-bold {item.score >= 80
-								? 'text-green-400'
-								: item.score >= 60
-									? 'text-yellow-400'
-									: 'text-red-400'}"
-						>
-							{Math.round(item.score)}%
-						</span>
-						<div class="min-w-0 flex-1">
-							<p class="truncate text-sm font-medium">{item.title}</p>
-							<p class="text-muted-foreground truncate text-xs">
-								{item.company}{item.location ? ` · ${item.location}` : ''}
-							</p>
-						</div>
-					</li>
-				{/each}
-			</ul>
-		{/if}
-	</div>
-{/if}
-
-{#if phase === 'review'}
-	<CVReviewPanel matches={activeMatches} {modes} hotkeysBlocked={confirmModal !== null} onback={backToSelect} oncomplete={onRunComplete} />
-{:else}
+{#snippet top()}
 	{#if formModel === false}
-		<p class="border-border bg-card mb-4 max-w-3xl rounded-lg border px-4 py-3 text-xs">
+		<Notice>
 			The form model is off, so JobPilot cannot prepare forms.
-			<a href="/settings?tab=form-model" class="text-primary font-medium hover:underline">Choose one in Settings</a>.
+			<a href="/settings?tab=form-model" class="font-semibold text-primary hover:underline">Choose one in Settings</a>.
 			Review & Apply still works.
-		</p>
+		</Notice>
 	{/if}
-
 	<AutopilotBar />
-	<PrepareList bind:this={prepareList} bind:requests bind:enabled={formModel} {sites} onreleased={loadQueue} />
-
-	{#if refreshing}
-		<BatchPipelineTracker />
-	{:else if loading}
-		<div class="flex flex-col items-center justify-center gap-4 py-20">
-			<div class="relative">
-				<div class="h-10 w-10 rounded-full border-2 border-primary/20 border-t-primary animate-spin"></div>
-			</div>
-		</div>
-	{:else if loadError && !matches.length}
-		<div role="alert" class="flex flex-col items-center gap-3 py-20 text-center text-xs">
-			<p class="max-w-md break-words">The jobs could not be read. {loadError}</p>
-			<button
-				onclick={() => {
-					loading = true;
-					loadQueue();
-				}}
-				class="border-border hover:bg-accent rounded-md border px-4 py-2 transition-colors"
-			>
-				Try again
-			</button>
-		</div>
-	{:else if total === 0 && list.hidden.length === 0 && requests.length === 0}
-		<div class="flex flex-col items-center justify-center gap-3 py-20 text-center">
-			<FloatingEmoji emoji="📭" />
-			<p class="text-muted-foreground text-sm font-medium">{queueEmptyMessage}</p>
-			<p class="text-muted-foreground text-xs">Click "Scan for Jobs" to search for new opportunities.</p>
-			<button
-				onclick={refreshQueue}
-				disabled={refreshing}
-				class="bg-primary text-primary-foreground hover:bg-primary/90 mt-2 flex items-center gap-2 rounded-md px-4 py-2 text-xs transition-colors disabled:opacity-50"
-			>
-				<RefreshCw size={13} class={refreshing ? 'animate-spin' : ''} />
-				Scan for Jobs
-			</button>
-		</div>
-	{:else}
-		<div class="mb-3 flex max-w-3xl flex-wrap items-center justify-between gap-3">
-			<p class="text-muted-foreground min-w-0 text-xs">
-				{#if loadError}The list may be out of date. {loadError}{:else if formModel && total}Tick jobs and press Prepare. JobPilot fills the forms, you send them.{/if}
-			</p>
-			{#if activeMatches.length > 0}
-				<button
-					onclick={proceedToReview}
-					title="Read the tailored CV of each job, then start them one by one"
-					class="flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium transition-colors {formModel ===
-					false
-						? 'bg-primary text-primary-foreground hover:bg-primary/90'
-						: 'border-border hover:bg-accent border'}"
-				>
-					Review & Apply ({activeMatches.length}) →
-				</button>
+	{#if planText}
+		<div data-testid="search-plan" class="flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground">
+			<p class="break-words">{planShort}</p>
+			{#if planText.replace(/\.$/, '') !== planShort.slice(0, -1)}
+				<Fold><p class="max-w-[72ch] break-words">{planText}</p></Fold>
 			{/if}
 		</div>
+	{/if}
+{/snippet}
 
-		{#if notice}
-			<div
-				role="status"
-				class="bg-card border-border sticky top-0 z-10 mb-3 flex max-w-3xl items-center gap-3 rounded-lg border px-3 py-1 text-xs"
+<div class="page">
+	<PageHead
+		title="Jobs"
+		sub={total && activeMatches.length !== total
+			? `${total} ${total === 1 ? 'job' : 'jobs'} to look at`
+			: undefined}
+	>
+		{#if phase === 'select' && !refreshing && !loading && activeMatches.length > 0}
+			<Button
+				kind={formModel === false ? 'primary' : 'plain'}
+				onclick={proceedToReview}
+				title="Read the tailored CV of each job, then start them one by one"
 			>
-				<p class="min-w-0 flex-1 break-words">
-					{notice.text}
-					{#if notice.error}<span class="text-red-600 dark:text-red-400">{notice.error}</span>{/if}
-				</p>
-				<button onclick={undoLast} class="text-primary px-1 py-2 font-medium hover:underline">Undo</button>
-				<button
-					onclick={() => (notice = null)}
-					aria-label="Dismiss"
-					class="text-muted-foreground hover:text-foreground p-2"
-				>
-					<X size={13} />
-				</button>
-			</div>
+				Review & Apply ({activeMatches.length}) →
+			</Button>
 		{/if}
+		<Button icon={RefreshCw} busy={refreshing} onclick={refreshQueue}>
+			{refreshing ? 'Scanning…' : 'Scan for Jobs'}
+		</Button>
+		<Menu>
+			<button
+				type="button"
+				class="menuitem"
+				onclick={previewMatches}
+				disabled={previewing || refreshing}
+				title="Preview today's matches without saving anything"
+			>
+				<Eye size={16} aria-hidden="true" />
+				{previewing ? 'Previewing…' : "Preview today's matches"}
+			</button>
+		</Menu>
+	</PageHead>
 
-		<div class="max-w-3xl space-y-6">
-			{#each [['Apply first', list.apply], ['Worth a look', list.maybe], ['Probably not', list.skip]] as const as [title, group]}
-				{#if group.length}
-					<section aria-label={title}>
-						<div class="mb-2 flex flex-wrap items-baseline justify-between gap-x-3">
-							<h2 class="text-sm font-semibold tracking-tight">{title} ({group.length})</h2>
-							{#if group === list.apply && group.length > 1 && formModel}
-								{@const all = group.every((match) => picked.includes(match.id))}
-								<button
-									onclick={() => group.forEach((match) => pick(match, !all))}
-									class="text-primary -my-2 py-2 text-xs hover:underline"
-								>
-									{all ? 'Untick all' : 'Tick all'}
-								</button>
-							{/if}
-						</div>
-						{#if group === list.skip && report && group.some((match) => match.triage === 'skip')}
-							<p class="text-muted-foreground mb-2 text-xs">
-								{#if report.wanted_but_skipped}
-									JobPilot skipped {report.wanted_but_skipped} job{report.wanted_but_skipped === 1
-										? ''
-										: 's'} you want, so what it skips stays in view.
-								{:else}
-									These stay in view until you have marked 15 good matches and it skipped none of
-									them ({report.wanted_labelled} so far).
+	{#if error}
+		<Notice kind="bad" onclose={() => (error = '')}>{error}</Notice>
+	{/if}
+	{#if previewError}
+		<Notice kind="warn" onclose={() => (previewError = '')}>{previewError}</Notice>
+	{/if}
+	{#if previewing}<Loading label="Previewing" rows={2} />{/if}
+
+	{#if preview !== null}
+		<Card
+			title="Preview"
+			sub="{preview.length} match{preview.length === 1 ? '' : 'es'}, nothing saved"
+		>
+			{#snippet actions()}<Button icon={X} aria-label="Dismiss preview" onclick={dismissPreview} />{/snippet}
+			{#if preview && preview.length === 0}
+				<p class="text-sm">No jobs would match today's settings.</p>
+			{:else}
+				<Rows>
+					{#each preview ?? [] as item, idx (idx)}
+						<Row
+							title={item.title}
+							sub="{item.company}{item.location ? ` · ${item.location}` : ''}"
+							side="{Math.round(item.score)}%"
+						/>
+					{/each}
+				</Rows>
+			{/if}
+		</Card>
+	{/if}
+
+	{#if phase === 'review'}
+		<div><CVReviewPanel matches={activeMatches} {modes} hotkeysBlocked={confirmModal !== null} onback={backToSelect} oncomplete={onRunComplete} /></div>
+	{:else}
+		<PrepareList
+			bind:this={prepareList}
+			bind:requests
+			bind:enabled={formModel}
+			{sites}
+			onreleased={loadQueue}
+			{top}
+		>
+			{#if refreshing}
+				<BatchPipelineTracker />
+			{:else if loading}
+				<Card><Loading label="Loading jobs" rows={6} /></Card>
+			{:else if loadError && !matches.length}
+				<Notice kind="bad">
+					<div class="flex flex-wrap items-center gap-3">
+						<p class="min-w-0 flex-1 break-words">The jobs could not be read. {loadError}</p>
+						<Button
+							kind="quiet"
+							onclick={() => {
+								loading = true;
+								loadQueue();
+							}}
+						>
+							Try again
+						</Button>
+					</div>
+				</Notice>
+			{:else if total === 0 && list.hidden.length === 0 && requests.length === 0}
+				<Card>
+					<Empty title="No job to look at." text="A search finds new ones.">
+						<Button icon={RefreshCw} busy={refreshing} onclick={refreshQueue}>Scan for Jobs</Button>
+					</Empty>
+				</Card>
+			{:else}
+				{#if loadError}
+					<Notice kind="warn">The list may be out of date. {loadError}</Notice>
+				{/if}
+				{#if notice}
+					<div role="presentation" class="sticky -top-4 z-10 bg-background py-1 md:-top-6">
+						<Notice onclose={() => (notice = null)}>
+							<div class="flex flex-wrap items-center gap-x-3">
+								<p class="min-w-0 flex-1 break-words">
+									{notice.text}
+									{#if notice.error}<span class="text-red-600 dark:text-red-400">{notice.error}</span>{/if}
+								</p>
+								<Button kind="quiet" onclick={undoLast}>Undo</Button>
+							</div>
+						</Notice>
+					</div>
+				{/if}
+
+				{#each groups as [title, group] (title)}
+					{#if group.length}
+						<Card {title} sub="{group.length} {group.length === 1 ? 'job' : 'jobs'}">
+							{#snippet actions()}
+								{#if title === 'Apply first' && group.length > 1 && formModel}
+									{@const all = group.every((match) => picked.includes(match.id))}
+									<Button kind="quiet" onclick={() => group.forEach((match) => pick(match, !all))}>
+										{all ? 'Untick all' : 'Tick all'}
+									</Button>
 								{/if}
-							</p>
-						{/if}
-						{@render rows(group)}
+							{/snippet}
+							{#if title === 'Probably not' && report && group.some((match) => match.triage === 'skip')}
+								<p class="max-w-[72ch] text-sm text-muted-foreground">
+									{#if report.wanted_but_skipped}
+										JobPilot skipped {report.wanted_but_skipped} job{report.wanted_but_skipped === 1
+											? ''
+											: 's'} you want, so what it skips stays in view.
+									{:else}
+										These stay in view until you have marked 15 good matches and it skipped none of
+										them ({report.wanted_labelled} so far).
+									{/if}
+								</p>
+							{/if}
+							{@render rows(cut(title, group))}
+							{#if group.length > FIRST}
+								<div>
+									<Button
+										kind="quiet"
+										aria-expanded={!!expanded[title]}
+										onclick={() => (expanded[title] = !expanded[title])}
+									>
+										{expanded[title] ? 'Show fewer' : 'Show all'}
+									</Button>
+								</div>
+							{/if}
+						</Card>
+					{/if}
+				{/each}
+
+				{#if list.hidden.length}
+					<section aria-label="Hidden jobs" class="min-w-0 rounded-card bg-card px-[18px] py-2.5 md:px-6">
+						<Button kind="quiet" aria-expanded={showHidden} onclick={() => (showHidden = !showHidden)} class="whitespace-normal text-left">
+							{showHidden ? 'Hide' : 'Show'} {report?.skips_may_hide
+								? 'skipped, closed and refused jobs'
+								: 'closed and refused jobs'} ({list.hidden.length})
+						</Button>
+						{#if showHidden}<div class="px-2.5 pb-2 pt-2">{@render rows(list.hidden)}</div>{/if}
 					</section>
 				{/if}
-			{/each}
 
-			{#if list.hidden.length}
-				<section aria-label="Hidden jobs">
-					<button
-						onclick={() => (showHidden = !showHidden)}
-						aria-expanded={showHidden}
-						class="text-muted-foreground hover:text-foreground mb-2 text-xs underline-offset-2 hover:underline"
-					>
-						{showHidden ? 'Hide' : 'Show'} {report?.skips_may_hide
-							? 'skipped, closed and refused jobs'
-							: 'closed and refused jobs'} ({list.hidden.length})
-					</button>
-					{#if showHidden}{@render rows(list.hidden)}{/if}
-				</section>
+				{#if chosen.length && formModel !== false}
+					<div class="sticky -bottom-4 z-10 -mx-4 bg-background px-4 py-3 md:-bottom-6 md:-mx-6 md:px-6">
+						<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+							<p role="status" class="min-w-0 flex-1 break-words text-sm {prepareError ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}">
+								{prepareError || `${chosen.length} ticked`}
+							</p>
+							{#if refused.length && refused.length < chosen.length}
+								<Button onclick={leaveOut} disabled={preparing}>
+									Prepare the other {chosen.length - refused.length}
+								</Button>
+							{/if}
+							<Button kind="primary" onclick={() => prepare()} disabled={preparing}>
+								{preparing ? 'Preparing…' : `Prepare (${chosen.length})`}
+							</Button>
+						</div>
+					</div>
+				{/if}
 			{/if}
-		</div>
-
-		{#if chosen.length && formModel !== false}
-			<div
-				class="bg-background border-border sticky -bottom-4 z-10 -mx-4 -mb-4 mt-6 border-t px-4 py-3 md:-bottom-6 md:-mx-6 md:-mb-6 md:px-6"
-			>
-				<div class="flex max-w-3xl flex-wrap items-center gap-x-3 gap-y-2">
-					<p role="status" class="min-w-0 flex-1 break-words text-xs {prepareError ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}">
-						{prepareError || `${chosen.length} ticked`}
-					</p>
-					{#if refused.length && refused.length < chosen.length}
-						<button
-							onclick={leaveOut}
-							disabled={preparing}
-							class="border-border hover:bg-accent rounded-md border px-3 py-2 text-xs transition-colors disabled:opacity-50"
-						>
-							Prepare the other {chosen.length - refused.length}
-						</button>
-					{/if}
-					<button
-						onclick={() => prepare()}
-						disabled={preparing}
-						class="bg-primary text-primary-foreground hover:bg-primary/90 rounded-md px-5 py-2 text-xs font-medium transition-colors disabled:opacity-50"
-					>
-						{preparing ? 'Preparing…' : `Prepare (${chosen.length})`}
-					</button>
-				</div>
-			</div>
-		{/if}
+		</PrepareList>
 	{/if}
-{/if}
+</div>
 
 <ApplyReviewModal bind:this={reviewModal} bind:review={confirmModal} />

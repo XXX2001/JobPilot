@@ -9,14 +9,14 @@
 	const offset = $derived(circumference - (score / 100) * circumference);
 </script>
 
-<div class="relative inline-flex items-center justify-center w-12 h-12">
+<div class="relative inline-flex h-12 w-12 flex-none items-center justify-center">
 	<svg class="absolute top-0 left-0" width="48" height="48" viewBox="0 0 48 48">
 		<circle cx="24" cy="24" r={radius} fill="none" stroke="currentColor"
-			class="text-muted/30" stroke-width="3" />
+			class="text-muted" stroke-width="3" />
 		<circle cx="24" cy="24" r={radius} fill="none" stroke="currentColor" class={tone}
 			stroke-width="3" stroke-dasharray={circumference}
 			stroke-dashoffset={offset} stroke-linecap="round"
 			transform="rotate(-90 24 24)" />
 	</svg>
-	<span class="text-xs font-semibold {tone}">{score}</span>
+	<span class="text-sm font-semibold tabular-nums {tone}">{score}</span>
 </div>

@@ -8,7 +8,8 @@
 
 <script lang="ts">
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { Loader2, X } from 'lucide-svelte';
+	import type { Snippet } from 'svelte';
+	import { Button, Card, Chip, Fold, Lead, Notice, Row, Rows } from '$lib/components/ui';
 	import { apiFetch } from '$lib/api';
 	import LinkPrompt from './LinkPrompt.svelte';
 	import OpenQuestions, { type Drafts } from './OpenQuestions.svelte';
@@ -26,7 +27,8 @@
 		localTime,
 		newAnswers,
 		reasonText,
-		refreshDelay
+		refreshDelay,
+		serverDate
 	} from '$lib/utils/prepare';
 	import { needsUserAction } from '$lib/utils/trackerColumns';
 
@@ -35,7 +37,9 @@
 		requests = $bindable([]),
 		enabled = $bindable(null),
 		sites,
-		onreleased
+		onreleased,
+		top,
+		children
 	}: {
 		requests?: PrepareRequest[];
 		/** Whether a form model is chosen; null until the server has answered. */
@@ -43,10 +47,14 @@
 		sites: SignedInSites | null;
 		/** The queue may have changed: jobs left this list, or the owner comes back to the page. */
 		onreleased: () => Promise<void>;
+		/** Stands under the sentence on top. */
+		top?: Snippet;
+		/** Stands between the forms in line and those that were not sent. */
+		children?: Snippet;
 	} = $props();
 
 	type Outcome = PrepareCheck['checked'][number]['outcome'];
-	interface Notice {
+	interface Said {
 		id: number;
 		text: string;
 		/** The form can be prepared again. */
@@ -58,7 +66,11 @@
 	let errors = $state<Record<number, string>>({});
 	let busy = $state<number | null>(null);
 	let outcomes = $state<Record<number, Outcome>>({});
-	let notices = $state<Notice[]>([]);
+	let notices = $state<Said[]>([]);
+	/** The queue was read at least once. */
+	let read = $state(false);
+	/** Rows in line that the owner opened: a refresh must not close them. */
+	let opened = $state<Record<number, boolean>>({});
 	let drafts = $state<Drafts>({});
 	/** Another link for a second attempt, by request. */
 	let links = $state<Record<number, { open: boolean; text: string; problem: string }>>({});
@@ -91,6 +103,7 @@
 			if (requests.some((old) => !next.some((row) => row.id === old.id))) await onreleased();
 			if (turn < shown) return;
 			requests = next;
+			read = true;
 			pause = queue.pause ?? null;
 			enabled = queue.enabled ?? null;
 		} catch (e) {
@@ -156,7 +169,7 @@
 	}
 
 	/** The same job, with the link it had or with the one the owner pastes now. */
-	async function again(row: PrepareRequest, notice?: Notice) {
+	async function again(row: PrepareRequest, notice?: Said) {
 		if (busy !== null) return;
 		const link = linkOf(row);
 		if (link.open) {
@@ -207,15 +220,61 @@
 		noticeOf(id)?.focus({ preventScroll: outcome === 'sent' });
 	}
 
-	function badge(row: PrepareRequest): [string, string] {
-		const amber = 'bg-amber-500/10 text-amber-600 dark:text-amber-400';
-		if (row.waiting_for === 'signin') return ['Sign in', amber];
-		if (row.waiting_for === 'captcha') return ['CAPTCHA', amber];
-		if (row.status === 'ready') return ['Ready to send', 'bg-green-500/10 text-green-600 dark:text-green-400'];
-		if (row.status === 'failed') return ['Stopped', 'bg-red-500/10 text-red-600 dark:text-red-400'];
+	const asks = (row: PrepareRequest) =>
+		row.application_id !== null && needsUserAction(row.application_status ?? '');
+
+	/** Filled forms whose tab is open. */
+	const open = $derived(waiting.filter((row) => row.status !== 'failed'));
+	/** Forms that may have been sent: nobody but the owner can know. */
+	const doubtful = $derived(waiting.filter((row) => row.status === 'failed' && asks(row)));
+	/** Forms that ended without being sent, the latest first. */
+	const notSent = $derived([
+		...waiting.filter((row) => row.status === 'failed' && !asks(row)),
+		...groups.ended.toReversed()
+	]);
+	const FIRST = 5;
+
+	const next = $derived(groups.working[0]);
+	const headline = $derived(
+		!next
+			? 'No form is in line.'
+			: next.status === 'filling' && !next.handover
+				? `JobPilot is filling the form for ${next.title} at ${next.company}.`
+				: `Next in line: ${next.title} at ${next.company}.`
+	);
+	const after = $derived(
+		[
+			notSent.length ? `${notSent.length} form${notSent.length === 1 ? ' was' : 's were'} not sent.` : '',
+			pause?.until && pause.reason !== 'filling' ? `Next form: ${localTime(pause.until)}.` : ''
+		]
+			.filter(Boolean)
+			.join(' ')
+	);
+
+	function badge(row: PrepareRequest): [string, 'good' | 'warn' | 'bad'] {
+		if (row.waiting_for === 'signin') return ['Sign in', 'warn'];
+		if (row.waiting_for === 'captcha') return ['CAPTCHA', 'warn'];
+		if (row.status === 'ready') return ['Ready to send', 'good'];
+		if (row.status === 'failed') return ['Stopped', 'bad'];
 		const count = row.questions.length;
-		return [count ? `${count} question${count === 1 ? '' : 's'}` : 'To finish', amber];
+		return [count ? `${count} question${count === 1 ? '' : 's'}` : 'To finish', 'warn'];
 	}
+
+	/** The reason in a few words, for the closed row. */
+	function brief(row: PrepareRequest): string {
+		const [first = ''] = reasonText(row).text.split(/(?<=[.:;])\s/);
+		// The card already says "Not sent".
+		const said = first.replace(/[.:;]$/, '');
+		let words = said;
+		if (said === 'Not sent') words = reasonText(row).text.replace(/^Not sent:\s*/, '').replace(/\.$/, '');
+		words = words.charAt(0).toUpperCase() + words.slice(1);
+		return words.length > 70 ? `${words.slice(0, 68).trimEnd()}…` : words;
+	}
+	const day = (row: PrepareRequest) =>
+		serverDate(row.finished_at ?? row.requested_at).toLocaleDateString('en-GB', {
+			day: 'numeric',
+			month: 'short'
+		});
 
 	onMount(async () => {
 		current = comeBack;
@@ -233,16 +292,13 @@
 		window.removeEventListener('focus', gate.ask);
 		document.removeEventListener('visibilitychange', visible);
 	});
-
-	const quiet =
-		'text-muted-foreground hover:text-foreground rounded-md px-2 py-2 text-xs transition-colors disabled:opacity-50 sm:py-1.5';
 </script>
 
 {#snippet error(id: number)}
-	{#if errors[id]}<p role="alert" class="break-words text-xs text-red-600 dark:text-red-400">{errors[id]}</p>{/if}
+	{#if errors[id]}<p role="alert" class="break-words text-sm text-red-600 dark:text-red-400">{errors[id]}</p>{/if}
 {/snippet}
 
-{#snippet retry(row: PrepareRequest, text: string, notice?: Notice)}
+{#snippet retry(row: PrepareRequest, text: string, notice?: Said)}
 	{@const link = linkOf(row)}
 	<div class="min-w-0 {link.open ? 'basis-full' : ''} space-y-2">
 		{#if link.open}
@@ -254,40 +310,139 @@
 			/>
 		{/if}
 		<div class="flex flex-wrap items-center gap-2">
-			<button
-				type="button"
+			<Button
 				disabled={busy !== null || enabled === false}
 				onclick={() => again(row, notice)}
 				aria-describedby={notice ? `notice-${notice.id}` : `request-${row.id}`}
-				class="border-primary/50 text-primary hover:bg-primary/10 rounded-md border px-3 py-2 text-xs font-medium transition-colors disabled:opacity-50 sm:py-1.5"
 			>
 				{text}
-			</button>
-			<button type="button" onclick={() => toggleLink(row)} class={quiet}>
+			</Button>
+			<Button kind="quiet" onclick={() => toggleLink(row)}>
 				{link.open ? 'Use the same link' : 'Use another link'}
-			</button>
+			</Button>
 		</div>
 	</div>
 {/snippet}
 
-<div role="status" class="max-w-3xl">
+<!-- A form whose owner can still act on it: an open tab, or one that may have been sent. -->
+{#snippet form(row: PrepareRequest)}
+	{@const [label, tone] = badge(row)}
+	{@const reason = reasonText(row)}
+	{@const fresh = newAnswers(row)}
+	{@const known = knownAnswers(row)}
+	<Row
+		title={row.title}
+		sub={row.status === 'failed' ? row.company : `${row.company} · ${brief(row) || 'filled'}`}
+		data-request={row.id}
+	>
+		{#snippet side()}
+			{#if row.status === 'failed'}{day(row)}{:else}<Chip {tone}>{label}</Chip>{/if}
+		{/snippet}
+		<div class="space-y-3">
+			<span id="request-{row.id}" class="sr-only">{row.title}</span>
+			{#if reason.text}<p class="max-w-[72ch] break-words text-sm">{reason.text}</p>{/if}
+			<p class="break-words text-xs text-muted-foreground">Tab: {row.host}</p>
+			{#if row.accepted_terms?.length}
+				<p class="max-w-[72ch] break-words text-sm">Accepted for you: {row.accepted_terms.join('; ')}</p>
+			{/if}
+			{#if row.cv_note}<p class="break-words text-xs text-muted-foreground">CV: {row.cv_note}</p>{/if}
+			{#if row.status === 'ready' && !row.waiting_for}
+				<p class="text-sm text-muted-foreground">Send it in its tab in the JobPilot Chrome.</p>
+			{/if}
+			{#if row.waiting_for}
+				<p class="max-w-[72ch] text-sm text-muted-foreground">
+					Do it in the tab. Then finish the form there yourself, or press Not sent and prepare it again.
+				</p>
+			{/if}
+
+			<OpenQuestions questions={row.questions} {drafts} onanswered={load} />
+
+			{#if fresh.length || known.length || reason.details}
+				<Fold>
+					<div class="max-w-[72ch] space-y-3.5">
+						{#if fresh.length}
+							<div>
+								<p class="font-semibold">New answers</p>
+								<dl class="mt-1.5 space-y-2.5">
+									{#each fresh as answer}
+										<div>
+											<dt class="break-words text-muted-foreground">
+												{answer.question}
+												{#if answer.written}(written by {answer.model || 'the model'}){/if}
+											</dt>
+											<dd class="whitespace-pre-wrap break-words">{answer.value}</dd>
+										</div>
+									{/each}
+								</dl>
+							</div>
+						{/if}
+						{#if known.length}
+							<div>
+								<p class="font-semibold">{known.length} known answer{known.length === 1 ? '' : 's'}</p>
+								<dl class="mt-1.5 space-y-1.5">
+									{#each known as answer}
+										<div class="break-words">
+											<dt class="inline text-muted-foreground">{answer.question}:</dt>
+											<dd class="inline">{answer.value}</dd>
+										</div>
+									{/each}
+								</dl>
+							</div>
+						{/if}
+						{#if reason.details}
+							<p class="break-words text-muted-foreground">{reason.details}</p>
+						{/if}
+					</div>
+				</Fold>
+			{/if}
+
+			<StepTrace requestId={row.id} steps={row.steps} />
+
+			{#if asks(row)}
+				{#if outcomes[row.id] === 'closed'}
+					<p class="text-sm text-amber-600 dark:text-amber-400">Its tab is closed. Did you send it?</p>
+				{:else if outcomes[row.id] === 'unreadable'}
+					<p class="text-sm text-amber-600 dark:text-amber-400">JobPilot cannot read its tab. Did you send it?</p>
+				{/if}
+			{/if}
+			<div class="flex flex-wrap items-start gap-2">
+				{#if asks(row) && row.application_id !== null}
+					<SentButtons
+						applicationId={row.application_id}
+						job={row.title}
+						onresolved={(outcome) => resolved(row, outcome)}
+					/>
+				{:else if row.status === 'failed'}
+					{@render retry(row, 'Try again')}
+				{/if}
+				<Button
+					kind="quiet"
+					disabled={busy !== null}
+					onclick={() => close(row)}
+					aria-describedby="request-{row.id}"
+					title={asks(row)
+						? 'Closes its tab. The application stays in the tracker, where you can still say Sent or Not sent'
+						: 'Takes it off this list'}
+					class="whitespace-normal"
+				>
+					{asks(row) ? 'Close its tab, decide later' : 'Close'}
+				</Button>
+			</div>
+			{@render error(row.id)}
+		</div>
+	</Row>
+{/snippet}
+
+<!-- Without anything to say it takes no place in the page. -->
+<div role="status" class="flex flex-col gap-2 empty:absolute">
 	{#each notices as notice (notice.id)}
-		<div
-			id="notice-{notice.id}"
-			tabindex="-1"
-			class="border-border bg-card mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2 text-xs"
-		>
-			<p class="min-w-0 flex-1 break-words">{notice.text}</p>
-			<button
-				type="button"
-				onclick={() => dismiss(notice.id)}
-				aria-label="Dismiss"
-				class="text-muted-foreground hover:text-foreground p-2"
-			>
-				<X size={13} />
-			</button>
+		<div id="notice-{notice.id}" tabindex="-1" class="rounded-[18px] bg-card py-1 pl-[18px] pr-1">
+			<div class="flex items-center gap-3">
+				<p class="min-w-0 flex-1 break-words py-2.5 text-sm">{notice.text}</p>
+				<Button kind="quiet" onclick={() => dismiss(notice.id)}>Dismiss</Button>
+			</div>
 			{#if notice.again}
-				<div class="basis-full space-y-2">
+				<div class="space-y-2 pb-2.5">
 					{@render retry(notice.again, 'Prepare it again', notice)}
 					{@render error(notice.again.id)}
 				</div>
@@ -297,201 +452,116 @@
 </div>
 
 {#if loadError}
-	<div role="alert" class="mb-4 flex max-w-3xl flex-wrap items-center gap-3 rounded-md border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400">
-		<p class="min-w-0 flex-1 break-words">The prepared forms could not be read. {loadError}</p>
-		<button type="button" onclick={load} class="font-medium underline">Try again</button>
-	</div>
+	<Notice kind="bad">
+		<div class="flex flex-wrap items-center gap-3">
+			<p class="min-w-0 flex-1 break-words">The prepared forms could not be read. {loadError}</p>
+			<Button kind="quiet" onclick={load}>Try again</Button>
+		</div>
+	</Notice>
 {/if}
 
-{#if waiting.length}
-	<section aria-labelledby="waiting-title" class="mb-6 max-w-3xl">
-		<h2 id="waiting-title" class="text-sm font-semibold tracking-tight">
-			Waiting for you ({waiting.length})
-		</h2>
-		<p class="text-muted-foreground mb-2 mt-0.5 text-xs">
-			Check each form in the JobPilot Chrome and press send there. Then come back here.
-		</p>
-		<ul class="space-y-2">
-			{#each waiting as row (row.id)}
-				{@const [label, colour] = badge(row)}
-				{@const reason = reasonText(row)}
-				{@const fresh = newAnswers(row)}
-				{@const known = knownAnswers(row)}
-				{@const asks = row.application_id !== null && needsUserAction(row.application_status ?? '')}
-				<li class="bg-card border-border space-y-3 rounded-lg border px-4 py-3" data-request={row.id}>
-					<div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-						<div class="min-w-0">
-							<h3 id="request-{row.id}" class="break-words text-sm font-medium">{row.title}</h3>
-							<p class="text-muted-foreground break-words text-xs">{row.company} · tab {row.host}</p>
-						</div>
-						<span class="shrink-0 rounded px-1.5 py-0.5 text-xs {colour}">{label}</span>
-					</div>
-
-					{#if reason.text}<p class="break-words text-xs">{reason.text}</p>{/if}
-					{#if row.accepted_terms?.length}
-						<p class="break-words text-xs">Accepted for you: {row.accepted_terms.join('; ')}</p>
-					{/if}
-					{#if row.cv_note}<p class="text-muted-foreground break-words text-xs">CV: {row.cv_note}</p>{/if}
-					{#if row.waiting_for}
-						<p class="text-muted-foreground text-xs">
-							Do it in the tab. Then finish the form there yourself, or press Not sent and prepare it
-							again.
-						</p>
-					{/if}
-
-					<OpenQuestions questions={row.questions} {drafts} onanswered={load} />
-
-					{#if fresh.length}
-						<div class="text-xs">
-							<p class="font-medium">New answers to check</p>
-							<dl class="mt-1 space-y-1.5">
-								{#each fresh as answer}
-									<div>
-										<dt class="text-muted-foreground break-words">
-											{answer.question}
-											{#if answer.written}<span class="text-amber-600 dark:text-amber-400">(written by {answer.model || 'the model'})</span>{/if}
-										</dt>
-										<dd class="whitespace-pre-wrap break-words">{answer.value}</dd>
-									</div>
-								{/each}
-							</dl>
-						</div>
-					{/if}
-					{#if known.length || reason.details}
-						<details class="text-xs">
-							<summary class="text-muted-foreground hover:text-foreground w-fit cursor-pointer">
-								{known.length
-									? `${known.length} known answer${known.length === 1 ? '' : 's'}`
-									: 'What was filled'}
-							</summary>
-							{#if known.length}
-								<dl class="mt-1.5 space-y-1">
-									{#each known as answer}
-										<div class="break-words">
-											<dt class="text-muted-foreground inline">{answer.question}:</dt>
-											<dd class="inline">{answer.value}</dd>
-										</div>
-									{/each}
-								</dl>
-							{/if}
-							{#if reason.details}
-								<p class="text-muted-foreground mt-1.5 break-words">{reason.details}</p>
-							{/if}
-						</details>
-					{/if}
-
-					<StepTrace requestId={row.id} steps={row.steps} />
-
-					<div class="border-border/60 space-y-2 border-t pt-3">
-						{#if asks && row.application_id !== null}
-							{#if outcomes[row.id] === 'closed'}
-								<p class="text-xs text-amber-600 dark:text-amber-400">Its tab is closed. Did you send it?</p>
-							{:else if outcomes[row.id] === 'unreadable'}
-								<p class="text-xs text-amber-600 dark:text-amber-400">JobPilot cannot read its tab. Did you send it?</p>
-							{/if}
-						{/if}
-						<div class="flex flex-wrap items-start gap-2">
-							{#if asks && row.application_id !== null}
-								<SentButtons
-									applicationId={row.application_id}
-									job={row.title}
-									onresolved={(outcome) => resolved(row, outcome)}
-								/>
-							{:else if row.status === 'failed'}
-								{@render retry(row, 'Try again')}
-							{/if}
-							<button
-								type="button"
-								disabled={busy !== null}
-								onclick={() => close(row)}
-								aria-describedby="request-{row.id}"
-								title={asks
-									? 'Closes its tab. The application stays in the tracker, where you can still say Sent or Not sent'
-									: 'Takes it off this list'}
-								class="{quiet} ml-auto"
-							>
-								{asks ? 'Close its tab, decide later' : 'Close'}
-							</button>
-						</div>
-						{@render error(row.id)}
-					</div>
-				</li>
-			{/each}
-		</ul>
-	</section>
+{#if read}
+	<Lead then={after || undefined}>
+		{headline}
+		{#snippet actions()}<Button href="/tracker">Sent applications</Button>{/snippet}
+	</Lead>
 {/if}
 
-{#if groups.ended.length}
-	<details class="mb-6 max-w-3xl">
-		<summary class="w-fit cursor-pointer text-sm font-semibold tracking-tight">
-			Ended without a confirmed application ({groups.ended.length})
-		</summary>
-		<p class="text-muted-foreground mb-2 mt-0.5 text-xs">
-			JobPilot picked these jobs and closed their tabs. There is nothing for you to do. Where it says
-			"Not sent", JobPilot tries once more after a day or after an update.
-		</p>
-		<ul class="border-border bg-card divide-border divide-y rounded-lg border">
-			{#each groups.ended.toReversed() as row (row.id)}
-				<li class="space-y-1 px-4 py-2" data-request={row.id}>
-					<div class="flex flex-wrap items-baseline justify-between gap-x-3">
-						<h3 id="request-{row.id}" class="min-w-0 break-words text-sm font-medium">{row.title}</h3>
-						<button type="button" disabled={busy !== null} onclick={() => close(row)} aria-describedby="request-{row.id}" title="Takes it off this list, and its next try too" class={quiet}>Close</button>
-					</div>
-					<p class="text-muted-foreground break-words text-xs">{row.company} · {row.host}</p>
-					<p class="break-words text-xs">{reasonText(row).text}</p>
-					<StepTrace requestId={row.id} steps={row.steps} />
-					{@render error(row.id)}
-				</li>
-			{/each}
-		</ul>
-	</details>
-{/if}
+{@render top?.()}
 
 {#if groups.working.length}
-	<section aria-labelledby="working-title" class="mb-6 max-w-3xl">
-		<h2 id="working-title" class="text-sm font-semibold tracking-tight">
-			JobPilot fills these ({groups.working.length})
-		</h2>
+	<Card title="Next in line">
 		{#if pause && pause.reason !== 'filling' && !(pause.reason === 'form_model' && enabled === false)}
-			<p class="mt-0.5 break-words text-xs text-amber-600 dark:text-amber-400">
-				{pause.message}{#if pause.until}&nbsp;Next form: {localTime(pause.until)}.{/if}
-			</p>
+			<p class="break-words text-sm text-amber-600 dark:text-amber-400">{pause.message}</p>
 		{/if}
-		<ul class="border-border bg-card divide-border mt-2 divide-y rounded-lg border">
+		<Rows>
 			{#each groups.working as row (row.id)}
-				<li class="px-4 py-2">
-					<div class="flex items-center gap-3">
-						{#if row.handover}
-							<span class="h-3.5 w-3.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true"></span>
-						{:else if row.status === 'filling'}
-							<Loader2 size={14} class="text-primary shrink-0 animate-spin" aria-hidden="true" />
-						{:else}
-							<span class="border-border h-3.5 w-3.5 shrink-0 rounded-full border" aria-hidden="true"
-							></span>
-						{/if}
-						<p class="min-w-0 flex-1 text-xs">
-							<span class="block break-words font-medium">{row.title}</span>
-							<span class="text-muted-foreground block break-words">
-								{row.company} · {row.handover ? 'waits for you' : row.status === 'filling' ? 'filling now' : 'waits for its turn'}{row.auto_picked ? ' · picked by JobPilot' : ''}
-							</span>
-						</p>
-						<button
-							type="button"
+				<Row
+					title={row.title}
+					sub="{row.company} · {row.handover ? 'held in its tab' : row.status === 'filling' ? 'filling now' : 'waits for its turn'}{row.auto_picked ? ' · picked by JobPilot' : ''}"
+					bind:open={() => opened[row.id] || !!row.handover || !!errors[row.id], (value) => (opened[row.id] = value)}
+				>
+					{#snippet actions()}
+						<Button
+							kind="quiet"
 							disabled={busy !== null}
 							onclick={() => close(row)}
 							aria-label="{row.status === 'filling' ? 'Stop' : 'Remove'} {row.title}"
-							class="{quiet} shrink-0"
 						>
 							{row.status === 'filling' ? 'Stop' : 'Remove'}
-						</button>
+						</Button>
+					{/snippet}
+					<div class="space-y-2">
+						{#if row.handover}<PhoneLink requestId={row.id} handover={row.handover} />{/if}
+						<p class="break-words text-xs text-muted-foreground">Tab: {row.host}</p>
+						{#if row.status === 'filling'}<StepTrace requestId={row.id} steps={row.steps} />{/if}
+						{@render error(row.id)}
 					</div>
-					{#if row.handover}<PhoneLink requestId={row.id} handover={row.handover} />{/if}
-					{#if row.status === 'filling'}
-						<div class="mt-1 pl-6"><StepTrace requestId={row.id} steps={row.steps} /></div>
-					{/if}
-					{@render error(row.id)}
-				</li>
+				</Row>
 			{/each}
-		</ul>
-	</section>
+		</Rows>
+	</Card>
+{/if}
+
+{#if open.length}
+	<Card title="Filled forms">
+		<Rows>
+			{#each open as row (row.id)}{@render form(row)}{/each}
+		</Rows>
+	</Card>
+{/if}
+
+{@render children?.()}
+
+{#snippet unsent(row: PrepareRequest)}
+	{@const reason = reasonText(row)}
+	<Row title={row.title} sub="{row.company} · {brief(row) || 'not sent'}" side={day(row)} data-request={row.id}>
+		<div class="space-y-3">
+			<span id="request-{row.id}" class="sr-only">{row.title}</span>
+			<p class="max-w-[72ch] break-words text-sm">{reason.text}</p>
+			<p class="break-words text-xs text-muted-foreground">{row.host}</p>
+			{#if reason.details}
+				<Fold><p class="max-w-[72ch] break-words text-muted-foreground">{reason.details}</p></Fold>
+			{/if}
+			<StepTrace requestId={row.id} steps={row.steps} />
+			<div class="flex flex-wrap items-start gap-2">
+				{#if !row.auto_picked}{@render retry(row, 'Try again')}{/if}
+				<Button
+					kind="quiet"
+					disabled={busy !== null}
+					onclick={() => close(row)}
+					aria-describedby="request-{row.id}"
+					title={row.auto_picked ? 'Takes it off this list, and its next try too' : 'Takes it off this list'}
+				>
+					Close
+				</Button>
+			</div>
+			{@render error(row.id)}
+		</div>
+	</Row>
+{/snippet}
+
+{#if notSent.length}
+	<Card title="Not sent" sub="A form marked Not sent is tried once more after a day or an update.">
+		<Rows>
+			{#each notSent.slice(0, FIRST) as row (row.id)}{@render unsent(row)}{/each}
+		</Rows>
+		{#if notSent.length > FIRST}
+			<Fold label="Earlier" count={notSent.length - FIRST}>
+				<Rows>
+					{#each notSent.slice(FIRST) as row (row.id)}{@render unsent(row)}{/each}
+				</Rows>
+			</Fold>
+		{/if}
+	</Card>
+{/if}
+
+{#if doubtful.length}
+	<Card class="py-2.5 md:py-2.5">
+		<Fold label="Forms that may have been sent" count={doubtful.length}>
+			<Rows>
+				{#each doubtful as row (row.id)}{@render form(row)}{/each}
+			</Rows>
+		</Fold>
+	</Card>
 {/if}

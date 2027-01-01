@@ -67,7 +67,8 @@ RESULTS_STILL_S = 3.0
 # last one. A day that was missed in the morning is searched later the same day.
 SEARCH_FROM_H, SEARCH_START_BY_H, SEARCH_UNTIL_H = 8.0, 15.0, 20.0
 RESULTS_AGE_DAYS = 7  # without an age limit of the owner: a daily search needs no more
-PLACE_CODES = {"linkedin": {"france": "105015875"}}  # seen in a live results address
+# Each one was seen live: the results page showed jobs of that country only.
+PLACE_CODES = {"linkedin": {"france": "105015875", "greece": "104677530"}}
 # The site refuses.
 _OBJECTION_STATUS = frozenset({401, 403, 429, 999})
 _GONE_STATUS = frozenset({404, 410})

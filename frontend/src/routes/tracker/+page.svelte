@@ -2,8 +2,10 @@
 	import { onMount } from 'svelte';
 	import { apiFetch } from '$lib/api';
 	import KanbanBoard from '$lib/components/KanbanBoard.svelte';
+	import SentList from '$lib/components/SentList.svelte';
 	import { AlertCircle, RefreshCw } from 'lucide-svelte';
 	import type { Application, ApplicationEvent } from '$lib/types/api';
+	import { stateOf } from '$lib/utils/trackerColumns';
 	import FloatingEmoji from '$lib/components/FloatingEmoji.svelte';
 	import EasterEggToast from '$lib/components/EasterEggToast.svelte';
 	import { errorText } from '$lib/utils/formModel';
@@ -13,7 +15,7 @@
 	let followUpApplications = $state<Application[]>([]);
 	let loading = $state(true);
 	let error = $state('');
-	let activeTab = $state<'all' | 'follow_up'>('all');
+	let activeTab = $state<'sent' | 'all' | 'follow_up'>('sent');
 
 	const appEmptyMessage = $derived(applications.length === 0 ? getEmptyState('applications') : '');
 	let milestoneToast = $state<{ message: string; emoji: string; isSpecial: boolean } | null>(null);
@@ -50,24 +52,50 @@
 	}
 
 	/** The owner said "Sent" or "Not sent". */
-	function handleResolved(e: CustomEvent<{ application: Application }>) {
-		const updated = e.detail.application;
+	function resolved(updated: Application) {
 		const merge = (a: Application) => (a.id === updated.id ? { ...a, ...updated } : a);
 		applications = applications.map(merge);
 		followUpApplications = followUpApplications.map(merge);
 	}
 
+	const handleResolved = (e: CustomEvent<{ application: Application }>) =>
+		resolved(e.detail.application);
+
+	async function postEvent(id: number, event_type: string, details?: string) {
+		const event = await apiFetch<ApplicationEvent>(`/api/applications/${id}/events`, {
+			method: 'POST',
+			body: JSON.stringify({ event_type, details })
+		});
+		const add = (a: Application) =>
+			a.id === id ? { ...a, events: [...(a.events ?? []), event] } : a;
+		applications = applications.map(add);
+		followUpApplications = followUpApplications.map(add);
+	}
+
 	async function handleUpdate(e: CustomEvent<{ id: number; status: string }>) {
-		const { id, status } = e.detail;
+		const { id, status: wanted } = e.detail;
+		const before = applications.find((a) => a.id === id);
+		// "Heard back" is an event on an applied row; `applied` after it takes it back.
+		const status = wanted === 'heard_back' ? 'applied' : wanted;
+		const event =
+			wanted === 'heard_back' || (wanted === 'applied' && before && stateOf(before) === 'heard_back')
+				? wanted
+				: null;
 		// Optimistic update
 		applications = applications.map((a) =>
 			a.id === id ? { ...a, status } : a
 		);
 		try {
-			await apiFetch(`/api/applications/${id}`, {
-				method: 'PATCH',
-				body: JSON.stringify({ status })
-			});
+			if (before?.status !== status) {
+				// The answer holds the time and the proof that the server set.
+				resolved(
+					await apiFetch<Application>(`/api/applications/${id}`, {
+						method: 'PATCH',
+						body: JSON.stringify({ status })
+					})
+				);
+			}
+			if (event) await postEvent(id, event);
 			// Check rejection milestone
 			if (status === 'rejected') {
 				const rejectedCount = applications.filter((a) => a.status === 'rejected').length;
@@ -85,26 +113,14 @@
 	async function handleAddEvent(e: CustomEvent<{ id: number; event_type: string; details?: string }>) {
 		const { id, event_type, details } = e.detail;
 		try {
-			const newEvent = await apiFetch<ApplicationEvent>(
-				`/api/applications/${id}/events`,
-				{
-					method: 'POST',
-					body: JSON.stringify({ event_type, details })
-				}
-			);
-			applications = applications.map((a) => {
-				if (a.id !== id) return a;
-				return { ...a, events: [...(a.events ?? []), newEvent] };
-			});
-			// Also move to matching status column if event implies status change
-			const statusMap: Record<string, string> = {
-				heard_back: 'heard_back',
-				interview: 'interview',
-				offer: 'offer',
-				rejected: 'rejected'
-			};
-			if (statusMap[event_type]) {
-				handleUpdate(new CustomEvent('update', { detail: { id, status: statusMap[event_type] } }));
+			if (event_type === 'heard_back') {
+				await handleUpdate(new CustomEvent('update', { detail: { id, status: event_type } }));
+				return;
+			}
+			await postEvent(id, event_type, details);
+			// The employer's answer also moves the card.
+			if (['interview', 'offer', 'rejected'].includes(event_type)) {
+				await handleUpdate(new CustomEvent('update', { detail: { id, status: event_type } }));
 			}
 			// If a follow_up event was logged, refresh follow-up list so the count badge updates.
 			if (event_type === 'follow_up') {
@@ -157,6 +173,15 @@
 <!-- Tabs -->
 <div class="flex gap-1 mb-4 border-b border-border">
 	<button
+		onclick={() => (activeTab = 'sent')}
+		aria-current={activeTab === 'sent' ? 'page' : undefined}
+		class="px-3 py-1.5 text-xs font-medium rounded-t-md transition-colors {activeTab === 'sent'
+			? 'bg-background border border-b-background border-border -mb-px text-foreground'
+			: 'text-muted-foreground hover:text-foreground'}"
+	>
+		Sent
+	</button>
+	<button
 		onclick={() => (activeTab = 'all')}
 		class="px-3 py-1.5 text-xs font-medium rounded-t-md transition-colors {activeTab === 'all'
 			? 'bg-background border border-b-background border-border -mb-px text-foreground'
@@ -189,7 +214,13 @@
 	</div>
 {/if}
 
-{#if activeTab === 'all'}
+{#if activeTab === 'sent'}
+	{#if loading}
+		<div class="h-40 max-w-5xl bg-muted rounded-lg animate-pulse"></div>
+	{:else if !error || applications.length}
+		<SentList {applications} onresolved={resolved} onboard={() => (activeTab = 'all')} />
+	{/if}
+{:else if activeTab === 'all'}
 	{#if loading}
 		<div class="flex gap-3 h-80">
 			{#each Array(5) as _}

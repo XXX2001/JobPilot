@@ -55,7 +55,11 @@ GAP_GROWTH = 2.0
 GAP_STEP = 0.02
 MAX_ADAPTED_GAP_S = 3600.0
 SIGNED_IN = "#signed-in"  # after the site's key: the key of its signed-in reads
-SIGNED_IN_STOP_S = 86400.0  # no signed-in read for this long after an objection
+SIGNED_IN_STOP_S = 86400.0  # nothing is opened in the owner's session this long after an objection
+# What the reader notes when it stops because it cannot read the pages. The site objected to
+# nothing, so such a stop holds the reader alone: a new layout must not stop the applications.
+UNREADABLE: Mapping[Kind, str] = {
+    "enrich": "pages without a description", "search": "unknown pages"}
 PUBLIC = "#public"  # after a host: the key of its public interface
 PUBLIC_GAP_S = (2.0, 5.0)
 PUBLIC_DAILY = 20_000  # all boards of one application system together, each every few minutes
@@ -85,9 +89,10 @@ class BudgetWait(RuntimeError):
 
     def __init__(
         self, host: str, until: datetime, reason: str,
-        kind: Literal["refused", "gap", "daily", "busy"] = "gap",
+        kind: Literal["refused", "gap", "daily", "busy"] = "gap", note: str = "",
     ) -> None:
         super().__init__(f"{host}: {reason}")
+        self.note = note  # of a refusal: what the site answered
         self.host, self.until, self.reason, self.kind = host, until, reason, kind
         # Read when raised, on the budget's own clock.
         self.seconds = max(0.0, (until - _now()).total_seconds())
@@ -221,9 +226,10 @@ def _repair_clock(row: HostBudget, now: datetime) -> None:
 def held(row: HostBudget) -> BudgetWait | None:
     """Why ``row`` allows no request now, or None."""
     now, blocked = _now(), row.blocked_until
-    refused = f"refused ({row.last_note or 'refusal'})"
+    note = row.last_note or "refusal"
+    refused = f"refused ({note})"
     if blocked is not None and blocked > now:
-        return BudgetWait(row.host, blocked, refused, "refused")
+        return BudgetWait(row.host, blocked, refused, "refused", note)
     if row.day == now.date() and row.day_count >= _pace(row.host).daily:
         tomorrow = datetime.combine(now.date() + timedelta(days=1), datetime.min.time())
         return BudgetWait(row.host, tomorrow, "the daily number of requests is reached", "daily")
@@ -237,7 +243,7 @@ def held(row: HostBudget) -> BudgetWait | None:
             return None
         until = now + timedelta(seconds=left)
         if blocked is not None:  # the last answer was a refusal
-            return BudgetWait(row.host, until, refused, "refused")
+            return BudgetWait(row.host, until, refused, "refused", note)
     return BudgetWait(row.host, until, "the wait between two requests")
 
 
@@ -344,7 +350,10 @@ async def settle(
         if not refused and row.blocked_until is not None and row.blocked_until > now:
             return row.blocked_until
         _start_wait(row, ticket.gap)
-        row.last_note = note[:200] or None
+        objected = row.blocked_until is not None and row.blocked_until > now and (
+            row.last_note not in UNREADABLE.values())
+        if not (objected and note in UNREADABLE.values()):  # An objection in force stays one.
+            row.last_note = note[:200] or None
         row.next_allowed_at = max(row.next_allowed_at or now, now + timedelta(seconds=ticket.gap))
         if refused:
             return _block(row, pace, ticket, retry_after)
@@ -374,6 +383,15 @@ def _block(row: HostBudget, pace: _Pace, ticket: Ticket, retry_after: float | No
     return until
 
 
+async def _visited(host: str, gap: float) -> None:
+    """Count a page that was opened without a grant. It is never refused."""
+    async with _row(host) as row:
+        longer = held(row)
+        _count(row, _now(), gap)
+        if longer is None or longer.seconds < gap:
+            _start_wait(row, gap)
+
+
 async def charge(ticket: Ticket, final_url: str) -> None:
     """A granted request was redirected to another site: that site was asked too, so its
     wait starts now. Nothing is checked, because the request has already been made."""
@@ -381,13 +399,32 @@ async def charge(ticket: Ticket, final_url: str) -> None:
         host = site_key(final_url)
     except ValueError:
         return
-    if host == ticket.host:
-        return
-    async with _row(host) as row:
-        longer = held(row)
-        _count(row, _now(), ticket.gap)
-        if longer is None or longer.seconds < ticket.gap:
-            _start_wait(row, ticket.gap)
+    if host != ticket.host:
+        await _visited(host, ticket.gap)
+
+
+# ── The owner's account on a site, which the reader and the forms share ──
+
+
+async def form_visit(site: str) -> None:
+    """A form opens a page of this site in the owner's session. The reader waits after it,
+    and it counts for the day; the day's number of reads never stops a form."""
+    host = signed_in_key(site)
+    pace = _pace(host)
+    await _visited(host, _rng.uniform(pace.low, pace.high))
+
+
+async def form_refused(site: str, note: str) -> None:
+    """A form met an objection of this site: the same stop as after a read."""
+    await settle(Ticket(signed_in_key(site), 0.0, "enrich"), refused=True, note=note)
+
+
+async def objection(site: str) -> BudgetWait | None:
+    """The stop that holds because this site objected to a page in the owner's session."""
+    wait = await waits(signed_in_key(site))
+    if wait is None or wait.kind != "refused" or wait.note in UNREADABLE.values():
+        return None
+    return wait
 
 
 async def enriched_today() -> int:

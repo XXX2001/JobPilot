@@ -76,7 +76,8 @@ async def ended(host, *, seconds_ago=0, status="closed", application="cancelled"
         await db.flush()
         if blocked:
             db.add(ApplicationEvent(
-                application_id=app.id, event_type="site_blocked", event_date=at))
+                application_id=app.id, event_type="site_blocked", event_date=at,
+                details=prepare.blocked_text(host)))
         request = PrepareRequest(
             job_match_id=match_id, application_id=app.id, apply_url=f"https://{host}/past",
             host=host, status=status, started_at=at, finished_at=at,
@@ -311,6 +312,32 @@ async def test_blocked_host_doubles_wait(queue):
         await ended("ats.example", blocked=True)
     assert await wait_minutes() == (24 * 60, True)
     async with AsyncSessionLocal() as db:
+        assert (await prepare.next_start(db, "other.example"))[1] is False
+
+
+async def test_an_employers_captcha_pauses_the_employer_and_not_the_board_that_led_there(queue):
+    """And a form that began on the employer's own site pauses that host too."""
+    async def paused(host):
+        async with AsyncSessionLocal() as db:
+            return (await prepare.next_start(db, host))[1]
+
+    board = await ended("linkedin.com", status="needs_owner", application="awaiting_submission")
+    await prepare.note_blocked(board, "https://careers.example.com/form")
+    assert await paused("careers.example.com") and not await paused("linkedin.com")
+    await prepare.note_blocked(board, "https://www.linkedin.com/jobs/view/1")
+    assert await paused("linkedin.com")
+    employer = await ended("jobs.example.org", status="needs_owner")
+    await prepare.note_blocked(employer, "https://forms.example.net/1")
+    assert await paused("jobs.example.org") and await paused("forms.example.net")
+
+
+async def test_a_pause_of_the_version_before_goes_on(queue):
+    await ended("ats.example", blocked=True)
+    async with AsyncSessionLocal() as db:
+        await db.execute(update(ApplicationEvent).values(
+            details="The site asked for a CAPTCHA or refused the page."))
+        await db.commit()
+        assert (await prepare.next_start(db, "ats.example"))[1] is True
         assert (await prepare.next_start(db, "other.example"))[1] is False
 
 
@@ -967,6 +994,60 @@ async def test_real_tab_is_read_and_closed_alone(tmp_path, monkeypatch):
         assert await asyncio.to_thread(chrome.wait_gone, profile)
     async with AsyncSessionLocal() as db:
         assert await db.scalar(select(func.count(Job.id))) == 0
+
+
+async def test_an_objection_to_a_read_holds_the_forms_and_an_unreadable_page_does_not(queue):
+    """One account, one stop. A page in a new layout is no objection: it holds the reader only."""
+    from backend.browser import choices
+    from backend.scraping import budget
+    from backend.scraping.chrome_reader import ChromePostings
+
+    choices.remember_sites(("linkedin",))
+    linkedin = "https://www.linkedin.com/jobs/view/1"
+    own, other = await seed(linkedin, link(2))
+    await enqueue([own])
+    reader = ChromePostings(SimpleNamespace(state=SimpleNamespace()))
+    site = reader._sites["linkedin"]
+    ticket = budget.Ticket(budget.signed_in_key("linkedin.com"), 0.0, "enrich")
+
+    for _ in range(2):
+        await reader._unreadable(site, ticket, "enrich")
+    assert (await reader.hold(linkedin)).kind == "stopped"
+    assert (await next_at())[0].apply_url == linkedin
+
+    stopped = await reader._stop(site, ticket, "HTTP 999")
+    budget._locks.clear()  # a new process knows only the database row
+    row, pause = await next_at()
+    assert row is None and pause.reason == "site_blocked"
+    assert abs(pause.until - stopped.until) < timedelta(seconds=5)
+    assert "LinkedIn" in pause.message and "HTTP 999" in pause.message
+    async with AsyncSessionLocal() as db:
+        pressed = await queue.engine.apply(own, ApplyMode.ASSISTED, db, linkedin)
+    assert pressed.status == "cancelled" and "HTTP 999" in pressed.message
+    await enqueue([other])
+    assert (await next_at())[0].apply_url == link(2)
+    assert [r.status for r in await rows()] == ["queued", "queued"] and queue.filled == []
+    async with AsyncSessionLocal() as db:  # its job takes no place of the others
+        assert await prepare._room(db) == min(
+            await prepare.resolve_daily_limit(db), settings.ATTEMPTS_PER_DAY_MAX) - 1
+
+    # A page that cannot be read does not end the stop for the forms.
+    await budget.settle(ticket, refused=True, note=budget.UNREADABLE["enrich"])
+    assert (await budget.objection("linkedin.com")).note == "HTTP 999"
+
+
+async def test_the_days_number_of_reads_never_holds_a_form(monkeypatch):
+    from backend.browser import choices
+    from backend.scraping import budget
+
+    monkeypatch.setattr(settings, "CHROME_READ_DAILY", 1)
+    choices.remember_sites(("linkedin",))
+    await enqueue(await seed("https://www.linkedin.com/jobs/view/1"))
+    for _ in range(2):
+        await budget.form_visit("linkedin.com")
+    wait = await budget.waits(budget.signed_in_key("linkedin.com"))
+    assert wait.kind == "daily"  # the reader waits after a form
+    assert (await next_at())[0] is not None
 
 
 async def test_jobs_of_a_signed_out_site_wait_and_other_sites_go_on():

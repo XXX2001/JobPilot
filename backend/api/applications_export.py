@@ -19,6 +19,7 @@ router = APIRouter(prefix="/api/applications", tags=["applications"], redirect_s
 # Each column and where it is read, in the order of the file.
 _COLUMNS = (
     Application.applied_at, Application.status, Application.method,
+    Application.confirmation_source, Application.confirmation_evidence,
     Job.company, Job.title, Job.location, Job.salary_text, Job.url.label("job_url"),
     JobMatch.score, JobMatch.ats_score,
     ApplicationEvent.event_type.label("last_event_type"),

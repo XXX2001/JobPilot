@@ -80,21 +80,21 @@ Relationships: 123, of which 0 tagged `assumed`.
 | Document pipelines | Tectonic | compiles | proc | backend/latex/compiler.py:45 | OK |
 | Writing clients | Writing models | generates text or JSON | llm | backend/llm/factory.py:27 | OK |
 | Accounts and codes | Gmail and Google sign-in | reads the emailed code | cdp | backend/applier/harness/mailbox.py:572 | OK |
-| Form model chain | Form models | one JSON answer per step | llm | backend/applier/harness/form_model.py:1259 | OK |
-| Click policy | Step guard | does another step follow? |  | backend/applier/harness/agent.py:3119 | OK |
+| Form model chain | Form models | one JSON answer per step | llm | backend/applier/harness/form_model.py:1261 | OK |
+| Click policy | Step guard | does another step follow? |  | backend/applier/harness/agent.py:3116 | OK |
 | Executor | JobPilot Chrome | moves the mouse, types | cdp | backend/applier/harness/execute.py:466 | OK |
-| Form loop | Answers and persona | answers usual wordings by code |  | backend/applier/harness/agent.py:592 | OK |
-| Form loop | In-page captcha solver | one try, last step before the send |  | backend/applier/harness/agent.py:2370 | OK |
-| Form loop | Accounts and codes | handles account pages first |  | backend/applier/harness/agent.py:3756 | OK |
-| Form loop | Form model chain | 3. asks for the next step |  | backend/applier/harness/agent.py:1697 | OK |
-| Form loop | Click policy | 4. judges the click |  | backend/applier/harness/agent.py:3925 | OK |
-| Form loop | Consent and page judge | 2. ticks notices, reads conditions |  | backend/applier/harness/agent.py:931<br>backend/applier/harness/agent.py:777 | OK<br>OK |
-| Form loop | Entry guard | guards a press of Apply |  | backend/applier/harness/agent.py:3037 | OK |
-| Form loop | Executor | clicks the allowed button |  | backend/applier/harness/agent.py:4054 | OK |
-| Form loop | Owner hand-off | waits for the owner |  | backend/applier/harness/agent.py:2386 | OK |
-| Form loop | Page reader | 1. observes |  | backend/applier/harness/agent.py:598 | OK |
-| Form loop | Send watch | watches from the try to the click |  | backend/applier/harness/agent.py:2367<br>backend/applier/harness/agent.py:2383 | OK<br>OK |
-| Form loop | Field and upload worker | 5. types or attaches |  | backend/applier/harness/agent.py:3468 | OK |
+| Form loop | Answers and persona | answers usual wordings by code |  | backend/applier/harness/agent.py:593 | OK |
+| Form loop | In-page captcha solver | one try, last step before the send |  | backend/applier/harness/agent.py:2367 | OK |
+| Form loop | Accounts and codes | handles account pages first |  | backend/applier/harness/agent.py:3753 | OK |
+| Form loop | Form model chain | 3. asks for the next step |  | backend/applier/harness/agent.py:1698 | OK |
+| Form loop | Click policy | 4. judges the click |  | backend/applier/harness/agent.py:3922 | OK |
+| Form loop | Consent and page judge | 2. ticks notices, reads conditions |  | backend/applier/harness/agent.py:932<br>backend/applier/harness/agent.py:778 | OK<br>OK |
+| Form loop | Entry guard | guards a press of Apply |  | backend/applier/harness/agent.py:3034 | OK |
+| Form loop | Executor | clicks the allowed button |  | backend/applier/harness/agent.py:4051 | OK |
+| Form loop | Owner hand-off | waits for the owner |  | backend/applier/harness/agent.py:2383 | OK |
+| Form loop | Page reader | 1. observes |  | backend/applier/harness/agent.py:599 | OK |
+| Form loop | Send watch | watches from the try to the click |  | backend/applier/harness/agent.py:2364<br>backend/applier/harness/agent.py:2380 | OK<br>OK |
+| Form loop | Field and upload worker | 5. types or attaches |  | backend/applier/harness/agent.py:3465 | OK |
 | Page reader | JobPilot Chrome | reads every frame | cdp | backend/applier/harness/snapshot.py:233 | OK |
 | Runner | Answers and persona | loads the stored facts |  | backend/applier/harness/runner.py:1507 | OK |
 | Runner | Chrome adapter and site policy | opens a tab |  | backend/applier/harness/runner.py:1547 | OK |
@@ -109,7 +109,7 @@ Relationships: 123, of which 0 tagged `assumed`.
 | Send gate | Answer provenance | is every answer proven? |  | backend/applier/harness/runner.py:679 | OK |
 | Send gate | Send watch | sent meanwhile? |  | backend/applier/harness/runner.py:1011 | OK |
 | Field and upload worker | Form models | writes open answers and letters | llm | backend/applier/harness/runner.py:1503 | OK |
-| Field and upload worker | Executor | fills |  | backend/applier/harness/agent.py:3468<br>backend/applier/harness/agent.py:2153 | OK<br>OK |
+| Field and upload worker | Executor | fills |  | backend/applier/harness/agent.py:3465<br>backend/applier/harness/agent.py:2150 | OK<br>OK |
 | Gmail API sync | Gmail and Google sign-in | Gmail API, read only | http | backend/gmail/client.py:9 | OK |
 | Mailbox read in Chrome | JobPilot Chrome | reads the Gmail page | cdp | backend/gmail/chrome_list.py:171 | OK |
 | Access boundary | REST routers | admits commands with a session |  | backend/main.py:220 | OK |

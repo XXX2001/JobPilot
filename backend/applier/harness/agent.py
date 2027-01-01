@@ -439,6 +439,7 @@ class _Run:
     #: "Apply" buttons of a page without a form that were pressed once, with sending cut off.
     entries: set[tuple[str, str]] = field(default_factory=set[tuple[str, str]])
     guard: EntryGuard | None = None  # refuses what such a press would send
+    choice_beside: bool = False  # the cookie notice just read offers more than to accept it
     refusals: list[Identity] = field(default_factory=list[Identity])  # pressed on notices over the page
     own_files: set[str] = field(default_factory=set[str])
     # The sets of choices that an upload of JobPilot went to: the first list that is settled
@@ -1827,30 +1828,32 @@ class _Run:
 
     async def cookie_refusal(self, snap: Snapshot, action: Control):
         """The control of the same banner that refuses, or only closes, instead of accepting."""
+        self.choice_beside = False
         if not about_cookies(action) or not COOKIE_ACCEPT.search(action["full_label"]):
             return None
         found = await snap['_frame_refs'][action['frame']].evaluate(r"""node => {
             const c=window.__jobpilotHarness, e=c.nodes.get(node), found=new Map();
-            let named=false;  // once the banner's own text is reached, "Close" further out is not its
             for(let p=e.parentElement;p && !p.matches('body,html');p=p.parentElement) {
                 if(p.querySelector('input:not([type=hidden]):not([type=button])'+
                     ':not([type=submit]),textarea,select,[role=combobox]')) break;
                 for(const a of p.querySelectorAll('button,a[href],input[type=button],[role=button]'))
                     if(a!==e && c.usable(a) && !a.matches(':disabled') && !found.has(a))
-                        found.set(a, [c.ids.get(a), c.guard(a)?.[2] || a.innerText || '', named]);
+                        found.set(a, [c.ids.get(a), c.guard(a)?.[2] || a.innerText || '']);
                 if(p.matches('dialog,[role=dialog],[role=alertdialog]')) break;
-                named ||= /cookie|traceur/i.test(p.innerText.replace(e.innerText,''));
+                // Here is the banner's own text: what stands further out belongs to the page.
+                if(/cookie|traceur/i.test(p.innerText.replace(e.innerText,''))) break;
             }
             return [...found.values()];
         }""", action['node'])
         ranked = []
-        for at, (node, name, outside) in enumerate(found):
+        for at, (node, name) in enumerate(found):
             rank = refusal_rank(name)
-            if rank is None and not outside and CLOSES_NOTICE.fullmatch(name.strip()):
+            if rank is None and CLOSES_NOTICE.fullmatch(name.strip()):
                 rank = 3
             if rank is not None and node:
                 ranked.append((rank, at, node))
         node = min(ranked)[2] if ranked else None
+        self.choice_beside = leaves_a_choice(action, [name for _, name in found])
         return next((a for a in snap['actions'] if a['kind'] == 'click' and a.get('node') == node
                      and a['frame'] == action['frame'] and not a.get('submits')
                      and not matches_words(a, SUBMIT_PATTERN)), None)
@@ -1915,8 +1918,7 @@ class _Run:
                 self.attached[identity] = Attached()
                 append_once(self.result.needs_you, upload["label"])
                 continue
-            kind = self.document_for(target, single_upload=len(snap["uploads"]) == 1,
-                                     only_upload=self.only_upload(snap))
+            kind = self.document_for(target, single_upload=len(snap["uploads"]) == 1)
             if kind is None and self.writes_letter(target):
                 kind = "letter"
             if kind:
@@ -1987,18 +1989,13 @@ class _Run:
             f"node => ({UPLOAD_LINES})(window.__jobpilotHarness.nodes.get(node))", identity[2])
 
     def document_for(self, target: UploadTarget, *, default: str | bool | None = False,
-                     single_upload: bool = False, only_upload: bool = False):
+                     single_upload: bool = False):
         """The document that an upload gets, of those at hand."""
         kind = document_for(target, self.setup.documents, default=default,
-                            single_upload=single_upload, only_upload=only_upload, goal=self.setup.goal)
+                            single_upload=single_upload)
         if kind == "letter" and self.wrote_letter and not letter_alone(target):
             return None  # What JobPilot wrote goes only where a letter alone is asked.
         return kind
-
-    def only_upload(self, snap: Snapshot) -> bool:
-        """Whether the page has one file input, and no step before took the CV."""
-        asked = self.asked.get("cv")
-        return len(snap["uploads"]) == 1 and (asked is None or asked.step == self.form_step)
 
     def writes_letter(self, target: UploadTarget):
         """Whether JobPilot writes the letter this upload asks for: the page requires it, none
@@ -3164,7 +3161,7 @@ class _Run:
             and not matches_words(action, SUBMIT_PATTERN) and COOKIE_ACCEPT.search(label)):
             # "Accept and continue" of a banner moves no form on. A notice with a choice beside
             # it is not accepted: it is refused there, or left alone.
-            return "skip" if leaves_a_choice(action) and refusal_rank(label) is None else None
+            return "skip" if self.choice_beside and refusal_rank(label) is None else None
         on_form = self.form_context(snap, self.page_kind)
         identity = identity_of(snap, action)
         if self.account is None and not on_form and not action.get("submits") and (

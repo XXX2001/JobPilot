@@ -6,7 +6,7 @@ import json
 import re
 import time
 import unicodedata
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import cast
 
@@ -505,36 +505,42 @@ _REFUSAL = re.compile(
     r"(?:\s+(?:all|everything|tout|tous|toutes|alles?|the|les|cookies?|optional|optionnels|non-essential|"
     r"tracking|and|et|und|continue[rz]?|close|fermer|schliessen))*\W*"
 )
-# What such a box may be about: cookies that the site uses ("You will bake cookies" are others), or
-# an offer of the site.
-_COOKIES_USED = re.compile(
-    r"\b(?:cookies?|traceurs?)\b(?=[^.!?\n]*\b(?:{0})\b)|\b(?:{0})\b[^.!?\n]*\b(?:cookies?|traceurs?)\b".format(
-        r"us(?:e|es|ed|ing|age)|utilis\w*|verwend\w*|nutz\w*|setz\w*|einsatz|helps?|needs?|requir\w*|stor\w*|"
-        r"plac\w*|depos\w*|accept\w*|consent\w*|analy\w*|improv\w*|amelior\w*|prefer\w*|settings|choices?|choix|"
-        r"parametr\w*|einstellung\w*|manag\w*|ger(?:er|ez)|personali[sz]\w*|personnali\w*|policy|polic(?:y|ies)|"
-        r"politique|richtlinie\w*|tracking|technolog\w*|necess\w*|essential\w*|notwendig\w*"))
-_OFFER = re.compile(r"\b(?:newsletters?|infolettres?|push notifications?|job alerts?|alertes? emploi|bons plans)\b")
-# What the site asks the applicant, also where a line about cookies stands below it.
-_ABOUT_WORK = re.compile(
-    r"\b(?:cv|resume|lebenslauf|interview|entretien|vorstellungsgesprach\w*|nights?|nuits?|nachts?|nachtschicht\w*|"
-    r"week-?ends?|wochenend\w*|shifts?|schicht\w*|poste|stelle|(?:the|this) (?:job|position|role)|"
-    r"you (?:would|will|have to)|vous (?:devrez|serez)|travaille[rz]|deplacements?|relocat\w*|salary|salaire|"
-    r"gehalt|(?:your|votre|ihr) profile?|"
-    r"(?:agreement|consent|accord|consentement|zustimmung) (?:is |est |ist )?(?:needed|required|necessaire|"
-    r"obligatoire|requis|erforderlich|notwendig))\b")
-_ASKS_TO_AGREE = re.compile(
-    r"\W*(?:(?:do|are) you (?:agree|accept|consent|ok|okay)(?: with (?:this|that))?|(?:l')?acceptez-vous|"
-    r"(?:etes-vous )?d'accord|(?:is that )?ok(?:ay)?|einverstanden|stimmen sie (?:dem )?zu)\W*")
+# A refusal where nothing but words near it tells that it stands on a notice.
+_PLAIN_REFUSAL = re.compile(
+    r"\b(?:(?:continue[rz]?\s+)?(?:sans\s+accepter|without\s+(?:accepting|consent\w*))|"
+    r"(?:tout|toutes)\s+refuser|(?:refuser|reject|decline|refuse)(?:\s+(?:tout|all|optional))?|"
+    r"(?:alle[s]?\s+)?ablehnen|ohne\s+(?:zustimmung|einwilligung)\s+fortfahren)\W*"
+)
+# The site says that it uses cookies, or that it and its partners follow the visitor. "This bakery
+# makes cookies" and "You travel to our partners" say neither.
+_SITE_USES = re.compile(
+    r"\b(?:we|our|this (?:web)?site|the (?:web)?site|nous|notre|nos|ce site|le site|wir|unser\w*|diese (?:web)?seite)\b[^.!?]*"
+    r"\b(?:us(?:e|es|ing)|utilis\w*|verwend\w*|nutz\w*|setz\w*|stor\w*|plac\w*|depos\w*)\b[^.!?]*\b(?:cookies?|traceurs?)\b|"
+    r"\b(?:use|utilisation|verwendung|nutzung) (?:of|des?|von) (?:\w+ )?(?:cookies|traceurs)\b|"
+    r"\bcookies? (?:help|allow|enable|are used|let|nous|permettent|sont|servent|helfen|ermoglichen)\b|"
+    r"\b(?:we|our|nous|nos|wir|unsere?)\b(?=[^.!?]*\b(?:partenaires?|partners?|partnern?|vendors)\b)"
+    r"(?=[^.!?]*\b(?:publicit\w*|advertis\w*|ads|audience|werb\w*|personnalis\w*|personali[sz]\w*)\b)[^.!?]*"
+    r"\b(?:show|display|affich\w*|measur\w*|mesur\w*|stor\w*|access|process|trait\w*|analy\w*|us(?:e|es|ing)|"
+    r"utilis\w*|anzeig\w*|mess\w*)\b")
+# What every other sentence of such a notice is about, or the box asks the applicant something.
+_OF_A_NOTICE = re.compile(
+    r"\b(?:cookies?|traceurs?|tracking|privacy|vie privee|privatsphare|datenschutz\w*|(?:personal|your) data|"
+    r"(?:vos|des) donnees|donnees personnelles|(?:ihre|personenbezogene\w*) daten|consent|consentement|einwilligung\w*|preferences|"
+    r"settings|your choices?|(?:vos|votre) choix|ihre auswahl|einstellungen|parametres|audience|advertising|publicites?|"
+    r"werbung|website|webseite|your browser|(?:votre|la) navigation|third part(?:y|ies)|statisti\w*|analytics)\b|"
+    r"^\W*(?:(?:manage )?(?:partners|partenaires|partner|marketing|functional|fonctionnels?|performance|necessary|necessaires)|"
+    r"(?:do|are) you (?:agree|accept|consent|ok|okay)(?: with (?:this|that))?|acceptez-vous|"
+    r"(?:etes-vous )?d'accord|einverstanden|(?:read|learn|find out) more|en savoir plus|mehr erfahren)\W*$")
 _MOVES_ON = re.compile(
     r"\b(?:next|suivante?|weiter|continue[rz]?|submit|send|apply|postuler|envoyer|bewerben?|absenden|"
     r"valide[rz]?|save|enregistrer|speichern)\b(?!.*\b(?:cookies?|choices?|choix|preferences|settings|selection|"
     r"auswahl|einstellungen)\b)")
-_NEEDED_ONLY = re.compile(r"\b(?:necessary|essential|necessaires?|notwendig\w*|erforderlich\w*|essenziell\w*|essentiel\w*)\b")
+_NEEDED_ONLY = re.compile(r"\b(?:(?:strictly )?necessary|indispensables?|essential|necessaires?|notwendig\w*|erforderlich\w*|essenziell\w*|essentiel\w*)\b")
 _ACCEPTS_ALL = re.compile(r"\b(?:accept|allow|agree to) all\b|\btout (?:accepter|autoriser)\b|\balles? (?:akzeptieren|zulassen)\b")
-_BUYS = re.compile(r"\b(?:subscri\w*|abonn\w*|pay|paye\w*|purchase|buy|kauf\w*|terms|conditions|agb|cgu)\b|[\u20ac$\u00a3]")
+_BUYS = re.compile(r"\b(?:subscri\w*|abonn\w*|abo|pay|paye\w*|purchase|buy|kauf\w*|terms|conditions|agb|cgu)\b|[\u20ac$\u00a3]")
 _SAYS_NO = re.compile(
-    r"\b(?:reject|refuse|decline|deny|refuser|rejeter|ablehnen|interdire|verbieten)\b|"
-    r"\b(?:do not|don't|not|ne pas|n'\w+ pas|nicht|sans|without|ohne)\b(?: \w+)? ?\b(?:accept\w*|agree|consent\w*|"
+    r"\b(?:reject|refuse|decline|deny|disagree|opt out|refuser|rejeter|ablehnen|interdire|verbieten)\b|"
+    r"\bohne annahme\b|\bnicht einverstanden\b|\b(?:do not|don't|not|ne pas|n'\w+ pas|nicht|sans|without|ohne)\b(?: \w+)? ?\b(?:accept\w*|agree|consent\w*|"
     r"akzept\w*|zustimm\w*|einwillig\w*)|\b(?:n'accepte|ne consens) pas\b|\bnicht (?:zustimmen|akzeptieren)\b")
 _AGREES_TO_LAYER = re.compile(r"\b(?:ok|okay|agree|allow\w*|autoriser|got\s+it|compris)\b")
 # The whole name of the button that opens the choices of a notice.
@@ -542,13 +548,13 @@ _LAYER_SETTINGS = re.compile(
     r"\W*(?:modify|manage|customi[sz]e|change|adjust|set|cookie\s+(?:settings|preferences)|"
     r"personnaliser|gerer|parametrer|configurer|modifier|parametres|anpassen|verwalten|"
     r"einstellungen|(?:cookie\W+)?(?:settings|einstellungen|preferences|options|optionen)|"
-    r"(?:more|plus d'|mehr|weitere)\s*(?:options|optionen)|preferences)\b(?:\s+(?:my|your|the|mes|vos|les|cookies?|preferences|settings|choices|"
+    r"(?:more|plus d'|mehr|weitere)\s*(?:options|optionen)|show purposes|preferences)\b(?:\s+(?:my|your|the|mes|vos|les|cookies?|preferences|settings|choices|"
     r"choix|parametres|einstellungen|optional|all|tous)\b)*\W*"
 )
 
 
 def _layer_text(action: Control) -> str:
-    """What the box over the page says, or "" when it asks the applicant something."""
+    """What a box over the page says about cookies or tracking, or "" when it says anything else."""
     layer = action.get("layer")
     if not layer:
         return ""
@@ -556,25 +562,20 @@ def _layer_text(action: Control) -> str:
     if any(_MOVES_ON.search(name) and not _SAYS_NO.search(name) and not _ACCEPT.search(name)
            and not _AGREES_TO_LAYER.search(name) for name in names):
         return ""
-    lines = []
-    for line in map(_normal, layer["text"].splitlines()):
-        rest = line
-        for name in names:  # A link called "Cookies" by itself makes no notice of a form.
-            rest = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", " ", rest)
-        if re.search(r"\w", rest):
-            lines.append(line)
-    text = "\n".join(lines)
-    asked = re.findall(r"[^.!?\n]*\?", text)
-    if _APPLICANT.search(text) or _ABOUT_WORK.search(text) or _MORE_THAN_COOKIES.search(text) or any(
-            not (_COOKIES_USED.search(question) or _TRACKERS.search(question) or _OFFER.search(question)
-                 or _ASKS_TO_AGREE.fullmatch(question)) for question in asked):
+    # A link called "Cookies" by itself makes no notice of a form: lines of names alone are left out.
+    alone = rf"(?:\W*(?:{'|'.join(map(re.escape, names)) or '(?!)'}))"
+    text = "\n".join(re.sub(rf"{alone}{{2,}}\W*$", "", line) for line in map(_normal, layer["text"].splitlines())
+                     if not re.fullmatch(rf"{alone}*\W*", line))
+    sentences = [part for part in re.split(r"[.!?\n]", text) if re.search(r"\w", part)]
+    if _APPLICANT.search(text) or _MORE_THAN_COOKIES.search(text) or not any(
+            map(_SITE_USES.search, sentences)) or not all(
+            _SITE_USES.search(part) or _OF_A_NOTICE.search(part) for part in sentences):
         return ""
     return text
 
 
 def in_cookie_layer(action: Control) -> bool:
-    text = _layer_text(action)
-    return bool(_COOKIES_USED.search(text) or _TRACKERS.search(text) and _TRACKED_FOR.search(text))
+    return bool(_layer_text(action))
 
 
 def refusal_rank(name: str) -> int | None:
@@ -593,11 +594,12 @@ def refusal_rank(name: str) -> int | None:
     return None
 
 
-def leaves_a_choice(action: Control) -> bool:
-    """Whether the notice over the page offers anything beside accepting everything."""
+def leaves_a_choice(action: Control, others: Iterable[str]) -> bool:
+    """Whether a notice offers anything beside accepting everything. *others*: its other buttons."""
     layer = action.get("layer")
-    return has_settings(action) or bool(layer) and any(
-        _SAYS_NO.search(name) or _NEEDED_ONLY.search(name) for name in map(_normal, layer["names"]))
+    return any(_SAYS_NO.search(name) or _NEEDED_ONLY.search(name) or _LAYER_SETTINGS.fullmatch(name)
+               or re.search(r"\b(?:parametrer|personnaliser|einstellen|anpassen)\b", name)
+               for name in map(_normal, (*others, *(layer["names"] if layer else ()))))
 
 
 def has_settings(action: Control) -> bool:
@@ -612,19 +614,19 @@ def _refuses_tracking(action: Control) -> bool:
     return (
         action.get("role") in {"button", "link"}
         and not action.get("submits") and not action.get("surround_fields")
-        and all(_REFUSAL.fullmatch(_normal(text)) for text in (
+        and all(_PLAIN_REFUSAL.fullmatch(_normal(text)) for text in (
             action.get("full_label") or action.get("label", ""), action.get("full_text", ""))
             if _normal(text).strip())
         and bool(_TRACKERS.search(around) and _TRACKED_FOR.search(around))
-        and not _APPLICANT.search(around) and not _ABOUT_WORK.search(around)
+        and not _APPLICANT.search(around)
     )
 
 
 def refuses(action: Control) -> bool:
-    """A refusal of cookies, tracking or an offer of the site. Pressing it accepts nothing.
+    """A refusal of cookies or tracking. Pressing it accepts nothing.
 
-    The box must say that it is about one of these. "We work at night." [I refuse] [OK] is a
-    question to the applicant, and so is anything else.
+    A box over the page must speak of nothing else. "We work at night." [I refuse] [OK] is a
+    question to the applicant, also with a line about cookies below it.
     """
     return _refuses_tracking(action) or _refuses_layer(action)
 
@@ -635,7 +637,7 @@ def _refuses_layer(action: Control) -> bool:
                           action.get("full_text", "")) if (name := _normal(text)).strip()]
     if not (layer and names and action.get("role") in {"button", "link"}
             and not action.get("submits") and not action.get("opens_page")
-            and (in_cookie_layer(action) or _OFFER.search(_layer_text(action)))):
+            and in_cookie_layer(action)):
         return False
     for name in names:  # The accessible name and the visible words must both refuse.
         if not _REFUSAL.fullmatch(name):

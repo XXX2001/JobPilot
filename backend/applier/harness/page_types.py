@@ -185,8 +185,6 @@ class UploadTarget(TypedDict, total=False):
     required: bool
     nearby_text: str
     around: list[str]
-    title: str
-    beside: list[str]
 
 
 class PageButton(TypedDict):

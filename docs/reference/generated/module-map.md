@@ -64,7 +64,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/handover.py` | 461 | The owner acts in one waiting tab from a phone: a link, the tab's picture, the owner's input. |
 | `backend/applier/manual_apply.py` | 79 | The outcome of an attempt, and the manual way: JobPilot only opens the link. |
 | `backend/applier/persona.py` | 483 | Answer the usual form questions from the stored persona, however a form words them. |
-| `backend/applier/prepare.py` | 1242 | The prepare queue: which form may be filled next, and what becomes of each filled tab. |
+| `backend/applier/prepare.py` | 1246 | The prepare queue: which form may be filled next, and what becomes of each filled tab. |
 | `backend/applier/recorder.py` | 316 | ApplicationRecorder — extracted from engine._record_application. |
 | `backend/applier/review.py` | 99 | One live attempt: the owner's signals and the filled form he is asked about. |
 | `backend/applier/site_policy.py` | 213 | Which sites may be opened and receive the owner's application details. |

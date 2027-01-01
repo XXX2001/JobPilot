@@ -100,15 +100,15 @@ describe('autopilot', () => {
 	});
 	it('says when it picks jobs itself and has none to pick', () => {
 		const picking = { source: 'settings' as const, stage: 'send' as const, on: true, auto_pick: true };
-		expect(pickHint(status({ ...picking, apply_first: 0, maybe: 4 }))).toContain('0 jobs in Apply first, 4 in Maybe');
+		expect(pickHint(status({ ...picking, apply_first: 0, maybe: 4 }))).toBe('');
 		expect(pickHint(status({ ...picking, apply_first: 0, maybe: 0 }))).toContain('nothing to pick');
 		expect(pickHint(status({ ...picking, apply_first: 2, maybe: 4 }))).toBe('');
 		// The owner picks, or autopilot is paused: nothing to say.
-		expect(pickHint(status({ source: 'settings', stage: 'send', on: true, apply_first: 0, maybe: 4 }))).toBe('');
-		expect(pickHint(status({ ...picking, on: false, paused: true, maybe: 4 }))).toBe('');
+		expect(pickHint(status({ source: 'settings', stage: 'send', on: true, apply_first: 0, maybe: 0 }))).toBe('');
+		expect(pickHint(status({ ...picking, on: false, paused: true, maybe: 0 }))).toBe('');
 		// At Prepare, picking does not depend on auto_pick or on sending.
-		expect(pickHint(status({ stage: 'prepare', apply_first: 0, maybe: 4 }))).toContain('0 jobs in Apply first, 4 in Maybe');
-		expect(pickHint(status({ stage: 'prepare', paused: true, apply_first: 0, maybe: 4 }))).toBe('');
+		expect(pickHint(status({ stage: 'prepare', apply_first: 0, maybe: 0 }))).toContain('nothing to pick');
+		expect(pickHint(status({ stage: 'prepare', paused: true, apply_first: 0, maybe: 0 }))).toBe('');
 	});
 	it('says plainly whether JobPilot sends', () => {
 		expect(stateText(status())).toBe('Automation is off: nothing starts by itself.');

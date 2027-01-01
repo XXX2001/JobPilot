@@ -92,7 +92,7 @@ A fresh "apply" sends a phone push that names no job, when `NTFY_URL` is set (`b
 
 ### 5. Pick and queue
 
-- At Prepare, and at Send with the option to pick jobs, autopilot takes jobs from "Apply first" inside the active hours, best first (`backend/applier/autopilot.py#pick`, `backend/applier/autopilot.py#candidates`). You can also tick jobs and press Prepare (`backend/applier/prepare.py#enqueue`).
+- At Prepare, and at Send with the option to pick jobs, autopilot takes jobs, "Apply first" before "Maybe", inside the active hours, best first (`backend/applier/autopilot.py#pick`, `backend/applier/autopilot.py#candidates`). You can also tick jobs and press Prepare (`backend/applier/prepare.py#enqueue`).
 - The queue starts one form at a time when pace, tabs, daily limit and site blocks allow it (`backend/applier/prepare.py#plan_next`, `backend/applier/prepare.py#prepare_tick`).
 
 Owner page: [prepare queue and autopilot](prepare-queue-and-autopilot.md).

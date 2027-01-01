@@ -92,6 +92,17 @@ class Search:
         return budget.site_key(self.url)
 
     @property
+    def left_over(self) -> bool:
+        """Whether it still waits after the day of its round: in the signed-in Chrome, after the
+        first search hours that followed the request; signed out, after 24 hours."""
+        asked, now = self.item.requested_at, naive_utc_now()
+        if not self.item.pending or asked is None:
+            return False
+        if self.in_chrome:
+            return _local(now) >= chrome_reader.search_end(_local(asked))
+        return now - asked >= timedelta(days=1)
+
+    @property
     def group(self) -> Group:
         return self.source.id, self.in_chrome
 
@@ -140,9 +151,14 @@ class NotRead:
 Missed = Refused | Failed | NotRead
 
 
+def _local(when: datetime) -> datetime:
+    """A stored UTC time on the owner's clock."""
+    return when.replace(tzinfo=UTC).astimezone().replace(tzinfo=None)
+
+
 def _local_day(when: datetime) -> date:
     """The owner's calendar day of a stored UTC time."""
-    return when.replace(tzinfo=UTC).astimezone().date()
+    return _local(when).date()
 
 
 def _country(source: JobSource, place: str) -> str:
@@ -186,6 +202,13 @@ def _turn(
     refused the last posting page gets its searches first."""
     after_search = row is not None and row.last_kind == "search" and row.block_kind != "enrich"
     return reading if reading is not None and (search is None or after_search) else search
+
+
+def _goes_on(search: Search, off_since: datetime | None) -> bool:
+    """Whether this search waits in a round that still goes on."""
+    asked = search.item.requested_at
+    return search.item.pending and not search.left_over and (
+        off_since is None or (asked is not None and asked > off_since))
 
 
 def _on_added_site(turn: Search | Reading) -> bool:
@@ -249,8 +272,8 @@ class PacedSearch:
         Every keyword x place of the search settings gets a search on each enabled board.
         Searches that are no longer wanted are removed. While searches of a group still wait,
         its finished ones are not asked for again: a second request during a cycle adds no
-        request to a site. Sends nothing itself. *only*: the groups whose finished searches
-        start again; None is all of them.
+        request to a site. What an earlier round left over starts again with the others. Sends
+        nothing itself. *only*: the groups that start again; None is all of them.
         """
         if not settings.SCRAPLING_ENABLED:
             return await self.status()
@@ -272,10 +295,11 @@ class PacedSearch:
                     continue
                 if item.page == 1:
                     first_pages[key] = item
-                if item.pending and (
-                    off_since is None or (item.requested_at and item.requested_at > off_since)
-                ):
-                    under_way.add(self._search(item, sources[key[0]], None).group)
+                search = self._search(item, sources[key[0]], None)
+                if search.left_over and item.page > 1 and (only is None or search.group in only):
+                    item.pending = False  # the new first page decides about it
+                elif _goes_on(search, off_since):
+                    under_way.add(search.group)
             for key in wanted:
                 item = first_pages.get(key)
                 if item is None:
@@ -321,7 +345,8 @@ class PacedSearch:
             groups.setdefault(search.group, []).append(search)
         due = {
             key for key, group in groups.items()
-            if not any(s.item.pending for s in group) and self._is_due(group, hours)
+            if all(not s.item.pending or s.left_over for s in group)
+            and self._is_due(group, hours)
             and (not key[1] or chrome_reader.search_hours(
                 group[0].source.name, chrome_reader.local_now()))
         }
@@ -377,12 +402,33 @@ class PacedSearch:
         return self._run(turn) if isinstance(turn, Search) else self._read(turn)
 
     async def _waiting(self, *, in_chrome: bool) -> dict[str, Search]:
-        """The next search of each site."""
+        """The next search of each site. What an earlier round left over waits like a new round,
+        until the jobs already found are done."""
+        pending = [search for search in await self.searches()
+                   if search.item.pending and search.in_chrome == in_chrome]
+        left_over = [search for search in pending if search.left_over and (
+            not in_chrome or chrome_reader.search_hours(
+                search.source.name, chrome_reader.local_now()))]
+        if left_over and await jobs_left.count(self.readings):
+            pending = [search for search in pending if not search.left_over]
+        elif left_over:
+            await self._go_on_with(left_over)
         waiting: dict[str, Search] = {}
-        for search in await self.searches():
-            if search.item.pending and search.in_chrome == in_chrome:
-                waiting.setdefault(search.site, search)
+        for search in pending:
+            waiting.setdefault(search.site, search)
         return waiting
+
+    @staticmethod
+    async def _go_on_with(left_over: list[Search]) -> None:
+        """Date them now, as one round: the first job that one of them finds must not hold back
+        the others. At the level Off an old request stays an old one."""
+        async with write_lock(), AsyncSessionLocal() as db:
+            if (await autopilot.load(db)).stage == "off":
+                return
+            for item in await db.scalars(select(SearchPlanItem).where(
+                    SearchPlanItem.id.in_([search.item.id for search in left_over]))):
+                item.requested_at = naive_utc_now()
+            await db.commit()
 
     @staticmethod
     async def _guarded(site: str, work: Coroutine[Any, Any, None]) -> None:
@@ -396,7 +442,8 @@ class PacedSearch:
         """Per board, the signed-in pages of today that the searches still need."""
         async with AsyncSessionLocal() as db:
             hours = (await autopilot.load(db)).repeat_hours
-        if hours > 0 and await jobs_left.count(self.readings):
+        left = await jobs_left.count(self.readings)
+        if left:
             hours = 0  # no search starts again today before those jobs are done
         groups: dict[str, list[Search]] = {}
         for search in await self.searches():
@@ -404,7 +451,7 @@ class PacedSearch:
                 groups.setdefault(search.source.name, []).append(search)
         return {
             board: len(group) if hours > 0 and self._is_due(group, hours)
-            else sum(s.item.pending for s in group)
+            else sum(s.item.pending and not (left and s.left_over) for s in group)
             for board, group in groups.items()
         }
 

@@ -545,6 +545,24 @@ async def test_queue_keeps_its_requests_while_the_local_model_is_off(queue, monk
     assert len(queue.filled) == 1
 
 
+@pytest.mark.parametrize("v4, v6, offline", [
+    ("wlp3s0 00000000 FE01A8C0 0003", "", False),
+    ("docker0 000011AC 00000000 0001", "0" * 32 + " 00 x 00 y 1 1 0 200 lo", True),
+    ("", "0" * 32 + " 00 x 00 y 1 1 0 3 wlp3s0", False),
+])
+async def test_no_form_starts_before_the_network_is_back_after_a_sleep(
+        queue, monkeypatch, tmp_path, v4, v6, offline):
+    (tmp_path / "route").write_text("Iface Destination Gateway Flags\n" + v4)
+    (tmp_path / "ipv6_route").write_text(v6)
+    monkeypatch.setattr(prepare, "_ROUTES", tmp_path)
+    await enqueue(await seed(link(1)))
+    await queue.tick()
+    assert len(queue.filled) == (not offline)
+    if offline:
+        assert "no internet connection" in prepare._stopped.message
+        assert (await rows())[0].status == "queued"  # the job keeps its try
+
+
 async def test_an_address_that_may_not_get_a_form_is_not_called_a_server_that_is_off(
         queue, monkeypatch):
     from backend.applier.harness import form_config

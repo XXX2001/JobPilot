@@ -68,12 +68,12 @@ Closing a request does not change its application, unless the tab shows a confir
 
 One tick (`backend/applier/prepare.py#prepare_tick`, scheduled every `PREPARE_TICK_SECONDS`):
 
-1. It does nothing while the engine is busy (`backend/applier/prepare.py#_tick`).
+1. It keeps the computer awake (`backend/monitor/awake.py#keep_awake`) while JobPilot may still start a form by itself today (`backend/applier/prepare.py#_day_goes_on`): at Send with job picking, inside the active hours, below the limits of the day. The hold also keeps the screen from turning off. It then does nothing while the engine is busy (`backend/applier/prepare.py#_tick`).
 2. It returns `filling` rows that never started to `queued`, marks the started ones as interrupted, and closes resolved ones.
 3. It withdraws picks that are not wanted (`backend/applier/autopilot.py#withdraw`).
 4. At the Prepare or Send level, not paused and inside the active hours, it reopens a closed JobPilot Chrome (`backend/applier/prepare.py#_reopen_chrome`), ends picked forms that were left open before (`backend/applier/prepare.py#_end_picked`) and picks new jobs (`backend/applier/autopilot.py#pick`). The reopening is tried at most once in 10 minutes. It does nothing in the container setup (`JOBPILOT_CHROME_VIEW_URL`), and nothing while a Chrome that was opened by hand holds the profile.
 5. `backend/applier/prepare.py#plan_next` names the request that may start, or the reason why none does.
-6. It checks what every form needs: a form driver that is set up and the JobPilot Chrome, and in `local` mode that the server offers the model (`backend/applier/prepare.py#_obstacle`). If one is missing, the requests keep their place, and the text on the screen says what to do. In `auto` mode a server that is off stops nothing: the form starts and Claude fills it (`backend/applier/harness/form_config.py#usable_models`).
+6. It checks what every form needs: a form driver that is set up and the JobPilot Chrome, and in `local` mode that the server offers the model (`backend/applier/prepare.py#_obstacle`). On Linux it also waits for a way to the internet, which is missing in the seconds after a sleep (`backend/applier/prepare.py#_offline`). If one is missing, the requests keep their place, and the text on the screen says what to do. In `auto` mode a server that is off stops nothing: the form starts and Claude fills it (`backend/applier/harness/form_config.py#usable_models`).
 7. It claims the row and runs the form (`backend/applier/prepare.py#_fill`). The mode is `auto` and unattended when autopilot is on and the form model mode is not `off`. Otherwise it is `assisted`. Before the form opens, `backend/applier/tailor.py#choose_cv` decides which CV goes along and writes it on the request (`cv_note`); see [Documents](documents.md#the-cv-of-a-prepared-form).
 
 One tick fills one whole form, so the scheduler skips every tick in between. Its warning about that ("maximum number of running instances reached") is dropped for this job only (`backend/applier/prepare.py#_BusyTick`).
@@ -95,7 +95,7 @@ Queueing is refused (`backend/applier/prepare.py#_enqueue`) for no usable link, 
 | `tabs` | at most `WAITING_TABS_MAX` waiting tabs; with autopilot on, the larger of that and `AUTOPILOT_TABS_MAX` | `backend/applier/prepare.py#tabs_max` |
 | `daily_limit` | the [daily count](#daily-limit-and-attempts) has reached the daily limit | `backend/applier/prepare.py#_used_today` |
 | `attempts` | `ATTEMPTS_PER_DAY_MAX` forms started today: autopilot's picks wait, the owner's own still start | `backend/applier/prepare.py#_attempts_today` |
-| `form_model` | the newest finished form ended because no form model answered (no quota, no server, no time): autopilot's picks wait 30 minutes, the owner's own still start | `backend/applier/prepare.py#plan_next`, `backend/applier/prepare.py#MODEL_PAUSE` |
+| `form_model` | the newest finished form ended because no form model answered (no quota, no server, no time): autopilot's picks wait 30 minutes, the owner's own still start. After that a model has to answer one small question before the next pick starts, asked every 30 minutes, so that an outage of hours costs one form of the day and not one each half hour | `backend/applier/prepare.py#plan_next`, `backend/applier/prepare.py#_models_silent` |
 | `signed_out` | jobs of a signed-out site wait | `backend/applier/prepare.py#plan_next` |
 | `pace` | gap since the last form | `backend/applier/prepare.py#next_start` |
 | `site_blocked` | the site asked for a CAPTCHA or refused the page; or it objected to a page in the owner's session less than 24 hours ago | `backend/applier/prepare.py#next_start`, `backend/scraping/chrome_reader.py#objections` |

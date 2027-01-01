@@ -84,16 +84,27 @@ async def test_a_button_that_sends_reaches_nobody_and_is_left_to_the_owner(
     assert "submitted" not in await page.locator("body").inner_text()
 
 
-AGAIN = (";const go=()=>{const d=new FormData();d.append('a','profile');"
-         "fetch('/apply',{method:'POST',body:d}).catch(()=>setTimeout(go,100))};go()")
+def again(address, wait):
+    return (";const go=()=>{const d=new FormData();d.append('a','profile');fetch('" + address
+            + "',{method:'POST',body:d}).catch(()=>setTimeout(go," + str(wait) + "))};go()")
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_a_page_that_tries_again_beside_its_form_is_never_sent_by_jobpilot(page):  # noqa: F811
+@pytest.mark.parametrize("script, doubt", [
+    (again("/apply", 100), True),
+    (again("/apply", 60_000), True),  # it waits longer than JobPilot needs for the first value
+    # Hosts of Google that also take applications.
+    (again("https://firestore.googleapis.com/v1/apply", 60_000), True),
+    (again("https://script.google.com/macros/s/x/exec", 60_000), True),
+    (again("/pageview", 100), False),
+    (again("https://www.youtube.com/youtubei/v1/log_event", 100), False),
+])
+async def test_a_page_that_tries_again_beside_its_form_is_never_sent_by_jobpilot(
+        page, script, doubt):  # noqa: F811
     """A reviewer, 2027-01-01: the second try went out after the guard, and the form as well."""
-    await posting(page, SHOW + AGAIN)
+    await posting(page, SHOW + script)
     result = await run(page, models=[Posting(STEPS)])
-    assert len(result.typed) == 1 and result.maybe_sent
+    assert len(result.typed) == 1 and result.maybe_sent is doubt
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -231,6 +242,8 @@ def test_only_a_question_about_one_named_skill_is_inferred(question, skill):
     ("Do you have experience with HPLC analyses?", [], Proposal(answer="No", basis="absent"), None),
     # A quote about something else, and the same skill in another language.
     (ASKED, ["Yes", "No"], Proposal(answer="Yes", basis="stated", quote="Thesis in food"), None),
+    ("Do you have experience with HPLCMaster?", [],
+     Proposal(answer="Yes", basis="stated", quote="Water analysis by HPLC"), None),
     ("Avez-vous une expérience en science alimentaire ?", [],
      Proposal(answer="Oui", basis="stated", quote="Thesis in food science"), None),
     ("Maîtrisez-vous les analyses ?", [],

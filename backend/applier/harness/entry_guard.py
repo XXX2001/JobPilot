@@ -9,19 +9,26 @@ from __future__ import annotations
 
 from collections import Counter
 from contextlib import suppress
+from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
 
 from .account_flow import site_host
 
 _READS = {"GET", "HEAD", "OPTIONS"}
-# What these get is statistics or a video, never an application.
-_STATISTICS = (
+# Hosts that take nothing but statistics or a video. A general one, such as google.com or
+# googleapis.com, also takes applications (Apps Script, Firestore) and is not among them.
+_COUNTERS = (
     "google-analytics.com", "analytics.google.com", "googletagmanager.com", "doubleclick.net",
-    "googleapis.com", "google.com", "youtube.com", "facebook.com", "facebook.net", "clarity.ms",
-    "hotjar.com", "hotjar.io", "sentry.io", "segment.io", "segment.com", "datadoghq.com",
-    "datadoghq.eu", "dynatrace.com", "nr-data.net", "matomo.cloud", "linkedin.com", "bing.com",
+    "jnn-pa.googleapis.com", "youtube.com", "clarity.ms", "hotjar.com", "hotjar.io", "sentry.io",
+    "segment.io", "datadoghq.com", "datadoghq.eu", "dynatrace.com", "nr-data.net",
+    "matomo.cloud", "px.ads.linkedin.com", "bat.bing.com",
 )
+# The same on the site's own host (live 2027-01-01: "/pageview").
+_COUNTS = {
+    "pageview", "pageviews", "page_view", "collect", "analytics", "log_event", "beacon",
+    "telemetry", "metrics", "rum", "recaptcha", "cookies", "cookie-policy", "cookie-consent",
+}
 
 
 class EntryGuard:
@@ -36,27 +43,33 @@ class EntryGuard:
     @classmethod
     async def start(cls, page) -> EntryGuard | None:
         """None: a service worker of the site sends by itself, and the guard cannot see it all."""
-        try:
-            if await page.evaluate("async () => !!(await navigator.serviceWorker"
-                                   "?.getRegistrations())?.length"):
-                return None
-        except PlaywrightError:
-            return None
         guard = cls(page)
+        if await guard.worker():
+            return None
         await page.context.route("**/*", guard._judge)
         page.on("websocket", guard._connected)
         return guard
 
-    def open(self, form: bool) -> bool:
+    async def worker(self) -> bool:
+        """Whether the page has a service worker, or does not say so."""
+        try:
+            return await self.page.evaluate("async () => !!(await navigator.serviceWorker"
+                                            "?.getRegistrations())?.length")
+        except PlaywrightError:
+            return True
+
+    def open(self) -> bool:
         """Let requests pass from now on. True: an application may leave, or has left.
 
-        A single refused request beside a *form* is the count of a visit; a second try is not,
-        and without a form the page may still be waiting to try again.
+        What was refused may be tried again, also beside a form. Only a page that was loaded
+        again, and then asked for nothing, has given it up.
         """
         self.shut = False
-        return self.unknown or any(
-            count > 1 or not (form or self.renewed) for address, count in self.cut.items()
-            if not _statistics(address))
+        return self.doubt()
+
+    def doubt(self) -> bool:
+        return self.unknown or any(count > 1 or not self.renewed
+                                   for address, count in self.cut.items() if not _counts(address))
 
     async def stop(self) -> None:
         with suppress(PlaywrightError):
@@ -79,7 +92,7 @@ class EntryGuard:
     async def _ours(self, request) -> bool:
         worker = request.service_worker
         if worker is not None:
-            return site_host(worker.url) == self.host
+            return site_host(worker.url) in {self.host, site_host(self.page.url)}
         try:
             tab = request.frame.page
         except PlaywrightError:
@@ -99,6 +112,7 @@ class EntryGuard:
         return False
 
 
-def _statistics(address: str) -> bool:
-    host = site_host(address)
-    return any(host == known or host.endswith("." + known) for known in _STATISTICS)
+def _counts(address: str) -> bool:
+    host, path = site_host(address), urlsplit(address).path.casefold()
+    return not _COUNTS.isdisjoint(path.split("/")) or any(
+        host == known or host.endswith("." + known) for known in _COUNTERS)

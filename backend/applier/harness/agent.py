@@ -1666,7 +1666,7 @@ class _Run:
 
     def allow_input(self, frame):
         self.note_arrival()
-        self.open_guard(form=True)
+        self.open_guard()
         self.arrival_host = None
         while frame.parent_frame is not None and frame.url in {"about:blank", "about:srcdoc"}:
             frame = frame.parent_frame
@@ -4086,7 +4086,7 @@ class _Run:
         await self.require_fresh(snap, action)
         self.check_limits()
         guard = self.guard = self.guard or await EntryGuard.start(self.page)
-        if guard is None:
+        if guard is None or await guard.worker():
             return False
         before = self.fields_of(snap)
         self.arrival_host, opened = site_host(start), False
@@ -4110,7 +4110,8 @@ class _Run:
                     await self.page.goto(start, wait_until="domcontentloaded")
                     guard.renewed = True
                 _append_once(self.result.needs_you, f'"{action["label"]}": JobPilot pressed it '
-                             "with sending cut off and no form came. Nothing was sent by that")
+                             "with sending cut off and no form came" + (
+                                 "" if guard.doubt() else ". Nothing was sent by that"))
         except StalePage:
             raise  # Nothing was pressed.
         except BaseException:
@@ -4127,9 +4128,9 @@ class _Run:
     def form_started(self):
         return bool(self.result.typed or self.result.uploads or self.chose_field)
 
-    def open_guard(self, *, form=False):
+    def open_guard(self):
         """The form is being filled in, it is the owner's turn, or the run ends."""
-        if self.guard is not None and self.guard.shut and self.guard.open(form):
+        if self.guard is not None and self.guard.shut and self.guard.open():
             self.result.maybe_sent = True
 
     @staticmethod
@@ -5069,7 +5070,7 @@ class _Run:
                         skipped = True
                     else:
                         if self.account:
-                            self.open_guard(form=True)
+                            self.open_guard()
                             await self.account_flow.before_click(self.page, action, self.account)
                         if action.get("role") in _CHOICE_ROLES | {"option", "menuitemradio"} or (
                             _answers(action)

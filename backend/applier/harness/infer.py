@@ -82,15 +82,16 @@ def topic(question: str, company: str = "") -> Topic | None:
     return Topic(kind, skill)
 
 
-def _stems(skill: str) -> list[str]:
-    """The start of each word: "culture cellulaire" and "cell cultures" are one skill."""
-    return [word[:4] for word in re.findall(r"\w+", skill) if len(word) > 2] or [skill]
+def _names(text: str, skill: str, *, closely: bool = False) -> list[bool]:
+    """For each word of the skill, whether a word of the text begins like it.
 
-
-def _names(text: str, skill: str) -> list[bool]:
-    """For each word of the skill, whether the text has it. A name of one letter stands alone."""
-    return [bool(re.search(r"(?<!\w)" + re.escape(stem) + ("" if len(stem) > 2 else r"(?!\w)"),
-                           _normal(text))) for stem in _stems(skill)]
+    A denial asks loosely, by four letters: "cell cultures" speaks of "culture cellulaire". A
+    claim asks *closely*: "Java" is no proof of "JavaScript", "analysis" is one of "analyses".
+    """
+    words = [word for word in re.findall(r"\w+", skill) if len(word) > 2] or [skill]
+    starts = [word[:max(4, len(word) - 3)] if closely else word[:4] for word in words]
+    return [bool(re.search(r"(?<!\w)" + re.escape(start) + ("" if len(start) > 2 else r"(?!\w)"),
+                           _normal(text))) for start in starts]
 
 
 def accepted(asked: Topic, options: Sequence[str], proposal: Proposal, cv_text: str,
@@ -110,7 +111,7 @@ def accepted(asked: Topic, options: Sequence[str], proposal: Proposal, cv_text: 
             _names(text, asked.skill) for text in known))) else None
     quote = _normal(proposal.quote).strip()
     if proposal.basis != "stated" or quote not in _normal(cv_text) or not all(
-            _names(quote, asked.skill)):
+            _names(quote, asked.skill, closely=True)):
         return None
     if asked.kind == "years":
         # "15" with the quote "2 years" is no proof.

@@ -226,7 +226,7 @@ export interface AutopilotStatus extends Record<AutopilotOption, boolean> {
 	confirmed_at: string | null;
 	daily_limit: number;
 	confirmation: Record<'enabled' | 'prepare' | AutopilotOption, string[]>;
-	/** Jobs left for autopilot to pick, and jobs in "Maybe", which it never picks. */
+	/** Jobs left for autopilot to pick, and jobs in "Maybe", which it picks after those. */
 	apply_first?: number;
 	maybe?: number;
 	/** While it is on and outside its active hours: when it starts forms again (UTC, no zone). */

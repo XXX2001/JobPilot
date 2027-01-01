@@ -2,7 +2,7 @@ import type { AutopilotInput, AutopilotOption, AutopilotStage, AutopilotStatus }
 
 export const OPTIONS: [AutopilotOption, string][] = [
 	['accept_terms', 'Accept required privacy notices and terms'],
-	['auto_pick', 'Pick jobs from "Apply first" by itself'],
+	['auto_pick', 'Pick jobs by itself: "Apply first", then "Maybe"'],
 	['send_written', 'Send texts the form model wrote'],
 	['site_profile', 'Send on LinkedIn, Indeed and Welcome to the Jungle, with my profile there'],
 	['declare_notices', 'Tick required "I have read and accept" boxes'],
@@ -75,17 +75,11 @@ export function disclosure(names: ('enabled' | 'prepare' | AutopilotOption)[], s
 	return texts.some((lines) => !lines.length) ? null : texts.flat();
 }
 
-/**
- * Autopilot picks jobs itself and has none left to pick. It takes them from "Apply first" only,
- * so the jobs in "Maybe" wait for the owner.
- */
+/** Autopilot picks jobs itself and has none left to pick. */
 export function pickHint(status: AutopilotStatus): string {
-	if (status.paused || (status.apply_first ?? 0) > 0) return '';
+	if (status.paused || (status.apply_first ?? 0) + (status.maybe ?? 0) > 0) return '';
 	if (status.stage !== 'prepare' && (!status.on || !status.auto_pick)) return '';
-	const maybe = status.maybe ?? 0;
-	return maybe
-		? `0 jobs in Apply first, ${maybe} in Maybe: autopilot picks only from Apply first, so prepare the Maybe jobs you want yourself.`
-		: '0 jobs in Apply first: autopilot has nothing to pick until the next search.';
+	return 'No job is left to apply to: autopilot has nothing to pick until more postings are read or found.';
 }
 
 /** The local clock time of a moment the server gives in UTC without a zone. */

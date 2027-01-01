@@ -1,7 +1,7 @@
 """The jobs found earlier that JobPilot still works on. No new search starts before they are done.
 
-Only work that it can do by itself counts. A job in "Maybe", a form left to the owner, a site
-that refuses at the moment and a job that cannot be queued would hold back the searches for ever.
+Only work that it can do by itself counts. A form left to the owner, a site that refuses at
+the moment and a job that cannot be queued would hold back the searches for ever.
 """
 
 from __future__ import annotations

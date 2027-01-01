@@ -45,8 +45,8 @@ MODEL_TRIES = 5  # Forms of one job at most, when no form model answered for the
 
 CONFIRMATION = {
     "prepare": [
-        'JobPilot takes jobs from "Apply first" by itself, best first, opens their forms and '
-        "fills them with your stored answers and your CV. It never presses the final send button.",
+        'JobPilot takes jobs by itself, "Apply first" before "Maybe", best first, opens their '
+        "forms and fills them with your stored answers and your CV. It never presses the final send button.",
         "A page can receive what is typed into it before a form is sent. JobPilot fills forms "
         "only during the active hours.",
         f"It leaves each filled form open for you, at most {settings.WAITING_TABS_MAX} at a "
@@ -72,7 +72,8 @@ CONFIRMATION = {
         "declares anything for you.",
     ],
     "auto_pick": [
-        'JobPilot takes jobs from "Apply first" by itself, best first, up to your daily limit.',
+        'JobPilot takes jobs by itself, "Apply first" before "Maybe", best first, up to your '
+        "daily limit.",
         "When an employer's site needs an account, JobPilot may create one with your e-mail "
         "address and job-site password, at most 10 new accounts a day. It does this for a job it "
         "picked only when it may also accept required terms; otherwise the sign-in waits for you.",
@@ -280,7 +281,7 @@ async def before_click(
         if opens_at(state, naive_utc_now()) is not None:
             return "the active hours are over"
         if row.auto_picked and row.job_match_id not in await _wanted(db):
-            return "this job is not in \"Apply first\" any more, or a filter excludes it now"
+            return "this job is rejected or closed now, or a filter excludes it"
         if accepted and not (state.accept_terms or state.declare_notices):
             return "you no longer let JobPilot accept terms"
         if written and not state.send_written:
@@ -326,10 +327,11 @@ async def note_accepted(request_id: int | None, accepted: list[str]) -> None:
 # ── Which jobs ────────────────────────────────────────────────────────────────
 
 
-async def _wanted(db: AsyncSession, triage: str = "apply") -> dict[int, int]:
-    """The matches in "Apply first" now, best first, each with its job.
+async def _wanted(db: AsyncSession, *verdicts: str) -> dict[int, int]:
+    """The matches that JobPilot may apply to now, each with its job: "Apply first", then "Maybe",
+    the best first. *verdicts*: only these.
 
-    *triage* "maybe" gives the ones in "Maybe" the same way: autopilot never picks those.
+    The owner's decision of 2027-01-01: only a job that the model rejected is left out.
     """
     from backend.monitor.shortlist import criteria_hash
 
@@ -344,11 +346,11 @@ async def _wanted(db: AsyncSession, triage: str = "apply") -> dict[int, int]:
         select(JobMatch.id, Job)
         .join(Job, Job.id == JobMatch.job_id)
         .where(
-            JobMatch.triage == triage, JobMatch.criteria_hash == digest,
+            JobMatch.triage.in_(verdicts or ("apply", "maybe")), JobMatch.criteria_hash == digest,
             JobMatch.job_id.not_in(unwanted),
             func.coalesce(Job.apply_url, Job.url, "") != "",
         )
-        .order_by(JobMatch.score.desc(), JobMatch.id)
+        .order_by(JobMatch.triage, JobMatch.score.desc(), JobMatch.id)
     )
     rows = list(rows)
     if not rows:
@@ -420,15 +422,15 @@ async def _retryable(db: AsyncSession) -> set[int]:
     return ready - blocked
 
 
-async def _untried(db: AsyncSession, triage: str) -> dict[int, int]:
-    """Each job of that list which nobody has queued or applied to, with its best match."""
+async def _untried(db: AsyncSession, *verdicts: str) -> dict[int, int]:
+    """Each job of :func:`_wanted` which nobody has queued or applied to, with its best match."""
     tried = set(await db.scalars(select(JobMatch.job_id).where(or_(
         JobMatch.id.in_(select(PrepareRequest.job_match_id)),
         JobMatch.id.in_(select(Application.job_match_id)
                         .where(Application.job_match_id.is_not(None))),
     ))))
     tried -= await _retryable(db)
-    wanted = await _wanted(db) if triage == "apply" else await _wanted(db, triage)
+    wanted = await _wanted(db, *verdicts)
     from backend.monitor.store import repost_key  # noqa: PLC0415 - import cycle
 
     # Two cards of one posting under two company names become the same only once both are read.
@@ -453,7 +455,7 @@ async def left_to_pick(db: AsyncSession) -> tuple[int, int]:
 
 async def candidates(db: AsyncSession) -> list[int]:
     """The best match of each wanted job that nobody has queued or applied to."""
-    best = await _untried(db, "apply")
+    best = await _untried(db)
     if not (paused := choices.paused_sites()):
         return list(best.values())
     # They take no room in the queue, so all of them would be queued while the owner is away.

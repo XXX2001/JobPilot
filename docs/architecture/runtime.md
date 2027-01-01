@@ -117,7 +117,7 @@ my_skills.txt, skills.txt      optional, you write them
 title_brief.json               the title gate's brief of your search
 site_maps.json                 how to read the results pages of a job board
 usage/                         one line per model call: numbers and labels only
-browser_profiles/  browser_sessions/   per-site browser state of the older fillers
+browser_profiles/  browser_sessions/   per-site browser profiles and saved sessions
 chrome-view.password, credential.key, desktop.lock   container only
 ```
 

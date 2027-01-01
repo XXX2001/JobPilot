@@ -20,7 +20,7 @@ import pytest_asyncio
 from playwright.async_api import async_playwright
 
 from backend.applier.engine import ApplicantInfo
-from backend.applier.harness import account_flow, accounts, agent, runner
+from backend.applier.harness import account_flow, accounts, agent, outcome, runner
 from backend.applier.harness.send_guard import another_step_follows, step_evidence
 from backend.applier.harness.site_entry import open_site_form
 from backend.applier.review import Attempt
@@ -294,7 +294,7 @@ async def test_a_press_that_opens_no_form_is_never_reported_as_not_sent(tab, mon
     tab.pages["www.linkedin.com"] = "<button class=jobs-apply-button>Easy Apply</button>"
     page = await tab.context.new_page()
     await page.goto("https://www.linkedin.com/jobs/view/1")
-    with pytest.raises(agent.HarnessBlocked) as stopped:
+    with pytest.raises(outcome.HarnessBlocked) as stopped:
         await open_site_form(page)
     assert stopped.value.result.maybe_sent
 

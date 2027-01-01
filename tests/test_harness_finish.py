@@ -12,7 +12,7 @@ import pytest
 import pytest_asyncio
 from playwright.async_api import async_playwright
 
-from backend.applier.harness import agent
+from backend.applier.harness import agent, controls, outcome
 from backend.applier.harness.form_model import Fact, ModelChain
 from backend.applier.harness.runner import _owner_message
 from backend.applier.harness.trace import StepTrace, safe_label
@@ -129,7 +129,7 @@ async def run(page, model, tmp_path, **kwargs):
     trace = StepTrace(sink, private=[fact.value for fact in FACTS] + ["Ines", "Caradec"])
     try:
         result = await agent.run_harness(page, setup(goal="Fill the application for owner review", documents={"cv": cv}, writer=writer, facts=FACTS, trace=trace, chain=ModelChain([model], max_calls=80), **kwargs))
-    except agent.HarnessBlocked as exc:
+    except outcome.HarnessBlocked as exc:
         return exc, lines
     return result, lines
 
@@ -234,7 +234,7 @@ async def test_a_sentence_that_requires_every_field_keeps_the_question(page, tmp
 
 async def test_a_list_named_by_its_value_is_a_list_in_the_trace():
     action = dict(kind="click", role="combobox", label="Bac+5 (Master Génie Civil)", node=1)
-    assert agent._target(action) == "list"
+    assert controls.target_of(action) == "list"
 
 
 @pytest.mark.parametrize("panel", [False, True])

@@ -6,13 +6,14 @@ import json
 import re
 import time
 import unicodedata
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import asdict, dataclass, replace
 from typing import cast
 
 from backend.llm import usage
 from backend.llm.base import LLMCallFailed, LLMJSONError, LLMRateLimitError
 
-from .page_types import Action, Control, Scroll, Snapshot, Wait
+from .page_types import Action, Control, PastStep, Reading, Scroll, Snapshot, Wait
 from .snapshot import ADVANCE_PATTERN, MAX_SELECT_OPTIONS, PAGE_TEXT_LIMIT, match_option
 
 # The whole text of nearly every form page.
@@ -664,7 +665,7 @@ def plain_identity(question: str, fact: Fact) -> bool:
     )
 
 
-def _question(action: Control) -> str:
+def _question(action: Reading) -> str:
     """The question as the page asks it; ``question`` is cut for the model's list."""
     return action.get("full_question") or action.get("question", "")
 
@@ -692,7 +693,7 @@ def statement(action: Control) -> bool:
     )
 
 
-def _group(action: Control):
+def _group(action: Reading):
     """What identifies the question of a choice, so that all its answers go together."""
     if (group := action.get("group")) is not None:
         return action.get("frame", 0), "group", group
@@ -733,7 +734,7 @@ def _option_text(action: Control) -> str:
     return action.get("option_label") or action["label"].split(" → ", 1)[-1]
 
 
-def control_key(snap: Snapshot, action: Control) -> str:
+def control_key(snap: Snapshot, action: Reading) -> str:
     """Do not let restarted node ids inherit a previous document's skips."""
     frame = action.get("frame", 0)
     frames = snap.get("frames", [])
@@ -812,7 +813,8 @@ Rules:
 
 
 def build_question(
-    snap: Snapshot, goal: str, facts: list[Fact], history, skipped, *, clean=lambda v: v,
+    snap: Snapshot, goal: str, facts: list[Fact], history: Sequence[PastStep],
+    skipped: Collection[str], *, clean: Callable[[str], str] = lambda v: v,
 ):
     ids = [fact.id for fact in facts]
     if len(set(ids)) != len(ids) or set(ids) & _RESERVED:
@@ -1003,7 +1005,7 @@ class ModelChain:
         self._failures = []
         self._silent = True  # until one fails for another reason than not answering
         self.seen: Snapshot | None = None  # the page of the latest question
-        self.documents: list | None = None  # which documents the first question was about
+        self.documents: list[object] | None = None  # which documents the first question was about
 
     @property
     def calls(self):
@@ -1014,7 +1016,7 @@ class ModelChain:
         return max(0, self._max_calls - self._calls)
 
     @property
-    def position(self):
+    def position(self) -> int:
         """The place of the model in use; it only grows, because a failed one is not asked again."""
         return min(self._index, len(self._models) - 1)
 
@@ -1026,7 +1028,7 @@ class ModelChain:
         return True
 
     @property
-    def model(self):
+    def model(self) -> str:
         return self._models[min(self._index, len(self._models) - 1)].model.rsplit("/", 1)[-1]
 
     def _change(self, reason, *, silent=False):
@@ -1048,8 +1050,9 @@ class ModelChain:
             self._change("two steps without effect")
 
     async def step(
-        self, snap: Snapshot, goal: str, facts: list[Fact], history, image, *, skipped=frozenset(),
-        final=False,
+        self, snap: Snapshot, goal: str, facts: list[Fact], history: Sequence[PastStep],
+        image: bytes | None, *, skipped: Collection[str] = frozenset(),
+        final: bool = False,
     ):
         if self._has_step and not self._notified:
             self._ineffective = 0

@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 import unicodedata
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 from urllib.parse import parse_qs, urlsplit
@@ -44,7 +45,7 @@ from .phone import abroad, under_code
 from .snapshot import match_option
 
 if TYPE_CHECKING:
-    from .agent import HarnessResult
+    from .outcome import HarnessResult, Titles
 
 # ── Required terms ────────────────────────────────────────────────────────────
 
@@ -81,7 +82,7 @@ _FOR_DE = (
 )
 
 
-def _for_application(company: str) -> re.Pattern:
+def _for_application(company: str) -> re.Pattern[str]:
     name = rf"|{re.escape(company)}" if company else ""
     en = rf"(?:the company|the employer{name})"
     fr = rf"(?:l'entreprise|la societe|l'employeur{name})"
@@ -194,7 +195,7 @@ _NOUN_AFTER = (
 )
 
 
-def _named(text: str, names) -> str:
+def _named(text: str, names: Iterable[str]) -> str:
     """The text without the *names*, where each says whose notice it is.
 
     "the Terms of NAME", "les CGU de NAME", "d'NAME", "die AGB von NAME", "NAME's Terms" and
@@ -215,7 +216,7 @@ def _named(text: str, names) -> str:
     return text
 
 
-def notice_only(text: str, company: str = "", names=()) -> bool:
+def notice_only(text: str, company: str = "", names: Sequence[str] = ()) -> bool:
     """Whether a text does nothing but accept a privacy notice or terms.
 
     *names*: who runs the pages that the text links to. The notice or terms are theirs, so their
@@ -255,7 +256,7 @@ def _words(action: Control) -> str:
     return " ".join(part for part in (question, label) if part).strip()
 
 
-def _box(action: Control, roles=frozenset({"checkbox", "switch"})) -> bool:
+def _box(action: Control, roles: frozenset[str] = frozenset({"checkbox", "switch"})) -> bool:
     """A box of its own, not yet ticked, that does nothing else."""
     return (
         action.get("kind") == "click" and action.get("role") in roles
@@ -360,7 +361,7 @@ _OPENS = frozenset(
 )
 
 
-def _link_says_more(link: Link, company: str = "", names=()) -> bool:
+def _link_says_more(link: Link, company: str = "", names: Sequence[str] = ()) -> bool:
     """Whether a link tells a reader more than the words it shows and its own address.
 
     Its name for a reader, its tooltip and its description stand in no label. Each may hold
@@ -647,7 +648,7 @@ _HAVING = re.compile(
 )
 
 
-def declares_notice(text: str, company: str = "", names=()) -> bool:
+def declares_notice(text: str, company: str = "", names: Sequence[str] = ()) -> bool:
     """Whether a text does nothing but declare, in the owner's name, having accepted a notice."""
     stripped = _normal(text)
     if not _DECLARE.search(stripped):
@@ -890,14 +891,14 @@ _I_DECLARE = re.compile(
 
 def same_value(value: str, shown: str) -> bool:
     """Whether a field shows exactly what was typed. Only spaces and phone separators may differ."""
-    from .agent import _same_phone
+    from .controls import same_phone
 
     value, shown = " ".join(value.split()), " ".join(shown.split())
     number = r"\+?[\d\s()./-]+"
     return value == shown or bool(
         re.fullmatch(number, value) and re.fullmatch(number, shown)
         and (value.startswith(("+", "00")) or len(re.sub(r"\D", "", value)) >= 9)
-        and _same_phone(value, shown)
+        and same_phone(value, shown)
     )
 
 
@@ -1221,7 +1222,7 @@ _ASKS_FOR = re.compile(
 )
 
 
-def _both(one: str, other: str) -> re.Pattern:
+def _both(one: str, other: str) -> re.Pattern[str]:
     return re.compile(rf"\b(?:{one})\b.*\b(?:{other})\b|\b(?:{other})\b.*\b(?:{one})\b")
 
 
@@ -1230,7 +1231,7 @@ _OLD_PAPER = _both(_PAPERS, _THE_OLD_ONE)
 _FILE_NAME = re.compile(r"[\w)\]…]\.(?:pdf|docx?|odt|rtf|pages|txt)\b", re.I)
 
 
-def _whole_name(name: str) -> re.Pattern:
+def _whole_name(name: str) -> re.Pattern[str]:
     # "cv.pdf" is not found inside "2023_cv.pdf", nor in "cv.pdf.docx".
     return re.compile(rf"(?<![\w.\-]){re.escape(name)}(?![\w\-]|\.\w)", re.I)
 
@@ -1278,7 +1279,7 @@ def _as_read(text: str) -> str:
     return "".join(ch for ch in text if unicodedata.category(ch) != "Cf").casefold()
 
 
-def _without_own(line: str, files, stored=()) -> str:
+def _without_own(line: str, files: Iterable[str], stored: Iterable[str] = ()) -> str:
     """The line without the names of JobPilot's own files, where they stand as such.
 
     *stored*: the names of the files that the site listed as stored. One that ends with the
@@ -1301,7 +1302,8 @@ def _without_own(line: str, files, stored=()) -> str:
     return line
 
 
-def _kept_there(line: str, files, profile: bool, listed=(), outside=(), stored=()) -> bool:
+def _kept_there(line: str, files: Collection[str], profile: bool, listed: Collection[str] = (),
+                outside: Collection[str] = (), stored: Collection[str] = ()) -> bool:
     """Whether a line speaks of a document or profile of the site, not of what JobPilot attached.
 
     *profile*: the owner allowed the site's profile to go with the application.
@@ -1349,7 +1351,7 @@ def _as_shown(words: str) -> str:
     return r"\s*".join(map(re.escape, re.findall(r"\w+|[^\w\s]", words)))
 
 
-def _without(lines: list[str], boxes) -> list[str]:
+def _without(lines: list[str], boxes: Iterable[str]) -> list[str]:
     """The lines without the words of the *boxes* already dealt with."""
     lines = list(lines)
     # An answer counts only right under its own question, or right after it on its line.
@@ -1375,7 +1377,7 @@ def _without(lines: list[str], boxes) -> list[str]:
 
 
 def accepted_by_sending(
-    texts: list[str], boxes: list[str] | tuple = (), *, measured: bool = False
+    texts: list[str], boxes: Sequence[str] = (), *, measured: bool = False
 ) -> list[str]:
     """The sentences of a page that may bind, cost or enrol the owner when the form is sent.
 
@@ -1526,7 +1528,7 @@ def about_applying(texts: list[str]) -> list[str]:
     return list(dict.fromkeys(kept))
 
 
-def _read_lines(texts: list[str], boxes=(), measured: bool = False) -> list[str]:
+def _read_lines(texts: list[str], boxes: Sequence[str] = (), measured: bool = False) -> list[str]:
     """The lines of a page as they are judged.
 
     Without the heading of its share buttons, and without a pay range that stands alone. A
@@ -1576,7 +1578,8 @@ def priced(texts: list[str], *, measured: bool = True) -> list[str]:
 
 
 def kept_by_the_site(
-    texts: list[str], files=(), *, profile: bool = False, listed=(), outside=(), stored=()
+    texts: list[str], files: Collection[str] = (), *, profile: bool = False,
+    listed: Collection[str] = (), outside: Collection[str] = (), stored: Collection[str] = (),
 ) -> list[str]:
     """The lines that say that a document or a profile of the site goes with the application.
 
@@ -2313,49 +2316,50 @@ _CLOSED = r"""function () {
 
 @dataclass
 class PageRead:
-    words: list[str] = field(default_factory=list)  # of every frame
-    unlisted: list[str] = field(default_factory=list)  # names of the values nobody was shown
+    words: list[str] = field(default_factory=list[str])  # of every frame
+    unlisted: list[str] = field(default_factory=list[str])  # names of the values nobody was shown
     # The country lists of phone widgets among them, each by a key of its own: its name, and
     # whether it is the country of the number that JobPilot typed beside it.
-    countries: dict[str, tuple[str, bool]] = field(default_factory=dict)
+    countries: dict[str, tuple[str, bool]] = field(default_factory=dict[str, tuple[str, bool]])
     # Pictures large enough to hold a sentence, with no words that code can read.
-    pictures: list[str] = field(default_factory=list)
+    pictures: list[str] = field(default_factory=list[str])
     # "Question" and "value" that the page shows as the two parts of one row, or as one text
     # after the other (then with a third part).
-    rows: list[tuple] = field(default_factory=list)
+    rows: list[tuple[str, ...]] = field(default_factory=list[tuple[str, ...]])
     closed: bool = False  # something visible stands where JobPilot cannot read
     # The words that stand behind a modal dialog, of the page and of the frames there.
-    behind: list[str] = field(default_factory=list)
+    behind: list[str] = field(default_factory=list[str])
     # What the lists of stored files say, and the words of the boxes that are ticked.
-    listed: list[str] = field(default_factory=list)
-    ticked: list[str] = field(default_factory=list)
+    listed: list[str] = field(default_factory=list[str])
+    ticked: list[str] = field(default_factory=list[str])
     # Behind a modal dialog: the lines that are shown there and are no name of something to
     # press, and the words of the boxes that are ticked there.
-    shown_behind: list[str] = field(default_factory=list)
+    shown_behind: list[str] = field(default_factory=list[str])
     # The same of the frames there that are of another site, and the words of the frames of
     # another site that stand before the dialog: judged as on any page, never by the rules
     # of the job site that holds them.
-    shown_foreign: list[str] = field(default_factory=list)
-    foreign: list[str] = field(default_factory=list)
+    shown_foreign: list[str] = field(default_factory=list[str])
+    foreign: list[str] = field(default_factory=list[str])
     # A frame of another site is shown on the page: the page is not of one site alone.
     mixed: bool = False
     # A modal dialog of a job site that was read live stands open: what is behind it was
     # not read whole.
     narrowed: bool = False
-    ticked_behind: list[str] = field(default_factory=list)
+    ticked_behind: list[str] = field(default_factory=list[str])
     # What is chosen there in another way (a radio button, a pressed switch, an entry of a
     # list), each under the question of its group.
-    chosen_behind: list[str] = field(default_factory=list)
+    chosen_behind: list[str] = field(default_factory=list[str])
     # What is read says in so many words, frame by frame, without the names of what can be
     # pressed or chosen.
-    said: list[str] = field(default_factory=list)
+    said: list[str] = field(default_factory=list[str])
     # What the form says beside the notice of its job site; None: the notice is not shown.
     beside_notice: list[str] | None = None
     # Every other name of the boxes that are ticked.
-    ticked_also: list[str] = field(default_factory=list)
+    ticked_also: list[str] = field(default_factory=list[str])
     # The stored files that are chosen out of sight: frame, document, number of the choice
     # as the page reader gives it, name.
-    unlisted_files: list[tuple] = field(default_factory=list)
+    unlisted_files: list[tuple[Frame, object, int, str]] = field(
+        default_factory=list[tuple[Frame, object, int, str]])
     signature: str = ""
 
     @property
@@ -2455,7 +2459,7 @@ def _hidden_choice(name: str, value: str) -> bool:
     return _says_more(_normal(re.sub(r"[\W_]+", " ", text)))
 
 
-async def read_step(page: Page, facts=()) -> PageRead:
+async def read_step(page: Page, facts: list[Fact] | tuple[()] = ()) -> PageRead:
     """The words of every frame, the names of the values nobody was shown, and the pictures."""
     return await _read(page, facts)
 
@@ -2500,7 +2504,8 @@ async def account_asks_more(page: Page) -> list[str]:
 
 
 def contradicts(
-    texts: list[str], answers: list[tuple[str, str]], facts: list[Fact], rows=(),
+    texts: list[str], answers: list[tuple[str, str]], facts: list[Fact],
+    rows: Sequence[tuple[str, ...]] = (),
 ) -> list[str]:
     """The lines "Question: value" of a summary that show another value than the owner's.
 
@@ -2589,7 +2594,7 @@ def country_of_phone(name: str, value: str, label: str, shown: str, facts: list[
     return False
 
 
-def unproven_countries(countries: dict) -> list[str]:
+def unproven_countries(countries: dict[str, tuple[str, bool]]) -> list[str]:
     """The names of the country lists that are not proven by the number beside them."""
     return list(dict.fromkeys(name for name, proven in countries.values() if not proven))
 
@@ -2691,7 +2696,7 @@ async def of_two_sites(page: Page) -> bool:
     return False
 
 
-async def _read(page: Page, facts=()) -> PageRead:
+async def _read(page: Page, facts: list[Fact] | tuple[()] = ()) -> PageRead:
     # "The dialog, and what stands behind it" only on the own form of a job site where that
     # was read live, and not on a tab where JobPilot worked outside every modal dialog.
     # Frame by frame: an employer's frame on a page of that site is read whole.
@@ -2723,7 +2728,7 @@ async def _read(page: Page, facts=()) -> PageRead:
          *(f"{name or 'a hidden field'} (hidden behind the dialog)"
            for _, _, f in read for name, value in f["hiddenBehind"]
            if _hidden_choice(name, value))],
-        {key: (name, typed and country_of_phone(name, value, label, shown, facts))
+        {key: (name, typed and country_of_phone(name, value, label, shown, list(facts)))
          for f in frames for key, name, value, label, shown, typed in f["countries"]},
         list(dict.fromkeys(name for f in frames for name in f["pictures"])),
         [tuple(row) for f in frames for row in f["rows"]],
@@ -2763,7 +2768,7 @@ async def _read(page: Page, facts=()) -> PageRead:
     )
 
 
-async def read_page(page: Page, facts=()) -> PageRead:
+async def read_page(page: Page, facts: list[Fact] | tuple[()] = ()) -> PageRead:
     """Everything the page says and holds. The last look before the click compares it all.
 
     *facts*: the stored facts. A phone number among them proves the country of its widget.
@@ -2951,7 +2956,7 @@ _NEUTRAL = frozenset(
 )
 
 
-def _without_name_card(titles: dict | None, name: str) -> dict:
+def _without_name_card(titles: Titles | None, name: str) -> Titles:
     """The texts over a field without the applicant's own card: name, headline and place.
 
     The first step of LinkedIn's form shows the card of the signed-in profile above its fields
@@ -2978,7 +2983,7 @@ _COUNTER = re.compile(
     r"(?:\s+(?:left|remaining|max|maximum|restants?|ubrig))?\.?")
 
 
-def _other_title(titles: dict | None, question: str, fact_meaning: str, own: str) -> str:
+def _other_title(titles: Titles | None, question: str, fact_meaning: str, own: str) -> str:
     """The text that says that the field is not about the applicant, or not about this.
 
     *own*: the title of the job and its company, which many pages repeat above the form.
@@ -3133,7 +3138,7 @@ def _in_two_parts(result: HarnessResult, phone: str, facts: list[Fact]) -> str |
 
 def unproven(
     result: HarnessResult, facts: list[Fact], own: str = "", *, name: str = "",
-    why: list | None = None,
+    why: list[str] | None = None,
 ) -> list[str]:
     """The questions whose answer the owner has to look at.
 
@@ -3143,7 +3148,7 @@ def unproven(
     """
     from backend.applier import persona  # it reads this module
 
-    def another_subject(titles, question: str, meaning: str, own):
+    def another_subject(titles: Titles | None, question: str, meaning: str, own: str) -> bool:
         title = _other_title(titles, question, meaning, own)
         if title and why is not None and title not in why:
             why.append(title)
@@ -3164,7 +3169,7 @@ def unproven(
             continue
         if entry.get("fact_id") is None:
             continue  # a text: that has its own permission
-        fact = by_id.get(entry["fact_id"])
+        fact = by_id.get(entry["fact_id"] or "")
         plain = fact is not None and plain_identity(_MARK.sub(" ", _normal(question)), fact)
         if entry.get("new") or plain:
             sure = fact is not None and proven(question, entry["value"], fact) and (

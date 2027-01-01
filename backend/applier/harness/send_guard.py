@@ -1,10 +1,13 @@
+# pyright: strict, reportPrivateUsage=false
 """Visible step evidence and progress during an owner's advance click."""
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
+from typing import TypedDict
 
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Frame, Page
@@ -96,7 +99,7 @@ class StepEvidence:
 _BAR_STEP = re.compile(r"(current |completed )?step (\d+) of (\d+)", re.I)
 
 
-def _numbered_bar(lines) -> tuple[int, int] | None:
+def _numbered_bar(lines: Iterable[str]) -> tuple[int, int] | None:
     """The current step and the number of steps of a bar that writes a counter on every step.
 
     Seen live 2026-12-30: "current step 1 of 6", "step 2 of 6" and so on. Read one by one these
@@ -116,13 +119,14 @@ def _numbered_bar(lines) -> tuple[int, int] | None:
     return marks.index("current") + 1, count
 
 
-def _read_numbered_bar(evidence):
+def _read_numbered_bar(evidence: StepEvidence) -> StepEvidence:
     """The evidence with such a bar read as one counter and the names of the steps after it."""
     bar = _numbered_bar(evidence.texts)
     if bar is None or evidence.later_steps or evidence.place or (
             evidence.others and _numbered_bar(evidence.others) != bar):
         return evidence
-    texts, names, step = [], [""] * bar[1], 0
+    texts: list[str] = []
+    names, step = [""] * bar[1], 0
     for line in evidence.texts:
         if STEP_PAIR.search(line):
             step += 1
@@ -135,7 +139,7 @@ def _read_numbered_bar(evidence):
                    current=names[bar[0] - 1], later_steps=tuple(names[bar[0]:]))
 
 
-def _hiring_counter(texts, pair=STEP_PAIR) -> bool:
+def _hiring_counter(texts: Sequence[str], pair: re.Pattern[str] = STEP_PAIR) -> bool:
     """Whether a counter, read with the lines after it, counts the steps of the recruitment.
 
     After the next two lines only short ones are read: a list of steps, not the text of the page.
@@ -147,7 +151,7 @@ def _hiring_counter(texts, pair=STEP_PAIR) -> bool:
     )
 
 
-def another_step_follows(evidence) -> bool:
+def another_step_follows(evidence: StepEvidence) -> bool:
     matches = [(line, match) for line in evidence.texts for match in STEP_PAIR.finditer(line)]
     if _hiring_counter(evidence.texts):
         return False
@@ -427,7 +431,7 @@ _SITE_BAR = """node => {
 }"""
 
 
-async def _site_bar(frame: Frame, node=None) -> float | None:
+async def _site_bar(frame: Frame, node: int | None = None) -> float | None:
     """How far the form of LinkedIn or Indeed is, from 0 to 1; None on any other site."""
     if site_of(frame.url) not in {"linkedin", "indeed"} or not may_automate(frame.url):
         return None
@@ -449,6 +453,21 @@ async def step_evidence(page: Page, action: Target) -> StepEvidence:
     except (IndexError, PlaywrightError):
         pass
     return StepEvidence((), ())
+
+
+class _BarData(TypedDict):
+    name: str
+    index: int
+    count: int
+    later: list[str]
+
+
+class _PlaceData(TypedDict):
+    """What the page script says of the step indicators of a frame."""
+
+    counters: list[list[str]]
+    bars: list[_BarData]
+    progress: str
 
 
 @dataclass(frozen=True)
@@ -475,7 +494,7 @@ class StepPlace:
             for step in later:
                 if not sends or not _CONFIRMATION.search(step):
                     return step
-        found = {}
+        found: dict[tuple[int, int], str] = {}
         for lines in self.counters:
             for match in _ANY_PAIR.finditer(lines[0]):
                 if match.group().lower().startswith("page"):
@@ -492,7 +511,7 @@ class StepPlace:
         return ""
 
 
-def _place(data) -> StepPlace:
+def _place(data: _PlaceData) -> StepPlace:
     counters = tuple(tuple(lines) for lines in data["counters"])
     bar = _numbered_bar([lines[0] for lines in counters])
     if bar:
@@ -525,7 +544,7 @@ def moved_on(before: StepPlace, after: StepPlace) -> bool:
     return length < 2 and old not in new and new not in old
 
 
-async def step_place(frame: Frame, node=None) -> StepPlace:
+async def step_place(frame: Frame, node: int | None = None) -> StepPlace:
     """The step indicators of a frame; ``node`` is the button they are read for."""
     try:
         place = _place(await frame.evaluate(_READ, {"mode": "place", "node": node}))
@@ -536,7 +555,7 @@ async def step_place(frame: Frame, node=None) -> StepPlace:
 
 async def field_keys(page: Page) -> set[str]:
     """The visible fields of all frames, by name; those of a search or a newsletter left out."""
-    found = set()
+    found: set[str] = set()
     for frame in page.frames:
         try:
             keys = await frame.evaluate(_READ, {"mode": "fields"})

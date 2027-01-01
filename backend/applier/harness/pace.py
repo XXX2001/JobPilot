@@ -1,3 +1,4 @@
+# pyright: strict, reportPrivateUsage=false
 """A person's pace for typing, the mouse, scrolling and reading.
 
 This is pacing and nothing else: it does not hide that the browser is automated.
@@ -29,10 +30,10 @@ class _Tab:
     def __init__(self):
         self.spent = 0.0
         self.mouse: tuple[float, float] | None = None
-        self.read = set()
+        self.read: set[str] = set()
 
 
-_tabs: WeakKeyDictionary = WeakKeyDictionary()
+_tabs: WeakKeyDictionary[Page, _Tab] = WeakKeyDictionary()
 
 
 def _tab(page: Page) -> _Tab:
@@ -49,14 +50,14 @@ def paced(page: Page) -> bool:
         _tab(page).spent < BUDGET_SHARE * settings.FORM_WORK_SECONDS)
 
 
-async def _sleep(page: Page, seconds):
+async def _sleep(page: Page, seconds: float) -> None:
     if paced(page):
         seconds *= settings.INPUT_PACE
         _tab(page).spent += seconds
         await asyncio.sleep(seconds)
 
 
-async def pause(page: Page, median):
+async def pause(page: Page, median: float) -> None:
     """A varied pause, between half and two and a half times the median."""
     varied = random.lognormvariate(0, 0.4) * median
     await _sleep(page, min(2.5 * median, max(0.5 * median, varied)))
@@ -116,10 +117,10 @@ def pieces(page: Page, text: str) -> list[str]:
     return found
 
 
-async def between_pieces(page: Page, piece):
+async def between_pieces(page: Page, piece: str) -> None:
     await pause(page, 0.07 if len(piece) == 1 else 0.2)
 
 
-def scroll_parts(page: Page, delta) -> list[float]:
+def scroll_parts(page: Page, delta: float) -> list[float]:
     parts = max(1, math.ceil(abs(delta) / SCROLL_PX)) if paced(page) else 1
     return [delta / parts] * parts

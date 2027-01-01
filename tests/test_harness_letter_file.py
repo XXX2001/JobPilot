@@ -13,7 +13,7 @@ import pytest_asyncio
 from playwright.async_api import async_playwright
 from pypdf import PdfReader
 
-from backend.applier.harness import agent, unattended
+from backend.applier.harness import agent, controls, outcome, unattended
 from backend.applier.harness.form_model import Fact, ModelChain
 from backend.applier.harness.runner import _owner_message, _summary
 from backend.applier.harness.trace import StepTrace
@@ -144,7 +144,7 @@ class Run:
         trace = StepTrace(sink, private=[fact.value for fact in FACTS])
         try:
             self.result = await agent.run_harness(page, setup(goal="Fill the application for owner review", documents=self.documents, writer=self.writer, letter_file=self.letter_file, facts=FACTS, trace=trace, chain=ModelChain([Filler()], max_calls=40), **kwargs))
-        except agent.HarnessBlocked as exc:
+        except outcome.HarnessBlocked as exc:
             self.result = exc.result
             self.error = exc
         self.files = await page.evaluate(
@@ -300,7 +300,7 @@ async def test_a_text_that_is_too_long_or_cut_off_is_not_shortened_and_not_attac
 
 async def test_an_optional_letter_file_stays_empty_like_an_optional_field(page, tmp_path):
     """No model is asked and nothing is written: the form is ready as it was before."""
-    assert agent._letter_alone({"label": "Lettre de motivation (facultatif)", "accept": ".pdf"})
+    assert controls.letter_alone({"label": "Lettre de motivation (facultatif)", "accept": ".pdf"})
     run = Run(tmp_path)
     result = await run.go(page, OPTIONAL)
     assert result.stop == "ready" and result.report.missing == [] and run.files["upload-2"] == []
@@ -457,26 +457,26 @@ async def test_which_upload_gets_a_written_letter(label):
     writes = label in LETTERS
     target = dict(label=label, name="files[1]", input_id="upload-2", accept=".pdf,.doc,.docx",
                   nearby_text="Glissez votre fichier ici", required=True)  # fmt: skip
-    assert agent._letter_alone(target) is writes
+    assert controls.letter_alone(target) is writes
     # The reader gives the label twice when the field has a longer name.
-    assert agent._letter_alone({**target, "full_label": label}) is writes
+    assert controls.letter_alone({**target, "full_label": label}) is writes
     # The words beside an input without a name of its own count as before.
     beside = dict(label="", name="", input_id="x9f6", accept="", nearby_text=label)
-    assert agent._letter_alone(beside) is writes
+    assert controls.letter_alone(beside) is writes
     # A field that takes no PDF gets none.
     for accept in (".docx,.doc", "image/*", "video/*"):
-        assert not agent._letter_alone({**target, "accept": accept})
+        assert not controls.letter_alone({**target, "accept": accept})
     for accept in ("", "application/pdf", "application/*", "*/*"):
-        assert agent._letter_alone({**target, "accept": accept}) is writes
+        assert controls.letter_alone({**target, "accept": accept}) is writes
 
 
 async def test_the_name_of_an_input_does_not_overrule_its_label():
-    assert not agent._letter_alone({"label": "Titre de séjour", "name": "lettre_motivation"})
-    assert not agent._letter_alone({"label": "Lettre de motivation", "name": "cv"})
+    assert not controls.letter_alone({"label": "Titre de séjour", "name": "lettre_motivation"})
+    assert not controls.letter_alone({"label": "Lettre de motivation", "name": "cv"})
     # Without a label, the name is all there is.
-    assert agent._letter_alone({"name": "lettre_motivation"})
-    assert agent._letter_alone({"name": "coverLetter", "input_id": "cover_letter"})
-    assert not agent._letter_alone({"name": "letter"})
+    assert controls.letter_alone({"name": "lettre_motivation"})
+    assert controls.letter_alone({"name": "coverLetter", "input_id": "cover_letter"})
+    assert not controls.letter_alone({"name": "letter"})
 
 
 async def test_a_written_letter_is_given_to_no_other_field_whatever_asks():

@@ -8,11 +8,11 @@ import logging
 import platform
 import re
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, assert_never
+from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict, assert_never
 from urllib.parse import urlsplit
 
 from playwright.async_api import BrowserContext, Frame, Page, Playwright
@@ -32,6 +32,7 @@ from backend.applier import (
     persona,
     site_policy,
 )
+from backend.applier.autopilot import Autopilot
 from backend.applier.manual_apply import (
     SENT_PERHAPS,
     ApplicationResult,
@@ -64,26 +65,20 @@ from backend.utils.time import naive_utc_now
 from . import accounts, mailbox, pace
 from .account_flow import AccountFlow, account_page, site_host
 from .agent import (
-    _CLEAR_SEND,
     _MAY_HAVE_SENT,
     MAX_IDLE_STEPS,
     NO_PROGRESS,
-    Doubt,
-    HarnessBlocked,
-    HarnessResult,
-    PostingClosed,
     Setup,
     build_goal,
-    check_this_field,
     human_pause,
-    markers,
     run_harness,
-    saved_question,
 )
+from .controls import CLEAR_SEND, check_this_field, markers, saved_question
 from .execute import act
 from .form_config import LOCAL_ONLY_HINT, FormModelConfig, load_form_config, usable_models
 from .form_model import CONCERNS, Fact, ModelChain
 from .infer import infer
+from .outcome import Doubt, HarnessBlocked, HarnessResult, PostingClosed
 from .page_types import Control, Identity, Snapshot, controls, identity_of
 from .phone import wrong_under
 from .site_entry import open_site_form, site_button
@@ -217,7 +212,7 @@ def _is_linkedin(url: str) -> bool:
     return host == "linkedin.com" or host.endswith(".linkedin.com")
 
 
-async def _follow_offsite_apply(page: Page, arrived=None) -> None:
+async def _follow_offsite_apply(page: Page, arrived: Callable[[str], None] | None = None) -> None:
     """From a job posting, open its application form before the harness starts.
 
     The harness never clicks a link that reads like "Apply", so without this it stops
@@ -345,14 +340,22 @@ async def _job_countries(db: AsyncSession, job_id: int | None) -> frozenset[str]
         select(Job.location).join(JobMatch).where(JobMatch.id == job_id)))
 
 
-async def _writing_context(job_id: int | None) -> dict:
+class _WritingContext(TypedDict):
+    voice: str | None
+    below_b2: bool
+    triage_reason: str
+    triage_missing: list[str]
+
+
+async def _writing_context(job_id: int | None) -> _WritingContext:
     """What a written text takes from the shortlist and from the owner's writing choices."""
     from sqlalchemy import select
 
     from backend.models.job import JobMatch
     from backend.models.user import UserProfile
 
-    found: dict = dict(voice=None, below_b2=False, triage_reason="", triage_missing=[])
+    found = _WritingContext(
+        voice=None, below_b2=False, triage_reason="", triage_missing=[])
     try:
         async with AsyncSessionLocal() as db:
             profile = await db.get(UserProfile, 1)
@@ -380,11 +383,13 @@ def attempt_folder(cv_pdf: Path | None) -> Path:
     return folder
 
 
-def _trace_sink(folder: Path, request_id: int | None):
+def _trace_sink(
+    folder: Path, request_id: int | None,
+) -> Callable[[dict[str, object]], Awaitable[None]]:
     """Write each step to the attempt's steps.jsonl and keep the request's count up to date."""
     path, count = folder / "steps.jsonl", [0]
 
-    async def sink(line: dict):
+    async def sink(line: dict[str, Any]) -> None:
         count[0] += 1
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps({"n": count[0], **line}, ensure_ascii=False) + "\n")
@@ -413,7 +418,7 @@ async def _note_attempt(folder: Path, request_id: int | None) -> None:
         logger.warning("Could not save the attempt of a request: %s", type(exc).__name__)
 
 
-def _plain(exc) -> str:
+def _plain(exc: BaseException) -> str:
     """The reason without the browser library's own log, which tells the owner nothing."""
     said = str(exc).split("Call log:")[0]
     return "The page did not open" if said.startswith("Page.goto:") else said
@@ -455,8 +460,8 @@ def _read_only(page: Page, frame: Frame):
     return _origin(frame.url) != _origin(page.url)
 
 
-async def _read_back(bindings: dict[str, Identity]):
-    values = {}
+async def _read_back(bindings: dict[str, Identity]) -> dict[str, str]:
+    values: dict[str, str] = {}
     for key, (frame, document, node) in bindings.items():
         try:
             value = await frame.evaluate(
@@ -475,9 +480,10 @@ async def _read_back(bindings: dict[str, Identity]):
     return values
 
 
-async def _invalid_fields(snap: Snapshot) -> tuple[bool, list]:
+async def _invalid_fields(snap: Snapshot) -> tuple[bool, list[Frame]]:
     """Whether any frame holds an invalid field, and the frames that could not be read."""
-    invalid, unreadable = False, []
+    invalid = False
+    unreadable: list[Frame] = []
     for frame in snap["_frame_refs"]:
         try:
             invalid |= await frame.evaluate(
@@ -494,8 +500,9 @@ async def _invalid_fields(snap: Snapshot) -> tuple[bool, list]:
 
 
 async def _still_unsent(
-    page: Page, snap: Snapshot, action: Control, bindings: dict[str, Identity], reviewed,
-):
+    page: Page, snap: Snapshot, action: Control, bindings: dict[str, Identity],
+    reviewed: dict[str, str],
+) -> bool:
     """Whether the approved form is still there, unchanged, with its submit button ready.
 
     A blocked click only proves that JobPilot did not send the form. The owner or a page
@@ -531,8 +538,8 @@ class _LookAgain(NamedTuple):
 
 
 async def _submit(
-    page: Page, snap: Snapshot, action: Control, *, bindings: dict[str, Identity], reviewed,
-    pressed=None,
+    page: Page, snap: Snapshot, action: Control, *, bindings: dict[str, Identity],
+    reviewed: dict[str, str], pressed: Callable[[], Awaitable[None]] | None = None,
 ) -> _Ended | _LookAgain:
     """Every outcome after dispatch is final, including a click that raises."""
     from playwright.async_api import TimeoutError as PlaywrightTimeoutError
@@ -576,7 +583,7 @@ async def _submit(
         return _Ended(RESULT_NEEDS_VERIFICATION, f"Submission interrupted: {exc}"[:300])
 
 
-def _doubts(result: HarnessResult, state) -> list[str]:
+def _doubts(result: HarnessResult, state: Autopilot) -> list[str]:
     """The form model's judgement as a reason to hold, beside every check of the code.
 
     It is that of the whole form: the worst of its steps. Only "none" passes, and a form that
@@ -609,11 +616,11 @@ def _warning(result: HarnessResult | None) -> str:
 class SendCheck:
     """What stands against a send without the owner, and what such a send accepts for him."""
 
-    reasons: list[str] = field(default_factory=list)
+    reasons: list[str] = field(default_factory=list[str])
     signature: str = ""  # the page that was judged
-    accepted: list[str] = field(default_factory=list)  # sentences that the send itself accepts
-    notices: list[str] = field(default_factory=list)  # of the job site, on what it keeps
-    ticked_again: list[str] = field(default_factory=list)
+    accepted: list[str] = field(default_factory=list[str])  # sentences that the send itself accepts
+    notices: list[str] = field(default_factory=list[str])  # of the job site, on what it keeps
+    ticked_again: list[str] = field(default_factory=list[str])
 
     def note(self, result: HarnessResult) -> None:
         result.page_signature = self.signature
@@ -623,14 +630,15 @@ class SendCheck:
 
 
 async def check_send(
-    page: Page, result: HarnessResult, facts: list[Fact], state, company: str, title: str = "", site: str = "", files=(),
+    page: Page, result: HarnessResult, facts: list[Fact], state: Autopilot,
+    company: str, title: str = "", site: str = "", files: Sequence[str] = (),
 ) -> SendCheck:
     """Why autopilot may not send a form that is ready, and what sending it accepts.
 
     *site*: the job site whose stored profile goes with the application, if it is one.
     *files*: the names of the documents JobPilot attached.
     """
-    reasons = []
+    reasons: list[str] = []
     if result.owner_used:
         reasons.append("you used this form while JobPilot filled it: look whether it was sent")
     reasons.extend(_doubts(result, state))
@@ -656,7 +664,7 @@ async def check_send(
     submit = result.submit_action
     assert submit is not None
     label = f"{submit.get('full_label', '')} {submit.get('full_text', '')}"
-    if not _CLEAR_SEND.search(label) or not only_sends(label):
+    if not CLEAR_SEND.search(label) or not only_sends(label):
         reasons.append(f'look at the button "{submit["label"]}"')
     try:
         read = await read_page(page, facts)
@@ -688,7 +696,7 @@ async def check_send(
             "a part of this form stands on a job site and a part elsewhere: JobPilot reads "
             "such a form in full only where the whole form is of one site")
     settled = result.stored_files if measured else []
-    mine = set(files) if settled else set()
+    mine: set[str] = set(files) if settled else set()
     at_end: dict[str, set[Identity]] = {}
     for frame, document, node, name in read.unlisted_files:
         at_end.setdefault(name, set()).add((frame, document, node))
@@ -767,9 +775,14 @@ async def _sent_meanwhile(result: HarnessResult) -> bool:
     return result.send_watch is not None and await result.send_watch.sent()
 
 
+#: Takes the secrets of an account out of a text, or out of each text of a mapping.
+type Clean = Callable[[Any], Any]
+
+
 async def _review(
-    page: Page, result: HarnessResult, *, attempt: Attempt, documents, clean=lambda value: value, gate=None,
-    pressed=None,
+    page: Page, result: HarnessResult, *, attempt: Attempt, documents: Collection[Path],
+    clean: Clean = lambda value: value, gate: Callable[[], Awaitable[str]] | None = None,
+    pressed: Callable[[], Awaitable[None]] | None = None,
 ) -> _Ended:
     """Check the filled form again and press the button that sends it, once.
 
@@ -791,15 +804,15 @@ class _Review:
     page: Page
     result: HarnessResult
     attempt: Attempt
-    clean: Callable
+    clean: Clean
     gate: Callable[[], Awaitable[str]] | None
     pressed: Callable[[], Awaitable[None]] | None
     hashes: dict[Path, str]
-    submit: tuple = ()  # the exact control, not an index that navigation can reuse
-    bindings: dict[str, tuple] = field(default_factory=dict)
-    labels: dict[str, str] = field(default_factory=dict)
-    fields: dict[str, str] = field(default_factory=dict)
-    read_only: set[str] = field(default_factory=set)
+    submit: Identity | None = None  # the exact control, not an index that navigation can reuse
+    bindings: dict[str, Identity] = field(default_factory=dict[str, Identity])
+    labels: dict[str, str] = field(default_factory=dict[str, str])
+    fields: dict[str, str] = field(default_factory=dict[str, str])
+    read_only: set[str] = field(default_factory=set[str])
 
     async def start(self) -> _Ended | None:
         """Bind every field that was filled, and the empty ones: the owner may fill them."""
@@ -808,7 +821,7 @@ class _Review:
             return _Ended(RESULT_AWAITING_USER,
                           "The submit control changed; review and submit in the open tab.")
         self.submit = identity_of(snap, result.submit_action)
-        typed = {}
+        typed: dict[str, str] = {}
         for key, item in result.typed.items():
             index, node = map(int, key.split(":"))
             state = snap["frames"][index] if index < len(snap["frames"]) else None
@@ -834,7 +847,7 @@ class _Review:
             key for key, (frame, _, _) in self.bindings.items() if _read_only(self.page, frame)}
         return None
 
-    async def wrong_number(self, values) -> _Ended | None:
+    async def wrong_number(self, values: Mapping[str, str]) -> _Ended | None:
         """A phone number beside another country's code would be sent as another number."""
         for key, value in values.items():
             if key in self.fields and key in self.bindings:
@@ -844,7 +857,7 @@ class _Review:
                         RESULT_AWAITING_USER, f'Check the field "{self.labels[key]}": {wrong}.')
         return None
 
-    async def show(self, fields, note: str = "") -> None:
+    async def show(self, fields: Mapping[str, str], note: str = "") -> None:
         inventory = "; ".join(
             f"{key}: {label}{' (read-only)' if key in self.read_only else ''}"
             for key, label in self.labels.items())
@@ -881,9 +894,9 @@ class _Review:
             self.fields = await _read_back(self.bindings)
         return _Ended(RESULT_AWAITING_USER, f"{note} Review and submit in the open tab.")
 
-    async def correct(self, patches) -> _Ended | _LookAgain:
+    async def correct(self, patches: Mapping[str, str]) -> _Ended | _LookAgain:
         """Type the owner's corrections; he approves the form with them once more."""
-        failed = []
+        failed: list[str] = []
         for key, value in patches.items():
             current = await observe(self.page)
             action = next((a for a in controls(current)
@@ -903,13 +916,13 @@ class _Review:
         return _LookAgain(f"Corrections could not be applied: {', '.join(failed)}." if failed
                           else "Corrections applied — review the result.")
 
-    async def unreadable(self, fields) -> _Ended:
+    async def unreadable(self, fields: Mapping[str, str]) -> _Ended:
         note = "Some reviewed fields are no longer readable; check the open tab."
         if self.gate is None:
             await self.show(fields, note)
         return _Ended(RESULT_AWAITING_USER, note)
 
-    async def press(self, reviewed) -> _Ended | _LookAgain:
+    async def press(self, reviewed: Snapshot) -> _Ended | _LookAgain:
         """Send the form when it is, to the last field, the one that was approved."""
         page = self.page
         current = await _read_back(self.bindings)
@@ -948,7 +961,8 @@ class _Review:
         return await _submit(page, snap, action, bindings=self.bindings, reviewed=current,
                              pressed=self.pressed)
 
-    async def last_look(self, snap: Snapshot, action: Control, current) -> _Ended | None:
+    async def last_look(self, snap: Snapshot, action: Control,
+                        current: dict[str, str]) -> _Ended | None:
         """Without the owner: a person's pace, his permission, and the page once more."""
         # Whatever takes time comes first, so that the click follows the last look at once.
         await pace.read(self.page, snap.get("text", ""))
@@ -986,7 +1000,7 @@ def _owner_message(result: HarnessResult) -> str:
              if report is not None and report.left_empty else '')
     if report is not None and report.ready:
         return 'Review the open tab and submit manually when ready. ' + empty + _summary(result)
-    reasons = []
+    reasons: list[str] = []
     if report is not None and result.maybe_sent:
         reasons.append(('a button pressed earlier' if result.doubt.by == 'press' else 'the page')
                        + f' {SENT_PERHAPS}: look for a confirmation or an e-mail before you send it')
@@ -1074,7 +1088,7 @@ class RequestState:
     """What the saved request learns of its form, also when the run is cut short."""
 
     wanted: int | None = None
-    reached: set[str] = field(default_factory=set)  # the hosts: mail of these is its mail
+    reached: set[str] = field(default_factory=set[str])  # the hosts: mail of these is its mail
     target_id: str | None = None
     closed: bool = False  # JobPilot closed the tab itself
     result: HarnessResult | None = None
@@ -1179,7 +1193,7 @@ async def _ready_models(config: FormModelConfig) -> tuple[list[object], str]:
     return models, f'The local model was not used: {refused}. ' if refused else ''
 
 
-async def _close_model(model) -> None:
+async def _close_model(model: object) -> None:
     if (client := getattr(model, '_client', None)) is not None:  # Claude has none.
         try:
             await client.close()
@@ -1236,7 +1250,7 @@ class Filling:
     cv_pdf: Path | None
     letter_pdf: Path | None
     attempt: Attempt
-    models: list
+    models: list[Any]
     state: RequestState
     unattended: bool = False
 

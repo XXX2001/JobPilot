@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 from playwright.async_api import Error as PlaywrightError
 
-from backend.applier.harness import agent, send_guard
+from backend.applier.harness import agent, outcome, send_guard
 from backend.applier.harness.form_model import Fact
 from backend.applier.harness.snapshot import observe
 from tests import test_harness_agent
@@ -181,7 +181,7 @@ async def test_page_error_after_owner_press_preserves_submission_evidence(page):
         await page.locator('button').click()
         await page.close()
 
-    with pytest.raises(agent.HarnessBlocked) as exc:
+    with pytest.raises(outcome.HarnessBlocked) as exc:
         await run(page, ScriptedClient([step("CLICK", "Next")]), notify=owner)
     assert exc.value.result.doubt.by == "press"
     assert exc.value.result.clicked == 0
@@ -203,7 +203,7 @@ async def test_cancel_during_owner_wait_preserves_submission_evidence(page, even
         cancel.set()
     else:
         task.cancel()
-    with pytest.raises(agent.HarnessBlocked if event_cancel else asyncio.CancelledError) as exc:
+    with pytest.raises(outcome.HarnessBlocked if event_cancel else asyncio.CancelledError) as exc:
         await task
     assert exc.value.result.doubt.by == "press"
 
@@ -494,11 +494,11 @@ async def test_owner_wait_checks_action_limit_on_every_poll(page, monkeypatch):
         if self.result.doubt.by == "press":
             checks += 1
             if checks == 2:
-                raise agent.HarnessStuck('Reached the action limit')
+                raise outcome.HarnessStuck('Reached the action limit')
         real_check(self)
 
     monkeypatch.setattr(agent._Run, 'check_limits', check)
-    with pytest.raises(agent.HarnessStuck) as exc:
+    with pytest.raises(outcome.HarnessStuck) as exc:
         await run(page, ScriptedClient([step('CLICK', 'Next')]))
     assert checks == 2 and exc.value.result.doubt.by == "press"
 
@@ -523,7 +523,7 @@ async def test_owner_callback_timeout_is_not_an_unchanged_wait(page):
     async def owner(kind, message):
         raise TimeoutError('Owner connection failed')
 
-    with pytest.raises(agent.HarnessBlocked) as exc:
+    with pytest.raises(outcome.HarnessBlocked) as exc:
         await run(page, ScriptedClient([step('CLICK', 'Next')]), notify=owner)
     assert exc.value.result.doubt.by == "press"
 

@@ -2,7 +2,7 @@
 model {
   extend jobpilot.backend.harness {
     runner = component "Runner" {
-      description "Opens the tab, loads the facts, runs the loop, then decides between send and leaving the tab to the owner."
+      description "Class Filling: opens the tab, loads the facts, runs the loop, then decides between send and leaving the tab to the owner."
       technology "harness/runner.py"
       link ../../../backend/applier/harness/runner.py
     }
@@ -22,12 +22,6 @@ model {
       description "Shows the model the controls that code offers and gets back: page kind, operation, target, value source, concern. A missing concern is read as unsure. The model names a fact; it never supplies a stored value and never sends."
       technology "harness/form_model.py"
       link ../../../backend/applier/harness/form_model.py
-    }
-    decide = component "Older decision client" {
-      #legacy #model
-      description "The decision-endpoint path. Used only when there is no form model."
-      technology "harness/decide.py, questions.py"
-      link ../../../backend/applier/harness/decide.py
     }
     clickPolicy = component "Click policy" {
       #gate
@@ -66,21 +60,27 @@ model {
     }
     sendGate = component "Send gate" {
       #gate
-      description "Reasons to hold a finished form (_left_to_owner: 18 kinds, one from the model, the rest code), then checks again (_review) and makes the only click that sends a filled form."
+      description "Reasons to hold a finished form (check_send: 18 kinds, one from the model, the rest code), then checks again (_review) and makes the only click that sends a filled form."
       technology "harness/runner.py"
       link ../../../backend/applier/harness/runner.py
     }
     sendWatch = component "Send watch" {
       #gate
       description "From an automated CAPTCHA try until the click: a press, a submit or a request that carries the CAPTCHA answer counts as a send, and the form is not sent a second time. While the owner solves one, it only marks that the owner may have used the form."
-      technology "harness/agent.py"
-      link ../../../backend/applier/harness/agent.py
+      technology "harness/outcome.py"
+      link ../../../backend/applier/harness/outcome.py
     }
     handoff = component "Owner hand-off" {
       #gate
       description "Waits for the owner: sign-in, captcha, or a button the code will not press."
       technology "harness/agent.py"
       link ../../../backend/applier/harness/agent.py
+    }
+    entryGuard = component "Entry guard" {
+      #gate
+      description "Around a press of Apply on a page without a form: refuses every request that is not a plain read until the first value is entered. A beacon that gets past it counts as a possible send."
+      technology "harness/entry_guard.py"
+      link ../../../backend/applier/harness/entry_guard.py
     }
     account = component "Accounts and codes" {
       description "Signs in or signs up on an employer site and reads the emailed code in the Gmail tab. For a job that JobPilot picked, it opens a new account only with autopilot on and the permission to accept terms."

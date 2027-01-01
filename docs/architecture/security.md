@@ -13,7 +13,7 @@ JobPilot is a local app for one person. It has no user accounts and no remote ac
 | File | What it holds | The rule it must keep |
 |---|---|---|
 | `backend/api/access.py` | Host, origin and session checks | Guards every HTTP request and WebSocket |
-| `backend/security/sanitizer.py` | Cleaning of untrusted text and links | Job text from the source adapters passes through it, and so does text in the prompts of the writing model, the older fillers and the shortlist. The form driver does not use it |
+| `backend/security/sanitizer.py` | Cleaning of untrusted text and links | Job text from the source adapters passes through it, and so does text in the prompts of the writing model and the shortlist. The form driver does not use it |
 | `backend/gmail/credentials.py` | Encryption of the Gmail refresh token | No encryption without a key |
 | `backend/applier/harness/accounts.py` | Job-site password and account records | A damaged password is an error, not a fallback |
 | `backend/applier/harness/account_flow.py` | Password entry and redaction | The password reaches only password inputs |
@@ -76,10 +76,9 @@ Job pages and mail are data written by strangers. `backend/security/sanitizer.py
 | LinkedIn pages in your session | Board search: the sign-in switch on; results pages also need `CHROME_SEARCH_SITES` ([job discovery](job-discovery.md#reading-postings-in-the-signed-in-chrome)) | Page views from your account, and for a search the search words and place (`backend/scraping/chrome_reader.py#ChromePostings`) |
 | Employer and job sites | Filling or sending a form | The values and documents typed or uploaded into that form |
 | Form model: your server, or Claude through the Claude program | Confirmed mode in Settings | Form text and questions, screenshots with password and code fields blacked out, stored answers and profile facts; for free text also your CV source as stored; for the shortlist postings, criteria and CV text with contact details removed where recognised (`backend/monitor/shortlist.py#_models`, `backend/api/form_model.py#WHAT_IS_SENT`) |
-| Decision model (`DECISION_MODEL_URL`) | Form driver without a form model | Profile values, job details, page text and recent actions |
 | Yes/no model (`captcha_model_url`) | When set: one reCAPTCHA attempt ([captcha](captcha.md)) and the [title gate](matching-and-shortlist.md#the-title-gate) | Pictures of the CAPTCHA tiles; for the gate, job titles with a short brief of your search, written without names or contact details (`backend/monitor/title_gate.py#_brief`) |
-| Writing model (Claude or Codex program, OpenAI-compatible or Anthropic API) | CV and letter generation, CV import, description enrichment, web page extraction, older fillers, free-text answers without a form model, shortlist when the form model is off | Job text and your CV or CV body; the import sends the text of your PDF; page extraction sends page content; fillers send form content and your details |
-| Browser-agent model (`BROWSER_LLM_*`) | Older browser-agent filler | Page content and your details |
+| Writing model (Claude or Codex program, OpenAI-compatible or Anthropic API) | CV and letter generation, CV import, description enrichment, web page extraction, shortlist when the form model is off | Job text and your CV or CV body; the import sends the text of your PDF; page extraction sends page content |
+| Browser-agent model (`BROWSER_LLM_*`) | Browser-agent search of custom and `browser` sources | Page content |
 | ntfy (`NTFY_URL`) | Alerts | With the [phone page](phone-handover.md) on: the link of a waiting tab. Short texts: new match, sign-in needed, CAPTCHA, your click needed, employer answered, waiting form counts, model outage, watchdog state, and "Source disabled" without the source name or the error |
 | Gmail API | Mailbox connected | Read-only access; JobPilot asks for headers and the snippet and classifies them locally (`backend/gmail/sync.py#GmailSyncWorker`) |
 | Gmail in the JobPilot Chrome | Account sign-up needs a code or link | JobPilot reads unread mail in your signed-in mailbox; a mail that it opens becomes read (`backend/applier/harness/mailbox.py#wait_for_verification`) |
@@ -121,7 +120,7 @@ Values: [config-vars.md](../reference/generated/config-vars.md).
 | `JOBPILOT_ALLOWED_HOSTS` | Extra host names, for a local reverse proxy |
 | `CREDENTIAL_KEY` | Encryption key |
 | `NTFY_URL` | Turns phone alerts on |
-| `DECISION_MODEL_URL`, `LLM_PROVIDER`, `BROWSER_LLM_PROVIDER` | Choose who receives data |
+| `captcha_model_url`, `LLM_PROVIDER`, `BROWSER_LLM_PROVIDER` | Choose who receives data |
 | `JOBPILOT_AUTO_SUBMIT_ENABLED`, `JOBPILOT_AUTOPILOT` | Permit sending; see [applying.md](../applying.md) |
 
 ## Tests

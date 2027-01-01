@@ -1,6 +1,6 @@
 # Auto / assisted / manual apply
 
-How JobPilot fills job applications. You send them yourself, unless you switch on [autopilot](#autopilot). `ApplicationEngine` routes each request to one of three strategies, keeps one form at a time, and enforces a pace and a daily limit.
+How JobPilot fills job applications. You send them yourself, unless you switch on [autopilot](#autopilot). `ApplicationEngine` takes each request in one of three modes, keeps one form at a time, and enforces a pace and a daily limit.
 
 The code is in `backend/applier/`. The reasons for the design are in [the 2026-12-27 decisions](decisions-2026-12-27.md) and [those of 2026-12-28](decisions-2026-12-28.md).
 
@@ -8,154 +8,64 @@ The code is in `backend/applier/`. The reasons for the design are in [the 2026-1
 
 `ApplyMode` (`backend/applier/engine.py`) has three values, surfaced to the API as the `method` of an application:
 
-| Mode | Strategy | Browser | Submits? | Counts against daily limit |
-|------|----------|---------|----------|----------------------------|
-| `auto` | `AutoApplyStrategy` (`auto_apply.py`) | Visible Chrome | With `JOBPILOT_AUTO_SUBMIT_ENABLED=true`, after your approval; from the queue without it, with [autopilot](#autopilot). Both off by default | Yes |
-| `assisted` | `AssistedApplyStrategy` (`assisted_apply.py`) | Visible Chrome, tab left open | No. You send it | No. It counts once it is sent ([prepare queue](#prepare-queue)) |
-| `manual` | `ManualApplyStrategy` (`manual_apply.py`) | None | No | No |
+| Mode | What JobPilot does | Submits? | Counts against daily limit |
+|------|--------------------|----------|----------------------------|
+| `auto` | Fills the form in the JobPilot Chrome | With `JOBPILOT_AUTO_SUBMIT_ENABLED=true`, after your approval; from the queue without it, with [autopilot](#autopilot). Both off by default | Yes |
+| `assisted` | Fills the form and leaves the tab open | No. You send it | No. It counts once it is sent ([prepare queue](#prepare-queue)) |
+| `manual` | Opens the link, no automation | No | No |
 
 `manual` is the fallback: it copies the CV/cover-letter PDFs into `~/Downloads` and opens the apply URL with `webbrowser.open` — no automation, no daily-limit reservation.
 
-## Which driver fills the form
+## What fills the form
 
-`auto` and `assisted` first refuse a [blocked site](#sites-and-accounts). Then:
-
-| Setup | What fills the form |
-| --- | --- |
-| A form model is confirmed in Settings | The [form driver](#form-driver), with the form model |
-| Form model off, `DECISION_MODEL_URL` set | The form driver, with that decision model |
-| Both off | The older [Tier 1 and Tier 2](#older-tiers) fillers |
-
-When the form driver is in use and stops, you get the reason. The older fillers are not tried on the same page, because they do not have the same guards.
+`auto` and `assisted` first refuse a [blocked site](#sites-and-accounts). Then the [form driver](#form-driver) fills the form with the form model that you confirmed in Settings. It is the only way JobPilot fills a form. Without a form model, JobPilot fills nothing: the result says to choose one and gives you the link. When the driver stops, you get the reason.
 
 ## Entry point: `ApplicationEngine.apply`
 
-`apply()` in `engine.py` is the single public entry. It is called by `POST /api/applications/{match_id}/apply` and by the prepare queue.
+`apply()` in `backend/applier/engine.py` is the single public entry. It is called by `POST /api/applications/{match_id}/apply` and by the prepare queue.
 
 1. It refuses a second attempt on a job that already runs, also through a second match of the same job.
 2. For `auto` and `assisted`, it takes the single form lock. If another form is being filled, it says so and you can use **Prepare**.
-3. It refuses a job that has an unresolved or possibly sent application, or whose link leads to the same posting as one (`prepare.check_start`). For `auto` and `assisted` it also refuses a blocked site, and a new form while `WAITING_TABS_MAX` filled tabs already wait. This applies to **Apply** as well as **Prepare**.
+3. It refuses a job that has an unresolved or possibly sent application, or whose link leads to the same posting as one (`backend/applier/prepare.py#check_start`). For `auto` and `assisted` it also refuses a blocked site, and a new form while `WAITING_TABS_MAX` filled tabs already wait. This applies to **Apply** as well as **Prepare**.
 4. It waits for the [pace](#pace). A wait longer than 1.5 times `OTHER_HOST_GAP_SECONDS` is refused with the time at which it works.
 5. It reserves a daily-limit slot and creates or claims the job's row in the prepare queue.
-6. It runs the state machine below, then records the result.
+6. It runs the form driver, then records the result.
 
 `manual` only opens the link: no lock, no pace, no reservation.
 
-## The lifecycle FSM (`state.py`)
+## Outcomes and evidence
 
-The apply lifecycle is a hand-rolled finite-state machine — no third-party FSM library, just dataclasses and a driver (`state.py`). States (`state.py`):
+Opening a link, pre-filling a form and clicking submit are not proof that an employer received an application.
 
-```
-Reserved → CaptchaCheck → Filling → AwaitingConfirm → Submitting → Recording → Applied
-                                                                              ↘ Cancelled
-                                                                              ↘ Failed
-                                                                              ↘ RemoteSubmittedLocalFailed
-```
-
-- `ApplyContext` (`state.py`) threads inputs, the `strategy_result`, the resolved outcome `(status, method, message)`, and an optional live `browser` handle through every transition.
-- `Transition` (`state.py`) holds three optional async hooks: `on_enter`, `next` (returns the next `State`), and `on_exit`.
-- `Statechart.run` (`state.py`) walks forward until it hits a terminal in `TERMINALS` (`state.py`), then runs the terminal state's `on_enter` as the compensation/cleanup step. If any non-terminal `on_enter` or `next` raises, the driver jumps straight to `State.FAILED` (`state.py`, `state.py`).
-
-### What each state actually does
-
-Most middle states (`CaptchaCheck`, `Filling`, `AwaitingConfirm`, `Submitting`) are **pass-through observability hooks** — they only log and advance. The real work happens in `RECORDING.on_enter` (`recording_on_enter`, `engine.py`), which calls `self._dispatch(ctx)` to run the chosen strategy. The middle states exist so the lifecycle is visible to tests and logs.
-
-`recording_next` (`engine.py`) maps the strategy result to a terminal:
-
-- `RESULT_CANCELLED` → `CANCELLED`
-- `RESULT_FAILED` → `FAILED`
-- success → call `ApplicationRecorder.record`; on success → `APPLIED`, on any record exception → `REMOTE_SUBMITTED_LOCAL_FAILED` (the remote submit may have succeeded while the local DB write failed).
-
-### Submission outcomes and evidence (W06)
-
-Opening a link, pre-filling a form, clicking submit and an agent saying "done" are not proof that an employer received an application. Strategies return one of:
-
-| Outcome | Persisted `Application.status` | Meaning |
+| Outcome | Stored `Application.status` | Meaning |
 | --- | --- | --- |
-| `confirmed` | `applied`, `confirmation_source=destination` | The destination page showed a confirmation (`backend/applier/verification.py`); the matched text and URL are stored in `confirmation_evidence`. A phrase with a failure word near it ("not successfully submitted", "an error occurred") or one already on the page before the click is `needs_verification` instead. |
-| `awaiting_user_submission` | `awaiting_submission` | Manual opened the link / assisted pre-filled the form; the user submits. `next_action_url` carries the link (also when no browser could be opened). |
-| `needs_verification` | `needs_verification` | Submit was clicked (or the submit agent was interrupted) but no confirmation was seen. The form driver reads the page again every half second for up to 20 s after its click (`backend/applier/harness/runner.py#_submit`), because a form that sends in the background confirms a moment later. Never retried automatically; counts against the daily cap. |
-| `failed` | `cancelled` (the quota slot is released; the reason is kept in the notes and in an `attempt_failed` event) | Only when nothing can have been submitted — e.g. the page did not navigate and still shows invalid fields after the click. Validation-looking text alone, or invalid fields after navigating, is `needs_verification`. |
-| `cancelled` | `cancelled` | Cancelled before submission. |
+| `confirmed` | `applied`, `confirmation_source=destination` | The destination page showed a confirmation (`backend/applier/verification.py#classify_page`); the matched text and address are stored in `confirmation_evidence`. A phrase with a failure word near it, or one already on the page before the click, is `needs_verification` instead |
+| `awaiting_user_submission` | `awaiting_submission` | Manual opened the link, or the form waits in its tab. You send it. `next_action_url` carries the link |
+| `needs_verification` | `needs_verification` | Submit was clicked, or a send cannot be excluded, and no confirmation was seen. The driver reads the page again every half second for up to 20 s after its click (`backend/applier/harness/runner.py#_submit`), because a form that sends in the background confirms a moment later. Never retried automatically; counts against the daily cap |
+| `failed` | `cancelled` (the slot is released; the reason is kept in the notes and in an `attempt_failed` event) | Only when nothing can have been sent |
+| `cancelled` | `cancelled` | Cancelled before a send |
 
-After a Tier-1 submit click the outcome is final for that attempt — it never falls back to Tier 2, which could submit twice; an exception from the click itself is `needs_verification`. A preparation agent that crashes is checked for a confirmation page too. If recording a confirmed or unverified outcome fails locally, the attempt becomes `needs_verification` and keeps its quota slot. While a job has a `pending`, `awaiting_submission`, `needs_verification`, `applied` or later application, a new attempt is refused (409), and such jobs (match status `applying`) are not re-queued by later batches. You resolve a waiting row with **Sent** (`POST /api/applications/{id}/confirm-submitted`, `confirmation_source=user`) or **Not sent** (`POST /api/applications/{id}/not-sent`); marking a row applied by hand with `PATCH` is recorded the same way as **Sent**. Rows that were `applied` before this change carry `confirmation_source=legacy_unknown`.
+The click is final for the attempt. If recording a confirmed or unverified outcome fails locally, the attempt becomes `needs_verification` and keeps its slot. While a job has a `pending`, `awaiting_submission`, `needs_verification`, `applied` or later application, a new attempt is refused (409), and such jobs (match status `applying`) are not queued again by later batches. You resolve a waiting row with **Sent** (`POST /api/applications/{id}/confirm-submitted`, `confirmation_source=user`) or **Not sent** (`POST /api/applications/{id}/not-sent`); marking a row applied by hand with `PATCH` is recorded the same way as **Sent**. Rows with `confirmation_source=legacy_unknown` have no known proof.
 
-Terminal `on_enter` handlers (`engine.py`) perform compensation:
+## The review before a send
 
-- **APPLIED** — closes the browser, *except* for `assisted` (its browser is intentionally left open for the user).
-- **CANCELLED** / **FAILED** — release the reserved daily-limit slot and close the browser. The reason is saved with the application (`backend/applier/recorder.py#ApplicationRecorder.release_reserved_slot`).
-- **REMOTE_SUBMITTED_LOCAL_FAILED** — record a `db_write_failed` `ApplicationEvent` in a fresh transaction, then close the browser (mode-aware, like APPLIED).
+In `auto`, the driver shows you the filled values and a screenshot before it clicks (`backend/applier/review.py#Attempt.publish`), as the WebSocket message `apply_review` with `job_id`, `filled_fields`, `screenshot_base64`, `review_id` and `revision`. A screen that lost its connection reads the same review from `GET /api/applications/{job_id}/review-state`.
 
-## Strategy dispatch (`engine._dispatch`)
+Your decision is an acknowledged HTTP command, `POST /api/applications/{job_id}/review-decision`, handled by `backend/applier/engine.py#ApplicationEngine.decide`. It must name the current `review_id` and `revision` of a review that waits; a premature, stale, unknown or used decision gets **409** and changes nothing. An approval carries your corrections (`fields`, field key to value) in the same command. A retry with the same `idempotency_key` returns the first acknowledgment; the same key with other content is a 409. The WebSocket message `cancel_apply` stops a running fill.
 
-`_dispatch` (`engine.py`) reads `ctx.extras["mode"]` and calls the matching strategy. For `auto`/`assisted` it gives the strategy an `on_browser` callback. The strategy calls it with its live browser, which sets `ctx.browser` for this run, so the cleanup of the failed state can stop it after a crash. `manual` runs without a browser.
+Corrections may name only fields of that review, and only values that differ count. The driver then works like this:
 
-## Older tiers
+1. A correction is typed, every field is read back, and a new review shows what is on the page, with a note when a correction could not be applied. So a failed correction never reaches the send.
+2. An approval without a change is checked again just before the click: the values read back, the send button is the same, no field is invalid and the attached files are the same. Else you get a new review or the tab.
+3. Then the button is clicked once. After 5 rounds without an approved, unchanged form, the tab is left to you (`backend/applier/review.py#MAX_REVIEW_ROUNDS`). A review that nobody answers in 30 minutes ends as `cancelled`.
 
-These run only when no form model is confirmed and `DECISION_MODEL_URL` is empty.
+## Daily limit
 
-Both Tier-2 strategies are **provider-agnostic** — they get their LLM via the factory, never importing a vendor SDK directly. `make_llm_client()` (Tier-1 form filler) and `make_browser_llm()` (Tier-2 browser-use agent) in `backend/llm/factory.py` switch on [`LLM_PROVIDER` / `BROWSER_LLM_PROVIDER`](llm-providers.md), so the apply code works with any configured provider.
+`backend/applier/daily_limit.py#DailyLimitGuard` guards automated sending. There is one policy: `DailyLimitGuard.from_settings` reads the daily limit of the search settings (default `DAILY_LIMIT`, 10) at reservation time, and the engine, the batch planner and `GET /api/applications/limit-status` all use it. A row counts when it holds a reservation for the current **UTC day** and its status is `pending`, `needs_verification`, `applied` or a later recruiting status. The reservation is atomic (`backend/applier/daily_limit.py#DailyLimitGuard.reserve_slot`): it inserts a `pending` row and counts again inside one write transaction, so two connections cannot both take the last slot. The recorder clears the reservation once it is known that nothing was sent. Hand-recorded tracker entries and manual or assisted preparation never use a slot. Approving a review opened before UTC midnight moves the reservation onto the new day, and the approval is refused with 409 when that day is full. The prepare queue counts differently: see [Prepare queue](#prepare-queue).
 
-### Tier 1 — `PlaywrightFormFiller` (`form_filler.py`)
+## Recording the outcome
 
-Direct Playwright DOM manipulation plus a **single** LLM call. Tried first, but **skipped for multi-step sites** like LinkedIn (`is_multi_step_site`, `_strategy_common.py`) and only when `settings.APPLY_TIER1_ENABLED`. Pipeline in `fill_and_submit` (`form_filler.py`):
-
-1. Launch a persistent Chromium context under `data/browser_profiles/{site_profile_key}/` (reuses saved cookies/auth), or attach to the JobPilot Chrome when it runs. Nothing hides that the browser is automated. A dialog box raised in JobPilot's tab is refused and its text reported; once you have the tab, dialogs are yours to answer.
-2. Inline CAPTCHA check via `check_and_handle_captcha` (passing the `cancel_event` so the user can bail out of a captcha wait).
-3. `_clean_form_html` (`form_filler.py`) strips the page to a ~15 KB form skeleton.
-4. `_build_fill_prompt` (`form_filler.py`) → one `llm.generate_text` call → `_parse_llm_response` (`form_filler.py`) returns `{fields, file_inputs, submit_selector}`.
-5. `page.fill` each field; `page.set_input_files` for CV/cover-letter uploads.
-6. Screenshot, broadcast `apply_review` over WS, cache the snapshot via `on_review`.
-7. Wait on confirm/cancel (30-min timeout).
-8. On confirm, apply the owner's field edits (`on_get_patches`, then a read-back and a new review), then `page.click(submit_selector)`.
-
-`fill_only` (`form_filler.py`) is the assisted variant — same fill pipeline but it deliberately leaves the context open (`context = None` so the `finally` won't close it) and returns `status="assisted"` for the user to submit manually.
-
-Any unrecoverable error raises so the caller falls back to Tier 2.
-
-### Tier 2 — browser-use agent
-
-When Tier 1 is skipped or raises, `auto_apply._browser_use_apply` (`auto_apply.py`) / the assisted Tier-2 block (`assisted_apply.py`) drive a `browser_use` `Agent`:
-
-- Build a headed `Browser` of its own via `build_browser` (`_strategy_common.py`), loading the saved `state.json` storage state for the site. browser-use never attaches to the JobPilot Chrome, so in Docker, which has no other browser, this tier reports that it cannot run.
-- Build a detailed task prompt (`_build_fill_task`) with explicit "STOP before clicking Submit" instructions, applicant details, the `PHONE_NUMBER_NOTE` (`_strategy_common.py`), and uploadable file paths.
-- Run the agent to fill the form, extract a `filled_fields` JSON blob from its output, capture a screenshot.
-- **Auto**: broadcast `apply_review`, wait for confirm/cancel, then run a *second* agent with a submit-only task. **Assisted**: stop after fill and leave the browser open (returns `RESULT_AWAITING_USER`; a crash before fill completes returns `RESULT_FAILED`, not a fake success — `assisted_apply.py`).
-- If `browser_use` is not installed, both fall back to `webbrowser.open`.
-
-## The `apply_review` confirm/cancel flow
-
-Both tiers pause before submitting. The strategy calls the engine's `record_pending_review`, which assigns the snapshot a fresh `review_id` and the next `revision`, caches it for `GET .../review-state`, and the strategy then broadcasts an `ApplyReview` WS message carrying `job_id`, `filled_fields`, `screenshot_base64`, `review_id` and `revision`.
-
-The user's decision is an acknowledged HTTP command, `POST /api/applications/{job_id}/review-decision` (W07), handled by `ApplicationEngine.decide`. It must name the current `review_id`/`revision` of a review that is actually waiting; premature, stale, unknown or already-consumed decisions get **409** and change nothing. An approval carries the user's field corrections (`fields`, selector → value) in the same command, so corrections and approval cannot arrive out of order. A retry with the same `idempotency_key` returns the original acknowledgment (one effect); reusing a key with different content is a 409. The queue modal stays open until the acknowledgment arrives and retries network failures with the same key. Only `cancel_apply` remains a WebSocket message (used to abort a running fill).
-
-**Submission boundary (W08).** Corrections may only name fields of the server's own snapshot (unknown selectors → 409), and only values that differ from the snapshot count. Each review round then works like this, in both tiers:
-
-1. Any correction is applied (Tier 1: `page.fill`, then every field is read back; Tier 2: a no-submit browser agent) and a **new snapshot** with the values actually on the page is sent for review, with a `note` such as "2 correction(s) could not be applied". A failed correction therefore never reaches submit.
-2. An approval that changes nothing is re-checked immediately before the click: field values must still read back, the page must be on the same host, no field may be `:invalid`/`aria-invalid`, and the attached PDFs must hash to what they were when the attempt started. A mismatch opens another round (or, for a changed document, fails without submitting).
-3. Only then is submit clicked, once, followed by destination verification. After 5 rounds without a stable approved state the attempt fails without submitting.
-
-Browser agents get restricted tools (`restricted_tools` in `_strategy_common.py`): no `search`, `evaluate`, tab switching or file writes, and `navigate` only within the apply site's domain (`allowed_domains`); downloads are disabled so a site-delivered file can never become an upload; uploads only from `available_file_paths`, and the submit agent cannot upload at all. Because `click` cannot be narrowed to "not the submit button", the page is checked after every preparation/correction run, and a confirmation found there is recorded as `needs_verification` (submitted before approval) instead of continuing. Patches are purged on cancel and in `apply()`'s `finally`.
-
-**Reconnect recovery.** Each broadcast also calls `on_review` → `record_pending_review` (`engine.py`), caching the snapshot in `_pending_reviews`. A client that lost its WS connection can re-fetch it over HTTP via `GET /api/applications/{job_id}/review-state` (`backend/api/applications.py`).
-
-## Daily limit (`daily_limit.py`)
-
-`DailyLimitGuard` (`daily_limit.py`) is the **automated-submission guard** (W11). There is one policy: `DailyLimitGuard.from_settings(db)` reads `SearchSettings.daily_limit` (default `DAILY_LIMIT`, 10) at reservation time, and the engine, the batch planner and `GET /api/applications/limit-status` all use it, so changing the setting changes enforcement immediately. A row counts when it holds a reservation for the current **UTC day** (`quota_reserved_at >= quota_day_start()`, the same midnight shown as `resets_at`) and its status is `pending`, `needs_verification`, `applied` or a later recruiting status (`interview`, `offer`, `rejected`). Those same possibly-submitted statuses block a new apply for the job. `reserve_slot` inserts the reservation and recounts inside one write transaction, so two connections cannot both take the last slot. The recorder clears `quota_reserved_at` once non-submission is established (prepared for the user, cancelled, failed before submit); it keeps it for confirmed and possibly-submitted attempts, so retries cannot evade the cap. Hand-recorded tracker entries and manual/assisted preparation never consume this reservation. The prepare queue counts differently, without forms that wait and with forms you sent yourself: see [Prepare queue](#prepare-queue). Lowering the limit blocks new reservations without touching existing rows; a reservation keeps the day it was made on, except that approving a review opened before UTC midnight moves it onto the new day, and the approval is refused with 409 (the review stays open) when the new day is already full.
-
-The only safe gate is `reserve_slot` (`daily_limit.py`), which is **atomic**:
-
-1. Insert a `pending` `Application` placeholder with `quota_reserved_at = now`, then `flush()` (issuing the INSERT takes SQLite's RESERVED write lock).
-2. Re-`COUNT` the day's countable rows. If over the limit → `rollback()` and raise `DailyLimitExceeded`.
-3. Otherwise `commit()` so a concurrent reservation on another connection sees it, and return the placeholder id.
-
-This closes the TOCTOU race between a non-atomic `can_apply` check and the subsequent insert. The read-only helpers `remaining_today`, `can_apply`, `assert_can_apply` remain for informational use (e.g. the batch runner pre-computing how many CVs to generate) and must **not** be used as the submit gate.
-
-The reserved placeholder is later updated in place by the recorder, or released (status → `cancelled`, `applied_at` cleared) by `ApplicationRecorder.release_reserved_slot` on cancel/fail. With a reason, it also writes the notes and an `attempt_failed` event.
-
-## Recording the outcome (`recorder.py`)
-
-`ApplicationRecorder.record` (`recorder.py`) persists the result. If `reserved_app_id` is set (the AUTO/ASSISTED path) it **updates the placeholder in place** — never inserts a duplicate (which would double-count the limit); for MANUAL it inserts a fresh row. It also writes an `ApplicationEvent` lifecycle row, and flips the parent `JobMatch.status` to `"applied"` only for a `confirmed` outcome (to `"applying"` for prepared or unverified ones). Strategy outcome strings are mapped to the canonical persisted status via `normalize_result_status` (`backend/applier/__init__.py`); the status vocabulary and legacy aliases (`manual`/`assisted` → `applied`) are defined in that same `__init__.py`. Any DB-write failure rolls back and raises `ApplicationRecordError`, which the FSM routes to `REMOTE_SUBMITTED_LOCAL_FAILED`.
+`backend/applier/recorder.py#ApplicationRecorder.record` writes the result. With a reservation it updates that row, never a second one; for `manual` it inserts a row. It writes an `ApplicationEvent`, and sets the job match to `applied` only for `confirmed` (to `applying` for prepared or unverified ones). The status words are in `backend/applier/__init__.py`.
 
 ## Form driver
 
@@ -167,7 +77,7 @@ Choose in **Settings, Automation, Form model**. Nothing is used until you confir
 
 | Mode | Who chooses the next step | What is sent, and where |
 | --- | --- | --- |
-| Off (default) | No form model | Nothing to a form model. The older fillers send the form and your details to your writing model and, when the browser agent takes over, to the browser-agent model (`BROWSER_LLM_*`). With `DECISION_MODEL_URL` they go to the decision model, and open questions go to the writing model with your CV source. The shortlist uses your writing model |
+| Off (default) | No form model | Nothing: JobPilot fills no form. The shortlist uses your writing model |
 | Automatic | Your server first, Claude if it cannot go on | The form text and questions, screenshots with password and code fields blacked out, stored answers and profile details. Also, for the shortlist, new postings, your criteria and your CV text with contact details removed as far as they can be recognised |
 | Local only | Your server (OpenAI-compatible) | The same, to your server only |
 | Claude only | Claude Sonnet through your logged-in `claude` program | The same, through your Claude account |
@@ -211,7 +121,7 @@ Code decides *ready*, not the model. It scrolls through the form and needs: at l
 
 Code enforces these by reading the wording; it does not rely on the model.
 
-One exception: when JobPilot creates an employer account, it ticks the required terms and lists them for you. A second one, off by default: autopilot with "Accept required privacy notices and terms" ticks those of the application. These rules belong to the form driver with a form model. The older fillers do not enforce them.
+One exception: when JobPilot creates an employer account, it ticks the required terms and lists them for you. A second one, off by default: autopilot with "Accept required privacy notices and terms" ticks those of the application.
 
 ### Known limits
 
@@ -227,7 +137,7 @@ An answer you gave is used again only when it fits the question, or when the per
 
 ### The persona: answers to usual questions
 
-Forms word the same question in many ways. With a form model, JobPilot knows the usual wordings in English, French and German and answers them from the answers below (`backend/applier/persona.py#answer`). Without a form model this does not happen.
+Forms word the same question in many ways. JobPilot knows the usual wordings in English, French and German and answers them from the answers below (`backend/applier/persona.py#answer`).
 
 When the persona has no answer, the question is handled like any other: the form model may still fit a stored answer to it, so check it in the review. Autopilot does not send such an answer unless it is proven by its words or you approved it before.
 
@@ -308,7 +218,7 @@ The same applies when a short link or redirect leads to one of these sites. JobP
 
 ## Prepare queue
 
-Pick several jobs with **Prepare**. JobPilot fills them one at a time and leaves each tab open for you (`prepare.py`, `/api/prepare`). Every form JobPilot fills has a row in `prepare_requests`, also one started with **Apply**. A form model or `DECISION_MODEL_URL` is required.
+Pick several jobs with **Prepare**. JobPilot fills them one at a time and leaves each tab open for you (`prepare.py`, `/api/prepare`). Every form JobPilot fills has a row in `prepare_requests`, also one started with **Apply**. A form model is required.
 
 ### Pace
 
@@ -408,13 +318,11 @@ Some harmless pages always wait for you: those with a running clock, and those w
 
 The other limits of the [pace](#pace) stay the same. At Prepare or Send, not paused and inside the active hours, JobPilot opens the JobPilot Chrome again when it was closed. At Send the hours hold back the start of every queued form; at Prepare only of the jobs JobPilot picked. At Send, a form that is ready after them waits for you. Autopilot does not hide that the browser is automated.
 
-## CAPTCHA handling (`captcha_handler.py`)
+## CAPTCHA handling
 
-With a form model, the form driver hands a CAPTCHA to you and waits; only on a form that autopilot may send, and only when nothing else is missing, it tries [once by itself](architecture/captcha.md). `captcha_handler.py` holds that try (`try_solver`). It also serves the older tiers and the decision model path. It detects CAPTCHAs (selector-based, `_CAPTCHA_SELECTORS`) and Cloudflare/bot block pages (title/body text, `_BLOCK_TITLE_FRAGMENTS`). Key functions:
+The form driver hands a CAPTCHA to you and waits. Only on a form that autopilot may send, and only when nothing else is missing, it tries [once by itself](architecture/captcha.md) (`backend/applier/captcha_handler.py#try_solver`). A CAPTCHA or a refused page pauses that site in the queue ([pace](#pace)).
 
-- `site_profile_key(url)` (`captcha_handler.py`) — the **canonical** profile-dir key (lowercase host, `www.` stripped, dots → underscores, e.g. `linkedin_com`). It is the single source of truth shared by both tiers and the form filler, so Tier 2 looks in the same profile directory as Tier 1 rather than silently running as a guest.
-- `check_and_handle_captcha` / `wait_for_captcha_resolution` (`captcha_handler.py`) — broadcast a `CaptchaDetected` WS message, poll until the user solves it in the visible browser (or the `cancel_event` fires), then `save_session` persists the storage state so future visits skip the challenge.
-- `preflight_check_url` (`captcha_handler.py`) — a standalone headless probe that, on detecting a block, relaunches visibly for the user to solve and saves the session.
+The folder of a site under `data/browser_profiles/` is named by `backend/applier/captcha_handler.py#site_profile_key` (the host in lower case, without `www.`, dots as underscores). It is used only where no Google Chrome is found.
 
 ## Follow-up reminders (`follow_up.py`)
 

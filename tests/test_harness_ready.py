@@ -11,7 +11,7 @@ import pytest
 import pytest_asyncio
 from playwright.async_api import async_playwright
 
-from backend.applier.harness import agent
+from backend.applier.harness import agent, controls, outcome, ready
 from backend.applier.harness.account_flow import AccountFlow
 from backend.applier.harness.form_model import Fact, ModelChain
 from backend.applier.harness.runner import _owner_message
@@ -53,18 +53,18 @@ async def run(page, steps=(), **kwargs):
 
 async def test_nothing_filled_is_not_ready(page):
     await page.set_content('<form><label>Name<input></label><button>Send</button></form>')
-    report = await agent.check_ready(worker(page))
+    report = await ready.check_ready(worker(page))
     assert not report.ready and report.filled == 0
 
 
 async def test_required_empty_field_is_named(page):
     await page.set_content('<form><label>Name<input required></label></form>')
-    assert (await agent.check_ready(worker(page))).missing == ["Name"]
+    assert (await ready.check_ready(worker(page))).missing == ["Name"]
 
 
 async def test_cookie_page_is_not_ready(page):
     await page.set_content('<div role="dialog">Cookies<button>Accept</button></div>')
-    report = await agent.check_ready(worker(page))
+    report = await ready.check_ready(worker(page))
     assert not report.ready and report.filled == 0
 
 
@@ -76,7 +76,7 @@ async def test_cookie_refused_when_possible(page):
 
 async def test_captcha_with_text_box_is_handed_over(page):
     await page.goto((FIXTURES / "captcha_with_text_box.html").as_uri())
-    with pytest.raises(agent.HarnessBlocked) as error:
+    with pytest.raises(outcome.HarnessBlocked) as error:
         await run(page, [("WAIT", "captcha")])
     assert error.value.result.waiting_for == "captcha"
     assert not error.value.result.open_questions
@@ -99,7 +99,7 @@ async def test_owner_wait_does_not_use_work_time(page):
 async def test_preselected_values_are_reported_but_not_counted(page):
     await page.goto((FIXTURES / "preselected.html").as_uri())
     current = worker(page)
-    report = await agent.check_ready(current)
+    report = await ready.check_ready(current)
     assert not report.ready and report.filled == 0
     assert "Work location: Remote" in current.result.site_filled
     assert any("Python" in value for value in current.result.site_filled)
@@ -107,7 +107,7 @@ async def test_preselected_values_are_reported_but_not_counted(page):
 
 async def test_slow_form_discovers_required_field(page):
     await page.goto((FIXTURES / "slow_form.html").as_uri())
-    report = await agent.check_ready(worker(page))
+    report = await ready.check_ready(worker(page))
     assert "Portfolio" in report.missing and not report.ready
 
 
@@ -132,14 +132,14 @@ async def test_native_invalid_field(page, hidden):
                            '<label>Count<input type=number min=2 value=1 '
                            + ('hidden' if hidden else '') + '>'
                            '</label></form>')
-    assert (await agent.check_ready(worker(page))).invalid == ["Count"]
+    assert (await ready.check_ready(worker(page))).invalid == ["Count"]
 
 
 @pytest.mark.parametrize("label", ["Please select", "Choisissez", "Bitte wählen", "---", "..."])
 async def test_placeholder_select_is_empty(page, label):
     await page.set_content(f'<label>Country<select required><option value=x>{label}</option>'
                            '<option>Example</option></select></label>')
-    assert (await agent.check_ready(worker(page))).missing == ["Country"]
+    assert (await ready.check_ready(worker(page))).missing == ["Country"]
 
 
 async def test_react_select_replaces_search_text(page):
@@ -158,7 +158,7 @@ async def test_react_select_replaces_search_text(page):
 async def test_missing_cv_without_configured_document(page):
     await page.set_content('<label>Name<input value="Robin Example"></label>'
                            '<label>CV<input type=file></label>')
-    report = await agent.check_ready(worker(page))
+    report = await ready.check_ready(worker(page))
     assert report.cv is False and not report.ready
 
 
@@ -188,7 +188,7 @@ async def test_accept_clicked_only_without_alternative(page):
 async def test_badge_not_handed_over(page):
     await page.set_content('<div class=grecaptcha-badge>Protected by reCAPTCHA</div>'
                            '<label>Name<input value="Robin Example"></label>')
-    assert not await agent.captcha_open(page)
+    assert not await controls.captcha_open(page)
     assert (await run(page, [("WAIT", "captcha")])).report.ready
 
 
@@ -273,7 +273,7 @@ async def test_arrived_only_for_postings_apply_link(page, apply_link):
 async def test_required_covered_field_named_once(page):
     await page.set_content('<form><label>Name<input required></label></form>'
                            '<div style="position:fixed;inset:0;background:white"></div>')
-    report = await agent.check_ready(worker(page))
+    report = await ready.check_ready(worker(page))
     assert report.missing == ['Name (covered)'] and not report.ready
 
 
@@ -281,7 +281,7 @@ async def test_required_radio_group_named_once(page):
     await page.set_content('<form><fieldset><legend>Work location</legend>'
                            '<label><input type=radio name=work required>Remote</label>'
                            '<label><input type=radio name=work>Office</label></fieldset></form>')
-    assert (await agent.check_ready(worker(page))).missing == ['Work location']
+    assert (await ready.check_ready(worker(page))).missing == ['Work location']
 
 
 async def test_report_lists_are_redacted(page):
@@ -297,14 +297,14 @@ async def test_unreadable_frame_never_ready(page, monkeypatch):
     from playwright.async_api import Error
     monkeypatch.setattr(frame, 'evaluate', AsyncMock(side_effect=Error('unreadable')))
     with pytest.raises(agent.StalePage):
-        await agent.check_ready(worker(page))
+        await ready.check_ready(worker(page))
 
 
 async def test_solved_checkbox_resumes_without_response_token(page):
     await page.set_content('''<iframe title="reCAPTCHA" srcdoc="
         <div role='checkbox' id='recaptcha-anchor' aria-checked='false'>I am human</div>"></iframe>
         <label>Name<input value="Robin Example"></label>''')
-    assert await agent.captcha_open(page)
+    assert await controls.captcha_open(page)
 
     async def owner(*args):
         await page.frames[1].locator('[role=checkbox]').evaluate(
@@ -327,7 +327,7 @@ async def test_owner_values_do_not_include_private_boxes(page):
                            '<label>Code<input autocomplete=one-time-code value=123456></label>'
                            '<label>Name<input value="Robin Example"></label>')
     current = worker(page)
-    await agent.check_ready(current)
+    await ready.check_ready(current)
     assert current.result.site_filled == ['Name: Robin Example']
 
 
@@ -335,10 +335,10 @@ async def test_a_form_with_a_field_the_page_changed_is_never_ready(page):
     await page.set_content('<form><label>Name<input value="Robin Example"></label>'
                            '<label>City<input value="Par"></label><button>Send</button></form>')
     current = worker(page)
-    assert (await agent.check_ready(current)).ready
+    assert (await ready.check_ready(current)).ready
     current.result.interrupted.append("City")
-    report = await agent.check_ready(current)
-    assert not report.ready and report.missing == [agent.check_this_field("City")]
+    report = await ready.check_ready(current)
+    assert not report.ready and report.missing == [controls.check_this_field("City")]
     current.result.report = report
     assert "check this field" in _owner_message(current.result)
     # A report from before the page changed the field does not name it: the message still does.
@@ -356,7 +356,7 @@ async def test_successful_model_latency_can_exhaust_work_time(page):
 
     # The limit leaves the steps before the model call ten times the room they had: on a
     # loaded machine they took more than 0.15 s, and the limit fell before the call.
-    with pytest.raises(agent.HarnessStuck, match="work time") as error:
+    with pytest.raises(outcome.HarnessStuck, match="work time") as error:
         await run(page, chain=ModelChain([Slow()], max_calls=40), work_seconds=1.5)
     assert error.value.result.work_seconds >= 1.6
 
@@ -368,7 +368,7 @@ async def test_removed_document_skips_old_read_back(page):
     field = next(a for a in snap['actions'] if a['kind'] == 'fill')
     current.remember(snap, field, 'Robin Example')
     await page.goto((FIXTURES / 'preselected.html').as_uri())
-    assert not (await agent.check_ready(current)).not_read_back
+    assert not (await ready.check_ready(current)).not_read_back
 
 
 async def test_stale_decision_does_not_add_a_pause(page):
@@ -415,7 +415,7 @@ async def test_native_validation_in_shadow_root_and_novalidate(page):
     await page.locator('#host').evaluate('''e=>e.attachShadow({mode:'open'}).innerHTML=
         '<form><input required name="Hidden required" hidden></form>'+
         '<form novalidate><input required name="Ignored" hidden></form>' ''')
-    assert (await agent.check_ready(worker(page))).missing == ['Hidden required']
+    assert (await ready.check_ready(worker(page))).missing == ['Hidden required']
 
 
 async def test_native_required_combobox_still_blocks_with_chosen_text(page):
@@ -462,7 +462,7 @@ async def test_single_option_select_placeholder_is_empty(page):
     await page.set_content('<form><label>Name<input value="Robin Example"></label>'
                            '<label>Country<select required><option value=x>Please select</option>'
                            '</select></label></form>')
-    report = await agent.check_ready(worker(page))
+    report = await ready.check_ready(worker(page))
     assert report.missing == ['Country'] and not report.ready
 
 
@@ -470,7 +470,7 @@ async def test_single_preselected_option_is_reported(page):
     await page.set_content(
         '<label>Work location<select><option selected>Remote</option></select></label>')
     current = worker(page)
-    report = await agent.check_ready(current)
+    report = await ready.check_ready(current)
     assert not report.ready and report.filled == 0
     assert current.result.site_filled == ['Work location: Remote']
 
@@ -516,7 +516,7 @@ async def test_list_built_from_a_button_is_read(page, shown, ready):
         <b id="q">Work location *</b><button type="button" aria-haspopup="listbox"
         aria-labelledby="q">{shown}</button>''')
     current = worker(page, facts=FACTS)
-    report = await agent.check_ready(current)
+    report = await ready.check_ready(current)
     assert report.ready is ready and report.missing == ([] if ready else ["Work location *"])
     assert ("Work location *: Remote" in current.result.site_filled) is ready
 
@@ -584,7 +584,7 @@ async def test_select_drawn_again_must_agree(page, after, kept):
     snap = await current.observation()
     current.remember(snap, next(a for a in snap["actions"] if a.get("value") == "Remote"), "Remote")
     await page.evaluate("html => document.querySelector('main').innerHTML = html", form(after))
-    assert (await agent.check_ready(current)).not_read_back == ([] if kept else ["Work location"])
+    assert (await ready.check_ready(current)).not_read_back == ([] if kept else ["Work location"])
 
 
 async def test_words_of_an_open_menu_are_not_a_choice(page):
@@ -605,14 +605,14 @@ async def test_cv_must_still_be_attached(page, shown, kind):
     snap = await current.observation()
     current.attached_names[agent.identity_of(snap, snap["uploads"][0])] = "robin-cv.pdf"
     current.result.uploads.append("cv")
-    report = await agent.check_ready(current)
+    report = await ready.check_ready(current)
     assert report.cv is bool(kind) and report.ready is bool(kind)
 
 
 async def test_required_letter_without_browser_validation(page):
     await page.set_content('''<form novalidate><label>Name<input value="Robin Example"></label>
         <label>Cover letter<input type="file" required></label></form>''')
-    assert (await agent.check_ready(worker(page))).missing == ["Cover letter"]
+    assert (await ready.check_ready(worker(page))).missing == ["Cover letter"]
 
 
 async def test_emptied_prefill_does_not_count(page):
@@ -620,7 +620,7 @@ async def test_emptied_prefill_does_not_count(page):
     current = worker(page)
     await current.observation()
     await page.locator("input").evaluate("e => e.value = ''")
-    report = await agent.check_ready(current)
+    report = await ready.check_ready(current)
     assert not report.ready and report.filled == 0 and current.result.site_filled == []
 
 
@@ -631,7 +631,7 @@ async def test_prefilled_searchable_list(page, name, missing):
     await page.set_content(f'''<label>Name<input value="Robin Example"></label><div>
         <label id="q">Work location</label><div class="{name}">Remote</div>
         <input role="combobox" aria-labelledby="q" aria-required="true"></div>''')
-    assert (await agent.check_ready(worker(page))).missing == missing
+    assert (await ready.check_ready(worker(page))).missing == missing
 
 
 async def test_answer_of_the_owner_settles_his_question(page):
@@ -641,9 +641,9 @@ async def test_answer_of_the_owner_settles_his_question(page):
     snap = await current.observation()
     await current.leave_question(snap, next(
         a for a in snap["actions"] if a["kind"] == "fill" and a["label"] == "Availability"))
-    assert (await agent.check_ready(current)).missing == ["Availability"]
+    assert (await ready.check_ready(current)).missing == ["Availability"]
     await page.get_by_label("Availability").fill("Tomorrow")
-    assert (await agent.check_ready(current)).ready
+    assert (await ready.check_ready(current)).ready
     assert current.result.open_questions[0]["settled"]
 
 
@@ -654,7 +654,7 @@ async def test_consent_ticked_by_the_site_stays_a_question(page):
     snap = await current.observation()
     await current.leave_question(snap, next(
         a for a in snap["actions"] if a.get("role") == "checkbox"))
-    assert not (await agent.check_ready(current)).ready
+    assert not (await ready.check_ready(current)).ready
 
 
 @pytest.mark.parametrize("hidden", [True, False])
@@ -663,7 +663,7 @@ async def test_only_visible_frames_need_answers(page, hidden):
         <iframe {"hidden" if hidden else ""}
         srcdoc="<form><label>City<input required></label></form>"></iframe>''')
     await page.frames[1].wait_for_load_state()
-    assert (await agent.check_ready(worker(page))).ready is hidden
+    assert (await ready.check_ready(worker(page))).ready is hidden
 
 
 async def test_failed_writer_time_is_not_work_time(page):
@@ -862,7 +862,7 @@ async def test_tracking_wall_is_not_accepted(page):
     ("Motivationsschreiben", "letter"),
 ])
 async def test_german_document_names(label, kind):
-    assert agent._document({"label": label}, {"cv": 1, "letter": 1}) == kind
+    assert controls.document_for({"label": label}, {"cv": 1, "letter": 1}) == kind
 
 
 @pytest.mark.parametrize("target,kind", [
@@ -884,7 +884,7 @@ async def test_german_document_names(label, kind):
     (dict(label="Portfolio", around=["Portfolio", "Your CV"]), None),
 ])
 async def test_words_beside_a_meaningless_file_input(target, kind):
-    assert agent._document(target, {"cv": 1, "letter": 1}) == kind
+    assert controls.document_for(target, {"cv": 1, "letter": 1}) == kind
 
 
 async def test_the_cv_goes_into_a_drop_area_that_names_no_document(page):
@@ -894,12 +894,12 @@ async def test_the_cv_goes_into_a_drop_area_that_names_no_document(page):
         <div><p>Upload either DOC, DOCX, HTML, PDF, or TXT file types (5MB max)</p>
         <div><div>Drop file here</div><div>or</div><button type=button>Select file</button>
         <input type=file style="display:none"></div></div></div></div>""")
-    target = await page.evaluate(f"({agent._UPLOAD_TARGET})(document.querySelector('input'))")
-    assert agent._document(target, {"cv": 1, "letter": 1}) == "cv"
+    target = await page.evaluate(f"({controls.UPLOAD_TARGET})(document.querySelector('input'))")
+    assert controls.document_for(target, {"cv": 1, "letter": 1}) == "cv"
     await page.evaluate("""() => document.querySelector('#box').insertAdjacentHTML(
         'beforeend', '<label>Cover letter<input type=file></label>')""")
-    target = await page.evaluate(f"({agent._UPLOAD_TARGET})(document.querySelector('input'))")
-    assert agent._document(target, {"cv": 1, "letter": 1}) == "cv"
+    target = await page.evaluate(f"({controls.UPLOAD_TARGET})(document.querySelector('input'))")
+    assert controls.document_for(target, {"cv": 1, "letter": 1}) == "cv"
     assert not any("Cover letter" in text for text in target["around"])
 
 
@@ -977,7 +977,7 @@ async def test_same_step_drawn_again_is_not_pressed_twice(page):
     try:
         result = await run(page, [NAME, ("CLICK", "Next", "none"), ("CLICK", "Next", "none"),
                                   ("DONE",), ("DONE",)])
-    except agent.HarnessBlocked as exc:
+    except outcome.HarnessBlocked as exc:
         result = exc.result
     assert await page.evaluate("window.sent") == 1
     assert result.doubt.by == "press"
@@ -1005,14 +1005,14 @@ async def test_send_button_of_a_newsletter_does_not_hide_the_next_step(page):
     await page.set_content('''<main><p>Step 2 of 3</p><form><label>Name<input
         value="Robin Example"></label><button type=button>Next</button></form></main>
         <footer><form><label>Newsletter<input></label><button>Submit</button></form></footer>''')
-    report = await agent.check_ready(worker(page))
+    report = await ready.check_ready(worker(page))
     assert not report.ready and report.next_step == "Next"
 
 
 async def test_alert_about_a_refused_cv_is_not_good_news(page):
     await page.set_content('''<form><label>Name<input value="Robin Example"></label></form>
         <div role=alert>Your CV could not be uploaded.</div>''')
-    report = await agent.check_ready(worker(page))
+    report = await ready.check_ready(worker(page))
     assert not report.ready and any("could not" in text for text in report.invalid)
 
 
@@ -1073,7 +1073,7 @@ async def run_facts(page, steps, notify=None, facts=MORE_FACTS, **kwargs):
         model.complete_json = posting
     try:
         return await agent.run_harness(page, setup(documents=kwargs.pop("documents", {}), chain=ModelChain([model], max_calls=40), facts=facts, notify=notify))
-    except agent.HarnessBlocked as exc:
+    except outcome.HarnessBlocked as exc:
         return exc.result
 
 
@@ -1366,7 +1366,7 @@ async def test_a_press_that_the_page_took_back_does_not_count(page, monkeypatch)
     ("Nantes", "Nantes, France", True), ("Robin Example", "Robin", False),
 ])
 async def test_only_a_reformatted_value_is_kept(typed, shown, kept):
-    assert agent._kept(typed, shown) is kept
+    assert controls.value_kept(typed, shown) is kept
 
 
 async def test_link_to_another_page_leaves_no_doubt(page):
@@ -1547,7 +1547,7 @@ async def test_owner_press_is_settled_only_by_the_application(page, first, butto
     ("52000", "EUR 52,000", True), ("52000", "€52,000", True), ("52000", "CHF 5,200", False),
 ])
 async def test_currency_before_the_number_is_only_format(typed, shown, kept):
-    assert agent._kept(typed, shown) is kept
+    assert controls.value_kept(typed, shown) is kept
 
 
 # --- Fourth review ---

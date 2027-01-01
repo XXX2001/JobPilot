@@ -15,7 +15,7 @@ import pytest_asyncio
 from playwright.async_api import ElementHandle, FileChooser, Frame, Locator, async_playwright
 from playwright.async_api import Error as PlaywrightError
 
-from backend.applier.harness import account_flow, accounts, agent, mailbox
+from backend.applier.harness import account_flow, accounts, agent, mailbox, outcome
 from backend.applier.harness.account_flow import AccountFlow, account_page, fill_passwords
 from backend.applier.harness.form_model import Fact, Step
 from backend.applier.harness.snapshot import PAGE_TEXT_LIMIT
@@ -287,7 +287,7 @@ async def test_owner_login_hosts_never_get_account_behaviour(page, services, mon
     )
     await page.goto(f"https://{host}/signin")
     notify = AsyncMock()
-    with pytest.raises(agent.HarnessBlocked):
+    with pytest.raises(outcome.HarnessBlocked):
         await run(
             page,
             ScriptedClient([step("CLICK", "Connexion", page_kind="login_wall")]),
@@ -303,7 +303,7 @@ async def test_owner_login_hosts_never_get_account_behaviour(page, services, mon
 async def test_invalid_site_key_hands_off(page, services):
     await page.goto(URL + "/signin")
     services[0].site_key = lambda _url: (_ for _ in ()).throw(ValueError("Invalid job-site URL"))
-    with pytest.raises(agent.HarnessBlocked) as exc:
+    with pytest.raises(outcome.HarnessBlocked) as exc:
         await run(page, ScriptedClient([]), account_flow=flow(services))
     assert exc.value.result.login_host == HOST
     services[0].record_account.assert_not_awaited()
@@ -319,7 +319,7 @@ async def test_daily_cap_blocks_only_new_accounts(page, services, existing):
         assert (await run(page, client, account_flow=flow(services))).stop == "submit_point"
     else:
         notify = AsyncMock()
-        with pytest.raises(agent.HarnessBlocked):
+        with pytest.raises(outcome.HarnessBlocked):
             await run(page, client, account_flow=flow(services), notify=notify)
         assert "10" in notify.await_args.args[1]
         assert await page.locator("input[type=password]").input_value() == ""
@@ -349,7 +349,7 @@ async def test_error_switches_mode_once_but_never_from_a_known_account(page, ser
     await page.goto(URL + ("/signin" if existing else "/signup"))
     buttons = ["Connexion", "Créer un compte"] if existing else ["Créer un compte", "Connexion"]
     client = ScriptedClient([s for button in buttons for s in signin_steps(button)[:2]])
-    with pytest.raises(agent.HarnessBlocked) as exc:
+    with pytest.raises(outcome.HarnessBlocked) as exc:
         await run(page, client, account_flow=flow(services))
     assert services[0].record_account.await_args.kwargs["status"] == "failed"
     # With an account on record a refused sign-in never leads to a second account.
@@ -426,7 +426,7 @@ async def test_verification_uses_signup_click_time_and_reobserves(
         page.reload = AsyncMock(side_effect=reload)
         client.steps = iter(signin_steps("Créer un compte")[:2] + [step("CLICK", "Postuler")])
     if verification == "none":
-        with pytest.raises(agent.HarnessBlocked) as exc:
+        with pytest.raises(outcome.HarnessBlocked) as exc:
             await run(page, client, account_flow=flow(services), notify=notify)
         result = exc.value.result
         assert "No confirmation e-mail arrived within 5 minutes" in notify.await_args.args[1]
@@ -532,7 +532,7 @@ async def test_an_account_on_record_never_gets_a_second_one_on_a_sign_up_only_pa
     await page.evaluate("window.name = ''")
     acct = AccountFlow(password=SECRET, email=PROFILE[1], company="Example",
                        registry=services[0], mailbox=services[1], new_accounts=new_accounts)
-    with pytest.raises(agent.HarnessBlocked):
+    with pytest.raises(outcome.HarnessBlocked):
         await run(page, ScriptedClient(signin_steps("Create account")), account_flow=acct)
     assert await page.evaluate("window.name") == "" and page.url == URL + "/only"
     assert await page.locator("input[type=password]").first.input_value() == ""
@@ -591,7 +591,7 @@ async def test_a_missing_google_session_is_told_instead_of_waited_for(page, serv
     await page.locator("form").evaluate(
         "e => e.onsubmit = event => {event.preventDefault(); location.href='/verify'}")
     notify = AsyncMock()
-    with pytest.raises(agent.HarnessBlocked):
+    with pytest.raises(outcome.HarnessBlocked):
         await run(page, ScriptedClient(signin_steps("Créer un compte")[:2]),
                   account_flow=flow(services), notify=notify)
     said = notify.await_args.args[1]
@@ -623,7 +623,7 @@ async def test_detection_requires_visible_account_controls(page, markup, detecte
 async def test_unset_password_hands_off_without_model_or_registry(page, services, caplog):
     await page.goto(URL + "/signin")
     client, notify = ScriptedClient([]), AsyncMock()
-    with pytest.raises(agent.HarnessBlocked) as exc:
+    with pytest.raises(outcome.HarnessBlocked) as exc:
         await run(page, client, account_flow=flow(services, password=None), notify=notify)
     assert "Sign-in needed on " + HOST in notify.await_args.args[1]
     services[0].find_account.assert_not_awaited()
@@ -691,7 +691,7 @@ async def test_new_account_without_signup_route_is_handed_off(page, services):
     await page.goto(URL + "/signin")
     await page.locator("a").evaluate("e => e.remove()")
     notify = AsyncMock()
-    with pytest.raises(agent.HarnessBlocked):
+    with pytest.raises(outcome.HarnessBlocked):
         await run(page, ScriptedClient([]), account_flow=flow(services), notify=notify)
     notify.assert_awaited_once()
     services[0].record_account.assert_not_awaited()
@@ -744,7 +744,7 @@ async def test_account_error_without_form_does_not_record_success(page, services
         event.preventDefault(); document.body.innerHTML='<p>Incorrect credentials</p>';
     }""")
     notify = AsyncMock()
-    with pytest.raises(agent.HarnessBlocked):
+    with pytest.raises(outcome.HarnessBlocked):
         await run(
             page, ScriptedClient(signin_steps()[:2]), account_flow=flow(services), notify=notify
         )
@@ -1112,7 +1112,7 @@ async def test_run_remembers_application_work_before_later_account_shape(
     )
     try:
         result = await run(page, client, account_flow=flow(services), documents=documents)
-    except agent.HarnessBlocked as exc:  # The page left by itself after the input.
+    except outcome.HarnessBlocked as exc:  # The page left by itself after the input.
         result = exc.result
     assert result.clicked == 0 and result.doubt.by != "press"
     services[0].find_account.assert_not_awaited()
@@ -1137,7 +1137,7 @@ async def test_unlabelled_checkbox_is_never_checked_by_code_or_model(page, servi
             return Step("login_wall", "CLICK" if box else "DONE", box, None, None, False,
                         self.model, 0)
 
-    with pytest.raises(agent.HarnessBlocked):
+    with pytest.raises(outcome.HarnessBlocked):
         await agent.run_harness(
             page, setup(chain=TicksAnyBox(), account_flow=flow(services)))
     assert not await page.locator("#unknown").is_checked()
@@ -1156,7 +1156,7 @@ async def test_noop_form_switch_is_clicked_only_once(page, services):
     await page.locator("a").evaluate("""e => e.onclick=event => {
         event.preventDefault();window.switches=(window.switches||0)+1;
     }""")
-    with pytest.raises(agent.HarnessBlocked):
+    with pytest.raises(outcome.HarnessBlocked):
         await run(page, ScriptedClient([]), account_flow=flow(services))
     assert await page.evaluate("window.switches") == 1
 
@@ -1331,7 +1331,7 @@ async def test_google_failure_hands_off_original_host_without_model_polling_goog
     monkeypatch.setattr(agent, "_POLL_SECONDS", 0.01)
     monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 0.12)
     client, notify = ScriptedClient([]), AsyncMock()
-    with pytest.raises(agent.HarnessBlocked) as exc:
+    with pytest.raises(outcome.HarnessBlocked) as exc:
         await run(page, client, account_flow=flow(services), notify=notify)
     assert "timed out" in str(exc.value)
     assert exc.value.result.login_host == HOST
@@ -1350,7 +1350,7 @@ async def test_google_own_pages_never_reach_decide_or_handoff_classifier(
     monkeypatch.setattr(agent, "_POLL_SECONDS", 0.01)
     monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 0.08)
     client = ScriptedClient([])
-    with pytest.raises(agent.HarnessBlocked):
+    with pytest.raises(outcome.HarnessBlocked):
         await run(page, client, account_flow=flow(services))
     assert client.requests == []
 
@@ -1662,7 +1662,7 @@ async def test_google_does_not_reclassify_an_application_after_prior_work(
     await page.set_content(markup)
     client = ScriptedClient(steps + [step("DONE")], slots={"Motivation": "full_name"})
     notify = AsyncMock()
-    with suppress(agent.HarnessBlocked):  # The page left by itself after the input.
+    with suppress(outcome.HarnessBlocked):  # The page left by itself after the input.
         await run(page, client, account_flow=flow(services), documents=documents, notify=notify)
     assert not await page.evaluate("!!window.googleClicks")
     services[0].find_account.assert_not_awaited()
@@ -1801,7 +1801,7 @@ async def test_critic4b_mixed_account_application_labels_never_submit(page, serv
             page, ScriptedClient([step("CLICK", label.replace("&amp;", "&")), step("DONE")]),
             account_flow=flow(services),
         )
-    except agent.HarnessBlocked as exc:
+    except outcome.HarnessBlocked as exc:
         result = exc.result
     assert result.doubt.by != "press"
     assert not await page.evaluate("!!window.submitted")
@@ -1967,7 +1967,7 @@ async def test_verify_code_form_allows_hidden_csrf(page, services):
     acct = flow(services)
     acct.signup_since = datetime.now(UTC)
     services[1].wait_for_verification.return_value = mailbox.Verification(code="482913")
-    result = await run(
+    await run(
         page, ScriptedClient([step("CLICK", "Vérifier"), step("CLICK", "Postuler")]),
         account_flow=acct,
     )
@@ -2538,7 +2538,7 @@ async def test_critic6_snapshot_truncation_does_not_leak_password_prefix(page, s
     if room > 10:
         assert snap["text"].endswith(SECRET[: PAGE_TEXT_LIMIT - len(filler.strip()) - 16])
     client = ScriptedClient([step("DONE"), step("DONE"), step("DONE")])
-    with pytest.raises(agent.HarnessBlocked, match="Owner hand-off timed out"):
+    with pytest.raises(outcome.HarnessBlocked, match="Owner hand-off timed out"):
         await run(page, client, account_flow=flow(services))
     assert client.requests
     assert SECRET[:4] not in json.dumps(client.requests)

@@ -9,7 +9,7 @@ import pytest_asyncio
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
 
-from backend.applier.harness import agent
+from backend.applier.harness import agent, controls, outcome
 from backend.applier.harness.snapshot import fresh, observe
 from backend.applier.harness.writing import Text
 from tests.form_driver import PROFILE, ScriptedClient, run, step
@@ -221,7 +221,7 @@ async def test_max_actions_raises_stuck(page):
     await page.set_content("""<label>Email<input></label><div role="tab"
         onclick="this.append('.')" aria-label="Details">Details</div>""")
     client = ScriptedClient([step("CLICK", "Details")] * 4)
-    with pytest.raises(agent.HarnessStuck, match="action"):
+    with pytest.raises(outcome.HarnessStuck, match="action"):
         await run(page, client, max_actions=4)
     assert len(client.pages) == 4
 
@@ -272,7 +272,7 @@ async def test_three_consecutive_stale_decisions_raise_stuck(page):
         await page.evaluate("document.body.append(document.createElement('iframe'))")
 
     client = ScriptedClient([step("TYPE_TEXT", "Email")] * 3, before=add_frame)
-    with pytest.raises(agent.HarnessStuck, match="stale"):
+    with pytest.raises(outcome.HarnessStuck, match="stale"):
         await run(page, client)
     assert await page.locator("#email").input_value() == ""
     assert len(client.pages) == 3
@@ -282,7 +282,7 @@ async def test_never_types_into_password_without_configured_account_path(page, m
     await load(page, "login.html")
     monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 0.03)
     client = ScriptedClient([])
-    with pytest.raises(agent.HarnessBlocked, match="hand-off"):
+    with pytest.raises(outcome.HarnessBlocked, match="hand-off"):
         await run(page, client)
     assert not client.pages
     assert await page.locator("#password").input_value() == ""
@@ -295,7 +295,7 @@ async def test_done_with_ambiguous_submit_has_no_target(page):
 
 async def test_done_outside_application_form_raises_blocked(page):
     await page.set_content("Job unavailable")
-    with pytest.raises(agent.HarnessBlocked):
+    with pytest.raises(outcome.HarnessBlocked):
         await run(page, ScriptedClient([step("DONE", page_kind="error")]))
 
 
@@ -309,7 +309,7 @@ async def test_cancel_interrupts_pending_decision_and_closes_client(page):
         await asyncio.Event().wait()
 
     client.complete_json = pending
-    with pytest.raises(agent.HarnessBlocked, match="cancel"):
+    with pytest.raises(outcome.HarnessBlocked, match="cancel"):
         await asyncio.wait_for(run(page, client, cancel_event=cancel), timeout=1)
     assert not page._impl_obj.listeners("filechooser")
 
@@ -447,7 +447,7 @@ async def test_exception_preserves_click_after_typing_and_submit_evidence(page):
     await page.set_content("""<form onsubmit="event.preventDefault();
         this.querySelector('p').textContent='Step 2 of 3'">
         <p>Step 1 of 3</p><label>Email<input></label><button>Next</button></form>""")
-    with pytest.raises(agent.HarnessBlocked) as exc:
+    with pytest.raises(outcome.HarnessBlocked) as exc:
         await run(
             page,
             ScriptedClient(
@@ -479,7 +479,7 @@ async def test_wall_clock_resumes_with_remaining_budget_after_handoff(page, monk
         await asyncio.sleep(0.2 if len(client.pages) == 1 else 1)
 
     client.before = delay_active_work
-    with pytest.raises(agent.HarnessStuck, match="wall-clock") as exc:
+    with pytest.raises(outcome.HarnessStuck, match="wall-clock") as exc:
         await run(page, client, notify=notify, work_seconds=0.9)
     assert len(client.pages) == 2 and exc.value.result.steps == 0
 
@@ -492,7 +492,7 @@ async def test_cancel_interrupts_owner_handoff(page, monkeypatch):
         cancel.set()
 
     client = ScriptedClient([step("DONE", page_kind="login_wall")])
-    with pytest.raises(agent.HarnessBlocked, match="cancel") as exc:
+    with pytest.raises(outcome.HarnessBlocked, match="cancel") as exc:
         await asyncio.wait_for(run(page, client, notify=notify, cancel_event=cancel), timeout=1)
     assert exc.value.result.clicked == 0
 
@@ -720,7 +720,7 @@ async def test_guard_counts_click_before_act_can_raise(page, monkeypatch, typed,
     steps = [step("TYPE_TEXT", "Email")] if typed else []
     client = ScriptedClient(steps + [step("CLICK", "Next")])
     expected = (
-        asyncio.CancelledError if error_type is asyncio.CancelledError else agent.HarnessBlocked
+        asyncio.CancelledError if error_type is asyncio.CancelledError else outcome.HarnessBlocked
     )
     with pytest.raises(expected) as exc:
         await run(page, client)
@@ -745,7 +745,7 @@ async def test_guard_cover_letter_chooser_uses_opening_control(page, documents, 
     )
     client = ScriptedClient([step("WAIT"), step("CLICK", "Attach cover letter"), step("DONE")])
     if available == "cv":
-        with pytest.raises(agent.HarnessBlocked, match="No document") as exc:
+        with pytest.raises(outcome.HarnessBlocked, match="No document") as exc:
             await run(page, client, documents=documents)
         assert exc.value.result.uploads == ["cv"] and exc.value.result.clicked == 1
     else:
@@ -797,7 +797,7 @@ async def test_done_scrolls_to_fields_below_the_fold_before_ready(page):
     ],
 )
 def test_search_fields_are_recognised(label, is_search):
-    assert bool(agent._SEARCH_FIELD.search(label)) is is_search
+    assert bool(controls.SEARCH_FIELD.search(label)) is is_search
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,6 @@
 # Multi-provider LLM
 
-> JobPilot talks to LLMs through a provider-agnostic layer: two independent roles (generation, browser agent) each pick a provider via env. The form filler and the shortlist use a separate [form model](#form-model) chosen in the app.
+> JobPilot talks to LLMs through a provider-agnostic layer: two independent roles (generation, browser agent) each pick a provider via env. The form driver and the shortlist use a separate [form model](#form-model) chosen in the app.
 
 ## Overview
 
@@ -16,13 +16,11 @@ config change.
 LLM_PROVIDER ─► make_llm_client() ─► LLMClient  (Claude CLI | Codex CLI | OpenAICompatClient | AnthropicClient)
                                        │
                                        ├─ CVEditor, CVModifier, JobAnalyzer
-                                       ├─ ScraplingFetcher
-                                       └─ PlaywrightFormFiller (auto_apply / assisted_apply)
+                                       └─ ScraplingFetcher
 
             ┌─────────────────── role: browser agent ────────────────┐
 BROWSER_LLM_PROVIDER ─► make_browser_llm() ─► browser_use Chat* (ChatOpenAI)
-                                                ├─ AdaptiveScraper
-                                                └─ auto_apply / assisted_apply browser-use fallback
+                                                └─ AdaptiveScraper
 ```
 
 ## Clients and errors

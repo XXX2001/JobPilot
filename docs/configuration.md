@@ -88,7 +88,7 @@ A local form model writes texts and CV edits with a token limit and low reasonin
 
 | Env var | Default | Effect |
 |---|---|---|
-| `CAPTCHA_MODEL_URL` | empty | A System One endpoint. The [CAPTCHA solver](architecture/captcha.md) uses it, on a form that autopilot may send and on the older paths, and the [title gate](architecture/matching-and-shortlist.md#the-title-gate) rejects clear misfits with it. Empty: neither uses it |
+| `CAPTCHA_MODEL_URL` | empty | An endpoint of the Decisions API (`/api/v1/decisions`). The [CAPTCHA solver](architecture/captcha.md) uses it on a form that autopilot may send, and the [title gate](architecture/matching-and-shortlist.md#the-title-gate) rejects clear misfits with it. Empty: neither uses it |
 | `CAPTCHA_MODEL_NAME` | `d1-2B` | Model name sent with each request |
 | `CAPTCHA_MODEL_API_KEY` | empty | Optional bearer key |
 
@@ -101,24 +101,9 @@ A local form model writes texts and CV edits with a token limit and low reasonin
 | `SIGNED_IN_SITES` | empty | `linkedin`, `indeed`, `wttj`, comma separated: JobPilot may open these sites with your sign-in. Any other value stops startup. A choice made with `--sites` or in Settings, Search, Sites replaces it. LinkedIn and Indeed prohibit automation and may restrict your account |
 | `LINKEDIN_READER_ENABLED` | `false` | Read matched LinkedIn job pages in the JobPilot Chrome. Also needs `linkedin` in `SIGNED_IN_SITES` |
 
-### Decision model (older setup)
+### Decision model (`DECISION_MODEL_*`)
 
-While the form model is off, `DECISION_MODEL_URL` turns on the form driver with a decision model.
-
-| Env var | Default | Effect |
-|---|---|---|
-| `DECISION_MODEL_URL` | empty | System One endpoint |
-| `DECISION_MODEL_API_KEY` | empty | Optional bearer key for that endpoint |
-| `DECISION_MODEL_NAME` | `jev-latest` | Model name sent with each request |
-
-For OpenJev on your own computer:
-
-```env
-DECISION_MODEL_URL=http://127.0.0.1:8009/v1/systemone
-DECISION_MODEL_NAME=jev-latest
-```
-
-For hosted Jev, use `DECISION_MODEL_URL=https://api.typesafe.ai/v1/systemone` and set `DECISION_MODEL_API_KEY`. Decision requests include your profile values, job title and company, page text and recent actions. A local endpoint keeps them on your computer or server; the hosted endpoint sends them to TypeSafe. Free-text answers then come from the writing provider (`LLM_PROVIDER`), which receives your CV source, profile, the question, nearby page text and job context. No writer is required for profile filling.
+`DECISION_MODEL_URL`, `DECISION_MODEL_API_KEY` and `DECISION_MODEL_NAME` fill no form. Only `./jobpilot status` reads the address, to say whether it accepts a connection (`scripts/launcher/main.py`).
 
 ### Browser agent (`BROWSER_LLM_*`)
 
@@ -129,9 +114,7 @@ For hosted Jev, use `DECISION_MODEL_URL=https://api.typesafe.ai/v1/systemone` an
 | `BROWSER_LLM_BASE_URL` | `BROWSER_LLM_BASE_URL` | `""` | OpenAI-compatible endpoint |
 | `BROWSER_LLM_API_KEY` | `BROWSER_LLM_API_KEY` (secret) | `""` | See validation rules |
 
-CLI providers supply text generation only. Tier 2 still needs a configured browser
-endpoint or API key; otherwise it logs a warning and returns the application URL
-for manual completion without starting the browser agent.
+CLI providers supply text generation only.
 
 > Changes to any `LLM_*` / `BROWSER_LLM_*` value are **applied on restart** — clients are constructed once in the lifespan, not per-request.
 
@@ -200,7 +183,7 @@ boundaries account for daylight-saving changes; stored timestamps remain UTC.
 | `JOBPILOT_PORT` | `jobpilot_port` | `8000` | Bind port |
 | `JOBPILOT_LOG_LEVEL` | `jobpilot_log_level` | `info` | Log level |
 | `JOBPILOT_SCRAPER_HEADLESS` | `jobpilot_scraper_headless` | `true` | Run the browser scraper headless |
-| `JOBPILOT_APPLY_HEADLESS` | `jobpilot_apply_headless` | `false` | Tier-2 apply uses a *visible* browser by default so you can watch and intervene on logins and captchas. Set true for headless/server/Docker runs with no display. The apply browser always launches with container-safe Chromium flags (`--no-sandbox` / `--disable-dev-shm-usage`), so headless works in Docker |
+| `JOBPILOT_APPLY_HEADLESS` | `jobpilot_apply_headless` | `false` | Nothing in `backend/applier/` reads it |
 | `JOBPILOT_AUTO_SUBMIT_ENABLED` | `jobpilot_auto_submit_enabled` | `false` | Allows the `auto` apply method (JobPilot clicks the final submit). Off by default; enabling it still requires owner review and destination verification. [Autopilot](applying.md#autopilot) gives the same permission, and sends from the queue without a review. With both off, `POST /api/applications/{id}/apply` rejects `auto` with 409 and the UI hides Auto. Assisted and manual apply are unaffected. |
 | `JOBPILOT_AUTOPILOT` | `jobpilot_autopilot` | `false` | Switches on [autopilot](applying.md#autopilot) for this run, as if you had confirmed it in Settings. Its options stay as saved, and a saved pause still holds |
 | `JOBPILOT_ALLOWED_HOSTS` | `jobpilot_allowed_hosts` | `""` | Extra `Host` header names (comma-separated) accepted besides loopback and the hosts of `JOBPILOT_ALLOWED_ORIGINS`. Only needed behind a local reverse proxy; any other Host gets 403 (DNS-rebinding defence). |
@@ -222,9 +205,9 @@ Model names are configured via `LLM_MODEL` for API generation, `LLM_CLI_MODEL` f
 | Env var | Field | Default | Effect |
 |---|---|---|---|
 | `SCRAPLING_ENABLED` | `SCRAPLING_ENABLED` | `true` | Enables the plain signed-out page fetcher and, with it, the paced search of the job boards. When false, no `ScraplingFetcher` is constructed and the job boards are not searched at all: a browser agent keeps no request budget, so it never stands in |
-| `APPLY_TIER1_ENABLED` | `APPLY_TIER1_ENABLED` | `true` | Enables the Tier 1 Playwright direct filler (mirrors `SCRAPLING_ENABLED`) |
-| `APPLY_TIER2_MAX_STEPS` | `APPLY_TIER2_MAX_STEPS` | `25` | Step cap for one run of the browser agent; past it the run stops without submitting |
-| `APPLY_TIER2_TIMEOUT_SECONDS` | `APPLY_TIER2_TIMEOUT_SECONDS` | `300` | Time cap for one run of the browser agent |
+| `APPLY_TIER1_ENABLED` | `APPLY_TIER1_ENABLED` | `true` | Nothing in `backend/applier/` reads it |
+| `APPLY_TIER2_MAX_STEPS` | `APPLY_TIER2_MAX_STEPS` | `25` | Nothing in `backend/applier/` reads it |
+| `APPLY_TIER2_TIMEOUT_SECONDS` | `APPLY_TIER2_TIMEOUT_SECONDS` | `300` | Nothing in `backend/applier/` reads it |
 
 ---
 

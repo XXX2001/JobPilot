@@ -15,7 +15,7 @@ from playwright.async_api import async_playwright
 from backend.api import handover as routes
 from backend.api.access import AccessBoundary
 from backend.applier import handover
-from backend.applier.harness import agent
+from backend.applier.harness import agent, controls, outcome
 from backend.applier.harness.form_model import Fact, ModelChain
 from backend.browser import choices
 from tests.form_driver import setup, worker
@@ -257,7 +257,7 @@ async def test_no_model_call_and_no_own_action_between_the_link_and_done(tab, mo
     # hand-over without a phone link; here JobPilot still waits for Done.
     await found.frame()
     await press(found)
-    assert await tab.locator("#box").is_checked() and not await agent.captcha_open(tab)
+    assert await tab.locator("#box").is_checked() and not await controls.captcha_open(tab)
     await asyncio.sleep(0.4)
     assert not run.done() and found.live
     assert watch.calls == calls and watch.reads == reads and watch.actions == 0
@@ -321,7 +321,7 @@ async def test_the_wait_lasts_as_long_as_the_link_and_ends_with_it(tab, monkeypa
         links[0].attach()
 
     started = asyncio.get_running_loop().time()
-    with pytest.raises(agent.HarnessBlocked) as error:
+    with pytest.raises(outcome.HarnessBlocked) as error:
         await drive(tab, model, notify=notify, handoff_s=0.1)
     waited = asyncio.get_running_loop().time() - started
     assert 1.0 < waited < 4 and error.value.result.waiting_for == "captcha"
@@ -336,7 +336,7 @@ async def test_without_the_setting_there_is_no_link_and_the_wait_is_the_old_one(
     async def notify(kind, message):
         links.append(handover.of(tab))
 
-    with pytest.raises(agent.HarnessBlocked):
+    with pytest.raises(outcome.HarnessBlocked):
         await drive(tab, model, notify=notify)
     assert links == [None]
 

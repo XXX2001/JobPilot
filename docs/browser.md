@@ -1,6 +1,6 @@
 # The JobPilot Chrome
 
-JobPilot drives one long-lived genuine Chrome on a profile of its own, `$DATA/jobpilot-chrome` (`$DATA` = `JOBPILOT_DATA_DIR`, default `./data`) or the folder chosen with `--chrome-profile`. You sign in there by hand, once. The form driver, the Tier 1 filler and the LinkedIn reader attach to it over CDP. The browser-use filler (Tier 2) never does. Design record: spec decisions D11–D14 ([decision log](decisions-2026-11-14.md)). Proof scripts: `docs/superpowers/proofs/chrome/`.
+JobPilot drives one long-lived genuine Chrome on a profile of its own, `$DATA/jobpilot-chrome` (`$DATA` = `JOBPILOT_DATA_DIR`, default `./data`) or the folder chosen with `--chrome-profile`. You sign in there by hand, once. The form driver and the LinkedIn reader attach to it over CDP. Design record: spec decisions D11–D14 ([decision log](decisions-2026-11-14.md)). Proof scripts: `docs/superpowers/proofs/chrome/`.
 
 | Module | Role |
 |---|---|
@@ -11,9 +11,7 @@ JobPilot drives one long-lived genuine Chrome on a profile of its own, `$DATA/jo
 | `backend/browser/sessions.py` | Signed in, signed out or unknown, per site |
 | `backend/api/browser.py` | `/api/browser/status`, `/api/browser/open`, `/api/browser/signed-in-sites` |
 | `backend/monitor/linkedin_detail.py` | Reads matched LinkedIn job pages in that Chrome. Off by default |
-| `backend/applier/form_filler.py` | Tier 1 apply. Attaches when the Chrome runs (`open_context`, commit `ad687bd`) |
-| `backend/applier/_strategy_common.py` | Tier 2 apply. Always a browser of its own, so it cannot run in Docker |
-| `backend/applier/harness/runner.py` | The [form driver](applying.md#form-driver), used when a form model or `DECISION_MODEL_URL` is set, through `open_context` |
+| `backend/applier/harness/runner.py` | The [form driver](applying.md#form-driver), used when a form model is chosen, through `open_context` |
 | `frontend/src/lib/components/SetupWizard.svelte` | Step 6 "Accounts" |
 
 ## Why a dedicated data dir
@@ -86,8 +84,8 @@ on host loopback only.
 
 **In Docker, no fallback browser is ever launched.** Endpoint discovery retries
 three one-second probes with pauses (up to roughly five seconds). If Chrome is
-still unavailable, `/api/browser/open` returns 503 and the form driver and
-Tier 1 fail instead of launching a per-site browser. Tier 2 does not run in Docker. A supervised child
+still unavailable, `/api/browser/open` returns 503 and the form driver
+fails instead of launching a per-site browser. A supervised child
 exit stops the other processes; if Chrome's sandbox cannot start, startup fails
 closed and never retries with the sandbox disabled. See the [Docker guide](docker.md)
 for setup, private remote access and sandbox troubleshooting.
@@ -194,7 +192,7 @@ This reader never searches or paginates while signed in. It is not the only sign
 
 ## Form driver
 
-A confirmed form model (**Settings, Automation, Form model**) or `DECISION_MODEL_URL` turns on the form driver for every site. What it does, what it sends and what it leaves to you is in [applying.md](applying.md#form-driver).
+A confirmed form model (**Settings, Automation, Form model**) turns on the form driver for every site. What it does, what it sends and what it leaves to you is in [applying.md](applying.md#form-driver).
 
 It opens its own tab through `open_context`, in the dedicated JobPilot Chrome, which it starts when needed. Docker fails if its supervised Chrome is unavailable. It never closes an attached context. The filled tab stays open for you. With a launched per-site browser, the driver keeps Playwright, the context and the page in memory until the application process exits. With the attached JobPilot Chrome, it disconnects Playwright; Chrome and your tab stay open.
 

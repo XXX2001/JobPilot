@@ -15,9 +15,14 @@ from playwright.async_api import async_playwright
 
 from backend.applier.engine import ApplicantInfo
 from backend.applier.harness import accounts, agent, form_config, runner
-from backend.applier.harness.agent import HarnessBlocked, HarnessResult
 from backend.applier.harness.form_config import FormModelConfig
 from backend.applier.harness.form_model import Fact
+from backend.applier.harness.outcome import (
+    Doubt,
+    HarnessBlocked,
+    HarnessResult,
+    ReadyReport,
+)
 from backend.applier.harness.snapshot import observe
 from backend.applier.harness.writing import TextWanted
 from backend.applier.review import Attempt
@@ -482,7 +487,7 @@ async def test_a_cancel_does_not_hide_a_possible_send(monkeypatch, tab):
 
     async def harness(page, given):
         attempt.stop()
-        raise HarnessBlocked("stopped", result=ready(doubt=agent.Doubt("press")))
+        raise HarnessBlocked("stopped", result=ready(doubt=Doubt("press")))
 
     monkeypatch.setattr(runner, "run_harness", harness)
     outcome = await apply(tab, attempt=attempt)
@@ -752,7 +757,7 @@ async def test_redirect_to_a_blocked_site_stops_before_the_model(monkeypatch, ta
     (False, True, "needs_verification"),
 ])
 async def test_a_step_that_may_have_sent_is_verified(monkeypatch, tab, gone, raised, status):
-    result = ready(doubt=agent.Doubt("page"), form_gone=gone)
+    result = ready(doubt=Doubt("page"), form_gone=gone)
     monkeypatch.setattr(runner, "run_harness", AsyncMock(
         side_effect=HarnessBlocked("may have sent", result=result) if raised else None,
         return_value=result))
@@ -763,7 +768,7 @@ async def test_a_step_that_may_have_sent_is_verified(monkeypatch, tab, gone, rai
 @pytest.mark.parametrize("maybe,status", [
     (False, "awaiting_user_submission"), (True, "needs_verification")])
 async def test_dialog_left_open_is_reported_and_kept(monkeypatch, tab, maybe, status):
-    monkeypatch.setattr(runner, "run_harness", AsyncMock(return_value=ready(doubt=agent.Doubt("page" if maybe else ""))))
+    monkeypatch.setattr(runner, "run_harness", AsyncMock(return_value=ready(doubt=Doubt("page" if maybe else ""))))
     monkeypatch.setattr(runner, "dialog_left_open", AsyncMock(return_value=True))
     outcome = await apply(tab)
     assert outcome.status == status and "dialog box" in outcome.message
@@ -974,7 +979,7 @@ async def test_apply_link_that_can_send_a_profile(browser, extra, handler, outco
 
 async def test_owner_press_without_reaction_needs_verification(monkeypatch, tab):
     monkeypatch.setattr(runner, "run_harness", AsyncMock(
-        return_value=ready(doubt=agent.Doubt("press"), owner_pressed=True)))
+        return_value=ready(doubt=Doubt("press"), owner_pressed=True)))
     outcome = await apply(tab)
     assert outcome.status == "needs_verification" and not tab.page.is_closed()
 
@@ -1016,7 +1021,7 @@ async def test_open_questions_saved_on_success_and_error(monkeypatch, tab, error
 
 
 async def test_not_ready_message_names_reasons(monkeypatch, tab):
-    partial = ready(report=agent.ReadyReport(False, ['Name'], ['Count'], ['City'], 0, False),
+    partial = ready(report=ReadyReport(False, ['Name'], ['Count'], ['City'], 0, False),
                     site_filled=['Work location: Remote'],
                     answers_used=[dict(question='Availability', value='Yes', new=True)])
     monkeypatch.setattr(runner, 'run_harness', AsyncMock(return_value=partial))
@@ -1063,7 +1068,7 @@ async def test_request_row_saved(monkeypatch, tab):
         request_id = request.id
     answers = [dict(question='Availability', value='Yes', new=True),
                dict(question='First name', value='Mira', new=False)]
-    partial = ready(report=agent.ReadyReport(True, [], [], [], 1, None), model='scripted',
+    partial = ready(report=ReadyReport(True, [], [], [], 1, None), model='scripted',
                     answers_used=answers, work_seconds=2.5)
     partial.steps = 3
     monkeypatch.setattr(runner, 'run_harness', AsyncMock(return_value=partial))
@@ -1132,7 +1137,7 @@ async def test_interested_link_reaches_application(browser, label):
 
 async def test_chain_auto_never_reviews_unready_form(monkeypatch, tab):
     use_model(monkeypatch)
-    partial = ready(report=agent.ReadyReport(False, ['Name'], [], [], 0, None))
+    partial = ready(report=ReadyReport(False, ['Name'], [], [], 0, None))
     partial.submit_action = {'label': 'Send'}
     monkeypatch.setattr(runner, 'run_harness', AsyncMock(return_value=partial))
     review_form = AsyncMock(side_effect=AssertionError('unready form'))
@@ -1226,7 +1231,7 @@ async def test_stop_after_a_proven_submit_type_next_keeps_the_tab(monkeypatch, t
     ('permission', 'Fill this form yourself in the open tab'),
 ])
 async def test_doubtful_stop_keeps_the_tab_and_says_why(monkeypatch, tab, waiting, text):
-    partial = ready(doubt=agent.Doubt("press"), waiting_for=waiting)
+    partial = ready(doubt=Doubt("press"), waiting_for=waiting)
     monkeypatch.setattr(runner, 'run_harness', AsyncMock(
         side_effect=HarnessBlocked('Reached the action limit', result=partial)))
     outcome = await apply(tab)
@@ -1254,7 +1259,7 @@ async def test_stopped_run_with_work_in_the_tab_is_the_owners(monkeypatch, tab, 
 
 
 async def test_message_names_following_step_and_empty_optional_fields(monkeypatch, tab):
-    report = agent.ReadyReport(False, [], [], [], 2, None, 'Next', ['City'])
+    report = ReadyReport(False, [], [], [], 2, None, 'Next', ['City'])
     monkeypatch.setattr(runner, 'run_harness', AsyncMock(return_value=ready(report=report)))
     message = (await apply(tab)).message
     assert 'more steps follow: "Next"' in message and 'Left empty (optional): City' in message

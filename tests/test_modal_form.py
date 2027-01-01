@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.applier import site_policy
-from backend.applier.harness import agent, execute
+from backend.applier.harness import controls, execute
 from backend.applier.harness import unattended as u
 from backend.applier.harness.snapshot import observe
 from tests.form_driver import worker
@@ -1073,7 +1073,7 @@ async def test_a_stored_file_chosen_out_of_sight_is_known_by_its_choice(page):  
     read = await u.read_page(page)
     assert read.unlisted == ["CV_Old.pdf"]
     [(frame, document, node, name)] = read.unlisted_files
-    files = await page.evaluate(agent._STORED_FILES)
+    files = await page.evaluate(controls.STORED_FILES)
     assert (frame, name) == (page.main_frame, "CV_Old.pdf")
     assert node == next(entry["node"] for entry in files if entry["checked"])
     assert document == await page.evaluate("performance.timeOrigin")

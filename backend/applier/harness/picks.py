@@ -1,3 +1,4 @@
+# pyright: strict, reportPrivateUsage=false
 """Choose an entry in a list that is opened by a search box of the page.
 
 Some systems draw a question as a text field that searches a list: the list opens elsewhere in
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 
 import phonenumbers
@@ -53,20 +55,22 @@ class Pick:
 
     chosen: str = ""
     opened: bool = False
+#: Gets the texts of all entries and returns the place of one, or None.
+type Choose = Callable[[Sequence[str]], int | None]
 
 
-async def node_handle(frame: Frame, node):
+async def node_handle(frame: Frame, node: int) -> ElementHandle | None:
     return (await frame.evaluate_handle(
         "node => window.__jobpilotHarness?.nodes.get(node) || null", node)).as_element()
 
 
-async def chosen(control) -> list[str]:
+async def chosen(control: ElementHandle) -> list[str]:
     """The entries that the box shows as chosen."""
     return await control.evaluate(
         "e => e.isConnected && window.__jobpilotHarness?.picker?.(e)?.chosen || []")
 
 
-async def _opened(control, wait=_LIST_WAIT_S):
+async def _opened(control: ElementHandle, wait: float = _LIST_WAIT_S) -> ElementHandle | None:
     """The open list of the box once it holds entries that stand still, else None."""
     last = None
     for _ in range(max(1, round(wait / _LOOK_S))):
@@ -81,7 +85,7 @@ async def _opened(control, wait=_LIST_WAIT_S):
 
 
 async def _entries(
-    page: Page, frame: Frame, found,
+    page: Page, frame: Frame, found: ElementHandle,
 ) -> tuple[list[tuple[str, int]], ElementHandle | None] | None:
     """Every entry of the list, a part at a time; None when its end was not reached."""
     box = (await found.evaluate_handle(_SCROLLER)).as_element()
@@ -111,7 +115,7 @@ async def _entries(
     return None
 
 
-async def pick(page: Page, frame: Frame, control, select, *, text: str | None = None) -> Pick:
+async def pick(page: Page, frame: Frame, control: ElementHandle, select: Choose, *, text: str | None = None) -> Pick:
     """Open the list of the search box *control* and choose the one entry that *select* names.
 
     *select* gets the texts of all entries and returns the place of one, or None. *text* is
@@ -157,14 +161,14 @@ async def pick(page: Page, frame: Frame, control, select, *, text: str | None = 
             "(e, at) => e.scrollTo({top: at - e.clientHeight / 2, behavior: 'instant'})",
             entries[place][1] if place is not None else 0)
         await asyncio.sleep(_LOOK_S)
-    if place is None:
+    if place is None or found is None:
         return Pick(opened=True)
     if not await _press_entry(page, frame, found, box, entries[place]):
         return Pick(opened=True)
     return Pick(await taken(control, [entries[place][0]]))
 
 
-async def _clear(control) -> None:
+async def _clear(control: ElementHandle) -> None:
     """Take typed text out again: it is no answer."""
     try:
         await control.fill("", timeout=1000)
@@ -172,11 +176,13 @@ async def _clear(control) -> None:
         pass  # It stays: the ready check does not take it for an answer.
 
 
-async def _press_entry(page: Page, frame: Frame, found, box, wanted) -> bool:
+async def _press_entry(page: Page, frame: Frame, found: ElementHandle, box: ElementHandle | None,
+                       wanted: tuple[str, int]) -> bool:
     """Press one entry. A scroll makes a long list draw its entries anew: look for it again.
 
     An entry that is a button which sends the form is not pressed: the click guard judges it.
     """
+    entry: ElementHandle | None = None
     for last in (False, True):
         for settled in (False, True):
             entry = (await frame.evaluate_handle(_ROW, [found, box, *wanted])).as_element()
@@ -187,6 +193,7 @@ async def _press_entry(page: Page, frame: Frame, found, box, wanted) -> bool:
                 await entry.evaluate(
                     "e => e.scrollIntoView({block: 'center', behavior: 'instant'})")
                 await asyncio.sleep(_LOOK_S)
+        assert entry is not None
         try:
             await press(page, entry)
             return True
@@ -196,7 +203,8 @@ async def _press_entry(page: Page, frame: Frame, found, box, wanted) -> bool:
     return False
 
 
-async def taken(control, names, wait=_LIST_WAIT_S) -> str:
+async def taken(control: ElementHandle, names: Collection[str],
+                wait: float = _LIST_WAIT_S) -> str:
     """The one entry that the box shows as chosen, when it is one of *names*; else ""."""
     for _ in range(round(wait / _LOOK_S)):
         shown = await chosen(control)
@@ -206,11 +214,11 @@ async def taken(control, names, wait=_LIST_WAIT_S) -> str:
     return ""
 
 
-async def is_open(control) -> bool:
+async def is_open(control: ElementHandle) -> bool:
     return await _opened(control, 3 * _LOOK_S) is not None
 
 
-async def close(page: Page, control) -> None:
+async def close(page: Page, control: ElementHandle) -> None:
     """Close a list that stays open. Never by a key inside a dialog: it would close the form."""
     try:
         if await control.evaluate(
@@ -225,9 +233,13 @@ def same(one: str, other: str) -> bool:
     return match_option([one], other) == 0
 
 
-def entry_of(value: str):
+def none_of_them(entries: Sequence[str]) -> None:
+    """Chooses nothing: what the list offers is only read."""
+
+
+def entry_of(value: str) -> Choose:
     """Chooses the one entry that equals a stored value."""
-    return lambda entries: match_option(entries, value)
+    return lambda entries: match_option(list(entries), value)
 
 
 # How lists write a country, where it is not the name that the phone library gives.
@@ -238,15 +250,15 @@ _ALSO = {
 _CODE = re.compile(r"(?<![\w+])\+ ?(\d{1,3})(?![\s-]?\d)")
 
 
-def country_of(number):
+def country_of(number: phonenumbers.PhoneNumber) -> Choose:
     """Chooses the one entry that shows the dialling code and the country of *number*."""
     region = phonenumbers.region_code_for_number(number) or ""
     names = [*_ALSO.get(region, ()), *filter(None, (
         geocoder.country_name_for_number(number, language)
         for language in ("en", "fr", "de", "es", "it", "pt", "nl")))]
-    alone = len(phonenumbers.COUNTRY_CODE_TO_REGION_CODE.get(number.country_code, ())) == 1
+    alone = len(phonenumbers.COUNTRY_CODE_TO_REGION_CODE.get(number.country_code or 0, ())) == 1
 
-    def select(entries):
+    def select(entries: Sequence[str]) -> int | None:
         coded = [i for i, entry in enumerate(entries)
                  if _CODE.findall(entry) == [str(number.country_code)]]
         named = [i for i in coded if any(

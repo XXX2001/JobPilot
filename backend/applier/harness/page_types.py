@@ -163,6 +163,54 @@ class Upload(Target):
     submits: bool
 
 
+class UploadTarget(TypedDict, total=False):
+    """What stands around a file input: see `UPLOAD_TARGET`."""
+
+    label: str
+    full_label: str
+    name: str
+    input_id: str
+    accept: str
+    submits: bool
+    required: bool
+    nearby_text: str
+    around: list[str]
+
+
+class PageButton(TypedDict):
+    """A button as the ready check reads it, also out of view."""
+
+    node: int
+    label: str
+    text: str
+    link: bool
+    sends: bool
+    below: bool  # under the last field
+    disabled: bool
+    expands: bool
+    aside: bool
+
+
+class PageState(TypedDict):
+    """What the ready check reads of a whole frame besides its fields."""
+
+    buttons: list[PageButton]
+    unlisted: list[str]
+    unopened: list[str]
+    signatures: list[str]
+    loading: bool
+    alerts: list[str]
+    files: list[str]
+
+
+class Refused(TypedDict):
+    """A field that the page marks as wrong."""
+
+    node: int
+    name: str
+    error: str
+
+
 class MoreOptions(TypedDict):
     offered: list[Select]
     others: list[str]
@@ -209,6 +257,23 @@ class Snapshot(TypedDict):
     fingerprint: str
     frames: list[FrameState | None]
     _frame_refs: list[Frame]
+
+
+class PastStep(TypedDict):
+    """A step of this run, as the next question to the model tells it."""
+
+    action: str
+    kind: str
+    text: str | None
+    page_changed: bool | None  # None until the next look measures it
+    skipped: bool
+    click_id: Identity | None  # a press on an "Open <field>" control
+
+
+#: What the ready check reads: whatever asks for a value or a file.
+type Reading = Control | Field | Upload
+#: The question that a control belongs to: a frame, its document, and a control or a group there.
+type Key = tuple[Frame, object, object]
 
 
 def identity_of(snap: Snapshot, target: Target) -> Identity:

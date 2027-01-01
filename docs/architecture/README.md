@@ -103,12 +103,12 @@ The queue chooses which CV goes along before the form opens (`backend/applier/ta
 
 ### 7. Form
 
-The engine reserves a place in the daily limit (`backend/applier/engine.py#ApplicationEngine.apply`). The form driver opens a tab in the JobPilot Chrome and fills the form step by step (`backend/applier/harness/runner.py#_harness_apply`, `backend/applier/harness/form_model.py#ModelChain.step`). Answers come from the profile, stored answers (`backend/applier/answers.py#load_facts`) and your CV. It ends with a ready report (`backend/applier/harness/agent.py#check_ready`). [Form driver](form-driver.md).
+The engine reserves a place in the daily limit (`backend/applier/engine.py#ApplicationEngine.apply`). The form driver opens a tab in the JobPilot Chrome and fills the form step by step (`backend/applier/harness/runner.py#Filling.run`, `backend/applier/harness/form_model.py#ModelChain.step`). Answers come from the profile, stored answers (`backend/applier/answers.py#load_facts`) and your CV. It ends with a ready report (`backend/applier/harness/ready.py#check_ready`). [Form driver](form-driver.md).
 
 ### 8. Checks before the send
 
-1. Every reason to leave the form to you must be absent (`backend/applier/harness/runner.py#_left_to_owner`), also the form model's concern about the form.
-2. If an open reCAPTCHA v2 is the one thing missing, one automated try (`backend/applier/harness/agent.py#_Run.solve_captcha`). The page is watched from then until the click, so that nothing is sent twice (`backend/applier/harness/agent.py#SendWatch`).
+1. Every reason to leave the form to you must be absent (`backend/applier/harness/runner.py#check_send`), also the form model's concern about the form.
+2. If an open reCAPTCHA v2 is the one thing missing, one automated try (`backend/applier/harness/agent.py#_Run.solve_captcha`). The page is watched from then until the click, so that nothing is sent twice (`backend/applier/harness/outcome.py#SendWatch`).
 3. The page is read again and must be as before (`backend/applier/harness/runner.py#_review`).
 4. The database is read again: pause, level, limit, hours, filters, permissions (`backend/applier/autopilot.py#before_click`).
 
@@ -144,7 +144,7 @@ Only a confirmation on the page makes the application `applied` (`backend/applie
 | [batch search and scheduler](batch-scheduler.md) | on-demand run, scheduled jobs |
 | [documents](documents.md) | CV and letter tailoring, compilation, file storage |
 | [language models](llm.md) | which model does which task, providers, limits |
-| [apply engine](apply-engine.md) | apply modes, state machine, outcomes |
+| [apply engine](apply-engine.md) | apply modes, outcomes, review |
 | [prepare queue and autopilot](prepare-queue-and-autopilot.md) | queue states, pace, sending without the owner |
 | [form driver](form-driver.md) | reading and filling a form |
 | [phone hand-over](phone-handover.md) | the owner's turn in a waiting tab, from a phone |

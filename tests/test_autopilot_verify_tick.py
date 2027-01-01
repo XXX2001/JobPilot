@@ -10,6 +10,8 @@ battery (test 2) is the confirmed false-send the critic found: each line must ke
 
 from types import SimpleNamespace
 
+import pytest
+
 from backend.applier.harness import agent as ag
 from backend.applier.harness import unattended as u
 
@@ -73,23 +75,15 @@ async def test_a_binding_line_beside_the_declaration_is_held_by_the_floor():
         assert await held(block(), verified=True, after=line) is True, line
 
 
-# ── 3 & 4. accept_verified_terms only acts for concern "none" with the verifier on ─────────────
+# ── 3 & 4. a held box is ticked only for concern "none" with the verifier on ─────────────
 
-def _run(*, verify_forms: bool, concern: str) -> SimpleNamespace:
-    return SimpleNamespace(
-        unattended=True, verify_forms=verify_forms, chain=object(),
-        result=SimpleNamespace(concern=concern),
-    )
-
-
-async def test_accept_verified_terms_declines_when_the_model_flagged_the_page():
-    run = _run(verify_forms=True, concern="asks_payment")
-    assert await ag._Run.accept_verified_terms(run, {"actions": []}) is False
-
-
-async def test_accept_verified_terms_declines_when_verify_forms_is_off():
-    run = _run(verify_forms=False, concern="none")
-    assert await ag._Run.accept_verified_terms(run, {"actions": []}) is False
+@pytest.mark.parametrize("verify_forms, concern", [(True, "asks_payment"), (False, "none")])
+async def test_a_held_box_needs_the_verifier_and_a_page_without_concern(verify_forms, concern):
+    run = SimpleNamespace(
+        account=None, result=SimpleNamespace(concern=concern, unjudged=False),
+        setup=SimpleNamespace(unattended=True, verify_forms=verify_forms, accept_terms=True,
+                              declare_notices=False))
+    assert await ag._Run.accept_terms(run, {"actions": []}, verified=True) is False
 
 
 # ── 5. A bare amount with no money word (the critic's floor hole) is held by the money floor ───

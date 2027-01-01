@@ -74,7 +74,7 @@ What each level does is on [applying](applying.md#autopilot).
 
 | Method | Path | Response model | Purpose |
 |---|---|---|---|
-| POST | `/api/prepare` | `QueueOut` | Queue 1 to 50 matches: `{match_ids, links}`, where `links` maps a match id to an employer's application link. All or none. **409** `{detail, match_ids, needs_link}`; 409 without a form model or decision model; 404; 422 |
+| POST | `/api/prepare` | `QueueOut` | Queue 1 to 50 matches: `{match_ids, links}`, where `links` maps a match id to an employer's application link. All or none. **409** `{detail, match_ids, needs_link}`; 409 without a form model; 404; 422 |
 | GET | `/api/prepare` | `QueueOut` | `requests` that are not closed, `pause` (why no queued form starts now) and `enabled` |
 | POST | `/api/prepare/check` | `CheckOut` | Read each waiting tab once. Adds `checked`: `{id, outcome}` with `confirmed`, `open`, `closed` or `unreadable` |
 | POST | `/api/prepare/{request_id}/close` | `RequestOut` | Take a request off the list and close its tab. **409** if the tab cannot be closed |

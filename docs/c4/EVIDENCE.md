@@ -7,30 +7,27 @@ change the `evidence` in `model/*.c4` and regenerate.
 Status: **OK** = the quoted text is on that line; **MOVED** = found on another line;
 **BROKEN** = gone. A relationship tagged `assumed` was inferred, not read.
 
-Relationships: 117, of which 0 tagged `assumed`.
+Relationships: 113, of which 0 tagged `assumed`.
 
 ## Relationships
 
 | From | To | What | Kind | Evidence | Status |
 |---|---|---|---|---|---|
-| Autopilot policy | Database | reads the jobs judged apply | sql | backend/applier/autopilot.py:346 | OK |
-| In-page captcha solver | Decision model server | classifies image tiles | llm | backend/applier/recaptcha_inpage/decisions.py:268 | OK |
+| Autopilot policy | Database | reads the jobs judged apply | sql | backend/applier/autopilot.py:347 | OK |
+| In-page captcha solver | Decision model server | classifies image tiles | llm | backend/applier/recaptcha_inpage/decisions.py:134 | OK |
 | Chrome adapter and site policy | JobPilot Chrome | starts and attaches | cdp | backend/browser/chrome.py:346<br>backend/browser/chrome.py:77 | OK<br>OK |
-| Application engine | Prepare queue | checks pace and claims the row |  | backend/applier/engine.py:327<br>backend/applier/engine.py:379 | OK<br>OK |
-| Application engine | Recorder and daily limit | reserves a slot, writes the outcome |  | backend/applier/engine.py:368<br>backend/applier/engine.py:550 | OK<br>OK |
-| Application engine | Apply strategies | dispatches |  | backend/applier/engine.py:706 | OK |
-| Older fillers (Tier 1 and 2) | Browser-agent model | Tier 2 | llm | backend/applier/auto_apply.py:552 | OK |
-| Older fillers (Tier 1 and 2) | In-page captcha solver | on a captcha |  | backend/applier/form_filler.py:194 | OK |
-| Older fillers (Tier 1 and 2) | Writing clients | maps the fields | llm | backend/applier/form_filler.py:227 | OK |
-| Prepare queue | Autopilot policy | picks jobs |  | backend/applier/prepare.py:905 | OK |
-| Prepare queue | Chrome adapter and site policy | makes sure Chrome runs |  | backend/applier/prepare.py:969 | OK |
-| Prepare queue | Application engine | starts one attempt |  | backend/applier/prepare.py:1017 | OK |
-| Prepare queue | CV chooser | chooses the CV |  | backend/applier/prepare.py:999 | OK |
+| Application engine | Manual apply | manual mode: opens the link |  | backend/applier/engine.py:212 | OK |
+| Application engine | Prepare queue | checks pace and claims the row |  | backend/applier/engine.py:220<br>backend/applier/engine.py:227 | OK<br>OK |
+| Application engine | Recorder and daily limit | reserves a slot, writes the outcome |  | backend/applier/engine.py:224<br>backend/applier/engine.py:282 | OK<br>OK |
+| Application engine | Attempt and review | passes the owner's decision |  | backend/applier/engine.py:119 | OK |
+| Application engine | Runner | auto and assisted: fills the form |  | backend/applier/engine.py:259 | OK |
+| Prepare queue | Autopilot policy | picks jobs |  | backend/applier/prepare.py:910 | OK |
+| Prepare queue | Chrome adapter and site policy | makes sure Chrome runs |  | backend/applier/prepare.py:974 | OK |
+| Prepare queue | Application engine | starts one attempt |  | backend/applier/prepare.py:1022 | OK |
+| Prepare queue | CV chooser | chooses the CV |  | backend/applier/prepare.py:1004 | OK |
 | Recorder and daily limit | Database | applications and events | sql | backend/applier/recorder.py:132 | OK |
-| Apply strategies | Older fillers (Tier 1 and 2) | when neither is set |  | backend/applier/auto_apply.py:176 | OK |
-| Apply strategies | Runner | when a form model or decision endpoint is set |  | backend/applier/auto_apply.py:135<br>backend/applier/assisted_apply.py:115 | OK<br>OK |
-| CV chooser | Form models | adapts the CV | llm | backend/applier/tailor.py:126 | OK |
-| CV chooser | Document pipelines | adapts the CV |  | backend/applier/tailor.py:191 | OK |
+| CV chooser | Form models | adapts the CV | llm | backend/applier/tailor.py:127 | OK |
+| CV chooser | Document pipelines | adapts the CV |  | backend/applier/tailor.py:194 | OK |
 | Source adapters | Company job APIs | signed-out requests | http | backend/scraping/sources/base.py:60 | OK |
 | Source adapters | Job boards | Indeed and LinkedIn guest API, no shared budget | http | backend/scraping/sources/base.py:60 | OK |
 | Browser-agent scraping | Browser-agent model | drives a browser | llm | backend/scraping/adaptive_scraper.py:51 | OK |
@@ -74,37 +71,36 @@ Relationships: 117, of which 0 tagged `assumed`.
 | Document pipelines | Tectonic | compiles | proc | backend/latex/compiler.py:87 | OK |
 | Writing clients | Writing models | generates text or JSON | llm | backend/llm/factory.py:22 | OK |
 | Accounts and codes | Gmail and Google sign-in | reads the emailed code | cdp | backend/applier/harness/mailbox.py:572 | OK |
-| Form model chain | Form models | one JSON answer per step | llm | backend/applier/harness/form_model.py:1026 | OK |
-| Click policy | Step guard | does another step follow? |  | backend/applier/harness/agent.py:4094 | OK |
-| Older decision client | Decision model server | one decision per step | llm | backend/applier/harness/decide.py:51 | OK |
-| Executor | JobPilot Chrome | moves the mouse, types | cdp | backend/applier/harness/execute.py:461 | OK |
-| Owner hand-off | In-page captcha solver | only with no form model and no phone link |  | backend/applier/harness/agent.py:3365 | OK |
-| Form loop | Answers and persona | answers usual wordings by code |  | backend/applier/harness/agent.py:1708 | OK |
-| Form loop | In-page captcha solver | one try, last step before the send |  | backend/applier/harness/agent.py:3326 | OK |
-| Form loop | Accounts and codes | handles account pages first |  | backend/applier/harness/agent.py:4571 | OK |
-| Form loop | Form model chain | 3. asks for the next step |  | backend/applier/harness/agent.py:2720 | OK |
-| Form loop | Click policy | 4. judges the click |  | backend/applier/harness/agent.py:4840 | OK |
-| Form loop | Consent and page judge | 2. ticks notices, reads conditions |  | backend/applier/harness/agent.py:2011<br>backend/applier/harness/agent.py:1868 | OK<br>OK |
-| Form loop | Older decision client | older path |  | backend/applier/harness/agent.py:4711 | OK |
-| Form loop | Executor | clicks the allowed button |  | backend/applier/harness/agent.py:5165 | OK |
-| Form loop | Owner hand-off | waits for the owner |  | backend/applier/harness/agent.py:3342 | OK |
-| Form loop | Page reader | 1. observes |  | backend/applier/harness/agent.py:1714 | OK |
-| Form loop | Send watch | watches from the try to the click |  | backend/applier/harness/agent.py:3323<br>backend/applier/harness/agent.py:3339 | OK<br>OK |
-| Form loop | Field and upload worker | 5. types or attaches |  | backend/applier/harness/agent.py:4429 | OK |
-| Page reader | JobPilot Chrome | reads every frame | cdp | backend/applier/harness/snapshot.py:216 | OK |
-| Runner | Answers and persona | loads the stored facts |  | backend/applier/harness/runner.py:1297 | OK |
-| Runner | Chrome adapter and site policy | opens a tab |  | backend/applier/harness/runner.py:1410 | OK |
-| Runner | Phone hand-over | offers the tab to the phone |  | backend/applier/harness/runner.py:1528 | OK |
-| Runner | Form loop | fills the form |  | backend/applier/harness/runner.py:1500 | OK |
-| Runner | Send gate | may it be sent? |  | backend/applier/harness/runner.py:1585<br>backend/applier/harness/runner.py:1491<br>backend/applier/harness/runner.py:1613 | OK<br>OK<br>OK |
-| Send gate | Autopilot policy | last permission before the click |  | backend/applier/harness/runner.py:1606 | OK |
-| Send gate | Submission check | was it sent? |  | backend/applier/harness/runner.py:576 | OK |
-| Send gate | Consent and page judge | what does sending accept? |  | backend/applier/harness/runner.py:658 | OK |
-| Send gate | Executor | the click that sends |  | backend/applier/harness/runner.py:554 | OK |
-| Send gate | Answer provenance | is every answer proven? |  | backend/applier/harness/runner.py:644 | OK |
-| Send gate | Send watch | sent meanwhile? |  | backend/applier/harness/runner.py:955 | OK |
-| Field and upload worker | Form models | writes open answers and letters | llm | backend/applier/harness/runner.py:1330 | OK |
-| Field and upload worker | Executor | fills |  | backend/applier/harness/agent.py:4429<br>backend/applier/harness/agent.py:3023 | OK<br>OK |
+| Form model chain | Form models | one JSON answer per step | llm | backend/applier/harness/form_model.py:1088 | OK |
+| Click policy | Step guard | does another step follow? |  | backend/applier/harness/agent.py:2802 | OK |
+| Executor | JobPilot Chrome | moves the mouse, types | cdp | backend/applier/harness/execute.py:466 | OK |
+| Form loop | Answers and persona | answers usual wordings by code |  | backend/applier/harness/agent.py:522 | OK |
+| Form loop | In-page captcha solver | one try, last step before the send |  | backend/applier/harness/agent.py:2073 | OK |
+| Form loop | Accounts and codes | handles account pages first |  | backend/applier/harness/agent.py:3419 | OK |
+| Form loop | Form model chain | 3. asks for the next step |  | backend/applier/harness/agent.py:1482 | OK |
+| Form loop | Click policy | 4. judges the click |  | backend/applier/harness/agent.py:3536 | OK |
+| Form loop | Consent and page judge | 2. ticks notices, reads conditions |  | backend/applier/harness/agent.py:832<br>backend/applier/harness/agent.py:679 | OK<br>OK |
+| Form loop | Entry guard | guards a press of Apply |  | backend/applier/harness/agent.py:2749 | OK |
+| Form loop | Executor | clicks the allowed button |  | backend/applier/harness/agent.py:3662 | OK |
+| Form loop | Owner hand-off | waits for the owner |  | backend/applier/harness/agent.py:2089 | OK |
+| Form loop | Page reader | 1. observes |  | backend/applier/harness/agent.py:528 | OK |
+| Form loop | Send watch | watches from the try to the click |  | backend/applier/harness/agent.py:2070<br>backend/applier/harness/agent.py:2086 | OK<br>OK |
+| Form loop | Field and upload worker | 5. types or attaches |  | backend/applier/harness/agent.py:3137 | OK |
+| Page reader | JobPilot Chrome | reads every frame | cdp | backend/applier/harness/snapshot.py:227 | OK |
+| Runner | Answers and persona | loads the stored facts |  | backend/applier/harness/runner.py:1318 | OK |
+| Runner | Chrome adapter and site policy | opens a tab |  | backend/applier/harness/runner.py:1354 | OK |
+| Runner | Phone hand-over | offers the tab to the phone |  | backend/applier/harness/runner.py:1390 | OK |
+| Runner | Form loop | fills the form |  | backend/applier/harness/runner.py:1260 | OK |
+| Runner | Send gate | may it be sent? |  | backend/applier/harness/runner.py:1574<br>backend/applier/harness/runner.py:1496<br>backend/applier/harness/runner.py:1590 | OK<br>OK<br>OK |
+| Send gate | Autopilot policy | last permission before the click |  | backend/applier/harness/runner.py:1502 | OK |
+| Send gate | Attempt and review | shows the filled form and waits |  | backend/applier/harness/runner.py:845<br>backend/applier/harness/runner.py:862 | OK<br>OK |
+| Send gate | Submission check | was it sent? |  | backend/applier/harness/runner.py:538 | OK |
+| Send gate | Consent and page judge | what does sending accept? |  | backend/applier/harness/runner.py:656 | OK |
+| Send gate | Executor | the click that sends |  | backend/applier/harness/runner.py:541 | OK |
+| Send gate | Answer provenance | is every answer proven? |  | backend/applier/harness/runner.py:641 | OK |
+| Send gate | Send watch | sent meanwhile? |  | backend/applier/harness/runner.py:961 | OK |
+| Field and upload worker | Form models | writes open answers and letters | llm | backend/applier/harness/runner.py:1314 | OK |
+| Field and upload worker | Executor | fills |  | backend/applier/harness/agent.py:3137<br>backend/applier/harness/agent.py:1852 | OK<br>OK |
 | Gmail API sync | Gmail and Google sign-in | Gmail API, read only | http | backend/gmail/client.py:9 | OK |
 | Mailbox read in Chrome | JobPilot Chrome | reads the Gmail page | cdp | backend/gmail/chrome_list.py:170 | OK |
 | Access boundary | REST routers | admits commands with a session |  | backend/main.py:384 | OK |
@@ -123,7 +119,7 @@ Relationships: 117, of which 0 tagged `assumed`.
 | Timers | Gmail API sync | gmail_poll | timer | backend/main.py:73 | OK |
 | Timers | Mailbox read in Chrome | mailbox_poll | timer | backend/main.py:319 | OK |
 | JobPilot Chrome | Job boards | signed-in posting pages | http | backend/scraping/chrome_reader.py:244 | OK |
-| JobPilot Chrome | Application sites | shows and submits forms | http | backend/applier/harness/runner.py:1414 | OK |
+| JobPilot Chrome | Application sites | shows and submits forms | http | backend/applier/harness/runner.py:1360 | OK |
 | Launcher | Backend | starts and waits for health | proc | scripts/launcher/main.py:512 | OK |
 | Launcher | JobPilot Chrome | opens the app in it | proc | scripts/launcher/main.py:354 | OK |
 | Web interface | Access boundary | REST and live events | http | frontend/src/lib/api.ts:57<br>frontend/src/lib/stores/websocket.ts:66 | OK<br>OK |
@@ -144,13 +140,11 @@ Relationships: 117, of which 0 tagged `assumed`.
 | Chrome adapter and site policy (`jobpilot.backend.apply.chromeAdapter`) | backend/browser/chrome.py | yes |
 | Application engine (`jobpilot.backend.apply.engine`) | backend/applier/engine.py | yes |
 | Phone hand-over (`jobpilot.backend.apply.handover`) | backend/applier/handover.py | yes |
-| Older fillers (Tier 1 and 2) (`jobpilot.backend.apply.legacyFill`) | backend/applier/form_filler.py | yes |
+| Manual apply (`jobpilot.backend.apply.manual`) | backend/applier/manual_apply.py | yes |
 | Prepare queue (`jobpilot.backend.apply.queue`) | backend/applier/prepare.py | yes |
 | Recorder and daily limit (`jobpilot.backend.apply.recorder`) | backend/applier/daily_limit.py | yes |
 | Recorder and daily limit (`jobpilot.backend.apply.recorder`) | backend/applier/recorder.py | yes |
-| Apply strategies (`jobpilot.backend.apply.strategies`) | backend/applier/assisted_apply.py | yes |
-| Apply strategies (`jobpilot.backend.apply.strategies`) | backend/applier/auto_apply.py | yes |
-| Apply strategies (`jobpilot.backend.apply.strategies`) | backend/applier/manual_apply.py | yes |
+| Attempt and review (`jobpilot.backend.apply.review`) | backend/applier/review.py | yes |
 | CV chooser (`jobpilot.backend.apply.tailor`) | backend/applier/tailor.py | yes |
 | Submission check (`jobpilot.backend.apply.verifier`) | backend/applier/verification.py | yes |
 | Source adapters (`jobpilot.backend.discovery.adapters`) | backend/scraping/sources | yes |
@@ -174,7 +168,7 @@ Relationships: 117, of which 0 tagged `assumed`.
 | Form model chain (`jobpilot.backend.harness.chain`) | backend/applier/harness/form_model.py | yes |
 | Click policy (`jobpilot.backend.harness.clickPolicy`) | backend/applier/harness/agent.py | yes |
 | Consent and page judge (`jobpilot.backend.harness.consent`) | backend/applier/harness/unattended.py | yes |
-| Older decision client (`jobpilot.backend.harness.decide`) | backend/applier/harness/decide.py | yes |
+| Entry guard (`jobpilot.backend.harness.entryGuard`) | backend/applier/harness/entry_guard.py | yes |
 | Executor (`jobpilot.backend.harness.executor`) | backend/applier/harness/execute.py | yes |
 | Owner hand-off (`jobpilot.backend.harness.handoff`) | backend/applier/harness/agent.py | yes |
 | Form loop (`jobpilot.backend.harness.loop`) | backend/applier/harness/agent.py | yes |
@@ -182,7 +176,7 @@ Relationships: 117, of which 0 tagged `assumed`.
 | Page reader (`jobpilot.backend.harness.reader`) | backend/applier/harness/snapshot.py | yes |
 | Runner (`jobpilot.backend.harness.runner`) | backend/applier/harness/runner.py | yes |
 | Send gate (`jobpilot.backend.harness.sendGate`) | backend/applier/harness/runner.py | yes |
-| Send watch (`jobpilot.backend.harness.sendWatch`) | backend/applier/harness/agent.py | yes |
+| Send watch (`jobpilot.backend.harness.sendWatch`) | backend/applier/harness/outcome.py | yes |
 | Step guard (`jobpilot.backend.harness.stepGuard`) | backend/applier/harness/send_guard.py | yes |
 | Field and upload worker (`jobpilot.backend.harness.worker`) | backend/applier/harness/agent.py | yes |
 | Gmail API sync (`jobpilot.backend.mail.gmailSync`) | backend/gmail/sync.py | yes |

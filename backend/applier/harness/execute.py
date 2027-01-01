@@ -100,7 +100,7 @@ class InputInterrupted(PlaywrightError):
     focus_taken = False  # Another control took the focus; it may stand in front of the field.
 
 
-def _interrupted(label: str, focus_taken):
+def _interrupted(label: str, focus_taken: bool):
     interrupted = InputInterrupted(
         f"The page interfered while JobPilot filled the field \"{label}\". "
         "Nothing more was typed: check this field")
@@ -136,7 +136,7 @@ async def enter_text(page: Page, element: ElementHandle, text: str, label: str =
         return False  # The page went on to another document: there is no field to judge.
 
 
-async def kept_in_front(snap: Snapshot, action: Control, wait=0.5) -> bool:
+async def kept_in_front(snap: Snapshot, action: Control, wait: float = 0.5) -> bool:
     """Whether something covers a field and stays there: then only the owner can go on."""
     for pause in (0, wait):
         await asyncio.sleep(pause)
@@ -252,7 +252,7 @@ async def _to_page(frame: Frame, x: float, y: float):
     )
 
 
-async def _page_point(frame: Frame, x: float, y: float, *, local=False):
+async def _page_point(frame: Frame, x: float, y: float, *, local: bool = False):
     if local:
         x, y = await _to_page(frame, x, y)
     # bounding_box uses main-frame coordinates. Check every enclosing iframe too.
@@ -367,7 +367,7 @@ async def _scroll(page: Page, frame: Frame, action: Scroll):
     return await settled()
 
 
-async def _settle(page: Page, frame: Frame, action: Action | Upload, old_url, old_frame_url):
+async def _settle(page: Page, frame: Frame, action: Action | Upload, old_url: str, old_frame_url: str):
     try:
         await frame.evaluate(
             """action => new Promise(resolve => {
@@ -407,7 +407,7 @@ async def _settle(page: Page, frame: Frame, action: Action | Upload, old_url, ol
 # The tabs on which JobPilot filled or chose something that stood in no modal dialog. Such a
 # page is the form itself, whatever dialog it opens later: the send check reads all of it, also
 # after the page drew its fields again or went on to another document.
-_WORKED_OUTSIDE = weakref.WeakSet()
+_WORKED_OUTSIDE: weakref.WeakSet[Page] = weakref.WeakSet()
 _OUTSIDE = """([e, any]) => {
     const field = 'input:not([type=button]):not([type=submit]):not([type=reset])' +
         ':not([type=image]),textarea,select,[contenteditable],[role=checkbox],[role=switch],' +

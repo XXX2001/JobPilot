@@ -103,8 +103,8 @@ def dialog_form(url: str) -> bool:
 
 # The tabs whose addresses are noted, and those that stood on another address than the own
 # page of a job site that was read live.
-_WATCHED: weakref.WeakSet = weakref.WeakSet()
-_ELSEWHERE: weakref.WeakSet = weakref.WeakSet()
+_WATCHED: weakref.WeakSet[Page] = weakref.WeakSet()
+_ELSEWHERE: weakref.WeakSet[Page] = weakref.WeakSet()
 
 
 def watch(page: Page) -> None:

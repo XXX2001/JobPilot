@@ -6,7 +6,7 @@ import asyncio
 import json
 from datetime import datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -198,7 +198,7 @@ async def test_tick_uses_the_real_notifiers(monkeypatch):
         db.add(JobSource(name="gh", type="monitor", config={"adapter": "greenhouse", "slug": "x"}))
         await db.commit()
 
-    await poller.monitor_tick()
+    await poller.monitor_tick(MagicMock())
 
     assert seen == [notify_text]
     assert shortlist.notify_new_match is notify_new_match
@@ -261,7 +261,7 @@ async def test_hanging_ntfy_does_not_hold_up_the_tick(ws, monkeypatch):
     monkeypatch.setattr(form_models, "available", AsyncMock(return_value=[model]))
 
     async def ticks() -> None:
-        await poller.monitor_tick()
+        await poller.monitor_tick(MagicMock())
         assert ws.sent == []  # nothing is announced before the shortlist has read it
         await shortlist.shortlist_tick()
 

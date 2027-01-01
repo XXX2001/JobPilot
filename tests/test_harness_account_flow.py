@@ -552,14 +552,14 @@ async def test_a_sign_up_button_is_never_pressed_when_no_new_account_is_allowed(
     services[0].record_account.assert_not_awaited()
 
 
-async def test_a_sign_up_whose_end_nobody_saw_proves_no_account(page, services):
-    """It counts in today's new accounts, and the next run still asks the site."""
+async def test_a_sign_up_whose_end_nobody_saw_is_not_made_again(page, services):
+    """It counts in today's new accounts, and the next run tries to sign in."""
     services[0].find_account.return_value = SimpleNamespace(
         method="password", status=account_flow.ATTEMPTED)
     acct = flow(services)
     acct.key = HOST
     await acct._choose_mode()
-    assert not acct.known and acct.mode == "signup"
+    assert acct.known and acct.mode == "signin"
 
 
 async def test_the_application_hosts_go_to_the_mail_reader_and_the_link(

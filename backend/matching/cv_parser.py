@@ -60,6 +60,33 @@ def latex_to_text(cv_tex: str) -> str:
     return _LATEX_RE.sub(plain, cv_tex)
 
 
+_COMMENT = re.compile(r"(?<!\\)%.*")
+_BREAK = re.compile(
+    r"\\\\(?:\[[^\]]*\])?"
+    r"|\\(?:item|par|newline|hline|section\*?|subsection\*?)\b(?:\[[^\]]*\])?")
+_BAR = re.compile(
+    r"\\(?:textbar|hfill|cdot|textperiodcentered|textbullet|bullet|quad|qquad|enspace"
+    r"|hspace\*?\{[^}]*\})(?![A-Za-z])|(?<=\s)&(?=\s)")
+_COMMAND = re.compile(
+    r"\\(?:begin|end|vspace\*?|usepackage|documentclass|input|fontsize|color|href|setlength)\*?"
+    r"(?:\[[^\]]*\])?\{[^{}]*\}|\\[A-Za-z@]+\*?(?:\[[^\]]*\])?|[{}$]")
+
+
+def readable(cv: str) -> str:
+    """The text of a CV as a person reads it, one part per line; a CV without LaTeX stays as it is.
+
+    What a layout sets apart stays apart: "English (C1) \\textbar French (B1)" has a bar.
+    """
+    if not re.search(r"\\[A-Za-z]{2,}", cv):
+        return cv
+    text = cv.split("\\begin{document}", 1)[-1]
+    text = latex_to_text(_BAR.sub(" | ", _BREAK.sub("\n", _COMMENT.sub("", text))))
+    text = _COMMAND.sub(" ", text).replace("--", "-")
+    lines = (re.sub(r"(?:\s*\|)+\s*", " | ", " ".join(line.split())).strip(" |")
+             for line in text.splitlines())
+    return "\n".join(line for line in lines if line)
+
+
 @dataclass
 class SkillEntry:
     text: str  # canonical gazetteer name

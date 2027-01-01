@@ -17,6 +17,7 @@ import time
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal
@@ -48,6 +49,7 @@ from backend.applier.site_policy import may_automate, owner_message, site_of
 from backend.applier.verification import PROBE_JS, classify_page
 from backend.browser import choices, chrome, sessions
 from backend.config import settings
+from backend.matching.gazetteer import fold
 from backend.models import (
     Application,
     ApplicationEvent,
@@ -311,56 +313,112 @@ async def tabs_max(db: AsyncSession) -> int:
     return settings.WAITING_TABS_MAX
 
 
-async def _untouched(row: PrepareRequest) -> bool:
-    """Whether the tab proves that nothing was sent: it still shows the form or the sign-in page
-    that JobPilot left, or nobody pressed anything in this document since JobPilot read it."""
-    try:
-        tab = await find_tab(row.target_id)
-        if tab is None:
-            return False
-        page = await _probe(tab)
-        if page.get("form"):
-            return True
-        unused, sign_in = json.loads(await tab.evaluate("""() => {
-            const c = window.__jobpilotHarness;
-            return JSON.stringify([!!c && c.presses + c.submitted === 0,
-                [...document.querySelectorAll('input[type=password]')].some(e => e.checkVisibility())]);
-        }"""))
-        return unused or sign_in and "Sign-in needed on " in (row.reason or "")
-    except Exception:  # noqa: BLE001 - a page that cannot be read proves nothing
+# A button that can send a form, and the ones that only open it.
+_SENDING = re.compile(
+    r"\b(?:submit|send|apply|postule[rz]?|candidater|envoyer|soumettre|transmettre|deposer|valider|confirm\w*|"
+    r"finish|complete|terminer|finaliser|bewerb\w*|absenden|abschicken|einreichen|senden)\b")
+_OPENING = re.compile(r"\b(?:manual(?:ly)?|manuellement|manuell)\b")
+
+
+def _never_sent_by_jobpilot(attempt_id: str | None) -> bool:
+    """Whether the steps of an attempt are all there, and none pressed a button that can send.
+
+    Two presses on such words are a way in: "Apply manually", and "Apply" when the next step
+    notes that it opened the form in another tab.
+    """
+    if not re.fullmatch(r"[0-9a-f]{12}", attempt_id or ""):
         return False
+    path = Path(settings.jobpilot_data_dir) / "attempts" / str(attempt_id) / "steps.jsonl"
+    try:
+        steps = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        ended = bool(steps) and steps[-1]["kind"] == "end"
+        pressed = [(step["target"], after["kind"]) for step, after in pairwise(steps)
+                   if step["kind"] == "click"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return ended and not any(
+        _SENDING.search(words := fold(target)) and not _OPENING.search(words) and after != "entry"
+        for target, after in pressed)
+
+
+#: How long nothing may move in a tab before it counts as left.
+IDLE = timedelta(minutes=10)
+#: A tab that somebody used after JobPilot stays open this long after the last change in it.
+THEIRS = timedelta(days=1)
+# The first look leaves a mark in the page, which a restart of JobPilot does not lose. `same`: it is
+# still the document that the form driver read.
+_TAB_JS = """() => {
+    const driver = window.__jobpilotHarness;
+    const mark = JSON.stringify([driver ? driver.presses + driver.submitted : 0,
+        ...[...document.querySelectorAll('input, textarea, select')].map(e =>
+            e.type === 'password' ? e.value.length : [e.checked, e.value])]);
+    const left = window.__jobpilotLeft ??= {mark, since: Date.now(), used: false};
+    if (left.mark !== mark) Object.assign(left, {mark, since: Date.now(), used: true});
+    return JSON.stringify({same: !!driver, submitted: driver ? driver.submitted : 0,
+        used: left.used, still: (Date.now() - left.since) / 1000});
+}"""
+type LeftTab = Literal["gone", "unreadable", "in use", "used", "sent", "untouched"]
+
+
+async def _left_tab(target: str) -> LeftTab:
+    """What became of the tab of a form that JobPilot left open.
+
+    "sent": a form was submitted, or the words of a confirmation stand there, also beside a job
+    search or similar jobs. "used": somebody typed or pressed there, or opened another page, and
+    then left it for a day.
+    """
+    try:
+        tab = await find_tab(target)
+        if tab is None:
+            return "gone"
+        async with asyncio.timeout(10):
+            state = json.loads(await tab.evaluate(_TAB_JS))
+    except Exception:  # noqa: BLE001 - an open dialog, or a page that is loading
+        return "unreadable"
+    still, theirs = timedelta(seconds=state["still"]), state["used"] or not state["same"]
+    if still < IDLE:
+        return "in use"
+    if state["submitted"] or await _looks_sent(target):
+        return "sent"
+    if theirs:
+        return "used" if still >= THEIRS else "in use"
+    return "untouched"
 
 
 async def _end_picked(db: AsyncSession) -> None:
     """With autopilot on, end the picked forms that an earlier version or level left open.
 
     A form that JobPilot picks now ends by itself, sent or not sent. What is left here is closed
-    the same way. The job is free again only where its open tab shows that nothing was sent;
-    otherwise it is never tried again. Nobody is asked about either.
+    the same way, and nobody is asked. The job is free again only where the steps prove that
+    JobPilot pressed no button that can send, and the tab, if it is still open, is the page that
+    JobPilot read and shows no confirmation. Otherwise it is never tried again. A tab in which
+    somebody works is left alone.
     """
     if not (await autopilot.load(db)).on:
         return
+    now = naive_utc_now()
     rows = list(await db.execute(
         select(PrepareRequest, Application.status)
         .outerjoin(Application, Application.id == PrepareRequest.application_id)
         .where(_UNANSWERED, PrepareRequest.auto_picked,
                func.coalesce(PrepareRequest.reason, "").not_like(f"{MAYBE_SENT}%"),
-               PrepareRequest.finished_at <= naive_utc_now() - LEFT_OPEN)
+               PrepareRequest.finished_at <= now - LEFT_OPEN)
     ))
     for row, application in rows:
         # The message of a form that was prepared for the owner can carry the doubt alone.
-        doubt = SENT_PERHAPS in (row.reason or "") or application == STATUS_NEEDS_VERIFICATION
-        if row.reason != PARKED:  # That one was looked at when its tab was closed.
-            seen = await _confirmed(db, row)
-            if seen == "confirmed":
+        doubt = (SENT_PERHAPS in (row.reason or "") or application == STATUS_NEEDS_VERIFICATION
+                 or not await asyncio.to_thread(_never_sent_by_jobpilot, row.attempt_id))
+        if row.target_id:
+            if await _confirmed(db, row) == "confirmed":
                 await _settle(db)
                 await db.commit()
                 continue
             await db.refresh(row)
-            # A tab that is gone may have been sent before it was closed.
-            doubt = (doubt or seen != "open" or row.status == "failed"
-                     or await _looks_sent(row.target_id) or not await _untouched(row))
-            if not await close_tab(row.target_id):
+            tab = await _left_tab(row.target_id or "")
+            if tab == "in use":
+                continue
+            doubt = doubt or tab in {"unreadable", "used", "sent"}
+        if not await close_tab(row.target_id):
                 continue
         row.status, row.target_id = "failed", None
         row.reason = MAYBE_SENT if doubt else f"{NOT_SENT}the form was left open and not finished."
@@ -756,7 +814,7 @@ async def _looks_sent(target_id: str | None) -> bool:
         page = await _probe(tab) if tab is not None else {}
     except Exception:  # noqa: BLE001 - closing the tab will tell
         return False
-    return not page.get("form") and classify_page(
+    return classify_page(
         text=str(page.get("text", "")), invalid_count=0, url=""
     ).outcome == "confirmed"
 

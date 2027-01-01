@@ -348,3 +348,41 @@ async def test_words_of_trouble_beside_the_form_are_no_refused_sign_up(page, ser
     registry, _ = services
     await run(page, ScriptedClient(STEPS, slots={"Email Address*": "email"}), account_flow=flow(services))
     assert registry.record_account.await_args.kwargs["status"] == "created"
+
+
+NAMED = "<label>Full name* <input name=n></label>"
+
+
+@pytest.mark.parametrize("fields, after, status", [
+    (NAMED, "<p>Ihre Unterlagen sind da.</p>", "needs_verification"),
+    (NAMED, "<p>Ihre Unterlagen sind da.</p><label>Search jobs <input name=s></label>",
+     "needs_verification"),
+    ("", "<p>Ihre Unterlagen sind da.</p>", "cancelled"),  # an address and a password only
+    (NAMED, "<p>We could not open your account. Try again later.</p>", "cancelled"),
+    (NAMED, form(NAME), "applied"),
+])
+async def test_a_sign_up_that_took_a_name_may_have_applied(
+        auto, by_itself, monkeypatch, fields, after, status):  # noqa: F811
+    monkeypatch.setattr(accounts, "job_site_password", AsyncMock(return_value=SECRET))
+    html = by_script("up", after, "form").replace("<label>Password* <input type=password autocomplete=new",
+                                                  fields + "<label>Password* <input type=password autocomplete=new", 1)
+    assert not fields or fields in html
+    steps = [("TYPE_TEXT", "Email Address*", "profile_email"),
+             *([("TYPE_TEXT", "Full name*", "profile_full_name")] if fields else []),
+             ("CLICK", "Create Account", "none"), *(FILL if status == "applied" else [])]
+    application, request = await auto.run(html, models=[judging(Walled(steps), "none")], **ALL)
+    assert application.status == status, request.reason
+
+
+async def test_a_sign_up_of_unknown_end_is_not_made_again(auto, by_itself, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(accounts, "job_site_password", AsyncMock(return_value=SECRET))
+    await accounts.record_account("jobs.example.com", method="password", email="ada@example.com",
+                                  status="attempted", login_url="https://jobs.example.com/apply")
+    pressed = []
+    await auto.tab.page.context.expose_function("signedUp", lambda: pressed.append(1))
+    html = by_script("up", form(NAME), "form").replace("window.signups=", "signedUp();window.signups=")
+    application, request = await auto.run(html, models=[judging(Walled([
+        ("TYPE_TEXT", "Email Address*", "profile_email"), ("CLICK", "Create Account", "none"),
+        *FILL]), "none")], **ALL)
+    assert (application.status, pressed) == ("cancelled", []), request.reason
+    assert request.reason.startswith("Not sent: ")

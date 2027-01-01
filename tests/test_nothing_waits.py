@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -11,7 +12,7 @@ from sqlalchemy import select
 
 from backend.applier import answers, autopilot, prepare
 from backend.applier.harness import runner
-from backend.applier.harness.form_model import Fact
+from backend.applier.harness.form_model import NO_ANSWER, Fact
 from backend.applier.harness.infer import (
     Papers,
     Proposal,
@@ -23,7 +24,9 @@ from backend.applier.harness.infer import (
     topic,
 )
 from backend.applier.harness.outcome import MAYBE_SENT, NOT_SENT
+from backend.config import settings
 from backend.database import AsyncSessionLocal
+from backend.matching.cv_parser import readable
 from backend.models import Application, JobMatch, OpenQuestion, PrepareRequest
 from backend.models.assist import StoredAnswer
 from backend.monitor.shortlist import criteria_hash
@@ -260,8 +263,15 @@ async def test_a_form_the_owner_started_keeps_its_tab_and_its_question(auto, pap
 # ── The queue ─────────────────────────────────────────────────────────────────
 
 
-async def left(reason: str, status: str, application: str, **values) -> int:
+STEPS = [{"kind": "click", "target": "Apply manually"}, {"kind": "click", "target": "Next"},
+         {"kind": "end", "target": "", "result": "needs_owner"}]
+
+
+async def left(reason: str, status: str, application: str, steps=STEPS, **values) -> int:
     """A form of the time before: it waits for the owner."""
+    folder = Path(settings.jobpilot_data_dir) / "attempts" / "0123456789ab"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "steps.jsonl").write_text("".join(json.dumps(step) + "\n" for step in steps))
     (match,) = await seed("https://jobs.example.com/left")
     async with AsyncSessionLocal() as db:
         from backend.models import AutopilotSetting
@@ -277,46 +287,48 @@ async def left(reason: str, status: str, application: str, **values) -> int:
         request = PrepareRequest(**({
             "job_match_id": match, "application_id": row.id, "host": "jobs.example.com",
             "apply_url": "https://jobs.example.com/left", "status": status, "reason": reason,
-            "auto_picked": True, "finished_at": naive_utc_now() - timedelta(hours=3)} | values))
+            "attempt_id": "0123456789ab", "auto_picked": True, "finished_at": naive_utc_now() - timedelta(hours=3)} | values))
         db.add(request)
         await db.commit()
         return request.id
 
 
 class Tab:
-    def __init__(self, text: str, form: bool = True, *, unused=False, sign_in=False):
+    def __init__(self, text: str, form: bool = True, *, still=3600, **state):
         self.page, self.open = {"text": text, "form": form, "invalid": 0, "url": ""}, True
-        self.harness = json.dumps([unused, sign_in])
+        self.state = {"same": True, "submitted": 0, "used": False, "still": still} | state
 
     async def evaluate(self, script):
-        return self.harness if "__jobpilotHarness" in script else self.page
+        return json.dumps(self.state) if "__jobpilotHarness" in script else self.page
 
     async def close(self):
         self.open = False
 
 
-@pytest.mark.parametrize("reason, status, application, tab_, free", [
-    (prepare.PARKED, "failed", "awaiting_submission", None, True),
-    ("Questions are open.", "needs_owner", "awaiting_submission", Tab("First name"), True),
-    ("Questions are open.", "needs_owner", "awaiting_submission", None, False),  # tab gone
-    ("Questions are open.", "needs_owner", "awaiting_submission",
-     Tab("Thank you for applying!", form=False), False),
-    # No known word of a confirmation, and no form any more: the owner may have sent it.
-    ("Sign-in needed on x.example", "needs_owner", "awaiting_submission",
-     Tab("Ihre Bewerbung ist da.", form=False), False),
-    ("Sign-in needed on x.example", "needs_owner", "awaiting_submission",
-     Tab("Sign in", form=False, sign_in=True), True),
-    ("Nothing was filled.", "needs_owner", "awaiting_submission",
-     Tab("The posting", form=False, unused=True), True),
-    ("It may be sent.", "needs_owner", "needs_verification", Tab("First name"), False),
-    ("interrupted", "failed", "pending", Tab("First name"), False),
+SENT_STEPS = [{"kind": "click", "target": "Submit application"}, STEPS[-1]]
+THANKS = "Thank you for applying! Similar jobs: Engineer. Apply now"
+
+
+@pytest.mark.parametrize("reason, status, application, tab_, steps, free", [
+    (prepare.PARKED, "failed", "awaiting_submission", None, STEPS, True),
+    (prepare.PARKED, "failed", "awaiting_submission", None, SENT_STEPS, False),
+    (prepare.PARKED, "failed", "awaiting_submission", None, [], False),
+    ("Questions.", "needs_owner", "awaiting_submission", Tab("First name"), STEPS, True),
+    ("Questions.", "needs_owner", "awaiting_submission", Tab("First name"), SENT_STEPS, False),
+    ("Questions.", "needs_owner", "awaiting_submission", None, STEPS, True),  # Chrome was closed
+    ("Questions.", "needs_owner", "awaiting_submission", None, SENT_STEPS, False),
+    # A page that thanks also has a job search and a button for the next job.
+    ("Questions.", "needs_owner", "awaiting_submission", Tab(THANKS), STEPS, False),
+    ("Questions.", "needs_owner", "awaiting_submission", Tab("First name", submitted=1), STEPS, False),
+    ("It may be sent.", "needs_owner", "needs_verification", Tab("First name"), STEPS, False),
+    ("interrupted", "failed", "pending", Tab("First name"), STEPS[:-1], False),
 ])
 async def test_forms_that_waited_before_are_ended(
-        monkeypatch, reason, status, application, tab_, free):
+        monkeypatch, reason, status, application, tab_, steps, free):
     target = None if reason == prepare.PARKED else "tab-1"
     monkeypatch.setattr(prepare, "find_tab", AsyncMock(
         side_effect=lambda target: tab_ if tab_ is not None and tab_.open else None))
-    await left(reason, status, application, target_id=target)
+    await left(reason, status, application, steps, target_id=target)
     async with AsyncSessionLocal() as db:
         await prepare._end_picked(db)
     (request,), (row,), (question,) = await rows(), await rows(Application), await rows(OpenQuestion)
@@ -328,6 +340,32 @@ async def test_forms_that_waited_before_are_ended(
     async with AsyncSessionLocal() as db:
         assert bool(await autopilot._retryable(db)) is free
         assert bool(await autopilot._untried(db)) is free  # and it is picked
+
+
+@pytest.mark.parametrize("state, closed", [
+    ({"still": 300}, False),  # the first look was minutes ago
+    ({"still": 7200, "used": True}, False), ({"still": 7200, "same": False}, False),
+    ({"still": 90000, "used": True}, True), ({"still": 90000, "same": False}, True)])
+async def test_a_tab_that_somebody_used_stays_a_day_and_is_never_tried_again(
+        monkeypatch, state, closed):
+    tab_ = Tab("Ihre Unterlagen", **state)
+    monkeypatch.setattr(prepare, "find_tab", AsyncMock(
+        side_effect=lambda target: tab_ if tab_.open else None))
+    await left("Questions.", "needs_owner", "awaiting_submission", target_id="tab-1")
+    async with AsyncSessionLocal() as db:
+        await prepare._end_picked(db)
+    (request,) = await rows()
+    assert tab_.open is not closed and (request.reason == MAYBE_SENT) is closed
+
+
+async def test_the_mark_in_the_page_sees_what_somebody_types(tab):  # noqa: F811
+    await tab.page.set_content("<input id=a><input id=b type=checkbox>")
+
+    async def look():
+        return json.loads(await tab.page.evaluate(prepare._TAB_JS))
+    assert [(await look())[key] for key in ("used", "same")] == [False, False]
+    await tab.page.fill("#a", "typed by the owner")
+    assert (await look())["used"] and (await look())["used"]
 
 
 @pytest.mark.parametrize("hours, newer_code, again", [(3, False, False), (25, False, True),
@@ -360,6 +398,65 @@ async def test_a_note_about_the_models_does_not_hide_that_nothing_was_sent(auto,
     _, request = await auto.run(form(NAME, "<label>Shoe size <input name=s required></label>"),
                                 models=[away, asks], mode="auto", **ALL)
     assert request.reason.startswith(NOT_SENT) and "local model" in request.reason, request.reason
+
+
+async def test_a_model_that_stops_answering_is_no_fault_of_the_form(
+        auto, by_itself, papers, monkeypatch):  # noqa: F811
+    papers(Proposal())
+    _, request = await auto.run(
+        form(NAME, "<label>Shoe size <input name=s required></label>"
+                   "<label>Hat size <input name=h required></label>"),
+        models=[judging(silent([*FILL, ("ASK_OWNER", "Shoe size", "needs_owner")]), "none")], **ALL)
+    assert request.reason.startswith(NOT_SENT) and NO_ANSWER in request.reason, request.reason
+    assert "Shoe size" in request.reason
+    (other,) = await seed("https://b.example.com/2")
+    async with AsyncSessionLocal() as db:
+        # The job keeps both tries, and the next form waits half an hour for the model.
+        again = PrepareRequest(
+            job_match_id=request.job_match_id, host=request.host, apply_url=request.apply_url,
+            status="failed", reason=f"{NOT_SENT}x", finished_at=naive_utc_now(), auto_picked=True)
+        db.add(again)
+        await db.commit()
+        monkeypatch.setattr(autopilot, "_may_try_again", lambda last, now: True)
+        assert await autopilot._retryable(db)
+        await db.delete(again)
+        await db.commit()
+        await prepare.enqueue(db, [other], {})
+        assert (await prepare.plan_next(db, naive_utc_now()))[1].reason == "form_model"
+
+
+async def test_jobs_without_a_form_go_before_second_tries_and_these_are_few(monkeypatch):
+    monkeypatch.setattr(autopilot, "RETRIES_A_DAY", 2)
+    monkeypatch.setattr(autopilot, "_retryable", AsyncMock(return_value={1, 2, 3}))
+    monkeypatch.setattr(autopilot, "_untried", AsyncMock(
+        return_value={1: 11, 2: 12, 4: 14, 3: 13, 5: 15}))
+    async with AsyncSessionLocal() as db:
+        assert await autopilot.candidates(db) == [14, 15, 11, 12]
+
+
+async def test_second_forms_of_today_are_counted():
+    first, second = await seed("https://a.example.com/1", "https://b.example.com/2")
+    now = naive_utc_now()
+    async with AsyncSessionLocal() as db:
+        for match, days in ((first, 1), (first, 0), (second, 0)):
+            db.add(PrepareRequest(
+                job_match_id=match, host="a.example.com", apply_url="https://a.example.com/1",
+                status="failed", auto_picked=True, started_at=now - timedelta(days=days)))
+            await db.flush()
+        assert await autopilot._retries_today(db) == 1
+
+
+async def test_an_answer_that_the_send_check_refused_is_kept_for_no_form():
+    async with AsyncSessionLocal() as db:
+        kept = await answers.keep_inferred(
+            db, "Are you open to this?", "Yes", company=None, source=answers.INFERRED)
+        other = await answers.keep_inferred(
+            db, "Do you travel?", "Yes", company=None, source=answers.INFERRED)
+    numbers = {int(fact.id.removeprefix("answer_")): said for fact, said in (
+        (kept, "Are you open to this?"), (other, "Do you travel?"))}
+    await runner.forget_refuted(
+        numbers, "Not sent: no stored answer proves the answer to: are you open to this?")
+    assert [row.meaning for row in await rows(StoredAnswer)] == ["Do you travel?"]
 
 
 async def test_a_waiting_form_of_the_owner_stops_no_picked_one(monkeypatch):
@@ -597,3 +694,82 @@ async def test_a_form_that_reads_an_address_is_no_way_to_a_form(auto, by_itself,
         <p>{said}</p><button id=submit>Apply</button></form>""", [], **ALL)
     assert len(gone) == left, request.reason
     assert application.status == ("applied" if left else "cancelled"), request.reason
+
+
+SPEAKS = (r"\textbf{Languages:} Greek (native) \enspace\textbar\enspace English (C1) "
+          r"\enspace\textbar\enspace French (B1)")
+
+
+@pytest.mark.parametrize("line", [
+    SPEAKS, "Languages: Greek (native) - English (C1) - French (B1)",
+    "Greek native English C1 French B1", "English (C1), French (B1)", "French : B1. English : C1"])
+async def test_a_level_belongs_to_the_language_before_it(line):
+    cv = readable(line)
+    papers, quote = Papers(cv), cv.split("\n")[0]
+    for question, answer, right in (
+            ("Are you fluent in French?", "Yes", False), ("What is your level of French?", "C1", False),
+            ("What is your level of French?", "B1", True), ("What is your level of English?", "C1", True),
+            ("Are you fluent in Greek?", "Yes", "native" in line)):
+        about = "Greek" if "Greek" in question else "French" if "French" in question else "English"
+        said = Proposal(answer=answer, basis="stated", about=about, quote=quote)
+        assert bool(allowed(question, [], said, papers)) is right, (question, answer)
+
+
+async def test_a_cv_in_latex_is_read_as_a_person_reads_it():
+    cv = r"""\documentclass[11pt]{article}
+\newcommand{\skill}[1]{\textbf{#1}}
+\begin{document}
+\section*{Work} % not for the reader
+\textbf{Analyst} \hfill 2020 -- 2023 \\[2pt]
+\begin{itemize}\item 30\% less waste \& noise\end{itemize}
+\end{document}"""
+    lines = readable(cv).splitlines()
+    assert lines[-2:] == ["Analyst | 2020 - 2023", "30% less waste & noise"]
+    assert readable("Plain text, 30% \n  of it") == "Plain text, 30% \n  of it"
+
+
+@pytest.mark.parametrize("question, options, answer", [
+    ("Are you willing to travel?", ["Yes, I have a driving licence and a car", "No"], 0),
+    ("Are you willing to relocate?", ["Yes, I already live in Munich", "No"], 0),
+    ("Are you open to work in this location?", ["Yes, I have a work permit", "No"], 0)])
+async def test_a_yes_that_claims_more_is_not_chosen(question, options, answer):
+    said = Proposal(answer=options[answer], basis="willing")
+    assert allowed(question, options, said, PAPERS) is None
+    said = Proposal(answer="Yes", basis="willing")
+    assert allowed(question, ["Yes", "No"], said, PAPERS) == "Yes"
+
+
+@pytest.mark.parametrize("question, line", [
+    ("Avez-vous une habilitation électrique ?", "Habilitation électrique (en cours)"),
+    ("Avez-vous une habilitation électrique ?", "Habilitation électrique expirée"),
+    ("Do you have a driving licence?", "No driving licence"),
+    ("Do you hold the CACES?", "Preparing the CACES"),
+    ("Do you have experience with ABB robots?", "no experience with ABB robots"),
+    ("Do you have a PhD?", "PhD in Biology 2024 - 2097"),
+    ("Do you have a PhD?", "PhD in Biology, since 2024"),
+    ("Are you a registered nurse?", "registered nurse's assistant")])
+async def test_what_is_denied_or_unfinished_is_no_yes(question, line):
+    words = [" ".join(line.split()[i:j]) for i in range(len(line.split())) for j in range(
+        i + 1, len(line.split()) + 1)]
+    yes = "Oui" if "vous" in question else "Yes"
+    for quote in words:  # also when the model leaves the doubt out of its quote
+        for about in words:
+            said = Proposal(answer=yes, basis="stated", about=about, quote=quote)
+            assert allowed(question, [yes, "No"], said, Papers(line)) is None, (quote, about)
+            skill = topic(question, "")
+            assert not skill or accepted(skill, [yes, "No"], said, line) is None, (quote, about)
+
+
+@pytest.mark.parametrize("question, about", [
+    ("Is there anything that keeps you from working here?", "anything that keeps you"),
+    ("Do you have a certificate of good conduct?", "certificate of good conduct"),
+    ("Do you have a forklift licence or would you be willing to obtain one?", "forklift licence"),
+    ("Have you ever had a licence refused?", "licence refused"),
+    ("Do you have a bachelor's degree?", "bachelor's degree"),
+    ("Haben Sie einen Führerschein oder einen Staplerschein?", "Staplerschein")])
+async def test_no_is_said_only_to_what_the_papers_would_show(question, about):
+    no = Proposal(answer="No", basis="absent", about=about)
+    papers = Papers("Master of Science in Biology, 2019. Example University", company="Fictive Foods")
+    assert allowed(question, ["Yes", "No"], no, papers) is None
+    assert allowed("Do you hold an ADELI number?", ["Yes", "No"], no.model_copy(
+        update={"about": "ADELI number"}), papers) == "No"

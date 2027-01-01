@@ -2523,6 +2523,15 @@ _BY_JOINING = re.compile(
     rf"\bby (?:clicking|pressing)(?: on)? \W*(?:create|open|register|sign up)(?: {_MY_ACCOUNT})?|"
     rf"\ben (?:creant|ouvrant) {_MY_ACCOUNT}|\ben (?:vous|m') ?inscrivant|"
     rf"\b(?:mit der|durch die) (?:erstellung|eroffnung|registrierung)(?: {_MY_ACCOUNT})?")
+# Advertising that comes with the account, whatever the same sentence says about its proof.
+_ADVERTISES = re.compile(
+    r"\b(?:marketing|offers?|offres?|partner\w*|partenaires?|commercial\w*|promotion\w*|newsletters?|"
+    r"weekly|daily|monthly|werbung|angebot\w*|publicit\w*|alerts?|alertes?)\b(?=.*\be-?mails?\b)|"
+    r"\be-?mails?\b(?=.*\b(?:marketing|offers?|offres?|partner\w*|partenaires?|commercial\w*|"
+    r"promotion\w*|newsletters?|weekly|werbung|angebot\w*)\b)")
+_PROMISES = re.compile(
+    r"\b(?:you (?:will|ll) (?:receive|get)|we (?:will|ll) send|vous recevrez|nous vous enverrons|"
+    r"sie erhalten|wir senden)\b")
 # The mail that proves the address of the new account.
 _PROOF_MAIL = re.compile(
     r"\b(?:you (?:will|ll) (?:then )?(?:receive|get)|we (?:will|ll) send you|vous (?:recevrez|allez recevoir)|"
@@ -2543,9 +2552,14 @@ async def account_asks_more(page: Page) -> list[str]:
     # Judged as on any page, on a job site that was read live as well: JobPilot opens no
     # account there, and what such a page excused would be kept nowhere.
     found = accepted_by_sending([*read.words, *read.beyond, *read.apart], left)
+    offered = {_normal(label) for label in left}
+    found += [s for text in (*read.words, *read.beyond, *read.apart)
+              for s in re.split(r"(?<=[.!?;])\s+|\n", _normal(text))
+              if _PROMISES.search(s) and _ADVERTISES.search(s) and not any(s in box for box in offered)]
     said = [s for s in dict.fromkeys(found)
             if not (notice_only(s) or _joins_only(s))
-            and _says_more(_PROVES_ADDRESS.sub(" ", _PROOF_MAIL.sub(" ", s)))]
+            and (_ADVERTISES.search(_normal(s))
+                 or _says_more(_PROVES_ADDRESS.sub(" ", _PROOF_MAIL.sub(" ", s))))]
     return list(dict.fromkeys([
         *said, *read.unlisted, *unproven_countries(read.countries),
         *(["a part of the page could not be read"] if read.closed else []),

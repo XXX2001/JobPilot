@@ -1,6 +1,6 @@
 """Expose criteria and owner labels so missed wanted jobs remain visible."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
@@ -30,7 +30,7 @@ class CriteriaIn(BaseModel):
 
 
 class CriteriaOut(BaseModel):
-    criteria: dict | None
+    criteria: dict[str, Any] | None
 
 
 class LabelIn(BaseModel):
@@ -97,7 +97,7 @@ async def put_label(match_id: int, body: LabelIn, db: DBSession) -> LabelOut:
         raise HTTPException(status_code=404, detail="Match not found")
     match.owner_label = body.label
     await db.commit()
-    return LabelOut(id=match.id, owner_label=match.owner_label)
+    return LabelOut(id=match.id, owner_label=body.label)
 
 
 @router.get("/sample", response_model=SampleOut)

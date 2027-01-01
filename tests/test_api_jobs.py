@@ -1,35 +1,12 @@
-"""Tests for /api/jobs and /api/queue routes (T14)."""
+"""/api/jobs and /api/queue."""
 
 from __future__ import annotations
 
-import pytest
 from starlette.testclient import TestClient
 
 
-# ─── Jobs ─────────────────────────────────────────────────────────────────────
-
-
-def test_list_jobs_empty(test_app: TestClient):
-    """GET /api/jobs returns 200 with empty list on fresh DB."""
-    resp = test_app.get("/api/jobs")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert "jobs" in data
-    assert isinstance(data["jobs"], list)
-    assert "total" in data
-
-
-def test_get_job_not_found(test_app: TestClient):
-    """GET /api/jobs/999999 returns 404 for non-existent job."""
-    resp = test_app.get("/api/jobs/999999")
-    assert resp.status_code == 404
-    assert "detail" in resp.json()
-
-
-def test_get_job_score_not_found(test_app: TestClient):
-    """GET /api/jobs/999999/score returns 404 for non-existent job."""
-    resp = test_app.get("/api/jobs/999999/score")
-    assert resp.status_code == 404
+def test_the_score_of_a_job_that_is_not_there(test_app: TestClient):
+    assert test_app.get("/api/jobs/999999/score").status_code == 404
 
 
 # ─── Queue ────────────────────────────────────────────────────────────────────

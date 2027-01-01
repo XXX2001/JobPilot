@@ -9,7 +9,7 @@ Document generation has two pipelines, both in `backend/latex/pipeline.py`:
 | Pipeline | Class | Output | LLM stage |
 | --- | --- | --- | --- |
 | CV tailoring | `CVPipeline` (`pipeline.py`) | `cv.pdf` + diff | `JobAnalyzer` → `CVModifier` → `CVApplicator` |
-| Cover letter | `LetterPipeline` (`pipeline.py`) | `letter.pdf` | `CVEditor.edit_letter` → `LaTeXInjector` |
+| Cover letter | `LetterPipeline` (`pipeline.py`) | `letter.pdf` | `CVEditor.edit_letter` → `letter_marks` |
 
 Both follow the same skeleton: **copy** the base `.tex` (never mutate the original) into an output dir, copy its support files, run the LLM stage on the body, write the result back, and **compile** with Tectonic. If the LLM stage fails, the pipeline falls back to the un-tailored base document so a model failure still gives a PDF. A compile error can still fail a document.
 
@@ -33,13 +33,13 @@ The same pipelines are also driven from `backend/scheduler/batch_runner.py` (bat
 
 1. **Copy** `base_cv_path` → `output_dir/cv.tex`, plus the support files beside it: `.cls/.sty/.jpg/.jpeg/.png/.pdf/.eps/.ttf/.otf` (`copy_support_files`, `backend/latex/support_files.py`). The base file is never modified.
 2. **Analyze + modify** — two paths, chosen by whether a `FitAssessment` was supplied:
-   - **Assessment-driven** (preferred): if `fit_assessment` is provided and the modifier exposes `modify_from_assessment`, `JobAnalyzer` is skipped entirely and the matcher's gap analysis drives the edit (`pipeline.py`).
-   - **Analyzer fallback**: otherwise `JobAnalyzer.analyze` builds a `JobContext`, then `CVModifier.modify` runs (`pipeline.py`). The `JobContext` is cached per `job_id` for 1 hour (`monotonic() - ts < 3600`), with a 100-entry LRU-ish cap (`pipeline.py`).
+   - **Assessment-driven** (preferred): if `fit_assessment` is provided, `JobAnalyzer` is skipped entirely and the matcher's gap analysis drives the edit (`pipeline.py`).
+   - **Analyzer fallback**: otherwise `JobAnalyzer.analyze` builds a `JobContext`, then `CVModifier.modify` runs (`pipeline.py`).
 3. **Apply** — `CVApplicator.apply` validates and substitutes the replacements, returning `(modified_tex, applied)` (`pipeline.py`).
 4. **Diff** — one `DiffEntry` (`pipeline.py`) per applied replacement; `cv_tailored` is `True` only when at least one edit landed (`pipeline.py`).
 5. **Compile** — write `cv.tex`, run Tectonic (`pipeline.py`), return `TailoredCV` (`pipeline.py`).
 
-`generate_base_cv` (`pipeline.py`) is the no-LLM path: copy + compile only, returning `TailoredCV(..., cv_tailored=False)`.
+`compile_base_cv` (`pipeline.py`) is the no-LLM path: copy + compile only.
 
 ### Error handling / graceful degradation
 
@@ -50,13 +50,13 @@ The analyze+modify block is wrapped so a model failure never blocks the PDF (`pi
 
 ### JobAnalyzer → JobContext
 
-`JobAnalyzer.analyze` (`backend/llm/job_analyzer.py`) makes one structured-JSON call using `JOB_ANALYZER_PROMPT` and returns a `JobContext` (`backend/llm/job_context.py`). Before sending, the CV's LaTeX preamble is stripped via `_strip_preamble` and inputs are run through `sanitize_for_prompt`. `JobContext` carries `required_skills`, `nice_to_have_skills`, `keywords`, `candidate_matches`, `candidate_gaps`, `do_not_touch` (locked fields), and `top_changes_hint`; its `to_markdown()` (`job_context.py`) renders the structured context block the modifier prompt consumes.
+`JobAnalyzer.analyze` (`backend/llm/job_analyzer.py`) makes one structured-JSON call using `JOB_ANALYZER_PROMPT` and returns a `JobContext` (`backend/llm/job_context.py`). Before sending, the CV's LaTeX preamble is stripped via `body_of` and inputs are run through `sanitize_for_prompt`. `JobContext` carries `required_skills`, `nice_to_have_skills`, `keywords`, `candidate_matches`, `candidate_gaps`, `do_not_touch` (locked fields), and `top_changes_hint`; its `to_markdown()` (`job_context.py`) renders the structured context block the modifier prompt consumes.
 
 ### CVModifier
 
 `CVModifier` (`backend/llm/cv_modifier.py`) is a single LLM call: full CV body + context → `CVModifierOutput`. Key behaviors:
 
-- `_strip_preamble` (`cv_modifier.py`) drops everything before `\begin{document}` to save ~30–50% of input tokens; the body still starts with `\begin{document}` so any `original_text` the model emits remains a verbatim substring of the full source.
+- `body_of` (`cv_modifier.py`) drops everything before `\begin{document}` to save ~30–50% of input tokens; the body still starts with `\begin{document}` so any `original_text` the model emits remains a verbatim substring of the full source.
 - CV bodies over 50 KB are truncated (`cv_modifier.py`).
 - `modify` (`cv_modifier.py`) uses `CV_MODIFIER_SKILL`; `modify_from_assessment` (`cv_modifier.py`) uses `CV_MODIFIER_FROM_ASSESSMENT`, building a ranked gaps section from `assessment.critical_gaps[:5]` and a covered-skills section.
 - Both cap output at the three highest-confidence applicable replacements via `raw.top_three()` (`cv_modifier.py`, `cv_modifier.py`).
@@ -86,20 +86,19 @@ Each surviving replacement replaces exactly the text that was found, and the `ap
 `LetterPipeline.generate_tailored_letter` (`pipeline.py`):
 
 1. Copy base letter → `output_dir/letter.tex` and support files.
-2. `LaTeXParser.extract_sections` (`backend/latex/parser.py`) pulls the editable paragraph from JOBPILOT comment markers.
+2. `letter_marks.paragraph_of` (`backend/latex/letter_marks.py`) pulls the editable paragraph from JOBPILOT comment markers.
 3. If markers exist, `CVEditor.edit_letter` (`backend/llm/cv_editor.py`) runs the `MOTIVATION_LETTER_PROMPT` and returns a `LetterEdit`. `fit_latex_edit` escapes new prose and keeps existing commands and `{company_name}`; an edit that does not fit is rejected and the original kept. The job description is cut at 6,000 characters (`backend/llm/cv_editor.py#CVEditor`).
-4. `LaTeXInjector.inject_letter_edit` (`backend/latex/injector.py`) swaps the paragraph between `JOBPILOT:LETTER:PARA:START`/`END` markers and replaces the literal `{company_name}` placeholder, escaping it with `_escape_latex` (`injector.py`) so the company name can't inject LaTeX.
+4. `letter_marks.filled` (`backend/latex/letter_marks.py`) swaps the paragraph between `JOBPILOT:LETTER:PARA:START`/`END` markers and replaces the literal `{company_name}` placeholder, escaping it with `_escape_latex` (`injector.py`) so the company name can't inject LaTeX.
 5. Compile and return `TailoredLetter` (`pipeline.py`).
 
 The same graceful-degradation `try/except` (`pipeline.py`) keeps the base letter on LLM failure.
 
 ### Markers vs. marker-free
 
-The **CV** pipeline is marker-free (it relies on verbatim substring substitution via `CVApplicator`). The **letter** pipeline is the only consumer of JOBPILOT comment markers, parsed by `LaTeXParser`:
+The **CV** pipeline is marker-free (it relies on verbatim substring substitution via `CVApplicator`). The **letter** pipeline is the only consumer of JOBPILOT comment markers, read by `backend/latex/letter_marks.py`:
 
-- `MARKER_RE` (`parser.py`) matches `% --- JOBPILOT:<NAME>:START ---` … `:END ---` blocks.
-- `extract_sections` falls back to TexSoup to locate a `Summary` section if no markers are present (`parser.py`).
-- `validate_markers` (`parser.py`) reports unbalanced START/END pairs; it backs the `POST /documents/validate-template` route (`backend/api/documents.py`).
+- The editable paragraph stands between `% --- JOBPILOT:LETTER:PARA:START ---` and `% --- JOBPILOT:LETTER:PARA:END ---`.
+- `check` reports unbalanced START/END pairs; it backs the `POST /documents/validate-template` route (`backend/api/documents.py`).
 
 ## LaTeX compilation (Tectonic)
 
@@ -109,8 +108,6 @@ The **CV** pipeline is marker-free (it relies on verbatim substring substitution
 - **Compile** — `compile` (`compiler.py`) runs `tectonic --outdir <dir> <tex>` as a subprocess and awaits it with `asyncio.wait_for(..., timeout=settings.TECTONIC_TIMEOUT_SECONDS)`.
 - **Timeout** — `TECTONIC_TIMEOUT_SECONDS` defaults to `60.0` (`backend/config.py`). On timeout the child is killed and reaped, then `LaTeXCompileTimeout` is raised (`compiler.py`).
 - A non-zero exit raises `LaTeXCompilationError` with the captured stderr; a zero exit with no `<stem>.pdf` on disk also raises (`compiler.py`).
-
-> Note: there is no `backend/latex/validator.py` module. Template/marker validation lives in `LaTeXParser.validate_markers`.
 
 ## Template resolution & custom templates
 

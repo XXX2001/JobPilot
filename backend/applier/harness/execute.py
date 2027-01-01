@@ -4,13 +4,17 @@ Adapted from browser-use/jev-ultrafast, jev_ultrafast/browser.py (MIT License).
 https://github.com/browser-use/jev-ultrafast
 """
 
+from __future__ import annotations
+
 import asyncio
 import weakref
 from pathlib import Path
 
+from playwright.async_api import ElementHandle, Frame, Page
 from playwright.async_api import Error as PlaywrightError
 
 from . import pace
+from .page_types import Action, Control, Scroll, Snapshot, Target, Upload, as_click
 from .snapshot import StalePage, fresh
 
 _FOCUSED = """e => e.isConnected && !['password','hidden','file'].includes(e.type) &&
@@ -28,7 +32,7 @@ class ChoiceRefused(StalePage):
     """A choice was clicked once and did not change in time; it may still change later."""
 
 
-async def _element(snap, target):
+async def _element(snap: Snapshot, target: Target) -> ElementHandle:
     frame = snap["_frame_refs"][target["frame"]]
     handle = await frame.evaluate_handle(
         "node => window.__jobpilotHarness?.nodes.get(node) || null", target["node"]
@@ -40,7 +44,7 @@ async def _element(snap, target):
     return element
 
 
-async def _focused(element):
+async def _focused(element: ElementHandle):
     """Whether the next key goes to this field, also when it stands in a frame."""
     if not await element.evaluate(_FOCUSED):
         return False
@@ -96,7 +100,7 @@ class InputInterrupted(PlaywrightError):
     focus_taken = False  # Another control took the focus; it may stand in front of the field.
 
 
-def _interrupted(label, focus_taken):
+def _interrupted(label: str, focus_taken: bool):
     interrupted = InputInterrupted(
         f"The page interfered while JobPilot filled the field \"{label}\". "
         "Nothing more was typed: check this field")
@@ -104,7 +108,7 @@ def _interrupted(label, focus_taken):
     return interrupted
 
 
-async def enter_text(page, element, text, label="") -> bool:
+async def enter_text(page: Page, element: ElementHandle, text: str, label: str = "") -> bool:
     """Replace the text of the focused field, piece by piece, and stop at the first deviation.
 
     The last piece is checked like the others, so a text that goes in at once and a text that
@@ -132,7 +136,7 @@ async def enter_text(page, element, text, label="") -> bool:
         return False  # The page went on to another document: there is no field to judge.
 
 
-async def kept_in_front(snap, action, wait=0.5) -> bool:
+async def kept_in_front(snap: Snapshot, action: Control, wait: float = 0.5) -> bool:
     """Whether something covers a field and stays there: then only the owner can go on."""
     for pause in (0, wait):
         await asyncio.sleep(pause)
@@ -147,7 +151,7 @@ async def kept_in_front(snap, action, wait=0.5) -> bool:
                 return !!window.__jobpilotHarness?.usable(e);
             }"""):
                 return False  # The field itself went away.
-            await _point(element, {**action, "kind": "click"})
+            await _point(element, "click")
             return False
         except StalePage:
             pass  # Covered now; a notice that goes away by itself is not in front.
@@ -156,19 +160,19 @@ async def kept_in_front(snap, action, wait=0.5) -> bool:
     return True
 
 
-async def _reach(page, snap, element, action):
+async def _reach(page: Page, snap: Snapshot, element: ElementHandle, action: Control):
     """Move the mouse to the target and check again that it is still what was decided."""
-    x, y = await _point(element, action)
+    x, y = await _point(element, action["kind"], action["value"])
     if not pace.paced(page):
         return x, y
     await pace.move_mouse(page, x, y)
     # The mouse can open a menu or change the target on its way.
-    if not await fresh(page, snap, {**action, "kind": "click"}):
+    if not await fresh(page, snap, as_click(action)):
         raise StalePage("Target changed under the mouse. Observe again.")
-    return await _point(element, action)
+    return await _point(element, action["kind"], action["value"])
 
 
-async def press(page, element) -> None:
+async def press(page: Page, element: ElementHandle) -> None:
     """One press on an element that code found itself, the way every step presses.
 
     The element is brought into view at once and pressed where a hit test finds it. Nothing
@@ -177,15 +181,14 @@ async def press(page, element) -> None:
     """
     await element.evaluate(
         "e => e.scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'})")
-    target = {"kind": "click"}
-    x, y = await _point(element, target)
+    x, y = await _point(element, "click")
     if pace.paced(page):
         await pace.move_mouse(page, x, y)
-        x, y = await _point(element, target)
+        x, y = await _point(element, "click")
     await page.mouse.click(x, y, delay=pace.press_ms(page))
 
 
-async def _point(element, action):
+async def _point(element: ElementHandle, kind: str, value: str = "") -> tuple[float, float]:
     point = await element.evaluate(
         """(e, action) => {
           const c=window.__jobpilotHarness;
@@ -200,18 +203,21 @@ async def _point(element, action):
           const point=c.clickPoint(e), r=c.anchor(e).getBoundingClientRect();
           return point && {...point,cx:r.x+r.width/2,cy:r.y+r.height/2};
         }""",
-        action,
+        {"kind": kind, "value": value},
     )
     if not point:
         raise StalePage("Target changed or is covered. Observe again.")
     frame = await element.owner_frame()
+    if frame is None:
+        raise StalePage("Target changed or is covered. Observe again.")
     if frame.parent_frame is None:
         return point["x"], point["y"]
     # Offsets and scale describe a plain frame. A rotated or mirrored one moves points elsewhere:
     # Playwright's own box still gives the true centre, other points cannot be trusted.
     anchor = await element.evaluate_handle("e => window.__jobpilotHarness.anchor(e)")
     try:
-        box = await anchor.as_element().bounding_box()
+        shown = anchor.as_element()
+        box = shown and await shown.bounding_box()
     finally:
         await anchor.dispose()
     if not box:
@@ -225,7 +231,7 @@ async def _point(element, action):
     return await _page_point(frame, point["x"], point["y"], local=True)
 
 
-async def _to_page(frame, x, y):
+async def _to_page(frame: Frame, x: float, y: float):
     if frame.parent_frame is None:
         return x, y
     host = await frame.frame_element()
@@ -246,7 +252,7 @@ async def _to_page(frame, x, y):
     )
 
 
-async def _page_point(frame, x, y, *, local=False):
+async def _page_point(frame: Frame, x: float, y: float, *, local: bool = False):
     if local:
         x, y = await _to_page(frame, x, y)
     # bounding_box uses main-frame coordinates. Check every enclosing iframe too.
@@ -272,7 +278,7 @@ async def _page_point(frame, x, y, *, local=False):
     return x, y
 
 
-async def _scroll(page, frame, action):
+async def _scroll(page: Page, frame: Frame, action: Scroll):
     node = action.get("node")
     state = await frame.evaluate(
         """node => {
@@ -361,7 +367,7 @@ async def _scroll(page, frame, action):
     return await settled()
 
 
-async def _settle(page, frame, action, old_url, old_frame_url):
+async def _settle(page: Page, frame: Frame, action: Action | Upload, old_url: str, old_frame_url: str):
     try:
         await frame.evaluate(
             """action => new Promise(resolve => {
@@ -401,7 +407,7 @@ async def _settle(page, frame, action, old_url, old_frame_url):
 # The tabs on which JobPilot filled or chose something that stood in no modal dialog. Such a
 # page is the form itself, whatever dialog it opens later: the send check reads all of it, also
 # after the page drew its fields again or went on to another document.
-_WORKED_OUTSIDE = weakref.WeakSet()
+_WORKED_OUTSIDE: weakref.WeakSet[Page] = weakref.WeakSet()
 _OUTSIDE = """([e, any]) => {
     const field = 'input:not([type=button]):not([type=submit]):not([type=reset])' +
         ':not([type=image]),textarea,select,[contenteditable],[role=checkbox],[role=switch],' +
@@ -413,7 +419,7 @@ _OUTSIDE = """([e, any]) => {
 }"""
 
 
-async def note_work(page, element, answer: bool = False) -> None:
+async def note_work(page: Page, element: ElementHandle, answer: bool = False) -> None:
     """Remember a tab on which a field outside every modal dialog is filled or chosen.
 
     *answer*: the press of this element answers a question or uploads a file, whatever the
@@ -423,13 +429,13 @@ async def note_work(page, element, answer: bool = False) -> None:
         _WORKED_OUTSIDE.add(page)
 
 
-def worked_outside(page) -> bool:
+def worked_outside(page: Page) -> bool:
     """Whether JobPilot filled or chose something on this tab outside a modal dialog."""
     return page in _WORKED_OUTSIDE
 
 
 async def act(
-    page, snap: dict, action: dict, text: str | None = None, *, answer: bool = False,
+    page: Page, snap: Snapshot, action: Action, text: str | None = None, *, answer: bool = False,
 ) -> bool | None:
     if action not in snap["actions"]:
         raise StalePage("Page changed since this decision. Observe again.")
@@ -437,14 +443,13 @@ async def act(
         await pace.read(page, snap.get("text", ""))
     if not await fresh(page, snap, action):
         raise StalePage("Page changed since this decision. Observe again.")
-    kind = action["kind"]
-    if kind == "fill" and not isinstance(text, str):
+    if action["kind"] == "fill" and text is None:
         raise ValueError("Fill requires text")
     frame = snap["_frame_refs"][action["frame"]]
     old_url, old_frame_url = page.url, frame.url
-    if kind == "wait":
+    if action["kind"] == "wait":
         await asyncio.sleep(0.1)
-    elif kind == "scroll":
+    elif action["kind"] == "scroll":
         return await _scroll(page, frame, action)
     else:
         element = await _element(snap, action)
@@ -455,18 +460,18 @@ async def act(
                 window.__jobpilotHarness.touched.add(e);
                 return {type:e.tagName==='INPUT' ? e.type : '',checked:e.checked};
             }""")
-            if kind == "select":
+            if action["kind"] == "select":
                 await element.select_option(value=action["value"], timeout=1000)
             else:
                 await page.mouse.click(x, y, delay=pace.press_ms(page))
-                if kind == "fill" and await enter_text(
+                if action["kind"] == "fill" and text is not None and await enter_text(
                         page, element, text, action.get("label", "")) and await kept_in_front(
                         snap, action):
                     # Something took the focus and stands over the field: the owner's turn,
                     # as when it comes in the middle of a text that goes in letter by letter.
                     raise _interrupted(action.get("label", ""), True)
             await _settle(page, frame, action, old_url, old_frame_url)
-            if kind == "click" and before["type"] in {"radio", "checkbox"}:
+            if action["kind"] == "click" and before["type"] in {"radio", "checkbox"}:
                 try:
                     # A page script may set the state a little later than the click.
                     unchanged = await element.evaluate(
@@ -491,9 +496,8 @@ async def act(
     await _settle(page, frame, action, old_url, old_frame_url)
 
 
-async def attach(page, snap: dict, upload: dict, path: Path) -> None:
-    target = {**upload, "kind": "upload"}
-    if upload not in snap["uploads"] or not await fresh(page, snap, target):
+async def attach(page: Page, snap: Snapshot, upload: Upload, path: Path) -> None:
+    if upload not in snap["uploads"] or not await fresh(page, snap, upload):
         raise StalePage("Upload changed since observation. Observe again.")
     element = await _element(snap, upload)
     frame = snap["_frame_refs"][upload["frame"]]
@@ -506,4 +510,4 @@ async def attach(page, snap: dict, upload: dict, path: Path) -> None:
         await element.set_input_files(path, timeout=1000)
     finally:
         await element.dispose()
-    await _settle(page, frame, target, old_url, old_frame_url)
+    await _settle(page, frame, upload, old_url, old_frame_url)

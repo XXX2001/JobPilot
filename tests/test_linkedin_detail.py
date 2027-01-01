@@ -132,6 +132,7 @@ async def test_page_read_preserves_concurrent_employer_link_and_longer_descripti
     from backend.database import AsyncSessionLocal
     from backend.matching.filters import JobFilters
     from backend.matching.matcher import JobMatcher
+    from backend.matching.prefs import SearchPrefs
     from backend.models.job import Job
     from backend.monitor import poller, store
     from tests.test_monitor_store import raw, source
@@ -141,8 +142,8 @@ async def test_page_read_preserves_concurrent_employer_link_and_longer_descripti
     full = "Requirements\n- Python\n- ROS\n" + "Build useful software. " * 20
     async with AsyncSessionLocal() as db:
         src = await source(db)
-        (job,) = await store.upsert_discovered(db, src, [raw(
-            url="https://linkedin.com/jobs/1", apply_method="unknown")])
+        (job,) = (await store.upsert_discovered(db, src, [raw(
+            url="https://linkedin.com/jobs/1", apply_method="unknown")])).inserted
         (match,) = await store.match_new(db, [job], filters, 0, matcher)
         await db.commit()
 
@@ -157,7 +158,8 @@ async def test_page_read_preserves_concurrent_employer_link_and_longer_descripti
 
         monkeypatch.setattr(poller, "read_jobs", read_jobs)
         monkeypatch.setattr(poller, "load_matcher", AsyncMock(return_value=matcher))
-        monkeypatch.setattr(poller, "_load_filters", AsyncMock(return_value=filters))
+        monkeypatch.setattr(poller, "load_prefs", AsyncMock(
+            return_value=SearchPrefs(filters=filters)))
         monkeypatch.setattr(poller.settings, "LINKEDIN_READER_ENABLED", True)
         monkeypatch.setattr(poller.settings, "SIGNED_IN_SITES", ("linkedin",))
         assert await poller._read_linkedin_pages(db, [(match, job)], "li") is None

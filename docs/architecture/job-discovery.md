@@ -15,10 +15,10 @@ Jobs enter the database by three ways:
 | Trigger | a scheduled tick, when `MONITOR_ENABLED` is on | `POST /api/queue/refresh` fills the plan; a scheduled tick works through it | `POST /api/queue/refresh` |
 | Sources | `job_sources` rows with `config.adapter` | enabled job boards (`backend/scraping/boards.py#PACED_SITES`) | enabled rows of type `lab_url`, and `browser` sources that are not such boards |
 | Model | none | none when the page is read in code; the writing model otherwise, and the [form model](matching-and-shortlist.md#which-model) for a site map | reads pages |
-| Writes through | `backend/monitor/store.py#upsert_discovered` | `backend/scraping/plan.py#store_cards`, which calls `upsert_discovered` | `backend/scheduler/batch_runner.py#BatchRunner._store_matches` |
-| Stores | every unseen posting | every unseen posting | only postings that score at least the minimum |
-| Creates a match | when the hard filters pass and the minimum score is reached | when the hard filters pass, whatever the score (a `browser` source) | when the minimum score is reached |
-| Sets `source_id` and `external_id` | yes | yes | no |
+| Writes through | `backend/monitor/store.py#ingest` | `backend/scraping/plan.py#store_cards`, which calls `upsert_discovered` | `backend/monitor/store.py#ingest` |
+| Stores | every unseen posting | every unseen posting | every unseen posting |
+| Creates a match | when the hard filters pass and the minimum score is reached | when the hard filters pass, whatever the score | when the hard filters pass and the minimum score is reached |
+| Sets `source_id` and `external_id` | yes | yes | yes |
 
 ## What lives where
 
@@ -32,17 +32,17 @@ Jobs enter the database by three ways:
 | `backend/monitor/shortlist.py` | model judgement of matches | see [matching and shortlist](matching-and-shortlist.md) |
 | `backend/scraping/sources/base.py` | the adapter contract, the registry, logged-out requests | every adapter request goes through `send_logged_out` |
 | `backend/scraping/sources/` | one file per monitor adapter | a malformed item is skipped, not the poll |
-| `backend/scraping/details.py` | reads one posting from a public endpoint | a refusal or odd answer is never proof that a posting closed |
+| `backend/scraping/sources/ats.py` | the boards of Greenhouse, Ashby, SmartRecruiters and Lever: a whole board, or one posting | a refusal or odd answer is never proof that a posting closed |
 | `backend/scraping/deduplicator.py` | the cross-source identity hash, link upgrades | every writer uses `dedup_key` |
 | `backend/scraping/budget.py` | the request budget of one site: gap, daily count, back-off, the widening of the gap after a refusal; a second budget for the site's signed-in reads | the paced search and the signed-in reader ask it first; the monitor adapters and `linkedin_detail.py` do not. Its state is a database row |
 | `backend/scraping/plan.py` | the search plan (keyword, place, page) and the reading of descriptions | at most one signed-out request per site and tick; a refused search stays in the plan |
 | `backend/scraping/boards.py` | which sites are job boards; code readers for their search and posting pages, signed out and signed in | a page it does not recognise is `None`, never an empty result |
 | `backend/scraping/chrome_reader.py` | reads one posting page or results page in the signed-in JobPilot Chrome | only with the owner's choice, a signed-in Chrome and no form in it; it stops for a day at the first objection |
 | `backend/scraping/site_map.py` | the saved map that code follows to read a results page | a map is checked before it is stored; a page it does not read is an error |
-| `backend/scraping/orchestrator.py` | runs the batch search over its sources | one failed source does not stop the others; a job board is left to the plan |
+| `backend/scraping/readings.py` | which posting is read next, in which way, and what the answer changes | a signed-in site is never read signed out |
 | `backend/scraping/scrapling_fetcher.py` | one plain signed-out HTTP fetch through the budget; reads a page in code, else with one model call | after a refusal, no second attempt |
-| `backend/scraping/adaptive_scraper.py` | a browser-use agent for custom sites | no saved sign-in for LinkedIn, Indeed or Welcome to the Jungle |
-| `backend/scraping/session_manager.py` | saved login state for batch sites; no shipped site configuration currently makes the search ask for a login | login is manual |
+| `backend/scraping/custom_sites.py` | the browser agent on the custom sites of the owner | one site that fails does not stop the others |
+| `backend/scraping/plan_status.py` | the state of the plan in numbers and in one sentence | it reads, it changes nothing |
 | `backend/scraping/source_health.py` | in-memory health of batch sources | no database, no file |
 | `backend/scraping/site_prompts.py` | site list, extraction and agent prompts | one domain map for both tiers |
 | `backend/scraping/json_utils.py` | parses model output and posted dates | dates are naive UTC (Coordinated Universal Time) |
@@ -52,12 +52,12 @@ Jobs enter the database by three ways:
 
 ### One monitor poll
 
-An adapter is a function that polls one kind of feed. Each adapter module adds its function to the registry `backend/scraping/sources/base.py#ADAPTERS` under its name. A source row names its adapter in `config.adapter`.
+An adapter is a function that polls one kind of feed. The registry is `backend/scraping/sources/__init__.py#ADAPTERS`. A source row names its adapter in `config.adapter`.
 
 1. The scheduler calls `backend/monitor/poller.py#monitor_tick`. It does nothing while the automation level is Off. Else it selects enabled sources whose `next_poll_at` is empty or past, and skips rows without an adapter. It runs at most `MONITOR_MAX_CONCURRENCY` polls at once, each with its own database session.
 2. `backend/monitor/poller.py#poll_source` looks up the adapter and calls it. The fetch holds no lock.
 3. The adapter sends its request through `backend/scraping/sources/base.py#send_logged_out`, which removes cookies and authorization and follows no redirect. It returns a `backend/scraping/sources/base.py#PollResult`, or raises `backend/scraping/sources/base.py#SourceError` with the kind `blocked`, `auth` or `transient`.
-4. The poll takes one process-wide write lock (`backend/monitor/poller.py#_write_lock`).
+4. The poll takes one process-wide write lock (`backend/monitor/store.py#write_lock`).
 5. `backend/monitor/store.py#upsert_discovered` stores unseen postings and refreshes known ones.
 6. `backend/monitor/store.py#match_new` creates a `new` match for each inserted job that passes the hard filters and reaches the minimum score.
 7. Jobs whose title, location or description changed are rescored with `backend/monitor/store.py#rescore_all`, then passed to `match_new` again. A match created at this step is not marked for an alert.
@@ -97,13 +97,13 @@ Two sessions can insert the same hash at once. The insert uses "on conflict do n
 
 `backend/monitor/store.py#match_new` also refuses a second match for a repost: same title, city and description under another company name.
 
-The batch search first removes duplicates in memory (`backend/scraping/deduplicator.py#JobDeduplicator`), then reuses rows by `dedup_key`.
+The batch search stores through the same function as the board searches, which reuses rows by `dedup_key`.
 
 ### Details readers
 
 Two readers fetch the text of a single posting.
 
-- `backend/scraping/details.py#fetch_detail` uses the public endpoint of SmartRecruiters, Greenhouse, Ashby or Lever. `backend/scraping/details.py#posting_ref` accepts only exact hosted posting URLs (Uniform Resource Locators). The answer says whether the posting is open. The shortlist calls it.
+- `backend/scraping/sources/ats.py#fetch_detail` uses the public endpoint of SmartRecruiters, Greenhouse, Ashby or Lever. `backend/scraping/sources/ats.py#posting_ref` accepts only exact hosted posting URLs (Uniform Resource Locators). The answer says whether the posting is open. The shortlist calls it.
 - `backend/monitor/linkedin_detail.py#read_jobs` opens a LinkedIn job page in the running JobPilot Chrome. It returns the description and how to apply (`easy_apply`, `external`, `closed` or `unknown`). It does nothing unless `LINKEDIN_READER_ENABLED` is on, the owner enabled LinkedIn for signed-in use, Chrome runs and the session is not signed out. It stops at a login or check page. It serves the matches of the monitor, reads the page by its words, and keeps no request budget. The paced search does not use it: see [reading postings in the signed-in Chrome](#reading-postings-in-the-signed-in-chrome).
 
 ### The request budget
@@ -155,17 +155,17 @@ A search is one row of the table `search_plan`: a board, a keyword, a place and 
 
 1. `POST /api/queue/refresh` calls `backend/scraping/plan.py#PacedSearch.top_up` and returns at once. For a board with no search waiting, every keyword and place is marked as waiting again. For a board in the middle of a cycle, only keywords and places that the plan does not hold yet are added, so a second refresh adds no request. Keywords, places and boards that the owner removed leave the plan.
 2. The scheduler calls `backend/scraping/plan.py#PacedSearch.tick` every `SEARCH_TICK_SECONDS`. A tick sends at most one request per site, and only when the budget grants it. Most ticks send nothing.
-3. The next search of a site is a first page before any further page, and among those the one fetched longest ago (`backend/scraping/plan.py#PacedSearch._next_searches`). Every keyword and place is reached before any of them is read deeper, and before any is fetched a second time.
+3. The next search of a site is a first page before any further page, and among those the one fetched longest ago (`backend/scraping/plan.py#PacedSearch.searches`). Every keyword and place is reached before any of them is read deeper, and before any is fetched a second time.
 4. `backend/scraping/boards.py#read_cards` reads the cards of the page in code. Each card gives a title, a company, a place, a posting link and the posting number. When the reader does not recognise the page, the writing model reads it instead and the log says so with a warning.
 5. `backend/scraping/plan.py#store_cards` stores the cards through `upsert_discovered` and `match_new`, under the write lock of the monitor. Every card that passes the hard filters gets a match, whatever its score; the [title gate](matching-and-shortlist.md#the-title-gate) then judges its title. New matches are marked as allowed to alert and get a title rank (see [matching and shortlist](matching-and-shortlist.md#the-title-rank)).
 6. A full page adds the next page to the plan, up to the source's `config.max_pages` (default 1, at most 5).
-7. Which request a site gets when it has both a search waiting and a description to read depends on how its posting pages are read (`backend/scraping/plan.py#PacedSearch._reading_path`):
+7. Which request a site gets when it has both a search waiting and a description to read depends on how its posting pages are read (`backend/scraping/readings.py#Readings.next`):
    - In the signed-in Chrome: the signed-out request is always a search. The posting is read in the Chrome in the same tick, inside its own budget.
    - The signed-in reader is allowed but cannot be used now (a form has the Chrome or was just left to the owner, no Chrome, not signed in, stopped after an objection, paused because its pages did not load): the posting waits for the Chrome and is never asked for signed out; the searches of the site go on. A signed-in site is read only in the signed-in Chrome, so a Chrome that is away mid-tick does not turn a posting into a signed-out request.
    - The signed-in reader only waits for its own pace (the wait between two reads, or the day's number is used): no posting page is asked for signed out.
    - The owner did not allow the signed-in reader for the site: the two take turns. After a refused posting page the searches go first, so a site that refuses only postings does not hold them back.
 
-A refused search stays in the plan and is asked again after the wait. A search whose page could not be fetched is retried up to 3 times in a cycle. A page that could not be read is not fetched again in that cycle. This includes a page without a job that does not say so: for a board with a code reader, a page that the reader does not recognise; for another board, a page whose visible text has no words of an empty result in French, English or Greek (`backend/scraping/plan.py#_says_empty`). Such a page is an error, not "0 jobs". Both count as failed, not as done, and the next refresh asks for them again.
+A refused search stays in the plan and is asked again after the wait. A search whose page could not be fetched is retried up to 3 times in a cycle. A page that could not be read is not fetched again in that cycle. This includes a page without a job that does not say so: for a board with a code reader, a page that the reader does not recognise; for another board, a page whose visible text has no words of an empty result in French, English or Greek (`backend/scraping/empty_page.py#says_empty`). Such a page is an error, not "0 jobs". Both count as failed, not as done, and the next refresh asks for them again.
 
 `backend/scraping/plan.py#PacedSearch.status` gives the state in numbers and in one sentence, for example "LinkedIn allows few requests: 5 of 24 searches done, next at 28 Dec 21:40". `GET /api/queue/status` returns it as `plan`, and the queue page shows it.
 
@@ -175,21 +175,21 @@ A refused search stays in the plan and is asked again after the wait. A search w
 
 ### Reading descriptions
 
-A board card has no description, so its match starts with a provisional score. The plan reads posting pages (`backend/scraping/plan.py#PacedSearch._next_readings`): in the signed-in JobPilot Chrome where the owner allowed it for the site, and signed out through the budget of the searches only for a site the owner did not allow. The plan never fetches a posting of a signed-in site signed out; when the Chrome cannot be used, the posting waits. The [read on request](#reading-descriptions) is the exception. The rules below hold for both ways.
+A board card has no description, so its match starts with a provisional score. The plan reads posting pages (`backend/scraping/readings.py#Readings.candidates`): in the signed-in JobPilot Chrome where the owner allowed it for the site, and signed out through the budget of the searches only for a site the owner did not allow. The plan never fetches a posting of a signed-in site signed out; when the Chrome cannot be used, the posting waits. The [read on request](#reading-descriptions) is the exception. The rules below hold for both ways.
 
 - A match is a candidate when it is `new`, its triage is not `closed` or `skip`, its job has less than 80 characters of description, its link is a posting page of a board with a code reader, and it was tried less than twice, the last time more than 6 hours ago. A posting that a public endpoint can read is left to the shortlist. On a site that is read in the signed-in Chrome, a link without a posting number is not read.
 - A match whose title already breaks a criterion the owner gave is never read (`backend/matching/prescore.py#title_fails`). It keeps its place in the queue as `title_only`.
 - A candidate that the [title gate](matching-and-shortlist.md#the-title-gate) approved is read first, then the best title rank.
-- Nothing is read while enough work already waits for the owner (`backend/scraping/plan.py#reading_is_throttled`): either the actionable demand the prepare queue can act on reaches three times the daily application limit (`backend/scraping/plan.py#actionable_enough`), or the undecided backlog (described matches that are not judged yet) reaches its cap (`backend/scraping/plan.py#undecided_cap`). The actionable count is the real autopilot eligibility (`backend/applier/autopilot.py#left_to_pick`), so matches that autopilot never picks do not stop discovery. A `maybe` counts as decided and counts in neither (`backend/scraping/plan.py#undecided_waiting`). Signed out, no more than `ENRICH_DAILY_MAX` posting pages are asked for per day; the reads in the Chrome have their own daily number.
+- Nothing is read while enough work already waits for the owner (`backend/scraping/readings.py#demand`): either the actionable demand the prepare queue can act on reaches three times the daily application limit, or the undecided backlog (described matches that are not judged yet) reaches ten times that limit. The actionable count is the real autopilot eligibility (`backend/applier/autopilot.py#left_to_pick`), so matches that autopilot never picks do not stop discovery. A `maybe` counts as decided and counts in neither. Signed out, no more than `ENRICH_DAILY_MAX` posting pages are asked for per day; the reads in the Chrome have their own daily number.
 - Signed out, `backend/scraping/boards.py#read_posting` reads the text in code; the writing model reads a page the code does not recognise.
 - A refused posting page is not a try of that posting: the budget holds the site back, and the posting is asked for again later. A page that was read and holds no usable text is a try.
-- The stored description is then scored (`backend/monitor/poller.py#rescore_match`). The shortlist picks the match up on its next tick, because its text became longer.
+- The stored description is then scored (`backend/monitor/store.py#rescore_match`). The shortlist picks the match up on its next tick, because its text became longer.
 
 `POST /api/queue/{match_id}/enrich-description` reads one posting on request, signed out, through the budget of the searches. It answers HTTP 429 with `Retry-After` when the site has to wait. Because the owner asks for it, it ignores the title rule and the daily number. It does not use the signed-in Chrome, also for a site whose postings the plan reads only there (`backend/api/queue.py#enrich_job_description`).
 
 ### Searching in the signed-in Chrome
 
-Off by default. For a board in `CHROME_SEARCH_SITES` (LinkedIn only today), the results pages are opened in the JobPilot Chrome instead of signed out (`backend/scraping/plan.py#PacedSearch._search_in_chrome`). The conditions, the pace, the daily number and the stops are the ones of the posting reader below: a search and a posting share them, and an objection to one stops both for a day.
+Off by default. For a board in `CHROME_SEARCH_SITES` (LinkedIn only today), the results pages are opened in the JobPilot Chrome instead of signed out (`backend/scraping/plan.py#PacedSearch._open_in_chrome`). The conditions, the pace, the daily number and the stops are the ones of the posting reader below: a search and a posting share them, and an objection to one stops both for a day.
 
 - **Place.** Only a place whose code on the site is known is searched here (`backend/scraping/chrome_reader.py#PLACE_CODES`; France and Greece). With the bare word "France", LinkedIn searched India. Another place stays signed out.
 - **Time.** The day's searches start at a time drawn for that day between 8h and 15h, and none starts after 20h (`backend/scraping/chrome_reader.py#search_start`). A day that was missed in the morning is searched later. By themselves, these searches start again once per calendar day at most, counted from the day they were asked for, not 24 hours after the last page.
@@ -199,9 +199,9 @@ Off by default. For a board in `CHROME_SEARCH_SITES` (LinkedIn only today), the 
 
 ### Reading postings in the signed-in Chrome
 
-`backend/scraping/chrome_reader.py#ChromePostings` reads a posting page the way the owner would open it: in the JobPilot Chrome, where they are signed in to the site. It is used for a site only when all of this holds (`backend/scraping/chrome_reader.py#ChromePostings.state`):
+`backend/scraping/chrome_reader.py#ChromePostings` reads a posting page the way the owner would open it: in the JobPilot Chrome, where they are signed in to the site. It is used for a site only when all of this holds (`backend/scraping/chrome_reader.py#ChromePostings.hold`):
 
-1. The site has a reader for its signed-in page (`backend/scraping/boards.py#has_member_reader`; LinkedIn only), the stored link holds a posting number, and `CHROME_READ_DAILY` is above 0.
+1. The site has a reader for its signed-in page (`backend/scraping/boards.py#READ_IN_CODE`; LinkedIn only), the stored link holds a posting number, and `CHROME_READ_DAILY` is above 0.
 2. The owner allowed JobPilot to use their sign-in on that site (`backend/browser/chrome.py#signed_in_site_enabled`: the choice in `./jobpilot` or in Settings, else `SIGNED_IN_SITES`). The autopilot option `site_profile` is not asked for: it lets a form go out with the owner's profile of the site, and a read sends nothing.
 3. The JobPilot Chrome runs. A read never starts it (`backend/browser/quiet.py#running_chrome`).
 4. The Chrome holds the site's session cookie (`backend/browser/sessions.py#session_state`). A signed-out session is noted for the owner the same way as for a form.
@@ -238,7 +238,7 @@ This gap does not adapt: an objection does not slow the reader, it stops it.
 - a page at the posting's address without the description that asks for a password, or whose title names a check;
 - two pages in a row that are not what was asked for: a page at the posting's address without the description, a posting that leads to another page, or a results page that is not shown. The reader cannot tell a notice in words it does not know from a changed layout, so it stops for both.
 
-After an objection no posting of that site is read in the Chrome for 24 hours. The stop is durable: it is kept in memory at once and recorded in the budget row (`backend/scraping/budget.py#settle` with `stop`), so it holds across a restart; when the row cannot be written, the write is tried again at every later look. A later successful request to the site does not clear it. It ends when it expires. `backend/scraping/budget.py#resume` can lift it early, but no route or screen calls it. The older reader of the monitor (`backend/monitor/poller.py#_read_linkedin_pages`) keeps to the same stop. No posting of that site is read signed out meanwhile; it waits for the Chrome. The plan status says it in one sentence, for example "LinkedIn showed a sign-in page in the JobPilot Chrome: no posting is read there before 30 Dec 08:15", and the log holds a warning. Nothing is done to pass the page: no check is solved, nothing is typed, and the browser is the owner's own Chrome as it is.
+After an objection no posting of that site is read in the Chrome for 24 hours. The stop is durable: it is kept in memory at once and recorded in the budget row (`backend/scraping/budget.py#settle`), so it holds across a restart; when the row cannot be written, the write is tried again at every later look. A later successful request to the site does not clear it. It ends when it expires; nothing lifts it early. The older reader of the monitor (`backend/monitor/poller.py#_read_linkedin_pages`) keeps to the same stop. No posting of that site is read signed out meanwhile; it waits for the Chrome. The plan status says it in one sentence, for example "LinkedIn showed a sign-in page in the JobPilot Chrome: no posting is read there before 30 Dec 08:15", and the log holds a warning. Nothing is done to pass the page: no check is solved, nothing is typed, and the browser is the owner's own Chrome as it is.
 
 **What does not stop it.**
 
@@ -251,9 +251,9 @@ While the reader cannot be used, the plan status says why, for example "LinkedIn
 
 ### The batch search
 
-`backend/scraping/orchestrator.py#ScrapingOrchestrator.scrape_batch` searches what the plan does not: enabled `browser` sources that are not paced boards, one at a time, and the custom sites (`lab_url`), in parallel, with the browser agent (`backend/scraping/adaptive_scraper.py#AdaptiveScraper`). It never searches a job board. When the page fetcher is off (`SCRAPLING_ENABLED`), the boards are not searched at all, because a browser agent keeps no request budget.
+`backend/scraping/custom_sites.py#search_all` searches what the plan does not: the enabled sources of type `lab_url` and `custom`, in parallel, with a browser agent that is asked for a list of jobs. It never searches a job board. When the page fetcher is off (`SCRAPLING_ENABLED`), the boards are not searched at all, because a browser agent keeps no request budget.
 
-It then drops postings older than the age limit, when one is set, removes duplicates and returns them. It writes nothing to the database. The [batch and scheduler page](batch-scheduler.md) covers what happens next.
+Postings older than the age limit are dropped, when one is set. It writes nothing to the database. The [batch and scheduler page](batch-scheduler.md) covers what happens next.
 
 ### Per-source limits
 
@@ -281,7 +281,7 @@ Batch limits: `max_results_per_source` is split across keywords, with at least 5
 | Error of kind `auth` (HTTP 401) | the source is disabled and an alert is pushed |
 | HTTP 403, 429, 999, a redirect to a login wall, a page without cards, HTML instead of data | kind `blocked`: backoff, the source stays enabled |
 | Network error, HTTP 5xx or other 4xx, unexpected body, unknown adapter, any other exception | backoff, the source stays enabled |
-| Owner pauses it (`backend/api/monitor.py#pause`) | disabled until resumed; resume clears the failure count |
+| Owner pauses it (`backend/api/monitor.py#switch`) | disabled until resumed; resume clears the failure count |
 
 The classification is in `backend/scraping/sources/base.py#classify_response`. The LinkedIn adapter classifies its own statuses and never raises `auth`.
 
@@ -296,7 +296,7 @@ In the paced board search, a `backend/scraping/scrapling_fetcher.py#SiteBlocked`
 ## Interfaces
 
 - Monitor status, refetch, pause, resume and add a source: `backend/api/monitor.py#router`. Refetch clears ETags and due times so that full boards are read again.
-- Site switches and custom sites: `backend/api/settings.py#toggle_site`, `backend/api/settings.py#add_custom_site`.
+- Site switches and custom sites: `backend/api/sites.py#toggle_site`, `backend/api/sites.py#add_custom_site`.
 - Bulk import of company boards as monitor sources: `scripts/import_watchlist.py`.
 - Default batch sources are seeded into an empty table by `backend/database.py#_seed_default_sources`.
 - Calls out: matching (`backend/matching/matcher.py#load_matcher`), the browser module for LinkedIn pages ([browser](../browser.md)), the writing model and the browser-agent model in the batch search.
@@ -307,14 +307,14 @@ Routes are listed in [api-routes](../reference/generated/api-routes.md), columns
 
 - Adapter requests carry no cookie and no authorization header. `backend/scraping/sources/base.py#send_logged_out`, `tests/test_source_contract.py#test_request_carries_no_cookie_or_auth_header`
 - A challenge page is never parsed as jobs. `backend/scraping/sources/base.py#classify_response`
-- One malformed item never fails a poll. `backend/scraping/sources/base.py#ITEM_ERRORS`, `tests/test_source_contract.py#test_malformed_item_is_skipped_and_the_rest_kept`
+- One malformed item never fails a poll. `backend/scraping/json_utils.py#ITEM_ERRORS`, `tests/test_source_contract.py#test_malformed_item_is_skipped_and_the_rest_kept`
 - A failed poll rolls back as a whole and keeps stored jobs. `backend/monitor/poller.py#poll_source`, `tests/test_monitor_poller.py#test_db_error_mid_poll_rolls_back_then_recovers`
 - Polls fetch in parallel and write one at a time. `backend/monitor/poller.py#_write_lock`, `tests/test_monitor_poller.py#test_tick_polls_fetch_together_but_write_one_at_a_time`
 - The seeding poll marks nothing for an alert. `backend/monitor/poller.py#poll_source`, `tests/test_monitor_poller.py#test_first_poll_seeds_without_notifying`
 - One posting on two sources is one job. `backend/scraping/deduplicator.py#dedup_key`, `tests/test_monitor_store.py#test_same_job_from_two_sources_is_one_row`
 - One match per job. `backend/monitor/store.py#match_new`, `tests/test_monitor_store.py#test_match_new_never_creates_second_match`
 - A source that is failing closes none of its own postings. `backend/monitor/shortlist.py#_save_detail`, `tests/test_shortlist.py#test_failing_source_closes_nothing`
-- The LinkedIn reader is off unless both switches are on. `backend/monitor/poller.py#_read_linkedin_pages`, `tests/test_monitor_poller.py#test_linkedin_reader_also_needs_site_opt_in`
+- The LinkedIn reader is off unless both switches are on. `backend/monitor/poller.py#_read_linkedin_pages`, `tests/test_monitor_poller.py#test_linkedin_reader_needs_its_switch_and_the_site`
 - Two requests to one site are never closer than the gap, also after a restart, from two callers at once, and for a search page followed by a posting page. `backend/scraping/budget.py#reserve`, `tests/test_budget.py#test_the_gap_holds_after_a_restart`, `tests/test_budget.py#test_two_requests_at_once_send_one`, `tests/test_budget.py#test_search_pages_and_posting_pages_share_the_gap`
 - A refusal doubles the gap of the site, up to one hour, and accepted requests narrow it again step by step. `backend/scraping/budget.py#settle`, `tests/test_budget.py#test_a_refusal_doubles_the_gap_and_accepted_requests_narrow_it_again`, `tests/test_budget.py#test_the_widened_gap_is_at_most_an_hour_and_no_answer_changes_nothing`
 - Where the owner allowed the signed-in reader, the signed-out requests of the site are search pages only. `backend/scraping/plan.py#PacedSearch.tick`, `tests/test_search_plan.py#test_postings_are_read_in_the_chrome_and_signed_out_requests_are_searches_only`
@@ -327,13 +327,13 @@ Routes are listed in [api-routes](../reference/generated/api-routes.md), columns
 - An objection found just before a form starts is not lost. `tests/test_chrome_reader.py#test_an_objection_found_just_before_a_form_starts_still_stops_the_reader`
 - After an objection the older reader of the monitor opens nothing either. `backend/monitor/poller.py#_read_linkedin_pages`, `tests/test_monitor_poller.py#test_linkedin_reader_opens_nothing_for_a_day_after_the_site_objected`
 - A read leaves no tab behind, also when it is stopped. `backend/browser/quiet.py#own_tab`, `tests/test_chrome_reader.py#test_the_posting_is_read_and_the_tab_is_closed`, `tests/test_chrome_reader.py#test_a_read_that_is_stopped_closes_its_tab`
-- A search in the signed-in Chrome is never sent signed out instead, and a page that is not read is never "0 jobs". `backend/scraping/plan.py#PacedSearch._search_page`, `tests/test_search_plan.py#test_a_page_in_a_new_layout_is_an_error_and_never_zero_jobs`, `tests/test_search_plan.py#test_the_chrome_is_not_searched_outside_its_hours_or_when_it_is_not_switched_on`
+- A search in the signed-in Chrome is never sent signed out instead, and a page that is not read is never "0 jobs". `backend/scraping/plan.py#PacedSearch._open_in_chrome`, `tests/test_search_plan.py#test_a_page_in_a_new_layout_is_an_error_and_never_zero_jobs`, `tests/test_search_plan.py#test_the_chrome_is_not_searched_outside_its_hours_or_when_it_is_not_switched_on`
 - A sign-in or check page is an objection and is never loaded. `backend/browser/quiet.py#guard_documents`, `tests/test_chrome_reader.py#test_a_sign_in_or_check_page_is_an_objection_and_is_never_loaded`
 - An objection stops the signed-in reads of the site for a day, and the owner sees it. `backend/scraping/chrome_reader.py#ChromePostings.read`, `tests/test_search_plan.py#test_an_objection_stops_the_signed_in_reads_for_a_day_and_the_owner_sees_it`, `tests/test_chrome_reader.py#test_an_objection_stops_the_reader_for_a_day`
 - A Chrome that is closed or signed out opens no page and uses none of the day's reads. `tests/test_chrome_reader.py#test_a_chrome_that_is_signed_out_opens_no_page_and_uses_no_read`, `tests/test_search_plan.py#test_without_a_usable_chrome_the_site_waits_and_is_not_read_signed_out`
-- A signed-in site is never downgraded to a signed-out request: when the Chrome is away, busy or stopped, the posting waits and nothing is fetched signed out. `backend/scraping/plan.py#PacedSearch._read_posting`, `tests/test_search_plan.py#test_without_a_usable_chrome_the_site_waits_and_is_not_read_signed_out`, `tests/test_search_plan.py#test_while_a_form_has_the_chrome_the_site_waits_and_is_not_read_signed_out`
-- Discovery reading is throttled by the actionable demand the prepare queue can act on, not by `maybe` matches, and the undecided backlog has its own bounded cap. `backend/scraping/plan.py#reading_is_throttled`, `tests/test_search_plan.py#test_a_maybe_backlog_does_not_throttle_but_actionable_demand_does`, `tests/test_search_plan.py#test_the_undecided_backlog_cap_throttles_discovery_on_its_own`, `tests/test_search_plan.py#test_no_description_is_read_while_enough_actionable_demand_waits`
-- A site-level stop is durable: a later successful request does not clear it, it survives a restart, and only `resume`, which nothing calls today, lifts it early. `backend/scraping/budget.py#settle`, `backend/scraping/budget.py#resume`, `tests/test_budget.py#test_a_durable_stop_is_not_cleared_by_a_later_successful_settle`, `tests/test_budget.py#test_a_durable_stop_survives_a_restart`, `tests/test_budget.py#test_only_an_explicit_resume_clears_a_durable_stop`
+- A signed-in site is never downgraded to a signed-out request: when the Chrome is away, busy or stopped, the posting waits and nothing is fetched signed out. `backend/scraping/readings.py#Readings.read`, `tests/test_search_plan.py#test_without_a_usable_chrome_the_site_waits_and_is_not_read_signed_out`, `tests/test_search_plan.py#test_while_a_form_has_the_chrome_the_site_waits_and_is_not_read_signed_out`
+- Discovery reading is throttled by the actionable demand the prepare queue can act on, not by `maybe` matches, and the undecided backlog has its own bounded cap. `backend/scraping/readings.py#demand`, `tests/test_search_plan.py#test_reading_stops_for_actionable_or_undecided_jobs_and_never_for_maybe`
+- A site-level stop is durable: a later successful request does not clear it, and it survives a restart. `backend/scraping/budget.py#settle`, `tests/test_budget.py#test_an_objection_holds_for_a_day_against_a_late_answer_and_a_restart`
 - Signed-in navigation is authorised by an explicit host, scheme and port, not the budget grouping: a look-alike host, an odd port or a cross-site redirect is refused. `backend/scraping/chrome_reader.py#_authorized`, `tests/test_chrome_reader.py#test_navigation_is_authorized_only_for_the_exact_https_host`, `tests/test_chrome_reader.py#test_a_look_alike_host_an_odd_port_or_a_cross_site_redirect_is_refused`
 - The signed-in reads keep their own pace and daily number. `backend/scraping/budget.py#signed_in_key`, `tests/test_budget.py#test_signed_in_reads_have_their_own_gap_daily_count_and_one_day_stop`, `tests/test_search_plan.py#test_the_signed_in_reads_keep_their_own_pace_and_daily_number`
 - The signed-in posting is read whole, without class names and without words of the interface. `backend/scraping/boards.py#read_member_posting`, `tests/test_boards.py#test_the_signed_in_posting_is_read_whole_without_the_page_s_own_words`, `tests/test_boards.py#test_the_signed_in_posting_does_not_depend_on_class_names_or_on_the_language`
@@ -342,8 +342,8 @@ Routes are listed in [api-routes](../reference/generated/api-routes.md), columns
 - A sign-in page served with HTTP 200 is a refusal, not a search without jobs. `backend/scraping/boards.py#is_wall`, `tests/test_search_plan.py#test_a_sign_in_page_with_http_200_is_a_refusal_not_an_empty_search`
 - A page that nobody could read counts as failed, not as done. `backend/scraping/plan.py#PacedSearch.status`, `tests/test_search_plan.py#test_a_page_nobody_could_read_is_failed_not_done`
 - A site that keeps refusing is asked more and more rarely. `backend/scraping/budget.py#settle`, `tests/test_search_plan.py#test_a_site_that_keeps_refusing_is_asked_ever_more_rarely`
-- Every keyword and place is reached, one request per gap. `backend/scraping/plan.py#PacedSearch._next_searches`, `tests/test_search_plan.py#test_every_keyword_and_place_is_reached_one_request_per_gap`
-- A board is searched by the plan, never by the batch run or a browser agent, also when the page fetcher is off. `backend/scraping/boards.py#is_paced`, `tests/test_orchestrator_source_health.py#test_a_paced_board_is_not_searched_by_the_batch_run`, `tests/test_orchestrator_source_health.py#test_without_the_page_fetcher_a_board_is_not_searched_at_all`
+- Every keyword and place is reached, one request per gap. `backend/scraping/plan.py#PacedSearch.searches`, `tests/test_search_plan.py#test_every_keyword_and_place_is_reached_one_request_per_gap`
+- A board is searched by the plan, never by the batch run or a browser agent, also when the page fetcher is off. `backend/scraping/boards.py#is_paced`, `tests/test_batch_runner.py#test_a_run_stores_the_jobs_and_makes_a_cv_from_the_owners_notes`
 - A board page that the code recognises asks no model. `backend/scraping/scrapling_fetcher.py#ScraplingFetcher.read_listing`, `tests/test_boards.py#test_a_known_page_asks_no_model_and_an_unknown_one_asks_once`
 - No test sends a request to a job site. `tests/conftest.py#_no_request_to_a_job_site`. The browser of the posting-reader tests resolves no host name, so the next page of a redirect, which no route sees, fails inside it: `tests/test_chrome_reader.py#test_a_page_that_no_route_answers_cannot_leave_this_browser`
 
@@ -376,12 +376,12 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 | Area | Files |
 |---|---|
 | Poller, store, alerts | `tests/test_monitor_poller.py`, `tests/test_monitor_store.py`, `tests/test_monitor_notify.py`, `tests/test_api_monitor.py`, `tests/test_awake.py` |
-| Adapters | `tests/test_source_contract.py`, `tests/test_source_greenhouse.py`, `tests/test_source_lever.py`, `tests/test_source_ashby.py`, `tests/test_source_smartrecruiters.py`, `tests/test_source_indeed.py`, `tests/test_source_linkedin_guest.py` |
-| Details | `tests/test_details.py`, `tests/test_linkedin_detail.py` |
+| Adapters | `tests/test_source_contract.py`, `tests/test_source_ats.py`, `tests/test_source_indeed.py`, `tests/test_source_linkedin_guest.py` |
+| Details | `tests/test_posting_details.py`, `tests/test_linkedin_detail.py` |
 | Budget, plan, board readers | `tests/test_budget.py`, `tests/test_search_plan.py`, `tests/test_boards.py`, with the local board server `tests/boards_server.py` |
 | Site maps | `tests/test_site_map.py` |
 | Reader of the signed-in Chrome | `tests/test_chrome_reader.py`, on the invented page `tests/fixtures/boards/linkedin_member_posting.html`, in a browser that resolves no host name |
-| Batch search | `tests/test_orchestrator_source_health.py`, `tests/test_scraping.py`, `tests/test_scrapling_fetcher_urls.py`, `tests/test_session_manager.py`, `tests/test_source_health.py`, `tests/test_deduplicator.py` |
+| Batch search | `tests/test_custom_sites.py`, `tests/test_batch_runner.py`, `tests/test_page_reader.py`, `tests/test_source_health.py`, `tests/test_deduplicator.py` |
 
 ## Known limits
 

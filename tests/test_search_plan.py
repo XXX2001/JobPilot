@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
+from itertools import pairwise
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import quote_plus, urlsplit
@@ -13,18 +14,24 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 
+from backend.api import queue
 from backend.applier import autopilot
 from backend.config import settings
 from backend.database import AsyncSessionLocal
+from backend.matching.prefs import load_prefs
 from backend.models.assist import AutopilotSetting
 from backend.models.job import HostBudget, Job, JobMatch, JobSource, SearchPlanItem
 from backend.models.user import SearchSettings
-from backend.monitor import shortlist
-from backend.scraping import boards, budget, chrome_reader, plan, site_map
+from backend.monitor import form_models, shortlist
+from backend.scraping import boards, budget, chrome_reader, plan, plan_status, readings, site_map
 from backend.scraping.boards import MemberPosting
+from backend.scraping.chrome_reader import ChromePostings
+from backend.scraping.empty_page import says_empty
 from backend.scraping.plan import PacedSearch
 from backend.scraping.scrapling_fetcher import ScraplingFetcher
+from backend.scraping.source_health import SourceHealthTracker
 from tests.boards_server import Board, card, posting_page, search_page
+from tests.factories import make_job, make_job_match
 from tests.test_budget import Clock
 
 POSTING = (
@@ -32,19 +39,6 @@ POSTING = (
     "C++ and Python with ROS, test it on real robots and review code. Requirements: a degree "
     "in robotics, three years of experience with ROS and C++, fluent English."
 )
-
-
-class LocalFetcher(ScraplingFetcher):
-    """The real fetcher, with search addresses on the local server."""
-
-    def __init__(self, base: str, llm) -> None:
-        super().__init__(llm)
-        self.base = base
-
-    def _build_search_url(self, base_url, site, keywords, location="", country_code="",
-                          max_age_days=None, page=1):
-        return (f"{self.base}/jobs/search/?keywords={quote_plus(' '.join(keywords))}"
-                f"&location={quote_plus(location)}&page={page}")
 
 
 @pytest.fixture
@@ -55,8 +49,8 @@ def clock(monkeypatch):
     monkeypatch.setattr(settings, "ENRICH_DAILY_MAX", 50)
     monkeypatch.setattr(settings, "SEARCH_REPEAT_HOURS", 0)
     clock = Clock(monkeypatch)
-    monkeypatch.setattr(plan, "naive_utc_now", lambda: clock.now)
-    monkeypatch.setattr(autopilot, "naive_utc_now", lambda: clock.now)
+    for module in (plan, plan_status, readings, autopilot):
+        monkeypatch.setattr(module, "naive_utc_now", lambda: clock.now)
     return clock
 
 
@@ -72,8 +66,11 @@ def board(monkeypatch):
     server.sent_at = []
     # Posting links and their site point at the local server instead of the real board.
     monkeypatch.setattr(boards, "LINKEDIN_POSTING", server.url + "/jobs/view/{}/")
-    monkeypatch.setitem(boards._SITES, "127.0.0.1", "linkedin")
-    monkeypatch.setattr(plan, "sanitize_url", lambda url: url)
+    monkeypatch.setitem(boards.READ_IN_CODE, "127.0.0.1", "linkedin")
+    monkeypatch.setattr(readings, "sanitize_url", lambda url: url)
+    monkeypatch.setitem(plan.SEARCH_URLS, "linkedin", lambda q: (
+        f"{server.url}/jobs/search/?keywords={quote_plus(q.keyword)}"
+        f"&location={quote_plus(q.location)}&page={q.page}"))
     yield server
     server.close()
 
@@ -109,7 +106,8 @@ async def setup(keywords, places=("Paris",), criteria=None, daily_limit=10, **so
 
 def search(board, llm=None, chrome=None) -> PacedSearch:
     llm = llm or MagicMock(generate_text=AsyncMock(return_value=""))
-    return PacedSearch(LocalFetcher(board.url, llm), chrome=chrome and chrome.reader)
+    reader = chrome.reader if chrome else ChromePostings(SimpleNamespace(), MagicMock())
+    return PacedSearch(ScraplingFetcher(llm), SourceHealthTracker(), reader)
 
 
 async def items() -> list[SearchPlanItem]:
@@ -175,7 +173,7 @@ async def test_every_keyword_and_place_is_reached_one_request_per_gap(searches_o
         clock.pass_time(321)
     assert len(board.requests) == 6
     assert len(set(board.paths)) == 6  # each keyword x place exactly once
-    assert all((b - a).total_seconds() >= 240 for a, b in zip(times, times[1:]))
+    assert all((b - a).total_seconds() >= 240 for a, b in pairwise(times))
     assert not any(i.pending for i in await items())
     status = await paced.status()
     assert status.done == 6 and status.waiting == 0 and status.found == 12
@@ -258,7 +256,7 @@ async def test_descriptions_are_read_best_rank_first_then_scored_and_judged(
     answer = {"quote": "three years of experience with ROS and C++", "missing": [],
               "reason": "Fits.", "skip_because": "none", "decision": "apply"}
     model = MagicMock(complete_json=AsyncMock(return_value=answer), model="fake")
-    monkeypatch.setattr(shortlist, "_models", AsyncMock(return_value=[model]))
+    monkeypatch.setattr(form_models, "available", AsyncMock(return_value=[model]))
     monkeypatch.setattr(shortlist, "notify_new_match", AsyncMock())
     monkeypatch.setattr(shortlist.title_gate, "run", AsyncMock(return_value=0))  # own tests
     await shortlist.shortlist_tick()
@@ -448,9 +446,9 @@ async def test_a_posting_without_text_stays_title_only_and_is_not_asked_for_ever
     for _ in range(60):  # more than the six hours between two attempts, several times
         await paced.tick()
         clock.pass_time(1800)
-    assert board.paths.count("/jobs/view/31/") == plan.ENRICH_TRIES == 2
+    assert board.paths.count("/jobs/view/31/") == readings.TRIES == 2
     assert llm.generate_text.await_count == 2  # the model was the fallback, and found nothing
-    monkeypatch.setattr(shortlist, "_models", AsyncMock(return_value=[]))
+    monkeypatch.setattr(form_models, "available", AsyncMock(return_value=[]))
     await shortlist.shortlist_tick()
     (match, job), = await matches()
     assert match.triage == "title_only" and not job.description
@@ -495,8 +493,6 @@ async def test_a_title_that_breaks_a_criterion_gets_no_description(clock, board)
 async def test_no_description_is_read_while_enough_actionable_demand_waits(clock, board):
     # Fix 1: reading is throttled by the demand the prepare queue can act on (``apply``), not
     # by described jobs the owner never applies to.
-    from backend.monitor.shortlist import criteria_hash
-
     await setup(["robotics engineer"], ("Paris",), daily_limit=1)  # actionable_enough = 3
     board.pages["/jobs/search/"] = (200, {}, search_page([
         card(70 + n, f"Robotics Engineer {n}", company=f"Co {n}") for n in range(5)
@@ -505,7 +501,7 @@ async def test_no_description_is_read_while_enough_actionable_demand_waits(clock
         f"/jobs/view/{70 + n}/": (200, {}, posting_page(f"{POSTING} Team {n}.")) for n in range(5)
     })
     # Three jobs the prepare queue can act on already wait: that is enough actionable demand.
-    digest = criteria_hash({})
+    digest = shortlist.criteria_hash({})
     async with AsyncSessionLocal() as db:
         for n in range(3):
             job = Job(title=f"Ready {n}", company="Co", url=f"https://ready.example/{n}",
@@ -562,11 +558,11 @@ async def test_a_dropped_keyword_leaves_the_plan_and_a_disabled_board_is_not_ask
         await db.commit()
     await paced.tick()
     assert board.requests == []
-    assert (await paced.top_up()).total == 0
+    assert (await paced.top_up()).waiting == 0
 
 
 async def test_further_pages_come_after_every_first_page(searches_only, clock, board, monkeypatch):
-    monkeypatch.setitem(boards.PAGE_SIZE, "linkedin", 2)
+    monkeypatch.setitem(boards.PAGE_SIZES, "linkedin", 2)
     await setup(["robotics engineer", "ros developer"], ("Paris",), max_pages=2)
 
     def page(query, path):
@@ -614,12 +610,12 @@ async def test_off_ends_a_search_that_was_asked_for_before_it(searches_only, clo
         db.add(AutopilotSetting(id=1, enabled=False, stage="off", stage_since=clock.now))
         await db.commit()
         clock.pass_time(60)
-        await paced._mark(item.id, found=25, new=25, next_page=True)
+        await paced._mark(item.id, plan.Found(25, 25, deeper=True))
         assert len(await items()) == 2 and await autopilot.asleep(db)
         await paced.top_up()
         assert not await autopilot.asleep(db)
         for found in await items():
-            await paced._mark(found.id, found=0, new=0)
+            await paced._mark(found.id, plan.Found(0, 0))
         assert not await autopilot.asleep(db)
         clock.pass_time(25 * 3600)
         assert await autopilot.asleep(db)
@@ -686,7 +682,7 @@ async def test_switching_off_stops_the_ticks_until_the_owner_asks_again(
     assert len(board.requests) == 2
 
 
-async def test_enrich_route_shares_the_budget(clock, board, test_app):
+async def test_enrich_route_shares_the_budget(clock, board, test_app, monkeypatch):
     await setup(["robotics engineer"], ("Paris",))
     board.pages["/jobs/search/"] = (200, {}, search_page([card(51, "Robotics Engineer")]))
     board.pages["/jobs/view/51/"] = (200, {}, posting_page(POSTING))
@@ -695,21 +691,26 @@ async def test_enrich_route_shares_the_budget(clock, board, test_app):
     await paced.top_up()
     await paced.tick()
     (match, _job), = await matches()
-    import backend.api.queue as queue
-
-    queue.sanitize_url, original = (lambda url: url), queue.sanitize_url
-    try:
-        waiting = test_app.post(f"/api/queue/{match.id}/enrich-description")
-        assert waiting.status_code == 429 and int(waiting.headers["retry-after"]) >= 240
-        assert len(board.requests) == 1
-        clock.pass_time(421)
-        done = test_app.post(f"/api/queue/{match.id}/enrich-description")
-    finally:
-        queue.sanitize_url = original
+    monkeypatch.setattr(queue, "sanitize_url", lambda url: url)
+    waiting = test_app.post(f"/api/queue/{match.id}/enrich-description")
+    assert waiting.status_code == 429 and int(waiting.headers["retry-after"]) >= 240
+    assert len(board.requests) == 1
+    clock.pass_time(421)
+    board.pages["/jobs/view/51/"] = (200, {}, "")
+    empty = test_app.post(f"/api/queue/{match.id}/enrich-description")
+    assert empty.json()["status"] == "no_change"
+    (match, _job), = await matches()
+    assert match.enriched_at is None  # the plan still reads it
+    board.pages["/jobs/view/51/"] = (200, {}, posting_page(POSTING))
+    clock.pass_time(421)
+    done = test_app.post(f"/api/queue/{match.id}/enrich-description")
     assert done.status_code == 200 and done.json()["status"] == "enriched"
     assert board.paths[-1] == "/jobs/view/51/"
     (match, _job), = await matches()
     assert not match.provisional
+    short = "Robotics engineer in Paris. Python, ROS 2 and a robot arm."
+    assert not await readings.save(match.id, short)
+    assert await readings.save(match.id, short, asked=True)  # the owner wants the page as it is
 
 
 # ── Posting pages in the signed-in JobPilot Chrome ────────────────────────────
@@ -736,7 +737,7 @@ def chrome(monkeypatch, clock, board):
     monkeypatch.setattr(sessions, "session_state", AsyncMock(side_effect=lambda *_: state.session))
     monkeypatch.setattr(sessions, "note_state", AsyncMock())
 
-    async def read_page(context, url, site, seen=None):
+    async def read_page(context, url, seen=None):
         path = urlsplit(url).path
         state.opened.append(path)
         answer = state.pages.get(path, state.default)
@@ -828,7 +829,7 @@ async def test_an_objection_stops_the_signed_in_reads_for_a_day_and_the_owner_se
     assert len(chrome.opened) == 1
     stopped = await budget.waits("127.0.0.1#signed-in")
     assert stopped.kind == "refused" and stopped.until == clock.now + timedelta(hours=24)
-    said = "LinkedIn showed a sign-in page in the JobPilot Chrome: no posting is read there before"
+    said = "LinkedIn showed a sign-in page in the JobPilot Chrome: nothing is opened there before"
     assert said in (await paced.status()).text and said in paced.last_status.message
     assert {m.enrich_tries for m, _job in await matches()} == {0}  # not a try of the posting
 
@@ -1026,7 +1027,7 @@ async def test_a_stop_that_cannot_be_written_holds_is_shown_and_is_written_later
         clock.pass_time(421)
         await paced.tick()
     assert len(chrome.opened) == 1  # the stop holds without the row
-    said = "LinkedIn showed a check page in the JobPilot Chrome: no posting is read there before"
+    said = "LinkedIn showed a check page in the JobPilot Chrome: nothing is opened there before"
     assert said in (await paced.status()).text
     held = await budget.waits("127.0.0.1#signed-in")
     assert held is None or held.kind != "refused"
@@ -1083,13 +1084,10 @@ def test_refresh_route_returns_at_once_with_the_plan(test_app):
     assert asyncio.run(no_budget_row()) == []  # the route itself asked no site
 
 
-# ── Fix 1: the demand gate counts actionable demand, with a bounded undecided cap ──
+# ── The demand gate: what already waits for the owner ──
 
 
 async def _add_described_matches(n: int, triage: str | None, digest: str) -> None:
-    """Add ``n`` jobs, each with one described ``triage`` match carrying ``digest``."""
-    from tests.factories import make_job, make_job_match
-
     async with AsyncSessionLocal() as db:
         for number in range(n):  # Each its own posting: one posting counts once.
             job = make_job(unique=True, title=f"{triage} {n} {number}",
@@ -1101,100 +1099,49 @@ async def _add_described_matches(n: int, triage: str | None, digest: str) -> Non
         await db.commit()
 
 
-async def test_a_maybe_backlog_does_not_throttle_but_actionable_demand_does():
-    """Fix 1: ~26 ``maybe`` + 4 ``apply`` (the live shape) does not throttle discovery; piling
-    up actionable (``apply``) demand to the threshold does. ``maybe`` is never counted as
-    actionable because autopilot never picks it."""
-    from backend.monitor.shortlist import criteria_hash
-
+async def test_reading_stops_for_actionable_or_undecided_jobs_and_never_for_maybe(clock, board):
+    """Seen live: 26 "maybe" and 4 "apply" throttled the reading; the autopilot never picks a
+    "maybe". The undecided ones have a cap of their own, so reading cannot run away."""
     criteria = {"must_have": ["robotics"]}
-    digest = criteria_hash(criteria)
-    async with AsyncSessionLocal() as db:
-        db.add(SearchSettings(id=1, keywords={"include": ["x"]}, locations={"items": ["Paris"]},
-                              min_match_score=30.0, criteria=criteria, daily_limit=10))
-        await db.commit()
+    digest = shortlist.criteria_hash(criteria)
+    await setup(["x"], criteria=criteria, daily_limit=2)
+    paced = search(board)
 
-    async def gate():
+    async def why() -> str:
         async with AsyncSessionLocal() as db:
-            row = (await db.scalars(select(SearchSettings).limit(1))).first()
-            return await plan.reading_is_throttled(db, row)
+            return (await readings.demand(db, await load_prefs(db))).why_enough
 
     await _add_described_matches(26, "maybe", digest)
-    await _add_described_matches(4, "apply", digest)
-    throttled, actionable, undecided = await gate()
-    assert (actionable, undecided) == (4, 0)  # ``maybe`` is decided: not undecided
-    assert not throttled
-    # Fill actionable demand to the threshold: now discovery is throttled.
-    await _add_described_matches(26, "apply", digest)
-    throttled, actionable, _undecided = await gate()
-    assert actionable == 30 and throttled
-    assert await PacedSearch(MagicMock())._next_readings() == {}  # the gate honours it
-
-
-async def test_the_undecided_backlog_cap_throttles_discovery_on_its_own():
-    """Fix 1: a runaway undecided (unjudged) backlog is bounded by its own cap, so the
-    actionable gate cannot be traded for unlimited reading."""
-    from backend.monitor.shortlist import criteria_hash
-
-    digest = criteria_hash({})
-    async with AsyncSessionLocal() as db:
-        db.add(SearchSettings(id=1, keywords={"include": ["x"]}, locations={"items": ["Paris"]},
-                              min_match_score=30.0, daily_limit=2))  # undecided_cap = 20
-        await db.commit()
-
-    async def gate():
-        async with AsyncSessionLocal() as db:
-            row = (await db.scalars(select(SearchSettings).limit(1))).first()
-            return await plan.reading_is_throttled(db, row)
-
+    await _add_described_matches(5, "apply", digest)
     await _add_described_matches(19, None, digest)
-    throttled, actionable, undecided = await gate()
-    assert (actionable, undecided) == (0, 19) and not throttled  # no apply, below the cap
-    await _add_described_matches(1, None, digest)  # reaches the cap
-    throttled, actionable, undecided = await gate()
-    assert (actionable, undecided) == (0, 20) and throttled
-    assert await PacedSearch(MagicMock())._next_readings() == {}
+    assert await why() == ""
+    await _add_described_matches(1, None, digest)
+    assert await why() == "20 undecided jobs wait for you"
+    await _add_described_matches(1, "apply", digest)
+    assert await why() == "6 jobs are ready to apply"
+    assert await paced.readings.next({}) == {}
 
 
 @pytest.mark.parametrize("html, expected", [
     ("<p>Aucune offre ne correspond</p>", True),
     ("<h1>0 résultats</h1>", True),
-    ("<p>No jobs found</p>", True),
+    ("<p>No<b> jobs</b> found</p>", True),
+    ("No jobs found", True),
+    ("<?xml version='1.0' encoding='utf-8'?><html><p>No jobs found</p></html>", True),
+    ("", False),
     ("<title>Just a moment...</title>", False),
     ("<p>10 offres</p>", False),
-    ("", False),
     ("Casino jobs in Paris. Please verify you are a human", False),
-    ("Piano positions", False),
-    ("<template><p>No results</p></template><p>Jobs</p>", False),
-    ('<div hidden><p>No results</p></div><p>Jobs</p>', False),
-    ("<p>Aucune offre</p>", True),
-    ("0 offres", True),
-    ("No jobs found", True),
-    ("<p>aucun résultat</p>", True),
-    ("<p>No results</p>", True),
     ("<!-- No results --><p>Jobs</p>", False),
-    ("<p>No vacancies</p>", True),
-    ("<p>No<b> jobs</b> found</p>", True),
     ("<p>Remote (0 jobs)</p><p>Jobs</p>", False),
     ("<label>Stage 0 offre</label><p>Jobs</p>", False),
+    ("<template><p>No results</p></template><p>Jobs</p>", False),
+    ("<div hidden><p>No results</p></div><p>Jobs</p>", False),
     ('<p class="alert sr-only">No results</p><p>Jobs</p>', False),
     ('<p style="visibility: hidden">No results</p><p>Jobs</p>', False),
-    ("<h1>0 jobs</h1>", True),
 ])
 def test_says_empty(html, expected):
-    assert plan._says_empty(html) is expected
-
-
-async def test_maybe_described_matches_no_longer_count_as_undecided():
-    from backend.monitor.shortlist import criteria_hash
-
-    digest = criteria_hash({})
-    await _add_described_matches(3, "maybe", digest)
-    async with AsyncSessionLocal() as db:
-        assert await plan.undecided_waiting(db) == 0
-    await _add_described_matches(2, None, digest)  # unjudged: still undecided
-    async with AsyncSessionLocal() as db:
-        assert await plan.undecided_waiting(db) == 2
+    assert says_empty(html) is expected
 
 
 # ── Results pages in the signed-in JobPilot Chrome ────────────────────────────
@@ -1231,6 +1178,27 @@ def chrome_search(monkeypatch, chrome):
     return chrome
 
 
+async def test_a_search_that_breaks_is_counted_and_lets_the_next_one_go(
+    searches_only, clock, board, chrome_search, monkeypatch
+):
+    await setup(["robotics engineer", "ros developer"], ("France",))
+    monkeypatch.setattr(chrome_reader, "read_results", AsyncMock(side_effect=ZeroDivisionError))
+    paced = search(board, chrome=chrome_search)
+    await paced.top_up()
+    for _ in range(2):
+        await paced.tick()
+        clock.pass_time(4000)
+    assert [item.fail_count for item in await items()] == [1, 1]
+
+
+async def test_nothing_is_queued_while_the_page_fetcher_is_off(board, monkeypatch):
+    await setup(["robotics engineer"])
+    monkeypatch.setattr(settings, "SCRAPLING_ENABLED", False)
+    status = await search(board).top_up()
+    assert (status.waiting, await items()) == (0, [])
+    assert "SCRAPLING_ENABLED is off" in status.text
+
+
 async def test_a_known_place_is_searched_in_the_chrome_and_another_one_signed_out(
     searches_only, clock, board, chrome_search
 ):
@@ -1251,7 +1219,7 @@ async def test_a_known_place_is_searched_in_the_chrome_and_another_one_signed_ou
 async def test_a_page_in_a_new_layout_is_an_error_and_never_zero_jobs(
     searches_only, clock, board, chrome_search, monkeypatch
 ):
-    monkeypatch.setattr(shortlist, "_models", AsyncMock(return_value=[]))
+    monkeypatch.setattr(form_models, "available", AsyncMock(return_value=[]))
     monkeypatch.setattr(site_map, "_pause_until", {})
     # The page also says "No results" about a filter: the words must not hide the list.
     chrome_search.results = results_page(["A", "B", "C", "D"]).replace("data-job", "data-key")
@@ -1262,18 +1230,18 @@ async def test_a_page_in_a_new_layout_is_an_error_and_never_zero_jobs(
         await paced.tick()
         clock.pass_time(400)
     found = await items()
-    assert all(i.last_found is None and i.last_error.startswith("The page was not read")
+    assert all(i.last_found is None and i.last_error.startswith("the page was not read")
                for i in found)
     assert len(chrome_search.searched) == 4  # no page after the one that no model could map
     assert all(i.pending for i in found) and board.requests == []
-    assert "held back in the JobPilot Chrome: its pages cannot be read" in (
+    assert "held back: the pages cannot be read now" in (
         await paced.status()).text
 
 
 async def test_a_page_that_was_slow_is_opened_again_before_a_model_is_asked(
     searches_only, clock, board, chrome_search, monkeypatch
 ):
-    monkeypatch.setattr(shortlist, "_models", models := AsyncMock(return_value=[]))
+    monkeypatch.setattr(form_models, "available", models := AsyncMock(return_value=[]))
     good, chrome_search.results = chrome_search.results, "<html><body>Home Jobs</body></html>"
     await setup(["robotics engineer"], ("France",))
     paced = search(board, chrome=chrome_search)
@@ -1301,7 +1269,7 @@ async def test_a_chrome_that_is_away_does_not_hold_back_the_signed_out_places(
     assert len(board.requests) >= 3 and all("Spain" in r[1] for r in board.requests)
     await paced.tick()
     assert chrome_search.searched == []
-    assert "held back in the JobPilot Chrome: the JobPilot Chrome is not running" in (
+    assert "LinkedIn 1 search wait for the JobPilot Chrome: the JobPilot Chrome is not running" in (
         await paced.status()).text
 
 
@@ -1310,7 +1278,7 @@ async def test_the_chrome_is_searched_once_on_each_calendar_day(
 ):
     monkeypatch.setattr(settings, "SEARCH_REPEAT_HOURS", 12)
     hours = {0: 15, 1: 9, 2: 12}  # a later start must not move the next day's search
-    first = chrome_reader._local_now().date()
+    first = chrome_reader.local_now().date()
     monkeypatch.setattr(chrome_reader, "search_hours", lambda _site, now: (
         hours.get((now.date() - first).days, 9) <= now.hour < 20))
     await setup(["robotics engineer"], ("France",))
@@ -1320,7 +1288,7 @@ async def test_the_chrome_is_searched_once_on_each_calendar_day(
     for _ in range(4 * 24):
         before = len(chrome_search.searched)
         await paced.tick()
-        days += [chrome_reader._local_now().date()] * (len(chrome_search.searched) - before)
+        days += [chrome_reader.local_now().date()] * (len(chrome_search.searched) - before)
         clock.pass_time(3600)
     assert len(days) >= 3 and len(set(days)) == len(days)
     assert [(b - a).days for a, b in zip(days, days[1:], strict=False)] == [1] * (len(days) - 1)

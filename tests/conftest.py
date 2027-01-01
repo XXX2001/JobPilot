@@ -50,7 +50,6 @@ os.environ["JOBPILOT_DATA_DIR"] = _TEST_DATA_DIR
 # The developer's .env may switch the monitor on: tests never poll or push for real.
 os.environ["MONITOR_ENABLED"] = "false"
 os.environ["NTFY_URL"] = ""
-os.environ["DECISION_MODEL_URL"] = ""
 os.environ["FORM_MODEL_API_KEY"] = ""
 os.environ["LINKEDIN_READER_ENABLED"] = "false"
 os.environ["SIGNED_IN_SITES"] = ""
@@ -174,11 +173,7 @@ async def _wipe_all_tables() -> None:
         # with enforcement disabled for the rest of the session.
         await conn.execute(text("PRAGMA defer_foreign_keys = ON"))
         for table in _WIPE_ORDER:
-            try:
-                await conn.execute(text(f"DELETE FROM {table}"))
-            except Exception:
-                # Table not present in this engine — fine, skip.
-                continue
+            await conn.execute(text(f"DELETE FROM {table}"))
 
 
 @pytest.fixture(autouse=True)

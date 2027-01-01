@@ -26,7 +26,6 @@ the default ``addopts`` excludes.
 from __future__ import annotations
 
 import asyncio
-import os
 import platform
 import sys
 from pathlib import Path
@@ -79,7 +78,7 @@ def test_03_playwright_importable():
     """playwright package must be importable."""
     try:
         import playwright  # noqa: F401
-        _print(f"playwright imported OK")
+        _print("playwright imported OK")
     except ImportError as e:
         pytest.fail(f"Cannot import playwright: {e}")
 
@@ -257,22 +256,3 @@ async def test_11_storage_state_roundtrip(tmp_path):
         await browser2.close()
 
 
-# ---------------------------------------------------------------------------
-# Stage 5 — AdaptiveScraper path construction
-# ---------------------------------------------------------------------------
-
-
-def test_12_adaptive_scraper_storage_path():
-    """AdaptiveScraper must produce an absolute POSIX storage_state path."""
-    from pathlib import Path
-
-    from backend.config import settings
-
-    site = "linkedin"
-    storage_path = (
-        Path(settings.jobpilot_data_dir) / "browser_profiles" / site / "state.json"
-    )
-    resolved = storage_path.resolve().as_posix()
-    _print(f"AdaptiveScraper storage_state would be: {resolved}")
-    assert "\\" not in resolved
-    assert Path(resolved.replace("/", os.sep)).is_absolute()

@@ -14,7 +14,6 @@ from backend.security.sanitizer import (
     wrap_untrusted,
 )
 
-
 # ── sanitize_for_prompt ────────────────────────────────────────────────────────
 
 

@@ -113,7 +113,7 @@ def test_oauth_callback_with_bad_state_rejects(app_with_gmail: TestClient):
 
 def test_disconnect_removes_credential(app_with_gmail: TestClient):
     from backend.database import AsyncSessionLocal
-    from backend.gmail.credentials import save_credential, load_credential
+    from backend.gmail.credentials import load_credential, save_credential
 
     async def _seed():
         async with AsyncSessionLocal() as session:

@@ -1,15 +1,14 @@
-"""Phase 1 heuristic classifier — zero-cost, deterministic.
-
-Returns ``(category, confidence ∈ (0, 0.85], ats_vendor | None)``.
-Confidence is capped below 1.0 so the Phase 2 LLM tier can override.
-"""
+"""What an employer's mail says, from its sender, subject and preview line. No model."""
 
 from __future__ import annotations
 
 import html
 import re
 import unicodedata
-from typing import Optional
+from collections.abc import Callable
+from dataclasses import dataclass
+from itertools import pairwise
+from typing import Literal
 
 # Sender domain (or fragment) → ATS vendor name. Matches use a *contains* test
 # so tenant-scoped Workday hosts like "careers.acme.myworkday.com" still hit.
@@ -66,8 +65,10 @@ _FRENCH_REJECTION_PATTERNS = [
         rf"\bne (?:pas (?:pouvoir )?|pouvoir )(?:y )?{_SUITE}",
         r"\bne pas (?:pouvoir )?retenir (?:votre|ta)\b",
         rf"\bne (?:pouvons|pourrons|sommes)\s+{_ADVERB}pas (?:en mesure de )?"
-        r"vous (?:proposer|accorder) (?:d'|un )entretien\b(?! (?:avant|d'ici|cette semaine|ce jour))",
-        r"\b(?:avons|a) (?:retenu|choisi|sélectionné) (?:un |une |d')autres? (?:candidat|candidature|profil)",
+        r"vous (?:proposer|accorder) (?:d'|un )entretien\b(?! (?:avant|d'ici|cette semaine"
+        r"|ce jour))",
+        r"\b(?:avons|a) (?:retenu|choisi|sélectionné) (?:un |une |d')autres? (?:candidat"
+        r"|candidature|profil)",
         r"\bcandidature (?:est|a (?:malheureusement )?été) (?:refusée|rejetée)\b",
         r"\b(?:avons le|sommes au|ai le|suis au) regret (?:de\b|d')",
     ]
@@ -122,7 +123,10 @@ OFFER_PATTERNS = [
 ]
 
 # "un premier entretien", "un entretien": an "éventuel entretien" is deliberately not read.
-_TALK = r"(?:un |une |l'|votre |cet )(?:premier |première |court |nouvel |prochain |second |deuxième )?"
+_TALK = (
+    r"(?:un |une |l'|votre |cet )"
+    r"(?:premier |première |court |nouvel |prochain |second |deuxième )?"
+)
 _AVAILABLE = (
     r"\b(?:vos (?:prochaines )?(?:disponibilités|créneaux)|(?:êtes|seriez)-vous disponible|"
     r"vous (?:êtes|seriez) disponible)\b"
@@ -143,9 +147,11 @@ _FRENCH_INTERVIEW = re.compile(
 )
 # A bank or a garage also writes these: they count only in a mail about an application.
 _FRENCH_MEETING = re.compile(
-    r"\b(?:souhaitons|souhaite|souhait de|souhaiterions|aimerions|aimerais|serions (?:ravis|heureux) de|"
+    r"\b(?:souhaitons|souhaite|souhait de|souhaiterions|aimerions|aimerais|serions (?:ravis"
+    r"|heureux) de|"
     r"serais (?:ravie?|heureu(?:x|se)) de) vous rencontrer\b"
-    rf"|\b(?:planifier|fixer|convenir|organiser|programmer|proposer|proposons|propose) (?:d')?{_TALK}"
+    rf"|\b(?:planifier|fixer|convenir|organiser|programmer|proposer|proposons"
+    rf"|propose) (?:d')?{_TALK}"
     r"(?:rendez-vous|échange|appel|visio)\b"
     rf"|{_AVAILABLE}.*\b(?:échange|échanger|visio|appel|rendez-vous)\b"
     rf"|\bpour {_TALK}(?:échange|visio|appel|rendez-vous)\b.*{_AVAILABLE}",
@@ -164,9 +170,12 @@ _FRENCH_OFFER = re.compile(
 )
 # The mail describes what happens to selected candidates, not a decision about this one.
 _FRENCH_HYPOTHESIS = re.compile(
-    r"\ben cas (?:de (?:pré)?sélection|de (?:retour|réponse|suite|avis) (?:favorable|positi(?:f|ve))|d'intérêt)"
-    r"|\b(?:le cas échéant|dans le cas où|au cas où|à condition|sous réserve (?:que|de (?:la |votre )?sélection))\b"
-    r"|\bsi\b(?:\s*,[^,]*,)?\s+(?:(?:votre|ton) (?:profil|candidature|dossier|parcours|expérience|cv)"
+    r"\ben cas (?:de (?:pré)?sélection|de (?:retour|réponse|suite|avis) (?:favorable|positi(?:f"
+    r"|ve))|d'intérêt)"
+    r"|\b(?:le cas échéant|dans le cas où|au cas où|à condition|sous réserve (?:que|de (?:la "
+    r"|votre )?sélection))\b"
+    r"|\bsi\b(?:\s*,[^,]*,)?\s+(?:(?:votre|ton) (?:profil|candidature|dossier|parcours"
+    r"|expérience|cv)"
     r"|vous (?:êtes|étiez) (?:pré)?(?:retenu|sélectionné))"
     r"|\b(?:lorsque|quand|une fois|dès que|après) (?:que )?(?:votre|la|l'|sélection)"
     # "Après étude de votre dossier, nous vous invitons": only a later decision is a hypothesis.
@@ -174,8 +183,10 @@ _FRENCH_HYPOTHESIS = re.compile(
     r"souhaite|souhaiterions|aimerions|avons|convions)\b)"
     r"|\b(?:processus|étapes?)\b.*\b(?:comprend|comporte|prévoit|consiste)\b"
     r"(?!.*\bnous vous (?:invitons|proposons|convions)\b)"
-    r"|\b(?:guide pratique|comment (?:planifier|préparer|réussir))\b|\b(?:conseils|astuces)\b.*\bentretien\b"
-    r"|\b(?:candidats?|profils?|candidatures) (?:\w+ )?(?:retenus|sélectionnés|retenues|sélectionnées|correspondant)\b"
+    r"|\b(?:guide pratique|comment (?:planifier|préparer|réussir))\b|\b(?:conseils"
+    r"|astuces)\b.*\bentretien\b"
+    r"|\b(?:candidats?|profils?|candidatures) (?:\w+ )?(?:retenus|sélectionnés|retenues"
+    r"|sélectionnées|correspondant)\b"
     r"|\bchaque candidat\b|\bannulé"
     r"|\bentretien (?:de |du |des )(?:votre |vos |la |l'|notre )?(?:véhicule|voiture|chaudière|"
     r"moto|garage|locaux|bâtiments?|machines?|équipements?|espaces verts|jardin|installations?|"
@@ -190,7 +201,8 @@ _MAINTENANCE = re.compile(
 # Read only in the clause of the wording: "N'hésitez pas à ..." and "Nous n'avons pas pu
 # vous joindre, nous vous proposons un entretien" are still invitations.
 _FRENCH_NEGATED = re.compile(
-    r"\b(?:ne|pas|jamais|aucune?|sans|éventuel(?:le)?|pourrons|pourrez|pourrait|pourra|recevrez)\b|\bn'",
+    r"\b(?:ne|pas|jamais|aucune?|sans|éventuel(?:le)?|pourrons|pourrez|pourrait|pourra"
+    r"|recevrez)\b|\bn'",
     re.IGNORECASE,
 )
 _NOT_A_NEGATION = re.compile(r"\bn'hésite(?:z|r)? (?:surtout )?pas\b", re.IGNORECASE)
@@ -223,18 +235,20 @@ _AVAILABILITY = re.compile(_AVAILABLE, re.IGNORECASE)
 def _asks_for_a_talk(sentences: list[str]) -> bool:
     return any(
         _french_positive(first, _WANTS_TO_TALK) and _french_positive(second, _AVAILABILITY)
-        for first, second in zip(sentences, sentences[1:])
+        for first, second in pairwise(sentences)
     )
 
 
 _EVIDENCE = re.compile(
     r"\b(?:candidatures?|candidate?s?|candidacy|applications?|applied|applying|applicants?|postulé|"
     r"recrut\w*|recruit\w*|hiring|embauche|entretien d'embauche|job|position|role|"
-    r"(?:le|du|au|ce|un|votre) poste|votre (?:profil|cv|parcours)|your (?:profile|resume|cv)|interview)\b",
+    r"(?:le|du|au|ce|un|votre) poste|votre (?:profil|cv|parcours)|your (?:profile|resume|cv)"
+    r"|interview)\b",
     re.IGNORECASE,
 )
 _INVITATION = re.compile(
-    r"\b(?:invitation|convocation|inviter|invitons|invite|convi\w+) (?:à )?(?:un |l'|votre )?(?:\w+ )?entretien\b"
+    r"\b(?:invitation|convocation|inviter|invitons|invite|convi\w+) (?:à )?(?:un |l'"
+    r"|votre )?(?:\w+ )?entretien\b"
     r"|\bentretien (?:technique|téléphonique|vidéo|rh|en visio\w*|en présentiel)\b"
     r"|\blettre d'engagement\b|\boffer letter\b", re.IGNORECASE,
 )
@@ -244,21 +258,22 @@ _JOB_ADVERT = re.compile(
 )
 
 
-def about_an_application(
-    from_address: str, subject: Optional[str], snippet: Optional[str]
-) -> bool:
+def _plain(text: str | None) -> str:
+    text = unicodedata.normalize("NFC", html.unescape(text or ""))
+    return re.sub(r"\s+", " ", text.replace("\u2019", "'").replace("\u02bc", "'")).strip()
+
+
+def about_an_application(from_address: str, subject: str | None, snippet: str | None) -> bool:
     """Whether a mail shows evidence of an application, before it may ring the phone.
 
     The category is only a label: "Are you available tonight for dinner?" and a garage's
     "entretien" also get one.
     """
-    text = html.unescape(f"{subject or ''} ; {snippet or ''}").replace("\u2019", "'")
-    text = re.sub(r"\s+", " ", unicodedata.normalize("NFC", text))
-    if _JOB_ADVERT.search(text):
-        return False
-    return _vendor_for(from_address) is not None or bool(
-        _EVIDENCE.search(text)
-        or _INVITATION.search(text) and not _MAINTENANCE.search(text)
+    text = f"{_plain(subject)} ; {_plain(snippet)}"
+    return not _JOB_ADVERT.search(text) and (
+        _vendor_for(from_address) is not None
+        or _EVIDENCE.search(text) is not None
+        or (_INVITATION.search(text) is not None and not _MAINTENANCE.search(text))
     )
 
 
@@ -328,77 +343,87 @@ _DECISION_FOLLOWS = re.compile(
 )
 
 
-def job_advert(subject: Optional[str], snippet: Optional[str]) -> bool:
+def job_advert(subject: str | None, snippet: str | None) -> bool:
     """Whether a mail offers jobs: an alert or a digest, not an answer to an application."""
-    return bool(_JOB_ADVERT.search(f"{subject or ''} ; {snippet or ''}"))
+    return _JOB_ADVERT.search(f"{subject or ''} ; {snippet or ''}") is not None
 
 
-_MAX_HEURISTIC_CONFIDENCE = 0.85
-
-
-def _vendor_for(from_address: str) -> Optional[str]:
-    # Match against the domain part only. A vendor fragment appearing in the
-    # local part (e.g. "workable.com@smartrecruiters.com") must not win over
-    # the actual sending domain.
+def _vendor_for(from_address: str) -> str | None:
+    """By the domain only: "workable.com@smartrecruiters.com" is SmartRecruiters."""
     domain = from_address.lower().rsplit("@", 1)[-1]
-    for fragment, vendor in ATS_DOMAINS.items():
-        if fragment in domain:
-            return vendor
-    return None
+    return next((vendor for part, vendor in ATS_DOMAINS.items() if part in domain), None)
+
+
+Category = Literal[
+    "noise", "rejection", "offer", "interview_invite", "info_request", "ats_ack", "unknown"
+]
+
+
+@dataclass(frozen=True)
+class _Text:
+    whole: str
+    sentences: list[str]
+    about_application: bool
+
+    def has(self, *patterns: re.Pattern[str]) -> bool:
+        return any(pattern.search(self.whole) for pattern in patterns)
+
+    def says(self, sentence_says: Callable[[str], bool]) -> bool:
+        return any(map(sentence_says, self.sentences))
+
+
+def _rejects(text: _Text) -> bool:
+    return text.has(*REJECTION_PATTERNS) or text.says(_french_rejection)
+
+
+def _offers(text: _Text) -> bool:
+    return text.has(*OFFER_PATTERNS) or text.says(
+        lambda sentence: _french_positive(sentence, _FRENCH_OFFER)
+        and not _FRENCH_OFFER_CONDITION.search(sentence)
+    )
+
+
+def _invites(text: _Text) -> bool:
+    if text.has(*INTERVIEW_PATTERNS) or text.says(
+        lambda sentence: _french_positive(sentence, _FRENCH_INTERVIEW)
+    ):
+        return True
+    if text.about_application and (
+        text.says(lambda sentence: _french_positive(sentence, _FRENCH_MEETING))
+        or _asks_for_a_talk(text.sentences)
+    ):
+        return True
+    return text.has(_ARRANGES_A_TALK) and (text.about_application or text.has(_EVIDENCE))
+
+
+def _asks(text: _Text) -> bool:
+    return text.says(lambda sentence: bool(_INFO_REQUEST.search(sentence))
+                     and not _OFFER_OF_HELP.search(sentence))
+
+
+def _confirms(text: _Text) -> bool:
+    return text.has(_CONFIRMATION) and not text.has(_DECISION_FOLLOWS)
+
+
+# The first that holds: a refusal that thanks for an interview is a refusal.
+_RULES: tuple[tuple[Category, Callable[[_Text], bool]], ...] = (
+    ("rejection", _rejects), ("offer", _offers), ("interview_invite", _invites),
+    ("info_request", _asks), ("ats_ack", _confirms),
+)
+_SURE = 0.85
 
 
 def classify(
-    from_address: str, subject: Optional[str], snippet: Optional[str]
-) -> tuple[str, float, Optional[str]]:
-    """Return (category, confidence, ats_vendor). Confidence in (0, 0.85]."""
-    subject, snippet = (
-        re.sub(r"\s+", " ", unicodedata.normalize("NFC", html.unescape(text or ""))
-               .replace("\u2019", "'").replace("\u02bc", "'")).strip()
-        for text in (subject, snippet)
-    )
-    blob = " ".join(filter(None, [subject, snippet])).strip()
-    lower_addr = from_address.lower()
-
-    if any(d in lower_addr for d in NOISE_DOMAINS):
-        return "noise", _MAX_HEURISTIC_CONFIDENCE, None
-
-    vendor = _vendor_for(from_address)
-
-    # Subject/body patterns trump default ATS-ack
-    for pat in REJECTION_PATTERNS:
-        if pat.search(blob):
-            return "rejection", _MAX_HEURISTIC_CONFIDENCE, vendor
-    sentences = re.split(r"[.!?;]", subject + ";" + snippet)
-    for sentence in sentences:
-        if _french_rejection(sentence):
-            return "rejection", _MAX_HEURISTIC_CONFIDENCE, vendor
-    for pat in OFFER_PATTERNS:
-        if pat.search(blob):
-            return "offer", _MAX_HEURISTIC_CONFIDENCE, vendor
-    if any(_french_positive(sentence, _FRENCH_OFFER)
-           and not _FRENCH_OFFER_CONDITION.search(sentence) for sentence in sentences):
-        return "offer", _MAX_HEURISTIC_CONFIDENCE, vendor
-    for pat in INTERVIEW_PATTERNS:
-        if pat.search(blob):
-            return "interview_invite", _MAX_HEURISTIC_CONFIDENCE, vendor
-
-    about_application = vendor is not None or _APPLICATION_CONTEXT.search(blob)
-    if any(
-        _french_positive(sentence, _FRENCH_INTERVIEW)
-        or (about_application and _french_positive(sentence, _FRENCH_MEETING))
-        for sentence in sentences
-    ) or about_application and _asks_for_a_talk(sentences):
-        return "interview_invite", _MAX_HEURISTIC_CONFIDENCE, vendor
-
-    if _ARRANGES_A_TALK.search(blob) and (about_application or _EVIDENCE.search(blob)):
-        return "interview_invite", _MAX_HEURISTIC_CONFIDENCE, vendor
-    if any(_INFO_REQUEST.search(sentence) and not _OFFER_OF_HELP.search(sentence)
-           for sentence in sentences):
-        return "info_request", _MAX_HEURISTIC_CONFIDENCE, vendor
-    if _CONFIRMATION.search(blob) and not _DECISION_FOLLOWS.search(blob):
-        return "ats_ack", _MAX_HEURISTIC_CONFIDENCE, vendor
-
-    if vendor is not None:
-        return "ats_ack", 0.7, vendor
-
-    return "unknown", 0.0, None
+    from_address: str, subject: str | None, snippet: str | None
+) -> tuple[Category, float, str | None]:
+    """(category, confidence, application system)."""
+    if any(sender in from_address.lower() for sender in NOISE_DOMAINS):
+        return "noise", _SURE, None
+    subject, snippet, vendor = _plain(subject), _plain(snippet), _vendor_for(from_address)
+    whole = f"{subject} {snippet}".strip()
+    text = _Text(whole, re.split(r"[.!?;]", f"{subject};{snippet}"),
+                 vendor is not None or _APPLICATION_CONTEXT.search(whole) is not None)
+    for category, says in _RULES:
+        if says(text):
+            return category, _SURE, vendor
+    return ("ats_ack", 0.7, vendor) if vendor else ("unknown", 0.0, None)

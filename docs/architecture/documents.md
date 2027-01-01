@@ -15,7 +15,7 @@ The module copies the owner's base LaTeX CV or letter, asks the writing model fo
 | `backend/latex/pipeline.py` | `CVPipeline`, `LetterPipeline` | Work on a copy. A model failure leaves the base text |
 | `backend/latex/applicator.py` | `CVApplicator`: applies CV edits | Replace only visible source text, at most three edits |
 | `backend/latex/escaping.py` | Escaping and the structure check of one edit | A change that breaks the LaTeX structure is refused |
-| `backend/latex/parser.py`, `backend/latex/injector.py` | Comment markers, used by the letter | A missing paragraph leaves the text as it is |
+| `backend/latex/letter_marks.py` | The comment markers of a letter template | A missing paragraph leaves the text as it is |
 | `backend/latex/compiler.py` | `LaTeXCompiler`, the Tectonic subprocess | Time-limited; a failure raises |
 | `backend/latex/letter_file.py` | The letter that the form driver wrote, as a one-page PDF | No value brings a command into the source |
 | `backend/latex/artifacts.py` | Path resolution, hashes, selection checks | The selected document is the uploaded document |
@@ -28,12 +28,12 @@ The module copies the owner's base LaTeX CV or letter, asks the writing model fo
 
 ### Tailoring in a batch
 
-1. The batch finds the base CV: the profile path, else the first template by name (`backend/latex/artifacts.py#resolve_base_source`, called from `backend/scheduler/batch_runner.py#_resolve_cv_path`).
-2. With tailoring off, or when the fit assessment says no change, `backend/latex/pipeline.py#CVPipeline.generate_base_cv` compiles the unchanged CV.
+1. The batch finds the base CV: the profile path, else the first template by name (`backend/latex/artifacts.py#resolve_base_source`, called from `backend/scheduler/batch_runner.py#_cv_source`).
+2. With tailoring off, or when the fit assessment says no change, `backend/latex/pipeline.py#CVPipeline.compile_base_cv` compiles the unchanged CV.
 3. Otherwise `backend/latex/pipeline.py#CVPipeline.generate_tailored_cv` copies the CV and its support files.
-4. With a fit assessment, `backend/llm/cv_modifier.py#CVModifier.modify_from_assessment` asks for edits. Without one, `backend/llm/job_analyzer.py#JobAnalyzer.analyze` builds a job context first, then `backend/llm/cv_modifier.py#CVModifier.modify` asks for edits. The job context is cached per job for one hour, at most 100 jobs.
+4. With a fit assessment, `backend/llm/cv_modifier.py#CVModifier.modify_from_assessment` asks for edits. Without one, `backend/llm/job_analyzer.py#JobAnalyzer.analyze` builds a job context first, then `backend/llm/cv_modifier.py#CVModifier.modify` asks for edits.
 5. `backend/latex/applicator.py#CVApplicator.apply` filters and applies the edits.
-6. `backend/latex/compiler.py#LaTeXCompiler.compile` makes the PDF. The batch stores a row with the PDF hash and the diff (`backend/scheduler/batch_runner.py#BatchRunner._store_tailored_doc`).
+6. `backend/latex/compiler.py#LaTeXCompiler.compile` makes the PDF. The batch stores a row with the PDF hash and the diff (`backend/latex/pipeline.py#as_document`).
 
 ```mermaid
 flowchart TD
@@ -52,7 +52,7 @@ flowchart TD
 
 The gate is code. The prompt rules are only instructions to the model.
 
-1. Only edits with confidence 0.7 or more count (`backend/llm/validators.py#CVReplacement.is_applicable`).
+1. Only edits with confidence 0.7 or more count (`backend/llm/validators.py#CVModifierOutput.top_three`).
 2. At most three edits, highest confidence first (`backend/llm/validators.py#CVModifierOutput.top_three`, `backend/latex/applicator.py#CVApplicator`).
 3. The original text must be found outside comments and before the end of the document. The body is searched first, then the preamble. An exact match wins over a match that ignores whitespace differences (`backend/latex/applicator.py#_locate`).
 4. Text under an Experience, Education, Formation or Certifications heading, or between the `JOBPILOT:EXPERIENCE` markers, is never matched (`backend/latex/applicator.py#_protected`). A heading that mixes one of these with another word, such as Skills and Experience, is protected too.
@@ -70,7 +70,7 @@ The analysis reads up to 8,000 characters of the posting and 12,000 of the CV (`
 
 ### The cover letter
 
-`backend/latex/pipeline.py#LetterPipeline.generate_tailored_letter` copies the letter template and reads the paragraph between the `LETTER:PARA` comment markers (`backend/latex/parser.py#LaTeXParser.extract_sections`). `backend/llm/cv_editor.py#CVEditor.edit_letter` rewrites it from the title, company and up to 6,000 characters of the description (`backend/llm/cv_editor.py#CVEditor`). An edit that does not pass `backend/latex/escaping.py#fit_latex_edit` keeps the original paragraph. `backend/latex/injector.py#LaTeXInjector.inject_letter_edit` then writes the paragraph and replaces the `{company_name}` placeholder, also when the model fails. The name written is the one the model returns, else the job's company.
+`backend/latex/pipeline.py#LetterPipeline.generate_tailored_letter` copies the letter template and reads the paragraph between the `LETTER:PARA` comment markers (`backend/latex/letter_marks.py#paragraph_of`). `backend/llm/cv_editor.py#CVEditor.edit_letter` rewrites it from the title, company and up to 6,000 characters of the description (`backend/llm/cv_editor.py#CVEditor`). An edit that does not pass `backend/latex/escaping.py#fit_latex_edit` keeps the original paragraph. `backend/latex/letter_marks.py#filled` then writes the paragraph and replaces the `{company_name}` placeholder, also when the model fails. The name written is the one the model returns, else the job's company.
 
 The route `backend/api/documents.py#regenerate_letter` runs this inside the request and adds a new version. The "Write cover letter" button of a job page calls it, also for a first letter.
 
@@ -119,11 +119,11 @@ Measured with a local 30B model on an invented one-page CV: 9 seconds for the an
 
 ### Which file is uploaded
 
-`backend/api/applications.py#_select_documents` picks the files of an application. With an explicit choice it takes exactly that choice. In that case a cover letter is attached only when it is named too. Without a choice it takes the newest valid CV and letter, and the base CV when no tailored CV is valid. The prepare queue names its choice (see above); when no base CV is known it gives none. Each tailored file passes `backend/latex/artifacts.py#validate_document`: same match, same type, a PDF that opens with at least one page, and the recorded SHA-256 hash. The base CV is compiled once per source content (`backend/latex/artifacts.py#ensure_base_cv_pdf`). The upload uses a read-only copy made for that attempt (`backend/latex/artifacts.py#pin_for_attempt`). The copy of the CV is named `CV_<First>_<Last>_<Company>.pdf` from the owner's name and the job's company in ASCII letters (`backend/latex/artifacts.py#cv_file_name`), because the site shows the file name to the employer. The company part is left out when the company gives no letters or digits. A name that an earlier attempt folder holds gets a number (`_2`, `_3`), because a job site keeps each file it gets. Without a usable name of the owner the copy keeps the name of its source. The CV and the letter of one attempt are in one folder, `data/attempts/<attempt>/`, which also holds the trace of the form. A letter that the form driver wrote for a file field is made in that folder directly and is no selection: see [A letter that the form driver wrote](#a-letter-that-the-form-driver-wrote).
+`backend/api/apply.py#_Documents` picks the files of an application. With an explicit choice it takes exactly that choice. In that case a cover letter is attached only when it is named too. Without a choice it takes the newest valid CV and letter, and the base CV when no tailored CV is valid. The prepare queue names its choice (see above); when no base CV is known it gives none. Each tailored file passes `backend/latex/artifacts.py#validate_document`: same match, same type, a PDF that opens with at least one page, and the recorded SHA-256 hash. The base CV is compiled once per source content (`backend/latex/artifacts.py#ensure_base_cv_pdf`). The upload uses a read-only copy made for that attempt (`backend/latex/artifacts.py#pin_for_attempt`). The copy of the CV is named `CV_<First>_<Last>_<Company>.pdf` from the owner's name and the job's company in ASCII letters (`backend/latex/artifacts.py#cv_file_name`), because the site shows the file name to the employer. The company part is left out when the company gives no letters or digits. A name that an earlier attempt folder holds gets a number (`_2`, `_3`), because a job site keeps each file it gets. Without a usable name of the owner the copy keeps the name of its source. The CV and the letter of one attempt are in one folder, `data/attempts/<attempt>/`, which also holds the trace of the form. A letter that the form driver wrote for a file field is made in that folder directly and is no selection: see [A letter that the form driver wrote](#a-letter-that-the-form-driver-wrote).
 
 ### Upload of a base CV
 
-`backend/api/settings.py#upload_cv` accepts LaTeX source or class files and PDF or DOCX files, each of at most 5 MB. For PDF and DOCX, `backend/latex/cv_import.py#extract_text` reads the text and `backend/latex/cv_import.py#convert_to_latex` asks the writing model to fill the bundled template. `backend/api/settings.py#_compile_check` compiles that converted result before it is saved; an uploaded LaTeX file is not compiled at upload. A class file is stored beside the templates and does not become the base CV. Scanned images give too little text and are refused. How to write your own template: [custom-templates.md](../custom-templates.md).
+`backend/api/cv_upload.py#upload_cv` accepts LaTeX source or class files and PDF or DOCX files, each of at most 5 MB. For PDF and DOCX, `backend/latex/cv_import.py#extract_text` reads the text and `backend/latex/cv_import.py#convert_to_latex` asks the writing model to fill the bundled template. `backend/api/cv_upload.py#_compile_check` compiles that converted result before it is saved; an uploaded LaTeX file is not compiled at upload. A class file is stored beside the templates and does not become the base CV. Scanned images give too little text and are refused. How to write your own template: [custom-templates.md](../custom-templates.md).
 
 ### Where files are stored
 
@@ -147,12 +147,12 @@ All paths are under the data folder. The database keeps the paths, not the files
 
 ## Rules
 
-- The base file is never changed by tailoring. `backend/latex/pipeline.py#CVPipeline.generate_tailored_cv`; `tests/test_latex_pipeline.py#test_cv_pipeline_does_not_modify_original` (runs without an edit model, so it covers the copy only, and needs Tectonic).
-- A model error gives the base CV, not a failure. `backend/latex/pipeline.py#CVPipeline`; `tests/test_latex_pipeline.py#test_cv_pipeline_modifier_failure_falls_back`.
+- The base file is never changed by tailoring. `backend/latex/pipeline.py#CVPipeline.generate_tailored_cv`; `tests/test_writing_pipeline.py#test_the_edits_of_the_model_are_in_the_file_and_in_the_diff`.
+- A model error gives the base CV, not a failure. `backend/latex/pipeline.py#CVPipeline`; `tests/test_writing_pipeline.py#test_whatever_fails_the_base_cv_is_made_and_says_why`.
 - An edit adds no new LaTeX command. `backend/latex/escaping.py#fit_latex_edit`; `tests/test_cv_applicator.py#test_applicator_rejects_new_latex_commands`.
 - Only visible text changes. `backend/latex/applicator.py#_locate`; `tests/test_cv_applicator.py#test_only_visible_body_match_changes`.
 - A changed or missing file is never uploaded. `backend/latex/artifacts.py#validate_document`; `tests/test_document_selection.py#test_modified_or_removed_artifact_fails_before_submission`.
-- LaTeX source is never uploaded as a PDF. `backend/api/applications.py#_select_documents`; `tests/test_document_selection.py#test_legacy_request_never_passes_tex_source_as_pdf`.
+- LaTeX source is never uploaded as a PDF. `backend/api/apply.py#_Documents`; `tests/test_document_selection.py#test_legacy_request_never_passes_tex_source_as_pdf`.
 - An edit never states a gap or a wish to learn, and is never in another language than the CV. `backend/latex/applicator.py#CVApplicator.apply`; `tests/test_form_writing.py#test_an_edit_never_states_a_gap_or_a_wish_to_learn`, `tests/test_form_writing.py#test_an_edit_in_another_language_is_refused`.
 - A CV that nobody reads before it is attached gets no word or number that the CV does not hold. `backend/latex/edit_checks.py#new_terms`; `tests/test_form_writing.py#test_a_strict_applicator_refuses_what_the_cv_does_not_hold`.
 - An adapted CV with another page count is not attached. `backend/applier/tailor.py#choose_cv`; `tests/test_tailor.py#test_an_adapted_cv_with_another_page_count_is_not_attached`.
@@ -179,9 +179,9 @@ The tailoring switch, the base CV path and the base letter path are stored in th
 
 ## Tests
 
-`tests/test_latex_pipeline.py`, `tests/test_latex_parser.py`, `tests/test_latex_escaping.py`, `tests/test_cv_applicator.py`, `tests/test_cv_modifier.py`, `tests/test_job_analyzer.py`, `tests/test_job_context.py`, `tests/test_letter_injection.py`, `tests/test_document_selection.py`, `tests/test_document_regeneration.py`, `tests/test_documents_letter_regenerate.py`, `tests/test_compile_test_endpoint.py`, `tests/test_settings_cv_upload.py`, `tests/test_template_support_files.py`, `tests/test_form_writing.py`, `tests/test_tailor.py`, `tests/test_letter_file.py`.
+`tests/test_writing_pipeline.py`, `tests/test_latex_escaping.py`, `tests/test_cv_applicator.py`, `tests/test_document_selection.py`, `tests/test_document_regeneration.py`, `tests/test_documents_letter_regenerate.py`, `tests/test_compile_test_endpoint.py`, `tests/test_settings_cv_upload.py`, `tests/test_template_support_files.py`, `tests/test_form_writing.py`, `tests/test_tailor.py`, `tests/test_letter_file.py`.
 
-Models are faked. Several pipeline tests skip when Tectonic is not installed, and one applicator test also needs pdftotext. The tests of the written letter run Tectonic with `--only-cached` (`tests/latex_offline.py#offline_tectonic`), so they send no request; they skip when Tectonic is missing or has not cached the files of the letter template. The CI workflow installs no Tectonic, so there these tests skip: CI checks the source of a letter (no value brings a command into it) and the driver with a stand-in page, not a compiled page. The compiled checks (a hostile text reads no file, one page, the fonts, the margins) run on a machine with Tectonic.
+Models are faked. One applicator test needs Tectonic and pdftotext. The tests of the written letter run Tectonic with `--only-cached` (`tests/latex_offline.py#offline_tectonic`), so they send no request; they skip when Tectonic is missing or has not cached the files of the letter template. The CI workflow installs no Tectonic, so there these tests skip: CI checks the source of a letter (no value brings a command into it) and the driver with a stand-in page, not a compiled page. The compiled checks (a hostile text reads no file, one page, the fonts, the margins) run on a machine with Tectonic.
 
 ## Known limits
 
@@ -189,7 +189,7 @@ Models are faked. Several pipeline tests skip when Tectonic is not installed, an
 - The strict check applies only to the prepare queue. A batch and a regeneration can still add one skill that the model judges backed by the experience; their result has a diff that the owner can read.
 - The page count compares the adapted PDF with the compiled base CV. It does not look at what moved inside a page.
 - The gate does not check whether new text is true. It knows a protected section by its heading only (`section`, `cvsection`, `rSection`); text under a custom heading command is not protected.
-- Regeneration reuses a result without looking at the profile: a change of the additional context needs `force` (`backend/latex/regeneration.py#_input_version`).
+- Regeneration reuses a result without looking at the profile: a change of the additional context needs `force` (`backend/latex/regeneration.py#_version`).
 - Regeneration does not use the stored fit assessment and does not read the tailoring switch.
 - An earlier adapted CV is checked again from its stored diff. What the diff does not hold (a change that an older version made without recording it) is not seen.
 - The only code found that creates a letter document (`TailoredDocument`) is the regeneration route. The Letters page offers it for matches that already have a letter. A letter that the form driver writes for a file field is a file of its attempt only.

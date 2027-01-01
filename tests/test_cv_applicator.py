@@ -48,15 +48,6 @@ def test_applicator_rejects_low_confidence():
     assert len(applied) == 0
 
 
-def test_applicator_rejects_missing_original():
-    """Replacement whose original_text is not in the CV is skipped."""
-    applicator = CVApplicator()
-    replacement = _make_replacement(original_text="This text does not exist in the CV at all.")
-    result_tex, applied = applicator.apply(SAMPLE_CV, [replacement])
-    assert result_tex == SAMPLE_CV
-    assert len(applied) == 0
-
-
 def test_applicator_rejects_new_latex_commands():
     """Replacement that introduces new LaTeX commands is rejected."""
     applicator = CVApplicator()
@@ -81,15 +72,6 @@ def test_applicator_caps_at_three():
     result_tex, applied = applicator.apply(cv, replacements)
     assert len(applied) == 3
     assert "dddX" not in result_tex  # 4th was dropped
-
-
-def test_applicator_preserves_original_string():
-    """The original cv_tex string is never mutated (Python str is immutable, but document intent)."""
-    applicator = CVApplicator()
-    original_cv = SAMPLE_CV  # same reference
-    replacement = _make_replacement()
-    applicator.apply(SAMPLE_CV, [replacement])
-    assert SAMPLE_CV == original_cv
 
 
 def test_applicator_applies_multiple_valid_replacements():

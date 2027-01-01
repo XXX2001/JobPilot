@@ -9,66 +9,66 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/__init__.py` | 10 |  |
-| `backend/config.py` | 458 | Settings from the environment and ``.env``, and the paths built from them. |
-| `backend/database.py` | 157 | Database utilities for JobPilot. |
+| `backend/config.py` | 355 | Settings from the environment and ``.env``, and the paths built from them. |
+| `backend/database.py` | 136 | The database: its engine, its sessions, and the migrations at the start. |
 | `backend/defaults.py` | 27 | Shared default values and length limits. |
-| `backend/logging_config.py` | 238 | Structured JSON logging configuration for JobPilot. |
-| `backend/main.py` | 676 | The FastAPI application: startup, middleware, routers, health and static files. |
+| `backend/logging_config.py` | 62 | One JSON object per log line, on stderr and in ``<data>/logs/jobpilot.log``. |
+| `backend/main.py` | 362 | The FastAPI application: startup, middleware, routers, health and static files. |
 
 ## backend/api
 
 | File | Lines | Summary |
 |---|---|---|
-| `backend/api/__init__.py` | 3 | The HTTP routes, one module per area, and the WebSocket. |
-| `backend/api/access.py` | 169 | Local access boundary (W07 / F04, F11). |
-| `backend/api/analytics.py` | 124 | Counts and rates over applications and matches (/api/analytics). |
-| `backend/api/answers.py` | 167 | Routes for stored answers and open form questions. |
-| `backend/api/applications.py` | 826 | Routes for applications, their events and the apply actions. |
-| `backend/api/applications_export.py` | 157 | GET /api/applications/export — CSV export of all applications (qw-6). |
-| `backend/api/autopilot.py` | 157 | Settings → Autopilot: the owner's confirmation, its options, the active hours and Pause. |
-| `backend/api/browser.py` | 224 | The JobPilot Chrome: the dedicated window the owner logs into once per site. |
-| `backend/api/correspondence.py` | 162 | Routes for the mail linked to applications. |
-| `backend/api/deps.py` | 21 | Shared dependencies of the routes. |
-| `backend/api/documents.py` | 418 | Routes for tailored CVs, letters and CV templates. |
-| `backend/api/form_model.py` | 357 | Routes for choosing and testing the form model. |
-| `backend/api/gmail.py` | 96 | Routes for the Gmail connection state and manual sync. |
-| `backend/api/gmail_auth.py` | 153 | Routes for connecting and disconnecting a Gmail account. |
-| `backend/api/handover.py` | 203 | The phone page: its setting, the link of a waiting tab, the page and its socket. |
-| `backend/api/jobs.py` | 161 | Routes for stored jobs and scores. |
-| `backend/api/monitor.py` | 197 | Discovery monitor API: per-source poll status, pause/resume, add a source. |
+| `backend/api/__init__.py` | 1 | The HTTP routes, one module per area, and the WebSocket. |
+| `backend/api/access.py` | 192 | Local access boundary (W07 / F04, F11). |
+| `backend/api/analytics.py` | 73 | Counts and rates over applications and matches (/api/analytics). |
+| `backend/api/answers.py` | 158 | Routes for stored answers and open form questions. |
+| `backend/api/applications.py` | 294 | Routes for the applications and their events. |
+| `backend/api/applications_export.py` | 56 | GET /api/applications/export: every application as one CSV file. |
+| `backend/api/apply.py` | 286 | Routes that start an application and decide on its review. |
+| `backend/api/autopilot.py` | 173 | Settings → Autopilot: the owner's confirmation, its options, the active hours and Pause. |
+| `backend/api/browser.py` | 219 | The JobPilot Chrome: the dedicated window the owner logs into once per site. |
+| `backend/api/correspondence.py` | 123 | Routes for the mail linked to applications. |
+| `backend/api/cv_upload.py` | 127 | The upload of the owner's base CV. |
+| `backend/api/deps.py` | 30 | Shared dependencies of the routes. |
+| `backend/api/documents.py` | 236 | Routes for tailored CVs, letters and CV templates. |
+| `backend/api/form_model.py` | 350 | Routes for choosing and testing the form model. |
+| `backend/api/gmail.py` | 78 | Routes for the Gmail connection state and manual sync. |
+| `backend/api/gmail_auth.py` | 155 | Routes for connecting and disconnecting a Gmail account. |
+| `backend/api/handover.py` | 206 | The phone page: its setting, the link of a waiting tab, the page and its socket. |
+| `backend/api/job_site_accounts.py` | 76 | Routes for the password and the accounts that JobPilot uses on employers' sites. |
+| `backend/api/jobs.py` | 34 | The score of a stored job, for its page. |
+| `backend/api/monitor.py` | 164 | Discovery monitor API: per-source poll status, pause/resume, add a source. |
 | `backend/api/prepare.py` | 276 | The prepare queue for the screens: pick jobs, see each form, check the filled tabs. |
-| `backend/api/queue.py` | 417 | Routes for the match queue and the batch search. |
-| `backend/api/settings.py` | 1081 | Routes for the profile, search settings and job sources. |
+| `backend/api/queue.py` | 284 | Routes for the match queue and the batch search. |
+| `backend/api/settings.py` | 341 | Routes for the profile, the search settings, the skills and the writing model. |
 | `backend/api/shortlist.py` | 129 | Expose criteria and owner labels so missed wanted jobs remain visible. |
-| `backend/api/today.py` | 261 | GET /api/today — Today dashboard (nx-2). |
+| `backend/api/sites.py` | 132 | Routes for the sites that are searched: the known boards and the owner's own addresses. |
+| `backend/api/today.py` | 150 | GET /api/today: what is new since the last visit, what needs the owner, and the week. |
 | `backend/api/usage.py` | 21 | What the model calls of the last days used: calls, seconds, tokens and list-price cost. |
-| `backend/api/ws.py` | 225 | The WebSocket endpoint, the connected clients and the broadcasts to them. |
-| `backend/api/ws_models.py` | 199 | The messages of the WebSocket, in both directions. |
+| `backend/api/ws.py` | 79 | The WebSocket endpoint, the connected clients and the broadcasts to them. |
+| `backend/api/ws_models.py` | 125 | The messages of the WebSocket, in both directions. |
 
 ## backend/applier
 
 | File | Lines | Summary |
 |---|---|---|
 | `backend/applier/__init__.py` | 194 | Applier package. |
-| `backend/applier/_strategy_common.py` | 146 | Shared building blocks for the two Tier-2 apply strategies (M1-T6). |
-| `backend/applier/answers.py` | 518 | Keep reusable facts separate from decisions that belong to the owner. |
-| `backend/applier/assisted_apply.py` | 374 | Assisted apply with the form driver, or the older tiers when it is off. |
-| `backend/applier/auto_apply.py` | 730 | Auto apply with the form driver, or the older two-tier flow when it is off. |
-| `backend/applier/autopilot.py` | 495 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
-| `backend/applier/captcha_handler.py` | 360 | CAPTCHA and Cloudflare block detection + manual-pause handler. |
+| `backend/applier/answers.py` | 526 | Keep reusable facts separate from decisions that belong to the owner. |
+| `backend/applier/autopilot.py` | 496 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
+| `backend/applier/captcha_handler.py` | 48 | The automated try at a CAPTCHA, and the browser profile of a site. |
 | `backend/applier/daily_limit.py` | 216 | Daily application limit enforcement. |
-| `backend/applier/engine.py` | 752 | Application engine — routes apply requests to the right strategy. |
+| `backend/applier/engine.py` | 322 | The application engine: one attempt from the request to its recorded outcome. |
 | `backend/applier/experience.py` | 98 | Answer "how many years with X" from one stored list of skills and years. |
 | `backend/applier/follow_up.py` | 111 | Follow-up reminder scanner. |
-| `backend/applier/form_filler.py` | 695 | Tier 1 apply: Playwright direct form filler + single LLM call. |
-| `backend/applier/handover.py` | 458 | The owner acts in one waiting tab from a phone: a link, the tab's picture, the owner's input. |
-| `backend/applier/manual_apply.py` | 87 | Manual apply strategy — just open the URL in the user's browser. |
+| `backend/applier/handover.py` | 461 | The owner acts in one waiting tab from a phone: a link, the tab's picture, the owner's input. |
+| `backend/applier/manual_apply.py` | 79 | The outcome of an attempt, and the manual way: JobPilot only opens the link. |
 | `backend/applier/persona.py` | 482 | Answer the usual form questions from the stored persona, however a form words them. |
-| `backend/applier/prepare.py` | 1150 | The prepare queue: which form may be filled next, and what becomes of each filled tab. |
-| `backend/applier/recorder.py` | 302 | ApplicationRecorder — extracted from engine._record_application. |
-| `backend/applier/site_policy.py` | 212 | Which sites may be opened and receive the owner's application details. |
-| `backend/applier/state.py` | 252 | Apply-flow finite state machine. |
-| `backend/applier/tailor.py` | 248 | Which CV goes with a form of the prepare queue: one adapted to the job, or the base CV. |
+| `backend/applier/prepare.py` | 1152 | The prepare queue: which form may be filled next, and what becomes of each filled tab. |
+| `backend/applier/recorder.py` | 316 | ApplicationRecorder — extracted from engine._record_application. |
+| `backend/applier/review.py` | 99 | One live attempt: the owner's signals and the filled form he is asked about. |
+| `backend/applier/site_policy.py` | 213 | Which sites may be opened and receive the owner's application details. |
+| `backend/applier/tailor.py` | 251 | Which CV goes with a form of the prepare queue: one adapted to the job, or the base CV. |
 | `backend/applier/verification.py` | 267 | Destination evidence for a submission (W06 / F02). |
 
 ## backend/applier/harness
@@ -76,42 +76,40 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/applier/harness/__init__.py` | 1 | Code-owned browser observations and actions for the OpenJev harness. |
-| `backend/applier/harness/account_flow.py` | 1174 | Code-owned account preparation; no secret enters the decision model. |
+| `backend/applier/harness/account_flow.py` | 1175 | Code-owned account preparation; no secret enters the decision model. |
 | `backend/applier/harness/accounts.py` | 204 | Encrypted job-site credentials and the password-free account registry. |
-| `backend/applier/harness/agent.py` | 5481 | Observe, choose, and execute bounded application steps up to owner review. |
-| `backend/applier/harness/decide.py` | 305 | System One requests and validated, code-owned browser decisions. |
+| `backend/applier/harness/agent.py` | 3785 | Observe, choose, and execute bounded application steps up to owner review. |
+| `backend/applier/harness/controls.py` | 696 | What a control of a page is, judged by its words: a button, a field, a place for a file. |
 | `backend/applier/harness/entry_guard.py` | 140 | Lets nothing out of the browser between the press of an "Apply" button and the first value. |
-| `backend/applier/harness/execute.py` | 509 | Execute only observed DOM targets through async Playwright. |
-| `backend/applier/harness/form_config.py` | 139 | Load the owner's confirmed form model selection for each use. |
-| `backend/applier/harness/form_model.py` | 1081 | Keep form choices within observed controls and owner-supplied facts. |
-| `backend/applier/harness/infer.py` | 177 | Answer a question about one named skill from the applicant's CV. |
+| `backend/applier/harness/execute.py` | 513 | Execute only observed DOM targets through async Playwright. |
+| `backend/applier/harness/form_config.py` | 138 | Load the owner's confirmed form model selection for each use. |
+| `backend/applier/harness/form_model.py` | 1143 | Keep form choices within observed controls and owner-supplied facts. |
+| `backend/applier/harness/infer.py` | 178 | Answer a question about one named skill from the applicant's CV. |
 | `backend/applier/harness/mailbox.py` | 685 | Read verification mail through the existing Chrome session, without clicking mail. |
-| `backend/applier/harness/marks.py` | 110 | Add shared control numbers without hiding the controls themselves. |
-| `backend/applier/harness/pace.py` | 121 | A person's pace for typing, the mouse, scrolling and reading. |
-| `backend/applier/harness/phone.py` | 402 | A phone number beside a dialling code that the page shows. |
-| `backend/applier/harness/picks.py` | 259 | Choose an entry in a list that is opened by a search box of the page. |
-| `backend/applier/harness/questions.py` | 45 | Instructions for the dynamic operation/element policy and the text helper. |
-| `backend/applier/harness/runner.py` | 1773 | Run the browser harness before the existing application tiers, with owner review. |
-| `backend/applier/harness/send_guard.py` | 567 | Visible step evidence and progress during an owner's advance click. |
-| `backend/applier/harness/site_entry.py` | 123 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
-| `backend/applier/harness/snapshot.py` | 351 | Frame-aware DOM snapshots and semantic freshness checks. |
-| `backend/applier/harness/trace.py` | 92 | One line for each step of a form, so that a run can be read afterwards. |
-| `backend/applier/harness/unattended.py` | 3205 | What autopilot may accept, leave out and send without the owner. |
-| `backend/applier/harness/writing.py` | 152 | The prompt for a text that JobPilot writes into a form: a letter or an open answer. |
+| `backend/applier/harness/marks.py` | 113 | Add shared control numbers without hiding the controls themselves. |
+| `backend/applier/harness/outcome.py` | 333 | What a run of the form driver gives back, and how it stops. |
+| `backend/applier/harness/pace.py` | 126 | A person's pace for typing, the mouse, scrolling and reading. |
+| `backend/applier/harness/page_types.py` | 303 | What the page reader (`snapshot.js`) says of a page. |
+| `backend/applier/harness/phone.py` | 408 | A phone number beside a dialling code that the page shows. |
+| `backend/applier/harness/picks.py` | 275 | Choose an entry in a list that is opened by a search box of the page. |
+| `backend/applier/harness/ready.py` | 486 | Whether the form is complete: every field read from the page again, before a send. |
+| `backend/applier/harness/runner.py` | 1729 | Run the form driver for one application, then review or send the filled form. |
+| `backend/applier/harness/send_guard.py` | 591 | Visible step evidence and progress during an owner's advance click. |
+| `backend/applier/harness/site_entry.py` | 129 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
+| `backend/applier/harness/snapshot.py` | 363 | Frame-aware DOM snapshots and semantic freshness checks. |
+| `backend/applier/harness/trace.py` | 94 | One line for each step of a form, so that a run can be read afterwards. |
+| `backend/applier/harness/unattended.py` | 3219 | What autopilot may accept, leave out and send without the owner. |
+| `backend/applier/harness/writing.py` | 168 | The prompt for a text that JobPilot writes into a form: a letter or an open answer. |
 
 ## backend/applier/recaptcha_inpage
 
 | File | Lines | Summary |
 |---|---|---|
-| `backend/applier/recaptcha_inpage/__init__.py` | 55 | In-page reCAPTCHA v2 solver. |
-| `backend/applier/recaptcha_inpage/crops.py` | 43 | Split a grid screenshot into per-tile crops (Python port of Captain's |
-| `backend/applier/recaptcha_inpage/decisions.py` | 409 | Decision-model client (Python port of Captain's ``core/model/decisions.ts``). |
-| `backend/applier/recaptcha_inpage/dom.py` | 490 | reCAPTCHA v2 widget DOM access (Python port of Captain's ``dom.ts`` plus the |
-| `backend/applier/recaptcha_inpage/humanize.py` | 81 | Humanised mouse input (Python port of the pointer parts of Captain's |
-| `backend/applier/recaptcha_inpage/solve_tiles.py` | 287 | Turn one challenge grid image into a per-tile click list (Python port of |
-| `backend/applier/recaptcha_inpage/solver.py` | 545 | In-page reCAPTCHA v2 solve loop (Python port of Captain's ``solve.ts`` + |
-| `backend/applier/recaptcha_inpage/tiles.py` | 254 | Pure tile helpers (Python port of the pure parts of Captain's ``tiles.ts``). |
-| `backend/applier/recaptcha_inpage/widget.py` | 259 | What the widget's own XHR responses and visible text say (Python port of |
+| `backend/applier/recaptcha_inpage/__init__.py` | 1 | One automated try at a reCAPTCHA v2, in the page that JobPilot already has open. |
+| `backend/applier/recaptcha_inpage/decisions.py` | 156 | The small decision model: one request with images and named questions, one answer for each. |
+| `backend/applier/recaptcha_inpage/solver.py` | 157 | Answer a reCAPTCHA v2 on an open page: tick the box, pick the tiles, verify, read the verdict. |
+| `backend/applier/recaptcha_inpage/tiles.py` | 137 | Which tiles of a challenge hold the object that it asks for. |
+| `backend/applier/recaptcha_inpage/widget.py` | 249 | The reCAPTCHA v2 widget on a page: what it shows, what its server says, and how to press it. |
 
 ## backend/browser
 
@@ -119,41 +117,41 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/browser/__init__.py` | 0 |  |
 | `backend/browser/account.py` | 33 | Whether the profile e-mail is the mailbox that JobPilot reads. Addresses are never logged. |
-| `backend/browser/bookmarks.py` | 66 | The "JobPilot" bookmark of the JobPilot profile. Edit only while no Chrome uses the profile. |
-| `backend/browser/choices.py` | 211 | The owner's remembered choices: the Chrome profile, the sites JobPilot may use, the phone page. |
-| `backend/browser/chrome.py` | 567 | One long-lived genuine Chrome on a dedicated profile, attached to over CDP. |
-| `backend/browser/quiet.py` | 175 | Use the JobPilot Chrome for a read of JobPilot's own, without getting in a form's way. |
-| `backend/browser/sessions.py` | 61 | Whether the JobPilot Chrome holds a session for a site. Cookie values are never kept. |
+| `backend/browser/bookmarks.py` | 68 | The "JobPilot" bookmark of the JobPilot profile. Edit only while no Chrome uses the profile. |
+| `backend/browser/choices.py` | 274 | The owner's remembered choices: the Chrome profile, the sites JobPilot may use, the phone page. |
+| `backend/browser/chrome.py` | 580 | One long-lived genuine Chrome on a dedicated profile, attached to over CDP. |
+| `backend/browser/quiet.py` | 178 | Use the JobPilot Chrome for a read of JobPilot's own, without getting in a form's way. |
+| `backend/browser/saved_sessions.py` | 17 | The sign-ins that older versions saved per site. Sites of the JobPilot Chrome have none here. |
+| `backend/browser/sessions.py` | 65 | Whether the JobPilot Chrome holds a session for a site. Cookie values are never kept. |
 
 ## backend/gmail
 
 | File | Lines | Summary |
 |---|---|---|
 | `backend/gmail/__init__.py` | 1 | Read-only Gmail integration. |
-| `backend/gmail/auth.py` | 95 | Access tokens and token revocation for Gmail. |
-| `backend/gmail/chrome_list.py` | 285 | Read the mail list of the signed-in JobPilot Chrome, without opening a mail. |
-| `backend/gmail/classifier_heuristics.py` | 404 | Phase 1 heuristic classifier — zero-cost, deterministic. |
-| `backend/gmail/client.py` | 67 | HTTP client for the Gmail REST API. |
+| `backend/gmail/auth.py` | 97 | Access tokens and token revocation for Gmail. |
+| `backend/gmail/chrome_list.py` | 297 | Read the mail list of the signed-in JobPilot Chrome, without opening a mail. |
+| `backend/gmail/classifier_heuristics.py` | 429 | What an employer's mail says, from its sender, subject and preview line. No model. |
+| `backend/gmail/client.py` | 48 | The four Gmail calls that JobPilot makes. All of them only read. |
 | `backend/gmail/credentials.py` | 70 | Encrypted storage of the Gmail refresh token. |
-| `backend/gmail/mailbox_tracking.py` | 716 | Employers' replies, read from the mail list of the JobPilot Chrome. |
-| `backend/gmail/sync.py` | 324 | Copies new Gmail messages into the database. |
+| `backend/gmail/mailbox_tracking.py` | 627 | Employers' replies, read from the mail list of the JobPilot Chrome. |
+| `backend/gmail/sync.py` | 275 | Copies new Gmail messages into the database. |
 
 ## backend/latex
 
 | File | Lines | Summary |
 |---|---|---|
 | `backend/latex/__init__.py` | 3 | LaTeX handling of CVs and letters. |
-| `backend/latex/applicator.py` | 176 | CVApplicator — validates and applies CVReplacement items to a LaTeX string. |
-| `backend/latex/artifacts.py` | 231 | Document artifacts: one path resolver and one selection validator (W04). |
-| `backend/latex/compiler.py` | 117 | Compiles LaTeX sources to PDF. |
+| `backend/latex/applicator.py` | 173 | CVApplicator — validates and applies CVReplacement items to a LaTeX string. |
+| `backend/latex/artifacts.py` | 233 | Document artifacts: one path resolver and one selection validator (W04). |
+| `backend/latex/compiler.py` | 65 | Compiles LaTeX sources to PDF. |
 | `backend/latex/cv_import.py` | 116 | Import a PDF/DOCX CV and convert it into the project's LaTeX template. |
-| `backend/latex/edit_checks.py` | 147 | Checks on one edit of a CV that code can make without a model. |
-| `backend/latex/escaping.py` | 124 | Escape prose and fit edits to the LaTeX structure of their source span. |
-| `backend/latex/injector.py` | 53 | Writes edited sections back into LaTeX sources. |
-| `backend/latex/letter_file.py` | 406 | A cover letter that JobPilot wrote, typeset to a one-page PDF. |
-| `backend/latex/parser.py` | 77 | Finds the editable sections of a LaTeX document. |
-| `backend/latex/pipeline.py` | 298 | Builds the CV and letter for one job. |
-| `backend/latex/regeneration.py` | 279 | Durable CV regeneration (W05 / F09). |
+| `backend/latex/edit_checks.py` | 149 | Checks on one edit of a CV that code can make without a model. |
+| `backend/latex/escaping.py` | 119 | Escape prose and fit edits to the LaTeX structure of their source span. |
+| `backend/latex/letter_file.py` | 407 | A cover letter that JobPilot wrote, typeset to a one-page PDF. |
+| `backend/latex/letter_marks.py` | 37 | The part of a letter template that the writing model may change, between two comments. |
+| `backend/latex/pipeline.py` | 192 | Builds the CV and the letter for one job, from the owner's LaTeX files. |
+| `backend/latex/regeneration.py` | 188 | A CV made again on request, as an operation that survives a restart. |
 | `backend/latex/support_files.py` | 14 | Shared copying rules for resources beside a LaTeX template. |
 
 ## backend/llm
@@ -161,26 +159,27 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/llm/__init__.py` | 3 | Language model clients and what they are asked. |
-| `backend/llm/base.py` | 46 | The model client interface, its errors and answer parsing. |
-| `backend/llm/chain.py` | 93 | Several models as one writing client: the first one that answers writes. |
-| `backend/llm/cv_editor.py` | 81 | CVEditor — uses the configured LLM client + prompts to produce surgical LaTeX edits (T13). |
-| `backend/llm/cv_modifier.py` | 126 | CVModifier — whole-CV LLM call that returns surgical replacements. |
-| `backend/llm/factory.py` | 58 | Builds the configured model clients. |
-| `backend/llm/job_analyzer.py` | 42 | JobAnalyzer — converts a raw JobDetails into a structured JobContext. |
-| `backend/llm/job_context.py` | 62 | JobContext — structured output of the job analysis LLM call. |
+| `backend/llm/base.py` | 86 | What every model client offers, and how a call can fail. |
+| `backend/llm/chain.py` | 94 | Several models as one writing client: the first one that answers writes. |
+| `backend/llm/cv_editor.py` | 50 | Writes the marked paragraph of the owner's letter template for one job. |
+| `backend/llm/cv_modifier.py` | 78 | Asks the writing model for at most three replacements in a CV. |
+| `backend/llm/factory.py` | 79 | Builds the configured model clients. |
+| `backend/llm/job_analyzer.py` | 31 | Reads a posting beside the CV: what it asks for, and what of it the CV holds. |
+| `backend/llm/job_context.py` | 42 | JobContext — structured output of the job analysis LLM call. |
 | `backend/llm/language.py` | 152 | Which language a text is in, which level the owner has in it, and which language to write in. |
-| `backend/llm/prompts.py` | 251 | Prompt texts for the writing model. |
-| `backend/llm/usage.py` | 175 | A record of every model call: when, for what, how long, how many tokens. |
-| `backend/llm/validators.py` | 53 | Schemas that check the writing model's answers. |
+| `backend/llm/prompts.py` | 253 | Prompt texts for the writing model. |
+| `backend/llm/structured.py` | 34 | One typed answer of a model: the schema it gets and the check of what came back. |
+| `backend/llm/usage.py` | 204 | A record of every model call: when, for what, how long, how many tokens. |
+| `backend/llm/validators.py` | 43 | Schemas that check the writing model's answers. |
 
 ## backend/llm/providers
 
 | File | Lines | Summary |
 |---|---|---|
 | `backend/llm/providers/__init__.py` | 1 | One client per model provider. |
-| `backend/llm/providers/anthropic_client.py` | 71 | Client for the Anthropic API. |
-| `backend/llm/providers/cli_agents.py` | 363 | Text generation through the owner's logged-in Claude Code and Codex CLIs. |
-| `backend/llm/providers/openai_compat.py` | 257 | Client for OpenAI-compatible servers. |
+| `backend/llm/providers/anthropic_client.py` | 41 | Client for the Anthropic API. |
+| `backend/llm/providers/cli_agents.py` | 293 | Text generation through the owner's logged-in Claude Code and Codex CLIs. |
+| `backend/llm/providers/openai_compat.py` | 200 | Client for a server that speaks OpenAI's language: OpenAI, DeepSeek, or a local model. |
 
 ## backend/matching
 
@@ -188,13 +187,14 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/matching/__init__.py` | 17 | Scoring of jobs against the owner's CV and filters. |
 | `backend/matching/cv_parser.py` | 110 | CV LaTeX parser: the gazetteer skills a CV names, tagged with where it names them. |
-| `backend/matching/filters.py` | 20 | The search filters that a job must pass. |
-| `backend/matching/fit_engine.py` | 78 | Fit Engine: gap severity from gazetteer coverage, and the CV modification decision. |
+| `backend/matching/filters.py` | 19 | The search filters that a job must pass. |
+| `backend/matching/fit_engine.py` | 79 | Fit Engine: gap severity from gazetteer coverage, and the CV modification decision. |
 | `backend/matching/gazetteer.py` | 254 | Curated bilingual skill gazetteer: exact/alias lookup over accent-folded tokens. |
-| `backend/matching/job_skills.py` | 209 | Skills a posting asks for, each with a criticality weight. |
-| `backend/matching/matcher.py` | 136 | Scores a job and says why. |
-| `backend/matching/prescore.py` | 154 | Rank a posting on its title alone, before its description is known. |
-| `backend/matching/scorer.py` | 359 | Score a posting against the CV's skills: hard filters, coverage, title factor. |
+| `backend/matching/job_skills.py` | 210 | Skills a posting asks for, each with a criticality weight. |
+| `backend/matching/matcher.py` | 119 | Scores a job and says why. |
+| `backend/matching/prefs.py` | 72 | What the owner searches for: the one reader of the ``search_settings`` row. |
+| `backend/matching/prescore.py` | 156 | Rank a posting on its title alone, before its description is known. |
+| `backend/matching/scorer.py` | 352 | Score a posting against the CV's skills: hard filters, coverage, title factor. |
 
 ## backend/models
 
@@ -202,14 +202,14 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/models/__init__.py` | 48 | Database tables and shared data schemas. |
 | `backend/models/application.py` | 97 | Tables for applications and their events. |
-| `backend/models/assist.py` | 216 | Tables for answers, prepare requests, form model and autopilot settings. |
+| `backend/models/assist.py` | 218 | Tables for answers, prepare requests, form model and autopilot settings. |
 | `backend/models/base.py` | 7 | The declarative base of all tables. |
 | `backend/models/document.py` | 55 | Table for tailored documents. |
 | `backend/models/gmail.py` | 117 | Tables for the Gmail account, messages and links. |
 | `backend/models/job.py` | 256 | Tables for job sources, jobs and matches. |
-| `backend/models/operation.py` | 58 | Durable background operations (W05 minimal slice; W15 adds leases/retries). |
+| `backend/models/operation.py` | 57 | Durable background operations (W05 minimal slice; W15 adds leases/retries). |
 | `backend/models/schemas.py` | 49 | Data schemas shared between scraping, matching and writing. |
-| `backend/models/session.py` | 21 | Table for browser sign-in sessions. |
+| `backend/models/session.py` | 20 | Table for browser sign-in sessions. |
 | `backend/models/user.py` | 91 | Tables for the profile, search settings and site accounts. |
 
 ## backend/monitor
@@ -217,68 +217,69 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/monitor/__init__.py` | 1 | Always-on discovery monitor: store, match, poll, notify. |
-| `backend/monitor/awake.py` | 38 | Suspend inhibition scoped to active work. |
+| `backend/monitor/awake.py` | 37 | Suspend inhibition scoped to active work. |
+| `backend/monitor/form_models.py` | 70 | The models that judge jobs: those of the owner's form settings, in order of preference. |
+| `backend/monitor/judge.py` | 131 | One posting against the owner's criteria and profile. The model has to quote the posting. |
 | `backend/monitor/linkedin_detail.py` | 122 | Read a LinkedIn job page in the owner's logged-in JobPilot Chrome. |
 | `backend/monitor/notify.py` | 88 | Monitor notifications: a ``new_match`` WebSocket frame plus one ntfy POST (spec D16). |
-| `backend/monitor/poller.py` | 362 | Monitor poller: one scheduler tick polls the sources that are due. |
-| `backend/monitor/shortlist.py` | 542 | Judge full postings outside discovery, then alert only on fresh apply decisions. |
-| `backend/monitor/store.py` | 340 | Monitor store: one row per job, one match per job (spec D2, D3). |
-| `backend/monitor/title_gate.py` | 266 | Judge the titles of the jobs a board's own search found, in batches. |
+| `backend/monitor/poller.py` | 324 | Monitor poller: one scheduler tick polls the sources that are due. |
+| `backend/monitor/profile_text.py` | 90 | The owner's professional profile as text for a model, without recognisable contact details. |
+| `backend/monitor/shortlist.py` | 379 | Judge full postings outside discovery, then alert only on fresh apply decisions. |
+| `backend/monitor/store.py` | 387 | Monitor store: one row per job, one match per job (spec D2, D3). |
+| `backend/monitor/title_gate.py` | 251 | Judge the titles of the jobs a board's own search found, in batches. |
 
 ## backend/scheduler
 
 | File | Lines | Summary |
 |---|---|---|
 | `backend/scheduler/__init__.py` | 3 | The batch search run. |
-| `backend/scheduler/batch_runner.py` | 665 | On-demand batch runner — searches the custom sites and pre-generates CVs. |
+| `backend/scheduler/batch_runner.py` | 305 | One search run on request: the owner's own sites, then a CV for the best new matches. |
 
 ## backend/scraping
 
 | File | Lines | Summary |
 |---|---|---|
 | `backend/scraping/__init__.py` | 3 | Job discovery from APIs and web pages for the batch search. |
-| `backend/scraping/adaptive_scraper.py` | 307 | Adaptive browser-use scraper that works on any website. |
-| `backend/scraping/boards.py` | 303 | Read the pages of job boards whose structure is regular, in code. |
-| `backend/scraping/budget.py` | 501 | One request budget per job site, for signed-out page requests. |
-| `backend/scraping/chrome_reader.py` | 621 | Read a posting or a results page in the signed-in JobPilot Chrome, as the owner opens it. |
-| `backend/scraping/deduplicator.py` | 101 | Recognises the same job found twice and keeps the better link. |
-| `backend/scraping/details.py` | 185 | Read public posting evidence without borrowing the owner's site credentials. |
+| `backend/scraping/boards.py` | 245 | Read the pages of job boards whose structure is regular, in code. |
+| `backend/scraping/budget.py` | 375 | One request budget per job site, for signed-out page requests. |
+| `backend/scraping/chrome_reader.py` | 541 | Read a posting or a results page in the signed-in JobPilot Chrome, as the owner opens it. |
+| `backend/scraping/custom_sites.py` | 105 | Search the owner's own sites: one run of the browser agent per site, all at once. |
+| `backend/scraping/deduplicator.py` | 71 | Recognises the same job found twice and keeps the better link. |
+| `backend/scraping/empty_page.py` | 46 | Does a results page itself say that there is no result? |
 | `backend/scraping/html_text.py` | 25 | Convert visible job-description HTML to Markdown. |
-| `backend/scraping/json_utils.py` | 206 | Shared JSON extraction and job-parsing utilities for all scraper tiers. |
-| `backend/scraping/orchestrator.py` | 335 | Scraping orchestrator — the sources one batch run searches at once. |
-| `backend/scraping/plan.py` | 1238 | The paced search of the job boards. |
-| `backend/scraping/scrapling_fetcher.py` | 432 | Signed-out page reader for the job boards: one plain HTTP request, then code or a model. |
-| `backend/scraping/session_manager.py` | 252 | Browser session manager — persists login state across scraping runs. |
-| `backend/scraping/site_map.py` | 464 | A saved map that fixed code follows to read a job site's results page. |
-| `backend/scraping/site_prompts.py` | 690 | Site-specific prompt templates for the adaptive browser-use scraper. |
-| `backend/scraping/source_health.py` | 159 | Per-source health tracker for the scraping subsystem. |
+| `backend/scraping/json_utils.py` | 138 | Jobs and dates out of the answer of a model. |
+| `backend/scraping/plan.py` | 541 | The paced search of the job boards. |
+| `backend/scraping/plan_status.py` | 198 | Where the paced search stands, in numbers and in one line of text per board. |
+| `backend/scraping/readings.py` | 250 | Which posting is read next, how it is read, and what becomes of its text. |
+| `backend/scraping/scrapling_fetcher.py` | 185 | Signed-out page reader for the job boards: one plain HTTP request, then code or a model. |
+| `backend/scraping/search_urls.py` | 74 | The signed-out search address of each job board. |
+| `backend/scraping/site_map.py` | 420 | A saved map that fixed code follows to read a job site's results page. |
+| `backend/scraping/site_prompts.py` | 180 | What the app knows about each job site: addresses, countries and prompts. Data only. |
+| `backend/scraping/source_health.py` | 56 | How the last searches of each source ended. In memory only: it starts empty with the app. |
 
 ## backend/scraping/sources
 
 | File | Lines | Summary |
 |---|---|---|
-| `backend/scraping/sources/__init__.py` | 13 | Deterministic source adapters. Importing the package fills ``ADAPTERS``. |
-| `backend/scraping/sources/ashby.py` | 76 | Ashby posting API: one conditional GET returns the whole job board. |
-| `backend/scraping/sources/base.py` | 86 | Source contract: every adapter is one deterministic ``poll()`` — no LLM, no browser. |
-| `backend/scraping/sources/greenhouse.py` | 79 | Greenhouse job board API: one conditional GET returns the whole board. |
-| `backend/scraping/sources/indeed.py` | 200 | Indeed mobile GraphQL API: one POST returns the jobs published in a time window. |
-| `backend/scraping/sources/lever.py` | 116 | Lever public postings API: one conditional GET returns the whole board. |
-| `backend/scraping/sources/linkedin_guest.py` | 158 | LinkedIn guest job search: a logged-out GET returns an HTML fragment of ten job cards. |
-| `backend/scraping/sources/smartrecruiters.py` | 83 | SmartRecruiters postings API: page 1 of the list, newest first, no descriptions. |
+| `backend/scraping/sources/__init__.py` | 14 | Deterministic source adapters, by the name in ``JobSource.config["adapter"]``. |
+| `backend/scraping/sources/ats.py` | 396 | The public job boards of four application systems: a whole board, or one posting of it. |
+| `backend/scraping/sources/base.py` | 131 | Source contract: every adapter is one deterministic ``poll()`` — no LLM, no browser. |
+| `backend/scraping/sources/indeed.py` | 205 | Indeed mobile GraphQL API: one POST returns the jobs published in a time window. |
+| `backend/scraping/sources/linkedin_guest.py` | 95 | LinkedIn guest job search: a logged-out GET returns an HTML fragment of ten job cards. |
 
 ## backend/security
 
 | File | Lines | Summary |
 |---|---|---|
 | `backend/security/__init__.py` | 0 |  |
-| `backend/security/sanitizer.py` | 106 | Centralized sanitization module for all LLM-facing code. |
+| `backend/security/sanitizer.py` | 103 | Centralized sanitization module for all LLM-facing code. |
 
 ## backend/utils
 
 | File | Lines | Summary |
 |---|---|---|
 | `backend/utils/__init__.py` | 3 | Small helpers shared across the backend. |
-| `backend/utils/browser_path.py` | 56 | Resolve the local Chromium executable for browser-use / patchright. |
+| `backend/utils/browser_path.py` | 30 | The Chromium that browser-use starts. |
 | `backend/utils/time.py` | 25 | Centralized UTC time helpers. |
 
 ## scripts
@@ -294,15 +295,15 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 
 | File | Lines | Summary |
 |---|---|---|
-| `scripts/diagnostics/form_acceptance.py` | 860 | Run the form driver on invented employer forms and judge it by what the server received. |
+| `scripts/diagnostics/form_acceptance.py` | 859 | Run the form driver on invented employer forms and judge it by what the server received. |
 | `scripts/diagnostics/score_report.py` | 152 | Score every job of a JobPilot database and print how the scores are distributed. |
-| `scripts/diagnostics/windows_playwright.py` | 278 | Windows Playwright / browser-use diagnostic suite. |
+| `scripts/diagnostics/windows_playwright.py` | 258 | Windows Playwright / browser-use diagnostic suite. |
 
 ## scripts/launcher
 
 | File | Lines | Summary |
 |---|---|---|
 | `scripts/launcher/check_alive.py` | 112 | Discovery watchdog, independent of the app and its credential-generating config. |
-| `scripts/launcher/main.py` | 762 | Native launcher controller. Kept separate from bash for safe process bookkeeping. |
+| `scripts/launcher/main.py` | 737 | Native launcher controller. Kept separate from bash for safe process bookkeeping. |
 | `scripts/launcher/processes.py` | 147 | Process identity checks for Linux and macOS; never signal a port's owner. |
 | `scripts/launcher/service.py` | 160 | Optional user units; no backend imports or settings side effects. |

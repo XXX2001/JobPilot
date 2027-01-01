@@ -11,12 +11,29 @@ import logging
 import os
 import shutil
 import tempfile
+from collections.abc import Iterable
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Annotated, Any, cast
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    StrictBool,
+    ValidationError,
+    ValidationInfo,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+)
+
+from backend.config import settings
 
 logger = logging.getLogger(__name__)
 
 MARKER = ".jobpilot-profile"  # in every profile that JobPilot started
 SITES = ("linkedin", "indeed", "wttj")
+NaiveUTC = Annotated[datetime, AfterValidator(
+    lambda at: at.astimezone(UTC).replace(tzinfo=None) if at.tzinfo else at)]
 EVERYDAY_PROFILE = (
     "This is an everyday Chrome or Chromium profile (or a folder in or above one). "
     "Choose a folder that only JobPilot uses."
@@ -31,27 +48,84 @@ _MAC = (
 )
 
 
-def _file() -> Path:
-    from backend.config import settings
+class _Kept(BaseModel):
+    """A part of the file. A value that does not fit counts as not chosen: the owner can edit
+    the file, and an older version wrote it."""
 
+    @field_validator("*", mode="wrap")
+    @classmethod
+    def _or_not_chosen(
+        cls, value: object, read: ValidatorFunctionWrapHandler, info: ValidationInfo
+    ) -> object:
+        try:
+            return read(value)
+        except ValidationError:
+            return cls.model_fields[str(info.field_name)].get_default(call_default_factory=True)
+
+
+class FormTest(BaseModel):
+    """The last test of a model server, when it failed."""
+
+    url: str
+    model: str
+    error: str
+
+
+class Phone(_Kept):
+    on: StrictBool = False
+    address: str = ""  # what its links start with
+
+
+class Mailbox(_Kept):
+    """Reading employers' replies in the JobPilot Chrome: the switch, and how the reader got on.
+    Times are naive UTC."""
+
+    on: StrictBool = False
+    last_attempt: NaiveUTC | None = None
+    last_read: NaiveUTC | None = None
+    problem: str = ""
+    other_mailbox: StrictBool = False
+
+
+class Choices(_Kept):
+    sites: list[object] | None = None
+    paused: list[object] = []
+    failed_form_test: FormTest | None = None
+    phone_handover: Phone = Phone()
+    mailbox_tracking: Mailbox = Mailbox()
+    chrome_profile: str | None = None
+
+    @field_validator("sites", mode="before")
+    @classmethod
+    def _damaged_is_none(cls, value: object) -> object:
+        return cast(object, value) if value is None or isinstance(value, list) else []
+
+
+def _file() -> Path:
     return Path(settings.jobpilot_data_dir).resolve() / "choices.json"
 
 
-def _read() -> dict:
+def _read() -> dict[str, Any] | None:
+    """None when the file is there and cannot be read."""
     try:
         value = json.loads(_file().read_text(encoding="utf-8"))
-        if isinstance(value, dict):
-            return value
     except FileNotFoundError:
         return {}
     except (OSError, ValueError):
-        pass
-    logger.warning("%s cannot be read: no site is used in the owner's session, and a chosen "
-                   "Chrome profile is not known", _file())
-    return {"sites": []}
+        return None
+    return cast(dict[str, Any], value) if isinstance(value, dict) else None
 
 
-def _write(**changes) -> None:
+def _choices() -> Choices:
+    remembered = _read()
+    if remembered is None:
+        logger.warning("%s cannot be read: no site is used in the owner's session, and a chosen "
+                       "Chrome profile is not known", _file())
+        return Choices(sites=[])
+    return Choices.model_validate(remembered)
+
+
+def _write(**changes: object) -> None:
     path = _file()
     path.parent.mkdir(parents=True, exist_ok=True)
     # Settings and the launcher can write at the same time: a file of its own for each.
@@ -59,8 +133,9 @@ def _write(**changes) -> None:
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as out:
             remembered = _read()
-            if remembered == {"sites": []} and path.exists():
-                shutil.copy2(path, path.with_suffix(".old.json"))  # It may be a damaged one.
+            if remembered is None:
+                shutil.copy2(path, path.with_suffix(".old.json"))
+                remembered = dict[str, object](sites=[])
             out.write(json.dumps(remembered | changes, indent=2) + "\n")
         os.replace(temporary, path)
     except BaseException:
@@ -70,14 +145,9 @@ def _write(**changes) -> None:
 
 def signed_in_sites() -> tuple[str, ...]:
     """The sites JobPilot may open in the owner's session: the one rule for every caller."""
-    from backend.config import settings
-
-    remembered = _read().get("sites")
-    if remembered is not None and not isinstance(remembered, list):
-        remembered = []
-    if remembered is None:
-        remembered = getattr(settings, "SIGNED_IN_SITES", ()) or ()
-    return tuple(site for site in SITES if site in remembered)
+    chosen = _choices().sites
+    return tuple(site for site in SITES
+                 if site in (settings.SIGNED_IN_SITES if chosen is None else chosen))
 
 
 def parse_sites(text: str) -> tuple[str, ...]:
@@ -90,27 +160,25 @@ def parse_sites(text: str) -> tuple[str, ...]:
     return tuple(site for site in SITES if site in names)
 
 
-def remember_sites(sites) -> None:
+def remember_sites(sites: Iterable[str]) -> None:
     sites = set(sites)
     _write(sites=[site for site in SITES if site in sites])
 
 
 def paused_sites() -> set[str]:
     """Sites whose session was found gone, so that the owner is told only once."""
-    value = _read().get("paused")
-    return set(value) & set(SITES) if isinstance(value, list) else set()
+    paused = _choices().paused
+    return {site for site in SITES if site in paused}
 
 
-def remember_paused(sites) -> None:
+def remember_paused(sites: Iterable[str]) -> None:
     _write(paused=sorted(sites))
 
 
 def failed_form_test(url: str, model: str) -> str | None:
     """Why the last test of this server and model failed, kept across restarts."""
-    value = _read().get("failed_form_test")
-    if isinstance(value, dict) and (value.get("url"), value.get("model")) == (url, model):
-        return str(value.get("error"))
-    return None
+    test = _choices().failed_form_test
+    return test.error if test and (test.url, test.model) == (url, model) else None
 
 
 def remember_form_test(url: str, model: str, error: str | None) -> None:
@@ -120,31 +188,26 @@ def remember_form_test(url: str, model: str, error: str | None) -> None:
 
 def phone_handover() -> tuple[bool, str]:
     """Whether the owner switched the phone page on, and the address its links start with."""
-    value = _read().get("phone_handover")
-    if not isinstance(value, dict):
-        return False, ""
-    chosen = value.get("address")
-    return value.get("on") is True, chosen if isinstance(chosen, str) else ""
+    phone = _choices().phone_handover
+    return phone.on, phone.address
 
 
 def remember_phone_handover(on: bool, address: str) -> None:
-    _write(phone_handover={"on": bool(on), "address": address})
+    _write(phone_handover={"on": on, "address": address})
 
 
-def mailbox_tracking() -> dict:
-    """The owner's switch for reading employers' replies in the JobPilot Chrome ("on"), and
-    how the reader got on: "last_attempt", "last_read" (ISO times, UTC) and "problem"."""
-    value = _read().get("mailbox_tracking")
-    return dict(value) if isinstance(value, dict) else {}
+def mailbox_tracking() -> Mailbox:
+    return _choices().mailbox_tracking
 
 
-def remember_mailbox_tracking(**changes) -> None:
-    _write(mailbox_tracking=mailbox_tracking() | changes)
+def remember_mailbox_tracking(**changes: bool | str | datetime) -> None:
+    changed = mailbox_tracking().model_copy(update=changes)
+    _write(mailbox_tracking=changed.model_dump(mode="json"))
 
 
 def chrome_profile() -> Path | None:
-    value = _read().get("chrome_profile")
-    return Path(value) if isinstance(value, str) and value else None
+    chosen = _choices().chrome_profile
+    return Path(chosen) if chosen else None
 
 
 def _everyday_profiles() -> list[Path]:
@@ -164,7 +227,7 @@ def _everyday_profiles() -> list[Path]:
     return [path.resolve() for path in found]
 
 
-def is_everyday_profile(path) -> bool:
+def is_everyday_profile(path: Path | str) -> bool:
     """Whether *path* leads to, into or above a profile the owner browses with."""
     path = Path(path).resolve()
 
@@ -181,7 +244,7 @@ def is_everyday_profile(path) -> bool:
     )
 
 
-def check_profile(path) -> Path:
+def check_profile(path: Path | str) -> Path:
     """The folder to use as JobPilot's Chrome profile, or ValueError with the reason."""
     if not str(path).strip():
         raise ValueError("--chrome-profile needs a folder.")

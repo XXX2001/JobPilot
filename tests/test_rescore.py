@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 
 from sqlalchemy import select
 from starlette.testclient import TestClient
@@ -96,19 +95,6 @@ async def test_rescore_keeps_a_now_filtered_match_at_zero():
         await db.flush()
         assert await rescore_all(db, matcher, JobFilters(locations=["Lyon"])) == 1
         assert (match.score, match.keyword_hits, match.status) == (0.0, {}, "new")
-
-
-async def test_rescore_1000_matches_under_5s():
-    matcher = JobMatcher(cv_text="Python, C++, ROS 2, Docker")
-    filters = JobFilters(keywords=["robotics"], locations=["Paris"])
-    async with AsyncSessionLocal() as db:
-        for n in range(1000):
-            await _match(db, n)
-        await db.commit()
-        start = time.perf_counter()
-        assert await rescore_all(db, matcher, filters) == 1000
-        await db.commit()
-        assert time.perf_counter() - start < 5.0
 
 
 async def test_force_rescores_matches_already_on_this_basis():

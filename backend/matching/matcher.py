@@ -7,16 +7,17 @@ import logging
 from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import settings
-from backend.defaults import MIN_MATCH_SCORE
 from backend.latex.artifacts import resolve_base_source
 from backend.matching.cv_parser import latex_to_text
 from backend.matching.filters import JobFilters
 from backend.matching.gazetteer import SKILLS_PATH, Gazetteer, file_version
+from backend.matching.prefs import load_prefs
 from backend.matching.prescore import title_rank
 from backend.matching.scorer import (
     SCORER_VERSION,
@@ -26,7 +27,7 @@ from backend.matching.scorer import (
     score_job,
 )
 from backend.models.schemas import JobDetails
-from backend.models.user import SearchSettings, UserProfile
+from backend.models.user import UserProfile
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +68,9 @@ class JobMatcher:
         claimed = keyword_skills(tuple(filters.keywords), self._gaz)
         return score_job(job, claimed, filters, self._gaz, claimed_only=True)
 
-    def title_rank(self, job: JobDetails, filters: JobFilters, criteria: dict | None) -> float:
+    def title_rank(
+        self, job: JobDetails, filters: JobFilters, criteria: dict[str, Any] | None
+    ) -> float:
         """Rank of a posting known by its title only (see ``prescore``); 0 to 100."""
         cv = self._cv if self._cv is not None else keyword_skills(
             tuple(filters.keywords), self._gaz
@@ -77,22 +80,6 @@ class JobMatcher:
     def score(self, job: JobDetails, filters: JobFilters) -> float:
         """Return 0-100 relevance score; 0 when a hard filter rejects the job."""
         return self.explain(job, filters).score
-
-    def rank_and_filter(
-        self,
-        jobs: list[JobDetails],
-        filters: JobFilters,
-        min_score: float = MIN_MATCH_SCORE,
-    ) -> list[tuple[JobDetails, float]]:
-        """Score all jobs, filter below threshold, return sorted by score desc."""
-        scored = [(job, self.score(job, filters)) for job in jobs]
-        filtered = [(j, s) for j, s in scored if s >= min_score]
-        return sorted(filtered, key=lambda x: x[1], reverse=True)
-
-    def matched_keywords(self, job: JobDetails, filters: JobFilters) -> list[str]:
-        """The posting's skills the CV covers, then those it covers by family."""
-        result = self.explain(job, filters)
-        return result.covered + result.partial
 
 
 @lru_cache(maxsize=4)
@@ -111,11 +98,7 @@ def skill_files() -> tuple[Path, Path]:
 
 async def load_matcher(db: AsyncSession) -> JobMatcher:
     """The matcher for the owner's base CV and search keywords, for the monitor and the batch."""
-    # Imported here: batch_runner imports the monitor store, which imports this module.
-    from backend.scheduler.batch_runner import _extract_json_list  # noqa: PLC0415
-
     profile = (await db.execute(select(UserProfile).limit(1))).scalar_one_or_none()
-    row = (await db.execute(select(SearchSettings).limit(1))).scalar_one_or_none()
     cv_path = resolve_base_source(
         getattr(profile, "base_cv_path", None), Path(settings.jobpilot_data_dir), "*.tex"
     )
@@ -125,7 +108,7 @@ async def load_matcher(db: AsyncSession) -> JobMatcher:
             cv_text = cv_path.read_text(encoding="utf-8")
         except (OSError, UnicodeError) as exc:
             logger.warning("Base CV %s unreadable, matching on keywords only: %s", cv_path, exc)
-    keywords = _extract_json_list(row.keywords, "include") if row is not None else []
+    keywords = (await load_prefs(db)).filters.keywords
     my_path, vocab = skill_files()
     my_skills = ""
     if my_path.is_file():

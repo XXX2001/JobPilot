@@ -34,10 +34,7 @@ _MARKER_RE = re.compile(r"JOBPILOT:EXPERIENCE:(START|END)")
 
 def _protected(text: str, position: int) -> bool:
     """Is *position* under an Experience, Education or Certifications heading?"""
-    marker = None
-    for marker in _MARKER_RE.finditer(text, 0, position):
-        pass
-    if marker is not None and marker.group(1) == "START":
+    if _MARKER_RE.findall(text, 0, position)[-1:] == ["START"]:
         return True
     title = ""
     for match in _HEADING_RE.finditer(text, 0, position):
@@ -124,7 +121,7 @@ class CVApplicator:
         applied: list[CVReplacement] = []
 
         for r in candidates:
-            if not r.is_applicable():
+            if r.confidence < 0.7:
                 # The text of a CV is not written to a log: its length says enough.
                 logger.debug(
                     "Skipping replacement (confidence=%.2f < 0.7), %d characters",

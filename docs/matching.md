@@ -103,7 +103,7 @@ Orchestration lives in `backend/scheduler/batch_runner.py` (step 3.5 of the batc
 
 1. **CV side (once per run)** — `Gazetteer.load(keywords)` then `CVParser.build_profile` on the base CV. Skipped when no base CV exists.
 2. **Job side (per stored match)** — `_assess_one` runs `extract_job_skills(title, description)`. With fewer than `MIN_JOB_SKILLS_FOR_FIT_ENGINE` (2) skills it returns `None` (too little signal; the job is tailored through the original LLM pipeline). Otherwise `FitEngine.assess` produces the `FitAssessment`.
-3. The assessment is stored on the `JobMatch` (`ats_score`, `gap_severity`, `fit_assessment_json`) and broadcast as a `job_progress` WebSocket frame. The whole step is synchronous CPU work of a few milliseconds per job.
+3. The assessment is stored on the `JobMatch` (`ats_score`, `gap_severity`, `fit_assessment_json`). The whole step is synchronous CPU work of a few milliseconds per job.
 
 So the match score (`JobMatcher`) gates *which* jobs proceed, and the fit assessment (`FitEngine`) decides *whether each surviving job warrants a tailored CV*.
 

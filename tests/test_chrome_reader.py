@@ -26,7 +26,15 @@ from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.models.job import HostBudget
 from backend.scraping import budget, chrome_reader
-from backend.scraping.chrome_reader import ChromePostings, Gone, NoAnswer, Objection, read_page
+from backend.scraping.chrome_reader import (
+    ChromePostings,
+    Gone,
+    NoAnswer,
+    NotOpened,
+    Objection,
+    Unread,
+    read_page,
+)
 
 FIXTURE = (Path(__file__).parent / "fixtures/boards/linkedin_member_posting.html").read_text()
 SITE = "https://www.linkedin.com"
@@ -90,7 +98,7 @@ async def site(browser, monkeypatch):
 
 async def read(site, url: str = POSTING, seen: list[str] | None = None):
     try:
-        return await read_page(site.context, url, "linkedin", seen)
+        return await read_page(site.context, url, seen)
     finally:
         # Its own tab is closed, whatever happened; the owner's tab was not touched. The
         # page was only asked for: nothing was sent to it.
@@ -286,12 +294,11 @@ def only_the_owners_tab(site) -> bool:
 
 @pytest.mark.asyncio(loop_scope="module")
 async def test_a_read_uses_the_budget_of_the_signed_in_reads(site, reader):
-    assert await reader.state(POSTING) == chrome_reader.READY
-    outcome = await reader.read(POSTING)
-    assert outcome.kind == "read" and outcome.posting.text.endswith("#robotics")
+    assert await reader.hold(POSTING) is None
+    assert (await reader.read(POSTING)).text.endswith("#robotics")
     row = await budget_row()
     assert (row.day_count, row.day_enriched, row.last_note) == (1, 1, "read")
-    assert await reader.state(POSTING) == chrome_reader.WAIT  # the wait between two reads
+    assert (await reader.hold(POSTING)).kind == "pace"  # the wait between two reads
     with pytest.raises(budget.BudgetWait):
         await reader.read(POSTING)
     assert len(site.requests) == 1 and only_the_owners_tab(site)
@@ -305,11 +312,10 @@ async def test_a_results_page_is_read_inside_the_same_budget(site, reader, monke
     url = chrome_reader.results_url("linkedin", "lab technician", "France", None, 1)
     site.pages[url] = html("<div id=a>One job</div><script>setTimeout(() => "
                            "{document.body.append('a late job')}, 400)</script>")
-    outcome = await reader.search(url, "linkedin")
-    assert outcome.kind == "read" and "a late job</body>" in outcome.page
+    assert "a late job</body>" in await reader.search(url, "linkedin")
     row = await budget_row()
-    assert (row.day_count, row.day_enriched, row.last_note) == (1, 0, "searched")
-    assert await reader.state(POSTING) == chrome_reader.WAIT  # a posting waits for its turn too
+    assert (row.day_count, row.day_enriched, row.last_note) == (1, 0, "read")
+    assert (await reader.hold(POSTING)).kind == "pace"  # a posting waits for its turn too
     assert [u for _m, u in site.requests] == [url] and only_the_owners_tab(site)
 
 
@@ -318,15 +324,15 @@ async def test_the_jobs_home_page_instead_of_results_is_not_read(site, reader, m
     monkeypatch.setattr(chrome_reader, "RESULTS_STILL_S", 0.6)
     url = chrome_reader.results_url("linkedin", "lab technician", "France", None, 1)
     site.pages[url] = html("Jobs for you<script>history.replaceState(0, '', '/jobs/')</script>")
-    assert (await reader.search(url, "linkedin")).kind == "no_text"
+    assert await reader.search(url, "linkedin") == Unread()
 
 
 @pytest.mark.asyncio(loop_scope="module")
 async def test_a_check_page_instead_of_results_stops_the_site_for_a_day(site, reader):
     url = chrome_reader.results_url("linkedin", "lab technician", "France", None, 1)
     site.pages[url] = (302, SITE + "/checkpoint/challenge/AbCd")
-    assert (await reader.search(url, "linkedin")).kind == "objection"
-    assert await reader.state(POSTING) == chrome_reader.AWAY
+    assert (await reader.search(url, "linkedin")).note == "a check page"
+    assert (await reader.hold(POSTING)).kind == "stopped"
     assert [u for _m, u in site.requests] == [url] and only_the_owners_tab(site)
 
 
@@ -344,28 +350,28 @@ def test_the_searches_start_at_another_time_each_day_and_only_where_the_place_is
 @pytest.mark.asyncio(loop_scope="module")
 async def test_a_chrome_that_is_signed_out_opens_no_page_and_uses_no_read(site, reader):
     await site.context.clear_cookies()
-    assert (await reader.read(POSTING)).kind == "away"
+    assert await reader.read(POSTING) == NotOpened()
     assert site.requests == [] and await budget_row() is None and only_the_owners_tab(site)
     sessions.note_state.assert_awaited_once_with("linkedin", "signed_out")  # the owner is told
-    assert await reader.state(POSTING) == chrome_reader.AWAY
+    assert (await reader.hold(POSTING)).kind == "away"
 
 
 @pytest.mark.asyncio(loop_scope="module")
 async def test_a_site_the_owner_did_not_allow_is_off(site, reader):
     choices.remember_sites(["indeed"])
-    assert await reader.state(POSTING) == chrome_reader.OFF
-    assert await reader.state("https://www.indeed.com/viewjob?jk=1") == chrome_reader.OFF
+    assert not reader.allowed(POSTING)
+    assert not reader.allowed("https://www.indeed.com/viewjob?jk=1")  # no reader for it
 
 
 @pytest.mark.asyncio(loop_scope="module")
 async def test_an_objection_stops_the_reader_for_a_day(site, reader):
     site.pages[POSTING] = (302, f"{SITE}/checkpoint/challenge/AbCd")
     outcome = await reader.read(POSTING)
-    assert (outcome.kind, outcome.note, outcome.tried) == ("objection", "a check page", False)
+    assert (outcome.note, outcome.tried) == ("a check page", False)
     row = await budget_row()
     assert row.blocked_until - budget._now() > timedelta(hours=23, minutes=59)
     assert row.last_note == "a check page"
-    assert await reader.state(POSTING) == chrome_reader.AWAY
+    assert (await reader.hold(POSTING)).kind == "stopped"
     with pytest.raises(budget.BudgetWait):
         await reader.read(POSTING)
     assert len(site.requests) == 1 and only_the_owners_tab(site)  # the posting, once
@@ -385,18 +391,18 @@ async def test_a_form_that_starts_during_a_read_gets_the_chrome_back(site, reade
     starting = asyncio.create_task(a_form_starts())
     outcome = await asyncio.wait_for(reader.read(POSTING), 10)
     await starting
-    assert outcome.kind == "cut" and only_the_owners_tab(site)
+    assert outcome == NotOpened() and only_the_owners_tab(site)
     row = await budget_row()
     assert row.blocked_until is None and row.last_note == "a form started"
-    assert await reader.state(POSTING) == chrome_reader.WAIT  # the wait between two reads
+    assert (await budget.waits(KEY)).kind == "gap"
     # While the form has the Chrome, nothing is opened at all.
     requests = len(site.requests)
     reader.app.state.apply_engine.busy = True
     async with AsyncSessionLocal() as db:
         await db.delete(await db.get(HostBudget, KEY))
         await db.commit()
-    assert await reader.state(POSTING) == chrome_reader.BUSY
-    assert (await reader.read(POSTING)).kind == "busy"
+    assert "a form has" in (await reader.hold(POSTING)).why
+    assert await reader.read(POSTING) == NotOpened()
     assert len(site.requests) == requests and await budget_row() is None
 
 
@@ -417,8 +423,8 @@ async def test_a_form_left_to_the_owner_a_moment_ago_keeps_the_chrome_theirs(
     site, reader, monkeypatch
 ):
     monkeypatch.setattr(chrome_reader.quiet, "handed_over", AsyncMock(return_value=True))
-    assert await reader.state(POSTING) == chrome_reader.BUSY
-    assert (await reader.read(POSTING)).kind == "busy"  # also when it is asked all the same
+    assert "a form has" in (await reader.hold(POSTING)).why
+    assert await reader.read(POSTING) == NotOpened()  # also when it is asked all the same
     assert site.requests == [] and await budget_row() is None and only_the_owners_tab(site)
 
 
@@ -436,7 +442,7 @@ async def test_an_objection_found_just_before_a_form_starts_still_stops_the_read
 ):
     monkeypatch.setattr(chrome_reader.quiet, "BUSY_POLL_S", 0.05)
 
-    async def a_read_that_is_cut_while_its_tab_closes(context, url, site_name, seen):
+    async def a_read_that_is_cut_while_its_tab_closes(context, url, seen):
         seen.append("a check page")  # found; the tab is still closing when the form starts
         reader.app.state.apply_engine.busy = True
         await asyncio.sleep(5)
@@ -444,7 +450,7 @@ async def test_an_objection_found_just_before_a_form_starts_still_stops_the_read
 
     monkeypatch.setattr(chrome_reader, "read_page", a_read_that_is_cut_while_its_tab_closes)
     outcome = await asyncio.wait_for(reader.read(POSTING), 3)
-    assert (outcome.kind, outcome.note) == ("objection", "a check page")
+    assert outcome.note == "a check page"
     assert (await budget_row()).blocked_until - budget._now() > timedelta(hours=23, minutes=59)
 
 
@@ -455,13 +461,12 @@ async def test_a_posting_stored_with_a_country_host_is_opened_where_the_session_
     stored = (
         "https://fr.linkedin.com/jobs/view/robotics-engineer-at-example-robots-4100000001?trk=x"
     )
-    assert await reader.state(stored) == chrome_reader.READY
-    outcome = await reader.read(stored)
-    assert outcome.kind == "read" and outcome.posting.text.endswith("#robotics")
+    assert await reader.hold(stored) is None
+    assert (await reader.read(stored)).text.endswith("#robotics")
     assert [url for _method, url in site.requests] == [POSTING]
     # An address that is not a posting is not for this reader.
     results = f"{SITE}/jobs/search-results/?currentJobId=4100000001"
-    assert await reader.state(results) == chrome_reader.OFF
+    assert await reader.read(results) == NotOpened()
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -471,18 +476,17 @@ async def test_postings_that_are_gone_do_not_stop_the_reader_and_unknown_pages_d
     monkeypatch.setattr(settings, "CHROME_READ_GAP_SECONDS", (0, 0))
     for status in (404, 410, 404):
         site.pages[POSTING] = (status, "<title>Not found</title>")
-        outcome = await reader.read(POSTING)
-        assert (outcome.kind, outcome.tried) == ("no_text", True)
+        assert await reader.read(POSTING) == Unread()
     row = await budget_row()
     assert row.blocked_until is None and row.last_note == "gone"
-    assert await reader.state(POSTING) == chrome_reader.READY
+    assert await reader.hold(POSTING) is None
     # A page at the posting's address without a description, twice in a row: the layout
     # changed, or the site shows a notice that the reader does not know.
     site.pages[POSTING] = ("text/html", NO_TEXT)
-    assert (await reader.read(POSTING)).kind == "no_text"
+    assert await reader.read(POSTING) == Unread()
     outcome = await reader.read(POSTING)
-    assert (outcome.kind, outcome.note) == ("objection", "pages without a description")
-    assert await reader.state(POSTING) == chrome_reader.AWAY
+    assert (outcome.note, outcome.tried) == ("pages without a description", True)
+    assert (await reader.hold(POSTING)).kind == "stopped"
 
 
 # ── Fix 3: the signed-in navigation boundary is an explicit host allowlist ────

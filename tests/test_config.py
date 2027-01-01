@@ -1,139 +1,78 @@
-"""Characterization tests for ``backend.config.Settings`` env-var mapping.
-
-These tests pin the EXACT environment-variable names each setting reads from.
-They were written before migrating away from the deprecated
-``Field(..., env=...)`` form so they characterize current behavior first, then
-prove the migration kept every env var name identical.
-"""
+"""The settings: what the environment gives, what an empty value means, what stops the start."""
 
 from __future__ import annotations
 
-import re
-from pathlib import Path
+import pytest
+from pydantic import ValidationError
+
+from backend.config import Settings
+
+PROVIDER_NAMES = (
+    "LLM_PROVIDER", "LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_CLI_MODEL",
+    "BROWSER_LLM_PROVIDER", "BROWSER_LLM_BASE_URL", "BROWSER_LLM_API_KEY",
+    "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+)
 
 
-def _fresh_settings(monkeypatch, **env):
-    """Build a Settings instance from explicit env vars only (no .env file)."""
-    # Required (no-default) credentials must always be present.
-    monkeypatch.setenv("OPENAI_API_KEY", "openai-secret")
-    for key, value in env.items():
-        monkeypatch.setenv(key, value)
-
-    from backend.config import Settings
-
-    # _env_file=None => ignore the developer's real .env so the test is
-    # hermetic and only sees the vars we set above.
-    return Settings(_env_file=None)
-
-
-def test_required_credentials_read_from_their_env_names(monkeypatch):
-    settings = _fresh_settings(monkeypatch)
-    assert settings.OPENAI_API_KEY.get_secret_value() == "openai-secret"
-
-
-def test_optional_secrets_read_from_their_env_names(monkeypatch):
-    settings = _fresh_settings(
-        monkeypatch,
-        SERPAPI_KEY="serp",
-        CREDENTIAL_KEY="cred",
-        GMAIL_CLIENT_SECRET="gmail-secret",
-    )
-    assert settings.SERPAPI_KEY.get_secret_value() == "serp"
-    assert settings.CREDENTIAL_KEY.get_secret_value() == "cred"
-    assert settings.GMAIL_CLIENT_SECRET.get_secret_value() == "gmail-secret"
-
-
-def test_app_settings_use_uppercase_env_names(monkeypatch):
-    """Lowercase attributes must read from their UPPERCASE env-var names.
-
-    This is the "non-default env name" case: the Python attribute is
-    ``jobpilot_host`` but the env var is ``JOBPILOT_HOST`` — exactly what the
-    deprecated ``env="JOBPILOT_HOST"`` used to spell out explicitly.
-    """
-    settings = _fresh_settings(
-        monkeypatch,
-        JOBPILOT_HOST="0.0.0.0",
-        JOBPILOT_PORT="9999",
-        JOBPILOT_LOG_LEVEL="debug",
-        JOBPILOT_SCRAPER_HEADLESS="false",
-        JOBPILOT_DATA_DIR="/tmp/jobpilot-data",
-        JOBPILOT_ALLOWED_ORIGINS="http://example.com",
-    )
-    assert settings.jobpilot_host == "0.0.0.0"
-    assert settings.jobpilot_port == 9999
-    assert settings.jobpilot_log_level == "debug"
-    assert settings.jobpilot_scraper_headless is False
-    assert settings.jobpilot_data_dir == "/tmp/jobpilot-data"
-    assert settings.jobpilot_allowed_origins == "http://example.com"
-
-
-def test_model_and_feature_flags_read_from_their_env_names(monkeypatch):
-    settings = _fresh_settings(
-        monkeypatch,
-        LLM_PROVIDER="anthropic",
-        LLM_MODEL="some-model",
-        SCRAPLING_ENABLED="false",
-        APPLY_TIER1_ENABLED="false",
-    )
-    assert settings.LLM_PROVIDER == "anthropic"
-    assert settings.LLM_MODEL == "some-model"
-    assert settings.SCRAPLING_ENABLED is False
-    assert settings.APPLY_TIER1_ENABLED is False
-
-
-def test_gmail_settings_read_from_their_env_names(monkeypatch):
-    settings = _fresh_settings(
-        monkeypatch,
-        GMAIL_CLIENT_ID="client-123",
-        GMAIL_REDIRECT_URI="http://localhost:1234/cb",
-        GMAIL_BACKFILL_DAYS="7",
-        GMAIL_POLL_INTERVAL_MINUTES="15",
-    )
-    assert settings.GMAIL_CLIENT_ID == "client-123"
-    assert settings.GMAIL_REDIRECT_URI == "http://localhost:1234/cb"
-    assert settings.GMAIL_BACKFILL_DAYS == 7
-    assert settings.GMAIL_POLL_INTERVAL_MINUTES == 15
-
-
-def test_defaults_are_preserved_when_env_unset(monkeypatch):
-    """Unset optional vars must fall back to the documented defaults."""
-    for name in (
-        "JOBPILOT_HOST",
-        "JOBPILOT_PORT",
-        "JOBPILOT_LOG_LEVEL",
-        "JOBPILOT_SCRAPER_HEADLESS",
-        "JOBPILOT_DATA_DIR",
-        "JOBPILOT_ALLOWED_ORIGINS",
-        "LLM_PROVIDER",
-        "LLM_MODEL",
-        "SCRAPLING_ENABLED",
-        "APPLY_TIER1_ENABLED",
-        "GMAIL_CLIENT_ID",
-        "GMAIL_REDIRECT_URI",
-        "GMAIL_BACKFILL_DAYS",
-        "GMAIL_POLL_INTERVAL_MINUTES",
-    ):
+@pytest.fixture
+def read(monkeypatch, tmp_path):
+    """Settings from these variables alone; no CLI is on the PATH."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    for name in PROVIDER_NAMES:
         monkeypatch.delenv(name, raising=False)
 
-    settings = _fresh_settings(monkeypatch)
-    assert settings.jobpilot_host == "127.0.0.1"
-    assert settings.jobpilot_port == 8000
-    assert settings.jobpilot_log_level == "info"
-    assert settings.jobpilot_scraper_headless is True
-    assert settings.jobpilot_data_dir == "./data"
-    assert settings.LLM_PROVIDER == "auto"
-    assert settings.LLM_MODEL == ""
-    assert settings.SCRAPLING_ENABLED is True
-    assert settings.APPLY_TIER1_ENABLED is True
-    assert settings.GMAIL_CLIENT_ID == ""
-    assert settings.GMAIL_BACKFILL_DAYS == 30
-    assert settings.GMAIL_POLL_INTERVAL_MINUTES == 5
+    def settings(**env):
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        return Settings(_env_file=None)
+
+    return settings
 
 
-def test_no_deprecated_field_env_kwarg_remains():
-    """The deprecated ``Field(..., env=...)`` form must be fully removed."""
-    source = Path(__file__).resolve().parents[1] / "backend" / "config.py"
-    text = source.read_text(encoding="utf-8")
-    assert not re.search(r"Field\([^)]*\benv\s*=", text), (
-        "backend/config.py still uses the deprecated Field(env=...) form"
-    )
+@pytest.mark.parametrize("name, text, attribute, value", [
+    ("JOBPILOT_SCRAPER_HEADLESS", "false", "jobpilot_scraper_headless", False),
+    ("LLM_PROVIDER", "Claude", "LLM_PROVIDER", "claude"),
+    ("LLM_PROVIDER", "", "LLM_PROVIDER", "auto"),
+    ("SIGNED_IN_SITES", "LinkedIn, indeed,,linkedin", "SIGNED_IN_SITES", ("linkedin", "indeed")),
+    ("SIGNED_IN_SITES", "", "SIGNED_IN_SITES", ()),
+    ("BOARD_GAP_SECONDS", "10,20", "BOARD_GAP_SECONDS", (10, 20)),
+    ("BOARD_GAP_SECONDS", "", "BOARD_GAP_SECONDS", (480, 720)),
+    ("FORM_MODEL_API_KEY", "", "FORM_MODEL_API_KEY", None),
+])
+def test_what_a_variable_becomes(read, name, text, attribute, value):
+    assert getattr(read(**{name: text}), attribute) == value
+
+
+@pytest.mark.parametrize("name, text", [
+    ("LLM_PROVIDER", "bogus"),
+    ("SIGNED_IN_SITES", "linkedin,monster"),
+    ("CHROME_SEARCH_SITES", "indeed"),
+    ("BOARD_GAP_SECONDS", "20,10"),
+    ("BOARD_GAP_SECONDS", "10"),
+])
+def test_a_value_that_does_not_fit_is_refused_by_name(read, name, text):
+    with pytest.raises(ValidationError, match=name):
+        read(**{name: text})
+
+
+@pytest.mark.parametrize("env, problem", [
+    ({"LLM_PROVIDER": "openai", "LLM_BASE_URL": "http://localhost:8080/v1"}, None),
+    ({"LLM_PROVIDER": "openai", "OPENAI_API_KEY": "sk-test"}, None),
+    ({"LLM_PROVIDER": "openai", "OPENAI_API_KEY": "placeholder"}, "LLM_BASE_URL"),
+    ({"LLM_PROVIDER": "anthropic"}, "ANTHROPIC_API_KEY"),
+    ({"LLM_PROVIDER": "claude"}, "claude on PATH"),
+    ({"LLM_PROVIDER": "auto"}, None),
+    ({"LLM_PROVIDER": "openai", "OPENAI_API_KEY": "k", "BROWSER_LLM_PROVIDER": "bogus"}, None),
+])
+def test_only_what_the_chosen_writer_needs_is_required(read, env, problem):
+    problems = read(**env).validate_runtime_config()
+    assert problems == [] if problem is None else problem in problems[0]
+
+
+def test_names_of_an_older_version_do_not_stop_the_app(read, tmp_path):
+    (tmp_path / ".env").write_text(
+        "EMBEDDING_PROVIDER=anthropic\nADZUNA_APP_KEY=old\nSERPAPI_KEY=old\nOPENAI_API_KEY=new\n")
+    read()
+    settings = Settings(_env_file=tmp_path / ".env")
+    assert settings.OPENAI_API_KEY.get_secret_value() == "new"
+    assert "new" not in repr(settings)

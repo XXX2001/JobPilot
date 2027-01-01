@@ -1,4 +1,4 @@
-"""Manual apply strategy — just open the URL in the user's browser."""
+"""The outcome of an attempt, and the manual way: JobPilot only opens the link."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import webbrowser
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 ResultStatus = Literal[
     "confirmed", "awaiting_user_submission", "needs_verification", "cancelled", "failed"
 ]
+#: In the message of a form that waits for the owner although something may have sent it.
+SENT_PERHAPS = "may already have sent the application"
 ResultMethod = Literal["auto", "assisted", "manual"]
 
 
@@ -29,59 +31,49 @@ class ApplicationResult(BaseModel):
     evidence: str = ""
     #: Where the user continues (the job's apply page) when they must act.
     next_action_url: str = ""
+    #: The form may be sent, whatever the status says: nothing may start it again by itself.
+    maybe_sent: bool = False
+
+    @model_validator(mode="after")
+    def _doubt(self) -> ApplicationResult:
+        self.maybe_sent = self.maybe_sent or self.status in {"confirmed", "needs_verification"}
+        return self
 
 
-class ManualApplyStrategy:
-    async def apply(
-        self,
-        apply_url: str,
-        cv_pdf: Path | None = None,
-        letter_pdf: Path | None = None,
-    ) -> ApplicationResult:
-        downloads_dir = Path.home() / "Downloads"
-        downloads_dir.mkdir(exist_ok=True)
-
-        copied_files: list[str] = []
-        for src, label in [(cv_pdf, "CV"), (letter_pdf, "Cover Letter")]:
-            if src and src.exists():
-                dest = downloads_dir / src.name
-                # Avoid overwriting — add suffix if file exists
-                if dest.exists():
-                    dest = (
-                        downloads_dir / f"{src.stem}_{label.lower().replace(' ', '_')}{src.suffix}"
-                    )
-                try:
-                    shutil.copy2(src, dest)
-                    copied_files.append(f"{label}: {dest.name}")
-                    logger.info("Copied %s to %s", src, dest)
-                except Exception as exc:
-                    logger.warning("Failed to copy %s to Downloads: %s", src, exc)
-
+def open_for_owner(
+    apply_url: str, cv_pdf: Path | None = None, letter_pdf: Path | None = None
+) -> ApplicationResult:
+    """Open the application page for the owner and put his documents in ~/Downloads."""
+    downloads = Path.home() / "Downloads"
+    downloads.mkdir(exist_ok=True)
+    copied: list[str] = []
+    for source, label in ((cv_pdf, "CV"), (letter_pdf, "Cover Letter")):
+        if source is None or not source.exists():
+            continue
+        target = downloads / source.name
+        if target.exists():
+            suffix = label.lower().replace(" ", "_")
+            target = downloads / f"{source.stem}_{suffix}{source.suffix}"
         try:
-            opened = webbrowser.open(apply_url)
-        except Exception as exc:
-            logger.warning("webbrowser.open failed: %s", exc)
-            opened = False
-        # webbrowser.open returns False when no browser could be launched
-        # (e.g. a headless container) — say so instead of claiming it opened.
-        message = (
-            f"Opened {apply_url} in your browser."
-            if opened
-            else f"Could not open a browser automatically. Please visit: {apply_url}."
-        )
-
-        if copied_files:
-            message += f" Documents copied to ~/Downloads: {', '.join(copied_files)}"
-        elif cv_pdf:
-            message += f" Documents are in: {cv_pdf.parent}"
-
-        message += " Mark it as submitted in the tracker once you have applied."
-        return ApplicationResult(
-            status="awaiting_user_submission",
-            method="manual",
-            message=message,
-            next_action_url=apply_url,
-        )
+            shutil.copy2(source, target)
+        except OSError as exc:
+            logger.warning("Failed to copy %s to Downloads: %s", source, exc)
+        else:
+            copied.append(f"{label}: {target.name}")
+    try:
+        opened = webbrowser.open(apply_url)  # False when there is none, as in a container
+    except Exception as exc:  # noqa: BLE001 - the message then gives him the link
+        logger.warning("webbrowser.open failed: %s", exc)
+        opened = False
+    message = (f"Opened {apply_url} in your browser." if opened else
+               f"Could not open a browser automatically. Please visit: {apply_url}.")
+    if copied:
+        message += f" Documents copied to ~/Downloads: {', '.join(copied)}"
+    elif cv_pdf:
+        message += f" Documents are in: {cv_pdf.parent}"
+    return ApplicationResult(
+        status="awaiting_user_submission", method="manual", next_action_url=apply_url,
+        message=message + " Mark it as submitted in the tracker once you have applied.")
 
 
-__all__ = ["ManualApplyStrategy", "ApplicationResult"]
+__all__ = ["ApplicationResult", "open_for_owner"]

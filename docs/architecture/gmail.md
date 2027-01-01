@@ -26,7 +26,7 @@ A third reading is separate: the form driver reads verification mail through the
 | `backend/gmail/credentials.py` | Encrypted refresh token | Never stored in clear |
 | `backend/gmail/auth.py` | Access token cache | Access tokens stay in memory |
 | `backend/gmail/client.py` | Gmail REST calls | Read calls only; metadata format |
-| `backend/gmail/sync.py` | `GmailSyncWorker` | The cursor moves only after a complete pass |
+| `backend/gmail/sync.py` | `sync_account`, `store_mail` | The cursor moves only after a complete pass |
 | `backend/gmail/classifier_heuristics.py` | Categories | No model, no network |
 | `backend/gmail/chrome_list.py` | Reads the mail list in a tab of the JobPilot Chrome | No click, no typing; nothing kept when the list is not as expected |
 | `backend/gmail/mailbox_tracking.py` | Which rows are kept, the store, the links, when a read runs | A row that fits no sent application is dropped at once |
@@ -41,13 +41,13 @@ A third reading is separate: the form driver reads verification mail through the
 
 ### Sync
 
-A scheduler job runs `backend/main.py#_run_gmail_poll` for each enabled account. The button calls `backend/api/gmail.py#sync_now`. Both reach `backend/gmail/sync.py#GmailSyncWorker.sync_now`.
+A scheduler job runs `backend/main.py#_run_gmail_poll` for each enabled account. The button calls `backend/api/gmail.py#sync_now`. Both reach `backend/gmail/sync.py#sync_account`.
 
 1. The first pass lists messages of the Primary tab from the last `GMAIL_BACKFILL_DAYS` days, and remembers the account's history id.
 2. Later passes ask only for messages added since that id. If Google no longer has it (HTTP 404), the first pass runs again.
 3. Messages already stored are not downloaded again.
-4. Each message is fetched as metadata. Rate limits, server errors and lost connections are retried twice (`backend/gmail/sync.py#GmailSyncWorker._safe_get`). A message that Gmail will never serve is skipped.
-5. Sent, draft, spam, trash and non-personal category mail is dropped (`backend/gmail/sync.py#GmailSyncWorker._persist_one`).
+4. Each message is fetched as metadata. Rate limits, server errors and lost connections are retried twice (`backend/gmail/sync.py#_download`). A message that Gmail will never serve is skipped.
+5. Sent, draft, spam, trash and non-personal category mail is dropped (`backend/gmail/sync.py#_Mail`).
 6. The row is classified and saved. A WebSocket event tells the open pages.
 7. If any download failed, the history id stays, so the next pass tries again.
 
@@ -82,8 +82,8 @@ The owner signs in to Gmail in the JobPilot Chrome (`./jobpilot setup`). With th
 A scheduler job looks every minute (`backend/gmail/mailbox_tracking.py#mailbox_tick`). `backend/gmail/mailbox_tracking.py#tick` reads only when all of these hold:
 
 1. The owner switched it on (`backend/browser/choices.py#mailbox_tracking`). It is off by default.
-2. The last attempt is at least `MAILBOX_POLL_INTERVAL_MINUTES` old (`backend/gmail/mailbox_tracking.py#due`). An attempt counts whether it worked or not, so a signed-out mailbox is asked once per interval. The time is kept in `choices.json` and survives a restart. A read that a form interrupted, and a Chrome that was not running or did not let JobPilot in, are tried again after 5 minutes (`backend/gmail/mailbox_tracking.py#_soon`).
-3. No form is being filled, waits for its turn or is in the owner's hands (`backend/browser/quiet.py#busy`): the apply engine has no attempt in flight, which covers the wait for the owner's sign-in, CAPTCHA or press inside a form, and no phone link is live (`backend/applier/handover.py#any_live`). A form that was left to the owner counts for 15 minutes after it was left (`backend/browser/quiet.py#handed_over`). After that it does not: such tabs can wait for days, and the reader's tab opens in the background. When a form starts during a read, the read is cancelled, its tab is closed and nothing of it is stored (`backend/gmail/mailbox_tracking.py#_read_unless_busy`). The same holds when the owner switches the reader off during a read.
+2. The last attempt is at least `MAILBOX_POLL_INTERVAL_MINUTES` old (`backend/gmail/mailbox_tracking.py#due`). An attempt counts whether it worked or not, so a signed-out mailbox is asked once per interval. The time is kept in `choices.json` and survives a restart. A read that a form interrupted, and a Chrome that was not running or did not let JobPilot in, are tried again after 5 minutes (`backend/gmail/mailbox_tracking.py#_try_soon`).
+3. No form is being filled, waits for its turn or is in the owner's hands (`backend/browser/quiet.py#busy`): the apply engine has no attempt in flight, which covers the wait for the owner's sign-in, CAPTCHA or press inside a form, and no phone link is live (`backend/applier/handover.py#any_live`). A form that was left to the owner counts for 3 minutes after it was left (`backend/browser/quiet.py#handed_over`). After that it does not: such tabs can wait for days, and the reader's tab opens in the background. When a form starts during a read, the read is cancelled, its tab is closed and nothing of it is stored (`backend/browser/quiet.py#until_stopped`). The same holds when the owner switches the reader off during a read.
 4. No Gmail connection exists (`backend/gmail/mailbox_tracking.py#api_connected`).
 5. At least one sent application is open: status `applied`, `needs_verification`, `interview` or `offer`, sent within `MAILBOX_LOOKBACK_DAYS` (`backend/gmail/mailbox_tracking.py#open_applications`).
 6. The JobPilot Chrome is running. It is never started for this.
@@ -94,7 +94,7 @@ A scheduler job looks every minute (`backend/gmail/mailbox_tracking.py#mailbox_t
 
 - The tab may load `mail.google.com` only. Any other page, Google's sign-in included, is refused before the request leaves (`backend/applier/harness/mailbox.py#keep_on_gmail`), so there is no Google account page to type or click on. The reader holds no click and no typing at all.
 - It shows the search `after:<day> -in:sent -in:draft -in:chats`, where the day is one day before the oldest open application was sent (`backend/gmail/chrome_list.py#search_url`). Later pages of the search are loaded only while a page ends with mail newer than the last read, at most `backend/gmail/chrome_list.py#MAX_PAGES`.
-- From each row it reads the sender's name and address, the subject, the preview line, whether the row is unread, and the numbers of the conversation and of its newest mail (`backend/gmail/chrome_list.py#_READ`). The time of the mail is taken from that number. No mail is opened, so nothing is marked read. A row whose newest sender is the owner is skipped: its preview line is the owner's own words (`backend/gmail/chrome_list.py#parse_rows`).
+- From each row it reads the sender's name and address, the subject, the preview line, whether the row is unread, and the numbers of the conversation and of its newest mail (`backend/gmail/chrome_list.py#_READ`). The time of the mail is taken from that number. No mail is opened, so nothing is marked read. A row whose newest sender is the owner is skipped: its preview line is the owner's own words (`backend/gmail/chrome_list.py#_row`).
 - Before the search, the reader asks Gmail's unread feed of up to 6 signed-in accounts which one has the profile's address (`backend/applier/harness/mailbox.py#_find_account`, as the verification reader does). Only the title of each feed is used. One read loads at most 6 feeds and 3 pages of the search.
 - Each row goes at once through `backend/gmail/mailbox_tracking.py#decide`. A row that it does not keep leaves the reader nowhere: it is not stored, not logged and not sent anywhere. The log holds counts only.
 - The mailbox of the profile's e-mail address is read when this Chrome is signed in to it. Otherwise the first mailbox is read, and the Settings card says "this mailbox is not the address on your applications: answers may arrive elsewhere". The two addresses are compared in memory and neither is logged. When Gmail's page names no address, nothing is said.
@@ -148,7 +148,7 @@ The alert is the same fixed text as for the connection (`backend/gmail/sync.py#A
 
 - The only scope asked is read-only. `backend/api/gmail_auth.py#PHASE_1_SCOPES`.
 - A callback with a bad or old state is refused. `backend/api/gmail_auth.py#_verify_state`; `tests/test_gmail_oauth_routes.py#test_oauth_callback_with_bad_state_rejects`.
-- The history id does not move past a download that failed and could succeed later, or that failed on the account (HTTP 401, 403). A message Gmail will never serve does not hold it. `backend/gmail/sync.py#GmailSyncWorker`; `tests/test_gmail_sync.py#test_download_errors_persist_others_and_only_permanent_ones_allow_cursor_advance`.
+- The history id does not move past a download that failed and could succeed later, or that failed on the account (HTTP 401, 403). A message Gmail will never serve does not hold it. `backend/gmail/sync.py#sync_account`; `tests/test_gmail_sync.py#test_download_errors_persist_others_and_only_permanent_ones_allow_cursor_advance`.
 - The first pass sends no alert. `tests/test_gmail_sync.py#test_first_sync_sends_no_alert`.
 - An alert holds no private text. `tests/test_gmail_sync.py#test_alert_contains_no_private_text`.
 - A matching word alone does not alert. `tests/test_gmail_sync.py#test_private_mail_with_a_matching_word_does_not_alert`.
@@ -187,7 +187,7 @@ Values and defaults: [config-vars.md](../reference/generated/config-vars.md). Go
 
 ## Tests
 
-`tests/test_gmail_auth.py`, `tests/test_gmail_classifier.py`, `tests/test_gmail_classifier_property.py`, `tests/test_gmail_credentials.py`, `tests/test_gmail_models.py`, `tests/test_gmail_oauth_routes.py`, `tests/test_gmail_scheduler.py`, `tests/test_gmail_smoke.py`, `tests/test_gmail_sync.py`, `tests/test_gmail_ws.py`. Google is faked.
+`tests/test_gmail_auth.py`, `tests/test_gmail_classifier.py`, `tests/test_gmail_credentials.py`, `tests/test_gmail_oauth_routes.py`, `tests/test_gmail_scheduler.py`, `tests/test_gmail_smoke.py`, `tests/test_gmail_sync.py`. Google is faked.
 
 For the reader: `tests/test_gmail_chrome_list.py` (local Chromium; every request is answered by a local copy of the list, `tests/fixtures/harness/mailbox_list.html`) and `tests/test_mailbox_tracking.py` (the list reader is replaced by rows).
 

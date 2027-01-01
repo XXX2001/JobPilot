@@ -38,11 +38,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from backend.models.job import JobSource  # noqa: E402
-from backend.models.user import SearchSettings  # noqa: E402
-from backend.scheduler.batch_runner import _extract_json_list  # noqa: E402
-from backend.scraping.orchestrator import LOCATION_TO_COUNTRY  # noqa: E402
-from backend.scraping.sources import ADAPTERS, SourceError  # noqa: E402
+from backend.matching.prefs import json_list
+from backend.models.job import JobSource
+from backend.models.user import SearchSettings
+from backend.scraping.site_prompts import LOCATION_TO_COUNTRY
+from backend.scraping.sources import ADAPTERS, SourceError
 
 # Hosted board domains whose first path segment is the board slug.
 BOARD_DOMAINS = ("greenhouse.io", "ashbyhq.com", "smartrecruiters.com")
@@ -63,7 +63,7 @@ def slug_from_url(url: str) -> str | None:
 
 def location_pattern(locations: list[str], countries: list[str]) -> re.Pattern[str] | None:
     """Whole-word match on the owner's locations and on the known names of their countries."""
-    # ponytail: country names come from the orchestrator's small table (a few
+    # ponytail: country names come from a small table (a few
     # cities per country). Swap in the Phase 2 gazetteer when it lands.
     codes = {str(c).strip().lower() for c in countries}
     terms = {str(loc).strip().lower() for loc in locations}
@@ -90,8 +90,8 @@ async def import_watchlist(
         raise SystemExit(f"unknown ATS {ats!r}; known: {', '.join(sorted(ADAPTERS))}")
     row = (await db.execute(select(SearchSettings).limit(1))).scalar_one_or_none()
     area = location_pattern(
-        _extract_json_list(row.locations if row else None, "items"),
-        _extract_json_list(row.countries if row else None, "items"),
+        json_list(row.locations if row else None, "items"),
+        json_list(row.countries if row else None, "items"),
     )
     if area is None:
         raise SystemExit("no locations or countries in the search settings: nothing to match on")

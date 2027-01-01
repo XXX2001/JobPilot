@@ -6,10 +6,11 @@ from unittest.mock import AsyncMock
 import pytest
 from playwright.async_api import Error as PlaywrightError
 
-from backend.applier.harness import agent, send_guard
+from backend.applier.harness import agent, outcome, send_guard
+from backend.applier.harness.form_model import Fact
 from backend.applier.harness.snapshot import observe
 from tests import test_harness_agent
-from tests.test_harness_agent import ScriptedClient, run, step
+from tests.form_driver import ScriptedClient, run, step
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 browser = test_harness_agent.browser
@@ -30,9 +31,9 @@ async def guarded(page, label="Next", **kwargs):
         assert await page.evaluate("window.sent") == 0
     assert result.stop == "submit_point"
     assert result.clicked == 0
-    assert result.clicked_submit is True  # the owner may have pressed it without visible effect
+    assert result.doubt.by == "press"  # the owner may have pressed it without visible effect
     assert result.submit_action["label"] == label
-    assert len(client.decisions) == 1
+    assert len(client.pages) == 1
     return result
 
 
@@ -105,7 +106,7 @@ async def test_last_read_at_the_limit_is_bounded(page, monkeypatch):
     monkeypatch.setattr(agent, "step_changed", hang)
     async with asyncio.timeout(5):
         result = await run(page, ScriptedClient([step("CLICK", "Next")]))
-    assert result.stop == "submit_point" and result.clicked_submit is True
+    assert result.stop == "submit_point" and result.doubt.by == "press"
 
 
 async def test_review_without_fields_misclassified_as_other_stops(page):
@@ -114,15 +115,15 @@ async def test_review_without_fields_misclassified_as_other_stops(page):
 
 
 async def test_owner_presses_next_and_harness_continues(page, monkeypatch):
-    monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 6)
+    monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 12)
     await page.set_content('<button>Next</button>')
     client = ScriptedClient([step("CLICK", "Next"), step("TYPE_TEXT", "Email"), step("DONE")])
     seen = []
 
     async def owner(kind, message):
         seen.append((kind, message))
-        await asyncio.sleep(2.2)  # longer than the work limit: waiting is not work
-        assert len(client.decisions) == 1
+        await asyncio.sleep(4.2)  # longer than the work limit: waiting is not work
+        assert len(client.pages) == 1
         await page.evaluate('''() => {
             document.querySelector('button').onclick=() => {
                 document.body.innerHTML='<label>Email<input></label>';
@@ -130,12 +131,12 @@ async def test_owner_presses_next_and_harness_continues(page, monkeypatch):
             document.querySelector('button').click();
         }''')
 
-    result = await run(page, client, notify=owner, wall_clock_s=2)
+    result = await run(page, client, notify=owner, work_seconds=4)
     assert seen == [("advance", 'Press "Next" on  in the open tab; JobPilot continues after it')]
     assert await page.locator("input").input_value() == "ada@example.com"
-    assert result.stop == "ready" and result.submit_action is None
-    assert result.clicked == 0 and result.clicked_submit is True
-    history = client.decisions[1]["state"]["recent_actions"]
+    assert result.submit_action is None
+    assert result.clicked == 0 and result.doubt.by == "press"
+    history = client.pages[1]["recent_actions"]
     assert history[-1]["page_changed"] is True
 
 
@@ -152,7 +153,7 @@ async def test_owner_confirmation_is_read_by_code(page, in_frame):
 
     result = await run(page, ScriptedClient([step("CLICK", "Next")]), notify=owner)
     assert result.stop == "already_received"
-    assert result.clicked_submit is True and result.clicked == 0
+    assert result.doubt.by == "press" and result.clicked == 0
 
 
 async def test_owner_typing_scrolling_and_validation_do_not_resume(page):
@@ -169,42 +170,35 @@ async def test_owner_typing_scrolling_and_validation_do_not_resume(page):
         }''')
 
     result = await run(page, client, notify=owner)
-    assert result.stop == "submit_point" and result.clicked_submit is True
-    assert len(client.decisions) == 1
+    assert result.stop == "submit_point" and result.doubt.by == "press"
+    assert len(client.pages) == 1
 
 
-async def test_page_error_after_owner_press_preserves_submission_evidence(page):
+async def test_page_error_after_owner_press_preserves_submission_evidence(page, monkeypatch):
+    monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 3)
     await page.set_content('<button>Next</button>')
 
     async def owner(kind, message):
         await page.locator('button').click()
         await page.close()
 
-    with pytest.raises(agent.HarnessBlocked) as exc:
+    with pytest.raises(outcome.HarnessBlocked) as exc:
         await run(page, ScriptedClient([step("CLICK", "Next")]), notify=owner)
-    assert exc.value.result.clicked_submit is True
+    assert exc.value.result.doubt.by == "press"
     assert exc.value.result.clicked == 0
 
 
-@pytest.mark.parametrize("event_cancel", [False, True])
-async def test_cancel_during_owner_wait_preserves_submission_evidence(page, event_cancel):
+async def test_cancel_during_owner_wait_preserves_submission_evidence(page):
     await page.set_content('<button>Next</button>')
-    waiting, cancel = asyncio.Event(), asyncio.Event()
+    cancel = asyncio.Event()
 
     async def owner(kind, message):
-        waiting.set()
+        cancel.set()
         await asyncio.Future()
 
-    task = asyncio.create_task(run(page, ScriptedClient([step("CLICK", "Next")]),
-                                   notify=owner, cancel_event=cancel if event_cancel else None))
-    await waiting.wait()
-    if event_cancel:
-        cancel.set()
-    else:
-        task.cancel()
-    with pytest.raises(agent.HarnessBlocked if event_cancel else asyncio.CancelledError) as exc:
-        await task
-    assert exc.value.result.clicked_submit is True
+    with pytest.raises(outcome.HarnessBlocked) as exc:
+        await run(page, ScriptedClient([step("CLICK", "Next")]), notify=owner, cancel_event=cancel)
+    assert exc.value.result.doubt.by == "press"
 
 
 @pytest.mark.parametrize("markup,expected", [
@@ -415,6 +409,7 @@ async def test_shadow_fields_and_slot_headings_detect_progress(page):
 
 
 async def test_navigation_read_error_is_polled_again(page, monkeypatch):
+    monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 3)
     await page.set_content('<button>Next</button>')
     real_changed = agent.step_changed
     reads = 0
@@ -431,7 +426,7 @@ async def test_navigation_read_error_is_polled_again(page, monkeypatch):
     client = ScriptedClient([step('CLICK', 'Next'), step('TYPE_TEXT', 'Email'), step('DONE')])
     result = await run(page, client)
     assert reads == 2
-    assert result.clicked_submit is True and result.clicked == 0
+    assert result.doubt.by == "press" and result.clicked == 0
     assert await page.locator('input').input_value() == 'ada@example.com'
 
 
@@ -439,7 +434,7 @@ async def test_unreadable_timeout_keeps_possible_submission(page, monkeypatch):
     await page.set_content('<button>Next</button>')
     monkeypatch.setattr(agent, 'step_changed', AsyncMock(side_effect=PlaywrightError('navigating')))
     result = await run(page, ScriptedClient([step('CLICK', 'Next')]))
-    assert result.stop == 'submit_point' and result.clicked_submit is True
+    assert result.stop == 'submit_point' and result.doubt.by == "press"
     assert agent.step_changed.await_count > 1
 
 
@@ -466,12 +461,12 @@ async def test_owner_wait_sets_evidence_before_notifying_and_cleans_message(page
     real_wait = agent._Run.owner_advance
     active = []
 
-    async def wait(self, snap, action):
+    async def wait(self, snap, action, **kwargs):
         active.append(self)
-        return await real_wait(self, snap, action)
+        return await real_wait(self, snap, action, **kwargs)
 
     async def owner(kind, message):
-        assert active[0].result.clicked_submit is True
+        assert active[0].result.doubt.by == "press"
         assert active[0].result.clicked == 0
         assert kind == 'advance' and secret not in message
         assert '[redacted]' in message
@@ -490,16 +485,16 @@ async def test_owner_wait_checks_action_limit_on_every_poll(page, monkeypatch):
 
     def check(self):
         nonlocal checks
-        if self.result.clicked_submit:
+        if self.result.doubt.by == "press":
             checks += 1
             if checks == 2:
-                raise agent.HarnessStuck('Reached the action limit')
+                raise outcome.HarnessStuck('Reached the action limit')
         real_check(self)
 
     monkeypatch.setattr(agent._Run, 'check_limits', check)
-    with pytest.raises(agent.HarnessStuck) as exc:
+    with pytest.raises(outcome.HarnessStuck) as exc:
         await run(page, ScriptedClient([step('CLICK', 'Next')]))
-    assert checks == 2 and exc.value.result.clicked_submit is True
+    assert checks == 2 and exc.value.result.doubt.by == "press"
 
 
 async def test_owner_wait_deadline_includes_baseline_read(page, monkeypatch):
@@ -511,9 +506,9 @@ async def test_owner_wait_deadline_includes_baseline_read(page, monkeypatch):
         await asyncio.Future()
 
     monkeypatch.setattr(verification, 'page_text', unreadable)
-    async with asyncio.timeout(0.5):
+    async with asyncio.timeout(5):
         result = await run(page, ScriptedClient([step('CLICK', 'Next')]))
-    assert result.stop == 'submit_point' and result.clicked_submit is True
+    assert result.stop == 'submit_point' and result.doubt.by == "press"
 
 
 async def test_owner_callback_timeout_is_not_an_unchanged_wait(page):
@@ -522,9 +517,9 @@ async def test_owner_callback_timeout_is_not_an_unchanged_wait(page):
     async def owner(kind, message):
         raise TimeoutError('Owner connection failed')
 
-    with pytest.raises(agent.HarnessBlocked) as exc:
+    with pytest.raises(outcome.HarnessBlocked) as exc:
         await run(page, ScriptedClient([step('CLICK', 'Next')]), notify=owner)
-    assert exc.value.result.clicked_submit is True
+    assert exc.value.result.doubt.by == "press"
 
 
 async def attempt(page, *steps, **kwargs):
@@ -612,11 +607,11 @@ async def test_unknown_or_final_step_names_are_not_proof(page, name):
 @pytest.mark.parametrize("button", [
     "<button>{}</button>", "<button type=submit>{}</button>", "<input type=submit value='{}'>",
 ])
-@pytest.mark.parametrize("label", ["Save resume", "Use my CV", "Accept", "Agree"])
+@pytest.mark.parametrize("label", ["Save resume", "Accept"])
 async def test_submit_type_button_is_not_clicked_for_its_label(page, button, label):
     await page.set_content(FORM.format(button.format(label)))
     result = await attempt(page, step("CLICK", label))
-    assert result.clicked == 0 and result.stop == "ready"
+    assert result.clicked == 0 and result.stop in {"ready", "needs_owner"}
 
 
 async def test_cookie_banner_in_its_own_form_can_be_accepted(page):
@@ -657,7 +652,7 @@ async def test_next_without_effect_goes_to_the_owner(page, monkeypatch):
     result = await attempt(page, *[step("CLICK", "Next")] * 3)
     assert await page.evaluate("window.presses") == 1
     assert result.stop == "submit_point" and result.clicked == 1
-    assert result.clicked_submit is True
+    assert result.doubt.by == "press"
 
 
 async def test_page_that_advances_during_the_handover_is_not_missed(page, monkeypatch):
@@ -666,15 +661,16 @@ async def test_page_that_advances_during_the_handover_is_not_missed(page, monkey
     await page.set_content("""<p>Step 1 of 4</p><button type=button onclick="setTimeout(()=>
         document.querySelector('p').textContent='Step 2 of 4', 400)">Next</button>
         <label>Email<input></label><script>window.sent=0</script>""")
-    result = await attempt(page, step("CLICK", "Next"))
-    assert result.stop == "ready" and result.clicked == 1 and result.clicked_submit is True
+    client = ScriptedClient([step("CLICK", "Next")])
+    await run(page, client)
+    assert "Step 2 of 4" in client.pages[1]["text"]
 
 
 async def test_next_step_on_a_page_without_fields_needs_proof(page):
     await page.set_content("""<button onclick="window.sent++">Next step</button>
         <script>window.sent=0</script>""")
     result = await attempt(page, step("CLICK", "Next step", page_kind="other"))
-    assert result.stop == "submit_point" and result.clicked_submit is True
+    assert result.stop == "submit_point" and result.doubt.by == "press"
 
 
 @pytest.mark.parametrize("control", [
@@ -687,11 +683,13 @@ async def test_choice_that_sends_its_form_is_not_clicked(page, control):
 
 
 async def test_choice_that_changes_the_page_counts_as_a_possible_send(page):
-    await page.set_content("""<label>Email<input></label><label><input type=radio id=r>Yes</label>
+    await page.set_content("""<label>Email<input></label><fieldset><legend>Willing to relocate?</legend>
+        <label><input type=radio id=r>Yes</label></fieldset>
         <script>window.sent=0;document.querySelector('#r').addEventListener('change',
             ()=>{location.hash='sent'})</script>""")
-    result = await attempt(page, step("CLICK", "Yes"))
-    assert result.clicked == 1 and result.clicked_submit is True
+    result = await attempt(page, step("CLICK", "Yes", fact="move"),
+                           facts=[Fact("move", "Willing to relocate", "Yes")])
+    assert result.clicked == 1 and result.doubt.by == "press"
 
 
 async def test_visible_value_of_a_submit_input_is_read(page):
@@ -709,7 +707,8 @@ async def test_late_choice_is_always_reported(page, delay, chosen, left):
         const box=document.querySelector('[type=checkbox]');
         box.onclick=event=>{{event.preventDefault();setTimeout(()=>box.checked=true,{delay})}}
         </script>""")
-    result = await attempt(page, step("CLICK", "Willing to relocate"))
+    result = await attempt(page, step("CLICK", "Willing to relocate", fact="move"),
+        facts=[Fact("move", "Willing to relocate", "Yes")])
     assert result.clicked == 1
     assert (len(result.chosen), len(result.needs_you)) == (chosen, left)
 

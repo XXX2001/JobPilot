@@ -1,13 +1,14 @@
-"""Deterministic source adapters. Importing the package fills ``ADAPTERS``."""
+"""Deterministic source adapters, by the name in ``JobSource.config["adapter"]``."""
 
-from backend.scraping.sources import (  # noqa: F401  (each registers itself)
-    ashby,
-    greenhouse,
-    indeed,
-    lever,
-    linkedin_guest,
-    smartrecruiters,
-)
-from backend.scraping.sources.base import ADAPTERS, PollFn, PollResult, SourceError
+from functools import partial
 
-__all__ = ["ADAPTERS", "PollFn", "PollResult", "SourceError"]
+from backend.scraping.sources import ats, indeed, linkedin_guest
+from backend.scraping.sources.base import Config, PollFn, PollResult, SourceError
+
+ADAPTERS: dict[str, PollFn] = {
+    **{name: partial(ats.poll, name) for name in ats.ATS_BOARDS},
+    "indeed": indeed.poll,
+    "linkedin_guest": linkedin_guest.poll,
+}
+
+__all__ = ["ADAPTERS", "Config", "PollFn", "PollResult", "SourceError"]

@@ -4,12 +4,10 @@ import pytest
 
 def test_escape_latex_one_pass():
     from backend.latex.escaping import escape_latex
-    from backend.latex.injector import _escape_latex
 
     value = "\\&%$#_{}^~\x00"
     expected = r"\textbackslash{}\&\%\$\#\_\{\}\textasciicircum{}\textasciitilde{}" + "\x00"
     assert escape_latex(value) == expected
-    assert _escape_latex is escape_latex
 
 
 @pytest.mark.parametrize("span,replacement,placeholders,expected", [

@@ -448,8 +448,7 @@ def test_stop_waits_for_chrome_to_save_its_sign_ins(launcher):
     assert result.returncode == 1 and "Close its window yourself" in result.stderr
 
 
-def test_status_reports_browser_logins_and_decision_reachability(launcher):
-    launcher.env["DECISION_MODEL_URL"] = f"http://127.0.0.1:{launcher.env['JOBPILOT_PORT']}/v1"
+def test_status_reports_the_browser_and_its_logins(launcher):
     launcher.ok("start")
     output = launcher.ok("status")
     assert "Backend: running" in output
@@ -457,9 +456,6 @@ def test_status_reports_browser_logins_and_decision_reachability(launcher):
     assert "LinkedIn: signed in" in output and "Google: signed out" in output
     assert "cannot be detected for: Indeed, Welcome to the Jungle" in output
     assert "Chrome profile: " in output
-    assert "Decision model: reachable" in output
-    launcher.ok("stop")
-    assert "Decision model: unreachable" in launcher.ok("status")
 
 
 def test_logs_tails_the_backend_output(launcher):
@@ -660,11 +656,6 @@ def test_unhealthy_status_skips_browser_calls(launcher):
     assert "Chrome: not checked" in output
     assert len(launcher.calls("browser_endpoint")) == before
     assert not any(r["url"].endswith("/api/browser/status") for r in launcher.calls("curl"))
-
-
-def test_decision_model_hostname_skips_unbounded_dns(launcher):
-    launcher.env["DECISION_MODEL_URL"] = "https://unresolvable.invalid/v1"
-    assert "DNS lookup skipped" in launcher.ok("status")
 
 
 def test_missing_bundled_skills_allows_import_and_empty_vocabulary(tmp_path):

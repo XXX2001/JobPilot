@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Fails when pyright reports more than the agreed ceiling of errors or warnings on backend/.
-# The existing type debt is tolerated; anything above these counts is new.
+# The debt is backend/applier and the calls of its untyped functions; anything above is new.
 # Keep the two numbers in sync with CONTRIBUTING.md.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-CEILING_ERRORS=19
-CEILING_WARNINGS=8
+CEILING_ERRORS=28
+CEILING_WARNINGS=0
 
 output="$(uv run pyright backend/ 2>&1)"
 summary="$(grep -E '[0-9]+ errors?, [0-9]+ warnings?' <<<"$output" | tail -n 1)"

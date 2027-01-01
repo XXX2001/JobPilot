@@ -6,118 +6,108 @@ Every HTTP and WebSocket (WS) route declared by a FastAPI decorator under `backe
 
 | Method | Path | Handler | Module |
 |---|---|---|---|
-| GET | `/api/analytics/summary` | `backend/api/analytics.py#get_analytics_summary` | `backend.api.analytics` |
-| GET | `/api/analytics/trends` | `backend/api/analytics.py#get_analytics_trends` | `backend.api.analytics` |
-| GET | `/api/answers` | `backend/api/answers.py#list_answers` | `backend.api.answers` |
-| POST | `/api/answers` | `backend/api/answers.py#create_answer` | `backend.api.answers` |
-| GET | `/api/answers/open` | `backend/api/answers.py#list_open` | `backend.api.answers` |
-| POST | `/api/answers/open/{question_id}` | `backend/api/answers.py#answer_question` | `backend.api.answers` |
-| GET | `/api/answers/starter` | `backend/api/answers.py#starter` | `backend.api.answers` |
-| DELETE | `/api/answers/{answer_id}` | `backend/api/answers.py#delete_answer` | `backend.api.answers` |
-| PUT | `/api/answers/{answer_id}` | `backend/api/answers.py#replace_answer` | `backend.api.answers` |
-| GET | `/api/applications` | `backend/api/applications.py#list_applications` | `backend.api.applications` |
-| POST | `/api/applications` | `backend/api/applications.py#create_application` | `backend.api.applications` |
-| GET | `/api/applications/export` | `backend/api/applications_export.py#export_applications` | `backend.api.applications_export` |
-| GET | `/api/applications/limit-status` | `backend/api/applications.py#get_limit_status` | `backend.api.applications` |
-| GET | `/api/applications/{application_id}` | `backend/api/applications.py#get_application` | `backend.api.applications` |
-| PATCH | `/api/applications/{application_id}` | `backend/api/applications.py#update_application` | `backend.api.applications` |
-| POST | `/api/applications/{application_id}/confirm-submitted` | `backend/api/applications.py#confirm_submitted` | `backend.api.applications` |
-| POST | `/api/applications/{application_id}/events` | `backend/api/applications.py#add_application_event` | `backend.api.applications` |
-| POST | `/api/applications/{application_id}/not-sent` | `backend/api/applications.py#not_sent` | `backend.api.applications` |
-| POST | `/api/applications/{job_id}/review-decision` | `backend/api/applications.py#decide_review` | `backend.api.applications` |
-| GET | `/api/applications/{job_id}/review-state` | `backend/api/applications.py#get_review_state` | `backend.api.applications` |
-| POST | `/api/applications/{match_id}/apply` | `backend/api/applications.py#apply_to_job` | `backend.api.applications` |
-| GET | `/api/autopilot` | `backend/api/autopilot.py#get_autopilot` | `backend.api.autopilot` |
-| PUT | `/api/autopilot` | `backend/api/autopilot.py#put_autopilot` | `backend.api.autopilot` |
-| POST | `/api/autopilot/pause` | `backend/api/autopilot.py#pause_autopilot` | `backend.api.autopilot` |
-| GET | `/api/browser/mailbox` | `backend/api/browser.py#mailbox_of_forms` | `backend.api.browser` |
-| POST | `/api/browser/open` | `backend/api/browser.py#open_browser` | `backend.api.browser` |
-| POST | `/api/browser/show-app` | `backend/api/browser.py#show_app_here` | `backend.api.browser` |
-| GET | `/api/browser/signed-in-sites` | `backend/api/browser.py#signed_in_sites` | `backend.api.browser` |
-| PUT | `/api/browser/signed-in-sites` | `backend/api/browser.py#set_signed_in_sites` | `backend.api.browser` |
-| GET | `/api/browser/status` | `backend/api/browser.py#browser_status` | `backend.api.browser` |
-| POST | `/api/correspondence/link` | `backend/api/correspondence.py#link` | `backend.api.correspondence` |
-| GET | `/api/correspondence/unlinked` | `backend/api/correspondence.py#list_unlinked` | `backend.api.correspondence` |
-| GET | `/api/correspondence/{application_id}` | `backend/api/correspondence.py#list_for_application` | `backend.api.correspondence` |
-| DELETE | `/api/correspondence/{link_id}` | `backend/api/correspondence.py#unlink` | `backend.api.correspondence` |
-| GET | `/api/documents` | `backend/api/documents.py#list_documents` | `backend.api.documents` |
-| POST | `/api/documents/compile-test` | `backend/api/documents.py#compile_test` | `backend.api.documents` |
-| GET | `/api/documents/operations/{operation_id}` | `backend/api/documents.py#get_operation` | `backend.api.documents` |
-| POST | `/api/documents/validate-template` | `backend/api/documents.py#validate_template` | `backend.api.documents` |
-| GET | `/api/documents/{match_id}/cv/pdf` | `backend/api/documents.py#get_cv_pdf` | `backend.api.documents` |
-| GET | `/api/documents/{match_id}/diff` | `backend/api/documents.py#get_cv_diff` | `backend.api.documents` |
-| GET | `/api/documents/{match_id}/letter/pdf` | `backend/api/documents.py#get_letter_pdf` | `backend.api.documents` |
-| POST | `/api/documents/{match_id}/letter/regenerate` | `backend/api/documents.py#regenerate_letter` | `backend.api.documents` |
-| POST | `/api/documents/{match_id}/regenerate` | `backend/api/documents.py#regenerate_documents` | `backend.api.documents` |
-| GET | `/api/form-model` | `backend/api/form_model.py#get_form_model` | `backend.api.form_model` |
-| PUT | `/api/form-model` | `backend/api/form_model.py#put_form_model` | `backend.api.form_model` |
-| POST | `/api/form-model/models` | `backend/api/form_model.py#server_models` | `backend.api.form_model` |
-| POST | `/api/form-model/test` | `backend/api/form_model.py#test_form_model` | `backend.api.form_model` |
-| POST | `/api/gmail/disconnect` | `backend/api/gmail_auth.py#disconnect` | `backend.api.gmail_auth` |
-| GET | `/api/gmail/mailbox` | `backend/api/gmail.py#mailbox_tracking` | `backend.api.gmail` |
-| PUT | `/api/gmail/mailbox` | `backend/api/gmail.py#set_mailbox_tracking` | `backend.api.gmail` |
-| GET | `/api/gmail/oauth/callback` | `backend/api/gmail_auth.py#oauth_callback` | `backend.api.gmail_auth` |
-| GET | `/api/gmail/oauth/start` | `backend/api/gmail_auth.py#oauth_start` | `backend.api.gmail_auth` |
-| GET | `/api/gmail/status` | `backend/api/gmail.py#status` | `backend.api.gmail` |
-| POST | `/api/gmail/sync` | `backend/api/gmail.py#sync_now` | `backend.api.gmail` |
-| GET | `/api/handover` | `backend/api/handover.py#get_setting` | `backend.api.handover` |
-| PUT | `/api/handover` | `backend/api/handover.py#put_setting` | `backend.api.handover` |
-| POST | `/api/handover/link` | `backend/api/handover.py#link` | `backend.api.handover` |
+| GET | `/api/analytics/summary (not mounted)` | `backend/api/analytics.py#get_analytics_summary` | `backend.api.analytics` |
+| GET | `/api/analytics/trends (not mounted)` | `backend/api/analytics.py#get_analytics_trends` | `backend.api.analytics` |
+| GET | `/api/answers (not mounted)` | `backend/api/answers.py#list_answers` | `backend.api.answers` |
+| POST | `/api/answers (not mounted)` | `backend/api/answers.py#create_answer` | `backend.api.answers` |
+| POST | `/api/answers/open/{question_id} (not mounted)` | `backend/api/answers.py#answer_question` | `backend.api.answers` |
+| GET | `/api/answers/starter (not mounted)` | `backend/api/answers.py#starter` | `backend.api.answers` |
+| DELETE | `/api/answers/{answer_id} (not mounted)` | `backend/api/answers.py#delete_answer` | `backend.api.answers` |
+| PUT | `/api/answers/{answer_id} (not mounted)` | `backend/api/answers.py#replace_answer` | `backend.api.answers` |
+| GET | `/api/applications (not mounted)` | `backend/api/applications.py#list_applications` | `backend.api.applications` |
+| POST | `/api/applications (not mounted)` | `backend/api/applications.py#create_application` | `backend.api.applications` |
+| GET | `/api/applications/export (not mounted)` | `backend/api/applications_export.py#export_applications` | `backend.api.applications_export` |
+| GET | `/api/applications/limit-status (not mounted)` | `backend/api/applications.py#get_limit_status` | `backend.api.applications` |
+| GET | `/api/applications/{application_id} (not mounted)` | `backend/api/applications.py#get_application` | `backend.api.applications` |
+| PATCH | `/api/applications/{application_id} (not mounted)` | `backend/api/applications.py#update_application` | `backend.api.applications` |
+| POST | `/api/applications/{application_id}/confirm-submitted (not mounted)` | `backend/api/applications.py#confirm_submitted` | `backend.api.applications` |
+| POST | `/api/applications/{application_id}/events (not mounted)` | `backend/api/applications.py#add_application_event` | `backend.api.applications` |
+| POST | `/api/applications/{application_id}/not-sent (not mounted)` | `backend/api/applications.py#not_sent` | `backend.api.applications` |
+| POST | `/api/applications/{job_id}/review-decision (not mounted)` | `backend/api/apply.py#decide_review` | `backend.api.apply` |
+| GET | `/api/applications/{job_id}/review-state (not mounted)` | `backend/api/apply.py#get_review_state` | `backend.api.apply` |
+| POST | `/api/applications/{match_id}/apply (not mounted)` | `backend/api/apply.py#apply_to_job` | `backend.api.apply` |
+| GET | `/api/autopilot (not mounted)` | `backend/api/autopilot.py#get_autopilot` | `backend.api.autopilot` |
+| PUT | `/api/autopilot (not mounted)` | `backend/api/autopilot.py#put_autopilot` | `backend.api.autopilot` |
+| POST | `/api/autopilot/pause (not mounted)` | `backend/api/autopilot.py#pause_autopilot` | `backend.api.autopilot` |
+| GET | `/api/browser/mailbox (not mounted)` | `backend/api/browser.py#mailbox_of_forms` | `backend.api.browser` |
+| POST | `/api/browser/open (not mounted)` | `backend/api/browser.py#open_browser` | `backend.api.browser` |
+| GET | `/api/browser/signed-in-sites (not mounted)` | `backend/api/browser.py#signed_in_sites` | `backend.api.browser` |
+| PUT | `/api/browser/signed-in-sites (not mounted)` | `backend/api/browser.py#set_signed_in_sites` | `backend.api.browser` |
+| GET | `/api/browser/status (not mounted)` | `backend/api/browser.py#browser_status` | `backend.api.browser` |
+| POST | `/api/correspondence/link (not mounted)` | `backend/api/correspondence.py#link` | `backend.api.correspondence` |
+| GET | `/api/correspondence/unlinked (not mounted)` | `backend/api/correspondence.py#list_unlinked` | `backend.api.correspondence` |
+| GET | `/api/correspondence/{application_id} (not mounted)` | `backend/api/correspondence.py#list_for_application` | `backend.api.correspondence` |
+| DELETE | `/api/correspondence/{link_id} (not mounted)` | `backend/api/correspondence.py#unlink` | `backend.api.correspondence` |
+| GET | `/api/documents (not mounted)` | `backend/api/documents.py#list_documents` | `backend.api.documents` |
+| POST | `/api/documents/compile-test (not mounted)` | `backend/api/documents.py#compile_test` | `backend.api.documents` |
+| GET | `/api/documents/operations/{operation_id} (not mounted)` | `backend/api/documents.py#get_operation` | `backend.api.documents` |
+| POST | `/api/documents/validate-template (not mounted)` | `backend/api/documents.py#validate_template` | `backend.api.documents` |
+| GET | `/api/documents/{match_id}/diff (not mounted)` | `backend/api/documents.py#get_cv_diff` | `backend.api.documents` |
+| POST | `/api/documents/{match_id}/letter/regenerate (not mounted)` | `backend/api/documents.py#regenerate_letter` | `backend.api.documents` |
+| POST | `/api/documents/{match_id}/regenerate (not mounted)` | `backend/api/documents.py#regenerate_documents` | `backend.api.documents` |
+| GET | `/api/documents/{match_id}/{doc_type}/pdf (not mounted)` | `backend/api/documents.py#get_pdf` | `backend.api.documents` |
+| GET | `/api/form-model (not mounted)` | `backend/api/form_model.py#get_form_model` | `backend.api.form_model` |
+| PUT | `/api/form-model (not mounted)` | `backend/api/form_model.py#put_form_model` | `backend.api.form_model` |
+| POST | `/api/form-model/models (not mounted)` | `backend/api/form_model.py#server_models` | `backend.api.form_model` |
+| POST | `/api/form-model/test (not mounted)` | `backend/api/form_model.py#test_form_model` | `backend.api.form_model` |
+| POST | `/api/gmail/disconnect (not mounted)` | `backend/api/gmail_auth.py#disconnect` | `backend.api.gmail_auth` |
+| GET | `/api/gmail/mailbox (not mounted)` | `backend/api/gmail.py#mailbox_tracking` | `backend.api.gmail` |
+| PUT | `/api/gmail/mailbox (not mounted)` | `backend/api/gmail.py#set_mailbox_tracking` | `backend.api.gmail` |
+| GET | `/api/gmail/oauth/callback (not mounted)` | `backend/api/gmail_auth.py#oauth_callback` | `backend.api.gmail_auth` |
+| GET | `/api/gmail/oauth/start (not mounted)` | `backend/api/gmail_auth.py#oauth_start` | `backend.api.gmail_auth` |
+| GET | `/api/gmail/status (not mounted)` | `backend/api/gmail.py#status` | `backend.api.gmail` |
+| POST | `/api/gmail/sync (not mounted)` | `backend/api/gmail.py#sync_now` | `backend.api.gmail` |
+| GET | `/api/handover (not mounted)` | `backend/api/handover.py#get_setting` | `backend.api.handover` |
+| PUT | `/api/handover (not mounted)` | `backend/api/handover.py#put_setting` | `backend.api.handover` |
+| POST | `/api/handover/link (not mounted)` | `backend/api/handover.py#link` | `backend.api.handover` |
 | GET | `/api/health` | `backend/main.py#health` | `backend.main` |
-| GET | `/api/jobs` | `backend/api/jobs.py#list_jobs` | `backend.api.jobs` |
-| GET | `/api/jobs/{job_id}` | `backend/api/jobs.py#get_job` | `backend.api.jobs` |
-| GET | `/api/jobs/{job_id}/score` | `backend/api/jobs.py#get_job_score` | `backend.api.jobs` |
-| POST | `/api/monitor/refetch` | `backend/api/monitor.py#refetch` | `backend.api.monitor` |
-| POST | `/api/monitor/sources` | `backend/api/monitor.py#create_source` | `backend.api.monitor` |
-| POST | `/api/monitor/sources/{source_id}/pause` | `backend/api/monitor.py#pause` | `backend.api.monitor` |
-| POST | `/api/monitor/sources/{source_id}/resume` | `backend/api/monitor.py#resume` | `backend.api.monitor` |
-| GET | `/api/monitor/status` | `backend/api/monitor.py#status` | `backend.api.monitor` |
-| GET | `/api/prepare` | `backend/api/prepare.py#list_requests` | `backend.api.prepare` |
-| POST | `/api/prepare` | `backend/api/prepare.py#add_requests` | `backend.api.prepare` |
-| POST | `/api/prepare/check` | `backend/api/prepare.py#check` | `backend.api.prepare` |
-| POST | `/api/prepare/{request_id}/close` | `backend/api/prepare.py#close_request` | `backend.api.prepare` |
-| GET | `/api/prepare/{request_id}/trace` | `backend/api/prepare.py#trace` | `backend.api.prepare` |
-| GET | `/api/queue` | `backend/api/queue.py#get_queue` | `backend.api.queue` |
-| POST | `/api/queue/refresh` | `backend/api/queue.py#refresh_queue` | `backend.api.queue` |
-| GET | `/api/queue/source-health` | `backend/api/queue.py#get_source_health` | `backend.api.queue` |
-| GET | `/api/queue/status` | `backend/api/queue.py#get_batch_status` | `backend.api.queue` |
-| GET | `/api/queue/{match_id}` | `backend/api/queue.py#get_match` | `backend.api.queue` |
-| POST | `/api/queue/{match_id}/enrich-description` | `backend/api/queue.py#enrich_job_description` | `backend.api.queue` |
-| PATCH | `/api/queue/{match_id}/skip` | `backend/api/queue.py#skip_match` | `backend.api.queue` |
-| PATCH | `/api/queue/{match_id}/status` | `backend/api/queue.py#update_match_status` | `backend.api.queue` |
+| GET | `/api/jobs/{job_id}/score (not mounted)` | `backend/api/jobs.py#get_job_score` | `backend.api.jobs` |
+| POST | `/api/monitor/refetch (not mounted)` | `backend/api/monitor.py#refetch` | `backend.api.monitor` |
+| POST | `/api/monitor/sources (not mounted)` | `backend/api/monitor.py#create_source` | `backend.api.monitor` |
+| POST | `/api/monitor/sources/{source_id}/{action} (not mounted)` | `backend/api/monitor.py#switch` | `backend.api.monitor` |
+| GET | `/api/monitor/status (not mounted)` | `backend/api/monitor.py#status` | `backend.api.monitor` |
+| GET | `/api/prepare (not mounted)` | `backend/api/prepare.py#list_requests` | `backend.api.prepare` |
+| POST | `/api/prepare (not mounted)` | `backend/api/prepare.py#add_requests` | `backend.api.prepare` |
+| POST | `/api/prepare/check (not mounted)` | `backend/api/prepare.py#check` | `backend.api.prepare` |
+| POST | `/api/prepare/{request_id}/close (not mounted)` | `backend/api/prepare.py#close_request` | `backend.api.prepare` |
+| GET | `/api/prepare/{request_id}/trace (not mounted)` | `backend/api/prepare.py#trace` | `backend.api.prepare` |
+| GET | `/api/queue (not mounted)` | `backend/api/queue.py#get_queue` | `backend.api.queue` |
+| POST | `/api/queue/refresh (not mounted)` | `backend/api/queue.py#refresh_queue` | `backend.api.queue` |
+| GET | `/api/queue/source-health (not mounted)` | `backend/api/queue.py#get_source_health` | `backend.api.queue` |
+| GET | `/api/queue/status (not mounted)` | `backend/api/queue.py#get_batch_status` | `backend.api.queue` |
+| GET | `/api/queue/{match_id} (not mounted)` | `backend/api/queue.py#get_match` | `backend.api.queue` |
+| POST | `/api/queue/{match_id}/enrich-description (not mounted)` | `backend/api/queue.py#enrich_job_description` | `backend.api.queue` |
+| PATCH | `/api/queue/{match_id}/skip (not mounted)` | `backend/api/queue.py#skip_match` | `backend.api.queue` |
+| PATCH | `/api/queue/{match_id}/status (not mounted)` | `backend/api/queue.py#update_match_status` | `backend.api.queue` |
 | GET | `/api/session` | `backend/main.py#establish_session` | `backend.main` |
-| GET | `/api/settings/credentials` | `backend/api/settings.py#get_credentials` | `backend.api.settings` |
-| PUT | `/api/settings/credentials/{site_name}` | `backend/api/settings.py#save_credential` | `backend.api.settings` |
-| DELETE | `/api/settings/credentials/{site_name}/session` | `backend/api/settings.py#clear_session` | `backend.api.settings` |
-| GET | `/api/settings/custom-sites` | `backend/api/settings.py#get_custom_sites` | `backend.api.settings` |
-| POST | `/api/settings/custom-sites` | `backend/api/settings.py#add_custom_site` | `backend.api.settings` |
-| DELETE | `/api/settings/custom-sites/{site_id}` | `backend/api/settings.py#delete_custom_site` | `backend.api.settings` |
-| GET | `/api/settings/job-site-accounts` | `backend/api/settings.py#get_job_site_accounts` | `backend.api.settings` |
-| DELETE | `/api/settings/job-site-accounts/{key}` | `backend/api/settings.py#delete_job_site_account` | `backend.api.settings` |
-| GET | `/api/settings/job-site-password` | `backend/api/settings.py#get_job_site_password_status` | `backend.api.settings` |
-| PUT | `/api/settings/job-site-password` | `backend/api/settings.py#update_job_site_password` | `backend.api.settings` |
-| POST | `/api/settings/job-site-password/generate` | `backend/api/settings.py#generate_job_site_password` | `backend.api.settings` |
-| GET | `/api/settings/models` | `backend/api/settings.py#list_models` | `backend.api.settings` |
-| GET | `/api/settings/profile` | `backend/api/settings.py#get_profile` | `backend.api.settings` |
-| PUT | `/api/settings/profile` | `backend/api/settings.py#update_profile` | `backend.api.settings` |
-| POST | `/api/settings/profile/cv-upload` | `backend/api/settings.py#upload_cv` | `backend.api.settings` |
-| GET | `/api/settings/search` | `backend/api/settings.py#get_search_settings` | `backend.api.settings` |
-| PUT | `/api/settings/search` | `backend/api/settings.py#update_search_settings` | `backend.api.settings` |
-| GET | `/api/settings/sites` | `backend/api/settings.py#get_sites` | `backend.api.settings` |
-| PUT | `/api/settings/sites/{site_name}` | `backend/api/settings.py#toggle_site` | `backend.api.settings` |
-| GET | `/api/settings/skills` | `backend/api/settings.py#get_skills` | `backend.api.settings` |
-| PUT | `/api/settings/skills` | `backend/api/settings.py#put_skills` | `backend.api.settings` |
-| GET | `/api/settings/sources` | `backend/api/settings.py#get_sources` | `backend.api.settings` |
-| PUT | `/api/settings/sources` | `backend/api/settings.py#update_sources` | `backend.api.settings` |
-| GET | `/api/settings/status` | `backend/api/settings.py#get_setup_status` | `backend.api.settings` |
-| POST | `/api/settings/test-connection` | `backend/api/settings.py#test_connection` | `backend.api.settings` |
-| GET | `/api/shortlist/criteria` | `backend/api/shortlist.py#get_criteria` | `backend.api.shortlist` |
-| PUT | `/api/shortlist/criteria` | `backend/api/shortlist.py#put_criteria` | `backend.api.shortlist` |
-| GET | `/api/shortlist/report` | `backend/api/shortlist.py#get_report` | `backend.api.shortlist` |
-| GET | `/api/shortlist/sample` | `backend/api/shortlist.py#get_sample` | `backend.api.shortlist` |
-| PUT | `/api/shortlist/{match_id}/label` | `backend/api/shortlist.py#put_label` | `backend.api.shortlist` |
-| GET | `/api/today` | `backend/api/today.py#get_today` | `backend.api.today` |
-| GET | `/api/usage` | `backend/api/usage.py#read_usage` | `backend.api.usage` |
-| GET | `/handover` | `backend/api/handover.py#page` | `backend.api.handover` |
-| WS | `/handover/ws` | `backend/api/handover.py#view` | `backend.api.handover` |
-| WS | `/ws` | `backend/api/ws.py#websocket_endpoint` | `backend.api.ws` |
+| GET | `/api/settings/custom-sites (not mounted)` | `backend/api/sites.py#get_custom_sites` | `backend.api.sites` |
+| POST | `/api/settings/custom-sites (not mounted)` | `backend/api/sites.py#add_custom_site` | `backend.api.sites` |
+| DELETE | `/api/settings/custom-sites/{site_id} (not mounted)` | `backend/api/sites.py#delete_custom_site` | `backend.api.sites` |
+| GET | `/api/settings/job-site-accounts (not mounted)` | `backend/api/job_site_accounts.py#get_job_site_accounts` | `backend.api.job_site_accounts` |
+| DELETE | `/api/settings/job-site-accounts/{key} (not mounted)` | `backend/api/job_site_accounts.py#delete_job_site_account` | `backend.api.job_site_accounts` |
+| GET | `/api/settings/job-site-password (not mounted)` | `backend/api/job_site_accounts.py#get_job_site_password_status` | `backend.api.job_site_accounts` |
+| PUT | `/api/settings/job-site-password (not mounted)` | `backend/api/job_site_accounts.py#update_job_site_password` | `backend.api.job_site_accounts` |
+| POST | `/api/settings/job-site-password/generate (not mounted)` | `backend/api/job_site_accounts.py#generate_job_site_password` | `backend.api.job_site_accounts` |
+| GET | `/api/settings/models (not mounted)` | `backend/api/settings.py#list_models` | `backend.api.settings` |
+| GET | `/api/settings/profile (not mounted)` | `backend/api/settings.py#get_profile` | `backend.api.settings` |
+| PUT | `/api/settings/profile (not mounted)` | `backend/api/settings.py#update_profile` | `backend.api.settings` |
+| POST | `/api/settings/profile/cv-upload (not mounted)` | `backend/api/cv_upload.py#upload_cv` | `backend.api.cv_upload` |
+| GET | `/api/settings/search (not mounted)` | `backend/api/settings.py#get_search_settings` | `backend.api.settings` |
+| PUT | `/api/settings/search (not mounted)` | `backend/api/settings.py#update_search_settings` | `backend.api.settings` |
+| GET | `/api/settings/sites (not mounted)` | `backend/api/sites.py#get_sites` | `backend.api.sites` |
+| PUT | `/api/settings/sites/{site_name} (not mounted)` | `backend/api/sites.py#toggle_site` | `backend.api.sites` |
+| GET | `/api/settings/skills (not mounted)` | `backend/api/settings.py#get_skills` | `backend.api.settings` |
+| PUT | `/api/settings/skills (not mounted)` | `backend/api/settings.py#put_skills` | `backend.api.settings` |
+| GET | `/api/settings/sources (not mounted)` | `backend/api/settings.py#get_sources` | `backend.api.settings` |
+| GET | `/api/settings/status (not mounted)` | `backend/api/settings.py#get_setup_status` | `backend.api.settings` |
+| POST | `/api/settings/test-connection (not mounted)` | `backend/api/settings.py#test_connection` | `backend.api.settings` |
+| GET | `/api/shortlist/criteria (not mounted)` | `backend/api/shortlist.py#get_criteria` | `backend.api.shortlist` |
+| PUT | `/api/shortlist/criteria (not mounted)` | `backend/api/shortlist.py#put_criteria` | `backend.api.shortlist` |
+| GET | `/api/shortlist/report (not mounted)` | `backend/api/shortlist.py#get_report` | `backend.api.shortlist` |
+| GET | `/api/shortlist/sample (not mounted)` | `backend/api/shortlist.py#get_sample` | `backend.api.shortlist` |
+| PUT | `/api/shortlist/{match_id}/label (not mounted)` | `backend/api/shortlist.py#put_label` | `backend.api.shortlist` |
+| GET | `/api/today (not mounted)` | `backend/api/today.py#get_today` | `backend.api.today` |
+| GET | `/api/usage (not mounted)` | `backend/api/usage.py#read_usage` | `backend.api.usage` |
+| GET | `/handover (not mounted)` | `backend/api/handover.py#page` | `backend.api.handover` |
+| WS | `/handover/ws (not mounted)` | `backend/api/handover.py#view` | `backend.api.handover` |
+| WS | `/ws (not mounted)` | `backend/api/ws.py#websocket_endpoint` | `backend.api.ws` |

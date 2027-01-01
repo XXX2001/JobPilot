@@ -73,7 +73,7 @@ Google opens an account at the first sign-in. When new accounts are not allowed 
 
 One password is shared by all employer sites. `backend/applier/harness/accounts.py#job_site_password` reads it from the profile row, encrypted with the key of `backend/gmail/credentials.py#_fernet`, and falls back to `JOB_SITE_PASSWORD`. A stored value that cannot be decrypted is an error, not a fallback. `backend/applier/harness/accounts.py#generate_job_site_password` makes a 20-character one, which is never shown. It does nothing when a password already exists.
 
-For a job that autopilot picked when the owner did not allow accepting terms, the runner sets `new_accounts` to false (`backend/applier/harness/runner.py#_harness_apply`). No account is then created by either method: only creating an account accepts terms. The password is passed all the same, so both paths sign in to an account on record. Without a record the page goes to the owner (`backend/applier/harness/account_flow.py#AccountFlow.prepare`). A page that offers only a new account also goes to the owner when an account is on record or new accounts are not allowed, and a sign-up button is then never pressed (`backend/applier/harness/account_flow.py#AccountFlow._switch_form_handles`, `backend/applier/harness/account_flow.py#AccountFlow.before_click`).
+For a job that autopilot picked when the owner did not allow accepting terms, the runner sets `new_accounts` to false (`backend/applier/harness/runner.py#Filling.load`). No account is then created by either method: only creating an account accepts terms. The password is passed all the same, so both paths sign in to an account on record. Without a record the page goes to the owner (`backend/applier/harness/account_flow.py#AccountFlow.prepare`). A page that offers only a new account also goes to the owner when an account is on record or new accounts are not allowed, and a sign-up button is then never pressed (`backend/applier/harness/account_flow.py#AccountFlow._switch_form_handles`, `backend/applier/harness/account_flow.py#AccountFlow.before_click`).
 
 The password never reaches a model. `backend/applier/harness/account_flow.py#AccountFlow.clean` removes it from requests, results and messages, also in URL-encoded and HTML-entity forms. Password fields are blacked out of screenshots, and account pages get no screenshot.
 
@@ -181,7 +181,7 @@ Names only; values are in [config variables](../reference/generated/config-vars.
 | `tests/test_harness_mailbox.py` | Code and link choice, feed reading, tab handling | Local Chromium, every request routed |
 | `tests/test_job_site_accounts.py` | Password storage, registry, migration | Test database |
 
-`tests/test_browser_api.py` covers `session_state`; `tests/test_autopilot_holds.py` covers what the queue does with a signed-out site.
+`tests/test_api_browser.py` covers `session_state`; `tests/test_autopilot_holds.py` covers what the queue does with a signed-out site.
 
 ## Known limits
 

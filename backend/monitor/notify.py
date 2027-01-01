@@ -7,7 +7,7 @@ import logging
 
 import httpx
 
-from backend.api.ws import broadcast_new_match
+from backend.api.ws import manager
 from backend.api.ws_models import NewMatch
 from backend.config import settings
 from backend.models.job import Job, JobMatch
@@ -57,7 +57,7 @@ async def notify_new_match(match: JobMatch, job: Job, source_name: str) -> None:
     The phone text names neither the job nor the employer and has no link: anyone who knows
     the ntfy topic can read it.
     """
-    await broadcast_new_match(
+    await manager.broadcast(
         NewMatch(
             match_id=match.id,
             job_id=job.id,

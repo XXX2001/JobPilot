@@ -1,3 +1,4 @@
+# pyright: reportPrivateUsage=false
 """Checks on one edit of a CV that code can make without a model.
 
 They look at words, not at meaning, and their limits are stated with each one. An edit that
@@ -8,6 +9,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from itertools import pairwise
 
 from backend.llm import language
 
@@ -72,7 +74,7 @@ def _short_names(tokens: list[str]) -> set[str]:
 
 def _pairs(tokens: list[str]) -> set[tuple[str, str]]:
     folded = [_fold(t) for t in tokens]
-    return set(zip(folded, folded[1:]))
+    return set(pairwise(folded))
 
 
 def _stem(word: str) -> str:

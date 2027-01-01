@@ -106,7 +106,7 @@ def test_a_sign_in_page_in_place_of_the_content_is_a_wall():
 
 
 def test_the_signed_in_posting_is_read_whole_without_the_page_s_own_words():
-    posting = boards.read_member_posting("linkedin", page("linkedin_member_posting.html"))
+    posting = boards.read_member_posting(page("linkedin_member_posting.html"))
     assert posting.text.startswith("**About the role**")
     assert "Three years of experience with ROS 2 and C++" in posting.text
     # The whole text is in the box; the page only shows less of it. Its "… more" button is
@@ -121,24 +121,24 @@ def test_the_signed_in_posting_does_not_depend_on_class_names_or_on_the_language
     html = page("linkedin_member_posting.html")
     html = html.replace("About the job", "À propos de l’offre d’emploi").replace(" more<", " plus<")
     html = html.replace('class="q1', 'class="zz9')
-    posting = boards.read_member_posting("linkedin", html)
+    posting = boards.read_member_posting(html)
     assert posting.text.startswith("**About the role**") and posting.text.endswith("#robotics")
     assert posting.apply_method == "external"
 
 
 def test_how_to_apply_is_stored_only_when_the_page_links_to_the_employer_s_form():
     html = page("linkedin_member_posting.html")
-    assert boards.read_member_posting("linkedin", html).apply_method == "external"
+    assert boards.read_member_posting(html).apply_method == "external"
     # Without that link the page does not say: a link inside the description, or after it,
     # is not the apply control.
     start, end = html.index('<a class="q1o9p q1q0r"'), html.index("<button class=\"q1o9p\"")
-    assert boards.read_member_posting("linkedin", html[:start] + html[end:]).apply_method == ""
+    assert boards.read_member_posting(html[:start] + html[end:]).apply_method == ""
     # A link that stays on LinkedIn is not the employer's form.
     inside = html.replace(
         "url=https%3A%2F%2Fcareers%2Eexample-robots%2Eexample%2Fjobs%2F42",
         "url=https%3A%2F%2Fwww%2Elinkedin%2Ecom%2Fjobs%2Fview%2F4100000001%2Fapply%2F",
     )
-    assert boards.read_member_posting("linkedin", inside).apply_method == ""
+    assert boards.read_member_posting(inside).apply_method == ""
     # A plain link in a text before the description is not a button: it says nothing.
     plain = html[:start] + html[end:]
     plain = plain.replace(
@@ -148,7 +148,7 @@ def test_how_to_apply_is_stored_only_when_the_page_links_to_the_employer_s_form(
         1,
     )
     assert "safety/go" in plain.split("expandable-text-box")[0]
-    assert boards.read_member_posting("linkedin", plain).apply_method == ""
+    assert boards.read_member_posting(plain).apply_method == ""
 
 
 @pytest.mark.parametrize("url, address", [
@@ -171,8 +171,6 @@ def test_a_page_without_the_description_box_is_not_read_as_a_signed_in_posting()
     start = html.index('<div componentkey="cccccccc')
     end = html.index('<div componentkey="JobDetails_JobAlertToggle')
     # Only the company's own text is left: that is not a description.
-    assert boards.read_member_posting("linkedin", html[:start] + html[end:]) is None
-    assert boards.read_member_posting("linkedin", page("linkedin_posting.html")) is None
-    assert boards.read_member_posting("linkedin", "") is None
-    assert boards.read_member_posting("indeed", html) is None
-    assert boards.has_member_reader("linkedin") and not boards.has_member_reader("indeed")
+    assert boards.read_member_posting(html[:start] + html[end:]) is None
+    assert boards.read_member_posting(page("linkedin_posting.html")) is None
+    assert boards.read_member_posting("") is None

@@ -4,13 +4,29 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 
 from backend.latex.letter_file import LETTER_ASKED
 from backend.llm import language
 from backend.security.sanitizer import sanitize_for_prompt, wrap_untrusted
 
-VOICES = ("neutral", "feminine", "masculine")
 TEXT_CHARS = 1200  # what the form driver types at most
+
+
+@dataclass(frozen=True)
+class TextWanted:
+    """A text that a form asks for."""
+
+    question: str
+    page_text: str = ""  # the words around the question
+    as_file: bool = False  # the letter goes along as a file
+
+
+@dataclass(frozen=True)
+class Text:
+    text: str = ""  # "" when the CV and the profile do not give one
+    model: str = ""
+
 
 _VOICE = {
     "feminine": (

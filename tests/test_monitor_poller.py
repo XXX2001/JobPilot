@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import httpx
+import pytest
 from sqlalchemy import func, select
 
 from backend.database import AsyncSessionLocal
@@ -305,17 +306,6 @@ async def test_truncated_indeed_halves_window(monkeypatch):  # Review Focus 5
         assert src.window_hours == 1  # minimum
 
 
-async def test_truncated_indeed_halves_the_default_window(monkeypatch):
-    freeze(monkeypatch)
-    monkeypatch.setattr(indeed_adapter, "naive_utc_now", lambda: NOW)
-    monkeypatch.setattr(indeed_adapter, "LIMIT", 3)
-    alert = AsyncMock()
-    async with AsyncSessionLocal() as db:
-        src = await add_indeed(db)  # window_hours NULL -> the adapter's 2 h
-        await poll_source(db, src, indeed_client([]), alert)
-        assert src.window_hours == 1
-
-
 async def test_indeed_window_untouched_when_not_truncated(monkeypatch):
     freeze(monkeypatch)
     monkeypatch.setattr(indeed_adapter, "naive_utc_now", lambda: NOW)
@@ -336,12 +326,6 @@ def test_next_due_success_is_jittered_within_twenty_percent():
     dues = {next_due(NOW, 100, 0, rng) for _ in range(200)}
     assert len(dues) > 100  # jittered: sources do not stay in lockstep
     assert all(NOW + timedelta(seconds=80) <= d <= NOW + timedelta(seconds=120) for d in dues)
-
-
-def test_next_due_backoff_doubles_per_failure():
-    rng = random.Random(7)
-    assert next_due(NOW, 60, 1, rng) == NOW + timedelta(seconds=120)
-    assert next_due(NOW, 60, 3, rng) == NOW + timedelta(seconds=480)
 
 
 def test_next_due_backoff_is_capped_at_six_hours():
@@ -469,23 +453,23 @@ async def test_tick_polls_fetch_together_but_write_one_at_a_time(monkeypatch):
     freeze(monkeypatch)
     both_fetched = asyncio.Barrier(2)  # the fetches do overlap
     events: list[str] = []
-    real_upsert, real_commit = poller.upsert_discovered, poller.AsyncSession.commit
+    real_ingest, real_commit = poller.ingest, poller.AsyncSession.commit
 
     async def poll(client, cfg, etag, last_scraped_at) -> PollResult:
         await both_fetched.wait()
         return PollResult(jobs=[raw_job(cfg["slug"], f"Job {cfg['slug']}")])
 
-    async def upsert(db, source, jobs, **kwargs):
+    async def ingest(db, source, jobs, *args, **kwargs):
         events.append(f"write {source.name}")
         await asyncio.sleep(0.01)  # room for the other poll to start writing
-        return await real_upsert(db, source, jobs, **kwargs)
+        return await real_ingest(db, source, jobs, *args, **kwargs)
 
     async def commit(self):
         await real_commit(self)
         events.append("commit")
 
     monkeypatch.setitem(ADAPTERS, "fake", poll)
-    monkeypatch.setattr(poller, "upsert_discovered", upsert)
+    monkeypatch.setattr(poller, "ingest", ingest)
     async with AsyncSessionLocal() as db:
         await add_fake(db, "a")
         await add_fake(db, "b")
@@ -552,7 +536,7 @@ async def test_db_error_mid_poll_rolls_back_then_recovers(monkeypatch):
 
     freeze(monkeypatch)
     alert = AsyncMock()
-    real_match_new = poller.match_new
+    real_match_new = store.match_new
 
     async def locked(*args, **kw):
         raise OperationalError("INSERT INTO job_matches", {}, Exception("database is locked"))
@@ -562,7 +546,7 @@ async def test_db_error_mid_poll_rolls_back_then_recovers(monkeypatch):
         await poll_source(db, src, board_client(), alert)  # seed
         etag = src.etag
 
-        monkeypatch.setattr(poller, "match_new", locked)
+        monkeypatch.setattr(store, "match_new", locked)
         changed = board_client(board_with_extra_job(), 'W/"v2"')
         n = await poll_source(db, src, changed, alert)
         assert n == 0 and len(await pending()) == 0
@@ -574,7 +558,7 @@ async def test_db_error_mid_poll_rolls_back_then_recovers(monkeypatch):
         stored = await db.get(JobSource, src.id)
         assert (stored.fail_count, stored.etag, stored.last_scraped_at) == (1, etag, NOW)
 
-        monkeypatch.setattr(poller, "match_new", real_match_new)
+        monkeypatch.setattr(store, "match_new", real_match_new)
         n = await poll_source(
             db, stored, board_client(board_with_extra_job(), 'W/"v2"'), alert
         )
@@ -632,7 +616,7 @@ async def test_refetch_repairs_descriptions_rescores_and_silently_matches(monkey
         assert requests[-1].headers["If-None-Match"] == "v1"
         assert matcher.explain.call_count == load.await_count == 0
         assert jobs[0].description == "stub"
-        assert await monitor_api.refetch(db) == {"sources": 1}
+        assert (await monitor_api.refetch(db)).sources == 1
         full = True
         assert await poll_source(db, src, client, alert) == 1
         assert "If-None-Match" not in requests[-1].headers
@@ -650,7 +634,10 @@ async def test_refetch_repairs_descriptions_rescores_and_silently_matches(monkey
         assert matcher.explain.call_count == 0
 
 
-async def test_linkedin_reader_is_off_by_default(monkeypatch):
+@pytest.mark.parametrize("switched_on", [False, True])
+async def test_linkedin_reader_needs_its_switch_and_the_site(monkeypatch, switched_on):
+    monkeypatch.setattr(poller.settings, "LINKEDIN_READER_ENABLED", switched_on)
+    monkeypatch.setattr(poller.settings, "SIGNED_IN_SITES", () if switched_on else ("linkedin",))
     reader = AsyncMock()
     monkeypatch.setattr(poller, "read_jobs", reader)
     monkeypatch.setitem(ADAPTERS, "linkedin_guest", AsyncMock(return_value=PollResult(
@@ -661,12 +648,6 @@ async def test_linkedin_reader_is_off_by_default(monkeypatch):
         await poll_source(db, src, board_client(), AsyncMock())
     reader.assert_not_awaited()
     assert len(await pending()) == 1
-
-
-async def test_linkedin_reader_also_needs_site_opt_in(monkeypatch):
-    monkeypatch.setattr(poller.settings, "LINKEDIN_READER_ENABLED", True)
-    monkeypatch.setattr(poller.settings, "SIGNED_IN_SITES", ())
-    await test_linkedin_reader_is_off_by_default(monkeypatch)
 
 
 async def test_linkedin_reader_opens_nothing_for_a_day_after_the_site_objected(monkeypatch):

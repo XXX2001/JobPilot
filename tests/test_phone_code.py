@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from backend.applier.harness import agent, phone
+from backend.applier.harness import controls, phone
 from backend.applier.harness.form_model import Fact
 from backend.applier.harness.snapshot import observe
 from tests.test_harness_facts import (  # noqa: F401
@@ -529,7 +529,7 @@ def test_a_national_form_with_its_zero_is_the_same_number():
 
 
 def test_what_the_owner_reads_names_the_code_and_the_number():
-    assert agent.check_this_field("Phone", phone.wrong_country("33", GREEK)) == (
+    assert controls.check_this_field("Phone", phone.wrong_country("33", GREEK)) == (
         'the field "Phone" (the page shows the country code +33 beside this field, and the '
         f"stored number is {GREEK}: choose the country of the number and check the field)")
     assert "several country codes" in phone.wrong_country("", GREEK)

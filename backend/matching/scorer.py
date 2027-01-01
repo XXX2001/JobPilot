@@ -292,6 +292,16 @@ def coverage(
     return REQUIRED_SHARE * cov(required) + (1 - REQUIRED_SHARE) * cov(other)
 
 
+def _title_factor(title: str, has_keyword: bool, has_cv_skill: bool) -> float:
+    # A non-technical title beats a CV skill named in it ("Sales Engineer, Python
+    # products") but not one of the owner's own search keywords.
+    if not has_keyword and _non_technical(title):
+        # No floor: a sales posting that lists every skill of the CV stays near zero.
+        return TITLE_NON_TECHNICAL
+    factor = TITLE_MATCH if has_keyword or has_cv_skill else TITLE_NEUTRAL
+    return (1 - TITLE_WEIGHT) + TITLE_WEIGHT * factor
+
+
 def score_job(
     job: JobDetails,
     cv: frozenset[str],
@@ -332,28 +342,11 @@ def score_job(
     )
     cv_skill_in_title = not cv.isdisjoint(title_skills)
     if provisional:
-        if keyword_in_title:
-            score = PROVISIONAL_KEYWORD_SCORE
-        elif cv_skill_in_title:
-            score = PROVISIONAL_CV_SKILL_SCORE
-        else:
-            score = 0.0
+        score = (PROVISIONAL_KEYWORD_SCORE if keyword_in_title
+                 else PROVISIONAL_CV_SKILL_SCORE if cv_skill_in_title else 0.0)
     else:
-        # A non-technical title beats a CV skill named in it ("Sales Engineer, Python
-        # products") but not one of the owner's own search keywords.
-        if keyword_in_title:
-            factor = TITLE_MATCH
-        elif _non_technical(title):
-            factor = TITLE_NON_TECHNICAL
-        elif cv_skill_in_title:
-            factor = TITLE_MATCH
-        else:
-            factor = TITLE_NEUTRAL
-        multiplier = (1 - TITLE_WEIGHT) + TITLE_WEIGHT * factor
-        if factor == TITLE_NON_TECHNICAL:
-            # No floor: a sales posting that lists every skill of the CV stays near zero.
-            multiplier = factor
-        score = 100 * coverage(weights, credit, MATCH_SHRINK) * multiplier
+        score = 100 * coverage(weights, credit, MATCH_SHRINK) * _title_factor(
+            title, keyword_in_title, cv_skill_in_title)
     return ScoreResult(
         round(score, 2), True, None, covered, partial, missing, provisional, unverified
     )

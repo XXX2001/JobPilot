@@ -9,7 +9,6 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0",
     "aiosqlite>=0.20",
     "browser-use>=0.13.1",
-    "texsoup>=0.3",
     "httpx>=0.27",
     "python-dotenv>=1.0",
     "pydantic>=2.0",
@@ -39,7 +38,6 @@ dev = [
     "pytest-asyncio>=0.24",
     "pytest-cov>=5.0",
     "pytest-xdist>=3.6",
-    "hypothesis>=6.0",
     "ruff>=0.6",
     "pyright>=1.1",
 ]
@@ -82,5 +80,79 @@ skip_covered = false
 [tool.ruff]
 line-length = 100
 
+# Why these rules, with sources: docs/development.md#linting-and-tooling.
 [tool.ruff.lint]
-select = ["E", "F", "I"]
+select = [
+    "E", "F", "I", "B", "UP",
+    "C901", "PLR0912", "PLR0915",                 # branches and statements of one function
+    "ANN", "PGH003", "RUF100",                    # types, and no blanket or stale exception
+    "BLE001", "S110", "S112", "RUF006",           # no failure that disappears
+    "ERA001", "T20",                              # no code in comments, no print
+    "PT011", "PT012", "PT015", "PT017",           # tests that check what they say
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-branches = 10
+max-statements = 40
+
+# What was written before the rules. This list only gets shorter: take a line out when its
+# files are clean, never add a file.
+[tool.ruff.lint.per-file-ignores]
+# For good: a test needs no types, quotes long pages and imports the fixtures of another file;
+# a command prints.
+"tests/**" = ["ANN", "E501", "F811", "RUF100"]
+"{docker,docs,scripts,tools}/**" = ["T201"]
+# Not yet.
+"backend/applier/**" = [
+    "ANN", "B005", "B007", "B010", "B018", "B023", "B904", "B905", "BLE001", "C901", "E501",
+    "ERA001", "F402", "I001", "PGH003", "PLR0912", "PLR0915", "RUF006", "RUF100", "S110",
+    "S112", "UP017", "UP035", "UP037", "UP041", "UP042", "UP045",
+]
+"alembic/**" = ["ANN", "E501", "I001", "PLR0915", "UP007", "UP035"]
+"scripts/**" = [
+    "ANN", "BLE001", "C901", "E402", "E501", "E713", "PLR0912", "PLR0915", "S110", "UP017",
+    "UP041",
+]
+"docs/c4/tools/check_evidence.py" = ["ANN", "B007", "C901", "PLR0912", "PLR0915"]
+"docker/supervisor.py" = ["ANN", "PLR0915"]
+"start.py" = ["ANN", "PGH003", "T201"]
+"tests/test_acceptance_pages.py" = ["C901", "PLR0912", "PLR0915", "PT011"]
+"tests/test_answers.py" = ["PT011"]
+"tests/test_api_form_model.py" = ["B007", "PT011"]
+"tests/test_apply_engine.py" = ["F401", "F841", "I001"]
+"tests/test_apply_state.py" = ["I001"]
+"tests/test_autopilot.py" = ["B905", "UP017"]
+"tests/test_choices.py" = ["PT011"]
+"tests/test_daily_limit.py" = ["F401", "I001"]
+"tests/test_documents_letter_regenerate.py" = ["I001"]
+"tests/test_follow_up.py" = ["I001", "UP017"]
+"tests/test_form_model.py" = ["PT011"]
+"tests/test_handover.py" = ["PT012", "UP031"]
+"tests/test_harness_account_flow.py" = ["C901", "PLR0915", "PT012"]
+"tests/test_harness_decide.py" = ["PT012"]
+"tests/test_harness_letter_file.py" = ["B010"]
+"tests/test_harness_mailbox.py" = ["PT017"]
+"tests/test_harness_pace.py" = ["UP031"]
+"tests/test_harness_runner.py" = ["C901", "PLR0915", "RUF006"]
+"tests/test_harness_send_guard.py" = ["F402"]
+"tests/test_job_site_accounts.py" = ["I001", "PT011", "UP017"]
+"tests/test_launcher_service.py" = ["UP017"]
+"tests/test_letter_file_autopilot.py" = ["PLR0915"]
+"tests/test_limit_status.py" = ["UP017"]
+"tests/test_marks.py" = ["B905"]
+"tests/test_migrations.py" = ["PLR0915"]
+"tests/test_monitor_poller.py" = ["PLR0915"]
+"tests/test_patch_fields.py" = ["F401", "I001"]
+"tests/test_phone_code.py" = ["UP031"]
+"tests/test_queue_hotkeys.py" = ["C901", "PLR0912", "PLR0915"]
+"tests/test_recaptcha_inpage.py" = ["B023", "PT011"]
+"tests/test_review_fixes.py" = ["I001"]
+"tests/test_search_lists.py" = ["UP031"]
+"tests/test_site_policy.py" = ["I001"]
+"tests/test_strategy_common.py" = ["I001"]
+"tests/test_tailor.py" = ["PT011"]
+"tools/check_docs.py" = ["ANN"]
+"tools/gen_reference.py" = ["ANN", "B023", "C901", "PLR0912", "PLR0915"]

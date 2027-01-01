@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 
 
-def profile_email(data_dir) -> str:
+def profile_email(data_dir: str | Path) -> str:
     """The address that forms give; empty when there is none or the database cannot be read."""
     database = Path(data_dir).resolve() / "jobpilot.db"
     try:

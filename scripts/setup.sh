@@ -56,7 +56,7 @@ cp "$EXAMPLE" "$ENV_FILE"
 # contains what you actually choose below (placeholders otherwise read as
 # real, non-empty values).
 for _k in OPENAI_API_KEY ANTHROPIC_API_KEY \
-          SERPAPI_KEY LLM_API_KEY LLM_BASE_URL LLM_MODEL \
+          LLM_API_KEY LLM_BASE_URL LLM_MODEL \
           BROWSER_LLM_API_KEY BROWSER_LLM_BASE_URL BROWSER_LLM_MODEL; do
   set_env "$_k" ""
 done

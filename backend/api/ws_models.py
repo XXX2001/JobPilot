@@ -2,67 +2,18 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
-from typing import Annotated, Literal, Union
+from typing import Annotated, Literal
 
-try:
-    from pydantic import BaseModel, Field, confloat  # type: ignore
-except Exception:
-
-    class BaseModel:  # type: ignore
-        def __init__(self, **data):
-            for k, v in data.items():
-                setattr(self, k, v)
-
-        def model_dump(self):
-            return {k: v for k, v in self.__dict__.items()}
-
-        def model_dump_json(self):
-            return json.dumps(self.model_dump())
-
-    def Field(*args, **kwargs):  # type: ignore
-        return kwargs
-
-    def confloat(*args, **kwargs):  # type: ignore
-        return float
+from pydantic import BaseModel, Field
 
 
 class Status(BaseModel):
-    """Generic batch-progress status message (Phase 1/2 narration)."""
+    """One line for the status bar."""
 
     type: Literal["status"] = "status"
     message: str
     progress: float = 0.0
-
-
-class SkillGap(BaseModel):
-    """One missing/under-represented skill inside a JobAssessment payload.
-
-    ``criticality`` is the skill-importance weight produced by the fit
-    engine (typically in ``[0, 1]``); the frontend renders it as a chip
-    intensity. It is a float on the wire, not a string.
-    """
-
-    skill: str
-    criticality: float
-
-
-class JobAssessment(BaseModel):
-    """Per-job fit assessment broadcast after the matching/grading step.
-
-    NOTE: legacy wire format used `type="job_progress"`. We keep that
-    discriminator so the value-on-the-wire is unchanged for any external
-    listener; the Python class name is updated to reflect intent.
-    """
-
-    type: Literal["job_progress"] = "job_progress"
-    match_id: int
-    ats_score: float
-    gap_severity: float
-    decision: str
-    covered: list[str]
-    gaps: list[SkillGap]
 
 
 class ApplyReview(BaseModel):
@@ -70,10 +21,10 @@ class ApplyReview(BaseModel):
     job_id: int
     filled_fields: dict[str, str]
     screenshot_base64: str | None = None
-    # W07: the snapshot an approval must name (POST .../review-decision).
+    # The snapshot an approval must name (POST .../review-decision).
     review_id: str | None = None
     revision: int | None = None
-    # W08: why a new review round was opened (failed correction, page change…).
+    # Why a new review round was opened (failed correction, page change…).
     note: str | None = None
 
 
@@ -84,7 +35,7 @@ class LoginRequired(BaseModel):
 
 
 class CaptchaDetected(BaseModel):
-    """Emitted when the scraper or applier hits a CAPTCHA / block page."""
+    """A form met a CAPTCHA or a block page."""
 
     type: Literal["captcha_detected"] = "captcha_detected"
     site: str
@@ -93,7 +44,7 @@ class CaptchaDetected(BaseModel):
 
 
 class CaptchaResolved(BaseModel):
-    """Emitted when the user clears the CAPTCHA (or we time out)."""
+    """The CAPTCHA is solved, or the wait for it ended."""
 
     type: Literal["captcha_resolved"] = "captcha_resolved"
     job_id: int | None = None
@@ -118,7 +69,7 @@ class GmailMessageReceived(BaseModel):
 
 
 class NewMatch(BaseModel):
-    """A job the monitor just discovered and matched (spec D16)."""
+    """A job the monitor just discovered and matched ."""
 
     type: Literal["new_match"] = "new_match"
     match_id: int
@@ -141,59 +92,34 @@ class Pong(BaseModel):
 
 
 WSMessage = Annotated[
-    Union[
-        Status,
-        JobAssessment,
-        ApplyReview,
-        LoginRequired,
-        CaptchaDetected,
-        CaptchaResolved,
-        GmailSyncStatus,
-        GmailMessageReceived,
-        NewMatch,
-        Pong,
-    ],
+    Status | ApplyReview | LoginRequired | CaptchaDetected | CaptchaResolved | GmailSyncStatus
+    | GmailMessageReceived | NewMatch | Pong,
     Field(discriminator="type"),
 ]
 
 
+# ── From the window ──
+
+
+class Ping(BaseModel):
+    type: Literal["ping"] = "ping"
+
+
 class CancelApply(BaseModel):
-    type: Literal["cancel_apply"]
+    type: Literal["cancel_apply"] = "cancel_apply"
     job_id: int
 
 
 class LoginDone(BaseModel):
-    type: Literal["login_done"]
+    type: Literal["login_done"] = "login_done"
     site: str
 
 
 class LoginCancel(BaseModel):
-    type: Literal["login_cancel"]
+    type: Literal["login_cancel"] = "login_cancel"
     site: str
 
 
 ClientMessage = Annotated[
-    # W07: review approval/corrections moved to POST .../review-decision.
-    Union[CancelApply, LoginDone, LoginCancel],
-    Field(discriminator="type"),
-]
-
-
-__all__ = [
-    "WSMessage",
-    "Status",
-    "JobAssessment",
-    "SkillGap",
-    "ApplyReview",
-    "LoginRequired",
-    "CaptchaDetected",
-    "CaptchaResolved",
-    "GmailSyncStatus",
-    "GmailMessageReceived",
-    "NewMatch",
-    "Pong",
-    "ClientMessage",
-    "CancelApply",
-    "LoginDone",
-    "LoginCancel",
+    Ping | CancelApply | LoginDone | LoginCancel, Field(discriminator="type")
 ]

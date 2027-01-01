@@ -10,8 +10,6 @@ the application, the errors and the WebSocket are on [API](architecture/api.md).
 
 | Method | Path | Response model | Purpose |
 |---|---|---|---|
-| GET | `/api/jobs` | `JobListOut` | List/paginate scraped jobs |
-| GET | `/api/jobs/{job_id}` | `JobOut` | Fetch a single job |
 | GET | `/api/jobs/{job_id}/score` | `JobScoreOut` | Fit/ATS score for a job |
 
 ## Queue — `/api/queue`
@@ -43,7 +41,7 @@ Split across two routers (`applications_export.py` mounted first).
 
 | Method | Path | Response model | Purpose |
 |---|---|---|---|
-| GET | `/api/applications/export` | `StreamingResponse` (CSV) | Stream all applications as CSV download; `?format=csv` required, else `400` (`backend/api/applications_export.py`) |
+| GET | `/api/applications/export` | `StreamingResponse` (CSV) | Stream all applications as CSV download; `format` is `csv` or left out, else `422` (`backend/api/applications_export.py`) |
 | POST | `/api/applications` | `ApplicationOut` (201) | Create an application record |
 | GET | `/api/applications` | `ApplicationListOut` | List applications |
 | GET | `/api/applications/limit-status` | `LimitStatusOut` | Daily apply-limit status |
@@ -74,7 +72,7 @@ What each level does is on [applying](applying.md#autopilot).
 
 | Method | Path | Response model | Purpose |
 |---|---|---|---|
-| POST | `/api/prepare` | `QueueOut` | Queue 1 to 50 matches: `{match_ids, links}`, where `links` maps a match id to an employer's application link. All or none. **409** `{detail, match_ids, needs_link}`; 409 without a form model or decision model; 404; 422 |
+| POST | `/api/prepare` | `QueueOut` | Queue 1 to 50 matches: `{match_ids, links}`, where `links` maps a match id to an employer's application link. All or none. **409** `{detail, match_ids, needs_link}`; 409 without a form model; 404; 422 |
 | GET | `/api/prepare` | `QueueOut` | `requests` that are not closed, `pause` (why no queued form starts now) and `enabled` |
 | POST | `/api/prepare/check` | `CheckOut` | Read each waiting tab once. Adds `checked`: `{id, outcome}` with `confirmed`, `open`, `closed` or `unreadable` |
 | POST | `/api/prepare/{request_id}/close` | `RequestOut` | Take a request off the list and close its tab. **409** if the tab cannot be closed |
@@ -100,7 +98,6 @@ A request has `id`, `job_match_id`, `title`, `company`, `apply_url`, `host`, `st
 | POST | `/api/answers` | Add one (201): `meaning`, `value`, `answer_class` (`fact`, `changes`, `company`, `written`), `language`, `company` |
 | PUT | `/api/answers/{answer_id}` | Replace one |
 | DELETE | `/api/answers/{answer_id}` | Remove one (204) |
-| GET | `/api/answers/open` | Questions that forms asked and no answer covers |
 | POST | `/api/answers/open/{question_id}` | `{value, remember, meaning, answer_class}` → `{"remembered": bool}`. Consent and sensitive answers are not stored |
 | GET | `/api/answers/starter` | Common questions, each with `answered` |
 
@@ -117,7 +114,7 @@ A conflicting value gives 409. Invalid input gives 422 with only "Invalid reques
 
 ## Browser — `/api/browser`
 
-`GET /status`, `GET /mailbox`, `POST /open`, `POST /show-app`, `GET /signed-in-sites` and `PUT /signed-in-sites` (the switches), see [browser.md](browser.md#api-and-setup-wizard). The monitor routes are in [monitor.md](monitor.md#api).
+`GET /status`, `GET /mailbox`, `POST /open`, `GET /signed-in-sites` and `PUT /signed-in-sites` (the switches), see [browser.md](browser.md#api-and-setup-wizard). The monitor routes are in [monitor.md](monitor.md#api).
 
 ## Phone hand-over — `/api/handover`
 
@@ -148,7 +145,7 @@ Generated CVs, cover letters, and template validation. PDF routes return `FileRe
 
 ## Settings — `/api/settings`
 
-Profile, search config, sources, credentials, custom sites, and the onboarding/setup status probe.
+Profile, search config, sources, custom sites, and the onboarding/setup status probe.
 
 | Method | Path | Response model | Purpose |
 |---|---|---|---|
@@ -157,16 +154,12 @@ Profile, search config, sources, credentials, custom sites, and the onboarding/s
 | GET | `/api/settings/search` | `SearchSettingsOut` | Read search settings |
 | PUT | `/api/settings/search` | `SearchSettingsOut` | Update search settings |
 | GET | `/api/settings/sources` | `SourcesOut` | Read enabled job sources |
-| PUT | `/api/settings/sources` | `SourcesUpdateResponse` | Saves nothing; answers with guidance |
 | GET | `/api/settings/status` | `SetupStatus` | Onboarding/setup completeness (config presence only), plus `auto_submit_enabled` (whether the UI may offer Auto apply) |
 | POST | `/api/settings/test-connection` | _(dict)_ | Live-probe the configured generation endpoint (actually calls it) |
 | GET | `/api/settings/models` | _(dict)_ | List model ids advertised by the configured endpoint's `/models` route (`?role=llm`) |
 | POST | `/api/settings/profile/cv-upload` | `CvUploadResponse` | Upload base CV (multipart `UploadFile`) |
 | GET | `/api/settings/sites` | `list[SiteOut]` | List configured sites |
 | PUT | `/api/settings/sites/{site_name}` | `SiteToggleResponse` | Enable/disable a site |
-| GET | `/api/settings/credentials` | `list[CredentialOut]` | List site credentials (email masked) |
-| PUT | `/api/settings/credentials/{site_name}` | `CredentialSaveResponse` | Answers 410: site passwords are not stored |
-| DELETE | `/api/settings/credentials/{site_name}/session` | `SessionClearResponse` | Clear a saved browser session |
 | GET | `/api/settings/custom-sites` | `list[CustomSiteOut]` | List custom (lab-website) sources |
 | POST | `/api/settings/custom-sites` | `CustomSiteOut` | Add a custom source |
 | DELETE | `/api/settings/custom-sites/{site_id}` | `CustomSiteDeleteResponse` | Delete a custom source |

@@ -4,18 +4,27 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.database import get_db
+from backend.models.job import Job, JobMatch
 
-# Convenience type alias for route handlers — the only public symbol in this module.
 DBSession = Annotated[AsyncSession, Depends(get_db)]
 
 
-# NOTE: The earlier ``get_session_manager`` / ``get_apply_engine`` /
-# ``get_cv_pipeline`` / ``get_scraping_orchestrator`` / ``get_batch_runner``
-# helpers were removed in the 2026-05-24 dead-code purge (T9). None of the
-# routers ever called them — singletons are read directly off
-# ``request.app.state`` inside each endpoint. Re-add them if a future router
-# adopts Depends-based access to the same singletons.
+async def _match(match_id: int, db: DBSession) -> JobMatch:
+    match = await db.get(JobMatch, match_id)
+    if match is None:
+        raise HTTPException(status_code=404, detail=f"Match {match_id} not found")
+    return match
+
+
+FoundMatch = Annotated[JobMatch, Depends(_match)]  # the ``match_id`` of the path, or a 404
+
+
+async def _job(match: FoundMatch, db: DBSession) -> Job:
+    return await db.get_one(Job, match.job_id)
+
+
+MatchJob = Annotated[Job, Depends(_job)]  # the job of that match

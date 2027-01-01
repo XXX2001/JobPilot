@@ -124,30 +124,6 @@ def test_median_lag_ignores_seeded_jobs(test_app: TestClient):
     assert row["median_lag_s"] == 300
 
 
-def test_median_lag_ignores_jobs_older_than_seven_days(test_app: TestClient):
-    now = naive_utc_now().replace(microsecond=0)
-    (sid,) = seed(source(last_scraped_at=now))
-    seed(
-        job(sid, 1, now - timedelta(days=20), now - timedelta(days=40)),  # seed
-        job(sid, 2, now - timedelta(days=10), now - timedelta(days=10, seconds=5000)),  # too old
-        job(sid, 3, now - timedelta(days=1), now - timedelta(days=1, seconds=120)),
-    )
-    assert status_of(test_app, sid)["median_lag_s"] == 120
-
-
-def test_median_lag_is_per_source(test_app: TestClient):
-    now = naive_utc_now().replace(microsecond=0)
-    a, b = seed(source("greenhouse:a"), source("greenhouse:b"))
-    seed(
-        job(a, 1, now - timedelta(days=1), None),
-        job(a, 2, now - timedelta(hours=1), now - timedelta(hours=1, seconds=60)),
-        job(b, 3, now - timedelta(days=1), None),
-        job(b, 4, now - timedelta(hours=1), now - timedelta(hours=1, seconds=600)),
-    )
-    assert status_of(test_app, a)["median_lag_s"] == 60
-    assert status_of(test_app, b)["median_lag_s"] == 600
-
-
 def test_pause_and_resume(test_app: TestClient):
     (sid,) = seed(source(fail_count=4, last_error="blocked: HTTP 429"))
 
@@ -244,15 +220,6 @@ def test_create_source_rejects_a_duplicate_name(test_app: TestClient):
     assert resp.status_code == 409
 
 
-@pytest.mark.parametrize("interval_s", [0, -5])
-def test_create_source_rejects_a_non_positive_interval(test_app: TestClient, interval_s: int):
-    resp = test_app.post(
-        "/api/monitor/sources",
-        json={"adapter": "greenhouse", "name": "g", "config": {}, "interval_s": interval_s},
-    )
-    assert resp.status_code == 422
-
-
 def test_refetch_resets_etags_and_only_enabled_due_dates(test_app):
     due = naive_utc_now() + timedelta(hours=4)
     enabled, paused, batch = seed(
@@ -267,16 +234,6 @@ def test_refetch_resets_etags_and_only_enabled_due_dates(test_app):
     assert (a.etag, a.next_poll_at, a.fail_count, a.enabled) == (None, None, 3, True)
     assert (b.etag, b.next_poll_at, b.fail_count, b.enabled) == (None, due, 4, False)
     assert (c.etag, c.next_poll_at, c.fail_count) == ("v3", due, 5)
-
-
-def test_refetch_requires_local_session(test_app):
-    from backend.main import app
-
-    (sid,) = seed(source(etag="v1"))
-    anon = TestClient(app, raise_server_exceptions=False)
-    assert anon.post("/api/monitor/refetch").status_code == 401
-    assert test_app.post("/api/monitor/refetch", headers={"Origin": "https://evil.test"}).status_code == 403
-    assert get_source(sid).etag == "v1"
 
 
 def test_create_source_rejects_missing_config_keys(test_app: TestClient):

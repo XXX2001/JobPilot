@@ -1,37 +1,5 @@
 """All document paths copy the same top-level template resources."""
-from unittest.mock import AsyncMock, MagicMock
-
 import pytest
-
-from backend.latex.pipeline import CVPipeline, LetterPipeline
-from backend.models.schemas import JobDetails
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["base", "tailored", "letter"])
-async def test_pipeline_copies_fonts(tmp_path, kind):
-    source = tmp_path / "templates"
-    source.mkdir()
-    template = source / "template.tex"
-    template.write_text(r"\documentclass{article}\begin{document}Hello\end{document}")
-    for name in ("Example.ttf", "Example.OTF", "custom.CLS", "photo.png"):
-        (source / name).write_bytes(b"invented fixture")
-    (source / "fonts").mkdir()
-    (source / "fonts" / "Nested.ttf").write_bytes(b"nested fixture")
-    output = tmp_path / "out"
-    compiler = MagicMock(compile=AsyncMock(return_value=output / "document.pdf"))
-    job = JobDetails(title="Engineer", company="Example Co")
-    if kind == "base":
-        await CVPipeline(compiler=compiler).generate_base_cv(template, job, output)
-    elif kind == "tailored":
-        await CVPipeline(compiler=compiler).generate_tailored_cv(template, job, output)
-    else:
-        await LetterPipeline(compiler=compiler).generate_tailored_letter(template, job, output)
-    for name in ("Example.ttf", "Example.OTF", "custom.CLS", "photo.png"):
-        assert (output / name).read_bytes() == b"invented fixture"
-    assert not (output / "fonts").exists()
-    assert not (output / "Nested.ttf").exists()
-    compiler.compile.assert_awaited_once()
 
 
 def test_copy_support_files_skips_directories(tmp_path):
@@ -52,7 +20,7 @@ def test_copy_support_files_skips_directories(tmp_path):
 
 @pytest.mark.asyncio
 async def test_upload_compile_check_copies_fonts(tmp_path, monkeypatch):
-    from backend.api.settings import _compile_check
+    from backend.api.cv_upload import _compile_check
     from backend.latex.compiler import LaTeXCompiler
 
     (tmp_path / "Example.ttf").write_bytes(b"invented fixture")

@@ -1,46 +1,86 @@
-"""The model client interface, its errors and answer parsing."""
+"""What every model client offers, and how a call can fail."""
 
 from __future__ import annotations
 
 import json
-from typing import Protocol, Type, TypeVar, runtime_checkable
+from typing import Any, Protocol, cast, runtime_checkable
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
-T = TypeVar("T", bound=BaseModel)
+Schema = dict[str, Any]
+#: How a provider without an answer format is asked for JSON.
+JSON_ONLY = "Respond with only a single valid JSON object, no prose or code fences."
 
 
 class LLMRateLimitError(Exception):
-    """Provider returned a rate-limit (429) error."""
+    """The provider refuses more calls for now (429)."""
 
 
 class LLMCallFailed(Exception):
-    """A non-rate-limit provider failure (bad key, network, backend 5xx)."""
+    """No answer: a bad key, the network, the server, a time limit."""
+
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class LLMJSONError(Exception):
-    """Provider returned text that could not be parsed as the expected JSON."""
+    """An answer that is not the JSON that was asked for."""
 
 
-def parse_json_response(raw: str) -> dict:
-    """Parse model text into a dict, tolerating ```json fences."""
-    raw = raw.strip()
-    if raw.startswith("```"):
-        raw = raw.split("\n", 1)[1]
-        raw = raw.rsplit("```", 1)[0]
-    return json.loads(raw.strip())
+def parse_json_response(raw: str) -> Schema:
+    """The object in a model's text, also between code fences."""
+    text = raw.strip()
+    if text.startswith("```"):
+        text = text.partition("\n")[2].removesuffix("```")
+    try:
+        found = json.loads(text)
+    except ValueError:
+        raise LLMJSONError("The model's answer is not JSON") from None
+    if not isinstance(found, dict):
+        raise LLMJSONError("The model's answer is not an object")
+    return cast(Schema, found)
+
+
+def parse_answer[T: BaseModel](raw: str, answer: type[T]) -> T:
+    """The error names the fields that do not fit and never repeats the answer."""
+    try:
+        return answer.model_validate(parse_json_response(raw))
+    except ValidationError as exc:
+        raise LLMJSONError(misfit(answer, exc)) from None
+
+
+def misfit(answer: type[BaseModel], exc: ValidationError) -> str:
+    where = ", ".join(".".join(map(str, error["loc"])) or "answer" for error in exc.errors())
+    return f"{answer.__name__}: {where} does not fit"
 
 
 @runtime_checkable
 class LLMClient(Protocol):
-    """Text/JSON generation contract implemented by every provider adapter."""
+    """A model that writes texts."""
 
     async def generate_text(
-        self,
-        prompt: str,
-        *,
-        response_mime_type: str | None = None,
-        response_schema: dict | None = None,
+        self, prompt: str, *, response_mime_type: str | None = None,
+        response_schema: Schema | None = None,
     ) -> str: ...
 
-    async def generate_json(self, prompt: str, schema: Type[T]) -> T: ...
+    async def generate_json[T: BaseModel](self, prompt: str, schema: type[T]) -> T: ...
+
+
+class SchemaWriter:
+    """``generate_json`` for a provider that gets the schema with the request."""
+
+    async def generate_text(
+        self, prompt: str, *, response_mime_type: str | None = None,
+        response_schema: Schema | None = None,
+    ) -> str:
+        raise NotImplementedError
+
+    async def generate_json[T: BaseModel](self, prompt: str, schema: type[T]) -> T:
+        return parse_answer(
+            await self.generate_text(
+                prompt, response_mime_type="application/json",
+                response_schema=schema.model_json_schema(),
+            ),
+            schema,
+        )

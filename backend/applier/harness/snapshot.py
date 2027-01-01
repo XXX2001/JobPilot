@@ -4,16 +4,22 @@ Adapted from browser-use/jev-ultrafast, jev_ultrafast/browser.py (MIT License).
 https://github.com/browser-use/jev-ultrafast
 """
 
+from __future__ import annotations
+
 import asyncio
 import hashlib
 import json
 import re
 import unicodedata
+from collections.abc import Iterable
 from pathlib import Path
 
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Frame, Page
 
 from backend.applier import site_policy
+
+from .page_types import Action, FrameState, Snapshot, Upload, Viewport
 
 SUBMIT_PATTERN = re.compile(
     r"submit|send|apply|envoyer|postuler|soumettre|finish|complete|terminer|bewerben|absenden|"
@@ -41,7 +47,7 @@ _LIMITS = {
     "max_actions": MAX_ACTIONS,
     "text_chars": PAGE_TEXT_LIMIT,
 }
-def _limits(frame, lists=None) -> dict:
+def _limits(frame: Frame, lists=None) -> dict:
     """The limits for one frame, with whether it is read by its dialog."""
     return {**_LIMITS, "byDialog": site_policy.by_dialog(frame), "lists": lists}
 
@@ -58,7 +64,7 @@ def match_option(options: list[str], value: str) -> int | None:
     if not value.strip():
         return None
 
-    def normalise(text):
+    def normalise(text: str):
         text = "".join(c for c in unicodedata.normalize("NFKD", text)
                        if not unicodedata.combining(c)).casefold()
         text = "".join("-" if unicodedata.category(c) == "Pd" else c for c in text)
@@ -72,7 +78,9 @@ def match_option(options: list[str], value: str) -> int | None:
     return None
 
 
-async def _frame_viewport(frame, state, parent):
+async def _frame_viewport(
+    frame: Frame, state: FrameState, parent: Viewport | None,
+) -> Viewport | None:
     """Map frame-local points to the top page and intersect ancestor viewports."""
     if parent is None:
         return None
@@ -112,7 +120,7 @@ async def _frame_viewport(frame, state, parent):
     }
 
 
-def _in_viewport(viewport, x, y):
+def _in_viewport(viewport: Viewport | None, x: float, y: float):
     if viewport is None:
         return False
     left, top, right, bottom = viewport["clip"]
@@ -122,7 +130,7 @@ def _in_viewport(viewport, x, y):
     )
 
 
-def _box(viewport, rect, clip=None):
+def _box(viewport: Viewport | None, rect, clip=None):
     if viewport is None:
         return None
     left, top, right, bottom = viewport["clip"]
@@ -195,7 +203,9 @@ async def _uncovered(frame_refs, viewports, candidates):
     return allowed
 
 
-async def observe(page, values=(), lists=None) -> dict:
+async def observe(
+    page: Page, values: Iterable[str] = (), lists: bool | None = None,
+) -> Snapshot:
     """Merge frames in page.frames order; None marks an unavailable frame.
 
     ``_frame_refs`` retains the actual frames so a replacement cannot inherit an
@@ -209,7 +219,8 @@ async def observe(page, values=(), lists=None) -> dict:
     ``beyond`` lists the fields that the page requires or refuses and that cannot be operated
     where they stand now: most stand outside the visible part.
     """
-    for attempt in range(10):
+    main, frame_refs = None, []
+    for _ in range(10):
         frame_refs = list(page.frames)
         try:
             main = await frame_refs[0].evaluate(
@@ -218,14 +229,15 @@ async def observe(page, values=(), lists=None) -> dict:
             main = None
         if main is not None:
             break
-        if attempt == 9:
-            raise StalePage("Main frame unavailable during observation. Observe again.")
         await asyncio.sleep(0.02)
+    else:
+        raise StalePage("Main frame unavailable during observation. Observe again.")
 
     frames, actions, uploads, controls = [], [], [], {}
     covered, private_boxes, candidates, omitted, beyond = [], [], [], [], []
     values = tuple(values)
-    viewports = {}
+    viewport: Viewport | None
+    viewports: dict[Frame | None, Viewport | None] = {}
     for index, frame in enumerate(frame_refs):
         try:
             state = main if index == 0 else await frame.evaluate(
@@ -268,7 +280,8 @@ async def observe(page, values=(), lists=None) -> dict:
                 continue
             candidates.append((item, index))
         for item in state["uploads"]:
-            uploads.append({**item, "id": f"u{len(uploads) + 1}", "frame": index})
+            uploads.append(
+                {**item, "id": f"u{len(uploads) + 1}", "frame": index, "kind": "upload"})
     allowed = await _uncovered(frame_refs, viewports, candidates)
     covered_nodes = {(item["frame"], item["node"]) for item in covered}
     listed = set()
@@ -320,26 +333,25 @@ async def observe(page, values=(), lists=None) -> dict:
     }
 
 
-async def fresh(page, snap: dict, action: dict | None = None) -> bool:
+async def fresh(page: Page, snap: Snapshot, action: Action | Upload | None = None) -> bool:
     """Use scoped click/select guards; typing and completion compare every frame."""
     frames = list(page.frames)
     if frames != snap["_frame_refs"]:
         return False
     try:
-        if action is not None and action["kind"] in {"click", "select", "upload"}:
+        if action is not None and (action["kind"] == "click" or action["kind"] == "select"
+                                   or action["kind"] == "upload"):
             node, index = action["node"], action["frame"]
-            if type(node) is not int or type(index) is not int or not 0 <= index < len(frames):
-                return False
             state = snap["frames"][index]
             if state is None or state["guards"].get(str(node)) is None:
                 return False
             current = await frames[index].evaluate(
-                """action => {
+                """([node, upload]) => {
                   const c=window.__jobpilotHarness;
                   if (!c) return null;
-                  return [c.pageKey(),c.guard(c.nodes.get(action.node),action.kind==='upload')];
+                  return [c.pageKey(),c.guard(c.nodes.get(node),upload)];
                 }""",
-                action,
+                [node, action["kind"] == "upload"],
             )
             return current == [state["page_key"], state["guards"][str(node)]]
         for frame, state in zip(frames, snap["frames"]):

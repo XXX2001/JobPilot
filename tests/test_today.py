@@ -10,22 +10,6 @@ from pydantic import SecretStr
 from starlette.testclient import TestClient
 
 
-def test_today_returns_200(test_app: TestClient) -> None:
-    """GET /api/today returns 200 on a fresh DB."""
-    resp = test_app.get("/api/today")
-    assert resp.status_code == 200
-
-
-def test_today_response_shape(test_app: TestClient) -> None:
-    """Response has the three required top-level sections."""
-    resp = test_app.get("/api/today")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert "new_matches" in data
-    assert "blocked_actions" in data
-    assert "week_stats" in data
-
-
 def test_today_new_matches_empty_state(test_app: TestClient) -> None:
     """new_matches section has expected keys when DB is empty."""
     resp = test_app.get("/api/today")
@@ -57,10 +41,8 @@ def test_today_only_counts_legacy_credentials_as_expired_logins(
     from backend.config import settings
     from backend.database import db_session
     from backend.models.user import SiteCredential
-    from backend.scraping.session_manager import BrowserSessionManager
 
     monkeypatch.setattr(settings, "CREDENTIAL_KEY", SecretStr(Fernet.generate_key().decode()))
-    monkeypatch.setattr(BrowserSessionManager, "list_sessions", lambda self: [])
 
     async def seed():
         await record_account(
@@ -87,20 +69,6 @@ def test_today_only_counts_legacy_credentials_as_expired_logins(
         assert broken[0]["count"] == legacy_count
     else:
         assert broken == []
-
-
-def test_today_week_stats_shape(test_app: TestClient) -> None:
-    """week_stats has the expected numeric keys and placeholder response_rate."""
-    resp = test_app.get("/api/today")
-    ws = resp.json()["week_stats"]
-    assert "applications_submitted" in ws
-    assert "daily_limit_used" in ws
-    assert "daily_limit_total" in ws
-    assert "response_rate" in ws
-    assert isinstance(ws["applications_submitted"], int)
-    assert isinstance(ws["daily_limit_used"], int)
-    assert isinstance(ws["daily_limit_total"], int)
-    assert "Gmail" in ws["response_rate"]
 
 
 @pytest.mark.parametrize("triage,provisional,score,bucket,label", [

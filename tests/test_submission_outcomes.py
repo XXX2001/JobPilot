@@ -6,7 +6,7 @@ import asyncio
 import json
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -58,121 +58,6 @@ def test_verify_page_parses_probe_result():
     probe = json.dumps({"url": "https://x/ok", "invalid": 0, "text": "Application received"})
     page = SimpleNamespace(evaluate=AsyncMock(return_value=probe))
     assert asyncio.run(verify_page(page)).outcome == "confirmed"
-
-
-# ── Tier 1: click → verify, and no Tier-2 replay after a possible submit ────
-
-
-class _FakePage:
-    def __init__(self, probe: dict, *, pre_click_text: str | None = None):
-        self.clicked: list[str] = []
-        self._pre_click_text = pre_click_text
-        self._probe = probe
-        self.url = probe.get("url", "u")
-
-    async def click(self, sel, timeout=None):  # noqa: ARG002
-        self.clicked.append(sel)
-
-    async def wait_for_load_state(self, *_a, **_kw):
-        return None
-
-    async def evaluate(self, _js):
-        if self._pre_click_text is not None and not self.clicked:
-            return json.dumps({"url": self.url, "invalid": 0, "text": self._pre_click_text})
-        return json.dumps(self._probe)
-
-
-@pytest.mark.parametrize(
-    ("probe", "expected"),
-    [
-        ({"url": "u", "invalid": 0, "text": "Thanks for applying"}, "confirmed"),
-        # Post-click: a validation failure is still a possible submission (slot kept).
-        ({"url": "u", "invalid": 1, "text": "Apply"}, "needs_verification"),
-        ({"url": "u", "invalid": 0, "text": "Review your answers"}, "needs_verification"),
-    ],
-)
-def test_tier1_submit_returns_verified_outcome(probe, expected):
-    from backend.applier.form_filler import PlaywrightFormFiller
-
-    filler = PlaywrightFormFiller(llm_client=AsyncMock())
-    page = _FakePage(probe, pre_click_text="Apply")
-    out = asyncio.run(filler._submit_and_verify(page, {"submit_selector": "#go"}, job_id=1))
-    assert page.clicked == ["#go"]
-    assert out["status"] == expected
-
-
-@pytest.mark.parametrize(
-    ("tier1_status", "expected"),
-    [
-        ("confirmed", "confirmed"),
-        ("needs_verification", "needs_verification"),
-        ("rejected", "failed"),
-    ],
-)
-def test_tier1_outcome_after_click_never_falls_back_to_tier2(tier1_status, expected):
-    from backend.applier.auto_apply import AutoApplyStrategy
-
-    strategy = AutoApplyStrategy()
-    t1 = {"status": tier1_status, "evidence": "e", "filled_fields": {}, "screenshot_b64": None}
-    with (
-        patch("backend.security.sanitizer.sanitize_url", side_effect=lambda u: u),
-        patch.object(strategy._form_filler, "fill_and_submit", new=AsyncMock(return_value=t1)),
-        patch.object(strategy, "_browser_use_apply", new=AsyncMock()) as t2,
-    ):
-        result = asyncio.run(strategy.apply(job_id=1, apply_url="https://example.com/job"))
-    t2.assert_not_awaited()
-    assert result.status == expected
-
-
-# ── Tier 2: agent completion alone is not proof ─────────────────────────────
-
-
-def _history(successful):
-    return SimpleNamespace(is_successful=lambda: successful, final_result=lambda: "Clicked submit")
-
-
-def test_tier2_agent_success_without_destination_evidence_needs_verification():
-    from backend.applier.auto_apply import outcome_after_agent
-
-    browser = SimpleNamespace(
-        get_current_page=AsyncMock(
-            return_value=_FakePage({"url": "u", "invalid": 0, "text": "Done"})
-        )
-    )
-    result = asyncio.run(outcome_after_agent(browser, _history(True), before_text="Apply"))
-    assert result.status == "needs_verification"
-
-
-def test_tier2_destination_confirmation_confirms():
-    from backend.applier.auto_apply import outcome_after_agent
-
-    page = _FakePage(
-        {"url": "u", "invalid": 0, "text": "Your application was submitted successfully"}
-    )
-    browser = SimpleNamespace(get_current_page=AsyncMock(return_value=page))
-    result = asyncio.run(outcome_after_agent(browser, _history(None), before_text="Apply"))
-    assert result.status == "confirmed" and result.evidence
-
-
-def test_tier2_submit_exception_is_not_reported_as_cancelled():
-    from backend.applier.auto_apply import outcome_after_agent_error
-
-    result = outcome_after_agent_error(RuntimeError("navigation timeout"))
-    assert result.status == "needs_verification"
-
-
-# ── Manual / assisted preparation ───────────────────────────────────────────
-
-
-def test_manual_preparation_awaits_user_and_reports_unopened_browser(tmp_path, monkeypatch):
-    from backend.applier.manual_apply import ManualApplyStrategy
-
-    monkeypatch.setattr("backend.applier.manual_apply.Path.home", lambda: tmp_path)
-    with patch("backend.applier.manual_apply.webbrowser.open", return_value=False):
-        result = asyncio.run(ManualApplyStrategy().apply(apply_url="https://jobs.example.com/7"))
-    assert result.status == "awaiting_user_submission"
-    assert result.next_action_url == "https://jobs.example.com/7"
-    assert "Could not open" in result.message
 
 
 # ── Persistence: only confirmed submissions are applications ────────────────
@@ -282,23 +167,3 @@ def test_new_confirmation_after_submit_still_confirms():
         text="Thank you for applying!", invalid_count=0, url="u", before_text="Apply to Acme"
     )
     assert check.outcome == "confirmed"
-
-
-def test_tier1_passes_the_pre_click_text_to_the_verifier():
-    from backend.applier.form_filler import PlaywrightFormFiller
-
-    class Page:
-        url = "https://jobs.example.com/apply"
-
-        async def evaluate(self, _js):  # same text before and after the click
-            return json.dumps({"url": self.url, "invalid": 0, "text": "Thank you for applying"})
-
-        async def click(self, *_a, **_kw):
-            return None
-
-        async def wait_for_load_state(self, *_a, **_kw):
-            return None
-
-    filler = PlaywrightFormFiller(llm_client=AsyncMock())
-    result = asyncio.run(filler._submit_and_verify(Page(), {"submit_selector": "#go"}, 1))
-    assert result["status"] == "needs_verification"

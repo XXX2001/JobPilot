@@ -65,7 +65,7 @@ cd frontend && npm run dev
 
 ```bash
 tools/check.sh                     # before a push: what the change touches, a few minutes
-uv run pytest tests/test_smoke.py  # a single file
+uv run pytest tests/test_health.py # a single file
 uv run pytest                      # full suite, close to an hour: leave it to CI
 ```
 
@@ -90,9 +90,8 @@ Shared fixtures: `test_app` (a Starlette `TestClient` over `backend.main:app`) a
 
 Two custom markers are registered. **`serial`** is for tests that depend on short delays in a page: `tools/check.sh` runs them alone, after the others. **`integration`** is for "real-network integration tests; auto-skip when the endpoint is unreachable."
 
-- `tests/integration/test_full_pipeline.py` exercises the end-to-end pipeline.
 - `tests/test_local_provider_smoke.py` is marked `integration` **and** `skipif` on a reachability probe (`_endpoint_reachable`, `tests/test_local_provider_smoke.py:35`): it hits a local OpenAI-compatible LLM endpoint and skips cleanly when nothing is listening, so the default suite stays green offline.
-- Plain unit-level smoke files (`test_smoke.py`, `test_provider_smoke.py`, `test_gmail_smoke.py`) are unmarked and always run.
+- The plain unit-level smoke file `test_gmail_smoke.py` is unmarked and always runs.
 
 ### Coverage
 
@@ -111,24 +110,37 @@ uv run pytest --cov
 CI (`.github/workflows/ci.yml`) runs once per change, on the pull request and on `main` after a merge, and cancels a superseded run. Its jobs:
 
 - **Backend tests**: the full suite in shards. `JOBPILOT_TEST_SHARD=i/n` keeps the tests whose id falls in part `i` of `n`, so each test is in exactly one shard. A runner runs one test at a time, because many tests race against short limits. The job builds the frontend, because `tests/test_queue_hotkeys.py` drives the built pages; without `frontend/build` that file is skipped locally.
-- **Backend types**: `tools/pyright_gate.sh`.
+- **Backend rules and types**: `uv run ruff check .`, `tools/check_tests.py` and `tools/pyright_gate.sh`.
 - **Frontend**: `npm run check -- --fail-on-warnings` and `npm run test`.
-
-`uv run ruff check backend/ tests/` is not in CI; `tools/check.sh` runs ruff on the changed files.
 
 ### Baselines
 
-- **pyright** carries pre-existing type debt. The ceiling is **19 errors / 8 warnings**, enforced by `tools/pyright_gate.sh` (which parses the pyright summary line and fails only if the counts regress above it). Keep this in sync with [CONTRIBUTING.md](../CONTRIBUTING.md). New errors must be fixed; reducing the count is welcome.
+- **pyright** carries pre-existing type debt. The ceiling is **28 errors / 0 warnings**, mostly where the strict files call functions of `backend/applier` that have no types yet. The strict folders are named in `pyrightconfig.json` (pyright ignores a `[tool.pyright]` block as soon as that file exists). The ceiling is enforced by `tools/pyright_gate.sh` (which parses the pyright summary line and fails only if the counts regress above it). Keep this in sync with [CONTRIBUTING.md](../CONTRIBUTING.md). New errors must be fixed; reducing the count is welcome.
 - **svelte-check** is held at **0 errors / 0 warnings** — CI adds `--fail-on-warnings` since `svelte-check` does not fail on warnings by default.
 
 ### Linting and tooling
 
-- **Ruff** is the backend linter/formatter (`[tool.ruff]` in `pyproject.toml`): `line-length = 100`, rule sets `E`, `F`, `I` (pycodestyle, pyflakes, isort). Run with `uv run ruff check backend/ tests/`.
+Most of this code is written by a model. Such code drifts towards long functions, loose types, swallowed errors and tests that cannot fail, and a rule that a machine checks holds where a guideline does not ([Simplo](https://masimplo.com/guardrails-beat-guidelines-for-ai-code/), a practitioner's view, not a measurement). The rules below use the tools that were here already; no dependency was added.
+
+| What | Rule | Why, at the source |
+|---|---|---|
+| Small functions: at most 10 branches, 10 paths, 40 statements | ruff `PLR0912`, `C901`, `PLR0915` | [branches](https://docs.astral.sh/ruff/rules/too-many-branches/), [paths](https://docs.astral.sh/ruff/rules/complex-structure/), [statements](https://docs.astral.sh/ruff/rules/too-many-statements/); ruff's own limits are 12, 10 and 50 |
+| No failure that disappears | `BLE001`, `S110`, `S112`, `RUF006` | [blind except](https://docs.astral.sh/ruff/rules/blind-except/), [except-pass](https://docs.astral.sh/ruff/rules/try-except-pass/), [lost task](https://docs.astral.sh/ruff/rules/asyncio-dangling-task/). A catch-all that is right says why: `# noqa: BLE001 - reason` |
+| Types, and no `Any` | `ANN`; pyright `strict` | [`Any`](https://docs.astral.sh/ruff/rules/any-type/), [strict](https://github.com/microsoft/pyright/blob/main/docs/configuration.md) |
+| No blanket or stale exception to a rule | `PGH003`, `RUF100` | [blanket](https://docs.astral.sh/ruff/rules/blanket-type-ignore/), [stale](https://docs.astral.sh/ruff/rules/unused-noqa/) |
+| No dead code in comments, no `print` in the app | `ERA001`, `T20` | [ruff's list](https://docs.astral.sh/ruff/rules/) |
+| `pytest.raises` names the error and holds one statement | `PT011`, `PT012`, `PT015`, `PT017` | [too broad](https://docs.astral.sh/ruff/rules/pytest-raises-too-broad/) |
+| A test checks something, and replaces at most 10 things | `tools/check_tests.py` | In 86,156 test patches by coding agents, 80 % held a weak check or none ([arXiv 2606.18168](https://arxiv.org/abs/2606.18168)). Ruff has no such rule; the idea is [PBR010](https://boa-restrictor.readthedocs.io/en/latest/features/rules/python/010_mandatory_test_assertion.html), which cannot follow a helper. [falsegreen](https://github.com/vinicq/falsegreen) finds more; it stays out until this one misses something |
+
+Left out: `PLR0911` (returns), because a row of guards that each return is the simple form here.
+
+**The exceptions only get fewer.** Everything is strict except what these lists name: `per-file-ignores` in `pyproject.toml` (all of `backend/applier`, and older scripts and tests), `NOT_YET` in `tools/check_tests.py`, and the files of `backend/` whose first line is `# pyright: basic` (most read `lxml` or an SDK that has no types). Take a file off when you clean it; never add one.
+
 - **Vulture** is used ad hoc for dead-code sweeps (unused functions, unreachable code) at `--min-confidence 80`, paired with ruff `--fix` for unused imports/bindings. It is not wired into CI; run it manually when doing a cleanup pass.
 
 ### Commit style
 
-Conventional-Commits — `type(scope): summary`, e.g. `feat(scraping): add batch dry-run preview` or `fix(config): add missing SERPAPI_KEY to .env.example`. Run `git log --oneline -20` for the live convention.
+Conventional-Commits — `type(scope): summary`, e.g. `feat(scraping): add batch dry-run preview` or `fix(config): name the setting that is missing`. Run `git log --oneline -20` for the live convention.
 
 ---
 

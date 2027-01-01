@@ -80,12 +80,9 @@ A backend is "owned" when the stored record matches the live process in PID, sta
 | Check the writing model settings (`backend/config.py#Settings.validate_runtime_config`) | Startup fails |
 | Build the long-lived objects, store them on `app.state`, resume document operations (`backend/latex/regeneration.py#resume_pending`) | Startup fails |
 | Scan for overdue follow-ups (`backend/applier/follow_up.py#scan_overdue`) | Warning |
-| Register WebSocket message handlers | Warning |
-| Create the Gmail token manager | Warning |
-| Add one periodic job | Warning that names the job; the other jobs run (`backend/main.py#_add_periodic`) |
-| Start the scheduler | Warning; the app serves without background jobs |
+| Add the periodic jobs and start the scheduler (`backend/main.py#_start_scheduler`) | Startup fails |
 
-Without a writing model the app starts with a stand-in client that fails each generation (`backend/main.py#_UnavailableWritingClient`). The session secret is created earlier, when the module is imported (see [security.md](security.md)).
+Without a writing model the app starts with a stand-in client that fails each generation (`backend/llm/factory.py#NoWriter`). The session secret is created earlier, when the module is imported (see [security.md](security.md)).
 
 ### Background jobs
 
@@ -117,7 +114,7 @@ my_skills.txt, skills.txt      optional, you write them
 title_brief.json               the title gate's brief of your search
 site_maps.json                 how to read the results pages of a job board
 usage/                         one line per model call: numbers and labels only
-browser_profiles/  browser_sessions/   per-site browser state of the older fillers
+browser_profiles/  browser_sessions/   per-site browser profiles and saved sessions
 chrome-view.password, credential.key, desktop.lock   container only
 ```
 
@@ -150,7 +147,7 @@ Offers `/api/health` (`backend/main.py#health`): database state, Tectonic, writi
 - The launcher never signals a process that only holds the port. `scripts/launcher/processes.py#owned`; `tests/test_launcher.py#test_foreign_listener_is_never_killed`, `tests/test_launcher.py#test_stop_refuses_unowned_or_reused_process`.
 - Two starts give one backend. `scripts/launcher/main.py#main`; `tests/test_launcher.py#test_concurrent_starts_create_one_backend`.
 - A failed or interrupted start leaves no PID file and no backend. `scripts/launcher/processes.py#cancel_launch`; `tests/test_launcher.py#test_interrupted_start_cancels_owned_launch_process`.
-- A migration or object-building failure stops the start. `backend/main.py#lifespan`; `tests/test_main_lifespan.py#test_zz_migration_failure_aborts_startup`, `tests/test_main_lifespan.py#test_zz_singleton_init_failure_aborts_startup`.
+- A migration or object-building failure stops the start. `backend/main.py#lifespan`; `tests/test_main_lifespan.py#test_a_failed_migration_stops_the_start`, `tests/test_main_lifespan.py#test_a_client_that_cannot_be_made_stops_the_start`.
 - The monitor jobs exist only when the monitor is on. `tests/test_main_lifespan.py#test_lifespan_registers_monitor_tick_only_when_enabled`.
 - `--autopilot` counts for one start. `tests/test_launcher.py#test_autopilot_is_for_one_start_only`.
 - Unit files hold no secret and no alert address. `scripts/launcher/service.py#unit_files`; `tests/test_launcher_service.py#test_units_contain_no_secret_or_address`.

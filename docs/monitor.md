@@ -52,7 +52,7 @@ The contract is in `backend/scraping/sources/base.py`:
 | `greenhouse` | whole board, `content=true` | `If-None-Match`, 304 → `not_modified` | — | never |
 | `ashby` | whole board | yes | — | never |
 | `smartrecruiters` | first 100 postings, no descriptions | yes | — | `totalFound > 100` |
-| `lever` | public postings API, with description, apply link and salary. `config`: `slug`, `region` (`global` or `eu`) | yes | — | see `sources/lever.py` |
+| `lever` | public postings API, with description, apply link and salary. `config`: `slug`, `region` (`global` or `eu`) | yes | — | see `sources/ats.py` |
 | `indeed` | one GraphQL POST, `sort: DATE`, `dateOnIndeed` ≥ N h | no | `_window_hours`: configured (2 h) widened to the gap since the last poll, 1–72 h (`indeed.py`) | 100 results (`LIMIT`) |
 | `linkedin_guest` | guest search fragment, `sortBy=DD`, ≤ 5 pages × 10 cards | no | `_window_seconds`: 2 × gap since the last poll, 1,800–86,400 s; seed = 86,400 s (`linkedin_guest.py`) | 5 full pages |
 

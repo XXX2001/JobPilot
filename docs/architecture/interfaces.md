@@ -14,7 +14,7 @@ The backend and the launcher talk to the JobPilot Chrome over its loopback debug
 
 ## Model endpoints
 
-The backend calls up to four model roles: the writing model, the browser-agent model, the form model and the decision model. Each has its own setting and is reached through the `claude` or `codex` program, an OpenAI-compatible server, the Anthropic API or a decision endpoint, depending on the role (`backend/llm/factory.py#make_llm_client`, `backend/applier/harness/form_config.py#form_models`, `backend/applier/harness/decide.py#SystemOneClient`). Which setting chooses which: [language models](llm.md#which-task-uses-which-model).
+The backend calls up to four model roles: the writing model, the browser-agent model, the form model and the image decision model. Each has its own setting and is reached through the `claude` or `codex` program, an OpenAI-compatible server, the Anthropic API or a decision endpoint, depending on the role (`backend/llm/factory.py#make_llm_client`, `backend/applier/harness/form_config.py#form_models`, `backend/applier/recaptcha_inpage/decisions.py#decide`). Which setting chooses which: [language models](llm.md#which-task-uses-which-model).
 
 Owner: [language models](llm.md). What each receives: [security](security.md#which-service-receives-which-data).
 

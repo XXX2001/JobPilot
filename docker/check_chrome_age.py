@@ -2,7 +2,7 @@
 
 import gzip
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
@@ -10,7 +10,7 @@ CHANGELOG = Path("/usr/share/doc/google-chrome-stable/changelog.gz")
 
 
 def warn_if_stale(path: Path = CHANGELOG, *, now: datetime | None = None) -> None:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     try:
         with gzip.open(path, "rt", encoding="utf-8") as stream:
             # Debian's first changelog entry describes the installed version.

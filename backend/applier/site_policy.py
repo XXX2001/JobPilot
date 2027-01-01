@@ -1,9 +1,13 @@
 """Which sites may be opened and receive the owner's application details."""
 
+from __future__ import annotations
+
 import re
 import weakref
 from typing import Literal
 from urllib.parse import parse_qs, unquote, urlsplit
+
+from playwright.async_api import Frame, Page
 
 from backend.browser.chrome import signed_in_site_enabled
 from backend.scraping.site_prompts import INDEED_DOMAINS
@@ -99,18 +103,18 @@ def dialog_form(url: str) -> bool:
 
 # The tabs whose addresses are noted, and those that stood on another address than the own
 # page of a job site that was read live.
-_WATCHED: weakref.WeakSet = weakref.WeakSet()
-_ELSEWHERE: weakref.WeakSet = weakref.WeakSet()
+_WATCHED: weakref.WeakSet[Page] = weakref.WeakSet()
+_ELSEWHERE: weakref.WeakSet[Page] = weakref.WeakSet()
 
 
-def watch(page) -> None:
+def watch(page: Page) -> None:
     """Note, from now on, each address of another site that this tab stands on.
 
     Taken from the tab itself and not from the looks of a driver: a link that the runner
     follows, a wait for the owner, a sign-up and a look that fails pass pages that no look
     notes. The empty tab that it starts as is of no site.
     """
-    def note(frame) -> None:
+    def note(frame: Frame) -> None:
         if frame.parent_frame is None and frame.url not in {"", "about:blank"} and (
                 not dialog_form(frame.url)):
             _ELSEWHERE.add(page)
@@ -121,12 +125,12 @@ def watch(page) -> None:
     note(page.main_frame)
 
 
-def stood_elsewhere(page) -> bool:
+def stood_elsewhere(page: Page) -> bool:
     """Whether a tab stood on another site. A tab that nobody watched counts as one that did."""
     return page not in _WATCHED or page in _ELSEWHERE
 
 
-def by_dialog(frame) -> bool:
+def by_dialog(frame: Frame) -> bool:
     """Whether a frame is read as "the dialog, and what stands behind it".
 
     Every place that treats a modal dialog in a special way asks here: the page reader, the
@@ -135,12 +139,9 @@ def by_dialog(frame) -> bool:
     above it must be of that job site too: a frame of the site on an employer's page is the
     employer's to place, and is read as the rest of that page.
     """
-    while frame is not None:
-        if not (frame.parent_frame is not None and frame.url.startswith("about:")
-                or dialog_form(frame.url)):
-            return False
-        frame = frame.parent_frame
-    return True
+    return (frame.parent_frame is not None and frame.url.startswith("about:")
+            or dialog_form(frame.url)) and (
+        frame.parent_frame is None or by_dialog(frame.parent_frame))
 
 
 def unwrap_linkedin_redirect(href: str) -> str | None:

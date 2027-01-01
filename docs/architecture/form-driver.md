@@ -6,15 +6,19 @@ This page tells how the driver observes a page, chooses one step, performs it an
 
 ## What it is
 
-The driver opens a tab, fills one application form step by step and stops when the form is ready, when something needs the owner, or when a limit is reached. A model proposes each step. Code limits what the model can propose, checks the proposal and performs it. The driver never presses a control that it judges to send the application inside its filling loop. The one send click is in the review step (`backend/applier/harness/runner.py#_review`), after the owner approves or after the [autopilot](../applying.md#autopilot) checks pass. No older form filler runs after the driver.
+The driver opens a tab, fills one application form step by step and stops when the form is ready, when something needs the owner, or when a limit is reached. A model proposes each step. Code limits what the model can propose, checks the proposal and performs it. The driver never presses a control that it judges to send the application inside its filling loop. The one send click is in the review step (`backend/applier/harness/runner.py#_review`), after the owner approves or after the [autopilot](../applying.md#autopilot) checks pass. It is the only way JobPilot fills a form: nothing else tries a form after the driver.
 
 ## What lives where
 
 | File | What it holds | The rule it must keep |
 | --- | --- | --- |
-| `backend/applier/harness/runner.py` | Opens the tab, loads facts and models, runs the loop, turns its end into an application result, performs the review and the one send click | Every ending gives the owner an outcome. After a possible send, the outcome never says that nothing was sent |
-| `backend/applier/harness/agent.py` | The loop, the click guard, the ready check, hand-overs, limits | An unknown control on a form is not clicked |
-| `backend/applier/harness/decide.py` | Client and request format of the decision model (System One wire format), page classification | An answer outside the offered choices is an error and nothing is executed |
+| `backend/applier/harness/runner.py` | `Filling`: opens the tab, loads facts and models, runs the loop, turns its end into an application result, performs the review and the one send click | Every ending gives the owner an outcome. After a possible send, the outcome never says that nothing was sent |
+| `backend/applier/harness/agent.py` | The loop, the click guard, hand-overs, limits | An unknown control on a form is not clicked |
+| `backend/applier/harness/ready.py` | The ready check | Every field is read from the page again |
+| `backend/applier/harness/controls.py` | What a control is, judged by its words: button, field, place for a file | |
+| `backend/applier/harness/outcome.py` | What a run gives back and how it stops: `HarnessResult`, `Doubt`, `SendWatch`, the exceptions | |
+| `backend/applier/harness/page_types.py` | The typed page: `Snapshot`, and the actions `Fill`, `Click`, `Select`, `Scroll` and `Wait`, told apart by `kind` | |
+| `backend/applier/harness/entry_guard.py` | Refuses what a press on a page without a form would send | |
 | `backend/applier/harness/form_model.py` | The form model prompt, its answer schema, the model chain, the word lists for owner-only controls | A choice needs a stored fact |
 | `backend/applier/harness/form_config.py` | The confirmed form model selection and the address check | An unconfirmed selection is off |
 | `backend/applier/harness/snapshot.py` | Merges the frames of a page into one list of controls, and tests freshness | A decision acts only on the page it was made on |
@@ -25,7 +29,6 @@ The driver opens a tab, fills one application form step by step and stops when t
 | `backend/applier/harness/picks.py` | Opens the list of a search box, reads all its entries and chooses one | An answer counts only when the box shows exactly that entry as chosen |
 | `backend/applier/harness/send_guard.py` | Step bars, step counters and progress: the evidence that a button does not send | Without evidence, an advance button is the owner's |
 | `backend/applier/harness/marks.py` | Numbers drawn on the screenshot, black boxes over private fields | No password pixel reaches a model |
-| `backend/applier/harness/questions.py` | Instruction strings of the decision model | The strings stay as the decision model was trained on them |
 | `backend/applier/harness/unattended.py` | What autopilot may accept, leave empty and send without the owner | Anything not on an allow list holds the form |
 | `backend/applier/harness/trace.py` | One line per step for the attempt's `steps.jsonl` | A line never holds the value of a field, only its length |
 | `backend/applier/harness/writing.py` | The prompt of a text that JobPilot writes: language, voice, employer, the shortlist's gap | A text states only what the CV and the profile hold |
@@ -36,28 +39,25 @@ The driver opens a tab, fills one application form step by step and stops when t
 
 ### Entry
 
-`backend/applier/auto_apply.py#AutoApplyStrategy.apply` and `backend/applier/assisted_apply.py#AssistedApplyStrategy.apply` call `backend/applier/harness/runner.py#harness_apply` when `backend/applier/harness/form_config.py#form_driver_enabled` is true: a form model is confirmed, or `DECISION_MODEL_URL` is set.
+`backend/applier/engine.py#ApplicationEngine._fill` calls `backend/applier/harness/runner.py#harness_apply`. It returns nothing when no form model is chosen (`backend/applier/harness/form_config.py#load_form_config`), and then JobPilot gives the owner the link. Else it hands one `backend/applier/harness/runner.py#Filling` the form: `run` calls `load`, `open`, `setup`, then `backend/applier/harness/agent.py#run_harness`, then `finished` or, on an error, `stopped`, and always `close`.
 
-There are two kinds of model:
+The **form model** (`backend/applier/harness/form_model.py#ModelChain`) is a chain of one or two providers. The modes are described in [Form model modes](../applying.md#form-model-modes).
 
-- **Form model** (`backend/applier/harness/form_model.py#ModelChain`): a chain of one or two providers. The modes are described in [Form model modes](../applying.md#form-model-modes).
-- **Decision model** (`backend/applier/harness/decide.py#SystemOneClient`): used only when no form model is selected.
-
-### One form, from the open tab to "ready" (form model path)
+### One form, from the open tab to "ready"
 
 1. `harness_apply` builds the models (`backend/applier/harness/form_config.py#form_models`). In the local and automatic modes it first asks the server whether it offers the model. In automatic mode a failure drops the server from the chain, and so does an address that may not get a form. When the server fails later, the chain changes to Claude on the same page.
-2. `backend/applier/harness/runner.py#_harness_apply` refuses a blocked site, loads the job and the stored facts, opens the context and its own tab (`backend/browser/chrome.py#open_context`, `backend/browser/chrome.py#new_tab`), saves the tab identifier and opens the apply link.
+2. `backend/applier/harness/runner.py#Filling.run` refuses a blocked site, loads the job and the stored facts, opens the context and its own tab (`backend/browser/chrome.py#open_context`, `backend/browser/chrome.py#new_tab`), saves the tab identifier and opens the apply link.
 3. On a posting page, `backend/applier/harness/runner.py#_follow_offsite_apply` opens the application link. `backend/applier/harness/site_entry.py#open_site_form` presses the apply button of LinkedIn or Indeed. A LinkedIn posting that applies on the employer's site shows a button without an address; the data of the page names the address under one key (`backend/applier/harness/runner.py#_LINKEDIN_OFFSITE_DATA`), and it is opened with a plain GET when that button is shown and the page names exactly one address off LinkedIn. A link that leads back to LinkedIn ends the run: its form would be another job's. A LinkedIn posting that offers no way to apply and says that the job is closed ends the run before the form model is asked (see A job that is gone).
-4. `backend/applier/harness/agent.py#run_harness` starts `backend/applier/harness/agent.py#_Run.run` under a work-time limit.
+4. `backend/applier/harness/agent.py#run_harness` takes the tab and a frozen `backend/applier/harness/agent.py#Setup`, and starts `backend/applier/harness/agent.py#_Run.run` under a work-time limit. One pass of the loop is `backend/applier/harness/agent.py#_Run.turn`.
 5. Each turn waits a human pause (`backend/applier/harness/agent.py#_Run.before_read`), checks whether an earlier input sent the form (`backend/applier/harness/agent.py#_Run.stop_if_sent`) and lets the account flow look at the page (`backend/applier/harness/account_flow.py#AccountFlow.prepare`).
-6. **Observe.** `backend/applier/harness/agent.py#_Run.observation` calls `backend/applier/harness/snapshot.py#observe`. The reader lists on-screen controls of every frame, at most 250. It also records covered fields, omitted fields, file inputs and private boxes. The turn then ticks a required notice if autopilot allows it (`backend/applier/harness/agent.py#_Run.accept_required_terms`) and attaches documents (`backend/applier/harness/agent.py#_Run.upload_documents`). A file field or drop area that says only that a file goes there ("Drop file here") is named by the nearest box around it that says more, as long as that box holds no other field (`backend/applier/harness/agent.py#_upload_hint`). Where a required file field asks for a cover letter and none was given, it writes one first (see [A letter asked as a file](#a-letter-asked-as-a-file)).
+6. **Observe.** `backend/applier/harness/agent.py#_Run.observation` calls `backend/applier/harness/snapshot.py#observe`. The reader lists on-screen controls of every frame, at most 250. It also records covered fields, omitted fields, file inputs and private boxes. The turn then ticks a required notice if autopilot allows it (`backend/applier/harness/agent.py#_Run.accept_terms`) and attaches documents (`backend/applier/harness/agent.py#_Run.upload_documents`). A file field or drop area that says only that a file goes there ("Drop file here") is named by the nearest box around it that says more, as long as that box holds no other field (`backend/applier/harness/controls.py#_upload_hint`). Where a required file field asks for a cover letter and none was given, it writes one first (see [A letter asked as a file](#a-letter-asked-as-a-file)).
 7. **Picture.** `backend/applier/harness/agent.py#_Run.picture` takes a screenshot, blacks out private fields (`backend/applier/harness/marks.py#black_out`) and draws the control numbers (`backend/applier/harness/marks.py#draw_marks`). `backend/applier/harness/agent.py#_Run.picture_allowed` refuses a picture of account, code, sign-in and mail pages.
-8. **Decide.** `backend/applier/harness/form_model.py#build_question` builds the prompt and a JSON schema. The prompt holds the page text, at most 40,000 characters (`backend/applier/harness/form_model.py#FORM_TEXT_CHARS`). `backend/applier/harness/form_model.py#ModelChain.step` asks the model. `backend/applier/harness/form_model.py#parse_step` rejects unsafe answers. `backend/applier/harness/agent.py#_Run.model_decision` can still turn the answer into "ask the owner". With `verify_forms` it keeps the worst `concern` of all steps for the send ([the form verifier](prepare-queue-and-autopilot.md#what-autopilot-adds)).
+8. **Decide.** `backend/applier/harness/form_model.py#build_question` builds the prompt and a JSON schema. The prompt holds the page text, at most 40,000 characters (`backend/applier/harness/form_model.py#FORM_TEXT_CHARS`). `backend/applier/harness/form_model.py#ModelChain.step` asks the model. `backend/applier/harness/form_model.py#parse_step` rejects unsafe answers. `backend/applier/harness/agent.py#_Run.model_step` can still turn the answer into "ask the owner". With `verify_forms` it keeps the worst `concern` of all steps for the send ([the form verifier](prepare-queue-and-autopilot.md#what-autopilot-adds)).
 9. The turn requires the page to be unchanged (`backend/applier/harness/snapshot.py#fresh`).
 10. **Act.** A text goes through `backend/applier/harness/agent.py#_Run.fill`. A click goes first through `backend/applier/harness/agent.py#_Run.click_stop`. Both end in `backend/applier/harness/execute.py#act`. `backend/applier/harness/agent.py#_Run.record_answer` notes each answer and its fact.
 11. The model answers `DONE`. It is told to do so when every field in sight is filled, left for the owner, or optional with no fact for it, also when the page can still scroll. The driver scrolls on itself if fields can be below (`backend/applier/harness/agent.py#_Run.scroll_for_more`). It presses the next-step button if one is proven harmless (`backend/applier/harness/agent.py#_Run.next_button`).
-12. **Ready check.** `backend/applier/harness/agent.py#_Run.finish` calls `backend/applier/harness/agent.py#check_ready`. If the form is not ready and the set of problem fields is new, the loop takes them up again. Otherwise it returns with stop `ready` or `needs_owner`.
-13. `_harness_apply` turns that into a result (see [Endings](#how-a-run-ends)).
+12. **Ready check.** `backend/applier/harness/agent.py#_Run.finish` calls `backend/applier/harness/ready.py#check_ready`. If the form is not ready and the set of problem fields is new, the loop takes them up again. Otherwise it returns with stop `ready` or `needs_owner`.
+13. `backend/applier/harness/runner.py#Filling.finished` turns that into a result (see [Endings](#how-a-run-ends)).
 
 On a one-page form with five fields that facts answer, one required letter and three optional fields without a stored value, the run takes 7 model steps to "ready": four fills, one scroll, the letter, `DONE` (`tests/test_harness_finish.py#test_a_complete_form_is_ready_with_its_optional_fields_empty`).
 
@@ -80,26 +80,22 @@ flowchart TD
     F -->|otherwise| E[ready, needs_owner or submit_point]
 ```
 
-### Decision model path
-
-`backend/applier/harness/decide.py#decide` sends the elements and page text as a set of choice questions. The model picks an operation, a target and a page kind. A text field then gets a second question (`backend/applier/harness/decide.py#pick_slot`) that picks one profile value or asks for a written answer. No screenshot is sent. `backend/applier/harness/questions.py#NEXT_ACTION` holds the instructions.
-
 ### What the model may choose
 
 The form model returns exactly four strings, each from a fixed list:
 
 | Field | Meaning |
 | --- | --- |
-| `page_kind` | One of the kinds in `backend/applier/harness/decide.py#_PAGE_KINDS` |
+| `page_kind` | One of the page kinds of the answer schema (`backend/applier/harness/form_model.py#build_question`) |
 | `operation` | `TYPE_TEXT`, `SELECT`, `CLICK`, `ASK_OWNER`, `SCROLL`, `WAIT` or `DONE` |
 | `target` | A control number from the offered list |
 | `value_source` | A fact identifier, `written_answer`, `needs_owner` or `none` |
 
 It never returns coordinates, selectors or the value of a field. Code types the value of the named fact.
 
-The button that closes a dialog box is not in the offered list when the box holds the form (`backend/applier/harness/agent.py#_CLOSE_BOX`, the reader's `form_box`): a box holds a form by a file input or by two fields to fill, or by any field together with a progress bar or a title that names an application; a box with a password field holds none. Seen live: the form model pressed that button first on every form of a job board, and the site then asked whether to discard the application.
+The button that closes a dialog box is not in the offered list when the box holds the form (`backend/applier/harness/controls.py#CLOSE_BOX`, the reader's `form_box`): a box holds a form by a file input or by two fields to fill, or by any field together with a progress bar or a title that names an application; a box with a password field holds none. Seen live: the form model pressed that button first on every form of a job board, and the site then asked whether to discard the application.
 
-**Persona.** With a form model, outside account pages, each look adds facts for usual questions before the model is asked. The meanings, formats and limits are on [Applying](../applying.md#the-persona-answers-to-usual-questions).
+**Persona.** Outside account pages, each look adds facts for usual questions before the model is asked. The meanings, formats and limits are on [Applying](../applying.md#the-persona-answers-to-usual-questions).
 
 - `backend/applier/experience.py#answer` makes a fact from "Years of experience by skill" for a typed field.
 - `backend/applier/persona.py#answer`, called by `backend/applier/harness/agent.py#_Run.add_persona_facts`, makes a fact for the very question of a typed field, a list or a set of choices. Under a group question, a field with its own label ("If not, explain") gets none.
@@ -113,13 +109,13 @@ The button that closes a dialog box is not in the offered list when the box hold
 - **Owner-only controls.** Consent, declarations, agreement by sending, and sensitive questions (`backend/applier/harness/form_model.py#owner_only`, `backend/applier/harness/form_model.py#_owner_control`). The model may only answer `ASK_OWNER` for them.
 - **Facts must fit.** A yes/no answer or a ticked box needs a fact on the same subject, or an answer the owner approved before (`backend/applier/harness/agent.py#_Run.unsupported`, `backend/applier/harness/form_model.py#supports`). A title or gender needs a fact that states it (`backend/applier/harness/form_model.py#guesses_title`).
 - **Written text.** Only an open question may get one (`backend/applier/harness/form_model.py#_prose`). Such a field is marked `"prose": true` for the model, which is told to choose a written answer for it and not the owner. See [Written texts](#written-texts).
-- **Optional fields without a value.** When the model leaves to the owner a text field or a list that the page does not require, that is empty, and that is no owner-only control, the field stays empty and no question is recorded (`backend/applier/harness/agent.py#_Run.optional_empty`). A box, a yes/no choice, a required field and any field on a sign-up page keep their question. A field is also taken as required when its own label holds a picture (a star drawn as an image cannot be read), or when a sentence of the page makes every field required without naming a mark (`backend/applier/harness/agent.py#_ALL_REQUIRED`). So does a field for which the model named a value that code refused: only the model's own "no fact answers this" leaves a field empty. The drop zone's own words beside its hidden file input ("change your file *") are not a required control (`dropZoneOf` in `backend/applier/harness/snapshot.js`): the words must speak of a file, and the box around them may hold only file inputs and nothing that looks like a drawn list. The file itself is judged by the ready check.
+- **Optional fields without a value.** When the model leaves to the owner a text field or a list that the page does not require, that is empty, and that is no owner-only control, the field stays empty and no question is recorded (`backend/applier/harness/agent.py#_Run.optional_empty`). A box, a yes/no choice, a required field and any field on a sign-up page keep their question. A field is also taken as required when its own label holds a picture (a star drawn as an image cannot be read), or when a sentence of the page makes every field required without naming a mark (`backend/applier/harness/controls.py#ALL_REQUIRED`). So does a field for which the model named a value that code refused: only the model's own "no fact answers this" leaves a field empty. The drop zone's own words beside its hidden file input ("change your file *") are not a required control (`dropZoneOf` in `backend/applier/harness/snapshot.js`): the words must speak of a file, and the box around them may hold only file inputs and nothing that looks like a drawn list. The file itself is judged by the ready check.
 - **No progress.** See [The no-progress stop](#the-no-progress-stop).
 - **Clicks.** `click_stop` returns "allowed", "skip", `ready` or `submit_point`. On a form the default is skip.
-- **"Read more".** On a page without a form, a button that only unfolds text ("Read more", "Voir plus", "Mehr anzeigen"; `backend/applier/harness/agent.py#_UNFOLDS`), is no link and does not submit is pressed once, and at most 3 such controls in a run (`backend/applier/harness/agent.py#MAX_UNFOLDS`): the form may stand in the folded part. "Show less", "Learn more" and "View all" are never pressed. The press counts as harmless only when the browser sent no request and opened no tab while it was pressed. Otherwise `maybe_sent` stays set, as for any other button on a page without a form.
+- **"Read more".** On a page without a form, a button that only unfolds text ("Read more", "Voir plus", "Mehr anzeigen"; `backend/applier/harness/controls.py#UNFOLDS`), is no link and does not submit is pressed once, and at most 3 such controls in a run (`backend/applier/harness/agent.py#MAX_UNFOLDS`): the form may stand in the folded part. "Show less", "Learn more" and "View all" are never pressed. The press counts as harmless only when the browser sent no request and opened no tab while it was pressed. Otherwise `maybe_sent` stays set, as for any other button on a page without a form.
 - **Advance buttons.** Next, Continue and similar are pressed only when the step bar or counter shows that another step follows (`backend/applier/harness/send_guard.py#another_step_follows`). A bar that writes a counter on every step ("current step 1 of 6", "step 2 of 6") is read as one counter only when it is whole: steps 1 to N once each and in order, exactly one current, no completed one after it, and no other counter beside it (`backend/applier/harness/send_guard.py#_numbered_bar`). A page text that says that pressing gives an agreement makes the button the owner's (`backend/applier/harness/form_model.py#declares_by_pressing`).
 - **The foot of a dialog.** A `footer` of a dialog that holds the form is part of the form, unless it has fields of its own: a send button that stands there is not taken for one beside the form (`_PAGE_STATE` in `backend/applier/harness/agent.py`).
-- **Ticked offers.** An offer that came ticked and stands out of sight is brought into view once, so that the next look unticks it. This runs after the ready check, unattended, with a form model and outside account pages (`backend/applier/harness/agent.py#_Run.show_ticked_offer`). Which boxes count: [applying](../applying.md#when-a-form-is-sent).
+- **Ticked offers.** An offer that came ticked and stands out of sight is brought into view once, so that the next look unticks it. This runs after the ready check, unattended and outside account pages (`backend/applier/harness/agent.py#_Run.show_ticked_offer`). Which boxes count: [applying](../applying.md#when-a-form-is-sent).
 - **Search boxes of a list.** See [Lists behind a search box](#lists-behind-a-search-box).
 - **Before a step is left.** An advance button is not pressed while a required field is empty, also when the field is out of view (`beyond` in `backend/applier/harness/snapshot.py`, `backend/applier/harness/agent.py#_Run.gaps`). Such a field is brought into view once (`backend/applier/harness/agent.py#_Run.reveal`) and answered, or left to the owner. If it stays empty, the ready check runs and names it.
 - **After a step was refused.** See [A step that the page refuses](#a-step-that-the-page-refuses).
@@ -140,7 +136,7 @@ Some systems draw a question as a text field that searches a list. The field has
 - When the box does not show the chosen entry, or its list was opened once before, the field goes to the owner.
 - A box that asks for the country of a phone number is answered by code alone, from the stored number (`backend/applier/harness/picks.py#country_of`). Its name must hold only words of that subject (`backend/applier/harness/phone.py#asks_country`). The entry must show the dialling code. When countries share the code, the entry must also carry the name of the country. The phone field is then judged as beside any other code (`backend/applier/harness/phone.py#code_beside`), and a box without a choice fits no number.
 
-LinkedIn's own form, account pages and the decision model path have none of this: there the reader knows no such box.
+LinkedIn's own form and account pages have none of this: there the reader knows no such box.
 
 ### A step that the page refuses
 
@@ -161,14 +157,14 @@ In any doubt the press counts as a possible send, as before. A wait for the owne
 - at least one field, file or value filled by the site counts as filled;
 - no required field is empty, covered or unread;
 - no field is refused by the page, including error text beside it;
-- every value that JobPilot gave is still there. For a field that left the page, the page reader keeps what the field held at that moment (`left` in `backend/applier/harness/snapshot.js`), and that value must be the one given (`backend/applier/harness/agent.py#_left`);
+- every value that JobPilot gave is still there. For a field that left the page, the page reader keeps what the field held at that moment (`left` in `backend/applier/harness/snapshot.js`), and that value must be the one given (`backend/applier/harness/ready.py#_left`);
 - the page changed or stopped no text while JobPilot typed it (see [How text is entered](#how-text-is-entered));
 - the CV is attached where a CV is asked for;
 - no open question, CAPTCHA, unopened section, loading part or disabled send button remains;
 - no further step follows (`backend/applier/harness/agent.py#_Run.what_follows`);
 - nothing suggests that the form was already sent.
 
-Optional empty fields do not stop it. They are listed for the owner. The report is `backend/applier/harness/agent.py#ReadyReport`.
+Optional empty fields do not stop it. They are listed for the owner. The report is `backend/applier/harness/outcome.py#ReadyReport`.
 
 ### The no-progress stop
 
@@ -181,7 +177,7 @@ A step that the model chose and that leaves this mark as it was is an idle step.
 - it scrolls on while fields can be below;
 - it presses nothing, also no "Next" of a form in several steps;
 - then the ready check runs. A form that is not ready goes to the owner at once, without another try at its open fields (`last` in `backend/applier/harness/agent.py#_Run.finish`);
-- the result carries `no_progress`, and `_harness_apply` gives such a form to the owner also when it is ready: autopilot does not send a form whose model never said it was done. The message begins with "JobPilot stopped: no progress".
+- the result carries `no_progress`, and `backend/applier/harness/runner.py#Filling.finished` gives such a form to the owner also when it is ready: autopilot does not send a form whose model never said it was done. The message begins with "JobPilot stopped: no progress".
 
 A page that is no application form, or a second halt before any step of the model changed something, ends the run as stuck.
 
@@ -189,7 +185,7 @@ The owner's turn (sign-in, CAPTCHA, a press) resets the count, and so does every
 
 ### Written texts
 
-`backend/applier/harness/runner.py#_harness_apply` builds the writer. With a form model it is a `backend/llm/chain.py#WritingChain` over the same models as the form, in the same order, from the model in use onwards: the local model first, then Claude. Each call counts against `FORM_MODEL_CALLS` and has 45 seconds.
+`backend/applier/harness/runner.py#Filling.load` builds the writer. It is a `backend/llm/chain.py#WritingChain` over the same models as the form, in the same order, from the model in use onwards: the local model first, then Claude. Each call counts against `FORM_MODEL_CALLS` and has 45 seconds.
 
 A local model (`backend/llm/providers/openai_compat.py#OpenAICompatClient`, marked `bounded`) is asked with `max_tokens` (`backend/llm/chain.py#TEXT_TOKENS`) and with low reasoning effort. Without them a reasoning model spent 30 seconds and about 1,800 tokens on a short letter, passed the limit, and Claude wrote every text. Measured on the fixture form with a local 30B model: 5 to 6 seconds, about 900 prompt tokens and 380 to 490 answer tokens for a letter.
 
@@ -208,7 +204,7 @@ The model that wrote a text is stored with the answer (`model` in `prepare_reque
 
 Some forms have a required file field for the cover letter. When the application has a letter document, it is attached there, as before. When it has none, JobPilot writes the letter and attaches it as a one-page PDF. The owner needs no letter template.
 
-1. `backend/applier/harness/agent.py#_Run.pending_uploads` lists the file fields that still want a document. A field counts for a written letter when the page requires it, it accepts a PDF, and its words ask for a letter of motivation and nothing else (`backend/applier/harness/agent.py#_letter_alone`). The words are those of the label; without a label they are the name and id, else the text beside the field (`backend/applier/harness/agent.py#_upload_hint`). They must be one of the known phrases ("lettre de motivation", "cover letter", "Anschreiben" and their like) and, beside it, only words that say nothing about the document: "votre", "upload", "PDF", "obligatoire", the words of a drop zone. Any other word means no: "Lettre de motivation manuscrite", "Lettre de démission", "Cover page", "Anschreiben und Zeugnisse" get no written letter.
+1. `backend/applier/harness/agent.py#_Run.pending_uploads` lists the file fields that still want a document. A field counts for a written letter when the page requires it, it accepts a PDF, and its words ask for a letter of motivation and nothing else (`backend/applier/harness/controls.py#letter_alone`). The words are those of the label; without a label they are the name and id, else the text beside the field (`backend/applier/harness/controls.py#_upload_hint`). They must be one of the known phrases ("lettre de motivation", "cover letter", "Anschreiben" and their like) and, beside it, only words that say nothing about the document: "votre", "upload", "PDF", "obligatoire", the words of a drop zone. Any other word means no: "Lettre de motivation manuscrite", "Lettre de démission", "Cover page", "Anschreiben und Zeugnisse" get no written letter.
 2. `backend/applier/harness/agent.py#_Run.write_letter` asks the writer once per form, with the field's label as the question and `file` set. The writer is the one of [Written texts](#written-texts): the same models, rules, purpose "form text" and call limit.
 3. The runner typesets the text (`backend/latex/letter_file.py#make_letter_file`, see [Documents](documents.md#a-letter-that-the-form-driver-wrote)) into the attempt's folder, beside the CV and the trace. The file becomes the `letter` entry of the run's documents, which is the runner's own dictionary: the review hashes it and autopilot knows its name.
 4. `upload_documents` attaches it like any document. A second field that asks for a letter alone gets the same file, required or not; no second text is written. A written letter goes to no other field, through an input or through a file chooser (`backend/applier/harness/agent.py#_Run.document_for`).
@@ -217,7 +213,7 @@ The letter counts as a written text. Its entry in `answers_used` has no fact, is
 
 No file is attached when the writer gives no text (`NONE`, a refusal, no model), when the text is too long or stops in the middle of a sentence, when it does not compile, needs a second page, or is not a valid PDF. The reason is kept (`letter_refused` on the run) and nothing is tried again on that form. A required field then stays missing, as before, and its name in the report says why: "Lettre de motivation* (JobPilot attached no letter of its own: the letter needs 2 pages)".
 
-A letter field that the page does not require stays empty, as an optional field without a fact does: no model is asked, nothing is written, and the form is ready as before. Whether the page requires the field is read as for any field (`required` in `backend/applier/harness/agent.py#_UPLOAD_TARGET`).
+A letter field that the page does not require stays empty, as an optional field without a fact does: no model is asked, nothing is written, and the form is ready as before. Whether the page requires the field is read as for any field (`required` in `backend/applier/harness/controls.py#UPLOAD_TARGET`).
 
 ### The trace
 
@@ -249,7 +245,7 @@ Each line also updates `steps` and `seconds` of the request while it is "filling
 3. `act` checks freshness, moves the mouse (`backend/applier/harness/pace.py#move_mouse`) and clicks the field.
 4. `backend/applier/harness/execute.py#enter_text` inserts the text piece by piece with the browser's insert-text command: one piece for the whole text when `INPUT_PACE` is 0, one letter each above. Before each piece it checks that the field still has the focus and still holds what was typed. After each piece, the last one included, it checks that the field is still in the page and holds the text. The page may change separators, case and length, nothing else. A line break is never a piece of its own (`backend/applier/harness/pace.py#pieces`), because Chrome would take it as Enter.
 5. A deviation raises `backend/applier/harness/execute.py#InputInterrupted`, and nothing more is typed into that field. If the focus or the field is lost before anything was typed, the step counts as stale and the page is observed again.
-6. With a form model the driver then reads the value back. This catches what the page does after the text is in. The comparison there also accepts a country code before a phone number and another way to write a number (`backend/applier/harness/agent.py#_kept`; unattended `backend/applier/harness/unattended.py#same_value`).
+6. The driver then reads the value back. This catches what the page does after the text is in. The comparison there also accepts a country code before a phone number and another way to write a number (`backend/applier/harness/controls.py#value_kept`; unattended `backend/applier/harness/unattended.py#same_value`).
 7. A phone number beside a dialling code is a case of its own (`backend/applier/harness/phone.py`). The number that is sent is then that code and what the field holds. This concerns a field of the type `tel` or `text` and a value that is written as a phone number, not as a date. The code is looked for in the nearest box around the field that shows one, at most six levels up, inside the form, and not past a box that holds another phone field or more than three other fields (`backend/applier/harness/phone.py#code_beside`). A search box beside the field counts as a country list when its name asks for a country, or when its chosen entry shows one dialling code. It counts as text beside the field when it is the words of a button or the chosen entry of a list, a field that cannot be changed, or a short text of its own such as "+33", "(+33)" or "FR +33". In a label, or only in an `aria-label`, a `title` or an `alt`, it is a hint. For a stored number with its country:
    - When the code stands there as text and is the code of the number's country, the driver types the number without its code (`backend/applier/harness/phone.py#national`).
    - When it is another code, the driver chooses the country in the page's own list (`backend/applier/harness/agent.py#_Run.country_chosen`, `backend/applier/harness/phone.py#choose_country`). The control must be a `<select>`, or a button that says that it opens a list (`aria-haspopup`, `aria-expanded` or the role `combobox`), that is no link and cannot send the form. The one entry that carries the code is chosen, by its country when several countries share the code; an entry that names another country is not chosen. The page is then observed again, and the model's next step types the number. This is done once for a field and never on a sign-up page. When it fails, nothing is typed and the field goes to the owner; an opened list is closed by its own button, and by the Escape key only outside a dialog.
@@ -257,43 +253,43 @@ Each line also updates `steps` and `seconds` of the request while it is "filling
    - The read-back then asks whether the field holds the stored number under the code shown (`backend/applier/harness/phone.py#under_code`). After a code that stands there as text: the number as it is dialled in its country, with or without the "0" in front. Beside a hint: that, or the whole number with its "+". In both cases the code must be the code of that very country; "+1 876", a code with the digits of an area, is the code of no country. If not, the field goes to the owner with the words of `backend/applier/harness/phone.py#wrong_country`: the code on the page and the stored number.
    - A number stored without its country is not typed beside a code, and is not read back there (`backend/applier/harness/phone.py#no_country`): the same digits can be a valid number of another country.
    - In any field, with or without a code, the digits of the whole number without their "+" are not the number (`backend/applier/harness/phone.py#wrong_under`). A page that drops the "+" reads them as a number of its own country.
-   - These questions are asked after typing, also without a form model; before an advance button is pressed, after the field lost the focus (`backend/applier/harness/agent.py#_Run.recheck_phones`); in the ready check, where the field is listed under "changed after filling" with these words; before the review or the send; and for a correction that the owner makes in the review (`backend/applier/harness/runner.py#_review`).
+   - These questions are asked after typing; before an advance button is pressed, after the field lost the focus (`backend/applier/harness/agent.py#_Run.recheck_phones`); in the ready check, where the field is listed under "changed after filling" with these words; before the review or the send; and for a correction that the owner makes in the review (`backend/applier/harness/runner.py#_review`).
    - A field without such a code that shows the number in another way is judged as before.
 8. With `INPUT_PACE` at 0 the whole text is in the field before anything can interrupt it. `enter_text` then reports whether the focus has left the field, and `backend/applier/harness/execute.py#act` raises the same interruption when something that took the focus stays in front (`backend/applier/harness/execute.py#kept_in_front`). A field that passes the focus on by itself is not interrupted.
-9. A field that the page interrupted, or that does not hold the value at the read-back, goes to the owner (`backend/applier/harness/agent.py#_Run.check_field`). Its name is kept in `interrupted` on `backend/applier/harness/agent.py#HarnessResult`, and the owner's message names it and says "check this field" (`backend/applier/harness/agent.py#check_this_field`). With a form model it also becomes an open question and the model is not offered it again. The stored question is the visible question followed by what JobPilot typed and what the page shows (`backend/applier/harness/agent.py#saved_question`, `backend/applier/harness/agent.py#typed_and_shown`); without one it is listed under `needs_you`. A field of the same name that the page draws again is not typed into a second time. The loop goes on with the other fields.
+9. A field that the page interrupted, or that does not hold the value at the read-back, goes to the owner (`backend/applier/harness/agent.py#_Run.check_field`). Its name is kept in `interrupted` on `backend/applier/harness/outcome.py#HarnessResult`, and the owner's message names it and says "check this field" (`backend/applier/harness/controls.py#check_this_field`). It also becomes an open question and the model is not offered it again. The stored question is the visible question followed by what JobPilot typed and what the page shows (`backend/applier/harness/controls.py#saved_question`, `backend/applier/harness/controls.py#typed_and_shown`); without one it is listed under `needs_you`. A field of the same name that the page draws again is not typed into a second time. The loop goes on with the other fields.
 10. JobPilot does not press an advance button on a step with such a field: the owner checks the field and presses, as for a required open question.
 11. The run stops in two cases. The page did this to 3 fields (`backend/applier/harness/agent.py#MAX_INTERRUPTED_FIELDS`). Or the focus was taken and something still covers the field half a second later (`backend/applier/harness/execute.py#kept_in_front`): then the owner finishes in the tab.
 12. On a sign-up or sign-in form there is no going on: the page goes to the owner at once, because a changed address would open another account.
 
-A form with a field in `interrupted` is never ready, so autopilot never sends it. The runner also keeps such a form from its own review click (`backend/applier/harness/runner.py#_harness_apply`).
+A form with a field in `interrupted` is never ready, so autopilot never sends it. The runner also keeps such a form from its own review click (`backend/applier/harness/runner.py#Filling.finished`).
 
 Password, hidden and file inputs never receive text this way. Passwords are filled by [the account flow](accounts-and-mailbox.md). Files are attached with `backend/applier/harness/execute.py#attach`; an input that sends the form with the file is left to the owner, and no letter is written for it.
 
-A written answer comes from the same model chain, or from the writing model on the decision model path. The prompt holds the question, page context, the CV source and the facts. It has at most 1,200 characters in the answer and 45 seconds per form model. The answer `NONE` or a refusal leaves the field to the owner.
+A written answer comes from the same model chain. The prompt holds the question, page context, the CV source and the facts. It has at most 1,200 characters in the answer and 45 seconds per form model. The answer `NONE` or a refusal leaves the field to the owner.
 
 ### Did something send the form?
 
-A script can send a form from any input. The driver keeps two flags, `clicked_submit` and `maybe_sent`, on `backend/applier/harness/agent.py#HarnessResult`. They are set by submit events, navigation after input, confirmation text, or a field set that vanishes after an upload (`backend/applier/harness/agent.py#_Run.sent_by_upload`). `backend/applier/harness/agent.py#_Run.settle_press` drops the doubt only when a later page shows that the step moved on.
+A script can send a form from any input. `backend/applier/harness/outcome.py#HarnessResult` keeps one value for the doubt, `doubt` (`backend/applier/harness/outcome.py#Doubt`): by nothing, by a button press, or by the page itself after an input. `maybe_sent` is read from it. `backend/applier/harness/agent.py#_Run.suspect` records a possible send: after a submit event, navigation after input, confirmation text, or a field set that vanishes after an upload (`backend/applier/harness/agent.py#_Run.sent_by_upload`). A page never hides an earlier press. `backend/applier/harness/agent.py#_Run.settle_press` drops the doubt only when a later page shows that the step moved on. A beacon that a page sends while it is being left passes the entry guard's route, so it counts as a possible send (`backend/applier/harness/entry_guard.py#EntryGuard._heard`).
 
-The page also counts real presses of a key or the mouse. A press while a model is asked sets `owner_used` (`backend/applier/harness/agent.py#_Run.pressed_since`), and autopilot does not send such a form. From the automated try at a CAPTCHA until the send, and while the owner clears a CAPTCHA in a form that already holds typed text, `backend/applier/harness/agent.py#SendWatch` watches for a press, a submit, a reload and a request that carries the answer ([captcha](captcha.md)).
+The page also counts real presses of a key or the mouse. A press while a model is asked sets `owner_used` (`backend/applier/harness/agent.py#_Run.pressed_since`), and autopilot does not send such a form. From the automated try at a CAPTCHA until the send, and while the owner clears a CAPTCHA in a form that already holds typed text, `backend/applier/harness/outcome.py#SendWatch` watches for a press, a submit, a reload and a request that carries the answer ([captcha](captcha.md)).
 
 ### Hand-overs
 
-- **Sign-in or CAPTCHA** (`backend/applier/harness/agent.py#_Run.handoff`, `backend/applier/harness/agent.py#_Run.owner_handoff`): the owner is notified, and the loop polls every 5 seconds. It goes on when the page changes, or gives up after 600 seconds (60 unattended). On the decision model path a CAPTCHA or block page that `backend/applier/captcha_handler.py#check_and_handle_captcha` detects is handled there, when no phone link exists — an automated solve first, then a wait of at most 300 seconds — and the loop then goes on. A form that autopilot may send gets one automated try at the very end. How that is decided: [captcha and bot-block](captcha.md).
-- **Advance button** (`backend/applier/harness/agent.py#_Run.owner_advance`): the owner presses it in the tab, and the loop goes on when the step changes. Why the press is the owner's is kept in `backend/applier/harness/agent.py#HarnessResult.press_why`; the trace line and the owner's message say it.
+- **Sign-in or CAPTCHA** (`backend/applier/harness/agent.py#_Run.handoff`, `backend/applier/harness/agent.py#_Run.owner_handoff`): the owner is notified, and the loop polls every 5 seconds. It goes on when the page changes, or gives up after 600 seconds (60 unattended). A form that autopilot may send gets one automated try at a CAPTCHA at the very end. How that is decided: [captcha and bot-block](captcha.md).
+- **Advance button** (`backend/applier/harness/agent.py#_Run.owner_advance`): the owner presses it in the tab, and the loop goes on when the step changes. Why the press is the owner's is kept in `backend/applier/harness/outcome.py#HarnessResult.press_why`; the trace line and the owner's message say it.
 - **From a phone**: when the owner switched it on, each of the two waits above gets a link to a page that shows the tab and passes the owner's input on. The wait then lasts as long as the link and ends with the owner's Done. Owner: [Phone hand-over](phone-handover.md).
 - **Questions**: `ASK_OWNER` does not wait. The question is collected, the rest of the form is filled, and open questions are stored for Settings (`backend/applier/answers.py#save_open`).
 
 ### Review and the send click
 
-A run goes to the owner without a review click when the mode is assisted, something waits for him, the form is not ready (form model), no send button is known, or JobPilot may not press send (`backend/applier/autopilot.py#may_press_send`). Otherwise `_review`:
+A run goes to the owner without a review click when the mode is assisted, something waits for him, the form is not ready, no send button is known, or JobPilot may not press send (`backend/applier/autopilot.py#may_press_send`). Otherwise `backend/applier/harness/runner.py#_review` binds the filled fields and the submit button (`_Review.start`). With the owner (`_Review.with_owner`) it:
 
-1. publishes a review with the values and a screenshot and waits up to 30 minutes (`backend/applier/form_filler.py#_wait_decision`);
+1. publishes a review with the values and a screenshot and waits up to 30 minutes (`backend/applier/review.py#Attempt.approved`);
 2. applies corrections and publishes again;
-3. checks that values, submit button, validity and document hashes are unchanged;
+3. checks that values, submit button, validity and document hashes are unchanged (`_Review.press`);
 4. clicks once (`backend/applier/harness/runner.py#_submit`) and looks for a confirmation. Only what code reads on the page confirms a send (`backend/applier/verification.py#verify_page`). No model is asked: without that proof the result is `needs_verification`.
 
-It tries at most 5 rounds. After an automated try at a CAPTCHA, a send that may have happened meanwhile ends the run as `needs_verification` (`backend/applier/harness/runner.py#_sent_meanwhile`). Unattended, there is no wait: `backend/applier/harness/runner.py#_left_to_owner` must give no reason, then `backend/applier/autopilot.py#before_click` and a last read of the page (`backend/applier/harness/unattended.py#read_page`) run just before the click. The conditions are listed in [When a form is sent](../applying.md#when-a-form-is-sent).
+It tries at most `backend/applier/review.py#MAX_REVIEW_ROUNDS` rounds (5); then the tab is left to the owner. A review that the owner closes or does not answer ends as `cancelled`, or as `needs_verification` when he may have pressed the button in the tab himself (`backend/applier/harness/outcome.py#was_pressed`). After an automated try at a CAPTCHA, a send that may have happened meanwhile ends the run as `needs_verification` (`backend/applier/harness/runner.py#_sent_meanwhile`). Unattended (`_Review.alone`), there is no wait: `backend/applier/harness/runner.py#check_send` returns a `backend/applier/harness/runner.py#SendCheck` that must give no reason, then `backend/applier/autopilot.py#before_click` and a last read of the page (`backend/applier/harness/unattended.py#read_page`) run just before the click. The conditions are listed in [When a form is sent](../applying.md#when-a-form-is-sent).
 
 ### How a run ends
 
@@ -301,14 +297,14 @@ The loop stops with one of these values of `stop`:
 
 | `stop` | Meaning |
 | --- | --- |
-| `ready` | The ready check ran on a finished form. On the decision model path it can also carry a report that is not ready. Also the initial value |
-| `needs_owner` | Form model path: the form is not ready |
+| `ready` | The ready check ran on a finished form. Also the initial value |
+| `needs_owner` | The form is not ready |
 | `submit_point` | A control that sends, or that may send, is next; it was not clicked, or the owner did not press it in time |
 | `already_received` | The page shows that an application was received |
 
-The loop can also end with `waiting_for` set to `captcha` or `permission`, with `login_host` set, or with an exception: `backend/applier/harness/agent.py#HarnessBlocked` (owner needed) or `backend/applier/harness/agent.py#HarnessStuck` (a limit).
+The loop can also end with `waiting_for` set to `captcha` or `permission`, with `login_host` set, or with an exception: `backend/applier/harness/outcome.py#HarnessBlocked` (owner needed) or `backend/applier/harness/outcome.py#HarnessStuck` (a limit).
 
-`_harness_apply` checks in this order. The first row that matches wins. The status values are defined in `backend/applier/__init__.py#RESULT_CONFIRMED` and its neighbours.
+`backend/applier/harness/runner.py#Filling.finished` and `backend/applier/harness/runner.py#Filling.stopped` check in this order. The first row that matches wins. The status values are defined in `backend/applier/__init__.py#RESULT_CONFIRMED` and its neighbours.
 
 | Ending | Result status | Tab stays open |
 | --- | --- | --- |
@@ -323,10 +319,11 @@ The loop can also end with `waiting_for` set to `captcha` or `permission`, with 
 | Review: clicked, no confirmation | `needs_verification` | Yes |
 | Review: the button, page or fields changed, the gate refused, or the button could not be clicked | `awaiting_user_submission` | Yes |
 | Review: cancelled or not answered in 30 minutes | `cancelled` | No |
-| Review: a document changed, or no stable state after 5 rounds | `failed` | No |
+| Review: no approved, unchanged form after 5 rounds | `awaiting_user_submission` | Yes |
+| Review: a document changed | `failed` | No |
 | Exception after a possible send, or of unknown effect | `needs_verification` | Yes, if the tab exists |
 | Exception on a sign-in page or while waiting for the owner | `awaiting_user_submission` | Yes |
-| The employer's page says that the job is no longer open, and nothing was entered (`backend/applier/harness/agent.py#PostingClosed`) | `failed`, evidence `posting_closed`; the job's matches get the shortlist verdict `closed` (`backend/applier/harness/runner.py#_mark_closed`) | No |
+| The employer's page says that the job is no longer open, and nothing was entered (`backend/applier/harness/outcome.py#PostingClosed`) | `failed`, evidence `posting_closed`; the job's matches get the shortlist verdict `closed` (`backend/applier/harness/runner.py#_mark_closed`) | No |
 | Exception with work already in the tab | `awaiting_user_submission` | Yes |
 | Exception before anything was entered, or a blocked site | `failed` | Yes once the loop has started. A queued form that JobPilot picked or runs unattended, and that nobody touched, is closed (`backend/applier/harness/runner.py#_untouched`) |
 | A dialog blocks attaching to Chrome, or the model selection is unusable | `failed` | No tab is kept |
@@ -368,7 +365,6 @@ A portal or a job board can lead to the employer's page of a job that was closed
 | Actions per form | `HARNESS_MAX_ACTIONS` | `backend/applier/harness/agent.py#_Run.check_limits` |
 | Work time | `FORM_WORK_SECONDS`; owner time and pauses do not count | `backend/applier/harness/agent.py#_Run.off_clock` |
 | Form model calls | `FORM_MODEL_CALLS`, 10 kept for the last steps | `backend/applier/harness/form_model.py#ModelChain.step` |
-| Decision model requests | 120 | `backend/applier/harness/agent.py#_MAX_REQUESTS` |
 | Scrolls to complete a form | 20 | `backend/applier/harness/agent.py#MAX_COMPLETION_SCROLLS` |
 | Stale decisions in a row | 3 | `backend/applier/harness/agent.py#_Run.run` |
 | Steps without effect in a row | 3 | `backend/applier/harness/agent.py#_Run.run` |
@@ -379,7 +375,7 @@ The model chain moves to the next provider after a call failure or timeout (45 s
 
 ## Interfaces
 
-- Offers `harness_apply` to the two apply strategies, and `form_driver_enabled` to them and to the prepare queue.
+- Offers `harness_apply` to the application engine, and `form_driver_enabled` to the prepare queue.
 - Calls the answers store, the autopilot gate, the site policy, the browser module, the LLM providers, confirmation checking (`backend/applier/verification.py#verify_page`), the WebSocket manager and the phone alert.
 - Routes are in [API routes](../reference/generated/api-routes.md). Tables are in [database tables](../reference/generated/db-tables.md). Files are in the [module map](../reference/generated/module-map.md).
 
@@ -389,33 +385,32 @@ The model chain moves to the next provider after a call failure or timeout (45 s
 | --- | --- | --- |
 | A control that sends is not clicked by the loop | `backend/applier/harness/agent.py#_Run.click_stop` | `tests/test_harness_agent.py#test_fills_greenhouse_and_stops_at_submit_point_without_clicking` |
 | An advance button without step evidence is the owner's | `backend/applier/harness/send_guard.py#another_step_follows` | `tests/test_harness_send_guard.py#test_advance_on_last_step_never_sends` |
-| An approved form is clicked once and must be confirmed | `backend/applier/harness/runner.py#_submit` | `tests/test_harness_runner.py#test_auto_review_approval_clicks_submit_once_and_verifies` |
-| After a possible send, no older tier and no retry | `backend/applier/harness/runner.py#_harness_apply` | `tests/test_harness_runner.py#test_error_after_submitting_advance_does_not_fall_back` |
+| An approved form is clicked once and must be confirmed | `backend/applier/harness/runner.py#_submit` | `tests/test_harness_runner.py#test_an_approval_clicks_submit_once_and_verifies` |
+| After a possible send, the outcome never says that nothing was sent | `backend/applier/harness/runner.py#Filling.outcome` | `tests/test_harness_runner.py#test_a_step_that_may_have_sent_is_verified`, `tests/test_harness_runner.py#test_a_cancel_does_not_hide_a_possible_send` |
 | A stale page is observed again, not acted on | `backend/applier/harness/snapshot.py#fresh` | `tests/test_harness_agent.py#test_stale_page_reobserves_without_typing` |
 | Text never goes to another field | `backend/applier/harness/execute.py#enter_text` | `tests/test_harness_pace.py#test_a_focus_taken_by_the_page_never_sends_text_to_another_field` |
 | A field that the page interrupted goes to the owner, and the other fields are filled | `backend/applier/harness/agent.py#_Run.check_field` | `tests/test_harness_facts.py#test_a_field_the_page_rewrites_goes_to_the_owner_and_the_run_goes_on` |
 | The third such field stops the run | `backend/applier/harness/agent.py#MAX_INTERRUPTED_FIELDS` | `tests/test_harness_facts.py#test_the_third_field_the_page_rewrites_stops_the_run` |
 | Something that takes the focus and stays in front is the owner's turn, at every pace | `backend/applier/harness/execute.py#kept_in_front` | `tests/test_harness_facts.py#test_a_layer_that_takes_the_focus_and_stays_is_the_owners_turn`, `tests/test_harness_facts.py#test_at_once_a_notice_that_takes_the_focus_and_goes_changes_nothing` |
-| Only what code reads on the page confirms a send; no model is asked | `backend/applier/harness/runner.py#_submit` | `tests/test_harness_account_flow.py#test_no_model_is_asked_whether_the_form_was_sent`, `tests/test_harness_runner.py#test_auto_post_click_outcomes_are_final` |
+| Only what code reads on the page confirms a send; no model is asked | `backend/applier/harness/runner.py#_submit` | `tests/test_harness_runner.py#test_after_the_click_only_a_receipt_on_the_page_confirms` |
 | A form behind "Read more" is opened; a press that reaches a server leaves the doubt | `backend/applier/harness/agent.py#_Run.click_stop` | `tests/test_harness_ready.py#test_a_form_behind_read_more_is_opened_and_filled`, `tests/test_harness_ready.py#test_read_more_that_sends_something_leaves_the_doubt` |
 | A required mark that is only a class is seen | `backend/applier/harness/snapshot.js#classMarked` | `tests/test_harness_snapshot.py#test_required_by_a_class_that_only_a_style_sheet_shows` |
 | A link inside a label or a question whose name for a screen reader is its address ("Open https://…") is named by the words it shows. Any other name stays. A choice lists the links of its words and of the title before its group, with their addresses and what each says to a screen reader only (`links`, 21 at most) | `backend/applier/harness/snapshot.js#linksOf` | `tests/test_harness_snapshot.py#test_a_link_named_by_its_address_is_read_by_the_words_it_shows`, `tests/test_harness_snapshot.py#test_the_links_of_a_question_include_those_of_its_title_and_stop_at_21` |
 | A radio button that carries the name of its question is named by the words beside it. The name is the question when the title before the group repeats it, or when another answer has the same name. A mark on that title makes the question required | `backend/applier/harness/snapshot.js#titleBefore` | `tests/test_harness_snapshot.py#test_a_question_that_names_its_answers_is_read_as_the_page_shows_it`, `tests/test_harness_snapshot.py#test_only_a_name_that_is_the_question_gives_way_to_the_words_beside` |
-| A value that a script changes as its step leaves the page is not read as kept | `backend/applier/harness/agent.py#_left` | `tests/test_autopilot_holds.py#test_a_value_changed_as_its_step_left_the_page_is_not_sent` |
+| A value that a script changes as its step leaves the page is not read as kept | `backend/applier/harness/ready.py#_left` | `tests/test_autopilot_holds.py#test_a_value_changed_as_its_step_left_the_page_is_not_sent` |
 | Text that the page adds is judged alike at once and letter by letter | `backend/applier/harness/execute.py#enter_text` | `tests/test_harness_pace.py#test_text_the_page_adds_is_judged_alike_at_once_and_letter_by_letter` |
 | JobPilot does not press on from a step with such a field | `backend/applier/harness/agent.py#_Run.check_field` | `tests/test_harness_facts.py#test_jobpilot_does_not_press_on_from_a_step_with_a_field_the_page_changed` |
 | A field that the page draws again is typed once and counted once | `backend/applier/harness/agent.py#_Run.check_field` | `tests/test_harness_facts.py#test_a_field_the_page_draws_again_is_typed_once_and_counted_once` |
 | A sign-up field that the page changes opens no account | `backend/applier/harness/agent.py#_Run.check_field` | `tests/test_site_forms.py#test_a_sign_up_field_the_page_changes_is_the_owners_and_no_account_is_opened` |
-| The same holds without a form model | `backend/applier/harness/agent.py#_Run.check_field` | `tests/test_harness_agent.py#test_a_field_the_page_changes_goes_to_the_owner_without_a_form_model` |
-| A form with such a field is never ready and never sent | `backend/applier/harness/agent.py#check_ready` | `tests/test_harness_ready.py#test_a_form_with_a_field_the_page_changed_is_never_ready`, `tests/test_autopilot_send.py#test_a_field_the_page_rewrites_holds_the_form_and_the_rest_is_filled` |
+| A form with such a field is never ready and never sent | `backend/applier/harness/ready.py#check_ready` | `tests/test_harness_ready.py#test_a_form_with_a_field_the_page_changed_is_never_ready`, `tests/test_autopilot_send.py#test_a_field_the_page_rewrites_holds_the_form_and_the_rest_is_filled` |
 | Password inputs are not observed | `backend/applier/harness/snapshot.js#secretName` | `tests/test_harness_snapshot.py#test_password_inputs_never_observed` |
 | Consent is always the owner's | `backend/applier/harness/form_model.py#_owner_control` | `tests/test_form_model.py#test_consent_is_always_owner` |
-| A page with nothing filled is not ready | `backend/applier/harness/agent.py#check_ready` | `tests/test_harness_ready.py#test_nothing_filled_is_not_ready` |
+| A page with nothing filled is not ready | `backend/applier/harness/ready.py#check_ready` | `tests/test_harness_ready.py#test_nothing_filled_is_not_ready` |
 | The password is removed from everything sent to a model or returned | `backend/applier/harness/account_flow.py#AccountFlow.clean` | `tests/test_harness_account_flow.py#test_page_echo_cannot_leak_into_requests_or_result` |
 | A local model address is checked before a form goes there | `backend/applier/harness/form_config.py#address_problem` | `tests/test_api_form_model.py#test_address_table` |
 | Redirects of the local model server are not followed | `backend/applier/harness/form_config.py#form_models` | `tests/test_api_form_model.py#test_redirect_is_not_followed_and_address_is_not_logged` |
 | A complete form with empty optional fields is ready, within a few steps of the last useful one | `backend/applier/harness/agent.py#_Run.optional_empty` | `tests/test_harness_finish.py#test_a_complete_form_is_ready_with_its_optional_fields_empty`, `tests/test_harness_finish.py#test_optional_fields_that_the_model_leaves_to_the_owner_do_not_block` |
-| A required empty field is never ready, also after the no-progress stop | `backend/applier/harness/agent.py#check_ready` | `tests/test_harness_finish.py#test_a_required_empty_field_is_never_ready` |
+| A required empty field is never ready, also after the no-progress stop | `backend/applier/harness/ready.py#check_ready` | `tests/test_harness_finish.py#test_a_required_empty_field_is_never_ready` |
 | Four steps that change nothing end the run and give the form to the owner | `backend/applier/harness/agent.py#MAX_IDLE_STEPS` | `tests/test_harness_finish.py#test_scrolling_up_and_down_stops_after_four_steps_and_goes_to_the_owner` |
 | A page that goes on between two looks is not a stop | `backend/applier/harness/agent.py#_Run.progress_mark` | `tests/test_harness_finish.py#test_waiting_on_a_page_that_goes_on_is_not_a_stop` |
 | The trace holds no value of a field | `backend/applier/harness/trace.py#safe_label` | `tests/test_harness_finish.py#test_the_trace_names_each_step_and_holds_no_value` |
@@ -428,7 +423,7 @@ The model chain moves to the next provider after a call failure or timeout (45 s
 | The country in a search box is the one of the stored number, or the field goes to the owner | `backend/applier/harness/picks.py#country_of` | `tests/test_search_lists.py#test_the_country_is_chosen_from_the_stored_number`, `tests/test_search_lists.py#test_a_country_that_is_not_in_the_list_is_the_owners` |
 | Pause stops autopilot before the click | `backend/applier/autopilot.py#before_click` | `tests/test_autopilot_send.py#test_pause_between_filling_and_the_click_stops_it` |
 | A required letter file is written, attached once and reported as a written text | `backend/applier/harness/agent.py#_Run.write_letter` | `tests/test_harness_letter_file.py#test_a_required_letter_file_is_written_attached_and_reported` |
-| A written letter goes only where a letter alone is asked, in a field that takes a PDF | `backend/applier/harness/agent.py#_letter_alone` | `tests/test_harness_letter_file.py#test_which_upload_gets_a_written_letter`, `tests/test_harness_letter_file.py#test_the_written_letter_goes_only_where_a_letter_is_asked`, `tests/test_harness_letter_file.py#test_a_written_letter_is_given_to_no_other_field_whatever_asks` |
+| A written letter goes only where a letter alone is asked, in a field that takes a PDF | `backend/applier/harness/controls.py#letter_alone` | `tests/test_harness_letter_file.py#test_which_upload_gets_a_written_letter`, `tests/test_harness_letter_file.py#test_the_written_letter_goes_only_where_a_letter_is_asked`, `tests/test_harness_letter_file.py#test_a_written_letter_is_given_to_no_other_field_whatever_asks` |
 | A letter document that was given is attached and none is written | `backend/applier/harness/agent.py#_Run.writes_letter` | `tests/test_harness_letter_file.py#test_a_letter_the_owner_gave_is_attached_and_none_is_written` |
 | An optional letter file stays empty and changes nothing for autopilot | `backend/applier/harness/agent.py#_Run.writes_letter` | `tests/test_harness_letter_file.py#test_an_optional_letter_file_stays_empty_like_an_optional_field`, `tests/test_letter_file_autopilot.py#test_an_optional_letter_file_changes_nothing_for_autopilot` |
 | A letter that is too long or cut off is not shortened and not attached | `backend/latex/letter_file.py#make_letter_file` | `tests/test_harness_letter_file.py#test_a_text_that_is_too_long_or_cut_off_is_not_shortened_and_not_attached` |
@@ -440,7 +435,6 @@ The model chain moves to the next provider after a call failure or timeout (45 s
 
 Names only; values and defaults are in [config variables](../reference/generated/config-vars.md).
 
-- `DECISION_MODEL_URL`, `DECISION_MODEL_API_KEY`, `DECISION_MODEL_NAME`: the decision model.
 - `FORM_MODEL_API_KEY`: optional key of the local form model. Address and model name are stored in the database by Settings. The card offers the model ids that the server reports, and saving tests the server's model (`backend/api/form_model.py#put_form_model`): local mode refuses a failing one, automatic mode saves it and warns on the card and the dashboard.
 - `HARNESS_MAX_ACTIONS`, `FORM_WORK_SECONDS`, `FORM_MODEL_CALLS`: the limits above.
 - `INPUT_PACE`: scales all delays; 0 removes them. Delays of one tab use at most 40 % of `FORM_WORK_SECONDS`.
@@ -460,8 +454,8 @@ The tests use local Chromium, invented pages and scripted model answers. None co
 | `tests/test_search_lists.py` | A step with search boxes, empty required fields and refusals, on `tests/fixtures/harness/search_lists.html` |
 | `tests/test_form_writing.py` | The writing chain, the language and voice of a text, the gap, the checks on a CV edit |
 | `tests/test_harness_letter_file.py`, `tests/test_letter_file_autopilot.py` | A letter asked as a file: which field, written once, reported, refused; from the queue to the click, on `tests/fixtures/harness/letter_upload.html` |
-| `tests/test_harness_decide.py` | Decision model wire format |
 | `tests/test_harness_runner.py` | Results, review, send |
+| `tests/test_fewer_stops.py` | The entry guard and inferred answers |
 | `tests/test_harness_send_guard.py` | Step evidence and the owner's press |
 | `tests/test_harness_snapshot.py` | Reader and executor |
 | `tests/test_harness_pace.py` | Text entry and pacing |
@@ -476,11 +470,9 @@ The tests use local Chromium, invented pages and scripted model answers. None co
 
 - The send check reads the main document only (`backend/applier/harness/runner.py#_submit`). A form in a frame that answers inside its frame is recorded `needs_verification`.
 - When JobPilot pressed a button to go on, you did not press, and the last read of the page fails, the owner message can ask you to press it without the warning that the form may already be sent (`backend/applier/harness/agent.py#_Run.owner_advance`, `backend/applier/harness/runner.py#_owner_message`). Look for a confirmation before you press.
-- A form that you cancel after a press that may have sent it, while the form is still shown, is recorded `cancelled` (`backend/applier/harness/runner.py#_harness_apply`). The job can then be applied to again. Look on the job site first.
 - The guards read wording. The word lists cover English, French and German, with a few words of other languages for send buttons.
 - The tests run on invented pages. How well the driver does on real employer sites is not established.
 - A required mark that exists only as a CSS class is seen when a class token of the field, of its label or of a box that holds this field alone is `required`, `mandatory`, `obligatoire` or `pflicht(feld)`. Other class names, and a mark drawn by a rule on some other attribute, are not seen.
-- Without a form model a value is not read back right after it is typed. What the page does to it later shows only in the ready check, as "changed after filling".
 - With `INPUT_PACE` at 0 a text goes in as one piece. Something that takes the focus during it and is gone again before the check leaves no trace.
 - A page that changes a value at a later moment (for example when the field loses the focus) is judged by the read-back, which accepts more than the check while typing: a country code before a phone number, another way to write a number, text around the value.
 - The count of 3 fields covers the whole run, not one step.
@@ -509,7 +501,7 @@ The tests use local Chromium, invented pages and scripted model answers. None co
 - How a real model answers the prompt of a letter file is not established: the tests use scripted texts. The writer has the 45 seconds of any text; whether a local model writes 2,000 characters in that time is not measured.
 - A site that keeps the uploaded letter as a draft shows it again on a later run. That run wrote no text, so its report holds none; the page is then held only if it shows the file name (`backend/applier/harness/unattended.py#kept_by_the_site`). Not reproduced.
 - A form with a text field and a required file field for the letter gets two texts from two calls: the model writes the field, code writes the file.
-- After the owner solves a CAPTCHA on the form model path, the wait ends only when the page changes or the challenge disappears.
+- After the owner solves a CAPTCHA, the wait ends only when the page changes or the challenge disappears.
 - `backend/applier/harness/send_guard.py` is named for the send guard but holds only the step evidence; the click guard itself is `click_stop` in the loop.
 
 ## Related

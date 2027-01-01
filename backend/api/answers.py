@@ -1,28 +1,33 @@
+# pyright: reportPrivateUsage=false
 """Routes for stored answers and open form questions."""
 
-from typing import Annotated, Literal
+from collections.abc import Callable, Coroutine
+from datetime import datetime
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, StringConstraints
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.deps import DBSession
 from backend.applier import answers
 from backend.applier.harness.form_model import _normal
-from backend.models import Job, JobMatch, OpenQuestion, StoredAnswer
+from backend.models import OpenQuestion, StoredAnswer
 
 
 class PrivateValidationRoute(APIRoute):
-    def get_route_handler(self):
+    """Says that a field is wrong, not which value: it can be personal."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         handler = super().get_route_handler()
 
-        async def validated(request):
+        async def validated(request: Request) -> Response:
             try:
                 return await handler(request)
             except RequestValidationError:
-                # Validation errors otherwise include the submitted personal value.
                 raise HTTPException(422, "Invalid request fields") from None
 
         return validated
@@ -58,33 +63,41 @@ class OpenInput(BaseModel):
     answer_class: AnswerClass | None = None
 
 
-def _output(row):
-    return {
-        **{
-            key: getattr(row, key)
-            for key in (
-                "id",
-                "meaning",
-                "value",
-                "answer_class",
-                "language",
-                "company",
-                "source",
-                "confirmed_at",
-                "review_after",
-            )
-        },
-        "expired": answers.expired(row),
-    }
+class AnswerOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    meaning: str
+    value: str
+    answer_class: str
+    language: str | None
+    company: str | None
+    source: str
+    confirmed_at: datetime
+    review_after: datetime | None
+    expired: bool = False
 
 
-def _error(exc):
-    if isinstance(exc, (answers.AnswerConflict, answers.DuplicateAnswer, answers.QuestionNotOpen)):
-        return HTTPException(409, str(exc))
-    return HTTPException(404 if isinstance(exc, LookupError) else 422, str(exc))
+class AnsweredOut(BaseModel):
+    remembered: bool
 
 
-async def _row(db, answer_id):
+def _output(row: StoredAnswer) -> AnswerOut:
+    return AnswerOut.model_validate(row).model_copy(update={"expired": answers.expired(row)})
+
+
+def _error(exc: ValueError | LookupError) -> HTTPException:
+    match exc:
+        case answers.AnswerConflict() | answers.DuplicateAnswer() | answers.QuestionNotOpen():
+            status = 409
+        case LookupError():
+            status = 404
+        case _:
+            status = 422
+    return HTTPException(status, str(exc))
+
+
+async def _row(db: AsyncSession, answer_id: int) -> StoredAnswer:
     row = await db.get(StoredAnswer, answer_id)
     if row is None or answers.is_mirror(row):
         raise HTTPException(404, "Answer not found")
@@ -92,54 +105,33 @@ async def _row(db, answer_id):
 
 
 @router.get("")
-async def list_answers(db: DBSession):
+async def list_answers(db: DBSession) -> list[AnswerOut]:
+    """Without the empty marks that deleted inferred answers leave."""
     rows = await db.scalars(select(StoredAnswer).order_by(StoredAnswer.id))
     return [_output(row) for row in rows if not answers.is_mirror(row) and row.value]
 
 
 @router.post("", status_code=201)
-async def create_answer(body: AnswerInput, db: DBSession):
+async def create_answer(body: AnswerInput, db: DBSession) -> AnswerOut:
     try:
         return _output(await answers.save_answer(db, **body.model_dump()))
     except ValueError as exc:
         raise _error(exc) from None
 
 
-@router.get("/open")
-async def list_open(db: DBSession):
-    rows = await db.execute(
-        select(OpenQuestion, Job.title, Job.company)
-        .join(JobMatch, JobMatch.id == OpenQuestion.job_match_id)
-        .join(Job, Job.id == JobMatch.job_id)
-        .where(OpenQuestion.status == "open")
-        .order_by(OpenQuestion.created_at, OpenQuestion.id)
-    )
-    return [
-        {
-            **{
-                key: getattr(row, key)
-                for key in ("id", "job_match_id", "question", "options", "kind", "created_at")
-            },
-            "title": title,
-            "company": company,
-        }
-        for row, title, company in rows
-    ]
-
-
 @router.post("/open/{question_id}")
-async def answer_question(question_id: int, body: OpenInput, db: DBSession):
+async def answer_question(question_id: int, body: OpenInput, db: DBSession) -> AnsweredOut:
     row = await db.get(OpenQuestion, question_id)
     remembered = bool(row and answers.can_remember(row, **body.model_dump()))
     try:
         await answers.answer_open(db, question_id, **body.model_dump())
     except (ValueError, LookupError) as exc:
         raise _error(exc) from None
-    return {"remembered": remembered}
+    return AnsweredOut(remembered=remembered)
 
 
 @router.get("/starter")
-async def starter(db: DBSession):
+async def starter(db: DBSession) -> list[dict[str, Any]]:
     meanings = {
         _normal(row.meaning)
         for row in await db.scalars(select(StoredAnswer))
@@ -153,7 +145,7 @@ async def starter(db: DBSession):
 
 
 @router.put("/{answer_id}")
-async def replace_answer(answer_id: int, body: AnswerInput, db: DBSession):
+async def replace_answer(answer_id: int, body: AnswerInput, db: DBSession) -> AnswerOut:
     row = await _row(db, answer_id)
     try:
         return _output(await answers.save_answer(db, row=row, **body.model_dump()))
@@ -162,6 +154,5 @@ async def replace_answer(answer_id: int, body: AnswerInput, db: DBSession):
 
 
 @router.delete("/{answer_id}", status_code=204)
-async def delete_answer(answer_id: int, db: DBSession):
+async def delete_answer(answer_id: int, db: DBSession) -> None:
     await answers.remove(db, await _row(db, answer_id))
-    return Response(status_code=204)

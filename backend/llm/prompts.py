@@ -62,7 +62,8 @@ RULES:
 - top_changes_hint: your top 1-3 most impactful edit suggestions, format: "Section: action"
   - Prioritise Skills reordering and adding one crucial skill the candidate can back up
   - For matches: suggest "Skills: reorder to put X first" or "Profile: emphasise X"
-  - For gaps where the skill is crucial to the role AND the candidate has *related* experience: suggest "Skills: add X"
+  - For gaps where the skill is crucial to the role AND the candidate has *related* experience: \
+suggest "Skills: add X"
   - For gaps with no related experience: suggest nothing. A CV never states a gap or a wish
     to learn something; the letter does that (never fabricate)
   - NEVER suggest modifying Experience bullets — experience must stay intact
@@ -98,7 +99,8 @@ their real profile — your job is to make small, targeted tweaks to better alig
 the target job. Think of it as optimising highlights, not rewriting.
 
 LANGUAGE RULE: Respond in the SAME LANGUAGE as the CV. If the CV is in French, all \
-replacement_text must be in French. If in English, respond in English. Match the CV language exactly.
+replacement_text must be in French. If in English, respond in English. Match the CV language \
+exactly.
 
 You receive:
 1. A LaTeX CV (full file as text)

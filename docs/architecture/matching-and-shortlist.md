@@ -104,10 +104,10 @@ The form models are those of the [shortlist](#which-model). Without a model noth
 `backend/monitor/shortlist.py#shortlist_tick` runs on the scheduler, also when the monitor is off. It does nothing until the owner has saved criteria: no posting is fetched and no model is asked. It also does nothing at the automation level Off, except after a search that the owner asked for since (`backend/applier/autopilot.py#asleep`). It judges up to 5 matches per tick.
 
 1. It picks `new` matches that have no verdict, were judged under other criteria, or were `title_only` and now have text. Newest first.
-2. It builds the profile text once (`backend/monitor/shortlist.py#_profile_text`).
+2. It builds the profile text once (`backend/monitor/profile_text.py#profile_text`).
 3. It reads the posting from its public endpoint when one is known ([details readers](job-discovery.md#details-readers)). A closed posting becomes `closed` and no model is asked.
 4. `backend/monitor/shortlist.py#_save_detail` stores the text and apply link and rescores. A posting still without text becomes `title_only`. The shortlist never skips it; only the [title gate](#the-title-gate) rejects a title. For a job board card, the paced board search reads the description later; step 1 then picks the match again.
-5. `backend/monitor/shortlist.py#judge` asks a model and checks the answer.
+5. `backend/monitor/judge.py#judge` asks a model and checks the answer.
 6. `backend/monitor/shortlist.py#_save_verdict` writes the verdict, only if the posting did not change meanwhile.
 7. It alerts when the match still awaits an alert, the verdict is `apply`, the hard filters pass and the match is less than 24 hours old.
 
@@ -127,7 +127,7 @@ The HTTP requests and model calls hold no database transaction.
 
 ### Which model
 
-`backend/monitor/shortlist.py#_models` follows the form-model setting that the form driver also uses (`backend/applier/harness/form_config.py#load_form_config`):
+`backend/monitor/form_models.py#available` follows the form-model setting that the form driver also uses (`backend/applier/harness/form_config.py#load_form_config`):
 
 | Mode | Models, in order |
 |---|---|
@@ -176,7 +176,7 @@ An invalid answer or a failed call moves to the next model. A match without an a
 
 ### Criteria, labels and the report
 
-A **criteria hash** (`backend/monitor/shortlist.py#criteria_hash`) identifies the criteria a verdict was made under. When the owner changes them, matches are judged again, without a new alert. `PUT /api/shortlist/criteria` also stores `confirmed_at`, which the hash ignores.
+A **criteria hash** (`backend/monitor/judge.py#criteria_hash`) identifies the criteria a verdict was made under. When the owner changes them, matches are judged again, without a new alert. `PUT /api/shortlist/criteria` also stores `confirmed_at`, which the hash ignores.
 
 The owner can label a match `want` or `reject`. `backend/api/shortlist.py#get_report` counts wanted jobs that were skipped. Once at least 15 wanted jobs are labelled and none was skipped, `skips_may_hide` is true and the queue screen puts skipped jobs in its hidden group (`frontend/src/lib/utils/prepare.ts#shortlist`).
 
@@ -192,14 +192,14 @@ The owner can label a match `want` or `reject`. `backend/api/shortlist.py#get_re
 - A hard filter rejects; it never only lowers the score. `backend/matching/scorer.py#score_job`, `tests/test_scorer.py#test_wrong_city_is_filtered_not_downscored`
 - Nothing is judged before the owner saves criteria, with or without the monitor. `backend/monitor/shortlist.py#shortlist_tick`, `tests/test_shortlist.py#test_nothing_is_judged_before_criteria_are_saved`
 - The title rank needs no model and a criterion that was not given changes nothing. `backend/matching/prescore.py#title_rank`, `tests/test_prescore.py#test_a_criterion_that_was_not_given_changes_nothing`
-- A description read later is scored and then judged. `backend/scraping/plan.py#PacedSearch._read_posting`, `tests/test_search_plan.py#test_descriptions_are_read_best_rank_first_then_scored_and_judged`
+- A description read later is scored and then judged. `backend/scraping/readings.py#save`, `tests/test_search_plan.py#test_descriptions_are_read_best_rank_first_then_scored_and_judged`
 - A card without a description gets a title-only score. `backend/matching/scorer.py#PROVISIONAL_MIN_CHARS`, `tests/test_scorer.py#test_description_less_card_gets_provisional_title_score`
 - Bump `backend/matching/scorer.py#SCORER_VERSION` when a scoring rule or the location data changes. `tests/test_rescore.py#test_startup_rescores_matches_stored_by_an_older_scorer`
 - The shortlist never skips a title-only posting. `backend/monitor/shortlist.py#_save_detail`, `tests/test_shortlist.py#test_title_only_is_never_skipped`
-- A quotation not in the posting turns the answer into `maybe`. `backend/monitor/shortlist.py#judge`, `tests/test_shortlist.py#test_invented_quote_becomes_maybe`
+- A quotation not in the posting turns the answer into `maybe`. `backend/monitor/judge.py#judge`, `tests/test_shortlist.py#test_invented_quote_becomes_maybe`
 - A criterion that was not given never causes a skip. `tests/test_shortlist.py#test_missing_criterion_never_skips`
 - Posting text cannot change the answer schema. `tests/test_shortlist.py#test_posting_text_cannot_change_the_schema`
-- Contact details are removed from the profile. `backend/monitor/shortlist.py#_profile_text`, `tests/test_shortlist.py#test_profile_removes_personal_data`
+- Contact details are removed from the profile. `backend/monitor/profile_text.py#profile_text`, `tests/test_shortlist.py#test_profile_removes_personal_data`
 - The shortlist logs no CV line. `tests/test_shortlist.py#test_cv_lines_never_reach_the_log`
 - The writing-model key never goes to a local form server. `backend/applier/harness/form_config.py#form_models`, `tests/test_shortlist.py#test_local_key_is_not_cloud_key`
 - A criteria change judges again without a second alert. `tests/test_shortlist.py#test_criteria_change_rejudges_newest_first_without_alerting`

@@ -112,7 +112,7 @@ LinkedIn, Indeed and Welcome to the Jungle are used only when switched on.
 
 ### Apply runs
 
-`backend/browser/chrome.py#open_context` returns the JobPilot Chrome context, starting Chrome when needed. In the container it fails when the supervised Chrome does not answer. Only where no Google Chrome is found, a site without your sign-in gets a Playwright profile of its own. The browser-agent filler never attaches to the JobPilot Chrome and cannot run in the container (`backend/applier/_strategy_common.py#build_browser`).
+`backend/browser/chrome.py#open_context` returns the JobPilot Chrome context, starting Chrome when needed. In the container it fails when the supervised Chrome does not answer. Only where no Google Chrome is found, a site without your sign-in gets a Playwright profile of its own.
 
 At the Prepare or Send level, the prepare tick opens a closed JobPilot Chrome again inside the active hours (`backend/applier/prepare.py#_reopen_chrome`).
 
@@ -124,7 +124,7 @@ At the Prepare or Send level, the prepare tick opens a closed JobPilot Chrome ag
 
 Routes under `/api/browser`: show the app, read and set the site switches, read status, open the sign-in pages (`backend/api/browser.py#browser_status`, `backend/api/browser.py#open_browser`, `backend/api/browser.py#set_signed_in_sites`). See [api-routes.md](../reference/generated/api-routes.md). In the container, status and open also return the Chrome view URL and the name of the password file, not the password.
 
-Callers: the form driver, the direct filler, the LinkedIn reader, the prepare queue, the mailbox reader and the launcher. The module calls Playwright, the Chrome HTTP endpoint on loopback, and the notification and WebSocket helpers when a session is lost.
+Callers: the form driver, the LinkedIn reader, the prepare queue, the mailbox reader and the launcher. The module calls Playwright, the Chrome HTTP endpoint on loopback, and the notification and WebSocket helpers when a session is lost.
 
 ## Rules
 
@@ -135,8 +135,7 @@ Callers: the form driver, the direct filler, the LinkedIn reader, the prepare qu
 - No flag hides automation. `tests/test_browser_attach.py#test_chrome_flags_do_not_hide_automation`.
 - Do not answer dialogs on your tabs. `tests/test_browser_attach.py#test_attach_leaves_owner_dialog_open`.
 - A JobPilot tab does not take the front. `tests/test_browser_attach.py#test_new_tab_leaves_the_owners_tab_in_front`.
-- Never dump the cookies of the attached Chrome to a file. `backend/applier/captcha_handler.py#save_session`; `tests/test_browser_attach.py#test_save_session_never_dumps_the_owners_cookies`.
-- A status read does not start Chrome. `tests/test_browser_api.py#test_status_does_not_start_chrome`.
+- A status read does not start Chrome. `tests/test_api_browser.py#test_status_does_not_start_chrome`.
 - In the container, no other Chrome is ever launched. `tests/test_container_browser.py#test_container_ensure_cannot_launch_another_chrome`.
 - A lost session is told once. `tests/test_browser_attach.py#test_a_lost_session_pauses_the_site_and_is_told_once`.
 
@@ -155,7 +154,7 @@ The profile folder is a remembered choice, not an environment setting.
 
 ## Tests
 
-`tests/test_browser_attach.py` (some tests start a real Chrome and local pages, and skip without Chrome), `tests/test_browser_api.py`, `tests/test_api_browser.py`, `tests/test_choices.py`, `tests/test_container_browser.py`.
+`tests/test_browser_attach.py` (some tests start a real Chrome and local pages, and skip without Chrome), `tests/test_api_browser.py`, `tests/test_choices.py`, `tests/test_container_browser.py`.
 
 ## Known limits
 

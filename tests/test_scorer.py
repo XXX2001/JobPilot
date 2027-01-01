@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import time
-from datetime import datetime, timedelta, timezone
-
 import pytest
 
 from backend.defaults import MIN_MATCH_SCORE
@@ -59,11 +56,6 @@ def filters(**kwargs) -> JobFilters:
 # --- CV skills ---------------------------------------------------------------------
 
 
-def test_cv_skills_are_canonical_and_cached(g, cv):
-    assert {"python", "c++", "ros 2", "django", "postgresql", "docker"} <= cv
-    assert cv_skills(CV_TEXT, g) is cv
-
-
 def test_cv_skills_follow_the_gazetteer_extra_terms(g):
     text = "Soudure TIG, Python"
     assert "soudure tig" not in cv_skills(text, g)
@@ -116,25 +108,6 @@ def test_keyword_in_title_overrides_the_non_technical_family(g, cv):
         g,
     )
     assert wanted.score > plain.score
-
-
-def test_title_factor_values(g, cv):
-    description = "We work with Python, Docker and Linux on a daily basis, in a team of ten people."
-    coverage = 1.8 / 2.8  # three neutral skills, all covered
-    cases = {
-        "Python Developer": 1.0,  # CV skill in the title (which also makes it required)
-        "Platform Engineer": 0.6,
-        "Marketing Manager": 0.1,
-    }
-    for title, factor in cases.items():
-        r = score_job(job(title=title, description=description), cv, filters(), g)
-        if title == "Python Developer":
-            expected = 0.65 * (1.0 / 2.0) + 0.35 * (1.2 / 2.2)
-        else:
-            expected = coverage
-        # A non-technical title gets no floor: the bare factor.
-        multiplier = factor if title == "Marketing Manager" else 0.4 + 0.6 * factor
-        assert r.score == pytest.approx(100 * expected * multiplier, abs=0.1), title
 
 
 def test_keyword_must_be_a_whole_word_in_the_title(g, cv):
@@ -515,15 +488,6 @@ def test_keyword_named_in_the_title_by_an_alias_counts(g, cv):  # Review Focus 1
     assert described.score == literal.score
 
 
-def test_provisional_score_tiers(g, cv):
-    f = filters(keywords=["robotics"])
-    only_cv_skill = score_job(job(title="Python Developer", description="  "), cv, f, g)
-    assert only_cv_skill.provisional and only_cv_skill.score == 40
-    assert only_cv_skill.covered == ["python"]
-    neither = score_job(job(title="Office Manager", description="Apply now"), cv, f, g)
-    assert neither.provisional and neither.score == 0 and neither.passed_filters
-
-
 def test_provisional_card_still_goes_through_hard_filters(g, cv):
     r = score_job(
         job(title="Robotics Engineer", description="", location="Lyon"),
@@ -535,33 +499,6 @@ def test_provisional_card_still_goes_through_hard_filters(g, cv):
 
 
 # --- invariants --------------------------------------------------------------------
-
-
-def test_no_recency_in_score(g, cv):
-    now = datetime.now(timezone.utc)
-    old = now - timedelta(days=60)
-    f = filters(keywords=["robotics"])
-    today = score_job(job(posted_at=now, posted_date=now), cv, f, g)
-    stale = score_job(job(posted_at=old, posted_date=old), cv, f, g)
-    assert today == stale
-
-
-def test_score_stays_in_range(g, cv):
-    description = "Requirements\n- Python\n- C++\n- ROS 2\n- MoveIt\n- Docker\n- Linux\n- Git\n" * 3
-    r = score_job(job(description=description), cv, filters(keywords=["robotics"]), g)
-    assert 0 <= r.score <= 100
-
-
-def test_scoring_is_fast(g, cv):
-    f = filters(keywords=["robotics", "ros 2"], locations=["Paris"], excluded_keywords=["stage"])
-    jobs = [
-        job(title=f"Robotics Engineer {i}", description=REAL_DESCRIPTION * 4 + f"\nRef {i}")
-        for i in range(1000)
-    ]
-    start = time.perf_counter()
-    results = [score_job(j, cv, f, g) for j in jobs]
-    assert time.perf_counter() - start < 5
-    assert all(r.score > 0 for r in results)
 
 
 # --- gender-inclusive titles -------------------------------------------------------

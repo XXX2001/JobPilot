@@ -1,46 +1,53 @@
 """Settings from the environment and ``.env``, and the paths built from them."""
 
-import logging
 import re
 import shutil
 import sys
+from contextlib import suppress
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal, cast, get_args
 
-from dotenv import dotenv_values  # type: ignore
-from pydantic import Field, SecretStr, ValidationError, field_validator  # type: ignore
-from pydantic_settings import (
-    BaseSettings,  # type: ignore
-    NoDecode,
-    SettingsConfigDict,  # type: ignore
+from cryptography.fernet import Fernet
+from dotenv import dotenv_values
+from pydantic import (
+    BeforeValidator,
+    Field,
+    SecretStr,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
 )
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-logger = logging.getLogger(__name__)
+Writer = Literal["claude", "codex", "openai", "anthropic"]  # in the order of "auto"
+NEEDS: dict[Writer, str] = {
+    "claude": "claude on PATH",
+    "codex": "codex on PATH",
+    "openai": "LLM_BASE_URL (a local server), or LLM_API_KEY or OPENAI_API_KEY (a hosted one)",
+    "anthropic": "ANTHROPIC_API_KEY or LLM_API_KEY",
+}
+
+
+def _or_auto(value: object) -> object:
+    return value.strip().lower() or "auto" if isinstance(value, str) else value
+
+
+def _names(value: object) -> object:
+    """``"LinkedIn, indeed"`` as a list of different names."""
+    parts: object = value.split(",") if isinstance(value, str) else value
+    if not isinstance(parts, (list, tuple)):
+        return value
+    names = [str(part).strip().lower() for part in cast(list[object], parts)]
+    return tuple(dict.fromkeys(name for name in names if name))
 
 
 class Settings(BaseSettings):
-    """Application settings loaded from environment or .env file."""
-
-    # extra="ignore": tolerate unknown/legacy keys in .env (e.g. a provider key
-    # left over from an older, non-model-agnostic config) rather than refusing
-    # to boot.
+    # A name in .env that no version knows any more does not stop the app.
     model_config = SettingsConfigDict(env_file=".env", case_sensitive=False, extra="ignore")
 
-    # Credentials — all optional so the app can boot with, e.g., a local
-    # OpenAI-compatible model and no cloud keys at all. What each *configured*
-    # provider actually requires is enforced by ``validate_runtime_config()``
-    # at startup (see backend/main.py). This is what lets a local-model user
-    # skip the LLM key.
-
-    # Optional
-    SERPAPI_KEY: SecretStr = SecretStr("")
     CREDENTIAL_KEY: SecretStr = SecretStr("")  # Fernet key for encrypting stored credentials
     JOB_SITE_PASSWORD: SecretStr = SecretStr("")  # Fallback for the app-stored password
 
-    # App settings with sensible defaults.
-    # With ``case_sensitive=False`` (see model_config) pydantic-settings resolves
-    # each field from the uppercased env var automatically — e.g. ``jobpilot_host``
-    # reads ``JOBPILOT_HOST`` — so the deprecated ``env=`` kwarg is unnecessary.
     jobpilot_host: str = "127.0.0.1"
     jobpilot_port: int = 8000
     jobpilot_log_level: str = "info"
@@ -48,7 +55,6 @@ class Settings(BaseSettings):
     # Tier-2 apply uses a *visible* browser by default so the user can watch and
     # intervene (logins, captchas). Set true for native servers without a display.
     # Docker apply runs always attach to the supervised Chrome on its Xvfb display.
-    jobpilot_apply_headless: bool = False
     # W02 containment (F02/F03/F05): automatic FINAL submission is opt-in.
     # Until destination verification and correction gating exist, `auto`
     # apply is refused; assisted (prefill + you submit) and manual remain.
@@ -71,7 +77,7 @@ class Settings(BaseSettings):
     # Generation. "openai" means ANY OpenAI-compatible endpoint — hosted
     # OpenAI, a local server (Ollama, LM Studio, vLLM, llama.cpp), or any other
     # vendor exposing an OpenAI-compatible endpoint, selected with LLM_BASE_URL.
-    LLM_PROVIDER: str = "auto"  # auto | claude | codex | openai | anthropic
+    LLM_PROVIDER: Annotated[Literal["auto"] | Writer, BeforeValidator(_or_auto)] = "auto"
     LLM_MODEL: str = ""  # provider default if empty
     LLM_CLI_MODEL: str = ""  # Claude: sonnet; Codex: its configured default
     LLM_BASE_URL: str = ""  # openai-compatible/local, e.g. http://localhost:11434/v1
@@ -84,14 +90,11 @@ class Settings(BaseSettings):
     # models/servers that don't recognise the flag.
     LLM_DISABLE_THINKING: bool = False
     # Browser agent: an OpenAI-compatible endpoint, or "anthropic" with BROWSER_LLM_BASE_URL.
+    # Any word starts the app: one that is not known only switches the browser agent off.
     BROWSER_LLM_PROVIDER: str = "openai"  # openai | anthropic
     BROWSER_LLM_MODEL: str = ""
     BROWSER_LLM_BASE_URL: str = ""
     BROWSER_LLM_API_KEY: SecretStr = SecretStr("")
-    # System One browser harness (disabled until an endpoint is configured).
-    DECISION_MODEL_URL: str = ""
-    DECISION_MODEL_API_KEY: SecretStr = SecretStr("")
-    DECISION_MODEL_NAME: str = "jev-latest"
     HARNESS_MAX_ACTIONS: int = 60
     # Form model selection and confirmation live in the app; the key never does.
     FORM_MODEL_API_KEY: SecretStr | None = None
@@ -99,7 +102,9 @@ class Settings(BaseSettings):
     # Sites JobPilot may open in the owner's session ("linkedin,indeed,wttj"). LinkedIn and
     # Indeed prohibit automation and may restrict the account, so none by default. A choice
     # made with "./jobpilot start --sites" or in Settings replaces it: browser/choices.py.
-    SIGNED_IN_SITES: Annotated[tuple[str, ...], NoDecode] = ()
+    SIGNED_IN_SITES: Annotated[
+        tuple[Literal["linkedin", "indeed", "wttj"], ...], NoDecode, BeforeValidator(_names)
+    ] = ()
     # Limits for one form, and for filled tabs waiting for the owner.
     FORM_WORK_SECONDS: int = 900
     FORM_MODEL_CALLS: int = 90
@@ -145,16 +150,11 @@ class Settings(BaseSettings):
     CHROME_READ_DAILY: int = Field(default=150, ge=0)  # per site and day, searches included
     # Boards whose results pages are opened in that Chrome too, instead of signed out, for the
     # places whose code is known (chrome_reader.py#PLACE_CODES). Only "linkedin" works today.
-    CHROME_SEARCH_SITES: Annotated[tuple[str, ...], NoDecode] = ()
-    # Feature flag: enable Tier 1 Playwright direct filler (mirrors SCRAPLING_ENABLED)
-    APPLY_TIER1_ENABLED: bool = True
-    # Tier 2 (browser agent) caps per agent run. Past either one the run fails
-    # closed: nothing is recorded as applied.
-    APPLY_TIER2_MAX_STEPS: int = 25
-    APPLY_TIER2_TIMEOUT_SECONDS: float = 300.0
+    CHROME_SEARCH_SITES: Annotated[
+        tuple[Literal["linkedin"], ...], NoDecode, BeforeValidator(_names)
+    ] = ()
 
     # Timeouts (seconds) — fail loudly instead of hanging forever.
-    # (Field name already maps to the env var; no need for a deprecated env=.)
     TECTONIC_TIMEOUT_SECONDS: float = 60.0
     # Per-request LLM timeout. Default sized for local/self-hosted *reasoning*
     # models (Qwen, DeepSeek-R1, etc.), where a single CV-tailoring call can
@@ -237,181 +237,83 @@ class Settings(BaseSettings):
 
     @field_validator("FORM_MODEL_API_KEY", mode="before")
     @classmethod
-    def empty_form_model_key(cls, value):
+    def _no_empty_key(cls, value: object) -> object:
         return None if value == "" else value
-
-    @field_validator("SIGNED_IN_SITES", "CHROME_SEARCH_SITES", mode="before")
-    @classmethod
-    def parse_signed_in_sites(cls, value, info):
-        if isinstance(value, str):
-            value = [site for site in value.split(",") if site.strip()]
-        if isinstance(value, (tuple, list)):
-            if any(not isinstance(site, str) for site in value):
-                raise ValueError(f"{info.field_name} accepts only linkedin, indeed and wttj")
-            sites = tuple(dict.fromkeys(site.strip().lower() for site in value))
-            if info.field_name == "CHROME_SEARCH_SITES":
-                if set(sites) - {"linkedin"}:
-                    raise ValueError("CHROME_SEARCH_SITES accepts only linkedin")
-            elif any(site not in ("linkedin", "indeed", "wttj") for site in sites):
-                raise ValueError("SIGNED_IN_SITES accepts only linkedin, indeed and wttj")
-            return sites
-        return value
 
     @field_validator(
         "SAME_HOST_GAP_SECONDS", "BOARD_GAP_SECONDS", "CHROME_READ_GAP_SECONDS", mode="before"
     )
     @classmethod
-    def parse_same_host_gap(cls, value, info):
-        if isinstance(value, str):
-            default = cls.model_fields[info.field_name].default
-            return value.split(",") if value.strip() else default
-        return value
+    def _two_numbers(cls, value: object, info: ValidationInfo) -> object:
+        if not isinstance(value, str):
+            return value
+        default = cls.model_fields[info.field_name or ""].default
+        return value.split(",") if value.strip() else default
 
     @field_validator("SAME_HOST_GAP_SECONDS", "BOARD_GAP_SECONDS", "CHROME_READ_GAP_SECONDS")
     @classmethod
-    def validate_same_host_gap(cls, value, info):
-        low, high = value
-        if not 0 <= low <= high:
+    def _low_then_high(cls, value: tuple[int, int], info: ValidationInfo) -> tuple[int, int]:
+        if not 0 <= value[0] <= value[1]:
             raise ValueError(f"{info.field_name} requires 0 <= low <= high")
         return value
 
-    def is_configured(self, field_name: str) -> bool:
-        """Return True if *field_name* holds a real, non-placeholder value.
+    def _set(self, *names: str) -> bool:
+        """Whether one of these settings holds a real value."""
+        values = (getattr(self, name) for name in names)
+        return any(
+            (value.get_secret_value() if isinstance(value, SecretStr) else value)
+            not in ("", "placeholder")
+            for value in values
+        )
 
-        Centralises the "is this credential set?" check so callers don't
-        have to know whether the underlying attribute is a plain ``str`` or
-        a ``SecretStr`` (a SecretStr instance is never equal to a plain
-        string, so naive ``value not in ("", "placeholder")`` comparisons
-        always return True — masking missing credentials).
-        """
-        raw = getattr(self, field_name, None)
-        if raw is None:
-            return False
-        if hasattr(raw, "get_secret_value"):
-            try:
-                raw = raw.get_secret_value()
-            except Exception:
-                return False
-        if not isinstance(raw, str):
-            # Unexpected non-string scalar — treat truthy as configured.
-            return bool(raw)
-        return raw not in ("", "placeholder")
+    def _usable(self, provider: Writer) -> bool:
+        match provider:
+            case "claude" | "codex":
+                return shutil.which(provider) is not None
+            case "openai":
+                return self._set("LLM_BASE_URL", "LLM_API_KEY", "OPENAI_API_KEY")
+            case "anthropic":
+                return self._set("LLM_API_KEY", "ANTHROPIC_API_KEY")
 
-    def resolve_llm_provider(self) -> str:
-        """Resolve auto without starting a CLI or contacting a provider."""
-        provider = (self.LLM_PROVIDER or "auto").lower()
-        if provider != "auto":
-            return provider
-        for cli in ("claude", "codex"):
-            if shutil.which(cli):
-                return cli
-        if any(
-            self.is_configured(name) for name in ("LLM_BASE_URL", "LLM_API_KEY", "OPENAI_API_KEY")
-        ):
-            return "openai"
-        if self.is_configured("ANTHROPIC_API_KEY"):
-            return "anthropic"
-        return "none"
+    def resolve_llm_provider(self) -> Writer | Literal["none"]:
+        """The chosen writer, or with ``auto`` the first one that is set up. Starts nothing."""
+        if self.LLM_PROVIDER != "auto":
+            return self.LLM_PROVIDER
+        # LLM_API_KEY alone means an OpenAI-compatible server: "openai" is asked before.
+        return next((name for name in get_args(Writer) if self._usable(name)), "none")
 
     def writing_model_available(self) -> bool:
-        """Whether the selected writer has an executable or API configuration."""
         provider = self.resolve_llm_provider()
-        if provider in ("claude", "codex"):
-            return shutil.which(provider) is not None
-        if provider == "openai":
-            return any(
-                self.is_configured(name)
-                for name in ("LLM_BASE_URL", "LLM_API_KEY", "OPENAI_API_KEY")
-            )
-        if provider == "anthropic":
-            return self.is_configured("LLM_API_KEY") or self.is_configured("ANTHROPIC_API_KEY")
-        return False
-
-    def llm_configured(self) -> bool:
-        """Writer availability surfaced as ``llm_key_set`` in health/onboarding."""
-        return self.writing_model_available()
+        return provider != "none" and self._usable(provider)
 
     def validate_runtime_config(self) -> list[str]:
-        """Return human-readable problems with the selected LLM providers.
-
-        Explicit generation providers must be usable; auto may find none.
-        Browser configuration is checked separately and only warns at startup.
-        """
-        problems: list[str] = []
-        _VALID_GEN = ("auto", "claude", "codex", "openai", "anthropic")
-
-        def _openai_compatible_ok(base_url_attr: str, key_attr: str) -> bool:
-            # A base_url means a local/self-hosted server (key is usually
-            # ignored); otherwise a hosted-OpenAI key is required.
-            return (
-                self.is_configured(base_url_attr)
-                or self.is_configured(key_attr)
-                or self.is_configured("OPENAI_API_KEY")
-            )
-
-        gen = (self.LLM_PROVIDER or "auto").lower()
-        if gen not in _VALID_GEN:
-            problems.append(
-                f"LLM_PROVIDER={gen!r} must be one of auto|claude|codex|openai|anthropic."
-            )
-        elif gen in ("claude", "codex") and not shutil.which(gen):
-            problems.append(f"LLM_PROVIDER={gen} requires {gen} on PATH.")
-        elif gen == "openai" and not _openai_compatible_ok("LLM_BASE_URL", "LLM_API_KEY"):
-            problems.append(
-                "LLM_PROVIDER=openai requires LLM_BASE_URL (local/self-hosted) "
-                "or LLM_API_KEY/OPENAI_API_KEY (hosted OpenAI-compatible endpoint)."
-            )
-        elif gen == "anthropic" and not (
-            self.is_configured("LLM_API_KEY") or self.is_configured("ANTHROPIC_API_KEY")
-        ):
-            problems.append("LLM_PROVIDER=anthropic requires ANTHROPIC_API_KEY (or LLM_API_KEY).")
-
-        return problems
+        """What stops a chosen writer from working; ``auto`` may find none."""
+        if self.LLM_PROVIDER == "auto" or self._usable(self.LLM_PROVIDER):
+            return []
+        return [f"LLM_PROVIDER={self.LLM_PROVIDER} requires {NEEDS[self.LLM_PROVIDER]}."]
 
     def validate_browser_llm_config(self) -> list[str]:
-        """Problems that disable Tier 2 without preventing startup."""
-        br = (self.BROWSER_LLM_PROVIDER or "openai").lower()
-        if br not in ("openai", "anthropic"):
-            return [f"BROWSER_LLM_PROVIDER={br!r} must be openai (or anthropic with a base_url)."]
-        if br == "anthropic" and not self.is_configured("BROWSER_LLM_BASE_URL"):
+        """Problems that switch the browser agent off without preventing startup."""
+        provider = self.BROWSER_LLM_PROVIDER.lower() or "openai"
+        if provider not in ("openai", "anthropic"):
+            return [f"BROWSER_LLM_PROVIDER={provider} is not known (openai|anthropic)."]
+        if provider == "anthropic" and not self._set("BROWSER_LLM_BASE_URL"):
             return ["BROWSER_LLM_PROVIDER=anthropic needs a base_url (set BROWSER_LLM_BASE_URL)."]
-        if not (
-            self.is_configured("BROWSER_LLM_BASE_URL")
-            or self.is_configured("BROWSER_LLM_API_KEY")
-            or self.is_configured("OPENAI_API_KEY")
-        ):
-            # An Anthropic key is only usable through an OpenAI-compatible base_url (checked above).
+        # An Anthropic key is only usable through an OpenAI-compatible address, checked above.
+        if not self._set("BROWSER_LLM_BASE_URL", "BROWSER_LLM_API_KEY", "OPENAI_API_KEY"):
             return ["BROWSER_LLM_PROVIDER=openai requires BROWSER_LLM_BASE_URL or an OpenAI key."]
         return []
 
 
-def _load_settings() -> "Settings":
-    """Instantiate Settings, printing a friendly hint on validation failure.
-
-    Pydantic's default ValidationError dump is intimidating for a first-time
-    user who just forgot to fill in their .env. Trade it for a concise
-    "missing X" banner plus a pointer to .env.example, then exit non-zero
-    so the launcher script (and Docker healthcheck) can detect the failure.
-    """
+def _load_settings() -> Settings:
+    """A value that does not fit ends the program with the names, not with a traceback. The
+    values stay out of the message: one of them can be a key."""
     try:
         return Settings()
     except ValidationError as exc:
-        missing = sorted(
-            {
-                ".".join(str(p) for p in e.get("loc", ()))
-                for e in exc.errors()
-                if e.get("type") == "missing"
-            }
-        )
-        sys.stderr.write("\nJobPilot configuration error\n")
-        sys.stderr.write("─" * 32 + "\n")
-        if missing:
-            sys.stderr.write("The following required environment variables are not set:\n")
-            for name in missing:
-                sys.stderr.write(f"  • {name}\n")
-            sys.stderr.write("\nCopy .env.example to .env and fill them in, then re-run.\n")
-        else:
-            sys.stderr.write(f"{exc}\n")
+        problems = "".join(
+            f"  {str(error['loc'][0]).upper()}: {error['msg']}\n" for error in exc.errors())
+        sys.stderr.write(f"\nJobPilot configuration error, see .env.example:\n{problems}")
         sys.exit(1)
 
 
@@ -420,8 +322,6 @@ def _stored_or_new_credential_key(env_path: Path) -> str:
     exists = env_path.exists()
     if exists and (stored := dotenv_values(env_path).get("CREDENTIAL_KEY")):
         return stored  # .env is read from the current folder, which may be another one.
-
-    from cryptography.fernet import Fernet  # type: ignore
 
     key = Fernet.generate_key().decode()
     text = env_path.read_text(encoding="utf-8") if exists else ""
@@ -436,19 +336,16 @@ def _stored_or_new_credential_key(env_path: Path) -> str:
     # The .env now holds the Fernet master key that decrypts every stored
     # site/Gmail credential — restrict it to the owner. Best-effort: chmod is a
     # no-op on Windows and may fail on exotic filesystems, which is non-fatal.
-    try:
+    with suppress(OSError):
         env_path.chmod(0o600)
-    except OSError:
-        pass
     return key
 
 
 settings = _load_settings()
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = Path(settings.jobpilot_data_dir)
-if not DATA_DIR.is_absolute():
-    DATA_DIR = (PROJECT_ROOT / DATA_DIR).resolve()
+_chosen = Path(settings.jobpilot_data_dir)
+DATA_DIR = _chosen if _chosen.is_absolute() else (PROJECT_ROOT / _chosen).resolve()
 # Modules that read the setting itself must mean the same folder, from any current folder.
 settings.jobpilot_data_dir = str(DATA_DIR)
 

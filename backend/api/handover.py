@@ -15,12 +15,11 @@ import re
 import secrets
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, StrictBool, StringConstraints
-from typing_extensions import Annotated
 
 from backend.api.answers import PrivateValidationRoute
 from backend.applier import handover
@@ -78,12 +77,12 @@ def _setting() -> SettingOut:
     )
 
 
-@router.get("", response_model=SettingOut)
+@router.get("")
 async def get_setting() -> SettingOut:
     return _setting()
 
 
-@router.put("", response_model=SettingOut)
+@router.put("")
 async def put_setting(body: SettingInput) -> SettingOut:
     """Switch the phone page on or off and choose where its links start."""
     problem = handover.link_problem(body.address)
@@ -95,7 +94,7 @@ async def put_setting(body: SettingInput) -> SettingOut:
     return _setting()
 
 
-@router.post("/link", response_model=LinkOut)
+@router.post("/link")
 async def link(body: LinkInput) -> LinkOut:
     """The link of the form that waits now. A command, so that it needs the local session."""
     found = handover.of_request(body.request_id)
@@ -133,64 +132,69 @@ def _asker(socket: WebSocket) -> str:
     return f"{peer} {socket.headers.get('x-forwarded-for', '')}"[:200]
 
 
+async def _claim(socket: WebSocket) -> handover.Handover | None:
+    """The waiting tab that the first message names, when it comes in time and is right."""
+    try:
+        async with asyncio.timeout(FIRST_MESSAGE_S):
+            first = await socket.receive_json()
+    except (TimeoutError, ValueError, KeyError):
+        return None  # no message in time, or not JSON
+    token = cast(dict[str, object], first).get("token") if isinstance(first, dict) else None
+    return handover.claim(token, _asker(socket))
+
+
+async def _pictures(socket: WebSocket, found: handover.Handover, me: object) -> None:
+    last, stalled = None, False
+    while found.live and found.viewer is me:
+        data = await found.frame()
+        if data is None:
+            if not stalled and found.live:
+                await socket.send_json({"t": "stalled"})
+            stalled = True
+        elif data != last or stalled:
+            last, stalled = data, False
+            width, height = found.size
+            await socket.send_json(
+                {"t": "frame", "w": width, "h": height, "seconds": int(found.seconds_left)})
+            await socket.send_bytes(data)
+        await asyncio.sleep(FRAME_SECONDS)
+
+
+async def _events(socket: WebSocket, found: handover.Handover, me: object) -> None:
+    while True:
+        event = await socket.receive_json()
+        if found.viewer is not me:
+            return
+        if event == {"t": "done"}:
+            found.finish()
+            return
+        await found.input(event)
+
+
+async def _close(socket: WebSocket, code: int) -> None:
+    with contextlib.suppress(Exception):
+        await socket.close(code)
+
+
 @phone.websocket("/handover/ws")
 async def view(socket: WebSocket) -> None:
     """Show one waiting tab to the page that holds its link, and pass the owner's input on."""
     await socket.accept()
-    found = None
     try:
-        async with asyncio.timeout(FIRST_MESSAGE_S):
-            first = await socket.receive_json()
-        token = first.get("token") if isinstance(first, dict) else None
-        found = handover.claim(token, _asker(socket))
+        found = await _claim(socket)
     except (WebSocketDisconnect, RuntimeError):
         return
-    except Exception:  # noqa: BLE001 - no message in time, or not JSON
-        pass
     if found is None:
-        with contextlib.suppress(Exception):
-            await socket.close(GONE)
-        return
+        return await _close(socket, GONE)
     me = found.attach()
-
-    async def pictures() -> None:
-        last, stalled = None, False
-        while found.live and found.viewer is me:
-            data = await found.frame()
-            if data is None:
-                if not stalled and found.live:
-                    await socket.send_json({"t": "stalled"})
-                stalled = True
-            elif data != last or stalled:
-                last, stalled = data, False
-                await socket.send_json(
-                    {
-                        "t": "frame",
-                        "w": found.size[0],
-                        "h": found.size[1],
-                        "seconds": int(found.seconds_left),
-                    }
-                )
-                await socket.send_bytes(data)
-            await asyncio.sleep(FRAME_SECONDS)
-
-    async def events() -> None:
-        while True:
-            event = await socket.receive_json()
-            if found.viewer is not me:
-                return
-            if isinstance(event, dict) and event.get("t") == "done":
-                found.finish()
-                return
-            await found.input(event)
-
-    tasks = [asyncio.create_task(pictures()), asyncio.create_task(events())]
+    tasks = [asyncio.create_task(_pictures(socket, found, me)),
+             asyncio.create_task(_events(socket, found, me))]
     try:
         await socket.send_json(
             {"t": "hello", "kind": found.kind, "seconds": int(found.seconds_left)}
         )
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-    except Exception as exc:  # noqa: BLE001 - the phone is gone
+    except (WebSocketDisconnect, RuntimeError, OSError) as exc:  # the phone is gone
         logger.debug("The phone page left: %s", type(exc).__name__)
     finally:
         for task in tasks:
@@ -199,5 +203,4 @@ async def view(socket: WebSocket) -> None:
         moved = found.live and found.viewer is not me
         if found.viewer is me:
             found.viewer = None
-        with contextlib.suppress(Exception):
-            await socket.close(DONE if found.done.is_set() else MOVED if moved else GONE)
+        await _close(socket, DONE if found.done.is_set() else MOVED if moved else GONE)

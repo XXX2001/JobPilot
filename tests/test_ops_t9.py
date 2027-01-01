@@ -1,68 +1,16 @@
-"""T9 regression tests — ops + dead-code purge.
-
-Pins:
-- ``backend.latex.validator`` is gone (module no longer importable).
-- ``LaTeXInjector.inject_summary_edit`` / ``inject_experience_edits`` are gone.
-- ``backend.latex.pipeline.generate_diff`` is gone.
-- ``backend.api.deps`` no longer exports the 5 unused getter functions.
-- ``scripts/backup_db.py`` produces a readable timestamped copy.
-- ``start.py`` honors ``JOBPILOT_HOST`` / ``JOBPILOT_PORT`` env vars.
-"""
+"""The scripts beside the app: start, backup, and the migration of old application states."""
 
 from __future__ import annotations
 
-import os
 import sqlite3
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-
-
-# ─── Dead-code purge ──────────────────────────────────────────────────────────
-
-
-def test_latex_validator_module_removed() -> None:
-    """``backend.latex.validator`` was deleted — importing it must fail."""
-    with pytest.raises(ModuleNotFoundError):
-        __import__("backend.latex.validator")
-
-
-def test_latex_injector_dead_methods_removed() -> None:
-    """``inject_summary_edit`` and ``inject_experience_edits`` are gone."""
-    from backend.latex.injector import LaTeXInjector
-
-    assert not hasattr(LaTeXInjector, "inject_summary_edit")
-    assert not hasattr(LaTeXInjector, "inject_experience_edits")
-    # The live method must still exist.
-    assert hasattr(LaTeXInjector, "inject_letter_edit")
-
-
-def test_pipeline_generate_diff_removed() -> None:
-    """``backend.latex.pipeline.generate_diff`` is gone."""
-    import backend.latex.pipeline as pipeline_mod
-
-    assert not hasattr(pipeline_mod, "generate_diff")
-
-
-def test_deps_singleton_getters_removed() -> None:
-    """The 5 never-called dependency getters are gone from ``backend.api.deps``."""
-    import backend.api.deps as deps_mod
-
-    for name in (
-        "get_session_manager",
-        "get_apply_engine",
-        "get_cv_pipeline",
-        "get_scraping_orchestrator",
-        "get_batch_runner",
-    ):
-        assert not hasattr(deps_mod, name), f"{name} should have been removed in T9"
-
-    # DBSession alias must remain — it is the only public symbol.
-    assert hasattr(deps_mod, "DBSession")
 
 
 # ─── Backup script ────────────────────────────────────────────────────────────
@@ -129,91 +77,29 @@ def test_backup_db_missing_source_returns_nonzero(tmp_path: Path) -> None:
     assert result.returncode != 0
 
 
-# ─── start.py env-var honouring ───────────────────────────────────────────────
+# ─── start.py ─────────────────────────────────────────────────────────────────
 
 
-def test_start_py_reads_jobpilot_host_and_port(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``start.main`` resolves JOBPILOT_HOST / JOBPILOT_PORT before binding.
-
-    Verified by patching out the heavy bits (``check_prerequisites``,
-    ``free_port``, the browser timer) and ``uvicorn.run`` to capture the
-    host/port it would have used.
-    """
-    # Make sure start.py is importable even though it lives at the repo root.
-    if str(REPO_ROOT) not in sys.path:
-        sys.path.insert(0, str(REPO_ROOT))
-
-    import importlib
-
-    start_mod = importlib.import_module("start")
-
-    monkeypatch.setenv("JOBPILOT_HOST", "0.0.0.0")
-    monkeypatch.setenv("JOBPILOT_PORT", "9000")
-
-    captured: dict[str, object] = {}
-
-    def _fake_uvicorn_run(_app: str, **kwargs):  # noqa: ANN001
-        captured.update(kwargs)
-
-    def _noop(*_a, **_kw):
-        return None
-
-    class _FakeTimer:
-        def __init__(self, *_a, **_kw) -> None:
-            pass
-
-        def start(self) -> None:
-            pass
-
-    monkeypatch.setattr(start_mod, "uvicorn", type("U", (), {"run": _fake_uvicorn_run}))
-    monkeypatch.setattr(start_mod, "check_prerequisites", _noop)
-    monkeypatch.setattr(start_mod, "check_port", _noop)
-    monkeypatch.setattr("threading.Timer", _FakeTimer)
-
-    start_mod.main()
-
-    assert captured["host"] == "0.0.0.0"
-    assert captured["port"] == 9000
-
-
-def test_start_py_invalid_port_falls_back_to_8000(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("env, expected", [
+    ({"JOBPILOT_HOST": "0.0.0.0", "JOBPILOT_PORT": "9000"}, ("0.0.0.0", 9000)),
+    ({"JOBPILOT_PORT": "not-a-number"}, ("127.0.0.1", 8000)),
+])
+def test_start_binds_where_the_environment_says(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, str], expected: tuple[str, int]
 ) -> None:
-    """Garbage in JOBPILOT_PORT must not crash — fall back to 8000."""
-    if str(REPO_ROOT) not in sys.path:
-        sys.path.insert(0, str(REPO_ROOT))
+    monkeypatch.syspath_prepend(str(REPO_ROOT))
+    import start
 
-    import importlib
-
-    start_mod = importlib.import_module("start")
-
-    monkeypatch.setenv("JOBPILOT_PORT", "not-a-number")
     monkeypatch.delenv("JOBPILOT_HOST", raising=False)
-
-    captured: dict[str, object] = {}
-
-    def _fake_uvicorn_run(_app: str, **kwargs):  # noqa: ANN001
-        captured.update(kwargs)
-
-    def _noop(*_a, **_kw):
-        return None
-
-    class _FakeTimer:
-        def __init__(self, *_a, **_kw) -> None:
-            pass
-
-        def start(self) -> None:
-            pass
-
-    monkeypatch.setattr(start_mod, "uvicorn", type("U", (), {"run": _fake_uvicorn_run}))
-    monkeypatch.setattr(start_mod, "check_prerequisites", _noop)
-    monkeypatch.setattr(start_mod, "check_port", _noop)
-    monkeypatch.setattr("threading.Timer", _FakeTimer)
-
-    start_mod.main()
-
-    assert captured["port"] == 8000
-    assert captured["host"] == "127.0.0.1"
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    bound = {}
+    monkeypatch.setattr(start, "uvicorn", SimpleNamespace(run=lambda _, **kw: bound.update(kw)))
+    monkeypatch.setattr(start, "check_prerequisites", lambda *_: None)
+    monkeypatch.setattr(start, "check_port", lambda *_: None)
+    monkeypatch.setattr("threading.Timer", lambda *_: SimpleNamespace(start=lambda: None))
+    start.main()
+    assert (bound["host"], bound["port"]) == expected
 
 
 # ─── Legacy-applied data migration ────────────────────────────────────────────

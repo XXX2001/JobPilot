@@ -2,26 +2,25 @@
 
 import asyncio
 import shutil
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
 
 @asynccontextmanager
-async def stay_awake(reason: str):
+async def stay_awake(reason: str) -> AsyncIterator[None]:
     """Hold for one form, one shortlist run or one owner wait, never longer.
 
     The reason must not name an employer: other programs can read it.
     """
     process = None
     if shutil.which("gnome-session-inhibit") and shutil.which("cat"):
-        try:
+        with suppress(OSError):  # a comfort: the work goes on without it
             # cat exits on pipe EOF even if we are killed; --inhibit-only would orphan the hold.
             process = await asyncio.create_subprocess_exec(
                 "gnome-session-inhibit", "--app-id", "jobpilot", "--inhibit", "suspend",
                 "--reason", reason, "cat", stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
             )
-        except Exception:
-            pass  # staying awake is a comfort; the work goes on without it
     try:
         yield
     finally:

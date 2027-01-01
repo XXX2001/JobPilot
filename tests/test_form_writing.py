@@ -3,7 +3,6 @@
 import json
 
 import pytest
-from pydantic import BaseModel
 
 from backend.applier.harness import writing
 from backend.latex import edit_checks
@@ -11,7 +10,6 @@ from backend.latex.applicator import CVApplicator
 from backend.latex.artifacts import ArtifactError, cv_file_name, pin_for_attempt, sha256_file
 from backend.llm import base, language
 from backend.llm.chain import TEXT_TOKENS, WritingChain, model_name
-from backend.llm.providers.openai_compat import LOW_REASONING, OpenAICompatClient
 from backend.llm.validators import CVModifierOutput, CVReplacement
 from tests.pdfs import real_pdf
 
@@ -31,57 +29,6 @@ French (native), English (B2), German (A2).
 
 
 # ── The local model: bounded calls, counted tokens ───────────────────────────
-
-
-class _Completions:
-    def __init__(self, answers):
-        self.answers, self.calls = list(answers), []
-
-    async def create(self, **kwargs):
-        self.calls.append(kwargs)
-        answer = self.answers.pop(0)
-        if isinstance(answer, Exception):
-            raise answer
-        usage = type("U", (), {"prompt_tokens": 800, "completion_tokens": 345})
-        message = type("M", (), {"content": answer})
-        return type("R", (), {"choices": [type("C", (), {"message": message})], "usage": usage})
-
-
-def _client(*answers):
-    client = OpenAICompatClient(api_key="k", model="folder/local.gguf", base_url="http://x/v1")
-    completions = _Completions(answers)
-    client._client = type("K", (), {
-        "chat": type("C", (), {"completions": completions}), "base_url": "http://x/v1"})
-    return client, completions
-
-
-async def test_a_bounded_text_call_sends_the_limit_and_low_reasoning():
-    client, sent = _client("letter", "plain")
-    assert await client.generate_text("p", max_tokens=700, low_reasoning=True) == "letter"
-    assert sent.calls[0]["max_tokens"] == 700
-    assert sent.calls[0]["extra_body"] == LOW_REASONING
-    assert client.last_usage == (800, 345)
-    # A hosted model is not sent what it does not know.
-    await client.generate_text("p")
-    assert "max_tokens" not in sent.calls[1] and "extra_body" not in sent.calls[1]
-
-
-async def test_json_is_asked_with_the_schema_and_falls_back_once_for_a_server_that_refuses():
-    class Out(BaseModel):
-        a: int
-
-    client, sent = _client('{"a": 1}')
-    assert (await client.generate_json("p", Out, max_tokens=50, low_reasoning=True)).a == 1
-    asked = sent.calls[0]["response_format"]
-    assert asked["type"] == "json_schema" and asked["json_schema"]["schema"]["required"] == ["a"]
-    assert sent.calls[0]["max_tokens"] == 50
-
-    refused = Exception("Error code: 400 - response_format json_schema is not supported")
-    client, sent = _client(refused, '{"a": 2}', '{"a": 3}')
-    assert (await client.generate_json("p", Out)).a == 2
-    assert sent.calls[1]["response_format"] == {"type": "json_object"}
-    assert (await client.generate_json("p", Out)).a == 3  # not asked for a schema again
-    assert len(sent.calls) == 3 and sent.calls[2]["response_format"] == {"type": "json_object"}
 
 
 class _Model:

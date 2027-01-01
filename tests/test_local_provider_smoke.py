@@ -34,7 +34,7 @@ def _endpoint_reachable(base_url: str, timeout: float = 3.0) -> bool:
     try:
         with urllib.request.urlopen(base_url.rstrip("/") + "/models", timeout=timeout):
             return True
-    except Exception:
+    except (OSError, ValueError):
         return False
 
 

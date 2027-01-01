@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
+from typing import Any
 
 from sqlalchemy import (
     JSON,
@@ -52,28 +52,28 @@ class Application(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    job_match_id: Mapped[Optional[int]] = mapped_column(
+    job_match_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("job_matches.id", ondelete="SET NULL"),
         nullable=True, index=True,
     )
     method: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(String, default="pending", index=True)
-    applied_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
     # W11: when this row reserved an automated-submission slot (naive UTC).
     # Cleared when non-submission is established; the daily guard counts it.
-    quota_reserved_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True)
-    notes: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    quota_reserved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    notes: Mapped[str | None] = mapped_column(String, nullable=True)
     # W06: how an applied row's submission is known — destination page
     # evidence, explicit user attestation, or legacy (pre-W06, unproven).
-    confirmation_source: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    confirmation_evidence: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    confirmation_source: Mapped[str | None] = mapped_column(String, nullable=True)
+    confirmation_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
     # The words of each notice or condition that autopilot accepted for the owner.
-    accepted_terms: Mapped[Optional[list]] = mapped_column(
+    accepted_terms: Mapped[list[Any] | None] = mapped_column(
         JSON(none_as_null=True), nullable=True
     )
-    error_log: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    error_log: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=naive_utc_now, index=True)
-    last_correspondence_at: Mapped[Optional[datetime]] = mapped_column(
+    last_correspondence_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True
     )
 
@@ -93,5 +93,5 @@ class ApplicationEvent(Base):
         Integer, ForeignKey("applications.id", ondelete="CASCADE"), nullable=False,
     )
     event_type: Mapped[str] = mapped_column(String, nullable=False)
-    details: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    details: Mapped[str | None] = mapped_column(String, nullable=True)
     event_date: Mapped[datetime] = mapped_column(DateTime, default=naive_utc_now)

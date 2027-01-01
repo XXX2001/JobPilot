@@ -27,12 +27,17 @@ or a log line. Remote access stays unsupported: it needs real authentication.
 from __future__ import annotations
 
 import hmac
+import ipaddress
+import json
 import logging
 import os
 import secrets
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 from urllib.parse import urlsplit
+
+from fastapi import Request
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 logger = logging.getLogger(__name__)
 
@@ -67,9 +72,9 @@ def _host_only(value: str) -> str:
     return value.rsplit(":", 1)[0] if value.count(":") == 1 else value
 
 
-def _forwarded(headers) -> str:
+def _forwarded(headers: Iterable[tuple[bytes, bytes]]) -> str:
     """Every address that a proxy named as the asker, from every such header line."""
-    found = []
+    found: list[str] = []
     for name, value in headers:
         name, text = name.lower(), value.decode("latin-1")
         if name == b"x-forwarded-for":
@@ -84,6 +89,22 @@ def _forwarded(headers) -> str:
     return ",".join(found)
 
 
+def _loopback(host: str) -> bool:
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host == "localhost"
+    return (getattr(address, "ipv4_mapped", None) or address).is_loopback
+
+
+def asked_on_this_computer(request: Request) -> bool:
+    """A page here asked, and no proxy passes the question on for another computer."""
+    if any(name in request.headers for name in ("forwarded", "x-forwarded-for", "x-real-ip")):
+        return False
+    peer = request.client.host if request.client else ""
+    return _loopback(peer) and _loopback(_host_only(request.headers.get("host", "")))
+
+
 def _cookie(header: str, name: str) -> str | None:
     for part in header.split(";"):
         k, _, v = part.strip().partition("=")
@@ -94,8 +115,9 @@ def _cookie(header: str, name: str) -> str | None:
 
 class AccessBoundary:
     def __init__(
-        self, app, *, allowed_origins: Iterable[str], extra_hosts: Iterable[str], secret: str
-    ):
+        self, app: ASGIApp, *, allowed_origins: Iterable[str], extra_hosts: Iterable[str],
+        secret: str,
+    ) -> None:
         self.app = app
         self.origins = {o.rstrip("/") for o in allowed_origins}
         self.hosts = (
@@ -105,7 +127,7 @@ class AccessBoundary:
         )
         self.secret = secret
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope["type"]
         if kind not in ("http", "websocket"):
             return await self.app(scope, receive, send)
@@ -138,7 +160,8 @@ class AccessBoundary:
         )
         if guarded:
             origin = h(b"origin").rstrip("/")
-            scheme = {"ws": "http", "wss": "https"}.get(scope.get("scheme", "http"), scope.get("scheme", "http"))
+            scheme = {"ws": "http", "wss": "https"}.get(
+                asked := scope.get("scheme", "http"), asked)
             same_origin = origin == f"{scheme}://{h(b'host')}".lower()  # Host validated above
             if origin and origin not in self.origins and not same_origin:
                 return await self._deny(kind, scope, send, 403, "Origin not allowed")
@@ -150,12 +173,12 @@ class AccessBoundary:
         return await self.app(scope, receive, send)
 
     @staticmethod
-    async def _deny(kind, scope, send, status: int, reason: str) -> None:
+    async def _deny(kind: str, scope: Scope, send: Send, status: int, reason: str) -> None:
         logger.warning("Access boundary refused %s %s: %s", kind, scope.get("path"), reason)
         if kind == "websocket":
             await send({"type": "websocket.close", "code": 1008, "reason": reason})
             return
-        body = ('{"detail":"%s"}' % reason).encode()
+        body = json.dumps({"detail": reason}).encode()
         await send(
             {
                 "type": "http.response.start",

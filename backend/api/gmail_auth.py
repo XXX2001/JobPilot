@@ -7,7 +7,6 @@ import hmac
 import logging
 import secrets
 import time
-from typing import Optional
 from urllib.parse import urlencode
 
 import httpx
@@ -60,10 +59,12 @@ def _verify_state(token: str) -> bool:
 
 
 def _ensure_oauth_configured() -> None:
-    if not _config.settings.GMAIL_CLIENT_ID or not _config.settings.GMAIL_CLIENT_SECRET.get_secret_value():
+    settings = _config.settings
+    if not settings.GMAIL_CLIENT_ID or not settings.GMAIL_CLIENT_SECRET.get_secret_value():
         raise HTTPException(
             status_code=503,
-            detail="Gmail OAuth not configured — set GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET in .env",
+            detail="Gmail OAuth not configured — set GMAIL_CLIENT_ID and "
+            "GMAIL_CLIENT_SECRET in .env",
         )
 
 
@@ -85,7 +86,7 @@ async def oauth_start() -> RedirectResponse:
 
 @router.get("/oauth/callback")
 async def oauth_callback(
-    code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None
+    code: str | None = None, state: str | None = None, error: str | None = None
 ) -> RedirectResponse:
     # A refused consent comes back with ``error`` and no ``code``.
     if not state or not _verify_state(state):
@@ -111,7 +112,8 @@ async def oauth_callback(
         if not refresh_token:
             raise HTTPException(
                 status_code=400,
-                detail="Google did not return a refresh_token — revoke the previous grant and retry.",
+                detail="Google did not return a refresh_token — revoke the previous grant "
+                "and retry.",
             )
         access_token = token_payload["access_token"]
         granted_scopes = token_payload.get("scope", " ".join(PHASE_1_SCOPES)).split()
@@ -140,10 +142,10 @@ class DisconnectBody(BaseModel):
 
 
 @router.post("/disconnect")
-async def disconnect(body: DisconnectBody) -> dict:
+async def disconnect(body: DisconnectBody) -> dict[str, bool]:
     async with AsyncSessionLocal() as session:
         cred = await load_credential(session, body.email)
-        rt: Optional[str] = None
+        rt: str | None = None
         if cred is not None:
             rt = decrypt_refresh_token(cred.encrypted_refresh_token)
         if rt:

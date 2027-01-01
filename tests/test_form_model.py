@@ -5,7 +5,6 @@ from itertools import product
 
 import pytest
 
-from backend.applier.harness.agent import HarnessResult
 from backend.applier.harness.form_model import (
     CONCERNS,
     CallLimit,
@@ -19,6 +18,7 @@ from backend.applier.harness.form_model import (
     parse_step,
     read_concern,
 )
+from backend.applier.harness.outcome import HarnessResult
 from backend.llm.base import LLMCallFailed, LLMJSONError, LLMRateLimitError
 
 

@@ -104,7 +104,7 @@ async def test_hidden_address_says_whether_it_uses_plain_http(test_app):
 
 def test_off_does_not_claim_that_nothing_is_sent(test_app):
     text = " ".join(test_app.get("/api/form-model").json()["what_is_sent"]["off"])
-    assert "No form data is sent" not in text and "older form filler" in text
+    assert "No form data is sent" not in text and "fills no form" in text
 
 
 @pytest.mark.parametrize("mode", ["auto", "local", "claude"])
@@ -208,8 +208,8 @@ async def test_address_visibility(peer, host, forwarded, visible):
         headers.append((forwarded.encode(), b""))
     request = Request({"type": "http", "client": (peer, 1), "headers": headers})
     result = await api.get_form_model(request)
-    assert result["url"] == ("https://example.test/v1" if visible else None)
-    assert result["url_hidden"] is (not visible)
+    assert result.url == ("https://example.test/v1" if visible else None)
+    assert result.url_hidden is (not visible)
 
 
 @pytest.mark.parametrize("failure", ["success", "wrong_model", "wrong_answer", "timeout"])

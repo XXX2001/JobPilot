@@ -54,9 +54,8 @@ async def load_form_config() -> FormModelConfig:
 
 
 async def form_driver_enabled() -> bool:
-    """Enable the driver for a confirmed mode or the existing decision endpoint."""
-    config = await load_form_config()
-    return config.mode != "off" or bool(settings.DECISION_MODEL_URL)
+    """Whether the owner chose and confirmed a form model."""
+    return (await load_form_config()).mode != "off"
 
 
 def address_problem(url: str, plain_http_ok: bool) -> str | None:

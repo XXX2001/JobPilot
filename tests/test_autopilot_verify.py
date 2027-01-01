@@ -14,8 +14,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from backend.applier import prepare
-from backend.applier.harness.agent import HarnessResult
 from backend.applier.harness.form_model import CONCERNS
+from backend.applier.harness.outcome import HarnessResult
 from backend.applier.harness.runner import _doubts
 from backend.database import AsyncSessionLocal
 from backend.llm.base import LLMCallFailed

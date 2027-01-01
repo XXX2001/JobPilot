@@ -2,56 +2,65 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import date, datetime
-from typing import Literal, Optional
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import select
 
-from backend.api.deps import DBSession
+from backend.api.deps import DBSession, FoundMatch, MatchJob
 from backend.api.ws_models import Status
 from backend.models.job import Job, JobMatch
-from backend.scraping import boards
+from backend.scheduler.batch_runner import BatchRunner
+from backend.scraping import boards, readings
 from backend.scraping.budget import BudgetWait
+from backend.scraping.plan import PacedSearch
 from backend.scraping.scrapling_fetcher import SiteBlocked
+from backend.scraping.source_health import SourceHealth
 from backend.security.sanitizer import sanitize_url
-from backend.utils.time import naive_utc_now
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/queue", tags=["queue"], redirect_slashes=False)
 
-
-# ─── Response schemas ─────────────────────────────────────────────────────────
+MatchStatus = Literal["new", "skipped", "applying", "applied", "rejected"]
 
 
 class QueueJobOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     title: str
     company: str
-    location: Optional[str] = None
-    country: Optional[str] = None
-    salary_min: Optional[float] = None
-    salary_max: Optional[float] = None
-    description: Optional[str] = None
+    location: str | None = None
+    country: str | None = None
+    salary_min: float | None = None
+    salary_max: float | None = None
+    description: str | None = None
     url: str
     apply_url: str = ""
     apply_method: str = ""
-    posted_at: Optional[datetime] = None
+    posted_at: datetime | None = None
 
-    model_config = ConfigDict(from_attributes=True)
+    @field_validator("url", "apply_url", "apply_method", mode="before")
+    @classmethod
+    def _no_null(cls, value: str | None) -> str:
+        return value or ""
 
 
 class QueueMatchOut(BaseModel):
-    id: int  # match ID — matches frontend's match.id
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
     job_id: int
     score: float
     provisional: bool = False  # scored on the title alone
     location_unverified: bool = False  # passed a country filter without proof
     status: str
-    batch_date: Optional[date] = None
+    batch_date: date | None = None
     matched_at: datetime
     triage: str | None = None
     triage_reason: str | None = None
@@ -60,7 +69,7 @@ class QueueMatchOut(BaseModel):
     triage_model: str | None = None
     owner_label: str | None = None
     pre_score: float | None = None  # title-only rank, while the posting has no text
-    job: QueueJobOut  # nested — matches frontend's match.job.title etc.
+    job: QueueJobOut
 
 
 class QueueOut(BaseModel):
@@ -69,7 +78,9 @@ class QueueOut(BaseModel):
 
 
 class PlanOut(BaseModel):
-    """Where the paced board search stands (``backend/scraping/plan.py#PlanStatus``)."""
+    """Where the paced board search stands (``backend/scraping/plan_status.py#PlanStatus``)."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     waiting: int = 0
     done: int = 0
@@ -78,24 +89,24 @@ class PlanOut(BaseModel):
     new: int = 0
     to_read: int = 0
     read_today: int = 0
-    next_at: Optional[datetime] = None  # UTC, without a zone
+    next_at: datetime | None = None  # UTC, without a zone
     text: str = ""
 
 
 class BatchStatusOut(BaseModel):
     running: bool
-    last_status: Optional[Status] = None
-    plan: Optional[PlanOut] = None
+    last_status: Status | None = None
+    plan: PlanOut | None = None
 
 
 class RefreshResponse(BaseModel):
     status: Literal["started"]
     message: str
-    plan: Optional[PlanOut] = None
+    plan: PlanOut | None = None
 
 
 class PreviewMatchOut(BaseModel):
-    """One previewed match — mirrors the dry-run preview dict from BatchRunner."""
+    model_config = ConfigDict(from_attributes=True)
 
     title: str
     company: str
@@ -110,9 +121,17 @@ class PreviewResponse(BaseModel):
     note: str = ""
 
 
+class SourceHealthOut(BaseModel):
+    sources: list[SourceHealth]
+
+
+class StatusUpdate(BaseModel):
+    status: MatchStatus
+
+
 class MatchStatusUpdateOut(BaseModel):
     match_id: int
-    status: Literal["new", "skipped", "applying", "applied", "rejected"]
+    status: MatchStatus
 
 
 class EnrichmentResponse(BaseModel):
@@ -120,13 +139,19 @@ class EnrichmentResponse(BaseModel):
     description: str
 
 
-# ─── Routes ───────────────────────────────────────────────────────────────────
+def _match_out(match: JobMatch, job: Job) -> QueueMatchOut:
+    shown = QueueJobOut.model_validate(job)
+    shown.apply_url = shown.apply_url or shown.url
+    columns = {name: getattr(match, name) for name in QueueMatchOut.model_fields if name != "job"}
+    if not match.provisional:
+        columns["pre_score"] = None
+    return QueueMatchOut(**columns, job=shown)
 
 
-@router.get("", response_model=QueueOut)
-async def get_queue(db: DBSession):
-    """Return all pending matches (status='new'), newest batch first."""
-    stmt = (
+@router.get("")
+async def get_queue(db: DBSession) -> QueueOut:
+    """Every match that waits (status 'new'), newest batch first."""
+    rows = await db.execute(
         select(JobMatch, Job)
         .join(Job, Job.id == JobMatch.job_id)
         .where(JobMatch.status == "new")
@@ -137,75 +162,37 @@ async def get_queue(db: DBSession):
             JobMatch.pre_score.is_(None), JobMatch.pre_score.desc(),
         )
     )
-    result = await db.execute(stmt)
-    rows = result.all()
-
     matches = [_match_out(match, job) for match, job in rows]
-
     return QueueOut(matches=matches, total=len(matches))
 
 
-async def _plan_out(request: Request) -> PlanOut | None:
-    plan = getattr(request.app.state, "search_plan", None)
-    if plan is None:
-        return None
-    try:
-        status = await plan.status()
-    except Exception:  # noqa: BLE001 - the status must not fail the route
-        logger.warning("Search plan status failed", exc_info=True)
-        return None
-    return PlanOut(
-        waiting=status.waiting, done=status.done, failed=status.failed,
-        found=status.found, new=status.new,
-        to_read=status.to_read, read_today=status.read_today, next_at=status.next_at,
-        text=status.text,
-    )
-
-
-@router.get("/status", response_model=BatchStatusOut)
+@router.get("/status")
 async def get_batch_status(request: Request) -> BatchStatusOut:
-    """Return the batch running state, the last progress message and the board search plan.
-
-    ``last_status`` is the newest message of the batch run or of the plan. ``plan`` says
-    what the board search found, what is new, what waits and until when.
-    """
-    runner = getattr(request.app.state, "batch_runner", None)
-    plan = getattr(request.app.state, "search_plan", None)
-    out = await _plan_out(request)
-    if runner is None:
-        return BatchStatusOut(running=False, last_status=None, plan=out)
-    last = runner.last_status
-    if not runner.running and plan is not None and plan.last_status is not None:
-        last = plan.last_status  # the plan goes on after the run
+    """The newest message of the batch run or of the board search, and where the search stands."""
+    runner: BatchRunner = request.app.state.batch_runner
+    plan: PacedSearch = request.app.state.search_plan
+    try:
+        out = PlanOut.model_validate(await plan.status())
+    except Exception:  # noqa: BLE001 - the state of the batch run is shown without it
+        logger.warning("Search plan status failed", exc_info=True)
+        out = None
+    # The plan goes on after the run.
+    last = runner.last_status if runner.running else plan.last_status or runner.last_status
     return BatchStatusOut(running=runner.running, last_status=last, plan=out)
 
 
 @router.get("/source-health")
-async def get_source_health(request: Request):
-    """Return per-source scrape health (in-memory, lives with the orchestrator).
-
-    Each entry is a dict with ``source``, ``status`` (one of ``healthy``,
-    ``degraded``, ``down``, ``unknown``), ``last_outcome``, ``last_attempt_at``,
-    ``last_success_at``, ``consecutive_failures``, ``last_error``,
-    ``last_job_count``, ``total_attempts``, ``total_jobs``, and ``history``
-    (rolling window of the last 5 outcomes).
-
-    Empty list when no scrape has run since process start.
-    """
-    orchestrator = getattr(request.app.state, "scraping_orchestrator", None)
-    if orchestrator is None:
-        return {"sources": []}
-    tracker = getattr(orchestrator, "source_health", None)
-    if tracker is None:
-        return {"sources": []}
-    return {"sources": tracker.snapshot()}
+async def get_source_health(request: Request) -> SourceHealthOut:
+    """How the last searches of each source ended, since the app started."""
+    return SourceHealthOut(sources=request.app.state.source_health.snapshot())
 
 
-@router.post("/refresh", response_model=RefreshResponse | PreviewResponse)
+_RUNS: set[asyncio.Task[object]] = set()  # asyncio keeps no reference of its own
+
+
+@router.post("/refresh")
 async def refresh_queue(
-    request: Request,
-    db: DBSession,  # noqa: ARG001
-    dry_run: bool = Query(False),
+    request: Request, dry_run: bool = Query(False)
 ) -> RefreshResponse | PreviewResponse:
     """Start a search, or add to the one under way. Returns at once.
 
@@ -215,203 +202,83 @@ async def refresh_queue(
     wait adds none. The custom sites and the CV step run now, in a background task, unless
     such a run is already under way.
 
-    ``dry_run=true``: searches the custom sites INLINE and returns
-    ``{"status": "preview", "matches": [...], "total": N}``. It writes nothing, queues no
-    board search and tailors no CV. It can still run the browser agent on the custom sites.
+    ``dry_run=true`` searches the custom sites and returns what would be matched. It writes
+    nothing, queues no board search and tailors no CV. It can still run the browser agent.
     """
-    import asyncio
-
-    runner = getattr(request.app.state, "batch_runner", None)
-    if runner is None:
-        raise HTTPException(status_code=503, detail="Batch runner not available")
-    plan = getattr(request.app.state, "search_plan", None)
-
+    runner: BatchRunner = request.app.state.batch_runner
     if dry_run:
         if runner.running:
             raise HTTPException(status_code=409, detail="A search is already in progress")
-        preview = await runner.run_batch(dry_run=True)
-        matches = [PreviewMatchOut(**m) for m in (preview or [])]
-        note = "" if plan is None else (
+        found = [PreviewMatchOut.model_validate(match)
+                 for match in await runner.run_batch(dry_run=True) or []]
+        return PreviewResponse(status="preview", matches=found, total=len(found), note=(
             "The preview covers the custom sites. The job boards are searched one request "
-            "at a time by the search plan, which a preview does not start."
-        )
-        return PreviewResponse(status="preview", matches=matches, total=len(matches), note=note)
-
-    out = None
-    if plan is not None:
-        await plan.top_up()
-        out = await _plan_out(request)
+            "at a time by the search plan, which a preview does not start."))
+    plan = PlanOut.model_validate(await request.app.state.search_plan.top_up())
+    message = plan.text[:1].upper() + plan.text[1:]
     if runner.running:
-        if out is None:
-            raise HTTPException(status_code=409, detail="A search is already in progress")
         return RefreshResponse(
-            status="started", plan=out,
-            message="A run is in progress. " + out.text[:1].upper() + out.text[1:],
-        )
-
-    async def _run():
-        try:
-            await runner.run_batch()
-        except Exception as exc:
-            logger.error("Batch run error: %s", exc)
-
-    asyncio.create_task(_run())
-    message = "Job search triggered in background"
-    if out is not None:
-        message = out.text[:1].upper() + out.text[1:]
-    return RefreshResponse(status="started", message=message, plan=out)
+            status="started", plan=plan, message="A run is in progress. " + message)
+    run = asyncio.create_task(runner.run_batch())
+    _RUNS.add(run)
+    run.add_done_callback(_RUNS.discard)
+    return RefreshResponse(status="started", message=message, plan=plan)
 
 
-@router.get("/{match_id}", response_model=QueueMatchOut)
-async def get_match(match_id: int, db: DBSession):
-    """Return a single match with its nested job."""
-    stmt = select(JobMatch, Job).join(Job, Job.id == JobMatch.job_id).where(JobMatch.id == match_id)
-    row = (await db.execute(stmt)).first()
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"Match {match_id} not found")
-    match, job = row
+@router.get("/{match_id}")
+async def get_match(match: FoundMatch, job: MatchJob) -> QueueMatchOut:
     return _match_out(match, job)
 
 
-def _match_out(match: JobMatch, job: Job) -> QueueMatchOut:
-    return QueueMatchOut(
-        id=match.id,
-        job_id=job.id,
-        score=match.score,
-        provisional=match.provisional,
-        location_unverified=match.location_unverified,
-        status=match.status,
-        batch_date=match.batch_date,
-        matched_at=match.matched_at,
-        triage=match.triage,
-        triage_reason=match.triage_reason,
-        triage_quote=match.triage_quote,
-        triage_missing=match.triage_missing,
-        triage_model=match.triage_model,
-        owner_label=match.owner_label,
-        pre_score=match.pre_score if match.provisional else None,
-        job=QueueJobOut(
-            id=job.id,
-            title=job.title,
-            company=job.company,
-            location=job.location,
-            country=job.country,
-            salary_min=job.salary_min,
-            salary_max=job.salary_max,
-            description=job.description,
-            url=job.url,
-            apply_url=job.apply_url or job.url or "",
-            apply_method=job.apply_method or "",
-            posted_at=job.posted_at,
-        ),
-    )
+@router.patch("/{match_id}/skip")
+async def skip_match(match: FoundMatch, db: DBSession) -> MatchStatusUpdateOut:
+    return await update_match_status(match, StatusUpdate(status="skipped"), db)
 
 
-@router.patch("/{match_id}/skip", response_model=MatchStatusUpdateOut)
-async def skip_match(match_id: int, db: DBSession) -> MatchStatusUpdateOut:
-    """Mark a queue match as skipped."""
-    stmt = select(JobMatch).where(JobMatch.id == match_id)
-    match = (await db.execute(stmt)).scalar_one_or_none()
-    if match is None:
-        raise HTTPException(status_code=404, detail=f"Match {match_id} not found")
-    match.status = "skipped"
-    await db.commit()
-    return MatchStatusUpdateOut(match_id=match_id, status="skipped")
-
-
-class StatusUpdate(BaseModel):
-    status: Literal["new", "skipped", "applying", "applied", "rejected"]
-
-
-@router.patch("/{match_id}/status", response_model=MatchStatusUpdateOut)
+@router.patch("/{match_id}/status")
 async def update_match_status(
-    match_id: int, body: StatusUpdate, db: DBSession
+    match: FoundMatch, body: StatusUpdate, db: DBSession
 ) -> MatchStatusUpdateOut:
-    """Update the status of a queue match (new, skipped, applying, applied).
-
-    Pydantic enforces the allowed-status vocabulary at request-validation
-    time, so any out-of-range value returns 422 before reaching the handler.
-    """
-    stmt = select(JobMatch).where(JobMatch.id == match_id)
-    match = (await db.execute(stmt)).scalar_one_or_none()
-    if match is None:
-        raise HTTPException(status_code=404, detail=f"Match {match_id} not found")
     match.status = body.status
     await db.commit()
-    return MatchStatusUpdateOut(match_id=match_id, status=body.status)
+    return MatchStatusUpdateOut(match_id=match.id, status=body.status)
 
 
-@router.post("/{match_id}/enrich-description", response_model=EnrichmentResponse)
+@router.post("/{match_id}/enrich-description")
 async def enrich_job_description(
-    match_id: int, db: DBSession, request: Request
+    match: FoundMatch, job: MatchJob, db: DBSession, request: Request
 ) -> EnrichmentResponse:
     """Read the full job description from the posting's page, on the owner's request.
 
     One signed-out request, inside the site's request budget, which the search plan
     shares: when the site may not be asked now the answer is 429 with ``Retry-After``.
-    A page whose structure is known is read in code; else the writing model extracts
-    the description.
     """
-    stmt = select(JobMatch, Job).join(Job, Job.id == JobMatch.job_id).where(JobMatch.id == match_id)
-    row = (await db.execute(stmt)).first()
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"Match {match_id} not found")
-
-    match, job = row
-
     url = sanitize_url(job.url or "")
     if not url:
         raise HTTPException(status_code=422, detail="Job has no URL to fetch description from")
-
-    plan = getattr(request.app.state, "search_plan", None)
-    fetcher = getattr(plan, "fetcher", None)
-    if fetcher is None:
-        llm_client = getattr(request.app.state, "llm", None)
-        if llm_client is None:
-            raise HTTPException(status_code=503, detail="LLM client not available")
-        from backend.scraping.scrapling_fetcher import ScraplingFetcher
-
-        fetcher = ScraplingFetcher(llm_client)
-
+    fetcher = request.app.state.search_plan.fetcher
+    site, stored = boards.site_of(url), False
     try:
-        site = boards.site_of(url)
         html = await fetcher.fetch_page(url, site=site or "", kind="enrich")
-        if not html:
-            raise HTTPException(status_code=502, detail="Could not fetch job page")
-        description = await fetcher.read_posting(html, site)
-
-        if description and len(description) > 50:
-            job.description = description.strip()
-            match.enriched_at = naive_utc_now()
-            from backend.matching.matcher import load_matcher
-            from backend.monitor import poller
-
-            # The score with the text; the shortlist then judges the match.
-            poller.rescore_match(
-                match, job, await load_matcher(db), await poller._load_filters(db)
-            )
-            await db.commit()
-            logger.info(
-                "Enriched description for job_id=%d (%d chars)", job.id, len(job.description)
-            )
-            return EnrichmentResponse(status="enriched", description=job.description)
-        else:
-            return EnrichmentResponse(status="no_change", description=job.description or "")
-
-    except HTTPException:
-        raise
+        if html:
+            text = await fetcher.read_posting(html, site)
+            stored = await readings.save(match.id, text, tried=False, asked=True)
     except BudgetWait as exc:
         seconds = max(1, int(exc.seconds))
         raise HTTPException(
-            status_code=429,
+            status_code=429, headers={"Retry-After": str(seconds)},
             detail=(
                 f"{exc.host} may not be asked now ({exc.reason}). Try again in "
                 f"{max(1, round(seconds / 60))} min, or open the posting yourself."
-            ),
-            headers={"Retry-After": str(seconds)},
-        )
+            )) from exc
     except SiteBlocked as exc:
-        raise HTTPException(status_code=502, detail=f"{exc}. Open the posting yourself.")
-    except Exception:
-        logger.warning("Failed to enrich description for match_id=%d", match_id, exc_info=True)
-        raise HTTPException(status_code=502, detail="Enrichment failed")
+        raise HTTPException(
+            status_code=502, detail=f"{exc}. Open the posting yourself.") from exc
+    except Exception as exc:
+        logger.warning("Failed to enrich description for match_id=%d", match.id, exc_info=True)
+        raise HTTPException(status_code=502, detail="Enrichment failed") from exc
+    if not html:
+        raise HTTPException(status_code=502, detail="Could not fetch job page")
+    await db.refresh(job)
+    return EnrichmentResponse(
+        status="enriched" if stored else "no_change", description=job.description or "")

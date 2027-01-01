@@ -5,7 +5,6 @@ import hashlib
 
 import pytest
 from sqlalchemy import create_engine, inspect, select, text
-from sqlalchemy.exc import IntegrityError
 
 from alembic import command
 from backend.database import AsyncSessionLocal
@@ -33,50 +32,13 @@ def _job(source_id: int | None, external_id: str | None, n: int) -> Job:
     )
 
 
-async def test_source_external_id_is_unique():
-    async with AsyncSessionLocal() as session:
-        sid = await _source(session)
-        session.add_all([_job(sid, "42", 1), _job(sid, "42", 2)])
-        with pytest.raises(IntegrityError):
-            await session.commit()
-
-
-async def test_same_external_id_on_another_source_is_allowed():
-    async with AsyncSessionLocal() as session:
-        a = await _source(session, "a")
-        b = await _source(session, "b")
-        session.add_all([_job(a, "42", 1), _job(b, "42", 2)])
-        await session.commit()
-
-
 @pytest.mark.parametrize("external_id", [None, ""])
 async def test_missing_external_id_is_not_constrained(external_id):
     async with AsyncSessionLocal() as session:
         sid = await _source(session)
         session.add_all([_job(sid, external_id, 1), _job(sid, external_id, 2)])
         await session.commit()
-
-
-async def test_poll_state_defaults():
-    async with AsyncSessionLocal() as session:
-        sid = await _source(session)
-        session.add(_job(sid, "1", 1))
-        await session.commit()
-        src = (await session.execute(select(JobSource))).scalar_one()
-        job = (await session.execute(select(Job))).scalar_one()
-    assert src.fail_count == 0
-    assert (src.poll_interval_s, src.next_poll_at, src.etag) == (None, None, None)
-    assert (src.last_error, src.window_hours) == (None, None)
-    assert (job.first_seen_at, job.last_seen_at) == (None, None)
-
-
-def test_next_poll_at_is_indexed(tmp_path):
-    db = tmp_path / "m01.db"
-    command.upgrade(_alembic_config(f"sqlite+aiosqlite:///{db}"), "head")
-    eng = create_engine(f"sqlite:///{db}")
-    indexed = {tuple(i["column_names"]) for i in inspect(eng).get_indexes("job_sources")}
-    eng.dispose()
-    assert ("next_poll_at",) in indexed
+        assert len((await session.scalars(select(Job))).all()) == 2
 
 
 def test_m01_upgrades_existing_rows_and_downgrades(tmp_path):
@@ -166,7 +128,7 @@ def test_m01_rehashes_legacy_rows_so_they_are_still_found(tmp_path):
 
 def test_raw_job_accepts_long_descriptions():
     assert len(RawJob(title="t", company="c", description="x" * 20000).description) == 20000
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="description"):
         RawJob(title="t", company="c", description="x" * 20001)
 
 

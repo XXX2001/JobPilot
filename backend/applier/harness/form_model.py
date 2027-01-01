@@ -1,19 +1,33 @@
 """Keep form choices within observed controls and owner-supplied facts."""
 
+from __future__ import annotations
+
 import json
 import re
 import time
 import unicodedata
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import asdict, dataclass, replace
+from typing import cast
 
 from backend.llm import usage
 from backend.llm.base import LLMCallFailed, LLMJSONError, LLMRateLimitError
 
-from .decide import _PAGE_KINDS, _action_space
+from .page_types import Action, Control, PastStep, Reading, Scroll, Snapshot, Wait
 from .snapshot import ADVANCE_PATTERN, MAX_SELECT_OPTIONS, PAGE_TEXT_LIMIT, match_option
 
-# The whole text of nearly every form page. The decision model keeps the shorter PAGE_TEXT_CHARS.
+# The whole text of nearly every form page.
 FORM_TEXT_CHARS = PAGE_TEXT_LIMIT
+_OPERATIONS = {"click": "CLICK", "fill": "TYPE_TEXT", "select": "SELECT"}
+_PAGE_KINDS = {
+    "application_form": "A job application form to fill in.",
+    "login_wall": "Login or account creation is required to continue.",
+    "captcha": "A CAPTCHA or human verification challenge blocks progress.",
+    "application_received": "Confirmation that the application has been received or submitted.",
+    "job_description": "A job description or listing with an option to apply.",
+    "error": "An error page or unavailable job.",
+    "other": "Any other kind of page.",
+}
 # How the message begins when every model was silent: no quota, no server, no time.
 NO_ANSWER = "No form model answered."
 
@@ -52,7 +66,7 @@ def read_concern(answer) -> str:
 class Step:
     page_kind: str
     operation: str
-    action: dict | None
+    action: Control | None
     option: str | None
     fact_id: str | None
     written: bool
@@ -65,6 +79,49 @@ class Step:
     # What the server counted for this answer, when it says so.
     prompt_tokens: int | None = None
     answer_tokens: int | None = None
+
+
+def _some(action: Control, *names: str) -> dict:
+    """The named parts of a control that it has, for the model to read."""
+    said = cast("dict[str, object]", action)
+    return {name: said[name] for name in names if name in said}
+
+
+def _action_space(actions: list[Action]) -> tuple[
+    list[dict], dict[str, dict[str, Control]], dict[str, Scroll | Wait]
+]:
+    """One index per observed (frame, node), with targets owned by each operation."""
+    elements, indices, targets, controls = [], {}, {}, {}
+    for action in actions:
+        if action["kind"] == "scroll" or action["kind"] == "wait":
+            controls[action["id"].upper()] = action
+            continue
+        node = (action.get("frame", 0), action["node"])
+        if node not in indices:
+            if len(elements) >= 250:
+                continue
+            index = str(len(elements) + 1)
+            indices[node] = index
+            element = _some(action, "role", "value", "checked", "selected", "expanded")
+            element.update(index=index, label=action["label"].split(" → ")[0], operations=[])
+            if action["kind"] == "select":
+                element["value"] = action.get("current_value", "")
+                element["options"] = []
+            elements.append(element)
+        index = indices[node]
+        operation = _OPERATIONS[action["kind"]]
+        group = targets.setdefault(operation, {})
+        element = elements[int(index) - 1]
+        if operation not in element["operations"]:
+            element["operations"].append(operation)
+        target = index
+        if action["kind"] == "select":
+            target = f"{index}:{len(element['options']) + 1}"
+            element["options"].append(
+                {"index": target, "label": action["label"], "value": action["value"]}
+            )
+        group[target] = action
+    return elements, targets, controls
 
 
 class FormModelError(RuntimeError):
@@ -311,7 +368,7 @@ def owner_only(question: str) -> str | None:
     return None
 
 
-def sends_by_assent(action: dict) -> bool:
+def sends_by_assent(action: Control) -> bool:
     """A "Yes" or "OK" that answers "Send your application?" sends it."""
     texts = (_question(action), action.get("full_nearby", ""), action.get("surround", ""))
     return (
@@ -334,7 +391,7 @@ _FOUND_JOB = re.compile(
 _LETTER = re.compile(r"\bnewsletters?\b")
 
 
-def _owner_control(action: dict) -> str | None:
+def _owner_control(action: Control) -> str | None:
     role = action.get("role", "")
     question = _question(action)
     label = action.get("label", "")
@@ -382,7 +439,7 @@ def _owner_control(action: dict) -> str | None:
     return None
 
 
-def _about_cookies(text: str, action: dict) -> bool:
+def _about_cookies(text: str, action: Control) -> bool:
     """Whether an "Accept" control belongs to a cookie banner, not to a form or a notice."""
     text = _normal(f"{text} {action.get('surround', '')}")
     # The links inside a notice name what is accepted: "our [Terms of Service] and cookies".
@@ -404,7 +461,7 @@ _REFUSAL = re.compile(
 )
 
 
-def refuses_tracking(action: dict) -> bool:
+def refuses_tracking(action: Control) -> bool:
     """The refusal on a tracking notice that never says "cookie". Pressing it accepts nothing."""
     around = _normal(action.get("surround", ""))
     return (
@@ -419,7 +476,7 @@ def refuses_tracking(action: dict) -> bool:
     )
 
 
-def declares_by_pressing(action: dict, page_text: str = "") -> bool:
+def declares_by_pressing(action: Control, page_text: str = "") -> bool:
     """Whether the page says that pressing this advance button gives an agreement."""
     label = _normal(action.get("full_label") or action.get("label", "")).strip(" .!?:>")
     around = _normal(action.get("surround", ""))
@@ -608,7 +665,7 @@ def plain_identity(question: str, fact: Fact) -> bool:
     )
 
 
-def _question(action: dict) -> str:
+def _question(action: Reading) -> str:
     """The question as the page asks it; ``question`` is cut for the model's list."""
     return action.get("full_question") or action.get("question", "")
 
@@ -621,13 +678,13 @@ _ALL_BOXES = re.compile(
 )
 
 
-def ticks_all(action: dict) -> bool:
+def ticks_all(action: Control) -> bool:
     return action.get("role") in {"checkbox", "switch"} and bool(
         _ALL_BOXES.match(_normal(action.get("full_label") or action.get("label", "")))
     )
 
 
-def statement(action: dict) -> bool:
+def statement(action: Control) -> bool:
     """A box that is a declaration of its own, whatever stands above or below it."""
     # Under a legend such as "Declarations" too, when the box itself declares something.
     return action.get("role") in {"checkbox", "switch"} and bool(
@@ -636,16 +693,16 @@ def statement(action: dict) -> bool:
     )
 
 
-def _group(action: dict):
+def _group(action: Reading):
     """What identifies the question of a choice, so that all its answers go together."""
-    if action.get("group") is not None:
-        return action.get("frame", 0), "group", action["group"]
+    if (group := action.get("group")) is not None:
+        return action.get("frame", 0), "group", group
     if action.get("role") in {"radio", "checkbox"} and action.get("question"):
         return action.get("frame", 0), "question", _question(action)
     return None
 
 
-def _answers(action: dict) -> bool:
+def _answers(action: Control) -> bool:
     """A click that states something about the applicant, not one that opens or moves on."""
     if action.get("role") in _ANSWER_ROLES:
         return True
@@ -659,7 +716,7 @@ def _answers(action: dict) -> bool:
     )
 
 
-def _prose(action: dict) -> bool:
+def _prose(action: Control) -> bool:
     """Only an open question may get a written text; anything with one true answer needs a fact."""
     label = _normal(action.get("full_label") or action["label"])
     if label in {"", action.get("role")}:
@@ -673,11 +730,11 @@ def _prose(action: dict) -> bool:
     return bool(action.get("multiline")) and not _ASKED.search(label)
 
 
-def _option_text(action: dict) -> str:
+def _option_text(action: Control) -> str:
     return action.get("option_label") or action["label"].split(" → ", 1)[-1]
 
 
-def control_key(snap: dict, action: dict) -> str:
+def control_key(snap: Snapshot, action: Reading) -> str:
     """Do not let restarted node ids inherit a previous document's skips."""
     frame = action.get("frame", 0)
     frames = snap.get("frames", [])
@@ -687,7 +744,7 @@ def control_key(snap: dict, action: dict) -> str:
     return json.dumps([frame, document, action.get("node")], separators=(",", ":"))
 
 
-def numbered(snap: dict) -> dict[str, list[dict]]:
+def numbered(snap: Snapshot) -> dict[str, list[Control]]:
     """Use the same control numbering for text and screenshot marks."""
     elements, targets, _ = _action_space(snap["actions"])
     groups = {element["index"]: [] for element in elements}
@@ -755,7 +812,10 @@ Rules:
 )
 
 
-def build_question(snap, goal, facts, history, skipped, *, clean=lambda v: v):
+def build_question(
+    snap: Snapshot, goal: str, facts: list[Fact], history: Sequence[PastStep],
+    skipped: Collection[str], *, clean: Callable[[str], str] = lambda v: v,
+):
     ids = [fact.id for fact in facts]
     if len(set(ids)) != len(ids) or set(ids) & _RESERVED:
         raise ValueError("Fact identifiers must be unique and not reserved")
@@ -769,10 +829,8 @@ def build_question(snap, goal, facts, history, skipped, *, clean=lambda v: v):
         number = element["index"]
         actions = groups[number]
         for key in ("question", "nearby", "required", "invalid", "prefilled", "options_total"):
-            for a in actions:
-                if a.get(key) or key == "options_total" and key in a:
-                    element[key] = a[key]
-                    break
+            said = [_some(a, key) for a in actions]
+            element |= next((a for a in said if a.get(key) or key == "options_total" and a), {})
         left = any(
             control_key(snap, a) in skipped
             or _group(a) in skipped_groups
@@ -877,7 +935,7 @@ def build_question(snap, goal, facts, history, skipped, *, clean=lambda v: v):
     return text, schema, targets
 
 
-def parse_step(answer, schema, targets, facts, model, ms) -> Step:
+def parse_step(answer, schema, targets, facts: list[Fact], model, ms) -> Step:
     """Reject unsafe combinations independently of the model's schema support."""
     properties = schema["properties"]
     # A model that leaves "concern" out still gives a usable step. It did not judge the page:
@@ -946,8 +1004,8 @@ class ModelChain:
         self._has_step = self._notified = False
         self._failures = []
         self._silent = True  # until one fails for another reason than not answering
-        self.seen: dict | None = None  # the page of the latest question
-        self.documents: list | None = None  # which documents the first question was about
+        self.seen: Snapshot | None = None  # the page of the latest question
+        self.documents: list[object] | None = None  # which documents the first question was about
 
     @property
     def calls(self):
@@ -958,7 +1016,7 @@ class ModelChain:
         return max(0, self._max_calls - self._calls)
 
     @property
-    def position(self):
+    def position(self) -> int:
         """The place of the model in use; it only grows, because a failed one is not asked again."""
         return min(self._index, len(self._models) - 1)
 
@@ -970,7 +1028,7 @@ class ModelChain:
         return True
 
     @property
-    def model(self):
+    def model(self) -> str:
         return self._models[min(self._index, len(self._models) - 1)].model.rsplit("/", 1)[-1]
 
     def _change(self, reason, *, silent=False):
@@ -991,7 +1049,11 @@ class ModelChain:
         if self._ineffective == 2:
             self._change("two steps without effect")
 
-    async def step(self, snap, goal, facts, history, image, *, skipped=frozenset(), final=False):
+    async def step(
+        self, snap: Snapshot, goal: str, facts: list[Fact], history: Sequence[PastStep],
+        image: bytes | None, *, skipped: Collection[str] = frozenset(),
+        final: bool = False,
+    ):
         if self._has_step and not self._notified:
             self._ineffective = 0
         text, schema, targets = build_question(

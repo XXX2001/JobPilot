@@ -125,6 +125,14 @@ async def test_a_clock_set_back_neither_sends_early_nor_waits_for_ever(clock, bo
     assert len(board.requests) == 2
 
 
+async def test_a_clock_set_back_also_ends_for_a_caller_that_only_looks(clock, board):
+    await budget.settle(await budget.reserve(board.url, "search"), refused=False)
+    clock.now -= timedelta(hours=6)
+    assert await budget.waits(board.url) is not None
+    clock.pass_time(429)
+    assert await budget.waits(board.url) is None
+
+
 async def test_429_with_retry_after_stops_the_site_for_that_long(clock, board):
     board.pages["/search"] = (429, {"Retry-After": "900"}, "<title>Too many requests</title>")
     with pytest.raises(SiteBlocked):
@@ -201,9 +209,8 @@ async def test_daily_count_stops_the_site_until_tomorrow(clock, board, monkeypat
 async def test_a_request_without_answer_still_starts_the_gap(clock, board):
     port = board.url.rsplit(":", 1)[1]
     board.close()
-    with pytest.raises(Exception) as failure:  # noqa: PT011 - whatever the client raises
+    with pytest.raises(Exception, match="Failed to connect|Could not connect"):
         await fetcher().fetch_page(f"http://127.0.0.1:{port}/search")
-    assert not isinstance(failure.value, (budget.BudgetWait, SiteBlocked))
     with pytest.raises(budget.BudgetWait):
         await fetcher().fetch_page(f"http://127.0.0.1:{port}/search")
     assert (await row()).blocked_until is None  # no answer is not a refusal
@@ -216,9 +223,8 @@ async def test_a_request_without_answer_forgives_no_refusal(clock, board):
     clock.pass_time(3601)
     port = board.url.rsplit(":", 1)[1]
     board.close()  # the site now gives no answer at all
-    with pytest.raises(Exception) as failure:  # noqa: PT011 - whatever the client raises
+    with pytest.raises(Exception, match="Failed to connect|Could not connect"):
         await fetcher().fetch_page(f"http://127.0.0.1:{port}/search")
-    assert not isinstance(failure.value, (budget.BudgetWait, SiteBlocked))
     assert (await row()).block_count == 1
     clock.pass_time(841)  # the wait between two requests has doubled with the refusal
     ticket = await budget.reserve(f"http://127.0.0.1:{port}/search")
@@ -440,56 +446,20 @@ def test_retry_after_forms():
     assert budget.retry_after_seconds({}) is None and budget.retry_after_seconds(None) is None
 
 
-# ── Fix 2: a durable site-level stop an accepted request cannot clear ─────────
-
-
-async def _object(clock, url: str) -> tuple[str, "datetime"]:
-    """Record a signed-in objection as the chrome reader does (``stop=True``) and return
-    (the budget key, the stop time)."""
+async def test_an_objection_holds_for_a_day_against_a_late_answer_and_a_restart(
+    clock, monkeypatch
+):
+    monkeypatch.setattr(settings, "CHROME_READ_GAP_SECONDS", (120, 300))
+    url = "https://www.linkedin.com/jobs/view/1/"
     key = budget.signed_in_key(url)
     ticket = await budget.reserve(url, "enrich", signed_in=True)
-    until = await budget.settle(ticket, refused=True, note="a sign-in page", stop=True)
-    assert until is not None
-    return key, until
-
-
-async def test_a_durable_stop_is_not_cleared_by_a_later_successful_settle(clock, monkeypatch):
-    monkeypatch.setattr(settings, "CHROME_READ_GAP_SECONDS", (120, 300))
-    monkeypatch.setattr(settings, "CHROME_READ_DAILY", 3)
-    key, until = await _object(clock, "https://www.linkedin.com/jobs/view/1/")
-    stored = await row(key)
-    assert stored.stopped_until == until and stored.blocked_until == until
-    # A successful settle that races in after the stop (a read reserved just before the
-    # objection) must not shorten, forgive or clear it.
-    stray = budget.Ticket(key, 100.0, "enrich")
-    assert await budget.settle(stray, refused=False, note="read") == until
-    stored = await row(key)
-    assert stored.stopped_until == until  # untouched by the success
-    held = await budget.waits(key)
-    assert held is not None and held.kind == "refused" and "a sign-in page" in held.reason
-
-
-async def test_a_durable_stop_survives_a_restart(clock, monkeypatch):
-    monkeypatch.setattr(settings, "CHROME_READ_GAP_SECONDS", (120, 300))
-    key, until = await _object(clock, "https://www.linkedin.com/jobs/view/2/")
-    budget._locks.clear()  # a new process keeps nothing in memory: only the database row
-    held = await budget.waits(key)
-    assert held is not None and held.kind == "refused" and held.until == until
-    clock.pass_time(budget.SIGNED_IN_STOP_S - 1)  # still inside the stop
-    with pytest.raises(budget.BudgetWait) as wait:
-        await budget.reserve("https://www.linkedin.com/jobs/view/2/", "enrich", signed_in=True)
-    assert wait.value.kind == "refused"
-    clock.pass_time(2)  # past the mandatory wait: the stop ends on its own
+    until = await budget.settle(ticket, refused=True, note="a sign-in page")
+    # A read that was granted just before the objection ends well after it.
+    assert await budget.settle(budget.Ticket(key, 100.0, "enrich"), refused=False) == until
+    budget._locks.clear()  # a new process knows only the database row
+    clock.pass_time(budget.SIGNED_IN_STOP_S - 1)
+    with pytest.raises(budget.BudgetWait, match="a sign-in page") as wait:
+        await budget.reserve(url, "enrich", signed_in=True)
+    assert wait.value.kind == "refused" and wait.value.until == until
+    clock.pass_time(2)
     assert await budget.waits(key) is None
-
-
-async def test_only_an_explicit_resume_clears_a_durable_stop(clock, monkeypatch):
-    monkeypatch.setattr(settings, "CHROME_READ_GAP_SECONDS", (120, 300))
-    key, _until = await _object(clock, "https://www.linkedin.com/jobs/view/3/")
-    assert await budget.waits(key) is not None
-    await budget.resume(key)
-    assert await budget.waits(key) is None
-    assert (await row(key)).stopped_until is None
-    # The site can be read again at once: the leftover gap was dropped with the stop.
-    again = await budget.reserve("https://www.linkedin.com/jobs/view/3/", "enrich", signed_in=True)
-    assert again.host == key

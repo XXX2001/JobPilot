@@ -9,6 +9,21 @@
     "scripts",
     "start.py"
   ],
+  "strict": [
+    "backend/*.py",
+    "backend/api",
+    "backend/browser",
+    "backend/gmail",
+    "backend/latex",
+    "backend/llm",
+    "backend/matching",
+    "backend/models",
+    "backend/monitor",
+    "backend/scheduler",
+    "backend/scraping",
+    "backend/security",
+    "backend/utils"
+  ],
   "exclude": [
     "**/__pycache__",
     "**/node_modules",

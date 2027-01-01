@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, StringConstraints
 from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.answers import PrivateValidationRoute
 from backend.api.deps import DBSession
@@ -74,7 +75,7 @@ class AutopilotOut(BaseModel):
     opens_at: datetime | None = None
 
 
-async def _row(db) -> AutopilotSetting:
+async def _row(db: AsyncSession) -> AutopilotSetting:
     row = await db.get(AutopilotSetting, 1)
     if row is None:
         row = AutopilotSetting(id=1)
@@ -83,7 +84,7 @@ async def _row(db) -> AutopilotSetting:
     return row
 
 
-async def _output(db) -> AutopilotOut:
+async def _output(db: AsyncSession) -> AutopilotOut:
     state = await autopilot.load(db)
     row = await db.get(AutopilotSetting, 1)
     apply_first, maybe = await autopilot.left_to_pick(db) if state.picks else (0, 0)
@@ -99,13 +100,39 @@ async def _output(db) -> AutopilotOut:
     )
 
 
-@router.get("", response_model=AutopilotOut)
-async def get_autopilot(db: DBSession):
+@router.get("")
+async def get_autopilot(db: DBSession) -> AutopilotOut:
     return await _output(db)
 
 
-@router.put("", response_model=AutopilotOut)
-async def put_autopilot(body: AutopilotInput, db: DBSession):
+def _minutes(clock: str) -> int:
+    return int(clock[:2]) * 60 + int(clock[3:])
+
+
+def _switched_on(body: AutopilotInput, row: AutopilotSetting) -> bool:
+    return any(getattr(body, name) and not getattr(row, name)
+               for name in ("enabled", *autopilot.OPTIONS))
+
+
+def _ends_this_run(body: AutopilotInput, row: AutopilotSetting, hours: tuple[str, str]) -> bool:
+    """This run was started with autopilot: "off" must still stop it. Saving an option of the
+    run also says enabled=false, and does not mean that."""
+    return not body.enabled and settings.jobpilot_autopilot and (
+        body.stage == "off" or hours == (row.active_from, row.active_until)
+        and all(getattr(body, name) == getattr(row, name) for name in autopilot.OPTIONS))
+
+
+async def _enter(
+    db: AsyncSession, row: AutopilotSetting, stage: Literal["off", "find", "prepare"]
+) -> None:
+    row.stage, row.stage_since = stage, naive_utc_now()
+    if stage == "off":
+        await db.execute(
+            update(SearchPlanItem).where(SearchPlanItem.pending).values(pending=False))
+
+
+@router.put("")
+async def put_autopilot(body: AutopilotInput, db: DBSession) -> AutopilotOut:
     """Save the switch and its options. Whatever allows more than before needs ``confirm``."""
     before = (await autopilot.load(db)).stage
     stage = None if body.enabled else body.stage
@@ -114,43 +141,32 @@ async def put_autopilot(body: AutopilotInput, db: DBSession):
             422, "This run was started with --autopilot. Switch it off, or start JobPilot "
             "without it.")
     row = await _row(db)
-    more = [name for name in ("enabled", *autopilot.OPTIONS)
-            if getattr(body, name) and not getattr(row, name)]
     starts = stage == "prepare" and before not in ("prepare", "send")
-    if starts:
-        more.append("prepare")
+    more = starts or _switched_on(body, row)
     if more and not body.confirm:
         raise HTTPException(422, "Read and confirm what this lets JobPilot do.")
-    start, end = body.active_from or row.active_from, body.active_until or row.active_until
-    if int(end[:2]) * 60 + int(end[3:]) - int(start[:2]) * 60 - int(start[3:]) < 60:
+    hours = body.active_from or row.active_from, body.active_until or row.active_until
+    if _minutes(hours[1]) - _minutes(hours[0]) < 60:
         raise HTTPException(422, "The active hours must end at least one hour after they begin.")
     if body.enabled and body.stage is not None:
         row.stage = "find"  # Sending goes with the daily search. Down from it, this is left.
     elif stage is not None and (stage != before or row.stage is None):
-        row.stage, row.stage_since = stage, naive_utc_now()
-        if stage == "off":
-            await db.execute(
-                update(SearchPlanItem).where(SearchPlanItem.pending).values(pending=False))
+        await _enter(db, row, stage)
     if starts or body.enabled and not row.enabled:
         row.paused = False
-    elif not body.enabled and settings.jobpilot_autopilot and (stage == "off" or (start, end) == (
-        row.active_from, row.active_until
-    ) and all(getattr(body, name) == getattr(row, name) for name in autopilot.OPTIONS)):
-        # This run was started with autopilot: "off" must still stop it. Saving an option of the
-        # run also says enabled=false, and does not mean that.
+    elif _ends_this_run(body, row, hours):
         row.paused = True
-    row.enabled = body.enabled
-    for name in autopilot.OPTIONS:
+    for name in ("enabled", *autopilot.OPTIONS):
         setattr(row, name, getattr(body, name))
-    row.active_from, row.active_until = start, end
+    row.active_from, row.active_until = hours
     if more:
         row.confirmed_at = naive_utc_now()
     await db.commit()
     return await _output(db)
 
 
-@router.post("/pause", response_model=AutopilotOut)
-async def pause_autopilot(body: PauseInput, db: DBSession):
+@router.post("/pause")
+async def pause_autopilot(body: PauseInput, db: DBSession) -> AutopilotOut:
     """Stop before the next form is sent, or go on. The switch and its options stay."""
     (await _row(db)).paused = body.paused
     await db.commit()

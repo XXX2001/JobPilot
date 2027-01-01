@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from logging.config import fileConfig
 from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
@@ -6,7 +7,8 @@ from alembic import context
 from backend.models import Base
 
 config = context.config
-if config.config_file_name is not None:
+if config.config_file_name is not None and not logging.getLogger().handlers:
+    # Only for the command line: in the running app it would replace the log file and the level.
     # disable_existing_loggers must stay False: the default (True) silently
     # mutes every application logger already imported before a migration runs
     # (e.g. backend.api.ws), turning real WARN/ERROR output into silence.

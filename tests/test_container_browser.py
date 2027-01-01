@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 
-from backend.applier import _strategy_common as common
 from backend.browser import chrome
 from backend.config import settings
 
@@ -21,16 +20,6 @@ ENDPOINT = {
 @pytest.fixture(autouse=True)
 def container_mode(monkeypatch):
     monkeypatch.setattr(settings, "JOBPILOT_CHROME_VIEW_URL", VIEW_URL)
-
-
-def test_container_probe_miss_never_launches_unsandboxed_browser(monkeypatch):
-    """Regression port of the reviewer's test_container_nosandbox_proof.py."""
-    monkeypatch.setattr(common, "running_endpoint", lambda: None)
-    browser = MagicMock()
-    monkeypatch.setattr(common, "_Browser", browser)
-    with pytest.raises(RuntimeError, match=ERROR):
-        common.build_browser({}, None, apply_url="https://jobs.example.com/apply")
-    browser.assert_not_called()
 
 
 async def test_container_probe_miss_never_launches_persistent_context(monkeypatch, tmp_path):
@@ -52,15 +41,6 @@ def test_container_ensure_cannot_launch_another_chrome(monkeypatch, tmp_path):
     launch.assert_not_called()
 
 
-def test_container_never_gives_its_chrome_to_the_browser_agent(monkeypatch):
-    monkeypatch.setattr(common, "running_endpoint", lambda: {"port": 9222})
-    browser = MagicMock()
-    monkeypatch.setattr(common, "_Browser", browser)
-    with pytest.raises(RuntimeError, match="cannot use the JobPilot Chrome"):
-        common.build_browser({"args": ["--no-sandbox"], "headless": True}, None)
-    browser.assert_not_called()
-
-
 @pytest.mark.parametrize("connection_fails", [False, True])
 async def test_container_context_only_attaches(monkeypatch, tmp_path, connection_fails):
     monkeypatch.setattr(chrome, "running_endpoint", lambda: {"port": 9222})
@@ -80,15 +60,6 @@ async def test_container_context_only_attaches(monkeypatch, tmp_path, connection
         "http://127.0.0.1:9222", timeout=10_000, no_defaults=True
     )
     pw.chromium.launch_persistent_context.assert_not_called()
-
-
-def test_native_build_browser_retains_fallback(monkeypatch):
-    monkeypatch.setattr(settings, "JOBPILOT_CHROME_VIEW_URL", "")
-    monkeypatch.setattr(common, "running_endpoint", lambda: None)
-    monkeypatch.setattr(common, "_Browser", lambda **kwargs: kwargs)
-    kwargs = common.build_browser({}, None)
-    assert "--no-sandbox" in kwargs["args"]
-    assert kwargs["chromium_sandbox"] is False
 
 
 async def test_native_context_retains_fallback_without_google_chrome(monkeypatch, tmp_path):

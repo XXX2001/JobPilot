@@ -23,6 +23,7 @@ from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import database
 from backend.applier import (
@@ -40,6 +41,7 @@ from backend.applier import (
 )
 from backend.applier.daily_limit import quota_day_start, resolve_daily_limit
 from backend.applier.harness.form_model import NO_ANSWER
+from backend.applier.manual_apply import SENT_PERHAPS
 from backend.applier.recorder import mark_submitted
 from backend.applier.site_policy import may_automate, owner_message, site_of
 from backend.applier.verification import PROBE_JS, classify_page
@@ -103,6 +105,12 @@ PARKED_UNSURE = (
     "This form may have been sent, and its tab is closed. Look on the job site "
     "or in your e-mail, then say whether it was sent."
 )
+#: A form that the owner has not dealt with, also one that was interrupted.
+_UNANSWERED = or_(
+    PrepareRequest.status.in_(WAITING),
+    and_(PrepareRequest.status == "failed", Application.status.in_(UNRESOLVED_STATUSES)),
+)
+_HAS_A_TAB = func.coalesce(PrepareRequest.reason, "").not_in((PARKED, PARKED_UNSURE))
 #: A filled tab keeps its place at least this long before autopilot may close it. With three
 #: hours, six forms that waited for the owner stopped a whole morning (2027-01-01).
 PARK_AFTER = timedelta(hours=1)
@@ -170,7 +178,9 @@ def posting_key(url: str) -> str:
     return f"{host_of(url)}{path}?{urlencode(sorted(query))}#{parts.fragment}"
 
 
-async def blocking_application(db, match_id: int, apply_url: str = "") -> Application | None:
+async def blocking_application(
+    db: AsyncSession, match_id: int, apply_url: str = "",
+) -> Application | None:
     """An application to this job, or to the same link, that was or could still be sent."""
     job_id = await db.scalar(select(JobMatch.job_id).where(JobMatch.id == match_id))
     key = posting_key(apply_url) if apply_url else ""
@@ -201,7 +211,9 @@ def blocked_message(application: Application) -> str:
 # ── Pace ──────────────────────────────────────────────────────────────────────
 
 
-async def next_start(db, host: str, *, exclude: int | None = None) -> tuple[datetime, bool]:
+async def next_start(
+    db: AsyncSession, host: str, *, exclude: int | None = None,
+) -> tuple[datetime, bool]:
     """When a form on *host* may start (naive UTC), and whether the site blocked JobPilot."""
     ended = func.coalesce(PrepareRequest.finished_at, PrepareRequest.started_at)
     begun = (
@@ -262,27 +274,22 @@ async def note_blocked(request_id: int) -> None:
             await db.commit()
 
 
-async def waiting_tabs(db) -> int:
+async def waiting_tabs(db: AsyncSession) -> int:
     """Filled tabs the owner has not dealt with, also those of a form cut off by a restart."""
     return await db.scalar(
         select(func.count(PrepareRequest.id))
         .outerjoin(Application, Application.id == PrepareRequest.application_id)
-        .where(or_(
-            PrepareRequest.status.in_(WAITING),
-            and_(PrepareRequest.status == "failed",
-                 func.coalesce(PrepareRequest.reason, "").not_in((PARKED, PARKED_UNSURE)),
-                 Application.status.in_(UNRESOLVED_STATUSES)),
-        ))
+        .where(_UNANSWERED, _HAS_A_TAB)
     ) or 0
 
 
-async def tabs_max(db) -> int:
+async def tabs_max(db: AsyncSession) -> int:
     if (await autopilot.load(db)).on:
         return max(settings.WAITING_TABS_MAX, settings.AUTOPILOT_TABS_MAX)
     return settings.WAITING_TABS_MAX
 
 
-async def _park(db) -> None:
+async def _park(db: AsyncSession) -> None:
     """With autopilot on and every place taken, close the tab that has waited longest.
 
     Its application stays unanswered, so nothing starts it again before the owner says whether
@@ -293,18 +300,14 @@ async def _park(db) -> None:
     rows = list(await db.scalars(
         select(PrepareRequest)
         .outerjoin(Application, Application.id == PrepareRequest.application_id)
-        .where(or_(
-                   PrepareRequest.status.in_(WAITING),
-                   # A form that was interrupted holds a place too.
-                   and_(PrepareRequest.status == "failed",
-                        func.coalesce(PrepareRequest.reason, "").not_in((PARKED, PARKED_UNSURE)),
-                        Application.status.in_(UNRESOLVED_STATUSES))),
+        .where(_UNANSWERED, _HAS_A_TAB,
                PrepareRequest.finished_at <= naive_utc_now() - PARK_AFTER)
         # A form that may have been sent is the last one to lose its page.
         .order_by(Application.status == STATUS_NEEDS_VERIFICATION, PrepareRequest.finished_at)
     ))
     for row in rows:
-        sent_perhaps = await db.scalar(
+        # A form prepared for the owner can carry the doubt in its message only.
+        sent_perhaps = SENT_PERHAPS in (row.reason or "") or await db.scalar(
             select(Application.status).where(Application.id == row.application_id)
         ) == STATUS_NEEDS_VERIFICATION
         seen = await _confirmed(db, row)
@@ -331,7 +334,7 @@ def _tabs_message(limit: int) -> str:
     )
 
 
-async def _used_today(db, but: int | None = None) -> int:
+async def _used_today(db: AsyncSession, but: int | None = None) -> int:
     """Applications of today: sent, possibly sent, or still pending from a click today."""
     day = quota_day_start()
     conditions = [
@@ -350,7 +353,7 @@ async def _used_today(db, but: int | None = None) -> int:
     return await db.scalar(select(func.count(Application.id)).where(*conditions)) or 0
 
 
-async def _attempts_today(db) -> int:
+async def _attempts_today(db: AsyncSession) -> int:
     """Forms started today, sent or not."""
     return await db.scalar(
         select(func.count(PrepareRequest.id)).where(
@@ -358,7 +361,7 @@ async def _attempts_today(db) -> int:
     ) or 0
 
 
-async def _settle(db) -> None:
+async def _settle(db: AsyncSession) -> None:
     """Close the requests whose application the owner has resolved elsewhere, as in the tracker.
 
     Always the first statement of a change: its write lock makes the reads after it safe.
@@ -383,7 +386,7 @@ async def _settle(db) -> None:
     )
 
 
-async def plan_next(db, now: datetime) -> tuple[PrepareRequest | None, Pause | None]:
+async def plan_next(db: AsyncSession, now: datetime) -> tuple[PrepareRequest | None, Pause | None]:
     """The request whose form may start now, or why none does. (None, None): nothing queued."""
     queued = list(await db.scalars(
         select(PrepareRequest).where(PrepareRequest.status == "queued")
@@ -448,7 +451,7 @@ async def plan_next(db, now: datetime) -> tuple[PrepareRequest | None, Pause | N
     return None, Pause("pace", "JobPilot waits between two forms, as a person would.", until)
 
 
-async def next_request(db, now: datetime) -> PrepareRequest | None:
+async def next_request(db: AsyncSession, now: datetime) -> PrepareRequest | None:
     return (await plan_next(db, now))[0]
 
 
@@ -456,7 +459,7 @@ async def next_request(db, now: datetime) -> PrepareRequest | None:
 
 
 async def enqueue(
-    db, match_ids: list[int], links: dict[int, str], *, auto_picked: bool = False
+    db: AsyncSession, match_ids: list[int], links: dict[int, str], *, auto_picked: bool = False
 ) -> list[PrepareRequest]:
     """Queue the picked jobs: all of them, or none and a :class:`Refused`."""
     await _settle(db)
@@ -467,7 +470,7 @@ async def enqueue(
         raise
 
 
-async def _enqueue(db, match_ids, links, auto_picked):
+async def _enqueue(db: AsyncSession, match_ids, links, auto_picked):
     active_rows = await db.execute(
         select(PrepareRequest, JobMatch.job_id)
         .join(JobMatch, JobMatch.id == PrepareRequest.job_match_id)
@@ -521,7 +524,7 @@ async def _enqueue(db, match_ids, links, auto_picked):
     return result
 
 
-async def _drop_failed(db, job_id: int) -> None:
+async def _drop_failed(db: AsyncSession, job_id: int) -> None:
     matches = select(JobMatch.id).where(JobMatch.job_id == job_id)
     await db.execute(
         update(PrepareRequest)
@@ -530,7 +533,7 @@ async def _drop_failed(db, job_id: int) -> None:
     )
 
 
-async def close(db, row: PrepareRequest, engine) -> None:
+async def close(db: AsyncSession, row: PrepareRequest, engine) -> None:
     """Take the request off the list, with its tab. The application keeps its state."""
     changes = update(PrepareRequest).where(
         PrepareRequest.id == row.id, PrepareRequest.status == row.status
@@ -555,7 +558,9 @@ async def close(db, row: PrepareRequest, engine) -> None:
     await db.commit()
 
 
-async def release_not_sent(db, application: Application, *, sure: bool = False) -> None:
+async def release_not_sent(
+    db: AsyncSession, application: Application, *, sure: bool = False,
+) -> None:
     """The owner says that this application was not sent: a new attempt becomes possible.
 
     *sure*: he has looked at the tab after a :class:`Refused` that ``can_confirm``.
@@ -578,7 +583,7 @@ async def release_not_sent(db, application: Application, *, sure: bool = False) 
         .where(Application.id == application.id, Application.status.in_(UNRESOLVED_STATUSES))
         .values(status="cancelled", applied_at=None, quota_reserved_at=None)
     )
-    if not changed.rowcount:
+    if not changed.rowcount:  # type: ignore[attr-defined]
         await db.rollback()
         raise Refused("This application has changed. Reload the page.")
     db.add(ApplicationEvent(
@@ -688,7 +693,7 @@ async def _looks_sent(target_id: str | None) -> bool:
     ).outcome == "confirmed"
 
 
-async def close_tabs_of(db, application_id: int) -> None:
+async def close_tabs_of(db: AsyncSession, application_id: int) -> None:
     """The tracker gave this application up: its filled form must not stay open."""
     for target_id in list(await db.scalars(
         select(PrepareRequest.target_id).where(PrepareRequest.application_id == application_id)
@@ -696,7 +701,7 @@ async def close_tabs_of(db, application_id: int) -> None:
         await close_tab(target_id)
 
 
-async def _confirmed(db, row: PrepareRequest) -> str:
+async def _confirmed(db: AsyncSession, row: PrepareRequest) -> str:
     """Read the tab once: confirmed, open, closed or unreadable. Only the first changes a state."""
     target = row.target_id
     if not target:
@@ -726,15 +731,14 @@ async def _confirmed(db, row: PrepareRequest) -> str:
     return "confirmed"
 
 
-async def check_waiting(db) -> list[dict]:
+async def check_waiting(db: AsyncSession) -> list[dict]:
     """Read each waiting tab once, when the owner comes back to JobPilot."""
     await _settle(db)
     await db.commit()
     rows = list(await db.scalars(
         select(PrepareRequest)
         .outerjoin(Application, Application.id == PrepareRequest.application_id)
-        .where(or_(PrepareRequest.status.in_(WAITING), and_(
-            PrepareRequest.status == "failed", Application.status.in_(UNRESOLVED_STATUSES))))
+        .where(_UNANSWERED)
         .order_by(PrepareRequest.id)
     ))
     return [{"id": row.id, "outcome": await _confirmed(db, row)} for row in rows]
@@ -923,7 +927,7 @@ async def _tick(app) -> None:
             await _fill(db, app, engine, row.id, row.job_match_id, row.apply_url)
 
 
-async def _room(db) -> int:
+async def _room(db: AsyncSession) -> int:
     """How many more jobs autopilot may queue today, by the daily limit and the attempts cap."""
     # What waits for the owner's sign-in does not start, so it takes no room.
     paused = choices.paused_sites()
@@ -978,12 +982,11 @@ class _NotNow(Exception):
     """This form goes back to the queue: nothing was opened."""
 
 
-async def _fill(db, app, engine, request_id, match_id, apply_url) -> None:
+async def _fill(db: AsyncSession, app, engine, request_id: int, match_id: int, apply_url) -> None:
     from backend.api import applications
     from backend.api.applications import ApplyRequest, application_inputs
     from backend.applier import tailor
     from backend.applier.engine import ApplyMode
-    from backend.applier.harness.form_config import load_form_config
     from backend.latex.artifacts import ArtifactError
 
     end, reason = "failed", ""
@@ -993,8 +996,7 @@ async def _fill(db, app, engine, request_id, match_id, apply_url) -> None:
         elif (application := await blocking_application(db, match_id, apply_url)) is not None:
             reason = blocked_message(application)
         else:
-            # The older decision endpoint has no check of where an answer comes from.
-            unattended = (await autopilot.load(db)).on and (await load_form_config()).mode != "off"
+            unattended = (await autopilot.load(db)).on
             mode = ApplyMode.AUTO if unattended else ApplyMode.ASSISTED
             # The CV adapted to this job when it passed every check, else the base CV.
             choice = await tailor.choose_cv(db, app, match_id, request_id, applications.DATA_DIR)
@@ -1050,7 +1052,7 @@ def _signed_out(apply_url: str, message: str) -> bool:
     return site in choices.paused_sites() and message.endswith(sessions.gone(site) + ".")
 
 
-async def _wait_for_sign_in(db, request_id: int) -> None:
+async def _wait_for_sign_in(db: AsyncSession, request_id: int) -> None:
     """The job that found the session gone keeps its place, like the others of that site."""
     await db.rollback()
     await db.execute(
@@ -1062,7 +1064,7 @@ async def _wait_for_sign_in(db, request_id: int) -> None:
     await db.commit()
 
 
-async def pause_now(db) -> Pause | None:
+async def pause_now(db: AsyncSession) -> Pause | None:
     """Why the queue stands still, for the screen."""
     from backend.applier.harness.form_config import form_driver_enabled
 
@@ -1076,7 +1078,7 @@ def _count(number: int, one: str, many: str) -> list[str]:
     return [f"{number} {one if number == 1 else many}"] if number else []
 
 
-async def _daily_alert(db) -> None:
+async def _daily_alert(db: AsyncSession) -> None:
     """One summary a day, in the daytime, and only when something new waits. Counts, no names."""
     from backend.monitor.notify import notify_text
 
@@ -1123,7 +1125,7 @@ async def _daily_alert(db) -> None:
         _alert_after = time.monotonic() + 600
 
 
-async def mark_interrupted(db) -> int:
+async def mark_interrupted(db: AsyncSession) -> int:
     """Requests left "filling" by a restart: claimed but unstarted go back to "queued";
     the others become "failed". Commits; releases no application.
 

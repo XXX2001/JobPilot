@@ -3,7 +3,7 @@
 import asyncio
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -71,6 +71,22 @@ async def test_a_form_call_reads_the_last_result_event_and_marks_the_image(folde
     assert client.last_usage == (4043, 56)
 
 
+async def test_a_count_that_is_no_number_is_left_out_and_fails_nothing(folder, claude):
+    """CI: a test double gave its token counts as objects, and the text call failed on them."""
+    odd = RESULT | {"num_turns": 2, "total_cost_usd": True, "duration_api_ms": None,
+                    "modelUsage": None,
+                    "usage": {"input_tokens": {}, "output_tokens": "many",
+                              "output_tokens_details": None, "cache_read_input_tokens": 7}}
+    claude(f"print({json.dumps(odd)!r})\nprint(end='')\n")
+    assert await ClaudeCLIClient("sonnet").generate_text("x") == "hello"
+    claude(f"print({json.dumps(RESULT | {'usage': None})!r})\n")
+    assert await ClaudeCLIClient("sonnet").generate_text("x") == "hello"
+    line, bare = _lines(folder)
+    assert line["turns"] == 2 and line["cache_read_tokens"] == 7 and bare["turns"] == 2
+    assert not {"input_tokens", "output_tokens", "cost_usd", "served_model"} & set(line)
+    assert usage.Counts.model_validate({"cost_usd": float("nan")}).cost_usd is None
+
+
 async def test_a_failed_call_is_recorded_without_counts(folder, claude):
     claude("sys.stderr.write('boom')\nsys.exit(3)\n")
     client = ClaudeCLIClient("sonnet")
@@ -99,13 +115,16 @@ async def test_an_error_result_counts_as_failed_and_keeps_its_counts(folder, cla
     assert line["ok"] is False and line["output_tokens"] == 56
 
 
-def test_the_innermost_purpose_counts_and_is_restored():
-    assert usage.current_purpose() == "other"
+def test_the_innermost_purpose_counts_and_is_restored(folder):
+    def call():
+        usage.record(provider="claude", model="dir/sonnet", seconds=1)
+
     with usage.purpose("cv"):
         with usage.purpose("job context"):
-            assert usage.current_purpose() == "job context"
-        assert usage.current_purpose() == "cv"
-    assert usage.current_purpose() == "other"
+            call()
+        call()
+    call()
+    assert [line["purpose"] for line in _lines(folder)] == ["job context", "cv", "other"]
 
 
 def test_summary_adds_up_today_by_purpose_and_by_day(folder):
@@ -121,8 +140,8 @@ def test_summary_adds_up_today_by_purpose_and_by_day(folder):
     ]
     (folder / "calls-2026-11.jsonl").write_text(json.dumps(rows[0]) + "\nnot json\n")
     (folder / "calls-2026-12.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows[1:]))
-    now = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
-    found = usage.summary(2, now=now)
+    now = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    found = usage.summary(2, now=now).model_dump()
     assert found["today"] == {
         "calls": 2, "failed": 1, "seconds": 49.5, "cost_usd": 0.02, "input_tokens": 0,
         "cache_write_tokens": 0, "cache_read_tokens": 4000, "output_tokens": 90,
@@ -133,12 +152,12 @@ def test_summary_adds_up_today_by_purpose_and_by_day(folder):
     assert [(row["name"], row["calls"]) for row in found["by_day"]] == [
         ("2026-11-30", 1), ("2026-12-01", 2)]
     assert len(found["recent"]) == 3
-    assert usage.summary(1, now=now)["by_day"] == [
+    assert usage.summary(1, now=now).model_dump()["by_day"] == [
         {"name": "2026-12-01", **found["today"]}]
 
 
 def test_no_record_yet_gives_an_empty_summary(folder):
-    found = usage.summary(7)
+    found = usage.summary(7).model_dump()
     assert found["today"]["calls"] == 0 and found["recent"] == [] and found["by_day"] == []
 
 
@@ -146,16 +165,8 @@ def test_a_record_that_cannot_be_written_does_not_fail_the_call(tmp_path, monkey
     blocked = tmp_path / "file"
     blocked.write_text("")
     monkeypatch.setattr(usage, "_folder", lambda: blocked / "usage")
-    usage.record(provider="claude", model="sonnet", seconds=1, ok=True)
-
-
-def test_a_count_that_is_no_number_is_left_out_and_fails_nothing(folder):
-    """CI: a test double gave its token counts as objects, and the text call failed on them."""
-    usage.record(provider="openai-compatible", model="m", seconds=1, ok=True,
-                 input_tokens=object(), output_tokens=float("nan"), cost_usd=True, turns=2)
-    (line,) = usage.read(datetime(2000, 1, 1, tzinfo=timezone.utc))
-    assert line["turns"] == 2
-    assert not {"input_tokens", "output_tokens", "cost_usd"} & set(line)
+    usage.record(provider="claude", model="sonnet", seconds=1)
+    assert usage.summary(1).today.calls == 0
 
 
 async def test_claude_gets_a_short_system_prompt_and_no_prompt_cache(folder, tmp_path, monkeypatch):

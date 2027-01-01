@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import fcntl
-import ipaddress
 import json
 import os
 import select
@@ -19,7 +18,6 @@ import time
 from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import service
 from processes import cancel_launch, descendants, identity, is_backend, owned, stop_owned
@@ -682,29 +680,6 @@ def status() -> None:
             print(usage_line(json.loads(payload)["today"]))
         except (ValueError, KeyError, TypeError):
             pass
-    decision_url = settings().DECISION_MODEL_URL
-    if not decision_url:
-        print("Decision model: not configured (set DECISION_MODEL_URL in .env)")
-        return
-    # Reachability is a TCP connection, not an inference request or an auth check.
-    try:
-        parsed = urlsplit(decision_url)
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            raise ValueError
-        host = parsed.hostname
-        if host == "localhost":
-            host = "127.0.0.1"
-        try:
-            ipaddress.ip_address(host)
-        except ValueError:
-            print("Decision model: not checked (DNS lookup skipped; use an IP for TCP status)")
-            return
-        with socket.create_connection((host, parsed.port or (
-            443 if parsed.scheme == "https" else 80
-        )), timeout=2):
-            print("Decision model: reachable (TCP; authentication/inference not checked)")
-    except (OSError, ValueError):
-        print("Decision model: unreachable (check DECISION_MODEL_URL and network access)")
 
 
 def main() -> int:

@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { apiFetch } from '$lib/api';
 	import SetupWizard from '$lib/components/SetupWizard.svelte';
-	import { TrendingUp, Users, BarChart, Calendar, AlertCircle } from 'lucide-svelte';
+	import { Button, Card, Empty, Loading, Notice, PageHead, Tile } from '$lib/components/ui';
 	import type { SetupStatus } from '$lib/types/api';
 
 	interface Summary {
@@ -49,44 +49,10 @@
 		}
 	}
 
-	// Bar chart helpers
 	const maxCount = $derived(Math.max(...trends.map((t) => t.count), 1));
 
-	const BAR_H = 100; // SVG chart height in px
-
-	const chartWidth = $derived(trends.length * 12);
-
-	function barHeight(count: number) {
-		return Math.max(2, (count / maxCount) * BAR_H);
-	}
-
-	// Source breakdown (computed from summary; actual sources TBD)
-	const statCards = $derived(
-		summary
-			? [
-					{
-						label: 'Total Applications',
-						value: summary.total_apps,
-						icon: Users
-					},
-					{
-						label: 'Response Rate',
-						value: `${summary.response_rate}%`,
-						icon: TrendingUp
-					},
-					{
-						label: 'Avg Match Score',
-						value: summary.avg_match_score != null ? `${summary.avg_match_score}%` : '—',
-						icon: BarChart
-					},
-					{
-						label: 'This Week',
-						value: summary.apps_this_week,
-						icon: Calendar
-					}
-			  ]
-			: []
-	);
+	const shortDate = (date: string) =>
+		new Date(`${date}T12:00:00`).toLocaleDateString([], { day: 'numeric', month: 'short' });
 
 	onMount(load);
 </script>
@@ -99,122 +65,63 @@
 	/>
 {/if}
 
-<!-- Header -->
-<div class="flex items-center justify-between mb-6">
-	<div>
-		<h1 class="text-3xl font-semibold tracking-tight">Statistics</h1>
-		<p class="text-xs text-muted-foreground mt-0.5">Your application activity at a glance.</p>
-	</div>
-	{#if setupStatus && !setupStatus.setup_complete}
-		<button
-			onclick={() => (showWizard = true)}
-			class="text-xs px-3 py-1.5 rounded-md border border-yellow-500/30 text-yellow-400 bg-yellow-500/10 hover:bg-yellow-500/20 transition-colors"
-		>
-			Complete Setup
-		</button>
-	{/if}
-</div>
+<div class="page">
+	<PageHead title="Statistics">
+		{#if setupStatus && !setupStatus.setup_complete}
+			<Button onclick={() => (showWizard = true)}>Complete Setup</Button>
+		{/if}
+	</PageHead>
 
-{#if error}
-	<div class="flex items-center gap-2 text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-md px-3 py-2 mb-4">
-		<AlertCircle size={13} />{error}
-		<button onclick={() => (error = '')} class="ml-auto">✕</button>
-	</div>
-{/if}
+	{#if error}<Notice kind="bad" onclose={() => (error = '')}>{error}</Notice>{/if}
 
-{#if loading}
-	<div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-		{#each Array(4) as _}
-			<div class="h-24 bg-muted rounded-xl animate-pulse"></div>
-		{/each}
-	</div>
-	<div class="h-40 bg-muted rounded-xl animate-pulse"></div>
-{:else}
-	<!-- Stat cards -->
-	<div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-		{#each statCards as card}
-			<div class="bg-card border border-border rounded-xl p-4 space-y-2">
-				<div class="flex items-center justify-between">
-					<p class="text-xs text-muted-foreground">{card.label}</p>
-					<card.icon size={15} class="text-muted-foreground" />
-				</div>
-				<p class="text-2xl font-semibold tracking-tight">{card.value}</p>
-			</div>
-		{/each}
-	</div>
-
-	<!-- Bar chart: applications per day -->
-	<div class="bg-card border border-border rounded-xl p-5 mb-6">
-		<h2 class="text-sm font-medium mb-4">Applications per day (last 30 days)</h2>
-
-		{#if trends.every((t) => t.count === 0)}
-			<div class="flex flex-col items-center justify-center py-10 text-muted-foreground">
-				<BarChart size={32} />
-				<p class="text-sm mt-2">No data yet</p>
-			</div>
-		{:else}
-			<div class="overflow-x-auto">
-				<svg
-					width={Math.max(chartWidth, 600)}
-					height={BAR_H + 30}
-					class="block"
-					aria-label="Applications per day bar chart"
-				>
-					{#each trends as day, i}
-						{@const x = i * 12}
-						{@const h = barHeight(day.count)}
-						{@const y = BAR_H - h}
-						<g>
-							<rect
-								{x}
-								{y}
-								width="9"
-								height={h}
-								rx="2"
-								class="fill-primary/70 hover:fill-primary transition-colors"
-							/>
-							{#if day.count > 0}
-								<text
-									x={x + 4.5}
-									y={y - 3}
-									text-anchor="middle"
-									class="fill-muted-foreground text-[9px]"
-									font-size="9"
-								>{day.count}</text>
-							{/if}
-							<!-- X-axis label: show every 5th day -->
-							{#if i % 5 === 0}
-								<text
-									x={x + 4.5}
-									y={BAR_H + 20}
-									text-anchor="middle"
-									class="fill-muted-foreground text-[9px]"
-									font-size="9"
-								>{day.date.slice(5)}</text>
-							{/if}
-						</g>
-					{/each}
-				</svg>
+	{#if loading}
+		<Loading label="Loading statistics" rows={4} />
+	{:else}
+		{#if summary}
+			<div class="grid grid-cols-2 gap-3 md:gap-5 lg:grid-cols-4">
+				<Tile label="Sent in all" value={summary.total_apps} />
+				<Tile label="Sent in the last 7 days" value={summary.apps_this_week} />
+				<Tile
+					label="Response rate"
+					value={`${summary.response_rate}%`}
+					note="Sent ones with an interview, offer or rejection"
+				/>
+				<Tile
+					label="Average match score"
+					value={summary.avg_match_score != null ? `${summary.avg_match_score}%` : '—'}
+					note="All jobs found"
+				/>
 			</div>
 		{/if}
-	</div>
 
-	<!-- Summary footer -->
-	{#if summary && summary.total_apps > 0}
-		<div class="bg-card border border-border rounded-xl p-5">
-			<h2 class="text-sm font-medium mb-3">Insights</h2>
-			<div class="space-y-2 text-xs text-muted-foreground">
-				<p>
-					You have submitted <span class="text-foreground font-medium">{summary.total_apps}</span> application{summary.total_apps !== 1 ? 's' : ''} total,
-					with a <span class="text-foreground font-medium">{summary.response_rate}%</span> response rate.
-				</p>
-				{#if summary.apps_this_week > 0}
-					<p>This week: <span class="text-foreground font-medium">{summary.apps_this_week}</span> application{summary.apps_this_week !== 1 ? 's' : ''} sent.</p>
-				{/if}
-				{#if summary.avg_match_score != null}
-					<p>Average match score: <span class="text-foreground font-medium">{summary.avg_match_score}%</span>. {summary.avg_match_score >= 70 ? 'Well aimed.' : summary.avg_match_score >= 50 ? 'Make your keywords more exact.' : 'Try wider keywords.'}</p>
-				{/if}
-			</div>
-		</div>
+		<Card title="Applications per day" sub="Last 30 days">
+			{#if trends.every((t) => t.count === 0)}
+				<Empty title="No data yet" />
+			{:else}
+				<div role="img" aria-label="Applications per day bar chart" class="min-w-0">
+					<div class="flex h-44 items-end gap-px border-b border-foreground/15 sm:gap-1">
+						{#each trends as day (day.date)}
+							<div
+								class="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1"
+								title="{shortDate(day.date)}: {day.count}"
+							>
+								{#if day.count > 0}
+									<span class="text-[13px] tabular-nums text-muted-foreground">{day.count}</span>
+									<div
+										class="w-full max-w-8 rounded-t bg-primary"
+										style="height: {(day.count / maxCount) * 85}%"
+									></div>
+								{/if}
+							</div>
+						{/each}
+					</div>
+					<div class="mt-1.5 flex justify-between text-[13px] text-muted-foreground">
+						<span>{shortDate(trends[0].date)}</span>
+						<span>{shortDate(trends[Math.floor(trends.length / 2)].date)}</span>
+						<span>{shortDate(trends[trends.length - 1].date)}</span>
+					</div>
+				</div>
+			{/if}
+		</Card>
 	{/if}
-{/if}
+</div>

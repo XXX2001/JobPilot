@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { Inbox as InboxIcon, RefreshCw, Link2, Mail, AlertCircle } from 'lucide-svelte';
+	import { RefreshCw, Link2 } from 'lucide-svelte';
+	import { Button, Card, Chip, Empty, Loading, Notice, PageHead, Row, Rows } from '$lib/components/ui';
 	import { fetchUnlinked, linkMessage, type UnlinkedItem } from '$lib/api/gmail';
 	import LinkApplicationModal from '$lib/components/LinkApplicationModal.svelte';
 
@@ -47,24 +48,14 @@
 		}
 	}
 
-	function categoryClass(cat: string | null): string {
-		switch (cat) {
-			case 'rejection':
-				return 'bg-red-500/10 text-red-400 border-red-500/20';
-			case 'interview_invite':
-				return 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20';
-			case 'offer':
-				return 'bg-amber-500/10 text-amber-400 border-amber-500/20';
-			case 'info_request':
-				return 'bg-sky-500/10 text-sky-400 border-sky-500/20';
-			case 'ats_ack':
-				return 'bg-muted/40 text-muted-foreground border-border/50';
-			case 'recruiter_outreach':
-				return 'bg-primary/10 text-primary border-primary/20';
-			default:
-				return 'bg-muted/20 text-muted-foreground border-border/50';
-		}
+	function categoryTone(cat: string | null): 'plain' | 'good' | 'bad' | 'info' {
+		if (cat === 'rejection') return 'bad';
+		if (cat === 'interview_invite' || cat === 'offer') return 'good';
+		return cat === 'info_request' || cat === 'recruiter_outreach' ? 'info' : 'plain';
 	}
+
+	const shortDate = (value: string) =>
+		new Date(value).toLocaleDateString([], { day: 'numeric', month: 'short' });
 
 	function categoryLabel(cat: string | null): string {
 		if (!cat) return 'other';
@@ -73,92 +64,45 @@
 	}
 </script>
 
-<div class="max-w-4xl">
-	<header class="flex items-center justify-between gap-3 mb-6">
-		<div class="flex items-center gap-3">
-			<div class="w-10 h-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center flex-shrink-0">
-				<InboxIcon size={20} />
-			</div>
-			<div>
-				<h1 class="text-3xl font-semibold text-foreground tracking-tight">Inbox</h1>
-				<p class="text-xs text-muted-foreground mt-0.5">
-					Unlinked, job-related Gmail messages. Attach them to applications to enrich your tracker.
-				</p>
-			</div>
-		</div>
-		<button
-			type="button"
-			disabled={loading || refreshing}
-			onclick={refresh}
-			class="flex items-center gap-2 text-sm font-medium px-3 py-1.5 rounded-lg bg-muted/40 hover:bg-muted/60 text-foreground transition-colors disabled:opacity-50 active:scale-[0.98]"
-		>
-			<RefreshCw size={14} class={refreshing ? 'animate-spin' : ''} />
+<div class="page">
+	<PageHead title="Inbox">
+		<Button icon={RefreshCw} busy={refreshing} disabled={loading} onclick={refresh}>
 			{refreshing ? 'Refreshing…' : 'Refresh'}
-		</button>
-	</header>
+		</Button>
+	</PageHead>
 
-	{#if error}
-		<div class="mb-4 flex items-center gap-3 text-sm text-red-400 bg-red-500/10 border border-red-500/20 rounded-xl px-4 py-3">
-			<AlertCircle size={16} class="flex-shrink-0" />
-			<span class="flex-1 font-medium">{error}</span>
-		</div>
-	{/if}
+	{#if error}<Notice kind="bad">{error}</Notice>{/if}
 
 	{#if loading}
-		<div class="space-y-2">
-			{#each Array(3) as _, i (i)}
-				<div class="h-20 bg-card border border-border/30 rounded-2xl animate-pulse"></div>
-			{/each}
-		</div>
+		<Loading label="Loading messages" />
 	{:else if items.length === 0}
-		<div class="rounded-2xl border border-border/50 bg-card p-10 text-center">
-			<div class="w-12 h-12 rounded-xl bg-primary/10 text-primary flex items-center justify-center mx-auto mb-3">
-				<Mail size={22} />
-			</div>
-			<p class="text-sm font-medium text-foreground">No unlinked messages</p>
-			<p class="text-xs text-muted-foreground mt-1">
-				Job-related Gmail messages that aren't yet attached to an application will show up here.
-			</p>
-		</div>
+		<Card>
+			<Empty title="No unlinked messages" text="Job mail that belongs to no application shows here." />
+		</Card>
 	{:else}
-		<ul class="space-y-2">
-			{#each items as msg (msg.id)}
-				<li class="rounded-2xl border border-border/50 bg-card p-4 hover:bg-card/60 transition-colors">
-					<div class="flex items-start justify-between gap-4">
-						<div class="min-w-0 flex-1 space-y-1.5">
-							<div class="flex items-center gap-2 text-xs flex-wrap">
-								<span
-									class="px-2 py-0.5 rounded-md border font-medium {categoryClass(msg.category)}"
-								>
-									{categoryLabel(msg.category)}
-								</span>
-								<span class="text-muted-foreground truncate" title={msg.from_address}>
-									{msg.from_address}
-								</span>
-								<span class="text-muted-foreground">·</span>
-								<span class="text-muted-foreground">
-									{new Date(msg.received_at).toLocaleString()}
-								</span>
-							</div>
-							<p class="text-sm font-medium text-foreground truncate">
-								{msg.subject ?? '(no subject)'}
+		<Card title="Unlinked messages">
+			<Rows>
+				{#each items as msg (msg.id)}
+					<Row title={msg.subject ?? '(no subject)'} side={shortDate(msg.received_at)}>
+						{#snippet sub()}
+							<span class="flex flex-wrap items-center gap-x-2 gap-y-1">
+								<Chip tone={categoryTone(msg.category)}>{categoryLabel(msg.category)}</Chip>
+								<span class="min-w-0">{msg.from_address}</span>
+							</span>
+						{/snippet}
+						{#snippet actions()}
+							<Button icon={Link2} onclick={() => openLink(msg)}>Link to app…</Button>
+						{/snippet}
+						<div class="max-w-[72ch] space-y-1 [overflow-wrap:anywhere]">
+							<p class="text-xs text-muted-foreground">
+								{new Date(msg.received_at).toLocaleString()} · {msg.from_address}
 							</p>
-							{#if msg.snippet}
-								<p class="text-xs text-muted-foreground line-clamp-2">{msg.snippet}</p>
-							{/if}
+							{#if msg.snippet}<p class="text-sm">{msg.snippet}</p>{/if}
 						</div>
-						<button
-							type="button"
-							onclick={() => openLink(msg)}
-							class="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-all shadow-sm hover:shadow active:scale-[0.98] whitespace-nowrap flex-shrink-0"
-						>
-							<Link2 size={12} />
-							Link to app…
-						</button>
-					</div>
-				</li>
-			{/each}
-		</ul>
+					</Row>
+				{/each}
+			</Rows>
+		</Card>
 	{/if}
 </div>
 

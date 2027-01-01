@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { AlertCircle, Inbox } from 'lucide-svelte';
+	import { Card, Notice } from '$lib/components/ui';
 	import {
 		fetchMailboxTracking,
 		setMailboxTracking,
@@ -41,19 +41,8 @@
 	}
 </script>
 
-<div class="bg-card border border-border/50 rounded-2xl p-6 md:p-8 shadow-sm space-y-5">
-	<div class="flex items-start justify-between gap-4">
-		<div class="flex items-center gap-3">
-			<div class="w-10 h-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center flex-shrink-0">
-				<Inbox size={20} />
-			</div>
-			<div>
-				<h2 class="text-xl font-semibold">Replies in the JobPilot Chrome</h2>
-				<p class="text-xs text-muted-foreground mt-0.5">
-					Notice employers' answers without the Gmail connection.
-				</p>
-			</div>
-		</div>
+<Card title="Replies in the JobPilot Chrome" sub="Employers' answers without the Gmail connection.">
+	{#snippet actions()}
 		{#if status}
 			<button
 				type="button"
@@ -63,38 +52,35 @@
 				data-testid="mailbox-tracking-switch"
 				disabled={busy}
 				onclick={toggle}
-				class="relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors disabled:opacity-50 {status.on
-					? 'bg-primary'
-					: 'bg-muted-foreground/30'}"
+				class="grid min-h-11 w-14 flex-none place-items-center disabled:opacity-50"
 			>
 				<span
-					class="inline-block h-5 w-5 rounded-full bg-white shadow transition-transform {status.on
-						? 'translate-x-5'
-						: 'translate-x-0.5'}"
-				></span>
+					class="inline-flex h-7 w-12 items-center rounded-full transition-colors {status.on
+						? 'bg-primary'
+						: 'bg-muted-foreground/30'}"
+				>
+					<span
+						class="inline-block h-6 w-6 rounded-full bg-white shadow transition-transform {status.on
+							? 'translate-x-[22px]'
+							: 'translate-x-0.5'}"
+					></span>
+				</span>
 			</button>
 		{/if}
-	</div>
+	{/snippet}
 
-	{#if error}
-		<div class="flex items-center gap-3 text-sm text-red-400 bg-red-500/10 border border-red-500/20 rounded-xl px-4 py-3">
-			<AlertCircle size={16} class="flex-shrink-0" />
-			<span class="flex-1 font-medium">{error}</span>
-		</div>
-	{/if}
+	{#if error}<Notice kind="bad">{error}</Notice>{/if}
 
 	{#if status}
-		<div class="bg-background/40 border border-border/40 rounded-xl p-4 space-y-3">
-			<p class="text-sm text-muted-foreground leading-relaxed" data-testid="mailbox-tracking-reads">
-				{status.reads}
-			</p>
-		</div>
+		<p class="max-w-[72ch] text-sm text-muted-foreground" data-testid="mailbox-tracking-reads">
+			{status.reads}
+		</p>
 		{#if status.on}
-			<div class="text-xs text-muted-foreground space-y-1" data-testid="mailbox-tracking-state">
+			<div class="space-y-1 text-xs text-muted-foreground" data-testid="mailbox-tracking-state">
 				{#if status.idle}
 					<p>Idle: the Gmail connection above is used instead.</p>
 				{:else if status.problem}
-					<p class="text-amber-400 font-medium">{status.problem}</p>
+					<p class="font-medium text-amber-400">{status.problem}</p>
 				{:else if status.last_read_at}
 					<p>Last read: {when(status.last_read_at)}</p>
 				{:else}
@@ -104,9 +90,9 @@
 					</p>
 				{/if}
 				{#if status.note && !status.idle}
-					<p class="text-amber-400 font-medium">{status.note}</p>
+					<p class="font-medium text-amber-400">{status.note}</p>
 				{/if}
 			</div>
 		{/if}
 	{/if}
-</div>
+</Card>

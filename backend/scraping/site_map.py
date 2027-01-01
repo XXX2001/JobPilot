@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 from backend.config import settings
 from backend.models.schemas import RawJob
+from backend.scraping import boards
 from backend.scraping.boards import _tree
 from backend.scraping.sources.base import ITEM_ERRORS, skip_item
 from backend.security.sanitizer import sanitize_for_prompt
@@ -37,6 +38,7 @@ PARTS = ("card", "id", "title", "company", "place", "link")
 REPAIR_PAUSE_S = 6 * 3600
 _pause_until: dict[str, float] = {}
 _ID_VALUE = re.compile(r"[A-Za-z0-9_-]{4,64}")
+_LONG_NUMBER = re.compile(r"\d{8,}|[0-9a-f]{12,}")
 _DROP_TAGS = frozenset({"script", "style", "code", "svg", "img", "noscript", "head"})
 _HIDDEN_STYLE = re.compile(
     r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)"
@@ -60,38 +62,13 @@ def _check_xpath(value: str, *, relative: bool = False) -> str:
     return value
 
 
-def _has_nested_quantifier(pattern: str) -> bool:
-    """True when a group holding ``+`` or ``*`` is itself followed by ``+``/``*``."""
-    stack: list[bool] = []  # whether each open group already holds a quantifier
-    in_class = False
-    i = 0
-    while i < len(pattern):
-        char = pattern[i]
-        if char == "\\":
-            i += 2
-            continue
-        if in_class:
-            if char == "]":
-                in_class = False
-            i += 1
-            continue
-        if char == "[":
-            in_class = True
-            if i + 1 < len(pattern) and pattern[i + 1] == "]":
-                i += 1  # a ']' first in a class is a literal, not the close
-        elif char == "(":
-            stack.append(False)
-        elif char == ")":
-            if stack:
-                held = stack.pop()
-                if held and i + 1 < len(pattern) and pattern[i + 1] in "+*":
-                    return True
-                if held and stack:
-                    stack[-1] = True
-        elif char in "+*" and stack:
-            stack[-1] = True
-        i += 1
-    return False
+#: The only form of an id pattern: fixed text, one group of one kind of character, fixed text.
+#: It cannot backtrack for long, whatever a model writes.
+_FIXED = r"(?:[A-Za-z0-9_:/=&;%,\- ]|\\[.\-/?+_:=&])*"
+_ID_FORM = re.compile(
+    r"\^?" + _FIXED + r"\((?:\\[dw]|\[(?:[A-Za-z0-9_\-]|\\[dw\-])+\])(?:\+|\{\d+(?:,\d*)?\})\)"
+    + _FIXED + r"\$?"
+)
 
 
 class SiteMap(BaseModel):
@@ -127,8 +104,8 @@ class SiteMap(BaseModel):
             raise ValueError(f"id pattern does not compile: {value!r}") from exc
         if compiled.groups != 1:
             raise ValueError("id pattern must have exactly one group")
-        if _has_nested_quantifier(value):
-            raise ValueError("id pattern has a nested quantifier")
+        if not _ID_FORM.fullmatch(value):
+            raise ValueError("id pattern is not fixed text around one simple group")
         return value
 
     @field_validator("link")
@@ -238,9 +215,20 @@ def read_cards(page: str, site_map: SiteMap, source_name: str) -> list[RawJob]:
     return _read(page, site_map, source_name)[0]
 
 
+def _opens(url: str) -> bool:
+    """Whether this is the address at which a signed-in member opens a posting."""
+    address = boards.member_posting_url(url)
+    return address is not None and re.search(r"\d{8}", url) is not None and (
+        urlsplit(address).path.rstrip("/") == urlsplit(url).path.rstrip("/")
+    )
+
+
 def _judge(jobs: list[RawJob], visible: int, site_map: SiteMap, host: str, least: int) -> str:
     if host_of(site_map.link) != host.lower().rstrip("."):
         return f"The link leads to another host than {host}."
+    site = boards.site_of(site_map.link)
+    if boards.has_member_reader(site) and not all(_opens(job.url) for job in jobs):
+        return "The link or the id does not lead to a job of this site."
     if len(jobs) < least:
         return f"Only {len(jobs)} job cards were read."
     if len(jobs) < 0.8 * visible:
@@ -417,13 +405,13 @@ def save(host, site_map: SiteMap) -> None:
         raise
 
 
-async def read(page, host, source_name, ask) -> tuple[list[RawJob], str]:
-    """The jobs of a results page and "", or no job and what is wrong.
+def paused(host) -> bool:
+    """Whether the model could not write a map for this site a short while ago."""
+    return time.monotonic() < _pause_until.get(host, 0)
 
-    The saved map comes first and needs no model. A map that no longer reads the page is
-    repaired, and the old one is kept beside it: a site can show two layouts in turn. The
-    caller first looks whether the page says that there is no result.
-    """
+
+def read_saved(page, host, source_name) -> tuple[list[RawJob], str]:
+    """The jobs read with one of the two saved maps, without a model, or what is wrong."""
     why = ""
     for saved in (load(host), _previous(host)):
         if saved is not None:
@@ -432,7 +420,35 @@ async def read(page, host, source_name, ask) -> tuple[list[RawJob], str]:
             if not problem:
                 return jobs, ""
             why = why or problem
-    if time.monotonic() < _pause_until.get(host, 0):
+    return [], why
+
+
+def lists_ids(page: str) -> bool:
+    """Whether elements of one kind carry three or more different long numbers: a list of
+    something, whatever the words on the page say."""
+    found: dict[tuple[str, str], set[str]] = {}
+    tree = _tree(page)
+    for element in tree.iter(etree.Element) if tree is not None else ():
+        if element.tag in _DROP_TAGS:
+            continue
+        for name, value in element.attrib.items():
+            number = _LONG_NUMBER.search(value[:300])
+            if number and name not in ("class", "style"):
+                found.setdefault((element.tag, name), set()).add(number[0])
+    return any(len(numbers) >= 3 for numbers in found.values())
+
+
+async def read(page, host, source_name, ask) -> tuple[list[RawJob], str]:
+    """The jobs of a results page and "", or no job and what is wrong.
+
+    The saved map comes first and needs no model. A map that no longer reads the page is
+    repaired, and the old one is kept beside it: a site can show two layouts in turn. The
+    caller first looks whether the page says that there is no result.
+    """
+    jobs, why = read_saved(page, host, source_name)
+    if jobs:
+        return jobs, ""
+    if paused(host):
         return [], why or "No map could be written for this page."
     drafted = await draft(page, host, source_name, ask, why=why)
     if drafted is None:
@@ -442,4 +458,7 @@ async def read(page, host, source_name, ask) -> tuple[list[RawJob], str]:
     return read_cards(page, drafted, source_name), ""
 
 
-__all__ = ["SiteMap", "draft", "fault", "host_of", "load", "read", "read_cards", "reduced", "save"]
+__all__ = [
+    "SiteMap", "draft", "fault", "host_of", "lists_ids", "load", "paused", "read", "read_cards",
+    "read_saved", "reduced", "save",
+]

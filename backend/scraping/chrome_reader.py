@@ -28,7 +28,7 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from playwright.async_api import BrowserContext, Page
 from playwright.async_api import Error as PlaywrightError
@@ -189,6 +189,15 @@ def results_url(site: str, keyword: str, place: str, max_age_days: int | None, p
     return "https://www.linkedin.com/jobs/search-results/?" + urlencode(query)
 
 
+def _same_search(asked: str, shown: str) -> bool:
+    """Whether the page that is shown is a results page for the words that were asked for."""
+    want, got = urlsplit(asked), urlsplit(shown)
+    words = parse_qs(got.query).get("keywords")
+    return got.path.rstrip("/") in ("/jobs/search", "/jobs/search-results") and (
+        words is None or words == parse_qs(want.query).get("keywords")
+    )
+
+
 def _local_now() -> datetime:
     return budget._now().replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
 
@@ -312,8 +321,7 @@ async def _results_tab(context: BrowserContext, page: Page, url: str) -> str | N
         if loop.time() >= end or size > 0 and loop.time() - since >= RESULTS_STILL_S:
             _objects(signs)
             # A search that the site answers with its home page or a notice is not read.
-            same = urlsplit(page.url).path.split("/")[1:2] == urlsplit(url).path.split("/")[1:2]
-            return await page.content() if same and size > 0 else None
+            return await page.content() if size > 0 and _same_search(url, page.url) else None
         await asyncio.sleep(_POLL_S)
     return None
 
@@ -484,6 +492,7 @@ class ChromePostings:
             return ended
         if not page:
             return await self._not_read(ticket, source, "not a results page", "unknown pages")
+        self._unreadable[source] = 0
         await budget.settle(ticket, refused=False, note="searched")
         return Outcome("read", page=page)
 

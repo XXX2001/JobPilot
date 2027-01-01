@@ -249,8 +249,11 @@ class Settings(BaseSettings):
             if any(not isinstance(site, str) for site in value):
                 raise ValueError(f"{info.field_name} accepts only linkedin, indeed and wttj")
             sites = tuple(dict.fromkeys(site.strip().lower() for site in value))
-            if any(site not in ("linkedin", "indeed", "wttj") for site in sites):
-                raise ValueError(f"{info.field_name} accepts only linkedin, indeed and wttj")
+            if info.field_name == "CHROME_SEARCH_SITES":
+                if set(sites) - {"linkedin"}:
+                    raise ValueError("CHROME_SEARCH_SITES accepts only linkedin")
+            elif any(site not in ("linkedin", "indeed", "wttj") for site in sites):
+                raise ValueError("SIGNED_IN_SITES accepts only linkedin, indeed and wttj")
             return sites
         return value
 

@@ -314,6 +314,14 @@ async def test_a_results_page_is_read_inside_the_same_budget(site, reader, monke
 
 
 @pytest.mark.asyncio(loop_scope="module")
+async def test_the_jobs_home_page_instead_of_results_is_not_read(site, reader, monkeypatch):
+    monkeypatch.setattr(chrome_reader, "RESULTS_STILL_S", 0.6)
+    url = chrome_reader.results_url("linkedin", "lab technician", "France", None, 1)
+    site.pages[url] = html("Jobs for you<script>history.replaceState(0, '', '/jobs/')</script>")
+    assert (await reader.search(url, "linkedin")).kind == "no_text"
+
+
+@pytest.mark.asyncio(loop_scope="module")
 async def test_a_check_page_instead_of_results_stops_the_site_for_a_day(site, reader):
     url = chrome_reader.results_url("linkedin", "lab technician", "France", None, 1)
     site.pages[url] = (302, SITE + "/checkpoint/challenge/AbCd")

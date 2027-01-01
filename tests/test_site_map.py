@@ -158,3 +158,29 @@ def test_the_page_for_the_model_keeps_the_words_and_what_is_hidden():
     small = sm.reduced(page)
     assert "kept" in small and "too" in small and "after" in small and "no()" not in small
     assert "class" not in small and 'aria-hidden="true"' in small and "job-1001" in small
+
+
+@pytest.mark.parametrize("pattern", [
+    r"(\d{5})(?:a|a)*b", r"(?:\w{1,}){1,}!(\d+)", r"(.+)x", r"job-(\d+|a)",
+])
+def test_an_id_pattern_that_could_search_for_long_is_refused(pattern):
+    with pytest.raises(ValueError):
+        sm.SiteMap.model_validate(_LINKEDIN | {"id": pattern})
+
+
+def test_a_map_whose_links_open_no_posting_is_refused_on_a_site_that_is_read():
+    page = "".join(f"<div data-job='{4200000000 + i}' id='ember{1000 + i}'><h3>J{i}</h3>"
+                   f"<p>C</p><em>P</em></div>" for i in range(4))
+    def problem(**changes):
+        return sm.fault(page, sm.SiteMap.model_validate(_LINKEDIN | changes), "linkedin",
+                        "www.linkedin.com")
+    assert problem() == ""
+    wrong = "The link or the id does not lead to a job of this site."
+    assert problem(link="https://www.linkedin.com/jobs/search-results/?currentJobId={}") == wrong
+    assert problem(id=r"^ember(\d+)$") == wrong
+
+
+_LINKEDIN = {
+    "card": "//div[@data-job]", "id": r"^(\d+)$", "title": ".//h3", "company": ".//p",
+    "place": ".//em", "link": "https://www.linkedin.com/jobs/view/{}/",
+}

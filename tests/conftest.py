@@ -54,6 +54,7 @@ os.environ["DECISION_MODEL_URL"] = ""
 os.environ["FORM_MODEL_API_KEY"] = ""
 os.environ["LINKEDIN_READER_ENABLED"] = "false"
 os.environ["SIGNED_IN_SITES"] = ""
+os.environ["CHROME_SEARCH_SITES"] = ""
 os.environ["INPUT_PACE"] = "0"
 # Tests that need the pace of board requests set it themselves.
 os.environ["BOARD_GAP_SECONDS"] = "0,0"

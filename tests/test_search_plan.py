@@ -1235,7 +1235,7 @@ async def test_a_known_place_is_searched_in_the_chrome_and_another_one_signed_ou
     board.pages["/jobs/search/"] = titles_page(["Control Engineer"])
     paced = search(board, chrome=chrome_search)
     status = await paced.top_up()
-    assert "1 of them in the JobPilot Chrome, from " in status.text
+    assert "1 search under way in the JobPilot Chrome" in status.text
     await paced.tick()
     assert len(chrome_search.searched) == 1 and "geoId=105015875" in chrome_search.searched[0]
     assert len(board.requests) == 1 and "location=Greece" in board.requests[0][1]
@@ -1245,18 +1245,100 @@ async def test_a_known_place_is_searched_in_the_chrome_and_another_one_signed_ou
     assert found["ROS Developer"] == "https://www.linkedin.com/jobs/view/4200000001/"
 
 
-async def test_a_results_page_that_cannot_be_read_is_an_error_and_never_zero_jobs(
+async def test_a_page_in_a_new_layout_is_an_error_and_never_zero_jobs(
     searches_only, clock, board, chrome_search, monkeypatch
 ):
     monkeypatch.setattr(shortlist, "_models", AsyncMock(return_value=[]))
-    chrome_search.results = "<html><body>A new layout</body></html>"
+    monkeypatch.setattr(site_map, "_pause_until", {})
+    # The page also says "No results" about a filter: the words must not hide the list.
+    chrome_search.results = results_page(["A", "B", "C", "D"]).replace("data-job", "data-key")
+    await setup(["robotics engineer", "ros developer", "control engineer"], ("France",))
+    paced = search(board, chrome=chrome_search)
+    await paced.top_up()
+    for _ in range(12):
+        await paced.tick()
+        clock.pass_time(400)
+    found = await items()
+    assert all(i.last_found is None and i.last_error.startswith("The page was not read")
+               for i in found)
+    assert len(chrome_search.searched) == 4  # no page after the one that no model could map
+    assert all(i.pending for i in found) and board.requests == []
+    assert "held back in the JobPilot Chrome: its pages cannot be read" in (
+        await paced.status()).text
+
+
+async def test_a_page_that_was_slow_is_opened_again_before_a_model_is_asked(
+    searches_only, clock, board, chrome_search, monkeypatch
+):
+    monkeypatch.setattr(shortlist, "_models", models := AsyncMock(return_value=[]))
+    good, chrome_search.results = chrome_search.results, "<html><body>Home Jobs</body></html>"
     await setup(["robotics engineer"], ("France",))
     paced = search(board, chrome=chrome_search)
     await paced.top_up()
     await paced.tick()
+    chrome_search.results = good
+    clock.pass_time(400)
+    await paced.tick()
     (item,) = await items()
-    assert item.last_found is None and item.last_error.startswith("The page was not read")
-    assert board.requests == []  # and it is not asked for signed out instead
+    assert (item.pending, item.last_found) == (False, 2) and models.await_count == 0
+
+
+async def test_a_chrome_that_is_away_does_not_hold_back_the_signed_out_places(
+    searches_only, clock, board, chrome_search, monkeypatch
+):
+    monkeypatch.setattr(settings, "SEARCH_REPEAT_HOURS", 24)
+    chrome_search.running = False
+    await setup(["robotics engineer"], ("France", "Greece"))
+    board.pages["/jobs/search/"] = titles_page(["Control Engineer"])
+    paced = search(board, chrome=chrome_search)
+    await paced.top_up()
+    for _ in range(3 * 24):
+        await paced.tick()
+        clock.pass_time(3600)
+    assert len(board.requests) >= 3 and all("Greece" in r[1] for r in board.requests)
+    await paced.tick()
+    assert chrome_search.searched == []
+    assert "held back in the JobPilot Chrome: the JobPilot Chrome is not running" in (
+        await paced.status()).text
+
+
+async def test_the_chrome_is_searched_once_on_each_calendar_day(
+    searches_only, clock, board, chrome_search, monkeypatch
+):
+    monkeypatch.setattr(settings, "SEARCH_REPEAT_HOURS", 12)
+    hours = {0: 15, 1: 9, 2: 12}  # a later start must not move the next day's search
+    first = chrome_reader._local_now().date()
+    monkeypatch.setattr(chrome_reader, "search_hours", lambda _site, now: (
+        hours.get((now.date() - first).days, 9) <= now.hour < 20))
+    await setup(["robotics engineer"], ("France",))
+    paced = search(board, chrome=chrome_search)
+    await paced.top_up()
+    days = []
+    for _ in range(4 * 24):
+        before = len(chrome_search.searched)
+        await paced.tick()
+        days += [chrome_reader._local_now().date()] * (len(chrome_search.searched) - before)
+        clock.pass_time(3600)
+    assert len(days) >= 3 and len(set(days)) == len(days)
+    assert [(b - a).days for a, b in zip(days, days[1:], strict=False)] == [1] * (len(days) - 1)
+
+
+async def test_postings_leave_the_days_pages_that_the_searches_need(
+    clock, board, chrome_search, monkeypatch
+):
+    monkeypatch.setattr(settings, "CHROME_READ_DAILY", 3)
+    await setup(["robotics engineer"], ("France", "Greece"))
+    board.pages["/jobs/search/"] = titles_page(["Robotics Engineer", "ROS Developer", "ROS 2"])
+    monkeypatch.setattr(chrome_reader, "search_hours", lambda *_: False)
+    paced = search(board, chrome=chrome_search)
+    await paced.top_up()
+    for _ in range(6):
+        await paced.tick()
+        clock.pass_time(421)
+    assert len(chrome_search.opened) == 2  # the third page is kept
+    monkeypatch.setattr(chrome_reader, "search_hours", lambda *_: True)
+    await paced.tick()
+    assert len(chrome_search.searched) == 1
 
 
 async def test_the_chrome_is_not_searched_outside_its_hours_or_when_it_is_not_switched_on(

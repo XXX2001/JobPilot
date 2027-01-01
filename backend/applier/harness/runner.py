@@ -61,7 +61,7 @@ from backend.llm.chain import LETTER_TOKENS, TEXT_TOKENS, WritingChain
 from backend.models.assist import PrepareRequest
 from backend.monitor.awake import stay_awake
 from backend.scraping import budget
-from backend.scraping.chrome_reader import SIGN_IN_SITES, objection_on, objections
+from backend.scraping.chrome_reader import ONE_STOP, objection_on, objections
 from backend.utils.time import naive_utc_now
 
 from . import accounts, mailbox, pace
@@ -1408,7 +1408,7 @@ class Filling:
         page = self.page = await new_tab(self.context)
         site_policy.watch(page)  # before the first address: every page of this tab counts
         await _note_tab(page, self.state)
-        if (site := site_of(self.apply_url)) in SIGN_IN_SITES:
+        if (site := site_of(self.apply_url)) in ONE_STOP:
             # The reader can have met an objection since this form was let through.
             if stop := (await objections()).get(site):
                 raise SiteObjected(objected(site, stop.note) + ".")
@@ -1449,7 +1449,7 @@ class Filling:
     async def note_objection(self, page: Page, status: int = 200) -> str:
         """What a site that JobPilot reads in the owner's session objects with on this page, in
         words, else "". The reader and the other forms stop too."""
-        if (site := site_of(page.url)) not in SIGN_IN_SITES:
+        if (site := site_of(page.url)) not in ONE_STOP:
             return ""
         if note := await objection_on(page, status):
             await _saved(

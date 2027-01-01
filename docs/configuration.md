@@ -233,7 +233,7 @@ A job board accepts few signed-out requests. These settings keep JobPilot inside
 | `ENRICH_DAILY_MAX` | `ENRICH_DAILY_MAX` | `50` | Posting pages asked for signed out per day to read descriptions, best title first. Reading also stops while three times your daily application limit of jobs in "Apply first" wait, or ten times that limit of described jobs wait for a verdict |
 | `CHROME_READ_GAP_SECONDS` | `CHROME_READ_GAP_SECONDS` | `120,300` | Shortest and longest wait, in seconds, between two pages (postings or searches) opened in the signed-in JobPilot Chrome. Only for a site that you allowed JobPilot to use with your sign-in. Each wait is drawn at random between the two |
 | `CHROME_READ_DAILY` | `CHROME_READ_DAILY` | `150` | Pages opened in the signed-in JobPilot Chrome per site and day (UTC): postings, and searches where `CHROME_SEARCH_SITES` allows them. `0` switches that reader off: posting pages are then asked for signed out |
-| `CHROME_SEARCH_SITES` | `CHROME_SEARCH_SITES` | empty | Boards whose results pages are opened in the signed-in JobPilot Chrome instead of signed out. Only `linkedin` works, for France and Greece. It needs the site to be allowed in Settings |
+| `CHROME_SEARCH_SITES` | `CHROME_SEARCH_SITES` | empty | Boards whose results pages are opened in the signed-in JobPilot Chrome instead of signed out. `linkedin` (France and Greece), `indeed` or `welcome_to_the_jungle`; the last two have not been tried live. It needs the site to be allowed in Settings |
 
 After a refusal the gap of `BOARD_GAP_SECONDS` is doubled for that site, up to one hour, and comes back by a small step with each accepted request. The numbers are fixed in code: see [the request budget](architecture/job-discovery.md#the-request-budget).
 

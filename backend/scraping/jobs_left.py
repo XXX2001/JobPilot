@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 from backend.applier import autopilot, prepare
 from backend.applier.site_policy import may_automate, site_of
 from backend.browser import choices
+from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.matching.prefs import load_prefs
 from backend.models.assist import PrepareRequest
@@ -53,11 +54,15 @@ async def _can_be_queued(db: AsyncSession, match_id: int) -> bool:
 
 
 async def _answers(reader: Readings, site: str) -> bool:
-    """Whether the site refused nothing lately: a daily number or a gap only takes time."""
+    """Whether its postings get read by themselves: a daily number, a gap or a form in the Chrome
+    only takes time, and a Chrome that is closed or signed out waits for the owner. Only a
+    refusal, or a switch that is off, means that nobody reads them."""
     address = f"https://{site}/"
     if reader.chrome.allowed(address):
         hold = await reader.chrome.hold(address)
         return hold is None or hold.kind != "stopped"
+    if not settings.SCRAPLING_ENABLED or settings.ENRICH_DAILY_MAX <= 0:
+        return False
     wait = await budget.waits(site)
     return wait is None or wait.kind != "refused"
 

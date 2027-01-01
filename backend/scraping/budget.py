@@ -9,7 +9,9 @@ Nobody knows how many requests a site accepts, so the wait adapts: each refusal 
 and each accepted request brings it back a little (``gap_factor``).
 
 Pages read in the signed-in JobPilot Chrome have a budget of their own, in a second row per
-site (``signed_in_key``). It does not adapt: after an objection nothing is read there for a day.
+site (``signed_in_key``). It does not adapt: after an objection nothing is read there for a day,
+and the site is not asked signed out either. The public interfaces of the application systems
+(``public_key``) are made to be asked by programs: a row per host, with a gap of seconds.
 
 Nothing here hides a request: when a site refuses, JobPilot stops asking it and waits.
 """
@@ -58,6 +60,9 @@ SIGNED_IN_STOP_S = 86400.0  # nothing is opened in the owner's session this long
 # nothing, so such a stop holds the reader alone: a new layout must not stop the applications.
 UNREADABLE: Mapping[Kind, str] = {
     "enrich": "pages without a description", "search": "unknown pages"}
+PUBLIC = "#public"  # after a host: the key of its public interface
+PUBLIC_GAP_S = (2.0, 5.0)
+PUBLIC_DAILY = 20_000  # all boards of one application system together, each every few minutes
 # Second-level names that are part of a public suffix ("indeed.co.uk").
 _SUFFIX_PARTS = frozenset({"co", "com", "org", "net", "gov", "ac", "edu"})
 # One company, one budget: these boards answer on a domain per country.
@@ -139,6 +144,11 @@ def signed_in_key(url_or_host: str) -> str:
     return _key(url_or_host) + SIGNED_IN
 
 
+def public_key(url: str) -> str:
+    """The key of the budget for the public interface at this host."""
+    return (urlsplit(url).hostname or "").lower().rstrip(".") + PUBLIC
+
+
 def _key(url_or_host: str) -> str:
     return site_key(url_or_host) if "://" in url_or_host else url_or_host
 
@@ -159,11 +169,12 @@ def _pace(host: str) -> _Pace:
     if host.endswith(SIGNED_IN):
         low, high = settings.CHROME_READ_GAP_SECONDS
         return _Pace(low, high, settings.CHROME_READ_DAILY, SIGNED_IN_STOP_S, SIGNED_IN_STOP_S, 1.0)
-    low, high = settings.BOARD_GAP_SECONDS
+    public = host.endswith(PUBLIC)
+    low, high = PUBLIC_GAP_S if public else settings.BOARD_GAP_SECONDS
     # Never shorter than a minute or than the gap, whatever the setting says.
     backoff = float(max(settings.BOARD_BACKOFF_SECONDS, high, 60))
     return _Pace(
-        low, high, settings.BOARD_DAILY_REQUESTS, backoff,
+        low, high, PUBLIC_DAILY if public else settings.BOARD_DAILY_REQUESTS, backoff,
         max(settings.BOARD_BACKOFF_MAX_SECONDS, backoff),
         max(1.0, MAX_ADAPTED_GAP_S / high) if high > 0 else 1.0,
     )
@@ -250,8 +261,21 @@ async def _row(host: str) -> AsyncIterator[HostBudget]:
 
 
 async def waits(url_or_host: str) -> BudgetWait | None:
-    """Why the site of ``url_or_host`` allows no request now, or None. Grants nothing."""
+    """Why the site of ``url_or_host`` allows no request now, or None. Grants nothing.
+
+    An objection in the JobPilot Chrome holds the whole site back: a site that stopped the owner's
+    own session must not find a request without it a moment later.
+    """
     host = _key(url_or_host)
+    wait = await _wait_of(host)
+    if host.endswith(SIGNED_IN) or (wait is not None and wait.kind == "refused"):
+        return wait
+    site = site_key(f"https://{host.removesuffix(PUBLIC)}/")
+    stopped = await _wait_of(site + SIGNED_IN)
+    return stopped if stopped is not None and stopped.kind == "refused" else wait
+
+
+async def _wait_of(host: str) -> BudgetWait | None:
     async with AsyncSessionLocal() as db:
         row = await db.get(HostBudget, host)
         if row is None:
@@ -278,15 +302,19 @@ def _start_wait(row: HostBudget, seconds: float) -> None:
     row.boot_id, row.mono_at, row.mono_wait = _BOOT_ID, _monotonic(), seconds
 
 
-async def reserve(url: str, kind: Kind = "search", *, signed_in: bool = False) -> Ticket:
+async def reserve(
+    url: str, kind: Kind = "search", *, signed_in: bool = False, public: bool = False
+) -> Ticket:
     """Grant one request to the site of ``url`` or raise :class:`BudgetWait`.
 
     The grant is written before the request leaves, with the next allowed time, so a second
     caller or a restart finds it. ``signed_in``: the page is read in the signed-in JobPilot
-    Chrome, which has a budget of its own.
+    Chrome, which has a budget of its own. ``public``: the address is a public interface.
     """
-    host = signed_in_key(url) if signed_in else site_key(url)
+    host = signed_in_key(url) if signed_in else public_key(url) if public else site_key(url)
     pace = _pace(host)
+    if (stopped := await waits(host)) is not None and stopped.kind == "refused":
+        raise stopped
     try:
         async with _row(host) as row:
             if (wait := held(row)) is not None:
@@ -403,7 +431,7 @@ async def enriched_today() -> int:
     """Posting pages asked for today with signed-out requests, over all sites."""
     async with AsyncSessionLocal() as db:
         return await db.scalar(select(func.sum(HostBudget.day_enriched)).where(
-            HostBudget.day == _now().date(), HostBudget.host.not_like("%" + SIGNED_IN))) or 0
+            HostBudget.day == _now().date(), HostBudget.host.not_like("%#%"))) or 0
 
 
 async def snapshot() -> dict[str, HostBudget]:

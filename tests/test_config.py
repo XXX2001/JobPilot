@@ -35,6 +35,8 @@ def read(monkeypatch, tmp_path):
     ("LLM_PROVIDER", "", "LLM_PROVIDER", "auto"),
     ("SIGNED_IN_SITES", "LinkedIn, indeed,,linkedin", "SIGNED_IN_SITES", ("linkedin", "indeed")),
     ("SIGNED_IN_SITES", "", "SIGNED_IN_SITES", ()),
+    ("CHROME_SEARCH_SITES", "", "CHROME_SEARCH_SITES", ()),
+    ("CHROME_SEARCH_SITES", "Indeed", "CHROME_SEARCH_SITES", ("indeed",)),
     ("BOARD_GAP_SECONDS", "10,20", "BOARD_GAP_SECONDS", (10, 20)),
     ("BOARD_GAP_SECONDS", "", "BOARD_GAP_SECONDS", (480, 720)),
     ("FORM_MODEL_API_KEY", "", "FORM_MODEL_API_KEY", None),
@@ -46,7 +48,7 @@ def test_what_a_variable_becomes(read, name, text, attribute, value):
 @pytest.mark.parametrize("name, text", [
     ("LLM_PROVIDER", "bogus"),
     ("SIGNED_IN_SITES", "linkedin,monster"),
-    ("CHROME_SEARCH_SITES", "indeed"),
+    ("CHROME_SEARCH_SITES", "linkedin,monster"),
     ("BOARD_GAP_SECONDS", "20,10"),
     ("BOARD_GAP_SECONDS", "10"),
 ])

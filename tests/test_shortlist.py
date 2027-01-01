@@ -45,7 +45,6 @@ def isolate(monkeypatch, tmp_path):
     monkeypatch.setattr(form_models, "available", AsyncMock(return_value=[model()]))
     monkeypatch.setattr(shortlist, "notify_new_match", AsyncMock())
     monkeypatch.setattr(shortlist, "notify_text", AsyncMock())
-    monkeypatch.setattr(shortlist, "GAP_S", (0, 0))
     monkeypatch.setattr(shortlist, "_backoff", {})
     monkeypatch.setattr(shortlist, "outage", None)
     monkeypatch.setattr(shortlist, "stay_awake", Mock(side_effect=lambda reason: nullcontext()))
@@ -462,13 +461,12 @@ async def test_off_wraps_text_only_writer(monkeypatch):
         await wrapped.complete_json("test", {}, timeout=5)
 
 
-async def test_detail_failure_backs_off_and_blocked_adapter_is_not_retried():
+async def test_postings_wait_after_a_refusal():
     for i in range(2):
         await add_match("", job={"apply_url": f"https://jobs.smartrecruiters.com/luma/{i}"})
     shortlist.fetch_detail.side_effect = SourceError("blocked", "refused")
     await shortlist.shortlist_tick()
-    shortlist.fetch_detail.assert_awaited_once()
-    assert len(shortlist._backoff) == 2
+    assert len(shortlist._backoff) == 2  # the stop of the host is in test_monitor_poller.py
     async with AsyncSessionLocal() as db:
         assert all(m.triage is None for m in (await db.scalars(select(JobMatch))))
 

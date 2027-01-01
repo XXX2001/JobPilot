@@ -197,10 +197,19 @@ async def test_empty_200_is_zero_jobs_not_error():
         assert res.jobs == [] and not res.not_modified and not res.truncated
 
 
-async def test_429_999_and_authwall_raise_blocked():  # Review Focus 2
-    for status in (429, 999, 403):
-        assert await raises_kind(lambda request, s=status: httpx.Response(s, text="")) == "blocked"
+@pytest.mark.parametrize("status", [429, 999, 403])
+async def test_a_refusal_raises_blocked_and_the_host_is_not_asked_again(status):
+    asked: list[httpx.Request] = []
 
+    def refuse(request):
+        asked.append(request)
+        return httpx.Response(status, text="")
+
+    assert await raises_kind(refuse) == "blocked"
+    assert await raises_kind(refuse) == "waits" and len(asked) == 1
+
+
+async def test_the_authwall_raises_blocked():  # Review Focus 2
     def authwall(request):
         if "authwall" in str(request.url):
             return httpx.Response(200, content=FIXTURE.read_bytes(), headers=HTML)

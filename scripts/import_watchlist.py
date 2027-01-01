@@ -41,13 +41,32 @@ if str(REPO_ROOT) not in sys.path:
 from backend.matching.prefs import json_list
 from backend.models.job import JobSource
 from backend.models.user import SearchSettings
-from backend.scraping.site_prompts import LOCATION_TO_COUNTRY
 from backend.scraping.sources import ADAPTERS, SourceError
 
 # Hosted board domains whose first path segment is the board slug.
 BOARD_DOMAINS = ("greenhouse.io", "ashbyhq.com", "smartrecruiters.com")
 LEVER_HOSTS = {"jobs.lever.co", "jobs.eu.lever.co"}
 REQUEST_GAP_S = 1
+
+# Common location names → 2-letter country codes
+LOCATION_TO_COUNTRY: dict[str, str] = {
+    "france": "fr", "paris": "fr", "lyon": "fr", "marseille": "fr",
+    "toulouse": "fr", "bordeaux": "fr", "strasbourg": "fr", "nantes": "fr",
+    "united kingdom": "gb", "uk": "gb", "london": "gb", "manchester": "gb",
+    "germany": "de", "berlin": "de", "munich": "de", "frankfurt": "de",
+    "deutschland": "de", "hamburg": "de",
+    "united states": "us", "usa": "us", "new york": "us",
+    "netherlands": "nl", "amsterdam": "nl",
+    "spain": "es", "madrid": "es", "barcelona": "es",
+    "italy": "it", "milan": "it", "rome": "it",
+    "belgium": "be", "brussels": "be", "bruxelles": "be",
+    "switzerland": "ch", "zurich": "ch", "geneva": "ch", "gen\u00e8ve": "ch",
+    "canada": "ca", "toronto": "ca", "montreal": "ca",
+    "australia": "au", "sydney": "au", "melbourne": "au",
+    "austria": "at", "vienna": "at", "wien": "at",
+    "poland": "pl", "warsaw": "pl",
+    "india": "in", "singapore": "sg", "brazil": "br",
+}
 
 
 def slug_from_url(url: str) -> str | None:

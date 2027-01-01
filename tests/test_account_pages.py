@@ -12,6 +12,7 @@ import pytest
 from backend.applier import autopilot
 from backend.applier.harness import account_flow, accounts, agent, unattended
 from backend.applier.harness.account_flow import account_page, why_no_account
+from backend.applier.harness.page_types import controls
 from backend.applier.harness.snapshot import observe
 from backend.models import OpenQuestion
 from backend.models.user import SiteCredential
@@ -154,6 +155,24 @@ async def test_the_choices_of_a_cookie_notice_are_no_application(page, services)
     acct = flow(services)
     await acct.observe_application(await observe(page))
     assert not acct.application_seen
+
+
+@pytest.mark.parametrize("box, around", [
+    ("<label>User name<input name=u></label><label>Password<input type=password></label>"
+     "<label><input type=checkbox>Stay signed in</label><button>Sign in</button>", True),
+    ("<label>E-mail<input name=u></label><label>Password<input type=password "
+     "autocomplete=current-password></label><button>Go</button>", True),
+    ("<label>E-mail<input name=u></label><label>Password<input type=password></label>"
+     "<button>Apply</button>", False),
+    ("<label>E-mail<input name=u></label><label>Password<input type=password "
+     "autocomplete=new-password></label><button>Sign in and apply</button>", False),
+    ("<label>E-mail<input name=u></label><label>First name<input name=f></label>"
+     "<label>Password<input type=password></label><button>Sign in</button>", False),
+])
+async def test_only_a_sign_in_box_is_left_out_of_the_form(page, box, around):  # noqa: F811
+    await page.set_content(f"<main><form>{box}</form></main>")
+    fields = [a for a in controls(await observe(page)) if a["kind"] == "fill"]
+    assert fields and all(bool(a.get("around")) is around for a in fields)
 
 
 @pytest.mark.parametrize("label, known", [

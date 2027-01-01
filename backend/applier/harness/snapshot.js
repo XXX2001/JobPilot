@@ -764,11 +764,15 @@
     return !!area && !closest(area,'form,dialog,[role="dialog"]');
   };
   const typed=c=>['textbox','searchbox','spinbutton','combobox','listbox'].includes(role(c));
-  // A form with one password, at most one name beside it and nothing else to fill in.
+  // A form with one password, at most one name beside it and nothing else to fill in, that
+  // says it signs in: one e-mail and one password can also open an account or apply.
+  const signInWord=/\b(?:sign in|log ?in|log on|(?:se |me )?connecter|connexion|s.identifier|anmelden|einloggen)\b/;
   const signInBox=e=>{
-    const form=closest(e,'form'), inside=form ? fields.filter(c=>form.contains(c)) : [];
+    const form=closest(e,'form'), inside=form ? allControls.filter(c=>form.contains(c) && field(c)) : [];
     const secrets=inside.filter(c=>c.type==='password');
     return secrets.length===1 && !/new-password/.test(secrets[0].autocomplete||'') &&
+      (/current-password/.test(secrets[0].autocomplete||'') ||
+        allControls.some(c=>form.contains(c) && !field(c) && signInWord.test(plain(name(c)||c.value||'')))) &&
       inside.filter(c=>c!==secrets[0] && typed(c)).length<=1 && inside.every(c=>c===secrets[0] ||
         c.tagName==='INPUT' && ['text','email','tel','checkbox','hidden'].includes(c.type));
   };

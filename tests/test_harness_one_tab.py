@@ -68,9 +68,9 @@ BUTTON_LINK = '<a href="https://form.invalid/apply" role="button">Apply</a>'
 
 @pytest.mark.parametrize("control, opened", [
     (BUTTON_LINK, True),
-    # Still the owner's: a button that is no link may send a stored profile at once.
+    # No link: pressed with sending cut off (tests/test_fewer_stops.py).
     ('<button type="button" onclick="location.href=`https://form.invalid/apply`">Apply</button>',
-     False),
+     True),
     # A link with a script of its own: its address is opened, and the script does not run
     # (seen live: the page's framework puts one on every link).
     (BUTTON_LINK.replace("<a ", '<a onclick="sent++" '), True),
@@ -80,7 +80,7 @@ BUTTON_LINK = '<a href="https://form.invalid/apply" role="button">Apply</a>'
      False),
     # Another word than "apply": what it sends is not known.
     (BUTTON_LINK.replace("<a ", '<a onclick="sent++" ').replace(">Apply<", ">Submit<"), False),
-    # A script and no address of another page.
+    # A script that opens no form: pressed once with sending cut off, then the owner's.
     ('<a href="#" role="button" onclick="window.pressed=1">Apply</a>', False),
 ])
 async def test_a_link_with_the_role_of_a_button_opens_the_form(page, control, opened):  # noqa: F811
@@ -92,7 +92,7 @@ async def test_a_link_with_the_role_of_a_button_opens_the_form(page, control, op
     result = await run(page, models=[Posting(steps if opened else steps[:1])])
     assert (page.url == "https://form.invalid/apply") is opened
     assert len(result.typed) == (1 if opened else 0), result
-    assert not await page.evaluate("window.pressed || 0")
+    assert not (opened and await page.evaluate("window.pressed || 0"))
 
 
 MENU_BUTTON = ('<button data-toggle="dropdown" aria-haspopup="true" aria-label="Apply" '
@@ -117,7 +117,7 @@ async def test_a_menu_button_that_names_its_address_opens_the_form(page, control
     result = await run(page, models=[Posting(steps if opened else steps[:1])])
     assert (page.url == "https://portal.invalid/apply") is opened
     assert len(result.typed) == (1 if opened else 0), result
-    assert not await page.evaluate("window.pressed || 0")
+    assert not (opened and await page.evaluate("window.pressed || 0"))
 
 
 async def test_on_a_form_the_address_of_apply_is_not_opened(page):  # noqa: F811

@@ -7,6 +7,9 @@ The owner keeps one answer named "Years of experience by skill":
 
 A question gets a number only when its whole wording is one of the known ones and it names one
 subject. The subject counts for a skill only when it is that name: "Excel VBA" is not "Excel".
+"Anything else" claims a year only of a subject that the CV names, never of a skill that the
+applicant does not have. The list itself is never an answer, so no model is shown it (live
+2027-01-01: a model typed the whole list into one field).
 """
 
 import hashlib
@@ -24,7 +27,7 @@ _ASKED = [re.compile(pattern) for pattern in (
     r"(?:number of )?years of (?:(?:work|professional) )?experience (?:with|in|using) (?P<x>.+)",
     r"depuis combien d'annees utilisez-vous (?P<x>.+)",
     r"(?:depuis )?combien d'annees d'experience (?:professionnelle )?avez-vous "
-    r"(?:en|avec|dans|sur) (?P<x>.+)",
+    r"(?:en tant que|comme|en|avec|dans|sur) (?P<x>.+)",
     r"combien d'annees d'experience (?:en|avec|dans|sur) (?P<x>.+?) avez-vous",
 )]
 # Two subjects, a condition or a level ask for more than one number of the list can say.
@@ -34,16 +37,31 @@ _MORE = re.compile(
 _KIND = {"work", "professional", "relevant", "total", "overall", "of", "previous", "prior"}
 
 
+# Brackets that only explain the name before them. "Excel (VBA macros)" asks for something else.
+_EXPLAINED = re.compile(
+    r"\s*\((?:programming language|langage de programmation|langage|programmiersprache|"
+    r"spreadsheet|tableur|tabellenkalkulation|software|logiciel)\)")
+
+
+def is_list(fact: Fact) -> bool:
+    """Also the list for one language, whose name ends with that language."""
+    return _normal(fact.meaning).startswith(_normal(MEANING))
+
+
+def plain(question: str) -> str:
+    return _EXPLAINED.sub("", _normal(question)).strip(" *:?.")
+
+
+def one_subject(text: str) -> str | None:
+    x = re.sub(r"^(?:(?:the|le|la|les|du|de la|des)\s+|l')", "", text).strip()
+    return None if not x or x in _KIND or len(x.split()) > 5 or _MORE.search(x) else x
+
+
 def subject(question: str) -> str | None:
     """What the years are asked for, or None for another question."""
-    text = _normal(question).strip(" *:?.")
-    for pattern in _ASKED:
-        if found := pattern.fullmatch(text):
-            x = re.sub(r"^(?:(?:the|le|la|les|du|de la|des)\s+|l')", "", found["x"]).strip()
-            if not x or x in _KIND or len(x.split()) > 5 or _MORE.search(x):
-                return None
-            return x
-    return None
+    text = plain(question)
+    found = next((m for pattern in _ASKED if (m := pattern.fullmatch(text))), None)
+    return one_subject(found["x"]) if found else None
 
 
 def years_by_skill(value: str) -> dict[str, str]:
@@ -58,14 +76,22 @@ def years_by_skill(value: str) -> dict[str, str]:
     return found
 
 
-def answer(question: str, facts) -> Fact | None:
+def _in_cv(subject: str, cv_text: str) -> bool:
+    # "C" stands in every CV with a temperature or a vitamin.
+    return len(subject) > 2 and bool(
+        re.search(r"(?<!\w)" + re.escape(subject) + r"(?!\w)", _normal(cv_text)))
+
+
+def answer(question: str, facts, cv_text: str = "") -> Fact | None:
     """A fact for this very question, or None: then it is asked like any other."""
-    stored = next((f for f in facts if _normal(f.meaning) == _normal(MEANING)), None)
+    stored = next((f for f in facts if is_list(f)), None)
     asked = subject(question)
     if stored is None or asked is None or owner_only(question):
         return None
     known = years_by_skill(stored.value)
-    years = known.get(asked, known.get(_REST))
+    years = known.get(asked)
+    if years is None and (known.get(_REST) == "0" or _in_cv(asked, cv_text)):
+        years = known.get(_REST)
     if years is None:
         return None
     digest = hashlib.sha256(_normal(question).encode()).hexdigest()[:12]

@@ -103,8 +103,9 @@ PARKED_UNSURE = (
     "This form may have been sent, and its tab is closed. Look on the job site "
     "or in your e-mail, then say whether it was sent."
 )
-#: A filled tab keeps its place at least this long before autopilot may close it.
-PARK_AFTER = timedelta(hours=3)
+#: A filled tab keeps its place at least this long before autopilot may close it. With three
+#: hours, six forms that waited for the owner stopped a whole morning (2027-01-01).
+PARK_AFTER = timedelta(hours=1)
 # After a form that no model answered for, autopilot's picks wait: each would fail the same way.
 MODEL_PAUSE = timedelta(minutes=30)
 TAB_OPEN = "JobPilot could not close the filled tab. Close it in the JobPilot Chrome, then try again."

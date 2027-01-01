@@ -128,7 +128,7 @@ A waiting tab is a `ready` or `needs_owner` request, or a `failed` one whose app
 - When the form is handed over, JobPilot keeps the page text in memory (`backend/applier/prepare.py#finish`), if the tab shows a form and does not wait for a sign-in or a CAPTCHA. A confirmation counts only if it was not in that text. With no text, as after a restart, the queue records no confirmation and the owner is asked.
 - When the owner returns to the screen, `POST /api/prepare/check` reads each tab once (`backend/applier/prepare.py#check_waiting`). Of what a tab shows, only a confirmation changes a state (`backend/applier/prepare.py#_confirmed`).
 - A closed tab proves nothing: the owner may have sent the form first.
-- **Parking** (autopilot only): when all places are taken, the oldest tab that has waited 3 hours is closed. Its request becomes `failed` and its application stays unresolved. Forms that may have been sent (`needs_verification`) are parked last, and their tab can be closed even when it looks sent. Another tab that looks sent is not parked. A tab that proves a confirmation is recorded instead (`backend/applier/prepare.py#_park`).
+- **Parking** (autopilot only): when all places are taken, the oldest tab that has waited 1 hour (`backend/applier/prepare.py#PARK_AFTER`) is closed. Its request becomes `failed` and its application stays unresolved. Forms that may have been sent (`needs_verification`) are parked last, and their tab can be closed even when it looks sent. Another tab that looks sent is not parked. A tab that proves a confirmation is recorded instead (`backend/applier/prepare.py#_park`).
 
 ### Sent and Not sent
 

@@ -20,6 +20,7 @@ from backend.applier import (
     RESULT_NEEDS_VERIFICATION,
     answers,
     autopilot,
+    experience,
     handover,
     persona,
     site_policy,
@@ -76,6 +77,7 @@ from .decide import DecisionError, SystemOneClient
 from .execute import act
 from .form_config import LOCAL_ONLY_HINT, load_form_config, usable_models
 from .form_model import CONCERNS, ModelChain
+from .infer import infer
 from .phone import wrong_under
 from .site_entry import open_site_form, site_button
 from .snapshot import StalePage, fresh, observe
@@ -1244,6 +1246,14 @@ async def _harness_apply(
         async with AsyncSessionLocal() as db:
             return await answers.is_known(db, question, options, fact, option)
 
+    async def infer_answer(question, options):
+        value = await infer(writing, question, options, cv_text=cv_text, facts=facts,
+                            company=company)
+        if value is None:
+            return None
+        async with AsyncSessionLocal() as db:
+            return await answers.keep_inferred(db, question, value)
+
     account_flow = AccountFlow(password=None, email=applicant.email, company="")
 
     def signin_result(host, note="", so_far=None):
@@ -1348,7 +1358,8 @@ async def _harness_apply(
                     title=title,
                     company=company,
                     cv_text=cv_text,
-                    facts={fact.meaning: fact.value for fact in facts} if chain else
+                    facts={fact.meaning: fact.value for fact in facts
+                           if not experience.is_list(fact)} if chain else
                     {description: value for description, value in slots.values() if value},
                     **context_for_text,
                 )
@@ -1512,6 +1523,8 @@ async def _harness_apply(
             chain=chain,
             facts=facts,
             known=known,
+            infer=infer_answer if chain else None,
+            cv_text=cv_text,
             may_type=lambda url: may_type_here(url, apply_url=apply_url, reached=reached),
             arrived=arrived,
             pause=human_pause,

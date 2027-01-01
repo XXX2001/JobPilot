@@ -37,7 +37,6 @@
 - Other boards in the signed-in Chrome. The search and the posting reader there know LinkedIn only.
 - LinkedIn place codes of other places than France and Greece (`backend/scraping/chrome_reader.py#PLACE_CODES`). Those places are searched signed out. Both codes were seen live.
 - Following a sent application by mail: no mail changes the status of an application. Reading employers' replies is built (see above) and was not checked live.
-- A second agent that criticizes an inferred answer, and saving the inferred answer ([decided by the owner](decisions-2027-01-01.md#decided-by-the-owner)).
 - A button or route that lifts the one-day stop of a signed-in site (`backend/scraping/budget.py#resume` exists, nothing calls it).
 
 ## Verified live

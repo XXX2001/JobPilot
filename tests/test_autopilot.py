@@ -601,6 +601,7 @@ async def test_a_picked_job_that_is_not_wanted_any_more_is_taken_back(
 async def test_young_tabs_and_open_tabs_that_do_not_close_are_not_parked(
     queue, always, monkeypatch  # noqa: F811
 ):
+    monkeypatch.setattr(prepare, "PARK_AFTER", timedelta(hours=3))
     await waiting(6, 1)
     await switch()
     await queue.tick()
@@ -615,6 +616,7 @@ async def test_a_form_that_may_have_been_sent_is_parked_last_and_says_so(
     queue, always, monkeypatch  # noqa: F811
 ):
     monkeypatch.setattr(prepare, "close_tab", AsyncMock(return_value=True))
+    monkeypatch.setattr(prepare, "PARK_AFTER", timedelta(hours=3))
     unsure = (await waiting(5, 9, "needs_verification"))
     (plain,) = await waiting(1, 4)
     await switch()

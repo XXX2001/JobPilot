@@ -4,6 +4,14 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## Fewer stops — 2027-01-01
+
+- **An "Apply" button that only opens the form is pressed by JobPilot**, on sites where you have no account. Until the
+  form is there, the browser refuses every request of that tab that could send something.
+- **Inferred answers:** a question without a stored answer is answered from the CV, checked by a second look, and kept.
+- **Fixed:** the list of years by skill could be typed into a field as it stands.
+- **Waiting forms stop the queue for one hour at most**, not three.
+
 ## An architecture model in the repository — 2027-01-01
 
 - **`docs/c4/` holds a LikeC4 model** of the system, with the code line behind each arrow and a check of those lines.

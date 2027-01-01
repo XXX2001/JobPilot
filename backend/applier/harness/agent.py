@@ -45,6 +45,7 @@ from .account_flow import (
     site_host,
 )
 from .decide import Decision, DecisionError, RequestTooLong, classify_page, decide, pick_slot
+from .entry_guard import EntryGuard
 from .execute import (
     ChoiceRefused,
     InputInterrupted,
@@ -364,6 +365,9 @@ _STORED_PROFILE = re.compile(
     r"saved|stored|enregistrée?|gespeichert\w*|with|avec|mit|profil\w*)\b", re.I
 )
 _MAILBOX = re.compile(r"^(?:mail|webmail|outlook|messagerie)\.|(?:^|\.)outlook\.", re.I)
+# How long a form may take to appear after the press of its button: 16 looks, half a second each.
+_ENTRY_LOOKS, _ENTRY_WAIT_S = 16, 0.5
+MAX_ENTRIES = 2  # a page that changes its address at each press is not pressed for ever
 _MAY_HAVE_SENT = "The page may have sent the application while JobPilot filled it in"
 _NON_SUBMIT_ROLES = {
     "checkbox",
@@ -1546,6 +1550,9 @@ class _Run:
     revealed_uploads: list = field(default_factory=list)
     #: Addresses of "Apply" links that were opened instead of pressed.
     followed: set = field(default_factory=set)
+    #: "Apply" buttons of a page without a form that were pressed once, with sending cut off.
+    entries: set = field(default_factory=set)
+    guard: EntryGuard | None = None  # refuses what such a press would send
     own_files: set = field(default_factory=set)
     # The sets of choices that an upload of JobPilot went to: the first list that is settled
     # after an upload. A list of another set that shows the same name later is another list.
@@ -1591,6 +1598,10 @@ class _Run:
     to_check: list = field(default_factory=list)  # fields the page changed: the owner presses on
     models: list = field(default_factory=list)
     known: Callable[[str, list, Fact, str], Awaitable[bool]] | None = None
+    #: Answers a question from the papers, after a second look; None leaves it to the owner.
+    infer: Callable[[str, list], Awaitable[Fact | None]] | None = None
+    inferred: set = field(default_factory=set)  # questions that were given to it once
+    cv_text: str = ""
     entered: tuple | None = None  # the page just before the last value JobPilot gave
     read_back: dict = field(default_factory=dict)
     filled_fields: set = field(default_factory=set)
@@ -1655,6 +1666,7 @@ class _Run:
 
     def allow_input(self, frame):
         self.note_arrival()
+        self.open_guard()
         self.arrival_host = None
         while frame.parent_frame is not None and frame.url in {"about:blank", "about:srcdoc"}:
             frame = frame.parent_frame
@@ -1720,7 +1732,7 @@ class _Run:
             # Into the list of the caller: the send check proves the answer by the same fact.
             for action in snap["actions"]:
                 fact = action["kind"] == "fill" and experience.answer(
-                    _question(action) or action.get("full_label", ""), self.facts)
+                    _question(action) or action.get("full_label", ""), self.facts, self.cv_text)
                 if fact and all(f.id != fact.id for f in self.facts):
                     self.facts.append(fact)
             self.add_persona_facts(snap)
@@ -2236,11 +2248,35 @@ class _Run:
             await self.note("leave", _name(action).removeprefix("Open "),
                             "left empty: optional, no stored value")
             return
+        if await self.infer_answer(snap, action):
+            return
         await self.leave_question(snap, action)
         self.result.steps += 1
         self.history.append(dict(kind="ask", action=f"Left for the owner: {action['label']}",
                                  skipped=True, page_changed=None))
         await self.note("ask", _target(action).removeprefix("Open "), "left for the owner")
+
+    async def infer_answer(self, snap, action):
+        """Give a question without a fact to the papers once; True: the model now has a fact."""
+        key = self.question_key(snap, action)
+        if (self.infer is None or self.chain is None or self.account is not None
+                or not isinstance(self.facts, list) or key in self.inferred
+                or key in self.questions or _owner_control(action) or action.get("submits")
+                or action.get("role") in {"checkbox", "switch"}):
+            return False
+        self.inferred.add(key)
+        question, options = await self.question_data(snap, action)
+        with self.off_clock():
+            fact = await self.infer(question, options)
+        await self.note("infer", question, "answered from the CV, after a second look"
+                        if fact else "no answer that holds: it is the owner's")
+        if fact is None:
+            return False
+        self.facts[:] = [f for f in self.facts if f.id != fact.id] + [fact]
+        self.result.steps += 1
+        self.history.append(dict(kind="ask", action=f"A fact was found for: {action['label']}",
+                                 skipped=True, page_changed=None))
+        return True
 
     async def note(self, kind, target="", result="ok", *, value=None, changed=None):
         """One line of the trace: what the step was, never what it entered."""
@@ -2717,7 +2753,8 @@ class _Run:
             provider = getattr(self.chain, "position", None)
             started = time.monotonic()
             with self.off_clock():
-                step = await self.chain.step(offered, goal, self.facts, self.history, image,
+                step = await self.chain.step(offered, goal, [
+                    f for f in self.facts if not experience.is_list(f)], self.history, image,
                                              skipped=frozenset(self.skipped), final=final)
             changed = provider != getattr(self.chain, "position", None)
             self.charge(step.latency_ms / 1000 if changed else time.monotonic() - started)
@@ -3347,6 +3384,7 @@ class _Run:
                     self.result.owner_used |= await watch.sent()
 
     async def owner_handoff(self, kind, note, phone):
+        self.open_guard()
         self.entered = None
         self.idle, self.mark, self.acted = 0, None, False  # The owner's turn is no idle step.
         await self.note("owner", "sign-in" if kind == "login_wall" else "captcha", "waiting")
@@ -3740,6 +3778,7 @@ class _Run:
         A press can send the application without any visible change, so the evidence stays
         set in every case: the runner must never fill the same form again.
         """
+        self.open_guard()
         doubted = self.in_doubt()
         self.before_upload = None
         self.result.clicked_submit = True
@@ -4018,6 +4057,86 @@ class _Run:
         await self.note("entry", action["label"], "opened by the address of the link",
                         changed=True)
         return True
+
+    async def press_entry(self, snap, action):
+        """Press the "Apply" button of a job page while nothing can leave (see `EntryGuard`).
+
+        Live 2027-01-01: two employer pages waited for the owner at a button that only opened
+        the form. Never on a site where the applicant has an account, and twice in a run.
+        """
+        label, start = action.get("full_label", ""), self.page.url
+        if (start, label) in self.entries:
+            self.held("JobPilot pressed it with sending cut off, and no form came")
+            return False
+        if not (
+            self.chain and self.account is None and action.get("role") in {"button", "link"}
+            # One field is a newsletter or a sign-in, not the form.
+            and not self.form_started() and (self.guard is None or self.guard.shut)
+            and not snap["uploads"] and self.fields_of(snap) <= 1
+            and len(self.entries) < MAX_ENTRIES
+            and _matches(action, _APPLY) and not _matches(action, _STORED_PROFILE)
+            and not about_cookies(action) and not self.in_doubt()
+            and start.startswith(("http://", "https://"))
+            and site_policy.site_of(start) in {"known_system", "other"}
+        ):
+            return False
+        registry = self.account_flow.registry
+        if await registry.find_account(registry.site_key(start)) is not None:
+            return False
+        await self.require_fresh(snap, action)
+        self.check_limits()
+        guard = self.guard = self.guard or await EntryGuard.start(self.page)
+        if guard is None or await guard.worker():
+            return False
+        before = self.fields_of(snap)
+        self.arrival_host, opened = site_host(start), False
+        try:
+            self.pressed_when = time.monotonic()
+            await act(self.page, snap, action)
+            self.entries.add((start, label))
+            self.result.clicked += 1
+            for _ in range(_ENTRY_LOOKS):
+                await asyncio.sleep(_ENTRY_WAIT_S)
+                if len(self.page.context.pages) > len(guard.others) + 1:
+                    await self.one_tab()
+                with suppress(PlaywrightError, StalePage):  # The page is changing now.
+                    if self.fields_of(await observe(self.page, lists=False)) > before:
+                        opened = True
+                        break
+            if not opened and guard.cut:
+                # The page may thank for what never left, or try again: the job page comes back.
+                with suppress(PlaywrightError):
+                    await self.page.goto("about:blank")
+                    await self.page.goto(start, wait_until="domcontentloaded")
+                    guard.renewed = True
+                _append_once(self.result.needs_you, f'"{action["label"]}": JobPilot pressed it '
+                             "with sending cut off and no form came" + (
+                                 "" if guard.doubt() else ". Nothing was sent by that"))
+        except StalePage:
+            raise  # Nothing was pressed.
+        except BaseException:
+            self.result.maybe_sent = True
+            raise
+        if site_host(self.page.url) == self.arrival_host:
+            self.arrival_host = None
+        self.result.steps += 1
+        self.history.append({"action": action["label"], "kind": "click", "page_changed": opened})
+        await self.note("entry", action["label"], "opened the form, with sending cut off"
+                        if opened else "opened no form, with sending cut off", changed=opened)
+        return True
+
+    def form_started(self):
+        return bool(self.result.typed or self.result.uploads or self.chose_field)
+
+    def open_guard(self):
+        """The form is being filled in, it is the owner's turn, or the run ends."""
+        if self.guard is not None and self.guard.shut and self.guard.open():
+            self.result.maybe_sent = True
+
+    @staticmethod
+    def fields_of(snap):
+        return len(snap["uploads"]) + len({
+            (a["frame"], a["node"]) for a in snap["actions"] if a["kind"] in {"fill", "select"}})
 
     def held(self, why):
         """The press is the owner's, and the trace and the owner are told why."""
@@ -4839,8 +4958,9 @@ class _Run:
                         "skip" if self.account and await opt_in_click(snap, action)
                         else await self.click_stop(snap, decision)
                     )
-                    if stop == "submit_point" and refusal is None and await self.follow_link(
-                            snap, action):
+                    if stop == "submit_point" and refusal is None and (
+                            await self.follow_link(snap, action)
+                            or await self.press_entry(snap, action)):
                         stale = unchanged = 0
                         previous = None
                         continue
@@ -4950,6 +5070,7 @@ class _Run:
                         skipped = True
                     else:
                         if self.account:
+                            self.open_guard()
                             await self.account_flow.before_click(self.page, action, self.account)
                         if action.get("role") in _CHOICE_ROLES | {"option", "menuitemradio"} or (
                             _answers(action)
@@ -5221,6 +5342,8 @@ async def run_harness(
     may_type: Callable[[str], bool] = lambda url: True,
     work_seconds: float | None = None,
     known: Callable[[str, list, Fact, str], Awaitable[bool]] | None = None,
+    infer: Callable[[str, list], Awaitable[Fact | None]] | None = None,
+    cv_text: str = "",
     pause: Callable[[bool], float] | None = None,
     arrived: Callable[[str], None] | None = None,
     writer_failed_seconds: Callable[[], float] = lambda: 0,
@@ -5261,6 +5384,8 @@ async def run_harness(
         facts=facts,
         may_type=may_type,
         known=known,
+        infer=infer,
+        cv_text=cv_text,
         pause=pause,
         arrived=arrived,
         writer_failed_seconds=writer_failed_seconds,
@@ -5304,6 +5429,9 @@ async def run_harness(
             return work.result()
         finally:
             page.remove_listener("filechooser", run.filechooser)
+            if run.guard is not None:
+                run.open_guard()
+                await run.guard.stop()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

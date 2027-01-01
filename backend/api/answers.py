@@ -94,7 +94,7 @@ async def _row(db, answer_id):
 @router.get("")
 async def list_answers(db: DBSession):
     rows = await db.scalars(select(StoredAnswer).order_by(StoredAnswer.id))
-    return [_output(row) for row in rows if not answers.is_mirror(row)]
+    return [_output(row) for row in rows if not answers.is_mirror(row) and row.value]
 
 
 @router.post("", status_code=201)
@@ -163,6 +163,5 @@ async def replace_answer(answer_id: int, body: AnswerInput, db: DBSession):
 
 @router.delete("/{answer_id}", status_code=204)
 async def delete_answer(answer_id: int, db: DBSession):
-    await db.delete(await _row(db, answer_id))
-    await db.commit()
+    await answers.remove(db, await _row(db, answer_id))
     return Response(status_code=204)

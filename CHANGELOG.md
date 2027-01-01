@@ -10,6 +10,16 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
   a day at most. What JobPilot cannot do by itself holds nothing back: jobs in Maybe, forms left to you, and sites that
   refuse. Your own click on the search button searches at once.
 
+## One stop for your LinkedIn account — 2027-01-01
+
+- **Forms and the page reader share one stop.** When LinkedIn refuses a page, asks for a check or asks to sign in,
+  JobPilot opens nothing there for 24 hours, whichever of the two met it. The jobs keep their place in the queue, and
+  the page says why they wait.
+- **A LinkedIn form that meets such a page ends before anything is filled.**
+- **A new page layout stops only the reader**, not the applications.
+- **Fixed:** a CAPTCHA on an employer's site paused the LinkedIn jobs when LinkedIn had led there. It pauses the
+  employer's site.
+
 ## A simpler backend — 2027-01-01
 
 - **One path fills a form**, one path stores a found job, and one reader knows LinkedIn's job cards. Second

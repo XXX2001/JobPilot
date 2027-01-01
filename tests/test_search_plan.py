@@ -1221,6 +1221,14 @@ async def test_an_unread_job_holds_the_searches_back_but_not_while_its_site_refu
     left = await jobs_left.count(paced.readings)
     assert left == jobs_left.JobsLeft(to_read=1)
 
+    # A Chrome that is closed or signed out only makes them wait, and the searches with them.
+    for hold, waits in (("away", True), ("pace", True), ("stopped", False)):
+        with monkeypatch.context() as patch:
+            patch.setattr(paced.readings.chrome, "allowed", lambda _url: True)
+            patch.setattr(paced.readings.chrome, "hold", AsyncMock(
+                return_value=chrome_reader.Hold(hold, "closed")))
+            assert bool(await jobs_left.count(paced.readings)) is waits
+
     async def refused(_site):
         return budget.BudgetWait("127.0.0.1", clock.now, "refused", kind="refused")
 

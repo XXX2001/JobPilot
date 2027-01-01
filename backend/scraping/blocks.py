@@ -10,6 +10,8 @@ import re
 from html import unescape
 from urllib.parse import unquote, urlsplit
 
+from backend.scraping.empty_page import shown_words
+
 REFUSED_STATUS = frozenset({401, 403, 429, 999})
 CHECK_PAGE, SIGN_IN_PAGE = "a check page", "a sign-in page"
 _CHECK_PATHS = frozenset({"checkpoint", "sorry"})
@@ -28,6 +30,26 @@ _CHECK_TITLE = re.compile(
     r"[\s.!?…]*(?:$|[-|:–])",
     re.IGNORECASE,
 )
+
+# What a notice says somewhere on a page that is not short. "Robot" alone is a job.
+_NOTICE = re.compile(
+    r"captcha|not a robot|pas un robot|kein roboter|are you (?:a )?(?:human|robot)"
+    r"|unusual (?:activity|traffic)|suspicious activity|activit[ée] (?:inhabituelle|suspecte)"
+    r"|security (?:check|verification)|v[ée]rification de s[ée]curit[ée]"
+    r"|verify (?:that )?(?:it's )?you|v[ée]rifiez que vous|access (?:denied|restricted)"
+    r"|acc[èe]s (?:refus[ée]|restreint)|account (?:is |has been )?(?:restricted|suspended)"
+    r"|compte (?:est |a [ée]t[ée] )?(?:restreint|suspendu)|temporarily (?:blocked|restricted)"
+    r"|(?:sign|log) in to (?:continue|view|see)|connectez-vous pour|identifiez-vous pour")
+_NOTICE_CHARS = 600  # a page with fewer words than this can be a notice in any language
+_ASKS = re.compile(
+    r"<input[^>]+type=[\"']?password|<iframe[^>]+(?:captcha|challenge)", re.IGNORECASE)
+
+
+def can_be_notice(html: str) -> bool:
+    """Whether the page itself bears out the word of a model that it is a notice or a check: it
+    asks for a password or a check, says so, or holds almost no words."""
+    words = shown_words(html)
+    return bool(len(words) < _NOTICE_CHARS or _NOTICE.search(words) or _ASKS.search(html))
 
 
 def path_of(url: str) -> str:

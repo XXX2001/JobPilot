@@ -38,12 +38,12 @@ Relationships: 123, of which 0 tagged `assumed`.
 | Batch runner | Job store | stores new jobs |  | backend/scheduler/batch_runner.py:251 | OK |
 | Batch runner | Document pipelines | writes CVs in advance |  | backend/scheduler/batch_runner.py:236 | OK |
 | Site request budget | Database | keeps blocks across restarts | sql | backend/scraping/budget.py:249 | OK |
-| Signed-in page reader | Site request budget | asks, with a separate signed-in key |  | backend/scraping/chrome_reader.py:481 | OK |
+| Signed-in page reader | Site request budget | asks, with a separate signed-in key |  | backend/scraping/chrome_reader.py:484 | OK |
 | Signed-in page reader | Site maps | reads a posting |  | backend/scraping/chrome_reader.py:433 | OK |
 | Signed-in page reader | JobPilot Chrome | opens a posting or a results page | cdp | backend/scraping/chrome_reader.py:250 | OK |
 | First visit | Application sites | opens pages, signed out | http | backend/scraping/first_visit.py:132 | OK |
 | First visit | Site request budget | takes one turn for the visit |  | backend/scraping/first_visit.py:112 | OK |
-| First visit | Site maps | has the maps written |  | backend/scraping/first_visit.py:182 | OK |
+| First visit | Site maps | has the maps written |  | backend/scraping/first_visit.py:183 | OK |
 | Discovery monitor | Autopilot policy | does nothing at level Off |  | backend/monitor/poller.py:306 | OK |
 | Discovery monitor | Source adapters | polls the sources that are due |  | backend/monitor/poller.py:171 | OK |
 | Discovery monitor | Older LinkedIn reader | reads LinkedIn cards |  | backend/monitor/poller.py:260 | OK |
@@ -67,8 +67,8 @@ Relationships: 123, of which 0 tagged `assumed`.
 | Shortlist | Title gate | judges bare titles first |  | backend/monitor/shortlist.py:354 | OK |
 | Shortlist | Database | writes the verdict | sql | backend/monitor/shortlist.py:246 | OK |
 | Shortlist | Owner's phone | alerts on a new match | http | backend/monitor/shortlist.py:256 | OK |
-| Site maps | Form models | writes a map when needed | llm | backend/scraping/site_map.py:109 | OK |
-| Site maps | Data folder | keeps the map |  | backend/scraping/site_map.py:702 | OK |
+| Site maps | Form models | writes a map when needed | llm | backend/scraping/site_map.py:111 | OK |
+| Site maps | Data folder | keeps the map |  | backend/scraping/site_map.py:722 | OK |
 | Job store | Matcher | scores each job |  | backend/monitor/store.py:323 | OK |
 | Job store | Database | inserts jobs and matches | sql | backend/monitor/store.py:130<br>backend/monitor/store.py:329 | OK<br>OK |
 | Title gate | Decision model server | rejects clear misfits | llm | backend/monitor/title_gate.py:124 | OK |

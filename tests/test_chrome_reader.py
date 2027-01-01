@@ -104,7 +104,7 @@ DESCRIPTION = SITES["linkedin"].posting.text
 async def read(site, url: str = POSTING, seen: list[str] | None = None):
     try:
         page = await read_page(site.context, url, seen, DESCRIPTION)
-        text = site_map.read_posting(page, url, "linkedin") if page else ""
+        text = await site_map.read_posting(page, url, "linkedin") if page else ""
         return boards.MemberPosting(text, boards.linkedin_apply_method(page)) if text else None
     finally:
         # Its own tab is closed, whatever happened; the owner's tab was not touched. The

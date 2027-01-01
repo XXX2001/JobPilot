@@ -176,7 +176,8 @@ class _Walk:
         if feed := await self._feed(shown):
             return feed
         if self.words and self.listed:
-            jobs, _ = site_map.read_cards(shown.html, shown.url, self.source.name, self.company)
+            jobs, _ = await site_map.read_cards(
+                shown.html, shown.url, self.source.name, self.company)
             if jobs:
                 return self._learnt(Pages(address=address), jobs)
         return self._take(shown, address, await site_map.learn_first(

@@ -502,7 +502,7 @@ class PacedSearch:
         url, name, host = search.url, search.source.name, site_map.host_of(search.url)
         employer = search.name if search.way else ""
         mapped = bool(site_map.card_maps(url, name))
-        jobs, why = site_map.read_cards(page, url, name, employer)
+        jobs, why = await site_map.read_cards(page, url, name, employer)
         answer: list[RawJob] | site_map.Wall | site_map.Nothing = jobs
         # "No result" counts only from a page without a list, on a site whose map has worked:
         # a full page can say it about a filter, or stand in a layout that is new.

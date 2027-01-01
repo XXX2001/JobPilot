@@ -55,11 +55,12 @@ async def _can_be_queued(db: AsyncSession, match_id: int) -> bool:
 
 async def _answers(reader: Readings, site: str) -> bool:
     """Whether its postings get read by themselves: a daily number, a gap or a form in the Chrome
-    only takes time. A refusal, or a Chrome that is closed or signed out, can take for ever."""
+    only takes time, and a Chrome that is closed or signed out waits for the owner. Only a
+    refusal, or a switch that is off, means that nobody reads them."""
     address = f"https://{site}/"
     if reader.chrome.allowed(address):
         hold = await reader.chrome.hold(address)
-        return hold is None or hold.kind in ("pace", "form")
+        return hold is None or hold.kind != "stopped"
     if not settings.SCRAPLING_ENABLED or settings.ENRICH_DAILY_MAX <= 0:
         return False
     wait = await budget.waits(site)

@@ -54,7 +54,7 @@ Mark a test `@pytest.mark.serial` only when it depends on a delay of a fraction 
 
 ### Baselines to respect
 
-- **`pyright backend/`** carries pre-existing type debt. The documented ceiling is **67 errors / 0 warnings**: 16 in `backend/applier`, and 51 where strict files call its untyped functions (enforced by `tools/pyright_gate.sh`, in CI and in `tools/check.sh` — keep the numbers in sync). Pre-existing debt does not block you, but do **not** push the counts above this ceiling — new type errors must be fixed before merge. If you reduce the count, that's welcome; lowering the ceiling is its own change.
+- **`pyright backend/`** carries pre-existing type debt. The documented ceiling is **28 errors / 0 warnings**, mostly where strict files call functions of `backend/applier` that have no types yet (enforced by `tools/pyright_gate.sh`, in CI and in `tools/check.sh` — keep the numbers in sync). Pre-existing debt does not block you, but do **not** push the counts above this ceiling — new type errors must be fixed before merge. If you reduce the count, that's welcome; lowering the ceiling is its own change.
 - **`svelte-check` (`npm run check`)** is held at **0 errors / 0 warnings**. The frontend has no slack here: any new error or warning fails the gate.
 
 ---

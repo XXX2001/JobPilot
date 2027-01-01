@@ -4,7 +4,7 @@
 # Keep the two numbers in sync with CONTRIBUTING.md.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-CEILING_ERRORS=67
+CEILING_ERRORS=28
 CEILING_WARNINGS=0
 
 output="$(uv run pyright backend/ 2>&1)"

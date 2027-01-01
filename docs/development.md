@@ -115,7 +115,7 @@ CI (`.github/workflows/ci.yml`) runs once per change, on the pull request and on
 
 ### Baselines
 
-- **pyright** carries pre-existing type debt. The ceiling is **67 errors / 0 warnings**: 16 in `backend/applier`, and 51 where the strict files call its functions that have no types yet; typing those functions removes both. The strict folders are named in `pyrightconfig.json` (pyright ignores a `[tool.pyright]` block as soon as that file exists). The ceiling is enforced by `tools/pyright_gate.sh` (which parses the pyright summary line and fails only if the counts regress above it). Keep this in sync with [CONTRIBUTING.md](../CONTRIBUTING.md). New errors must be fixed; reducing the count is welcome.
+- **pyright** carries pre-existing type debt. The ceiling is **28 errors / 0 warnings**, mostly where the strict files call functions of `backend/applier` that have no types yet. The strict folders are named in `pyrightconfig.json` (pyright ignores a `[tool.pyright]` block as soon as that file exists). The ceiling is enforced by `tools/pyright_gate.sh` (which parses the pyright summary line and fails only if the counts regress above it). Keep this in sync with [CONTRIBUTING.md](../CONTRIBUTING.md). New errors must be fixed; reducing the count is welcome.
 - **svelte-check** is held at **0 errors / 0 warnings** — CI adds `--fail-on-warnings` since `svelte-check` does not fail on warnings by default.
 
 ### Linting and tooling

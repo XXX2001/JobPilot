@@ -104,7 +104,7 @@ async def test_hidden_address_says_whether_it_uses_plain_http(test_app):
 
 def test_off_does_not_claim_that_nothing_is_sent(test_app):
     text = " ".join(test_app.get("/api/form-model").json()["what_is_sent"]["off"])
-    assert "No form data is sent" not in text and "older form filler" in text
+    assert "No form data is sent" not in text and "fills no form" in text
 
 
 @pytest.mark.parametrize("mode", ["auto", "local", "claude"])

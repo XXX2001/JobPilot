@@ -23,8 +23,8 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/api/access.py` | 192 | Local access boundary (W07 / F04, F11). |
 | `backend/api/analytics.py` | 73 | Counts and rates over applications and matches (/api/analytics). |
 | `backend/api/answers.py` | 158 | Routes for stored answers and open form questions. |
-| `backend/api/applications.py` | 294 | Routes for the applications and their events. |
-| `backend/api/applications_export.py` | 56 | GET /api/applications/export: every application as one CSV file. |
+| `backend/api/applications.py` | 332 | Routes for the applications and their events. |
+| `backend/api/applications_export.py` | 57 | GET /api/applications/export: every application as one CSV file. |
 | `backend/api/apply.py` | 286 | Routes that start an application and decide on its review. |
 | `backend/api/autopilot.py` | 173 | Settings → Autopilot: the owner's confirmation, its options, the active hours and Pause. |
 | `backend/api/browser.py` | 219 | The JobPilot Chrome: the dedicated window the owner logs into once per site. |

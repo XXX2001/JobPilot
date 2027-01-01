@@ -226,10 +226,10 @@ def _same_posting(asked: str, shown: str) -> bool:
 async def _arrive(
     context: BrowserContext, page: Page, url: str,
     stays: Callable[[str, str], bool] = _authorized,
-) -> Callable[[], bool]:
+) -> Callable[[], str]:
     """Load ``url`` in ``page``, and no page that is not where ``stays(url, page)``. Returns what
-    tells, now and later, whether the page led there; that call and this one raise when the site
-    objects."""
+    tells, now and later, where the page led instead, or ""; that call and this one raise when the
+    site objects."""
     kept_from: list[str] = []  # the pages that the tab asked for and did not get
 
     def refuse(address: str) -> bool:
@@ -238,12 +238,12 @@ async def _arrive(
             return True
         return False
 
-    def turned_away() -> bool:
-        """Whether the page led somewhere else. A sign-in or check page is an objection."""
+    def turned_away() -> str:
+        """Where else the page led, or "". A sign-in or check page is an objection."""
         for address in kept_from:
             if wall := blocks.at(address):
                 raise Objection(wall)
-        return bool(kept_from)
+        return kept_from[0] if kept_from else ""
 
     await quiet.guard_documents(context, page, refuse)
     try:

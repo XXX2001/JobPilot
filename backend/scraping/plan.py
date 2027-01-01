@@ -21,6 +21,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, assert_never
+from urllib.parse import unquote
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -150,11 +151,18 @@ def _country(source: JobSource, place: str) -> str:
 
 
 def _first_query(start: str, prefs: SearchPrefs) -> Query | None:
-    """The search that a first visit makes: the one of the owner that its address holds, else
-    their first."""
+    """The search that a first visit makes: the one of the owner that its address holds, the
+    longest words first. Else the first with a word that the address does not hold, so that the
+    address after a search shows where its words stand."""
     queries = [Query(word, place) for word in prefs.keywords for place in prefs.places]
-    return next((q for q in queries if ways.KEYWORD in ways.template(start, q)),
-                queries[0] if queries else None)
+
+    def rank(query: Query) -> tuple[bool, bool, int, bool]:
+        address = ways.template(start, query)
+        held = ways.KEYWORD in address
+        return (held, held and ways.PLACE in address, len(query.keyword) if held else 0,
+                query.keyword.casefold() not in unquote(start).casefold())
+
+    return max(queries, key=rank, default=None)
 
 
 def _is_planned(source: JobSource) -> bool:
@@ -498,7 +506,7 @@ class PacedSearch:
         answer: list[RawJob] | site_map.Wall | site_map.Nothing = jobs
         # "No result" counts only from a page without a list, on a site whose map has worked:
         # a full page can say it about a filter, or stand in a layout that is new.
-        if jobs or (mapped and says_empty(page) and not site_map.lists_ids(page)):
+        if jobs or ((mapped or search.way) and says_empty(page) and not site_map.lists_ids(page)):
             pass
         elif mapped and not search.item.fail_count:
             answer = site_map.Nothing(why)  # it may only have been slow: opened once more first
@@ -590,13 +598,16 @@ class PacedSearch:
         if source is None or not source.url:
             return None
         known = ways.visit_of(source.config)
-        start = str((source.config or {}).get("start") or source.url)
+        agreed: list[str] = (source.config or {}).get("hosts") or []
+        hosts = list(dict.fromkeys([site_map.host_of(source.url), *agreed]))
         if confirmed and isinstance(known, Asks):
-            start = known.address
-        query = _first_query(start, prefs)
+            hosts.append(site_map.host_of(known.address))
+        query = _first_query(source.url, prefs)
         if query is None:
             return NotLearnt(why="Add a search keyword in the settings first")
-        visited = await first_visit.learn(source, query, start)
+        if not settings.SCRAPLING_ENABLED:
+            return NotLearnt(why="The search is switched off (SCRAPLING_ENABLED)")
+        visited = await first_visit.learn(source, query, hosts)
         if isinstance(visited.visit, NotLearnt) and isinstance(known, Learnt):
             return visited.visit
         async with write_lock(), AsyncSessionLocal() as db:
@@ -604,7 +615,7 @@ class PacedSearch:
             if row is None:
                 return None
             row.config = (row.config or {}) | {
-                "start": start, "visit": visited.visit.model_dump(mode="json")}
+                "hosts": hosts, "visit": visited.visit.model_dump(mode="json")}
             await db.commit()
         if isinstance(visited.visit, Learnt):
             await self._keep_first_jobs(source_id, visited, query)

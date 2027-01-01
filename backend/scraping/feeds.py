@@ -20,7 +20,7 @@ from lxml import etree  # pyright: ignore[reportAttributeAccessIssue] - lxml has
 
 from backend.matching.scorer import job_countries
 from backend.models.schemas import RawJob
-from backend.scraping import budget, plain_browser, site_map
+from backend.scraping import blocks, budget, plain_browser, site_map
 from backend.scraping.boards import _tree
 from backend.scraping.html_text import html_to_markdown
 from backend.scraping.json_utils import ITEM_ERRORS, parse_posted_date, skip_item
@@ -46,16 +46,23 @@ def named(page: str, url: str) -> str:
 
 async def fetch(url: str, ticket: budget.Ticket | None = None) -> str:
     """The feed, inside the budget of its site. ``ticket``: of a visit under way."""
+    if not await plain_browser.is_public(site_map.host_of(url)):
+        raise plain_browser.NoAnswer("the address is not on the internet")
     async with httpx.AsyncClient(timeout=30) as client:
         try:
             answer = await send_logged_out(
-                client, "GET", url, ticket=ticket or await budget.reserve(url))
+                client, "GET", url, page=True, ticket=ticket or await budget.reserve(url))
         except SourceError as exc:
             if exc.kind == "blocked":
                 raise SiteBlocked(f"the site answered with {exc.detail}") from None
             raise
     if answer.status_code != 200 or len(answer.content) > _MAX_BYTES:
         raise plain_browser.NoAnswer(f"no feed (HTTP {answer.status_code})")
+    if "<html" in answer.text[:1000].lower():  # some sites call a good feed text/html
+        tree = _tree(answer.text)
+        if tree is not None and blocks.of(url, tree.findtext(".//title") or ""):
+            raise await plain_browser.objected(url)
+        raise plain_browser.NoAnswer("a page in place of the feed")
     return answer.text
 
 
@@ -70,7 +77,9 @@ class _Item:
 def _items(xml: str) -> Iterator[_Item]:
     parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=True)
     tree = etree.fromstring(xml.strip().encode(), parser)
-    for item in tree.iter("{*}item", "{*}entry") if tree is not None else ():
+    if tree is None or etree.QName(tree).localname.lower() not in ("rss", "feed", "rdf"):
+        raise ValueError("it is no feed")
+    for item in tree.iter("{*}item", "{*}entry"):
         said: dict[str, str] = {}
         for child in item:
             if not isinstance(child.tag, str):
@@ -97,9 +106,11 @@ def _date(text: str) -> object:
 
 
 def read(xml: str, url: str, source_name: str, company: str) -> list[RawJob]:
-    """The jobs of the feed, each once. Only items on the host of the feed: others are news."""
+    """The jobs of the feed, each once. Only items on the host of the feed: others are news.
+    Raises ``ValueError`` when it is no feed, or when none of its items is a job of the site."""
     jobs: dict[str, RawJob] = {}
-    for item in _items(xml):
+    items = list(_items(xml))
+    for item in items:
         address = sanitize_url(urljoin(url, item.link))
         ident = site_map.ident_of(address)
         if not ident or not item.title or site_map.host_of(address) != site_map.host_of(url):
@@ -122,6 +133,8 @@ def read(xml: str, url: str, source_name: str, company: str) -> list[RawJob]:
             ))
         except ITEM_ERRORS as exc:
             skip_item(source_name, exc)
+    if items and not jobs:
+        raise ValueError("no item of the feed is a job of this site")
     return list(jobs.values())
 
 

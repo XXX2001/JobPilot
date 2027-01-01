@@ -273,14 +273,14 @@ While the reader cannot be used, the plan status says why, for example "LinkedIn
 
 ### The first visit to a site of the owner
 
-The owner adds a site by its address, which can be a bare home page. The settings page then asks for the first visit (`POST /api/settings/custom-sites/{id}/visit`, `backend/scraping/plan.py#PacedSearch.first_visit`). It starts at once, also while found jobs wait, because the owner asked for it. It takes one turn in the request budget of the site and opens at most six pages and one posting, a few seconds apart (`backend/scraping/first_visit.py#learn`).
+The owner adds a site by its address, which can be a bare home page. The settings page then asks for the first visit (`POST /api/settings/custom-sites/{id}/visit`, `backend/scraping/plan.py#PacedSearch.first_visit`). It starts at once, also while found jobs wait, because the owner asked for it. It takes one turn in the request budget of each site that it opens, and opens at most six pages and one posting, a few seconds apart (`backend/scraping/first_visit.py#learn`).
 
-1. It opens the address in a Chromium of its own, signed out (`backend/scraping/plain_browser.py#visit`).
+1. It opens the address in a Chromium of its own, signed out (`backend/scraping/plain_browser.py#visit`). A page there reaches public addresses only, and it opens no second tab.
 2. When the address of the page holds a search word of the owner and the page names a feed of that same search, which begins with the newest job, the feed is the way to come back (`backend/scraping/feeds.py#newest_first`). Another feed is not used: a feed of the whole site can be news, and one that is cut off at the new end hides the new jobs.
 3. Otherwise a model sees the reduced page once and answers one of: a list of jobs with its map, the link that leads to the jobs, an empty result, a notice, or nothing of use (`backend/scraping/site_map.py#learn_first`). It also names the search box.
-4. A link is followed when it stands on the page and stays on the same site. When it leads to another host, the visit ends and the site asks the owner once (`backend/scraping/ways.py#Asks`).
-5. Where the page has a search box and its address holds no search word, the visit types the first keyword and place of the owner and presses Enter. The address that this leads to, with the words replaced by `{keyword}` and `{place}`, is the way to come back (`backend/scraping/ways.py#template`). When the address does not change, the whole list is the one search of the site.
-6. It opens the first posting, unless the list brought its text, so that the map of the postings is learnt too.
+4. A link is followed when it stands on the page and stays on the same site. When the link, a redirect, or the postings of the list lead to another site, the visit ends and the owner is asked once (`backend/scraping/ways.py#Asks`). After their yes the visit starts again from their address. A job board and the public interface of an application system are not asked about: they have their own rules.
+5. Where the page has a search box and its address holds no search word, the visit types one keyword and the first place of the owner and presses Enter. The address that this leads to, with the words replaced by `{keyword}` and `{place}`, is the way to come back (`backend/scraping/ways.py#template`). Names of a session and page numbers are left out. When the site gives the place a name of its own, the search is made again with the keyword only, and the place is not part of the searches there. When the address does not hold the keyword, the whole list is the one search of the site.
+6. It opens the first posting, unless the list brought its text, so that the map of the postings is learnt too. A refused posting stops the site for a while, and what was learnt stays.
 
 What was learnt stays in two places: the way in the source row, the maps per host in `site_maps.json`. The searches of the site then join the search plan, one for each address that the keywords and places make different, and the jobs of the first visit are stored. From then on the plan treats the site as it treats a board: the same round, budget, title gate and reading of postings, with no model call while the maps read the pages. A list that changed its layout is learnt again by the visit that finds it. A site with a way has one results page per search.
 
@@ -353,6 +353,8 @@ Routes are listed in [api-routes](../reference/generated/api-routes.md), columns
 - A board other than LinkedIn is read in the Chrome only where the owner named it for searches. `backend/scraping/chrome_reader.py#ChromePostings.allowed`, `tests/test_chrome_reader.py#test_another_board_is_read_only_where_the_owner_named_it_for_searches`
 - A later visit to a learnt site asks no model. `backend/scraping/plan.py#PacedSearch.tick`, `tests/test_first_visit.py#test_from_a_home_page_to_a_map_that_later_visits_use_without_a_model`
 - Another host is opened only after the owner's yes. `backend/scraping/first_visit.py#learn`, `tests/test_first_visit.py#test_another_site_is_visited_only_after_the_owner_agreed`
+- Postings on another site are opened only after the owner's yes. `backend/scraping/readings.py#Readings.next`, `tests/test_first_visit.py#test_postings_on_another_site_wait_for_the_owner_too`
+- A page of an added site reaches neither this computer, nor the home network, nor a second tab. `backend/scraping/plain_browser.py#visit`, `tests/test_first_visit.py#test_a_page_reaches_neither_this_computer_nor_a_second_tab`
 - A first visit that is refused stops, counts once, and keeps what was learnt before. `backend/scraping/first_visit.py#learn`, `tests/test_first_visit.py#test_a_site_that_objects_is_left_alone_and_keeps_what_was_learnt`
 - A custom site that objects gets no second run. `backend/scraping/custom_sites.py#search_site`, `tests/test_custom_sites.py#test_a_site_that_objects_gets_no_second_run_and_is_left_alone`
 - One malformed item never fails a poll. `backend/scraping/json_utils.py#ITEM_ERRORS`, `tests/test_source_contract.py#test_malformed_item_is_skipped_and_the_rest_kept`
@@ -443,6 +445,8 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 - Indeed and Welcome to the Jungle have not been searched in the signed-in Chrome yet. Their first page will ask the model for a map. Glassdoor and Google Jobs have no sign-in switch, so they stay signed out.
 - A learnt site has one results page per search: the pages after the first are not opened.
 - A learnt site whose jobs only appear after scrolling or a click shows its first jobs only.
+- A learnt address is not tried with a second keyword before it is saved. When it does not fit, the next search shows an error at the site.
+- A name that answers with a public address first and a private one a moment later gets past the check of addresses for one request.
 - A search is learnt from a text box that answers to Enter and changes the address. Another search form leaves the site with its whole list.
 - A closed posting is not recognised by the posting readers, signed out or signed in.
 - The reader of the signed-in page was written from one saved page and tested on an invented page with the same structure. Whether it reads today's live page is not established. It recognises an application on the employer's site, and nothing else about how to apply.

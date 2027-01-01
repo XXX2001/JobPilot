@@ -90,7 +90,6 @@
 	}
 
 	async function loadCustomSites() {
-		customSitesLoading = true;
 		try {
 			customSitesList = await apiFetch<CustomSiteItem[]>('/api/settings/custom-sites');
 		} catch {
@@ -155,6 +154,11 @@
 	onMount(() => {
 		loadSources();
 		loadCustomSites();
+		// A visit that started before this page was opened, or by Scan for Jobs.
+		const look = setInterval(() => {
+			if (customSitesList.some((site) => site.state === 'visiting')) loadCustomSites();
+		}, 5000);
+		return () => clearInterval(look);
 	});
 </script>
 

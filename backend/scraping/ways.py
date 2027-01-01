@@ -26,7 +26,9 @@ class _Way(Frozen):
     address: str  # of one search, as a template of ``known_sites.Search``
 
     def at(self, query: Query) -> str:
-        return known_sites.Search(self.address).address(query)
+        """The address of this search; without a place, that of a search everywhere."""
+        address = self.address if query.place else self.address.replace(PLACE, "")
+        return known_sites.Search(address).address(query)
 
 
 class Feed(_Way):
@@ -83,18 +85,46 @@ def name_of(source: JobSource) -> str:
     return str((source.config or {}).get("display_name") or source.name)
 
 
-def template(address: str, query: Query) -> str:
-    """*address*, with the words of *query* that it holds replaced by their names: in the values
-    of its query and in the parts of its path, where they stand as whole words."""
+# Of one visit, or of one page of the results: a later search must not repeat them.
+_OF_ONE_VISIT = re.compile(
+    r"(php|j|asp)?_?sess(ion)?_?id|sid|utm_\w+|gclid|fbclid|_ga|page|page_?(no|num|number)|pg"
+    r"|offset|start_?row", re.IGNORECASE)
+_SESSION_IN_PATH = re.compile(r";jsessionid=[^/?#]*", re.IGNORECASE)
+
+
+def template(address: str, query: Query, typed_at: str | None = None) -> str:
+    """*address*, with the words of *query* that it holds replaced by their names, where they
+    stand as whole words: in the values of its query and, after a search that was typed on the
+    page *typed_at*, in the parts of its path that this page did not have. ``/robotics/careers``
+    is no search for robotics."""
     parts = urlsplit(address)
-    path = "/".join(
-        _named(part, unquote(part), query, _quote_part)
-        for part in parts.path.split("/"))
+    own = set(urlsplit(typed_at).path.split("/")) if typed_at is not None else None
+    route, mark, values = parts.fragment.partition("?")
+    if not route.startswith(("/", "!/")):  # only a place on the page
+        route = mark = values = ""
+    elif typed_at is not None:
+        own = (own or set()) | set(urlsplit(typed_at).fragment.partition("?")[0].split("/"))
+    path = _path(_SESSION_IN_PATH.sub("", parts.path), query, own)
+    return (
+        f"{parts.scheme}://{parts.netloc}{path}" + _values("?", parts.query, query)
+        + ("#" + _path(route, query, own) + _values(mark, values, query) if route else ""))
+
+
+def _path(path: str, query: Query, own: set[str] | None) -> str:
+    return "/".join(
+        _plain(part) if own is None or part in own
+        else _named(part, unquote(part), query, _quote_part)
+        for part in path.split("/"))
+
+
+def _values(mark: str, text: str, query: Query) -> str:
     values: list[str] = []
-    for pair in parts.query.split("&") if parts.query else []:
+    for pair in text.split("&") if text else []:
         name, equals, value = pair.partition("=")
-        values.append(_plain(name) + equals + _named(value, unquote_plus(value), query, quote_plus))
-    return f"{parts.scheme}://{parts.netloc}{path}" + ("?" + "&".join(values) if values else "")
+        if not _OF_ONE_VISIT.fullmatch(unquote_plus(name)):
+            values.append(
+                _plain(name) + equals + _named(value, unquote_plus(value), query, quote_plus))
+    return mark + "&".join(values) if values else ""
 
 
 def _quote_part(text: str) -> str:

@@ -26,6 +26,7 @@ from backend.database import AsyncSessionLocal
 from backend.models.job import HostBudget, Job, JobSource, SearchPlanItem
 from backend.models.user import SearchSettings
 from backend.scraping import budget, feeds, first_visit, plain_browser, readings, site_map, ways
+from backend.scraping import plan as plan_module
 from backend.scraping.chrome_reader import ChromePostings
 from backend.scraping.known_sites import Query
 from backend.scraping.plan import PacedSearch
@@ -91,6 +92,8 @@ class Employer:
                     return self.answer(404)
                 employer.asked.append(path)
                 page = employer.pages.get(path) or employer.made(path)
+                if isinstance(page, str) and page.startswith("http"):
+                    return self.answer(302, Location=page)
                 return self.answer(page, **{"Retry-After": "86400"}) if isinstance(page, int) else self.answer(200, page)
 
             def do_POST(self):  # noqa: N802
@@ -168,6 +171,7 @@ def employer(monkeypatch, tmp_path):
     client = httpx.AsyncClient
     monkeypatch.setattr(
         feeds.httpx, "AsyncClient", lambda **kwargs: client(transport=Local(), **kwargs))
+    monkeypatch.setattr(plain_browser, "is_public", AsyncMock(return_value=True))
     monkeypatch.setattr(settings, "jobpilot_data_dir", str(tmp_path))
     monkeypatch.setattr(first_visit, "PAUSE_S", (0, 0))
     monkeypatch.setattr(plain_browser, "STILL_S", 0.2)
@@ -254,9 +258,8 @@ async def test_the_place_is_part_of_the_search_where_the_site_knows_it(
 
 
 async def test_a_new_layout_is_learnt_by_a_later_visit(employer, model, clock):
-    plan, source_id = new_plan(), await add(HOME + "search/welder", keywords=("welder",))
+    plan, source_id = new_plan(), await add(HOME + "careers", keywords=("welder",))
     await plan.first_visit(source_id)
-    assert model == ["list", "posting"]  # the word is in the address: nothing to search for
     employer.tag = "section"
     OPEN["welder"].append("Welder Est")
     try:
@@ -277,7 +280,7 @@ async def test_the_feed_of_a_search_is_used_when_it_begins_with_the_newest_job(
 ):
     employer.newest_first = newest_first
     employer.head = "<link rel=alternate type=application/rss+xml href='/feed/{}'>"
-    plan, source_id = new_plan(), await add(HOME + "search/welder")
+    plan, source_id = new_plan(), await add(HOME + "careers")
     visit = await plan.first_visit(source_id)
     if not newest_first:  # it is cut off at the new end: the page shows more
         assert visit.way.kind == "pages" and model == ["list", "posting"]
@@ -286,14 +289,16 @@ async def test_the_feed_of_a_search_is_used_when_it_begins_with_the_newest_job(
     clock.pass_time(800)
     await plan.tick()
     found = await jobs()
-    assert model == [] and len(found) == 7
+    assert model == ["list"] and len(found) == 7
     assert {(job.location, job.description) for job in found.values()} == {
         ("Lyon, FRA, 69000", TEXT.strip())}
 
 
-async def test_another_site_is_visited_only_after_the_owner_agreed(employer, model):
+@pytest.mark.parametrize("leads", ["link", "redirect"])
+async def test_another_site_is_visited_only_after_the_owner_agreed(employer, model, leads):
     employer.pages["www.employer.example/"] = document(
-        "<a href='http://jobs.platform.example/all'>Our jobs</a>")
+        "<a href='http://jobs.platform.example/all'>Our jobs</a>") if leads == "link" else (
+        "http://jobs.platform.example/all")
     employer.pages["jobs.platform.example/all"] = results().replace("type=search", "type=hidden")
     plan, source_id = new_plan(), await add()
     assert await plan.first_visit(source_id) == ways.Asks(
@@ -303,6 +308,51 @@ async def test_another_site_is_visited_only_after_the_owner_agreed(employer, mod
     # No search can be learnt there: the whole list is one search.
     assert visit.way == ways.Pages(address="http://jobs.platform.example/all")
     assert len(await jobs()) == 7 and await searches() == {"": (False, 7, None)}
+
+
+async def test_postings_on_another_site_wait_for_the_owner_too(employer, model, clock):
+    employer.pages["www.employer.example/careers"] = results().replace(
+        "'/job/", "'http://jobs.platform.example/job/").replace("type=search", "type=hidden")
+    plan, source_id = new_plan(), await add(HOME + "careers")
+    assert (await plan.first_visit(source_id)).kind == "asks"
+    assert employer.asked == ["www.employer.example/careers"]
+    clock.pass_time(800)
+    assert (await plan.first_visit(source_id, confirmed=True)).kind == "learnt"
+    assert employer.asked[-1].startswith("jobs.platform.example/job/")
+
+
+async def test_a_refused_posting_stops_the_site_but_what_was_learnt_stays(employer, model):
+    employer.pages["www.employer.example/job/Welder Nord/"] = 403
+    visit = await new_plan().first_visit(await add(HOME + "careers"))
+    assert visit.kind == "learnt" and len(await jobs()) == 3
+    assert (await budget.waits(HOME)).kind == "refused"
+
+
+async def test_a_search_that_is_refused_is_not_learnt(employer, model):
+    employer.pages["www.employer.example/search/welder"] = 429
+    visit = await new_plan().first_visit(await add(HOME + "careers"))
+    assert visit.kind == "not_learnt" and (await budget.waits(HOME)).seconds > 86_000
+
+
+async def test_a_page_reaches_neither_this_computer_nor_a_second_tab(employer, monkeypatch):
+    hosts = ["127.0.0.1", "localhost", "192.168.1.1", "100.100.1.1", "[::1]".strip("[]")]
+    monkeypatch.undo()
+    assert [await plain_browser.is_public(host) for host in hosts] == [False] * 5
+    port = employer.server.server_address[1]
+    monkeypatch.setattr(
+        plain_browser, "_PUBLIC_ONLY", f"--host-resolver-rules=MAP * 127.0.0.1:{port}")
+
+    async def is_public(host: str) -> bool:
+        return host.endswith(".example")
+
+    monkeypatch.setattr(plain_browser, "is_public", is_public)
+    employer.pages["www.employer.example/"] = document(
+        "<p>Welcome</p><iframe src='http://router.home/a'></iframe><img src='http://nas.home/b'>"
+        "<script>window.open('http://other.example/c'); window.open('/d', '', 'noopener');"
+        "fetch('http://printer.home/e', {mode: 'no-cors'})</script>")
+    async with plain_browser.open_browser() as context:
+        shown = await plain_browser.visit(context, HOME)
+    assert "Welcome" in shown.html and employer.asked == ["www.employer.example/"]
 
 
 @pytest.mark.parametrize("page, at_least", [
@@ -343,7 +393,7 @@ async def test_the_routes_say_what_is_known_and_when_to_come_back(employer, mode
 async def test_a_feed_that_refuses_counts_as_one_refusal(employer, model, clock):
     employer.head = "<link rel=alternate type=application/rss+xml href='/feed/{}'>"
     employer.pages["www.employer.example/feed/welder"] = 429
-    await new_plan().first_visit(await add(HOME + "search/welder"))
+    await new_plan().first_visit(await add(HOME + "careers"))
     async with AsyncSessionLocal() as db:
         (row,) = await db.scalars(select(HostBudget))
     assert row.block_count == 1 and employer.asked[-1].endswith("/feed/welder")
@@ -355,20 +405,50 @@ async def test_a_job_board_is_not_visited_as_a_site_of_its_own(monkeypatch):
     assert "LinkedIn is a job board" in visit.why
 
 
-@pytest.mark.parametrize("address, template, again", [
-    ("https://a.example/jobs?q=Lab+Welder&l=Lyon&f[x]=1#top",
+@pytest.mark.parametrize("address, typed_at, template, again", [
+    ("https://a.example/jobs?q=Lab+Welder&l=Lyon&f[x]=1&page=3&sid=9#top", None,
      "https://a.example/jobs?q={keyword}&l={place}&f%5Bx%5D=1",
      "https://a.example/jobs?q=C%2B%2B+%26+more&l=Saint+%C3%89tienne&f%5Bx%5D=1"),
-    ("https://a.example/fr_FR/SearchJobs/lab%20welder/", "https://a.example/fr_FR/SearchJobs/{keyword}/",
+    ("https://a.example/fr_FR/SearchJobs/lab%20welder/;jsessionid=A1", "https://a.example/fr_FR/",
+     "https://a.example/fr_FR/SearchJobs/{keyword}/",
      "https://a.example/fr_FR/SearchJobs/C%2B%2B%20%26%20more/"),
-    ("https://a.example/rss?keywords=(lab+welder)", "https://a.example/rss?keywords=%28{keyword}%29",
-     "https://a.example/rss?keywords=%28C%2B%2B+%26+more%29"),
-    ("https://a.example/labwelders?q=lab+welders", "https://a.example/labwelders?q=lab+welders",
-     "https://a.example/labwelders?q=lab+welders"),
+    ("https://a.example/#/jobs/lab%20welder?in=Lyon", "https://a.example/#/jobs",
+     "https://a.example/#/jobs/{keyword}?in={place}",
+     "https://a.example/#/jobs/C%2B%2B%20%26%20more?in=Saint+%C3%89tienne"),
+    # Not a search: the word is part of an address that was there before, or of another word.
+    *((same, at, same, same) for same, at in (
+        ("https://a.example/lab%20welder/careers", None),
+        ("https://a.example/lab%20welder/careers", "https://a.example/lab%20welder/"),
+        ("https://a.example/labwelders?q=lab+welders", "https://a.example/"))),
 ])
-def test_the_words_of_the_owner_become_the_open_places_of_an_address(address, template, again):
-    assert ways.template(address, Query("lab welder", "Lyon")) == template
+def test_the_words_of_the_owner_become_the_open_places_of_an_address(
+    address, typed_at, template, again
+):
+    assert ways.template(address, Query("lab welder", "Lyon"), typed_at) == template
     assert ways.Pages(address=template).at(Query("C++ & more", "Saint Étienne")) == again
+
+
+@pytest.mark.parametrize("start, words, place", [
+    ("https://a.example/?q=robotics+engineer&l=Greece", "robotics engineer", "Greece"),
+    ("https://a.example/engineer/jobs", "robotics engineer", "France"),
+])
+def test_the_first_search_is_the_one_that_the_address_holds(start, words, place):
+    prefs = SimpleNamespace(
+        keywords=["engineer", "robotics engineer", "welder"], places=["France", "Greece"])
+    assert plan_module._first_query(start, prefs) == Query(words, place)
+
+
+def test_without_a_place_the_search_is_made_everywhere():
+    way = ways.Pages(address="https://a.example/jobs?q={keyword}&l={place}")
+    assert way.at(Query("welder", "")) == "https://a.example/jobs?q=welder&l="
+
+
+@pytest.mark.parametrize("text", [
+    "", "<?xml version='1.0'?><error>gone</error>", '{"error": "gone"}',
+    feed("welder").replace(HOME, "https://other.example/")])
+def test_a_feed_that_broke_is_an_error_and_not_an_empty_result(text):
+    with pytest.raises(Exception, match=r"feed|empty|Document"):
+        feeds.read(text, HOME + "feed/welder", "employer", "The Employer")
 
 
 def test_a_visit_stays_on_the_site():

@@ -157,7 +157,7 @@ def _job_of(card: HtmlElement, job: Linked | Numbered, page_url: str) -> tuple[s
     """What tells this job apart from the others, and its address; empty when not found."""
     if isinstance(job, Numbered):
         number = _find_id(card, re.compile(job.id))
-        return number, job.address.replace("{}", number) if number else ""
+        return number, sanitize_url(job.address.replace("{}", number)) if number else ""
     link = _first_text(card, job.link)
     url = sanitize_url(urljoin(page_url, link).partition("#")[0]) if link else ""
     ident = ident_of(url)
@@ -223,15 +223,17 @@ def _read(page: str, cards: CardMap, source_name: str, url: str, employer: str =
             found.unnamed += not company and bool(cards.company or not employer)
     except (etree.XPathError, AttributeError, TypeError):
         found.jobs.clear()
-    _leave_out_foreign(found, url)
+    _leave_out_foreign(found, cards, url)
     return found
 
 
-def _leave_out_foreign(found: _Cards, url: str) -> None:
-    """Keep the jobs of one host: that of the page. The jobs of an employer can all stand at one
-    other host, which is then read signed out only."""
+def _leave_out_foreign(found: _Cards, cards: CardMap, url: str) -> None:
+    """Keep the jobs of one host: that of the page. The links of an employer can all lead to one
+    other host, which is opened only when the owner agreed to it. An address that the map made up
+    from a number stays on the page's own host."""
     hosts = Counter(host_of(job.url) for job in found.jobs.values())
-    home = host_of(url) if boards.site_of(url) or not hosts else hosts.most_common(1)[0][0]
+    own = boards.site_of(url) or isinstance(cards.job, Numbered) or not hosts
+    home = host_of(url) if own else hosts.most_common(1)[0][0]
     for ident in [ident for ident, job in found.jobs.items() if host_of(job.url) != home]:
         del found.jobs[ident]
         found.foreign += 1

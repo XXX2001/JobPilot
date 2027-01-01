@@ -143,7 +143,7 @@ model {
         }
         firstVisit = component "First visit" {
           #model
-          description "Goes from the address of a site the owner added to its jobs, in a separate browser, signed out: at most six pages and one posting. Learns the address of a search, or a feed, and the maps. Asks the owner once before another host."
+          description "Goes from the address of a site the owner added to its jobs, in a separate browser, signed out: at most six pages and one posting. Learns the address of a search, or a feed, and the maps. Asks the owner once before another site."
           technology "scraping/first_visit.py, plain_browser.py, feeds.py, ways.py"
           link ../../../backend/scraping/first_visit.py
         }

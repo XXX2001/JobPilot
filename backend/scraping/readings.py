@@ -147,11 +147,13 @@ class Readings:
     def _opens(self, url: str, config: dict[str, Any] | None) -> bool:
         """Whether JobPilot has a way to this posting: the JobPilot Chrome where the owner allowed
         it, else a signed-out request to a board whose pages are read in code, or a visit to a
-        site of the owner whose first visit is made."""
+        site of the owner whose first visit is made, on the hosts that they agreed to."""
         if self.chrome.allowed(url):
             return boards.posting_address(url) is not None
         if boards.site_of(url) is None:
-            return isinstance(visit_of(config), Learnt) and not site_map.unreadable_postings(url)
+            return isinstance(visit_of(config), Learnt) and (
+                plain_browser.on_sites((config or {}).get("hosts") or [], url)
+                and not site_map.unreadable_postings(url))
         return boards.site_of(url) in boards.READ_IN_CODE
 
     async def next(self, kept_for_searches: dict[str, int]) -> dict[str, Reading]:

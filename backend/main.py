@@ -7,6 +7,7 @@ import asyncio
 import logging
 import platform
 import shutil
+import tomllib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -82,6 +83,10 @@ from backend.scraping.scrapling_fetcher import ScraplingFetcher
 from backend.scraping.source_health import SourceHealthTracker
 
 logger = logging.getLogger("jobpilot")
+
+# pyproject.toml is the one place of the version. It is beside the code, also in the container.
+VERSION: str = tomllib.loads(
+    (PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 
 _DATA_FOLDERS = ("cvs", "letters", "templates", "browser_sessions", "browser_profiles", "logs")
 
@@ -206,7 +211,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await regeneration.cancel_all(app)  # they stay 'running' and are resumed at the next start
 
 
-app = FastAPI(lifespan=lifespan, redirect_slashes=False)
+app = FastAPI(lifespan=lifespan, redirect_slashes=False, version=VERSION)
 
 
 def _names(value: str) -> list[str]:
@@ -285,7 +290,7 @@ async def health(response: Response) -> HealthOut:
     name = "tectonic.exe" if platform.system() == "Windows" else "tectonic"
     tectonic = (PROJECT_ROOT / "bin" / name).exists() or shutil.which("tectonic") is not None
     out = HealthOut(
-        status="ok", db="ok", version="0.1.0", timestamp=datetime.now(UTC),
+        status="ok", db="ok", version=VERSION, timestamp=datetime.now(UTC),
         tectonic=tectonic, llm_key_set=settings.writing_model_available(),
         tectonic_hint=None if tectonic else (
             "Tectonic not found. Run: uv run python scripts/download_tectonic.py"),

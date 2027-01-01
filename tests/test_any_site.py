@@ -3,10 +3,13 @@
 Each page is a small copy of what stopped a real form; no site is contacted.
 """
 
+from contextlib import suppress
+
 import pytest
 
 from backend.applier.harness import agent
 from backend.applier.harness.form_model import Fact
+from backend.applier.harness.outcome import HarnessBlocked
 from tests.test_harness_facts import (  # noqa: F401
     browser,
     page,
@@ -127,3 +130,81 @@ async def test_a_later_step_that_asks_again_gets_the_file_again(page, cv):  # no
     result = await run(page, [("CLICK", "Next", "none")], facts=FACTS, documents={"cv": cv})
     step, files = await page.evaluate("[step, files]")
     assert step == files >= 2, result
+
+
+def over(page_html, *buttons, said="We use cookies for audience measurement."):
+    """A notice fixed over the page, with what each of its buttons does."""
+    drawn = "".join(f'<button type=button onclick="window.pressed.push(this.innerText);{does}">{name}</button>'
+                    for name, does in buttons)
+    return (f"""<script>window.sent = 0; window.pressed = []</script>{page_html}<div id=notice
+        style="position:fixed;inset:0;background:white"><p>{said}</p>{drawn}</div>""")
+
+
+FORM = f"<form onsubmit='return false'>{NAME}{SEND}</form>"
+GONE = "notice.remove()"
+
+
+@pytest.mark.parametrize("refusal", [
+    "Je refuse", "Continuer sans accepter", "Reject all", "I decline", "Ich lehne ab"])
+async def test_a_notice_over_the_page_is_refused_whatever_its_words(page, refusal):  # noqa: F811
+    await page.set_content(over(FORM, (refusal, GONE), ("Accept all", GONE)))
+    result = await run(page, [("CLICK", refusal, "none")], facts=FACTS)
+    assert await page.evaluate("pressed") == [refusal]
+    assert result.report.ready and not result.open_questions
+
+
+@pytest.mark.parametrize("name, said", [
+    ("Refuse and accept the terms", "We use cookies."),
+    ("Accept all", "We use cookies."),
+    ("Decline", "Withdraw your application for this job?"),
+])
+async def test_other_buttons_of_a_notice_with_a_choice_are_not_pressed(page, name, said):  # noqa: F811
+    await page.set_content(over(
+        FORM, (name, GONE), ("Manage cookies", ""), ("Allow all", GONE), said=said))
+    with suppress(HarnessBlocked):
+        await run(page, [("CLICK", name, "none")], facts=FACTS)
+    assert await page.evaluate("pressed") == []
+
+
+async def test_the_switches_of_a_cookie_notice_are_no_questions(page):  # noqa: F811
+    await page.set_content(over(FORM, ("Reject all", GONE), ("Accept all", GONE)).replace(
+        "</p>", "</p><label><input type=checkbox checked>Partners</label>", 1))
+    result = await run(page, [("CLICK", "Reject all", "none")], facts=FACTS)
+    assert result.report.ready and not result.open_questions, result.open_questions
+
+
+WAYS = """<script>window.sent = 0; window.got = []</script><h1>Step 1 of 3</h1>
+<form method=post><label>User name<input name=u></label><label>Password
+<input type=password autocomplete=current-password></label><button>Sign in</button></form>
+<form method=post action=/ways><a href="#" role=button onclick="cv.click();return false">From my device</a>
+<input id=cv type=file accept=".pdf,.docx" style="display:none" onchange="got.push(files[0].name)"></form>
+<a role=button href="#" onclick="got.push('linkedin')">Upload your CV from LinkedIn</a>
+<a role=button href="/register">Apply manually</a>"""
+
+
+async def ways(page):  # noqa: F811
+    async def answer(route):
+        await route.fulfill(content_type="text/html", body=WAYS if route.request.url.endswith("/ways")
+                            else f"<script>window.sent = 0; window.got = []</script>{FORM}")
+    await page.route("https://form.example/**", answer)
+    await page.goto("https://form.example/ways")
+
+
+async def test_a_page_of_ways_takes_the_cv_from_the_device(page, cv):  # noqa: F811
+    await ways(page)
+    with suppress(HarnessBlocked):
+        await run(page, [], facts=FACTS, documents={"cv": cv})
+    assert await page.evaluate("got") == ["robin-cv.pdf"]
+
+
+async def test_a_page_of_ways_without_a_cv_is_filled_by_hand(page):  # noqa: F811
+    await ways(page)
+    result = await run(page, [("CLICK", "Apply manually", "none")], facts=FACTS)
+    assert page.url.endswith("/register") and result.report.ready, result
+
+
+async def test_the_way_of_a_partner_is_never_taken(page):  # noqa: F811
+    await ways(page)
+    with suppress(HarnessBlocked):
+        await run(page, [("CLICK", "Upload your CV from LinkedIn", "none")], facts=FACTS)
+    assert await page.evaluate("got") == []

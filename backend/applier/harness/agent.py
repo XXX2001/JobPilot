@@ -57,6 +57,7 @@ from .controls import (
     ALL_REQUIRED,
     APPLICATION,
     APPLY,
+    BY_HAND,
     ASIDE,
     AUTOFILL,
     CHOICE_ROLES,
@@ -78,6 +79,7 @@ from .controls import (
     MARKS_OPTIONAL,
     MAILBOX,
     NAMED_HERE,
+    PARTNER,
     NO_STEP,
     NON_SUBMIT_ROLES,
     NOT,
@@ -1785,6 +1787,9 @@ class _Run:
         node = await snap['_frame_refs'][action['frame']].evaluate(r"""node => {
             const c=window.__jobpilotHarness, e=c.nodes.get(node);
             const rank=text=>{
+                // "Refuse and accept the terms" accepts.
+                if(/(?:reject|refuse|decline|refuser|rejeter|ablehnen).*(?:accept|agree|akzept|zustimm)/i
+                    .test(text)) return 9;
                 if(/reject|refuse|decline|refuser|rejeter|ablehnen/i.test(text)) return 0;
                 if(new RegExp('only necessary|necessary only|essential only|'+
                     'uniquement.*nécess|seulement.*nécess|nur.*notwendig|nur.*erforderlich', 'i')
@@ -2030,7 +2035,7 @@ class _Run:
                 if a["kind"] == "click" and a.get("role") == "button"
                 and not a.get("submits") and not a.get("opens_page") and not self.sends(a)
                 and UPLOAD_BUTTON.search(a["full_label"]) and words.search(a["full_label"])
-                and not other.search(a["full_label"])
+                and not other.search(a["full_label"]) and not self.partners_way(a)
             ]
             if buttons:
                 # Seen: a later step of JobPilot may scroll it away again, and then it is
@@ -2917,7 +2922,7 @@ class _Run:
                         changed=True)
         return True
 
-    async def press_entry(self, snap: Snapshot, action: Control):
+    async def press_entry(self, snap: Snapshot, action: Control, *, beside_files: bool = False):
         """Press the "Apply" button of a job page while nothing can leave (see `EntryGuard`).
 
         Live 2027-01-01: two employer pages waited for the owner at a button that only opened
@@ -2931,7 +2936,7 @@ class _Run:
             self.account is None and action.get("role") in {"button", "link"}
             # One field is a newsletter or a sign-in, not the form.
             and not self.form_started() and (self.guard is None or self.guard.shut)
-            and not snap["uploads"] and self.fields_of(snap) <= 1
+            and (beside_files or not snap["uploads"] and self.fields_of(snap) <= 1)
             and len(self.entries) < MAX_ENTRIES
             and matches_words(action, APPLY) and not matches_words(action, STORED_PROFILE)
             and not about_cookies(action) and not self.result.maybe_sent
@@ -2959,7 +2964,9 @@ class _Run:
                 if len(self.page.context.pages) > len(guard.others) + 1:
                     await self.one_tab()
                 with suppress(PlaywrightError, StalePage):  # The page is changing now.
-                    if self.fields_of(await observe(self.page, lists=False)) > before:
+                    fields = self.fields_of(await observe(self.page, lists=False))
+                    # The sign-up page behind "by hand" may hold fewer fields than the ways had.
+                    if fields > before or beside_files and fields and self.page.url != start:
                         opened = True
                         break
             if not opened and guard.cut:
@@ -2983,6 +2990,24 @@ class _Run:
                         if opened else "opened no form, with sending cut off", changed=opened)
         return True
 
+    async def by_hand(self) -> bool:
+        """Choose "by hand" on a page that offers several ways into the form.
+
+        Live 2027-01-01: such a page shows a sign-in box, "From my device", a partner's way and
+        "Apply manually". Its sign-in box was taken for the form. The way by hand is the one
+        whose effect is known: it opens the empty form, or the page that opens an account.
+        """
+        if (self.account is not None or self.form_started() or len(self.entries) >= MAX_ENTRIES
+                or self.guard is not None and not self.guard.shut):
+            return False
+        snap = await observe(self.page, lists=False)
+        ways = [a for a in controls(snap) if a.get("role") in {"button", "link"}
+                and matches_words(a, APPLY) and matches_words(a, BY_HAND)
+                and (self.page.url, a["full_label"]) not in self.entries]
+        return bool(
+            len(ways) == 1 and snap["private_boxes"] and self.fields_of(snap) == len(snap["uploads"])
+            and await self.press_entry(snap, ways[0], beside_files=True))
+
     def form_started(self):
         return bool(self.result.typed or self.result.uploads or self.chose_field)
 
@@ -2999,6 +3024,11 @@ class _Run:
 
     async def step_follows(self, action: Target) -> bool:
         return another_step_follows(await step_evidence(self.page, action))
+
+    def partners_way(self, action: Control) -> bool:
+        """A way through another company's account; that company's own site is no such case."""
+        return action.get("role") in {"button", "link"} and matches_words(action, PARTNER) and (
+            site_policy.site_of(self.page.url) in {"known_system", "other"})
 
     def held(self, why: str):
         """The press is the owner's, and the trace and the owner are told why."""
@@ -3029,6 +3059,8 @@ class _Run:
                 return None
         elif sends_by_assent(action):
             return self.held("pressing it agrees to something")
+        elif self.partners_way(action):
+            return "skip"
         elif refuses(action):
             # A guard may stop what the press sends. Then the notice stays, and is left alone.
             self.refusals.append(identity_of(snap, action))
@@ -3486,7 +3518,7 @@ class _Run:
         setup, flow = self.setup, self.setup.account_flow
         await self.before_read()
         await self.stop_if_sent()  # Some scripts send a moment after the input.
-        if await self.account_step():
+        if await self.by_hand() or await self.account_step():
             self.previous = None
             return None
         snap = await self.observation()

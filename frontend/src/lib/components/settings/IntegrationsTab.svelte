@@ -3,11 +3,11 @@
 	import MailboxTrackingCard from '$lib/components/MailboxTrackingCard.svelte';
 </script>
 
-<div class="space-y-6">
-	<div class="mb-4">
-		<h2 class="text-xl font-semibold mb-1">Integrations</h2>
-		<p class="text-sm text-muted-foreground">Connect external accounts to enrich JobPilot with your existing data.</p>
-	</div>
+<div class="page">
+	<header class="px-1">
+		<h2 class="text-[17px] font-semibold">Integrations</h2>
+		<p class="text-sm text-muted-foreground">Accounts JobPilot may read.</p>
+	</header>
 	<GmailConnectCard />
 	<MailboxTrackingCard />
 </div>

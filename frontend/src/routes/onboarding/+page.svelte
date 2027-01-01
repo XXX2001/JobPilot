@@ -2,16 +2,8 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { apiFetch } from '$lib/api';
-	import {
-		CheckCircle2,
-		AlertCircle,
-		XCircle,
-		Upload,
-		ArrowRight,
-		ArrowLeft,
-		Rocket,
-		PartyPopper
-	} from 'lucide-svelte';
+	import { Button, Card, Chip, Fold, Loading, Notice, PageHead, Row, Rows } from '$lib/components/ui';
+	import ChipInput from '$lib/components/settings/ChipInput.svelte';
 	import type {
 		BrowserStatus,
 		JobSitePasswordStatus,
@@ -335,534 +327,290 @@
 	});
 </script>
 
-<div class="mx-auto max-w-2xl py-6">
-	<!-- Header -->
-	<div class="mb-6 flex items-start justify-between gap-4">
-		<div>
-			<h1 class="text-2xl font-semibold tracking-tight">Welcome to JobPilot</h1>
-			<p class="text-muted-foreground mt-1 text-sm">
-				Let's get you set up to start applying — four quick steps.
-			</p>
-		</div>
-		<button
-			onclick={finish}
-			class="text-muted-foreground hover:text-foreground flex-shrink-0 text-xs transition-colors"
-		>
-			Do this later →
-		</button>
-	</div>
+<div class="page">
+	<PageHead title="Welcome to JobPilot" sub="Four steps">
+		<Button kind="quiet" onclick={finish}>Do this later</Button>
+	</PageHead>
 
-	<!-- Progress indicator -->
-	<div class="mb-8">
-		<div class="flex items-center gap-2">
-			{#each steps as s, i}
-				<div class="flex flex-1 items-center gap-2">
-					<div class="flex items-center gap-2">
-						<div
-							class="flex h-7 w-7 items-center justify-center rounded-full text-xs font-medium {step ===
-							s.n
-								? 'bg-primary text-primary-foreground'
-								: step > s.n
-									? 'bg-green-500/20 text-green-400'
-									: 'bg-muted text-muted-foreground'}"
-						>
-							{#if step > s.n}
-								<CheckCircle2 size={14} />
-							{:else}
-								{s.n}
-							{/if}
-						</div>
-						<span
-							class="hidden text-xs sm:inline {step === s.n
-								? 'text-foreground font-medium'
-								: 'text-muted-foreground'}">{s.label}</span
-						>
-					</div>
-					{#if i < steps.length - 1}
-						<div class="bg-border mx-1 h-px flex-1"></div>
-					{/if}
-				</div>
-			{/each}
-		</div>
-	</div>
+	<ol class="flex flex-wrap gap-1.5" aria-label="Steps">
+		{#each steps as s (s.n)}
+			<li
+				aria-current={step === s.n ? 'step' : undefined}
+				class="inline-flex items-center gap-2 rounded-pill px-3.5 py-2 text-sm {step === s.n
+					? 'bg-card font-semibold text-foreground'
+					: step > s.n
+						? 'text-primary'
+						: 'text-muted-foreground'}"
+			>
+				<span class="tabular-nums">{s.n}</span>
+				<span class={step === s.n ? '' : 'sr-only sm:not-sr-only'}>{s.label}</span>
+				{#if step > s.n}<span class="sr-only">done</span>{/if}
+			</li>
+		{/each}
+	</ol>
 
 	{#if error}
-		<div
-			class="mb-4 flex items-center gap-2 rounded-md border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-400"
-		>
-			<AlertCircle size={13} />{error}
-			{#if !profileLoaded}
-				<button onclick={load} class="underline">Retry setup</button>
-			{/if}
-			<button onclick={() => (error = '')} class="ml-auto hover:text-red-300">✕</button>
-		</div>
+		<Notice kind="bad" onclose={() => (error = '')}>
+			{error}
+			{#if !profileLoaded}<Button onclick={load}>Retry setup</Button>{/if}
+		</Notice>
 	{/if}
 
 	{#if loading}
-		<div class="flex justify-center py-20">
-			<div
-				class="border-primary/20 border-t-primary h-10 w-10 animate-spin rounded-full border-2"
-			></div>
-		</div>
-	{:else}
-		<!-- Step content -->
-		<div class="border-border bg-card rounded-xl border p-6">
-			{#if step === 1}
-				<!-- Step 1: everything the owner provides -->
-				<div class="space-y-4">
-					<h2 class="text-lg font-medium">1. You</h2>
-					<p class="text-muted-foreground text-sm">
-						Your details for job applications. Full name and email are required.
-					</p>
-					<form
-						bind:this={profileForm}
-						onsubmit={(e) => {
-							e.preventDefault();
-							saveProfile();
-						}}
-						class="space-y-3"
-					>
-						<fieldset disabled={!profileLoaded || profileSaving} class="grid gap-3 sm:grid-cols-2">
-							<label class="space-y-1 text-sm">
-								<span>Full name</span>
-								<input
-									type="text"
-									autocomplete="name"
-									required
-									bind:value={profile.full_name}
-									class="bg-background border-border w-full rounded-md border px-3 py-2 text-sm"
-								/>
-							</label>
-							<label class="space-y-1 text-sm">
-								<span>Email</span>
-								<input
-									type="email"
-									autocomplete="email"
-									required
-									bind:value={profile.email}
-									class="bg-background border-border w-full rounded-md border px-3 py-2 text-sm"
-								/>
-							</label>
-							<label class="space-y-1 text-sm">
-								<span>Phone <span class="text-muted-foreground">(optional)</span></span>
-								<input
-									type="tel"
-									autocomplete="tel"
-									bind:value={profile.phone}
-									class="bg-background border-border w-full rounded-md border px-3 py-2 text-sm"
-								/>
-							</label>
-							<label class="space-y-1 text-sm">
-								<span>Location <span class="text-muted-foreground">(optional)</span></span>
-								<input
-									type="text"
-									autocomplete="address-level2"
-									bind:value={profile.location}
-									class="bg-background border-border w-full rounded-md border px-3 py-2 text-sm"
-								/>
-							</label>
-							<label class="space-y-1 text-sm sm:col-span-2">
-								<span>LinkedIn URL <span class="text-muted-foreground">(optional)</span></span>
-								<input
-									type="url"
-									bind:value={profile.linkedin_url}
-									placeholder="https://www.linkedin.com/in/…"
-									class="bg-background border-border w-full rounded-md border px-3 py-2 text-sm"
-								/>
-							</label>
-						</fieldset>
-						<div class="flex items-center gap-3">
-							<button
-								type="submit"
-								disabled={!profileLoaded ||
-									profileSaving ||
-									!profile.full_name.trim() ||
-									!profile.email.trim()}
-								class="bg-primary text-primary-foreground hover:bg-primary/90 rounded-md px-4 py-1.5 text-xs disabled:opacity-50"
-							>
-								{profileSaving ? 'Saving…' : 'Save profile'}
-							</button>
-							{#if profileLoaded && !profileDirty && profile.full_name.trim() && profile.email.trim()}
-								<span role="status" class="text-xs text-green-400">Profile saved</span>
-							{/if}
-						</div>
-					</form>
-
-					<form
-						onsubmit={(e) => {
-							e.preventDefault();
-							savePassword();
-						}}
-						class="border-border space-y-3 border-t pt-4"
-					>
-						<div class="flex items-center justify-between gap-2">
-							<label for="job-site-password" class="text-sm font-medium"
-								>Job-site password <span class="text-muted-foreground font-normal"
-									>(recommended)</span
-								></label
-							>
-							<span
-								role="status"
-								class="text-xs {passwordStatus?.set ? 'text-green-400' : 'text-muted-foreground'}"
-							>
-								{passwordStatus === null
-									? passwordChecking
-										? 'Checking…'
-										: 'Status unavailable'
-									: passwordStatus.set
-										? 'Saved'
-										: 'Not set'}
-							</span>
-						</div>
-						<p id="job-site-password-help" class="text-muted-foreground text-xs">
-							Used to create and sign in to accounts on company job sites. Stored encrypted on this
-							machine.
-						</p>
-						<div class="flex gap-2">
-							<input
-								id="job-site-password"
-								type={showPassword ? 'text' : 'password'}
-								bind:this={passwordInput}
-								autocomplete="new-password"
-								required
-								minlength={8}
-								maxlength={128}
-								disabled={passwordSaving}
-								aria-describedby="job-site-password-help"
-								placeholder="8–128 characters"
-								class="bg-background border-border min-w-0 flex-1 rounded-md border px-3 py-2 text-sm"
-							/>
-							<button
-								type="button"
-								onclick={() => (showPassword = !showPassword)}
-								aria-pressed={showPassword}
-								aria-label={showPassword ? 'Hide job-site password' : 'Show job-site password'}
-								disabled={passwordSaving}
-								class="border-border hover:bg-accent rounded-md border px-3 py-1.5 text-xs disabled:opacity-50"
-							>
-								{showPassword ? 'Hide' : 'Show'}
-							</button>
-						</div>
-						<button
-							type="submit"
-							disabled={passwordSaving}
-							class="bg-primary text-primary-foreground hover:bg-primary/90 rounded-md px-4 py-1.5 text-xs disabled:opacity-50"
-						>
-							{passwordSaving ? 'Saving…' : 'Save password'}
-						</button>
-						{#if passwordError}
-							<p role="alert" class="text-xs text-red-400">{passwordError}</p>
-							{#if passwordStatus === null}
-								<button type="button" onclick={loadPasswordStatus} class="text-xs underline"
-									>Retry password status</button
-								>
-							{/if}
-						{/if}
-					</form>
-
-					<div class="border-border space-y-3 border-t pt-4">
-						<h3 class="text-sm font-medium">
-							JobPilot Chrome sign-ins <span class="text-muted-foreground font-normal"
-								>(recommended)</span
-							>
-						</h3>
-						<p class="text-muted-foreground text-sm">
-							JobPilot's Chrome is your applications browser: sign in to Google{linkedin
-								? ' and LinkedIn'
-								: ''} there once.
-						</p>
-						<p class="text-muted-foreground text-xs">
-							Google refuses a sign-in in the window that JobPilot controls: run
-							<code>./jobpilot setup</code> to sign in (with Docker, use the Chrome view), then
-							refresh here.
-						</p>
-						<div class="space-y-2" aria-live="polite">
-							{#if browser?.running === false}
-								<p class="text-muted-foreground text-sm">JobPilot's Chrome is not running</p>
-							{:else}
-								{#each signIns as site}
-									<div class="flex items-center justify-between gap-2 text-sm">
-										<span>{site.label}</span>
-										<span
-											class={browser?.running && browser.logged_in[site.key]
-												? 'text-green-400'
-												: 'text-muted-foreground'}
-										>
-											{browser === null
-												? browserBusy
-													? 'Checking…'
-													: 'Status unavailable'
-												: browser.logged_in[site.key]
-													? 'Signed in'
-													: 'Not signed in'}
-										</span>
-									</div>
-								{/each}
-							{/if}
-						</div>
-						<div class="flex flex-wrap gap-2">
-							{#if browser?.view_url}
-								<a
-									href={browser.view_url}
-									target="_blank"
-									rel="noopener"
-									onclick={() => { void refreshBrowser(true); }}
-									class="bg-primary text-primary-foreground hover:bg-primary/90 rounded-md px-4 py-1.5 text-xs"
-								>Open the Chrome view</a>
-							{:else}
-								<button
-									onclick={() => refreshBrowser(true)}
-									disabled={browserBusy}
-									class="bg-primary text-primary-foreground hover:bg-primary/90 rounded-md px-4 py-1.5 text-xs disabled:opacity-50"
-									>Open sign-in pages</button
-								>
-							{/if}
-							<button
-								onclick={() => refreshBrowser()}
-								disabled={browserBusy}
-								class="border-border hover:bg-accent rounded-md border px-3 py-1.5 text-xs disabled:opacity-50"
-								>Refresh</button
-							>
-						</div>
-						{#if browserError}<p role="alert" class="text-xs text-red-400">{browserError}</p>{/if}
-						{#if browser?.view_url}
-							<p class="text-muted-foreground text-xs">
-								The Chrome view password is in
-								<code>{browser.view_password_hint ?? 'data/chrome-view.password'}</code> on the Docker host.
-							</p>
-						{/if}
-					</div>
-
-					<div class="border-border flex items-center justify-between gap-2 border-t pt-4">
-						<h3 class="text-sm font-medium">Tools</h3>
-						<button
-							onclick={refreshTools}
-							disabled={toolsRefreshing}
-							class="border-border hover:bg-accent rounded-md border px-3 py-1.5 text-xs disabled:opacity-50"
-						>
-							{toolsRefreshing ? 'Checking…' : 'Check tools'}
-						</button>
-					</div>
-					{#if toolsError}
-						<p role="alert" class="text-xs text-red-400">{toolsError}</p>
-					{/if}
-					<p class="text-muted-foreground text-sm">
-						JobPilot writes with your logged-in Claude Code or Codex CLI, so no AI key is needed.
-						Optional keys go in a <code class="bg-muted rounded px-1">.env</code> file at the project
-						root; restart the backend after changing it.
-					</p>
-
-					<div class="space-y-2">
-						<div class="flex items-center gap-2 text-sm">
-							{#if status?.llm_key_set}
-								<CheckCircle2 size={15} class="text-green-500" />
-								<span>Writing model found (Claude Code, Codex or an AI key)</span>
-							{:else}
-								<XCircle size={15} class="text-red-400" />
-								<span class="text-muted-foreground"
-									>No writing model: install and log in to Claude Code or Codex</span
-								>
-							{/if}
-						</div>
-						<div class="flex items-center gap-2 text-sm">
-							{#if status?.tectonic_found}
-								<CheckCircle2 size={15} class="text-green-500" />
-								<span>Tectonic (LaTeX) found</span>
-							{:else}
-								<XCircle size={15} class="text-red-400" />
-								<span class="text-muted-foreground"
-									>Tectonic not found: run <code class="bg-muted rounded px-1"
-										>python scripts/download_tectonic.py</code
-									></span
-								>
-							{/if}
-						</div>
-					</div>
-
-					<div>
-						<p class="text-muted-foreground mb-2 text-xs">
-							Copy this snippet into your <code class="bg-muted rounded px-1">.env</code> file:
-						</p>
-						<pre
-							class="bg-muted text-muted-foreground overflow-x-auto rounded-lg p-3 font-mono text-xs leading-relaxed">{envSnippet}</pre>
-					</div>
-				</div>
-			{:else if step === 2}
-				<!-- Step 2: CV upload -->
-				<div class="space-y-4">
-					<h2 class="text-lg font-medium">2. Upload your CV template</h2>
-					<p class="text-muted-foreground text-sm">
-						Upload your base LaTeX CV. JobPilot surgically tailors it for each job using
-						<code class="bg-muted rounded px-1">%%JOBPILOT:marker%%</code> zones.
-					</p>
-
-					{#if cvDone}
-						<div
-							class="flex items-center gap-2 rounded-lg border border-green-500/20 bg-green-500/10 p-3 text-sm text-green-400"
-						>
-							<CheckCircle2 size={15} />
-							CV template uploaded.
-						</div>
-					{:else}
-						<label
-							class="border-border hover:border-primary/50 relative block cursor-pointer rounded-lg border-2 border-dashed p-8 text-center transition-colors"
-						>
-							<input
-								type="file"
-								accept=".tex,.cls,.pdf,.docx"
-								onchange={handleCvUpload}
-								class="sr-only"
-							/>
-							<div class="flex flex-col items-center gap-2">
-								<Upload size={28} class="text-muted-foreground" />
-								{#if cvUploading}
-									<p class="text-muted-foreground text-sm">Uploading / converting…</p>
-								{:else}
-									<p class="text-sm font-medium">Click to upload your CV (.tex, .pdf or .docx)</p>
-									<p class="text-muted-foreground text-xs">
-										PDF/DOCX are converted to LaTeX with your LLM (may take a moment).
-									</p>
-								{/if}
-							</div>
-						</label>
+		<Card><Loading rows={5} /></Card>
+	{:else if step === 1}
+		<!-- Step 1: everything the owner provides -->
+		<Card title="1. You">
+			<p class="text-sm text-muted-foreground">Your details for job applications. Full name and email are required.</p>
+			<form
+				bind:this={profileForm}
+				onsubmit={(e) => {
+					e.preventDefault();
+					saveProfile();
+				}}
+				class="flex flex-col gap-4"
+			>
+				<fieldset disabled={!profileLoaded || profileSaving} class="grid gap-5 md:grid-cols-2">
+					<label class="flex flex-col gap-1.5 text-sm font-medium">
+						<span>Full name</span>
+						<input type="text" autocomplete="name" required bind:value={profile.full_name} class="field" />
+					</label>
+					<label class="flex flex-col gap-1.5 text-sm font-medium">
+						<span>Email</span>
+						<input type="email" autocomplete="email" required bind:value={profile.email} class="field" />
+					</label>
+					<label class="flex flex-col gap-1.5 text-sm font-medium">
+						<span>Phone <span class="font-normal text-muted-foreground">(optional)</span></span>
+						<input type="tel" autocomplete="tel" bind:value={profile.phone} class="field" />
+					</label>
+					<label class="flex flex-col gap-1.5 text-sm font-medium">
+						<span>Location <span class="font-normal text-muted-foreground">(optional)</span></span>
+						<input type="text" autocomplete="address-level2" bind:value={profile.location} class="field" />
+					</label>
+					<label class="flex flex-col gap-1.5 text-sm font-medium md:col-span-2">
+						<span>LinkedIn URL <span class="font-normal text-muted-foreground">(optional)</span></span>
+						<input type="url" bind:value={profile.linkedin_url} placeholder="https://www.linkedin.com/in/…" class="field" />
+					</label>
+				</fieldset>
+				<div class="flex flex-wrap items-center gap-3">
+					<Button
+						type="submit"
+						disabled={!profileLoaded || profileSaving || !profile.full_name.trim() || !profile.email.trim()}
+					>{profileSaving ? 'Saving…' : 'Save profile'}</Button>
+					{#if profileLoaded && !profileDirty && profile.full_name.trim() && profile.email.trim()}
+						<span role="status" class="text-sm text-green-400">Profile saved</span>
 					{/if}
 				</div>
-			{:else if step === 3}
-				<!-- Step 3: keywords -->
-				<div class="space-y-4">
-					<h2 class="text-lg font-medium">3. Target keywords</h2>
-					<p class="text-muted-foreground text-sm">
-						Enter your target job titles or keywords. You can change these anytime in Settings.
-					</p>
-					<div class="space-y-2">
-						<div
-							class="bg-background border-border flex min-h-[42px] flex-wrap gap-1.5 rounded-md border p-2"
-						>
-							{#each keywords as kw}
-								<span
-									class="bg-primary/10 text-primary flex items-center gap-1 rounded-full px-2 py-0.5 text-xs"
-								>
-									{kw}
-									<button
-										onclick={() => (keywords = keywords.filter((k) => k !== kw))}
-										class="hover:text-red-400">×</button
-									>
-								</span>
-							{/each}
-							<input
-								type="text"
-								placeholder="e.g. Software Engineer, Python…"
-								bind:value={keywordInput}
-								onkeydown={(e) => {
-									if (e.key === 'Enter') {
-										e.preventDefault();
-										addKeyword();
-									}
-								}}
-								class="placeholder:text-muted-foreground min-w-32 flex-1 bg-transparent text-sm focus:outline-none"
-							/>
-						</div>
-						<p class="text-muted-foreground text-xs">Press Enter to add each keyword.</p>
-					</div>
+			</form>
+		</Card>
 
-					{#if keywordsSaved}
-						<div
-							class="flex items-center gap-2 rounded-lg border border-green-500/20 bg-green-500/10 p-3 text-sm text-green-400"
-						>
-							<CheckCircle2 size={15} />
-							Keywords saved.
-						</div>
-					{:else}
-						<button
-							onclick={saveKeywords}
-							disabled={keywords.length === 0 || keywordsSaving}
-							class="bg-primary text-primary-foreground hover:bg-primary/90 rounded-md px-4 py-1.5 text-xs transition-colors disabled:opacity-50"
-						>
-							{keywordsSaving ? 'Saving…' : 'Save keywords'}
-						</button>
-					{/if}
+		<Card title="Job-site password">
+			{#snippet actions()}
+				<span role="status">
+					<Chip tone={passwordStatus?.set ? 'good' : 'plain'}>
+						{passwordStatus === null
+							? passwordChecking
+								? 'Checking…'
+								: 'Status unavailable'
+							: passwordStatus.set
+								? 'Saved'
+								: 'Not set'}
+					</Chip>
+				</span>
+			{/snippet}
+			<form
+				onsubmit={(e) => {
+					e.preventDefault();
+					savePassword();
+				}}
+				class="flex flex-col gap-3"
+			>
+				<p id="job-site-password-help" class="max-w-[72ch] text-sm text-muted-foreground">
+					Recommended. Used to create and sign in to accounts on company job sites. Stored encrypted on this machine.
+				</p>
+				<div class="flex gap-2">
+					<label for="job-site-password" class="sr-only">Job-site password (recommended)</label>
+					<input
+						id="job-site-password"
+						type={showPassword ? 'text' : 'password'}
+						bind:this={passwordInput}
+						autocomplete="new-password"
+						required
+						minlength={8}
+						maxlength={128}
+						disabled={passwordSaving}
+						aria-describedby="job-site-password-help"
+						placeholder="8–128 characters"
+						class="field flex-1"
+					/>
+					<Button
+						onclick={() => (showPassword = !showPassword)}
+						aria-pressed={showPassword}
+						aria-label={showPassword ? 'Hide job-site password' : 'Show job-site password'}
+						disabled={passwordSaving}
+					>{showPassword ? 'Hide' : 'Show'}</Button>
 				</div>
-			{:else if step === 4}
-				<!-- Step 4: enable a source + run first batch -->
-				<div class="space-y-4">
-					<h2 class="text-lg font-medium">4. Enable a source &amp; run your first batch</h2>
-					<p class="text-muted-foreground text-sm">
-						Pick a job source to enable, then kick off your first scraping batch. You can manage all
-						sources later in Settings.
-					</p>
-
-					{#if batchLaunched}
-						<div
-							class="flex items-center gap-2 rounded-lg border border-green-500/20 bg-green-500/10 p-3 text-sm text-green-400"
-						>
-							<Rocket size={15} />
-							First batch kicked off!
-							<a href="/queue" class="ml-auto font-medium underline hover:text-green-300"
-								>View the queue →</a
-							>
-						</div>
-					{:else}
-						<div class="space-y-3">
-							<select
-								bind:value={selectedSite}
-								class="bg-background border-border w-full rounded-md border px-3 py-2 text-sm focus:outline-none"
-							>
-								{#if sites.length === 0}
-									<option value="">No sources available</option>
-								{:else}
-									{#each sites as s}
-										<option value={s.name}>{s.display_name}{s.enabled ? ' (enabled)' : ''}</option>
-									{/each}
-								{/if}
-							</select>
-							<button
-								onclick={enableAndRun}
-								disabled={!selectedSite || launching}
-								class="bg-primary text-primary-foreground hover:bg-primary/90 flex items-center gap-1.5 rounded-md px-4 py-1.5 text-xs transition-colors disabled:opacity-50"
-							>
-								<Rocket size={13} />
-								{launching ? 'Launching…' : 'Enable & run first batch'}
-							</button>
-						</div>
+				<div><Button type="submit" disabled={passwordSaving}>{passwordSaving ? 'Saving…' : 'Save password'}</Button></div>
+				{#if passwordError}
+					<p role="alert" class="text-sm text-red-400">{passwordError}</p>
+					{#if passwordStatus === null}
+						<div><Button onclick={loadPasswordStatus}>Retry password status</Button></div>
 					{/if}
-				</div>
-			{/if}
-		</div>
+				{/if}
+			</form>
+		</Card>
 
-		<!-- Footer navigation -->
-		<div class="mt-6 flex items-center justify-between">
-			<div>
-				{#if step > 1}
-					<button
-						onclick={back}
-						class="border-border hover:bg-accent flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs transition-colors"
-					>
-						<ArrowLeft size={13} /> Back
-					</button>
+		<Card title="JobPilot Chrome sign-ins">
+			<p class="max-w-[72ch] text-sm text-muted-foreground">
+				Recommended. JobPilot's Chrome is your applications browser: sign in to Google{linkedin ? ' and LinkedIn' : ''} there once.
+			</p>
+			<div aria-live="polite">
+				{#if browser?.running === false}
+					<p class="text-sm text-muted-foreground">JobPilot's Chrome is not running</p>
+				{:else}
+					<Rows>
+						{#each signIns as site (site.key)}
+							<Row title={site.label}>
+								{#snippet side()}
+									<span class={browser?.running && browser.logged_in[site.key] ? 'text-green-400' : ''}>
+										{browser === null
+											? browserBusy
+												? 'Checking…'
+												: 'Status unavailable'
+											: browser.logged_in[site.key]
+												? 'Signed in'
+												: 'Not signed in'}
+									</span>
+								{/snippet}
+							</Row>
+						{/each}
+					</Rows>
 				{/if}
 			</div>
-			<div class="flex items-center gap-2">
-				<button
-					onclick={finish}
-					class="text-muted-foreground hover:text-foreground text-xs transition-colors"
-				>
-					Skip for now
-				</button>
-				{#if step < ONBOARDING_TOTAL_STEPS}
-					<button
-						onclick={next}
-						disabled={step === 1 && (!youReady || profileSaving || passwordSaving)}
-						class="bg-primary text-primary-foreground hover:bg-primary/90 flex items-center gap-1.5 rounded-md px-4 py-1.5 text-xs transition-colors disabled:opacity-50"
-					>
-						Next <ArrowRight size={13} />
-					</button>
+			<div class="flex flex-wrap gap-2.5">
+				{#if browser?.view_url}
+					<Button href={browser.view_url} target="_blank" rel="noopener" onclick={() => { void refreshBrowser(true); }}>Open the Chrome view</Button>
 				{:else}
-					<button
-						onclick={finish}
-						class="bg-primary text-primary-foreground hover:bg-primary/90 flex items-center gap-1.5 rounded-md px-4 py-1.5 text-xs transition-colors"
-					>
-						<PartyPopper size={13} /> Finish
-					</button>
+					<Button onclick={() => refreshBrowser(true)} disabled={browserBusy}>Open sign-in pages</Button>
+				{/if}
+				<Button onclick={() => refreshBrowser()} disabled={browserBusy}>Refresh</Button>
+			</div>
+			{#if browserError}<p role="alert" class="text-sm text-red-400">{browserError}</p>{/if}
+			{#if browser?.view_url}
+				<p class="text-xs text-muted-foreground">
+					The Chrome view password is in
+					<code>{browser.view_password_hint ?? 'data/chrome-view.password'}</code> on the Docker host.
+				</p>
+			{/if}
+			<Fold label="How to sign in to Google">
+				<p class="max-w-[72ch] text-muted-foreground">
+					Google refuses a sign-in in the window that JobPilot controls: run
+					<code>./jobpilot setup</code> to sign in (with Docker, use the Chrome view), then refresh here.
+				</p>
+			</Fold>
+		</Card>
+
+		<Card title="Tools">
+			{#snippet actions()}
+				<Button onclick={refreshTools} disabled={toolsRefreshing}>{toolsRefreshing ? 'Checking…' : 'Check tools'}</Button>
+			{/snippet}
+			{#if toolsError}<p role="alert" class="text-sm text-red-400">{toolsError}</p>{/if}
+			<ul class="flex flex-col gap-2 text-sm">
+				<li class="flex flex-wrap items-center gap-2">
+					<Chip tone={status?.llm_key_set ? 'good' : 'bad'}>{status?.llm_key_set ? 'Ready' : 'Missing'}</Chip>
+					<span>{status?.llm_key_set ? 'Writing model found (Claude Code, Codex or an AI key)' : 'No writing model: install and log in to Claude Code or Codex'}</span>
+				</li>
+				<li class="flex flex-wrap items-center gap-2">
+					<Chip tone={status?.tectonic_found ? 'good' : 'bad'}>{status?.tectonic_found ? 'Ready' : 'Missing'}</Chip>
+					{#if status?.tectonic_found}
+						<span>Tectonic (LaTeX) found</span>
+					{:else}
+						<span class="[overflow-wrap:anywhere]">Tectonic not found: run <code>python scripts/download_tectonic.py</code></span>
+					{/if}
+				</li>
+			</ul>
+			<Fold label="Optional keys">
+				<p class="max-w-[72ch] text-muted-foreground">
+					JobPilot writes with your logged-in Claude Code or Codex CLI, so no AI key is needed. Optional keys go in a
+					<code>.env</code> file at the project root; restart the backend after changing it.
+				</p>
+				<p class="mt-2 text-muted-foreground">Copy this snippet into your <code>.env</code> file:</p>
+				<pre class="mt-1 overflow-x-auto rounded-[14px] bg-background p-3 font-mono text-xs leading-relaxed text-muted-foreground">{envSnippet}</pre>
+			</Fold>
+		</Card>
+	{:else if step === 2}
+		<!-- Step 2: CV upload -->
+		<Card title="2. Upload your CV template">
+			<p class="max-w-[72ch] text-sm text-muted-foreground">
+				Upload your base LaTeX CV. JobPilot adapts it for each job inside <code>%%JOBPILOT:marker%%</code> zones.
+			</p>
+			{#if cvDone}
+				<Notice kind="good">CV template uploaded.</Notice>
+			{:else}
+				<label class="flex min-h-32 cursor-pointer flex-col items-center justify-center gap-2 rounded-[18px] bg-press p-6 text-center text-sm focus-within:ring-2 focus-within:ring-primary hover:bg-muted">
+					<input type="file" accept=".tex,.cls,.pdf,.docx" onchange={handleCvUpload} class="sr-only" />
+					{#if cvUploading}
+						<span class="text-muted-foreground">Uploading / converting…</span>
+					{:else}
+						<span class="font-semibold">Choose a file</span>
+						<span class="text-muted-foreground">.tex or .cls; a .pdf or .docx is converted to LaTeX with your LLM (may take a moment).</span>
+					{/if}
+				</label>
+			{/if}
+		</Card>
+	{:else if step === 3}
+		<!-- Step 3: keywords -->
+		<Card title="3. Target keywords">
+			<p class="text-sm text-muted-foreground">Enter your target job titles or keywords. You can change these anytime in Settings.</p>
+			<ChipInput
+				id="onboarding-keywords"
+				label="Keywords"
+				hint="Press Enter to add each keyword."
+				placeholder="e.g. Software Engineer, Python…"
+				chips={keywords}
+				bind:draft={keywordInput}
+				onadd={addKeyword}
+				onremove={(kw) => (keywords = keywords.filter((k) => k !== kw))}
+			/>
+			{#if keywordsSaved}
+				<Notice kind="good">Keywords saved.</Notice>
+			{:else}
+				<div><Button onclick={saveKeywords} disabled={keywords.length === 0 || keywordsSaving}>{keywordsSaving ? 'Saving…' : 'Save keywords'}</Button></div>
+			{/if}
+		</Card>
+	{:else if step === 4}
+		<!-- Step 4: enable a source + run first batch -->
+		<Card title="4. Enable a source & run your first batch">
+			<p class="text-sm text-muted-foreground">Pick a job source to enable, then start your first search. All sources are in Settings.</p>
+			{#if batchLaunched}
+				<Notice kind="good">First search started. <a href="/queue" class="inline-flex min-h-11 items-center font-semibold underline">View the queue</a></Notice>
+			{:else}
+				<div class="flex flex-col gap-3 md:flex-row md:items-center">
+					<select bind:value={selectedSite} class="field md:max-w-sm" aria-label="Job source">
+						{#if sites.length === 0}
+							<option value="">No sources available</option>
+						{:else}
+							{#each sites as s}
+								<option value={s.name}>{s.display_name}{s.enabled ? ' (enabled)' : ''}</option>
+							{/each}
+						{/if}
+					</select>
+					<Button onclick={enableAndRun} disabled={!selectedSite || launching}>{launching ? 'Launching…' : 'Enable & run first batch'}</Button>
+				</div>
+			{/if}
+		</Card>
+	{/if}
+
+	{#if !loading}
+		<!-- Footer navigation -->
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<div>{#if step > 1}<Button onclick={back}>Back</Button>{/if}</div>
+			<div class="flex items-center gap-2">
+				<Button kind="quiet" onclick={finish}>Skip for now</Button>
+				{#if step < ONBOARDING_TOTAL_STEPS}
+					<Button kind="primary" onclick={next} disabled={step === 1 && (!youReady || profileSaving || passwordSaving)}>Next</Button>
+				{:else}
+					<Button kind="primary" onclick={finish}>Finish</Button>
 				{/if}
 			</div>
 		</div>

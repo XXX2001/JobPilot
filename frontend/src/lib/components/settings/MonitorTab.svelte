@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { apiFetch } from '$lib/api';
 	import { Pause, Play, RefreshCw } from 'lucide-svelte';
+	import { Button, Card, Chip, Fold, Loading, Row, Rows } from '$lib/components/ui';
 
 	interface MonitorSource {
 		id: number;
@@ -92,103 +93,45 @@
 </script>
 
 {#if loading}
-	<div class="space-y-3 animate-pulse">
-		<div class="h-64 bg-card border border-border/30 rounded-xl"></div>
-	</div>
+	<Card title="Monitor"><Loading rows={3} /></Card>
 {:else if status}
-	<div class="space-y-4">
-		<div class="flex items-start justify-between gap-4">
-			<div>
-				<h2 class="text-xl font-semibold mb-1">Monitor</h2>
-				<p class="text-sm text-muted-foreground">
-					Sources polled on their own interval. Polling is
-					<span class="font-semibold {status.enabled ? 'text-green-500' : 'text-yellow-500'}">
-						{status.enabled ? 'on' : 'off (set MONITOR_ENABLED=true in .env)'}
-					</span>.
-				</p>
-			</div>
-			<button
-				type="button"
-				onclick={load}
-				aria-label="Refresh monitor status"
-				class="p-2 rounded-lg border border-border/50 text-muted-foreground hover:text-foreground hover:bg-muted/20 transition-colors"
-			>
-				<RefreshCw size={16} />
-			</button>
-		</div>
-
-		{#if status.sources.length > 0}
-			<div class="flex items-center gap-3 text-xs text-muted-foreground">
-				<button
-					type="button"
-					onclick={refetch}
-					disabled={refetching}
-					class="px-3 py-1.5 rounded-lg border border-border/50 hover:text-foreground hover:bg-muted/20 transition-colors disabled:opacity-50"
-				>
-					Refetch job descriptions
-				</button>
-				<span role="status">
-					{refetchNote || 'Downloads every posting again and updates the scores of incomplete ones.'}
-				</span>
-			</div>
-		{/if}
+	<Card title="Monitor">
+		{#snippet actions()}<Button icon={RefreshCw} onclick={load} aria-label="Refresh monitor status" />{/snippet}
+		<p class="text-sm text-muted-foreground">
+			Sources polled on their own interval. Polling is
+			<span class="font-semibold {status.enabled ? 'text-green-400' : 'text-amber-400'}">{status.enabled ? 'on' : 'off (set MONITOR_ENABLED=true in .env)'}</span>.
+		</p>
 
 		{#if status.sources.length === 0}
-			<p class="text-sm text-muted-foreground p-5 bg-card border border-border/50 rounded-2xl">
-				No monitor source yet. Import a watchlist with <code>scripts/import_watchlist.py</code>.
-			</p>
+			<p class="text-sm text-muted-foreground">No monitor source yet. Import a watchlist with <code>scripts/import_watchlist.py</code>.</p>
 		{:else}
-			<div class="bg-card border border-border/50 rounded-2xl overflow-x-auto shadow-sm">
-				<table class="w-full text-sm">
-					<thead class="text-xs uppercase tracking-wider text-muted-foreground text-left">
-						<tr class="border-b border-border/40">
-							<th class="p-3 font-medium">Source</th>
-							<th class="p-3 font-medium">Every</th>
-							<th class="p-3 font-medium">Last poll</th>
-							<th class="p-3 font-medium">Next poll</th>
-							<th class="p-3 font-medium">Jobs</th>
-							<th class="p-3 font-medium">Median lag</th>
-							<th class="p-3 font-medium">Health</th>
-							<th class="p-3 font-medium"><span class="sr-only">Pause or resume</span></th>
-						</tr>
-					</thead>
-					<tbody class="divide-y divide-border/40">
-						{#each status.sources as source (source.id)}
-							<tr class="hover:bg-muted/10 transition-colors {source.enabled ? '' : 'opacity-90'}">
-								<td class="p-3">
-									<p class="font-medium text-foreground">{source.name}</p>
-									<p class="text-xs text-muted-foreground">{source.adapter}</p>
-								</td>
-								<td class="p-3 whitespace-nowrap">{duration(source.interval_s)}</td>
-								<td class="p-3 whitespace-nowrap">{time(source.last_scraped_at)}</td>
-								<td class="p-3 whitespace-nowrap">{source.enabled ? time(source.next_poll_at) : 'paused'}</td>
-								<td class="p-3">{source.jobs_seen}</td>
-								<td class="p-3 whitespace-nowrap">{duration(source.median_lag_s)}</td>
-								<td class="p-3 max-w-xs">
-									{#if source.fail_count > 0 || source.last_error}
-										<p class="text-xs text-yellow-500 break-words">
-											{source.fail_count} failed · {source.last_error ?? 'unknown error'}
-										</p>
-									{:else}
-										<span class="text-xs text-green-500">ok</span>
-									{/if}
-								</td>
-								<td class="p-3 text-right">
-									<button
-										type="button"
-										onclick={() => toggle(source)}
-										disabled={busy[source.id]}
-										aria-label="{source.enabled ? 'Pause' : 'Resume'} {source.name}"
-										class="p-2 rounded-lg border border-border/50 text-muted-foreground hover:text-foreground hover:bg-muted/20 transition-colors disabled:opacity-50"
-									>
-										{#if source.enabled}<Pause size={14} />{:else}<Play size={14} />{/if}
-									</button>
-								</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
+			<Fold label="Sources" count={status.sources.length}>
+				<Rows>
+					{#each status.sources as source (source.id)}
+						<Row title={source.name} sub={`${source.adapter}, every ${duration(source.interval_s)}${source.enabled ? '' : ', paused'}`}>
+							{#snippet side()}
+								{#if source.fail_count > 0 || source.last_error}<Chip tone="warn">{source.fail_count} failed</Chip>{:else}<Chip tone="good">ok</Chip>{/if}
+							{/snippet}
+							{#snippet actions()}
+								<Button icon={source.enabled ? Pause : Play} onclick={() => toggle(source)} disabled={busy[source.id]} aria-label="{source.enabled ? 'Pause' : 'Resume'} {source.name}" />
+							{/snippet}
+							<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+								<dt class="text-muted-foreground">Last poll</dt><dd>{time(source.last_scraped_at)}</dd>
+								<dt class="text-muted-foreground">Next poll</dt><dd>{source.enabled ? time(source.next_poll_at) : 'paused'}</dd>
+								<dt class="text-muted-foreground">Jobs</dt><dd>{source.jobs_seen}</dd>
+								<dt class="text-muted-foreground">Median lag</dt><dd>{duration(source.median_lag_s)}</dd>
+								{#if source.fail_count > 0 || source.last_error}<dt class="text-muted-foreground">Health</dt><dd class="text-amber-400 [overflow-wrap:anywhere]">{source.last_error ?? 'unknown error'}</dd>{/if}
+							</dl>
+						</Row>
+					{/each}
+				</Rows>
+			</Fold>
+			<div class="flex flex-wrap items-center gap-3">
+				<Button onclick={refetch} disabled={refetching}>Refetch job descriptions</Button>
+				<p role="status" class="min-w-0 flex-[1_1_240px] text-xs text-muted-foreground">
+					{refetchNote || 'Downloads every posting again and updates the scores of incomplete ones.'}
+				</p>
 			</div>
 		{/if}
-	</div>
+	</Card>
 {/if}

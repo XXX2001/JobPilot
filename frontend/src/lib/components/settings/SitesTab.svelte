@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { apiFetch } from '$lib/api';
-	import { Globe, CheckCircle2 } from 'lucide-svelte';
+	import { Button, Card, Chip, Loading, Row, Rows } from '$lib/components/ui';
+	import Switch from './Switch.svelte';
 
 	interface SiteItem {
 		name: string;
@@ -100,6 +101,14 @@
 		}
 	}
 
+	function host(value: string): string {
+		try {
+			return new URL(value).hostname.replace(/^www\./, '');
+		} catch {
+			return value;
+		}
+	}
+
 	// Runs once on mount and again whenever `refreshKey` changes.
 	$effect(() => {
 		void refreshKey;
@@ -108,87 +117,47 @@
 	});
 </script>
 
-{#if sitesLoading}
-	<div class="space-y-3 animate-pulse">
-		{#each Array(4) as _}<div class="h-20 bg-card border border-border/30 rounded-xl"></div>{/each}
-	</div>
-{:else}
-	<div class="space-y-4">
-		<div class="mb-6">
-			<h2 class="text-xl font-semibold mb-1">Job Sources</h2>
-			<p class="text-sm text-muted-foreground">Enable or disable job source sites. Disabled sites will be skipped during the scraping batch.</p>
-		</div>
-		
-		<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-			{#each sitesList as site}
-				<div class="group flex items-center justify-between p-4 bg-card border border-border/50 rounded-xl hover:bg-card/80 hover:border-border transition-all shadow-sm hover:shadow-md">
-					<div class="flex items-center gap-4 overflow-hidden">
-						<div class="w-10 h-10 rounded-full bg-background flex items-center justify-center border border-border/60 shadow-inner flex-shrink-0">
-							<Globe size={18} class="text-muted-foreground group-hover:text-primary transition-colors duration-300" />
-						</div>
-						<div class="flex flex-col min-w-0">
-							<div class="flex items-center gap-2">
-								<p class="text-sm font-semibold text-foreground truncate">{site.display_name}</p>
-								{#if site.has_session}
-									<span class="flex items-center gap-1 text-[11px] uppercase tracking-wider font-bold text-green-400 bg-green-500/10 border border-green-500/20 px-1.5 py-0.5 rounded-md flex-shrink-0">
-						<CheckCircle2 size={10} />Session</span>
-								{/if}
-							</div>
-							<p class="text-xs text-muted-foreground truncate">{site.base_url || site.type}</p>
-						</div>
-					</div>
-					<button
-						type="button" role="switch" aria-checked={site.enabled} aria-label="Toggle {site.display_name}"
-						onclick={() => toggleSite(site)}
-						disabled={siteTogglingMap[site.name]}
-						class="relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ml-4 disabled:opacity-50 {site.enabled ? 'bg-primary' : 'bg-muted-foreground/30'}"
-					>
-						<span class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out {site.enabled ? 'translate-x-5' : 'translate-x-0'}"></span>
-					</button>
-				</div>
+<Card title="Job Sources" sub="A site that is off is not searched.">
+	{#if sitesLoading}
+		<Loading rows={4} />
+	{:else}
+		<ul class="-mx-2.5 grid grid-cols-1 gap-x-5 gap-y-0.5 md:grid-cols-2">
+			{#each sitesList as site (site.name)}
+				<Row title={site.display_name} sub={site.base_url ? host(site.base_url) : site.type}>
+					{#snippet side()}{#if site.has_session}<Chip tone="good">Session</Chip>{/if}{/snippet}
+					{#snippet actions()}
+						<Switch on={site.enabled} aria-label="Toggle {site.display_name}" onclick={() => toggleSite(site)} disabled={siteTogglingMap[site.name]} />
+					{/snippet}
+				</Row>
 			{/each}
-		</div>
-	</div>
-{/if}
+		</ul>
+	{/if}
+</Card>
 
-<section class="mt-8 rounded-xl border border-border/50 bg-card p-5">
-	<h2 class="mb-4 text-xl font-semibold">Job-site accounts</h2>
+<Card title="Job-site accounts">
 	{#if accountsLoading}
-		<p class="text-sm text-muted-foreground">Loading accounts…</p>
+		<Loading label="Loading accounts" rows={2} />
 	{:else if accounts.length === 0}
 		<p class="text-sm text-muted-foreground">JobPilot lists accounts here when it signs up or signs in on a job site.</p>
 	{:else}
-		<div class="overflow-x-auto">
-			<table class="w-full text-left text-sm">
-				<thead class="text-xs text-muted-foreground">
-					<tr>
-						{#each ['Site', 'Method', 'Email', 'Status', 'Created', 'Last used', 'Login', 'Actions'] as heading}
-							<th scope="col" class="px-3 pb-3 font-medium">{heading}</th>
-						{/each}
-					</tr>
-				</thead>
-				<tbody>
-					{#each accounts as account (account.key)}
-						{@const href = loginHref(account.login_url)}
-						<tr class="border-t border-border/40">
-							<td class="px-3 py-3 font-medium">{account.key}</td>
-							<td class="px-3 py-3 capitalize">{account.method}</td>
-							<td class="px-3 py-3">{account.email}</td>
-							<td class="px-3 py-3">{account.status}</td>
-							<td class="whitespace-nowrap px-3 py-3">{accountDate(account.created_at)}</td>
-							<td class="whitespace-nowrap px-3 py-3">{accountDate(account.last_used_at)}</td>
-							<td class="px-3 py-3">
-								{#if href}<a href={href} target="_blank" rel="noopener noreferrer" class="text-primary hover:underline">Sign in</a>{:else}—{/if}
-							</td>
-							<td class="px-3 py-3">
-								<button type="button" class="text-destructive hover:underline disabled:opacity-50" aria-label="Delete account for {account.key}" disabled={accountDeleting[account.key]} onclick={() => deleteAccount(account.key)}>
-									{accountDeleting[account.key] ? 'Deleting…' : 'Delete'}
-								</button>
-							</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
+		<Rows>
+			{#each accounts as account (account.key)}
+				{@const href = loginHref(account.login_url)}
+				<Row title={account.key} sub={account.email}>
+					{#snippet side()}<Chip>{account.status}</Chip>{/snippet}
+					<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+						<dt class="text-muted-foreground">Method</dt><dd class="capitalize">{account.method}</dd>
+						<dt class="text-muted-foreground">Created</dt><dd>{accountDate(account.created_at)}</dd>
+						<dt class="text-muted-foreground">Last used</dt><dd>{accountDate(account.last_used_at)}</dd>
+					</dl>
+					<div class="mt-3 flex flex-wrap gap-2">
+						{#if href}<Button href={href} target="_blank" rel="noopener noreferrer">Sign in</Button>{/if}
+						<Button kind="danger" aria-label="Delete account for {account.key}" disabled={accountDeleting[account.key]} onclick={() => deleteAccount(account.key)}>
+							{accountDeleting[account.key] ? 'Deleting…' : 'Delete'}
+						</Button>
+					</div>
+				</Row>
+			{/each}
+		</Rows>
 	{/if}
-</section>
+</Card>

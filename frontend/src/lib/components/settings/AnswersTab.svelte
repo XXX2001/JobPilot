@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { Button, Card, Chip, Field, Fold, Loading, Notice, Row, Rows } from '$lib/components/ui';
 	import { apiFetch } from '$lib/api';
 	import type { AnswerClass, AnswerInput, AnswerRow, StarterEntry } from '$lib/types/assist';
 	import { errorText } from '$lib/utils/formModel';
@@ -7,8 +8,7 @@
 	const id = $props.id();
 	const labels: Record<AnswerClass, string> = { fact: 'Stays the same', changes: 'Can change', company: 'One company', written: 'Written text' };
 	const classes: AnswerClass[] = ['fact', 'changes', 'company', 'written'];
-	const inputClass = 'w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all shadow-sm';
-	const buttonClass = 'text-sm font-medium px-4 py-2 rounded-lg border border-border/60 hover:bg-accent disabled:opacity-50';
+	const excerpt = (text: string) => (text.length > 60 ? `${text.slice(0, 60).trimEnd()}…` : text);
 	const byJobPilot = (row: AnswerRow) => row.source === 'inferred' || row.source === 'default';
 	let rows = $state<AnswerRow[]>([]);
 	let starters = $state<StarterEntry[]>([]);
@@ -114,80 +114,88 @@
 </script>
 
 {#snippet answerForm()}
-	<form onsubmit={(e) => { e.preventDefault(); save(); }} class="space-y-4">
-		<h3 class="font-semibold">{editing === null ? 'Add answer' : 'Edit answer'}</h3>
-		<fieldset disabled={busy !== null} class="space-y-4">
+	<form onsubmit={(e) => { e.preventDefault(); save(); }} class="flex flex-col gap-4">
+		<fieldset disabled={busy !== null} class="min-w-0">
 			<legend class="sr-only">Answer details</legend>
-			<div class="space-y-1.5"><label for={`${id}-meaning`} class="text-sm font-medium">Meaning</label><input id={`${id}-meaning`} type="text" required maxlength="1000" bind:value={meaning} class={inputClass} /></div>
-			<div class="space-y-1.5"><label for={`${id}-value`} class="text-sm font-medium">Answer</label><textarea id={`${id}-value`} required maxlength="20000" rows="4" bind:value class={inputClass}></textarea></div>
-			<div class="space-y-1.5">
-				<label for={`${id}-class`} class="text-sm font-medium">Class</label>
-				<select id={`${id}-class`} bind:value={answerClass} aria-describedby={`${id}-class-help`} class={inputClass}>{#each classes as option}<option value={option}>{labels[option]}</option>{/each}</select>
-				<p id={`${id}-class-help`} class="text-xs text-muted-foreground">{answerClass === 'changes' ? 'Asked again after 90 days.' : answerClass === 'company' ? 'Used only for that company.' : answerClass === 'written' ? 'Reusable written text; a company is optional.' : 'A fact that stays the same.'}</p>
+			<div class="grid grid-cols-1 gap-5 md:grid-cols-2">
+				<div class="md:col-span-2">
+					<Field label="Meaning" id={`${id}-meaning`}>{#snippet children(a)}<input {...a} type="text" required maxlength="1000" bind:value={meaning} class="field" />{/snippet}</Field>
+				</div>
+				<div class="md:col-span-2">
+					<Field label="Answer" id={`${id}-value`}>{#snippet children(a)}<textarea {...a} required maxlength="20000" rows="4" bind:value class="field"></textarea>{/snippet}</Field>
+				</div>
+				<Field label="Class" id={`${id}-class`} hint={answerClass === 'changes' ? 'Asked again after 90 days.' : answerClass === 'company' ? 'Used only for that company.' : answerClass === 'written' ? 'Reusable written text; a company is optional.' : 'A fact that stays the same.'}>
+					{#snippet children(a)}<select {...a} bind:value={answerClass} class="field">{#each classes as option}<option value={option}>{labels[option]}</option>{/each}</select>{/snippet}
+				</Field>
+				{#if answerClass === 'company' || answerClass === 'written'}
+					<Field label={`Company${answerClass === 'written' ? ' (optional)' : ' (required)'}`} id={`${id}-company`}>{#snippet children(a)}<input {...a} type="text" required={answerClass === 'company'} maxlength="1000" bind:value={company} class="field" />{/snippet}</Field>
+				{/if}
+				<Field label="Language (optional)" id={`${id}-language`}>{#snippet children(a)}<input {...a} type="text" maxlength="100" bind:value={language} class="field" />{/snippet}</Field>
 			</div>
-			{#if answerClass === 'company' || answerClass === 'written'}<div class="space-y-1.5"><label for={`${id}-company`} class="text-sm font-medium">Company{answerClass === 'written' ? ' (optional)' : ' (required)'}</label><input id={`${id}-company`} type="text" required={answerClass === 'company'} maxlength="1000" bind:value={company} class={inputClass} /></div>{/if}
-			<div class="space-y-1.5"><label for={`${id}-language`} class="text-sm font-medium">Language (optional)</label><input id={`${id}-language`} type="text" maxlength="100" bind:value={language} class={inputClass} /></div>
 		</fieldset>
-		{#if formError}<p role="alert" class="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm">{formError}</p>{/if}
-		<div class="flex flex-wrap gap-2">
-			<button type="submit" disabled={busy !== null} class="text-sm font-medium px-5 py-2.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm disabled:opacity-50">{busy === 'form' ? 'Saving…' : 'Save answer'}</button>
-			{#if editing !== null}<button type="button" disabled={busy !== null} onclick={() => startEdit(null)} class={buttonClass}>Cancel</button>{/if}
+		{#if formError}<Notice kind="bad">{formError}</Notice>{/if}
+		<div class="flex flex-wrap gap-2.5">
+			<Button type="submit" disabled={busy !== null}>{busy === 'form' ? 'Saving…' : 'Save answer'}</Button>
+			{#if editing !== null}<Button kind="quiet" disabled={busy !== null} onclick={() => startEdit(null)}>Cancel</Button>{/if}
 		</div>
 	</form>
 {/snippet}
 
-{#if loading}
-	<div class="space-y-3 animate-pulse">{#each Array(4) as _}<div class="h-20 bg-card border border-border/30 rounded-xl"></div>{/each}</div>
-{:else if loadError}
-	<div role="alert" class="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm"><p>{loadError}</p><button type="button" onclick={load} class={`mt-3 ${buttonClass}`}>Retry</button></div>
-{:else}
-	<div class="space-y-6">
-		<div class="space-y-2">
-			<h2 class="text-xl font-semibold">Answers</h2>
-			<p class="text-sm text-muted-foreground">Facts JobPilot may type into forms. Consent and sensitive questions (health, disability, origin, criminal record) are never stored; you answer those in the form.</p>
-		</div>
-		{#if expiredCount}<p class="text-sm rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">{expiredCount === 1 ? 'One stored answer needs' : `${expiredCount} stored answers need`} a new look. Until you confirm again, JobPilot leaves such a question open.</p>{/if}
-		{#if success}<p role="status" class="text-sm">{success}</p>{/if}
-		<section class="bg-card border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm space-y-5">
-			<h3 class="font-semibold">Common questions</h3>
-			{#if !common.length}<p class="text-sm text-muted-foreground">No common questions left to add.</p>{/if}
-			{#each common as entry, index (entry.meaning)}
-				<form onsubmit={(e) => { e.preventDefault(); saveStarter(entry); }} class="space-y-2">
-					<label for={`${id}-starter-${index}`} class="text-sm font-medium">{entry.question}</label>
-					<div class="flex items-center gap-2">
-					{#if entry.options.length}
-						<select id={`${id}-starter-${index}`} required disabled={busy !== null} bind:value={values[entry.meaning]} class={inputClass}><option value="">Choose an answer</option>{#each entry.options as option}<option value={option}>{option}</option>{/each}</select>
-					{:else}
-						<input id={`${id}-starter-${index}`} type="text" required maxlength="20000" disabled={busy !== null} bind:value={values[entry.meaning]} class={inputClass} />
-					{/if}
-					<button type="submit" disabled={busy !== null} aria-label={`Save: ${entry.question}`} class={`shrink-0 ${buttonClass}`}>{busy === `starter-${entry.meaning}` ? 'Saving…' : 'Save'}</button>
-					</div>
-					{#if starterErrors[entry.meaning]}<p role="alert" class="text-sm rounded-lg border border-destructive/30 bg-destructive/10 p-3">{starterErrors[entry.meaning]}</p>{/if}
-				</form>
-			{/each}
-		</section>
-		<section class="space-y-4">
-			<h3 class="font-semibold">Stored answers</h3>
-			{#if !rows.length}<p class="text-sm text-muted-foreground">No answers stored yet.</p>{/if}
+<Card title="Answers">
+	{#if loading}
+		<Loading rows={4} />
+	{:else if loadError}
+		<Notice kind="bad">{loadError}</Notice>
+		<div><Button onclick={load}>Retry</Button></div>
+	{:else}
+		<p class="max-w-[72ch] text-sm text-muted-foreground">Facts JobPilot may type into forms. Consent and sensitive questions (health, disability, origin, criminal record) are never stored.</p>
+		{#if expiredCount}<Notice kind="warn">{expiredCount === 1 ? 'One stored answer is' : `${expiredCount} stored answers are`} out of date. JobPilot leaves such a question open until it is confirmed again.</Notice>{/if}
+		{#if success}<Notice kind="good">{success}</Notice>{/if}
+
+		<Fold label="Stored answers" count={rows.length} open={expiredCount > 0}>
+		{#if !rows.length}<p class="text-sm text-muted-foreground">No answers stored yet.</p>{/if}
+		<Rows>
 			{#each sorted as row (row.id)}
-				<article class="bg-card border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm space-y-3 min-w-0">
+				<Row title={row.meaning} sub={excerpt(row.value)}>
+					{#snippet side()}{#if row.expired}<Chip tone="warn">Needs a new look</Chip>{:else}{labels[row.answer_class]}{/if}{/snippet}
 					{#if editing === row.id}
+						<h4 class="mb-3 text-base font-semibold">Edit answer</h4>
 						{@render answerForm()}
 					{:else}
-						<h4 class="font-medium break-words">{row.meaning}</h4>
-						<p class="whitespace-pre-wrap break-words text-sm">{row.value}</p>
-						<div class="text-xs text-muted-foreground space-y-1 break-words"><p>{labels[row.answer_class]}</p>{#if byJobPilot(row)}<p>{row.source === 'default' ? 'Chosen by JobPilot because it keeps the application open.' : 'Written by JobPilot from your CV, your answers or the posting, and checked by a second look.'} Press Still correct or Edit to make it yours.</p>{/if}{#if row.company}<p>Company: {row.company}</p>{/if}{#if row.language}<p>Language: {row.language}</p>{/if}<p>{byJobPilot(row) ? 'Saved' : 'Confirmed'} {date(row.confirmed_at)}</p></div>
-						{#if row.expired}<p class="text-sm font-medium rounded-lg border border-amber-500/40 bg-amber-500/10 p-2">Needs a new look</p>{/if}
-						<div class="flex flex-wrap gap-2">
-							{#if row.expired || byJobPilot(row)}<button type="button" disabled={busy !== null} onclick={() => stillCorrect(row)} class={buttonClass}>Still correct</button>{/if}
-							<button type="button" disabled={busy !== null} onclick={() => openEdit(row)} class={buttonClass}>Edit</button>
-							<button type="button" disabled={busy !== null} onclick={() => remove(row)} class={buttonClass}>Delete</button>
+						<p class="max-w-[72ch] whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{row.value}</p>
+						<div class="mt-2 space-y-1 text-xs text-muted-foreground [overflow-wrap:anywhere]"><p>{labels[row.answer_class]}</p>{#if byJobPilot(row)}<p>{row.source === 'default' ? 'Chosen by JobPilot because it keeps the application open.' : 'Written by JobPilot from your CV, your answers or the posting, and checked by a second look.'} Press Still correct or Edit to make it yours.</p>{/if}{#if row.company}<p>Company: {row.company}</p>{/if}{#if row.language}<p>Language: {row.language}</p>{/if}<p>{byJobPilot(row) ? 'Saved' : 'Confirmed'} {date(row.confirmed_at)}</p></div>
+						<div class="mt-3 flex flex-wrap gap-2">
+							{#if row.expired || byJobPilot(row)}<Button disabled={busy !== null} onclick={() => stillCorrect(row)}>Still correct</Button>{/if}
+							<Button disabled={busy !== null} onclick={() => openEdit(row)}>Edit</Button>
+							<Button kind="danger" disabled={busy !== null} onclick={() => remove(row)}>Delete</Button>
 						</div>
 					{/if}
-					{#if rowErrors[row.id]}<p role="alert" class="text-sm rounded-lg border border-destructive/30 bg-destructive/10 p-3">{rowErrors[row.id]}</p>{/if}
-				</article>
+					{#if rowErrors[row.id]}<div class="mt-2"><Notice kind="bad">{rowErrors[row.id]}</Notice></div>{/if}
+				</Row>
 			{/each}
-		</section>
-		{#if editing === null}<section class="bg-card border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm">{@render answerForm()}</section>{/if}
-	</div>
-{/if}
+		</Rows>
+		</Fold>
+
+		<Fold label="Common questions" count={common.length}>
+			{#if !common.length}<p class="text-muted-foreground">No common questions left to add.</p>{/if}
+			<div class="grid grid-cols-1 gap-5 md:grid-cols-2">
+				{#each common as entry, index (entry.meaning)}
+					<form onsubmit={(e) => { e.preventDefault(); saveStarter(entry); }} class="flex min-w-0 flex-col justify-end gap-1.5">
+						<label for={`${id}-starter-${index}`} class="text-sm font-medium">{entry.question}</label>
+						<div class="flex items-center gap-2">
+							{#if entry.options.length}
+								<select id={`${id}-starter-${index}`} required disabled={busy !== null} bind:value={values[entry.meaning]} class="field"><option value="">Choose an answer</option>{#each entry.options as option}<option value={option}>{option}</option>{/each}</select>
+							{:else}
+								<input id={`${id}-starter-${index}`} type="text" required maxlength="20000" disabled={busy !== null} bind:value={values[entry.meaning]} class="field" />
+							{/if}
+							<Button type="submit" disabled={busy !== null} aria-label={`Save: ${entry.question}`}>{busy === `starter-${entry.meaning}` ? 'Saving…' : 'Save'}</Button>
+						</div>
+						{#if starterErrors[entry.meaning]}<Notice kind="bad">{starterErrors[entry.meaning]}</Notice>{/if}
+					</form>
+				{/each}
+			</div>
+		</Fold>
+
+		{#if editing === null}<Fold label="Add answer">{@render answerForm()}</Fold>{/if}
+	{/if}
+</Card>

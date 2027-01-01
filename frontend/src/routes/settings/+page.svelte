@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { AlertCircle, CheckCircle2, X } from 'lucide-svelte';
+	import { Notice, PageHead, Tabs } from '$lib/components/ui';
 	import ProfileTab from '$lib/components/settings/ProfileTab.svelte';
 	import SearchTab from '$lib/components/settings/SearchTab.svelte';
 	import CriteriaTab from '$lib/components/settings/CriteriaTab.svelte';
@@ -38,6 +38,20 @@
 		show(place.group, place.section);
 		return () => stop();
 	});
+	const groups = SETTINGS.map((group) => ({
+		id: group.id,
+		label: group.label,
+		href: `/settings?tab=${group.sections[0].id}`
+	}));
+	const stay = {
+		'data-sveltekit-replacestate': true as const,
+		'data-sveltekit-noscroll': true as const,
+		'data-sveltekit-keepfocus': true as const
+	};
+	function pickGroup(id: SettingsGroup['id']) {
+		const group = SETTINGS.find((item) => item.id === id)!;
+		press(group, group.sections[0].id);
+	}
 	/** A press on a link, also on the one that is open already. */
 	function press(group: SettingsGroup, section: SettingsSection) {
 		error = '';
@@ -46,61 +60,26 @@
 	}
 </script>
 
-<!-- Header -->
-<div id="settings-top" class="mb-3 scroll-mt-4 md:scroll-mt-6">
-	<h1 class="text-3xl font-semibold tracking-tight">Settings</h1>
-</div>
+<div class="page">
+<div id="settings-top" class="scroll-mt-4 md:scroll-mt-6"><PageHead title="Settings" /></div>
 
 <!-- Groups, the sections of the open one and the messages: in view also far down the page -->
-<div class="sticky -top-4 z-20 -mx-4 mb-3 bg-background px-4 py-3 md:-top-6 md:-mx-6 md:px-6">
-<nav aria-label="Settings" class="mb-2 flex w-fit max-w-full gap-1 rounded-xl bg-card p-1">
-	{#each SETTINGS as group (group.id)}
-		<a
-			href="/settings?tab={group.sections[0].id}"
-			data-sveltekit-replacestate
-			data-sveltekit-noscroll
-			data-sveltekit-keepfocus
-			aria-current={open === group.id ? 'page' : undefined}
-			onclick={() => press(group, group.sections[0].id)}
-			class="rounded-lg px-3 py-2 text-sm transition-colors sm:px-4 {open === group.id
-				? 'bg-accent font-semibold text-foreground'
-				: 'text-muted-foreground hover:text-foreground'}"
-		>
-			{group.label}
-		</a>
-	{/each}
-</nav>
-<nav aria-label="{place.group.label}: sections" class="flex flex-wrap gap-x-1 px-1">
-	{#each place.group.sections as section (section.id)}
-		<a
-			href="/settings?tab={section.id}"
-			data-sveltekit-replacestate
-			data-sveltekit-noscroll
-			data-sveltekit-keepfocus
-			onclick={() => press(place.group, section.id)}
-			class="rounded-lg px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
-		>
-			{section.label}
-		</a>
-	{/each}
-</nav>
-
-<div class="max-w-4xl">
-	{#if error}
-		<div role="alert" class="flex items-center gap-3 text-sm text-red-400 bg-popover border border-red-500/40 rounded-xl px-4 py-3 mt-3 shadow-lg animate-in fade-in zoom-in-95 duration-200">
-			<AlertCircle size={18} class="flex-shrink-0" />
-			<span class="flex-1 font-medium">{error}</span>
-			<button onclick={() => (error = '')} aria-label="Dismiss" class="p-1.5 hover:bg-red-500/20 rounded-md transition-colors"><X size={14} /></button>
-		</div>
-	{/if}
-	{#if successMsg}
-		<div role="status" class="flex items-center gap-3 text-sm text-green-400 bg-popover border border-green-500/40 rounded-xl px-4 py-3 mt-3 shadow-lg animate-in fade-in zoom-in-95 duration-200">
-			<CheckCircle2 size={18} class="flex-shrink-0" />
-			<span class="flex-1 font-medium">{successMsg}</span>
-			<button onclick={() => (successMsg = '')} aria-label="Dismiss" class="p-1.5 hover:bg-green-500/20 rounded-md transition-colors"><X size={14} /></button>
-		</div>
-	{/if}
-</div>
+<div class="sticky -top-4 z-20 -mx-4 flex flex-col gap-1.5 bg-background px-4 py-2 md:-top-6 md:-mx-6 md:px-6">
+	<Tabs label="Settings" items={groups} current={open} onpick={pickGroup} link={stay} />
+	<nav aria-label="{place.group.label}: sections" class="flex flex-wrap gap-x-1">
+		{#each place.group.sections as section (section.id)}
+			<a
+				href="/settings?tab={section.id}"
+				{...stay}
+				onclick={() => press(place.group, section.id)}
+				class="inline-flex min-h-11 items-center rounded-pill px-3.5 text-sm text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
+			>
+				{section.label}
+			</a>
+		{/each}
+	</nav>
+	{#if error}<Notice kind="bad" onclose={() => (error = '')}>{error}</Notice>{/if}
+	{#if successMsg}<Notice kind="good" onclose={() => (successMsg = '')}>{successMsg}</Notice>{/if}
 </div>
 
 <!--
@@ -109,28 +88,37 @@
 	preserving each section's $state (incl. unsaved edits) and running its loaders
 	exactly once at page load.
 -->
-<div bind:this={content} class="max-w-4xl pb-16">
-	<div hidden={open !== 'you'} class="space-y-12">
-		<section class="scroll-mt-32" id="section-profile"><ProfileTab bind:error bind:successMsg /></section>
-		<section class="scroll-mt-32" id="section-criteria"><CriteriaTab /></section>
-		<section class="scroll-mt-32" id="section-answers"><AnswersTab /></section>
+<div bind:this={content} class="min-w-0 pb-16">
+	<div hidden={open !== 'you'}>
+		<div class="page">
+			<div class="scroll-mt-36" id="section-profile"><ProfileTab bind:error bind:successMsg /></div>
+			<div class="scroll-mt-36" id="section-criteria"><CriteriaTab /></div>
+			<div class="scroll-mt-36" id="section-answers"><AnswersTab /></div>
+		</div>
 	</div>
-	<div hidden={open !== 'search'} class="space-y-12">
-		<section class="scroll-mt-32" id="section-search"><SearchTab bind:error bind:successMsg /></section>
-		<section class="scroll-mt-32" id="section-sites">
-			<SitesTab bind:error refreshKey={sitesRefreshKey} />
-			<SessionSites active={open === 'search'} />
-		</section>
-		<section class="scroll-mt-32" id="section-sources"><SourcesTab bind:error /></section>
-		<section class="scroll-mt-32" id="section-monitor"><MonitorTab bind:error /></section>
+	<div hidden={open !== 'search'}>
+		<div class="page">
+			<div class="scroll-mt-36" id="section-search"><SearchTab bind:error bind:successMsg /></div>
+			<div class="page scroll-mt-36" id="section-sites">
+				<SitesTab bind:error refreshKey={sitesRefreshKey} />
+				<SessionSites active={open === 'search'} />
+			</div>
+			<div class="scroll-mt-36" id="section-sources"><SourcesTab bind:error /></div>
+			<div class="scroll-mt-36" id="section-monitor"><MonitorTab bind:error /></div>
+		</div>
 	</div>
-	<div hidden={open !== 'automation'} class="space-y-12">
-		<section class="scroll-mt-32" id="section-autopilot"><AutopilotTab /></section>
-		<section class="scroll-mt-32" id="section-form-model"><FormModelTab /></section>
-		<section class="scroll-mt-32" id="section-phone"><PhonePage active={open === 'automation'} /></section>
+	<div hidden={open !== 'automation'}>
+		<div class="page">
+			<div class="scroll-mt-36" id="section-autopilot"><AutopilotTab /></div>
+			<div class="scroll-mt-36" id="section-form-model"><FormModelTab /></div>
+			<div class="scroll-mt-36" id="section-phone"><PhonePage active={open === 'automation'} /></div>
+		</div>
 	</div>
-	<div hidden={open !== 'system'} class="space-y-12">
-		<section class="scroll-mt-32" id="section-integrations"><IntegrationsTab /></section>
-		<section class="scroll-mt-32" id="section-system"><SystemTab /></section>
+	<div hidden={open !== 'system'}>
+		<div class="page">
+			<div class="scroll-mt-36" id="section-integrations"><IntegrationsTab /></div>
+			<div class="scroll-mt-36" id="section-system"><SystemTab /></div>
+		</div>
 	</div>
+</div>
 </div>

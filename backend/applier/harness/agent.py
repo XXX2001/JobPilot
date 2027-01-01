@@ -57,9 +57,9 @@ from .controls import (
     ALL_REQUIRED,
     APPLICATION,
     APPLY,
-    BY_HAND,
     ASIDE,
     AUTOFILL,
+    BY_HAND,
     CHOICE_ROLES,
     CLEAR_SEND,
     CLOSE,
@@ -80,6 +80,7 @@ from .controls import (
     MAILBOX,
     NAMED_HERE,
     PARTNER,
+    PARTNER_FILE,
     NO_STEP,
     NON_SUBMIT_ROLES,
     NOT,
@@ -632,7 +633,8 @@ class _Run:
                 self.skipped_clicks.add(identity)
         # The switches of a cookie notice are no questions of the form, for nobody.
         for action in controls(snap):
-            if action.get("role") in CHOICE_ROLES and in_cookie_layer(action):
+            if (action.get("role") in CHOICE_ROLES and not action.get("required")
+                    and in_cookie_layer(action)):
                 self.excluded.add(identity_of(snap, action))
                 self.skipped_clicks.add(identity_of(snap, action))
         self.keep_redrawn(snap)
@@ -1828,6 +1830,8 @@ class _Run:
         node = await snap['_frame_refs'][action['frame']].evaluate(r"""node => {
             const c=window.__jobpilotHarness, e=c.nodes.get(node);
             const rank=text=>{
+                if(/^\W*(?:deny|(?:no,? |non,? |nein,? )(?:thanks?|thank you|merci|danke)|(?:do not|don.t) accept|ne pas accepter)(?: all| cookies)?\W*$/i
+                    .test(text)) return 0;
                 // "Refuse and accept the terms" accepts.
                 if(/(?:reject|refuse|decline|refuser|rejeter|ablehnen).*(?:accept|agree|akzept|zustimm)/i
                     .test(text)) return 9;
@@ -1918,7 +1922,8 @@ class _Run:
                 self.attached[identity] = Attached()
                 append_once(self.result.needs_you, upload["label"])
                 continue
-            kind = self.document_for(target, single_upload=len(snap["uploads"]) == 1)
+            kind = self.document_for(target, single_upload=len(snap["uploads"]) == 1,
+                                     only_upload=self.only_upload(snap))
             if kind is None and self.writes_letter(target):
                 kind = "letter"
             if kind:
@@ -1989,13 +1994,18 @@ class _Run:
             f"node => ({UPLOAD_LINES})(window.__jobpilotHarness.nodes.get(node))", identity[2])
 
     def document_for(self, target: UploadTarget, *, default: str | bool | None = False,
-                     single_upload: bool = False):
+                     single_upload: bool = False, only_upload: bool = False):
         """The document that an upload gets, of those at hand."""
         kind = document_for(target, self.setup.documents, default=default,
-                            single_upload=single_upload)
+                            single_upload=single_upload, only_upload=only_upload)
         if kind == "letter" and self.wrote_letter and not letter_alone(target):
             return None  # What JobPilot wrote goes only where a letter alone is asked.
         return kind
+
+    def only_upload(self, snap: Snapshot) -> bool:
+        """Whether the page has one file input, and no step before took the CV."""
+        asked = self.asked.get("cv")
+        return len(snap["uploads"]) == 1 and (asked is None or asked.step == self.form_step)
 
     def writes_letter(self, target: UploadTarget):
         """Whether JobPilot writes the letter this upload asks for: the page requires it, none
@@ -3084,6 +3094,7 @@ class _Run:
         snap = await observe(self.page, lists=False)
         ways = [a for a in controls(snap) if a.get("role") in {"button", "link"}
                 and matches_words(a, APPLY) and matches_words(a, BY_HAND)
+                and not matches_words(a, PARTNER_FILE)
                 and (self.page.url, a["full_label"]) not in self.entries]
         return bool(
             len(ways) == 1 and snap["private_boxes"] and self.fields_of(snap) == len(snap["uploads"])
@@ -3116,7 +3127,9 @@ class _Run:
 
     def partners_way(self, action: Control) -> bool:
         """A way through another company's account; that company's own site is no such case."""
-        return action.get("role") in {"button", "link"} and matches_words(action, PARTNER) and (
+        return action.get("role") in {"button", "link"} and not _answers(action) and (
+            matches_words(action, PARTNER)
+            or matches_words(action, UPLOAD) and matches_words(action, PARTNER_FILE)) and (
             site_policy.site_of(self.page.url) in {"known_system", "other"})
 
     def held(self, why: str):

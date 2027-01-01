@@ -276,13 +276,16 @@ STORED_PROFILE = re.compile(
 )
 # "Apply by hand": it opens the empty form, and sends no stored profile.
 BY_HAND = re.compile(
-    r"\b(?:manual(?:ly)?|by hand|as (?:a )?guest|without (?:an )?account|manuellement|à la main|"
+    r"\b(?:manually|by hand|as (?:a )?guest|without (?:an )?account|manuellement|à la main|"
     r"sans compte|en tant qu['’]invité|manuell|ohne (?:konto|registrierung)|als gast)\b", re.I)
 # The way of another company into a form: it would hand over the owner's account there.
 PARTNER = re.compile(
     r"\b(?:(?:with|from|via|using|through|avec|depuis|par|de|mit|über|von|aus)\s+(?:my\s+|your\s+|"
     r"mon\s+|votre\s+)?|(?:use|import|utiliser|importer)\s+(?:my|your|mon|votre)\s+(?:profile?\s+)?)"
     r"(?:linked\s?in|indeed|xing|google|facebook|apple)\b", re.I)
+# On a button that takes a file, the name alone tells whose way it is.
+PARTNER_FILE = re.compile(
+    r"\b(?:linked\s?in|indeed|xing|google|facebook|apple|dropbox|one\s?drive|monster|stepstone|glassdoor)\b", re.I)
 MAILBOX = re.compile(r"^(?:mail|webmail|outlook|messagerie)\.|(?:^|\.)outlook\.", re.I)
 NON_SUBMIT_ROLES = {
     "checkbox",
@@ -315,6 +318,22 @@ UPLOAD_TARGET = """e => ({
             if (text && text!==found.at(-1)) found.push(text);
         }
         return found;
+    })(),
+    title: document.querySelector('h1')?.innerText || '',
+    beside: (() => {  // what else can name the document: heading, description, row, next text
+        const root=e.getRootNode(), before=[...root.querySelectorAll('h2,h3,h4,h5,h6,legend,dt,th,[role=heading]')]
+            .filter(h=>h.compareDocumentPosition(e) & 4).at(-1);
+        const texts=[before, e.closest('tr'), ...['aria-describedby','aria-labelledby'].flatMap(a=>
+            (e.getAttribute(a)||'').split(/\\s+/)).filter(Boolean).map(id=>root.getElementById?.(id))];
+        let box=e;
+        while (box.parentElement && !box.nextElementSibling && !box.parentElement.matches('body,html,form,main'))
+            box=box.parentElement;
+        const next=box.nextElementSibling;
+        if (next && !next.matches('button,input,select,textarea') && !next.querySelector('button,input,select,textarea'))
+            texts.push(next);
+        for (let n=e.previousSibling; n; n=n.previousSibling) if (n.nodeType===3) texts.push({innerText:n.data});
+        for (let n=e.nextSibling; n; n=n.nextSibling) if (n.nodeType===3) texts.push({innerText:n.data});
+        return texts.map(n=>(n?.innerText||'').trim()).filter(Boolean);
     })()
 })"""
 
@@ -389,8 +408,26 @@ def _upload_hint(target: UploadTarget) -> str:
     return hint
 
 
-def document_for(target: UploadTarget, documents: Mapping[str, object], *,
+_ABOUT_FILES = _DROP_WORDS | set(
+    "documents document attachments attachment pièces jointes unterlagen anhang anhänge dokumente application "
+    "apply candidature postuler bewerbung bewerben my ma mes vos step étape schritt required obligatoire "
+    "pflichtfeld please veuillez bitte".split())
+_OTHER_DOCUMENT = re.compile(
+    r"\b(?:identit\w*|id card|ausweis|personalausweis|passe?port\w*|reisepass|photo\w*|foto|diplom\w*|degree|"
+    r"certificat\w*|zeugnis\w*|zertifikat\w*|permis|permit|visa|portfolio|samples?|transcripts?|relevés?|"
+    r"references?|attestation|payslips?|rib)\b", re.I)
+
+
+def _names_no_document(target: UploadTarget) -> bool:
+    """Whether nothing near a file input says what it is for, so that it can only be for the CV."""
+    texts = [_upload_hint(target), *target.get("around", ()), *target.get("beside", ())]
+    return not _OTHER_DOCUMENT.search(target.get("title", "")) and all(
+        set(re.findall(r"[^\W\d_]{2,}", text.casefold())) <= _ABOUT_FILES for text in texts)
+
+
+def document_for(target: UploadTarget, documents: Mapping[str, object], *, only_upload: bool = False,
                  default: str | bool | None = False, single_upload: bool = False) -> str | None:
+    """*single_upload*: the page has one file input. *only_upload*: and no step before had one."""
     hint = _upload_hint(target)
     letter, cv = bool(LETTER.search(hint)), bool(CV.search(hint))
     if letter and cv:
@@ -402,10 +439,11 @@ def document_for(target: UploadTarget, documents: Mapping[str, object], *,
         or default
         or (
             single_upload
-            and (not hint or _says_only_file(hint))
-            and (re.search(r"pdf|word|\.doc", target.get("accept", ""), re.I)
-                 or target.get("required") and not target.get("accept"))
+            and not hint
+            and re.search(r"pdf|word|\.doc", target.get("accept", ""), re.I)
         )
+        or only_upload and target.get("required") and "image" not in target.get("accept", "")
+        and _names_no_document(target)
     ):
         kind = default if isinstance(default, str) and not cv else "cv"
     else:

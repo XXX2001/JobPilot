@@ -494,11 +494,21 @@ _TRACKED_FOR = re.compile(
 )
 # What a name begins with that refuses a notice, also said in the first person ("Je refuse").
 _REFUSAL = re.compile(
-    r"\W*(?:(?:je|i|ich)\s+(?=refuse|decline|reject|lehne))?"
+    r"\W*(?:(?:je|i|ich)\s+(?=refuse|decline|reject|deny|lehne))?"
     r"(?:(?:continue[rz]?\s+)?(?:sans\s+accepter|without\s+(?:accepting|consent\w*))|"
-    r"(?:tout|toutes)\s+refuser|refuser|refuse|reject|decline|disagree|(?:alle[s]?\s+)?ablehnen|"
-    r"lehne\s+(?:alles?\s+)?ab|ohne\s+(?:zustimmung|einwilligung)\s+fortfahren)\b"
+    r"(?:tout|toutes)\s+(?:refuser|rejeter)|refuser|rejeter|refuse|reject|decline|deny|disagree|"
+    r"(?:no|non|nein)\W+(?:thanks?|thank you|merci|danke)|(?:do not|don't|ne pas)\s+accept(?:er)?|"
+    r"(?:(?:alle[s]?|cookies|optionale)\s+)*ablehnen|lehne\s+(?:alles?\s+)?ab|"
+    r"(?:(?:only|nur)\s+)?(?:necessary|essential|notwendige|erforderliche)\s+(?:cookies\s*)?(?:only)?|"
+    r"ohne\s+(?:zustimmung|einwilligung)\s+fortfahren)"
+    # Anything else after it is another act: "Refuse and subscribe".
+    r"(?:\s+(?:all|everything|tout|tous|toutes|alles?|the|les|cookies?|optional|optionnels|non-essential|"
+    r"tracking|and|et|und|continue[rz]?|close|fermer|schliessen))*\W*"
 )
+# What such a box may be about, beside cookies: an offer of the site.
+_OFFER = re.compile(r"\b(?:newsletters?|infolettres?|push|notifications?|job alerts?|alertes? emploi|bons plans)\b")
+_MOVES_ON = re.compile(
+    r"\W*(?:next|suivante?|weiter|continue[rz]?|(?:submit|send|apply|postuler|envoyer|bewerb|absenden)\b.*)\W*")
 _AGREES_TO_LAYER = re.compile(r"\b(?:ok|okay|agree|allow\w*|autoriser|got\s+it|compris)\b")
 # The whole name of the button that opens the choices of a notice.
 _LAYER_SETTINGS = re.compile(
@@ -513,7 +523,11 @@ def _layer_text(action: Control) -> str:
     """What the box over the page says, or "" when it may be about the application."""
     layer = action.get("layer")
     text = _normal(layer["text"]) if layer else ""
-    return "" if _APPLICANT.search(text) else text
+    if not layer or _APPLICANT.search(text) or any(_MOVES_ON.fullmatch(_normal(n)) for n in layer["names"]):
+        return ""
+    for name in layer["names"]:  # A link called "Cookies" makes no notice of a form.
+        text = text.replace(_normal(name), " ") if name.strip() else text
+    return text
 
 
 def in_cookie_layer(action: Control) -> bool:
@@ -527,22 +541,42 @@ def has_settings(action: Control) -> bool:
     return bool(layer) and any(_LAYER_SETTINGS.fullmatch(_normal(n)) for n in layer["names"])
 
 
+def _refuses_tracking(action: Control) -> bool:
+    """The refusal on a tracking notice anywhere on the page that never says "cookie"."""
+    around = _normal(action.get("surround", ""))
+    return (
+        action.get("role") in {"button", "link"}
+        and not action.get("submits") and not action.get("surround_fields")
+        and all(_REFUSAL.fullmatch(_normal(text)) for text in (
+            action.get("full_label") or action.get("label", ""), action.get("full_text", ""))
+            if _normal(text).strip())
+        and bool(_TRACKERS.search(around) and _TRACKED_FOR.search(around))
+        and not _APPLICANT.search(around)
+    )
+
+
 def refuses(action: Control) -> bool:
-    """A refusal in a box over the page that also offers to accept. Pressing it accepts nothing."""
+    """A refusal of cookies, tracking or an offer of the site. Pressing it accepts nothing.
+
+    The box must say that it is about one of these. "We work at night." [I refuse] [OK] is a
+    question to the applicant, and so is anything else.
+    """
+    return _refuses_tracking(action) or _refuses_layer(action)
+
+
+def _refuses_layer(action: Control) -> bool:
     layer, names = action.get("layer"), [
         name for text in (action.get("full_label") or action.get("label", ""),
                           action.get("full_text", "")) if (name := _normal(text)).strip()]
-    if not (layer and names and _layer_text(action) and action.get("role") in {"button", "link"}
+    if not (layer and names and (in_cookie_layer(action) or _OFFER.search(_layer_text(action))) and action.get("role") in {"button", "link"}
             and not action.get("submits") and not action.get("opens_page")):
         return False
     for name in names:  # The accessible name and the visible words must both refuse.
-        refusal = _REFUSAL.match(name)
-        if refusal is None or _ACCEPT.search(name, refusal.end()) or _AGREES_TO_LAYER.search(
-                name, refusal.end()):
+        if not _REFUSAL.fullmatch(name):
             return False
     others = [_normal(name) for name in layer["names"]]
     return has_settings(action) or any(
-        (_ACCEPT.search(name) or _AGREES_TO_LAYER.search(name)) and not _REFUSAL.match(name)
+        (_ACCEPT.search(name) or _AGREES_TO_LAYER.search(name)) and not _REFUSAL.fullmatch(name)
         for name in others)
 
 

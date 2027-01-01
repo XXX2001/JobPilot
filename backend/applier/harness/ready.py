@@ -261,7 +261,8 @@ async def _check_ready(run: _Run) -> ReadyReport:
                 f"node => ({UPLOAD_TARGET})(window.__jobpilotHarness.nodes.get(node))",
                 identity[2])
             wanted = document_for(target, {'cv': True, 'letter': True},
-                               single_upload=len(seen['uploads']) == 1)
+                               single_upload=len(seen['uploads']) == 1,
+                               only_upload=run.only_upload(seen))
             refusal = await run.upload_failed(identity, emptied=not action['filled'])
             if refusal:
                 append_once(invalid, refusal)

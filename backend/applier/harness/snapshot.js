@@ -800,8 +800,9 @@
       getComputedStyle(box).position!=='fixed') box=parent(box);
     if (!box || box.matches('body,html')) return null;
     if (!layers.has(box)) {
-      const inside=allControls.filter(c=>box.contains(c) && (c.type==='file' || rendered(c))), text=clean(box.innerText);
-      layers.set(box,text.length>6000 || inside.some(c=>c.type==='file' || c.matches('select') || typed(c) ||
+      const within=c=>{ for (let p=c;p;p=parent(p)) if (p===box) return true; return false; };
+      const inside=allControls.filter(c=>within(c) && (c.type==='file' || rendered(c))), text=clean(box.innerText);
+      layers.set(box,text.length>6000 || [...box.querySelectorAll('iframe')].some(rendered) || inside.some(c=>c.type==='file' || c.matches('select') || typed(c) ||
         role(c)==='radio') ? null :
         {text,names:inside.filter(c=>['button','link'].includes(role(c))).slice(0,30).map(c=>clean(name(c)))});
     }

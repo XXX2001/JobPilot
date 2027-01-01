@@ -47,7 +47,6 @@ PollFn = Callable[[httpx.AsyncClient, Config, str | None, datetime | None], Awai
 
 async def send_logged_out(
     client: httpx.AsyncClient, method: str, url: str, *, page: bool = False,
-    ticket: budget.Ticket | None = None,
     **parts: Any,  # noqa: ANN401 - httpx's own
 ) -> httpx.Response:
     """Send one request with no cookie and no credentials, whatever the client holds, when the
@@ -58,9 +57,8 @@ async def send_logged_out(
     application system share its host: their requests go one after the other, a few seconds
     apart, and a refusal stops them all for as long as the host asks (``Retry-After``). Unless a
     ``page`` is asked for, a page with status 200 is a refusal too: a check in place of the data.
-    ``ticket``: the turn that the caller took already.
     """
-    ticket = ticket or await _turn(url)
+    ticket = await _turn(url)
     request = client.build_request(method, url, **parts)
     request.headers.pop("cookie", None)  # the shared client's cookie jar
     request.headers.pop("authorization", None)  # a default header on the client

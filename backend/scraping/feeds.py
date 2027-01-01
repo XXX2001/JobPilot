@@ -8,6 +8,7 @@ is cut off at the old end would hide every new job.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -20,16 +21,17 @@ from lxml import etree  # pyright: ignore[reportAttributeAccessIssue] - lxml has
 
 from backend.matching.scorer import job_countries
 from backend.models.schemas import RawJob
-from backend.scraping import blocks, budget, plain_browser, site_map
+from backend.scraping import blocks, budget, plain_browser, public_net, site_map
 from backend.scraping.boards import _tree
 from backend.scraping.html_text import html_to_markdown
 from backend.scraping.json_utils import ITEM_ERRORS, parse_posted_date, skip_item
 from backend.scraping.scrapling_fetcher import SiteBlocked
-from backend.scraping.sources.base import SourceError, description, send_logged_out
+from backend.scraping.sources.base import description
 from backend.security.sanitizer import sanitize_for_prompt, sanitize_url
 
 _TYPES = ("application/rss+xml", "application/atom+xml")
 _MAX_BYTES = 5_000_000
+WITHIN_S = 20.0  # for the whole answer
 _WITH_POSTCODE = re.compile(r", ?[A-Z]{2,3}, ?\d[\w -]*$")
 _LAST_BRACKET = re.compile(r"\s*\(([^()]*)\)\s*$")
 
@@ -45,26 +47,52 @@ def named(page: str, url: str) -> str:
     return ""
 
 
-async def fetch(url: str, ticket: budget.Ticket | None = None) -> str:
-    """The feed, inside the budget of its site. ``ticket``: of a visit under way."""
-    if not await plain_browser.is_public(site_map.host_of(url)):
-        raise plain_browser.NoAnswer("the address is not on the internet")
-    async with httpx.AsyncClient(timeout=30) as client:
+async def _get(url: str) -> tuple[httpx.Response, bytes]:
+    """One plain request without cookies, to the address that was checked, and no more of the
+    answer than a feed needs: an endless one is cut off."""
+    parts = httpx.URL(url)
+    async with asyncio.timeout(WITHIN_S), httpx.AsyncHTTPTransport() as transport:
+        request = httpx.Request(
+            "GET", parts.copy_with(host=await public_net.public_address(parts.host)),
+            headers={"Host": parts.netloc.decode("ascii"), "Accept-Encoding": "identity",
+                     "User-Agent": f"python-httpx/{httpx.__version__}"},
+            extensions={"sni_hostname": parts.host, "timeout": httpx.Timeout(10).as_dict()})
+        answer, body = await transport.handle_async_request(request), bytearray()
         try:
-            answer = await send_logged_out(
-                client, "GET", url, page=True, ticket=ticket or await budget.reserve(url))
-        except SourceError as exc:
-            if exc.kind == "blocked":
-                raise SiteBlocked(f"the site answered with {exc.detail}") from None
-            raise
-    if answer.status_code != 200 or len(answer.content) > _MAX_BYTES:
+            if answer.headers.get("content-encoding", "identity") != "identity":
+                raise ValueError("packed")  # of an unknown size
+            async for piece in answer.stream:  # pyright: ignore[reportGeneralTypeIssues]
+                body += piece
+                if len(body) > _MAX_BYTES:
+                    raise ValueError("too long")
+        finally:
+            await answer.aclose()
+    return answer, bytes(body)
+
+
+async def fetch(url: str, ticket: budget.Ticket | None = None) -> str:
+    """The feed, inside the budget of its site. ``ticket``: of a visit under way, which settles
+    it. Raises ``SiteBlocked`` when the site refuses."""
+    grant = ticket or await budget.reserve(url)
+    try:
+        answer, body = await _get(url)
+    except (OSError, TimeoutError, ValueError, httpx.HTTPError) as exc:
+        if ticket is None:
+            await budget.settle(grant, refused=False, note="no answer", answered=False)
+        raise plain_browser.NoAnswer(f"no feed ({str(exc) or type(exc).__name__})") from None
+    text = body.decode(answer.charset_encoding or "utf-8", "replace")
+    page = _tree(text) if "<html" in text[:1000].lower() else None  # instead of the feed
+    title = (page.findtext(".//title") or "") if page is not None else ""
+    if why := blocks.of(url, title, answer.status_code):
+        await budget.settle(
+            grant, refused=True, note=why,
+            retry_after=budget.retry_after_seconds(answer.headers))
+        raise SiteBlocked(f"the site showed {why}")
+    if ticket is None:
+        await budget.settle(grant, refused=False, note="read")
+    if answer.status_code != 200 or page is not None:
         raise plain_browser.NoAnswer(f"no feed (HTTP {answer.status_code})")
-    if "<html" in answer.text[:1000].lower():  # some sites call a good feed text/html
-        tree = _tree(answer.text)
-        if tree is not None and blocks.of(url, tree.findtext(".//title") or ""):
-            raise await plain_browser.objected(url)
-        raise plain_browser.NoAnswer("a page in place of the feed")
-    return answer.text
+    return text
 
 
 @dataclass(frozen=True)
@@ -106,9 +134,14 @@ def _date(text: str) -> object:
         return text
 
 
-def read(xml: str, url: str, source_name: str, company: str) -> list[RawJob]:
-    """The jobs of the feed, each once. Only items on the host of the feed: others are news.
-    Raises ``ValueError`` when it is no feed, or when none of its items is a job of the site."""
+async def read(xml: str, url: str, source_name: str, company: str) -> list[RawJob]:
+    """The jobs of the feed, each once, read beside the main loop. Only items on the host of the
+    feed: others are news. Raises ``ValueError`` when it is no feed, or when none of its items is
+    a job of the site."""
+    return await asyncio.to_thread(_read, xml, url, source_name, company)
+
+
+def _read(xml: str, url: str, source_name: str, company: str) -> list[RawJob]:
     jobs: dict[str, RawJob] = {}
     items = list(_items(xml))
     for item in items:

@@ -87,6 +87,7 @@ class CustomSiteOut(BaseModel):
     state: Literal["new", "visiting", "learnt", "asks", "not_learnt"] = "new"
     way: Literal["feed", "pages"] | None = None  # how JobPilot comes back
     learnt_at: datetime | None = None
+    only: str = ""  # the one place that its searches are limited to, as its address says it
     asks_host: str = ""
     last_visit: datetime | None = None
     last_found: int | None = None  # jobs, over the searches of the site
@@ -111,7 +112,7 @@ async def _custom(db: AsyncSession, row: JobSource, *, visiting: bool) -> Custom
         case ways.Learnt(way=way, at=at):
             searches = list(await db.scalars(
                 select(SearchPlanItem).where(SearchPlanItem.source_id == row.id)))
-            out.state, out.way, out.learnt_at = "learnt", way.kind, at
+            out.state, out.way, out.learnt_at, out.only = "learnt", way.kind, at, way.only
             found = [s.last_found for s in searches if s.last_found is not None]
             out.last_found = sum(found) if found else None
             out.problem = next((s.last_error for s in searches if s.last_error), "")

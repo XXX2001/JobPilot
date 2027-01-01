@@ -1,14 +1,16 @@
 """The first visit to a site that the owner added, and the visits after it.
 
-An invented employer answers on this computer. JobPilot opens it with its own browser, whose
-only name lookup is that server, so no page can come from anywhere else. Only the model is
+An invented employer answers on this computer. Every connection of JobPilot's own browser and of
+the feed reader ends at that server, so no page can come from anywhere else. Only the model is
 replaced: it says what a person would see on each page, and every question is counted.
 """
 
 from __future__ import annotations
 
+import asyncio
 import re
 import threading
+import time
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
@@ -18,14 +20,25 @@ from urllib.parse import parse_qs, quote, unquote
 import httpx
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from backend.api import sites as routes
+from backend.applier import autopilot
 from backend.config import settings
 from backend.database import AsyncSessionLocal
+from backend.models.assist import AutopilotSetting
 from backend.models.job import HostBudget, Job, JobSource, SearchPlanItem
 from backend.models.user import SearchSettings
-from backend.scraping import budget, feeds, first_visit, plain_browser, readings, site_map, ways
+from backend.scraping import (
+    budget,
+    feeds,
+    first_visit,
+    plain_browser,
+    public_net,
+    readings,
+    site_map,
+    ways,
+)
 from backend.scraping import plan as plan_module
 from backend.scraping.chrome_reader import ChromePostings
 from backend.scraping.known_sites import Query
@@ -34,6 +47,7 @@ from backend.scraping.scrapling_fetcher import ScraplingFetcher
 from backend.scraping.source_health import SourceHealthTracker
 from tests.test_budget import Clock
 
+PUBLIC = "93.184.216.34"
 HOME = "http://www.employer.example/"
 TEXT = "You keep the robots of the line running and repair them. " * 8
 OPEN = {"welder": ["Welder Nord", "Welder Sud", "Night Welder"],
@@ -69,6 +83,7 @@ class Employer:
 
     def __init__(self) -> None:
         self.asked: list[str] = []
+        self.posted: list[str] = []
         self.pages: dict[str, str | int] = {
             "www.employer.example/": document("<a href=/careers>Work with us</a>"),
             "www.employer.example/careers": results(),
@@ -98,6 +113,7 @@ class Employer:
 
             def do_POST(self):  # noqa: N802
                 body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+                employer.posted.append(body)
                 self.answer(303, Location="/search/" + quote("/".join(
                     words[0] for words in parse_qs(body).values())))
 
@@ -160,22 +176,30 @@ def model(monkeypatch):
 def employer(monkeypatch, tmp_path):
     made = Employer()
     port = made.server.server_address[1]
-    monkeypatch.setattr(
-        plain_browser, "_PUBLIC_ONLY", f"--host-resolver-rules=MAP * 127.0.0.1:{port}")
+
+    async def lookup(host: str) -> list[str]:
+        return ["127.0.0.1" if host.startswith("inside.") or not host.endswith(".example")
+                else PUBLIC]
+
+    async def connect(address: str, _port: int) -> tuple:
+        assert address == PUBLIC
+        return await asyncio.open_connection("127.0.0.1", port)
 
     class Local(httpx.AsyncHTTPTransport):
         async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            assert request.url.host == PUBLIC
             request.url = request.url.copy_with(host="127.0.0.1", port=port)
             return await super().handle_async_request(request)
 
-    client = httpx.AsyncClient
-    monkeypatch.setattr(
-        feeds.httpx, "AsyncClient", lambda **kwargs: client(transport=Local(), **kwargs))
-    monkeypatch.setattr(plain_browser, "is_public", AsyncMock(return_value=True))
+    monkeypatch.setattr(feeds.httpx, "AsyncHTTPTransport", Local)
+    monkeypatch.setattr(public_net, "_lookup", lookup)
+    monkeypatch.setattr(public_net, "_open", connect)
+    monkeypatch.setattr(plain_browser, "_ONE_AT_A_TIME", asyncio.Lock())
     monkeypatch.setattr(settings, "jobpilot_data_dir", str(tmp_path))
     monkeypatch.setattr(first_visit, "PAUSE_S", (0, 0))
     monkeypatch.setattr(plain_browser, "STILL_S", 0.2)
     monkeypatch.setattr(plain_browser, "_POLL_S", 0.05)
+    monkeypatch.setattr(plain_browser, "DRAWN_WITHIN_S", 5)
     monkeypatch.setattr(readings, "_GATE_TIME", timedelta(days=-3650))
     yield made
     made.server.shutdown()
@@ -210,6 +234,12 @@ async def jobs() -> dict[str, Job]:
         return {job.title: job for job in await db.scalars(select(Job))}
 
 
+async def tick(plan: PacedSearch) -> None:
+    await plan.tick()
+    if plan._added:
+        await plan._added
+
+
 async def searches() -> dict[str, tuple[bool, int | None, str | None]]:
     async with AsyncSessionLocal() as db:
         return {item.keyword: (item.pending, item.last_found, item.last_error)
@@ -231,13 +261,14 @@ async def test_from_a_home_page_to_a_map_that_later_visits_use_without_a_model(
     first = found["Welder Nord"]
     assert (first.company, first.country) == ("The Employer", "")  # its place says where it is
     assert first.location == "Lyon, France" and first.description == TEXT.strip()
-    assert await searches() == {"welder": (False, 3, None), "technician": (True, None, None)}
+    assert await searches() == {"welder": (False, 3, None), "technician": (False, None, None)}
 
     # After a restart, everything that the first visit learnt is there.
     plan = new_plan()
-    for _ in range(4):
+    await plan.top_up()
+    for _ in range(5):
         clock.pass_time(800)
-        await plan.tick()
+        await tick(plan)
     found = await jobs()
     assert len(found) == 7 and (await searches())["technician"] == (False, 4, None)
     assert sum(job.description == TEXT.strip() for job in found.values()) >= 3
@@ -268,7 +299,7 @@ async def test_a_new_layout_is_learnt_by_a_later_visit(employer, model, clock):
         while (await searches())["welder"][0] and clock_steps < 6:
             clock.pass_time(800)
             clock_steps += 1
-            await plan.tick()
+            await tick(plan)
     finally:
         OPEN["welder"].remove("Welder Est")
     assert (await searches())["welder"] == (False, 4, None) and model.count("list") == 2
@@ -286,8 +317,9 @@ async def test_the_feed_of_a_search_is_used_when_it_begins_with_the_newest_job(
         assert visit.way.kind == "pages" and model == ["list", "posting"]
         return
     assert visit.way == ways.Feed(address="http://www.employer.example/feed/{keyword}")
+    await plan.top_up()
     clock.pass_time(800)
-    await plan.tick()
+    await tick(plan)
     found = await jobs()
     assert model == ["list"] and len(found) == 7
     assert {(job.location, job.description) for job in found.values()} == {
@@ -341,24 +373,33 @@ async def test_a_search_that_is_refused_is_not_learnt(employer, model):
 
 
 async def test_a_page_reaches_neither_this_computer_nor_a_second_tab(employer, monkeypatch):
-    hosts = ["127.0.0.1", "localhost", "192.168.1.1", "100.100.1.1", "[::1]".strip("[]")]
-    monkeypatch.undo()
-    assert [await plain_browser.is_public(host) for host in hosts] == [False] * 5
-    port = employer.server.server_address[1]
-    monkeypatch.setattr(
-        plain_browser, "_PUBLIC_ONLY", f"--host-resolver-rules=MAP * 127.0.0.1:{port}")
-
-    async def is_public(host: str) -> bool:
-        return host.endswith(".example")
-
-    monkeypatch.setattr(plain_browser, "is_public", is_public)
     employer.pages["www.employer.example/"] = document(
         "<p>Welcome</p><iframe src='http://router.home/a'></iframe><img src='http://nas.home/b'>"
+        "<iframe src='/moved'></iframe><img src='/moved'><img src='http://localhost/f'>"
         "<script>window.open('http://other.example/c'); window.open('/d', '', 'noopener');"
-        "fetch('http://printer.home/e', {mode: 'no-cors'})</script>")
+        "fetch('http://printer.home/e', {mode: 'no-cors'}); new WebSocket('ws://127.0.0.1/g')"
+        "</script>")
+    employer.pages["www.employer.example/moved"] = "http://inside.employer.example/"
     async with plain_browser.open_browser() as context:
         shown = await plain_browser.visit(context, HOME)
-    assert "Welcome" in shown.html and employer.asked == ["www.employer.example/"]
+        assert "Welcome" in shown.html
+        assert set(employer.asked) == {"www.employer.example/", "www.employer.example/moved"}
+        # The page itself is moved to a name of the same site that leads to this computer.
+        with pytest.raises(plain_browser.NoAnswer):
+            await plain_browser.visit(context, HOME + "moved")
+    with pytest.raises(plain_browser.NoAnswer, match="not on the internet"):
+        await feeds.fetch("http://inside.employer.example/feed")
+    assert not [path for path in employer.asked if path.startswith("inside.")]
+
+
+async def test_only_addresses_on_the_internet_are_public(monkeypatch):
+    for host in ("127.0.0.1", "localhost", "192.168.1.1", "100.100.1.1", "::1", "0.0.0.0",
+                 "::ffff:127.0.0.1", "224.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::"):
+        with pytest.raises(OSError, match="not on the internet"):
+            await public_net.public_address(host)
+    monkeypatch.setattr(public_net, "_lookup", AsyncMock(return_value=[PUBLIC, "10.0.0.1"]))
+    with pytest.raises(OSError, match="not on the internet"):  # one address is enough
+        await public_net.public_address("both.example")
 
 
 @pytest.mark.parametrize("page, at_least", [
@@ -373,7 +414,7 @@ async def test_a_site_that_objects_is_left_alone_and_keeps_what_was_learnt(
     visit = await plan.first_visit(source_id)
     assert visit.kind == "not_learnt" and visit.why.startswith("The site refused the visit")
     asked = len(employer.asked)
-    await plan.tick()
+    await tick(plan)
     wait = await budget.waits(HOME)
     assert wait.kind == "refused" and wait.seconds > at_least and len(employer.asked) == asked
     async with AsyncSessionLocal() as db:
@@ -437,6 +478,21 @@ def test_the_words_of_the_owner_become_the_open_places_of_an_address(
     assert ways.Pages(address=template).at(Query("C++ & more", "Saint Étienne")) == again
 
 
+@pytest.mark.parametrize("address, template, only", [
+    ("https://a.example/feed/lab%20welder?country=FR",
+     "https://a.example/feed/{keyword}?country=FR", "country=FR"),
+    ("https://a.example/j?q=lab+welder&l=Lyon&countryCode=FR&lat=45.7&placeId=x1",
+     "https://a.example/j?q={keyword}&l=Lyon&countryCode=FR&lat=45.7&placeId=x1",
+     "l=Lyon, countryCode=FR, lat=45.7, placeId=x1"),
+    ("https://a.example/france/j?q=lab+welder", "https://a.example/france/j?q={keyword}", "france"),
+    ("https://a.example/en-us/j?q=lab+welder&l=Lyon&workplaceType=remote&_csrf=a1&token=b&cid=7",
+     "https://a.example/en-us/j?q={keyword}&l={place}&workplaceType=remote", ""),
+])
+def test_what_an_address_holds_of_one_place_limits_it_to_that_place(address, template, only):
+    typed_at = "https://a.example/jobs"
+    assert ways.learn(address, Query("lab welder", "Lyon"), typed_at) == (template, only)
+
+
 @pytest.mark.parametrize("start, words, place", [
     ("https://a.example/?q=robotics+engineer&l=Greece", "robotics engineer", "Greece"),
     ("https://a.example/engineer/jobs", "robotics engineer", "France"),
@@ -455,9 +511,9 @@ def test_without_a_place_the_search_is_made_everywhere():
 @pytest.mark.parametrize("text", [
     "", "<?xml version='1.0'?><error>gone</error>", '{"error": "gone"}',
     feed("welder").replace(HOME, "https://other.example/")])
-def test_a_feed_that_broke_is_an_error_and_not_an_empty_result(text):
+async def test_a_feed_that_broke_is_an_error_and_not_an_empty_result(text):
     with pytest.raises(Exception, match=r"feed|empty|Document"):
-        feeds.read(text, HOME + "feed/welder", "employer", "The Employer")
+        await feeds.read(text, HOME + "feed/welder", "employer", "The Employer")
 
 
 def test_a_visit_stays_on_the_site():
@@ -466,3 +522,147 @@ def test_a_visit_stays_on_the_site():
     for other in ("https://employer.example.evil.test/", "https://employer.example:8443/",
                   "file:///etc/passwd", "https://other.example/"):
         assert not plain_browser.same_site(here, other)
+
+
+async def test_a_feed_of_one_country_is_not_taken_for_a_search_everywhere(employer, model):
+    employer.head = "<link rel=alternate type=application/rss+xml href='/feed/{}?country=FR'>"
+    visit = await new_plan().first_visit(await add(HOME + "careers"))
+    assert visit.way == ways.Pages(address="http://www.employer.example/search/{keyword}")
+
+
+async def test_an_address_of_one_place_is_learnt_for_that_place_and_says_so(employer, model):
+    plan, source_id = new_plan(), await add(HOME + "search/welder?country=FR", ("welder",))
+    visit = await plan.first_visit(source_id)
+    assert visit.way.only == "country=FR"
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(search_plan=plan)))
+    async with AsyncSessionLocal() as db:
+        assert [site.only for site in await routes.get_custom_sites(request, db)] == ["country=FR"]
+
+
+async def test_a_first_visit_starts_nothing_else(employer, model, clock, monkeypatch):
+    for module in (plan_module, autopilot):
+        monkeypatch.setattr(module, "naive_utc_now", lambda: clock.now)
+    plan = new_plan()
+    async with AsyncSessionLocal() as db:
+        db.add(AutopilotSetting(id=1, enabled=False, stage="off", stage_since=clock.now))
+        await db.commit()
+    clock.pass_time(60)
+    await plan.first_visit(await add(HOME + "careers"))
+    async with AsyncSessionLocal() as db:
+        assert await autopilot.asleep(db)  # level Off stays off
+        (await db.get(AutopilotSetting, 1)).stage = "find"
+        await db.commit()
+    asked = len(employer.asked)
+    left = AsyncMock(return_value=SimpleNamespace(text="3 jobs to do"))
+    monkeypatch.setattr(plan_module.jobs_left, "count", left)
+    for hours in (1, 24):
+        clock.pass_time(hours * 3600)
+        await plan._repeat_if_due()
+        assert not any(pending for pending, *_ in (await searches()).values())
+    assert left.await_count == 1 and len(employer.asked) == asked
+    left.return_value = None  # all found jobs are done: now it is searched like the others
+    await plan._repeat_if_due()
+    assert all(pending for pending, *_ in (await searches()).values())
+
+
+async def test_an_endless_feed_is_cut_off_and_holds_up_no_other_site(employer, model, monkeypatch):
+    sent: list[int] = []
+
+    class Endless(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            while True:
+                sent.append(65_536)
+                yield bytes(65_536)
+                await asyncio.sleep(pause)
+
+    async def answer(self, request):
+        return httpx.Response(200, stream=Endless())
+
+    monkeypatch.setattr(feeds.httpx.AsyncHTTPTransport, "handle_async_request", answer)
+    monkeypatch.setattr(budget, "reserve", AsyncMock())
+    monkeypatch.setattr(budget, "settle", AsyncMock())
+    pause = 0
+    with pytest.raises(plain_browser.NoAnswer, match="too long"):
+        await feeds.fetch(HOME + "feed/welder")
+    assert sum(sent) < 6_000_000
+    pause, since = 0.05, time.monotonic()
+    monkeypatch.setattr(feeds, "WITHIN_S", 0.3)
+    with pytest.raises(plain_browser.NoAnswer, match="TimeoutError"):
+        await feeds.fetch(HOME + "feed/welder")
+    assert time.monotonic() - since < 2
+
+
+async def test_a_slow_site_of_the_owner_does_not_hold_up_a_tick(employer, model, monkeypatch):
+    plan, source_id = new_plan(), await add(HOME + "careers", ("welder",))
+    await plan.first_visit(source_id)
+    async with AsyncSessionLocal() as db:
+        await db.execute(delete(HostBudget))
+        await db.commit()
+    await plan.top_up()
+    answers, asked = asyncio.Event(), []
+
+    async def slow(url: str) -> str:
+        asked.append(url)
+        await answers.wait()
+        return results("welder")
+
+    monkeypatch.setattr(plain_browser, "fetch_page", slow)
+    for _ in range(2):  # the second tick does not ask again
+        await asyncio.wait_for(plan.tick(), 5)
+        await asyncio.sleep(0.1)
+    assert len(asked) == 1 and (await searches())["welder"][0]
+    answers.set()
+    await plan._added
+    assert (await searches())["welder"] == (False, 3, None)
+
+
+SIGN_UP = "<input type=email name=mail><button>Create job alert</button>"
+
+
+@pytest.mark.parametrize("form, pressed", [
+    ("<form method=post action=/alerts>{box}" + SIGN_UP + "</form>", False),
+    ("<form method=post action=/go>{box}<button>Create job alert</button></form>", False),
+    ("<form method=post action=/newsletter>{box}</form>", False),
+    ("<form method=post action=/go>{box}<button>Send</button></form>", False),
+    ("<form method=post action=/search>{box}<button>Search</button></form>", True),
+    ("<form method=post action=/search role=search>{box}</form>", True),
+    ("<form action=/found>{box}</form>", True),
+])
+async def test_enter_is_pressed_only_in_a_form_that_is_a_search(employer, form, pressed):
+    box = "<input type=text name=word>"
+    employer.pages["www.employer.example/"] = document(form.replace("{box}", box))
+    employer.pages["www.employer.example/found"] = document("<p>Found</p>")
+    words = [plain_browser.Typed("//input[@name='word']", "welder")]
+    async with plain_browser.open_browser() as context:
+        if pressed:
+            assert (await plain_browser.visit(context, HOME, words)).url != HOME
+        else:
+            with pytest.raises(plain_browser.NoAnswer, match="its form"):
+                await plain_browser.visit(context, HOME, words)
+    assert pressed or (employer.posted, employer.asked) == ([], ["www.employer.example/"])
+
+
+async def test_browsers_are_opened_one_at_a_time(employer):
+    open_now, most = 0, 0
+
+    async def one() -> None:
+        nonlocal open_now, most
+        async with plain_browser.open_browser():
+            open_now += 1
+            most = max(most, open_now)
+            await asyncio.sleep(0.05)
+            open_now -= 1
+
+    await asyncio.gather(one(), one(), one())
+    assert most == 1
+
+
+async def test_a_menu_that_the_model_calls_a_list_is_not_learnt(employer, model):
+    links = "".join(f"<li class='job-card'><a href='/{name}'>{name}</a><span></span></li>"
+                    for name in ("about-us", "press", "history", "contact"))
+    for name in ("about-us", "press", "history", "contact"):
+        employer.pages[f"www.employer.example/{name}"] = document(f"<p>{name} {TEXT}</p>")
+    employer.pages["www.employer.example/careers"] = document(f"<ul>{links}</ul>")
+    visit = await new_plan().first_visit(await add(HOME + "careers"))
+    assert visit.kind == "not_learnt" and await jobs() == {}
+    assert site_map._store() == {}

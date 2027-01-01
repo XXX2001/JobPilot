@@ -15,6 +15,7 @@ Where the owner allowed it, a search runs in the signed-in JobPilot Chrome inste
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Coroutine
 from contextlib import suppress
@@ -33,7 +34,7 @@ from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.matching.matcher import load_matcher
 from backend.matching.prefs import SearchPrefs, load_prefs
-from backend.models.job import JobSource, SearchPlanItem
+from backend.models.job import HostBudget, JobSource, SearchPlanItem
 from backend.models.schemas import RawJob
 from backend.monitor.store import ALERT_PENDING, ingest, raw_to_details, write_lock
 from backend.scraping import (
@@ -178,6 +179,22 @@ def _wanted(source: JobSource, prefs: SearchPrefs) -> list[tuple[int, str, str]]
         for keyword in prefs.keywords for place in prefs.places]
 
 
+def _turn(
+    reading: Reading | None, search: Search | None, row: HostBudget | None
+) -> Search | Reading | None:
+    """Whether a site is asked for a posting or for a search now: in turns. But a site that
+    refused the last posting page gets its searches first."""
+    after_search = row is not None and row.last_kind == "search" and row.block_kind != "enrich"
+    return reading if reading is not None and (search is None or after_search) else search
+
+
+def _on_added_site(turn: Search | Reading) -> bool:
+    """Whether this is a site that the owner added, not a job board."""
+    if isinstance(turn, Search):
+        return turn.way is not None
+    return boards.site_of(turn.url) is None
+
+
 class PacedSearch:
     """Owns the plan: tops it up, spends the budget tick by tick, and says where it stands."""
 
@@ -190,6 +207,7 @@ class PacedSearch:
         self.readings = Readings(fetcher, chrome)
         self.last_status: Status | None = None
         self._running = False
+        self._added: asyncio.Task[None] | None = None  # work on added sites under way
         self._visits: set[int] = set()  # first visits under way, by source
         self._unread: dict[str, int] = {}  # per host, results pages in a row that were not read
 
@@ -339,23 +357,31 @@ class PacedSearch:
         readings = await self.readings.next(await self._kept_for_searches())
         budgets = await budget.snapshot()
         waiting = await self._waiting(in_chrome=False)  # now: a page in Chrome takes minutes
+        added: dict[str, Search | Reading] = {}
         for site in sorted(waiting.keys() | readings.keys()):
             reading, search = readings.get(site), waiting.get(site)
             if reading is not None and reading.in_chrome:
                 # Its own budget: the signed-out request of this tick is a search.
                 await self._guarded(site, self._read(reading))
                 reading = None
-            if await budget.waits(site) is not None:
+            turn = _turn(reading, search, budgets.get(site))
+            if turn is None or await budget.waits(site) is not None:
                 continue
-            row = budgets.get(site)
-            # In turns; but a site that refused the last posting page gets its searches first.
-            if reading is not None and (
-                search is None
-                or (row is not None and row.last_kind == "search" and row.block_kind != "enrich")
-            ):
-                await self._guarded(site, self._read(reading))
-            elif search is not None:
-                await self._guarded(site, self._run(search))
+            if _on_added_site(turn):
+                added[site] = turn
+            else:
+                await self._guarded(site, self._do(turn))
+        if added and (self._added is None or self._added.done()):
+            self._added = asyncio.create_task(self._on_added_sites(added))
+
+    def _do(self, turn: Search | Reading) -> Coroutine[Any, Any, None]:
+        return self._run(turn) if isinstance(turn, Search) else self._read(turn)
+
+    async def _on_added_sites(self, work: dict[str, Search | Reading]) -> None:
+        """One after the other, beside the ticks: a site that is slow to answer holds up neither
+        the boards nor the JobPilot Chrome."""
+        for site, turn in work.items():
+            await self._guarded(site, self._do(turn))
 
     async def _waiting(self, *, in_chrome: bool) -> dict[str, Search]:
         """The next search of each site."""
@@ -463,7 +489,7 @@ class PacedSearch:
         if isinstance(search.way, Pages):
             return await self._read_results(text, search)
         try:
-            return feeds.read(text, search.url, search.source.name, search.name)
+            return await feeds.read(text, search.url, search.source.name, search.name)
         except Exception as exc:  # noqa: BLE001 - a feed can hold anything
             return Failed(f"the feed could not be read ({type(exc).__name__})")
 
@@ -624,8 +650,23 @@ class PacedSearch:
     async def _keep_first_jobs(
         self, source_id: int, visited: first_visit.Visited, query: Query
     ) -> None:
-        """Put the searches of the site into the plan, and take the jobs of the one just made."""
-        await self.top_up(only=set())
+        """Take the jobs of the search just made. The other searches of the site wait in the plan
+        for the next round, as finished ones do: the owner asked for this visit only, so it
+        neither starts them nor wakes a plan that is off."""
+        async with write_lock(), AsyncSessionLocal() as db:
+            row, prefs = await db.get(JobSource, source_id), await load_prefs(db)
+            wanted = dict.fromkeys(_wanted(row, prefs) if row is not None else ())
+            for item in await db.scalars(
+                    select(SearchPlanItem).where(SearchPlanItem.source_id == source_id)):
+                key = source_id, item.keyword, item.location
+                if item.page == 1 and key in wanted:
+                    del wanted[key]
+                else:
+                    await db.delete(item)
+            db.add_all(SearchPlanItem(
+                source_id=source_id, keyword=keyword, location=place, page=1, pending=False)
+                for _, keyword, place in wanted)
+            await db.commit()
         made = [s for s in await self.searches() if s.source.id == source_id
                 and s.way is not None and s.url == s.way.at(query)]
         for search in made[:1]:

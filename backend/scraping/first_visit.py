@@ -20,7 +20,7 @@ from playwright.async_api import BrowserContext
 
 from backend.models.job import JobSource
 from backend.models.schemas import RawJob
-from backend.scraping import blocks, boards, budget, feeds, plain_browser, site_map
+from backend.scraping import blocks, boards, budget, feeds, plain_browser, site_map, ways
 from backend.scraping.chrome_reader import Gone, NoAnswer, Objection
 from backend.scraping.known_sites import Query
 from backend.scraping.plain_browser import LeadsAway, Shown, Typed
@@ -38,13 +38,12 @@ from backend.scraping.ways import (
     Visit,
     Way,
     name_of,
-    template,
 )
 from backend.utils.time import naive_utc_now
 
 logger = logging.getLogger(__name__)
 
-MAX_PAGES = 6  # of one visit, the posting not counted
+MAX_PAGES = 6  # of one visit, besides the second look at a learnt address and one posting
 PAUSE_S = (2.0, 5.0)  # between two pages of the visit
 
 
@@ -69,7 +68,7 @@ async def learn(source: JobSource, query: Query, hosts: list[str]) -> Visited:
     try:
         async with plain_browser.open_browser() as walk.context:
             visited = await walk.to_the_jobs()
-            await walk.one_posting(visited.jobs)
+            visited = await walk.one_posting(visited)
     except Objection as exc:
         await walk.refused(exc)
         hint = (". Its list of jobs may be open: add the site by that address"
@@ -104,6 +103,7 @@ class _Walk:
         self.pages = 0
         self.tickets: dict[str, budget.Ticket] = {}  # by site
         self.site = ""  # that was asked last
+        self.list_url = ""  # of the page whose map was learnt
 
     async def turn(self, url: str) -> budget.Ticket:
         """The grant of this site, asked for once."""
@@ -165,26 +165,43 @@ class _Walk:
 
     async def _look(self, shown: Shown) -> Visited | None:
         """Find out what the page is. None: go on, to ``url`` with ``words``."""
-        address = template(shown.url, self.query, typed_at=self.url if self.words else None)
+        address, only = ways.learn(
+            shown.url, self.query, typed_at=self.url if self.words else None)
         if len(self.words) == 2 and PLACE not in address:
-            # The site has a name of its own for the place, which fits no other place.
+            # The site has names of its own for the place, which fit no other place.
             self.words = self.words[:1]
             return None
         if self.words and KEYWORD not in address:
             # The search cannot be made again from its address.
             return self._end("The address after a search does not hold the words of the search")
-        if feed := await self._feed(shown):
+        if feed := await self._feed(shown, only):
             return feed
-        if self.words and self.listed:
+        way = Pages(address=address, only=only)
+        if self.words and self.list_url:
             jobs, _ = await site_map.read_cards(
                 shown.html, shown.url, self.source.name, self.company)
             if jobs:
-                return self._learnt(Pages(address=address), jobs)
-        return self._take(shown, address, await site_map.learn_first(
+                return await self._tried(way, shown, jobs)
+        return await self._take(shown, way, await site_map.learn_first(
             shown.html, shown.url, self.source.name, self.company))
 
-    def _take(
-        self, shown: Shown, address: str,
+    async def _tried(self, way: Pages, shown: Shown, jobs: list[RawJob]) -> Visited:
+        """The way in, once its address was opened. A session and the like are left out of it, so
+        it can differ from the address at which the jobs were shown."""
+        again = way.at(self.query)
+        if again != shown.url:
+            try:
+                page = await self._open(again, [])
+            except (NoAnswer, Gone):
+                return self._end("The address of a search does not work a second time")
+            found, _ = await site_map.read_cards(
+                page.html, page.url, self.source.name, self.company)
+            if not found:
+                return self._end("The address of a search does not show the jobs a second time")
+        return self._learnt(way, jobs)
+
+    async def _take(
+        self, shown: Shown, way: Pages,
         answer: site_map.Listed | site_map.Leads | site_map.Empty | site_map.Wall
         | site_map.Nothing,
     ) -> Visited | None:
@@ -196,15 +213,16 @@ class _Walk:
                 self.words = self.words[:1]  # the site may not know the place in these words
                 return None
             case site_map.Empty():
-                return (self._learnt(Pages(address=address), []) if KEYWORD in address
+                return (self._learnt(way, []) if KEYWORD in way.address
                         else self._end("The page says that there are no jobs"))
             case site_map.Nothing(why=why):
                 return self._end(why)
             case site_map.Listed(jobs=jobs, boxes=boxes):
-                found = self._learnt(Pages(address=address), jobs)
-                if KEYWORD in address or not boxes.keyword or isinstance(found.visit, Asks):
+                self.list_url = shown.url
+                found = await self._tried(way, shown, jobs)
+                if KEYWORD in way.address or not boxes.keyword or isinstance(found.visit, Asks):
                     return found
-                self.listed = found
+                self.listed = found if isinstance(found.visit, Learnt) else None
                 return self._search(shown, boxes)
             case site_map.Leads(address=link, boxes=boxes):
                 return (self._search(shown, boxes) if boxes.keyword and not self.words
@@ -223,31 +241,46 @@ class _Walk:
         self.url, self.words = link, []
         return None
 
-    async def _feed(self, shown: Shown) -> Visited | None:
+    async def _feed(self, shown: Shown, only: str) -> Visited | None:
         """The feed of this search, where the page names one that can be trusted with it."""
         link = feeds.named(shown.html, shown.url)
         typed_at = self.url if self.words else None
-        address = template(link, self.query, typed_at=typed_at) if link else ""
-        if KEYWORD not in address:
-            return None  # a feed of the whole site can be news
+        address, limit = ways.learn(link, self.query, typed_at) if link else ("", "")
+        if KEYWORD not in address or (limit and not only):
+            return None  # a feed of the whole site can be news; one of one place hides the others
+        way = Feed(address=address, only=limit)
+        link = way.at(self.query)
         await asyncio.sleep(random.uniform(*PAUSE_S))
         try:
             text = await feeds.fetch(link, await self.turn(link))
-            jobs = feeds.read(text, link, self.source.name, self.company)
+            jobs = await feeds.read(text, link, self.source.name, self.company)
         except SiteBlocked:
             del self.tickets[self.site]  # its refusal is on record already
             raise
         except Exception as exc:  # noqa: BLE001 - then the page itself is read
             logger.warning("The feed of %s was not read: %s", self.source.name, exc)
             return None
-        return self._learnt(Feed(address=address), jobs) if feeds.newest_first(jobs) else None
+        return self._learnt(way, jobs) if feeds.newest_first(jobs) else None
 
-    async def one_posting(self, jobs: list[RawJob]) -> None:
-        """Open one posting where the list brings no text, so that its map is learnt too. A
-        posting that is not read changes nothing: it is tried again when it is its turn."""
+    async def one_posting(self, visited: Visited) -> Visited:
+        """Open one posting where the list brings no text, so that its map is learnt too, and
+        because a menu ("About us", "Press") can look like a list of jobs. A posting that did not
+        load proves nothing: then the addresses decide."""
+        jobs = visited.jobs
         job = next((job for job in jobs if self._may_open(job.url)), None)
-        if job is None or job.description:
-            return
+        if not jobs or jobs[0].description:
+            return visited
+        answer = await self._posting(job) if job else None
+        real = isinstance(answer, str) or (
+            site_map.like_postings(jobs) if answer is None else site_map.numbered(jobs))
+        if real:
+            return visited
+        if self.list_url:
+            site_map.forget(self.list_url)
+        return Visited(NotLearnt(why="What looked like a list of jobs holds no postings"))
+
+    async def _posting(self, job: RawJob) -> str | site_map.Nothing | None:
+        """Its text, which the job then has. None when it did not load."""
         try:
             shown = await self._open(job.url, [])
             answer = await site_map.posting_text(
@@ -264,3 +297,5 @@ class _Walk:
             else:
                 logger.warning(
                     "The first posting of %s was not read: %s", self.source.name, answer.why)
+            return answer
+        return None

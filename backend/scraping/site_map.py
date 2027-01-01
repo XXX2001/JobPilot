@@ -665,6 +665,33 @@ async def learn_posting(
     return Nothing("It is no posting.") if isinstance(answer, Empty) else answer
 
 
+_JOB_WORDS = re.compile(
+    r"job|career|carri[eè]re|offre|offer|emploi|stelle|vacan|position|opening|posting|annonce"
+    r"|recrut|recruit|empleo|lavoro|requisition", re.IGNORECASE)
+
+
+def numbered(jobs: list[RawJob]) -> bool:
+    """Whether the addresses carry a number each, as those of postings do and those of a menu
+    ("About us", "Press") do not."""
+    found = {match[0] for job in jobs if (match := re.search(
+        r"\d{4,}|[0-9a-f]{8,}", urlsplit(job.url).path + urlsplit(job.url).query))}
+    return bool(jobs) and len(found) >= 0.8 * len(jobs)
+
+
+def like_postings(jobs: list[RawJob]) -> bool:
+    """Whether the addresses of these jobs look like those of postings: numbers, or one place on
+    the site that says so."""
+    above = [blocks.path_of(job.url).rpartition("/")[0] for job in jobs]
+    return numbered(jobs) or bool(jobs) and all(_JOB_WORDS.search(path) for path in above)
+
+
+def forget(url: str) -> None:
+    """Drop the maps of the results pages of this host: they did not read jobs."""
+    store = _store()
+    if store.pop(host_of(url), None) is not None:
+        _write(store)
+
+
 async def posting_text(
     page: str, url: str, source_name: str, title: str
 ) -> str | Wall | Nothing:
@@ -715,6 +742,10 @@ def _save(key: str, new: BaseModel) -> None:
         "previous": old[0].model_dump() if old else None,
         "made": utc_now().isoformat(),
     }
+    _write(store)
+
+
+def _write(store: dict[str, Any]) -> None:
     path = _maps_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     fresh = path.with_suffix(".new")

@@ -14,6 +14,7 @@ from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit
 
 from pydantic import Field, TypeAdapter, ValidationError
 
+from backend.matching.scorer import job_countries
 from backend.models.job import JobSource
 from backend.scraping import known_sites
 from backend.scraping.known_sites import Query
@@ -24,6 +25,7 @@ KEYWORD, PLACE = "{keyword}", "{place}"
 
 class _Way(Frozen):
     address: str  # of one search, as a template of ``known_sites.Search``
+    only: str = ""  # the place that the address holds for good: no other place is searched
 
     def at(self, query: Query) -> str:
         """The address of this search; without a place, that of a search everywhere."""
@@ -87,8 +89,14 @@ def name_of(source: JobSource) -> str:
 
 # Of one visit, or of one page of the results: a later search must not repeat them.
 _OF_ONE_VISIT = re.compile(
-    r"(php|j|asp)?_?sess(ion)?_?id|sid|utm_\w+|gclid|fbclid|_ga|page|page_?(no|num|number)|pg"
-    r"|offset|start_?row", re.IGNORECASE)
+    r"(php|j|asp)?_?sess(ion)?_?id|sid|cid|\w*(csrf|xsrf|token|nonce)\w*|utm_\w+|gclid|fbclid"
+    r"|msclkid|mc_[ce]id|_gl|_ga|page|page_?(no|num|number)|pg|offset|start_?row|timestamp|_",
+    re.IGNORECASE)
+_WORD = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])")
+_OF_A_PLACE = frozenset({
+    "address", "city", "commune", "country", "departement", "department", "geo", "geolocation",
+    "lat", "latitude", "lieu", "lng", "loc", "location", "locations", "lon", "long", "longitude",
+    "ort", "pays", "place", "places", "region", "standort", "ville", "zip", "zipcode"})
 _SESSION_IN_PATH = re.compile(r";jsessionid=[^/?#]*", re.IGNORECASE)
 
 
@@ -108,6 +116,43 @@ def template(address: str, query: Query, typed_at: str | None = None) -> str:
     return (
         f"{parts.scheme}://{parts.netloc}{path}" + _values("?", parts.query, query)
         + ("#" + _path(route, query, own) + _values(mark, values, query) if route else ""))
+
+
+def _place_in(address: str) -> list[str]:
+    """What is left in the template of an address and belongs to one place: by the name of the
+    value ("countryCode=FR", "lat=48.8"), or because it names a country or a large city."""
+    parts = urlsplit(address)
+    found: list[str] = []
+    for text in (parts.query, parts.fragment.partition("?")[2]):
+        for pair in text.split("&"):
+            name, _, value = pair.partition("=")
+            name, value = unquote_plus(name), unquote_plus(value)
+            words = {word.lower() for word in _WORD.findall(name)}
+            named = words & _OF_A_PLACE or "country" in name.lower() or name.lower().startswith(
+                ("location", "place"))
+            left = value.replace(KEYWORD, " ").replace(PLACE, " ")
+            if value and (named and left == value or _names_place(left)):
+                found.append(f"{name}={value}")
+    for path in (parts.path, parts.fragment.partition("?")[0]):
+        found += [name for part in path.split("/")
+                  if KEYWORD not in part and _names_place(name := unquote(part))]
+    return found
+
+
+def _names_place(text: str) -> bool:
+    # Short words are left out: "fr" in a path is a language, "at:" in a search is no country.
+    words = re.findall(r"[^\W\d_]{4,}", text)
+    return bool(words) and bool(job_countries(" ".join(words).lower(), ""))
+
+
+def learn(address: str, query: Query, typed_at: str | None = None) -> tuple[str, str]:
+    """The template of the address of a search, and the place that it is limited to, or "". When
+    something of one place stays in it, the template would be wrong for every other place: then
+    the place of the search stays in it too."""
+    found = template(address, query, typed_at)
+    if PLACE in found and _place_in(found):
+        found = template(address, Query(query.keyword), typed_at)
+    return found, ", ".join(_place_in(found))
 
 
 def _path(path: str, query: Query, own: set[str] | None) -> str:

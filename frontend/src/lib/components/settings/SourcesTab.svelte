@@ -16,6 +16,7 @@
 		state: 'new' | 'visiting' | 'learnt' | 'asks' | 'not_learnt';
 		way: 'feed' | 'pages' | null;
 		learnt_at: string | null;
+		only: string;
 		asks_host: string;
 		last_visit: string | null;
 		last_found: number | null;
@@ -288,6 +289,7 @@
 													{/if}
 												</p>
 											{/if}
+											{#if !busy && site.only}<p class="text-yellow-500">This site is searched only with <span class="font-mono">{site.only}</span>: your other places are not searched there.</p>{/if}
 											{#if !busy && site.problem}<p class="text-yellow-500">{site.problem}</p>{/if}
 										</div>
 									</div>

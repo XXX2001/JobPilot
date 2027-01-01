@@ -3,25 +3,26 @@
 
 It starts for one visit and keeps nothing: no cookie, no sign-in, no history. It gives its own
 name (HeadlessChrome), and it loads pages of the one site only. A page reaches public addresses
-only, never this computer or the home network, and it opens no second tab. Nothing is clicked.
-On the first visit a word of the owner can be typed into the search box of the site, to learn the
-address of a search (``first_visit.py``).
+only (``public_net.py``), never this computer or the home network, and it opens no second tab.
+Nothing is clicked. On the first visit a word of the owner can be typed into the search box of the
+site, to learn the address of a search (``first_visit.py``).
 """
 
 from __future__ import annotations
 
 import asyncio
-import ipaddress
+import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 from playwright.async_api import BrowserContext, Page, Response, Route, async_playwright
 from playwright.async_api import Error as PlaywrightError
 
 from backend.browser import quiet
-from backend.scraping import blocks, budget
+from backend.scraping import blocks, budget, public_net
 from backend.scraping.chrome_reader import (
     Gone,
     NoAnswer,
@@ -37,12 +38,28 @@ STILL_S = 2.5  # the text has to stay the same this long
 DRAWN_WITHIN_S = 25.0
 MOVED_WITHIN_S = 8.0  # after Enter, for the address of the search
 _POLL_S = 0.5
-# Beside ``is_public``, which does not see where a redirect inside a page leads.
-_PUBLIC_ONLY = "--host-resolver-rules=" + ", ".join(
-    f"MAP {host} ~NOTFOUND" for host in (
-        "localhost", "*.localhost", "*.local", "127.*", "0.*", "10.*", "169.254.*", "192.168.*",
-        *(f"100.{part}.*" for part in range(64, 128)),
-        *(f"172.{part}.*" for part in range(16, 32)), "[*]"))
+_ONE_AT_A_TIME = asyncio.Lock()
+# The form around a text box, in words. Without a form, what the box says of itself.
+_FORM_OF = """box => {
+  const form = box.form, all = form ? [form, ...form.elements] : [box];
+  const around = box.closest('[role=search], search');
+  const names = ['id', 'name', 'action', 'class', 'placeholder', 'aria-label', 'title', 'value'];
+  return {
+    personal: !!form?.querySelector('input[type=email], input[type=password], input[type=file],'
+      + 'input[type=tel], input[name*=email i], input[autocomplete=email], textarea'),
+    search: !!around || box.type === 'search' || box.getAttribute('role') === 'searchbox',
+    get: !!form?.hasAttribute('action') && form.method === 'get',
+    words: (all.flatMap(part => names.map(name => part.getAttribute(name) || '')).join(' ')
+      + ' ' + (form?.innerText || '')).slice(0, 20000),
+  };
+}"""
+_SIGNS_UP = re.compile(
+    r"e-?mail|alert|subscri|newsletter|abonne|notif|benachricht|suscri|iscriv|register|sign[- ]?up"
+    r"|job[- ]?agent|talent[- ]?(?:pool|community|network)|s'inscrire|inscription",
+    re.IGNORECASE)
+_SEARCHES = re.compile(
+    r"search|recherch|trouver|keyword|mots?[- ]?cl|\bsuch(?:e|en|begriff)?\b(?! as)|stichw"
+    r"|busca|cerca|ricerca|zoek|pesquis|s[øö]k|\bfind\b|\bquery\b|αναζ", re.IGNORECASE)
 _IS_TEXT_BOX = "box => box.matches('input:not([type]), input[type=text], input[type=search]')"
 
 
@@ -70,8 +87,12 @@ class Typed:
 
 @asynccontextmanager
 async def open_browser() -> AsyncIterator[BrowserContext]:
-    async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(headless=True, args=[_PUBLIC_ONLY])
+    """One at a time: each takes some hundred megabytes."""
+    async with _ONE_AT_A_TIME, public_net.proxy() as way_out, async_playwright() as playwright:
+        # Without the bypass rule, Chromium asks this computer itself and not the proxy.
+        browser = await playwright.chromium.launch(
+            headless=True, proxy={"server": way_out, "bypass": "<-loopback>"},
+            args=["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"])
         try:
             yield await browser.new_context(service_workers="block", accept_downloads=False)
         finally:
@@ -91,35 +112,18 @@ def on_sites(hosts: list[str], url: str) -> bool:
     return any(same_site(f"https://{host}/", url) for host in hosts)
 
 
-async def is_public(host: str) -> bool:
-    """Whether every address of this name is on the internet, not on a network of the owner."""
-    try:
-        found = await asyncio.get_running_loop().getaddrinfo(host, None)
-    except OSError:
-        return False
-    return bool(found) and all(
-        ipaddress.ip_address(str(entry[4][0]).partition("%")[0]).is_global for entry in found)
-
-
 async def _keep_in(context: BrowserContext, page: Page) -> None:
-    """Fail every request to an address that is not public, and every page in another tab."""
-    public: dict[str, bool] = {}
+    """Fail every page in another tab."""
 
     async def judge(route: Route) -> None:
         request = route.request
-        host = urlsplit(request.url).hostname or ""
-        if host not in public:
-            public[host] = await is_public(host)
-        fine = public[host]
-        if request.is_navigation_request():
-            try:
-                fine = fine and request.frame.page == page
-            except PlaywrightError:  # a tab that is only being opened has no frame yet
-                fine = False
+        try:
+            fine = not request.is_navigation_request() or request.frame.page == page
+        except PlaywrightError:  # a tab that is only being opened has no frame yet
+            fine = False
         await (route.continue_() if fine else route.abort())
 
     await context.route("**/*", judge)
-    await context.route_web_socket("**/*", lambda socket: socket.close())
 
 
 async def _drawn(page: Page, turned_away: Callable[[], str]) -> None:
@@ -138,6 +142,15 @@ async def _drawn(page: Page, turned_away: Callable[[], str]) -> None:
         await asyncio.sleep(_POLL_S)
 
 
+def _no_job_search(form: dict[str, Any]) -> str:
+    """Why Enter is not pressed in this text box: it submits the form that holds the box."""
+    if form["personal"] or _SIGNS_UP.search(form["words"]):
+        return "its form signs up for something, or asks for an address"
+    if not (form["search"] or form["get"] or _SEARCHES.search(form["words"])):
+        return "its form does not say that it is a search"
+    return ""
+
+
 async def _search(page: Page, words: list[Typed]) -> None:
     """Type the words and press Enter in the box of the first, then wait for a new address."""
     before, first = page.url, page.locator(f"xpath={words[0].box}").first
@@ -145,6 +158,8 @@ async def _search(page: Page, words: list[Typed]) -> None:
         box = page.locator(f"xpath={typed.box}").first
         if not await box.evaluate(_IS_TEXT_BOX, timeout=5_000):
             raise NoAnswer("the search box of the site was not found")
+        if (why := _no_job_search(await box.evaluate(_FORM_OF, timeout=5_000))):
+            raise NoAnswer(why)
         await box.fill(typed.word, timeout=5_000)
     await first.press("Enter", timeout=5_000)
     for _ in range(int(MOVED_WITHIN_S / _POLL_S)):

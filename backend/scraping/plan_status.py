@@ -53,6 +53,8 @@ class _Board:
     @property
     def counts(self) -> str:
         asked = self.done + self.failed + self.signed_out + len(self.in_chrome)
+        if not asked:
+            return "searched in the next round"
         text = f"{self.done} of {_count(asked, 'search', 'es')} done"
         return text + (f", {self.failed} failed (asked again at the next scan)" * bool(self.failed))
 

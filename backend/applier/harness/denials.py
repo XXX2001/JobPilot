@@ -54,6 +54,10 @@ _ASKED_FOR_A_JOB = frozenset((_COMMON + """ applied apply application applicatio
     postule candidate candidature candidatures postulee poste postes offre offres depose
     beworben bewerbung stelle stellen""").split())
 _AN_APPLICATION = re.compile(r"\b(?:applied|postule|candidate|beworben)\b")
+# The records know this employer, not its group, and they say nothing of an application of today.
+_NOT_ON_RECORD = frozenset("""group groupe konzern subsidiary subsidiaries affiliate affiliates entities entity companies filiale
+    filiales tochtergesellschaft tochtergesellschaften now current currently actuellement derzeit aktuell""".split())
+_HAVE_YOU = re.compile(r"\W*(?:have you|did you|avez-vous|haben sie)\b")
 
 _LEAD = (r"(?:(?:do|did) you (?:currently |already |also )?(?:have|hold|possess|own)|have you (?:got|obtained)|"
          r"(?:what is|quel est|wie lautet)|(?:avez|possedez|detenez)-vous|etes-vous (?:titulaire|detenteur|en possession)(?: d(?:e |'))?|"
@@ -100,7 +104,7 @@ def may_deny(question: str, company: str, *, applied: bool | None = None) -> boo
     if _A_RELATIVE.search(asked):
         return words <= _KNOWN_THERE
     if _AN_APPLICATION.search(asked):
-        return applied is False and words <= _ASKED_FOR_A_JOB
+        return applied is False and bool(_HAVE_YOU.match(asked)) and words <= _ASKED_FOR_A_JOB - _NOT_ON_RECORD
     return bool(_A_JOB.search(asked) and _BEFORE.search(asked)) and words <= _WORKED
 
 

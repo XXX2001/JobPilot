@@ -12,6 +12,7 @@ from backend.applier.harness.form_model import Fact
 from backend.applier.harness.outcome import HarnessBlocked
 from tests.test_harness_facts import (  # noqa: F401
     browser,
+    choice,
     page,
     pytestmark,
     run,
@@ -21,6 +22,11 @@ from tests.test_harness_facts import (  # noqa: F401
 NAME = "<label>First name<input required value=Robin></label>"
 SEND = "<button>Send application</button>"
 FACTS = [Fact("first", "First name", "Robin")]
+
+
+@pytest.fixture(autouse=True)
+def impatient(monkeypatch):
+    monkeypatch.setattr(agent, "_UPLOAD_SHOWN_S", 1.5)
 
 
 @pytest.fixture
@@ -99,37 +105,115 @@ async def test_an_upload_library_gets_the_file_once(page, cv, keep_label, said, 
     assert result.report.cv is ready and result.report.ready is ready, result.report
 
 
-async def test_two_boxes_of_an_upload_library_get_one_file_each(page, cv):  # noqa: F811
-    await page.set_content(by_library(boxes=("CV", "CV in English"), keep_label=True))
+@pytest.mark.parametrize("keep_label", [True, False])
+async def test_two_boxes_of_an_upload_library_get_one_file_each(page, cv, keep_label):  # noqa: F811
+    await page.set_content(by_library(boxes=("CV", "CV in English"), keep_label=keep_label))
     await run(page, [], facts=FACTS, documents={"cv": cv})
     assert await page.evaluate("files.sort()") == [0, 1]
 
 
-async def test_a_page_that_loads_again_after_each_file_gets_a_few_at_most(page, cv):  # noqa: F811
+@pytest.mark.parametrize("address, lists, uploads", [
+    ("'/form?' + Math.random()", True, 1), ("'/form/' + Math.random()", True, 1),
+    ("'/form/' + Math.random()", False, 2)])
+async def test_a_page_that_loads_again_after_each_file(page, cv, address, lists, uploads):  # noqa: F811
     """A new document each time: nothing of the input before is left to compare with."""
     loads = []
 
     async def answer(route):
+        listed = "<p>robin-cv.pdf</p>" if lists and loads else ""
         loads.append(route.request.url)
         await route.fulfill(content_type="text/html", body=f"""<script>window.sent = 0</script>
-            <form>{NAME}<label>CV<input type=file onchange="location.href='/form?' + Math.random()">
-            </label>{SEND}</form>""")
+            <form>{NAME}<label>CV<input type=file onchange="location.href={address}">
+            </label>{listed}{SEND}</form>""")
 
     await page.route("https://form.example/**", answer)
     await page.goto("https://form.example/form")
     await run(page, [], facts=FACTS, documents={"cv": cv})
-    assert 2 <= len(loads) <= agent._SAME_FILE_MAX + 1
+    assert len(loads) == uploads + 1
 
 
-async def test_a_later_step_that_asks_again_gets_the_file_again(page, cv):  # noqa: F811
-    await page.set_content(f"""<form onsubmit="return false"><div id=at></div></form><script>
-        window.sent = 0; window.files = 0; let step = 0;
-        function show() {{ step++; at.innerHTML = '<p>Step ' + step + ' of 3</p>' + (step < 3 ? '' : `{NAME}`) +
-          '<label>CV<input type=file name=cv onchange="window.files++"></label>' + (step < 3 ?
-          '<button type=button onclick=show()>Next</button>' : `{SEND}`); }} show();</script>""")
+@pytest.mark.parametrize("named", [True, False])
+async def test_a_later_step_that_asks_again_gets_the_file_again(page, cv, named):  # noqa: F811
+    """Also when the page still names the file of the first step somewhere else."""
+    await page.set_content(f"""<form onsubmit="return false"><div id=at></div></form>
+        <aside id=sum></aside><script>
+        window.sent = 0; window.files = []; let step = 0;
+        function show() {{ step++; at.innerHTML = '<p>Step ' + (step < 2 ? 1 : 3) + ' of 3</p>' + `{NAME}` +
+          '<div><label>CV<input type=file name=cv></label></div>' + (step < 2 ?
+          '<button type=button onclick=show()>Next</button>' : `{SEND}`);
+          at.querySelector('[type=file]').onchange = e => {{ files.push(step);
+            sum.textContent = {"'Files so far: ' + e.target.files[0].name" if named else "''"}; }};
+        }} show();</script>""")
     result = await run(page, [("CLICK", "Next", "none")], facts=FACTS, documents={"cv": cv})
-    step, files = await page.evaluate("[step, files]")
-    assert step == files >= 2, result
+    assert await page.evaluate("files") == [1, 2] and result.report.ready, result
+
+
+@pytest.mark.parametrize("names", [("cv", "cv"), ("cv", "resume")])
+async def test_the_second_field_is_no_copy_of_the_first_that_is_gone(page, cv, names):  # noqa: F811
+    """The site takes the first field away after its file and shows the name there."""
+    drawn = "".join(f"<section><h3>Part {i}: CV</h3><div><input type=file name={name}></div>"
+                    "<p></p></section>" for i, name in enumerate(names))
+    await page.set_content(f"""<form onsubmit="return false">{NAME}{drawn}{SEND}</form><script>
+        window.sent = 0; window.files = [];
+        document.querySelectorAll('section').forEach((s, i) => {{
+          const e = s.querySelector('input'); e.onchange = () => {{ files.push(i);
+            s.querySelector('p').textContent = e.files[0].name; e.remove(); }} }});</script>""")
+    await run(page, [], facts=FACTS, documents={"cv": cv})
+    assert await page.evaluate("files") == [0, 1]
+
+
+async def test_five_real_fields_each_get_the_file(page, cv):  # noqa: F811
+    fields = "".join(f"<div><label>CV, part {i}<input type=file required></label></div>"
+                     for i in range(5))
+    await page.set_content(f"<script>window.sent = 0</script><form>{NAME}{fields}{SEND}</form>")
+    result = await run(page, [], facts=FACTS, documents={"cv": cv})
+    assert result.report.ready, result.report
+
+
+@pytest.mark.parametrize("before, said, times, ready", [
+    ("Last: robin-cv.pdf", "'Last: robin-cv.pdf'", 2, False),  # an old file proves nothing
+    ("Current file: robin-cv.pdf (2024)", "'Current file: robin-cv.pdf (today)'", 1, True),
+    ("", "'Uploading robin-cv.pdf'", 2, False),
+    ("", "'robin-cv.pdf 100%'", 1, True),
+    ("", "'ROBIN-CV.PDF'", 1, True),
+    ("", "'robin-c\u2026'", 1, True),
+    ("", "'robin-c\u2026 is too large'", 1, False),
+    ("", "'Robin: no file yet'", 2, False),
+])
+async def test_only_a_new_name_shows_that_the_file_arrived(  # noqa: F811
+        page, cv, before, said, times, ready):
+    await page.set_content(redrawing(said).replace("<p id=said>", f"<p id=said>{before}"))
+    result = await run(page, [], facts=FACTS, documents={"cv": cv})
+    assert await page.evaluate("files") == times
+    assert result.report.ready is ready, result.report
+
+
+async def test_a_press_on_the_same_step_asks_for_nothing_again(page, cv):  # noqa: F811
+    """Each choice draws the input anew, and its name counts the files."""
+    await page.set_content(f"""<form onsubmit="return false"><ul id=list></ul><div id=box></div>{NAME}
+        {choice("Work permit?", "a")}{choice("Remote?", "b")}{SEND}</form><script>
+        window.sent = 0; window.files = 0;
+        function draw() {{ box.innerHTML = '<label>CV (' + files + ' of 20 files)<input type=file></label>';
+          box.querySelector('input').onchange = e => {{ files++;
+            list.innerHTML += '<li>' + e.target.files[0].name + '</li>'; setTimeout(draw, 20); }}; }}
+        draw(); document.querySelectorAll('[type=radio]').forEach(r => r.onchange = draw);</script>""")
+    result = await run(
+        page, [("CLICK", "Yes", "a", "Work permit?"), ("CLICK", "Yes", "b", "Remote?")],
+        facts=[*FACTS, Fact("a", "Work permit", "Yes"), Fact("b", "Remote", "Yes")],
+        documents={"cv": cv})
+    assert await page.evaluate("files") == 1 and result.report.ready, result.report
+
+
+async def test_two_fields_drawn_anew_together_get_one_file_each(page, cv):  # noqa: F811
+    await page.set_content(f"""<form onsubmit="return false">{NAME}<div id=box></div><ul id=list></ul>
+        {SEND}</form><script>window.sent = 0; window.files = [];
+        function draw() {{ box.innerHTML = ['CV', 'CV in English'].map(name =>
+            '<div><label>' + name + '<input type=file></label></div>').join('');
+          box.querySelectorAll('input').forEach((e, i) => e.onchange = () => {{ files.push(i);
+            list.innerHTML += '<li>' + e.files[0].name + '</li>'; setTimeout(draw, 20); }}); }}
+        draw();</script>""")
+    await run(page, [], facts=FACTS, documents={"cv": cv})
+    assert await page.evaluate("files") == [0, 1]
 
 
 def over(page_html, *buttons, said="We use cookies for audience measurement."):
@@ -179,27 +263,28 @@ WAYS = """<script>window.sent = 0; window.got = []</script><h1>Step 1 of 3</h1>
 <form method=post action=/ways><a href="#" role=button onclick="cv.click();return false">From my device</a>
 <input id=cv type=file accept=".pdf,.docx" style="display:none" onchange="got.push(files[0].name)"></form>
 <a role=button href="#" onclick="got.push('linkedin')">Upload your CV from LinkedIn</a>
-<a role=button href="/register">Apply manually</a>"""
+"""
+BY_HAND = '<a role=button href="/register">Apply manually</a>'
 
 
-async def ways(page):  # noqa: F811
+async def ways(page, more=BY_HAND):  # noqa: F811
     async def answer(route):
-        await route.fulfill(content_type="text/html", body=WAYS if route.request.url.endswith("/ways")
+        await route.fulfill(content_type="text/html", body=WAYS + more if route.request.url.endswith("/ways")
                             else f"<script>window.sent = 0; window.got = []</script>{FORM}")
     await page.route("https://form.example/**", answer)
     await page.goto("https://form.example/ways")
 
 
 async def test_a_page_of_ways_takes_the_cv_from_the_device(page, cv):  # noqa: F811
-    await ways(page)
+    await ways(page, more="")
     with suppress(HarnessBlocked):
         await run(page, [], facts=FACTS, documents={"cv": cv})
     assert await page.evaluate("got") == ["robin-cv.pdf"]
 
 
-async def test_a_page_of_ways_without_a_cv_is_filled_by_hand(page):  # noqa: F811
+async def test_a_page_of_ways_is_filled_by_hand_where_it_offers_that(page, cv):  # noqa: F811
     await ways(page)
-    result = await run(page, [("CLICK", "Apply manually", "none")], facts=FACTS)
+    result = await run(page, [], facts=FACTS, documents={"cv": cv})
     assert page.url.endswith("/register") and result.report.ready, result
 
 

@@ -23,8 +23,8 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/api/access.py` | 192 | Local access boundary (W07 / F04, F11). |
 | `backend/api/analytics.py` | 73 | Counts and rates over applications and matches (/api/analytics). |
 | `backend/api/answers.py` | 158 | Routes for stored answers and open form questions. |
-| `backend/api/applications.py` | 294 | Routes for the applications and their events. |
-| `backend/api/applications_export.py` | 56 | GET /api/applications/export: every application as one CSV file. |
+| `backend/api/applications.py` | 332 | Routes for the applications and their events. |
+| `backend/api/applications_export.py` | 57 | GET /api/applications/export: every application as one CSV file. |
 | `backend/api/apply.py` | 286 | Routes that start an application and decide on its review. |
 | `backend/api/autopilot.py` | 173 | Settings → Autopilot: the owner's confirmation, its options, the active hours and Pause. |
 | `backend/api/browser.py` | 219 | The JobPilot Chrome: the dedicated window the owner logs into once per site. |
@@ -78,18 +78,18 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/__init__.py` | 1 | Code-owned browser observations and actions for the OpenJev harness. |
 | `backend/applier/harness/account_flow.py` | 1272 | Code-owned account preparation; no secret enters the decision model. |
 | `backend/applier/harness/accounts.py` | 204 | Encrypted job-site credentials and the password-free account registry. |
-| `backend/applier/harness/agent.py` | 4047 | Observe, choose, and execute bounded application steps up to owner review. |
-| `backend/applier/harness/controls.py` | 706 | What a control of a page is, judged by its words: a button, a field, a place for a file. |
+| `backend/applier/harness/agent.py` | 4133 | Observe, choose, and execute bounded application steps up to owner review. |
+| `backend/applier/harness/controls.py` | 736 | What a control of a page is, judged by its words: a button, a field, a place for a file. |
 | `backend/applier/harness/entry_guard.py` | 140 | Lets nothing out of the browser between the press of an "Apply" button and the first value. |
 | `backend/applier/harness/execute.py` | 513 | Execute only observed DOM targets through async Playwright. |
 | `backend/applier/harness/form_config.py` | 138 | Load the owner's confirmed form model selection for each use. |
-| `backend/applier/harness/form_model.py` | 1172 | Keep form choices within observed controls and owner-supplied facts. |
+| `backend/applier/harness/form_model.py` | 1204 | Keep form choices within observed controls and owner-supplied facts. |
 | `backend/applier/harness/infer.py` | 521 | Answer a question that no stored answer covers from the papers, instead of asking the owner. |
 | `backend/applier/harness/mailbox.py` | 685 | Read verification mail through the existing Chrome session, without clicking mail. |
 | `backend/applier/harness/marks.py` | 113 | Add shared control numbers without hiding the controls themselves. |
 | `backend/applier/harness/outcome.py` | 378 | What a run of the form driver gives back, and how it stops. |
 | `backend/applier/harness/pace.py` | 126 | A person's pace for typing, the mouse, scrolling and reading. |
-| `backend/applier/harness/page_types.py` | 325 | What the page reader (`snapshot.js`) says of a page. |
+| `backend/applier/harness/page_types.py` | 313 | What the page reader (`snapshot.js`) says of a page. |
 | `backend/applier/harness/phone.py` | 415 | A phone number beside a dialling code that the page shows. |
 | `backend/applier/harness/picks.py` | 275 | Choose an entry in a list that is opened by a search box of the page. |
 | `backend/applier/harness/ready.py` | 488 | Whether the form is complete: every field read from the page again, before a send. |

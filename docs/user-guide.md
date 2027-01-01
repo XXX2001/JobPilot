@@ -56,7 +56,7 @@ A sent application cannot be taken back.
 | **Today** | New jobs, sent today out of the limit, what waits for you and why, the level. Click a line to go there |
 | **Jobs** | The list, each job with apply, maybe or skip and the reason. Tick jobs and press **Prepare**. **Scan for Jobs** searches now. **Preview today's matches** looks at your custom sites without saving. Closed and refused jobs are behind their own button. **Waiting for you** lists filled forms and questions |
 | **Job page** | The posting, "Why this score", the CV changes, and **Assisted Apply** (filled, you send), **Open & Apply** (you do everything) and **Auto Apply** (filled, you approve a review, JobPilot sends; only when sending is permitted) |
-| **Applications** | **Tracker** (what you applied to, its status and your notes), **Inbox** (mail about applications), **Statistics** |
+| **Applications** | **Tracker** (**Sent**: what reached an employer, when, the proof and the reply; **Maybe sent**: say which it was. The board with status and notes is the next tab), **Inbox** (mail about applications), **Statistics** |
 | **Documents** | **CV** and **Letters**: view, compare with your base file, make again |
 | **Settings** | **You** (profile, criteria, answers), **Search** (preferences, sites, sources, monitor), **Automation** (level, form model, phone page), **System** (integrations, status) |
 

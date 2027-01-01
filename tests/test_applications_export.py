@@ -20,7 +20,9 @@ async def test_every_application_is_a_row_with_its_job_and_its_newest_event(test
         db.add(match)
         await db.flush()
         sent = Application(job_match_id=match.id, method="auto", status="applied",
-                           applied_at=datetime(2027, 1, 1, 8), created_at=datetime(2027, 1, 1))
+                           applied_at=datetime(2027, 1, 1, 8), created_at=datetime(2027, 1, 1),
+                           confirmation_source="destination",
+                           confirmation_evidence="Thank you for applying")
         by_hand = Application(method="manual", status="pending", created_at=datetime(2027, 1, 2))
         db.add_all([sent, by_hand])
         await db.flush()
@@ -33,9 +35,12 @@ async def test_every_application_is_a_row_with_its_job_and_its_newest_event(test
     assert 'filename="jobpilot-applications-' in answer.headers["content-disposition"]
     first, second = csv.DictReader(io.StringIO(answer.text))
     assert list(first) == [
-        "applied_at", "status", "method", "company", "title", "location", "salary_text",
+        "applied_at", "status", "method", "confirmation_source", "confirmation_evidence", "company",
+        "title", "location", "salary_text",
         "job_url", "score", "ats_score", "last_event_type", "last_event_at", "last_event_details"]
     assert first["applied_at"] == "2027-01-01T08:00:00+00:00"
+    assert first["confirmation_source"] == "destination"
+    assert first["confirmation_evidence"] == "Thank you for applying"
     assert (first["company"], first["title"]) == ("Éxample", "Robotics, engineer")
     assert (first["last_event_type"], first["last_event_at"][:10]) == ("interview", "2027-01-03")
     assert (second["method"], second["company"], second["applied_at"]) == ("manual", "", "")

@@ -27,7 +27,15 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 - **Fixed:** a site that puts a new, empty upload field in place of the old one after each file got the same CV again
   and again, until the form stopped (57 times on one form). Each field now gets its document once, and once more only
-  when the page neither shows nor refuses it. One page gets the same document 4 times at most.
+  when the page neither shows nor refuses it. An older file of the same name on the page no longer counts as the new one.
+
+## What was sent — 2027-01-01
+
+- **The Tracker opens on "Sent":** every application that reached an employer, newest first, with the time, the posting,
+  how the sending is known and the latest reply. A second group, "Maybe sent", holds what JobPilot cannot tell, with
+  **Sent** and **Not sent**. Counts for today, the last seven days, in all, and replies. The board is the next tab.
+- **"Heard back" and "Add note" on the board work again:** the server refused both.
+- **The CSV export** also holds how each sending is known (`confirmation_source`, `confirmation_evidence`).
 
 ## Apply first, then search — 2027-01-01
 

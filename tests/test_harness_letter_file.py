@@ -7,7 +7,6 @@ form that stopped at "still open: Lettre de motivation": two required file field
 
 import json
 from pathlib import Path
-from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
@@ -18,8 +17,10 @@ from backend.applier.harness import agent, unattended
 from backend.applier.harness.form_model import Fact, ModelChain
 from backend.applier.harness.runner import _owner_message, _summary
 from backend.applier.harness.trace import StepTrace
+from backend.applier.harness.writing import Text
 from backend.latex.artifacts import pdf_sha256, pin_for_attempt
 from backend.latex.letter_file import LetterError, LetterFile, make_letter_file
+from tests.form_driver import setup
 from tests.latex_offline import offline_tectonic
 from tests.pdfs import real_pdf
 
@@ -76,12 +77,6 @@ async def page(browser):
     await page.close()
 
 
-@pytest.fixture(autouse=True)
-def no_other_model(monkeypatch):
-    for name in ("decide", "pick_slot", "classify_page"):
-        monkeypatch.setattr(agent, name, AsyncMock(side_effect=AssertionError(name)))
-
-
 class Filler:
     """Types what a fact answers, then says that the form is done."""
 
@@ -123,9 +118,7 @@ class Run:
 
     async def writer(self, field):
         self.asked.append(field)
-        return self.text
-
-    setattr(writer, "model", "scripted-writer")
+        return Text(self.text, "scripted-writer")
 
     async def letter_file(self, text):
         """The real typesetting, or a page of its own for a run without Tectonic."""
@@ -150,20 +143,7 @@ class Run:
 
         trace = StepTrace(sink, private=[fact.value for fact in FACTS])
         try:
-            self.result = await agent.run_harness(
-                page,
-                goal="Fill the application for owner review",
-                slots={},
-                documents=self.documents,
-                writer=self.writer,
-                letter_file=self.letter_file,
-                client=None,
-                job_id=None,
-                facts=FACTS,
-                trace=trace,
-                chain=ModelChain([Filler()], max_calls=40),
-                **kwargs,
-            )
+            self.result = await agent.run_harness(page, setup(goal="Fill the application for owner review", documents=self.documents, writer=self.writer, letter_file=self.letter_file, facts=FACTS, trace=trace, chain=ModelChain([Filler()], max_calls=40), **kwargs))
         except agent.HarnessBlocked as exc:
             self.result = exc.result
             self.error = exc
@@ -186,8 +166,7 @@ async def test_a_required_letter_file_is_written_attached_and_reported(page, tmp
     assert sorted(path.name for path in run.folder.iterdir()) == ["CV_Ines_Caradec.pdf", NAME]
     # The writer was asked once, with the upload's label, for a text that goes into a file.
     assert len(run.asked) == 1 and run.made == [LETTER]
-    assert run.asked[0]["label"] == FIELD and run.asked[0]["file"] is True
-    assert "Technicien d'essais" in run.asked[0]["page_title"]
+    assert run.asked[0].question == FIELD and run.asked[0].as_file
     # A written text everywhere: no fact, new, with its full text and the model that wrote it.
     (entry,) = [a for a in result.answers_used if a["fact_id"] is None]
     assert entry["value"] == LETTER and entry["new"] is True and entry["file"] == NAME
@@ -506,7 +485,8 @@ async def test_a_written_letter_is_given_to_no_other_field_whatever_asks():
 
     letter, other = {"label": "Lettre de motivation"}, {"label": "Lettre de recommandation"}
     for wrote, wanted in ((True, None), (False, "letter")):
-        run = SimpleNamespace(documents={"letter": Path("letter.pdf")}, wrote_letter=wrote)
+        run = SimpleNamespace(wrote_letter=wrote, setup=SimpleNamespace(
+            documents={"letter": Path("letter.pdf")}))
         assert agent._Run.document_for(run, letter) == "letter"
         assert agent._Run.document_for(run, other) == wanted
         assert agent._Run.document_for(run, {"label": ""}, default="letter") == wanted

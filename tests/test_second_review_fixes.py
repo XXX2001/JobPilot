@@ -99,6 +99,7 @@ def test_a_same_day_reservation_is_left_alone(factory):  # noqa: F811
 def test_approval_is_refused_when_the_new_day_is_full(test_app):
     """The route checks the quota before the engine releases the submit."""
     from backend.applier.engine import ApplicationEngine
+    from backend.applier.review import Attempt
     from backend.database import AsyncSessionLocal
 
     mid, *_ = asyncio.run(_seed_match(status="applying"))
@@ -118,9 +119,8 @@ def test_approval_is_refused_when_the_new_day_is_full(test_app):
 
     rid = asyncio.run(seed())
     engine = ApplicationEngine(daily_limit=0)  # nothing left today
-    engine._confirm_events[mid], engine._cancel_events[mid] = asyncio.Event(), asyncio.Event()
-    engine._reservations[mid] = rid
-    snap = engine.record_pending_review(mid, filled_fields={"#a": "b"}, screenshot_b64=None)
+    attempt = engine._attempts[mid] = Attempt(mid, reservation=rid)
+    snap = attempt.record({"#a": "b"}, None)
     test_app.app.state.apply_engine = engine
 
     resp = test_app.post(
@@ -132,7 +132,7 @@ def test_approval_is_refused_when_the_new_day_is_full(test_app):
     )
 
     assert resp.status_code == 409 and "limit" in resp.json()["detail"].lower()
-    assert not engine._confirm_events[mid].is_set()
+    assert not attempt.confirm.is_set()
     assert engine.get_pending_review(mid) is not None  # the review stays open
 
 

@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from PIL import Image
+from playwright.async_api import Page
 
 from backend.browser import choices
 from backend.config import settings
@@ -142,7 +143,7 @@ def refusal(peer, forwarded: str, host: str, hosts, origin: str | None = None) -
 class Handover:
     """One tab that waits for the owner, and the one link that reaches it."""
 
-    def __init__(self, page, kind: str, request_id: int | None):
+    def __init__(self, page: Page, kind: str, request_id: int | None):
         token = secrets.token_urlsafe(TOKEN_BYTES)
         self.page, self.kind, self.request_id = page, kind, request_id
         self.digest = _digest(token)
@@ -257,7 +258,9 @@ class Handover:
     async def _cancel(self, guid: str) -> None:
         try:
             async with asyncio.timeout(CDP_TIMEOUT_S):
-                browser = await self.page.context.browser.new_browser_cdp_session()
+                owner = self.page.context.browser
+                assert owner is not None  # A phone link exists only in a connected Chrome.
+                browser = await owner.new_browser_cdp_session()
                 try:
                     params = {"guid": guid}
                     if self.context_id:
@@ -385,7 +388,7 @@ class Handover:
         return float(x), float(y)
 
 
-def _number(value) -> bool:
+def _number(value: str) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
 
 
@@ -399,7 +402,7 @@ _live: dict = {}  # tab → its handover
 _wrong: dict[str, list[float]] = {}  # who asked with a wrong link, and when
 
 
-async def start(page, kind: str, *, request_id: int | None = None) -> Handover | None:
+async def start(page: Page, kind: str, *, request_id: int | None = None) -> Handover | None:
     """A link for this waiting tab, or None while the owner has the phone page off."""
     if not enabled() or kind not in KINDS:
         return None
@@ -410,7 +413,7 @@ async def start(page, kind: str, *, request_id: int | None = None) -> Handover |
     return found
 
 
-def of(page) -> Handover | None:
+def of(page: Page) -> Handover | None:
     found = _live.get(page)
     return found if found is not None and found.live else None
 

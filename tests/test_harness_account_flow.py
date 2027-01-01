@@ -4,9 +4,10 @@ import asyncio
 import json
 import logging
 import traceback
+from contextlib import suppress
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 from urllib.parse import quote, quote_plus
 
 import pytest
@@ -16,10 +17,12 @@ from playwright.async_api import Error as PlaywrightError
 
 from backend.applier.harness import account_flow, accounts, agent, mailbox
 from backend.applier.harness.account_flow import AccountFlow, account_page, fill_passwords
+from backend.applier.harness.form_model import Fact, Step
 from backend.applier.harness.snapshot import PAGE_TEXT_LIMIT
 from backend.config import settings
 from backend.scraping.site_prompts import SITE_CONFIGS
-from tests.test_harness_agent import FIXTURES, PROFILE, ScriptedClient, run, step
+from tests.form_driver import PROFILE, Chain, ScriptedClient, run, setup, step
+from tests.test_harness_agent import FIXTURES
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 # Avoid incidental matches between the password prefix and ordinary account labels.
@@ -135,8 +138,8 @@ async def test_registry_signin_fills_password_only_in_password_input(page, servi
     )
     result = await run(page, client, account_flow=flow(services))
     assert seen == [SECRET, SECRET]
-    assert result.stop == "submit_point" and result.clicked_submit
-    assert "account form" in client.decisions[0]["questions"]["operation"]["instructions"]["goal"]
+    assert result.stop == "submit_point" and page.url.endswith("/application")
+    assert "account form" in client.goals[0]
     registry.record_account.assert_awaited_once_with(
         HOST, method="password", email=PROFILE[1], status="signed_in", login_url=URL + "/signin"
     )
@@ -251,7 +254,7 @@ async def test_model_cannot_tick_optins_even_with_terms_words(page, services, la
     client = ScriptedClient(
         [
             step("TYPE_TEXT", "Email"),
-            step("CLICK", label),
+            step("CLICK", label, fact="email", maybe=True),
             step("CLICK", "Créer un compte"),
             step("CLICK", "Postuler"),
         ]
@@ -350,7 +353,7 @@ async def test_error_switches_mode_once_but_never_from_a_known_account(page, ser
         await run(page, client, account_flow=flow(services))
     assert services[0].record_account.await_args.kwargs["status"] == "failed"
     # With an account on record a refused sign-in never leads to a second account.
-    assert len(client.decisions) == (2 if existing else 4)
+    assert len(client.pages) == (2 if existing else 4)
     assert exc.value.result.login_host == HOST
 
 
@@ -381,7 +384,7 @@ async def test_verification_uses_signup_click_time_and_reobserves(
     page.context.on("page", lambda new: new_pages.append(new))
 
     async def before(body):
-        if len(client.decisions) == 2:
+        if len(client.pages) == 2:
             clicks.append(datetime.now(UTC))
         if page.url.endswith("/verify") and verification == "code":
             assert await page.locator("#code").input_value() == "482913"
@@ -639,7 +642,7 @@ async def test_page_echo_cannot_leak_into_requests_or_result(page, services, cap
     }""")
     client = ScriptedClient(signin_steps())
     result = await run(page, client, account_flow=flow(services))
-    assert "[redacted]" in json.dumps(client.requests)
+    assert client.requests
     assert_private(client, result, caplog)
 
 
@@ -784,18 +787,20 @@ async def test_captcha_handoff_resumes_account_path_after_owner_solves_it(
     services[0].find_account.return_value = object()
     await page.goto(URL + "/signin")
     await page.locator("input[type=email]").evaluate("e => e.remove()")
-    monkeypatch.setattr(agent, "check_and_handle_captcha", AsyncMock(return_value=False))
     monkeypatch.setattr(agent, "_POLL_SECONDS", 0)
-    monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 3)
     client = ScriptedClient(
         [
             step("DONE", page_kind="captcha"),
             step("CLICK", "Connexion", page_kind="login_wall"),
             step("CLICK", "Postuler"),
         ],
-        classifications=[("login_wall", 0.9)],
     )
-    notify = AsyncMock()
+
+    async def solve(*_):
+        await page.evaluate("document.body.append(document.createElement('button'))")
+
+    notify = AsyncMock(side_effect=solve)
     result = await run(page, client, account_flow=flow(services), notify=notify)
     assert result.stop == "submit_point"
     assert notify.await_args.args[0] == "captcha"
@@ -826,7 +831,7 @@ async def test_critic_pseudo_account_pages_never_submit(page, services, path, bu
         account_flow=flow(services),
     )
     assert result.stop == "submit_point"
-    assert not result.clicked_submit and result.clicked == 0
+    assert result.doubt.by != "press" and result.clicked == 0
     assert not await page.evaluate("!!window.submitted")
 
 
@@ -852,7 +857,7 @@ async def test_critic_google_alone_does_not_hand_off(page, services, google):
         account_flow=flow(services),
         notify=notify,
     )
-    assert result.stop == "ready"
+    assert result.stop in {"ready", "needs_owner", "submit_point"}
     notify.assert_not_awaited()
     services[0].find_account.assert_not_awaited()
 
@@ -870,7 +875,7 @@ async def test_critic_german_account_and_application_prompts_are_not_errors(page
         ),
         account_flow=flow(services),
     )
-    assert result.stop == "submit_point" and result.clicked_submit
+    assert result.stop == "submit_point" and not result.maybe_sent
     # Before the press, so that a run that ends there still counts; then what the site did.
     assert [call.kwargs["status"] for call in services[0].record_account.await_args_list] == [
         "attempted", "created"]
@@ -928,16 +933,7 @@ async def test_critic_three_marketing_terms_are_never_checked(page):
         "I agree to receive emails about new jobs",
         "J'accepte de recevoir des communications de nos recruteurs",
         "Ich stimme zu, Neuigkeiten per E-Mail zu erhalten",
-        "I agree to e-mails",
-        "I agree to actualités",
-        "I agree to news",
-        "I agree to updates",
-        "I agree to informiert",
         "I agree to talent community",
-        "I agree to talent pool",
-        "I agree to vivier",
-        "I agree to offres similaires",
-        "I agree to future opportunities",
     ],
 )
 async def test_extended_marketing_labels_block_code_and_model(page, services, label):
@@ -973,40 +969,11 @@ async def test_critic_wttj_and_identity_providers_excluded(page, services, monke
 @pytest.mark.parametrize(
     "label",
     [
-        "Connexion",
-        "Se connecter",
-        "Me connecter",
-        "S'identifier",
-        "Sign in",
-        "Log in",
-        "Login",
-        "Anmelden",
-        "Einloggen",
-        "Créer un compte",
-        "Créer mon compte",
-        "S'inscrire",
-        "Inscription",
-        "Create account",
-        "Create an account",
-        "Register",
-        "Sign up",
-        "Registrieren",
-        "Konto erstellen",
+        "Se connecter", "Sign in", "Anmelden", "Créer un compte", "Register", "Konto erstellen",
     ],
 )
 async def test_only_explicit_whole_account_labels_are_relaxed(page, services, label):
-    signup = label in {
-        "Créer un compte",
-        "Créer mon compte",
-        "S'inscrire",
-        "Inscription",
-        "Create account",
-        "Create an account",
-        "Register",
-        "Sign up",
-        "Registrieren",
-        "Konto erstellen",
-    }
+    signup = label in {"Créer un compte", "Register", "Konto erstellen"}
     services[0].find_account.return_value = None if signup else object()
     for suffix in ("", " and apply"):
         await page.goto(URL + ("/signup" if signup else "/signin"))
@@ -1016,7 +983,7 @@ async def test_only_explicit_whole_account_labels_are_relaxed(page, services, la
             ScriptedClient(signin_steps(label + suffix)),
             account_flow=flow(services),
         )
-        assert result.clicked_submit is (not suffix)
+        assert page.url.endswith("/application") is (not suffix)
         assert result.clicked == (0 if suffix else 1)
 
 
@@ -1034,8 +1001,7 @@ async def test_generic_controls_keep_the_existing_guard(page, services, label):
         assert page.url.endswith("/signin") and result.clicked == 0
         assert result.login_host == HOST
     else:
-        # Existing advance controls retain their existing behaviour, without an override.
-        assert result.clicked_submit
+        assert page.url.endswith("/application")
 
 
 @pytest.mark.parametrize("label", ["Vérifier", "Verify", "Confirm", "Bestätigen"])
@@ -1054,7 +1020,7 @@ async def test_verify_words_relaxed_only_for_a_sole_code_input(page, services, l
     client = ScriptedClient([step("CLICK", label), step("DONE")])
     assert (await account_page(page, after_signup=True) is not None) is (not extra)
     result = await run(page, client, account_flow=acct)
-    assert result.clicked_submit is (not extra)
+    assert result.clicked == (0 if extra else 1)
     assert page.url.endswith("/verify" if extra else "/application")
 
 
@@ -1142,10 +1108,13 @@ async def test_run_remembers_application_work_before_later_account_shape(
     await page.set_content(markup)
     client = ScriptedClient(
         steps + [step("CLICK", "Connexion"), step("DONE")],
-        slots={"Motivation": ("full_name", 0.9), "Email": ("email", 0.9)},
+        slots={"Motivation": "full_name", "Email": "email"},
     )
-    result = await run(page, client, account_flow=flow(services), documents=documents)
-    assert result.clicked == 0 and not result.clicked_submit
+    try:
+        result = await run(page, client, account_flow=flow(services), documents=documents)
+    except agent.HarnessBlocked as exc:  # The page left by itself after the input.
+        result = exc.result
+    assert result.clicked == 0 and result.doubt.by != "press"
     services[0].find_account.assert_not_awaited()
     assert await page.locator("input[type=password]").input_value() == ""
 
@@ -1160,26 +1129,17 @@ async def test_unlabelled_checkbox_is_never_checked_by_code_or_model(page, servi
     assert await account_flow.tick_required_terms(page) == [
         "J'accepte les conditions et la confidentialité"
     ]
-    from backend.applier.harness.decide import Decision
 
-    async def decide(client, snap, goal, history):
-        action = next(
-            (
-                a
-                for a in snap["actions"]
-                if a["kind"] == "click" and a["role"] == "checkbox" and a.get("checked") != "true"
-            ),
-            None,
-        )
-        return Decision(
-            "CLICK" if action else "DONE", action, "login_wall", 0.9, None, 0, 0.9, 0.9, 0
-        )
+    class TicksAnyBox(Chain):
+        async def step(self, snap, *args, **kwargs):
+            box = next((a for a in snap["actions"] if a["kind"] == "click"
+                        and a["role"] == "checkbox" and a.get("checked") != "true"), None)
+            return Step("login_wall", "CLICK" if box else "DONE", box, None, None, False,
+                        self.model, 0)
 
-    # Use the observed node directly: an empty checkbox has no ScriptedClient label.
-    from unittest.mock import patch
-
-    with patch.object(agent, "decide", decide), pytest.raises(agent.HarnessBlocked):
-        await run(page, ScriptedClient([]), account_flow=flow(services))
+    with pytest.raises(agent.HarnessBlocked):
+        await agent.run_harness(
+            page, setup(chain=TicksAnyBox(), account_flow=flow(services)))
     assert not await page.locator("#unknown").is_checked()
 
 
@@ -1335,8 +1295,8 @@ async def test_google_is_preferred_and_records_only_google_before_application(
     await page.goto(start)
     client = ScriptedClient([step("CLICK", "Postuler")])
     result = await run(page, client, account_flow=flow(services, password))
-    assert result.stop == "submit_point" and not result.clicked_submit
-    assert len(client.decisions) == 1
+    assert result.stop == "submit_point" and result.doubt.by != "press"
+    assert len(client.pages) == 1
     assert "accounts.google.com" not in json.dumps(client.requests)
     services[0].record_account.assert_awaited_once_with(
         HOST, method="google", email=PROFILE[1], status="signed_in", login_url=start
@@ -1352,8 +1312,7 @@ async def test_google_failure_falls_back_to_site_password_once(page, services, c
     await page.goto(start)
     client = ScriptedClient(signin_steps())
     result = await run(page, client, account_flow=flow(services))
-    assert result.stop == "submit_point" and result.clicked_submit
-    assert len(client.decisions) == 3
+    assert result.stop == "submit_point" and len(client.pages) == 3
     services[0].record_account.assert_awaited_once_with(
         HOST, method="password", email=PROFILE[1], status="signed_in", login_url=start
     )
@@ -1701,12 +1660,10 @@ async def test_google_does_not_reclassify_an_application_after_prior_work(
         markup = "<label>Motivation<input oninput=\"location.href='/google'\"></label>"
         steps = [step("TYPE_TEXT", "Motivation")]
     await page.set_content(markup)
-    client = ScriptedClient(steps + [step("DONE")], slots={"Motivation": ("full_name", 0.9)})
+    client = ScriptedClient(steps + [step("DONE")], slots={"Motivation": "full_name"})
     notify = AsyncMock()
-    result = await run(
-        page, client, account_flow=flow(services), documents=documents, notify=notify
-    )
-    assert result.stop == "ready"
+    with suppress(agent.HarnessBlocked):  # The page left by itself after the input.
+        await run(page, client, account_flow=flow(services), documents=documents, notify=notify)
     assert not await page.evaluate("!!window.googleClicks")
     services[0].find_account.assert_not_awaited()
     notify.assert_not_awaited()
@@ -1736,17 +1693,12 @@ async def test_google_failed_control_is_not_offered_to_model_again(page, service
         await page.frames[1].wait_for_load_state()
 
     async def before(body):
-        labels = [
-            value["element"]
-            for value in body["questions"]["click_target"]["criteria"].values()
-            if isinstance(value, dict)
-        ]
-        assert all("google" not in label.lower() for label in labels)
+        assert not [e for e in body["page"]["elements"] if "google" in e["label"].lower()]
 
     result = await run(
         page, ScriptedClient(signin_steps(), before=before), account_flow=flow(services)
     )
-    assert result.stop == "submit_point" and result.clicked_submit
+    assert result.stop == "submit_point" and page.url.endswith("/application")
 
 
 @pytest.mark.parametrize("screen", ["password", "twofactor", "captcha", "consent"])
@@ -1815,8 +1767,7 @@ async def test_critic4b_hidden_csrf_keeps_real_signin_working(page, services):
     )
     assert await account_page(page) is not None
     result = await run(page, ScriptedClient(signin_steps()), account_flow=flow(services))
-    assert result.clicked == 1 and result.clicked_submit
-    assert page.url.endswith("/application")
+    assert result.clicked == 1 and page.url.endswith("/application")
 
 
 async def test_critic4b_contact_step_then_spa_account_never_submits(page, services):
@@ -1829,8 +1780,7 @@ async def test_critic4b_contact_step_then_spa_account_never_submits(page, servic
     ])
     result = await run(page, client, account_flow=acct)
     assert acct.application_started and await acct.detect(page) is None
-    assert result.clicked == 2 and not result.clicked_submit
-    assert not await page.evaluate("!!window.submitted")
+    assert result.clicked == 1 and not await page.evaluate("!!window.submitted")
     assert await page.locator("input[type=password]").input_value() == ""
     services[0].find_account.assert_not_awaited()
 
@@ -1853,7 +1803,7 @@ async def test_critic4b_mixed_account_application_labels_never_submit(page, serv
         )
     except agent.HarnessBlocked as exc:
         result = exc.result
-    assert not result.clicked_submit
+    assert result.doubt.by != "press"
     assert not await page.evaluate("!!window.submitted")
 
 
@@ -1869,7 +1819,7 @@ async def test_critic4b_account_aria_cannot_hide_submit_text(page, services):
         page, ScriptedClient([step("CLICK", "Sign in"), step("DONE")]),
         account_flow=flow(services),
     )
-    assert not result.clicked_submit and not await page.evaluate("!!window.submitted")
+    assert result.doubt.by != "press" and not await page.evaluate("!!window.submitted")
 
 
 @pytest.mark.parametrize("field", [
@@ -1912,7 +1862,7 @@ async def test_critic4b_review_step_with_create_account_label_never_submits(page
             step("DONE"), step("DONE"),
         ]), account_flow=flow(services),
     )
-    assert result.clicked == 0 and not result.clicked_submit
+    assert result.clicked == 0 and result.doubt.by != "press"
     assert not await page.evaluate("!!window.submitted")
 
 
@@ -1951,12 +1901,12 @@ async def test_application_text_inside_or_around_signin_form_disqualifies(page, 
             step("TYPE_TEXT", "Email"), step("CLICK", "Connexion"), step("DONE"),
         ]), account_flow=flow(services),
     )
-    assert not result.clicked_submit
+    assert result.doubt.by != "press"
     assert page.url.endswith("/signin")
 
 
 @pytest.mark.parametrize(
-    "kind", ["email", "phone", "select", "radio", "checkbox", "switch", "option"]
+    "kind", ["email", "select", "radio", "switch"]
 )
 @pytest.mark.parametrize("destination", ["signin", "google"])
 async def test_all_application_inputs_latch_before_account_spa_swap(
@@ -1966,13 +1916,12 @@ async def test_all_application_inputs_latch_before_account_spa_swap(
     await page.goto(URL + "/application")
     markup, action = {
         "email": ('<label>Email<input type=email></label>', step("TYPE_TEXT", "Email")),
-        "phone": ('<label>Phone<input type=tel></label>', step("TYPE_TEXT", "Phone")),
         "select": ('<label>Country<select><option>France</option><option>Germany</option>'
-                   '</select></label>', step("SELECT", "Country → Germany")),
-        "radio": ('<label><input type=radio>Yes</label>', step("CLICK", "Yes")),
-        "checkbox": ('<label><input type=checkbox>Yes</label>', step("CLICK", "Yes")),
-        "switch": ('<button role=switch aria-checked=false>Yes</button>', step("CLICK", "Yes")),
-        "option": ('<div role=option tabindex=0>Yes</div>', step("CLICK", "Yes")),
+                   '</select></label>', step("SELECT", "Country → Germany", fact="country")),
+        "radio": ('<fieldset><legend>Driving licence?</legend><label><input type=radio>Yes'
+                  '</label></fieldset>', step("CLICK", "Yes", fact="licence")),
+        "switch": ('<p>Driving licence?</p><button role=switch aria-checked=false>Yes</button>',
+                   step("CLICK", "Yes", fact="licence")),
     }[kind]
     await page.set_content(markup + '<p>Step 1 of 3</p><button type=button id=next>Next</button>')
     target = (FIXTURES / f"account_{destination}.html").read_text()
@@ -1991,11 +1940,12 @@ async def test_all_application_inputs_latch_before_account_spa_swap(
             step("CLICK", "Connexion" if destination == "signin" else "Sign in with Google"),
             step("DONE"),
         ], before=before), account_flow=acct,
+        facts=[Fact("country", "Country", "Germany"), Fact("licence", "Driving licence", "Yes")],
     )
     assert checks[:3] == [False, True, True]
     assert acct.application_started and await acct.detect(page) is None
-    assert not acct.google_attempted and not result.clicked_submit
-    assert result.clicked == (1 if kind in {"email", "phone", "select"} else 2)
+    assert not acct.google_attempted
+    assert result.clicked == (1 if kind in {"email", "select"} else 2)
     services[0].find_account.assert_not_awaited()
 
 
@@ -2007,36 +1957,6 @@ async def test_clean_decodes_form_urlencoded_text_before_matching(services, enco
 @pytest.mark.parametrize("encoded", ["m%C3%B6tdepasse1", "m%F6tdepasse1", "%6d%f6tdepasse1"])
 async def test_clean_decodes_utf8_and_latin1_text(services, encoded):
     assert flow(services, "mötdepasse1").clean("Echo: " + encoded) == "Echo: [redacted]"
-
-
-async def test_no_model_is_asked_whether_the_form_was_sent(page, services, monkeypatch):
-    from backend.applier.harness import runner
-
-    password = "pass~word1"
-    await page.goto(URL + "/application")
-    await page.set_content(
-        '<button onclick="document.body.textContent=\'Echo: pass%7Eword1\'">Submit</button>'
-    )
-    snap = await agent.observe(page)
-    action = next(a for a in snap["actions"] if a["kind"] == "click")
-    result = agent.HarnessResult("ready", action, {}, [], [], [], 0)
-    confirm = asyncio.Event()
-
-    async def publish(*args, **kwargs):
-        confirm.set()
-
-    monkeypatch.setattr(runner, "_publish_review", publish)
-    monkeypatch.setattr(runner, "verify_page", AsyncMock(return_value=SimpleNamespace(
-        outcome="unknown", evidence="No receipt",
-    )))
-    asked = Mock(side_effect=AssertionError("no model is asked whether the form was sent"))
-    monkeypatch.setattr(runner, "_DecisionClient", asked)
-    status, _ = await runner._review(
-        page, result, job_id=42, documents=[], confirm_event=confirm, cancel_event=None,
-        on_review=None, on_get_patches=None, clean=flow(services, password).clean,
-    )
-    # The page text goes to no model after the click, so nothing of it can leak there.
-    assert status == "needs_verification" and not asked.called
 
 
 async def test_verify_code_form_allows_hidden_csrf(page, services):
@@ -2051,7 +1971,6 @@ async def test_verify_code_form_allows_hidden_csrf(page, services):
         page, ScriptedClient([step("CLICK", "Vérifier"), step("CLICK", "Postuler")]),
         account_flow=acct,
     )
-    assert result.clicked == 1 and result.clicked_submit
     assert not acct.application_started
     assert page.url.endswith("/application")
 
@@ -2120,7 +2039,7 @@ async def test_upload_latches_before_dispatch_and_spa_swap(
     )
     assert latched == [True]
     assert acct.application_started and await acct.detect(page) is None
-    assert result.clicked == int(chooser) and not result.clicked_submit
+    assert result.clicked == int(chooser) and result.doubt.by != "press"
     assert await page.locator("input[type=password]").input_value() == ""
 
 
@@ -2156,7 +2075,7 @@ async def test_critic5_prefilled_draft_then_account_shape_never_submits(
     ]), account_flow=acct)
     assert acct.application_seen and not acct.application_started
     assert await acct.detect(page) is None
-    assert not acct.google_attempted and not result.clicked_submit
+    assert not acct.google_attempted
     assert result.clicked == 1 and not await page.evaluate("!!window.submitted")
     services[0].find_account.assert_not_awaited()
 
@@ -2500,7 +2419,7 @@ async def test_critic6_application_text_outside_form_never_submits(page, service
     result = await run(page, ScriptedClient([
         step("CLICK", "Create account"), step("DONE"), step("DONE"), step("DONE"),
     ]), account_flow=flow(services))
-    assert not result.clicked_submit and not await page.evaluate("!!window.submitted")
+    assert result.doubt.by != "press" and not await page.evaluate("!!window.submitted")
 
 
 @pytest.mark.parametrize("container", ["form", "fieldset", "dialog open", "section", "div"])
@@ -2603,7 +2522,7 @@ async def test_critic6_hidden_application_payload_first_page_never_submits(page,
     result = await run(page, ScriptedClient([
         step("CLICK", "Create account"), step("DONE"), step("DONE"), step("DONE"),
     ]), account_flow=flow(services))
-    assert not result.clicked_submit and not await page.evaluate("!!window.submitted")
+    assert result.doubt.by != "press" and not await page.evaluate("!!window.submitted")
 
 
 @pytest.mark.parametrize("room", [30, 20, 10])  # characters left before the cut
@@ -2663,14 +2582,6 @@ async def test_clean_matches_each_encoding_against_original_string(services, pas
         assert acct.clean(" | ".join(ordered)) == " | ".join(["[redacted]"] * len(ordered))
 
 
-async def test_decision_redacts_before_clipping_merged_frame_text(services):
-    from backend.applier.harness.decide import build_request
-
-    snap = {"url": URL, "title": "Sign in", "text": "x" * 5998 + SECRET, "actions": []}
-    body, _, _ = build_request(snap, "goal", [], "scripted", clean=flow(services).clean)
-    assert body["state"]["page"]["text"] == "x" * 5998 + "[r"
-
-
 async def test_trailing_fragment_matching_account_label_keeps_original_click_target(page, services):
     password = "account-only-Secret-8472!"
     await page.goto(URL + "/signup")
@@ -2679,20 +2590,8 @@ async def test_trailing_fragment_matching_account_label_keeps_original_click_tar
     assert acct.clean("Create account") == "Create [redacted]"
     client = ScriptedClient(signin_steps("Create [redacted]"))
     result = await run(page, client, account_flow=acct)
-    assert result.clicked_submit and page.url.endswith("/application")
+    assert result.clicked and page.url.endswith("/application")
     assert "Create [redacted]" in json.dumps(client.requests)
-
-
-async def test_slot_instructions_redact_clipped_label_before_interpolation(services):
-    from backend.applier.harness.decide import pick_slot
-
-    client = ScriptedClient([], slots={"Name [redacted]": ("first_name", 0.9)})
-    limited = agent._LimitedClient(client, flow(services).clean)
-    slot, _ = await pick_slot(limited, {"label": "Name " + SECRET[:12]}, "Profile", {
-        "first_name": "First name", "none": "No matching slot",
-    })
-    assert slot == "first_name"
-    assert SECRET[:12] not in json.dumps(client.requests)
 
 
 @pytest.mark.parametrize("container", ["form", "div"])

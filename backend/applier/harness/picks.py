@@ -6,13 +6,15 @@ tells such a box and what it shows as chosen (`cache.picker` in ``snapshot.js``)
 only when the box shows exactly that entry.
 """
 
+from __future__ import annotations
+
 import asyncio
 import re
 from dataclasses import dataclass
 
 import phonenumbers
 from phonenumbers import geocoder
-from playwright.async_api import ElementHandle
+from playwright.async_api import ElementHandle, Frame, Page
 from playwright.async_api import Error as PlaywrightError
 
 from . import pace
@@ -53,7 +55,7 @@ class Pick:
     opened: bool = False
 
 
-async def node_handle(frame, node):
+async def node_handle(frame: Frame, node):
     return (await frame.evaluate_handle(
         "node => window.__jobpilotHarness?.nodes.get(node) || null", node)).as_element()
 
@@ -78,7 +80,9 @@ async def _opened(control, wait=_LIST_WAIT_S):
     return None
 
 
-async def _entries(page, frame, found) -> tuple[list[tuple[str, int]], ElementHandle | None] | None:
+async def _entries(
+    page: Page, frame: Frame, found,
+) -> tuple[list[tuple[str, int]], ElementHandle | None] | None:
     """Every entry of the list, a part at a time; None when its end was not reached."""
     box = (await found.evaluate_handle(_SCROLLER)).as_element()
     if box:
@@ -107,7 +111,7 @@ async def _entries(page, frame, found) -> tuple[list[tuple[str, int]], ElementHa
     return None
 
 
-async def pick(page, frame, control, select, *, text=None) -> Pick:
+async def pick(page: Page, frame: Frame, control, select, *, text: str | None = None) -> Pick:
     """Open the list of the search box *control* and choose the one entry that *select* names.
 
     *select* gets the texts of all entries and returns the place of one, or None. *text* is
@@ -168,7 +172,7 @@ async def _clear(control) -> None:
         pass  # It stays: the ready check does not take it for an answer.
 
 
-async def _press_entry(page, frame, found, box, wanted) -> bool:
+async def _press_entry(page: Page, frame: Frame, found, box, wanted) -> bool:
     """Press one entry. A scroll makes a long list draw its entries anew: look for it again.
 
     An entry that is a button which sends the form is not pressed: the click guard judges it.
@@ -206,7 +210,7 @@ async def is_open(control) -> bool:
     return await _opened(control, 3 * _LOOK_S) is not None
 
 
-async def close(page, control) -> None:
+async def close(page: Page, control) -> None:
     """Close a list that stays open. Never by a key inside a dialog: it would close the form."""
     try:
         if await control.evaluate(

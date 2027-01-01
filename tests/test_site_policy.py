@@ -1,58 +1,8 @@
 """Site gates use the host a browser opens and never guess a trusted host."""
 
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
-
 import pytest
 
-from backend.applier import RESULT_FAILED, assisted_apply, auto_apply
 from backend.config import settings
-
-
-@pytest.mark.parametrize("module,cls", [
-    (auto_apply, auto_apply.AutoApplyStrategy),
-    (assisted_apply, assisted_apply.AssistedApplyStrategy),
-])
-@pytest.mark.parametrize("enabled", [False, True])
-@pytest.mark.parametrize("url", [
-    "https://www.linkedin.com/jobs/1",
-    "https://fr.indeed.com/job/1",
-    "https://indeed.nl/job/1",
-    "https://indeed.co.uk/job/1",
-    "https://WWW.LINKEDIN.COM/jobs/1",
-    "https://linkedin.com./jobs/1",
-    "https://linkedin.com.example/jobs/1",
-    r"https://www.linkedin.com\@jobs.example.com/",
-    "https://welcometothejungle.com/jobs/1",
-])
-async def test_linkedin_and_indeed_open_no_browser(monkeypatch, module, cls, enabled, url):
-    from backend.applier.harness import form_config, runner
-
-    monkeypatch.setitem(settings.__dict__, "SIGNED_IN_SITES", ())
-    monkeypatch.setattr(settings, "DECISION_MODEL_URL", "https://model.example.com" if enabled else "")
-    monkeypatch.setattr(settings, "APPLY_TIER1_ENABLED", True)
-    monkeypatch.setattr(form_config, "form_driver_enabled", AsyncMock(return_value=enabled))
-    harness, browser, agent, opened = AsyncMock(), Mock(), Mock(), Mock()
-    monkeypatch.setattr(runner, "harness_apply", harness)
-    monkeypatch.setattr(module, "build_browser", browser)
-    monkeypatch.setattr(module, "Agent", agent)
-    monkeypatch.setattr("webbrowser.open", opened)
-    monkeypatch.setattr("backend.llm.factory.make_llm_client", Mock(return_value=AsyncMock()))
-    strategy = cls()
-    strategy._form_filler = SimpleNamespace(fill_only=AsyncMock(), fill_and_submit=AsyncMock())
-    tier2 = AsyncMock()
-    if module is auto_apply:
-        monkeypatch.setattr(strategy, "_browser_use_apply", tier2)
-    else:
-        monkeypatch.setattr(module, "_BROWSER_USE_AVAILABLE", False)
-
-    result = await strategy.apply(apply_url=url, job_id=1)
-
-    assert result.status == RESULT_FAILED
-    assert "Paste the employer's application link" in result.message
-    for call in (harness, browser, agent, opened, tier2,
-                 strategy._form_filler.fill_only, strategy._form_filler.fill_and_submit):
-        call.assert_not_called()
 
 
 @pytest.mark.parametrize("enabled", [(), ("linkedin",), ("indeed",), ("wttj",)])

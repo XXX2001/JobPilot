@@ -5,12 +5,15 @@ The number that is sent is then that code and what the field holds. A stored num
 country, typed as it is stored, would be sent under the wrong code.
 """
 
+from __future__ import annotations
+
 import asyncio
 import json
 import re
 
 import phonenumbers
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Frame, Page
 
 from . import picks
 from .execute import StalePage, note_work, press
@@ -227,7 +230,7 @@ _NODE = """k => { for (const [node, e] of window.__jobpilotHarness.nodes) if (e 
     return null; }"""
 
 
-async def code_beside(frame, node) -> tuple[str, bool] | None:
+async def code_beside(frame: Frame, node) -> tuple[str, bool] | None:
     """The dialling code that the page shows beside a field, and whether it stands there as text.
 
     None without one. An empty code when the box shows several: then nothing says which counts.
@@ -290,7 +293,7 @@ def _dropped(shown: str, stored: str) -> str:
             'page dropped the "+" of the country code, check the field and its country')
 
 
-async def wrong_under(frame, node, value: str, shown: str) -> str | None:
+async def wrong_under(frame: Frame, node, value: str, shown: str) -> str | None:
     """Why a phone field does not hold the number *value*, else None.
 
     Beside a dialling code, the field must hold the number under the code of its own country,
@@ -317,7 +320,7 @@ async def wrong_under(frame, node, value: str, shown: str) -> str | None:
         beside[0], value)
 
 
-async def choose_country(page, frame, node, number) -> tuple[bool, int | None]:
+async def choose_country(page: Page, frame: Frame, node, number) -> tuple[bool, int | None]:
     """Choose the country of *number* in the list that stands with a phone field.
 
     The control that shows the code is opened, and the one entry that carries the code of the
@@ -375,7 +378,7 @@ async def choose_country(page, frame, node, number) -> tuple[bool, int | None]:
     return False, listed
 
 
-async def choose_in_box(page, frame, control, number) -> bool:
+async def choose_in_box(page: Page, frame: Frame, control, number) -> bool:
     """Choose the country of *number* in a search box, as the page then shows it."""
     try:
         got = await picks.pick(page, frame, control, picks.country_of(number))
@@ -386,7 +389,7 @@ async def choose_in_box(page, frame, control, number) -> bool:
         return False
 
 
-async def _close(page, control):
+async def _close(page: Page, control):
     """Close a list that was opened: by the control that opened it, else by the key.
 
     Never the key inside a dialog: there it would close the form with the list.

@@ -1,12 +1,17 @@
 """Visible step evidence and progress during an owner's advance click."""
 
+from __future__ import annotations
+
 import json
 import re
 from dataclasses import dataclass, replace
 
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Frame, Page
 
 from backend.applier.site_policy import may_automate, site_of
+
+from .page_types import Control, Target
 
 _STEP = r"\b(?:step|étape|etape|schritt|page)\b"
 STEP_PAIR = re.compile(
@@ -422,14 +427,14 @@ _SITE_BAR = """node => {
 }"""
 
 
-async def _site_bar(frame, node=None) -> float | None:
+async def _site_bar(frame: Frame, node=None) -> float | None:
     """How far the form of LinkedIn or Indeed is, from 0 to 1; None on any other site."""
     if site_of(frame.url) not in {"linkedin", "indeed"} or not may_automate(frame.url):
         return None
     return await frame.evaluate(_SITE_BAR, node)
 
 
-async def step_evidence(page, action) -> StepEvidence:
+async def step_evidence(page: Page, action: Target) -> StepEvidence:
     try:
         if not 0 <= action["frame"] < len(page.frames):
             return StepEvidence((), ())
@@ -520,7 +525,7 @@ def moved_on(before: StepPlace, after: StepPlace) -> bool:
     return length < 2 and old not in new and new not in old
 
 
-async def step_place(frame, node=None) -> StepPlace:
+async def step_place(frame: Frame, node=None) -> StepPlace:
     """The step indicators of a frame; ``node`` is the button they are read for."""
     try:
         place = _place(await frame.evaluate(_READ, {"mode": "place", "node": node}))
@@ -529,7 +534,7 @@ async def step_place(frame, node=None) -> StepPlace:
         return StepPlace()
 
 
-async def field_keys(page) -> set[str]:
+async def field_keys(page: Page) -> set[str]:
     """The visible fields of all frames, by name; those of a search or a newsletter left out."""
     found = set()
     for frame in page.frames:
@@ -545,7 +550,7 @@ async def field_keys(page) -> set[str]:
     return found
 
 
-async def watch_step(page, action):
+async def watch_step(page: Page, action: Control):
     frame = page.frames[action["frame"]]
     url = page.url
     place = await frame.evaluate(_READ, {"node": action["node"], "mode": "watch"})
@@ -553,7 +558,7 @@ async def watch_step(page, action):
     return url, frame, replace(place, site_bar=await _site_bar(frame))
 
 
-async def step_changed(page, watch) -> bool:
+async def step_changed(page: Page, watch: tuple[str, Frame, StepPlace]) -> bool:
     url, frame, place = watch
     if page.url != url or frame not in page.frames:
         return True

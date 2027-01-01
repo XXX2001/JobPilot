@@ -7,7 +7,6 @@ whose hint keeps its star after the upload, and a page that scrolls.
 
 import json
 from pathlib import Path
-from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
@@ -17,6 +16,8 @@ from backend.applier.harness import agent
 from backend.applier.harness.form_model import Fact, ModelChain
 from backend.applier.harness.runner import _owner_message
 from backend.applier.harness.trace import StepTrace, safe_label
+from backend.applier.harness.writing import Text
+from tests.form_driver import setup
 from tests.pdfs import real_pdf
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -50,12 +51,6 @@ async def page(browser):
     yield page
     assert await page.evaluate("window.sent ?? 0") == 0
     await page.close()
-
-
-@pytest.fixture(autouse=True)
-def no_other_model(monkeypatch):
-    for name in ("decide", "pick_slot", "classify_page"):
-        monkeypatch.setattr(agent, name, AsyncMock(side_effect=AssertionError(name)))
 
 
 class Filler:
@@ -129,23 +124,11 @@ async def run(page, model, tmp_path, **kwargs):
         lines.append(line)
 
     async def writer(field):
-        return LETTER
+        return Text(LETTER, "scripted")
 
     trace = StepTrace(sink, private=[fact.value for fact in FACTS] + ["Ines", "Caradec"])
     try:
-        result = await agent.run_harness(
-            page,
-            goal="Fill the application for owner review",
-            slots={},
-            documents={"cv": cv},
-            writer=writer,
-            client=None,
-            job_id=None,
-            facts=FACTS,
-            trace=trace,
-            chain=ModelChain([model], max_calls=80),
-            **kwargs,
-        )
+        result = await agent.run_harness(page, setup(goal="Fill the application for owner review", documents={"cv": cv}, writer=writer, facts=FACTS, trace=trace, chain=ModelChain([model], max_calls=80), **kwargs))
     except agent.HarnessBlocked as exc:
         return exc, lines
     return result, lines

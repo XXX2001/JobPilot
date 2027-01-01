@@ -38,7 +38,7 @@ def _plain(text: str) -> str:
     return "".join(out)
 
 
-def safe_label(text, private: Iterable[str] = ()) -> str:
+def safe_label(text: str, private: Iterable[str] = ()) -> str:
     """The name of a control without anything the owner entered or stored."""
     text = _FILE.sub("[file]", " ".join(str(text or "").split()))
     for value in private:

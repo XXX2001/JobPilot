@@ -486,28 +486,3 @@ def test_lifespan_without_writing_model_keeps_services_available(fake_cli, monke
     stderr = capfd.readouterr().err
     assert "no writing model" in stderr
     assert "Tier 2 disabled" in stderr
-
-
-@pytest.mark.parametrize("mode", ["auto", "assisted"])
-async def test_tier2_skips_unconfigured_browser_llm(monkeypatch, caplog, mode):
-    from backend.applier import assisted_apply, auto_apply
-
-    module = auto_apply if mode == "auto" else assisted_apply
-    strategy_cls = (
-        auto_apply.AutoApplyStrategy if mode == "auto" else assisted_apply.AssistedApplyStrategy
-    )
-    monkeypatch.setattr(module, "_BROWSER_USE_AVAILABLE", True)
-    monkeypatch.setattr(module, "Agent", Mock())
-    build_browser = Mock(side_effect=AssertionError("Tier 2 must not open a browser"))
-    monkeypatch.setattr(module, "build_browser", build_browser)
-    monkeypatch.setattr(
-        factory, "make_browser_llm", Mock(side_effect=ValueError("no browser model"))
-    )
-    strategy = strategy_cls.__new__(strategy_cls)
-    strategy._form_filler = None
-    kwargs = {"job_id": 1} if mode == "auto" else {}
-    result = await strategy.apply(apply_url="https://example.com/apply", **kwargs)
-    assert result.status == "awaiting_user_submission"
-    assert result.next_action_url == "https://example.com/apply"
-    assert "Tier 2 disabled" in caplog.text
-    build_browser.assert_not_called()

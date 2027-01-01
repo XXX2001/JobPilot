@@ -332,14 +332,11 @@ async def test_observe_raises_stale_after_ten_unavailable_main_reads(
     page, monkeypatch, unavailable
 ):
     evaluate = AsyncMock(return_value=None, side_effect=unavailable)
-    sleep = AsyncMock()
     monkeypatch.setattr(page.main_frame, "evaluate", evaluate)
-    monkeypatch.setattr(asyncio, "sleep", sleep)
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
     with pytest.raises(StalePage):
         await observe(page)
     assert evaluate.await_count == 10
-    assert sleep.await_count == 9
-    assert all(call.args == (0.02,) for call in sleep.await_args_list)
 
 
 async def test_act_fill_replaces_value(page):

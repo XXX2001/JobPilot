@@ -12,6 +12,7 @@ from backend.applier import site_policy
 from backend.applier.harness import agent, execute
 from backend.applier.harness import unattended as u
 from backend.applier.harness.snapshot import observe
+from tests.form_driver import worker
 from tests.test_harness_facts import browser, page  # noqa: F401
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -1338,8 +1339,7 @@ STEP = ("<h2>Apply to Example</h2><progress value='25' max='100'></progress>"
 
 
 def offered_buttons(snap) -> list[str]:
-    run = SimpleNamespace(excluded=set(), skipped_clicks=set(), chain=None)
-    return [a["label"] for a in agent._Run.offered(run, snap)["actions"] if a["kind"] == "click"]
+    return [a["label"] for a in worker(None).offered(snap)["actions"] if a["kind"] == "click"]
 
 
 @pytest.mark.parametrize("close", [

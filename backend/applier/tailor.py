@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.latex.artifacts import (
     ArtifactError,
@@ -66,7 +67,7 @@ def _base(note: str, letter: int | None) -> Choice:
     )
 
 
-async def _newest_valid(db, match_id: int, doc_type: str, data_dir: Path):
+async def _newest_valid(db: AsyncSession, match_id: int, doc_type: str, data_dir: Path):
     rows = (
         await db.execute(
             select(TailoredDocument)
@@ -138,7 +139,9 @@ async def _writing_pipeline(base_pipeline: Any):
     return pipeline, client if models else None, models
 
 
-async def choose_cv(db, app, match_id: int, request_id: int, data_dir: Path) -> Choice:
+async def choose_cv(
+    db: AsyncSession, app, match_id: int, request_id: int, data_dir: Path,
+) -> Choice:
     """Decide which CV goes with this request, make the adapted one if needed, and say which.
 
     The adapted CV is attached when the model's edits passed the applicator's checks, the PDF
@@ -179,7 +182,7 @@ async def choose_cv(db, app, match_id: int, request_id: int, data_dir: Path) -> 
             return Choice(
                 cv_document_id=earlier.id,
                 letter_document_id=letter,
-                note=f"adapted CV attached: {len(earlier.diff_json)} edits, made earlier",
+                note=f"adapted CV attached: {len(earlier.diff_json or ())} edits, made earlier",
             )
 
         pipeline, chain, models = await _writing_pipeline(base_pipeline)

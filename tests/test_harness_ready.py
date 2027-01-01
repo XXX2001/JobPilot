@@ -15,6 +15,8 @@ from backend.applier.harness import agent
 from backend.applier.harness.account_flow import AccountFlow
 from backend.applier.harness.form_model import Fact, ModelChain
 from backend.applier.harness.runner import _owner_message
+from backend.applier.harness.writing import Text
+from tests.form_driver import setup, worker
 from tests.test_harness_facts import ScriptedModel
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -43,20 +45,10 @@ async def page(browser):
 def offline(monkeypatch):
     monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 0.6)
     monkeypatch.setattr(agent, "_POLL_SECONDS", 0.01)
-    monkeypatch.setattr(agent, "check_and_handle_captcha", AsyncMock(
-        side_effect=AssertionError("Chain hand-off uses code")))
-
-
-def worker(page):
-    return agent._Run(page, "", {}, {}, None, None, None, None, 60, None,
-                      AccountFlow(password=None, email="", company=""))
 
 
 async def run(page, steps=(), **kwargs):
-    return await agent.run_harness(
-        page, goal="Fill for review", slots={}, documents=kwargs.pop("documents", {}),
-        writer=None, client=None, job_id=None, chain=kwargs.pop("chain", ModelChain([ScriptedModel(steps)], max_calls=40)),
-        facts=FACTS, **kwargs)
+    return await agent.run_harness(page, setup(goal="Fill for review", documents=kwargs.pop("documents", {}), chain=kwargs.pop("chain", ModelChain([ScriptedModel(steps)], max_calls=40)), facts=FACTS, **kwargs))
 
 
 async def test_nothing_filled_is_not_ready(page):
@@ -523,8 +515,7 @@ async def test_list_built_from_a_button_is_read(page, shown, ready):
     await page.set_content(f'''<label>Name<input value="Robin Example"></label>
         <b id="q">Work location *</b><button type="button" aria-haspopup="listbox"
         aria-labelledby="q">{shown}</button>''')
-    current = worker(page)
-    current.facts = FACTS
+    current = worker(page, facts=FACTS)
     report = await agent.check_ready(current)
     assert report.ready is ready and report.missing == ([] if ready else ["Work location *"])
     assert ("Work location *: Remote" in current.result.site_filled) is ready
@@ -612,7 +603,7 @@ async def test_cv_must_still_be_attached(page, shown, kind):
         <label>CV<input type="file"></label><p>{shown}</p>''')
     current = worker(page)
     snap = await current.observation()
-    current.attached_names[agent._identity(snap, snap["uploads"][0])] = "robin-cv.pdf"
+    current.attached_names[agent.identity_of(snap, snap["uploads"][0])] = "robin-cv.pdf"
     current.result.uploads.append("cv")
     report = await agent.check_ready(current)
     assert report.cv is bool(kind) and report.ready is bool(kind)
@@ -684,10 +675,9 @@ async def test_failed_writer_time_is_not_work_time(page):
     async def writer(data):
         await asyncio.sleep(0.5)
         failed[0] += 0.4
-        return ""
+        return Text()
 
-    current = worker(page)
-    current.writer, current.writer_failed_seconds = writer, lambda: failed[0]
+    current = worker(page, writer=writer, writer_failed_seconds=lambda: failed[0])
     snap = await current.observation()
     action = next(a for a in snap["actions"] if a["label"] == "Why this role?")
     assert await current.written_text(snap, action) == ""
@@ -718,7 +708,7 @@ async def test_early_step_goes_on_instead_of_ready(page, indicator, buttons):
     assert await page.evaluate("pressed") == 1
     assert result.report.ready and result.submit_action["label"] == "Submit application"
     assert result.report.left_empty == ["City"]
-    assert not result.clicked_submit  # the step bar proved that Next sent nothing
+    assert result.doubt.by != "press"  # the step bar proved that Next sent nothing
 
 
 @pytest.mark.parametrize("steps", [[NAME, ("DONE",)], [NAME] + [("WAIT",)] * 4])
@@ -953,23 +943,6 @@ def test_refusal_of_tracking_needs_name_and_words_to_agree():
     assert not refuses_tracking(refusing(full_text="Accept all"))
 
 
-async def test_older_model_never_ticks_the_box_that_ticks_all(page, monkeypatch):
-    await page.set_content('''<fieldset><legend>Preferences</legend>
-        <label><input type=checkbox id=all>Tick all</label></fieldset><label>Name<input></label>''')
-    decisions = iter([("CLICK", "Tick all"), ("DONE", None)])
-
-    async def decide(client, snap, goal, history):
-        from backend.applier.harness.decide import Decision
-        operation, label = next(decisions)
-        action = next((a for a in snap["actions"] if a["label"] == label), None)
-        return Decision(operation, action, "application_form", .99, None, .99, .99, .99, 0)
-
-    monkeypatch.setattr(agent, "decide", decide)
-    await agent.run_harness(page, goal="Fill", slots={}, documents={}, writer=None,
-                            client=AsyncMock(), job_id=None)
-    assert not await page.locator("#all").is_checked()
-
-
 async def test_declarations_under_one_legend_are_asked_one_by_one(page):
     await page.set_content('''<form><fieldset><legend>Declarations</legend>
         <label><input type=checkbox aria-required=true>I agree to the privacy policy</label>
@@ -1007,7 +980,7 @@ async def test_same_step_drawn_again_is_not_pressed_twice(page):
     except agent.HarnessBlocked as exc:
         result = exc.result
     assert await page.evaluate("window.sent") == 1
-    assert result.clicked_submit
+    assert result.doubt.by == "press"
 
 
 async def test_press_without_reaction_warns_and_stays_in_doubt(page):
@@ -1099,9 +1072,7 @@ async def run_facts(page, steps, notify=None, facts=MORE_FACTS, **kwargs):
 
         model.complete_json = posting
     try:
-        return await agent.run_harness(
-            page, goal="", slots={}, documents=kwargs.pop("documents", {}), writer=None, client=None,
-            job_id=None, chain=ModelChain([model], max_calls=40), facts=facts, notify=notify)
+        return await agent.run_harness(page, setup(documents=kwargs.pop("documents", {}), chain=ModelChain([model], max_calls=40), facts=facts, notify=notify))
     except agent.HarnessBlocked as exc:
         return exc.result
 
@@ -1328,7 +1299,7 @@ async def test_leftover_field_after_the_owner_pressed_is_not_ready(page, header,
     await page.set_content(header + THANKS % after)
     result = await run_facts(page, [NAME], notify=press)
     assert await page.evaluate("window.sent") == 1
-    assert result.clicked_submit and result.form_gone and not result.report.ready
+    assert result.doubt.by == "press" and result.form_gone and not result.report.ready
 
 
 async def test_step_that_moved_after_the_owner_pressed_is_ready_again(page):
@@ -1339,7 +1310,7 @@ async def test_step_that_moved_after_the_owner_pressed_is_ready_again(page):
         type=button onclick="m.innerHTML='<p>Step 2 of 2</p><label>Phone<input></label><button>Send'+
         '</button>'">Next</button></main>''')
     result = await run_facts(page, [NAME, ("DONE",), ("TYPE_TEXT", "Phone", "phone")], notify=press)
-    assert result.report.ready and not result.clicked_submit
+    assert result.report.ready and result.doubt.by != "press"
 
 
 @pytest.mark.parametrize("before,script", [
@@ -1361,7 +1332,7 @@ async def test_button_is_pressed_once_while_the_step_stays(page, before, script)
                            f"{script}</script>")
     result = await run_facts(page, [NAME] + [("CLICK", "Next", "none")] * 4)
     assert await page.evaluate("presses") == 1
-    assert result.clicked_submit and result.stop == "submit_point"
+    assert result.doubt.by == "press" and result.stop == "submit_point"
     if "setInterval" in script:
         assert await page.evaluate("t.textContent") != "14:59"  # The clock did run meanwhile.
 
@@ -1407,7 +1378,7 @@ async def test_link_to_another_page_leaves_no_doubt(page):
     await page.route("https://jobs.invalid/**", fulfill)
     await page.set_content('<a href="https://jobs.invalid/two">Engineer</a>')
     seen = await run_facts(page, [("CLICK", "Engineer", "none")], posting=True)
-    assert not seen.maybe_sent and not seen.clicked_submit
+    assert not seen.maybe_sent and seen.doubt.by != "press"
     result = await run_facts(page, [("CLICK", "Open", "none"), NAME], posting=True)
     assert result.report.ready
 
@@ -1569,7 +1540,7 @@ async def test_owner_press_is_settled_only_by_the_application(page, first, butto
         steps.insert(0, ("CLICK", button, "none"))
     result = await run_facts(page, steps, notify=press, posting="Engineer" in first)
     assert bool(result.report and result.report.ready) is ready
-    assert result.clicked_submit is not ready
+    assert (result.doubt.by == "press") is not ready
 
 
 @pytest.mark.parametrize("typed,shown,kept", [
@@ -1747,7 +1718,7 @@ async def test_read_more_of_a_posting_does_not_wait_for_the_owner(page, label):
 
     await page.set_content(f"<h1>Engineer</h1><button type=button>{label}</button>")
     result = await run_facts(page, [("CLICK", label, "none"), ("DONE",)], notify=notify, posting=True)
-    assert not said and not result.clicked_submit and not result.maybe_sent
+    assert not said and result.doubt.by != "press" and not result.maybe_sent
 
 
 @pytest.mark.parametrize("label", ["Read more", "Voir plus", "Mehr anzeigen"])
@@ -1759,7 +1730,7 @@ async def test_a_form_behind_read_more_is_opened_and_filled(page, label):
     result = await run_facts(page, [("CLICK", label, "none"), NAME], posting=True)
     assert await page.evaluate("window.opened") == 1
     assert await page.locator("[name=n]").input_value() == "Robin Example"
-    assert not await page.evaluate("window.sent || 0") and not result.clicked_submit
+    assert not await page.evaluate("window.sent || 0") and result.doubt.by != "press"
 
 
 async def test_read_more_that_sends_something_leaves_the_doubt(page):

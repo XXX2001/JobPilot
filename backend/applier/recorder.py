@@ -20,13 +20,13 @@ from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.applier import (
-    ApplicationRecordError,
     POSSIBLY_SUBMITTED_STATUSES,
-    STATUS_NEEDS_VERIFICATION,
     RESULT_AWAITING_USER,
     RESULT_CANCELLED,
     RESULT_NEEDS_VERIFICATION,
+    STATUS_NEEDS_VERIFICATION,
     SUCCESS_RESULT_STATUSES,
+    ApplicationRecordError,
     normalize_result_status,
 )
 from backend.utils.time import utc_now
@@ -210,6 +210,20 @@ class ApplicationRecorder:
             )
             await db.rollback()
             raise
+
+
+async def note_write_failed(db: AsyncSession, application_id: int | None, message: str) -> None:
+    """Leave a trace that an outcome could not be recorded. Best effort: the database failed."""
+    from backend.models.application import ApplicationEvent
+
+    if application_id is None:  # Manual mode reserves nothing to hang the event on.
+        return
+    try:
+        db.add(ApplicationEvent(
+            application_id=application_id, event_type="db_write_failed", details=message))
+        await db.commit()
+    except Exception:
+        logger.exception("Could not record a failed write for application %d", application_id)
 
 
 async def mark_submitted(

@@ -94,44 +94,6 @@ async def test_a_lost_session_pauses_the_site_and_is_told_once(monkeypatch, tmp_
     assert told.await_count == 2
 
 
-async def test_fill_only_failure_closes_the_tab_not_the_owners_session(monkeypatch):
-    from backend.applier.form_filler import PlaywrightFormFiller
-
-    page = MagicMock()
-    page.goto = AsyncMock(side_effect=RuntimeError("navigation failed"))
-    page.close = AsyncMock()
-    context = MagicMock()
-    context.new_page = AsyncMock(return_value=page)
-    context.close = AsyncMock()
-
-    async def open_context(pw, profile_dir, args):
-        return context, True
-
-    started = MagicMock()
-    started.stop = AsyncMock()
-    monkeypatch.setattr(chrome, "open_context", open_context)
-    monkeypatch.setattr(
-        "playwright.async_api.async_playwright",
-        lambda: MagicMock(start=AsyncMock(return_value=started)),
-    )
-    with pytest.raises(RuntimeError, match="navigation failed"):
-        await PlaywrightFormFiller(llm_client=MagicMock()).fill_only(
-            apply_url="https://example.com/apply"
-        )
-    page.close.assert_awaited_once()
-    context.close.assert_not_awaited()
-
-
-async def test_save_session_never_dumps_the_owners_cookies(monkeypatch):
-    from backend.applier import captcha_handler
-
-    monkeypatch.setattr("backend.browser.chrome.running_endpoint", lambda: {"port": 1})
-    page = MagicMock()
-    page.context.storage_state = AsyncMock()
-    await captcha_handler.save_session(page)
-    page.context.storage_state.assert_not_awaited()
-
-
 async def test_attach_listens_without_answering_dialogs():
     contexts = [MagicMock(), MagicMock()]
     browser = MagicMock(contexts=contexts)
@@ -178,12 +140,11 @@ async def test_attach_bounds_a_connection_that_ignores_its_timeout():
 def test_chrome_flags_do_not_hide_automation():
     root = Path(__file__).resolve().parents[1]
     assert not any("AutomationControlled" in flag for flag in chrome.FLAGS)
-    for file in ("browser/chrome.py", "applier/form_filler.py", "applier/captcha_handler.py",
+    for file in ("browser/chrome.py", "applier/captcha_handler.py",
                  "applier/harness/runner.py"):
         source = (root / "backend" / file).read_text()
         assert "AutomationControlled" not in source
         assert "playwright_stealth" not in source
-    assert "--disable-infobars" not in (root / "backend/applier/form_filler.py").read_text()
 
 
 @pytest.fixture
@@ -468,29 +429,6 @@ async def test_the_owner_answers_dialogs_on_their_turn(owner_chrome, owner, fina
             assert await page.evaluate("window.sent") is False
 
 
-@pytest.mark.parametrize("mode", ["assisted", "auto"])
-async def test_a_blocked_chrome_stops_every_tier(monkeypatch, mode):
-    from backend.applier.assisted_apply import AssistedApplyStrategy
-    from backend.applier.auto_apply import AutoApplyStrategy
-    from backend.config import settings
-
-    monkeypatch.setattr(settings, "DECISION_MODEL_URL", "")
-    monkeypatch.setattr(settings, "APPLY_TIER1_ENABLED", True)
-    strategy = (AssistedApplyStrategy if mode == "assisted" else AutoApplyStrategy)()
-    blocked = AsyncMock(side_effect=chrome.AttachBlocked())
-    strategy._form_filler = MagicMock(fill_only=blocked, fill_and_submit=blocked)
-    tier2 = AsyncMock()
-    monkeypatch.setattr(strategy, "_browser_use_apply", tier2, raising=False)
-    monkeypatch.setattr(strategy, "_browser_use_fill", tier2, raising=False)
-    kwargs = {"job_id": 1} if mode == "auto" else {}
-    result = await strategy.apply(
-        apply_url="https://jobs.example.com/a", full_name="Ada", email="ada@example.com",
-        phone="", location="", **kwargs,
-    )
-    assert result.status == "failed" and "Close the open dialog box" in result.message
-    tier2.assert_not_awaited()
-
-
 async def test_dialog_left_open_is_seen_and_not_closed(owner_chrome, owner):
     from playwright.async_api import async_playwright
 
@@ -508,32 +446,6 @@ async def test_dialog_left_open_is_seen_and_not_closed(owner_chrome, owner):
         await dialogs[0].accept()  # it was still there for the owner
         assert await chrome.dialog_left_open(page) is False
         assert await page.evaluate("window.sent") is True
-
-
-@pytest.mark.parametrize("mode", ["assisted", "auto"])
-async def test_a_blocked_destination_stops_every_tier(monkeypatch, mode):
-    from backend.applier.assisted_apply import AssistedApplyStrategy
-    from backend.applier.auto_apply import AutoApplyStrategy
-    from backend.applier.site_policy import refuse_blocked_site
-    from backend.config import settings
-
-    monkeypatch.setattr(settings, "DECISION_MODEL_URL", "")
-    monkeypatch.setattr(settings, "APPLY_TIER1_ENABLED", True)
-    strategy = (AssistedApplyStrategy if mode == "assisted" else AutoApplyStrategy)()
-
-    async def redirected(*args, **kwargs):
-        refuse_blocked_site("https://fr.indeed.com/viewjob?jk=1")
-
-    strategy._form_filler = MagicMock(fill_only=redirected, fill_and_submit=redirected)
-    tier2 = AsyncMock()
-    monkeypatch.setattr(strategy, "_browser_use_apply", tier2, raising=False)
-    monkeypatch.setattr(strategy, "_browser_use_fill", tier2, raising=False)
-    result = await strategy.apply(
-        apply_url="https://jobs.example.com/a", full_name="Ada", email="ada@example.com",
-        phone="", location="", **({"job_id": 1} if mode == "auto" else {}),
-    )
-    assert result.status == "failed" and "Indeed" in result.message
-    tier2.assert_not_awaited()
 
 
 needs_proc = pytest.mark.skipif(not Path("/proc/self/cmdline").exists(), reason="needs /proc")

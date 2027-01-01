@@ -13,6 +13,7 @@ from sqlalchemy import func, select, update
 from backend.applier import LEGACY_APPLIED_ALIASES, POSSIBLY_SUBMITTED_STATUSES, prepare
 from backend.applier.engine import ApplicantInfo, ApplicationEngine, ApplyMode
 from backend.applier.manual_apply import ApplicationResult
+from backend.applier.review import Attempt
 from backend.browser import chrome
 from backend.config import settings
 from backend.database import AsyncSessionLocal
@@ -98,7 +99,7 @@ def queue(monkeypatch):
         return ApplicationResult(
             status="awaiting_user_submission", method="assisted", message=state.message)
 
-    engine._assisted.apply = fill
+    monkeypatch.setattr("backend.applier.harness.runner.harness_apply", fill)
     monkeypatch.setattr(chrome, "ensure_chrome_running", MagicMock())
     monkeypatch.setattr(prepare, "find_tab", AsyncMock(return_value=None))
     monkeypatch.setattr(
@@ -901,9 +902,10 @@ def test_not_sent_route(client):
     reply = client.post(f"/api/applications/{doubtful}/not-sent?sure=true")
     assert reply.status_code == 200 and reply.json()["status"] == "cancelled"
     pending = asyncio.run(add("pending"))  # as after a result that could not be recorded
-    client.app.state.apply_engine._reservations[match_id] = pending
+    attempts = client.app.state.apply_engine._attempts
+    attempts[match_id] = Attempt(match_id, reservation=pending)
     assert client.post(f"/api/applications/{pending}/not-sent?sure=true").status_code == 409
-    client.app.state.apply_engine._reservations.clear()
+    attempts.clear()
     assert client.post(f"/api/applications/{pending}/confirm-submitted").json()[
         "status"] == "applied"
 

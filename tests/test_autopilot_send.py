@@ -69,7 +69,6 @@ def judging(model, *concerns):
 @pytest_asyncio.fixture(loop_scope="module")
 async def auto(tab, monkeypatch):  # noqa: F811
     """The real queue, engine, strategy and form driver on a page of the test."""
-    monkeypatch.setattr(settings, "DECISION_MODEL_URL", "")
     monkeypatch.setattr(settings, "jobpilot_auto_submit_enabled", False)
     monkeypatch.setattr(chrome, "ensure_chrome_running", MagicMock())
     monkeypatch.setattr(runner, "UNATTENDED_WAIT_S", 0.2)
@@ -1061,14 +1060,14 @@ async def test_a_declaration_of_a_fact_or_of_more_is_the_owners_at_the_full_leve
     (dict(paused=True), "paused"), (dict(enabled=False), "paused"),
 ])
 async def test_pause_between_filling_and_the_click_stops_it(auto, monkeypatch, values, words):
-    original = runner._left_to_owner
+    original = runner.check_send
 
     async def then_paused(*args):
         found = await original(*args)
         await change(**values)
         return found
 
-    monkeypatch.setattr(runner, "_left_to_owner", then_paused)
+    monkeypatch.setattr(runner, "check_send", then_paused)
     application, request = await auto.run(form(NAME))
     assert auto.clicks == 0 and application.status == "awaiting_submission"
     assert words in request.reason and autopilot.PRESSED not in await events()
@@ -1149,7 +1148,6 @@ async def test_an_account_for_a_picked_job_needs_the_terms_permission(
 
 
 async def test_without_a_form_model_the_owner_sends(auto, monkeypatch):
-    monkeypatch.setattr(settings, "DECISION_MODEL_URL", "http://model.invalid/v1")
     seen = []
 
     async def apply(**kwargs):
@@ -1332,14 +1330,14 @@ async def test_a_send_button_that_waits_for_the_captcha_is_pressed_after_it(auto
 
 async def test_a_captcha_answer_that_ended_before_the_send_holds_the_form(auto, monkeypatch):
     solver(monkeypatch)
-    read = runner._left_to_owner
+    read = runner.check_send
 
     async def late(page, *args, **kwargs):
         reasons = await read(page, *args, **kwargs)
         await page.evaluate("document.querySelector('[name=g-recaptcha-response]').value = ''")
         return reasons
 
-    monkeypatch.setattr(runner, "_left_to_owner", late)
+    monkeypatch.setattr(runner, "check_send", late)
     _application, request = await auto.run(form(NAME, more=ROBOT))
     assert auto.clicks == 0 and "The page changed after the last check" in request.reason
 
@@ -1427,14 +1425,14 @@ async def test_what_the_first_step_said_still_counts_at_the_last(auto):
 
 
 async def test_a_change_below_the_screen_after_the_ready_check_is_seen(auto, monkeypatch):
-    left = runner._left_to_owner
+    left = runner.check_send
 
     async def changed(*args):
         reasons = await left(*args)
         await auto.tab.page.evaluate("news.checked = true")
         return reasons
 
-    monkeypatch.setattr(runner, "_left_to_owner", changed)
+    monkeypatch.setattr(runner, "check_send", changed)
     await auto.run(form(NAME) + "<div style='height:2500px'></div>" + NEWS)
     assert auto.clicks == 0
 
@@ -1455,14 +1453,14 @@ async def test_terms_of_a_form_that_was_not_sent_are_not_recorded(auto, monkeypa
 
 async def test_a_form_that_is_ready_after_the_active_hours_is_not_sent(auto, monkeypatch):
     """The hours are read again just before the click, not only when the form starts."""
-    original = runner._left_to_owner
+    original = runner.check_send
 
     async def then_closed(*args):
         found = await original(*args)
         monkeypatch.setattr(autopilot, "opens_at", lambda state, now: now)
         return found
 
-    monkeypatch.setattr(runner, "_left_to_owner", then_closed)
+    monkeypatch.setattr(runner, "check_send", then_closed)
     application, request = await auto.run(form(NAME))
     assert auto.clicks == 0 and application.status == "awaiting_submission"
     assert "active hours are over" in request.reason

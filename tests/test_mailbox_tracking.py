@@ -874,9 +874,9 @@ async def test_a_form_records_the_hosts_it_went_through():
         db.add(request)
         await db.commit()
         request_id = request.id
-    state = {"wanted": request_id, "reached": {"www.linkedin.com", "careers.example-ats.io"}}
+    state = runner.RequestState(
+        request_id, reached={"www.linkedin.com", "careers.example-ats.io"})
     await runner._save_request(
-        request_id,
         ApplicationResult(status=RESULT_AWAITING_USER, method="assisted", message="ready"),
         state,
     )

@@ -23,6 +23,7 @@ from backend.applier.engine import ApplicantInfo
 from backend.applier.harness import account_flow, accounts, agent, runner
 from backend.applier.harness.send_guard import another_step_follows, step_evidence
 from backend.applier.harness.site_entry import open_site_form
+from backend.applier.review import Attempt
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.models.user import UserProfile
@@ -126,16 +127,16 @@ async def tab(browser, monkeypatch):
 async def apply(tab, tmp_path, url):
     cv = tmp_path / fa.CV_NAME
     cv.write_bytes(b"%PDF-1.4 invented applicant")
-    saved = {}
+    state = runner.RequestState()
     async with asyncio.timeout(60):
-        result = await runner._harness_apply(
-            mode="assisted", apply_url=url, job_id=None, cv_pdf=cv, letter_pdf=None,
+        result = await runner.Filling(
+            mode="assisted", apply_url=url, match_id=None, cv_pdf=cv, letter_pdf=None,
             applicant=ApplicantInfo(
                 full_name=APPLICANT["full_name"], email=APPLICANT["email"],
                 phone=APPLICANT["phone"], location=APPLICANT["city"],
                 linkedin_url="", additional_answers_json="{}"),
-            models=[Model()], state=saved)
-    return result, saved.get("result"), tab.context.pages[-1]
+            attempt=Attempt(), models=[Model()], state=state).run()
+    return result, state.result, tab.context.pages[-1]
 
 
 def last_trace():

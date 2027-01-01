@@ -1,16 +1,23 @@
-"""Run the browser harness before the existing application tiers, with owner review."""
+"""Run the form driver for one application, then review or send the filled form."""
+
+from __future__ import annotations
 
 import asyncio
-import copy
 import json
 import logging
 import platform
 import re
 import uuid
+from collections.abc import Awaitable, Callable
+from contextlib import suppress
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple, assert_never
 from urllib.parse import urlsplit
 
+from playwright.async_api import BrowserContext, Frame, Page, Playwright
 from playwright.async_api import Error as PlaywrightError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.applier import (
     RESULT_AWAITING_USER,
@@ -25,13 +32,13 @@ from backend.applier import (
     persona,
     site_policy,
 )
-from backend.applier.form_filler import (
-    _MAX_REVIEW_ROUNDS,
-    PlaywrightFormFiller,
-    _publish_review,
-    _wait_decision,
+from backend.applier.manual_apply import (
+    SENT_PERHAPS,
+    ApplicationResult,
+    ResultMethod,
+    ResultStatus,
 )
-from backend.applier.manual_apply import ApplicationResult, ResultMethod
+from backend.applier.review import MAX_REVIEW_ROUNDS, Attempt, ReviewTimedOut
 from backend.applier.site_policy import (
     BlockedSite,
     may_type_here,
@@ -42,7 +49,7 @@ from backend.applier.site_policy import (
 )
 from backend.applier.verification import page_text, verify_page
 from backend.browser.choices import SITES
-from backend.browser.chrome import DIALOG_OPEN, dialog_left_open, owner_answers
+from backend.browser.chrome import DIALOG_OPEN, dialog_left_open, dialog_note, owner_answers
 from backend.browser.sessions import NAMES
 from backend.config import settings
 from backend.database import AsyncSessionLocal
@@ -50,7 +57,6 @@ from backend.latex.artifacts import resolve_base_source, sha256_file
 from backend.latex.letter_file import make_letter_file
 from backend.llm import usage
 from backend.llm.chain import LETTER_TOKENS, TEXT_TOKENS, WritingChain
-from backend.llm.factory import make_llm_client
 from backend.models.assist import PrepareRequest
 from backend.monitor.awake import stay_awake
 from backend.utils.time import naive_utc_now
@@ -62,22 +68,23 @@ from .agent import (
     _MAY_HAVE_SENT,
     MAX_IDLE_STEPS,
     NO_PROGRESS,
+    Doubt,
     HarnessBlocked,
     HarnessResult,
     PostingClosed,
+    Setup,
     build_goal,
     check_this_field,
     human_pause,
     markers,
-    profile_slots,
     run_harness,
     saved_question,
 )
-from .decide import DecisionError, SystemOneClient
 from .execute import act
-from .form_config import LOCAL_ONLY_HINT, load_form_config, usable_models
-from .form_model import CONCERNS, ModelChain
+from .form_config import LOCAL_ONLY_HINT, FormModelConfig, load_form_config, usable_models
+from .form_model import CONCERNS, Fact, ModelChain
 from .infer import infer
+from .page_types import Control, Identity, Snapshot, controls, identity_of
 from .phone import wrong_under
 from .site_entry import open_site_form, site_button
 from .snapshot import StalePage, fresh, observe
@@ -99,10 +106,12 @@ from .unattended import (
     unproven_countries,
     written,
 )
-from .writing import TEXT_CHARS, clip, writing_prompt
+from .writing import TEXT_CHARS, Text, TextWanted, clip, writing_prompt
+
+if TYPE_CHECKING:
+    from backend.applier.engine import ApplicantInfo
 
 logger = logging.getLogger(__name__)
-_NOT_SENT = object()
 MAY_BE_SENT = "The page may have sent the application after the CAPTCHA was answered."
 PAGE_CHANGED = (
     "The page changed after the last check, so JobPilot did not send the form. "
@@ -208,7 +217,7 @@ def _is_linkedin(url: str) -> bool:
     return host == "linkedin.com" or host.endswith(".linkedin.com")
 
 
-async def _follow_offsite_apply(page, arrived=None) -> None:
+async def _follow_offsite_apply(page: Page, arrived=None) -> None:
     """From a job posting, open its application form before the harness starts.
 
     The harness never clicks a link that reads like "Apply", so without this it stops
@@ -267,7 +276,7 @@ async def _follow_offsite_apply(page, arrived=None) -> None:
         before, text = page.url, await page_text(page)
         link = page.locator("[data-jobpilot-apply]").first
         await link.click(timeout=5_000, trial=True)  # Fails here when it cannot be clicked.
-        sent = HarnessResult("ready", None, {}, [], [], [], 0, maybe_sent=True)
+        sent = HarnessResult("ready", None, {}, [], [], [], 0, doubt=Doubt("page"))
         try:
             await link.click(timeout=5_000)
         except Exception as exc:
@@ -299,7 +308,7 @@ _OPEN_BROWSERS = []
 OWN_TABS = {}
 
 
-async def _job_context(job_id):
+async def _job_context(job_id: int | None):
     """job_id is a JobMatch id; CV source follows the batch/tailoring pipeline."""
     from sqlalchemy import select
 
@@ -326,7 +335,7 @@ async def _job_context(job_id):
     return (job.title if job else "", job.company if job else "", cv_text)
 
 
-async def _job_countries(db, job_id) -> frozenset[str]:
+async def _job_countries(db: AsyncSession, job_id: int | None) -> frozenset[str]:
     """Where the job is, for a question on "the country of this job"."""
     from sqlalchemy import select
 
@@ -336,7 +345,7 @@ async def _job_countries(db, job_id) -> frozenset[str]:
         select(Job.location).join(JobMatch).where(JobMatch.id == job_id)))
 
 
-async def _writing_context(job_id) -> dict:
+async def _writing_context(job_id: int | None) -> dict:
     """What a written text takes from the shortlist and from the owner's writing choices."""
     from sqlalchemy import select
 
@@ -371,11 +380,11 @@ def attempt_folder(cv_pdf: Path | None) -> Path:
     return folder
 
 
-def _trace_sink(folder: Path, request_id):
+def _trace_sink(folder: Path, request_id: int | None):
     """Write each step to the attempt's steps.jsonl and keep the request's count up to date."""
     path, count = folder / "steps.jsonl", [0]
 
-    async def sink(line):
+    async def sink(line: dict):
         count[0] += 1
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps({"n": count[0], **line}, ensure_ascii=False) + "\n")
@@ -391,7 +400,7 @@ def _trace_sink(folder: Path, request_id):
     return sink
 
 
-async def _note_attempt(folder: Path, request_id) -> None:
+async def _note_attempt(folder: Path, request_id: int | None) -> None:
     if request_id is None:
         return
     try:
@@ -410,33 +419,7 @@ def _plain(exc) -> str:
     return "The page did not open" if said.startswith("Page.goto:") else said
 
 
-class _DecisionClient:
-    """Transport errors enter the loop's blocked path, which preserves its result."""
-
-    def __init__(self):
-        self.client = SystemOneClient(
-            settings.DECISION_MODEL_URL,
-            api_key=settings.DECISION_MODEL_API_KEY.get_secret_value(),
-            model=settings.DECISION_MODEL_NAME,
-        )
-        self.model = self.client.model
-
-    async def post(self, body):
-        try:
-            return await self.client.post(body)
-        except DecisionError as exc:
-            # RequestTooLong must reach decide() for its single smaller retry.
-            from .decide import RequestTooLong
-
-            if isinstance(exc, RequestTooLong):
-                raise
-            raise HarnessBlocked(str(exc)) from exc
-
-    async def aclose(self):
-        await self.client.aclose()
-
-
-def _summary(result):
+def _summary(result: HarnessResult):
     answered = {q["question"] for q in result.open_questions if q.get("settled")}
     accepted = [*result.accepted_terms, *result.accepted_by_sending]
     return " ".join(
@@ -444,7 +427,7 @@ def _summary(result):
         for label, values in (
             ("Filled", [item["label"] for item in result.typed.values()]),
             ("Generated answers", result.written),
-            ("Chosen", getattr(result, "chosen", [])),
+            ("Chosen", result.chosen),
             ("Left for you", [q for q in result.needs_you if q not in answered]),
             ("Filled by the site", result.site_filled),
             *([("Accepted for you", accepted)] if accepted else []),
@@ -457,27 +440,22 @@ def _summary(result):
     )
 
 
-def _key(action):
+def _key(action: Control):
     return f"{action['frame']}:{action['node']}"
 
 
-def _identity(snap, action):
-    index = action["frame"]
-    return (snap["_frame_refs"][index], snap["frames"][index]["page_key"][0], action["node"])
-
-
-def _origin(url):
+def _origin(url: str):
     parsed = urlsplit(url)
     return parsed.scheme, parsed.hostname, parsed.port
 
 
-def _read_only(page, frame):
+def _read_only(page: Page, frame: Frame):
     while frame.parent_frame is not None and frame.url in {"about:blank", "about:srcdoc"}:
         frame = frame.parent_frame
     return _origin(frame.url) != _origin(page.url)
 
 
-async def _read_back(bindings):
+async def _read_back(bindings: dict[str, Identity]):
     values = {}
     for key, (frame, document, node) in bindings.items():
         try:
@@ -497,29 +475,27 @@ async def _read_back(bindings):
     return values
 
 
-async def _invalid_fields(snap, *, unreadable=None):
-    """Check forms in every frame; unreadable frames also block submission."""
-    invalid = False
+async def _invalid_fields(snap: Snapshot) -> tuple[bool, list]:
+    """Whether any frame holds an invalid field, and the frames that could not be read."""
+    invalid, unreadable = False, []
     for frame in snap["_frame_refs"]:
         try:
-            if await frame.evaluate(
+            invalid |= await frame.evaluate(
                 """() => {
                     const invalid = root => !!root.querySelector('form :invalid') ||
                         [...root.querySelectorAll('*')].some(e =>
                             e.shadowRoot && invalid(e.shadowRoot));
                     return invalid(document);
-                }"""
-            ):
-                invalid = True
+                }""")
         except Exception as exc:
-            logger.warning("Could not read harness frame during validation: %s", exc)
-            invalid = True
-            if unreadable is not None:
-                unreadable.append(frame)
-    return invalid
+            logger.warning("Could not read a frame during validation: %s", type(exc).__name__)
+            unreadable.append(frame)
+    return invalid, unreadable
 
 
-async def _still_unsent(page, snap, action, bindings, reviewed):
+async def _still_unsent(
+    page: Page, snap: Snapshot, action: Control, bindings: dict[str, Identity], reviewed,
+):
     """Whether the approved form is still there, unchanged, with its submit button ready.
 
     A blocked click only proves that JobPilot did not send the form. The owner or a page
@@ -527,7 +503,7 @@ async def _still_unsent(page, snap, action, bindings, reviewed):
     """
     if page.url != snap["url"] or await _read_back(bindings) != reviewed:
         return False
-    frame, document, node = _identity(snap, action)
+    frame, document, node = identity_of(snap, action)
     return await frame.evaluate(
         """([document, node, text, value]) => {
             const c = window.__jobpilotHarness, e = c?.nodes.get(node);
@@ -537,45 +513,53 @@ async def _still_unsent(page, snap, action, bindings, reviewed):
                 plain(e.innerText) === plain(text) &&
                 ('value' in e ? String(e.value) : '') === value;
         }""",
-        [document, node, action["full_text"], action["value"]],
+        [document, node, action.get("full_text", ""), action["value"]],
     )
 
 
+class _Ended(NamedTuple):
+    """The review is over: JobPilot presses nothing more."""
+
+    status: ResultStatus
+    said: str
+
+
+class _LookAgain(NamedTuple):
+    """Nothing was sent, and the form is not the one that was approved."""
+
+    said: str
+
+
 async def _submit(
-    page, snap, action, *, bindings, reviewed, clean=lambda value: value, chain=None,
+    page: Page, snap: Snapshot, action: Control, *, bindings: dict[str, Identity], reviewed,
     pressed=None,
-):
+) -> _Ended | _LookAgain:
     """Every outcome after dispatch is final, including a click that raises."""
     from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
-    from backend.applier.verification import page_text
-
     try:
         before_text = await page_text(page)
+
+        async def look():
+            return await verify_page(page, before_url=snap["url"], before_text=before_text)
+
         try:
             await act(page, snap, action)
         except StalePage:
-            if action["kind"] != "click":
-                raise
-            check = await verify_page(page, before_url=snap["url"], before_text=before_text)
+            check = await look()
             if check.outcome == "confirmed":
-                return RESULT_CONFIRMED, check.evidence
-            if not await _still_unsent(page, snap, action, bindings, reviewed):
-                return RESULT_NEEDS_VERIFICATION, (
-                    "JobPilot did not click submit, but the page changed after your approval. "
-                    "Check the open tab before applying again."
-                )
-            return _NOT_SENT, (
-                "The submit button could not be clicked; nothing was sent. "
-                "Review and approve again."
-            )
+                return _Ended(RESULT_CONFIRMED, check.evidence)
+            if await _still_unsent(page, snap, action, bindings, reviewed):
+                return _LookAgain("The submit button could not be clicked; nothing was sent.")
+            return _Ended(
+                RESULT_NEEDS_VERIFICATION,
+                "JobPilot did not click submit, but the page changed after your approval. "
+                "Check the open tab before applying again.")
         if pressed is not None:
             await pressed()
-        try:
+        with suppress(PlaywrightTimeoutError):  # A slow destination still needs verification.
             await page.wait_for_load_state("networkidle", timeout=10_000)
-        except PlaywrightTimeoutError:
-            pass  # A slow destination still needs verification.
-        check = await verify_page(page, before_url=snap["url"], before_text=before_text)
+        check = await look()
         # A page that sends in the background shows its answer a moment later (live
         # 2026-12-29: a one-page form went to its "success" address after this first look,
         # and a sent application was recorded as "check the site").
@@ -583,16 +567,16 @@ async def _submit(
         while check.outcome == "unknown" and waited < CONFIRMATION_WAIT_S:
             await asyncio.sleep(_CONFIRMATION_LOOK_S)
             waited += _CONFIRMATION_LOOK_S
-            check = await verify_page(page, before_url=snap["url"], before_text=before_text)
-        if check.outcome == "confirmed":
-            return RESULT_CONFIRMED, check.evidence
+            check = await look()
         # Only what code reads on the page confirms a send; no model's judgement does.
-        return RESULT_NEEDS_VERIFICATION, check.evidence
+        return _Ended(
+            RESULT_CONFIRMED if check.outcome == "confirmed" else RESULT_NEEDS_VERIFICATION,
+            check.evidence)
     except Exception as exc:
-        return RESULT_NEEDS_VERIFICATION, f"Submission interrupted: {exc}"[:300]
+        return _Ended(RESULT_NEEDS_VERIFICATION, f"Submission interrupted: {exc}"[:300])
 
 
-def _doubts(result, state) -> list[str]:
+def _doubts(result: HarnessResult, state) -> list[str]:
     """The form model's judgement as a reason to hold, beside every check of the code.
 
     It is that of the whole form: the worst of its steps. Only "none" passes, and a form that
@@ -607,24 +591,41 @@ def _doubts(result, state) -> list[str]:
     return ["the last page had not loaded when the form model judged it"] if result.unjudged else []
 
 
-def _finding(result) -> str:
+def _finding(result: HarnessResult | None) -> str:
     """What the form model found wrong with the form, or "". It is asked only with the check on."""
-    if getattr(result, "concern", "") not in CONCERNS:
+    if result is None or result.concern not in CONCERNS:
         return ""
     return (f"the form may not be a normal application ({result.concern}, seen at step "
             f"{result.concern_step})")
 
 
-def _warning(result) -> str:
+def _warning(result: HarnessResult | None) -> str:
     """The same as a sentence, for a form that goes to the owner because the run stopped."""
     found = _finding(result)
     return f"Careful: {found}. " if found else ""
 
 
-async def _left_to_owner(
-    page, result, facts, state, company, title="", site="", files=(),
-) -> list[str]:
-    """Why autopilot may not send a form that is ready. Notes what sending it accepts.
+@dataclass(frozen=True)
+class SendCheck:
+    """What stands against a send without the owner, and what such a send accepts for him."""
+
+    reasons: list[str] = field(default_factory=list)
+    signature: str = ""  # the page that was judged
+    accepted: list[str] = field(default_factory=list)  # sentences that the send itself accepts
+    notices: list[str] = field(default_factory=list)  # of the job site, on what it keeps
+    ticked_again: list[str] = field(default_factory=list)
+
+    def note(self, result: HarnessResult) -> None:
+        result.page_signature = self.signature
+        result.accepted_by_sending, result.kept_by_site = self.accepted, self.notices
+        for words in self.ticked_again:
+            result.left_unticked.remove(words)
+
+
+async def check_send(
+    page: Page, result: HarnessResult, facts: list[Fact], state, company: str, title: str = "", site: str = "", files=(),
+) -> SendCheck:
+    """Why autopilot may not send a form that is ready, and what sending it accepts.
 
     *site*: the job site whose stored profile goes with the application, if it is one.
     *files*: the names of the documents JobPilot attached.
@@ -653,20 +654,19 @@ async def _left_to_owner(
     if left := [q for q in result.needs_you if q not in settled]:
         reasons.append("left for you: " + ", ".join(left))
     submit = result.submit_action
+    assert submit is not None
     label = f"{submit.get('full_label', '')} {submit.get('full_text', '')}"
     if not _CLEAR_SEND.search(label) or not only_sends(label):
         reasons.append(f'look at the button "{submit["label"]}"')
     try:
         read = await read_page(page, facts)
     except Exception:  # noqa: BLE001 - an unread page may hold any condition
-        return [*reasons, "a part of the page could not be read"]
+        return SendCheck([*reasons, "a part of the page could not be read"])
     if read.closed:
         reasons.append("a part of the page could not be read")
-    result.page_signature = read.signature
     # A box that was left or made empty is read once more, in the page: it can tick it again.
-    if again := ticked_again(result.left_unticked, [*read.ticked, *read.ticked_also]):
-        for words in again:
-            result.left_unticked.remove(words)
+    again = ticked_again(result.left_unticked, [*read.ticked, *read.ticked_also])
+    if again:
         reasons.append("the page ticked this again: " + ", ".join(again)[:300])
     # The country of a phone widget counts as it was last seen, on this page or an earlier one.
     countries = unproven_countries({**result.countries, **read.countries})
@@ -689,12 +689,12 @@ async def _left_to_owner(
             "such a form in full only where the whole form is of one site")
     settled = result.stored_files if measured else []
     mine = set(files) if settled else set()
-    at_end: dict = {}
+    at_end: dict[str, set[Identity]] = {}
     for frame, document, node, name in read.unlisted_files:
         at_end.setdefault(name, set()).add((frame, document, node))
 
-    def own(name, where) -> bool:
-        return name in mine and bool(where) and where <= result.own_entries
+    def own(name: str, where: set[Identity] | None) -> bool:
+        return bool(name in mine and where and where <= result.own_entries)
 
     if hidden := list(dict.fromkeys([
         *(name for name in result.unlisted if not own(name, result.unlisted_at.get(name))),
@@ -706,7 +706,8 @@ async def _left_to_owner(
         reasons.append(
             "a picture on the page has no text description, read it: " + ", ".join(pictures)[:300])
     # Also what an earlier step said.
-    boxes = [*result.accepted_terms, *result.accepted_shown, *result.left_unticked]
+    boxes = [*result.accepted_terms, *result.accepted_shown,
+             *(words for words in result.left_unticked if words not in again)]
     with_profile = bool(site and state.site_profile)
     # Behind a modal dialog, what speaks of applying is judged as the form's own words are.
     beyond = read.beyond
@@ -740,8 +741,8 @@ async def _left_to_owner(
     more = list(dict.fromkeys([*result.beside_notice, *(
         shown if shown is not None else ["the notice of the site, which is not shown as a text"]
     )])) if notice else []
-    result.kept_by_site = [] if more else notice
-    if kept := [line for line in kept if line not in result.kept_by_site]:
+    notice = [] if more else notice
+    if kept := [line for line in kept if line not in notice]:
         reasons.append("the site sends a document or profile it holds: " + "; ".join(kept)[:300])
     if more:
         reasons.append("after the notice of the site stands: " + "; ".join(more)[:300])
@@ -758,226 +759,221 @@ async def _left_to_owner(
         # Only the words beside a permitted notice: the owner looks for these.
         reasons.append("read this on the page: " + "; ".join(
             s for s in accepted if not (state.accept_terms and notice_only(s, company)))[:500])
-    elif not reasons:
-        result.accepted_by_sending = accepted
-    return reasons
+    return SendCheck(reasons, read.signature, [] if reasons else accepted, notice, again)
 
 
-async def _sent_meanwhile(result) -> bool:
+async def _sent_meanwhile(result: HarnessResult) -> bool:
     """Whether the form may be sent already, since JobPilot tried its CAPTCHA."""
     return result.send_watch is not None and await result.send_watch.sent()
 
 
 async def _review(
-    page, result, *, job_id, documents, confirm_event, cancel_event, on_review, on_get_patches,
-    clean=lambda value: value, chain=None, gate=None, pressed=None,
-):
+    page: Page, result: HarnessResult, *, attempt: Attempt, documents, clean=lambda value: value, gate=None,
+    pressed=None,
+) -> _Ended:
     """Check the filled form again and press the button that sends it, once.
 
     The owner's approval starts the checks. Without him, *gate* is asked last, just before the
     click, and says why not. Whatever changed since the ready check then goes to him: only he can
     look at a page a second time.
     """
-    confirm_event = confirm_event or asyncio.Event()
-    cancel_event = cancel_event or asyncio.Event()
-    doc_hashes = {p: sha256_file(p) for p in documents}
-    snap = await observe(page)
-    submit = result.submit_action
-    # Pin the actual document and node, not just an index that navigation can reuse.
-    if submit not in snap["actions"]:
-        return (
-            RESULT_AWAITING_USER,
-            "The submit control changed; review and submit in the open tab.",
-        )
-    submit_identity = _identity(snap, submit)
-    bindings, labels, here = {}, {}, {}
-    for key, item in result.typed.items():
-        index, node = map(int, key.split(":"))
-        if index < len(snap["frames"]) and snap["frames"][index] is not None and (
-            item.get("document") in (None, snap["frames"][index]["page_key"][0])
-        ):
-            bindings[key] = _identity(snap, {"frame": index, "node": node})
-            labels[key], here[key] = item["label"], item["value"]
-    # Also offer fields left empty, so the owner can supply missing facts.
-    for action in snap["actions"]:
-        if action["kind"] == "fill":
-            bindings[_key(action)] = _identity(snap, action)
-            labels[_key(action)] = action["label"]
-    fields = await _read_back(bindings)
-    # A field of an earlier step may be gone from the page; it was read when it was filled.
-    for key in set(result.passed) - set(fields):
-        bindings.pop(key, None)
-        labels.pop(key, None)
-    # A phone number beside a dialling code of another country would be sent as another number.
-    for key, value in here.items():
-        if key in fields and (wrong := await wrong_under(
-                bindings[key][0], bindings[key][2], value, fields[key])):
-            return RESULT_AWAITING_USER, f'Check the field "{labels[key]}": {wrong}.'
-    if gate is not None and (
-        markers(snap) != result.ready_markers
-        or any(key in fields and not same_value(value, fields[key]) for key, value in here.items())
-    ):
-        return RESULT_AWAITING_USER, PAGE_CHANGED
-    read_only = {key for key, (frame, _, _) in bindings.items() if _read_only(page, frame)}
-    inventory = "; ".join(
-        f"{key}: {label}{' (read-only)' if key in read_only else ''}"
-        for key, label in labels.items()
-    )
+    review = _Review(page, result, attempt, clean, gate, pressed,
+                     {path: sha256_file(path) for path in documents})
+    if stopped := await review.start():
+        return stopped
+    return await (review.with_owner() if gate is None else review.alone())
 
-    async def unreadable_review(fields):
-        note = "Some reviewed fields are no longer readable; check the open tab."
-        if gate is not None:
-            return RESULT_AWAITING_USER, note
-        await _publish_review(
-            job_id,
-            clean(fields),
-            await PlaywrightFormFiller._screenshot(page),
-            clean(f"{_summary(result)} Fields: {inventory}. {note}"),
-            on_review=on_review,
-        )
-        return RESULT_AWAITING_USER, note
 
-    note = ""
-    for _round in range(_MAX_REVIEW_ROUNDS):
-        if gate is not None and _round:
-            return RESULT_AWAITING_USER, note or PAGE_CHANGED
-        reviewed = await observe(page)
-        if gate is None:
-            confirm_event.clear()
-            await _publish_review(
-                job_id,
-                clean(fields),
-                await PlaywrightFormFiller._screenshot(page),
-                clean(f"{_summary(result)} Fields: {inventory}. {note}".strip()),
-                on_review=on_review,
-            )
+@dataclass
+class _Review:
+    """The filled form as it was last read, and the button that sends it."""
+
+    page: Page
+    result: HarnessResult
+    attempt: Attempt
+    clean: Callable
+    gate: Callable[[], Awaitable[str]] | None
+    pressed: Callable[[], Awaitable[None]] | None
+    hashes: dict[Path, str]
+    submit: tuple = ()  # the exact control, not an index that navigation can reuse
+    bindings: dict[str, tuple] = field(default_factory=dict)
+    labels: dict[str, str] = field(default_factory=dict)
+    fields: dict[str, str] = field(default_factory=dict)
+    read_only: set[str] = field(default_factory=set)
+
+    async def start(self) -> _Ended | None:
+        """Bind every field that was filled, and the empty ones: the owner may fill them."""
+        result, snap = self.result, await observe(self.page)
+        if result.submit_action is None or result.submit_action not in snap["actions"]:
+            return _Ended(RESULT_AWAITING_USER,
+                          "The submit control changed; review and submit in the open tab.")
+        self.submit = identity_of(snap, result.submit_action)
+        typed = {}
+        for key, item in result.typed.items():
+            index, node = map(int, key.split(":"))
+            state = snap["frames"][index] if index < len(snap["frames"]) else None
+            if state is not None and item.get("document") in (None, state["page_key"][0]):
+                self.bindings[key] = identity_of(snap, {"frame": index, "node": node})
+                self.labels[key], typed[key] = item["label"], item["value"]
+        for action in controls(snap):
+            if action["kind"] == "fill":
+                self.bindings[_key(action)] = identity_of(snap, action)
+                self.labels[_key(action)] = action["label"]
+        self.fields = await _read_back(self.bindings)
+        # A field of an earlier step may be gone from the page; it was read when it was filled.
+        for key in set(result.passed) - set(self.fields):
+            self.bindings.pop(key, None)
+            self.labels.pop(key, None)
+        if wrong := await self.wrong_number(typed):
+            return wrong
+        if self.gate is not None and (markers(snap) != result.ready_markers or any(
+                key in self.fields and not same_value(value, self.fields[key])
+                for key, value in typed.items())):
+            return _Ended(RESULT_AWAITING_USER, PAGE_CHANGED)
+        self.read_only = {
+            key for key, (frame, _, _) in self.bindings.items() if _read_only(self.page, frame)}
+        return None
+
+    async def wrong_number(self, values) -> _Ended | None:
+        """A phone number beside another country's code would be sent as another number."""
+        for key, value in values.items():
+            if key in self.fields and key in self.bindings:
+                frame, _, node = self.bindings[key]
+                if wrong := await wrong_under(frame, node, value, self.fields[key]):
+                    return _Ended(
+                        RESULT_AWAITING_USER, f'Check the field "{self.labels[key]}": {wrong}.')
+        return None
+
+    async def show(self, fields, note: str = "") -> None:
+        inventory = "; ".join(
+            f"{key}: {label}{' (read-only)' if key in self.read_only else ''}"
+            for key, label in self.labels.items())
+        await self.attempt.publish(self.page, self.clean(fields), self.clean(
+            f"{_summary(self.result)} Fields: {inventory}. {note}".strip()))
+
+    async def alone(self) -> _Ended:
+        reviewed = await observe(self.page)
+        if await dialog_left_open(self.page):
+            return _Ended(RESULT_AWAITING_USER, DIALOG_OPEN)
+        end = await self.press(reviewed)
+        return end if isinstance(end, _Ended) else _Ended(RESULT_AWAITING_USER, end.said)
+
+    async def with_owner(self) -> _Ended:
+        note = ""
+        for _ in range(MAX_REVIEW_ROUNDS):
+            reviewed = await observe(self.page)
+            await self.show(self.fields, note)
             try:
-                with owner_answers(page):
-                    decided = await _wait_decision(confirm_event, cancel_event)
-                if not decided:
-                    return RESULT_CANCELLED, "Cancelled by user."
-            except RuntimeError as exc:
-                return RESULT_CANCELLED, str(exc)
-        if await dialog_left_open(page):
-            return RESULT_AWAITING_USER, DIALOG_OPEN
-        patches = (on_get_patches(job_id) if on_get_patches and gate is None else None) or {}
-        if patches:
-            failed = []
-            for key, value in patches.items():
-                current = await observe(page)
-                action = next(
-                    (a for a in current["actions"] if a["kind"] == "fill" and _key(a) == key), None
-                )
-                if (
-                    key in read_only
-                    or action is None
-                    or bindings.get(key) != _identity(current, action)
-                ):
-                    failed.append(key)
-                    continue
-                try:
-                    await act(page, current, action, value)
-                except Exception:
-                    failed.append(key)
-            fields = await _read_back(bindings)
-            # A corrected phone number is judged like one that JobPilot typed.
-            for key, value in patches.items():
-                if key in fields and key in bindings and (wrong := await wrong_under(
-                        bindings[key][0], bindings[key][2], value, fields[key])):
-                    return RESULT_AWAITING_USER, f'Check the field "{labels[key]}": {wrong}.'
-            failed.extend(k for k, v in patches.items() if fields.get(k) != v and k not in failed)
-            note = (
-                f"Corrections could not be applied: {', '.join(failed)}."
-                if failed
-                else "Corrections applied — review the result."
-            )
-            continue
-        current = await _read_back(bindings)
-        if set(current) != set(bindings):
-            return await unreadable_review(current)
-        if current != fields or not await fresh(page, reviewed):
-            fields, note = current, "The page changed after your review — check it again."
-            continue
-        snap = await observe(page)
-        action = next(
-            (
-                a
-                for a in snap["actions"]
-                if a["kind"] == "click" and _identity(snap, a) == submit_identity
-            ),
-            None,
-        )
-        if action is None:
+                with owner_answers(self.page):
+                    if not await self.attempt.approved():
+                        return _Ended(RESULT_CANCELLED, "Cancelled by user.")
+            except ReviewTimedOut as exc:
+                return _Ended(RESULT_CANCELLED, str(exc))
+            if await dialog_left_open(self.page):
+                return _Ended(RESULT_AWAITING_USER, DIALOG_OPEN)
+            if patches := self.attempt.corrections:
+                end = await self.correct(patches)
+            else:
+                end = await self.press(reviewed)
+            if isinstance(end, _Ended):
+                return end
+            note = end.said
+            self.fields = await _read_back(self.bindings)
+        return _Ended(RESULT_AWAITING_USER, f"{note} Review and submit in the open tab.")
+
+    async def correct(self, patches) -> _Ended | _LookAgain:
+        """Type the owner's corrections; he approves the form with them once more."""
+        failed = []
+        for key, value in patches.items():
+            current = await observe(self.page)
+            action = next((a for a in controls(current)
+                           if a["kind"] == "fill" and _key(a) == key), None)
+            if (key in self.read_only or action is None
+                    or self.bindings.get(key) != identity_of(current, action)):
+                failed.append(key)
+                continue
             try:
-                unsent = submit_identity == _identity(snap, submit) and await _still_unsent(
-                    page, snap, submit, bindings, current
-                )
+                await act(self.page, current, action, value)
             except Exception:
-                unsent = False
-            return RESULT_AWAITING_USER, (
+                failed.append(key)
+        self.fields = await _read_back(self.bindings)
+        if wrong := await self.wrong_number(patches):
+            return wrong
+        failed += [k for k, v in patches.items() if self.fields.get(k) != v and k not in failed]
+        return _LookAgain(f"Corrections could not be applied: {', '.join(failed)}." if failed
+                          else "Corrections applied — review the result.")
+
+    async def unreadable(self, fields) -> _Ended:
+        note = "Some reviewed fields are no longer readable; check the open tab."
+        if self.gate is None:
+            await self.show(fields, note)
+        return _Ended(RESULT_AWAITING_USER, note)
+
+    async def press(self, reviewed) -> _Ended | _LookAgain:
+        """Send the form when it is, to the last field, the one that was approved."""
+        page = self.page
+        current = await _read_back(self.bindings)
+        if set(current) != set(self.bindings):
+            return await self.unreadable(current)
+        if current != self.fields or not await fresh(page, reviewed):
+            return _LookAgain("The page changed after your review — check it again.")
+        snap = await observe(page)
+        action = next((a for a in controls(snap) if a["kind"] == "click"
+                       and identity_of(snap, a) == self.submit), None)
+        if action is None:
+            submit, unsent = self.result.submit_action, False
+            with suppress(Exception):
+                unsent = submit is not None and self.submit == identity_of(snap, submit) and await _still_unsent(
+                    page, snap, submit, self.bindings, current)
+            return _Ended(RESULT_AWAITING_USER, (
                 # Still there, so something covers it: a covered control is not listed.
                 "The submit button is covered and could not be clicked; nothing was sent. "
                 "Review and submit in the open tab."
-                if unsent else "The submit control changed; review and submit in the open tab."
-            )
-        unreadable = []
-        invalid = await _invalid_fields(snap, unreadable=unreadable)
+                if unsent else "The submit control changed; review and submit in the open tab."))
+        invalid, unreadable = await _invalid_fields(snap)
         if unreadable:
-            return await unreadable_review(
-                {key: value for key, value in current.items() if bindings[key][0] not in unreadable}
-            )
+            return await self.unreadable({
+                key: value for key, value in current.items()
+                if self.bindings[key][0] not in unreadable})
         if invalid:
-            note = "Required or invalid fields remain — fix them before approving."
-            continue
-        changed = [
-            p.name for p, digest in doc_hashes.items() if not p.exists() or sha256_file(p) != digest
-        ]
-        if changed:
-            return (
-                RESULT_FAILED,
-                f"Attached document(s) changed after review: {', '.join(changed)}.",
-            )
-        if cancel_event.is_set():
-            return RESULT_CANCELLED, "Cancelled by user."
-        if gate is not None:
-            # Whatever takes time comes first, so that the click follows the last look at once.
-            await pace.read(page, snap.get("text", ""))
-            if box := action.get("box"):
-                await pace.move_mouse(page, box[0] + box[2] / 2, box[1] + box[3] / 2)
-            if stopped := await gate():
-                return RESULT_AWAITING_USER, f"JobPilot did not send this form: {stopped}."
-            if cancel_event.is_set():  # He closed the request during the lines above.
-                return RESULT_CANCELLED, "Cancelled by user."
-            last = await read_page(page)
-            if (
-                last.closed or last.signature != result.page_signature
-                or not await fresh(page, snap, action) or await _read_back(bindings) != current
-            ):
-                return RESULT_AWAITING_USER, PAGE_CHANGED
-            if await _sent_meanwhile(result):
-                return RESULT_NEEDS_VERIFICATION, MAY_BE_SENT
-        status, message = await _submit(
-            page, snap, action, bindings=bindings, reviewed=current, clean=clean, chain=chain,
-            pressed=pressed,
-        )
-        if status is _NOT_SENT:
-            fields, note = await _read_back(bindings), message
-            if _round == _MAX_REVIEW_ROUNDS - 1:
-                return RESULT_AWAITING_USER, (
-                    "The submit button could not be clicked; nothing was sent. "
-                    "Review and submit in the open tab."
-                )
-            continue
-        return status, message
-    return RESULT_FAILED, f"No stable approved state after {_MAX_REVIEW_ROUNDS} review rounds."
+            return _LookAgain("Required or invalid fields remain — fix them before approving.")
+        if changed := [path.name for path, digest in self.hashes.items()
+                       if not path.exists() or sha256_file(path) != digest]:
+            return _Ended(RESULT_FAILED,
+                          f"Attached document(s) changed after review: {', '.join(changed)}.")
+        if self.attempt.cancel.is_set():
+            return _Ended(RESULT_CANCELLED, "Cancelled by user.")
+        if self.gate is not None and (stopped := await self.last_look(snap, action, current)):
+            return stopped
+        return await _submit(page, snap, action, bindings=self.bindings, reviewed=current,
+                             pressed=self.pressed)
+
+    async def last_look(self, snap: Snapshot, action: Control, current) -> _Ended | None:
+        """Without the owner: a person's pace, his permission, and the page once more."""
+        # Whatever takes time comes first, so that the click follows the last look at once.
+        await pace.read(self.page, snap.get("text", ""))
+        if box := action.get("box"):
+            await pace.move_mouse(self.page, box[0] + box[2] / 2, box[1] + box[3] / 2)
+        assert self.gate is not None
+        if stopped := await self.gate():
+            return _Ended(RESULT_AWAITING_USER, f"JobPilot did not send this form: {stopped}.")
+        if self.attempt.cancel.is_set():  # He closed the request during the lines above.
+            return _Ended(RESULT_CANCELLED, "Cancelled by user.")
+        last = await read_page(self.page)
+        if (last.closed or last.signature != self.result.page_signature
+                or not await fresh(self.page, snap, action)
+                or await _read_back(self.bindings) != current):
+            return _Ended(RESULT_AWAITING_USER, PAGE_CHANGED)
+        if await _sent_meanwhile(self.result):
+            return _Ended(RESULT_NEEDS_VERIFICATION, MAY_BE_SENT)
+        return None
 
 
-def _owner_message(result):
-    if getattr(result, 'no_progress', 0) == MAX_IDLE_STEPS:
-        result = copy.copy(result)
-        halted, result.no_progress = result.no_progress, 0
-        return (f'JobPilot stopped: {NO_PROGRESS} ({halted} steps in a row changed neither the '
-                'page nor the form). ' + _owner_message(result))
+def _owner_message(result: HarnessResult) -> str:
+    if result.no_progress == MAX_IDLE_STEPS:
+        return (f'JobPilot stopped: {NO_PROGRESS} ({MAX_IDLE_STEPS} steps in a row changed '
+                'neither the page nor the form). '
+                + _owner_message(replace(result, no_progress=0)))
     if result.waiting_for == 'captcha':
         return 'Complete the CAPTCHA in the open tab. ' + _summary(result)
     if result.waiting_for == 'permission':
@@ -991,9 +987,9 @@ def _owner_message(result):
     if report is not None and report.ready:
         return 'Review the open tab and submit manually when ready. ' + empty + _summary(result)
     reasons = []
-    if report is not None and (result.clicked_submit or result.maybe_sent):
-        reasons.append(('a button pressed earlier' if result.clicked_submit else 'the page')
-                       + ' may already have sent the application: look for a confirmation or an e-mail before you send it')
+    if report is not None and result.maybe_sent:
+        reasons.append(('a button pressed earlier' if result.doubt.by == 'press' else 'the page')
+                       + f' {SENT_PERHAPS}: look for a confirmation or an e-mail before you send it')
     questions = [q['question'] for q in result.open_questions if not q.get('settled')]
     # Named here, not only by the report: it may be older than the field the page changed.
     checks = [check_this_field(name) for name in result.interrupted]
@@ -1017,25 +1013,24 @@ def _owner_message(result):
     if result.submit_action and (report is None or result.form_gone):
         reasons.append(f'press "{result.submit_action["label"]}"' + (
             f" ({result.press_why})"
-            if getattr(result, "press_why", "") and result.stop == "submit_point" else ""))
+            if result.press_why and result.stop == "submit_point" else ""))
     detail = '; '.join(reasons or ['check the remaining fields'])
     return 'Finish the form in the open tab: ' + detail + '. ' + empty + _summary(result)
 
 
-def _put_in(result):
+def _put_in(result: HarnessResult) -> bool:
     """Whether the tab holds work of this run that the owner should finish, not start again."""
-    return bool(result is not None and (
-        result.typed or result.chosen or result.uploads or result.open_questions
-        or result.interrupted))
+    return bool(result.typed or result.chosen or result.uploads or result.open_questions
+                or result.interrupted)
 
 
-async def _untouched(page, chain, result) -> bool:
+async def _untouched(page: Page, chain: ModelChain, result: HarnessResult | None) -> bool:
     """Whether nobody has used this form since the first question about it.
 
     The owner can fill and send it in the tab while a model is being asked, and a page can look
     the same afterwards. JobPilot has pressed nothing here, so any press or submit is his.
     """
-    if (chain is None or chain.seen is None or result is None or _put_in(result)
+    if (chain.seen is None or result is None or _put_in(result)
             or result.clicked or result.site_filled or not await fresh(page, chain.seen)):
         return False
     try:
@@ -1053,7 +1048,7 @@ async def _untouched(page, chain, result) -> bool:
 POSTING_CLOSED = "posting_closed"
 
 
-async def _mark_closed(match_id) -> None:
+async def _mark_closed(match_id: int | None) -> None:
     """The job leaves "Apply first" and "Maybe", as when the monitor finds its posting closed."""
     from sqlalchemy import select, update
 
@@ -1074,17 +1069,36 @@ async def _mark_closed(match_id) -> None:
         logger.warning("Could not mark the job as closed: %s", type(exc).__name__)
 
 
-async def _save_request(request_id, outcome, state):
-    if request_id is None:
+@dataclass
+class RequestState:
+    """What the saved request learns of its form, also when the run is cut short."""
+
+    wanted: int | None = None
+    reached: set[str] = field(default_factory=set)  # the hosts: mail of these is its mail
+    target_id: str | None = None
+    closed: bool = False  # JobPilot closed the tab itself
+    result: HarnessResult | None = None
+
+
+async def _save_request(outcome: ApplicationResult, state: RequestState) -> None:
+    if state.wanted is None:
         return
-    result = state.get('result')
-    status = ('ready' if result and result.report and result.report.ready else 'needs_owner') if (
-        outcome.status == RESULT_AWAITING_USER
-    ) else 'needs_owner' if outcome.status == RESULT_NEEDS_VERIFICATION else (
-        'closed' if outcome.status in {RESULT_CONFIRMED, RESULT_CANCELLED} else 'failed')
+    result = state.result
+    match outcome.status:
+        case 'awaiting_user_submission':
+            ready = result is not None and result.report is not None and result.report.ready
+            status = 'ready' if ready else 'needs_owner'
+        case 'needs_verification':
+            status = 'needs_owner'
+        case 'confirmed' | 'cancelled':
+            status = 'closed'
+        case 'failed':
+            status = 'failed'
+        case _:
+            assert_never(outcome.status)
     try:
         async with AsyncSessionLocal() as db:
-            row = await db.get(PrepareRequest, request_id)
+            row = await db.get(PrepareRequest, state.wanted)
             if row is not None:
                 row.status, row.reason = status, outcome.message
                 row.model = result.model if result else None
@@ -1094,25 +1108,24 @@ async def _save_request(request_id, outcome, state):
                 row.new_answers = [
                     {key: value for key, value in answer.items() if key != 'above'}
                     for answer in result.answers_used] if result else []
-                closed = status == 'failed' and state.get('closed')
-                row.target_id = None if closed else state.get('target_id')
-                row.reached_hosts = sorted(state.get('reached') or ()) or None
+                row.target_id = (
+                    None if status == 'failed' and state.closed else state.target_id)
+                row.reached_hosts = sorted(state.reached) or None
                 row.finished_at = naive_utc_now()
                 await db.commit()
         if result:
             # What sending accepts counts only when JobPilot may have sent the form.
-            await autopilot.note_accepted(request_id, [
+            await autopilot.note_accepted(state.wanted, [
                 *result.account_terms, *result.accepted_terms,
-                *([*result.accepted_by_sending, *result.kept_by_site] if outcome.status in {
-                    RESULT_CONFIRMED, RESULT_NEEDS_VERIFICATION} else []),
-            ])
+                *([*result.accepted_by_sending, *result.kept_by_site]
+                  if outcome.status in {RESULT_CONFIRMED, RESULT_NEEDS_VERIFICATION} else [])])
     except Exception as exc:
         logger.warning('Could not save preparation: %s', type(exc).__name__)
 
 
-async def _note_tab(page, state):
+async def _note_tab(page: Page, state: RequestState) -> None:
     """Keep the tab's identity from the start: after a crash it is the only way to find it."""
-    if not state or state.get('wanted') is None:
+    if state.wanted is None:
         return
     try:
         session = await page.context.new_cdp_session(page)
@@ -1120,22 +1133,22 @@ async def _note_tab(page, state):
             info = await session.send('Target.getTargetInfo')
         finally:
             await session.detach()
-        state['target_id'] = info['targetInfo']['targetId']
+        state.target_id = info['targetInfo']['targetId']
         async with AsyncSessionLocal() as db:
-            row = await db.get(PrepareRequest, state['wanted'])
+            row = await db.get(PrepareRequest, state.wanted)
             if row is not None:
-                row.target_id = state['target_id']
+                row.target_id = state.target_id
                 await db.commit()
     except Exception as exc:
         logger.warning('Could not save the tab: %s', type(exc).__name__)
 
 
-async def _note_blocked(state):
+async def _note_blocked(state: RequestState) -> None:
     from backend.applier.prepare import note_blocked
 
-    if state and state.get('wanted') is not None:
+    if state.wanted is not None:
         try:
-            await note_blocked(state['wanted'])
+            await note_blocked(state.wanted)
         except Exception as exc:
             logger.warning('Could not save the refusal of the site: %s', type(exc).__name__)
 
@@ -1149,625 +1162,537 @@ _ALERTS = {
 }
 
 
-async def harness_apply(*, request_id: int | None = None, **kwargs) -> ApplicationResult | None:
+async def _ready_models(config: FormModelConfig) -> tuple[list[object], str]:
+    """The models to ask, and why the local one is not among them. ValueError: none may be."""
+    models, refused = usable_models(config)
+    if config.mode in {'local', 'auto'} and not refused:
+        try:
+            if config.model not in await models[0].served_models():
+                refused = 'The configured model is not offered by the server'
+        except Exception as exc:
+            refused = re.sub(r'\b\w+://\S+|\b(?:\d{1,3}\.){3}\d{1,3}\S*',
+                             '[address]', str(exc)) or type(exc).__name__
+        if refused:
+            await _close_model(models.pop(0))
+        if refused and config.mode == 'local':
+            raise ValueError(f"{refused.rstrip('.')}. {LOCAL_ONLY_HINT}")
+    return models, f'The local model was not used: {refused}. ' if refused else ''
+
+
+async def _close_model(model) -> None:
+    if (client := getattr(model, '_client', None)) is not None:  # Claude has none.
+        try:
+            await client.close()
+        except Exception as exc:
+            logger.warning('Could not close form client: %s', type(exc).__name__)
+
+
+async def harness_apply(
+    *, request_id: int | None = None, mode: ResultMethod, apply_url: str, job_id: int | None,
+    applicant: ApplicantInfo, cv_pdf: Path | None, letter_pdf: Path | None, attempt: Attempt,
+    unattended: bool = False,
+) -> ApplicationResult | None:
+    """Fill one form and say what became of it; None when no form model is chosen."""
     config = await load_form_config()
-    if config.mode == 'off' and not settings.DECISION_MODEL_URL:
+    if config.mode == 'off':
         return None
-    local, models, state, note = None, [], {'wanted': request_id}, ''
+    state, models = RequestState(request_id), []
     async with stay_awake('JobPilot is filling a form'):
         try:
             try:
-                models, refused = usable_models(config)
-                if refused:
-                    note = f'The local model was not used: {refused}. '
+                models, note = await _ready_models(config)
             except ValueError as exc:
                 outcome = ApplicationResult(
-                    status=RESULT_FAILED, method=kwargs['mode'], message=str(exc))
+                    status=RESULT_FAILED, method=mode, message=str(exc))
             else:
-                problem = ''
-                if config.mode in {'local', 'auto'} and not refused:
-                    local = models[0]
-                    try:
-                        if config.model not in await local.served_models():
-                            problem = 'The configured model is not offered by the server'
-                    except Exception as exc:
-                        problem = re.sub(r'\b\w+://\S+|\b(?:\d{1,3}\.){3}\d{1,3}\S*',
-                                         '[address]', str(exc)) or type(exc).__name__
-                    if problem and config.mode == 'auto':
-                        models = models[1:]
-                        note = 'The local model was not used: ' + problem + '. '
-                if problem and config.mode == 'local':
-                    outcome = ApplicationResult(
-                        status=RESULT_FAILED, method=kwargs['mode'],
-                        message=f"{problem.rstrip('.')}. {LOCAL_ONLY_HINT}")
-                else:
-                    outcome = await _harness_apply(**kwargs, models=models, state=state)
-                if note:
-                    outcome.message = note + outcome.message
-            await _save_request(request_id, outcome, state)
+                outcome = await Filling(
+                    mode=mode, apply_url=apply_url, match_id=job_id, applicant=applicant,
+                    cv_pdf=cv_pdf, letter_pdf=letter_pdf, attempt=attempt, models=models,
+                    state=state, unattended=unattended).run()
+                outcome.message = note + outcome.message
+            await _save_request(outcome, state)
             return outcome
         except asyncio.CancelledError:
             # JobPilot is closing: the row must not say "filling" for ever.
-            await asyncio.shield(_save_request(request_id, ApplicationResult(
-                status=RESULT_FAILED, method=kwargs['mode'], message='interrupted'), state))
+            await asyncio.shield(_save_request(ApplicationResult(
+                status=RESULT_FAILED, method=mode, message='interrupted'), state))
             raise
         finally:
-            if local is not None:
-                try:
-                    await local._client.close()
-                except Exception as exc:
-                    logger.warning('Could not close form client: %s', type(exc).__name__)
+            for model in models:
+                await _close_model(model)
 
 
-async def _harness_apply(
-    *,
-    mode: ResultMethod,
-    apply_url: str,
-    job_id: int | None,
-    applicant,
-    cv_pdf: Path | None,
-    letter_pdf: Path | None,
-    confirm_event=None,
-    cancel_event=None,
-    on_review=None,
-    on_get_patches=None,
-    on_browser=None,
-    models=(),
-    state=None,
-    unattended=False,
-) -> ApplicationResult:
-    """Always give the owner an outcome: no older form filler runs after this one."""
-    from playwright.async_api import async_playwright
+@dataclass
+class Filling:
+    """One form, from its address to the outcome that the owner reads.
 
-    from backend.applier.captcha_handler import site_profile_key
-    from backend.browser.chrome import (
-        AttachBlocked,
-        dialog_note,
-        hand_over,
-        new_tab,
-        open_context,
-    )
+    It always gives an outcome: nothing else tries this form after it.
+    """
 
-    pw = context = page = client = None
-    attached = keep_open = started = False
-    result = None
-    chain = None
-    reached = set()
-    if state is not None:
-        state['reached'] = reached  # Saved with the request: mail of this system is its mail.
+    mode: ResultMethod
+    apply_url: str
+    match_id: int | None
+    applicant: ApplicantInfo
+    cv_pdf: Path | None
+    letter_pdf: Path | None
+    attempt: Attempt
+    models: list
+    state: RequestState
+    unattended: bool = False
 
-    def arrived(url):
+    page: Page | None = None
+    context: BrowserContext | None = None
+    playwright: Playwright | None = None
+    attached: bool = False  # the browser is the owner's Chrome, not one that was started here
+    started: bool = False  # the form driver had the page
+    keep_open: bool = False
+    picked: bool = False  # the night queue chose this job
+    chain: ModelChain = field(init=False)
+    result: HarnessResult | None = None
+
+    def __post_init__(self) -> None:
+        self.flow = AccountFlow(password=None, email=self.applicant.email, company="")
+
+    # ── The one way from the address to the outcome ──────────────────────────
+
+    async def run(self) -> ApplicationResult:
+        from backend.browser.chrome import AttachBlocked
+
+        try:
+            refuse_blocked_site(self.apply_url)
+            await self.load()
+            page = await self.open()
+            self.started = True
+            self.result = await run_harness(page, self.setup())
+            return await self.finished(page, self.result)
+        except AttachBlocked as exc:  # Only the owner can close the dialog.
+            return self.outcome(RESULT_FAILED, str(exc), keep=False)
+        except Exception as exc:
+            self.result = getattr(exc, "result", None) or self.result
+            return await self.stopped(exc, self.result)
+        finally:
+            await self.close()
+
+    def outcome(
+        self, status: ResultStatus, message: str, *, evidence: str = "", keep: bool, url: str = "",
+    ) -> ApplicationResult:
+        """*keep*: the tab stays open, for the owner. *url*: where he goes on without it."""
+        maybe_sent = self.result is not None and self.result.maybe_sent
+        if maybe_sent and status in {RESULT_CANCELLED, RESULT_FAILED}:
+            # Both say that nothing was sent, and let the job be tried again.
+            status, keep = RESULT_NEEDS_VERIFICATION, True
+        tab = self.page if self.page is not None and not self.page.is_closed() else None
+        self.keep_open = keep and tab is not None
+        return ApplicationResult(
+            status=status, method=self.mode, message=self.flow.clean(message).strip(),
+            evidence=self.flow.clean(evidence),
+            next_action_url=self.flow.clean(tab.url) if tab is not None and keep else url,
+            maybe_sent=maybe_sent,
+        )
+
+    # ── What the form driver is given ────────────────────────────────────────
+
+    async def load(self) -> None:
+        """The job, the owner's facts and his permissions, from the database."""
+        self.title, self.company, self.cv_text = await _job_context(self.match_id)
+        self.auto, cv_note = autopilot.Autopilot(), ""
+        if self.state.wanted is not None:
+            async with AsyncSessionLocal() as db:
+                self.auto = await autopilot.load(db)
+                row = await db.get(PrepareRequest, self.state.wanted)
+                if row is not None:
+                    self.picked, cv_note = bool(row.auto_picked), row.cv_note or ""
+        self.unattended = self.unattended and self.auto.on
+        if host := urlsplit(self.apply_url).hostname:
+            self.state.reached.add(host)
+        self.flow = AccountFlow(
+            # Signing in to an account on record accepts nothing: the password is always there.
+            password=await accounts.job_site_password(),
+            email=self.applicant.email, company=self.company, registry=accounts, mailbox=mailbox,
+            # A new account accepts the terms of its site. That permission belongs to the Send
+            # level: at Prepare the owner signs in.
+            new_accounts=not self.picked or self.auto.on and self.auto.accept_terms,
+            hosts=self.state.reached,
+        )
+        self.chain = ModelChain(
+            self.models, max_calls=settings.FORM_MODEL_CALLS, clean=self.flow.clean)
+        # The same models as the form, in the same order: the local one first, then Claude.
+        self.writing = WritingChain(
+            self.models, clean=self.flow.clean, first=lambda: self.chain.position,
+            allow=self.chain.count_call)
+        async with AsyncSessionLocal() as db:
+            self.facts = await answers.load_facts(db, company=self.company)
+            self.countries = await _job_countries(db, self.match_id)
+        self.text_context = await _writing_context(self.match_id)
+        self.folder = attempt_folder(self.cv_pdf)
+        await _note_attempt(self.folder, self.state.wanted)
+        self.documents = {
+            kind: path for kind, path in (("cv", self.cv_pdf), ("letter", self.letter_pdf))
+            if path is not None and path.is_file()}
+        try:
+            extra = json.loads(self.applicant.additional_answers_json or "{}")
+        except ValueError:
+            extra = {}
+        about = self.applicant
+        self.trace = StepTrace(
+            _trace_sink(self.folder, self.state.wanted),
+            clean=self.flow.clean,
+            private=[
+                about.full_name, about.email, about.phone, about.location, about.linkedin_url,
+                # The owner's name is in "Continue as ...": its parts are values too.
+                *about.full_name.split(), *(fact.value for fact in self.facts),
+                *(str(v) for v in (extra.values() if isinstance(extra, dict) else ()) if v)],
+        )
+        if self.cv_pdf is not None:
+            await self.trace.add("cv", "", cv_note or "attached as selected")
+
+    async def open(self) -> Page:
+        """Open the posting and, where there is one, the form behind its apply button."""
+        from playwright.async_api import async_playwright
+
+        from backend.applier.captcha_handler import site_profile_key
+        from backend.browser.chrome import new_tab, open_context
+
+        profile_dir = (Path(settings.jobpilot_data_dir) / "browser_profiles"
+                       / site_profile_key(self.apply_url))
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        self.playwright = await async_playwright().start()
+        self.context, self.attached = await open_context(self.playwright, profile_dir, [
+            "--no-first-run",
+            "--disable-gpu" if platform.system() == "Windows" else "--disable-dev-shm-usage"])
+        page = self.page = await new_tab(self.context)
+        site_policy.watch(page)  # before the first address: every page of this tab counts
+        await _note_tab(page, self.state)
+        response = await page.goto(
+            self.apply_url, wait_until="domcontentloaded", timeout=20_000)
+        if response is not None and response.status in {403, 429}:
+            await _note_blocked(self.state)
+        refuse_blocked_site(page.url)  # A redirect alone does not make its host a known one.
+        await _follow_offsite_apply(page, self.arrived)
+        # LinkedIn and Indeed keep their form behind the posting's own apply button.
+        try:
+            if await open_site_form(page, self.arrived):
+                await self.trace.add("entry", "the site's apply button", "form opened")
+        except HarnessBlocked:
+            await self.trace.add("entry", "the site's apply button", "pressed, no form seen")
+            await self.trace.flush()
+            raise
+        return page
+
+    def setup(self) -> Setup:
+        about, auto = self.applicant, self.auto
+        return Setup(
+            chain=self.chain, account_flow=self.flow, facts=self.facts, documents=self.documents,
+            goal=build_goal(self.title, self.company, about.full_name, about.email, about.phone,
+                            about.location, about.linkedin_url),
+            job_id=self.match_id, company=self.company, cv_text=self.cv_text,
+            job_countries=self.countries,
+            may_type=lambda url: may_type_here(
+                url, apply_url=self.apply_url, reached=self.state.reached),
+            writer=self.write, writer_failed_seconds=lambda: self.writing.failed_seconds,
+            letter_file=self.letter_file, known=self.known, infer=self.infer_answer,
+            may_solve=self.may_solve if self.unattended else None,
+            notify=self.notify, arrived=self.arrived, pause=human_pause, trace=self.trace,
+            open_phone=lambda tab, kind: handover.start(tab, kind, request_id=self.state.wanted),
+            cancel_event=self.attempt.cancel, max_actions=settings.HARNESS_MAX_ACTIONS,
+            work_seconds=settings.FORM_WORK_SECONDS,
+            handoff_s=UNATTENDED_WAIT_S if self.unattended else None,
+            unattended=self.unattended, accept_terms=auto.accept_terms,
+            declare_notices=auto.declare_notices, verify_forms=auto.verify_forms,
+        )
+
+    def arrived(self, url: str) -> None:
         refuse_blocked_site(url)
-        host = urlsplit(url).hostname
-        if host:
-            reached.add(host)
+        if host := urlsplit(url).hostname:
+            self.state.reached.add(host)
 
-    async def known(question, options, fact, option):
+    async def known(self, question: str, options: list[str], fact: Fact, option: str) -> bool:
         async with AsyncSessionLocal() as db:
             return await answers.is_known(db, question, options, fact, option)
 
-    async def infer_answer(question, options):
-        value = await infer(writing, question, options, cv_text=cv_text, facts=facts,
-                            company=company)
+    async def infer_answer(self, question: str, options: list[str]) -> Fact | None:
+        value = await infer(
+            self.writing, question, options, cv_text=self.cv_text, facts=self.facts,
+            company=self.company)
         if value is None:
             return None
         async with AsyncSessionLocal() as db:
             return await answers.keep_inferred(db, question, value)
 
-    account_flow = AccountFlow(password=None, email=applicant.email, company="")
+    async def write(self, wanted: TextWanted) -> Text:
+        """A text for the form. A letter that goes along as a file may be longer."""
+        prompt = writing_prompt(
+            letter_file=wanted.as_file, question=wanted.question, page_text=wanted.page_text,
+            title=self.title, company=self.company, cv_text=self.cv_text,
+            facts={fact.meaning: fact.value for fact in self.facts
+                   if not experience.is_list(fact)},
+            **self.text_context)
+        try:
+            with usage.purpose("form text"):
+                answer = (await self.writing.generate_text(
+                    prompt, max_tokens=LETTER_TOKENS if wanted.as_file else TEXT_TOKENS,
+                ) or "").strip()
+        except Exception as exc:
+            logger.warning('Form writer failed: %s', type(exc).__name__)
+            await self.trace.add("write", wanted.question, "no model wrote")
+            return Text()
+        said = answer.casefold()
+        if said in {"none", '""', "''"} or said.startswith(
+                ("i don't have", "i do not have", "i cannot", "je ne dispose pas", "as an ai")):
+            answer = ""
+        # The form takes no more: end on a sentence, not in a word. A letter file is never cut:
+        # one that is too long gives no file.
+        answer = answer if wanted.as_file else clip(answer, TEXT_CHARS)
+        prompt_tokens, answer_tokens = self.writing.usage or (None, None)
+        await self.trace.add(
+            "write", wanted.question,
+            "written" if answer else "not written: the CV and profile do not answer it",
+            value_len=len(answer), model=self.writing.model, prompt_tokens=prompt_tokens,
+            answer_tokens=answer_tokens, model_s=round(self.writing.seconds, 2))
+        return Text(answer, self.writing.model if answer else "")
 
-    def signin_result(host, note="", so_far=None):
-        return ApplicationResult(
-            status=RESULT_AWAITING_USER,
-            method=mode,
-            next_action_url=account_flow.clean(page.url if page is not None else apply_url),
-            message=account_flow.clean(
-                f"{_warning(so_far)}Sign-in needed on {host}" + (f": {note}" if note else "")),
-        )
+    async def letter_file(self, text: str):
+        """The written letter as a one-page PDF in the attempt's folder, beside the CV."""
+        about = self.applicant
+        return await make_letter_file(
+            text, folder=self.folder, full_name=about.full_name, email=about.email,
+            phone=about.phone, city=about.location, company=self.company)
 
-    def dialog_result():
-        # The owner's turn ended with the dialog still open: it may be the site's "Send?".
+    async def notify(self, kind: str, message: str) -> None:
+        from backend.api.ws import manager
+        from backend.api.ws_models import CaptchaDetected, LoginRequired, Status
+        from backend.monitor.notify import notify_text
+
+        page, clean = self.page, self.flow.clean
         assert page is not None
-        return ApplicationResult(
-            status=RESULT_NEEDS_VERIFICATION if result is None or result.clicked_submit
-            or result.maybe_sent else RESULT_AWAITING_USER,
-            method=mode,
-            next_action_url=account_flow.clean(page.url),
-            evidence="a dialog box was still open in the tab",
-            message=f"{DIALOG_OPEN} {_warning(result)}".rstrip(),
-        )
-
-    try:
-        refuse_blocked_site(apply_url)
-        title, company, cv_text = await _job_context(job_id)
-        request_id = state.get("wanted") if state else None
-        auto, picked, cv_note = autopilot.Autopilot(), False, ""
-        if request_id is not None:
-            async with AsyncSessionLocal() as db:
-                auto = await autopilot.load(db)
-                row = await db.get(PrepareRequest, request_id)
-                picked = bool(row and row.auto_picked)
-                cv_note = str(getattr(row, "cv_note", "") or "") if row else ""
-        # Only a form model names the fact behind each answer.
-        unattended = unattended and auto.on and bool(models)
-        # A new account accepts the terms of its site; without that permission the owner signs in.
-        # The permission belongs to the Send level: at Prepare the owner signs in.
-        # Signing in to an account on record accepts nothing, so the password is always there.
-        new_accounts = not picked or auto.on and auto.accept_terms
-        password = await accounts.job_site_password()
-        if host := urlsplit(apply_url).hostname:
-            reached.add(host)
-        account_flow = AccountFlow(
-            password=password, email=applicant.email, company=company,
-            registry=accounts, mailbox=mailbox, new_accounts=new_accounts, hosts=reached,
-        )
-        chain = ModelChain(models, max_calls=settings.FORM_MODEL_CALLS,
-                           clean=account_flow.clean) if models else None
-        async with AsyncSessionLocal() as db:
-            facts = await answers.load_facts(db, company=company)
-            countries = await _job_countries(db, job_id)
+        if kind == "captcha":
+            await _note_blocked(self.state)
         try:
-            extra = json.loads(applicant.additional_answers_json or "{}")
-        except (ValueError, TypeError):
-            extra = {}
-        extra = (
-            {str(k): str(v) for k, v in extra.items() if v is not None}
-            if isinstance(extra, dict)
-            else {}
-        )
-        values = (
-            applicant.full_name,
-            applicant.email,
-            applicant.phone,
-            applicant.location,
-            applicant.linkedin_url,
-        )
-        slots = profile_slots(*values, extra)
-        writer = None
-        context_for_text = await _writing_context(job_id)
-        folder = attempt_folder(cv_pdf)
-        await _note_attempt(folder, request_id)
-        trace = StepTrace(
-            _trace_sink(folder, request_id),
-            clean=account_flow.clean,
-            # The owner's name is in "Continue as ...": its parts are values too.
-            private=[*values, *(applicant.full_name or "").split(), *extra.values(),
-                     *(fact.value for fact in facts)],
-        )
-        if cv_pdf is not None:
-            await trace.add("cv", "", cv_note or "attached as selected")
-        # The same models as the form, in the same order: the local one first, then Claude.
-        writing = WritingChain(
-            models, clean=account_flow.clean,
-            first=lambda: chain.position if chain else 0,
-            allow=lambda: chain.count_call() if chain else True,
-        )
-        try:
-            llm = None if chain else make_llm_client()
-        except ValueError:
-            pass  # Profile filling works without any writing model.
-        else:
-
-            async def writer(field):
-                # A letter that goes along as a file may be longer than a typed text.
-                as_file = bool(field.get("file"))
-                prompt = writing_prompt(
-                    letter_file=as_file,
-                    question=field["label"],
-                    page_text=field.get("page_text", ""),
-                    title=title,
-                    company=company,
-                    cv_text=cv_text,
-                    facts={fact.meaning: fact.value for fact in facts
-                           if not experience.is_list(fact)} if chain else
-                    {description: value for description, value in slots.values() if value},
-                    **context_for_text,
-                )
-                setattr(writer, "model", "")
-                try:
-                    with usage.purpose("form text"):
-                        if chain:
-                            answer = (await writing.generate_text(
-                                prompt, max_tokens=LETTER_TOKENS if as_file else TEXT_TOKENS,
-                            ) or "").strip()
-                        else:
-                            answer = (await llm.generate_text(prompt) or "").strip()
-                except Exception as exc:
-                    if chain:
-                        logger.warning('Form writer failed: %s', type(exc).__name__)
-                        await trace.add("write", field["label"], "no model wrote")
-                    else:
-                        logger.warning("Writing model failed for field %r: %s", field["label"], exc)
-                    return ""
-                normalized = answer.casefold()
-                if normalized in {"none", "", '""', "''"} or normalized.startswith(
-                    ("i don't have", "i do not have", "i cannot", "je ne dispose pas", "as an ai")
-                ):
-                    answer = ""
-                # The form takes no more: end on a sentence, not in a word. A letter file is
-                # never cut: one that is too long gives no file.
-                answer = answer if as_file else clip(answer, TEXT_CHARS)
-                if chain:
-                    used = writing.usage or (None, None)
-                    setattr(writer, "model", writing.model if answer else "")
-                    await trace.add(
-                        "write", field["label"],
-                        "written" if answer else "not written: the CV and profile do not answer it",
-                        value_len=len(answer), model=writing.model,
-                        prompt_tokens=used[0], answer_tokens=used[1],
-                        model_s=round(writing.seconds, 2))
-                return answer
-
-            setattr(writer, "model", "")
-
-        async def letter_file(text):
-            """The written letter as a one-page PDF in the attempt's folder, beside the CV."""
-            return await make_letter_file(
-                text, folder=folder, full_name=applicant.full_name or "",
-                email=applicant.email or "", phone=applicant.phone or "",
-                city=applicant.location or "", company=company)
-
-        profile_dir = (
-            Path(settings.jobpilot_data_dir) / "browser_profiles" / site_profile_key(apply_url)
-        )
-        profile_dir.mkdir(parents=True, exist_ok=True)
-        args = [
-            "--no-first-run",
-        ]
-        args.append(
-            "--disable-gpu" if platform.system() == "Windows" else "--disable-dev-shm-usage"
-        )
-        pw = await async_playwright().start()
-        context, attached = await open_context(pw, profile_dir, args)
-        page = await new_tab(context)
-        site_policy.watch(page)  # before the first address: every page of this tab counts
-        await _note_tab(page, state)
-        response = await page.goto(apply_url, wait_until="domcontentloaded", timeout=20_000)
-        if response is not None and response.status in {403, 429}:
-            await _note_blocked(state)
-        refuse_blocked_site(page.url)  # A redirect alone does not make its host a known one.
-        await _follow_offsite_apply(page, arrived)
-        # LinkedIn and Indeed keep their form behind the posting's own apply button.
-        try:
-            if await open_site_form(page, arrived):
-                await trace.add("entry", "the site's apply button", "form opened")
-        except HarnessBlocked:
-            await trace.add("entry", "the site's apply button", "pressed, no form seen")
-            await trace.flush()
-            raise
-
-        async def notify(kind, message):
-            from backend.api.ws import manager
-            from backend.api.ws_models import CaptchaDetected, LoginRequired, Status
-            from backend.monitor.notify import notify_text
-
-            if kind == "captcha":
-                await _note_blocked(state)
-            try:
-                site = account_flow.clean(
-                    urlsplit(page.url).hostname or site_profile_key(apply_url)
-                )
-                message = account_flow.clean(message)
-                if kind == "captcha":
-                    frame = CaptchaDetected(site=site, job_id=job_id, message=message)
-                elif kind != "login":
-                    # "Press Next yourself" is no sign-in: the screen shows the sentence itself.
-                    frame = Status(message=message)
-                else:
+            site, message = clean(urlsplit(page.url).hostname or ""), clean(message)
+            match kind:
+                case "captcha":
+                    frame = CaptchaDetected(site=site, job_id=self.match_id, message=message)
+                case "login":
                     frame = LoginRequired(
-                        site=site,
-                        browser_window_title=account_flow.clean(await page.title()),
-                    )
-                await manager.broadcast(frame)
-            except Exception as exc:
-                logger.warning(
-                    "Could not broadcast harness hand-off: %s", account_flow.clean(str(exc))
-                )
-            if settings.NTFY_URL:
-                title, text = _ALERTS.get(kind, _ALERTS["captcha"])
-                phone = handover.of(page)
-                # The link goes to the owner's alert address only, never to a screen or a log.
-                await notify_text(
-                    title,
-                    f"{text} Or do it from your phone: {phone.link}" if phone else text,
-                    click=phone.link if phone else "",
-                )
+                        site=site, browser_window_title=clean(await page.title()))
+                case _:  # "Press Next yourself" is no sign-in: the screen shows the sentence.
+                    frame = Status(message=message)
+            await manager.broadcast(frame)
+        except Exception as exc:
+            logger.warning("Could not broadcast harness hand-off: %s", clean(str(exc)))
+        if settings.NTFY_URL:
+            title, text = _ALERTS.get(kind, _ALERTS["captcha"])
+            phone = handover.of(page)
+            # The link goes to the owner's alert address only, never to a screen or a log.
+            await notify_text(
+                title, f"{text} Or do it from your phone: {phone.link}" if phone else text,
+                click=phone.link if phone else "")
 
-        documents = {
-            kind: path
-            for kind, path in (("cv", cv_pdf), ("letter", letter_pdf))
-            if path is not None and path.is_file()
-        }
-        client = None if chain else _DecisionClient()
+    # ── Whether JobPilot may send it ─────────────────────────────────────────
 
-        def sent_result():
-            return ApplicationResult(
-                status=RESULT_NEEDS_VERIFICATION, method=mode, evidence=MAY_BE_SENT,
-                message=f"{MAY_BE_SENT} Look at the open tab before applying again.",
-                next_action_url=account_flow.clean(page.url))
+    @property
+    def site(self) -> str:
+        """The job site whose stored profile goes with the application, if it is one."""
+        assert self.page is not None
+        return next((s for s in (site_of(self.page.url), site_of(self.apply_url))
+                     if s in SITES), "")
 
-        async def may_solve(draft, label) -> bool:
-            """Whether every check before a send passes but the open CAPTCHA. On a copy: the
-            same checks run once more after it."""
-            probe = copy.copy(draft)
-            for name, value in vars(draft).items():
-                if isinstance(value, (list, dict, set)):
-                    setattr(probe, name, copy.copy(value))
-            if probe.submit_action is None and label:
-                probe.submit_action = {"label": label, "full_label": label}
-            if probe.submit_action is None or probe.interrupted or probe.no_progress or (
-                    cancel_event is not None and cancel_event.is_set()):
-                return False
-            site = next((s for s in (site_of(page.url), site_of(apply_url)) if s in SITES), "")
-            if await _left_to_owner(page, probe, facts, auto, company, title, site,
-                                    [path.name for path in documents.values()]):
-                return False
-            return not await autopilot.before_click(
-                request_id, written=bool(written(probe)), site_profile=bool(site),
-                accepted=[*probe.accepted_terms, *probe.accepted_by_sending, *probe.kept_by_site],
-                verified=auto.verify_forms, record=False)
+    async def check(self, draft: HarnessResult) -> SendCheck:
+        assert self.page is not None
+        return await check_send(
+            self.page, draft, self.facts, self.auto, self.company, self.title, self.site,
+            [path.name for path in self.documents.values()])
 
-        started = True
-        result = await run_harness(
-            page,
-            goal=build_goal(title, company, *values),
-            slots=slots,
-            documents=documents,
-            writer=writer,
-            client=client,
-            job_id=job_id,
-            cancel_event=cancel_event,
-            max_actions=settings.HARNESS_MAX_ACTIONS,
-            notify=notify,
-            account_flow=account_flow,
-            chain=chain,
-            facts=facts,
-            known=known,
-            infer=infer_answer if chain else None,
-            cv_text=cv_text,
-            may_type=lambda url: may_type_here(url, apply_url=apply_url, reached=reached),
-            arrived=arrived,
-            pause=human_pause,
-            writer_failed_seconds=lambda: writing.failed_seconds,
-            work_seconds=settings.FORM_WORK_SECONDS,
-            unattended=unattended,
-            accept_terms=auto.accept_terms,
-            declare_notices=auto.declare_notices,
-            verify_forms=auto.verify_forms,
-            company=company,
-            job_countries=countries,
-            handoff_s=UNATTENDED_WAIT_S if unattended else None,
-            may_solve=may_solve if unattended else None,
-            open_phone=lambda tab, kind: handover.start(
-                tab, kind, request_id=(state or {}).get("wanted")),
-            trace=trace,
-            letter_file=letter_file if writer is not None else None,
-        )
+    async def permitted(self, result: HarnessResult, check: SendCheck, *, record: bool) -> str:
+        """The owner's permissions and the limits of today, read at this moment."""
+        return await autopilot.before_click(
+            self.state.wanted, written=bool(written(result)), site_profile=bool(self.site),
+            # The site's notice is accepted too: withdrawn permission holds the click.
+            accepted=[*result.accepted_terms, *check.accepted, *check.notices],
+            verified=self.auto.verify_forms, record=record)
+
+    async def may_solve(self, draft: HarnessResult, label: str) -> bool:
+        """Whether every check before a send passes but the open CAPTCHA. All run again after."""
+        if draft.submit_action is None and label:
+            draft = replace(draft, submit_action={"label": label, "full_label": label})
+        if draft.submit_action is None or draft.interrupted or draft.no_progress or (
+                self.attempt.cancel.is_set()):
+            return False
+        check = await self.check(draft)
+        return not check.reasons and not await self.permitted(draft, check, record=False)
+
+    # ── The outcome ──────────────────────────────────────────────────────────
+
+    def dialog_result(self) -> ApplicationResult:
+        """The owner's turn ended with the dialog still open: it may be the site's "Send?"."""
+        doubt = self.result is None or self.result.maybe_sent
+        return self.outcome(
+            RESULT_NEEDS_VERIFICATION if doubt else RESULT_AWAITING_USER,
+            f"{DIALOG_OPEN} {_warning(self.result)}", keep=True,
+            evidence="a dialog box was still open in the tab")
+
+    def signin_result(self, host: str) -> ApplicationResult:
+        note = self.result.login_note if self.result else ""
+        return self.outcome(
+            RESULT_AWAITING_USER, keep=True,
+            message=f"{_warning(self.result)}Sign-in needed on {host}"
+            + (f": {note}" if note else ""))
+
+    def sent_result(self) -> ApplicationResult:
+        return self.outcome(
+            RESULT_NEEDS_VERIFICATION, keep=True, evidence=MAY_BE_SENT,
+            message=f"{MAY_BE_SENT} Look at the open tab before applying again.")
+
+    async def finished(self, page: Page, result: HarnessResult) -> ApplicationResult:
+        """The form driver ended: send the form, or say what the owner has to do."""
         if await dialog_left_open(page):
-            keep_open = True
-            return dialog_result()
+            return self.dialog_result()
         if result.login_host:
-            keep_open = True
-            return signin_result(result.login_host, result.login_note, result)
+            return self.signin_result(result.login_host)
         if result.stop == "already_received":
-            evidence = (
-                "page shows a confirmation after your click"
-                if not result.clicked and result.clicked_submit
-                else "page already shows a confirmation"
-                if not result.clicked
-                else "page shows a confirmation after a preparation click"
-            )
-            return ApplicationResult(
-                status=RESULT_NEEDS_VERIFICATION,
-                method=mode,
-                evidence=evidence,
-                message="Check the site before applying again.",
-            )
-        if result.owner_pressed or (
-            result.clicked_submit or result.maybe_sent
-        ) and result.form_gone:
-            keep_open = True
-            return ApplicationResult(
-                status=RESULT_NEEDS_VERIFICATION,
-                method=mode,
+            return self.outcome(
+                RESULT_NEEDS_VERIFICATION, "Check the site before applying again.", keep=False,
+                evidence="page shows a confirmation after a preparation click" if result.clicked
+                else "page shows a confirmation after your click" if result.maybe_sent
+                else "page already shows a confirmation")
+        cancelled = self.attempt.cancel.is_set()
+        if result.owner_pressed or result.maybe_sent and (result.form_gone or cancelled):
+            return self.outcome(
+                RESULT_NEEDS_VERIFICATION, keep=True,
                 evidence="the button was pressed and the page did not change"
-                if result.owner_pressed else "the form is gone after a step that may have sent it",
+                if result.owner_pressed else "a step of this form may have sent it",
                 message=_warning(result)
-                + "Submission cannot be ruled out. Look at the open tab before applying again.",
-                next_action_url=account_flow.clean(page.url),
-            )
-        if cancel_event is not None and cancel_event.is_set():
-            return ApplicationResult(
-                status=RESULT_CANCELLED, method=mode, message="Cancelled by user."
-            )
+                + "Submission cannot be ruled out. Look at the open tab before applying again.")
+        if cancelled:
+            return self.outcome(RESULT_CANCELLED, "Cancelled by user.", keep=False)
         if await _sent_meanwhile(result):
-            keep_open = True
-            return sent_result()
+            return self.sent_result()
         for_owner = (
-            mode == "assisted"
-            or result.waiting_for
-            or chain is not None and not (result.report and result.report.ready)
-            or result.submit_action is None
+            self.mode == "assisted" or result.waiting_for or result.submit_action is None
+            or not (result.report and result.report.ready)
             or result.interrupted  # The page changed a value: JobPilot does not send it.
-            or result.no_progress  # The model never said the form was done: the owner looks.
-        )
-        if not for_owner and not unattended:
+            or result.no_progress)  # The model never said the form was done: the owner looks.
+        if not for_owner and not self.unattended:
             async with AsyncSessionLocal() as db:
                 for_owner = not await autopilot.may_press_send(db)
-        site = next((s for s in (site_of(page.url), site_of(apply_url)) if s in SITES), "")
-        reasons = [] if for_owner or not unattended else await _left_to_owner(
-            page, result, facts, auto, company, title, site,
-            [path.name for path in documents.values()])
-        if for_owner or reasons:
-            keep_open = True
-            held = f"JobPilot did not send it by itself: {'; '.join(reasons)}. " if reasons else ""
-            # A form that is the owner's anyway still tells what the model found wrong with it.
-            held = held or _warning(result)
-            return ApplicationResult(
-                status=RESULT_AWAITING_USER,
-                method=mode,
-                next_action_url=account_flow.clean(page.url),
-                message=account_flow.clean(
-                    f"{held}{_owner_message(result)} {dialog_note(page)}".rstrip()
-                ),
-            )
-        # The site's notice is accepted too: withdrawn permission holds the click.
-        accepted = [*result.accepted_terms, *result.accepted_by_sending, *result.kept_by_site]
-        texts = bool(written(result))
+        check = SendCheck()
+        if not for_owner and self.unattended:
+            check = await self.check(result)
+            check.note(result)
+        if for_owner or check.reasons:
+            held = (f"JobPilot did not send it by itself: {'; '.join(check.reasons)}. "
+                    if check.reasons else "")
+            return self.outcome(
+                RESULT_AWAITING_USER, keep=True,
+                # A form that is the owner's anyway still tells what the model found wrong.
+                message=f"{held or _warning(result)}{_owner_message(result)} {dialog_note(page)}")
 
-        async def gate():
-            return await autopilot.before_click(
-                request_id, accepted=accepted, written=texts, site_profile=bool(site),
-                verified=auto.verify_forms)
+        async def gate() -> str:
+            return await self.permitted(result, check, record=True)
 
-        async def pressed():
-            await autopilot.note_pressed(request_id)
+        async def pressed() -> None:
+            await autopilot.note_pressed(self.state.wanted)
 
         status, evidence = await _review(
-            page,
-            result,
-            job_id=job_id,
-            documents=list(documents.values()),
-            confirm_event=confirm_event,
-            cancel_event=cancel_event,
-            on_review=on_review,
-            on_get_patches=on_get_patches,
-            clean=account_flow.clean,
-            chain=chain,
-            gate=gate if unattended else None,
-            pressed=pressed if unattended else None,
-        )
+            page, result, attempt=self.attempt, documents=list(self.documents.values()),
+            clean=self.flow.clean, gate=gate if self.unattended else None,
+            pressed=pressed if self.unattended else None)
         if status == RESULT_AWAITING_USER and await _sent_meanwhile(result):
-            keep_open = True
-            return sent_result()
+            return self.sent_result()
         evidence = f"{evidence} {dialog_note(page)}".rstrip()
-        keep_open = status in {RESULT_AWAITING_USER, RESULT_NEEDS_VERIFICATION}
-        return ApplicationResult(
-            status=status,
-            method=mode,
-            evidence=account_flow.clean(evidence),
+        return self.outcome(
+            status, keep=status in {RESULT_AWAITING_USER, RESULT_NEEDS_VERIFICATION},
+            evidence=evidence,
             # Nobody saw what was sent: the row says it.
-            message=account_flow.clean(
-                f"{evidence} {_summary(result)}" if unattended else evidence),
-            next_action_url=account_flow.clean(page.url) if keep_open else "",
-        )
-    except AttachBlocked as exc:
-        # The other tiers would use the same Chrome; only the owner can close the dialog.
-        return ApplicationResult(status=RESULT_FAILED, method=mode, message=str(exc))
-    except Exception as exc:
-        partial = result = getattr(exc, "result", None) or result
-        if started and page is not None and await dialog_left_open(page):
-            keep_open = True
-            return dialog_result()
-        if (partial is not None and (partial.clicked_submit or partial.maybe_sent)) or (
-            started and partial is None
-        ):
-            left = page if page is not None and not page.is_closed() else None
-            keep_open = left is not None  # the owner looks there
+            message=f"{evidence} {_summary(result)}" if self.unattended else evidence)
+
+    async def stopped(self, exc: Exception, partial: HarnessResult | None) -> ApplicationResult:
+        """Something ended the run early. What may have been sent comes before all else."""
+        page = self.page if self.page is not None and not self.page.is_closed() else None
+        if self.started and page is not None and await dialog_left_open(page):
+            return self.dialog_result()
+        reason = " ".join(self.flow.clean(_plain(exc)).split())[:300].rstrip('.')
+        open_tab = "The tab stays open. " if page is not None else ""
+        if self.started if partial is None else partial.maybe_sent:
             waiting = _owner_message(partial) if partial is not None and partial.waiting_for else ""
-            reason = " ".join(account_flow.clean(_plain(exc)).split())[:300]
-            return ApplicationResult(
-                status=RESULT_NEEDS_VERIFICATION,
-                method=mode,
-                evidence=account_flow.clean(f"Harness interrupted: {exc}")[:300],
+            return self.outcome(
+                RESULT_NEEDS_VERIFICATION, keep=True,
+                evidence=self.flow.clean(f"Harness interrupted: {exc}")[:300],
                 message="Submission cannot be ruled out — check the site before applying again. "
-                + ("The tab stays open. " if keep_open else "")
-                + account_flow.clean(f"JobPilot stopped: {reason.rstrip('.')}. "
-                                     f"{_warning(partial)}{waiting}").strip(),
-                next_action_url=account_flow.clean(left.url) if left is not None else "",
-            )
-        if cancel_event is not None and cancel_event.is_set():
-            return ApplicationResult(
-                status=RESULT_CANCELLED, method=mode, message="Cancelled by user."
-            )
-        if isinstance(exc, PostingClosed) and not _put_in(partial):
-            await _mark_closed(job_id)
-            return ApplicationResult(
-                status=RESULT_FAILED, method=mode, next_action_url=apply_url,
-                evidence=POSTING_CLOSED,
-                message=account_flow.clean(
-                    "The employer's page says that this job is no longer open: "
-                    f"\"{exc.sentence[:200]}\" Nothing was sent, and the job leaves your lists."),
-            )
-        host = getattr(partial, "login_host", "")
-        if not host and page is not None and not page.is_closed():
-            try:
-                if await account_flow.detect(page):
-                    host = site_host(page.url)
-            except Exception:
-                pass
-        if host:
-            keep_open = True
-            return signin_result(host, getattr(partial, "login_note", ""), partial)
+                f"{open_tab}JobPilot stopped: {reason}. {_warning(partial)}{waiting}")
+        if self.attempt.cancel.is_set():
+            return self.outcome(RESULT_CANCELLED, "Cancelled by user.", keep=False)
+        if isinstance(exc, PostingClosed) and not (partial and _put_in(partial)):
+            await _mark_closed(self.match_id)
+            return self.outcome(
+                RESULT_FAILED, keep=False, url=self.apply_url, evidence=POSTING_CLOSED,
+                message="The employer's page says that this job is no longer open: "
+                f"\"{exc.sentence[:200]}\" Nothing was sent, and the job leaves your lists.")
+        if host := (partial.login_host if partial else "") or await self.login_host(page):
+            return self.signin_result(host)
         if partial is not None and partial.waiting_for:
-            keep_open = True
-            return ApplicationResult(status=RESULT_AWAITING_USER, method=mode,
-                                     next_action_url=account_flow.clean(page.url),
-                                     message=account_flow.clean(
-                                         f'{exc} {_warning(partial)}{_owner_message(partial)}'))
-        reason = " ".join(account_flow.clean(_plain(exc)).split())[:300]
-        logger.warning("Harness stopped before a possible submit: %s",
-                       type(exc).__name__ if chain else reason)
-        # What is filled stays there for the owner. A form that JobPilot started by itself and
-        # that nobody touched is closed, so that it can be tried again.
-        keep_open = started and not (
-            (unattended or picked) and await _untouched(page, chain, partial))
-        if started and page is not None and not page.is_closed() and _put_in(partial):
-            return ApplicationResult(
-                status=RESULT_AWAITING_USER, method=mode,
-                next_action_url=account_flow.clean(page.url),
-                message=account_flow.clean(
-                    f"JobPilot stopped before anything was sent: {reason.rstrip('.')}. "
-                    f"{_warning(partial)}{_owner_message(partial)}"),
-            )
-        return ApplicationResult(
-            status=RESULT_FAILED, method=mode, next_action_url=apply_url,
-            message=str(exc) if isinstance(exc, BlockedSite) else (
-                f"The form model stopped before anything was sent: {reason.rstrip('.')}. "
-                + _warning(partial)
-                + ("The tab stays open. " if keep_open and page and not page.is_closed() else "")
-                + "Try again or complete the application at the link."
-            ),
-        )
-    finally:
-        if result is not None and result.send_watch is not None:
-            result.send_watch.stop()
-        if state is not None:
-            state['result'] = result
-        if result is not None and job_id is not None:
-            try:
-                async with AsyncSessionLocal() as db:
-                    await answers.save_open(db, job_id, [
-                        {**q, 'question': saved_question(q)}
-                        for q in result.open_questions if not q.get('settled')])
-            except Exception as exc:
-                logger.warning('Could not save open questions: %s', type(exc).__name__)
-        if client is not None:
-            try:
-                await client.aclose()
-            except Exception:
-                pass
-        if keep_open and page is not None:
+            return self.outcome(
+                RESULT_AWAITING_USER, keep=True,
+                message=f'{exc} {_warning(partial)}{_owner_message(partial)}')
+        logger.warning("Harness stopped before a possible submit: %s", type(exc).__name__)
+        if self.started and page is not None and partial is not None and _put_in(partial):
+            return self.outcome(
+                RESULT_AWAITING_USER, keep=True,
+                message=f"JobPilot stopped before anything was sent: {reason}. "
+                f"{_warning(partial)}{_owner_message(partial)}")
+        # A form that JobPilot started by itself and that nobody touched is closed, so that it
+        # can be tried again. Any other tab stays for the owner.
+        keep = self.started and not (
+            (self.unattended or self.picked) and page is not None
+            and await _untouched(page, self.chain, partial))
+        outcome = self.outcome(
+            RESULT_FAILED, keep=keep,
+            message=str(exc) if isinstance(exc, BlockedSite) else
+            f"The form model stopped before anything was sent: {reason}. {_warning(partial)}"
+            f"{open_tab if keep else ''}Try again or complete the application at the link.")
+        outcome.next_action_url = self.apply_url
+        return outcome
+
+    async def login_host(self, page: Page | None) -> str:
+        """The host of the sign-in page on which the run ended, or ""."""
+        try:
+            return site_host(page.url) if page and await self.flow.detect(page) else ""
+        except Exception:  # noqa: BLE001 - a page that cannot be read is not a sign-in page
+            return ""
+
+    async def close(self) -> None:
+        """Save what stays open, and close the tab or leave it to the owner."""
+        from backend.browser.chrome import hand_over
+
+        page, result = self.page, self.result
+        self.state.result = result
+        if result is not None:
+            if result.send_watch is not None:
+                result.send_watch.stop()
+            if self.match_id is not None:
+                try:
+                    async with AsyncSessionLocal() as db:
+                        await answers.save_open(db, self.match_id, [
+                            {**q, 'question': saved_question(q)}
+                            for q in result.open_questions if not q.get('settled')])
+                except Exception as exc:
+                    logger.warning('Could not save open questions: %s', type(exc).__name__)
+        if self.keep_open and page is not None:
             hand_over(page)
-        if context is not None and not keep_open:
-            try:
+            if not self.attached:
+                _OPEN_BROWSERS.append((self.playwright, self.context, page))
+                if self.state.target_id:
+                    OWN_TABS[self.state.target_id] = page
+                return  # A browser that was started here lives as long as its connection.
+        elif self.context is not None:
+            with suppress(Exception):
                 # A tab that the owner closed proves nothing: he may have sent the form.
                 ours = page is not None and not page.is_closed()
-                if not attached:
-                    await context.close()
+                if not self.attached:
+                    await self.context.close()
                 elif page is not None:
                     await page.close()
-                if state is not None and ours:
-                    state['closed'] = True
-            except Exception:
-                pass
-        if pw is not None:
-            if keep_open and not attached:
-                _OPEN_BROWSERS.append((pw, context, page))
-                if state and state.get('target_id'):
-                    OWN_TABS[state['target_id']] = page
-            else:
-                try:
-                    await pw.stop()
-                except Exception:
-                    pass
+                self.state.closed = ours
+        if self.playwright is not None:
+            with suppress(Exception):
+                await self.playwright.stop()

@@ -82,7 +82,7 @@ def _in_cv(subject: str, cv_text: str) -> bool:
         re.search(r"(?<!\w)" + re.escape(subject) + r"(?!\w)", _normal(cv_text)))
 
 
-def answer(question: str, facts, cv_text: str = "") -> Fact | None:
+def answer(question: str, facts: list[Fact], cv_text: str = "") -> Fact | None:
     """A fact for this very question, or None: then it is asked like any other."""
     stored = next((f for f in facts if is_list(f)), None)
     asked = subject(question)

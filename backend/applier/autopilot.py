@@ -15,6 +15,7 @@ from datetime import datetime, time, timedelta, timezone
 from typing import Literal, cast
 
 from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import database
 from backend.applier import BLOCKS_NEW_ATTEMPT, STATUS_CANCELLED, STATUS_FAILED, STATUS_PENDING
@@ -173,7 +174,7 @@ class Autopilot:
         return "custom"
 
 
-async def load(db) -> Autopilot:
+async def load(db: AsyncSession) -> Autopilot:
     row = await db.scalar(
         select(AutopilotSetting).where(AutopilotSetting.id == 1)
         .execution_options(populate_existing=True)
@@ -195,7 +196,7 @@ async def load(db) -> Autopilot:
                      chosen=kept is not None)
 
 
-async def asleep(db) -> bool:
+async def asleep(db: AsyncSession) -> bool:
     """Whether the owner chose Off, and no search that he asked for since is under way.
 
     What a search finds is read and judged for a day after he asked for it.
@@ -209,7 +210,7 @@ async def asleep(db) -> bool:
         ).limit(1))
 
 
-async def may_press_send(db) -> bool:
+async def may_press_send(db: AsyncSession) -> bool:
     """Whether JobPilot may press the button that sends at all, after a review or without one."""
     return settings.jobpilot_auto_submit_enabled or (await load(db)).on
 
@@ -325,7 +326,7 @@ async def note_accepted(request_id: int | None, accepted: list[str]) -> None:
 # ── Which jobs ────────────────────────────────────────────────────────────────
 
 
-async def _wanted(db, triage: str = "apply") -> dict[int, int]:
+async def _wanted(db: AsyncSession, triage: str = "apply") -> dict[int, int]:
     """The matches in "Apply first" now, best first, each with its job.
 
     *triage* "maybe" gives the ones in "Maybe" the same way: autopilot never picks those.
@@ -363,7 +364,7 @@ async def _wanted(db, triage: str = "apply") -> dict[int, int]:
     return {match_id: job.id for match_id, job in rows if job.id in passed}
 
 
-async def _retryable(db) -> set[int]:
+async def _retryable(db: AsyncSession) -> set[int]:
     """Jobs whose last form failed, tried once, with nothing that may have been sent.
 
     A try for which no form model answered does not count, up to ``MODEL_TRIES`` in all.
@@ -419,7 +420,7 @@ async def _retryable(db) -> set[int]:
     return ready - blocked
 
 
-async def _untried(db, triage: str) -> dict[int, int]:
+async def _untried(db: AsyncSession, triage: str) -> dict[int, int]:
     """Each job of that list which nobody has queued or applied to, with its best match."""
     tried = set(await db.scalars(select(JobMatch.job_id).where(or_(
         JobMatch.id.in_(select(PrepareRequest.job_match_id)),
@@ -445,12 +446,12 @@ async def _untried(db, triage: str) -> dict[int, int]:
     return best
 
 
-async def left_to_pick(db) -> tuple[int, int]:
+async def left_to_pick(db: AsyncSession) -> tuple[int, int]:
     """How many jobs are left in "Apply first" and in "Maybe", for the screen."""
     return len(await _untried(db, "apply")), len(await _untried(db, "maybe"))
 
 
-async def candidates(db) -> list[int]:
+async def candidates(db: AsyncSession) -> list[int]:
     """The best match of each wanted job that nobody has queued or applied to."""
     best = await _untried(db, "apply")
     if not (paused := choices.paused_sites()):
@@ -462,7 +463,7 @@ async def candidates(db) -> list[int]:
     return [match_id for match_id in best.values() if site_of(links[match_id]) not in paused]
 
 
-async def withdraw(db) -> None:
+async def withdraw(db: AsyncSession) -> None:
     """Take back the picked jobs that are not wanted any more. They may be picked again."""
     rows = list(await db.scalars(select(PrepareRequest).where(
         PrepareRequest.status == "queued", PrepareRequest.auto_picked)))
@@ -473,7 +474,7 @@ async def withdraw(db) -> None:
     await db.commit()
 
 
-async def pick(db, room: int) -> int:
+async def pick(db: AsyncSession, room: int) -> int:
     """Queue up to *room* of them; a job that cannot be queued is passed over."""
     from backend.applier import prepare  # noqa: PLC0415 - import cycle
 

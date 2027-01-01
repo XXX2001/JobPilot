@@ -797,8 +797,8 @@ async def test_the_form_model_cannot_choose_an_old_stored_file(site):
 async def test_a_counter_of_characters_is_no_other_subject(text, other):
     from backend.applier.harness import unattended
 
-    assert unattended.another_subject(
-        {"sentence": [text]}, "Years with Excel?", "years with excel", "Engineer") is other
+    assert bool(unattended._other_title(
+        {"sentence": [text]}, "Years with Excel?", "years with excel", "Engineer")) is other
 
 
 CARD = ["1/3 pages", "Contact info", "Ines Caradec", "Quality Analyst at Invented Works", "Greece"]
@@ -869,7 +869,7 @@ async def test_a_stored_file_shown_only_at_the_last_look_is_not_taken_for_the_cv
     site, monkeypatch
 ):
     """The page of the send names a stored file that ends with the name of the CV."""
-    original = runner._left_to_owner
+    original = runner.check_send
 
     async def late(page, *args, **kwargs):
         await page.evaluate(
@@ -877,7 +877,7 @@ async def test_a_stored_file_shown_only_at_the_last_look_is_not_taken_for_the_cv
             ".insertAdjacentHTML('beforeend', `<p>Documents.</p><p>${name}</p>`)", f"New {CV}")
         return await original(page, *args, **kwargs)
 
-    monkeypatch.setattr(runner, "_left_to_owner", late)
+    monkeypatch.setattr(runner, "check_send", late)
     site.pages["www.linkedin.com"] = modal(QUIET, ("CV_Old_Example.pdf", f"New {CV}"))
     request, _ = await site.run(LINKEDIN, Exact, site_profile=True, accept_terms=True)
     assert "Submit application" not in site.pressed

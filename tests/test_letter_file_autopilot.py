@@ -14,7 +14,7 @@ from playwright.async_api import async_playwright
 from pypdf import PdfReader
 
 from backend.applier.harness import runner
-from backend.applier.harness.writing import TEXT_CHARS, writing_prompt
+from backend.applier.harness.writing import TEXT_CHARS, TextWanted, writing_prompt
 from backend.config import settings
 from backend.latex.artifacts import pdf_sha256, pin_for_attempt
 from backend.latex.letter_file import LETTER_ASKED, LETTER_CHARS, LetterFile
@@ -23,7 +23,7 @@ from backend.llm.chain import LETTER_TOKENS, TEXT_TOKENS, WritingChain
 from tests.latex_offline import offline_tectonic
 from tests.pdfs import real_pdf
 from tests.test_autopilot_send import FILL, NAME, auto, form  # noqa: F401
-from tests.test_harness_runner import apply, configured_chain, offline, ready, tab  # noqa: F401
+from tests.test_harness_runner import apply, offline, ready, tab, use_model  # noqa: F401
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 LETTER = (
@@ -144,7 +144,7 @@ async def test_an_optional_letter_file_changes_nothing_for_autopilot(auto, lette
 
 
 async def test_the_writer_is_asked_for_a_longer_text_for_a_file_and_never_cuts_it(monkeypatch, tab):  # noqa: F811
-    first = await configured_chain(monkeypatch)
+    first = use_model(monkeypatch)
     first.bounded = True
     asked, lengths = [], []
     long = "Dear team,\n\n" + "I build and test things with care. " * 200
@@ -175,18 +175,18 @@ async def test_the_writer_is_asked_for_a_longer_text_for_a_file_and_never_cuts_i
 
     monkeypatch.setattr(runner, "_trace_sink", recording)
 
-    async def harness(page, **kwargs):
-        writer = kwargs["writer"]
-        typed = await writer({"label": "Why us?", "page_text": ""})
-        filed = await writer({"label": "Lettre de motivation*", "page_text": "", "file": True})
+    async def harness(page, given):
+        letter = TextWanted("Lettre de motivation*", as_file=True)
+        typed = (await given.writer(TextWanted("Why us?"))).text
+        filed = (await given.writer(letter)).text
         lengths.extend([len(typed), len(filed), 0])
         # A typed text is cut at the end of a sentence. A letter file never is: the typesetting
         # refuses one that is too long, and a cut letter would have no closing.
         assert len(typed) <= TEXT_CHARS and typed.endswith("care.")
         assert filed == long.strip() and len(filed) > LETTER_CHARS
-        assert await kwargs["letter_file"]("the text") == "the file"
+        assert await given.letter_file("the text") == "the file"
         first.generate_text = AsyncMock(return_value="NONE")
-        assert await writer({"label": "Lettre de motivation*", "file": True}) == ""
+        assert (await given.writer(letter)).text == ""
         return ready()
 
     monkeypatch.setattr(runner, "run_harness", harness)

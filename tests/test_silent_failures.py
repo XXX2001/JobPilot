@@ -146,24 +146,6 @@ async def test_llm_429_raises_rate_limit_error():
 # ---------------------------------------------------------------------------
 
 
-def test_form_filler_logs_warning_on_fill_failure():
-    """The fill-exception catch in PlaywrightFormFiller must surface at
-    WARNING with selector/field name in the message — never DEBUG."""
-    import inspect
-
-    from backend.applier import form_filler
-
-    src = inspect.getsource(form_filler)
-    # Previous bug: silent .debug for each of the three swallow points.
-    assert 'logger.debug("Could not fill' not in src
-    assert 'logger.debug("CV upload failed' not in src
-    assert 'logger.debug("Letter upload failed' not in src
-    # New shape must be present (one of the WARNING messages).
-    assert "Form fill failed: selector=" in src
-    assert "CV upload failed: selector=" in src
-    assert "Letter upload failed: selector=" in src
-
-
 # ---------------------------------------------------------------------------
 # Deliverable 5 — GmailSync IntegrityError narrowing
 # ---------------------------------------------------------------------------
@@ -342,65 +324,3 @@ def test_escape_latex_round_trip():
 # ---------------------------------------------------------------------------
 # Deliverable 10 — apply_review survives no-client (engine cache + API)
 # ---------------------------------------------------------------------------
-
-
-def test_engine_records_and_returns_pending_review():
-    """The engine must accept a record_pending_review call and return the
-    same payload from get_pending_review."""
-    from backend.applier.engine import ApplicationEngine
-
-    engine = ApplicationEngine()
-    engine.record_pending_review(
-        42, filled_fields={"#name": "Alice"}, screenshot_b64="abc"
-    )
-    out = engine.get_pending_review(42)
-    assert out is not None
-    assert out["job_id"] == 42
-    assert out["filled_fields"] == {"#name": "Alice"}
-    assert out["screenshot_b64"] == "abc"
-
-
-def test_engine_clears_pending_review_on_signal_confirm():
-    """A confirm signal consumes the snapshot — second GET should 404."""
-    from backend.applier.engine import ApplicationEngine
-
-    engine = ApplicationEngine()
-    engine.record_pending_review(7, filled_fields={}, screenshot_b64=None)
-    # signal_confirm sets the confirm_event when present; register it so the
-    # method finds something to set.
-    engine._confirm_events[7] = asyncio.Event()
-    engine.signal_confirm(7)
-    assert engine.get_pending_review(7) is None
-
-
-def test_review_state_endpoint_returns_cached_payload(test_app):
-    """GET /api/applications/{id}/review-state returns the cached snapshot."""
-    from backend.main import app
-
-    engine = getattr(app.state, "apply_engine", None)
-    if engine is None:
-        pytest.skip("apply_engine not initialised in test app")
-
-    engine.record_pending_review(
-        99, filled_fields={"#email": "a@b.com"}, screenshot_b64="png-bytes"
-    )
-    try:
-        resp = test_app.get("/api/applications/99/review-state")
-        assert resp.status_code == 200, resp.text
-        body = resp.json()
-        assert body["job_id"] == 99
-        assert body["filled_fields"] == {"#email": "a@b.com"}
-        assert body["screenshot_b64"] == "png-bytes"
-    finally:
-        engine._pending_reviews.pop(99, None)
-
-
-def test_review_state_endpoint_404_when_no_pending(test_app):
-    from backend.main import app
-
-    engine = getattr(app.state, "apply_engine", None)
-    if engine is None:
-        pytest.skip("apply_engine not initialised in test app")
-    engine._pending_reviews.pop(123456, None)
-    resp = test_app.get("/api/applications/123456/review-state")
-    assert resp.status_code == 404

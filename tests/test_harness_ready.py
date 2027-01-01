@@ -613,7 +613,8 @@ async def test_cv_must_still_be_attached(page, shown, kind):
         <label>CV<input type="file"></label><p>{shown}</p>''')
     current = worker(page)
     snap = await current.observation()
-    current.attached_names[agent.identity_of(snap, snap["uploads"][0])] = "robin-cv.pdf"
+    current.attached[agent.identity_of(snap, snap["uploads"][0])] = agent.Attached(
+        "cv", "robin-cv.pdf")
     current.result.uploads.append("cv")
     report = await ready.check_ready(current)
     assert report.cv is bool(kind) and report.ready is bool(kind)

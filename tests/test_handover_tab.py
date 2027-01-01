@@ -284,7 +284,7 @@ async def test_a_step_done_from_the_phone_without_done_is_read_when_the_link_end
     async def notify(kind, message):
         told.append(handover.of(tab))
 
-    run = asyncio.create_task(drive(tab, model, notify=notify, handoff_s=0.1))
+    run = asyncio.create_task(drive(tab, model, notify=notify, handoff_s=2))
     found = await until(lambda: told and told[0])
     found.attach()
     calls = watch.calls

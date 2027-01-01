@@ -347,6 +347,18 @@ The same holds for a `<button>` that stands in no form and names, in its own `hr
 
 A header, menu, search area or footer outside a form, a sign-in box (a form with one password, at most one name and nothing else to fill in) and the site's job search (key words and a search button, with no other button, file or address) are not the application (`around` in `backend/applier/harness/snapshot.js`). They are no sign of a form, never asked about and never filled. So "Apply" on such a posting counts as the way to the form, and it is pressed once with sending cut off. When no form comes, the reason says that none was reached, where, and the last button (`backend/applier/harness/agent.py#_Run.no_form`).
 
+### One file for each upload field
+
+Common upload libraries throw their file input away after each file and put an empty one in its place, sometimes without its name or label. Other pages load themselves again. So JobPilot does not try to recognise an input: it counts (`backend/applier/harness/agent.py#Asked`). As many fields as asked for the document at the first look at a step of the form, so many files go in (`backend/applier/harness/agent.py#_Run.still_asking`):
+
+- **Which input:** first one without the file named beside it, then one whose name had no file yet, then one that stood there before the upload.
+- **One more field** counts when it has another name of its own (numbers left out) and the file is not named beside it. "Replace CV" with the file beside it is the same field. A field that the site filled by itself counts no more.
+- **On the next step** the count starts again: a field there gets the file, unless it is named beside it.
+- **When all have their file** and an input is still empty, the page gets 8 s to name the file or to refuse it, and 32 s while it says that the file is under way. When it does neither, the file goes in once more, and then no more.
+- **The limit:** a form gets the same document 10 times at most.
+
+The ready check counts the document as present when a line of the page names it that did not stand there before the upload (`backend/applier/harness/agent.py#_Run.upload_shown`, `backend/applier/harness/controls.py#lines_naming`). A shortened name ("robin_m..."), one in capitals, in a text box or inside a component counts too; "Uploading ..." does not. The same lines are read for a refusal.
+
 ### A document through the page's upload button
 
 Some forms hold no file input: a button opens the file chooser, and the step lists the files that the site stores (seen on the CV step of a job board's own form). `backend/applier/harness/agent.py#_Run.upload_by_button` presses that button by code, as `upload_documents` fills a file input by code. All of these must hold: the page is a form by its fields; the document (CV or letter) is at hand and not attached yet; exactly one button names it, with a short name that starts with an upload word and without a word of the other document; the button does not send. It is pressed once. The file chooser is answered by `backend/applier/harness/agent.py#_Run.answer_chooser`, as for a press of the form model. A chooser counts its input as work on that part of the page. There is one exception: after this press, in a dialog of a job site read live, an input that stands directly under the page body, in no form and not visible, is the tool of the button and is not counted. When no chooser comes in time, JobPilot presses no other upload button in this run, and a chooser that opens late gets the same document. After a chooser, JobPilot waits up to 8 s for the page to show the file: on the own page of a job site that was read live by a new entry of the list of stored files, elsewhere by the file's name shown once more.

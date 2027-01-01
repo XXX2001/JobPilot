@@ -916,7 +916,7 @@
   for (const e of [...query(document,selector),...rows.filter(r=>!r.matches(selector))]) {
     if (e.type==='file') {
       uploads.push({node:identity(e),label:clip(name(e)||e.parentElement?.innerText||e.name||e.id||'File'),
-        name:e.name||'',input_id:e.id||'',accept:e.accept||'',filled:!!e.files?.length,
+        own:clip(name(e)),name:e.name||'',input_id:e.id||'',accept:e.accept||'',filled:!!e.files?.length,
         submits:inputSubmits(e)});
       continue;
     }

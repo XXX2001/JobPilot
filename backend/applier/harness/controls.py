@@ -8,7 +8,7 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any, TypedDict, cast
 
-from playwright.async_api import ElementHandle, Page
+from playwright.async_api import ElementHandle, Frame, Page
 from playwright.async_api import Error as PlaywrightError
 
 from .form_model import (
@@ -63,6 +63,26 @@ NAMED_HERE = (
     "name => document.body.innerText.split(name).length - 1 + [...document."
     "querySelectorAll('[aria-label]')].filter(e => e.ariaLabel === name).length")
 
+# The lines of a page that name a file, also where it shortens the name ("robin_m..."), writes it
+# in capitals, or shows it in a text box or a component of its own.
+_NAMED = r"""([name,stem]) => { const texts=[document.body.innerText];
+    const walk=root=>{ for (const e of root.querySelectorAll('*')) {
+        if (e.matches('input:read-only') && !['file','hidden'].includes(e.type)) texts.push(e.value);
+        if (e.ariaLabel) texts.push(e.ariaLabel);
+        if (e.shadowRoot) { texts.push(...[...e.shadowRoot.children].map(c=>c.innerText||'')); walk(e.shadowRoot); }
+    } };
+    walk(document);
+    const starts=[name]; for (let n=stem.length; n>5; n--) starts.push(stem.slice(0,n)+'\u2026',stem.slice(0,n)+'...');
+    return texts.join('\n').split('\n').map(s=>s.trim()).filter(s=>
+        starts.some(start=>s.toLowerCase().includes(start.toLowerCase()))); }"""
+# A file that is still on its way.
+UNDER_WAY = re.compile(
+    r"\b(?:uploading|en cours|wird (?:hochgeladen|geladen)|téléversement de|envoi de|chargement|"
+    r"\d{1,2} ?%)", re.I)
+
+
+async def lines_naming(frame: Frame, name: str) -> list[str]:
+    return await frame.evaluate(_NAMED, [name, name.rpartition(".")[0]])
 
 
 class StoredFile(TypedDict):

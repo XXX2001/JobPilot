@@ -41,6 +41,12 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
   host for as long as it asks. They also wait until the jobs already found are done.
 - **Custom sites are visited one after the other**, and a site that refuses gets no second attempt.
 
+## One file for each upload field — 2027-01-01
+
+- **Fixed:** a site that puts a new, empty upload field in place of the old one after each file got the same CV again
+  and again, until the form stopped (57 times on one form). Each field now gets its document once, and once more only
+  when the page neither shows nor refuses it. An older file of the same name on the page no longer counts as the new one.
+
 ## What was sent — 2027-01-01
 
 - **The Tracker opens on "Sent":** every application that reached an employer, newest first, with the time, the posting,

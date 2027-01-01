@@ -11,6 +11,7 @@ fixed rules at the send. Do not record anything else as a decision of the owner.
 |---|---|---|
 | `docs/README.md` | the single portal | every current page is reachable from it |
 | `docs/architecture/` | one page per module, current behaviour | change the page in the same change as the code |
+| `docs/c4/` | [the architecture model](c4/README.md) | a change of the architecture updates the model in the same pull request |
 | `docs/reference/` | [what is in reference](reference/README.md) | complete lists, no explanations |
 | `docs/reference/generated/` | tables produced by `tools/gen_reference.py` | never edit by hand |
 | `docs/direction.md` | the owner's decisions, and what is open | add a decision only when the owner made it |

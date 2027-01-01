@@ -1,0 +1,38 @@
+name: Architecture model
+
+# Validates the LikeC4 model in docs/c4, only when it changes.
+
+on:
+  push:
+    branches: [main]
+    paths: ["docs/c4/**", ".github/workflows/c4.yml"]
+  pull_request:
+    paths: ["docs/c4/**", ".github/workflows/c4.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate the model
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: docs/c4
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: docs/c4/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate
+        run: npm run validate

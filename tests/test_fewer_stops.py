@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from types import SimpleNamespace
 
 import pytest
@@ -116,6 +118,43 @@ async def test_the_next_page_that_sends_by_itself_reaches_nobody(page, monkeypat
     result = await run(page, models=[Posting(STEPS[:1])])
     assert sent == [] and page.url.endswith("/offre")  # back on the job page
     assert any("no form came" in line for line in result.needs_you)
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_beacon_of_a_page_that_is_left_counts_as_a_possible_send(browser):  # noqa: F811
+    """Seen 2027-01-01 with a real server: such a request passes the route of the browser."""
+    got = []
+
+    class Employer(BaseHTTPRequestHandler):
+        def answer(self, body: str) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(("<script>window.sent=0</script>" + body).encode())
+
+        def do_GET(self):
+            self.answer({"/form": "<label>Known<input></label><label>Other<input></label>"}.get(
+                self.path, """<button>Postuler</button><script>
+                    addEventListener('pagehide', () => navigator.sendBeacon('/apply', 'profile'));
+                    document.querySelector('button').onclick = () => location.href = '/form'
+                </script>"""))
+
+        def do_POST(self):
+            got.append(self.path)
+            self.answer("")
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Employer)
+    Thread(target=server.serve_forever, daemon=True).start()
+    context = await browser.new_context()
+    page = await context.new_page()
+    await page.goto(f"http://127.0.0.1:{server.server_port}/offer")
+    result = await run(page, models=[Posting(STEPS)])
+    await context.close()
+    server.shutdown()
+    assert result.maybe_sent, got
 
 
 @pytest.mark.asyncio(loop_scope="module")

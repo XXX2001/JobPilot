@@ -80,7 +80,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/accounts.py` | 204 | Encrypted job-site credentials and the password-free account registry. |
 | `backend/applier/harness/agent.py` | 5481 | Observe, choose, and execute bounded application steps up to owner review. |
 | `backend/applier/harness/decide.py` | 305 | System One requests and validated, code-owned browser decisions. |
-| `backend/applier/harness/entry_guard.py` | 118 | Lets nothing out of the browser between the press of an "Apply" button and the first value. |
+| `backend/applier/harness/entry_guard.py` | 140 | Lets nothing out of the browser between the press of an "Apply" button and the first value. |
 | `backend/applier/harness/execute.py` | 509 | Execute only observed DOM targets through async Playwright. |
 | `backend/applier/harness/form_config.py` | 139 | Load the owner's confirmed form model selection for each use. |
 | `backend/applier/harness/form_model.py` | 1081 | Keep form choices within observed controls and owner-supplied facts. |

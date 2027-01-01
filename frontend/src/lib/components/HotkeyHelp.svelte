@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { helpOpen, activeBindings } from '$lib/utils/hotkeys';
-	import { focusTrap } from '$lib/utils/focusTrap';
+	import { Dialog } from '$lib/components/ui';
 
 	// Group bindings by their group label.
 	const grouped = $derived(
@@ -16,69 +16,27 @@
 		)
 	);
 
-	function close() {
-		helpOpen.set(false);
-	}
+	const signs: Record<string, string> = { ArrowLeft: '←', ArrowRight: '→', Enter: '↵' };
 </script>
 
 {#if $helpOpen}
-	<!-- Backdrop -->
-	<div
-		role="dialog"
-		aria-modal="true"
-		aria-label="Keyboard shortcuts"
-		tabindex="-1"
-		class="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
-		use:focusTrap
-	>
-		<!-- svelte-ignore a11y_click_events_have_key_events -->
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div class="absolute inset-0" onclick={close}></div>
-
-		<div
-			class="bg-card border-border relative z-10 mx-4 w-full max-w-sm overflow-hidden rounded-xl border shadow-2xl"
-		>
-			<!-- Header -->
-			<div class="border-border flex items-center justify-between border-b px-5 py-4">
-				<h2 class="text-sm font-semibold">Keyboard Shortcuts</h2>
-				<button
-					onclick={close}
-					class="text-muted-foreground hover:text-foreground text-lg leading-none transition-colors"
-					aria-label="Close"
-				>
-					✕
-				</button>
-			</div>
-
-			<!-- Body -->
-			<div class="max-h-[60vh] overflow-y-auto px-5 py-4 space-y-5">
-				{#each grouped as [group, bindings]}
-					<div>
-						<p class="text-muted-foreground mb-2 text-xs font-semibold uppercase tracking-wide">
-							{group === '/' ? 'Jobs' : group}
-						</p>
-						<div class="space-y-1.5">
-							{#each bindings as { key, label }}
-								<div class="flex items-center justify-between gap-4">
-									<span class="text-xs text-muted-foreground">{label}</span>
-									<kbd
-										class="border-border bg-muted rounded border px-1.5 py-0.5 font-mono text-xs leading-none"
-									>
-										{key === 'ArrowLeft' ? '←' : key === 'ArrowRight' ? '→' : key === 'Enter' ? '↵' : key}
-									</kbd>
-								</div>
-							{/each}
-						</div>
-					</div>
-				{/each}
-			</div>
-
-			<!-- Footer hint -->
-			<div class="border-border border-t px-5 py-3">
-				<p class="text-muted-foreground text-center text-xs">
-					Press <kbd class="border-border bg-muted rounded border px-1 py-0.5 font-mono text-xs">?</kbd> to toggle
-				</p>
-			</div>
+	<Dialog title="Keyboard shortcuts" onclose={() => helpOpen.set(false)}>
+		<div class="flex flex-col gap-5">
+			{#each grouped as [group, bindings] (group)}
+				<section>
+					<h3 class="mb-1 text-xs font-medium text-muted-foreground">{group === '/queue' ? 'Jobs' : group}</h3>
+					<ul>
+						{#each bindings as { key, label } (key)}
+							<li class="flex min-h-11 items-center justify-between gap-4 text-sm">
+								{label}
+								<kbd class="grid h-8 min-w-8 flex-none place-items-center rounded-[10px] bg-press px-2 font-sans text-xs font-semibold">
+									{signs[key] ?? key}
+								</kbd>
+							</li>
+						{/each}
+					</ul>
+				</section>
+			{/each}
 		</div>
-	</div>
+	</Dialog>
 {/if}

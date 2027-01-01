@@ -8,6 +8,8 @@
    All tokens are HSL triplets so Tailwind's `/<alpha>` modifiers work.
    --good, --warn, --bad, --info and --other replace Tailwind's green, amber, red,
    blue and purple (tailwind.config.js), so a colour is readable in both modes.
+   --press is a pill button: on a card another grey than on the ground of the page.
+   The shared parts are in lib/components/ui.
    ========================================================================== */
 
 @layer base {
@@ -33,6 +35,7 @@
     --destructive-foreground: 0 0% 100%;
     --ring: 140 59.7% 26.3%;
     --radius: 1rem;
+    --press: 0 0% 100%;
 
     --good: 140 59.7% 26.3%;
     --warn: 30 86.1% 28.2%;              /* #86480A */
@@ -62,6 +65,7 @@
     --destructive: 4 100% 75.5%;
     --destructive-foreground: 140 30% 7.8%;
     --ring: 133 54.4% 66.5%;
+    --press: 220 7.3% 16.1%;
 
     --good: 133 54.4% 66.5%;
     --warn: 30 85.4% 65.1%;              /* #F2A65A */
@@ -99,4 +103,67 @@
 /* A field shows its edge on a card. Two classes of weight: a utility of one class loses. */
 input.border, select.border, textarea.border {
   border-color: hsl(var(--input));
+}
+
+.bg-card {
+  --press: var(--accent);
+}
+
+@layer utilities {
+  .bg-press {
+    background-color: hsl(var(--press));
+  }
+  .rounded-card {
+    border-radius: 28px;
+  }
+  .rounded-t-card {
+    border-radius: 28px 28px 0 0;
+  }
+  .rounded-pill {
+    border-radius: 22px;
+  }
+
+  /* Nothing to read is under 14 px; only a chip (13 px) and the tabs of a phone (12 px) are. */
+  .text-xs {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+}
+
+@layer components {
+  /* A page is one column of parts. */
+  .page {
+    @apply flex flex-col gap-5 md:gap-[22px];
+  }
+
+  /* An input, a select or a textarea. The label, the hint and the error come from ui/Field. */
+  .field {
+    @apply min-h-11 w-full min-w-0 rounded-[14px] border border-input bg-background px-3.5 py-2 text-base text-foreground dark:bg-accent;
+  }
+  textarea.field {
+    @apply resize-y leading-normal;
+  }
+  .field[aria-invalid='true'] {
+    border-color: hsl(var(--bad));
+  }
+
+  /* A checkbox or a radio. Its label gives the 44 px to press. */
+  .check {
+    @apply h-5 w-5 flex-none cursor-pointer;
+    accent-color: hsl(var(--primary));
+  }
+
+  /* A button or a link inside ui/Menu. */
+  .menuitem {
+    @apply flex min-h-11 w-full items-center gap-3 rounded-xl px-3.5 text-left text-sm text-foreground hover:bg-muted disabled:opacity-50;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

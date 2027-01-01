@@ -1234,16 +1234,16 @@ def chrome_search(monkeypatch, chrome):
 async def test_a_known_place_is_searched_in_the_chrome_and_another_one_signed_out(
     searches_only, clock, board, chrome_search
 ):
-    await setup(["robotics engineer"], ("France", "Greece"))
+    await setup(["robotics engineer"], ("France", "Spain"))
     board.pages["/jobs/search/"] = titles_page(["Control Engineer"])
     paced = search(board, chrome=chrome_search)
     status = await paced.top_up()
     assert "1 search under way in the JobPilot Chrome" in status.text
     await paced.tick()
     assert len(chrome_search.searched) == 1 and "geoId=105015875" in chrome_search.searched[0]
-    assert len(board.requests) == 1 and "location=Greece" in board.requests[0][1]
+    assert len(board.requests) == 1 and "location=Spain" in board.requests[0][1]
     assert {i.location: (i.pending, i.last_found) for i in await items()} == {
-        "France": (False, 2), "Greece": (False, 1)}
+        "France": (False, 2), "Spain": (False, 1)}
     found = {job.title: job.url for _match, job in await matches()}
     assert found["ROS Developer"] == "https://www.linkedin.com/jobs/view/4200000001/"
 
@@ -1291,14 +1291,14 @@ async def test_a_chrome_that_is_away_does_not_hold_back_the_signed_out_places(
 ):
     monkeypatch.setattr(settings, "SEARCH_REPEAT_HOURS", 24)
     chrome_search.running = False
-    await setup(["robotics engineer"], ("France", "Greece"))
+    await setup(["robotics engineer"], ("France", "Spain"))
     board.pages["/jobs/search/"] = titles_page(["Control Engineer"])
     paced = search(board, chrome=chrome_search)
     await paced.top_up()
     for _ in range(3 * 24):
         await paced.tick()
         clock.pass_time(3600)
-    assert len(board.requests) >= 3 and all("Greece" in r[1] for r in board.requests)
+    assert len(board.requests) >= 3 and all("Spain" in r[1] for r in board.requests)
     await paced.tick()
     assert chrome_search.searched == []
     assert "held back in the JobPilot Chrome: the JobPilot Chrome is not running" in (
@@ -1330,7 +1330,7 @@ async def test_postings_leave_the_days_pages_that_the_searches_need(
     clock, board, chrome_search, monkeypatch
 ):
     monkeypatch.setattr(settings, "CHROME_READ_DAILY", 3)
-    await setup(["robotics engineer"], ("France", "Greece"))
+    await setup(["robotics engineer"], ("France", "Spain"))
     board.pages["/jobs/search/"] = titles_page(["Robotics Engineer", "ROS Developer", "ROS 2"])
     monkeypatch.setattr(chrome_reader, "search_hours", lambda *_: False)
     paced = search(board, chrome=chrome_search)

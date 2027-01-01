@@ -313,76 +313,112 @@ async def tabs_max(db: AsyncSession) -> int:
     return settings.WAITING_TABS_MAX
 
 
-# A button that can send a form, and the ones that only open it.
+# A button that can send a form or a profile, and the ones that only open a form.
 _SENDING = re.compile(
-    r"\b(?:submit|send|apply|postule[rz]?|candidater|envoyer|soumettre|transmettre|deposer|valider|confirm\w*|"
-    r"finish|complete|terminer|finaliser|bewerb\w*|absenden|abschicken|einreichen|senden)\b")
-_OPENING = re.compile(r"\b(?:manual(?:ly)?|manuellement|manuell)\b")
+    r"\b(?:submit\w*|send\w*|envo\w*|soume\w*|transme\w*|depose\w*|valid\w*|confirm\w*|finish|complete|"
+    r"finali[sz]\w*|termine\w*|absenden|abschicken|einreichen|ubermitteln|abschlie\w*|fertigstellen|"
+    r"place (?:your |my )?application|interested|interess\w*|create (?:an |my )?account|register|sign up|creer (?:un|mon) compte|"
+    r"s'inscrire|registrieren|konto (?:erstellen|anlegen))\b")
+_APPLYING = re.compile(r"\b(?:apply|postule\w*|candidat\w*|bewerb\w*)\b")
+_BY_HAND = re.compile(r"\b(?:manual(?:ly)?|manuellement|manuell)\b")
+_FILLS = frozenset({"fill", "select", "write", "upload"})
+# What a page says once an application arrived, in words too loose to call it sent.
+_A_RECEIPT = re.compile(
+    r"\b(?:applications?|applied|applying|candidature|postule|bewerbung|unterlagen|dossier)\b.{0,80}"
+    r"\b(?:received|submitted|sent|arrived|already|recue?s?|arrivee?s?|envoyee?s?|transmise?s?|enregistree?s?|"
+    r"prise en compte|eingegangen|erhalten|ubermittelt|gesendet|abgeschickt)\b|"
+    r"\b(?:received|submitted|sent|already|thanks?|recu|deja|merci (?:pour|d'avoir)|erhalten|bereits|dank\w*)\b"
+    r".{0,80}\b(?:application|applied|applying|candidature|postule|bewerbung|unterlagen|dossier|beworben)\b")
 
 
 def _never_sent_by_jobpilot(attempt_id: str | None) -> bool:
     """Whether the steps of an attempt are all there, and none pressed a button that can send.
 
     Two presses on such words are a way in: "Apply manually", and "Apply" when the next step
-    notes that it opened the form in another tab.
+    notes that it opened the form in another tab. Both only before anything was put in.
     """
     if not re.fullmatch(r"[0-9a-f]{12}", attempt_id or ""):
         return False
     path = Path(settings.jobpilot_data_dir) / "attempts" / str(attempt_id) / "steps.jsonl"
     try:
         steps = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-        ended = bool(steps) and steps[-1]["kind"] == "end"
-        pressed = [(step["target"], after["kind"]) for step, after in pairwise(steps)
-                   if step["kind"] == "click"]
+        if not steps or steps[-1]["kind"] != "end":
+            return False
+        filled = False
+        for step, after in pairwise(steps):
+            filled = filled or step["kind"] in _FILLS
+            words = fold(step["target"]) if step["kind"] == "click" else ""
+            if _SENDING.search(words) or _APPLYING.search(words) and (
+                    filled or not _BY_HAND.search(words) and after["kind"] != "entry"):
+                return False
     except (OSError, ValueError, KeyError, TypeError):
         return False
-    return ended and not any(
-        _SENDING.search(words := fold(target)) and not _OPENING.search(words) and after != "entry"
-        for target, after in pressed)
+    return True
 
 
 #: How long nothing may move in a tab before it counts as left.
 IDLE = timedelta(minutes=10)
 #: A tab that somebody used after JobPilot stays open this long after the last change in it.
 THEIRS = timedelta(days=1)
-# The first look leaves a mark in the page, which a restart of JobPilot does not lose. `same`: it is
-# still the document that the form driver read.
-_TAB_JS = """() => {
-    const driver = window.__jobpilotHarness;
-    const mark = JSON.stringify([driver ? driver.presses + driver.submitted : 0,
-        ...[...document.querySelectorAll('input, textarea, select')].map(e =>
-            e.type === 'password' ? e.value.length : [e.checked, e.value])]);
-    const left = window.__jobpilotLeft ??= {mark, since: Date.now(), used: false};
+# The first look leaves a mark in the page, which a restart of JobPilot does not lose. It reads
+# the frames as well. `same`: it is still the document that the form driver read; `known`: no one
+# can have pressed anything before the first look, because that was when JobPilot handed the tab
+# over, or because nothing was pressed, or a field that JobPilot filled is still there.
+_TAB_JS = """handed => {
+    const docs = [], seen = e => e.getClientRects().length > 0;
+    let hidden = false;
+    const walk = w => {
+        docs.push(w);
+        for (const f of w.document.querySelectorAll('iframe, frame')) {
+            let inside = null;
+            try { inside = f.contentDocument && f.contentWindow; } catch {}
+            const box = f.getBoundingClientRect();
+            if (inside) walk(inside);
+            else if (seen(f) && box.width >= 300 && box.height >= 200) hidden = true;
+        }
+    };
+    walk(window);
+    const drivers = docs.map(w => w.__jobpilotHarness).filter(Boolean);
+    const sum = key => drivers.reduce((n, d) => n + (d[key] || 0), 0);
+    const fields = docs.flatMap(w => [...w.document.querySelectorAll('input, textarea, select')])
+        .filter(e => e.type !== 'hidden' && seen(e));
+    const mark = JSON.stringify([docs.length, sum('presses') + sum('submitted'), ...fields.map(e =>
+        e.type === 'password' ? e.value.length : [e.checked, e.value])]);
+    const left = window.__jobpilotLeft ??= {mark, since: Date.now(), used: false, known: handed ||
+        !sum('presses') || fields.some(e => drivers.some(d => d.touched && d.touched.has(e)))};
     if (left.mark !== mark) Object.assign(left, {mark, since: Date.now(), used: true});
-    return JSON.stringify({same: !!driver, submitted: driver ? driver.submitted : 0,
-        used: left.used, still: (Date.now() - left.since) / 1000});
+    return JSON.stringify({same: !!window.__jobpilotHarness, submitted: sum('submitted'), hidden,
+        known: left.known, used: left.used, still: (Date.now() - left.since) / 1000,
+        text: docs.map(w => w.document.body ? w.document.body.innerText : '').join('\\n').slice(0, 60000)});
 }"""
+_LEFT_JS, _HANDED_JS = f"() => ({_TAB_JS})(false)", f"() => ({_TAB_JS})(true)"
 type LeftTab = Literal["gone", "unreadable", "in use", "used", "sent", "untouched"]
 
 
 async def _left_tab(target: str) -> LeftTab:
     """What became of the tab of a form that JobPilot left open.
 
-    "sent": a form was submitted, or the words of a confirmation stand there, also beside a job
-    search or similar jobs. "used": somebody typed or pressed there, or opened another page, and
-    then left it for a day.
+    "sent": a form was submitted, or words of a receipt stand there, also beside a job search or
+    similar jobs, or something was pressed that nobody can account for. "used": somebody typed or
+    pressed there, or opened another page, and then left it for a day.
     """
     try:
         tab = await find_tab(target)
         if tab is None:
             return "gone"
         async with asyncio.timeout(10):
-            state = json.loads(await tab.evaluate(_TAB_JS))
+            state = json.loads(await tab.evaluate(_LEFT_JS))
+        still = timedelta(seconds=state["still"])
     except Exception:  # noqa: BLE001 - an open dialog, or a page that is loading
         return "unreadable"
-    still, theirs = timedelta(seconds=state["still"]), state["used"] or not state["same"]
     if still < IDLE:
         return "in use"
-    if state["submitted"] or await _looks_sent(target):
+    if state["submitted"] or state["hidden"] or _A_RECEIPT.search(fold(state["text"])) or (
+            classify_page(text=state["text"], invalid_count=0, url="").outcome == "confirmed"):
         return "sent"
-    if theirs:
+    if state["used"] or not state["same"]:
         return "used" if still >= THEIRS else "in use"
-    return "untouched"
+    return "untouched" if state["known"] else "sent"
 
 
 async def _end_picked(db: AsyncSession) -> None:
@@ -415,7 +451,8 @@ async def _end_picked(db: AsyncSession) -> None:
                 continue
             await db.refresh(row)
             tab = await _left_tab(row.target_id or "")
-            if tab == "in use":
+            if tab == "in use" or tab == "unreadable" and (
+                    row.finished_at is None or row.finished_at > now - THEIRS):
                 continue
             doubt = doubt or tab in {"unreadable", "used", "sent"}
         if not await close_tab(row.target_id):
@@ -814,7 +851,7 @@ async def _looks_sent(target_id: str | None) -> bool:
         page = await _probe(tab) if tab is not None else {}
     except Exception:  # noqa: BLE001 - closing the tab will tell
         return False
-    return classify_page(
+    return not page.get("form") and classify_page(
         text=str(page.get("text", "")), invalid_count=0, url=""
     ).outcome == "confirmed"
 
@@ -994,6 +1031,8 @@ async def finish(request_id: int, status: str, message: str) -> None:
             page = await _probe(tab) if tab is not None else {}
             if page.get("form"):
                 _handed_over[target_id] = str(page.get("text", ""))
+            if tab is not None:
+                await tab.evaluate(_HANDED_JS)
         except Exception as exc:  # noqa: BLE001 - the owner is asked instead
             logger.info("Could not read the tab handed over: %s", type(exc).__name__)
 

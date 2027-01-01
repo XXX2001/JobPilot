@@ -21,10 +21,10 @@ Relationships: 123, of which 0 tagged `assumed`.
 | Application engine | Recorder and daily limit | reserves a slot, writes the outcome |  | backend/applier/engine.py:224<br>backend/applier/engine.py:282 | OK<br>OK |
 | Application engine | Attempt and review | passes the owner's decision |  | backend/applier/engine.py:119 | OK |
 | Application engine | Runner | auto and assisted: fills the form |  | backend/applier/engine.py:259 | OK |
-| Prepare queue | Autopilot policy | picks jobs |  | backend/applier/prepare.py:1048 | OK |
-| Prepare queue | Chrome adapter and site policy | makes sure Chrome runs |  | backend/applier/prepare.py:1027 | OK |
-| Prepare queue | Application engine | starts one attempt |  | backend/applier/prepare.py:1159 | OK |
-| Prepare queue | CV chooser | chooses the CV |  | backend/applier/prepare.py:1141 | OK |
+| Prepare queue | Autopilot policy | picks jobs |  | backend/applier/prepare.py:1087 | OK |
+| Prepare queue | Chrome adapter and site policy | makes sure Chrome runs |  | backend/applier/prepare.py:1066 | OK |
+| Prepare queue | Application engine | starts one attempt |  | backend/applier/prepare.py:1198 | OK |
+| Prepare queue | CV chooser | chooses the CV |  | backend/applier/prepare.py:1180 | OK |
 | Recorder and daily limit | Database | applications and events | sql | backend/applier/recorder.py:132 | OK |
 | CV chooser | Form models | adapts the CV | llm | backend/applier/tailor.py:127 | OK |
 | CV chooser | Document pipelines | adapts the CV |  | backend/applier/tailor.py:194 | OK |

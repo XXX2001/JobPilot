@@ -2,6 +2,8 @@
 
 **Audience:** anyone who is new to the code, or who needs to find the page that owns a subject. What the owner wants and what is still open is on [direction](../direction.md).
 
+The same parts as diagrams: the [architecture model](../c4/README.md).
+
 This page says what JobPilot is, what runs, how the modules call each other and where a job goes from discovery to a sent application. Each step links to the page that owns it.
 
 ## What it is

@@ -45,7 +45,12 @@ Jobs enter the database by three ways:
 | `backend/scraping/site_map.py` | reads a results page or a posting with a map, and has a model write one | a map is checked before it is stored; a page it does not read is an error |
 | `backend/scraping/readings.py` | which posting is read next, in which way, and what the answer changes | a signed-in site is never read signed out |
 | `backend/scraping/scrapling_fetcher.py` | one plain signed-out HTTP fetch through the budget; reads a page in code, else with one model call | after a refusal, no second attempt |
-| `backend/scraping/custom_sites.py` | the browser agent on the custom sites of the owner | one site that fails does not stop the others |
+| `backend/scraping/first_visit.py` | the first visit to a site that the owner added: from its address to its jobs, a search and a posting | signed out; only links of the page, on the same site; another host needs the owner's yes |
+| `backend/scraping/ways.py` | what the first visit learnt, in `JobSource.config["visit"]`: a feed or results pages, and the address of a search | the site's state is one of: learnt, asks, not learnt |
+| `backend/scraping/plain_browser.py` | opens a page of an added site in a separate Chromium, signed out | its own name, no cookies, one at a time |
+| `backend/scraping/public_net.py` | the only way out of that browser and of the feed reader | no address of this computer or the home network |
+| `backend/scraping/feeds.py` | reads the RSS or Atom feed of a search | used only when it begins with the newest job |
+| `backend/scraping/custom_sites.py` | the browser agent on the custom sites that no first visit could learn | one site that fails does not stop the others |
 | `backend/scraping/plan_status.py` | the state of the plan in numbers and in one sentence | it reads, it changes nothing |
 | `backend/scraping/source_health.py` | in-memory health of batch sources | no database, no file |
 | `backend/scraping/site_prompts.py` | site list, extraction and agent prompts | one domain map for both tiers |
@@ -266,9 +271,24 @@ After an objection no posting of that site is read in the Chrome for 24 hours. T
 
 While the reader cannot be used, the plan status says why, for example "LinkedIn postings wait for the JobPilot Chrome: the JobPilot Chrome is not running".
 
+### The first visit to a site of the owner
+
+The owner adds a site by its address, which can be a bare home page. The settings page then asks for the first visit (`POST /api/settings/custom-sites/{id}/visit`, `backend/scraping/plan.py#PacedSearch.first_visit`). It starts at once, also while found jobs wait, because the owner asked for it. It takes one turn in the request budget of each site that it opens, and opens at most six pages, the learnt address once more and one posting, a few seconds apart (`backend/scraping/first_visit.py#learn`). Only one browser for added sites is open at a time; another visit waits for it.
+
+1. It opens the address in a Chromium of its own, signed out (`backend/scraping/plain_browser.py#visit`). Every connection of that browser goes through a small proxy in the backend, which looks the name up itself, takes its IPv4 addresses only, refuses a name with one on this computer or a private network, and connects to the address that it checked (`backend/scraping/public_net.py#proxy`). So redirects, frames and scripts are held to the same rule. The browser opens no second tab.
+2. When the address of the page holds a search word of the owner and the page names a feed of that same search, which begins with the newest job, the feed is the way to come back (`backend/scraping/feeds.py#newest_first`). Another feed is not used: a feed of the whole site can be news, one that is cut off at the new end hides the new jobs, and one of a single country beside a search for any place hides the other places. A feed is read from the address that was checked, without redirects, up to 5 MB and 20 seconds (`backend/scraping/feeds.py#fetch`).
+3. Otherwise a model sees the reduced page once and answers one of: a list of jobs with its map, the link that leads to the jobs, an empty result, a notice, or nothing of use (`backend/scraping/site_map.py#learn_first`). It also names the search box.
+4. A link is followed when it stands on the page and stays on the same site. When the link, a redirect, or the postings of the list lead to another site, the visit ends and the owner is asked once (`backend/scraping/ways.py#Asks`). After their yes the visit starts again from their address. A job board and the public interface of an application system are not asked about: they have their own rules.
+5. Where the page has a search box and its address holds no search word, the visit types one keyword and the first place of the owner and presses Enter. It does so only in a form that is recognisably a search: it opens an address with GET, has the role or the box of a search, or says so on its button. It never does in one that asks for an e-mail address, nor in one that posts and speaks of an alert, a newsletter or a sign-up on its button or box (`backend/scraping/plain_browser.py#_no_search`). When the search cannot be made, the visit follows the link to the jobs instead. The address that this leads to, with the words replaced by `{keyword}` and `{place}`, is the way to come back (`backend/scraping/ways.py#template`). Names of a session, security tokens and page numbers are left out, and the address that remains is opened once before it is kept. A search with a place is then made once more without it. When more than the place differs between the two addresses, for example a number that the site gives the place, the address without the place is kept, and the place is not part of the searches there (`backend/scraping/ways.py#only_the_place_differs`). When something in the address belongs to one place and cannot be replaced (`country=FR`, `lat=45.7`, a country in the path), the address is kept for that place only: the site is not searched for the other places, and the settings page says so (`backend/scraping/ways.py#learn`). When the address does not hold the keyword, the whole list is the one search of the site.
+6. It opens the first posting, unless the list brought its text, so that the map of the postings is learnt too, and because a menu can look like a list of jobs. When that page is no posting and the addresses carry no numbers either, nothing is learnt (`backend/scraping/site_map.py#like_postings`). A refused posting stops the site for a while, and what was learnt stays.
+
+What was learnt stays in two places: the way in the source row, the maps per host in `site_maps.json`. The jobs of the first visit are stored. The other searches of the site, one for each address that the keywords and places make different, join the search plan as finished ones: they start with the next daily round, when all found jobs are done, or when the owner presses **Scan for Jobs**. A first visit does not wake a plan that is at level Off. From then on the plan treats the site as it treats a board: the same round, budget, title gate and reading of postings, with no model call while the maps read the pages. A list that changed its layout is learnt again by the visit that finds it. A site with a way has one results page per search. Work on these sites runs beside the ticks, one request at a time, so that a slow one holds up no board (`backend/scraping/plan.py#PacedSearch.tick`).
+
+When the visit fails, the settings page says why, and the browser agent keeps the site. Learning again keeps the earlier way until the new visit succeeds.
+
 ### The batch search
 
-`backend/scraping/custom_sites.py#search_all` searches what the plan does not: the enabled sources of type `lab_url` and `custom`, one after the other, with a browser agent that is asked for a list of jobs. Each site takes a turn in its own request budget. When a site shows a check or refuses, the run ends, the site is left alone for the back-off time, and there is no second attempt. Two sites on one domain share its budget: the one that waited longest goes first, the other at a later run. It never searches a job board. When the page fetcher is off (`SCRAPLING_ENABLED`), the boards are not searched at all, because a browser agent keeps no request budget.
+`backend/scraping/custom_sites.py#search_all` searches what the plan does not. A site that was never visited gets its first visit before. The agent gets the enabled sources of type `lab_url` and `custom` that have no way, one after the other, with a browser agent that is asked for a list of jobs. Each site takes a turn in its own request budget. When a site shows a check or refuses, the run ends, the site is left alone for the back-off time, and there is no second attempt. Two sites on one domain share its budget: the one that waited longest goes first, the other at a later run. It never searches a job board. When the page fetcher is off (`SCRAPLING_ENABLED`), the boards are not searched at all, because a browser agent keeps no request budget.
 
 Postings older than the age limit are dropped, when one is set. It writes nothing to the database. The [batch and scheduler page](batch-scheduler.md) covers what happens next.
 
@@ -314,7 +334,7 @@ In the paced board search, a `backend/scraping/scrapling_fetcher.py#SiteBlocked`
 ## Interfaces
 
 - Monitor status, refetch, pause, resume and add a source: `backend/api/monitor.py#router`. Refetch clears ETags and due times so that full boards are read again.
-- Site switches and custom sites: `backend/api/sites.py#toggle_site`, `backend/api/sites.py#add_custom_site`.
+- Site switches and custom sites: `backend/api/sites.py#toggle_site`, `backend/api/sites.py#add_custom_site`, `backend/api/sites.py#visit_custom_site`.
 - Bulk import of company boards as monitor sources: `scripts/import_watchlist.py`.
 - Default batch sources are seeded into an empty table by `backend/database.py#_seed_default_sources`.
 - Calls out: matching (`backend/matching/matcher.py#load_matcher`), the browser module for LinkedIn pages ([browser](../browser.md)), the writing model and the browser-agent model in the batch search.
@@ -331,6 +351,13 @@ Routes are listed in [api-routes](../reference/generated/api-routes.md), columns
 - A title waits for the title gate before its posting is opened. `backend/scraping/readings.py#Readings.next`, `tests/test_search_plan.py#test_a_title_waits_for_the_title_gate_before_its_posting_is_opened`
 - A new layout of a posting costs one question to the model, and a notice stops the site at once. `backend/scraping/chrome_reader.py#ChromePostings.read`, `tests/test_chrome_reader.py#test_a_new_layout_is_learnt_at_its_first_page_and_a_notice_stops_at_once`
 - A board other than LinkedIn is read in the Chrome only where the owner named it for searches. `backend/scraping/chrome_reader.py#ChromePostings.allowed`, `tests/test_chrome_reader.py#test_another_board_is_read_only_where_the_owner_named_it_for_searches`
+- A later visit to a learnt site asks no model. `backend/scraping/plan.py#PacedSearch.tick`, `tests/test_first_visit.py#test_from_a_home_page_to_a_map_that_later_visits_use_without_a_model`
+- Another host is opened only after the owner's yes. `backend/scraping/first_visit.py#learn`, `tests/test_first_visit.py#test_another_site_is_visited_only_after_the_owner_agreed`
+- Postings on another site are opened only after the owner's yes. `backend/scraping/readings.py#Readings.next`, `tests/test_first_visit.py#test_postings_on_another_site_wait_for_the_owner_too`
+- A page of an added site reaches neither this computer, nor the home network, nor a second tab. `backend/scraping/plain_browser.py#visit`, `tests/test_first_visit.py#test_a_page_reaches_neither_this_computer_nor_a_second_tab`
+- A first visit that is refused stops, counts once, and keeps what was learnt before. `backend/scraping/first_visit.py#learn`, `tests/test_first_visit.py#test_a_site_that_objects_is_left_alone_and_keeps_what_was_learnt`
+- A first visit starts no other search and leaves level Off in force. `backend/scraping/plan.py#PacedSearch.first_visit`, `tests/test_first_visit.py#test_a_first_visit_starts_nothing_else`
+- Enter is pressed only in a search form. `backend/scraping/plain_browser.py#visit`, `tests/test_first_visit.py#test_enter_is_pressed_only_in_a_form_that_is_a_search`
 - A custom site that objects gets no second run. `backend/scraping/custom_sites.py#search_site`, `tests/test_custom_sites.py#test_a_site_that_objects_gets_no_second_run_and_is_left_alone`
 - One malformed item never fails a poll. `backend/scraping/json_utils.py#ITEM_ERRORS`, `tests/test_source_contract.py#test_malformed_item_is_skipped_and_the_rest_kept`
 - A failed poll rolls back as a whole and keeps stored jobs. `backend/monitor/poller.py#poll_source`, `tests/test_monitor_poller.py#test_db_error_mid_poll_rolls_back_then_recovers`
@@ -405,6 +432,7 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 | Details | `tests/test_posting_details.py`, `tests/test_linkedin_detail.py` |
 | Budget, plan, board readers | `tests/test_budget.py`, `tests/test_search_plan.py`, `tests/test_boards.py`, with the local board server `tests/boards_server.py` |
 | Site maps | `tests/test_site_map.py` |
+| First visit, feeds, learnt sites in the plan | `tests/test_first_visit.py`, on an invented employer served from this computer |
 | Reader of the signed-in Chrome | `tests/test_chrome_reader.py`, on the invented page `tests/fixtures/boards/linkedin_member_posting.html`, in a browser that resolves no host name |
 | Batch search | `tests/test_custom_sites.py`, `tests/test_batch_runner.py`, `tests/test_page_reader.py`, `tests/test_source_health.py`, `tests/test_deduplicator.py` |
 
@@ -418,6 +446,14 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 - How the adapters and site readers behave on the live sites today is not established here; the tests use fakes. The LinkedIn card and posting readers were written from the class names of the public pages and tested on invented pages with the same structure. The first live run shows in the log whether a page was read in code or by the model.
 - Signed out, only LinkedIn has code readers. The other boards are planned and paced the same way, and the writing model reads each of their search pages; their posting pages are not read. In the signed-in Chrome every board is read with maps.
 - Indeed and Welcome to the Jungle have not been searched in the signed-in Chrome yet. Their first page will ask the model for a map. Glassdoor and Google Jobs have no sign-in switch, so they stay signed out.
+- A learnt site has one results page per search: the pages after the first are not opened.
+- A learnt site whose jobs only appear after scrolling or a click shows its first jobs only.
+- A home page that leads to a sign-in page ends the first visit. The owner gives the address of the list instead, after the wait of the site.
+- The first visits were tried on two real employer sites on 2027-01-01. One home page led to a search, its feed and 14 jobs with one model call. The other led to a sign-in page; its saved list page, served from this computer, gave 20 jobs and the address of the search. Later visits were tested on the invented employer only.
+- A learnt address is not tried with a second keyword before it is saved. When it does not fit, the next search shows an error at the site.
+- In an address that the owner gives with a place in it, the place is recognised by the name of the value, or as a country or a large city. A country that is a short code in the path (`/fr/en/`) is not noticed. A company named like a country limits the site for nothing, and the settings page then says so.
+- An employer whose site answers over IPv6 only cannot be read.
+- A search is learnt from a text box that answers to Enter and changes the address. Another search form leaves the site with its whole list.
 - A closed posting is not recognised by the posting readers, signed out or signed in.
 - The reader of the signed-in page was written from one saved page and tested on an invented page with the same structure. Whether it reads today's live page is not established. It recognises an application on the employer's site, and nothing else about how to apply.
 - An "unusual activity" notice that is shown at the posting's address, in words, is recognised by the model only. Without a form model it stops the reader through the rule of two pages in a row without a description.

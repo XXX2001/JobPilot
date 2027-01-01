@@ -24,12 +24,13 @@ from backend.matching.prescore import title_fails
 from backend.matching.scorer import PROVISIONAL_MIN_CHARS
 from backend.models.job import Job, JobMatch, JobSource
 from backend.monitor.store import raw_to_details, rescore_match, write_lock
-from backend.scraping import boards, budget
+from backend.scraping import boards, budget, plain_browser, site_map
 from backend.scraping.boards import MemberPosting
 from backend.scraping.chrome_reader import ChromePostings, NotOpened, Silent, Stopped, Unread
 from backend.scraping.deduplicator import is_aggregator
 from backend.scraping.scrapling_fetcher import ScraplingFetcher, SiteBlocked
 from backend.scraping.sources.ats import ATS_BOARDS, posting_ref
+from backend.scraping.ways import Learnt, visit_of
 from backend.security.sanitizer import sanitize_url
 from backend.utils.time import naive_utc_now
 
@@ -137,17 +138,22 @@ class Readings:
             url = sanitize_url(job.url or "")
             public = posting_ref(job.apply_url) or posting_ref(url) or (
                 job.external_id and config and config.get("adapter") in ATS_BOARDS)
-            if not url or public or not self._opens(url) or title_fails(
+            if not url or public or not self._opens(url, config) or title_fails(
                     job.title or "", prefs.criteria):
                 continue
             by_site.setdefault(budget.site_key(url), []).append((match, job))
         return by_site
 
-    def _opens(self, url: str) -> bool:
+    def _opens(self, url: str, config: dict[str, Any] | None) -> bool:
         """Whether JobPilot has a way to this posting: the JobPilot Chrome where the owner allowed
-        it, else a signed-out request to a board whose pages are read in code."""
+        it, else a signed-out request to a board whose pages are read in code, or a visit to a
+        site of the owner whose first visit is made, on the hosts that they agreed to."""
         if self.chrome.allowed(url):
             return boards.posting_address(url) is not None
+        if boards.site_of(url) is None:
+            return isinstance(visit_of(config), Learnt) and (
+                plain_browser.on_sites((config or {}).get("hosts") or [], url)
+                and not site_map.unreadable_postings(url))
         return boards.site_of(url) in boards.READ_IN_CODE
 
     async def next(self, kept_for_searches: dict[str, int]) -> dict[str, Reading]:
@@ -195,9 +201,11 @@ class Readings:
         """Read one posting and store its text. Returns what happened, for the owner, or ""."""
         if reading.in_chrome:
             return await self._read_in_chrome(reading)
+        board = boards.site_of(reading.url)
         try:
-            html = await self.fetcher.fetch_page(
-                reading.url, site=boards.site_of(reading.url) or "", kind="enrich")
+            html = await (
+                self.fetcher.fetch_page(reading.url, site=board, kind="enrich") if board
+                else plain_browser.fetch_page(reading.url, kind="enrich"))
         except budget.BudgetWait:
             raise
         except SiteBlocked as exc:  # not a try of this posting: the budget holds the site back
@@ -207,12 +215,26 @@ class Readings:
             await save(reading.match_id, tried=False)
             return ""
         try:
-            text = await self.fetcher.read_posting(html, boards.site_of(reading.url))
+            text = await (self.fetcher.read_posting(html, board) if board
+                          else self._read_added_site(html, reading))
+        except SiteBlocked as exc:
+            return f"A posting page was refused: {exc}"
         except Exception as exc:  # noqa: BLE001 - a page that cannot be read stays title-only
             logger.warning("Posting page not read: %s", type(exc).__name__)
             text = ""
         stored = await save(reading.match_id, text)
         return f"Description read: {reading.title}" if stored else ""
+
+    @staticmethod
+    async def _read_added_site(html: str, reading: Reading) -> str:
+        """The text of a posting on a site of the owner, or ""."""
+        match await site_map.posting_text(html, reading.url, "", reading.title):
+            case str() as text:
+                return text
+            case site_map.Wall():
+                raise await plain_browser.objected(reading.url, "enrich")
+            case site_map.Nothing():
+                return ""
 
     async def _read_in_chrome(self, reading: Reading) -> str:
         match await self.chrome.read(reading.url, reading.title):

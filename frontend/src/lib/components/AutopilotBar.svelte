@@ -4,6 +4,7 @@
 	import type { AutopilotStatus } from '$lib/types/assist';
 	import { pickHint, stateText } from '$lib/utils/autopilot';
 	import { errorText } from '$lib/utils/formModel';
+	import { Button } from '$lib/components/ui';
 
 	/** Says that JobPilot works by itself, with the way to stop it. Shown at the Prepare and Send levels only. */
 	let status = $state<AutopilotStatus | null>(null);
@@ -28,20 +29,17 @@
 <svelte:window onfocus={load} />
 
 {#if error || (status && (status.stage === 'prepare' || status.stage === 'send'))}
-	<div class="border-border bg-card mb-4 max-w-3xl rounded-lg border px-4 py-3 text-xs">
+	<div class="flex min-w-0 flex-col gap-1 rounded-card bg-card px-[18px] py-3.5 text-sm md:px-6">
 		{#if status && (status.stage === 'prepare' || status.stage === 'send')}
-			<div class="flex flex-wrap items-center gap-3">
-				<p role="status" class="min-w-0 flex-1 break-words">
-					{stateText(status)} <a href="/settings?tab=autopilot" class="text-primary hover:underline">Settings</a>
-				</p>
-				<button type="button" disabled={busy} onclick={() => status && pause(!status.paused)} class="border-border hover:bg-accent rounded-md border px-3 py-2 font-medium disabled:opacity-50 sm:py-1.5">
-					{status.paused ? 'Resume' : 'Pause'}
-				</button>
+			<div class="flex flex-wrap items-center gap-2.5">
+				<p role="status" class="min-w-0 flex-[1_1_220px] [overflow-wrap:anywhere]">{stateText(status)}</p>
+				<Button kind="quiet" href="/settings?tab=autopilot">Settings</Button>
+				<Button disabled={busy} onclick={() => status && pause(!status.paused)}>{status.paused ? 'Resume' : 'Pause'}</Button>
 			</div>
 			{#if pickHint(status)}
-				<p class="mt-1 break-words text-amber-600 dark:text-amber-400">{pickHint(status)}</p>
+				<p class="text-amber-400 [overflow-wrap:anywhere]">{pickHint(status)}</p>
 			{/if}
 		{/if}
-		{#if error}<p role="alert" class="break-words text-red-600 dark:text-red-400">{error}</p>{/if}
+		{#if error}<p role="alert" class="text-red-400 [overflow-wrap:anywhere]">{error}</p>{/if}
 	</div>
 {/if}

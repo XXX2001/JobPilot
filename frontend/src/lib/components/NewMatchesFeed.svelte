@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { MatchBrief } from '$lib/types/today';
+	import { Button, Card, Chip, Fold, Row, Rows } from '$lib/components/ui';
 
 	interface Props {
 		highConfidence: MatchBrief[];
@@ -7,9 +8,14 @@
 		skipped: MatchBrief[];
 		total: number;
 		since: string;
+		/** A fact about the whole list, under the heading. */
+		sub?: string;
 	}
 
-	let { highConfidence, worthReviewing, skipped, total, since }: Props = $props();
+	let { highConfidence, worthReviewing, skipped, total, since, sub }: Props = $props();
+
+	/** A group shows this many; the rest is folded. */
+	const SHOWN = 5;
 
 	function sinceLabel(iso: string): string {
 		if (!iso) return 'the last 24 h';
@@ -23,96 +29,43 @@
 		return `the last ${diffD} day${diffD !== 1 ? 's' : ''}`;
 	}
 
-	function scoreColor(score: number): string {
-		if (score >= 80) return 'text-green-400';
-		if (score >= 60) return 'text-yellow-400';
-		return 'text-red-400';
-	}
+	const tone = (score: number) => (score >= 80 ? 'good' : score >= 60 ? 'warn' : 'bad');
 </script>
 
-<section>
-	<div class="mb-3 flex items-center justify-between">
-		<h2 class="text-sm font-semibold tracking-tight">What's new</h2>
-		{#if total > 0}
-			<span class="text-xs text-muted-foreground">{total} in {sinceLabel(since)}</span>
-		{/if}
-	</div>
+{#snippet jobs(list: MatchBrief[])}
+	<Rows>
+		{#each list as m (m.id)}
+			<Row href="/queue" title={m.job_title ?? 'Job without a title'} sub={m.company ?? undefined}>
+				{#snippet side()}<Chip tone={tone(m.score)}>{Math.round(m.score)}%</Chip>{/snippet}
+			</Row>
+		{/each}
+	</Rows>
+{/snippet}
 
+{#snippet group(name: string, list: MatchBrief[])}
+	{#if list.length}
+		<div class="flex min-w-0 flex-col gap-1">
+			<h3 class="text-sm font-semibold text-muted-foreground">{name} ({list.length})</h3>
+			{@render jobs(list.slice(0, SHOWN))}
+			{#if list.length > SHOWN}
+				<Fold label="More" count={list.length - SHOWN}>{@render jobs(list.slice(SHOWN))}</Fold>
+			{/if}
+		</div>
+	{/if}
+{/snippet}
+
+<Card title="What's new" {sub}>
+	{#snippet actions()}<Button kind="quiet" href="/queue">All jobs</Button>{/snippet}
 	{#if total === 0}
-		<p class="text-xs text-muted-foreground py-4 text-center">
+		<p class="text-sm text-muted-foreground">
 			No new matches in {sinceLabel(since)}. Press "Scan for Jobs" on the Jobs page to search now.
 		</p>
 	{:else}
-		{#if highConfidence.length > 0}
-			<div class="mb-3">
-				<p class="text-xs font-medium text-muted-foreground mb-1.5 uppercase tracking-wide">
-					Apply first ({highConfidence.length})
-				</p>
-				<div class="space-y-1.5">
-					{#each highConfidence as m (m.id)}
-						<a
-							href="/queue"
-							class="flex items-center gap-3 rounded-md border border-border bg-card px-3 py-2 text-sm hover:bg-accent/50 transition-colors"
-						>
-							<span class="w-10 flex-shrink-0 text-center text-sm font-bold {scoreColor(m.score)}">
-								{Math.round(m.score)}%
-							</span>
-							<div class="min-w-0 flex-1">
-								<p class="truncate font-medium">{m.job_title ?? '—'}</p>
-								<p class="truncate text-xs text-muted-foreground">{m.company ?? '—'}</p>
-							</div>
-						</a>
-					{/each}
-				</div>
-			</div>
-		{/if}
-
-		{#if worthReviewing.length > 0}
-			<div class="mb-3">
-				<p class="text-xs font-medium text-muted-foreground mb-1.5 uppercase tracking-wide">
-					Worth a look ({worthReviewing.length})
-				</p>
-				<div class="space-y-1.5">
-					{#each worthReviewing as m (m.id)}
-						<a
-							href="/queue"
-							class="flex items-center gap-3 rounded-md border border-border bg-card px-3 py-2 text-sm hover:bg-accent/50 transition-colors"
-						>
-							<span class="w-10 flex-shrink-0 text-center text-sm font-bold {scoreColor(m.score)}">
-								{Math.round(m.score)}%
-							</span>
-							<div class="min-w-0 flex-1">
-								<p class="truncate font-medium">{m.job_title ?? '—'}</p>
-								<p class="truncate text-xs text-muted-foreground">{m.company ?? '—'}</p>
-							</div>
-						</a>
-					{/each}
-				</div>
-			</div>
-		{/if}
-
+		<p class="text-xs text-muted-foreground">{total} in {sinceLabel(since)}</p>
+		{@render group('Apply first', highConfidence)}
+		{@render group('Worth a look', worthReviewing)}
 		{#if skipped.length > 0}
-			<details>
-				<summary class="mb-1.5 w-fit cursor-pointer text-xs font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground">
-					Probably not ({skipped.length})
-				</summary>
-				<div class="space-y-1.5">
-					{#each skipped as m (m.id)}
-						<a
-							href="/queue"
-							class="flex items-center gap-3 rounded-md border border-border bg-card px-3 py-2 text-sm hover:bg-accent/50 transition-colors"
-						>
-							<span class="w-10 flex-shrink-0 text-center text-sm font-bold {scoreColor(m.score)}">
-								{Math.round(m.score)}%
-							</span>
-							<div class="min-w-0 flex-1">
-								<p class="truncate font-medium">{m.job_title ?? '—'}</p>
-								<p class="truncate text-xs text-muted-foreground">{m.company ?? '—'}</p>
-							</div>
-						</a>
-					{/each}
-				</div>
-			</details>
+			<Fold label="Probably not" count={skipped.length}>{@render jobs(skipped)}</Fold>
 		{/if}
 	{/if}
-</section>
+</Card>

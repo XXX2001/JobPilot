@@ -1,14 +1,15 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { Button } from '$lib/components/ui';
+	import { X } from 'lucide-svelte';
 
 	let {
 		message,
-		emoji = '🎉',
-		type = 'info',
 		duration = 5000,
 		onclose
 	}: {
 		message: string;
+		/** Accepted from older callers and not shown. */
 		emoji?: string;
 		type?: 'milestone' | 'info' | 'celebration';
 		duration?: number;
@@ -34,26 +35,12 @@
 
 {#if visible}
 	<div
-		class="fixed top-4 right-4 z-[100] max-w-sm rounded-lg border px-4 py-3 shadow-lg
-			{exiting ? 'animate-fade-out-down' : ''}
-			bg-popover {type === 'info' ? 'border-border' : 'border-amber-500/40'}"
+		class="fixed inset-x-4 top-4 z-[100] flex items-center gap-2 rounded-[18px] bg-popover py-1 pl-[18px] pr-1 shadow-xl md:left-auto md:w-[380px] {exiting
+			? 'animate-fade-out-down'
+			: ''}"
 		role="status"
 	>
-		<div class="flex items-start gap-3">
-			<span class="text-xl flex-shrink-0">{emoji}</span>
-			<div class="flex-1 min-w-0">
-				<p
-					class="text-sm font-medium leading-snug {type === 'info' ? 'text-foreground' : 'text-amber-500'}"
-				>
-					{message}
-				</p>
-			</div>
-			<button
-				onclick={dismiss}
-				class="text-muted-foreground hover:text-foreground text-xs flex-shrink-0 mt-0.5 transition-colors"
-			>
-				✕
-			</button>
-		</div>
+		<p class="min-w-0 flex-1 text-sm font-medium [overflow-wrap:anywhere]">{message}</p>
+		<Button kind="quiet" icon={X} aria-label="Dismiss" onclick={dismiss} />
 	</div>
 {/if}

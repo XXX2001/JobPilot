@@ -7,6 +7,7 @@
 	import { CheckCircle2, AlertCircle, Upload, ArrowRight, X } from 'lucide-svelte';
 	import type { SetupStatus } from '$lib/types/api';
 	import { focusTrap } from '$lib/utils/focusTrap';
+	import { Button, Chip, Notice } from '$lib/components/ui';
 
 	let { status }: { status: SetupStatus } = $props();
 
@@ -107,11 +108,11 @@ FORM_MODEL_API_KEY=`;
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-	class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4"
+	class="fixed inset-0 z-50 flex items-end justify-center bg-black/60 md:items-center md:p-6"
 	onclick={onBackdropClick}
 >
 	<div
-		class="bg-card border border-border rounded-xl shadow-2xl w-full max-w-2xl max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden"
+		class="flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-card bg-card shadow-2xl md:max-w-2xl md:rounded-card"
 		role="dialog"
 		tabindex="-1"
 		aria-modal="true"
@@ -119,30 +120,23 @@ FORM_MODEL_API_KEY=`;
 		use:focusTrap
 	>
 		<!-- Header -->
-		<div class="shrink-0 p-5 border-b border-border flex items-center gap-3">
-			<div class="flex-1">
-				<h2 id="setup-wizard-title" class="font-semibold">Welcome to JobPilot</h2>
-				<p class="text-xs text-muted-foreground mt-0.5">Complete setup to start applying</p>
+		<div class="flex shrink-0 items-center gap-3 py-4 pl-6 pr-4">
+			<div class="min-w-0 flex-1">
+				<h2 id="setup-wizard-title" class="text-xl font-semibold">Set up JobPilot</h2>
 			</div>
-			<button
-				onclick={close}
-				aria-label="Close setup wizard"
-				class="text-muted-foreground hover:text-foreground transition-colors"
-			>
-				<X size={16} />
-			</button>
+			<Button icon={X} aria-label="Close setup wizard" onclick={close} />
 		</div>
 
 		<!-- Progress -->
-		<div class="shrink-0 px-4 sm:px-5 pt-4 pb-2">
+		<div class="shrink-0 px-6 pb-2">
 			<div class="flex items-center gap-2">
 				{#each steps as s, i}
 					<div class="flex min-w-0 items-center gap-1 flex-1">
 						<div class="flex items-center gap-1 min-w-0">
-							<div class="w-6 h-6 shrink-0 rounded-full flex items-center justify-center text-xs font-medium {step === s.n
+							<div class="h-7 w-7 shrink-0 rounded-full flex items-center justify-center text-xs font-semibold {step === s.n
 								? 'bg-primary text-primary-foreground'
 								: step > s.n
-								? 'bg-green-500/20 text-green-400'
+								? 'bg-green-500/15 text-green-400'
 								: 'bg-muted text-muted-foreground'}">
 								{#if step > s.n}
 									<CheckCircle2 size={12} />
@@ -153,7 +147,7 @@ FORM_MODEL_API_KEY=`;
 							<span class="hidden sm:inline text-xs {step === s.n ? 'text-foreground font-medium' : 'text-muted-foreground'}">{s.label}</span>
 						</div>
 						{#if i < steps.length - 1}
-							<div class="flex-1 h-px bg-border mx-1"></div>
+							<div class="flex-1"></div>
 						{/if}
 					</div>
 				{/each}
@@ -162,11 +156,9 @@ FORM_MODEL_API_KEY=`;
 		</div>
 
 		<!-- Step content -->
-		<div class="min-h-0 overflow-y-auto p-4 sm:p-5">
+		<div class="min-h-0 overflow-y-auto px-6 py-3">
 			{#if error}
-				<div role="alert" class="flex items-center gap-2 text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-md px-3 py-2 mb-4">
-					<AlertCircle size={12} />{error}
-				</div>
+				<div class="mb-4"><Notice kind="bad">{error}</Notice></div>
 			{/if}
 
 			{#if step === 1}
@@ -177,7 +169,7 @@ FORM_MODEL_API_KEY=`;
 					</p>
 
 					<div class="space-y-2">
-						<div class="flex items-center gap-2 text-xs">
+						<div class="flex items-center gap-2 text-sm">
 							{#if status.llm_key_set}
 								<CheckCircle2 size={13} class="text-green-500" />
 								<span>Writing model found (Claude Code, Codex or an AI key)</span>
@@ -190,8 +182,8 @@ FORM_MODEL_API_KEY=`;
 
 					{#if !status.llm_key_set}
 						<div>
-							<p class="text-xs text-muted-foreground mb-2">Copy this snippet to your <code class="bg-muted px-1 rounded">.env</code> file:</p>
-							<pre class="text-xs font-mono bg-muted p-3 rounded-lg overflow-x-auto text-muted-foreground leading-relaxed">{envSnippet}</pre>
+							<p class="text-sm text-muted-foreground mb-2">Copy this snippet to your <code class="bg-muted px-1 rounded">.env</code> file:</p>
+							<pre class="text-xs font-mono bg-muted p-3 rounded-[14px] overflow-x-auto text-muted-foreground leading-relaxed">{envSnippet}</pre>
 						</div>
 					{/if}
 				</div>
@@ -204,12 +196,12 @@ FORM_MODEL_API_KEY=`;
 					</p>
 
 					{#if cvDone}
-						<div role="status" class="flex items-center gap-2 p-3 bg-green-500/10 border border-green-500/20 rounded-lg text-xs text-green-400">
+						<div role="status" class="flex items-center gap-2 rounded-[14px] bg-green-500/15 p-3 text-sm text-green-400">
 							<CheckCircle2 size={13} />
 							CV template uploaded.
 						</div>
 					{:else}
-						<label class="block border-2 border-dashed border-border rounded-lg p-6 text-center cursor-pointer hover:border-primary/50 transition-colors relative">
+						<label class="relative block cursor-pointer rounded-[22px] bg-press p-6 text-center transition-colors hover:bg-muted focus-within:outline focus-within:outline-2 focus-within:outline-primary">
 							<input type="file" accept=".tex,.cls,.pdf,.docx" onchange={handleCvUpload} class="sr-only" />
 							<div class="flex flex-col items-center gap-2">
 								<Upload size={24} class="text-muted-foreground" />
@@ -232,12 +224,12 @@ FORM_MODEL_API_KEY=`;
 					</p>
 					<div class="space-y-2">
 						<label for="setup-keywords" class="text-sm font-medium">Keywords</label>
-						<div class="flex flex-wrap gap-1.5 p-2 bg-background border border-border rounded-md min-h-[38px]">
+						<div class="field flex h-auto min-h-11 flex-wrap items-center gap-2 py-2">
 							{#each keywords as kw}
-								<span class="flex items-center gap-1 text-xs bg-primary/10 text-primary px-2 py-0.5 rounded-full">
+								<Chip>
 									{kw}
-									<button aria-label={`Remove ${kw}`} onclick={() => (keywords = keywords.filter((k) => k !== kw))} class="hover:text-red-400">×</button>
-								</span>
+									<button type="button" aria-label={`Remove ${kw}`} onclick={() => (keywords = keywords.filter((k) => k !== kw))} class="-my-2 -mr-2 grid h-11 w-9 place-items-center hover:text-red-400">×</button>
+								</Chip>
 							{/each}
 							<input
 								id="setup-keywords"
@@ -245,7 +237,7 @@ FORM_MODEL_API_KEY=`;
 								placeholder="ex. Ingénieur logiciel, Python…"
 								bind:value={keywordInput}
 								onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addKeyword(); } }}
-								class="flex-1 min-w-32 bg-transparent text-xs focus:outline-none placeholder:text-muted-foreground"
+								class="min-h-9 min-w-32 flex-1 bg-transparent text-sm focus:outline-none placeholder:text-muted-foreground"
 							/>
 						</div>
 						<p class="text-xs text-muted-foreground">Press Enter to add each keyword.</p>
@@ -259,41 +251,20 @@ FORM_MODEL_API_KEY=`;
 		</div>
 
 		<!-- Footer -->
-		<div class="shrink-0 px-5 pb-2 text-xs text-muted-foreground" role="status">
+		<div class="shrink-0 px-6 pb-2 text-xs text-muted-foreground" role="status">
 			{#if criteriaDirty}<p>Criteria not saved yet.</p>{/if}
 			{#if formModelDirty}<p>Form model not confirmed yet.</p>{/if}
 		</div>
-		<div class="shrink-0 flex items-center justify-between px-5 pb-5">
-			<button
-				onclick={close}
-				class="text-xs text-muted-foreground hover:text-foreground transition-colors"
-			>
-				Skip for now
-			</button>
-			<div class="flex items-center gap-2">
+		<div class="flex shrink-0 flex-wrap items-center justify-between gap-2.5 px-6 pb-6 pt-1">
+			<Button kind="quiet" onclick={close}>Skip for now</Button>
+			<div class="flex items-center gap-2.5">
 				{#if step > 1}
-					<button
-						onclick={() => (step -= 1)}
-						class="text-xs px-3 py-1.5 rounded-md border border-border hover:bg-accent transition-colors"
-					>
-						Back
-					</button>
+					<Button onclick={() => (step -= 1)}>Back</Button>
 				{/if}
 				{#if step < 6}
-					<button
-						onclick={() => (step += 1)}
-						class="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
-					>
-						Next <ArrowRight size={12} />
-					</button>
+					<Button kind="primary" onclick={() => (step += 1)}>Next <ArrowRight size={16} aria-hidden="true" /></Button>
 				{:else}
-					<button
-						onclick={saveKeywords}
-						class="flex items-center gap-1.5 text-xs px-4 py-1.5 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
-					>
-						<CheckCircle2 size={12} />
-						Finish Setup
-					</button>
+					<Button kind="primary" icon={CheckCircle2} onclick={saveKeywords}>Finish Setup</Button>
 				{/if}
 			</div>
 		</div>

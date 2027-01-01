@@ -20,15 +20,22 @@ export const newToday = (matches: QueueMatch[], now = new Date()): number =>
  * the owner logged by hand is not JobPilot's. The limit's own counter says something else: it
  * counts a form that is being filled, and not one that the owner sent from its tab.
  */
-export function sentToday(applications: Application[], resetsAt: string): number {
-	const start = serverDate(resetsAt).getTime() - 24 * 3600 * 1000;
+export const sentToday = (applications: Application[], resetsAt: string): number =>
+	sentRows(applications, resetsAt).length;
+
+/** When the day of the limit began, which ends at *resetsAt*. */
+export const dayStart = (resetsAt: string): number => serverDate(resetsAt).getTime() - 24 * 3600 * 1000;
+
+/** The applications that {@link sentToday} counts. */
+export function sentRows(applications: Application[], resetsAt: string): Application[] {
+	const start = dayStart(resetsAt);
 	return applications.filter(
 		(row) =>
 			row.method !== 'manual' &&
 			!['to_submit', 'not_submitted'].includes(columnFor(row.status)) &&
 			row.applied_at &&
 			serverDate(row.applied_at).getTime() >= start
-	).length;
+	);
 }
 
 const say = (count: number, one: string, more: string, href: string): Waiting[] =>
@@ -37,7 +44,7 @@ const say = (count: number, one: string, more: string, href: string): Waiting[] 
 /** What waits for the owner and why: the open forms, then what only the tracker and Settings know. */
 export function waitingForOwner(requests: PrepareRequest[], actions: BlockedAction[]): Waiting[] {
 	const { ready, questions, signin, failed } = groupRequests(requests);
-	// A form that stopped may still have been sent: only the owner can tell.
+	// A form that stopped may still have been sent.
 	const unclear = failed.filter((row) => needsUserAction(row.application_status ?? ''));
 	const asks = questions.filter((row) => row.questions.length).length;
 	const captcha = signin.filter((row) => row.waiting_for === 'captcha').length;
@@ -47,7 +54,7 @@ export function waitingForOwner(requests: PrepareRequest[], actions: BlockedActi
 		...say(questions.length - asks, 'form needs a step from you', 'forms need a step from you', '/queue'),
 		...say(captcha, 'form waits for a CAPTCHA', 'forms wait for a CAPTCHA', '/queue'),
 		...say(signin.length - captcha, 'form waits for you to sign in', 'forms wait for you to sign in', '/queue'),
-		...say(unclear.length, 'form stopped: say if it was sent', 'forms stopped: say if they were sent', '/queue')
+		...say(unclear.length, 'form stopped and may have been sent', 'forms stopped and may have been sent', '/queue')
 	];
 	// The same application is counted once. The server's count leaves out `pending` rows.
 	const shown = new Set(
@@ -57,7 +64,7 @@ export function waitingForOwner(requests: PrepareRequest[], actions: BlockedActi
 	);
 	const rest = actions.flatMap((action): Waiting[] => {
 		if (action.kind === 'pending_application') {
-			return say(Math.max(0, action.count - shown.size), 'application: say if you sent it', 'applications: say if you sent them', action.href);
+			return say(Math.max(0, action.count - shown.size), 'application is not confirmed as sent', 'applications are not confirmed as sent', action.href);
 		}
 		if (action.kind === 'broken_session') {
 			return say(action.count, 'site login has expired', 'site logins have expired', '/settings?tab=sites');

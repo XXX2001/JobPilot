@@ -29,7 +29,7 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.async_api import BrowserContext, Page
 from playwright.async_api import Error as PlaywrightError
@@ -66,7 +66,7 @@ SILENT_PAUSE_S = 3600.0
 # last one. A day that was missed in the morning is searched later the same day.
 SEARCH_FROM_H, SEARCH_START_BY_H, SEARCH_UNTIL_H = 8.0, 15.0, 20.0
 _GONE_STATUS = frozenset({404, 410})
-_LONG_ID = re.compile(r"\d{5,}|[0-9a-fA-F]{12,}")
+_LONG_ID = re.compile(r"\d{7,}|[0-9a-fA-F]{12,}")  # not a postcode
 
 # Reads only: how much of the awaited text is drawn, and what else the page is. The argument is
 # the XPath of the description, as its map names it; without one the whole text counts.
@@ -141,7 +141,7 @@ Ended = NotOpened | Silent | Unread | Stopped
 class Hold:
     """Why no page of a site is opened in the Chrome now."""
 
-    kind: Literal["stopped", "away", "pace"]
+    kind: Literal["stopped", "away", "form", "pace"]
     why: str  # for the owner, in words
     until: datetime | None = None
 
@@ -180,11 +180,11 @@ def _same_search(asked: str, shown: str) -> bool:
     """Whether the page that is shown is a results page for the words that were asked for: at
     one of the two search addresses of the site, and with the same words where it names them."""
     site = SITES[boards.site_of(asked) or ""]
-    paths = {urlsplit(search.template).path.rstrip("/")
+    paths = {blocks.path_of(search.template)
              for search in (site.signed_out, site.signed_in) if search}
     want, got = urlsplit(asked), urlsplit(shown)
     words = parse_qs(want.query)
-    return got.path.rstrip("/") in paths | {want.path.rstrip("/")} and all(
+    return blocks.path_of(shown) in paths | {blocks.path_of(asked)} and all(
         values == words[name] for name, values in parse_qs(got.query).items()
         if name in words and name in _words_of(site))
 
@@ -218,8 +218,8 @@ def _same_posting(asked: str, shown: str) -> bool:
     want, got = urlsplit(asked), urlsplit(shown)
     for part in ("path", "query"):
         if numbers := set(_LONG_ID.findall(getattr(want, part))):
-            return bool(numbers & set(_LONG_ID.findall(getattr(got, part))))
-    return unquote(want.path).rstrip("/") == unquote(got.path).rstrip("/")
+            return numbers <= set(_LONG_ID.findall(getattr(got, part)))
+    return blocks.path_of(asked) == blocks.path_of(shown)
 
 
 async def _arrive(context: BrowserContext, page: Page, url: str) -> Callable[[], bool]:
@@ -394,7 +394,7 @@ class ChromePostings:
         if site.hold is not None and site.hold_ends > budget._monotonic():
             return site.hold
         if await self._form_has_it():
-            return Hold("away", "a form has the JobPilot Chrome")
+            return Hold("form", "a form has the JobPilot Chrome")
         if wait is not None:
             daily = f"the day's {settings.CHROME_READ_DAILY} are used"
             return Hold("pace", daily if wait.kind == "daily" else "", wait.until)
@@ -477,6 +477,7 @@ class ChromePostings:
                 page = await quiet.until_stopped(
                     read(context, seen), stop, poll_s=quiet.BUSY_POLL_S,
                     expected=(Objection, NoAnswer, Gone))
+                content = take(page) if page else None
             except _FormStarted:
                 if seen:  # the site objected just before the form started
                     return await self._stop(site, ticket, seen[0])
@@ -494,7 +495,6 @@ class ChromePostings:
                     logger.warning("Posting reader: %s failed: %s", name, type(exc).__name__)
                 return await self._silence(site, ticket, failed=failed)
         site.silent = 0
-        content = take(page) if page else None
         if content is None:
             return await self._unreadable(site, ticket, kind, page or "")
         site.unreadable = 0

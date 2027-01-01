@@ -196,8 +196,8 @@ def _wanted(locations: tuple[str, ...]) -> tuple[tuple[str, ...], frozenset[str]
 def job_countries(location: str, country: str) -> set[str]:
     """Countries the job's location (as posted) or ``JobDetails.country`` names.
 
-    By name anywhere; by ISO code as the last comma part (Indeed's "Lyon, ARA, FR"), as a part
-    in capitals before a postcode ("Boué, FRA, 02450") or, in capitals, as the first or last
+    By name anywhere; by ISO code as the last comma part (Indeed's "Lyon, ARA, FR"), as a
+    three-letter code before a postcode ("Boué, FRA, 02450") or, in capitals, as the first or last
     word ("US - New York", "Remote US"); and when none of those names a country, by a major
     city ("London").
     """
@@ -211,7 +211,7 @@ def job_countries(location: str, country: str) -> set[str]:
         codes += [w.lower() for w in (*words[:1], *words[-1:]) if w.isupper()]
     parts = [part.strip() for part in location.split(",")]
     if parts[-1][:1].isdigit():
-        codes += [part.lower() for part in parts[1:-1] if part.isupper()]
+        codes += [part.lower() for part in parts[1:-1] if len(part) == 3 and part.isupper()]
     for code in codes:
         code = _LONG_CODES.get(code, code)
         found |= {code} & _COUNTRY_CODES

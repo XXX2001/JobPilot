@@ -1208,6 +1208,8 @@ async def test_an_unread_job_holds_the_searches_back_but_not_while_its_site_refu
     await setup(["x"])
     await _work_by_itself(monkeypatch)
     paced = await _searched_once(board)
+    monkeypatch.setattr(settings, "ENRICH_DAILY_MAX", 5)
+    monkeypatch.setattr(paced.readings, "next", AsyncMock(return_value={}))  # not its turn yet
     async with AsyncSessionLocal() as db:
         job = make_job(unique=True, title="Robotics", description="",
                        url=f"{board.url}/jobs/view/1/")
@@ -1222,6 +1224,9 @@ async def test_an_unread_job_holds_the_searches_back_but_not_while_its_site_refu
     async def refused(_site):
         return budget.BudgetWait("127.0.0.1", clock.now, "refused", kind="refused")
 
+    with monkeypatch.context() as patch:
+        patch.setattr(settings, "ENRICH_DAILY_MAX", 0)  # nobody reads it: it holds nothing back
+        assert not await jobs_left.count(paced.readings)
     monkeypatch.setattr(budget, "waits", refused)
     assert not await jobs_left.count(paced.readings)
 
@@ -1341,7 +1346,8 @@ async def test_a_known_place_is_searched_in_the_chrome_and_another_one_signed_ou
 async def test_jobs_of_another_country_than_the_one_asked_for_are_not_stored(
     searches_only, clock, board
 ):
-    places = {"Lyon": ["Lyon", "", "Goa, India"], "Spain": ["Goa, India", "Pune, India", "Delhi"]}
+    # A search near a border also brings jobs from beyond it.
+    places = {"Lyon": ["Lyon", "", *["Goa, India"] * 3], "Spain": ["Goa, India", "Pune, India", "Delhi"]}
 
     def page(query, _path):
         asked = query["location"][0]
@@ -1357,7 +1363,7 @@ async def test_jobs_of_another_country_than_the_one_asked_for_are_not_stored(
         await paced.tick()
         clock.pass_time(421)
     first, second = await items()
-    assert (first.last_found, first.last_error) == (3, None)
+    assert (first.last_found, first.last_error) == (5, None)
     assert second.last_error == "the site searched another country than Spain"
     assert not second.pending and second.last_found is None
     # The page proved that the site knows the place: a card that names no country gets this one.

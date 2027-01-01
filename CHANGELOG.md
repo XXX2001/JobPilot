@@ -11,10 +11,10 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 - **Indeed and Welcome to the Jungle can be searched in the JobPilot Chrome** like LinkedIn (`CHROME_SEARCH_SITES`).
   Nothing is switched on by this change, and neither has been tried live.
 - **A page that JobPilot cannot read is shown to the model once**, which writes a new map or says that it is a notice.
-  A notice stops the site at once.
+  A notice stops the site at once. The model no longer gets the parts of a signed-in page with your name and messages.
 - **Fixed:** a site that searched another country than yours no longer fills the queue with jobs marked as yours.
 - **Fixed:** "Paris (On-site)" and "Paris" are one place, so one job found twice is one job. Stored jobs are updated.
-- **Fixed:** a posting is opened only after its title was judged, which saves pages on jobs that are rejected.
+- **Fixed:** a posting waits up to 30 minutes until its title was judged, which saves pages on jobs that are rejected.
 - **Fixed:** countries written with three letters ("FRA") are understood.
 - **Public job feeds take turns.** One request every 2 to 5 seconds per host, and a refusal stops every feed of that
   host for as long as it asks. They also wait until the jobs already found are done.

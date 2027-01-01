@@ -1,4 +1,4 @@
-"""The identity of a job: what stands in brackets after the city is no part of it.
+"""The identity of a job: a work mode in brackets after the city is no part of it.
 
 One source writes "Paris (On-site)", another "Paris, France": the same job had two keys, and its
 text was judged again each time that the other source showed it. ``jobs.dedup_hash`` is written
@@ -24,6 +24,11 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
+_NOT_THE_CITY = re.compile(
+    r"\((?:\d[\dAB]{1,4}|on-?site|sur site|sur place|pr[ée]sentiel|hybride?|remote|"
+    r"[àa] distance|t[ée]l[ée]travail|vor ort)\)\s*$", re.IGNORECASE)
+
+
 def _norm(text: str | None) -> str:
     return re.sub(r"\s+", " ", (text or "").lower()).strip()
 
@@ -34,7 +39,7 @@ def _with(location: str | None) -> str:
 
 def _without(location: str | None) -> str:
     """Frozen copy of ``backend.scraping.deduplicator.dedup_key`` as of this revision."""
-    return re.sub(r"\([^()]*\)\s*$", "", _with(location).strip())
+    return _NOT_THE_CITY.sub("", _with(location).strip())
 
 
 def _rehash(city: Callable[[str | None], str]) -> None:

@@ -29,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from backend.config import settings
 from backend.defaults import MAX_LEN_DESCRIPTION
 from backend.models.schemas import RawJob
-from backend.scraping import boards
+from backend.scraping import blocks, boards
 from backend.scraping.boards import _tree
 from backend.scraping.html_text import html_to_markdown
 from backend.scraping.json_utils import ITEM_ERRORS, parse_posted_date, skip_item
@@ -134,10 +134,11 @@ def _job_of(card: HtmlElement, job: Linked | Numbered, page_url: str) -> tuple[s
     if isinstance(job, Numbered):
         number = _find_id(card, re.compile(job.id))
         return number, job.address.replace("{}", number) if number else ""
-    url = sanitize_url(urljoin(page_url, _first_text(card, job.link)).partition("#")[0])
+    link = _first_text(card, job.link)
+    url = sanitize_url(urljoin(page_url, link).partition("#")[0]) if link else ""
     # Without the query: many sites put the visit into it, not the job.
     path = unquote(urlsplit(url).path).rstrip("/")
-    if not path:
+    if not path or path == unquote(urlsplit(page_url).path).rstrip("/"):
         return "", ""
     return hashlib.sha256(f"{host_of(url)}{path}".encode()).hexdigest()[:20], url
 
@@ -149,6 +150,7 @@ class _Cards:
     jobs: dict[str, RawJob] = field(default_factory=dict[str, RawJob])
     visible: int = 0  # cards, each job once
     repeated: int = 0  # cards of a job that an earlier card named
+    foreign: int = 0  # cards that lead to another host: an advertisement
 
 
 def _read(page: str, cards: CardMap, source_name: str, url: str) -> _Cards:
@@ -169,6 +171,9 @@ def _read(page: str, cards: CardMap, source_name: str, url: str) -> _Cards:
                 continue
             found.visible += 1
             title = _first_text(card, cards.title)
+            if address and host_of(address) != host_of(url):
+                found.foreign += 1
+                continue
             if not ident or not title:
                 continue
             company, place, posted = (
@@ -204,9 +209,8 @@ def _judge(found: _Cards, cards: CardMap, url: str) -> str:
     """What is wrong with what the map read, in one sentence, or ""."""
     jobs, host = list(found.jobs.values()), host_of(url)
     if not jobs:
-        return "No job card was read."
-    if any(host_of(job.url) != host for job in jobs):
-        return f"The links lead to another host than {host}."
+        return (f"The links lead to another host than {host}." if found.foreign
+                else "No job card was read.")
     if boards.site_of(url) == "linkedin" and not all(_opens(job.url) for job in jobs):
         return "The link or the id does not lead to a job of this site."
     if isinstance(cards.job, Linked) and found.repeated > len(jobs):
@@ -226,9 +230,24 @@ def fault(page: str, cards: CardMap, source_name: str, url: str) -> str:
     found = _read(page, cards, source_name, url)
     why = _judge(found, cards, url)
     # One or two jobs prove a map only where the page lists nothing else.
-    if not why and len(found.jobs) < 3 and lists_ids(page):
+    if not why and len(found.jobs) < 3 and (lists_ids(page) or _more_like(page, found, url)):
         return f"Only {len(found.jobs)} job cards were read."
     return why
+
+
+def _shape(url: str) -> tuple[int, str]:
+    """What the addresses of the jobs of one site have in common: "/en/companies/x/jobs/y"."""
+    parts = blocks.path_of(url).split("/")
+    return len(parts), parts[-2] if len(parts) > 1 else ""
+
+
+def _more_like(page: str, found: _Cards, url: str) -> bool:
+    """Whether the page links to more jobs, by the form of the address, than the map read."""
+    read = {job.url for job in found.jobs.values()}
+    shapes, tree = {_shape(job) for job in read}, _tree(page)
+    links = {urljoin(url, str(href)).partition("#")[0]
+             for href in (tree.xpath("//a/@href") if tree is not None else ())}
+    return any(host_of(link) == host_of(url) and _shape(link) in shapes for link in links - read)
 
 
 def _structured_description(tree: HtmlElement) -> str:
@@ -237,15 +256,17 @@ def _structured_description(tree: HtmlElement) -> str:
     found: list[str] = []
     for script in tree.xpath("//script[@type='application/ld+json']"):
         try:
-            data = json.loads(script.text or "")
+            data = json.loads(script.text or "", strict=False)
         except ValueError:
             continue
-        nodes = data if isinstance(data, list) else [data]
-        nodes += [n for node in nodes if isinstance(node, dict)
-                  for n in node.get("@graph") or [] if isinstance(node.get("@graph"), list)]
-        found += [str(node.get("description") or "") for node in nodes
-                  if isinstance(node, dict) and node.get("@type") == "JobPosting"]
-    return html_to_markdown(found[0]) if len(found) == 1 else ""
+        nodes = list(data) if isinstance(data, list) else [data]
+        for node in list(nodes):
+            graph = node.get("@graph") if isinstance(node, dict) else None
+            nodes += graph if isinstance(graph, list) else []
+        found += [str(node.get("description") or "") for node in nodes if isinstance(node, dict)
+                  and node.get("@type") in ("JobPosting", ["JobPosting"])]
+    text = html_to_markdown(found[0]) if len(found) == 1 else ""
+    return text if len(text) >= MIN_POSTING_CHARS else ""  # a teaser is no description
 
 
 _CONTROLS = ".//button | .//*[@role='button'] | .//*[contains(@data-testid, 'button')]"
@@ -328,15 +349,41 @@ def _prune(tree: HtmlElement) -> None:
             parent.remove(element)
 
 
+_AROUND = ("//header | //nav | //aside | //footer | //dialog | //*[@role='banner' or "
+           "@role='navigation' or @role='complementary' or @role='contentinfo' or @role='dialog']")
+
+
+def _without_the_owner(tree: HtmlElement) -> HtmlElement:
+    """The list or the posting of a page that the owner is signed in to, without what stands
+    around it: their name, their messages. Of a list: the smallest box around its numbers."""
+    for element in tree.xpath(_AROUND):
+        inside = any(a.tag in ("article", "li") for a in element.iterancestors())
+        if not inside and element.getparent() is not None:
+            element.drop_tree()
+    numbered: defaultdict[tuple[str, str], list[HtmlElement]] = defaultdict(list)
+    for element in _elements(tree):
+        for name, value in element.attrib.items():
+            if name not in ("class", "style") and _LONG_NUMBER.search(value[:300]):
+                numbered[element.tag, name].append(element)
+    items = max(numbered.values(), key=len, default=[])
+    if len(items) < 5:
+        return tree
+    return next(box for box in items[0].iterancestors()
+                if all(box in item.iterancestors() for item in items))
+
+
 _ATTRIBUTE = re.compile(r"""([A-Za-z_:][\w:.-]*)\s*=\s*(["'])(.*?)\2""")
 
 
-def reduced(page: str, limit: int = 70_000) -> str:
-    """The page for the model. Of a long page, the part that begins shortly before the first
-    attribute that carries a number five times or more: the list."""
+def reduced(page: str, limit: int = 70_000, *, signed_in: bool = False) -> str:
+    """The page for the model; ``signed_in``: without what it says about the owner. Of a long
+    page, the part that begins shortly before the first attribute that carries a number five
+    times or more: the list."""
     tree = _tree(page)
     if tree is None:
         return " ".join(page.split())
+    if signed_in:
+        tree = _without_the_owner(tree)
     _prune(tree)
     text = _squeeze(str(lxml_html.tostring(tree, encoding="unicode"))).strip()
     if len(text) <= limit:
@@ -427,7 +474,8 @@ async def _learn[T](
 ) -> T | Empty | Wall | Nothing:
     """One question about this page, asked once more with what was wrong with the answer.
     A site that no answer fits is not asked about again for some hours."""
-    host, small = host_of(url), reduced(page)
+    # A known board comes here from the JobPilot Chrome only.
+    host, small = host_of(url), reduced(page, signed_in=boards.site_of(url) is not None)
     for _ in range(2):
         problem = f"The last map failed: {why}\n" if why else ""
         try:
@@ -470,16 +518,16 @@ async def learn_cards(
     host = host_of(url)
     if paused(host):
         return Nothing(why or "No map could be written for this page.")
-    answer = _pause(host, await _learn(
+    answer = await _learn(
         page, url, _LIST_PROMPT, _LIST_SCHEMA, ask or ask_model, _Answer.cards,
-        lambda cards: fault(page, cards, source_name, url), why))
+        lambda cards: fault(page, cards, source_name, url), why)
     if isinstance(answer, CardMap):
         _save(host, answer)
         return list(_read(page, answer, source_name, url).jobs.values())
     if isinstance(answer, Empty):
         # Of a page that repeats something, the word alone is no proof.
-        return Nothing("The page lists something.") if lists_ids(page) else []
-    return answer
+        return _pause(host, Nothing("The page lists something.")) if lists_ids(page) else []
+    return _pause(host, answer)
 
 
 async def learn_posting(

@@ -95,6 +95,35 @@ async def test_links_that_differ_only_in_their_query_are_refused_and_the_model_i
     assert "do not tell the jobs apart" in ask.asked[1]
 
 
+async def test_cards_without_a_job_are_left_out_and_a_map_that_misses_cards_is_refused():
+    page = _page(10).replace('href="/en/job/engineer-3?visit=37"', "").replace(
+        "/en/job/engineer-5?", "https://partner.example/ad/5?")
+    linked = said(link=".//a/@href", id="", address="")
+    jobs = await sm.learn_cards(page, URL, "example", ask=model(linked))
+    assert [job.title[-1] for job in jobs] == list("12467890")  # no advertisement, no bare link
+    bare = page.replace("job-100", "job-")  # links in words, and no long number on the page
+    one = sm.CardMap.model_validate({
+        "card": "(//article)[1]", "title": ".//h2", "company": ".//span",
+        "job": {"kind": "link", "link": ".//a/@href"}})
+    assert sm.fault(bare, one, "example", URL) == "Only 1 job cards were read."
+
+
+async def test_no_result_beside_a_list_asks_the_model_once_and_then_waits():
+    ask = model({"kind": "empty"})
+    for _ in range(3):
+        assert isinstance(
+            await sm.learn_cards(_page(), URL, "example", ask=ask), sm.Nothing)
+    assert len(ask.asked) == 1
+
+
+def test_the_model_does_not_get_what_stands_around_the_list_of_a_signed_in_page():
+    page = _page(6).replace("<body>", "<body><header>Alex Example</header>").replace(
+        "</body>", "<div><aside>Message from Kim</aside><p>Kim: see you</p></div></body>")
+    small = sm.reduced(page, signed_in=True)
+    assert "Engineer 6" in small and "Alex" not in small and "Kim" not in small
+    assert "Alex" in sm.reduced(page)
+
+
 @pytest.mark.parametrize("part, value", [
     ("card", "x" * 301), ("card", "//["),
     ("title", "//h2"), ("title", ".//*[document('x')]"), ("title", ".//div[ancestor::*/span]"),
@@ -221,10 +250,14 @@ async def test_a_posting_map_that_proves_nothing_is_not_saved(page, answers, why
 
 def test_the_block_that_a_site_writes_for_search_engines_comes_first():
     block = {"@context": "https://schema.org", "@type": "JobPosting", "title": "Robot technician",
-             "description": "<p>You repair <b>robots</b>.</p>"}
+             "description": f"<p>You repair <b>robots</b>.</p>\n<p>{JOB_TEXT}</p>"}
     head = '<script type="application/ld+json">{}</script>'
     one = head.format(json.dumps({"@graph": [{"@type": "WebSite"}, block]}))
-    assert sm.read_posting(posting(head=one), JOB, "example") == "You repair **robots**."
+    assert sm.read_posting(posting(head=one), JOB, "example").startswith("You repair **robots**.")
+    # A raw line break in the text, a broken block and a teaser are all seen on real sites.
+    assert sm.read_posting(posting(head=one.replace("\\n", "\n")), JOB, "example")
+    for bad in ({"@graph": 5}, block | {"description": "A teaser"}):
+        assert sm.read_posting(posting(head=head.format(json.dumps(bad))), JOB, "example") == ""
     # Two of them: one is another job.
     assert sm.read_posting(posting(head=one + one), JOB, "example") == ""
 

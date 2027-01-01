@@ -131,9 +131,9 @@ def _local_day(when: datetime) -> date:
 
 
 def _country(source: JobSource, place: str) -> str:
-    """Where the jobs of this search are, when the source or the place says it."""
+    """Where the jobs of this search are, when the place or else the source says it."""
     code = str((source.config or {}).get("country") or "").strip().lower()
-    return code if len(code) == 2 and code.isalpha() else places.country_of(place)
+    return places.country_of(place) or (code if len(code) == 2 and code.isalpha() else "")
 
 
 class PacedSearch:

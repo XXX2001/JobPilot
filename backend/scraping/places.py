@@ -13,6 +13,7 @@ from backend.matching.scorer import job_countries
 from backend.models.schemas import RawJob
 
 MIN_ELSEWHERE = 3  # one or two jobs abroad also stand in a right answer
+MAX_INSIDE = 0.2  # a search near a border also brings jobs from beyond it
 
 
 def country_of(place: str) -> str:
@@ -28,7 +29,8 @@ class PlaceCheck:
 
     @property
     def elsewhere(self) -> bool:
-        return self.outside >= MIN_ELSEWHERE and self.outside > self.inside
+        return self.outside >= MIN_ELSEWHERE and (
+            self.inside <= MAX_INSIDE * (self.inside + self.outside))
 
 
 def check(jobs: list[RawJob], country: str) -> PlaceCheck:

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from browser_use import Agent, Browser
 from browser_use.agent.views import AgentOutput
@@ -124,9 +124,13 @@ async def search_all(
 ) -> list[tuple[JobSource, list[RawJob]]]:
     """Every site's jobs inside the age limit. A site that fails is recorded, the others go on."""
     found: list[tuple[JobSource, list[RawJob]]] = []
-    for source in sources:
+    # Two sites on one domain share its budget: the one that waited longest goes first.
+    for source in sorted(sources, key=lambda s: s.last_scraped_at or datetime.min):
         try:
             answer = await search_site(source, prefs)
+        except budget.BudgetWait as wait:
+            logger.info("Custom site %s waits: %s", source.name, wait)
+            continue
         except Exception as exc:  # noqa: BLE001 - one site must not stop the others
             logger.warning("Custom site %s failed: %s", source.name, exc)
             health.record(source.name, outcome="error", error=str(exc))

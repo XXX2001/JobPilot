@@ -122,7 +122,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/browser/bookmarks.py` | 66 | The "JobPilot" bookmark of the JobPilot profile. Edit only while no Chrome uses the profile. |
 | `backend/browser/choices.py` | 211 | The owner's remembered choices: the Chrome profile, the sites JobPilot may use, the phone page. |
 | `backend/browser/chrome.py` | 567 | One long-lived genuine Chrome on a dedicated profile, attached to over CDP. |
-| `backend/browser/quiet.py` | 173 | Use the JobPilot Chrome for a read of JobPilot's own, without getting in a form's way. |
+| `backend/browser/quiet.py` | 175 | Use the JobPilot Chrome for a read of JobPilot's own, without getting in a form's way. |
 | `backend/browser/sessions.py` | 61 | Whether the JobPilot Chrome holds a session for a site. Cookie values are never kept. |
 
 ## backend/gmail

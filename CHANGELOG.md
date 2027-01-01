@@ -11,6 +11,8 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 - **Inferred answers:** a question without a stored answer is answered from the CV, checked by a second look, and kept.
 - **Fixed:** the list of years by skill could be typed into a field as it stands.
 - **Waiting forms stop the queue for one hour at most**, not three.
+- **Fixed:** the search in the JobPilot Chrome got no turn while forms stopped for you one after the other. A form left
+  to you keeps the Chrome free of searches for 3 minutes, not 15.
 
 ## An architecture model in the repository — 2027-01-01
 

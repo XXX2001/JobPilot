@@ -562,3 +562,4 @@ In the order they apply.
 | 28 | `v02_verify_forms` | `v01_automation_levels` | `alembic/versions/v02_verify_forms.py` | Autopilot: the Full level verifies each form before a send. |
 | 29 | `v03_signed_in_stop` | `v02_verify_forms` | `alembic/versions/v03_signed_in_stop.py` | Request budget: a durable site-level stop that a successful request cannot clear. |
 | 30 | `x01_automation_stage` | `v03_signed_in_stop` | `alembic/versions/x01_automation_stage.py` | Automation level: what happens while sending is off. |
+| 31 | `x02_city_without_brackets` | `x01_automation_stage` | `alembic/versions/x02_city_without_brackets.py` | The identity of a job: what stands in brackets after the city is no part of it. |

@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
-import random
 import time
 from dataclasses import dataclass
 from datetime import timedelta
@@ -36,7 +34,6 @@ from backend.scraping.sources.ats import ATS_BOARDS, Detail, fetch_detail, posti
 from backend.utils.time import naive_utc_now
 
 logger = logging.getLogger(__name__)
-GAP_S = (1.0, 3.0)
 FETCH_TRIES = 3  # then a stored text is judged without the open check
 ALERT_WITHIN = timedelta(hours=24)
 
@@ -127,32 +124,16 @@ class _Candidate:
         return posting_ref(self.job.apply_url) or posting_ref(self.job.url)
 
 
-class _Pages:
-    """Reads the public posting pages of one tick, one by one with a pause between them."""
-
-    def __init__(self, client: httpx.AsyncClient) -> None:
-        self._client = client
-        self._asked = False
-        self._blocked: set[object] = set()  # adapters that refused in this tick
-
-    async def read(self, candidate: _Candidate) -> Detail | None:
-        """The page, or None when the posting has none. Raises ``SourceError`` without answer."""
-        if candidate.ref is None:
-            return None
-        config, _ = candidate.ref
-        adapter = config["adapter"]
-        if adapter in self._blocked:
-            raise SourceError("blocked", "refused a moment ago")
-        if self._asked:
-            await asyncio.sleep(random.uniform(*GAP_S))
-        self._asked = True
-        try:
-            return await fetch_detail(self._client, *candidate.ref)
-        except SourceError as exc:
-            if exc.kind == "blocked":
-                self._blocked.add(adapter)
-            logger.warning("Shortlist: posting detail unavailable (%s)", exc.kind)
-            raise
+async def _page(client: httpx.AsyncClient, candidate: _Candidate) -> Detail | None:
+    """The public page of the posting, or None when it has none. Raises ``SourceError`` without
+    an answer. The pace and the stop after a refusal are those of its host (``sources/base.py``)."""
+    if candidate.ref is None:
+        return None
+    try:
+        return await fetch_detail(client, *candidate.ref)
+    except SourceError as exc:
+        logger.warning("Shortlist: posting detail unavailable (%s)", exc.kind)
+        raise
 
 
 def _close(match: JobMatch) -> None:
@@ -319,13 +300,12 @@ async def _tick(limit: int) -> None:
     models: list[JSONModel] | None = None
     silent = False  # counted once per row of failures
     async with stay_awake("Reading new job postings"), httpx.AsyncClient(timeout=20) as client:
-        pages = _Pages(client)
         for candidate in candidates:
             match_id = candidate.match_id
             try:
                 detail, failed = None, False
                 try:
-                    detail = await pages.read(candidate)
+                    detail = await _page(client, candidate)
                 except SourceError:
                     failed = True
                 job = await _save_detail(candidate, detail, failed)

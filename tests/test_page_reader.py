@@ -10,8 +10,8 @@ from scrapling.fetchers import Fetcher
 
 from backend.defaults import MAX_SCRAPLING_CONTENT_CHARS
 from backend.scraping import scrapling_fetcher
+from backend.scraping.known_sites import SITES, Query
 from backend.scraping.scrapling_fetcher import ScraplingFetcher, page_text
-from backend.scraping.search_urls import SEARCH_URLS, Query
 
 
 @pytest.mark.parametrize("site, query, url", [
@@ -21,9 +21,10 @@ from backend.scraping.search_urls import SEARCH_URLS, Query
      "https://www.linkedin.com/jobs/search/?keywords=x&f_TPR=r604800&sortBy=DD&start=50"),
     ("indeed", Query("x", "Gent", "be", 3, 2), "https://be.indeed.com/jobs?q=x&l=Gent&fromage=3&start=10"),
     ("indeed", Query("x", country="xx"), "https://xx.indeed.com/jobs?q=x&l="),
+    ("indeed", Query("x", "Den Haag", "nl"), "https://indeed.nl/jobs?q=x&l=Den+Haag"),
     ("google_jobs", Query("x", "Lyon"), "https://www.google.fr/search?q=x+emplois+Lyon&udm=8"),
-    ("google_jobs", Query("", country="xx", max_age_days=7, page=2),
-     "https://www.google.com/search?q=jobs&udm=8&chips=date_posted:week"),
+    ("google_jobs", Query("x", country="xx", max_age_days=7, page=2),
+     "https://www.google.com/search?q=x+emplois&udm=8&chips=date_posted:week"),
     ("welcome_to_the_jungle", Query("x", country="be", page=2),
      "https://www.welcometothejungle.com/en/jobs?query=x"
      "&refinementList[offices.country_reference_code][0]=BE&page=2"),
@@ -32,7 +33,15 @@ from backend.scraping.search_urls import SEARCH_URLS, Query
      "&typedKeyword=x&locT=N&locId=0&jobType=all"),
 ])
 def test_the_search_address_of_each_board(site, query, url):
-    assert SEARCH_URLS[site](query) == url
+    assert SITES[site].signed_out.address(query) == url
+
+
+def test_the_signed_in_search_of_linkedin_needs_a_place_that_it_knows():
+    search = SITES["linkedin"].signed_in
+    assert search.address(Query("r&d", "France ", page=2)) == (
+        "https://www.linkedin.com/jobs/search-results/?keywords=r%26d&geoId=105015875"
+        "&f_TPR=r604800&sortBy=DD&start=25")
+    assert search.address(Query("x", "Atlantis")) == ""
 
 
 def test_the_model_gets_the_results_block_with_links_and_without_noise():

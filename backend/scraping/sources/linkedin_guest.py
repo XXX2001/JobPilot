@@ -48,6 +48,7 @@ async def _page(
         client,
         "GET",
         URL,
+        page=True,
         params={
             "keywords": str(cfg["keywords"]),
             "location": str(cfg["location"]),

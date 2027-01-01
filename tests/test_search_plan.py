@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta
 from itertools import pairwise
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
-from urllib.parse import quote_plus, urlsplit
+from urllib.parse import urlsplit
 
 import pytest
 from sqlalchemy import select
@@ -28,6 +29,7 @@ from backend.scraping import (
     budget,
     chrome_reader,
     jobs_left,
+    known_sites,
     plan,
     plan_status,
     readings,
@@ -36,6 +38,7 @@ from backend.scraping import (
 from backend.scraping.boards import MemberPosting
 from backend.scraping.chrome_reader import ChromePostings
 from backend.scraping.empty_page import says_empty
+from backend.scraping.page_maps import CardMap, Numbered
 from backend.scraping.plan import PacedSearch
 from backend.scraping.scrapling_fetcher import ScraplingFetcher
 from backend.scraping.source_health import SourceHealthTracker
@@ -58,6 +61,7 @@ def clock(monkeypatch):
     monkeypatch.setattr(settings, "ENRICH_DAILY_MAX", 50)
     monkeypatch.setattr(settings, "SEARCH_REPEAT_HOURS", 0)
     clock = Clock(monkeypatch)
+    monkeypatch.setattr(readings, "_GATE_TIME", timedelta(days=-3650))  # no title gate runs here
     for module in (plan, plan_status, readings, autopilot):
         monkeypatch.setattr(module, "naive_utc_now", lambda: clock.now)
     return clock
@@ -75,11 +79,11 @@ def board(monkeypatch):
     server.sent_at = []
     # Posting links and their site point at the local server instead of the real board.
     monkeypatch.setattr(boards, "LINKEDIN_POSTING", server.url + "/jobs/view/{}/")
-    monkeypatch.setitem(boards.READ_IN_CODE, "127.0.0.1", "linkedin")
+    monkeypatch.setitem(known_sites.NAMES, "127.0.0.1", "linkedin")
     monkeypatch.setattr(readings, "sanitize_url", lambda url: url)
-    monkeypatch.setitem(plan.SEARCH_URLS, "linkedin", lambda q: (
-        f"{server.url}/jobs/search/?keywords={quote_plus(q.keyword)}"
-        f"&location={quote_plus(q.location)}&page={q.page}"))
+    monkeypatch.setitem(known_sites.SITES, "linkedin", replace(
+        known_sites.SITES["linkedin"], signed_out=known_sites.Search(
+            server.url + "/jobs/search/?keywords={keyword}&location={place}[[&page={page}]]")))
     yield server
     server.close()
 
@@ -571,11 +575,12 @@ async def test_a_dropped_keyword_leaves_the_plan_and_a_disabled_board_is_not_ask
 
 
 async def test_further_pages_come_after_every_first_page(searches_only, clock, board, monkeypatch):
-    monkeypatch.setitem(boards.PAGE_SIZES, "linkedin", 2)
+    monkeypatch.setitem(known_sites.SITES, "linkedin", replace(
+        known_sites.SITES["linkedin"], page_size=2))
     await setup(["robotics engineer", "ros developer"], ("Paris",), max_pages=2)
 
     def page(query, path):
-        number = int(query["page"][0])
+        number = int(query.get("page", ["1"])[0])
         status, headers, body = titles_page(
             ["Robotics Engineer", "ROS Developer"], first_id=number)(query, path)
         return status, headers, body
@@ -586,8 +591,8 @@ async def test_further_pages_come_after_every_first_page(searches_only, clock, b
     for _ in range(6):
         await paced.tick()
         clock.pass_time(421)
-    pages = [path.rsplit("page=", 1)[1] for path in board.paths]
-    assert pages == ["1", "1", "2", "2"]  # and no third page: max_pages
+    assert ["page=2" in path for path in board.paths] == [
+        False, False, True, True]  # and no third page: max_pages
 
 
 async def test_the_plan_starts_again_by_itself_only_when_asked_to(
@@ -725,6 +730,14 @@ async def test_enrich_route_shares_the_budget(clock, board, test_app, monkeypatc
 # ── Posting pages in the signed-in JobPilot Chrome ────────────────────────────
 
 
+def member_page(posting: MemberPosting) -> str:
+    """The signed-in page of a posting, with the attributes that the shipped map names."""
+    form = ("<a href='https://www.linkedin.com/safety/go/?url=https%3A%2F%2Femployer.example'>"
+            "<svg></svg>Apply</a>") if posting.apply_method == "external" else ""
+    return (f"<html><body>{form}<p data-testid='expandable-text-box'>{posting.text}</p>"
+            "</body></html>")
+
+
 @pytest.fixture
 def chrome(monkeypatch, clock, board):
     """The signed-in JobPilot Chrome, replaced. ``pages`` maps the path of a posting to what
@@ -746,13 +759,13 @@ def chrome(monkeypatch, clock, board):
     monkeypatch.setattr(sessions, "session_state", AsyncMock(side_effect=lambda *_: state.session))
     monkeypatch.setattr(sessions, "note_state", AsyncMock())
 
-    async def read_page(context, url, seen=None):
+    async def read_page(context, url, seen=None, path=None):
         path = urlsplit(url).path
         state.opened.append(path)
         answer = state.pages.get(path, state.default)
         if isinstance(answer, Exception):
             raise answer
-        return answer
+        return member_page(answer) if answer else None
 
     monkeypatch.setattr(chrome_reader, "read_page", read_page)
 
@@ -1280,10 +1293,10 @@ def chrome_search(monkeypatch, chrome):
         return chrome.results
 
     monkeypatch.setattr(chrome_reader, "read_results", read_results)
-    site_map.save("www.linkedin.com", site_map.SiteMap(
-        card="//div[@data-job]", id=r"^(\d+)$", title=".//h3", company=".//p", place=".//em",
-        link="https://www.linkedin.com/jobs/view/{}/",
-    ))
+    monkeypatch.setitem(known_sites.SITES, "linkedin", replace(
+        known_sites.SITES["linkedin"], cards=CardMap(
+            card="//div[@data-job]", title=".//h3", company=".//p", place=".//em",
+            job=Numbered(id=r"^(\d+)$", address="https://www.linkedin.com/jobs/view/{}/"))))
     return chrome
 
 
@@ -1323,6 +1336,74 @@ async def test_a_known_place_is_searched_in_the_chrome_and_another_one_signed_ou
         "France": (False, 2), "Spain": (False, 1)}
     found = {job.title: job.url for _match, job in await matches()}
     assert found["ROS Developer"] == "https://www.linkedin.com/jobs/view/4200000001/"
+
+
+async def test_jobs_of_another_country_than_the_one_asked_for_are_not_stored(
+    searches_only, clock, board
+):
+    places = {"Lyon": ["Lyon", "", "Goa, India"], "Spain": ["Goa, India", "Pune, India", "Delhi"]}
+
+    def page(query, _path):
+        asked = query["location"][0]
+        return 200, {}, search_page([
+            card(i + 10 * len(asked), f"Engineer {i}", f"Co {i}", place)
+            for i, place in enumerate(places[asked])])
+
+    board.pages["/jobs/search/"] = page
+    await setup(["robotics engineer"], tuple(places))
+    paced = search(board)
+    await paced.top_up()
+    for _ in range(2):
+        await paced.tick()
+        clock.pass_time(421)
+    first, second = await items()
+    assert (first.last_found, first.last_error) == (3, None)
+    assert second.last_error == "the site searched another country than Spain"
+    assert not second.pending and second.last_found is None
+    # The page proved that the site knows the place: a card that names no country gets this one.
+    async with AsyncSessionLocal() as db:
+        assert {job.location: job.country for job in await db.scalars(select(Job))} == {
+            "Lyon": "fr", "": "fr", "Goa, India": ""}
+
+
+async def test_a_title_waits_for_the_title_gate_before_its_posting_is_opened(
+    clock, board, monkeypatch
+):
+    monkeypatch.setattr(readings, "_GATE_TIME", timedelta(minutes=30))
+    await setup(["robotics engineer"])
+    board.pages["/jobs/search/"] = (200, {}, search_page([
+        card(1, "Robotics Engineer"), card(2, "Robot Technician")]))
+    board.default = (200, {}, posting_page(POSTING))
+    paced = search(board)
+    await paced.top_up()
+    await paced.tick()
+    async with AsyncSessionLocal() as db:
+        waiting, judged = await db.scalars(select(JobMatch).order_by(JobMatch.id))
+        waiting.matched_at = judged.matched_at = clock.now
+        judged.triage, judged.triage_model = "title_only", "title:abc"
+        await db.commit()
+    for seconds in (421, 421, 1800):
+        clock.pass_time(seconds)
+        await paced.tick()
+    texts = [bool(job.description) for _match, job in await matches()]
+    assert texts == [True, True]
+    assert [int(path.split("/")[3]) for path in board.paths[1:]] == [2, 1]
+
+
+async def test_a_notice_in_place_of_results_stops_the_site_at_once(
+    searches_only, clock, board, chrome_search, monkeypatch
+):
+    monkeypatch.setattr(site_map, "ask_model", AsyncMock(return_value={"kind": "wall"}))
+    chrome_search.results = "<html><body>Compte restreint</body></html>"
+    await setup(["robotics engineer", "ros developer"], ("France",))
+    paced = search(board, chrome=chrome_search)
+    await paced.top_up()
+    for _ in range(4):
+        await paced.tick()
+        clock.pass_time(400)
+    # Its map has worked before, so the page is opened once more; then the model sees it.
+    assert len(chrome_search.searched) == 3
+    assert "LinkedIn showed a notice in the JobPilot Chrome" in (await paced.status()).text
 
 
 async def test_a_page_in_a_new_layout_is_an_error_and_never_zero_jobs(
@@ -1407,7 +1488,7 @@ async def test_postings_leave_the_days_pages_that_the_searches_need(
     clock, board, chrome_search, monkeypatch
 ):
     monkeypatch.setattr(settings, "CHROME_READ_DAILY", 3)
-    await setup(["robotics engineer"], ("France", "Spain"))
+    await setup(["robotics engineer"], ("France", "Paris"))
     board.pages["/jobs/search/"] = titles_page(["Robotics Engineer", "ROS Developer", "ROS 2"])
     monkeypatch.setattr(chrome_reader, "search_hours", lambda *_: False)
     paced = search(board, chrome=chrome_search)

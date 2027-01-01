@@ -25,7 +25,7 @@ from backend.browser import choices, chrome, sessions
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.models.job import HostBudget
-from backend.scraping import budget, chrome_reader
+from backend.scraping import boards, budget, chrome_reader, site_map
 from backend.scraping.chrome_reader import (
     ChromePostings,
     Gone,
@@ -35,10 +35,12 @@ from backend.scraping.chrome_reader import (
     Unread,
     read_page,
 )
+from backend.scraping.known_sites import SITES, Query
 
 FIXTURE = (Path(__file__).parent / "fixtures/boards/linkedin_member_posting.html").read_text()
 SITE = "https://www.linkedin.com"
 POSTING = f"{SITE}/jobs/view/4100000001/"
+RESULTS = SITES["linkedin"].signed_in.address(Query("lab technician", "France"))
 KEY = "linkedin.com#signed-in"
 SESSION = {
     "name": "li_at",
@@ -96,9 +98,14 @@ async def site(browser, monkeypatch):
     await context.close()
 
 
+DESCRIPTION = SITES["linkedin"].posting.text
+
+
 async def read(site, url: str = POSTING, seen: list[str] | None = None):
     try:
-        return await read_page(site.context, url, seen)
+        page = await read_page(site.context, url, seen, DESCRIPTION)
+        text = site_map.read_posting(page, url, "linkedin") if page else ""
+        return boards.MemberPosting(text, boards.linkedin_apply_method(page)) if text else None
     finally:
         # Its own tab is closed, whatever happened; the owner's tab was not touched. The
         # page was only asked for: nothing was sent to it.
@@ -309,7 +316,7 @@ async def test_a_read_uses_the_budget_of_the_signed_in_reads(site, reader):
 @pytest.mark.asyncio(loop_scope="module")
 async def test_a_results_page_is_read_inside_the_same_budget(site, reader, monkeypatch):
     monkeypatch.setattr(chrome_reader, "RESULTS_STILL_S", 0.6)
-    url = chrome_reader.results_url("linkedin", "lab technician", "France", None, 1)
+    url = RESULTS
     site.pages[url] = html("<div id=a>One job</div><script>setTimeout(() => "
                            "{document.body.append('a late job')}, 400)</script>")
     assert "a late job</body>" in await reader.search(url, "linkedin")
@@ -322,21 +329,21 @@ async def test_a_results_page_is_read_inside_the_same_budget(site, reader, monke
 @pytest.mark.asyncio(loop_scope="module")
 async def test_the_jobs_home_page_instead_of_results_is_not_read(site, reader, monkeypatch):
     monkeypatch.setattr(chrome_reader, "RESULTS_STILL_S", 0.6)
-    url = chrome_reader.results_url("linkedin", "lab technician", "France", None, 1)
+    url = RESULTS
     site.pages[url] = html("Jobs for you<script>history.replaceState(0, '', '/jobs/')</script>")
     assert await reader.search(url, "linkedin") == Unread()
 
 
 @pytest.mark.asyncio(loop_scope="module")
 async def test_a_check_page_instead_of_results_stops_the_site_for_a_day(site, reader):
-    url = chrome_reader.results_url("linkedin", "lab technician", "France", None, 1)
+    url = RESULTS
     site.pages[url] = (302, SITE + "/checkpoint/challenge/AbCd")
     assert (await reader.search(url, "linkedin")).note == "a check page"
     assert (await reader.hold(POSTING)).kind == "stopped"
     assert [u for _m, u in site.requests] == [url] and only_the_owners_tab(site)
 
 
-def test_the_searches_start_at_another_time_each_day_and_only_where_the_place_is_known():
+def test_the_searches_start_at_another_time_each_day():
     days = [date(2027, 1, d) for d in range(1, 29)]
     starts = [chrome_reader.search_start("linkedin", day) for day in days]
     assert all(8 <= s.hour < 15 and s.date() == d for s, d in zip(starts, days, strict=True))
@@ -344,7 +351,6 @@ def test_the_searches_start_at_another_time_each_day_and_only_where_the_place_is
     assert not chrome_reader.search_hours("linkedin", starts[0] - timedelta(minutes=1))
     assert chrome_reader.search_hours("linkedin", starts[0])
     assert not chrome_reader.search_hours("linkedin", starts[0].replace(hour=20, minute=0))
-    assert chrome_reader.results_url("linkedin", "lab technician", "Atlantis", None, 1) == ""
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -442,7 +448,7 @@ async def test_an_objection_found_just_before_a_form_starts_still_stops_the_read
 ):
     monkeypatch.setattr(chrome_reader.quiet, "BUSY_POLL_S", 0.05)
 
-    async def a_read_that_is_cut_while_its_tab_closes(context, url, seen):
+    async def a_read_that_is_cut_while_its_tab_closes(context, url, seen, path):
         seen.append("a check page")  # found; the tab is still closing when the form starts
         reader.app.state.apply_engine.busy = True
         await asyncio.sleep(5)
@@ -483,10 +489,60 @@ async def test_postings_that_are_gone_do_not_stop_the_reader_and_unknown_pages_d
     # A page at the posting's address without a description, twice in a row: the layout
     # changed, or the site shows a notice that the reader does not know.
     site.pages[POSTING] = ("text/html", NO_TEXT)
-    assert await reader.read(POSTING) == Unread()
+    assert (await reader.read(POSTING)).page == NO_TEXT
     outcome = await reader.read(POSTING)
     assert (outcome.note, outcome.tried) == ("pages without a description", True)
     assert (await reader.hold(POSTING)).kind == "stopped"
+
+
+NEW_LAYOUT = f"<h1>Technician</h1><section id=about>{'You repair robots. ' * 20}</section>"
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_a_new_layout_is_learnt_at_its_first_page_and_a_notice_stops_at_once(
+    site, reader, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(settings, "jobpilot_data_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "CHROME_READ_GAP_SECONDS", (0, 0))
+    monkeypatch.setattr(chrome_reader, "TEXT_WAIT_S", 0.5)
+    answers = [{"kind": "posting", "text": "//section[@id='about']"}, {"kind": "wall", "text": ""}]
+    monkeypatch.setattr(site_map, "ask_model", ask := AsyncMock(side_effect=answers))
+    site.pages[POSTING] = html(NEW_LAYOUT)
+    for _ in range(3):  # one question, and the later pages need no model
+        assert (await reader.read(POSTING, "Technician")).text.startswith("You repair robots.")
+    assert ask.await_count == 1
+    # Words that no list of JobPilot knows, in any language: the model says what the page is.
+    site.pages[POSTING] = html("<p>Tu cuenta tiene una restricción temporal</p>")
+    assert (await reader.read(POSTING, "Technician")).note == "a notice"
+    assert (await reader.hold(POSTING)).kind == "stopped"
+    # An account that the site stopped is not followed by a request without it.
+    assert (await budget.waits("linkedin.com")).kind == "refused"
+    with pytest.raises(budget.BudgetWait):
+        await budget.reserve(POSTING)
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_another_board_is_read_only_where_the_owner_named_it_for_searches(
+    site, reader, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(settings, "jobpilot_data_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "CHROME_READ_GAP_SECONDS", (0, 0))
+    monkeypatch.setattr(chrome_reader, "RESULTS_STILL_S", 0.6)
+    job = "https://fr.indeed.com/viewjob?jk=abcdef0123456789"
+    choices.remember_sites(["indeed"])  # for its forms
+    assert not reader.allowed(job)
+    monkeypatch.setattr(settings, "CHROME_SEARCH_SITES", ("indeed",))
+    assert reader.allowed(job) and reader.searches("indeed")
+    results = SITES["indeed"].signed_out.address(Query("technician", "France"))
+    site.pages[results] = html("<p>One job</p>")
+    # No cookie proves the sign-in of this site: naming it says that the owner signed in.
+    assert "One job" in await reader.search(results, "indeed")
+    monkeypatch.setattr(site_map, "ask_model", AsyncMock(
+        return_value={"kind": "posting", "text": "//section[@id='about']"}))
+    site.pages[job] = html(NEW_LAYOUT)
+    assert (await reader.read(job, "Technician")).text.startswith("You repair robots.")
+    assert await budget.waits("indeed.com") is None and "indeed.com#signed-in" in (
+        await budget.snapshot())
 
 
 # ── Fix 3: the signed-in navigation boundary is an explicit host allowlist ────

@@ -84,8 +84,15 @@ def _table(name: str) -> dict[str, str]:
     for line in (_DATA / name).read_text(encoding="utf-8").splitlines():
         code, *names = (part.strip() for part in line.split("|"))
         if code and not code.startswith("#"):
-            table.update((_place(n), code) for n in names if n)
+            table.update((_place(n), code.split()[0]) for n in names if n)
     return table
+
+
+def _long_codes() -> dict[str, str]:
+    """Three-letter ISO country code -> the two-letter one."""
+    lines = (_DATA / "countries.txt").read_text(encoding="utf-8").splitlines()
+    codes = (line.partition("|")[0].split() for line in lines if not line.startswith("#"))
+    return {pair[1]: pair[0] for pair in codes if len(pair) == 2}
 
 
 def _names(table: dict[str, str]) -> re.Pattern[str]:
@@ -98,6 +105,7 @@ def _names(table: dict[str, str]) -> re.Pattern[str]:
 # country-level filter lets through, unverified.
 _COUNTRY_NAMES = _table("countries.txt")  # every ISO 3166-1 country, English and French
 _COUNTRY_CODES = frozenset(_COUNTRY_NAMES.values())
+_LONG_CODES = _long_codes()
 _COUNTRY_NAME = _names(_COUNTRY_NAMES)
 _CITIES = _table("cities.txt")  # capitals and large metros, to place "London"
 _CITY = _names(_CITIES)
@@ -185,12 +193,13 @@ def _wanted(locations: tuple[str, ...]) -> tuple[tuple[str, ...], frozenset[str]
     return tuple(places), frozenset(countries)
 
 
-def _job_countries(location: str, country: str) -> set[str]:
+def job_countries(location: str, country: str) -> set[str]:
     """Countries the job's location (as posted) or ``JobDetails.country`` names.
 
-    By name anywhere; by ISO code as the last comma part (Indeed's "Lyon, ARA, FR") or,
-    in capitals, as the first or last word ("US - New York", "Remote US"); and when
-    none of those names a country, by a major city ("London").
+    By name anywhere; by ISO code as the last comma part (Indeed's "Lyon, ARA, FR"), as a part
+    in capitals before a postcode ("Boué, FRA, 02450") or, in capitals, as the first or last
+    word ("US - New York", "Remote US"); and when none of those names a country, by a major
+    city ("London").
     """
     place = _place(location)
     found = {_COUNTRY_NAMES[name] for name in _COUNTRY_NAME.findall(place)}
@@ -200,7 +209,11 @@ def _job_countries(location: str, country: str) -> set[str]:
     if not location.isupper():  # in "LA ROCHELLE" capitals say nothing
         words = _WORD.findall(location)
         codes += [w.lower() for w in (*words[:1], *words[-1:]) if w.isupper()]
+    parts = [part.strip() for part in location.split(",")]
+    if parts[-1][:1].isdigit():
+        codes += [part.lower() for part in parts[1:-1] if part.isupper()]
     for code in codes:
+        code = _LONG_CODES.get(code, code)
         found |= {code} & _COUNTRY_CODES
         if code in _SUBDIVISIONS:
             found.add(_SUBDIVISIONS[code])
@@ -217,7 +230,7 @@ def _location(job: JobDetails, locations: list[str], remote: bool) -> tuple[bool
     """
     places, countries = _wanted(tuple(locations))
     location = _place(job.location)
-    here = _job_countries(job.location, job.country)
+    here = job_countries(job.location, job.country)
     if not (places or countries) or not (location or here):
         return True, False
     if _has_any(list(places), location):

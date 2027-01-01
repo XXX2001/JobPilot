@@ -4,6 +4,22 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## Job sites as data — 2027-01-01
+
+- **A job board is now one entry of data:** how its search is written as an address, and how its pages are read. One
+  algorithm searches and reads them all.
+- **Indeed and Welcome to the Jungle can be searched in the JobPilot Chrome** like LinkedIn (`CHROME_SEARCH_SITES`).
+  Nothing is switched on by this change, and neither has been tried live.
+- **A page that JobPilot cannot read is shown to the model once**, which writes a new map or says that it is a notice.
+  A notice stops the site at once.
+- **Fixed:** a site that searched another country than yours no longer fills the queue with jobs marked as yours.
+- **Fixed:** "Paris (On-site)" and "Paris" are one place, so one job found twice is one job. Stored jobs are updated.
+- **Fixed:** a posting is opened only after its title was judged, which saves pages on jobs that are rejected.
+- **Fixed:** countries written with three letters ("FRA") are understood.
+- **Public job feeds take turns.** One request every 2 to 5 seconds per host, and a refusal stops every feed of that
+  host for as long as it asks. They also wait until the jobs already found are done.
+- **Custom sites are visited one after the other**, and a site that refuses gets no second attempt.
+
 ## Apply first, then search — 2027-01-01
 
 - **No search starts before the jobs already found are done:** read, judged and applied to. The search still starts once

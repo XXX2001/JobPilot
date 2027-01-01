@@ -5,9 +5,11 @@ from __future__ import annotations
 import copy
 import json
 import random
+import time
 from datetime import datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -20,6 +22,7 @@ from backend.models.schemas import RawJob
 from backend.models.user import SearchSettings
 from backend.monitor import poller, store
 from backend.monitor.poller import monitor_tick, next_due, poll_source
+from backend.scraping import budget, jobs_left
 from backend.scraping.sources import ADAPTERS, PollResult, SourceError
 from backend.scraping.sources import indeed as indeed_adapter
 
@@ -28,6 +31,9 @@ BOARD = json.loads((FIXTURES / "greenhouse_mirakl.json").read_text())
 INDEED = json.loads((FIXTURES / "indeed_search.json").read_text())
 NOW = datetime(2026, 11, 14, 9, 0)
 JSON_HEADERS = {"content-type": "application/json"}
+
+
+READER = MagicMock()  # the search plan's reader: not asked while JobPilot picks no job itself
 
 
 def client_for(handler) -> httpx.AsyncClient:
@@ -46,6 +52,10 @@ def blocked_client() -> httpx.AsyncClient:
             403, text="<html>Just a moment...</html>", headers={"content-type": "text/html"}
         )
     )
+
+
+def broken_client() -> httpx.AsyncClient:
+    return client_for(lambda request: httpx.Response(500))
 
 
 def board_with_extra_job() -> dict:
@@ -74,6 +84,7 @@ async def count(db, model) -> int:
 def freeze(monkeypatch, now: datetime = NOW) -> None:
     monkeypatch.setattr(poller, "naive_utc_now", lambda: now)
     monkeypatch.setattr(store, "naive_utc_now", lambda: now)
+    monkeypatch.setattr(budget, "_now", lambda: now)
 
 
 async def pending() -> list[tuple[JobMatch, Job, str]]:
@@ -168,7 +179,7 @@ async def test_failed_first_poll_still_seeds_silently_afterwards(monkeypatch):
     alert = AsyncMock()
     async with AsyncSessionLocal() as db:
         src = await add_source(db)
-        assert await poll_source(db, src, blocked_client(), alert) == 0
+        assert await poll_source(db, src, broken_client(), alert) == 0
         assert src.last_scraped_at is None
         assert await poll_source(db, src, board_client(), alert) == 3
         assert len(await pending()) == 0
@@ -213,8 +224,7 @@ async def test_blocked_backs_off_and_keeps_jobs(monkeypatch):  # Review Focus 2
     async with AsyncSessionLocal() as db:
         stored = await db.get(JobSource, src.id)
         assert n == 0 and stored.fail_count == 1
-        assert stored.next_poll_at == later + timedelta(seconds=120)  # 60 s doubled, no jitter
-        assert stored.next_poll_at > later + timedelta(seconds=60)
+        assert stored.next_poll_at == later + timedelta(hours=2)  # its host said no time
         assert "403" in stored.last_error and stored.enabled is True
         assert stored.last_scraped_at == seeded_at and stored.etag == 'W/"v1"'
         assert await count(db, Job) == before and await count(db, JobMatch) == before
@@ -223,13 +233,40 @@ async def test_blocked_backs_off_and_keeps_jobs(monkeypatch):  # Review Focus 2
         assert len(await pending()) == 0 and alert.await_count == 0
 
 
+async def test_boards_of_one_host_take_turns_and_a_refusal_stops_them_all(monkeypatch):
+    monkeypatch.setattr(budget, "PUBLIC_GAP_S", (0.2, 0.2))
+    asked: list[tuple[str, float]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append((request.url.path.split("/")[3], time.monotonic()))
+        if len(asked) == 3:
+            return httpx.Response(429, headers={"retry-after": "120"})
+        return httpx.Response(200, json=BOARD, headers=JSON_HEADERS)
+
+    client = client_for(handler)
+    monkeypatch.setattr(poller.httpx, "AsyncClient", lambda **_: client)
+    async with AsyncSessionLocal() as db:
+        for slug in "abcde":
+            await add_source(db, slug, config={"adapter": "greenhouse", "slug": slug})
+    await monitor_tick(READER)
+    times = [at for _slug, at in asked]
+    assert len(asked) == 3 and all(b - a >= 0.19 for a, b in pairwise(times))
+    async with AsyncSessionLocal() as db:
+        rows = {s.name: s for s in await db.scalars(select(JobSource))}
+    left = [(s.next_poll_at - budget._now()).total_seconds() for s in rows.values()
+            if s.first_polled_at is None]
+    assert len(left) == 3 and all(110 < seconds <= 121 for seconds in left)
+    # The boards that were not asked have not failed.
+    assert sorted(s.fail_count for s in rows.values()) == [0, 0, 0, 0, 1]
+
+
 async def test_repeated_failures_back_off_exponentially(monkeypatch):
     freeze(monkeypatch)
     alert = AsyncMock()
     async with AsyncSessionLocal() as db:
         src = await add_source(db, poll_interval_s=100)
         for expected in (200, 400, 800):
-            await poll_source(db, src, blocked_client(), alert)
+            await poll_source(db, src, broken_client(), alert)
             assert src.next_poll_at == NOW + timedelta(seconds=expected)
         assert src.fail_count == 3
 
@@ -370,7 +407,7 @@ async def test_tick_skips_sources_not_due(monkeypatch):
         await add_source(db, name="legacy", type="legacy", config={"country": "fr"})
         await add_source(db, name="no-config", type="legacy", config=None)
 
-    await monitor_tick()
+    await monitor_tick(READER)
 
     assert sorted(polled) == ["due", "never-polled"]
     async with AsyncSessionLocal() as db:
@@ -378,6 +415,20 @@ async def test_tick_skips_sources_not_due(monkeypatch):
         assert rows["due"].last_scraped_at == NOW and rows["due"].next_poll_at > NOW
         assert rows["not-due"].last_scraped_at is None
         assert rows["legacy"].next_poll_at is None and rows["no-config"].next_poll_at is None
+
+
+async def test_found_jobs_come_before_every_poll_but_the_first_of_a_new_source(monkeypatch):
+    freeze(monkeypatch)
+    polled = fake_adapter(monkeypatch)
+    monkeypatch.setattr(jobs_left, "count", AsyncMock(return_value=jobs_left.JobsLeft(to_read=1)))
+    async with AsyncSessionLocal() as db:
+        await add_fake(db, "known", first_polled_at=NOW - timedelta(days=1))
+        await add_fake(db, "just-added")
+    await monitor_tick(READER)
+    assert polled == ["just-added"]
+    jobs_left.count.return_value = jobs_left.JobsLeft()
+    await monitor_tick(READER)
+    assert polled == ["just-added", "known"]
 
 
 async def test_tick_polls_nothing_once_the_owner_chose_off(monkeypatch):
@@ -388,7 +439,7 @@ async def test_tick_polls_nothing_once_the_owner_chose_off(monkeypatch):
         db.add(AutopilotSetting(id=1, enabled=False, stage="off", stage_since=NOW))
         await db.commit()
 
-    await monitor_tick()
+    await monitor_tick(READER)
 
     assert polled == []
 
@@ -401,7 +452,7 @@ async def test_tick_survives_failing_sources(monkeypatch):
         await add_fake(db, "crash")
         await add_fake(db, "fine")
 
-    await monitor_tick()  # must not raise
+    await monitor_tick(READER)  # must not raise
 
     assert sorted(polled) == ["boom", "crash", "fine"]
     async with AsyncSessionLocal() as db:
@@ -430,7 +481,7 @@ async def test_tick_limits_concurrency(monkeypatch):
         for i in range(6):
             await add_fake(db, f"s{i}")
 
-    await monitor_tick()
+    await monitor_tick(READER)
 
     assert peak == 2
 
@@ -475,7 +526,7 @@ async def test_tick_polls_fetch_together_but_write_one_at_a_time(monkeypatch):
         await add_fake(db, "b")
     monkeypatch.setattr(poller.AsyncSession, "commit", commit)
 
-    await monitor_tick()
+    await monitor_tick(READER)
 
     assert sorted(events[::2]) == ["write a", "write b"]
     assert events[1::2] == ["commit", "commit"]
@@ -516,7 +567,7 @@ async def test_tick_same_job_from_two_sources_fails_neither(monkeypatch):  # Rev
         await add_fake(db, "board", last_scraped_at=seeded)
         await add_fake(db, "linkedin", last_scraped_at=seeded)
 
-    await monitor_tick()
+    await monitor_tick(READER)
 
     async with AsyncSessionLocal() as db:
         rows = {s.name: s for s in (await db.execute(select(JobSource))).scalars()}

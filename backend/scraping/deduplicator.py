@@ -60,12 +60,12 @@ def dedup_key(company: str | None, title: str | None, location: str | None) -> s
     runner, manual search, monitor) agrees on the same ``Job.dedup_hash``. Only
     the first comma-separated token of the location counts: sources spell the
     rest differently (``Paris, France`` / ``Paris, Île-de-France, France`` /
-    ``Paris, A8, FR``).
+    ``Paris, A8, FR``), and what stands in brackets after it is no part of the place
+    (``Paris (On-site)``, ``Paris (75)``).
     """
     # ponytail: city = text before the first comma. Same title in Paris, France
-    # and Paris, Texas at one company merges; "Paris (75)" does not match "Paris".
-    # Normalise through a gazetteer if either shows up.
+    # and Paris, Texas at one company merges. Normalise through a gazetteer if it shows up.
     def _norm(s: str | None) -> str:
         return re.sub(r"\s+", " ", (s or "").lower()).strip()
-    city = (location or "").split(",")[0]
+    city = re.sub(r"\([^()]*\)\s*$", "", (location or "").split(",")[0].strip())
     return hashlib.md5(f"{_norm(company)}|{_norm(title)}|{_norm(city)}".encode()).hexdigest()

@@ -13,7 +13,8 @@ from collections.abc import Iterable, Sequence
 from backend.applier.harness.form_model import Fact, _normal, owner_only
 from backend.applier.harness.snapshot import match_option
 from backend.applier.harness.unattended import _MARK, _truth, proven
-from backend.matching.scorer import _COUNTRY_NAMES, _job_countries, _place
+from backend.matching.scorer import _COUNTRY_NAMES, _place
+from backend.matching.scorer import job_countries as _named
 
 # ── Places ────────────────────────────────────────────────────────────────────
 
@@ -30,7 +31,7 @@ _HERE = re.compile(
 
 def job_countries(location: str | None) -> frozenset[str]:
     """The countries that the place of a job names."""
-    return frozenset(_job_countries(location or "", ""))
+    return frozenset(_named(location or "", ""))
 
 
 def _everywhere(place: str | None, countries: frozenset[str]) -> bool | None:

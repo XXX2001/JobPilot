@@ -154,8 +154,11 @@ class BatchRunner:
         if failed:
             summary += f", {_plural(failed, 'CV')} failed"
         if self._plan is not None:
-            text = (await self._plan.status()).text
-            summary += ". " + text[:1].upper() + text[1:].rstrip(".")
+            try:
+                text = (await self._plan.status()).text
+                summary += ". " + text[:1].upper() + text[1:].rstrip(".")
+            except Exception:  # the jobs are stored: the run did not fail
+                logger.exception("The state of the search plan could not be read")
         await self._tell(summary + ".", progress=1.0)
 
     async def _make_cvs(self, match_ids: list[int], prefs: SearchPrefs) -> tuple[int, int]:
@@ -270,7 +273,10 @@ def _assess(
     for match, job in rows:
         skills = extract_job_skills(job.title, job.description or "", gaz)
         if len(skills) >= MIN_JOB_SKILLS_FOR_FIT_ENGINE:
-            fits[match.id] = FitEngine().assess(skills, profile, gaz, prefs.sensitivity)
+            try:
+                fits[match.id] = FitEngine().assess(skills, profile, gaz, prefs.sensitivity)
+            except Exception:  # one bad posting must not end the run
+                logger.exception("The fit of match %d could not be assessed", match.id)
     return fits
 
 

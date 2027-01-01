@@ -12,6 +12,8 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
   the job and says so. Settings that nothing read are gone too, and addresses that no page called.
 - **Fixed:** a form that hides after its last value was typed, and a form that you sent in its tab during the review
   and then cancelled, no longer count as "not sent".
+- **Fixed:** `data/logs/jobpilot.log` ended a moment after each start. It now keeps every line of JobPilot, and of
+  libraries only the warnings.
 - **Lint rules for generated code**, strict types in most of the backend, and a check that every test checks something.
 
 ## Fewer stops — 2027-01-01

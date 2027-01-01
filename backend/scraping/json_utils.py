@@ -23,7 +23,8 @@ ITEM_ERRORS = (AttributeError, TypeError, ValueError, OverflowError)
 def skip_item(source: str, exc: Exception) -> None:
     logger.debug("%s: skipping malformed item: %s: %s", source, type(exc).__name__, exc)
 
-_OPENS = re.compile(r"[\[{]")
+# Where a list or object can start: not "[2 jobs]", "[a link](...)" or "{url}" in a sentence.
+_OPENS = re.compile(r"""\[(?=\s*[\[{"\]])|\{(?=\s*["}])""")
 _DECODER = json.JSONDecoder()
 _RELATIVE_UNITS = (
     (r"minutes?|mins?", timedelta(minutes=1)),

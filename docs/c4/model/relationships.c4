@@ -4,10 +4,10 @@ model {
 
   // people, interface, processes
   owner -> jobpilot.spa "starts searches, reviews forms" { metadata { evidence 'frontend/src/routes/queue/+page.svelte:367 | /api/prepare' } }
-  owner -[proc]-> jobpilot.launcher "runs ./jobpilot start" { metadata { evidence 'scripts/launcher/main.py:512 | subprocess.Popen(' } }
+  owner -[proc]-> jobpilot.launcher "runs ./jobpilot start" { metadata { evidence 'scripts/launcher/main.py:510 | subprocess.Popen(' } }
   phone -[http]-> jobpilot.backend.shell.api "opens one waiting tab" { metadata { evidence 'backend/api/handover.py:143 | handover.claim(' } }
-  jobpilot.launcher -[proc]-> jobpilot.backend "starts and waits for health" { metadata { evidence 'scripts/launcher/main.py:512 | subprocess.Popen(' } }
-  jobpilot.launcher -[proc]-> jobpilot.chrome "opens the app in it" { metadata { evidence 'scripts/launcher/main.py:354 | browser().show_app(url)' } }
+  jobpilot.launcher -[proc]-> jobpilot.backend "starts and waits for health" { metadata { evidence 'scripts/launcher/main.py:510 | subprocess.Popen(' } }
+  jobpilot.launcher -[proc]-> jobpilot.chrome "opens the app in it" { metadata { evidence 'scripts/launcher/main.py:352 | browser().show_app(url)' } }
   jobpilot.spa -[http]-> jobpilot.backend.shell.access "REST and live events" { metadata { evidence ['frontend/src/lib/api.ts:57 | fetch(BASE + path', 'frontend/src/lib/stores/websocket.ts:66 | new WebSocket(wsUrl)'] } }
   jobpilot.backend.shell.access -> jobpilot.backend.shell.api "admits commands with a session" { metadata { evidence 'backend/main.py:218 | AccessBoundary,' } }
 
@@ -47,8 +47,8 @@ model {
   jobpilot.backend.discovery.adapters -[http]-> boards "Indeed and LinkedIn guest API, no shared budget" { metadata { evidence 'backend/scraping/sources/base.py:55 | await client.send(request, auth=None, follow_redirects=False)' } }
   jobpilot.backend.discovery.oldReader -[cdp]-> jobpilot.chrome "reads postings" { metadata { evidence 'backend/monitor/linkedin_detail.py:92 | await attach(p' } }
   jobpilot.backend.discovery.batch -> jobpilot.backend.discovery.agentScraper "searches the custom sites" { metadata { evidence 'backend/scheduler/batch_runner.py:118 | await custom_sites.search_all(' } }
-  jobpilot.backend.discovery.batch -> jobpilot.backend.discovery.store "stores new jobs" { metadata { evidence 'backend/scheduler/batch_runner.py:228 | stored = await ingest(' } }
-  jobpilot.backend.discovery.batch -> jobpilot.backend.documents.pipeline "writes CVs in advance" { metadata { evidence 'backend/scheduler/batch_runner.py:213 | self._cv_pipeline.generate_tailored_cv(' } }
+  jobpilot.backend.discovery.batch -> jobpilot.backend.discovery.store "stores new jobs" { metadata { evidence 'backend/scheduler/batch_runner.py:231 | stored = await ingest(' } }
+  jobpilot.backend.discovery.batch -> jobpilot.backend.documents.pipeline "writes CVs in advance" { metadata { evidence 'backend/scheduler/batch_runner.py:216 | self._cv_pipeline.generate_tailored_cv(' } }
   jobpilot.backend.discovery.store -[sql]-> jobpilot.db "inserts jobs and matches" { metadata { evidence ['backend/monitor/store.py:130 | insert(Job)', 'backend/monitor/store.py:329 | match = JobMatch('] } }
   jobpilot.backend.discovery.store -> jobpilot.backend.discovery.matcher "scores each job" { metadata { evidence 'backend/monitor/store.py:323 | result = matcher.explain(' } }
   jobpilot.backend.discovery.shortlist -[http]-> ats "fetches missing descriptions" { metadata { evidence 'backend/monitor/shortlist.py:150 | await fetch_detail(' } }

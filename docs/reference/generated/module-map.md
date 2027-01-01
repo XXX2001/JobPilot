@@ -12,7 +12,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/config.py` | 355 | Settings from the environment and ``.env``, and the paths built from them. |
 | `backend/database.py` | 136 | The database: its engine, its sessions, and the migrations at the start. |
 | `backend/defaults.py` | 27 | Shared default values and length limits. |
-| `backend/logging_config.py` | 56 | One JSON object per log line, on stderr and in ``<data>/logs/jobpilot.log``. |
+| `backend/logging_config.py` | 62 | One JSON object per log line, on stderr and in ``<data>/logs/jobpilot.log``. |
 | `backend/main.py` | 362 | The FastAPI application: startup, middleware, routers, health and static files. |
 
 ## backend/api
@@ -121,7 +121,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/browser/choices.py` | 274 | The owner's remembered choices: the Chrome profile, the sites JobPilot may use, the phone page. |
 | `backend/browser/chrome.py` | 580 | One long-lived genuine Chrome on a dedicated profile, attached to over CDP. |
 | `backend/browser/quiet.py` | 178 | Use the JobPilot Chrome for a read of JobPilot's own, without getting in a form's way. |
-| `backend/browser/saved_sessions.py` | 18 | The sign-ins that older versions saved per site, and that a solved CAPTCHA still saves |
+| `backend/browser/saved_sessions.py` | 17 | The sign-ins that older versions saved per site. Sites of the JobPilot Chrome have none here. |
 | `backend/browser/sessions.py` | 65 | Whether the JobPilot Chrome holds a session for a site. Cookie values are never kept. |
 
 ## backend/gmail
@@ -233,7 +233,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/scheduler/__init__.py` | 3 | The batch search run. |
-| `backend/scheduler/batch_runner.py` | 299 | One search run on request: the owner's own sites, then a CV for the best new matches. |
+| `backend/scheduler/batch_runner.py` | 305 | One search run on request: the owner's own sites, then a CV for the best new matches. |
 
 ## backend/scraping
 
@@ -247,7 +247,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/scraping/deduplicator.py` | 71 | Recognises the same job found twice and keeps the better link. |
 | `backend/scraping/empty_page.py` | 46 | Does a results page itself say that there is no result? |
 | `backend/scraping/html_text.py` | 25 | Convert visible job-description HTML to Markdown. |
-| `backend/scraping/json_utils.py` | 137 | Jobs and dates out of the answer of a model. |
+| `backend/scraping/json_utils.py` | 138 | Jobs and dates out of the answer of a model. |
 | `backend/scraping/plan.py` | 541 | The paced search of the job boards. |
 | `backend/scraping/plan_status.py` | 198 | Where the paced search stands, in numbers and in one line of text per board. |
 | `backend/scraping/readings.py` | 250 | Which posting is read next, how it is read, and what becomes of its text. |

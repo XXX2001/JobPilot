@@ -179,3 +179,17 @@ async def test_a_failed_run_is_told_and_the_next_one_can_start(run, monkeypatch)
     await run.runner.run_batch()
     assert run.runner.last_status.message == "Batch failed: disk full"
     assert run.runner.last_status.progress == -1.0 and not run.runner.running
+
+
+async def test_an_error_after_the_jobs_are_stored_does_not_fail_the_run(run, monkeypatch):
+    class Broken:
+        async def status(self):
+            raise ValueError("no state")
+
+        def assess(self, *_args):
+            raise ValueError("bad posting")
+
+    monkeypatch.setattr(run.runner, "_plan", Broken())
+    monkeypatch.setattr(batch_runner, "FitEngine", Broken)
+    message = await run({"Fits": "Requirements:\n- Python and Docker\n\n" + BODY})
+    assert message.endswith("1 new match, 0 already in the queue, 1 CV ready.")

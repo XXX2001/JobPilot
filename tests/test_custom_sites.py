@@ -74,6 +74,9 @@ async def test_a_prompt_of_the_owner_with_unknown_fields_is_sent_as_it_is(agent)
     ("", None), ("no JSON {here", None), ('[{"a": 1}]', [{"a": 1}]),
     ('Done.\n```json\n[{"a": 1}]\n```', [{"a": 1}]),
     ('[{"a": 1}, {"b": "cut', None),  # a part is not taken for the whole list
+    ('Found jobs (see [LinkedIn](https://x.test)):\n```json\n[{"a": 1}]\n```', [{"a": 1}]),
+    ('I found [2 jobs] on the page: {"jobs": [{"a": 1}]}', {"jobs": [{"a": 1}]}),
+    ('Use {url} then [{"a": 1}]', [{"a": 1}]), ("None here: []", []),
 ])
 def test_the_job_list_is_found_in_the_answer(text, found):
     assert extract_json_from_text(text) == found

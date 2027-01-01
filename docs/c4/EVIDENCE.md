@@ -32,8 +32,8 @@ Relationships: 113, of which 0 tagged `assumed`.
 | Source adapters | Job boards | Indeed and LinkedIn guest API, no shared budget | http | backend/scraping/sources/base.py:55 | OK |
 | Browser-agent scraping | Browser-agent model | drives a browser | llm | backend/scraping/custom_sites.py:55 | OK |
 | Batch runner | Browser-agent scraping | searches the custom sites |  | backend/scheduler/batch_runner.py:118 | OK |
-| Batch runner | Job store | stores new jobs |  | backend/scheduler/batch_runner.py:228 | OK |
-| Batch runner | Document pipelines | writes CVs in advance |  | backend/scheduler/batch_runner.py:213 | OK |
+| Batch runner | Job store | stores new jobs |  | backend/scheduler/batch_runner.py:231 | OK |
+| Batch runner | Document pipelines | writes CVs in advance |  | backend/scheduler/batch_runner.py:216 | OK |
 | Site request budget | Database | keeps blocks across restarts | sql | backend/scraping/budget.py:238 | OK |
 | Signed-in page reader | Site request budget | asks, with a separate signed-in key |  | backend/scraping/chrome_reader.py:453 | OK |
 | Signed-in page reader | JobPilot Chrome | opens a posting or a results page | cdp | backend/scraping/chrome_reader.py:255 | OK |
@@ -120,10 +120,10 @@ Relationships: 113, of which 0 tagged `assumed`.
 | Timers | Mailbox read in Chrome | mailbox_poll | timer | backend/main.py:166 | OK |
 | JobPilot Chrome | Job boards | signed-in posting pages | http | backend/scraping/chrome_reader.py:255 | OK |
 | JobPilot Chrome | Application sites | shows and submits forms | http | backend/applier/harness/runner.py:1397 | OK |
-| Launcher | Backend | starts and waits for health | proc | scripts/launcher/main.py:512 -> now line 510 | MOVED |
-| Launcher | JobPilot Chrome | opens the app in it | proc | scripts/launcher/main.py:354 -> now line 352 | MOVED |
+| Launcher | Backend | starts and waits for health | proc | scripts/launcher/main.py:510 | OK |
+| Launcher | JobPilot Chrome | opens the app in it | proc | scripts/launcher/main.py:352 | OK |
 | Web interface | Access boundary | REST and live events | http | frontend/src/lib/api.ts:57<br>frontend/src/lib/stores/websocket.ts:66 | OK<br>OK |
-| Owner | Launcher | runs ./jobpilot start | proc | scripts/launcher/main.py:512 -> now line 510 | MOVED |
+| Owner | Launcher | runs ./jobpilot start | proc | scripts/launcher/main.py:510 | OK |
 | Owner | Web interface | starts searches, reviews forms |  | frontend/src/routes/queue/+page.svelte:367 | OK |
 | Owner's phone | REST routers | opens one waiting tab | http | backend/api/handover.py:143 | OK |
 

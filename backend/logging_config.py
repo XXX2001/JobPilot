@@ -14,6 +14,10 @@ from typing import override
 _STANDARD = {*vars(logging.makeLogRecord({})), "message", "asctime", "taskName"}
 
 
+#: Libraries that write a line per request (with its whole address) or per tick.
+_QUIET = ("httpx", "httpcore", "apscheduler", "scrapling", "browser_use", "openai", "anthropic")
+
+
 class JSONFormatter(logging.Formatter):
     @override
     def format(self, record: logging.LogRecord) -> str:
@@ -46,6 +50,8 @@ def configure_logging(data_dir: Path, level: str) -> None:
         root.removeHandler(handler)
         handler.close()
     root.setLevel(logging.getLevelNamesMapping().get(level.strip().upper(), logging.INFO))
+    for name in _QUIET:
+        logging.getLogger(name).setLevel(max(logging.WARNING, root.level))
     _attach(logging.StreamHandler(sys.stderr))
     try:
         folder = data_dir / "logs"

@@ -1,5 +1,4 @@
-"""The sign-ins that older versions saved per site, and that a solved CAPTCHA still saves
-(``backend/applier/captcha_handler.py``). Sites of the JobPilot Chrome have none here."""
+"""The sign-ins that older versions saved per site. Sites of the JobPilot Chrome have none here."""
 
 from __future__ import annotations
 

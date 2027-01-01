@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from backend.database import init_db
 from backend.logging_config import configure_logging
 
 
@@ -85,3 +86,12 @@ def test_exc_info_is_serialized_as_string(tmp_path: Path):
     assert "exc_info" in target
     assert "ValueError" in target["exc_info"]
     assert "boom" in target["exc_info"]
+
+
+async def test_the_migration_at_startup_keeps_the_log_file_and_the_level(tmp_path: Path):
+    configure_logging(tmp_path, "info")
+    await init_db()
+    logging.getLogger("backend.applier").info("after the migration")
+    logging.getLogger("httpx").info("GET https://site.test/?key=secret")
+    written = (tmp_path / "logs" / "jobpilot.log").read_text(encoding="utf-8")
+    assert "after the migration" in written and "secret" not in written

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import quote_plus, urlsplit
@@ -1212,6 +1212,9 @@ def chrome_search(monkeypatch, chrome):
     """Searches in the signed-in Chrome switched on, at any hour; ``results`` is the page."""
     monkeypatch.setattr(settings, "CHROME_SEARCH_SITES", ("linkedin",))
     monkeypatch.setattr(chrome_reader, "search_hours", lambda *_: True)
+    # Midnight: the tests must not depend on the time zone of the computer.
+    monkeypatch.setattr(chrome_reader, "search_start", lambda _site, day: datetime(
+        day.year, day.month, day.day))
     chrome.results, chrome.searched = results_page(["Robotics Engineer", "ROS Developer"]), []
 
     async def read_results(_context, url, seen=None):

@@ -52,7 +52,7 @@ stateDiagram-v2
 | claim by the tick (guarded update, so only one gets it) | `backend/applier/prepare.py#_tick` |
 | start of the form; old tabs of the posting are closed; old open questions are dropped | `backend/applier/prepare.py#begin` |
 | back to `queued` when the engine returns `cancelled` before the form started; `failed` when it could not start, also for a site that is switched off | `backend/applier/prepare.py#_fill` |
-| back to `queued` when the site's session is gone | `backend/applier/prepare.py#_wait_for_sign_in` |
+| back to `queued` when the site's session is gone | `backend/applier/prepare.py#_back_to_queue` |
 | `ready`, `needs_owner`, `failed` or `closed` after the form driver | `backend/applier/harness/runner.py#_save_request` |
 | end state from the engine's result | `backend/applier/prepare.py#finish` |
 | after a restart: a claimed row without a start time goes back to `queued`, a started one becomes `failed` with reason `interrupted`. An application that was already reserved becomes `needs_verification` and still blocks the job | `backend/applier/prepare.py#mark_interrupted` |
@@ -98,13 +98,15 @@ Queueing is refused (`backend/applier/prepare.py#_enqueue`) for no usable link, 
 | `form_model` | the newest finished form ended because no form model answered (no quota, no server, no time): autopilot's picks wait 30 minutes, the owner's own still start | `backend/applier/prepare.py#plan_next`, `backend/applier/prepare.py#MODEL_PAUSE` |
 | `signed_out` | jobs of a signed-out site wait | `backend/applier/prepare.py#plan_next` |
 | `pace` | gap since the last form | `backend/applier/prepare.py#next_start` |
-| `site_blocked` | the site asked for a CAPTCHA or refused the page | `backend/applier/prepare.py#next_start` |
+| `site_blocked` | the site asked for a CAPTCHA or refused the page; or it objected to a page in the owner's session less than 24 hours ago | `backend/applier/prepare.py#next_start`, `backend/scraping/chrome_reader.py#objections` |
 
 The tick adds `form_model` and `chrome` (`backend/applier/prepare.py#_obstacle`).
 
 - **Other site:** `OTHER_HOST_GAP_SECONDS` after the last form ended. At Prepare or Send, up to half as much again (`backend/applier/autopilot.py#site_gap`).
 - **Same site:** a gap drawn from `SAME_HOST_GAP_SECONDS`. The draw is seeded with the row number, so a restart keeps it.
-- **Site pause:** 15 minutes after a block, doubled for each block in a row, at most 24 hours. A form that went through ends the series; a failed or cancelled one does not. The form driver records a block when the first page answers HTTP 403 or 429, and when it hands a CAPTCHA to the owner (`backend/applier/prepare.py#note_blocked`). The CAPTCHA wait of the older decision-model path and of the older fillers records nothing.
+- **Site pause:** 15 minutes after a block, doubled for each block in a row, at most 24 hours. A form that went through ends the series; a failed or cancelled one does not. The form driver records a block when the first page answers HTTP 403 or 429, and when it hands a CAPTCHA to the owner (`backend/applier/prepare.py#note_blocked`). The block counts for the site of that page and for the site that the form began on, except a job board that only led to the page. The CAPTCHA wait of the older decision-model path and of the older fillers records nothing.
+
+- **The owner's account on LinkedIn:** the forms and the [signed-in reader](job-discovery.md#reading-postings-in-the-signed-in-chrome) use one account, so they share one stop of 24 hours (`backend/scraping/budget.py#objection`). HTTP 401, 403, 429 or 999, a check page or a sign-in page on LinkedIn ends the form before anything is filled, and its job goes back to its place in the queue (`backend/applier/harness/runner.py#Filling.stop_if_objected`). Until the stop ends no form starts there, also not by "Apply" (`backend/applier/prepare.py#check_start`). If the site's own apply button was pressed before the objection, the form stays a possible send and waits for the owner. A page that the reader could not read stops the reader only. Each form counts as one page of the reader's day, but the day's number never holds a form.
 
 The "Apply" button uses the same rules for tabs, blocks and gaps, but waits only for a short gap and refuses otherwise. It ignores the active hours (see [Apply engine](apply-engine.md)).
 

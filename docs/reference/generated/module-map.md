@@ -55,7 +55,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/applier/__init__.py` | 194 | Applier package. |
 | `backend/applier/answers.py` | 526 | Keep reusable facts separate from decisions that belong to the owner. |
-| `backend/applier/autopilot.py` | 498 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
+| `backend/applier/autopilot.py` | 499 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
 | `backend/applier/captcha_handler.py` | 48 | The automated try at a CAPTCHA, and the browser profile of a site. |
 | `backend/applier/daily_limit.py` | 216 | Daily application limit enforcement. |
 | `backend/applier/engine.py` | 322 | The application engine: one attempt from the request to its recorded outcome. |
@@ -64,7 +64,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/handover.py` | 461 | The owner acts in one waiting tab from a phone: a link, the tab's picture, the owner's input. |
 | `backend/applier/manual_apply.py` | 79 | The outcome of an attempt, and the manual way: JobPilot only opens the link. |
 | `backend/applier/persona.py` | 482 | Answer the usual form questions from the stored persona, however a form words them. |
-| `backend/applier/prepare.py` | 1152 | The prepare queue: which form may be filled next, and what becomes of each filled tab. |
+| `backend/applier/prepare.py` | 1191 | The prepare queue: which form may be filled next, and what becomes of each filled tab. |
 | `backend/applier/recorder.py` | 316 | ApplicationRecorder — extracted from engine._record_application. |
 | `backend/applier/review.py` | 99 | One live attempt: the owner's signals and the filled form he is asked about. |
 | `backend/applier/site_policy.py` | 213 | Which sites may be opened and receive the owner's application details. |
@@ -87,13 +87,13 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/infer.py` | 178 | Answer a question about one named skill from the applicant's CV. |
 | `backend/applier/harness/mailbox.py` | 685 | Read verification mail through the existing Chrome session, without clicking mail. |
 | `backend/applier/harness/marks.py` | 113 | Add shared control numbers without hiding the controls themselves. |
-| `backend/applier/harness/outcome.py` | 333 | What a run of the form driver gives back, and how it stops. |
+| `backend/applier/harness/outcome.py` | 337 | What a run of the form driver gives back, and how it stops. |
 | `backend/applier/harness/pace.py` | 126 | A person's pace for typing, the mouse, scrolling and reading. |
 | `backend/applier/harness/page_types.py` | 303 | What the page reader (`snapshot.js`) says of a page. |
 | `backend/applier/harness/phone.py` | 408 | A phone number beside a dialling code that the page shows. |
 | `backend/applier/harness/picks.py` | 275 | Choose an entry in a list that is opened by a search box of the page. |
 | `backend/applier/harness/ready.py` | 486 | Whether the form is complete: every field read from the page again, before a send. |
-| `backend/applier/harness/runner.py` | 1729 | Run the form driver for one application, then review or send the filled form. |
+| `backend/applier/harness/runner.py` | 1789 | Run the form driver for one application, then review or send the filled form. |
 | `backend/applier/harness/send_guard.py` | 591 | Visible step evidence and progress during an owner's advance click. |
 | `backend/applier/harness/site_entry.py` | 129 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
 | `backend/applier/harness/snapshot.py` | 363 | Frame-aware DOM snapshots and semantic freshness checks. |
@@ -122,7 +122,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/browser/chrome.py` | 580 | One long-lived genuine Chrome on a dedicated profile, attached to over CDP. |
 | `backend/browser/quiet.py` | 178 | Use the JobPilot Chrome for a read of JobPilot's own, without getting in a form's way. |
 | `backend/browser/saved_sessions.py` | 17 | The sign-ins that older versions saved per site. Sites of the JobPilot Chrome have none here. |
-| `backend/browser/sessions.py` | 65 | Whether the JobPilot Chrome holds a session for a site. Cookie values are never kept. |
+| `backend/browser/sessions.py` | 71 | Whether the JobPilot Chrome holds a session for a site. Cookie values are never kept. |
 
 ## backend/gmail
 
@@ -241,8 +241,8 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/scraping/__init__.py` | 3 | Job discovery from APIs and web pages for the batch search. |
 | `backend/scraping/boards.py` | 245 | Read the pages of job boards whose structure is regular, in code. |
-| `backend/scraping/budget.py` | 375 | One request budget per job site, for signed-out page requests. |
-| `backend/scraping/chrome_reader.py` | 541 | Read a posting or a results page in the signed-in JobPilot Chrome, as the owner opens it. |
+| `backend/scraping/budget.py` | 412 | One request budget per job site, for signed-out page requests. |
+| `backend/scraping/chrome_reader.py` | 563 | Read a posting or a results page in the signed-in JobPilot Chrome, as the owner opens it. |
 | `backend/scraping/custom_sites.py` | 105 | Search the owner's own sites: one run of the browser agent per site, all at once. |
 | `backend/scraping/deduplicator.py` | 71 | Recognises the same job found twice and keeps the better link. |
 | `backend/scraping/empty_page.py` | 46 | Does a results page itself say that there is no result? |

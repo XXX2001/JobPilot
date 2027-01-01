@@ -488,12 +488,14 @@ async def left_to_pick(db: AsyncSession) -> tuple[int, int]:
 
 async def _retries_today(db: AsyncSession) -> int:
     """How many forms of today, also queued ones, are the second of their job."""
-    earlier = aliased(PrepareRequest)
-    return await db.scalar(select(func.count(PrepareRequest.id)).where(
+    earlier, its_match = aliased(PrepareRequest), aliased(JobMatch)
+    return await db.scalar(select(func.count(PrepareRequest.id)).join(
+        JobMatch, JobMatch.id == PrepareRequest.job_match_id).where(
         PrepareRequest.auto_picked,
         or_(PrepareRequest.status == "queued", PrepareRequest.started_at >= quota_day_start()),
-        select(earlier.id).where(
-            earlier.job_match_id == PrepareRequest.job_match_id,
+        # A job can have a second match, with another CV: it is the same job.
+        select(earlier.id).join(its_match, its_match.id == earlier.job_match_id).where(
+            its_match.job_id == JobMatch.job_id,
             earlier.id < PrepareRequest.id).exists())) or 0
 
 

@@ -79,17 +79,17 @@ model {
   jobpilot.backend.apply.engine -> jobpilot.backend.apply.manual "manual mode: opens the link" { metadata { evidence 'backend/applier/engine.py:212 | open_for_owner(apply_url, cv_pdf, letter_pdf)' } }
   jobpilot.backend.apply.engine -> jobpilot.backend.harness.runner "auto and assisted: fills the form" { metadata { evidence 'backend/applier/engine.py:259 | result = await harness_apply(' } }
   jobpilot.backend.apply.engine -> jobpilot.backend.apply.review "passes the owner's decision" { metadata { evidence 'backend/applier/engine.py:119 | attempt.approve(' } }
-  jobpilot.backend.harness.sendGate -> jobpilot.backend.apply.review "shows the filled form and waits" { metadata { evidence ['backend/applier/harness/runner.py:888 | await self.attempt.publish(', 'backend/applier/harness/runner.py:907 | await self.attempt.approved()'] } }
+  jobpilot.backend.harness.sendGate -> jobpilot.backend.apply.review "shows the filled form and waits" { metadata { evidence ['backend/applier/harness/runner.py:889 | await self.attempt.publish(', 'backend/applier/harness/runner.py:908 | await self.attempt.approved()'] } }
   jobpilot.backend.harness.loop -> jobpilot.backend.harness.entryGuard "guards a press of Apply" { metadata { evidence 'backend/applier/harness/agent.py:3021 | EntryGuard.start(' } }
   jobpilot.backend.apply.recorder -[sql]-> jobpilot.db "applications and events" { metadata { evidence 'backend/applier/recorder.py:132 | db.add(app)' } }
   jobpilot.backend.apply.captcha -[llm]-> decisionModel "classifies image tiles" { metadata { evidence 'backend/applier/recaptcha_inpage/decisions.py:134 | "/api/v1/decisions"' } }
 
   // harness
-  jobpilot.backend.harness.runner -> jobpilot.backend.apply.chromeAdapter "opens a tab" { metadata { evidence 'backend/applier/harness/runner.py:1547 | await open_context(self.playwright, profile_dir' } }
-  jobpilot.backend.harness.runner -> jobpilot.backend.apply.answers "loads the stored facts" { metadata { evidence 'backend/applier/harness/runner.py:1507 | await answers.load_facts(db, company=self.company)' } }
-  jobpilot.backend.harness.runner -> jobpilot.backend.harness.loop "fills the form" { metadata { evidence 'backend/applier/harness/runner.py:1405 | result = await run_harness(' } }
-  jobpilot.backend.harness.runner -> jobpilot.backend.harness.sendGate "may it be sent?" { metadata { evidence ['backend/applier/harness/runner.py:1829 | check = await self.check(result)', 'backend/applier/harness/runner.py:1751 | return await check_send(', 'backend/applier/harness/runner.py:1846 | status, evidence = await _review('] } }
-  jobpilot.backend.harness.runner -> jobpilot.backend.apply.handover "offers the tab to the phone" { metadata { evidence 'backend/applier/harness/runner.py:1627 | handover.start(' } }
+  jobpilot.backend.harness.runner -> jobpilot.backend.apply.chromeAdapter "opens a tab" { metadata { evidence 'backend/applier/harness/runner.py:1548 | await open_context(self.playwright, profile_dir' } }
+  jobpilot.backend.harness.runner -> jobpilot.backend.apply.answers "loads the stored facts" { metadata { evidence 'backend/applier/harness/runner.py:1508 | await answers.load_facts(db, company=self.company)' } }
+  jobpilot.backend.harness.runner -> jobpilot.backend.harness.loop "fills the form" { metadata { evidence 'backend/applier/harness/runner.py:1406 | result = await run_harness(' } }
+  jobpilot.backend.harness.runner -> jobpilot.backend.harness.sendGate "may it be sent?" { metadata { evidence ['backend/applier/harness/runner.py:1840 | check = await self.check(result)', 'backend/applier/harness/runner.py:1762 | return await check_send(', 'backend/applier/harness/runner.py:1857 | status, evidence = await _review('] } }
+  jobpilot.backend.harness.runner -> jobpilot.backend.apply.handover "offers the tab to the phone" { metadata { evidence 'backend/applier/harness/runner.py:1628 | handover.start(' } }
   jobpilot.backend.harness.loop -> jobpilot.backend.harness.reader "1. observes" { metadata { evidence 'backend/applier/harness/agent.py:590 | snap = await observe(self.page' } }
   jobpilot.backend.harness.loop -> jobpilot.backend.harness.consent "2. ticks notices, reads conditions" { metadata { evidence ['backend/applier/harness/agent.py:917 | if await hides_more(frame, action', 'backend/applier/harness/agent.py:763 | read = await read_step(self.page, self.setup.facts)'] } }
   jobpilot.backend.harness.loop -> jobpilot.backend.harness.chain "3. asks for the next step" { metadata { evidence 'backend/applier/harness/agent.py:1683 | step = await self.setup.chain.step(offered' } }
@@ -103,11 +103,11 @@ model {
   jobpilot.backend.harness.worker -> jobpilot.backend.harness.executor "fills" { metadata { evidence ['backend/applier/harness/agent.py:3418 | await act(self.page, snap, action, text)', 'backend/applier/harness/agent.py:2137 | await act(self.page, snap, action, answer=True)'] } }
   jobpilot.backend.harness.executor -[cdp]-> jobpilot.chrome "moves the mouse, types" { metadata { evidence 'backend/applier/harness/execute.py:466 | await page.mouse.click(x, y' } }
   jobpilot.backend.harness.reader -[cdp]-> jobpilot.chrome "reads every frame" { metadata { evidence 'backend/applier/harness/snapshot.py:233 | _READ_STATE, _limits(frame_refs[0], lists)' } }
-  jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.provenance "is every answer proven?" { metadata { evidence 'backend/applier/harness/runner.py:679 | questions := unproven(' } }
-  jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.consent "what does sending accept?" { metadata { evidence 'backend/applier/harness/runner.py:694 | read = await read_page(page, facts)' } }
-  jobpilot.backend.harness.sendGate -> jobpilot.backend.apply.autopilot "last permission before the click" { metadata { evidence 'backend/applier/harness/runner.py:1757 | return await autopilot.before_click(' } }
-  jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.executor "the click that sends" { metadata { evidence 'backend/applier/harness/runner.py:578 | await act(page, snap, action)' } }
-  jobpilot.backend.harness.sendGate -> jobpilot.backend.apply.verifier "was it sent?" { metadata { evidence 'backend/applier/harness/runner.py:575 | return await verify_page(page, before_url=snap["url"]' } }
+  jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.provenance "is every answer proven?" { metadata { evidence 'backend/applier/harness/runner.py:680 | questions := unproven(' } }
+  jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.consent "what does sending accept?" { metadata { evidence 'backend/applier/harness/runner.py:695 | read = await read_page(page, facts)' } }
+  jobpilot.backend.harness.sendGate -> jobpilot.backend.apply.autopilot "last permission before the click" { metadata { evidence 'backend/applier/harness/runner.py:1768 | return await autopilot.before_click(' } }
+  jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.executor "the click that sends" { metadata { evidence 'backend/applier/harness/runner.py:579 | await act(page, snap, action)' } }
+  jobpilot.backend.harness.sendGate -> jobpilot.backend.apply.verifier "was it sent?" { metadata { evidence 'backend/applier/harness/runner.py:576 | return await verify_page(page, before_url=snap["url"]' } }
   jobpilot.backend.harness.account -[cdp]-> google "reads the emailed code" { metadata { evidence 'backend/applier/harness/mailbox.py:572 | response = await _gmail_goto(' } }
 
   // documents, writing, mail
@@ -117,12 +117,12 @@ model {
   jobpilot.backend.documents.writer -[llm]-> writerModels "generates text or JSON" { metadata { evidence 'backend/llm/factory.py:27 | ClaudeCLIClient(' } }
   jobpilot.backend.mail.gmailSync -[http]-> google "Gmail API, read only" { metadata { evidence 'backend/gmail/client.py:9 | https://gmail.googleapis.com/gmail/v1/users/me' } }
   jobpilot.backend.mail.mailbox -[cdp]-> jobpilot.chrome "reads the Gmail page" { metadata { evidence 'backend/gmail/chrome_list.py:171 | https://mail.google.com/mail/u/' } }
-  jobpilot.chrome -[http]-> employer "shows and submits forms" { metadata { evidence 'backend/applier/harness/runner.py:1558 | response = await page.goto(' } }
+  jobpilot.chrome -[http]-> employer "shows and submits forms" { metadata { evidence 'backend/applier/harness/runner.py:1559 | response = await page.goto(' } }
   jobpilot.chrome -[http]-> boards "signed-in posting pages" { metadata { evidence 'backend/scraping/chrome_reader.py:252 | await page.goto(url' } }
 
   // model calls
   jobpilot.backend.apply.tailor -[llm]-> formModels "adapts the CV" { metadata { evidence 'backend/applier/tailor.py:127 | WritingChain(models, timeout=MODEL_SECONDS)' } }
-  jobpilot.backend.harness.worker -[llm]-> formModels "writes open answers and letters" { metadata { evidence 'backend/applier/harness/runner.py:1503 | writing = WritingChain(' } }
+  jobpilot.backend.harness.worker -[llm]-> formModels "writes open answers and letters" { metadata { evidence 'backend/applier/harness/runner.py:1504 | writing = WritingChain(' } }
   jobpilot.backend.discovery.agentScraper -[llm]-> agentModel "drives a browser" { metadata { evidence 'backend/scraping/custom_sites.py:73 | llm=make_browser_llm()' } }
 
   jobpilot.backend.harness.loop -> jobpilot.backend.harness.executor "clicks the allowed button" { metadata { evidence 'backend/applier/harness/agent.py:4004 | await act(self.page, snap, action, answer=answers or uploads)' } }
@@ -142,5 +142,5 @@ model {
   jobpilot.backend.discovery.siteMap -> jobpilot.files "keeps the map" { metadata { evidence 'backend/scraping/site_map.py:758 | fresh.replace(path)' } }
   jobpilot.backend.harness.loop -> jobpilot.backend.apply.captcha "one try, last step before the send" { metadata { evidence 'backend/applier/harness/agent.py:2354 | await try_solver(self.page, self.setup.job_id)' } }
   jobpilot.backend.harness.loop -> jobpilot.backend.harness.sendWatch "watches from the try to the click" { metadata { evidence ['backend/applier/harness/agent.py:2351 | self.result.send_watch = await SendWatch.start(self.page)', 'backend/applier/harness/agent.py:2367 | watch = await SendWatch.start(self.page) if ('] } }
-  jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.sendWatch "sent meanwhile?" { metadata { evidence 'backend/applier/harness/runner.py:1011 | await _sent_meanwhile(self.result)' } }
+  jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.sendWatch "sent meanwhile?" { metadata { evidence 'backend/applier/harness/runner.py:1012 | await _sent_meanwhile(self.result)' } }
 }

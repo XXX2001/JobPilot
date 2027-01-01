@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { apiFetch } from '$lib/api';
+	import { newSite } from '$lib/utils/newSite';
 	import { AlertCircle, CheckCircle2, Info, Globe, Trash2, Cpu, Plus, Loader2, Zap, XCircle } from 'lucide-svelte';
 
 	interface Sources {
@@ -30,7 +31,9 @@
 
 	let customSitesList = $state<CustomSiteItem[]>([]);
 	let customSitesLoading = $state(true);
-	let newCustomSite = $state({ name: '', url: '', display_name: '' });
+	let newAddress = $state('');
+	let newCompany = $state('');
+	const toAdd = $derived(newSite(newAddress, newCompany));
 	let addingCustomSite = $state(false);
 	let visiting = $state<number[]>([]);
 
@@ -110,14 +113,14 @@
 	}
 
 	async function addCustomSite() {
-		if (!newCustomSite.name.trim() || !newCustomSite.url.trim()) return;
+		if (!toAdd) return;
 		addingCustomSite = true;
 		try {
 			const added = await apiFetch<CustomSiteItem>('/api/settings/custom-sites', {
 				method: 'POST',
-				body: JSON.stringify(newCustomSite)
+				body: JSON.stringify(toAdd)
 			});
-			newCustomSite = { name: '', url: '', display_name: '' };
+			newAddress = newCompany = '';
 			await loadCustomSites();
 			void visitCustomSite(added.id);
 		} catch (e: any) {
@@ -321,13 +324,11 @@
 					<form onsubmit={(e) => { e.preventDefault(); addCustomSite(); }} class="p-4 bg-muted/10">
 						<p class="text-xs font-medium text-foreground mb-3 uppercase tracking-wider">Add New Source</p>
 						<div class="flex flex-col md:flex-row gap-3">
-							<input type="text" placeholder="Short id (e.g. company_careers)" bind:value={newCustomSite.name} required
-								class="flex-1 min-w-[140px] text-sm px-3.5 py-2.5 bg-background border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all shadow-sm" />
-							<input type="text" placeholder="Display name" bind:value={newCustomSite.display_name}
-								class="flex-1 min-w-[140px] text-sm px-3.5 py-2.5 bg-background border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all shadow-sm" />
-							<input type="url" placeholder="https://url..." bind:value={newCustomSite.url} required
+							<input type="text" inputmode="url" placeholder="Address, for example company.com" aria-label="Address of the site" bind:value={newAddress} required
 								class="flex-[2] min-w-[200px] text-sm px-3.5 py-2.5 bg-background border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all shadow-sm" />
-							<button type="submit" disabled={addingCustomSite || !newCustomSite.name.trim() || !newCustomSite.url.trim()}
+							<input type="text" placeholder={toAdd && !newCompany ? toAdd.display_name : 'Company (optional)'} aria-label="Company (optional)" bind:value={newCompany}
+								class="flex-1 min-w-[140px] text-sm px-3.5 py-2.5 bg-background border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all shadow-sm" />
+							<button type="submit" disabled={addingCustomSite || !toAdd}
 								class="flex items-center justify-center gap-2 text-sm font-medium px-5 py-2.5 rounded-lg bg-secondary text-secondary-foreground hover:bg-secondary/80 border border-border transition-all shadow-sm disabled:opacity-50 whitespace-nowrap">
 								<Plus size={16} />
 								{addingCustomSite ? 'Adding...' : 'Add'}

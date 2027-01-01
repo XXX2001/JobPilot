@@ -168,6 +168,9 @@ async def add_custom_site(body: CustomSiteCreate, db: DBSession) -> CustomSiteOu
         raise HTTPException(
             400, "Invalid URL: only http(s) URLs to a public host are allowed."
         )
+    if await db.scalar(select(JobSource.id).where(JobSource.name == body.name)) is not None:
+        raise HTTPException(409, f"{body.name} is in the list already. Remove it there first, to "
+                            "add another address of it.")
     row = JobSource(
         name=body.name,
         type="lab_url",

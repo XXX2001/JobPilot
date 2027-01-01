@@ -43,7 +43,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/api/queue.py` | 284 | Routes for the match queue and the batch search. |
 | `backend/api/settings.py` | 341 | Routes for the profile, the search settings, the skills and the writing model. |
 | `backend/api/shortlist.py` | 129 | Expose criteria and owner labels so missed wanted jobs remain visible. |
-| `backend/api/sites.py` | 191 | Routes for the sites that are searched: the known boards and the owner's own addresses. |
+| `backend/api/sites.py` | 194 | Routes for the sites that are searched: the known boards and the owner's own addresses. |
 | `backend/api/today.py` | 150 | GET /api/today: what is new since the last visit, what needs the owner, and the week. |
 | `backend/api/usage.py` | 21 | What the model calls of the last days used: calls, seconds, tokens and list-price cost. |
 | `backend/api/ws.py` | 79 | The WebSocket endpoint, the connected clients and the broadcasts to them. |

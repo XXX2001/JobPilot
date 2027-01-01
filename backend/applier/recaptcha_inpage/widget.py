@@ -244,6 +244,9 @@ class WidgetWatch:
         while self._tasks:
             pending = list(self._tasks)
             await asyncio.gather(*pending, return_exceptions=True)
+            # Not left to the done callbacks: gather returns at once for tasks that have
+            # finished, so those would never run and this loop would hold the whole app.
+            self._tasks.difference_update(pending)
 
     def dispose(self) -> None:
         try:

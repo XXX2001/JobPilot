@@ -535,6 +535,59 @@ class ReadyReport:
     left_empty: list[str] = field(default_factory=list)
 
 
+class SendWatch:
+    """Whether the page or the owner may have sent the form since a moment.
+
+    A press or a submit outside Google's widget counts, and a request that carries the answer
+    of the widget: a script can send without either. The statistics of a page do not count.
+    """
+
+    def __init__(self, page):
+        self.page, self.before, self.posted = page, {}, []
+        self.answers: set[str] = set()
+
+    @classmethod
+    async def start(cls, page):
+        watch = cls(page)
+        for frame in page.frames:
+            if not _widget_url(frame.url):
+                with suppress(PlaywrightError):  # A frame that goes away now held nothing.
+                    watch.before[frame] = await frame.evaluate(_USES)
+        page.on("request", watch.note)
+        return watch
+
+    def note(self, request):
+        if not _widget_url(request.url):
+            read = request.method in ("GET", "HEAD", "OPTIONS")
+            # The body of a form with a file cannot always be read here.
+            hidden = not read and request.post_data_buffer is None and (
+                "multipart" in request.headers.get("content-type", ""))
+            self.posted.append(None if hidden else (
+                request.url.encode() + b" " + (request.post_data_buffer or b""), read))
+
+    async def sent(self) -> bool:
+        for frame, (document, uses, fields) in self.before.items():
+            try:
+                now, used, _ = await frame.evaluate(_USES)
+            except PlaywrightError:
+                now, used = None, 0
+            # A frame without a field, such as an advert, may load again.
+            if (now != document if fields or frame is self.page.main_frame else False) or (
+                    now == document and used > uses):
+                return True
+            with suppress(PlaywrightError):
+                self.answers.update(await frame.evaluate(
+                    "() => [...document.querySelectorAll('[name=g-recaptcha-response]')]"
+                    ".map(e => e.value)"))
+        answers = [answer.encode() for answer in self.answers if answer]
+        return any(item is None or any(answer in item[0] for answer in answers)
+                   or not item[1] and b"g-recaptcha-response" in item[0] for item in self.posted)
+
+    def stop(self):
+        with suppress(KeyError, ValueError):  # Stopped before.
+            self.page.remove_listener("request", self.note)
+
+
 @dataclass
 class HarnessResult:
     stop: str
@@ -613,6 +666,8 @@ class HarnessResult:
     interrupted: list[str] = field(default_factory=list)
     # The owner pressed a key or the mouse in the form while a model was asked: maybe he sent it.
     owner_used: bool = False
+    # From the automated try at a CAPTCHA until the click that sends.
+    send_watch: "SendWatch | None" = field(default=None, repr=False, compare=False)
     # The steps in a row that changed nothing when the run was stopped for that; 0 otherwise.
     no_progress: int = 0
     # With `verify_forms`, the worst judgement of the form at any step so far, and the step that
@@ -927,8 +982,16 @@ def human_pause(changed):
 
 
 _CAPTCHA_TRY_S = 150  # the one automated try, all its rounds together
-_CAPTCHA_SETTLE_S = 1.0
+_CAPTCHA_SETTLE_S = 2.0  # a script of the widget may send the form just after the answer
 _WIDGET_HOSTS = frozenset({"www.google.com", "google.com", "www.recaptcha.net", "recaptcha.net"})
+
+
+# The document, what was pressed or submitted in it, and whether it holds a field.
+_USES = """() => {
+    const c = window.__jobpilotHarness;
+    return [performance.timeOrigin, c ? c.presses + c.submitted : 0,
+            !!document.querySelector('input,select,textarea,button')];
+}"""
 
 
 def _widget_url(url: str) -> bool:
@@ -3231,13 +3294,6 @@ class _Run:
             raise HarnessBlocked("Application tab closed during owner hand-off")
         return False
 
-    async def uses(self):
-        """What was pressed or submitted so far in every frame but the widget's own."""
-        return [await frame.evaluate("""() => {
-            const c=window.__jobpilotHarness;
-            return [performance.timeOrigin, c ? c.presses+c.submitted : 0];
-        }""") for frame in self.page.frames if not _widget_url(frame.url)]
-
     def only_captcha(self, report) -> bool:
         """Whether an open CAPTCHA is all that this form lacks. A send button may wait for it."""
         rest = [m for m in report.missing if m != "CAPTCHA" and m != self.waiting_button(report)]
@@ -3263,38 +3319,14 @@ class _Run:
         if not await self.may_solve(self.result, label[0] if label else ""):
             return False
         self.captcha_tried = True
-        posted = []
-
-        def watch(request):
-            if request.method in ("GET", "HEAD", "OPTIONS") or _widget_url(request.url):
-                return
-            body = request.post_data_buffer
-            # A form with a file cannot always be read here.
-            if body or "multipart" in request.headers.get("content-type", ""):
-                posted.append(body)
-
-        solved, before = False, await self.uses()
-        self.page.on("request", watch)
-        try:
-            with self.off_clock(), suppress(TimeoutError):
-                async with asyncio.timeout(_CAPTCHA_TRY_S):
-                    solved = await try_solver(self.page, self.job_id)
-            await asyncio.sleep(_CAPTCHA_SETTLE_S)  # A script of the widget runs just after it.
-            try:
-                used = await self.uses() != before
-                # A send carries the answer of the widget; the statistics of a page do not.
-                answers = [value.encode() for frame in self.page.frames
-                           if not _widget_url(frame.url) for value in await frame.evaluate(
-                               "() => [...document.querySelectorAll("
-                               "'[name=g-recaptcha-response]')].map(e => e.value)") if value]
-                used = used or any(
-                    body is None or b"recaptcha" in body.lower()
-                    or any(answer in body for answer in answers) for body in posted)
-            except PlaywrightError:
-                used = True  # The page moved on.
-        finally:
-            self.page.remove_listener("request", watch)
-        if used:
+        # It goes on after the try, until the click: the widget's script may send a little later.
+        watch = self.result.send_watch = await SendWatch.start(self.page)
+        with self.off_clock(), suppress(TimeoutError):
+            async with asyncio.timeout(_CAPTCHA_TRY_S):
+                watch.answers.add(await try_solver(self.page, self.job_id))
+        solved = any(watch.answers)
+        await asyncio.sleep(_CAPTCHA_SETTLE_S)
+        if await watch.sent():
             self.result.maybe_sent = True
             raise HarnessBlocked(_MAY_HAVE_SENT)
         # The page says whether it is done, not the solver.
@@ -3304,7 +3336,15 @@ class _Run:
 
     async def handoff(self, kind, note=""):
         async with self.phone_link("signin" if kind == "login_wall" else "captcha") as phone:
-            await self.owner_handoff(kind, note, phone)
+            watch = await SendWatch.start(self.page) if (
+                kind == "captcha" and self.result.typed) else None
+            try:
+                await self.owner_handoff(kind, note, phone)
+            finally:
+                if watch is not None:
+                    watch.stop()
+                    # He may have pressed more than the CAPTCHA.
+                    self.result.owner_used |= await watch.sent()
 
     async def owner_handoff(self, kind, note, phone):
         self.entered = None

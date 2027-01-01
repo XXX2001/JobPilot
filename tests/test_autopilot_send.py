@@ -1263,7 +1263,7 @@ def solver(monkeypatch, script="", *, answers=True):
     async def answer(page, _job_id=None):
         if answers:
             await page.evaluate("() => {" + ANSWER + script + "}")
-        return answers
+        return "answer" if answers else ""
 
     tried = AsyncMock(side_effect=answer)
     monkeypatch.setattr(agent, "try_solver", tried)
@@ -1277,9 +1277,51 @@ async def test_a_captcha_that_the_solver_answers_does_not_hold_the_form(auto, mo
 
 
 async def test_the_statistics_of_a_page_during_the_try_are_not_a_send(auto, monkeypatch):
-    solver(monkeypatch, "fetch('/stats', {method: 'POST', body: 'mouse moved'}).catch(() => 0);")
+    solver(monkeypatch, "document.body.append(document.createElement('iframe'));"
+           "fetch('/stats', {method: 'POST', body: 'google.com/recaptcha/api2'}).catch(() => 0);")
     await auto.run(form(NAME, more=ROBOT))
     assert auto.clicks == 1
+
+
+@pytest.mark.parametrize("presses", [False, True])
+async def test_a_form_that_the_owner_sent_with_its_captcha_is_not_sent_again(
+    auto, monkeypatch, presses
+):
+    monkeypatch.setattr(runner, "UNATTENDED_WAIT_S", 6)
+    done = []
+
+    async def owner(frame):
+        if getattr(frame, "type", "") == "captcha_detected" and not done:
+            done.append(True)
+            await auto.tab.page.evaluate("() => {" + ANSWER + "}")
+            if presses:
+                await auto.tab.page.click("#submit")
+
+    monkeypatch.setattr("backend.api.ws.manager.broadcast", owner)
+    quiet = ("<form onsubmit='event.preventDefault(); window.sends=(window.sends||0)+1'>"
+             + NAME + ROBOT + SEND + "</form>")
+    await auto.run(quiet, [*FILL, ("WAIT", "captcha")])
+    assert done and await auto.tab.page.evaluate("window.sends") == 1
+
+
+async def test_a_form_that_is_sent_between_the_captcha_and_the_click_is_not_sent_again(
+    auto, monkeypatch
+):
+    solver(monkeypatch)
+    check = autopilot.before_click
+
+    async def late(*args, **kwargs):
+        stopped = await check(*args, **kwargs)
+        if kwargs.get("record", True):  # the last question before the click
+            await auto.tab.page.evaluate("document.querySelector('form').requestSubmit()")
+        return stopped
+
+    monkeypatch.setattr(autopilot, "before_click", late)
+    quiet = ("<form onsubmit='event.preventDefault(); window.sends=(window.sends||0)+1'>"
+             + NAME + ROBOT + SEND + "</form>")
+    _application, request = await auto.run(quiet)
+    assert await auto.tab.page.evaluate("window.sends") == 1 and auto.clicks == 0
+    assert "may have sent" in request.reason
 
 
 async def test_a_send_button_that_waits_for_the_captcha_is_pressed_after_it(auto, monkeypatch):
@@ -1324,7 +1366,11 @@ async def test_the_solver_never_touches_a_form_that_jobpilot_may_not_send(
 
 @pytest.mark.parametrize("script", [
     "document.querySelector('form').requestSubmit();",  # the widget's own callback sends
-    "fetch('/apply', {method: 'POST', body: '{\"token\": \"answer\"}'}).catch(() => 0);",
+    # It sends without a submit, and the widget is gone or empty afterwards.
+    "fetch('/apply', {method: 'POST', body: '{\"token\": \"answer\"}'}).catch(() => 0);"
+    "document.querySelectorAll('.g-recaptcha, [name]').forEach(e => e.remove());",
+    "fetch('/apply?token=answer').catch(() => 0);",
+    "setTimeout(() => document.querySelector('form').requestSubmit(), 1500);",
 ])
 async def test_a_form_that_is_sent_during_the_try_is_not_sent_again(auto, monkeypatch, script):
     solver(monkeypatch, script)

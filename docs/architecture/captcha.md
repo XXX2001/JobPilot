@@ -20,9 +20,12 @@ There are two reasons. The widget's own script may send the form as soon as it i
 answered, and the answer of a reCAPTCHA ends after about two minutes. A CAPTCHA that
 stands in front of a form goes to the owner.
 
-During the attempt the driver watches the page. A press or a submit outside the
+From the attempt until the click that sends, the driver watches the page
+(`backend/applier/harness/agent.py#SendWatch`). A press or a submit outside the
 widget, or a request that carries the answer, counts as a send, and the form is not
-sent a second time. The click on the widget is made only when nothing lies over it
+sent a second time. A page that only checks the answer with its server looks the
+same, so such a form goes to the owner too. The click on the widget is made only when
+nothing lies over it
 (`backend/applier/recaptcha_inpage/humanize.py#human_click_box`). Afterwards the page
 decides whether the CAPTCHA is done, not the solver, and every check runs again. An
 answer that ends before the click changes the page, and a changed page holds the form

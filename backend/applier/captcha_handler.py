@@ -266,16 +266,16 @@ async def _has_recaptcha(page) -> bool:
     return False
 
 
-async def _try_inpage_solve(page, job_id: int | None = None) -> bool:
-    """Attempt an automated in-page reCAPTCHA solve. Returns True only on a real
-    token; never raises, so any failure falls through to the human wait.
+async def _try_inpage_solve(page, job_id: int | None = None) -> str:
+    """Attempt an automated in-page reCAPTCHA solve. Returns the token, or
+    "" without one; never raises, so any failure falls through to the human wait.
 
     A fast reachability pre-check means a down model host returns at once instead
     of paying the per-request solve timeout.
     """
     try:
         if not await _has_recaptcha(page):
-            return False
+            return ""
         from backend.applier.recaptcha_inpage import model_reachable, solve_recaptcha_in_page
 
         if not await model_reachable(
@@ -283,7 +283,7 @@ async def _try_inpage_solve(page, job_id: int | None = None) -> bool:
             timeout_s=_settings.captcha_model_health_timeout_seconds,
         ):
             logger.info("Captcha model unreachable (pre-check); using the human path")
-            return False
+            return ""
 
         token = await solve_recaptcha_in_page(
             page,
@@ -305,9 +305,9 @@ async def _try_inpage_solve(page, job_id: int | None = None) -> bool:
         )
     except Exception:  # noqa: BLE001 - never let the solver break the human path
         logger.warning("In-page captcha solve raised; falling back to human", exc_info=True)
-        return False
+        return ""
     if not token:
-        return False
+        return ""
     # Solved: mirror the human success path — announce resolved + persist.
     try:
         from backend.api.ws import manager as ws_manager
@@ -321,15 +321,15 @@ async def _try_inpage_solve(page, job_id: int | None = None) -> bool:
         "reCAPTCHA on %s solved automatically in-page",
         urlparse(page.url).hostname or "unknown",
     )
-    return True
+    return token
 
 
-async def try_solver(page, job_id: int | None = None) -> bool:
-    """One automated try, when the owner left it on and a model is set. Never raises."""
-    return bool(
-        _settings.captcha_solver_enabled and _settings.captcha_model_url
-        and await _try_inpage_solve(page, job_id=job_id)
-    )
+async def try_solver(page, job_id: int | None = None) -> str:
+    """The answer of one automated try, or "". Only when the owner left it on and a model is
+    set. Never raises."""
+    if not (_settings.captcha_solver_enabled and _settings.captcha_model_url):
+        return ""
+    return await _try_inpage_solve(page, job_id=job_id)
 
 
 async def check_and_handle_captcha(

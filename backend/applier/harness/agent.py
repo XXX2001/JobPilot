@@ -149,8 +149,10 @@ from .form_model import (
     control_key,
     declares_by_pressing,
     guesses_title,
+    has_settings,
+    in_cookie_layer,
     plain_identity,
-    refuses_tracking,
+    refuses,
     sends_by_assent,
     statement,
     supports,
@@ -410,6 +412,7 @@ class _Run:
     #: "Apply" buttons of a page without a form that were pressed once, with sending cut off.
     entries: set[tuple[str, str]] = field(default_factory=set[tuple[str, str]])
     guard: EntryGuard | None = None  # refuses what such a press would send
+    refusals: list[Identity] = field(default_factory=list[Identity])  # pressed on notices over the page
     own_files: set[str] = field(default_factory=set[str])
     # The sets of choices that an upload of JobPilot went to: the first list that is settled
     # after an upload. A list of another set that shows the same name later is another list.
@@ -603,6 +606,11 @@ class _Run:
                 identity = identity_of(snap, {'frame': index, 'node': node})
                 self.excluded.add(identity)
                 self.skipped_clicks.add(identity)
+        # The switches of a cookie notice are no questions of the form, for nobody.
+        for action in controls(snap):
+            if action.get("role") in CHOICE_ROLES and in_cookie_layer(action):
+                self.excluded.add(identity_of(snap, action))
+                self.skipped_clicks.add(identity_of(snap, action))
         self.keep_redrawn(snap)
         await self.keep_own_files(snap)
         # A text field is listed twice: to type in, and to open.
@@ -1503,7 +1511,7 @@ class _Run:
         unknown = [b for _, b in buttons if b["below"] and not (
             b["aside"] or b["link"] or b["expands"]) and b["label"] and not any(
             pattern.search(b["label"]) for pattern in (NO_STEP, UPLOAD, ASIDE, LATER, CLOSE))
-            and not about_cookies(as_button(b)) and not refuses_tracking(as_button(b))]
+            and not about_cookies(as_button(b)) and not refuses(as_button(b))]
         return unknown[-1]["label"] if unknown else ""
 
     def sends(self, action: Control):
@@ -1515,7 +1523,7 @@ class _Run:
         """The button to press when every field of this part of the form is done."""
         offered = self.offered(snap)["actions"]
         found = [a for a in offered if a["kind"] == "click" and a.get("role") in {"button", "link"}
-                 and goes_on(a) and not about_cookies(a) and not refuses_tracking(a)
+                 and goes_on(a) and not about_cookies(a) and not refuses(a)
                  and identity_of(snap, a) not in self.tried_buttons]
         exact = [a for a in found if advance_only(a)] or found
         # A page with a send button is a last page unless its own step bar says otherwise.
@@ -2842,7 +2850,7 @@ class _Run:
         return True
 
     def advances(self, action: Control):
-        return self.account is None and not refuses_tracking(action) and (
+        return self.account is None and not refuses(action) and (
             any(ADVANCE_PATTERN.fullmatch(label) for label in click_labels(action))
             or action.get("role") not in CHOICE_ROLES | {"option", "menuitemradio", "combobox"}
             and matches_words(action, ADVANCE_WORD)
@@ -3021,11 +3029,15 @@ class _Run:
                 return None
         elif sends_by_assent(action):
             return self.held("pressing it agrees to something")
-        elif refuses_tracking(action):
-            return None
+        elif refuses(action):
+            # A guard may stop what the press sends. Then the notice stays, and is left alone.
+            self.refusals.append(identity_of(snap, action))
+            return None if self.refusals.count(self.refusals[-1]) <= 2 else "skip"
         if (about_cookies(action) and not action.get('submits')
             and not matches_words(action, SUBMIT_PATTERN) and COOKIE_ACCEPT.search(label)):
-            return None  # "Accept and continue" of a banner moves no form on.
+            # "Accept and continue" of a banner moves no form on. A notice with a choice beside
+            # it is not accepted: it is refused there, or left alone.
+            return "skip" if has_settings(action) else None
         on_form = self.form_context(snap, self.page_kind)
         identity = identity_of(snap, action)
         if self.account is None and not on_form and not action.get("submits") and (
@@ -3814,7 +3826,7 @@ class _Run:
             await self.acted_on(snap, action, skipped=True)
             return None
         cookies = refusal is not None or about_cookies(action) or (
-            self.account is None and refuses_tracking(action))
+            self.account is None and refuses(action))
         return await self.press(
             snap, action, step, document=kind, advancing=advancing, on_form=on_form,
             # Until a form appears, a press on a page without one may have sent something,

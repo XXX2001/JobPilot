@@ -71,6 +71,13 @@ class Field(Target):
     invalid: NotRequired[bool]
 
 
+class Layer(TypedDict):
+    """A box over the page in which nothing can be typed."""
+
+    text: str
+    names: list[str]  # of its buttons and links
+
+
 class _Element(Target):
     """What every control says. The keys that only some have depend on its role."""
 
@@ -90,6 +97,7 @@ class _Element(Target):
     box: NotRequired[Box | None]
     form_box: NotRequired[bool]
     around: NotRequired[bool]  # of the site: its header, sign-in box, job search or footer
+    layer: NotRequired[Layer]
     picker: NotRequired[bool]  # a search box of a list
     typed: NotRequired[str]
     owner: NotRequired[int]

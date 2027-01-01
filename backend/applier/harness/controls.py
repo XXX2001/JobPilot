@@ -373,8 +373,9 @@ def document_for(target: UploadTarget, documents: Mapping[str, object], *,
         or default
         or (
             single_upload
-            and not hint
-            and re.search(r"pdf|word|\.doc", target.get("accept", ""), re.I)
+            and (not hint or _says_only_file(hint))
+            and (re.search(r"pdf|word|\.doc", target.get("accept", ""), re.I)
+                 or target.get("required") and not target.get("accept"))
         )
     ):
         kind = default if isinstance(default, str) and not cv else "cv"

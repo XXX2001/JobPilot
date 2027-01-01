@@ -4,8 +4,9 @@
 It starts for one visit and keeps nothing: no cookie, no sign-in, no history. It gives its own
 name (HeadlessChrome), and it loads pages of the one site only. A page reaches public addresses
 only (``public_net.py``), never this computer or the home network, and it opens no second tab.
-Nothing is clicked. On the first visit a word of the owner can be typed into the search box of the
-site, to learn the address of a search (``first_visit.py``).
+Nothing is clicked by a search; ``harness/stranger.py`` presses one "Apply" button in such a
+browser. On the first visit a word of the owner can be typed into the search box of the site, to
+learn the address of a search (``first_visit.py``).
 """
 
 from __future__ import annotations
@@ -104,15 +105,16 @@ class Typed:
 
 
 @asynccontextmanager
-async def open_browser() -> AsyncIterator[BrowserContext]:
-    """One at a time: each takes some hundred megabytes."""
+async def open_browser(language: str | None = None) -> AsyncIterator[BrowserContext]:
+    """One at a time: each takes some hundred megabytes. *language*: what it asks pages for."""
     async with _ONE_AT_A_TIME, public_net.proxy() as way_out, async_playwright() as playwright:
         # Without the bypass rule, Chromium asks this computer itself and not the proxy.
         browser = await playwright.chromium.launch(
             headless=True, proxy={"server": way_out, "bypass": "<-loopback>"},
             args=["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"])
         try:
-            yield await browser.new_context(service_workers="block", accept_downloads=False)
+            yield await browser.new_context(
+                service_workers="block", accept_downloads=False, locale=language)
         finally:
             await browser.close()
 

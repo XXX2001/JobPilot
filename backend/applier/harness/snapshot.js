@@ -433,10 +433,14 @@
       /\b(?:current-password|new-password|one-time-code)\b/.test(e.autocomplete||'') ||
       secretName.test([e.name,e.id,name(e)].join(' '));
   };
+  // A link that leads to another address.
+  const leads = e => e.tagName==='A' && /^https?:/.test(e.href) && !e.hasAttribute('download') &&
+    e.href.split('#')[0]!==location.href.split('#')[0];
   const field = e => ['TEXTAREA','SELECT'].includes(e.tagName) ||
     e.tagName==='INPUT' && !['button','submit','reset','image'].includes(e.type) || choice(e) ||
     ['combobox','textbox','searchbox','spinbutton','option'].includes(role(e)) ||
-    e.hasAttribute('aria-pressed') || e.getAttribute('aria-haspopup')==='listbox';
+    // A toggle that is a link, "Save this job", answers nothing.
+    e.hasAttribute('aria-pressed') && !leads(e) || e.getAttribute('aria-haspopup')==='listbox';
   const fields=allControls.filter(e=>safe(e) && field(e));
   const radioSet = e => e.tagName==='INPUT' && e.type==='radio' && e.name ?
     fields.filter(c=>c.tagName==='INPUT' && c.type==='radio' && c.name===e.name &&
@@ -779,7 +783,7 @@
   // The part of the page that searches the jobs of the site: key words and a search button,
   // without a file, a person's address or a button that does anything else.
   const searchWord=/\b(?:search|rechercher?|suchen?|suchbegriff\w*|keywords?|mots?[\s-]cles?|stichwort\w*)\b/;
-  const searchButton=/^\W*(?:search|(?:lancer la )?recherche[r]?|trouver|suchen?|finden|voir les offres)\b.{0,25}$/;
+  const searchButton=/^\W*(?:search|(?:lancer (?:la |ma |une )?)?recherche[r]?|trouver|suchen?|finden|voir les offres)\b.{0,25}$/;
   const siteSearch=e=>{
     for (let p=parent(e), up=0; p && up<12 && !p.matches('body,html'); p=parent(p), up++) {
       const inside=allControls.filter(c=>p.contains(c));
@@ -884,8 +888,6 @@
   const visibleText = e => (e.innerText??e.textContent).trim();
   // A link that may accept something, or that opens another page and does nothing else.
   const accepting=/agree|accept|consent|allow|autoris|akzept|zustimm|einverst|^\W*(?:ok|okay|yes|oui|ja)\b/i;
-  const leads = e => e.tagName==='A' && /^https?:/.test(e.href) && !e.hasAttribute('download') &&
-    e.href.split('#')[0]!==location.href.split('#')[0];
   // A button of no form that names an address of this site itself (live 2026-12-30: "Postuler"
   // of a job system opens a menu, and its own href is the form that the menu leads to).
   const addressOf = e => {

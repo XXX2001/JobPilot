@@ -364,6 +364,8 @@ _STORED_PROFILE = re.compile(
     r"saved|stored|enregistrée?|gespeichert\w*|with|avec|mit|profil\w*)\b", re.I
 )
 _MAILBOX = re.compile(r"^(?:mail|webmail|outlook|messagerie)\.|(?:^|\.)outlook\.", re.I)
+# How long a form may take to appear after the press of its button: 16 looks, half a second each.
+_ENTRY_LOOKS, _ENTRY_WAIT_S = 16, 0.5
 _MAY_HAVE_SENT = "The page may have sent the application while JobPilot filled it in"
 _NON_SUBMIT_ROLES = {
     "checkbox",
@@ -1546,6 +1548,8 @@ class _Run:
     revealed_uploads: list = field(default_factory=list)
     #: Addresses of "Apply" links that were opened instead of pressed.
     followed: set = field(default_factory=set)
+    #: "Apply" buttons of a page without a form that were pressed once, with sending cut off.
+    entries: set = field(default_factory=set)
     own_files: set = field(default_factory=set)
     # The sets of choices that an upload of JobPilot went to: the first list that is settled
     # after an upload. A list of another set that shows the same name later is another list.
@@ -1591,6 +1595,10 @@ class _Run:
     to_check: list = field(default_factory=list)  # fields the page changed: the owner presses on
     models: list = field(default_factory=list)
     known: Callable[[str, list, Fact, str], Awaitable[bool]] | None = None
+    #: Answers a question from the papers, after a second look; None leaves it to the owner.
+    infer: Callable[[str, list], Awaitable[Fact | None]] | None = None
+    inferred: set = field(default_factory=set)  # questions that were given to it once
+    cv_text: str = ""
     entered: tuple | None = None  # the page just before the last value JobPilot gave
     read_back: dict = field(default_factory=dict)
     filled_fields: set = field(default_factory=set)
@@ -1720,7 +1728,7 @@ class _Run:
             # Into the list of the caller: the send check proves the answer by the same fact.
             for action in snap["actions"]:
                 fact = action["kind"] == "fill" and experience.answer(
-                    _question(action) or action.get("full_label", ""), self.facts)
+                    _question(action) or action.get("full_label", ""), self.facts, self.cv_text)
                 if fact and all(f.id != fact.id for f in self.facts):
                     self.facts.append(fact)
             self.add_persona_facts(snap)
@@ -2236,11 +2244,34 @@ class _Run:
             await self.note("leave", _name(action).removeprefix("Open "),
                             "left empty: optional, no stored value")
             return
+        if await self.infer_answer(snap, action):
+            return
         await self.leave_question(snap, action)
         self.result.steps += 1
         self.history.append(dict(kind="ask", action=f"Left for the owner: {action['label']}",
                                  skipped=True, page_changed=None))
         await self.note("ask", _target(action).removeprefix("Open "), "left for the owner")
+
+    async def infer_answer(self, snap, action):
+        """Give a question without a fact to the papers once; True: the model now has a fact."""
+        key = self.question_key(snap, action)
+        if (self.infer is None or self.chain is None or self.account is not None
+                or not isinstance(self.facts, list) or key in self.inferred
+                or key in self.questions or _owner_control(action) or action.get("submits")
+                or action.get("role") in {"checkbox", "switch"}):
+            return False
+        self.inferred.add(key)
+        question, options = await self.question_data(snap, action)
+        fact = await self.infer(question, options)
+        await self.note("infer", question, "answered from the CV, after a second look"
+                        if fact else "no answer that holds: it is the owner's")
+        if fact is None:
+            return False
+        self.facts.append(fact)
+        self.result.steps += 1
+        self.history.append(dict(kind="ask", action=f"A fact was found for: {action['label']}",
+                                 skipped=True, page_changed=None))
+        return True
 
     async def note(self, kind, target="", result="ok", *, value=None, changed=None):
         """One line of the trace: what the step was, never what it entered."""
@@ -2717,7 +2748,8 @@ class _Run:
             provider = getattr(self.chain, "position", None)
             started = time.monotonic()
             with self.off_clock():
-                step = await self.chain.step(offered, goal, self.facts, self.history, image,
+                step = await self.chain.step(offered, goal, [
+                    f for f in self.facts if not experience.is_list(f)], self.history, image,
                                              skipped=frozenset(self.skipped), final=final)
             changed = provider != getattr(self.chain, "position", None)
             self.charge(step.latency_ms / 1000 if changed else time.monotonic() - started)
@@ -4019,6 +4051,96 @@ class _Run:
                         changed=True)
         return True
 
+    async def press_entry(self, snap, action):
+        """Press the "Apply" button of a job page while the browser lets nothing out.
+
+        Such a button mostly opens the form, and it could send a stored profile (live
+        2027-01-01: two employer pages waited for the owner at a button that only opened the
+        form). Nobody can tell by its name, so the press is made harmless: until the form is
+        there, every request of this tab that is not a plain read is refused. Once for a
+        button, and never on a site where the applicant has an account.
+        """
+        identity = _identity(snap, action)
+        if not (
+            self.chain and self.account is None and identity not in self.entries
+            and action.get("role") in {"button", "link"} and _matches(action, _APPLY)
+            # One field is a newsletter or a sign-in, not the form.
+            and not (self.result.typed or self.result.uploads or self.chose_field)
+            and not snap["uploads"] and self.fields_of(snap) <= 1
+            and not _matches(action, _STORED_PROFILE) and not about_cookies(action)
+            and not self.in_doubt() and site_policy.site_of(self.page.url) in {"known_system", "other"}
+        ):
+            return False
+        registry = self.account_flow.registry
+        if registry is not None and await registry.find_account(
+                registry.site_key(self.page.url)) is not None:
+            return False
+        self.entries.add(identity)
+        try:
+            # A service worker sends by itself: the guard below would not see it.
+            if await self.page.evaluate("() => !!navigator.serviceWorker?.controller"):
+                return False
+        except PlaywrightError:
+            return False
+        await self.require_fresh(snap, action)
+        self.check_limits()
+        before, url = self.fields_of(snap), self.page.url
+        others = [tab for tab in self.page.context.pages if tab is not self.page]
+        cut, sent = [], []
+
+        async def reads_only(route):
+            if route.request.method in {"GET", "HEAD", "OPTIONS"}:
+                await route.fallback()
+            else:
+                cut.append(route.request.url)
+                # Any other reason puts an error page in the place of the job page.
+                await route.abort("aborted")
+
+        def heard(request):
+            # A tab that the press opens is not behind the guard.
+            with suppress(PlaywrightError):
+                tab = request.frame.page
+                if tab is not self.page and tab not in others and (
+                        request.method not in {"GET", "HEAD", "OPTIONS"}):
+                    sent.append(request.url)
+
+        self.arrival_host = site_host(url)
+        await self.page.route("**/*", reads_only)
+        self.page.context.on("request", heard)
+        opened = False
+        try:
+            self.pressed_when = time.monotonic()
+            self.result.clicked += 1
+            await act(self.page, snap, action)
+            for _ in range(_ENTRY_LOOKS):
+                await asyncio.sleep(_ENTRY_WAIT_S)
+                if len(self.page.context.pages) > len(others) + 1 or self.page.url.split(
+                        "#")[0] != url.split("#")[0]:
+                    opened = True
+                    break
+                with suppress(PlaywrightError, StalePage):  # The page is changing now.
+                    if self.fields_of(await observe(self.page, lists=False)) > before:
+                        opened = True
+                        break
+        finally:
+            self.page.context.remove_listener("request", heard)
+            with suppress(PlaywrightError):
+                await self.page.unroute("**/*", reads_only)
+        if sent:
+            self.result.maybe_sent = True
+        self.result.steps += 1
+        self.history.append({"action": action["label"], "kind": "click", "page_changed": opened})
+        await self.note("entry", action["label"], "opened the form, with sending cut off"
+                        if opened else "opened no form, with sending cut off", changed=opened)
+        if not opened:
+            self.held("JobPilot pressed it with sending cut off, and no form came")
+        return opened
+
+    @staticmethod
+    def fields_of(snap):
+        return len(snap["uploads"]) + len({
+            (a["frame"], a["node"]) for a in snap["actions"] if a["kind"] in {"fill", "select"}})
+
     def held(self, why):
         """The press is the owner's, and the trace and the owner are told why."""
         self.result.press_why = why
@@ -4839,8 +4961,9 @@ class _Run:
                         "skip" if self.account and await opt_in_click(snap, action)
                         else await self.click_stop(snap, decision)
                     )
-                    if stop == "submit_point" and refusal is None and await self.follow_link(
-                            snap, action):
+                    if stop == "submit_point" and refusal is None and (
+                            await self.follow_link(snap, action)
+                            or await self.press_entry(snap, action)):
                         stale = unchanged = 0
                         previous = None
                         continue
@@ -5221,6 +5344,8 @@ async def run_harness(
     may_type: Callable[[str], bool] = lambda url: True,
     work_seconds: float | None = None,
     known: Callable[[str, list, Fact, str], Awaitable[bool]] | None = None,
+    infer: Callable[[str, list], Awaitable[Fact | None]] | None = None,
+    cv_text: str = "",
     pause: Callable[[bool], float] | None = None,
     arrived: Callable[[str], None] | None = None,
     writer_failed_seconds: Callable[[], float] = lambda: 0,
@@ -5261,6 +5386,8 @@ async def run_harness(
         facts=facts,
         may_type=may_type,
         known=known,
+        infer=infer,
+        cv_text=cv_text,
         pause=pause,
         arrived=arrived,
         writer_failed_seconds=writer_failed_seconds,

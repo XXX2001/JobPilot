@@ -13,6 +13,10 @@ from backend.models import AnswerWording, Job, JobMatch, OpenQuestion, StoredAns
 from backend.utils.time import naive_utc_now
 
 
+#: The source of an answer that no person gave.
+INFERRED = "inferred"
+
+
 class DuplicateAnswer(ValueError):
     """The same meaning and scope already have an answer."""
 
@@ -160,6 +164,28 @@ async def is_known(db, question, options, fact, option) -> bool:
         and wording.fact_value == fact.value
         and wording.chosen_option == " ".join(option.split())
     )
+
+
+async def keep_inferred(db, question, options, value, *, company) -> Fact | None:
+    """Store an answer that JobPilot inferred and a second look accepted; the owner can change it.
+
+    An answer of the owner with this meaning is never replaced: then the question is theirs.
+    """
+    meaning = question.strip().rstrip(" *:")
+    kind = _guess_class(question, options, value, company)
+    scope = company if kind == "company" else None
+    if kind == "company" and not _scope(company):
+        return None
+    row = next((r for r in await db.scalars(select(StoredAnswer).where(
+        StoredAnswer.source == INFERRED)) if _normal(r.meaning) == _normal(meaning)
+        and _scope(r.company) == _scope(scope)), None)
+    try:
+        row = await save_answer(db, meaning=meaning, value=value, answer_class=kind,
+                                company=scope, row=row, source=INFERRED)
+    except ValueError:  # A duplicate, or a question that only the owner may answer.
+        await db.rollback()
+        return None
+    return row_fact(row)
 
 
 async def _approve(db, question, options, fact, option):

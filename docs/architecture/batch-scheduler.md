@@ -39,7 +39,7 @@ Progress goes out as WebSocket status frames. `GET /api/queue/status` returns `r
 
 1. Load search settings, profile and all enabled sources.
 2. Run `backend/applier/follow_up.py#scan_overdue` (not in a preview).
-3. Search the custom sites (`backend/scraping/custom_sites.py#search_all`, [job discovery](job-discovery.md#the-batch-search)).
+3. Give a custom site that was never visited its [first visit](job-discovery.md#the-first-visit-to-a-site-of-the-owner), then search the custom sites that could not be learnt (`backend/scraping/custom_sites.py#search_all`, [job discovery](job-discovery.md#the-batch-search)).
 4. Score with the owner's matcher.
 5. **A preview stops here**: it drops what a hard filter rejects or the minimum score leaves out, and returns title, company, score and location.
 6. Store jobs and matches through the same door as the other two ways in (`backend/monitor/store.py#ingest`, under its write lock). Every posting is stored; only one at or above the minimum score gets a match. A match that exists is reused with the higher score, unless the owner acted on it. A new match may alert (`backend/monitor/store.py#ALERT_PENDING`).

@@ -7,6 +7,7 @@ Kept in ``JobSource.config["visit"]``. How the pages are read is kept beside it,
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit
@@ -56,12 +57,12 @@ class Asks(Frozen):
     address: str
 
 
-class Failed(Frozen):
-    kind: Literal["failed"] = "failed"
+class NotLearnt(Frozen):
+    kind: Literal["not_learnt"] = "not_learnt"
     why: str
 
 
-Visit = Learnt | Asks | Failed
+Visit = Learnt | Asks | NotLearnt
 _VISIT: TypeAdapter[Visit] = TypeAdapter(Annotated[Visit, Field(discriminator="kind")])
 
 
@@ -87,7 +88,7 @@ def template(address: str, query: Query) -> str:
     of its query and in the parts of its path, where they stand as whole words."""
     parts = urlsplit(address)
     path = "/".join(
-        _named(part, unquote(part), query, lambda text: quote(text, safe=""))
+        _named(part, unquote(part), query, _quote_part)
         for part in parts.path.split("/"))
     values: list[str] = []
     for pair in parts.query.split("&") if parts.query else []:
@@ -96,7 +97,11 @@ def template(address: str, query: Query) -> str:
     return f"{parts.scheme}://{parts.netloc}{path}" + ("?" + "&".join(values) if values else "")
 
 
-def _named(raw: str, text: str, query: Query, encode: Any) -> str:  # noqa: ANN401 - a quote
+def _quote_part(text: str) -> str:
+    return quote(text, safe="")
+
+
+def _named(raw: str, text: str, query: Query, encode: Callable[[str], str]) -> str:
     for name, word in ((KEYWORD, query.keyword), (PLACE, query.place)):
         found = word and re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text, re.IGNORECASE)
         if found:

@@ -31,7 +31,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
-from playwright.async_api import BrowserContext, Page
+from playwright.async_api import BrowserContext, Page, Response
 from playwright.async_api import Error as PlaywrightError
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -83,11 +83,12 @@ _SIGNS = """(path) => {
 
 
 class Objection(RuntimeError):
-    """The site objects to the read. ``note`` says what it showed, without any page text."""
+    """The site objects to the read. ``note`` says what it showed, without any page text;
+    ``retry_after``: the seconds that it asked for, where it did."""
 
-    def __init__(self, note: str) -> None:
+    def __init__(self, note: str, retry_after: float | None = None) -> None:
         super().__init__(note)
-        self.note = note
+        self.note, self.retry_after = note, retry_after
 
 
 class NoAnswer(RuntimeError):
@@ -252,13 +253,15 @@ async def _arrive(
             raise
         response = None  # the page that it led to was refused
     if not turned_away():
-        _check_answer(response.status if response is not None else 200, page.url)
+        _check_answer(response, page.url)
     return turned_away
 
 
-def _check_answer(status: int, shown: str) -> None:
+def _check_answer(response: Response | None, shown: str) -> None:
+    status = response.status if response is not None else 200
     if block := blocks.of(shown, status=status):
-        raise Objection(block)
+        raise Objection(
+            block, budget.retry_after_seconds(response.headers) if response is not None else None)
     if status in _GONE_STATUS:
         raise Gone(f"HTTP {status}")
     if status >= 400:

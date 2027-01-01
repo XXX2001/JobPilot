@@ -20,7 +20,7 @@ from playwright.async_api import Error as PlaywrightError
 
 from backend.browser import quiet
 from backend.scraping import blocks, budget
-from backend.scraping.chrome_reader import NoAnswer, Objection, _arrive
+from backend.scraping.chrome_reader import Gone, NoAnswer, Objection, _arrive, _same_posting
 from backend.scraping.scrapling_fetcher import SiteBlocked
 
 VISIT_TIMEOUT_S = 90.0
@@ -120,20 +120,23 @@ async def visit(context: BrowserContext, url: str, words: list[Typed] | None = N
 
 
 async def fetch_page(url: str, kind: budget.Kind = "search") -> str:
-    """One page of an added site, inside the budget of the site. Raises
+    """One page of an added site, inside the budget of the site; "" when it is gone. Raises
     ``budget.BudgetWait`` when it may not be asked now and ``SiteBlocked`` when it objects."""
     ticket = await budget.reserve(url, kind)
     try:
         async with open_browser() as context:
             shown = await visit(context, url)
     except Objection as exc:
-        await budget.settle(ticket, refused=True, note=exc.note)
+        await budget.settle(ticket, refused=True, retry_after=exc.retry_after, note=exc.note)
         raise SiteBlocked(f"the site showed {exc.note}") from None
+    except Gone:
+        await budget.settle(ticket, refused=False, note="gone")
+        return ""
     except Exception:
         await budget.settle(ticket, refused=False, note="no answer", answered=False)
         raise
     await budget.settle(ticket, refused=False, note="read")
-    return shown.html
+    return shown.html if kind == "search" or _same_posting(url, shown.url) else ""
 
 
 async def objected(url: str, kind: budget.Kind = "search") -> SiteBlocked:

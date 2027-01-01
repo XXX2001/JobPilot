@@ -141,9 +141,15 @@ model {
           technology "scheduler/batch_runner.py"
           link ../../../backend/scheduler/batch_runner.py
         }
+        firstVisit = component "First visit" {
+          #model
+          description "Goes from the address of a site the owner added to its jobs, in a separate browser, signed out: at most six pages and one posting. Learns the address of a search, or a feed, and the maps. Asks the owner once before another host."
+          technology "scraping/first_visit.py, plain_browser.py, feeds.py, ways.py"
+          link ../../../backend/scraping/first_visit.py
+        }
         agentScraper = component "Browser-agent scraping" {
           #model
-          description "browser-use agent for the sites the owner added, in a separate browser, one site at a time. A refusal ends the visit."
+          description "browser-use agent for the added sites that no first visit could learn, in a separate browser, one site at a time. A refusal ends the visit."
           technology "scraping/custom_sites.py"
           link ../../../backend/scraping/custom_sites.py
         }
@@ -165,8 +171,8 @@ model {
           link ../../../backend/monitor/title_gate.py
         }
         siteMap = component "Site maps" {
-          #model #dormant
-          description "Used by the signed-in pages only. Fixed code reads the job cards of a results page, or the text of a posting, with a small map. A model writes a map once, and again only when it no longer reads the page. The LinkedIn maps are shipped."
+          #model
+          description "Used by the signed-in pages and by the sites the owner added. Fixed code reads the job cards of a results page, or the text of a posting, with a small map. A model writes a map once, and again only when it no longer reads the page. The LinkedIn maps are shipped."
           technology "scraping/site_map.py"
           link ../../../backend/scraping/site_map.py
         }

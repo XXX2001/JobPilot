@@ -57,7 +57,8 @@ async def send_logged_out(
     not followed: httpx would add the cookie jar back on the next hop. All boards of one
     application system share its host: their requests go one after the other, a few seconds
     apart, and a refusal stops them all for as long as the host asks (``Retry-After``). Unless a
-    ``page`` is asked for, a page with status 200 is a refusal too: a check in place of the data. ``ticket``: the turn that the caller took already.
+    ``page`` is asked for, a page with status 200 is a refusal too: a check in place of the data.
+    ``ticket``: the turn that the caller took already.
     """
     ticket = ticket or await _turn(url)
     request = client.build_request(method, url, **parts)

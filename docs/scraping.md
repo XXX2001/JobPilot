@@ -4,7 +4,7 @@ JobPilot discovers postings on three paths:
 
 - **The discovery monitor** (`backend/monitor/`, `backend/scraping/sources/`) — always on when enabled. Deterministic HTTP polls of job boards every minute or few, no LLM, no browser, logged out. Stores and scores; the shortlist then decides what to announce. See [The discovery monitor](#the-discovery-monitor).
 - **The paced board search** (`backend/scraping/plan.py`) — the job boards, a few requests per hour per site. Described in [job discovery](architecture/job-discovery.md#the-paced-board-search).
-- **The custom sites** (`backend/scraping/custom_sites.py`) — on demand, started from `POST /api/queue/refresh`: a browser agent over the addresses the owner added. See [below](#the-custom-sites).
+- **The custom sites** — the addresses the owner added. Learnt at a first visit (`backend/scraping/first_visit.py`) and then searched with the boards; the others on demand, from `POST /api/queue/refresh`, by a browser agent (`backend/scraping/custom_sites.py`). See [below](#the-custom-sites).
 
 ## The discovery monitor
 
@@ -95,7 +95,9 @@ Soak, 2026-11-14 16:00–18:00 UTC, 2 hours, same 30 sources, Saturday evening: 
 
 ## The custom sites
 
-A source of type `lab_url` or `custom` is an address that the owner added. `backend/scraping/custom_sites.py` gives it to a [browser-use](https://github.com/browser-use/browser-use) agent with the owner's keywords, and expects a list of jobs as the answer. The prompt is the owner's own for that source, else the one of `backend/scraping/site_prompts.py`. The sites are searched at the same time; each one gets 20 steps, 180 seconds and two tries, and one that fails does not stop the others. The agent starts without a saved sign-in. How a run goes on with what it finds is in [batch search](architecture/batch-scheduler.md).
+A source of type `lab_url` or `custom` is an address that the owner added. JobPilot visits it once to learn where its jobs are and how to read them, and then searches it with the job boards: see [the first visit](architecture/job-discovery.md#the-first-visit-to-a-site-of-the-owner).
+
+A site that could not be learnt is given to a [browser-use](https://github.com/browser-use/browser-use) agent by `backend/scraping/custom_sites.py`, with the owner's keywords, and the answer is a list of jobs. The prompt is the owner's own for that source, else the one of `backend/scraping/site_prompts.py`. The sites are searched one after the other, each inside its request budget, and one that fails does not stop the others. The agent starts without a saved sign-in. How a run goes on with what it finds is in [batch search](architecture/batch-scheduler.md).
 
 The last outcomes of each source are kept in memory (`backend/scraping/source_health.py`) and shown as a green, yellow or red mark on the queue page (`GET /api/queue/source-health`): yellow after a run that found nothing, red after three.
 

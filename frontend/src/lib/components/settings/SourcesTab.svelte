@@ -13,6 +13,13 @@
 		display_name: string | null;
 		url: string | null;
 		enabled: boolean;
+		state: 'new' | 'visiting' | 'learnt' | 'asks' | 'not_learnt';
+		way: 'feed' | 'pages' | null;
+		learnt_at: string | null;
+		asks_host: string;
+		last_visit: string | null;
+		last_found: number | null;
+		problem: string;
 	}
 
 	let { error = $bindable('') }: { error: string } = $props();
@@ -24,6 +31,7 @@
 	let customSitesLoading = $state(true);
 	let newCustomSite = $state({ name: '', url: '', display_name: '' });
 	let addingCustomSite = $state(false);
+	let visiting = $state<number[]>([]);
 
 	interface ProbeResult {
 		ok: boolean;
@@ -92,20 +100,46 @@
 		}
 	}
 
+	// The server sends UTC without a zone.
+	function shortTime(at: string | null): string {
+		if (!at) return 'never';
+		return new Date(at.endsWith('Z') ? at : at + 'Z').toLocaleString([], {
+			dateStyle: 'medium',
+			timeStyle: 'short'
+		});
+	}
+
 	async function addCustomSite() {
 		if (!newCustomSite.name.trim() || !newCustomSite.url.trim()) return;
 		addingCustomSite = true;
 		try {
-			await apiFetch('/api/settings/custom-sites', {
+			const added = await apiFetch<CustomSiteItem>('/api/settings/custom-sites', {
 				method: 'POST',
 				body: JSON.stringify(newCustomSite)
 			});
 			newCustomSite = { name: '', url: '', display_name: '' };
 			await loadCustomSites();
+			void visitCustomSite(added.id);
 		} catch (e: any) {
 			error = e.message ?? 'Add failed';
 		} finally {
 			addingCustomSite = false;
+		}
+	}
+
+	// The first visit, or a new one: the answer comes after a minute or two.
+	async function visitCustomSite(id: number, confirm = false) {
+		visiting = [...visiting, id];
+		try {
+			const seen = await apiFetch<CustomSiteItem>(
+				`/api/settings/custom-sites/${id}/visit?confirm=${confirm}`,
+				{ method: 'POST' }
+			);
+			customSitesList = customSitesList.map((site) => (site.id === id ? seen : site));
+		} catch (e: any) {
+			error = e.message ?? 'The visit failed';
+		} finally {
+			visiting = visiting.filter((other) => other !== id);
 		}
 	}
 
@@ -216,7 +250,7 @@
 			<div class="mb-4 flex items-center justify-between">
 				<div>
 					<h3 class="text-xl font-semibold mb-1">Custom Websites</h3>
-					<p class="text-sm text-muted-foreground">Add any job board, careers page, or company website URL to scrape for job listings.</p>
+					<p class="text-sm text-muted-foreground">Add the address of any company or careers page, also a plain home page. JobPilot visits it once, signed out, learns where its jobs are and how to read them, and comes back by itself.</p>
 				</div>
 			</div>
 
@@ -226,7 +260,8 @@
 				<div class="bg-card border border-border/50 rounded-xl overflow-hidden shadow-sm">
 					{#if customSitesList.length > 0}
 						<div class="divide-y divide-border/40">
-							{#each customSitesList as site}
+							{#each customSitesList as site (site.id)}
+								{@const busy = visiting.includes(site.id) || site.state === 'visiting'}
 								<div class="flex items-center gap-4 p-4 hover:bg-muted/20 transition-colors">
 									<div class="w-8 h-8 rounded-full bg-background flex items-center justify-center border border-border/60 flex-shrink-0">
 										<Globe size={14} class="text-muted-foreground" />
@@ -234,7 +269,35 @@
 									<div class="flex-1 min-w-0 grid grid-cols-1 md:grid-cols-2 gap-2">
 										<p class="text-sm font-medium text-foreground truncate">{site.display_name ?? site.name}</p>
 										<p class="text-xs text-muted-foreground truncate font-mono bg-background/50 w-fit px-2 py-0.5 rounded border border-border/30">{site.url ?? 'No URL'}</p>
+										<div class="md:col-span-2 text-xs text-muted-foreground space-y-0.5">
+											{#if busy}
+												<p>Visiting the site. This takes a minute or two.</p>
+											{:else if site.state === 'new'}
+												<p>Not visited yet.</p>
+											{:else if site.state === 'asks'}
+												<p>Its jobs are on <span class="font-medium text-foreground">{site.asks_host}</span>. May JobPilot read them there?</p>
+											{:else if site.state === 'learnt'}
+												<p>
+													Known since {shortTime(site.learnt_at)}, read {site.way === 'feed' ? 'from its feed' : 'from its pages'}.
+													{#if site.last_found !== null}
+														Last visit {shortTime(site.last_visit)}: {site.last_found} job{site.last_found === 1 ? '' : 's'} found.
+													{/if}
+												</p>
+											{/if}
+											{#if !busy && site.problem}<p class="text-yellow-500">{site.problem}</p>{/if}
+										</div>
 									</div>
+									{#if site.state === 'asks' && !busy}
+										<button type="button" onclick={() => visitCustomSite(site.id, true)}
+											class="text-xs font-medium px-3 py-2 rounded-lg bg-secondary text-secondary-foreground hover:bg-secondary/80 border border-border whitespace-nowrap">
+											Yes, read {site.asks_host}
+										</button>
+									{/if}
+									<button type="button" disabled={busy} onclick={() => visitCustomSite(site.id)}
+										class="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-2 rounded-lg bg-secondary text-secondary-foreground hover:bg-secondary/80 border border-border disabled:opacity-50 whitespace-nowrap">
+										{#if busy}<Loader2 size={14} class="animate-spin" />{/if}
+										{site.state === 'learnt' ? 'Learn again' : 'Learn'}
+									</button>
 									<button type="button" onclick={() => deleteCustomSite(site.id)}
 										class="text-muted-foreground hover:text-red-400 hover:bg-red-400/10 p-2 rounded-lg transition-colors"
 										aria-label="Delete {site.display_name ?? site.name}">

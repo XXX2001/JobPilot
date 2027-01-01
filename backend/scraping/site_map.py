@@ -643,10 +643,22 @@ async def learn_posting(
     return Nothing("It is no posting.") if isinstance(answer, Empty) else answer
 
 
+async def posting_text(
+    page: str, url: str, source_name: str, title: str
+) -> str | Wall | Nothing:
+    """The description on a posting page, read in code where a map reads it."""
+    return read_posting(page, url, source_name) or await learn_posting(page, url, title)
+
+
 # ── The saved maps ──
 
 
 _POSTING = "#posting"  # after the host: the key of the map of its posting pages
+
+
+def unreadable_postings(url: str) -> bool:
+    """Whether no map could be written for the postings of this host a short while ago."""
+    return paused(host_of(url) + _POSTING)
 
 
 def _maps_path() -> Path:

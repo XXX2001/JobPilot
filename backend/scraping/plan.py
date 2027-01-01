@@ -1,6 +1,7 @@
 """The paced search of the job boards.
 
-The searches (keyword x place x page, per board) are a queue in the table ``search_plan``.
+The searches (keyword x place x page, per board and per site that the owner added and JobPilot
+learnt, ``ways.py``) are a queue in the table ``search_plan``.
 A scheduler tick sends at most one request per site, and only when the site's request budget
 (``backend/scraping/budget.py``) allows one: either the search that has waited longest, or
 the posting page of the best-ranked match that has no description yet
@@ -30,7 +31,7 @@ from backend.applier import autopilot
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.matching.matcher import load_matcher
-from backend.matching.prefs import load_prefs
+from backend.matching.prefs import SearchPrefs, load_prefs
 from backend.models.job import JobSource, SearchPlanItem
 from backend.models.schemas import RawJob
 from backend.monitor.store import ALERT_PENDING, ingest, raw_to_details, write_lock
@@ -38,10 +39,14 @@ from backend.scraping import (
     boards,
     budget,
     chrome_reader,
+    feeds,
+    first_visit,
     jobs_left,
     places,
+    plain_browser,
     plan_status,
     site_map,
+    ways,
 )
 from backend.scraping.boards import is_paced
 from backend.scraping.chrome_reader import ChromePostings, NotOpened, Silent, Stopped, Unread
@@ -53,6 +58,7 @@ from backend.scraping.readings import Reading, Readings
 from backend.scraping.scrapling_fetcher import ScraplingFetcher, SiteBlocked
 from backend.scraping.site_prompts import SITE_CONFIGS, display_name
 from backend.scraping.source_health import SourceHealthTracker
+from backend.scraping.ways import Asks, Feed, Learnt, NotLearnt, Pages, Visit, Way
 from backend.utils.time import naive_utc_now
 
 logger = logging.getLogger(__name__)
@@ -72,6 +78,12 @@ class Search:
     source: JobSource
     url: str
     in_chrome: bool
+    way: Way | None = None  # of a site that the owner added; None: a job board
+
+    @property
+    def name(self) -> str:
+        """Its name for the owner."""
+        return display_name(self.source.name) if self.way is None else ways.name_of(self.source)
 
     @property
     def site(self) -> str:
@@ -85,7 +97,8 @@ class Search:
     def words(self) -> str:
         where = f" in {self.item.location}" if self.item.location else ""
         chrome = " in the JobPilot Chrome" if self.in_chrome else ""
-        return f"{display_name(self.source.name)}{chrome}, “{self.item.keyword}”{where}"
+        what = f", “{self.item.keyword}”" if self.item.keyword else ""
+        return f"{self.name}{chrome}{what}{where}"
 
 
 # ── How a search ends ──
@@ -136,6 +149,27 @@ def _country(source: JobSource, place: str) -> str:
     return places.country_of(place) or (code if len(code) == 2 and code.isalpha() else "")
 
 
+def _first_query(start: str, prefs: SearchPrefs) -> Query | None:
+    """The search that a first visit makes: the one of the owner that its address holds, else
+    their first."""
+    queries = [Query(word, place) for word in prefs.keywords for place in prefs.places]
+    return next((q for q in queries if ways.KEYWORD in ways.template(start, q)),
+                queries[0] if queries else None)
+
+
+def _is_planned(source: JobSource) -> bool:
+    return is_paced(source) or ways.way_of(source) is not None
+
+
+def _wanted(source: JobSource, prefs: SearchPrefs) -> list[tuple[int, str, str]]:
+    """The searches of one source: one for each address that the settings make different."""
+    address = way.address if (way := ways.way_of(source)) else ways.KEYWORD + ways.PLACE
+    return [
+        (source.id, keyword if ways.KEYWORD in address else "",
+         place if ways.PLACE in address else "")
+        for keyword in prefs.keywords for place in prefs.places]
+
+
 class PacedSearch:
     """Owns the plan: tops it up, spends the budget tick by tick, and says where it stands."""
 
@@ -148,6 +182,7 @@ class PacedSearch:
         self.readings = Readings(fetcher, chrome)
         self.last_status: Status | None = None
         self._running = False
+        self._visits: set[int] = set()  # first visits under way, by source
         self._unread: dict[str, int] = {}  # per host, results pages in a row that were not read
 
     # ── The plan ──
@@ -155,6 +190,9 @@ class PacedSearch:
     def _search(self, item: SearchPlanItem, source: JobSource, max_age: int | None) -> Search:
         """In the signed-in Chrome where the board is searched there and knows the place; else
         signed out."""
+        if way := ways.way_of(source):
+            url = way.at(Query(item.keyword, item.location))
+            return Search(item, source, url, in_chrome=False, way=way)
         site = SITES[source.name]
         country = _country(source, item.location) or SITE_CONFIGS[source.name]["country_codes"][0]
         query = Query(item.keyword, item.location, country, max_age, item.page)
@@ -177,7 +215,7 @@ class PacedSearch:
                     SearchPlanItem.page, SearchPlanItem.last_fetched_at.is_not(None),
                     SearchPlanItem.last_fetched_at, SearchPlanItem.id))
             return [self._search(item, source, max_age)
-                    for item, source in rows if is_paced(source)]
+                    for item, source in rows if _is_planned(source)]
 
     async def top_up(self, only: set[Group] | None = None) -> PlanStatus:
         """Start the plan, or add what is missing to a plan that is under way.
@@ -195,10 +233,9 @@ class PacedSearch:
         async with write_lock(), AsyncSessionLocal() as db:
             prefs = await load_prefs(db)
             sources = {s.id: s for s in await db.scalars(
-                select(JobSource).where(JobSource.enabled)) if is_paced(s)}
+                select(JobSource).where(JobSource.enabled)) if _is_planned(s)}
             wanted = dict.fromkeys(
-                (source, keyword, place)
-                for keyword in prefs.keywords for place in prefs.places for source in sources)
+                key for source in sources.values() for key in _wanted(source, prefs))
             off_since = (await autopilot.load(db)).stopped_since
             first_pages: dict[tuple[int, str, str], SearchPlanItem] = {}
             under_way: set[Group] = set()
@@ -387,13 +424,21 @@ class PacedSearch:
     async def _ask_signed_out(self, search: Search) -> list[RawJob] | Missed:
         name = search.source.name
         try:
-            html = await self.fetcher.fetch_page(search.url, site=name)
+            match search.way:
+                case None:
+                    html = await self.fetcher.fetch_page(search.url, site=name)
+                case Feed():
+                    html = await feeds.fetch(search.url)
+                case Pages():
+                    html = await plain_browser.fetch_page(search.url)
         except budget.BudgetWait:
             raise
         except SiteBlocked as exc:
             return Refused(str(exc))
         except Exception as exc:  # noqa: BLE001 - no answer
             return Failed(f"the page could not be fetched ({type(exc).__name__})")
+        if search.way is not None:
+            return await self._read_added_site(html, search)
         try:
             jobs = await self.fetcher.read_listing(html, site=name, url=search.url)
         except Exception as exc:  # noqa: BLE001 - asking the site again would not read it
@@ -402,6 +447,17 @@ class PacedSearch:
         known = boards.read_cards(name, html) is not None if name in boards.READ_IN_CODE else (
             says_empty(html))
         return jobs if jobs or known else NotRead("the page was not recognised")
+
+    async def _read_added_site(self, text: str, search: Search) -> list[RawJob] | Missed:
+        """What a site of the owner answered, read in the way that its first visit learnt."""
+        if not text:
+            return Failed("the page is gone")
+        if isinstance(search.way, Pages):
+            return await self._read_results(text, search)
+        try:
+            return feeds.read(text, search.url, search.source.name, search.name)
+        except Exception as exc:  # noqa: BLE001 - a feed can hold anything
+            return Failed(f"the feed could not be read ({type(exc).__name__})")
 
     async def _chrome_can_search(self, search: Search) -> bool:
         name = search.source.name
@@ -436,8 +492,9 @@ class PacedSearch:
         """Code reads the page with the site's map; a model is asked only when there is no map, or
         the map no longer reads the page."""
         url, name, host = search.url, search.source.name, site_map.host_of(search.url)
+        employer = search.name if search.way else ""
         mapped = bool(site_map.card_maps(url, name))
-        jobs, why = site_map.read_cards(page, url, name)
+        jobs, why = site_map.read_cards(page, url, name, employer)
         answer: list[RawJob] | site_map.Wall | site_map.Nothing = jobs
         # "No result" counts only from a page without a list, on a site whose map has worked:
         # a full page can say it about a filter, or stand in a layout that is new.
@@ -446,11 +503,13 @@ class PacedSearch:
         elif mapped and not search.item.fail_count:
             answer = site_map.Nothing(why)  # it may only have been slow: opened once more first
         else:
-            answer = await site_map.learn_cards(page, url, name, why)
+            answer = await site_map.learn_cards(page, url, name, why, employer=employer)
         self._unread[host] = (
             self._unread.get(host, 0) + 1 if isinstance(answer, site_map.Nothing) else 0)
         match answer:
             case site_map.Wall():
+                if search.way:
+                    return Refused(str(await plain_browser.objected(url)))
                 stopped = await self.chrome.objected(url, "search")
                 return Refused(f"the site showed {stopped.note}")
             case site_map.Nothing(why=why):
@@ -464,6 +523,8 @@ class PacedSearch:
         if not places.stamp(jobs, country):
             return NotRead(f"the site searched another country than {item.location or country}")
         count, new = await store_cards(source.id, jobs)
+        if search.way:
+            return Found(count, new)
         full = count >= SITES[source.name].page_size
         pages = min(int((source.config or {}).get("max_pages") or 1), MAX_PAGES)
         return Found(count, new, deeper=full and new > 0 and item.page < pages)
@@ -502,6 +563,63 @@ class PacedSearch:
         # Part of the same request: after a switch to Off it is not a new one.
         following.pending, following.fail_count = True, 0
         following.requested_at = item.requested_at or naive_utc_now()
+
+    # ── A site that the owner added ──
+
+    def visiting(self, source_id: int) -> bool:
+        return source_id in self._visits
+
+    async def first_visit(self, source_id: int, *, confirmed: bool = False) -> Visit | None:
+        """Visit the site now, because the owner asked for it, and keep what was learnt.
+        ``confirmed``: they agreed to the other site that it leads to. A visit that fails keeps
+        what an earlier one learnt. None: the site is gone, or a visit is under way.
+
+        Raises ``budget.BudgetWait`` when the site was asked a moment ago or refuses.
+        """
+        if source_id in self._visits:
+            return None
+        self._visits.add(source_id)
+        try:
+            return await self._first_visit(source_id, confirmed)
+        finally:
+            self._visits.discard(source_id)
+
+    async def _first_visit(self, source_id: int, confirmed: bool) -> Visit | None:
+        async with AsyncSessionLocal() as db:
+            source, prefs = await db.get(JobSource, source_id), await load_prefs(db)
+        if source is None or not source.url:
+            return None
+        known = ways.visit_of(source.config)
+        start = str((source.config or {}).get("start") or source.url)
+        if confirmed and isinstance(known, Asks):
+            start = known.address
+        query = _first_query(start, prefs)
+        if query is None:
+            return NotLearnt(why="Add a search keyword in the settings first")
+        visited = await first_visit.learn(source, query, start)
+        if isinstance(visited.visit, NotLearnt) and isinstance(known, Learnt):
+            return visited.visit
+        async with write_lock(), AsyncSessionLocal() as db:
+            row = await db.get(JobSource, source_id)
+            if row is None:
+                return None
+            row.config = (row.config or {}) | {
+                "start": start, "visit": visited.visit.model_dump(mode="json")}
+            await db.commit()
+        if isinstance(visited.visit, Learnt):
+            await self._keep_first_jobs(source_id, visited, query)
+        return visited.visit
+
+    async def _keep_first_jobs(
+        self, source_id: int, visited: first_visit.Visited, query: Query
+    ) -> None:
+        """Put the searches of the site into the plan, and take the jobs of the one just made."""
+        await self.top_up(only=set())
+        made = [s for s in await self.searches() if s.source.id == source_id
+                and s.way is not None and s.url == s.way.at(query)]
+        for search in made[:1]:
+            answer = await self._store(search, visited.jobs)
+            await self._mark(search.item.id, answer)
 
     # ── Status ──
 

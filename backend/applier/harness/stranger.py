@@ -9,7 +9,7 @@ address of the job as the search or the posting named it, not the address that h
 So what it sends holds no profile. Only the address that the button led to comes back, and
 JobPilot opens it in its own tab with a plain read, as it opens a link.
 
-Both browsers must stand on the same job: the same address, title and heading.
+Both browsers must stand on the same job: the same address, title and main headings.
 """
 
 from __future__ import annotations
@@ -39,8 +39,11 @@ _PLACES = ("(all, mark) => all.flatMap((e, i) => JSON.stringify(" + MARK + ") ==
            "e.checkVisibility() && !e.matches(':disabled') ? [i] : [])")
 _LINKS = r"""all => all.filter(e => e.checkVisibility() && URL.canParse(e.href)).map(e =>
     [e.href, (e.innerText || e.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim()])"""
-_HEADING = r"""() => [document.title, document.querySelector('h1')?.textContent || '']
-    .join('\n').replace(/[^\S\n]+/g, ' ').trim()"""
+# The number of unread messages can stand before a title.
+_HERE = r"""() => { const plain = t => (t || '').replace(/\s+/g, ' ').trim();
+    return [[plain(document.title).replace(/^\(\d+\) /, ''), navigator.language],
+        [...document.querySelectorAll('h1,h2')].filter(e => e.checkVisibility())
+            .map(e => plain(e.textContent)).filter(Boolean)]; }"""
 PRESSABLE = "a, button, input[type=submit], input[type=button], [role=button]"
 # An address can itself say who reads the page, or carry his session.
 _KNOWN_BY_ADDRESS = re.compile(
@@ -49,19 +52,30 @@ _KNOWN_BY_ADDRESS = re.compile(
     r"(?:\w*[_-])?(?:sid|uid|key|code))=", re.I)
 # Where a click on an advertisement came from. The job page is the same without it.
 _TRACKS = re.compile(r"(?:utm_\w+|\w*clid|li_fat_id|trk\w*|trackingid|_ccid)(?:=.*)?", re.I)
+_EXPLAINS = re.compile(r"\W*(?:how|comment|wie)\b", re.I)  # "How to apply", in the menu
 # A page on which one site hands an account to another.
-_HANDS_OVER = re.compile(r"/(?:oauth2?|openid-connect|authori[sz]e|authori[sz]ation)\b", re.I)
+_HANDS_OVER = re.compile(
+    r"^https?://(?:accounts\.google|login\.microsoftonline|login\.live|appleid\.apple|(?:www\.)?facebook)\.com/|"
+    r"^[^?#]*/(?:oauth2?|openid-connect|authori[sz]e|authori[sz]ation|saml2?|adfs|sso)\b", re.I)
 
 
 class Here(NamedTuple):
     """The job page in the applicant's tab. It is compared, and not handed on."""
 
     address: str
-    heading: str
+    title: str
+    language: str
+    headings: frozenset[str]
+
+    def shown_by(self, other: Here) -> bool:
+        """Whether *other* is this page. It may hold more: a notice that was closed here."""
+        return bool(self.headings) and self.headings <= other.headings and (
+            _plain(self.address), self.title) == (_plain(other.address), other.title)
 
 
 async def here(page: Page) -> Here:
-    return Here(page.url, await page.evaluate(_HEADING))
+    (title, language), headings = await page.evaluate(_HERE)
+    return Here(page.url, title, language, frozenset(headings))
 
 
 def _plain(address: str) -> str:
@@ -80,9 +94,16 @@ def shareable(address: str) -> str:
 
 
 def _asks(snap: Snapshot) -> set[str]:
-    """What the page asks for, without what the site has around its pages."""
-    return {a["label"] for a in controls(snap)
-            if a["kind"] in {"fill", "select"} and not a.get("around")} | {
+    """What the page asks for, without what the site has around its pages.
+
+    Nothing on a page with "Apply" links: it shows jobs. A single list sorts or filters them.
+    """
+    fields = [a for a in controls(snap) if a["kind"] in {"fill", "select"} and not a.get("around")]
+    if len(fields) == 1 and fields[0]["kind"] == "select" or any(
+            APPLY.search(a["label"]) and not _EXPLAINS.match(a["label"])
+            and (a.get("opens_page") or a.get("link_to")) for a in controls(snap)):
+        fields = []
+    return {a["label"] for a in fields} | {
         f"file {n}" for n, _ in enumerate(snap["uploads"])} | {
         f"secret {n}" for n, _ in enumerate(snap["private_boxes"])}
 
@@ -91,7 +112,7 @@ def _may_lead_to(address: str, start: str) -> bool:
     """No site of its own rules, and no page where one site would hand an account to another."""
     return (address.startswith(("http://", "https://"))
             and site_policy.site_of(address) in {"known_system", "other"}
-            and not (_HANDS_OVER.search(urlsplit(address).path)
+            and not (_HANDS_OVER.search(address)
                      and budget.site_key(address) != budget.site_key(start)))
 
 
@@ -118,8 +139,8 @@ async def _led_to(context: BrowserContext, page: Page, before: set[str],
                   known: set[str]) -> str:
     """The address that the press led to, or a link that it showed.
 
-    An address counts when its page asks for something that the job page did not, or is the page of
-    another site with an "Apply" of its own. A page of thanks is neither.
+    An address counts when its page asks for something that the job page did not. A page of thanks
+    and a list of jobs do not.
     """
     start, last = page.url, ""
     seen: list[tuple[str, str]] = []
@@ -136,8 +157,7 @@ async def _led_to(context: BrowserContext, page: Page, before: set[str],
                     last = address  # It may be one stop of several.
                 elif not _may_lead_to(address, start):
                     return ""
-                elif _asks(snap) - before or budget.site_key(address) != budget.site_key(start) and any(
-                        APPLY.search(a["label"]) for a in controls(snap) if a["kind"] == "click"):
+                elif _asks(snap) - before:
                     return address
                 continue
             new = [link for link in await _links(page) if link[0] not in known]
@@ -149,7 +169,7 @@ async def _led_to(context: BrowserContext, page: Page, before: set[str],
     return ""
 
 
-async def leads_to(address: str, tab: Here, mark: str, language: str) -> str:
+async def leads_to(address: str, tab: Here, mark: str) -> str:
     """Where the control *mark* of the job page leads a visitor who is signed in nowhere, or "".
 
     *address*: the page as the search or the posting named it. *tab*: the same page as the
@@ -159,14 +179,13 @@ async def leads_to(address: str, tab: Here, mark: str, language: str) -> str:
         if not (public := shareable(address)):
             return ""
         # The wait for the one browser does not count.
-        async with plain_browser.open_browser(language) as context, asyncio.timeout(WITHIN_S):
+        async with plain_browser.open_browser(tab.language) as context, asyncio.timeout(WITHIN_S):
             page = await context.new_page()
             answer = await page.goto(public, wait_until="load", timeout=30_000)
             if blocks.of(page.url, await page.title(), answer.status if answer else 200):
                 return ""  # The site objects. Nobody tries another way in.
             await asyncio.sleep(_SETTLE_S)
-            shown = await here(page)
-            if (_plain(shown.address), shown.heading) != (_plain(tab.address), tab.heading):
+            if not tab.shown_by(await here(page)):
                 return ""  # Another job, or a page that only the applicant gets.
             pressable = page.locator(PRESSABLE)
             places: list[int] = await pressable.evaluate_all(_PLACES, mark)
@@ -176,6 +195,13 @@ async def leads_to(address: str, tab: Here, mark: str, language: str) -> str:
             known = {link for link, _ in await _links(page)}
             # By a script: a notice may lie over the page, and nobody answers it here.
             await pressable.nth(places[0]).evaluate("e => e.click()")
-            return await _led_to(context, page, before, known)
+            found = await _led_to(context, page, before, known)
+            if found and found != page.url:
+                # It may pass on to a site that is never opened in the applicant's tab.
+                await page.goto(found, wait_until="load", timeout=30_000)
+                await asyncio.sleep(_SETTLE_S)
+                if not _may_lead_to(page.url, public):
+                    return ""
+            return found
     except (TimeoutError, OSError, PlaywrightError, ValueError):
         return ""

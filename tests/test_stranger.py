@@ -42,7 +42,7 @@ ASKS = """<h1>Technicien</h1><p>Tous les champs sont obligatoires</p>
 async def site(browser, monkeypatch):  # noqa: F811
     """A server that knows the applicant by a cookie, and that would take his application."""
     state = SimpleNamespace(offer=POSTS, way="", leads="/form", form=FORM, posts=[], browsers=0, status=200,
-                            pages={})
+                            pages={"/passes-on": "https://www.linkedin.com/oauth/v2/authorization?x=1"})
 
     class Employer(BaseHTTPRequestHandler):
         def answer(self, body: str, status: int = 200, to: str = "") -> None:
@@ -60,7 +60,7 @@ async def site(browser, monkeypatch):  # noqa: F811
             known = self.headers.get("Cookie")
             page = state.pages.get(self.path, {"/offer": state.offer, "/form": state.form}.get(
                 path, "<h1>Merci</h1>"))
-            if page.startswith("/"):  # Signed out, the site shows something else.
+            if page.startswith(("/", "https:")):  # Signed out, the site shows something else.
                 return self.answer(state.offer) if known else self.answer("", 302, page)
             self.answer(page, 200 if known else state.status)
 
@@ -146,6 +146,8 @@ async def test_a_button_that_asks_for_the_way_leads_to_it(site, way):
     '<a href="https://www.linkedin.com/jobs/view/9">Postuler</a>',
     '<a href="https://login.example/oauth2/authorize?x=1">Se connecter</a>',
     '<a href="/form" hidden>Postuler</a>',
+    '<a href="/form">Postuler via LinkedIn</a>',
+    '<a href="/passes-on">Se connecter</a>',
     '<a href="/form">Postuler avec mon profil LinkedIn</a>'])
 async def test_a_way_that_is_not_clear_is_not_taken(site, way):
     site.offer, site.way = ASKS, way
@@ -174,7 +176,9 @@ async def test_a_button_below_the_screen_is_brought_into_view(site):
 
 @pytest.mark.parametrize("below", [
     "<h2>Offres similaires</h2><h3>Directeur</h3><a href='/form'>Postuler</a>",
-    "<ul><li>Directeur <a href='/form'>Postuler</a></ul>",
+    "<h2>Ces offres peuvent vous plaire</h2><div>Directeur <a href='/form'>Postuler</a></div>",
+    "<h2>Offres similaires</h2><form method=post action=/offer><button>Postuler</button></form>",
+    "<form method=post action=/offer><button>Postuler</button></form>" * 3,
     "<a href='/form'>Comment postuler ?</a>"])
 async def test_the_button_of_another_job_is_not_brought_into_view(site, below):
     site.offer = f"<h1>Technicien</h1><p style='height:3000px'>Missions</p>{below}"
@@ -192,7 +196,7 @@ async def test_the_part_after_the_hash_can_name_the_job(site):
 
 
 async def test_another_job_for_a_visitor_is_not_pressed(site):
-    site.pages = {"/offer?id=5": "/offer?id=9"}
+    site.pages["/offer?id=5"] = "/offer?id=9"
     refused(site, await apply(site, *[PRESS] * 3, at="/offer?id=5"))
     assert site.browsers == 1 and not site.posts
 
@@ -239,6 +243,57 @@ async def test_a_sign_in_page_is_a_way_on(site):
     assert site.page.url.endswith("/form")
 
 
+@pytest.mark.parametrize("jobs", [
+    "<h1>Nos offres</h1><label>Trier par<select><option>Date<option>Lieu</select></label><a href='/o/2'>Voir</a>",
+    "<h1>Nos offres</h1><label>Métier<input></label><label>Lieu<input></label><p>Directeur <a href='/o/2'>Postuler</a></p>"])
+async def test_a_list_of_jobs_is_no_form(site, jobs):
+    site.form = jobs
+    refused(site, await apply(site, *[PRESS] * 3))
+    assert len(site.posts) == 1
+
+
+async def test_a_job_that_a_lower_heading_names_is_compared(site):
+    site.offer = POSTS.replace("<h1>Technicien</h1>", """<h1>Nos offres</h1><h2>Technicien</h2><script>
+        if (!document.cookie) document.querySelector('h2').textContent='Directeur'</script>""")
+    refused(site, await apply(site, *[PRESS] * 3))
+    assert site.browsers == 1 and not site.posts
+
+
+async def test_a_page_without_a_heading_is_not_recognised(site):
+    site.offer = POSTS.replace("h1>", "p>")
+    refused(site, await apply(site, *[PRESS] * 3))
+    assert site.browsers == 1 and not site.posts
+
+
+async def test_a_notice_that_only_the_other_browser_sees_is_no_other_job(site):
+    site.offer = POSTS + """<script>if (!document.cookie)
+        document.body.insertAdjacentHTML('beforeend', '<h2>Cookies</h2>')</script>"""
+    await apply(site, PRESS, FILL)
+    assert site.page.url.endswith("/form")
+
+
+async def test_a_button_that_nobody_sees_does_not_count(site):
+    twin = '<input type=submit id=high name=high value="Postuler" {}>'
+    site.offer = POSTS + twin.format("hidden") + twin.format("disabled")
+    await apply(site, PRESS, FILL)
+    assert site.page.url.endswith("/form")
+
+
+async def test_two_new_tabs_are_not_told_apart(site):
+    site.offer = """<h1>Technicien</h1><form method=post action=/offer onsubmit="event.preventDefault();
+        open('/form');open('/form?ad=1')"><input type=submit name=h value=Postuler></form>"""
+    await site.page.goto(site.address + "/offer")
+    mark = await site.page.locator("[name=h]").evaluate(f"e => JSON.stringify({stranger.MARK})")
+    assert not await stranger.leads_to(site.page.url, await stranger.here(site.page), mark)
+    assert site.browsers == 1
+
+
+async def test_an_address_with_a_session_is_opened_by_nobody(site):
+    result = await apply(site, *[PRESS] * 3, public=site.address + "/offer?token=1")
+    refused(site, result)
+    assert not site.browsers
+
+
 class Thanks(Posting):
     async def complete_json(self, *args, **kwargs):
         answer = await super().complete_json(*args, **kwargs)
@@ -246,19 +301,19 @@ class Thanks(Posting):
             **answer, "operation": "DONE", "target": "none", "page_kind": "application_received"}
 
 
-async def test_thanks_to_the_other_visitor_are_not_for_the_applicant(site):
-    site.form = "<h1>Merci</h1><p>Candidature reçue</p><a href='/more'>Postuler à une autre offre</a>"
-    site.leads = site.address.replace("127.0.0.1", "localhost") + "/form"
-    with pytest.raises(HarnessBlocked):
+async def test_a_read_that_is_thanked_for_may_have_sent_something(site):
+    """Signed out, the address is a form. To the applicant the same address says thanks."""
+    site.form = f"{FORM}<script>if (document.cookie) document.body.innerHTML='<h1>Candidature reçue</h1>'</script>"
+    with pytest.raises(HarnessBlocked) as stopped:
         await apply(site, PRESS, ("DONE",), model=Thanks)
-    assert "localhost" in site.page.url
+    assert site.page.url.endswith("/form") and stopped.value.result.maybe_sent
 
 
 async def test_a_button_is_pressed_for_at_most_two_pages(site):
     site.offer = "<h1>T</h1><form method=post action=/offer><input type=submit name=h value=Postuler></form>"
     asked = []
 
-    async def ask(tab, mark, language):
+    async def ask(tab, mark):
         asked.append(tab.address)
         return f"{site.address}/offer?step={len(asked)}"
     await site.page.goto(site.address + "/offer")

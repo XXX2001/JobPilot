@@ -35,7 +35,7 @@ from backend.matching.prefs import load_prefs
 from backend.models.job import JobSource, SearchPlanItem
 from backend.models.schemas import RawJob
 from backend.monitor.store import ALERT_PENDING, ingest, raw_to_details, write_lock
-from backend.scraping import boards, budget, chrome_reader, plan_status, site_map
+from backend.scraping import boards, budget, chrome_reader, jobs_left, plan_status, site_map
 from backend.scraping.boards import is_paced
 from backend.scraping.chrome_reader import ChromePostings, NotOpened, Silent, Stopped, Unread
 from backend.scraping.custom_sites import recent
@@ -257,8 +257,9 @@ class PacedSearch:
             (_local_day(now) - _local_day(last)).days >= max(1, round(hours / 24)))
 
     async def _repeat_if_due(self) -> None:
-        """Start finished searches again. Each group by itself: a board that keeps refusing must
-        not hold the others back, nor a Chrome that is away the signed-out searches."""
+        """Start finished searches again, once the jobs already found are done. Each group by
+        itself: a board that keeps refusing must not hold the others back, nor a Chrome that is
+        away the signed-out searches."""
         async with AsyncSessionLocal() as db:
             hours = (await autopilot.load(db)).repeat_hours
         if hours <= 0:
@@ -272,6 +273,8 @@ class PacedSearch:
             and (not key[1] or chrome_reader.search_hours(
                 group[0].source.name, chrome_reader.local_now()))
         }
+        if due and await jobs_left.count(self.readings):
+            return
         if due or not groups:
             logger.info("Search plan: %d boards start again after %.1f h", len(due), hours)
             await self.top_up(only=due)
@@ -340,6 +343,8 @@ class PacedSearch:
         """Per board, the signed-in pages of today that the searches still need."""
         async with AsyncSessionLocal() as db:
             hours = (await autopilot.load(db)).repeat_hours
+        if hours > 0 and await jobs_left.count(self.readings):
+            hours = 0  # no search starts again today before those jobs are done
         groups: dict[str, list[Search]] = {}
         for search in await self.searches():
             if search.in_chrome:

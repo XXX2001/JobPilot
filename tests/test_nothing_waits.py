@@ -16,9 +16,11 @@ from backend.applier.harness.infer import (
     Papers,
     Proposal,
     Review,
+    accepted,
     allowed,
     heard_of_it,
     owners_alone,
+    topic,
 )
 from backend.applier.harness.outcome import MAYBE_SENT, NOT_SENT
 from backend.database import AsyncSessionLocal
@@ -34,8 +36,10 @@ from tests.test_autopilot_send import (  # noqa: F401
     auto,
     by_itself,
     form,
+    judging,
     silent,
 )
+from tests.test_harness_facts import ScriptedModel
 from tests.test_harness_runner import browser, offline, tab  # noqa: F401
 from tests.test_prepare import rows, seed
 
@@ -347,6 +351,17 @@ async def test_an_unsent_form_gets_one_more_try_after_a_day_or_a_version(
         assert await autopilot._retryable(db) == set()  # once
 
 
+async def test_a_note_about_the_models_does_not_hide_that_nothing_was_sent(auto, by_itself, papers):  # noqa: F811
+    """The start of the reason says whether the job may be tried again."""
+    away = ScriptedModel([])
+    away.served_models = AsyncMock(return_value=[])
+    asks = judging(ScriptedModel([*FILL, ("ASK_OWNER", "Shoe size", "needs_owner")]), "none")
+    papers(Proposal())
+    _, request = await auto.run(form(NAME, "<label>Shoe size <input name=s required></label>"),
+                                models=[away, asks], mode="auto", **ALL)
+    assert request.reason.startswith(NOT_SENT) and "local model" in request.reason, request.reason
+
+
 async def test_a_waiting_form_of_the_owner_stops_no_picked_one(monkeypatch):
     monkeypatch.setattr(autopilot, "opens_at", lambda state, now: None)
     monkeypatch.setattr(prepare, "tabs_max", AsyncMock(return_value=1))
@@ -399,6 +414,36 @@ async def test_an_accepted_consent_is_not_open_again_on_the_review_page(
     assert len(auto.model.pages) <= len(calls) + 3  # not one for each screen of the review page
 
 
+async def test_another_consent_with_the_same_words_is_not_the_accepted_one(auto, by_itself, papers):  # noqa: F811
+    """It came ticked on a later step, and the words around it ask for more."""
+    html = reviewed("on = true").replace(
+        f"<p>{CONSENT}</p><p>Yes</p>", "<p>Your data goes to our partner companies for five years.</p>"
+        f"<label><input type=checkbox required checked> {CONSENT}</label>")
+    calls = [*FILL, ("WAIT",), ("CLICK", "Review", "none")]
+    papers(*[Proposal()] * 9)
+    application, request = await auto.run(html, calls, **ALL)
+    assert application.status == "cancelled" and "no answer for" in request.reason, request.reason
+
+
+async def test_the_same_consent_on_a_later_step_is_the_accepted_one(auto, by_itself, papers):  # noqa: F811
+    notice = "<p>Your data is used for this application.</p>"
+    html = reviewed("on = true").replace("<label id=ask>", notice + "<label id=ask>").replace(
+        f"<h4>Additional questions</h4><p>{CONSENT}</p><p>Yes</p>",
+        f"{notice}<label><input type=checkbox required checked> {CONSENT}</label>")
+    calls = [*FILL, ("WAIT",), ("CLICK", "Review", "none")]
+    application, request = await auto.run(html, calls, **ALL)
+    assert application.status == "applied", request.reason
+
+
+async def test_a_question_made_of_buttons_is_not_scrolled_past(auto, by_itself, papers):  # noqa: F811
+    html = form(NAME, """<div style=height:900px></div><div style=height:850px role=group aria-label="Shift*">
+        <p>Which shift?*</p><button type=button>Early</button><button type=button>Late</button></div>
+        <div style=height:900px></div>""")
+    papers(*[Proposal()] * 9)
+    await auto.run(html, [*FILL], **ALL)
+    assert any("Late" in [e["label"] for e in page["elements"]] for page in auto.model.pages)
+
+
 PAPERS = Papers("PhD in Biology, Example University\n2024 - present\nEnglish C1, German A2, Dutch: basic\n"
                 "Robotics engineer, Sample Labs", company="Fictive Foods")
 
@@ -420,17 +465,98 @@ PAPERS = Papers("PhD in Biology, Example University\n2024 - present\nEnglish C1,
     ("absent", "Do you have family in France?", "France", ""),
     ("absent", "Have you ever had a professional licence revoked?", "revoked", ""),
     ("absent", "Were you employed during the last 6 months?", "last 6 months", ""),
+    ("absent", "Do you have experience with machine learning?", "machine learning", ""),
+    ("absent", "Have you ever worked for Sample Labs?", "worked for Sample Labs", ""),
+    ("posting", "What is your level of German for this position?", "", "German C1"),
+    ("posting", "Desired pay for this position", "", "pay 30000"),
+    ("stated", "Have you ever worked with us?", "us", "Robotics engineer"),
+    ("stated", "Are you a qualified electrician?", "qualified", "Robotics engineer"),
+    ("willing", "Are you comfortable working at heights on site?", "", ""),
+    ("willing", "Are you physically able to work nights?", "", ""),
 ])
 async def test_code_lets_no_claim_through_that_the_papers_do_not_make(basis, question, about, quote):
-    answer = "No" if basis == "absent" else "Yes"
+    answer = {"absent": "No", "posting": quote}.get(basis, "Yes")
     proposal = Proposal(answer=answer, basis=basis, about=about, quote=quote)
-    assert allowed(question, ["Yes", "No"], proposal, PAPERS) is None
+    options = [] if basis == "posting" else ["Yes", "No"]
+    assert allowed(question, options, proposal, PAPERS) is None
+
+
+@pytest.mark.parametrize("question, about", [
+    ("Have you ever worked here before?", "worked here"),
+    ("Avez-vous déjà travaillé chez nous ?", "travaillé chez nous"),
+    ("Have you ever worked for Fictive Foods?", "Fictive Foods")])
+async def test_an_earlier_job_is_denied_only_when_the_papers_do_not_name_the_employer(question, about):
+    options = ["Oui", "Non"] if "vous" in question else ["Yes", "No"]
+    no = Proposal(answer=options[1], basis="absent", about=about)
+    assert allowed(question, options, no, PAPERS) == options[1]
+    assert allowed(question, options, no, Papers(PAPERS.cv, company="Sample Labs")) is None
+    assert allowed(question, options, no, Papers(PAPERS.cv)) is None
+
+
+@pytest.mark.parametrize("company", [
+    "Continental", "Technip Energies", "Schneider Electric", "Universal Robots", "Group France SAS"])
+async def test_a_part_of_an_employer_name_in_the_cv_is_no_earlier_job(company):
+    cv = ("Technician for control systems in France. Electric drives, robots. "
+          "Group project for a laboratory. English C1")
+    no = Proposal(answer="No", basis="absent", about="worked for us")
+    ask = lambda text: allowed(  # noqa: E731
+        "Have you ever worked for us?", ["Yes", "No"], no, Papers(text, company=company))
+    assert ask(cv) == "No" and ask(f"{cv}\nEngineer at {company}") is None
+
+
+@pytest.mark.parametrize("question, about, quote", [
+    ("Have you worked with ROS 2?", "ROS 2", "Python and ROS 2"),
+    ("Haben Sie schon mit Python gearbeitet?", "Python", "Python and ROS 2"),
+    ("Do you have experience with medical devices?", "medical devices", "medical devices")])
+async def test_work_with_a_thing_is_no_question_about_an_employer(question, about, quote):
+    options = ["Ja", "Nein"] if "Sie" in question else ["Yes", "No"]
+    papers = Papers("Robot arm with Python and ROS 2. Tests of medical devices.", company="Fictive Foods")
+    said = Proposal(answer=options[0], basis="stated", about=about, quote=quote)
+    assert not owners_alone(question)
+    skill = topic(question, papers.company)
+    assert options[0] in (allowed(question, options, said, papers),
+                          skill and accepted(skill, options, said, papers.cv))
+
+
+@pytest.mark.parametrize("question, willing", [
+    ("Are you comfortable working in an onsite setting?", True),
+    ("We must fill this position urgently. Can you start immediately?", True),
+    ("This role requires occasional travel. Are you willing to travel?", True),
+    ("Le poste est basé à Lyon. Êtes-vous mobile ?", True),
+    ("Sind Sie ab sofort verfügbar?", True),
+    ("Are you willing to relocate to Switzerland?", True),
+    ("Are you available to work in Switzerland?", False),
+    ("Are you a Nurse available for night shifts?", False),
+    ("Sind Sie mobil mit Gabelstaplerschein im Schichtdienst?", False)])
+async def test_only_what_an_applicant_may_simply_accept_is_accepted(question, willing):
+    yes = Proposal(answer="Yes", basis="willing")
+    assert (allowed(question, [], yes, PAPERS) == "Yes") is willing
+
+
+async def test_a_stored_value_without_a_limit_stops_nothing():
+    yes = Proposal(answer="Yes", basis="willing")
+    for meaning, value in (("Earliest start date", "Immediately"), ("Notice period", "None")):
+        papers = Papers(PAPERS.cv, [Fact("k", meaning, value)])
+        assert allowed("Are you available to start immediately?", ["Yes", "No"], yes, papers) == "Yes"
+
+
+async def test_the_posting_answers_what_is_asked_about_the_job():
+    papers = Papers(PAPERS.cv, posting="Department Production, reference R-22, pay 30000, German C1")
+    said = Proposal(answer="R-22", basis="posting", quote="reference R-22")
+    assert allowed("Reference of the job", [], said, papers) == "R-22"
+    for question, answer in (("Desired pay for this position", "30000"),
+                             ("Your level of German for this position", "German C1")):
+        said = Proposal(answer=answer, basis="posting", quote=answer)
+        assert owners_alone(question) or allowed(question, [], said, papers) is None
 
 
 @pytest.mark.parametrize("question", [
     "Sind Sie vorbestraft?", "Avez-vous déjà été condamné ?", "Are you an EU national?",
     "Êtes-vous ressortissant de l'Union européenne ?", "Haben Sie eine gültige Arbeitsgenehmigung?",
-    "Do you have unrestricted working rights in the UK?", "Do you have the right to live in Germany?"])
+    "Do you have unrestricted working rights in the UK?", "Do you have the right to live in Germany?",
+    "Are you vaccinated?", "Êtes-vous en situation de handicap ?", "Are you over 18?",
+    "Êtes-vous majeur ?", "Do you have children?", "Are there any charges pending against you?",
+    "Avez-vous un titre de séjour ?", "Wunschgehalt"])
 async def test_the_state_of_the_law_is_never_inferred(question):
     assert owners_alone(question)
 
@@ -444,10 +570,19 @@ async def test_a_stored_limit_is_no_yes_to_any_place(question):
     assert allowed(question, ["Yes", "No"], yes, limited) is None
 
 
+async def test_a_notice_period_is_no_yes_to_an_immediate_start():
+    yes = Proposal(answer="Yes", basis="willing")
+    asked = "Are you available to start immediately?"
+    assert allowed(asked, ["Yes", "No"], yes, PAPERS) == "Yes"
+    bound = Papers(PAPERS.cv, [Fact("k", "Notice period", "3 months")])
+    assert allowed(asked, ["Yes", "No"], yes, bound) is None
+
+
 async def test_the_source_is_the_plainest_entry_and_answers_one_question():
     options = ["LinkedIn employee referral", "LinkedIn"]
     assert heard_of_it("How did you hear about us?", options, "LinkedIn") == "LinkedIn"
     assert heard_of_it("How did you hear about us? What drives you?", [], "LinkedIn") is None
+    assert heard_of_it("How did you hear about us?", ["Online event", "Internet"], "LinkedIn") == "Internet"
 
 
 @pytest.mark.parametrize("said, left", [

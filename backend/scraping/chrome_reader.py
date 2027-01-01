@@ -31,7 +31,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
-from playwright.async_api import BrowserContext, Page
+from playwright.async_api import BrowserContext, Page, Response
 from playwright.async_api import Error as PlaywrightError
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -85,11 +85,12 @@ _SIGNS = """(path) => {
 
 
 class Objection(RuntimeError):
-    """The site objects to the read. ``note`` says what it showed, without any page text."""
+    """The site objects to the read. ``note`` says what it showed, without any page text;
+    ``retry_after``: the seconds that it asked for, where it did."""
 
-    def __init__(self, note: str) -> None:
+    def __init__(self, note: str, retry_after: float | None = None) -> None:
         super().__init__(note)
-        self.note = note
+        self.note, self.retry_after = note, retry_after
 
 
 class NoAnswer(RuntimeError):
@@ -224,23 +225,27 @@ def _same_posting(asked: str, shown: str) -> bool:
     return blocks.path_of(asked) == blocks.path_of(shown)
 
 
-async def _arrive(context: BrowserContext, page: Page, url: str) -> Callable[[], bool]:
-    """Load ``url`` in ``page``. Returns what tells, now and later, whether the page led to
-    another site; that call and this one raise when the site objects."""
+async def _arrive(
+    context: BrowserContext, page: Page, url: str,
+    stays: Callable[[str, str], bool] = _authorized,
+) -> Callable[[], str]:
+    """Load ``url`` in ``page``, and no page that is not where ``stays(url, page)``. Returns what
+    tells, now and later, where the page led instead, or ""; that call and this one raise when the
+    site objects."""
     kept_from: list[str] = []  # the pages that the tab asked for and did not get
 
     def refuse(address: str) -> bool:
-        if blocks.at(address) or not _authorized(url, address):
+        if blocks.at(address) or not stays(url, address):
             kept_from.append(address)
             return True
         return False
 
-    def turned_away() -> bool:
-        """Whether the page led somewhere else. A sign-in or check page is an objection."""
+    def turned_away() -> str:
+        """Where else the page led, or "". A sign-in or check page is an objection."""
         for address in kept_from:
             if wall := blocks.at(address):
                 raise Objection(wall)
-        return bool(kept_from)
+        return kept_from[0] if kept_from else ""
 
     await quiet.guard_documents(context, page, refuse)
     try:
@@ -250,7 +255,7 @@ async def _arrive(context: BrowserContext, page: Page, url: str) -> Callable[[],
             raise
         response = None  # the page that it led to was refused
     if not turned_away():
-        _check_answer(response.status if response is not None else 200, page.url)
+        _check_answer(response, page.url)
     return turned_away
 
 
@@ -273,9 +278,11 @@ async def objections() -> dict[str, budget.BudgetWait]:
             if (stop := await budget.objection(f"{site}.com")) is not None}
 
 
-def _check_answer(status: int, shown: str) -> None:
+def _check_answer(response: Response | None, shown: str) -> None:
+    status = response.status if response is not None else 200
     if block := blocks.of(shown, status=status):
-        raise Objection(block)
+        raise Objection(
+            block, budget.retry_after_seconds(response.headers) if response is not None else None)
     if status in _GONE_STATUS:
         raise Gone(f"HTTP {status}")
     if status >= 400:

@@ -32,6 +32,7 @@ from pydantic import BaseModel
 
 from backend.applier import experience
 from backend.applier.harness.form_model import (
+    work_words,
     Fact,
     _normal,
     match_option,
@@ -39,6 +40,7 @@ from backend.applier.harness.form_model import (
     topics,
     withholds,
 )
+from backend.applier.persona import EU, job_countries
 from backend.llm.base import LLMClient
 
 logger = logging.getLogger(__name__)
@@ -167,7 +169,8 @@ def accepted(asked: Topic, options: Sequence[str], proposal: Proposal, cv_text: 
         return None
     if asked.kind == "years":
         # "15" with the quote "2 years" is no proof.
-        return answer if said.isdigit() and said in re.findall(r"\d+", quote) else None
+        return answer if said.isdigit() and said in re.findall(r"\d+", quote) and not re.search(
+            rf"(?<!\d){said}\W{{0,3}}{_IN_MONTHS.pattern}", quote) else None
     return answer if said in _YES else None
 
 
@@ -177,7 +180,7 @@ def accepted(asked: Topic, options: Sequence[str], proposal: Proposal, cv_text: 
 _WILLING = re.compile(
     r"\b(?:willing\w*|ready to|prepared to|open to|happy to|comfortable|flexib\w*|mobiles?|mobility|"
     r"available|availability|able to|can you|would you|interested in|do you accept|"
-    r"prets?|prete?s?|dispose\S* a|acceptee?s?|accepts|disponib\w*|mobilite|ouverte?s? a|souhait\w*|interesse\w*|"
+    r"prets?|prete?s?|dispose\S* a|acceptee?s?|accepts|disponib\w*|mobilite|ouverte?s? (?:a|aux?)|souhait\w*|interesse\w*|"
     r"accept(?:ez|eriez)-vous|envisag\w*|pouvez-vous|pourriez-vous|"
     r"\w*bereit|flexibel|mobil|verfugbar|interessier\w*|offen fur|konnen sie)\b")
 # What nearly every applicant may say yes to. Anything else that is asked so may be a claim.
@@ -188,13 +191,67 @@ _CONDITIONS = re.compile(
     r"nuits?|horaires?|3x8|2x8|5x8|equipes?|astreintes?|samedis?|dimanches?|deplac\w*|voyag\w*|demenag\w*|"
     r"mobilite|mobiles?(?! (?:phone|number|app))|commenc\w*|demarr\w*|debut\w*|disponibilite|immediatement|"
     r"sur site|presentiel|teletravail|hybride|temps (?:plein|partiel|complet)|interim|etranger|"
-    r"nacht\w*|schicht\w*|wochenend\w*|uberstunden|reise\w*|umzu?zieh\w*|umzug|pendeln|anfangen|"
+    r"nacht\w*|schicht\w*|wochenend\w*|uberstunden|(?:dienst)?reise\w*|umzu?zieh\w*|umzug|pendeln|anfangen|"
     r"beginnen|sofort|vor ort|homeoffice|vollzeit|teilzeit|ausland|"
     r"(?:this|the|our|ce|cet|notre|diese\w*) (?:role|position|job|opportunity|poste|offre|stelle)|"
     r"(?:work|travailler|arbeiten) (?:in|from|at|a|en|au|dans)|"
     r"in \w+ (?:zu )?arbeiten)\b")
 _LANGUAGE = (r"german|french|english|spanish|italian|dutch|allemand|francais|anglais|espagnol|italien|"
              r"neerlandais|portug\w*|polish|polonais|polnisch\w*|arab\w*|greek|grec|chinese|chinois|deutsch\w*|franzosisch\w*|englisch\w*|spanisch\w*|italienisch\w*")
+# The other words of such a question. With any word that stands in none of these lists the
+# question asks for more ("at heights", "and experienced", "physically"), and is no matter of will.
+_PLAIN = frozenset("""
+    are you your is it be to the an and or for of on in at by with this that our we us if as would will could
+    do does so please from up until least about within into any all such other occasional occasionally
+    regular regularly frequent frequently sometimes some work working hours hour day days week weeks month
+    months per time times percent role position job opportunity company team site sites location locations
+    schedule schedules basis rotating early late evening evenings morning mornings bank holiday holidays
+    required needed necessary business national nationally international internationally country region
+    professional accept do consider considering geographically geographic daily soon now today possible
+    asap part full different various between several must fill urgent urgently reliably customer
+    customers public next office setting environment pattern when needed happy three two four five one all
+    role's there
+    etes vous etre votre vos est il elle que qui le la les un une des du de d l a au aux en et ou pour par
+    sur dans avec ce cet cette ces notre nos nous si oui non seriez serez avez auriez travailler travail
+    travaillez poste offre emploi equipe heures heure jour jours semaine semaines mois temps regulierement
+    occasionnellement ponctuels ponctuellement frequents frequent reguliers region pays france national
+    nationale nationaux internationale international internationaux geographiquement geographique
+    professionnels professionnel decales decalees rotation matin soir nuit jours feries ferie tot tard des
+    base basee necessite implique demande contrat tous toutes cdi cdd urgent des lors client clients
+    que possible rapidement effectuer faire realiser entreprise societe site sites
+    sind sie ihr ihre ihren ist es der die das den dem des ein eine einen einer und oder fur von zu zum zur
+    im am an auf mit in bei diese dieser diesem diesen unser unsere unserem unseren wir uns wenn ja nein
+    waren wurden konnen arbeiten arbeit arbeitszeit stelle position tag tage tagen woche wochen monat
+    monate zeit regelmassig gelegentlich haufig deutschlandweit bundesweit international regional
+    ab zeitnah nachstmoglich feiertag feiertagen feiertage kunden kundschaft
+    leisten machen ubernehmen dienst dienste dienstreisen bereitschaft fruh spat abends
+""".split())
+
+
+# "in Hamburg", "à Lyon", "from our Paris office": a place, and no other word with a capital.
+_IN_PLACE = re.compile(
+    r"\b(?:in|to|from|at|near|around|our|the|à|au|aux|en|de|sur|notre|nach|bei|im|unserem)\s+"
+    r"(?:the\s+|our\s+|notre\s+)?([A-ZÀ-Ý][\w'-]+(?:,?\s+[A-ZÀ-Ý][\w'-]+)*)")
+_AT_NEED = re.compile(
+    r"\b(?:when|if|as|where) (?:needed|required|necessary)\b|\b(?:si|en cas de) besoin\b|\bbei bedarf\b|"
+    r"\b(?:role|position|job) (?:may )?requires?\b")
+_THERE_ALREADY = re.compile(r"\b(?:able to|available|can you|pouvez-vous|disponib\w*|verfugbar|konnen sie)\b")
+
+
+def _only_willingness(question: str) -> bool:
+    """Whether every word of the question belongs to what an applicant may simply accept."""
+    asked = _AT_NEED.sub(" ", _normal(question))
+    if not (_WILLING.search(asked) and _CONDITIONS.search(asked)) or _BINDS.search(asked):
+        return False
+    rest = _WILLING.sub(" ", _CONDITIONS.sub(" ", asked))
+    places = [found.group(1) for found in _IN_PLACE.finditer(question)]
+    if _THERE_ALREADY.search(asked) and any(job_countries(place) - EU for place in places):
+        return False  # To work in Switzerland takes a right to do so, and not only the will.
+    names = {word for place in places if job_countries(place) for word in re.findall(r"[^\W\d_]+", _normal(place))}
+    words = re.findall(r"[^\W\d_]+", rest)
+    return all(len(word) < 2 or word in _PLAIN or word in names for word in words)
+
+
 # Words that make a claim, a commitment or a price of it, and words that turn it round.
 _BINDS = re.compile(
     r"\b(?:salar\w*|salair\w*|pay|paid|unpaid|gehalt\w*|remunerat\w*|fees?|frais|deposit\w*|cautions?|"
@@ -210,7 +267,7 @@ _BINDS = re.compile(
     r"do you (?:have|hold|own|possess)|have you|(?:avez|possedez|detenez)-vous(?! (?:une |la )?"
     r"(?:mobilite|disponibilite|flexibilite))|haben sie|"
     r"(?:able to|can you|pouvez-vous|pourriez-vous)\b.{0,20}\b(?:work|travailler) "
-    r"(?:in|a|en|au|dans)(?! (?:the office|person|shifts?|equipe))|konnen sie in \w+ arbeiten|"
+    r"(?:in|a|en|au|dans)(?! (?:the office|our|your|person|shifts?|equipe|[2-5]x8))|konnen sie in \w+ arbeiten|"
     r"prevent\w*|empech\w*|hinder\w*|contraintes?|constraints?|restrict\w*|limit\w*|obstacles?|objections?|"
     r"reluctan\w*|unwilling|unable|refus\w*|not|pas|nicht|kein\w*|problem\w*|issues?|against|contre|"
     r"only|solely|seulement|uniquement|exclusivement|nur|ausschliesslich|require[sd]?|need\w*|"
@@ -223,19 +280,30 @@ _BINDS = re.compile(
 # No paper settles these: a "no" would be a declaration in the owner's name, and a price is theirs.
 _DECLARED = re.compile(
     r"\b(?:non-?compete|non-?concurrence|wettbewerbs\w*|clauses?|restrict\w*|lawsuits?|litig\w*|"
-    r"pay|compensation|remuneration|salar(?:y|ies)|salaires?|gehalt\w*|pretentions?|"
+    r"pay|compensation|remuneration\w*|salar\w*|salair\w*|\w*gehalt\w*|\w*(?:verdienst|vergutung)\w*|"
+    r"\w*lohn|wages?|earn\w*|pretentions?|tjm|package|financial\w*|tarifs?|"
+    r"(?:hourly|daily|day|monthly|annual) rates?|taux (?:horaire|journalier)|(?:stunden|tages)satz\w*|"
     r"proceedings|sanction\w*|disciplin\w*|dismiss\w*|fired|terminated|resign\w*|demission\w*|"
     r"licencie\w*|gekundigt|bankrupt\w*|bound by|obligations?|confidential\w*|geheimhaltung\w*|"
     r"agreements?|accords?|vereinbarung\w*|shares|shareholder\w*|actions|actionnaire\w*|aktien|"
     r"conflicts? of interests?|conflits? d'interets?|interessenkonflikt\w*)\b")
-# The state of the law and not of the papers: a right to work, a nationality, a criminal record.
+# What no paper settles about a person: a right to work, a nationality, a criminal record, their
+# age, health, family and beliefs.
 _LEGAL_STATUS = re.compile(
     r"\b(?:vorbestraft\w*|vorstrafe\w*|straf(?:tat|regist)\w*|condamn\w*|casier|convict\w*|criminal\w*|"
     r"offen[cs]es?|offenders?|nationals?|nationalit\w*|ressortissante?s?|citizen\w*|citoyen\w*|"
     r"(?:eu-?|staats)burger\w*|staatsangehorig\w*|arbeitsgenehmigung\w*|arbeitserlaubnis\w*|"
     r"aufenthalts\w*|working rights|rights? to (?:live|work|reside)|settled status|share code|"
     r"leave to remain|refugee|blue card|residen(?:ce|cy|t)(?: permit| status)|titres? de sejour|permis de (?:travail|sejour)|"
-    r"(?:autorisation|permission|droit) de (?:travail\w*|sejour)|sponsor\w*|visas?|work permits?)\b")
+    r"(?:autorisation|permission|droit) de (?:travail\w*|sejour)|sponsor\w*|visas?|work permits?|"
+    r"(?:cartes?|titres?) de sejour|situation reguliere|take up employment|foreigner|"
+    r"charges|ermittlung\w*|arrest\w*|investigat\w*|police|"
+    r"vaccin\w*|\w*impf\w*|disab\w*|handicap\w*|\w*behinder\w*|invalid\w*|inaptitude|apte|allerg\w*|"
+    r"health (?:condition|issue|problem|status|restriction)s?|(?:etat|problemes?) de sante|"
+    r"gesundheit\w*|medical\w*|medizinisch\w*|pregnan\w*|enceinte|schwanger\w*|sick\w*|krank\w*|"
+    r"age|(?:over|under|above|least) (?:16|18|21)|(?:16|18|21) (?:years|ans|jahre)|majeure?s?|volljahrig\w*|"
+    r"married|marital|spouse|children|enfants?|mariee?|kinder|verheiratet|"
+    r"(?:trade|labou?r) union|syndicat\w*|syndique\w*|gewerkschaft\w*|religio\w*)\b")
 # A question that is put the other way round, so that a "no" to it claims something, or about an
 # earlier application, which no paper here would show.
 _TURNED = re.compile(
@@ -244,15 +312,21 @@ _TURNED = re.compile(
     r"(?:have you|avez-vous|haben sie)\b.{0,40}\b(?:applied|postule|candidate|beworben|interviewed))\b")
 _EMPLOYEE = re.compile(r"\bsalarie(?:[.(·]?e\)?)?[.·]?s?(?!\w)")  # an employee, not a salary
 _STATUS = frozenset({"work permission", "visa", "adult", "pay"})
+# An earlier job with an employer, or relatives there.
+_EMPLOYED = re.compile(
+    r"\b(?:employ\w*|work(?:ed|ing)?\b.{0,40}\b(?:for|at|with|in|here)|work(?:ed|ing)? here|intern(?:ed|ship)?|"
+    r"travaill\w*|salarie\w*|stagiaire|collaborat\w*|gearbeitet|beschaftigt|angestellt|mitarbeiter\w*|tatig)\b")
+_WORKED_FOR = re.compile(
+    r"\b(?:work\w*|employ\w*|intern\w*)\b.{0,20}\b(?:for|at|by)\b|\btravaill\w*.{0,20}\b(?:pour|chez)\b|"
+    r"\bbei\b.{0,40}\b(?:gearbeitet|beschaftigt|angestellt|tatig)\b")
 # What a CV or a stored answer would show. Only of these does silence mean no: nobody writes
 # down that they own no car or never had another name.
-_WOULD_SHOW = re.compile(
-    r"\b(?:employ\w*|work(?:ed|ing)?\b.{0,40}\b(?:for|at|with|in)|travaill\w*|salarie\w*|stagiaire|"
-    r"gearbeitet|beschaftigt|angestellt|mitarbeiter\w*|relatives?|family|related to|proches?|"
-    r"famille|verwandt\w*|angehorig\w*|licen[cs]\w*|permis|certif\w*|diplom\w*|degrees?|ph\.?d|"
-    r"doctora\w*|regist\w*|immatricul\w*|adeli|rpps|habilitation\w*|accredit\w*|qualifi\w*|"
-    r"zertifi\w*|fuhrerschein\w*|\w+schein|approbation|training|formation|ausbildung|experience|"
-    r"erfahrung\w*)\b")
+_PAPER = re.compile(
+    r"\b(?:licen[cs]\w*|permis|certif\w*|regist\w*|immatricul\w*|adeli|rpps|habilitation\w*|accredit\w*|"
+    r"zertifi\w*|fuhrerschein\w*|\w+schein|approbation|ph\.?d|doctora\w*|doktor\w*|masters?|bachelors?)\b")
+# A training or a degree named by its letters, which are the same in every language.
+_BY_LETTERS = re.compile(r"[A-Z][A-Z0-9-]{1,7}")
+_TRAINING = re.compile(r"\b(?:formation|training|schulung|degree|diplom\w*|qualification|brevet)\b")
 # Of these only some forms would be shown: a family of their own, a licence that was withdrawn and
 # the time since the last job are nowhere in a CV.
 _NOT_SHOWN = re.compile(
@@ -260,16 +334,27 @@ _NOT_SHOWN = re.compile(
     r" (?:\d+ )?(?:six |twelve )?(?:months?|years?|weeks?|mois|ans?|annees?|monate?\w*|jahre?\w*)|"
     r"a charge|dependants?|dependents?|competitors?|concurrents?|another name|autre nom|job seeker|"
     r"high school|secondary|baccalaureat|abitur|teams?|equipe|customers?|clients?|kunden|at all|"
-    r"elsewhere|offender|vote|asked to leave)\b")
+    r"elsewhere|offender|vote|asked to leave|unemployed|pole emploi|france travail|arbeitslos\w*|arbeitsuchend\w*)\b")
 _RELATIVES = re.compile(r"\b(?:relatives?|family|related to|proches?|famille|verwandt\w*|angehorig\w*|familie)\b")
 # Questions whose subject is the employer itself: the answer is for that one alone.
 WITH_THEM = re.compile(
     r"\b(?:us|our|nous|notre|nos|uns|unser\w*|this (?:company|group|employer|organi[sz]ation)|"
-    r"cette (?:entreprise|societe|organisation)|ce groupe|diese\w* (?:unternehmen|firma))\b")
+    r"cette (?:entreprise|societe|organisation)|ce groupe|diese\w* (?:unternehmen|firma)|here|hier|ici|"
+    r"the (?:company|group|organi[sz]ation)|(?:l'|la |le )(?:entreprise|societe|groupe)|im unternehmen|"
+    r"(?:former|ancien(?:ne)?|ehemalige\w*) (?:employee|salarie\w*|collaborat\w*|mitarbeiter\w*))\b")
 _ABOUT_THE_JOB = re.compile(
     r"\b(?:job|position|role|vacancy|poste|offre|metier|stelle|stellen\w*|department|departement|"
-    r"service|site|location|lieu|standort|reference|domain\w*|field|sector|secteur|domaine|"
+    r"service|reference|apply|applying|postule[rz]?|bewerben|domain\w*|field|sector|secteur|domaine|"
     r"function|fonction|categor\w*|kategorie|bereich)\b")
+# "Desired position" on an application is the job applied for.
+_THIS_JOB = re.compile(
+    r"\W*(?:(?:poste|emploi) (?:souhaite|vise|recherche)|desired (?:position|job)(?: title)?|"
+    r"gewunschte (?:stelle|position))\W*")
+# Such a question is about the applicant all the same: what the employer asks for is no answer.
+_ABOUT_THE_APPLICANT = re.compile(
+    r"\b(?:your|yours|votre|vos|ihre?[mnrs]?|current\w*|actuel\w*|aktuell\w*|recent|previous|last|dernier\w*|"
+    r"letzte\w*|preferred|desired|expected|souhait\w*|wunsch\w*|gewunscht\w*|years?|ann?ees?|ans|jahre\w*|"
+    r"erfahrung\w*|education|studies|etudes|langu\w*|sprach\w*|qualif\w*|requirements?|hold|have)\b")
 # Words of a question that do not say what it is about.
 _GENERIC = frozenset("""
     have has had been being ever never already currently previously before valid number numero nummer
@@ -279,6 +364,20 @@ _GENERIC = frozenset("""
     groupe societe entreprise gmbh sas sarl inc ltd llc plc former ancien ancienne employee
     employed worked work working job salarie travaille deja member membre experience
 """.split())
+_LEGAL_FORMS = frozenset("gmbh ag se kg sa sas sarl inc ltd llc plc co bv nv spa srl".split())
+# Words of company names that a CV also holds for other reasons.
+_ORDINARY = frozenset("""
+    engineering electric electronics energies energy technologies technology tech systems system
+    solutions services service consulting industries industrie industry international global universal
+    robots robotics robotik france deutschland germany europe laboratories laboratoires labs research
+    institute institut university universite health medical foods digital software data automation
+    automotive aerospace space defence defense digital partners holding general national united first
+    design control mobility motion power the and und der die das les des pour for
+""".split())
+# The words of such a question that name the employer without its name.
+_THEMSELVES = frozenset("for our with chez pour bei uns nous notre here this cette dans beschaftigt gearbeitet "
+                        "angestellt relatives relative family famille proche proches verwandte familie intern "
+                        "internship stagiaire mitarbeiter employment know knows anyone someone works".split())
 _UNITS = frozenset("year years month months an ans annee annees mois jahr jahre monat monate".split())
 # A question about one of these is proved only by a passage that names the same kind of thing.
 _KINDS = tuple(re.compile(words) for words in (
@@ -288,6 +387,7 @@ _KINDS = tuple(re.compile(words) for words in (
     r"\b(?:certif\w*|zertifi\w*|accredit\w*|habilit\w*)\b",
     r"\b(?:regist\w*|inscri\w*|immatricul\w*|eingetragen)\b",
     r"\b(?:manag\w*|supervis\w*|encadr\w*|geleitet|led|lead\w*|direct\w*|dirig\w*)\b",
+    r"\b(?:qualified|qualifi\w*|ausgebildet\w*|geschult|trained|forme)\b",
     r"\b(?:expert\w*|advanced|avance\w*|specialist\w*|specialis\w*)\b"))
 # The names of one level of study.
 _SAME_LEVEL = (
@@ -307,8 +407,16 @@ _FLUENT = re.compile(r"\b(?:fluen\w*|courant|couramment|fliessend|verhandlungssi
 _GOOD = re.compile(r"\b(?:proficien\w*|(?:good|excellent|strong|full|working) (?:command|knowledge|level)|"
                    r"command of|(?:bonne?|excellente?) (?:maitrise|connaissance|niveau)|maitris\w*|"
                    r"(?:sehr )?gute?\w* \w*kenntnisse|beherrsch\w*)\b")
+# "Do you speak X?" and nothing more.
+_PLAIN_LANGUAGE = re.compile(
+    rf"\W*(?:(?:do|can) you speak|parlez-vous|sprechen sie)\s+(?:l'|le )?(?:{_LANGUAGE})\W*")
+_IN_YEARS = re.compile(r"\b(?:years?|ans?|ann?ees?|jahre?n?)\b")
+_IN_MONTHS = re.compile(r"\b(?:months?|mois|monate?n?)\b")
 _DEGREE = re.compile(r"\b(?:phd|ph\.d|doctora\w*|promotion|masters?|bachelor\w*|degree|diplom\w*|qualification|education|level of study|niveau d'etudes?|"
-                     r"abschluss|obtained|obtenu|graduat\w*)\b")
+                     r"\w*abschluss|obtained|obtenu|graduat\w*|title|titre|titel|\w*grad|formation|studies|etudes|studium|"
+                     r"academic|academique|akademisch\w*|ausbildung)\b")
+_LEVELS = re.compile(
+    r"(?<!\w)(?:ph\.?d|doctor\w*|doktor\w*|promotion|dr|prof|masters?|m\.?sc|bachelors?|b\.?sc|bac ?\+ ?\d)(?!\w)")
 _GOING_ON = re.compile(
     r"\b(?:candidate|student|ongoing|in progress|expected|current(?:ly)?|en cours|doctorante?|etudiante?|"
     r"actuel\w*|prevue?|laufend|doktorand\w*|student\w*|voraussichtlich|present|aujourd'hui|heute)\b")
@@ -329,7 +437,7 @@ _BOARD_KINDS = tuple(re.compile(words) for words in (
     r"\b(?:job ?(?:boards?|sites?|portals?)|sites? (?:d'emploi|emploi|de recrutement)|jobborsen?|"
     r"stellenborsen?|stellenportal\w*|plateformes? d'emploi)\b",
     r"\b(?:social (?:media|networks?)|reseaux? socia\w*|soziale\w* (?:medien|netzwerke?))\b",
-    r"\b(?:internet|online|web|en ligne)\b",
+    r"^\W*(?:(?:the|on|via|sur|im|internet|online|web|search|recherche|suche|en ligne)\b\W*)+$",
     r"^\W*(?:other|autres?|sonstiges?|andere\w*)\b"))
 
 
@@ -354,7 +462,7 @@ def owners_alone(question: str) -> bool:
     from backend.applier.harness.unattended import private  # it reads form_model too
 
     return bool(owner_only(question) or private(question) or _topics(question) & _STATUS
-                or _DECLARED.search(_normal(question)) or _LEGAL_STATUS.search(_normal(question)))
+                or _DECLARED.search(work_words(question)) or _LEGAL_STATUS.search(work_words(question)))
 
 
 def _topics(question: str) -> frozenset[str]:
@@ -387,16 +495,35 @@ def _says(quote: str, answer: str) -> bool:
         for word in words)
 
 
+def _company_names(company: str) -> list[re.Pattern[str]]:
+    """What a CV would write for an employer: each name of its own, or all of it when it is made
+    of ordinary words ("Universal Robots")."""
+    words = [word for word in re.findall(r"[^\W_]+", _normal(company)) if word not in _LEGAL_FORMS]
+    own = [word for word in words if len(word) > 2 and word not in _ORDINARY and word not in _GENERIC]
+    return [re.compile(rf"(?<!\w){re.escape(name)}(?!\w)")
+            for name in own or ([" ".join(words)] if words else [])]
+
+
 def _denied(question: str, about: str, papers: Papers) -> bool:
     """Whether the papers really do not name what the question is about."""
+    asked = _normal(question)
     subject, known = _words(about), [papers.cv, *papers.stored]
-    if not subject and WITH_THEM.search(_normal(question)):
-        subject = _words(papers.company)  # "employed with us"; unknown, nobody can deny it.
-    if not subject or any(_shown(word, text, closely=False) for word in subject for text in known):
+    if _EMPLOYED.search(asked) or _RELATIVES.search(asked):
+        # "employed with us", "here", "in the company": whatever *about* holds, the employer is
+        # one of those asked about. Unknown, nobody can deny it.
+        if not (employer := _company_names(papers.company)):
+            return False
+        if any(name.search(_normal(text)) for name in employer for text in known):
+            return False
+        company = _words(papers.company)
+        subject = [word for word in subject if word not in _THEMSELVES and word not in company]
+    elif not subject:
+        return False
+    if any(_shown(word, text, closely=False) for word in subject for text in known):
         return False
     # A stored answer on the same matter settles it, also in another language.
-    asked = _topics(question) - {"experience", "education", "employment"}
-    return not any(asked & topics(text) for text in known)
+    matter = _topics(question) - {"experience", "education", "employment"}
+    return not any(matter & topics(text) for text in known)
 
 
 def _unfinished(quote: str, cv: str) -> bool:
@@ -404,6 +531,15 @@ def _unfinished(quote: str, cv: str) -> bool:
     lines = [line for line in map(_normal, cv.splitlines()) if line.strip()]
     return any(_GOING_ON.search(" ".join(lines[i:i + 2]))
                for i, line in enumerate(lines) if quote in line)
+
+
+def _same_unit(asked: str, said: str, proof: str) -> bool:
+    """Whether a number that counts years is no number of months in the passage, and the reverse."""
+    for unit, other in ((_IN_YEARS, _IN_MONTHS), (_IN_MONTHS, _IN_YEARS)):
+        if unit.search(f"{asked} {said}") and not other.search(f"{asked} {said}"):
+            return all(unit.search(proof) and not re.search(rf"(?<!\d){number}\W{{0,3}}{other.pattern}", proof)
+                       for number in re.findall(r"\d+", said))
+    return True
 
 
 def _proved(asked: str, about: str, quote: str, answer: str, papers: Papers) -> bool:
@@ -420,9 +556,18 @@ def _proved(asked: str, about: str, quote: str, answer: str, papers: Papers) -> 
                          if spoken <= topics(part))
         if not proof:
             return False
+    if said in _YES and spoken and not _FLUENT.search(proof) and not (
+            _PLAIN_LANGUAGE.fullmatch(asked) and re.search(r"\bb[12]\b", proof)):
+        return False  # "Good", "business level", "hold a conversation": more than a word of it.
     if (_FLUENT.search(asked) or _GOOD.search(asked)) and not _FLUENT.search(proof):
         return False
-    if _DEGREE.search(asked) and not _GOING_ON.search(asked) and _unfinished(quote, papers.cv):
+    if (_DEGREE.search(asked) or _LEVELS.search(said)) and not _GOING_ON.search(asked) and (
+            _unfinished(quote, papers.cv)):
+        return False
+    if said in _YES and (_EMPLOYED.search(asked) and WITH_THEM.search(asked)
+                         or _WORKED_FOR.search(asked)):
+        return False  # "Cooperation with X" names X, and no word tells it from a job there.
+    if not _same_unit(asked, said, proof):
         return False
     words = _words(about) if about and about in asked else []
     if said not in _YES:
@@ -438,20 +583,46 @@ def _proved(asked: str, about: str, quote: str, answer: str, papers: Papers) -> 
         _shown(word, proof, closely=True) for word in words)
 
 
-_MOVES = re.compile(r"\b(?:relocat\w*|mobil\w*|mov(?:e|ing)|demenag\w*|umzu?zieh\w*|umzug\w*)\b")
+# What a stored answer may limit, in any of its words: the same matter asked another way.
+_LIMITED = tuple(re.compile(rf"\b(?:{words})\b") for words in (
+    r"relocat\w*|mobil\w*|mov(?:e|ing)|demenag\w*|umzu?zieh\w*|umzug\w*|abroad|etranger|ausland",
+    r"notice|preavis|kundigungsfrist\w*|availab\w*|disponib\w*|verfugbar\w*|start\w*|begin\w*|commenc\w*|"
+    r"debut\w*|immediat\w*|sofort|eintritt\w*|anfangen",
+    r"nights?|shifts?|weekends?|week-ends?|overtime|on-?call|hours|nuits?|horaires?|astreintes?|samedis?|"
+    r"dimanches?|equipes?|nacht\w*|schicht\w*|wochenend\w*|uberstunden|arbeitszeit\w*|[2-5]x8",
+    r"travel\w*|deplac\w*|voyag\w*|reise\w*|\w*reisen",
+    r"remote\w*|hybrid\w*|on[- ]?site|office|teletravail|presentiel|sur site|homeoffice|vor ort",
+    r"full[- ]time|part[- ]time|temps (?:plein|partiel|complet)|vollzeit|teilzeit"))
+
+
+# Values that set no limit: "Earliest start date: Immediately", "Notice period: none".
+_NO_LIMIT = re.compile(
+    r"(?:(?:yes|oui|ja)\W+)?(?:immediate\w*|immediatement|at once|now|asap|as soon as possible|"
+    r"(?:des|aussi tot) que possible|(?:ab )?sofort|no notice|none|aucun|keine?|anywhere|partout|uberall|"
+    r"any(?:time)?|flexible?)|\d+(?:[.,]\d+)? ?(?:h|hours?|heures?|stunden)?")
+_FULL_TIME = re.compile(r"\b(?:full[- ]time|temps plein|temps complet|vollzeit)\b")
+
+
+def _agrees(asked: str, value: str) -> bool:
+    """Whether a stored value leaves the asked condition open: no limit in it, or the same hours."""
+    if re.fullmatch(r"\d.*", value) and not re.search(r"\b(?:nights?|weekends?|nuits?|week-ends?)\b|wochenend", asked):
+        return False  # "30" days of notice is a limit, "39" hours a week is none to a weekend.
+    if re.fullmatch(r"\W*(?:no|nein|non)\W*", value):
+        return False
+    return bool(_NO_LIMIT.fullmatch(value) or _FULL_TIME.search(asked) and _FULL_TIME.search(value))
 
 
 def _against(question: str, answer: str, papers: Papers) -> bool:
     """Whether an answer of the owner on the same matter speaks against a willing one."""
+    asked = _normal(question)
     for fact in papers.facts:
-        if fact.by_jobpilot or not (
-                _topics(question) & topics(fact.meaning)
-                or _MOVES.search(_normal(question)) and _MOVES.search(_normal(fact.meaning))):
+        if fact.by_jobpilot or experience.is_list(fact):
             continue
-        value = _normal(fact.value).strip(" .!")
-        if _MOVES.search(_normal(fact.meaning)) and value not in _YES:
-            return True  # "Only within Lyon" is a limit, and no yes to any place.
-        if value in _NO or _normal(answer).strip(" .!") not in _YES and not _says(value, answer):
+        value, text = _normal(fact.value).strip(" .!"), _normal(f"{fact.meaning}: {fact.value}")
+        if value not in _YES and not _agrees(asked, value) and any(words.search(asked) and words.search(text) for words in _LIMITED):
+            return True  # "Only within Lyon", "3 months", "No night shifts": a limit is no yes.
+        if _topics(question) & topics(fact.meaning) and not _agrees(asked, value) and (
+                value in _NO or _normal(answer).strip(" .!") not in _YES and not _says(value, answer)):
             return True
     return False
 
@@ -471,22 +642,23 @@ def allowed(question: str, options: Sequence[str], proposal: Proposal, papers: P
     quote = _normal(proposal.quote).strip()
     match proposal.basis:
         case "willing":
-            open_to_it = (_WILLING.search(asked) and _CONDITIONS.search(asked)
-                          and not _BINDS.search(asked))
-            return answer if open_to_it and said not in _NO and (options or said in _YES) and (
+            return answer if _only_willingness(question) and said not in _NO and (options or said in _YES) and (
                 not _against(question, answer, papers)) else None
         case "absent":
             return answer if (
-                said in _NO and about and about in asked and _WOULD_SHOW.search(asked)
+                said in _NO and about and about in asked
+                and (_PAPER.search(asked) or _TRAINING.search(asked)
+                     and bool(_BY_LETTERS.fullmatch(proposal.about.strip())) or (_EMPLOYED.search(asked) or _RELATIVES.search(asked)) and (
+                    WITH_THEM.search(asked)
+                    or bool(papers.company.strip()) and _normal(papers.company).strip() in asked))
                 and not _TURNED.search(asked.split("?")[0]) and not _NOT_SHOWN.search(asked)
-                and (not _RELATIVES.search(asked) or WITH_THEM.search(asked)
-                     or bool(papers.company) and _normal(papers.company).strip() in asked)
                 and _denied(question, about, papers)) else None
         case "stated":
             return answer if _proved(asked, about, quote, answer, papers) else None
         case "posting":
             return answer if (
                 quote and quote in _normal(papers.posting) and _ABOUT_THE_JOB.search(asked)
+                and (_THIS_JOB.fullmatch(asked) or not _ABOUT_THE_APPLICANT.search(asked)) and not _BINDS.search(asked)
                 and said not in _YES | _NO and _says(quote, answer)) else None
         case "unknown":
             return None

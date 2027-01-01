@@ -20,8 +20,10 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 - **JobPilot answers what you stored no answer for:** yes to nights, travel, mobility and an early start; no to a licence,
   a registration, an earlier job or a relative in the company that your CV and answers do not show; and any fact that
   they or the posting state. A second look tries to refute each answer. All are listed in Settings, Answers.
-- **Never made up:** work permit, nationality, health, criminal record, pay and private matters. "Prefer not to say" is
+- **Never made up:** work permit, nationality, age, health, criminal record, pay and private matters. "Prefer not to say" is
   chosen where the form offers it.
+- **An answer of yours is a limit.** With a notice period stored, JobPilot does not say that you can start at once, and
+  with "only within Lyon" stored it does not say that you are mobile.
 - **Left alone:** stay signed in, newsletters, tracking, "I have a preferred name", save this job, optional documents.
 - **Fixed:** a privacy notice that speaks of its "content", terms accepted "by applying" in a box without a mark, and
   the country of a phone number behind a plain button that shows only a code.
@@ -32,6 +34,21 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
   The last page is also read to its end at once, not with one look of the form model per screen.
 - **The sign-in box and the job search of a site are no longer taken for the form.** "Stay signed in" is not asked.
 - Picked forms that were left open before are closed, and their jobs get their second try.
+
+## A first visit to your own sites — 2027-01-01
+
+- **Adding a site takes one address.** Its names come from the address, and a company name can be added.
+- **Add any company site by its address, also a plain home page.** JobPilot visits it once, signed out, finds the list
+  of jobs, learns how to search it and how to read it, and keeps that. Every later visit needs no model.
+- **Settings, Custom sites** shows for each site whether it is known, since when, what the last visit found and what
+  went wrong, with a button to learn it again. When the jobs are on another host, you are asked once.
+- **A feed of the search is used where the site names one** and it begins with the newest job.
+- **Known sites are searched with the job boards**, in the same daily round, after the jobs already found are done, and
+  their postings are read. Adding a site starts its one visit and nothing else, also at level Off.
+- **A site that can only be searched for one place** says so under its name.
+- A site that JobPilot could not learn is still searched by the browser agent when you press **Scan for Jobs**.
+- **The search words of the first visit are typed into the search box of the site**, one search, signed out. Later
+  visits open the address that this search led to.
 
 ## Job sites as data — 2027-01-01
 

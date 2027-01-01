@@ -18,7 +18,7 @@ from backend.matching.scorer import job_countries as _named
 
 # ── Places ────────────────────────────────────────────────────────────────────
 
-_EU = frozenset(
+EU = frozenset(
     "at be bg cy cz de dk ee es fi fr gr hr hu ie it lt lu lv mt nl pl pt ro se si sk".split())
 # "Europe" and "the EEA" are more than the EU.
 _UNION = {"eu", "ue", "european union", "union europeenne", "europaischen union"}
@@ -40,11 +40,11 @@ def _everywhere(place: str | None, countries: frozenset[str]) -> bool | None:
     A question that names no place is on the country of the job.
     """
     if place is None or _HERE.fullmatch(place):
-        return False if countries and countries <= _EU else None
+        return False if countries and countries <= EU else None
     if place in _UNION:
         return True
     code = _GERMAN.get(place) or _COUNTRY_NAMES.get(_place(place))
-    return False if code in _EU else None
+    return False if code in EU else None
 
 
 # ── The same thing in other words ─────────────────────────────────────────────
@@ -185,7 +185,7 @@ class _Persona:
 
     def citizen(self):
         """Of a country of the EU. Another nationality may stand beside one: never a No."""
-        return True if _people(self.get("nationality") or "") in _EU else None
+        return True if _people(self.get("nationality") or "") in EU else None
 
     def work_unsponsored(self):
         may, needs = self.work(), self.sponsor()

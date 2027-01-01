@@ -7,7 +7,7 @@ change the `evidence` in `model/*.c4` and regenerate.
 Status: **OK** = the quoted text is on that line; **MOVED** = found on another line;
 **BROKEN** = gone. A relationship tagged `assumed` was inferred, not read.
 
-Relationships: 116, of which 0 tagged `assumed`.
+Relationships: 123, of which 0 tagged `assumed`.
 
 ## Relationships
 
@@ -33,13 +33,17 @@ Relationships: 116, of which 0 tagged `assumed`.
 | Source adapters | Site request budget | takes the turn of the host |  | backend/scraping/sources/base.py:87 | OK |
 | Browser-agent scraping | Browser-agent model | drives a browser | llm | backend/scraping/custom_sites.py:73 | OK |
 | Browser-agent scraping | Site request budget | asks for each visit |  | backend/scraping/custom_sites.py:94 | OK |
-| Batch runner | Browser-agent scraping | searches the custom sites |  | backend/scheduler/batch_runner.py:118 | OK |
-| Batch runner | Job store | stores new jobs |  | backend/scheduler/batch_runner.py:231 | OK |
-| Batch runner | Document pipelines | writes CVs in advance |  | backend/scheduler/batch_runner.py:216 | OK |
+| Batch runner | Browser-agent scraping | searches the custom sites |  | backend/scheduler/batch_runner.py:121 | OK |
+| Batch runner | Paced search plan | first visit of a new site |  | backend/scheduler/batch_runner.py:136 | OK |
+| Batch runner | Job store | stores new jobs |  | backend/scheduler/batch_runner.py:251 | OK |
+| Batch runner | Document pipelines | writes CVs in advance |  | backend/scheduler/batch_runner.py:236 | OK |
 | Site request budget | Database | keeps blocks across restarts | sql | backend/scraping/budget.py:255 | OK |
-| Signed-in page reader | Site request budget | asks, with a separate signed-in key |  | backend/scraping/chrome_reader.py:497 | OK |
-| Signed-in page reader | Site maps | reads a posting |  | backend/scraping/chrome_reader.py:446 | OK |
-| Signed-in page reader | JobPilot Chrome | opens a posting or a results page | cdp | backend/scraping/chrome_reader.py:247 | OK |
+| Signed-in page reader | Site request budget | asks, with a separate signed-in key |  | backend/scraping/chrome_reader.py:504 | OK |
+| Signed-in page reader | Site maps | reads a posting |  | backend/scraping/chrome_reader.py:453 | OK |
+| Signed-in page reader | JobPilot Chrome | opens a posting or a results page | cdp | backend/scraping/chrome_reader.py:252 | OK |
+| First visit | Application sites | opens pages, signed out | http | backend/scraping/first_visit.py:135 | OK |
+| First visit | Site request budget | takes one turn for the visit |  | backend/scraping/first_visit.py:115 | OK |
+| First visit | Site maps | has the maps written |  | backend/scraping/first_visit.py:205 | OK |
 | Discovery monitor | Autopilot policy | does nothing at level Off |  | backend/monitor/poller.py:306 | OK |
 | Discovery monitor | Source adapters | polls the sources that are due |  | backend/monitor/poller.py:171 | OK |
 | Discovery monitor | Older LinkedIn reader | reads LinkedIn cards |  | backend/monitor/poller.py:260 | OK |
@@ -48,21 +52,23 @@ Relationships: 116, of which 0 tagged `assumed`.
 | Board page reader | Job boards | signed-out GET | http | backend/scraping/scrapling_fetcher.py:96 | OK |
 | Board page reader | Site request budget | asks for each request |  | backend/scraping/scrapling_fetcher.py:148 | OK |
 | Board page reader | Writing clients | extracts jobs when no parser exists | llm | backend/scraping/scrapling_fetcher.py:121 | OK |
-| Paced search plan | Autopilot policy | reads the level and the jobs left to pick |  | backend/scraping/plan.py:253<br>backend/scraping/readings.py:70 | OK<br>OK |
-| Paced search plan | Signed-in page reader | opens one results page (off by default) |  | backend/scraping/plan.py:423 | OK |
-| Paced search plan | Signed-in page reader | reads one known posting |  | backend/scraping/readings.py:218 | OK |
-| Paced search plan | Board page reader | fetches a search page or a posting |  | backend/scraping/plan.py:390<br>backend/scraping/readings.py:200 | OK<br>OK |
-| Paced search plan | Site maps | reads the cards of a signed-in results page (off by default) |  | backend/scraping/plan.py:440<br>backend/scraping/plan.py:449 | OK<br>OK |
-| Paced search plan | Job store | stores cards and descriptions |  | backend/scraping/plan.py:537 | OK |
-| Paced search plan | Database | stores the search list | sql | backend/scraping/plan.py:219 | OK |
+| Paced search plan | Application sites | reads learnt sites, signed out | http | backend/scraping/plan.py:460<br>backend/scraping/plan.py:458 | OK<br>OK |
+| Paced search plan | Autopilot policy | reads the level and the jobs left to pick |  | backend/scraping/plan.py:316<br>backend/scraping/readings.py:71 | OK<br>OK |
+| Paced search plan | Signed-in page reader | opens one results page (off by default) |  | backend/scraping/plan.py:506 | OK |
+| Paced search plan | Signed-in page reader | reads one known posting |  | backend/scraping/readings.py:240 | OK |
+| Paced search plan | First visit | learns a site of the owner |  | backend/scraping/plan.py:629 | OK |
+| Paced search plan | Board page reader | fetches a search page or a posting |  | backend/scraping/plan.py:456<br>backend/scraping/readings.py:207 | OK<br>OK |
+| Paced search plan | Site maps | reads the cards of a signed-in results page (off by default) |  | backend/scraping/plan.py:524<br>backend/scraping/plan.py:533 | OK<br>OK |
+| Paced search plan | Job store | stores cards and descriptions |  | backend/scraping/plan.py:703 | OK |
+| Paced search plan | Database | stores the search list | sql | backend/scraping/plan.py:282 | OK |
 | Shortlist | Company job APIs | fetches missing descriptions | http | backend/monitor/shortlist.py:133 | OK |
 | Shortlist | Form models | apply, maybe or skip? | llm | backend/monitor/judge.py:120 | OK |
 | Shortlist | Autopilot policy | asleep at level Off? |  | backend/monitor/shortlist.py:351 | OK |
 | Shortlist | Title gate | judges bare titles first |  | backend/monitor/shortlist.py:354 | OK |
 | Shortlist | Database | writes the verdict | sql | backend/monitor/shortlist.py:246 | OK |
 | Shortlist | Owner's phone | alerts on a new match | http | backend/monitor/shortlist.py:256 | OK |
-| Site maps | Form models | writes a map when needed | llm | backend/scraping/site_map.py:87 | OK |
-| Site maps | Data folder | keeps the map |  | backend/scraping/site_map.py:620 | OK |
+| Site maps | Form models | writes a map when needed | llm | backend/scraping/site_map.py:111 | OK |
+| Site maps | Data folder | keeps the map |  | backend/scraping/site_map.py:758 | OK |
 | Job store | Matcher | scores each job |  | backend/monitor/store.py:323 | OK |
 | Job store | Database | inserts jobs and matches | sql | backend/monitor/store.py:130<br>backend/monitor/store.py:329 | OK<br>OK |
 | Title gate | Decision model server | rejects clear misfits | llm | backend/monitor/title_gate.py:124 | OK |
@@ -74,36 +80,36 @@ Relationships: 116, of which 0 tagged `assumed`.
 | Document pipelines | Tectonic | compiles | proc | backend/latex/compiler.py:45 | OK |
 | Writing clients | Writing models | generates text or JSON | llm | backend/llm/factory.py:27 | OK |
 | Accounts and codes | Gmail and Google sign-in | reads the emailed code | cdp | backend/applier/harness/mailbox.py:572 | OK |
-| Form model chain | Form models | one JSON answer per step | llm | backend/applier/harness/form_model.py:1149 | OK |
-| Click policy | Step guard | does another step follow? |  | backend/applier/harness/agent.py:3092 | OK |
+| Form model chain | Form models | one JSON answer per step | llm | backend/applier/harness/form_model.py:1159 | OK |
+| Click policy | Step guard | does another step follow? |  | backend/applier/harness/agent.py:3115 | OK |
 | Executor | JobPilot Chrome | moves the mouse, types | cdp | backend/applier/harness/execute.py:466 | OK |
 | Form loop | Answers and persona | answers usual wordings by code |  | backend/applier/harness/agent.py:589 | OK |
-| Form loop | In-page captcha solver | one try, last step before the send |  | backend/applier/harness/agent.py:2353 | OK |
-| Form loop | Accounts and codes | handles account pages first |  | backend/applier/harness/agent.py:3727 | OK |
-| Form loop | Form model chain | 3. asks for the next step |  | backend/applier/harness/agent.py:1679 | OK |
-| Form loop | Click policy | 4. judges the click |  | backend/applier/harness/agent.py:3880 | OK |
-| Form loop | Consent and page judge | 2. ticks notices, reads conditions |  | backend/applier/harness/agent.py:913<br>backend/applier/harness/agent.py:758 | OK<br>OK |
-| Form loop | Entry guard | guards a press of Apply |  | backend/applier/harness/agent.py:3016 | OK |
-| Form loop | Executor | clicks the allowed button |  | backend/applier/harness/agent.py:4009 | OK |
-| Form loop | Owner hand-off | waits for the owner |  | backend/applier/harness/agent.py:2369 | OK |
+| Form loop | In-page captcha solver | one try, last step before the send |  | backend/applier/harness/agent.py:2367 | OK |
+| Form loop | Accounts and codes | handles account pages first |  | backend/applier/harness/agent.py:3750 | OK |
+| Form loop | Form model chain | 3. asks for the next step |  | backend/applier/harness/agent.py:1693 | OK |
+| Form loop | Click policy | 4. judges the click |  | backend/applier/harness/agent.py:3918 | OK |
+| Form loop | Consent and page judge | 2. ticks notices, reads conditions |  | backend/applier/harness/agent.py:927<br>backend/applier/harness/agent.py:773 | OK<br>OK |
+| Form loop | Entry guard | guards a press of Apply |  | backend/applier/harness/agent.py:3034 | OK |
+| Form loop | Executor | clicks the allowed button |  | backend/applier/harness/agent.py:4047 | OK |
+| Form loop | Owner hand-off | waits for the owner |  | backend/applier/harness/agent.py:2383 | OK |
 | Form loop | Page reader | 1. observes |  | backend/applier/harness/agent.py:595 | OK |
-| Form loop | Send watch | watches from the try to the click |  | backend/applier/harness/agent.py:2350<br>backend/applier/harness/agent.py:2366 | OK<br>OK |
-| Form loop | Field and upload worker | 5. types or attaches |  | backend/applier/harness/agent.py:3439 | OK |
+| Form loop | Send watch | watches from the try to the click |  | backend/applier/harness/agent.py:2364<br>backend/applier/harness/agent.py:2380 | OK<br>OK |
+| Form loop | Field and upload worker | 5. types or attaches |  | backend/applier/harness/agent.py:3462 | OK |
 | Page reader | JobPilot Chrome | reads every frame | cdp | backend/applier/harness/snapshot.py:233 | OK |
-| Runner | Answers and persona | loads the stored facts |  | backend/applier/harness/runner.py:1487 | OK |
-| Runner | Chrome adapter and site policy | opens a tab |  | backend/applier/harness/runner.py:1527 | OK |
-| Runner | Phone hand-over | offers the tab to the phone |  | backend/applier/harness/runner.py:1607 | OK |
-| Runner | Form loop | fills the form |  | backend/applier/harness/runner.py:1390 | OK |
-| Runner | Send gate | may it be sent? |  | backend/applier/harness/runner.py:1806<br>backend/applier/harness/runner.py:1728<br>backend/applier/harness/runner.py:1823 | OK<br>OK<br>OK |
-| Send gate | Autopilot policy | last permission before the click |  | backend/applier/harness/runner.py:1734 | OK |
+| Runner | Answers and persona | loads the stored facts |  | backend/applier/harness/runner.py:1489 | OK |
+| Runner | Chrome adapter and site policy | opens a tab |  | backend/applier/harness/runner.py:1529 | OK |
+| Runner | Phone hand-over | offers the tab to the phone |  | backend/applier/harness/runner.py:1609 | OK |
+| Runner | Form loop | fills the form |  | backend/applier/harness/runner.py:1392 | OK |
+| Runner | Send gate | may it be sent? |  | backend/applier/harness/runner.py:1808<br>backend/applier/harness/runner.py:1730<br>backend/applier/harness/runner.py:1825 | OK<br>OK<br>OK |
+| Send gate | Autopilot policy | last permission before the click |  | backend/applier/harness/runner.py:1736 | OK |
 | Send gate | Attempt and review | shows the filled form and waits |  | backend/applier/harness/runner.py:887<br>backend/applier/harness/runner.py:906 | OK<br>OK |
 | Send gate | Submission check | was it sent? |  | backend/applier/harness/runner.py:574 | OK |
 | Send gate | Consent and page judge | what does sending accept? |  | backend/applier/harness/runner.py:693 | OK |
 | Send gate | Executor | the click that sends |  | backend/applier/harness/runner.py:577 | OK |
 | Send gate | Answer provenance | is every answer proven? |  | backend/applier/harness/runner.py:678 | OK |
 | Send gate | Send watch | sent meanwhile? |  | backend/applier/harness/runner.py:1010 | OK |
-| Field and upload worker | Form models | writes open answers and letters | llm | backend/applier/harness/runner.py:1483 | OK |
-| Field and upload worker | Executor | fills |  | backend/applier/harness/agent.py:3439<br>backend/applier/harness/agent.py:2136 | OK<br>OK |
+| Field and upload worker | Form models | writes open answers and letters | llm | backend/applier/harness/runner.py:1485 | OK |
+| Field and upload worker | Executor | fills |  | backend/applier/harness/agent.py:3462<br>backend/applier/harness/agent.py:2150 | OK<br>OK |
 | Gmail API sync | Gmail and Google sign-in | Gmail API, read only | http | backend/gmail/client.py:9 | OK |
 | Mailbox read in Chrome | JobPilot Chrome | reads the Gmail page | cdp | backend/gmail/chrome_list.py:171 | OK |
 | Access boundary | REST routers | admits commands with a session |  | backend/main.py:220 | OK |
@@ -113,6 +119,7 @@ Relationships: 116, of which 0 tagged `assumed`.
 | REST routers | Prepare queue | adds jobs to prepare |  | backend/api/prepare.py:217 | OK |
 | REST routers | Batch runner | same button runs the batch |  | backend/api/queue.py:222 | OK |
 | REST routers | Board page reader | reads one description on request |  | backend/api/queue.py:262 | OK |
+| REST routers | Paced search plan | asks for a first visit |  | backend/api/sites.py:149 | OK |
 | REST routers | Paced search plan | search button fills the plan |  | backend/api/queue.py:217 | OK |
 | REST routers | Document pipelines | letters and regeneration |  | backend/api/documents.py:226 | OK |
 | Timers | Prepare queue | prepare_tick, 15 s | timer | backend/main.py:170 | OK |
@@ -121,8 +128,8 @@ Relationships: 116, of which 0 tagged `assumed`.
 | Timers | Shortlist | shortlist_tick, 120 s | timer | backend/main.py:169 | OK |
 | Timers | Gmail API sync | gmail_poll | timer | backend/main.py:111 | OK |
 | Timers | Mailbox read in Chrome | mailbox_poll | timer | backend/main.py:167 | OK |
-| JobPilot Chrome | Job boards | signed-in posting pages | http | backend/scraping/chrome_reader.py:247 | OK |
-| JobPilot Chrome | Application sites | shows and submits forms | http | backend/applier/harness/runner.py:1538 | OK |
+| JobPilot Chrome | Job boards | signed-in posting pages | http | backend/scraping/chrome_reader.py:252 | OK |
+| JobPilot Chrome | Application sites | shows and submits forms | http | backend/applier/harness/runner.py:1540 | OK |
 | Launcher | Backend | starts and waits for health | proc | scripts/launcher/main.py:510 | OK |
 | Launcher | JobPilot Chrome | opens the app in it | proc | scripts/launcher/main.py:352 | OK |
 | Web interface | Access boundary | REST and live events | http | frontend/src/lib/api.ts:57<br>frontend/src/lib/stores/websocket.ts:66 | OK<br>OK |
@@ -155,6 +162,7 @@ Relationships: 116, of which 0 tagged `assumed`.
 | Batch runner (`jobpilot.backend.discovery.batch`) | backend/scheduler/batch_runner.py | yes |
 | Site request budget (`jobpilot.backend.discovery.budget`) | backend/scraping/budget.py | yes |
 | Signed-in page reader (`jobpilot.backend.discovery.chromeReader`) | backend/scraping/chrome_reader.py | yes |
+| First visit (`jobpilot.backend.discovery.firstVisit`) | backend/scraping/first_visit.py | yes |
 | Matcher (`jobpilot.backend.discovery.matcher`) | backend/matching/matcher.py | yes |
 | Discovery monitor (`jobpilot.backend.discovery.monitor`) | backend/monitor/poller.py | yes |
 | Older LinkedIn reader (`jobpilot.backend.discovery.oldReader`) | backend/monitor/linkedin_detail.py | yes |

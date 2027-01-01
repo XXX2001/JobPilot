@@ -1331,7 +1331,9 @@ async def harness_apply(
                 mode=mode, apply_url=apply_url, match_id=job_id, applicant=applicant,
                 cv_pdf=cv_pdf, letter_pdf=letter_pdf, attempt=attempt, models=models,
                 state=state, unattended=unattended).run()
-            outcome.message = note + outcome.message
+            # The start of the reason says whether the job may be tried again.
+            outcome.message = (f"{outcome.message} {note}".strip() if outcome.message.startswith(
+                (NOT_SENT, MAYBE_SENT)) else note + outcome.message)
             await _save_request(outcome, state)
             return outcome
         except asyncio.CancelledError:

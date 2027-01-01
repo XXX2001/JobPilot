@@ -132,11 +132,16 @@ def _quote_part(text: str) -> str:
 
 
 def _named(raw: str, text: str, query: Query, encode: Callable[[str], str]) -> str:
-    for name, word in ((KEYWORD, query.keyword), (PLACE, query.place)):
-        found = word and re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text, re.IGNORECASE)
-        if found:
-            return encode(text[:found.start()]) + name + encode(text[found.end():])
-    return _plain(raw)
+    """One value can hold both words: ``(welder) AND place:(France)``."""
+    names = {word.casefold(): name for name, word in (
+        (PLACE, query.place.strip()), (KEYWORD, query.keyword.strip())) if word}
+    longest_first = sorted(names, key=len, reverse=True)
+    pattern = rf"(?<!\w)({'|'.join(map(re.escape, longest_first))})(?!\w)"
+    parts = re.split(pattern, text, flags=re.IGNORECASE) if names else [text]
+    if len(parts) == 1:
+        return _plain(raw)
+    return "".join(
+        names[part.casefold()] if index % 2 else encode(part) for index, part in enumerate(parts))
 
 
 def _plain(raw: str) -> str:

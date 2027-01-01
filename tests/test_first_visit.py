@@ -56,7 +56,7 @@ def results(word: str = "", head: str = "", tag: str = "li") -> str:
 def feed(word: str, *, newest_first: bool = True) -> str:
     days = range(28, 20, -1) if newest_first else range(20, 28)
     items = "".join(
-        f"<item><title>{job} (Lyon, FRA, 69000)</title><link>{HOME}job/{quote(job)}/</link>"
+        f"<item><title>{job} (m/f) (Lyon, FR, 69000)</title><link>{HOME}job/{quote(job)}/</link>"
         f"<pubDate>Mon, {day} Dec 2026 08:00:00 GMT</pubDate>"
         f"<description>&lt;p&gt;{TEXT}&lt;/p&gt;</description></item>"
         for job, day in zip(OPEN[word], days, strict=False))
@@ -291,7 +291,7 @@ async def test_the_feed_of_a_search_is_used_when_it_begins_with_the_newest_job(
     found = await jobs()
     assert model == ["list"] and len(found) == 7
     assert {(job.location, job.description) for job in found.values()} == {
-        ("Lyon, FRA, 69000", TEXT.strip())}
+        ("Lyon, FR, 69000", TEXT.strip())}
 
 
 @pytest.mark.parametrize("leads", ["link", "redirect"])
@@ -412,6 +412,9 @@ async def test_a_job_board_is_not_visited_as_a_site_of_its_own(monkeypatch):
     ("https://a.example/fr_FR/SearchJobs/lab%20welder/;jsessionid=A1", "https://a.example/fr_FR/",
      "https://a.example/fr_FR/SearchJobs/{keyword}/",
      "https://a.example/fr_FR/SearchJobs/C%2B%2B%20%26%20more/"),
+    ("https://a.example/rss?q=(lab+welder)+AND+at:(Lyon)", None,
+     "https://a.example/rss?q=%28{keyword}%29+AND+at%3A%28{place}%29",
+     "https://a.example/rss?q=%28C%2B%2B+%26+more%29+AND+at%3A%28Saint+%C3%89tienne%29"),
     ("https://a.example/#/jobs/lab%20welder?in=Lyon", "https://a.example/#/jobs",
      "https://a.example/#/jobs/{keyword}?in={place}",
      "https://a.example/#/jobs/C%2B%2B%20%26%20more?in=Saint+%C3%89tienne"),

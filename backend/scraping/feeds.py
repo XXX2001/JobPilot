@@ -30,6 +30,7 @@ from backend.security.sanitizer import sanitize_for_prompt, sanitize_url
 
 _TYPES = ("application/rss+xml", "application/atom+xml")
 _MAX_BYTES = 5_000_000
+_WITH_POSTCODE = re.compile(r", ?[A-Z]{2,3}, ?\d[\w -]*$")
 _LAST_BRACKET = re.compile(r"\s*\(([^()]*)\)\s*$")
 
 
@@ -116,8 +117,9 @@ def read(xml: str, url: str, source_name: str, company: str) -> list[RawJob]:
         if not ident or not item.title or site_map.host_of(address) != site_map.host_of(url):
             continue
         title, place = item.title, ""
-        # "Technician (Lyon, FR, 69000)": of the brackets, only one that names a country.
-        if (found := _LAST_BRACKET.search(title)) and job_countries(found[1], ""):
+        # "Technician (Lyon, FR, 69000)": of the brackets, only one that is a place.
+        if (found := _LAST_BRACKET.search(title)) and (
+                _WITH_POSTCODE.search(found[1]) or job_countries(found[1], "")):
             title, place = title[:found.start()], found[1]
         try:
             jobs.setdefault(ident, RawJob(

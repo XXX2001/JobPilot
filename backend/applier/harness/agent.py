@@ -666,10 +666,18 @@ class _Run:
         return snap
 
     def box_says(self, action: Control) -> tuple[object, ...]:
-        """What tells a box from another one with the same label: its links, the words around it
-        and the step of the form that it stands on."""
-        return (self.form_step, action.get("role"), name_of(action), *click_labels(action),
-                action.get("full_nearby", ""), *link_words(action))
+        """What tells a box from another one with the same label: its links and the words around it."""
+        return (action.get("role"), name_of(action), *click_labels(action),
+                *link_words(action), action.get("full_nearby", ""))
+
+    def says_no_more(self, action: Control, accepted: tuple[object, ...]) -> bool:
+        """Whether a box is the accepted one: the same words and links, and around it no word
+        that was not there. "This field is required" goes when it is ticked."""
+        *said, near = self.box_says(action)
+        *before, around = accepted
+        words = re.compile(r"[^\W\d_]+")
+        return said == before and set(words.findall(_normal(str(near)))) <= set(
+            words.findall(_normal(str(around))))
 
     def keep_redrawn(self, snap: Snapshot):
         """A choice of JobPilot that the page drew again is still that choice.
@@ -695,8 +703,8 @@ class _Run:
                 continue
             new, action = twins[0]
             if old in self.accepted:
-                if self.accepted[old] != self.box_says(action):
-                    continue  # Other links or words around it, or a later step: a new question.
+                if not self.says_no_more(action, self.accepted[old]):
+                    continue  # Other links or words around it: a new question.
                 self.accepted[new] = self.accepted[old]
             self.read_back[new] = self.read_back.pop(old)
             if old in self.clicked_toggles:
@@ -715,7 +723,8 @@ class _Run:
                     self.questions.setdefault(self.question_key(snap, action),
                                               (snap, action, entry))
                 elif (at[:2] == old[:2] and at not in shown and name_of(asked) == name
-                        and self.accepted.get(old) == self.box_says(cast(Control, asked))):
+                        and old in self.accepted
+                        and self.says_no_more(cast(Control, asked), self.accepted[old])):
                     entry["settled"] = True  # Seen empty between the press and the new drawing.
 
     def kept(self, value: str, shown: str | bool):

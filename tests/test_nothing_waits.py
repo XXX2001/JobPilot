@@ -16,9 +16,11 @@ from backend.applier.harness.infer import (
     Papers,
     Proposal,
     Review,
+    accepted,
     allowed,
     heard_of_it,
     owners_alone,
+    topic,
 )
 from backend.applier.harness.outcome import MAYBE_SENT, NOT_SENT
 from backend.database import AsyncSessionLocal
@@ -423,6 +425,16 @@ async def test_another_consent_with_the_same_words_is_not_the_accepted_one(auto,
     assert application.status == "cancelled" and "no answer for" in request.reason, request.reason
 
 
+async def test_the_same_consent_on_a_later_step_is_the_accepted_one(auto, by_itself, papers):  # noqa: F811
+    notice = "<p>Your data is used for this application.</p>"
+    html = reviewed("on = true").replace("<label id=ask>", notice + "<label id=ask>").replace(
+        f"<h4>Additional questions</h4><p>{CONSENT}</p><p>Yes</p>",
+        f"{notice}<label><input type=checkbox required checked> {CONSENT}</label>")
+    calls = [*FILL, ("WAIT",), ("CLICK", "Review", "none")]
+    application, request = await auto.run(html, calls, **ALL)
+    assert application.status == "applied", request.reason
+
+
 async def test_a_question_made_of_buttons_is_not_scrolled_past(auto, by_itself, papers):  # noqa: F811
     html = form(NAME, """<div style=height:900px></div><div style=height:850px role=group aria-label="Shift*">
         <p>Which shift?*</p><button type=button>Early</button><button type=button>Late</button></div>
@@ -479,6 +491,53 @@ async def test_an_earlier_job_is_denied_only_when_the_papers_do_not_name_the_emp
     assert allowed(question, options, no, PAPERS) == options[1]
     assert allowed(question, options, no, Papers(PAPERS.cv, company="Sample Labs")) is None
     assert allowed(question, options, no, Papers(PAPERS.cv)) is None
+
+
+@pytest.mark.parametrize("company", [
+    "Continental", "Technip Energies", "Schneider Electric", "Universal Robots", "Group France SAS"])
+async def test_a_part_of_an_employer_name_in_the_cv_is_no_earlier_job(company):
+    cv = ("Technician for control systems in France. Electric drives, robots. "
+          "Group project for a laboratory. English C1")
+    no = Proposal(answer="No", basis="absent", about="worked for us")
+    ask = lambda text: allowed(  # noqa: E731
+        "Have you ever worked for us?", ["Yes", "No"], no, Papers(text, company=company))
+    assert ask(cv) == "No" and ask(f"{cv}\nEngineer at {company}") is None
+
+
+@pytest.mark.parametrize("question, about, quote", [
+    ("Have you worked with ROS 2?", "ROS 2", "Python and ROS 2"),
+    ("Haben Sie schon mit Python gearbeitet?", "Python", "Python and ROS 2"),
+    ("Do you have experience with medical devices?", "medical devices", "medical devices")])
+async def test_work_with_a_thing_is_no_question_about_an_employer(question, about, quote):
+    options = ["Ja", "Nein"] if "Sie" in question else ["Yes", "No"]
+    papers = Papers("Robot arm with Python and ROS 2. Tests of medical devices.", company="Fictive Foods")
+    said = Proposal(answer=options[0], basis="stated", about=about, quote=quote)
+    assert not owners_alone(question)
+    skill = topic(question, papers.company)
+    assert options[0] in (allowed(question, options, said, papers),
+                          skill and accepted(skill, options, said, papers.cv))
+
+
+@pytest.mark.parametrize("question, willing", [
+    ("Are you comfortable working in an onsite setting?", True),
+    ("We must fill this position urgently. Can you start immediately?", True),
+    ("This role requires occasional travel. Are you willing to travel?", True),
+    ("Le poste est basé à Lyon. Êtes-vous mobile ?", True),
+    ("Sind Sie ab sofort verfügbar?", True),
+    ("Are you willing to relocate to Switzerland?", True),
+    ("Are you available to work in Switzerland?", False),
+    ("Are you a Nurse available for night shifts?", False),
+    ("Sind Sie mobil mit Gabelstaplerschein im Schichtdienst?", False)])
+async def test_only_what_an_applicant_may_simply_accept_is_accepted(question, willing):
+    yes = Proposal(answer="Yes", basis="willing")
+    assert (allowed(question, [], yes, PAPERS) == "Yes") is willing
+
+
+async def test_a_stored_value_without_a_limit_stops_nothing():
+    yes = Proposal(answer="Yes", basis="willing")
+    for meaning, value in (("Earliest start date", "Immediately"), ("Notice period", "None")):
+        papers = Papers(PAPERS.cv, [Fact("k", meaning, value)])
+        assert allowed("Are you available to start immediately?", ["Yes", "No"], yes, papers) == "Yes"
 
 
 async def test_the_posting_answers_what_is_asked_about_the_job():

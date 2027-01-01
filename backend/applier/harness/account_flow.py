@@ -22,7 +22,7 @@ from backend.scraping.site_prompts import SITE_CONFIGS
 from . import accounts, mailbox
 from .execute import enter_text
 from .page_types import Control, Snapshot, controls
-from .snapshot import TRAP_WORDS, StalePage
+from .snapshot import TRAP_WORDS, StalePage, observe
 
 logger = logging.getLogger(__name__)
 
@@ -176,6 +176,10 @@ _DOM = r"""
     const beside = e => /captcha/i.test([e.name, e.id].join(' ')) && !visible(e) ||
         !!window.__jobpilotHarness?.around?.(e) &&
         !(e.form || e.closest('form'))?.querySelector('input[type=password]');
+    // The choices of a cookie notice are no application.
+    const notice = form => /cookie|traceurs/i.test(form.textContent) && fields(form).every(e =>
+        e.matches('input[type=hidden], input[type=checkbox], input[type=radio], ' +
+                  '[role=checkbox], [role=radio], [role=switch]'));
     const fields = root => query(root, 'input, select, textarea, [contenteditable], ' +
         '[role=textbox], [role=combobox], [role=checkbox], [role=radio], [role=switch], ' +
         '[role=slider], [role=spinbutton]')
@@ -184,7 +188,7 @@ _DOM = r"""
     // A form of its own beside the sign-in box of the site: the page is about that form.
     const ownForm = () => {
         const signIn = query(document, 'input[type=password]').map(e => e.form).filter(Boolean);
-        return signIn.length > 0 && query(document, 'form').some(f => !signIn.includes(f) &&
+        return signIn.length > 0 && query(document, 'form').some(f => !signIn.includes(f) && !notice(f) &&
             [...f.elements].filter(e => visible(e) && fields(f).includes(e) &&
                 !/search/i.test(e.type) && e.type !== 'email' && !/mail/i.test(label(e))).length > 0);
     };
@@ -244,7 +248,7 @@ _DOM = r"""
         if (container && (
             [...(container.elements || query(container, '*').filter(c =>
                 c.matches('input, select, textarea, button, fieldset, output, object') ||
-                c.constructor.formAssociated))].some(c => !accountElement(c, allowCode)) ||
+                c.constructor.formAssociated))].some(c => !beside(c) && !accountElement(c, allowCode)) ||
             fields(container).some(c => !accountField(c) && !(allowCode && code(c)))
         )) return false;
         return !applicationText(accountText(e));
@@ -305,6 +309,7 @@ ACCOUNT_PAGE_JS = (
     };
 }"""
 ).replace("__ACCOUNT_WORDS__", rf"^(?:{_SIGNIN}|{_SIGNUP})$")
+_FIELDS_JS = "() => {" + _DOM + "return fields(document).filter(visible).length; }"
 _LABEL_JS = "e => {" + _DOM + "return label(e); }"
 _CODE_JS = "e => {" + _DOM + "return code(e); }"
 _ACCOUNT_CONTROL_JS = "(e, allowCode) => {" + _DOM + "return accountContainer(e, allowCode); }"
@@ -329,11 +334,8 @@ _APPLICATION_SEEN_JS = (
     + _DOM
     + r"""
     if (query(document, 'input[type=file], textarea, [contenteditable]').length) return true;
-    // The choices of a cookie notice, and what the site has around the page, are no application.
+    // Neither is what the site has around the page.
     const around = e => !!window.__jobpilotHarness?.around?.(e);
-    const notice = form => /cookie|traceurs/i.test(form.textContent) && fields(form).every(e =>
-        e.matches('input[type=hidden], input[type=checkbox], input[type=radio], ' +
-                  '[role=checkbox], [role=radio], [role=switch]'));
     if (query(document, 'input[type=radio], input[type=checkbox], [role=radio], ' +
         '[role=checkbox], [role=switch]').some(e => {
             const form = e.form || e.closest('form');
@@ -851,6 +853,7 @@ class AccountFlow:
     pending: bool = field(default=False, init=False)
     attempted: bool = field(default=False, init=False)
     signup_since: datetime | None = field(default=None, init=False)
+    refused: bool = field(default=False, init=False)  # the site said no to the sign-up
     signed_up: bool = field(default=False, init=False)  # a sign-up was pressed in this run
     verification_read: bool = field(default=False, init=False)
     verified: bool = field(default=False, init=False)
@@ -1073,6 +1076,9 @@ class AccountFlow:
         return False
 
     async def detect(self, page: Page) -> AccountPage | None:
+        if not (self.application_started or self.application_seen) and not await page.evaluate(
+                "!!window.__jobpilotHarness"):
+            await observe(page)  # It tells the site's own search and lists from the page's fields.
         return (
             None
             if self.application_started or self.application_seen
@@ -1119,9 +1125,13 @@ class AccountFlow:
                 for line in lines[start:end]
             )
             if _ERROR.search(new_text):
-                if self.switched or self.verification_read or acct is None:
+                both = self.signed_up and self.mode == "signin"  # no second sign-up after that
+                if self.switched or self.verification_read or acct is None or both:
                     self.failed = True
-                    unproved = self.mode == "signin" and not self.known and self.signed_up
+                    # Said no to neither: nobody saw whether the sign-up worked. After a clear
+                    # refusal the record keeps the next job from a second sign-up.
+                    unproved = (self.mode == "signin" and not self.known and self.signed_up
+                                and not self.refused)
                     await self.record(ATTEMPTED if unproved else "failed")
                     raise AccountHandoff("Account sign-in failed")
                 if self.known:
@@ -1132,12 +1142,14 @@ class AccountFlow:
                         "The site refused the sign-in to the account JobPilot has on record. "
                         "Sign in in the open tab, or remove the site from the accounts in "
                         "Settings, Sites if no account exists there")
-                self.mode = "signup" if self.mode == "signin" else "signin"
+                self.refused = self.mode == "signup"
+                self.mode = "signin" if self.refused else "signup"
                 self.switched = True
                 self.signup_since = None
         if acct is None:
-            if self.attempted and self.mode == "signup" and not self.verified and (
-                    _NOT_OPENED.search(await _page_text(page))):
+            if (self.attempted and self.mode == "signup" and not self.verified
+                    and not await page.evaluate(_FIELDS_JS)
+                    and _NOT_OPENED.search(await _page_text(page))):
                 self.failed = True  # The record stays "attempted": it claims no account.
                 raise AccountHandoff("The site did not open the account")
             if self.attempted and not self.failed:

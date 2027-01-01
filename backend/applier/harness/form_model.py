@@ -352,15 +352,25 @@ _RESERVED = {"written_answer", "needs_owner", "none"}
 _EXPERIENCE = re.compile(
     r"\b(?:years?\s+of\s+experience|(?:work\s+)?experience\s+(?:in|with)|"
     r"your\s+work\s+(?:in|on|with)|experience\s+(?:en|dans|avec)|"
-    r"(?:berufs)?erfahrung\s+(?:in|im|mit))\b"
+    r"worked\s+with|(?:berufs)?erfahrung\s+(?:in|im|mit))\b"
 )
 _WORK_TOPIC = re.compile(r"\b(?:health\w*|medical\w*|medic\w*|sante|gesundheit\w*|privacy)\b")
+# Also a field of work, where the question is about experience with it.
+_WORK_FIELD = re.compile(
+    r"\b(?:medizin\w*|financial\w*|children|enfants?|kinder\w*|handicap\w*|disab\w*|behinder\w*|"
+    r"police|investigat\w*|sick\w*|krank\w*|litig\w*|compensation|shares|agreements?|sanction\w*)\b")
 # "Par quel moyen avez-vous pris connaissance de l'offre ?" asks for a fact: a question that
 # begins so agrees to nothing by these words. Every other word of an agreement still counts.
 _ASKS_HOW = re.compile(
     r"\W*(?:how|where|which|comment|ou|(?:par|sur|via|dans|de) quel\w*|quel\w*|wie|wo|woher|"
     r"wodurch|welche\w*)\b")
 _TOOK_NOTICE = re.compile(r"\bpris\s+connaissance\b|\bzur\s+kenntnis\b")
+
+
+def work_words(question: str) -> str:
+    """The question without the fields of work that it asks experience in."""
+    plain = _normal(question)
+    return _WORK_FIELD.sub(" ", _WORK_TOPIC.sub(" ", plain)) if _EXPERIENCE.search(plain) else plain
 
 
 def owner_only(question: str) -> str | None:

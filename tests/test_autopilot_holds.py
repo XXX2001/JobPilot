@@ -1380,13 +1380,13 @@ async def test_an_account_and_then_the_form(
         assert "the new account accepted terms" in request.reason
 
 
-@pytest.mark.parametrize("more", [
-    "<p>By creating an account you agree to pay 25 EUR per month.</p>",
-    "<p>Creating an account subscribes you to our newsletter.</p>",
-    "<label><input type=checkbox checked name=nl> Send me the newsletter</label>",
-    "<input type=hidden name=marketing_optin value=1>",
+@pytest.mark.parametrize("more, said", [
+    ("<p>By creating an account you agree to pay 25 EUR per month.</p>", "25 eur per month"),
+    ("<p>Creating an account subscribes you to our newsletter.</p>", "newsletter"),
+    ("<label><input type=checkbox checked name=nl> Send me the newsletter</label>", "newsletter"),
+    ("<input type=hidden name=marketing_optin value=1>", "marketing"),
 ])
-async def test_a_sign_up_that_asks_for_more_creates_no_account(site, monkeypatch, more):
+async def test_a_sign_up_that_asks_for_more_creates_no_account(site, monkeypatch, more, said):
     assert await accounts.generate_job_site_password()
     page = (SITES.parent / "harness/account_signup.html").read_text(encoding="utf-8").replace(
         "Créer un compte", "Create account").replace("<button>", more + "<button>")
@@ -1397,7 +1397,8 @@ async def test_a_sign_up_that_asks_for_more_creates_no_account(site, monkeypatch
     request, application = await site.run(
         EMPLOYER + "/jobs/1", SignUp, cv=False, picked=True, auto_pick=True, accept_terms=True)
     assert "Create account" not in site.pressed and not await accounts.list_accounts()
-    assert request.reason.startswith("Not sent: ") and "read this on the page first" in request.reason
+    assert request.reason.startswith("Not sent: careers.example.com asks for a sign-in (the page says: ")
+    assert said in request.reason.casefold()
     assert (request.status, application.status) == ("failed", "cancelled")
 
 

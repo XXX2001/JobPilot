@@ -328,3 +328,23 @@ async def test_a_short_form_beside_the_sign_in_box_of_the_site_is_the_form(page)
     assert await account_page(page) is None
     await page.set_content(SIGN_IN + "<textarea name=g-recaptcha-response style='display:none'></textarea>")
     assert await account_page(page) is not None
+
+
+@pytest.mark.parametrize("beside", [
+    "<header><select aria-label=Language><option>English</option></select></header>",
+    "<header><form role=search><input type=search aria-label='Search jobs'></form></header>"])
+async def test_what_the_site_has_around_its_account_page_hides_nothing(page, services, beside):  # noqa: F811
+    await open_page(page, "up", "form")
+    await page.evaluate("html => { document.body.insertAdjacentHTML('afterbegin', html); document.forms["
+                        "document.forms.length - 1].insertAdjacentHTML('beforeend', '<textarea "
+                        "name=g-recaptcha-response style=\"display:none\"></textarea>'); }", beside)
+    assert await flow(services).detect(page) is not None
+
+
+async def test_words_of_trouble_beside_the_form_are_no_refused_sign_up(page, services):  # noqa: F811
+    await open_page(page, "up", "form")
+    await page.evaluate("""() => { const show = window.show; window.show = name => { show(name);
+        document.body.insertAdjacentHTML('beforeend', '<p>If something went wrong, write to us.</p>'); }; }""")
+    registry, _ = services
+    await run(page, ScriptedClient(STEPS, slots={"Email Address*": "email"}), account_flow=flow(services))
+    assert registry.record_account.await_args.kwargs["status"] == "created"

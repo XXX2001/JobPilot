@@ -761,7 +761,7 @@
   cache.ofSite=e=>{
     const area=closest(e,'nav,footer,search,[role="banner"],[role="navigation"],[role="contentinfo"],[role="search"]') ||
       closest(e,'header:not(:is(main,article,section,form,dialog,[role="dialog"]) header)');
-    return !!area && !closest(area,'form,dialog,[role="dialog"]');
+    return !!area && !closest(parent(area),'form,dialog,[role="dialog"]');
   };
   const typed=c=>['textbox','searchbox','spinbutton','combobox','listbox'].includes(role(c));
   // A form with one password, at most one name beside it and nothing else to fill in, that

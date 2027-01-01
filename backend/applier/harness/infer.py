@@ -37,6 +37,7 @@ _OWN_CHOICE = re.compile(
     r"pret a|prete a|accept\w*|agree\w*|consent\w*|confirm\w*|certify|criminal|casier|"
     r"non.?compete|concurrence|refer(?:red|ral|ence)\w*|recommand\w*|relatives?|famille|"
     r"previously (?:worked|applied)|deja (?:travaille|postule)\w*|birth\w*|naissance|age|"
+    r"visa|sponsor\w*|permit|permis|authori[sz]ed|autorise\w*|arbeitserlaubnis|"
     r"why|pourquoi|warum|motivat\w*)\b")
 
 

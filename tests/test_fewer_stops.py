@@ -217,4 +217,10 @@ async def test_an_answer_of_the_owner_is_never_replaced(auto):  # noqa: F811
         again = await answers.keep_inferred(db, "Do you know SAP?", ["Yes", "No"], "Yes", company="Example")
         assert (other.id, other.value, again.value) == (again.id, "No", "Yes")
         facts = await answers.load_facts(db, company="Example")
+        row = await db.scalar(StoredAnswer.__table__.select().where(StoredAnswer.source == "inferred"))
+        mine = await db.get(StoredAnswer, row)
+        await answers.save_answer(db, meaning=mine.meaning, value="No", row=mine)
+        assert mine.source == "owner"  # confirmed or changed: JobPilot no longer replaces it
+        assert await answers.keep_inferred(
+            db, mine.meaning, ["Yes", "No"], "Yes", company="Example") is None
     assert {f.value for f in facts if f.meaning == ASKED} == {"4"}

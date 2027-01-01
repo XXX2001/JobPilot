@@ -293,6 +293,8 @@ async def _save_answer(
         language,
     ):
         await db.execute(delete(AnswerWording).where(AnswerWording.answer_id == row.id))
+    if row.source == INFERRED:
+        row.source = source  # Seen and saved by the owner, it is the owner's answer.
     row.meaning, row.value, row.answer_class = meaning, value, answer_class
     row.language, row.company = language, company
     row.confirmed_at = naive_utc_now()

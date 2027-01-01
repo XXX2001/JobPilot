@@ -175,10 +175,10 @@
 					{:else}
 						<h4 class="font-medium break-words">{row.meaning}</h4>
 						<p class="whitespace-pre-wrap break-words text-sm">{row.value}</p>
-						<div class="text-xs text-muted-foreground space-y-1 break-words"><p>{labels[row.answer_class]}</p>{#if row.company}<p>Company: {row.company}</p>{/if}{#if row.language}<p>Language: {row.language}</p>{/if}<p>Confirmed {date(row.confirmed_at)}</p></div>
+						<div class="text-xs text-muted-foreground space-y-1 break-words"><p>{labels[row.answer_class]}</p>{#if row.source === 'inferred'}<p>Written by JobPilot from your CV and checked by a second look. Press Still correct or Edit to make it yours.</p>{/if}{#if row.company}<p>Company: {row.company}</p>{/if}{#if row.language}<p>Language: {row.language}</p>{/if}<p>{row.source === 'inferred' ? 'Saved' : 'Confirmed'} {date(row.confirmed_at)}</p></div>
 						{#if row.expired}<p class="text-sm font-medium rounded-lg border border-amber-500/40 bg-amber-500/10 p-2">Needs a new look</p>{/if}
 						<div class="flex flex-wrap gap-2">
-							{#if row.expired}<button type="button" disabled={busy !== null} onclick={() => stillCorrect(row)} class={buttonClass}>Still correct</button>{/if}
+							{#if row.expired || row.source === 'inferred'}<button type="button" disabled={busy !== null} onclick={() => stillCorrect(row)} class={buttonClass}>Still correct</button>{/if}
 							<button type="button" disabled={busy !== null} onclick={() => openEdit(row)} class={buttonClass}>Edit</button>
 							<button type="button" disabled={busy !== null} onclick={() => remove(row)} class={buttonClass}>Delete</button>
 						</div>

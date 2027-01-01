@@ -30,7 +30,7 @@
 			{:else if span.type === 'added'}
 				<span class="bg-green-500/20 text-green-300">{span.text}</span>
 			{:else}
-				<span class="text-zinc-300">{span.text}</span>
+				<span class="text-foreground">{span.text}</span>
 			{/if}
 			{' '}
 		{/each}

@@ -41,14 +41,14 @@
 	}
 </script>
 
-<div class="bg-card/40 border border-border/50 rounded-2xl p-6 md:p-8 shadow-sm space-y-5">
+<div class="bg-card border border-border/50 rounded-2xl p-6 md:p-8 shadow-sm space-y-5">
 	<div class="flex items-start justify-between gap-4">
 		<div class="flex items-center gap-3">
 			<div class="w-10 h-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center flex-shrink-0">
 				<Inbox size={20} />
 			</div>
 			<div>
-				<h2 class="text-xl font-semibold font-heading">Replies in the JobPilot Chrome</h2>
+				<h2 class="text-xl font-semibold">Replies in the JobPilot Chrome</h2>
 				<p class="text-xs text-muted-foreground mt-0.5">
 					Notice employers' answers without the Gmail connection.
 				</p>
@@ -65,10 +65,10 @@
 				onclick={toggle}
 				class="relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors disabled:opacity-50 {status.on
 					? 'bg-primary'
-					: 'bg-muted'}"
+					: 'bg-muted-foreground/30'}"
 			>
 				<span
-					class="inline-block h-5 w-5 rounded-full bg-background shadow transition-transform {status.on
+					class="inline-block h-5 w-5 rounded-full bg-white shadow transition-transform {status.on
 						? 'translate-x-5'
 						: 'translate-x-0.5'}"
 				></span>

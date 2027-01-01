@@ -61,14 +61,14 @@
 	}
 </script>
 
-<div class="bg-card/40 border border-border/50 rounded-2xl p-6 md:p-8 shadow-sm space-y-5">
+<div class="bg-card border border-border/50 rounded-2xl p-6 md:p-8 shadow-sm space-y-5">
 	<div class="flex items-start justify-between gap-4">
 		<div class="flex items-center gap-3">
 			<div class="w-10 h-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center flex-shrink-0">
 				<Mail size={20} />
 			</div>
 			<div>
-				<h2 class="text-xl font-semibold font-heading">Gmail</h2>
+				<h2 class="text-xl font-semibold">Gmail</h2>
 				<p class="text-xs text-muted-foreground mt-0.5">
 					Surface recruiter emails alongside your applications.
 				</p>
@@ -96,7 +96,7 @@
 	{/if}
 
 	{#if loading}
-		<div class="h-20 bg-card/50 border border-border/30 rounded-xl animate-pulse"></div>
+		<div class="h-20 bg-card border border-border/30 rounded-xl animate-pulse"></div>
 	{:else if status?.connected}
 		<div class="bg-background/40 border border-border/40 rounded-xl p-4 space-y-2">
 			<div class="flex items-baseline gap-2">

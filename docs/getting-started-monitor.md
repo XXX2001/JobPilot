@@ -64,7 +64,7 @@ Leave `JOBPILOT_AUTO_SUBMIT_ENABLED` at `false` (the default). With it and Autop
 
 **Restart JobPilot** after any change to `.env`. Settings are read only at startup.
 
-To check: open **Settings → Monitor** in the web app. It should say *Polling is on*.
+To check: open **Settings → Search → Monitor** in the web app. It should say *Polling is on*.
 
 ---
 
@@ -86,7 +86,7 @@ How the score works, in short: JobPilot reads the skills a posting asks for, usi
 
 Polling needs no sign-in. The JobPilot Chrome is used to fill applications; it has its own profile in `data/jobpilot-chrome` and is never your everyday Chrome profile. Sign in to Google there for job-site Google sign-in and verification mail:
 
-1. Open **Settings → Monitor**. The **JobPilot browser** card is at the top.
+1. Open **Settings → Search → Sites** and find the card **Sign-ins and password for employer sites**.
 2. Click **Open the JobPilot browser** and sign in by hand.
 3. Click **Check logins**.
 
@@ -229,7 +229,7 @@ Keep the number of LinkedIn searches small (one or two), and do not set a shorte
 
 ## Step 7: wait for the first notification
 
-Open **Settings → Monitor**. You see every source, its interval, its last and next poll, how many jobs it has seen, and its health. The pause/resume button stops or restarts one source.
+Open **Settings → Search → Monitor**. You see every source, its interval, its last and next poll, how many jobs it has seen, and its health. The pause/resume button stops or restarts one source.
 
 **The first poll of a source sends nothing.** It stores and scores everything already on the board or in the search. From the second poll on, new jobs can be announced.
 
@@ -241,11 +241,11 @@ Each job is matched once. A job you have already seen, or one reposted with the 
 
 ## The shortlist: apply, maybe, skip
 
-Give your criteria in **Settings → Criteria**. Every 2 minutes JobPilot sorts up to 5 new matches, newest first, also those from a first poll. For SmartRecruiters, Greenhouse, Ashby and Lever it first reads the full public posting. Each job gets **apply**, **maybe** or **skip**, with a reason. A job known only by its title is marked as title only. The shortlist does not judge it. For the cards of a job board's own search, the [title gate](architecture/matching-and-shortlist.md#the-title-gate) does judge the title: it keeps the ones worth opening, and takes the others out of the queue.
+Give your criteria in **Settings → You → Criteria**. Every 2 minutes JobPilot sorts up to 5 new matches, newest first, also those from a first poll. For SmartRecruiters, Greenhouse, Ashby and Lever it first reads the full public posting. Each job gets **apply**, **maybe** or **skip**, with a reason. A job known only by its title is marked as title only. The shortlist does not judge it. For the cards of a job board's own search, the [title gate](architecture/matching-and-shortlist.md#the-title-gate) does judge the title: it keeps the ones worth opening, and takes the others out of the queue.
 
-**What goes to a model:** the posting, your criteria, your search keywords and the text of your CV, with contact details removed as far as they can be recognised. It goes to the form model you confirmed in **Settings → Form model**, or to your writing model while that is off.
+**What goes to a model:** the posting, your criteria, your search keywords and the text of your CV, with contact details removed as far as they can be recognised. It goes to the form model you confirmed in **Settings → Automation → Form model**, or to your writing model while that is off.
 
-To fill forms for the jobs you choose, use **Prepare** on the Queue page ([Prepare queue](applying.md#prepare-queue)).
+To fill forms for the jobs you choose, use **Prepare** on the Jobs page ([Prepare queue](applying.md#prepare-queue)).
 
 ---
 
@@ -274,7 +274,7 @@ LinkedIn prohibits automation and may restrict your account. When it is on, JobP
 
 ## Troubleshooting
 
-**Settings → Monitor says polling is off.** Set `MONITOR_ENABLED=true` in `.env` and restart JobPilot.
+**Settings → Search → Monitor says polling is off.** Set `MONITOR_ENABLED=true` in `.env` and restart JobPilot.
 
 **A source shows "failed" in its health column.** JobPilot waits longer after each failure (up to 6 hours) and tries again by itself. `blocked: HTTP 429` or `HTTP 403` means the site is refusing requests for now; it usually recovers. `HTTP 404` on a company board usually means a wrong board name. Click resume to try again at once.
 

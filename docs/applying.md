@@ -163,7 +163,7 @@ The reserved placeholder is later updated in place by the recorder, or released 
 
 ### Form model modes
 
-Choose in **Settings, Form model**. Nothing is used until you confirm; the screen says what is sent.
+Choose in **Settings, Automation, Form model**. Nothing is used until you confirm; the screen says what is sent.
 
 | Mode | Who chooses the next step | What is sent, and where |
 | --- | --- | --- |
@@ -223,7 +223,7 @@ The driver was tested on invented forms served on the local computer (`scripts/d
 
 ## Stored answers
 
-An answer you gave is used again only when it fits the question, or when the persona below knows the wording. An answer that can change, such as salary or notice period, expires after 90 days. An answer about one company is used only for that company. Consent and sensitive answers are never stored. See **Settings, Answers**.
+An answer you gave is used again only when it fits the question, or when the persona below knows the wording. An answer that can change, such as salary or notice period, expires after 90 days. An answer about one company is used only for that company. Consent and sensitive answers are never stored. See **Settings, You, Answers**.
 
 ### The persona: answers to usual questions
 
@@ -231,7 +231,7 @@ Forms word the same question in many ways. With a form model, JobPilot knows the
 
 When the persona has no answer, the question is handled like any other: the form model may still fit a stored answer to it, so check it in the review. Autopilot does not send such an answer unless it is proven by its words or you approved it before.
 
-**Set it up.** In **Settings, Answers**, add each answer with exactly this **Meaning** (capitals and accents do not matter). **Common questions** offers most of the first eight rows, languages, regions and total years; type the others by hand. Leave **Language** empty: an answer with a language is not read for these questions. Choose the **Class** "Stays the same" for a lasting fact and "Can change" for the rest; do not use "One company". "Can change" expires after 90 days, until you press **Still correct**, and an expired answer is not read. Common questions saves notice, start date, salary, relocation, arrangement, regions and total years as "Can change". A field of your profile's extra information with the same name is read too; a stored answer wins over it.
+**Set it up.** In **Settings, You, Answers**, add each answer with exactly this **Meaning** (capitals and accents do not matter). **Common questions** offers most of the first eight rows, languages, regions and total years; type the others by hand. Leave **Language** empty: an answer with a language is not read for these questions. Choose the **Class** "Stays the same" for a lasting fact and "Can change" for the rest; do not use "One company". "Can change" expires after 90 days, until you press **Still correct**, and an expired answer is not read. Common questions saves notice, start date, salary, relocation, arrangement, regions and total years as "Can change". A field of your profile's extra information with the same name is read too; a stored answer wins over it.
 
 | Meaning | What to store | When it answers |
 | --- | --- | --- |
@@ -289,8 +289,8 @@ Excel / Microsoft Excel: 1; laboratory analysis: 2; anything else: 0
 | Site | What JobPilot does |
 | --- | --- |
 | Employer sites and application systems | Fills the form, only for a job you picked |
-| LinkedIn, Indeed | Off: opens nothing of theirs in your session; paste the employer's own link. On (`--sites` or Settings, Sites): opens the posting with your sign-in. An employer's link there is followed; their own form is filled step by step once it is open. Both sites prohibit automation and may restrict your account |
-| Welcome to the Jungle | The same switch. Off: not opened to apply. The batch search reads its public listings; switch that off in **Settings, Sites** |
+| LinkedIn, Indeed | Off: opens nothing of theirs in your session; paste the employer's own link. On (`--sites` or Settings, Search, Sites): opens the posting with your sign-in. An employer's link there is followed; their own form is filled step by step once it is open. Both sites prohibit automation and may restrict your account |
+| Welcome to the Jungle | The same switch. Off: not opened to apply. The batch search reads its public listings; switch that off in **Settings, Search, Sites** |
 
 The same applies when a short link or redirect leads to one of these sites. JobPilot may create an employer account only while it fills a job you picked. It ticks the required terms, lists them in the review and leaves marketing unticked (see [browser.md](browser.md#job-site-accounts)).
 

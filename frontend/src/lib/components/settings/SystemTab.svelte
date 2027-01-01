@@ -23,31 +23,23 @@
 	});
 </script>
 
-<style>
-	@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap');
-
-	.font-heading {
-		font-family: 'Outfit', sans-serif;
-	}
-</style>
-
 {#if systemLoading}
 	<div class="space-y-4 animate-pulse">
-		<div class="h-64 bg-card/50 border border-border/30 rounded-xl"></div>
+		<div class="h-64 bg-card border border-border/30 rounded-xl"></div>
 	</div>
 {:else if setupStatus}
 	<div class="space-y-6">
 		<div class="mb-4">
-			<h2 class="text-xl font-semibold font-heading mb-1">System Status</h2>
+			<h2 class="text-xl font-semibold mb-1">System Status</h2>
 			<p class="text-sm text-muted-foreground">Checklist of required components to ensure JobPilot runs correctly.</p>
 		</div>
 
-		<div class="bg-card/30 border border-border/50 rounded-2xl overflow-hidden shadow-sm">
+		<div class="bg-card border border-border/50 rounded-2xl overflow-hidden shadow-sm">
 			<div class="divide-y divide-border/40">
 				{#each [
 					['Writing model', setupStatus.llm_key_set, 'Claude Code or Codex CLI on PATH (LLM_PROVIDER=auto), or LLM_API_KEY / LLM_BASE_URL in .env; used for CV tailoring and written answers', Cpu],
 					['Tectonic Engine', setupStatus.tectonic_found, 'Local LaTeX compiler (download via script or cargo install)', Cpu],
-					['Base CV Uploaded', setupStatus.base_cv_uploaded, 'Master .tex file uploaded in CV Manager', User]
+					['Base CV Uploaded', setupStatus.base_cv_uploaded, 'Master .tex file uploaded under Documents', User]
 				] as [label, ok, hint, Icon]}
 					<div class="flex items-start gap-4 p-5 hover:bg-muted/10 transition-colors">
 						<div class="mt-0.5 w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 {ok ? 'bg-green-500/10 text-green-500' : 'bg-yellow-500/10 text-yellow-500'}">
@@ -76,7 +68,7 @@
 						</div>
 						<div>
 							<h4 class="text-sm font-semibold text-green-400">All systems operational</h4>
-							<p class="text-xs text-green-400/80 mt-0.5">JobPilot is fully configured and ready to process applications.</p>
+							<p class="text-xs text-green-400 mt-0.5">JobPilot is fully configured and ready to process applications.</p>
 						</div>
 					</div>
 				{:else}
@@ -86,7 +78,7 @@
 						</div>
 						<div>
 							<h4 class="text-sm font-semibold text-yellow-500">Setup incomplete</h4>
-							<p class="text-xs text-yellow-500/80 mt-0.5">Please resolve the warnings above to enable application processing.</p>
+							<p class="text-xs text-yellow-500 mt-0.5">Please resolve the warnings above to enable application processing.</p>
 						</div>
 					</div>
 				{/if}

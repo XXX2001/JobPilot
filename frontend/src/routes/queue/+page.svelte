@@ -478,7 +478,7 @@
 				if (confirmModal) { reviewModal?.decide('cancel'); return; }
 				if (phase === 'select') focusedId = null;
 			} }
-		}, { group: 'Job Queue' });
+		}, { group: 'Jobs' });
 	});
 
 	onDestroy(() => {
@@ -521,7 +521,7 @@
 <!-- Header -->
 <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
 	<div>
-		<h1 class="text-xl font-semibold tracking-tight">Job Queue</h1>
+		<h1 class="text-3xl font-semibold tracking-tight">Jobs</h1>
 		<p class="text-muted-foreground mt-0.5 text-xs">
 			{total} {total === 1 ? 'job' : 'jobs'} to look at
 		</p>
@@ -755,7 +755,7 @@
 
 		{#if chosen.length && formModel !== false}
 			<div
-				class="bg-background/95 border-border sticky -bottom-4 z-10 -mx-4 -mb-4 mt-6 border-t px-4 py-3 backdrop-blur-sm md:-bottom-6 md:-mx-6 md:-mb-6 md:px-6"
+				class="bg-background border-border sticky -bottom-4 z-10 -mx-4 -mb-4 mt-6 border-t px-4 py-3 md:-bottom-6 md:-mx-6 md:-mb-6 md:px-6"
 			>
 				<div class="flex max-w-3xl flex-wrap items-center gap-x-3 gap-y-2">
 					<p role="status" class="min-w-0 flex-1 break-words text-xs {prepareError ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}">

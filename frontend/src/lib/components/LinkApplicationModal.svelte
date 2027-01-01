@@ -83,7 +83,7 @@
 
 {#if open}
 	<div
-		class="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+		class="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4"
 		onclick={onBackdropClick}
 		role="presentation"
 	>
@@ -101,7 +101,7 @@
 						<Link2 size={18} />
 					</div>
 					<div>
-						<h2 id="link-app-title" class="text-base font-semibold font-heading text-foreground">
+						<h2 id="link-app-title" class="text-base font-semibold text-foreground">
 							Link to application
 						</h2>
 						<p class="text-xs text-muted-foreground mt-0.5">
@@ -169,7 +169,7 @@
 										</div>
 									</div>
 									<span
-										class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-muted/40 text-muted-foreground border border-border/50 flex-shrink-0"
+										class="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-muted/40 text-muted-foreground border border-border/50 flex-shrink-0"
 									>
 										{app.status}
 									</span>

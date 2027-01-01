@@ -62,7 +62,7 @@
 <div
 	id="job-{match.id}"
 	class="bg-card border-border scroll-my-24 rounded-lg border px-3 py-3 sm:px-4 {pale
-		? 'opacity-60 focus-within:opacity-100 hover:opacity-100'
+		? 'opacity-90 focus-within:opacity-100 hover:opacity-100'
 		: ''} {focused ? 'ring-2 ring-primary ring-offset-1 ring-offset-background' : ''}"
 >
 	<div class="flex items-start gap-3">

@@ -760,7 +760,7 @@ DECISION_MODEL_URL=http://<your-gpu-box>:8009/v1/systemone`;
 										addKeyword();
 									}
 								}}
-								class="placeholder:text-muted-foreground/60 min-w-32 flex-1 bg-transparent text-sm focus:outline-none"
+								class="placeholder:text-muted-foreground min-w-32 flex-1 bg-transparent text-sm focus:outline-none"
 							/>
 						</div>
 						<p class="text-muted-foreground text-xs">Press Enter to add each keyword.</p>

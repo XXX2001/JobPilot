@@ -12,7 +12,7 @@
 	let { highConfidence, worthReviewing, skipped, total, since }: Props = $props();
 
 	function sinceLabel(iso: string): string {
-		if (!iso) return 'last 24 h';
+		if (!iso) return 'the last 24 h';
 		const dt = new Date(iso);
 		const now = new Date();
 		const diffMs = now.getTime() - dt.getTime();
@@ -34,13 +34,13 @@
 	<div class="mb-3 flex items-center justify-between">
 		<h2 class="text-sm font-semibold tracking-tight">What's new</h2>
 		{#if total > 0}
-			<span class="text-xs text-muted-foreground">{total} since {sinceLabel(since)}</span>
+			<span class="text-xs text-muted-foreground">{total} in {sinceLabel(since)}</span>
 		{/if}
 	</div>
 
 	{#if total === 0}
 		<p class="text-xs text-muted-foreground py-4 text-center">
-			No new matches since {sinceLabel(since)}. Click "Scan for Jobs" to discover opportunities.
+			No new matches in {sinceLabel(since)}. Press "Scan for Jobs" on the Jobs page to search now.
 		</p>
 	{:else}
 		{#if highConfidence.length > 0}
@@ -92,15 +92,15 @@
 		{/if}
 
 		{#if skipped.length > 0}
-			<div>
-				<p class="text-xs font-medium text-muted-foreground mb-1.5 uppercase tracking-wide">
+			<details>
+				<summary class="mb-1.5 w-fit cursor-pointer text-xs font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground">
 					Probably not ({skipped.length})
-				</p>
+				</summary>
 				<div class="space-y-1.5">
 					{#each skipped as m (m.id)}
 						<a
 							href="/queue"
-							class="flex items-center gap-3 rounded-md border border-border bg-card px-3 py-2 text-sm hover:bg-accent/50 transition-colors opacity-60"
+							class="flex items-center gap-3 rounded-md border border-border bg-card px-3 py-2 text-sm hover:bg-accent/50 transition-colors"
 						>
 							<span class="w-10 flex-shrink-0 text-center text-sm font-bold {scoreColor(m.score)}">
 								{Math.round(m.score)}%
@@ -112,7 +112,7 @@
 						</a>
 					{/each}
 				</div>
-			</div>
+			</details>
 		{/if}
 	{/if}
 </section>

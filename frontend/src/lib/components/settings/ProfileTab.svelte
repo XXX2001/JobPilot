@@ -119,69 +119,61 @@
 	});
 </script>
 
-<style>
-	@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap');
-
-	.font-heading {
-		font-family: 'Outfit', sans-serif;
-	}
-</style>
-
 {#if profileLoading}
 	<div class="space-y-4 animate-pulse">
-		<div class="h-64 bg-card/50 border border-border/30 rounded-2xl"></div>
+		<div class="h-64 bg-card border border-border/30 rounded-2xl"></div>
 	</div>
 {:else}
-	<form onsubmit={(e) => { e.preventDefault(); saveProfile(); }} class="bg-card/40 border border-border/50 rounded-2xl p-6 md:p-8 shadow-sm space-y-6">
+	<form onsubmit={(e) => { e.preventDefault(); saveProfile(); }} class="bg-card border border-border/50 rounded-2xl p-6 md:p-8 shadow-sm space-y-6">
 		<div class="space-y-1 mb-2">
-			<h2 class="text-xl font-semibold font-heading">Personal Information</h2>
+			<h2 class="text-xl font-semibold">Personal Information</h2>
 			<p class="text-xs text-muted-foreground">This information is used to automatically fill job application forms.</p>
-			<p class="text-xs italic text-muted-foreground/70 mt-1">
+			<p class="text-xs italic text-muted-foreground mt-1">
 				{profileEasterEgg.emoji} {profileEasterEgg.message}
 			</p>
 		</div>
 		
 		<div class="grid grid-cols-1 md:grid-cols-2 gap-5">
 			<div class="space-y-1.5">
-				<label class="text-sm font-medium text-foreground/90" for="full_name">Full name</label>
+				<label class="text-sm font-medium text-foreground" for="full_name">Full name</label>
 				<input id="full_name" type="text" bind:value={profileForm.full_name} placeholder="Jean Dupont"
-					class="w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all placeholder:text-muted-foreground/40 shadow-sm" />
+					class="w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all placeholder:text-muted-foreground shadow-sm" />
 			</div>
 			<div class="space-y-1.5">
-				<label class="text-sm font-medium text-foreground/90" for="email">Email address</label>
+				<label class="text-sm font-medium text-foreground" for="email">Email address</label>
 				<input id="email" type="email" bind:value={profileForm.email} placeholder="jean@exemple.fr"
-					class="w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all placeholder:text-muted-foreground/40 shadow-sm" />
+					class="w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all placeholder:text-muted-foreground shadow-sm" />
 			</div>
 			<div class="space-y-1.5">
-				<label class="text-sm font-medium text-foreground/90" for="phone">Phone number</label>
+				<label class="text-sm font-medium text-foreground" for="phone">Phone number</label>
 				<input id="phone" type="tel" bind:value={profileForm.phone} placeholder="+33 6 00 00 00 00"
-					class="w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all placeholder:text-muted-foreground/40 shadow-sm" />
+					class="w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all placeholder:text-muted-foreground shadow-sm" />
 			</div>
 			<div class="space-y-1.5">
-				<label class="text-sm font-medium text-foreground/90" for="location">Location</label>
+				<label class="text-sm font-medium text-foreground" for="location">Location</label>
 				<input id="location" type="text" bind:value={profileForm.location} placeholder="Paris, France"
-					class="w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all placeholder:text-muted-foreground/40 shadow-sm" />
+					class="w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all placeholder:text-muted-foreground shadow-sm" />
 			</div>
 			<div class="space-y-1.5">
-				<label class="text-sm font-medium text-foreground/90" for="linkedin_url">LinkedIn URL</label>
+				<label class="text-sm font-medium text-foreground" for="linkedin_url">LinkedIn URL</label>
 				<input id="linkedin_url" type="url" bind:value={profileForm.linkedin_url} placeholder="https://www.linkedin.com/in/yourprofile"
-					class="w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all placeholder:text-muted-foreground/40 shadow-sm" />
+					class="w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all placeholder:text-muted-foreground shadow-sm" />
 			</div>
 			<div class="space-y-1.5">
-				<label class="text-sm font-medium text-foreground/90" for="driver_license">Driver license</label>
+				<label class="text-sm font-medium text-foreground" for="driver_license">Driver license</label>
 				<input id="driver_license" type="text" bind:value={profileForm.driver_license} placeholder="ex. B (voiture), A (moto)"
-					class="w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all placeholder:text-muted-foreground/40 shadow-sm" />
+					class="w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all placeholder:text-muted-foreground shadow-sm" />
 			</div>
 			<div class="space-y-1.5">
-				<label class="text-sm font-medium text-foreground/90" for="mobility">Mobility / Relocation</label>
+				<label class="text-sm font-medium text-foreground" for="mobility">Mobility / Relocation</label>
 				<input id="mobility" type="text" bind:value={profileForm.mobility} placeholder="ex. Île-de-France, ouvert à la mobilité"
-					class="w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all placeholder:text-muted-foreground/40 shadow-sm" />
+					class="w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all placeholder:text-muted-foreground shadow-sm" />
 			</div>
 		</div>
 		
 		<div class="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2">
 			<div class="space-y-1.5">
-				<label class="text-sm font-medium text-foreground/90" for="text_voice">How written texts refer to you</label>
+				<label class="text-sm font-medium text-foreground" for="text_voice">How written texts refer to you</label>
 				<select id="text_voice" bind:value={profileForm.text_voice}
 					class="w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all shadow-sm">
 					<option value="neutral">Avoid gendered forms</option>
@@ -191,7 +183,7 @@
 				<p class="text-xs text-muted-foreground">For letters and answers JobPilot writes in a language that marks gender, such as French.</p>
 			</div>
 			<div class="space-y-1.5">
-				<label class="flex items-start gap-2 text-sm font-medium text-foreground/90" for="write_below_b2">
+				<label class="flex items-start gap-2 text-sm font-medium text-foreground" for="write_below_b2">
 					<input id="write_below_b2" type="checkbox" bind:checked={profileForm.write_below_b2} class="mt-0.5" />
 					Write in the posting's language even below B2
 				</label>
@@ -201,12 +193,12 @@
 
 		<div class="space-y-1.5 pt-2">
 			<div class="flex items-center gap-2">
-				<label class="text-sm font-medium text-foreground/90" for="additional_info">Additional answers</label>
-				<span class="text-[10px] uppercase tracking-wider font-semibold text-muted-foreground bg-muted px-2 py-0.5 rounded-full">JSON</span>
+				<label class="text-sm font-medium text-foreground" for="additional_info">Additional answers</label>
+				<span class="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground bg-muted px-2 py-0.5 rounded-full">JSON</span>
 			</div>
 			<p class="text-xs text-muted-foreground mb-2">Pre-defined answers to common application questions.</p>
 			<textarea id="additional_info" rows={5} bind:value={profileForm.additional_info_json} placeholder={'{ "visa_required": "no" }'}
-				class="w-full text-sm font-mono px-3.5 py-3 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all resize-y shadow-sm placeholder:text-muted-foreground/30"
+				class="w-full text-sm font-mono px-3.5 py-3 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all resize-y shadow-sm placeholder:text-muted-foreground"
 			></textarea>
 		</div>
 		
@@ -222,7 +214,7 @@
 					Template failed to compile
 				</div>
 				{#if compileErrorLog}
-					<pre class="text-xs font-mono text-destructive/90 whitespace-pre-wrap break-words max-h-64 overflow-auto bg-background/40 rounded-md p-3">{compileErrorLog}</pre>
+					<pre class="text-xs font-mono text-destructive whitespace-pre-wrap break-words max-h-64 overflow-auto bg-background/40 rounded-md p-3">{compileErrorLog}</pre>
 				{/if}
 			</div>
 		{/if}

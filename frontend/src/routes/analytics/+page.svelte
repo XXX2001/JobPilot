@@ -67,30 +67,22 @@
 					{
 						label: 'Total Applications',
 						value: summary.total_apps,
-						icon: Users,
-						color: 'text-blue-400',
-						bg: 'bg-blue-500/10'
+						icon: Users
 					},
 					{
 						label: 'Response Rate',
 						value: `${summary.response_rate}%`,
-						icon: TrendingUp,
-						color: 'text-green-400',
-						bg: 'bg-green-500/10'
+						icon: TrendingUp
 					},
 					{
 						label: 'Avg Match Score',
 						value: summary.avg_match_score != null ? `${summary.avg_match_score}%` : '—',
-						icon: BarChart,
-						color: 'text-purple-400',
-						bg: 'bg-purple-500/10'
+						icon: BarChart
 					},
 					{
 						label: 'This Week',
 						value: summary.apps_this_week,
-						icon: Calendar,
-						color: 'text-yellow-400',
-						bg: 'bg-yellow-500/10'
+						icon: Calendar
 					}
 			  ]
 			: []
@@ -110,7 +102,7 @@
 <!-- Header -->
 <div class="flex items-center justify-between mb-6">
 	<div>
-		<h1 class="text-xl font-semibold tracking-tight">Analytics</h1>
+		<h1 class="text-3xl font-semibold tracking-tight">Statistics</h1>
 		<p class="text-xs text-muted-foreground mt-0.5">Your application activity at a glance.</p>
 	</div>
 	{#if setupStatus && !setupStatus.setup_complete}
@@ -144,9 +136,7 @@
 			<div class="bg-card border border-border rounded-xl p-4 space-y-2">
 				<div class="flex items-center justify-between">
 					<p class="text-xs text-muted-foreground">{card.label}</p>
-					<div class="w-8 h-8 rounded-lg {card.bg} flex items-center justify-center">
-					<card.icon size={15} class={card.color} />
-					</div>
+					<card.icon size={15} class="text-muted-foreground" />
 				</div>
 				<p class="text-2xl font-semibold tracking-tight">{card.value}</p>
 			</div>
@@ -158,7 +148,7 @@
 		<h2 class="text-sm font-medium mb-4">Applications per day (last 30 days)</h2>
 
 		{#if trends.every((t) => t.count === 0)}
-			<div class="flex flex-col items-center justify-center py-10 text-muted-foreground/50">
+			<div class="flex flex-col items-center justify-center py-10 text-muted-foreground">
 				<BarChart size={32} />
 				<p class="text-sm mt-2">No data yet</p>
 			</div>
@@ -222,7 +212,7 @@
 					<p>This week: <span class="text-foreground font-medium">{summary.apps_this_week}</span> application{summary.apps_this_week !== 1 ? 's' : ''} sent.</p>
 				{/if}
 				{#if summary.avg_match_score != null}
-					<p>Average match score: <span class="text-foreground font-medium">{summary.avg_match_score}%</span>. {summary.avg_match_score >= 70 ? 'Bon ciblage !' : summary.avg_match_score >= 50 ? 'Affine tes mots-clés.' : 'Essaie des termes plus larges.'}</p>
+					<p>Average match score: <span class="text-foreground font-medium">{summary.avg_match_score}%</span>. {summary.avg_match_score >= 70 ? 'Well aimed.' : summary.avg_match_score >= 50 ? 'Make your keywords more exact.' : 'Try wider keywords.'}</p>
 				{/if}
 			</div>
 		</div>

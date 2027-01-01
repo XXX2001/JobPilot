@@ -130,7 +130,7 @@
 <!-- Header -->
 <div class="flex items-center justify-between mb-5">
 	<div>
-		<h1 class="text-xl font-semibold tracking-tight">Application Tracker</h1>
+		<h1 class="text-3xl font-semibold tracking-tight">Tracker</h1>
 		<p class="text-xs text-muted-foreground mt-0.5">
 			{applications.length} application{applications.length !== 1 ? 's' : ''} tracked
 		</p>
@@ -173,7 +173,7 @@
 		Needs follow-up
 		{#if followUpApplications.length > 0}
 			<span
-				class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-semibold bg-orange-500 text-white"
+				class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-semibold bg-orange-500 text-background"
 			>
 				{followUpApplications.length}
 			</span>
@@ -200,16 +200,16 @@
 		<div class="flex flex-col items-center justify-center py-20 gap-3 text-center">
 			<FloatingEmoji emoji="📋" />
 			<p class="text-muted-foreground text-sm font-medium">{appEmptyMessage}</p>
-			<p class="text-muted-foreground text-xs">Apply to jobs from the Job Queue to see them here.</p>
+			<p class="text-muted-foreground text-xs">Prepare or apply to a job to see it here.</p>
 			<a
-				href="/"
+				href="/queue"
 				class="mt-2 text-xs px-4 py-2 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
 			>
-				Go to Job Queue
+				Go to Jobs
 			</a>
 		</div>
 	{:else}
-		<div class="h-[calc(100vh-220px)]">
+		<div class="h-[calc(100dvh-290px)] min-h-96">
 			<KanbanBoard
 				{applications}
 				on:update={handleUpdate}
@@ -235,7 +235,7 @@
 			</p>
 		</div>
 	{:else}
-		<div class="h-[calc(100vh-220px)]">
+		<div class="h-[calc(100dvh-290px)] min-h-96">
 			<KanbanBoard
 				applications={followUpApplications}
 				on:update={handleUpdate}

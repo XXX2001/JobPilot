@@ -16,7 +16,7 @@ Off by default. Set `MONITOR_ENABLED=true` and restart: the app's APScheduler th
 1. Calls the adapter with the stored `etag` and `last_scraped_at`. A `304 Not Modified` ends the poll there.
 2. `upsert_discovered` stores the jobs. Identity is `(source, external_id)`, with `dedup_hash` as the cross-source fallback; a job already stored is not inserted again.
 3. `match_new` scores each new job with the owner's CV (or `my_skills.txt`) and search settings ([Matching](matching.md)) and creates one `new` match per job at or above `min_match_score` that passes the hard filters. A job of a board's own search (a `browser` source) is matched whatever its score. A job has one match, ever.
-4. LinkedIn guest only, and only when LinkedIn reading is switched on (`LINKEDIN_READER_ENABLED` and the switch in Settings, Sites; off by default): up to 5 matched cards are opened in your signed-in JobPilot Chrome, when it is running, to read the description and apply method, and are rescored ([browser.md](browser.md#reading-linkedin-job-pages)). A closed posting is marked `closed` and hidden. One that now scores under the threshold stays in the queue but is not announced.
+4. LinkedIn guest only, and only when LinkedIn reading is switched on (`LINKEDIN_READER_ENABLED` and the switch in Settings, Search, Sites; off by default): up to 5 matched cards are opened in your signed-in JobPilot Chrome, when it is running, to read the description and apply method, and are rescored ([browser.md](browser.md#reading-linkedin-job-pages)). A closed posting is marked `closed` and hidden. One that now scores under the threshold stays in the queue but is not announced.
 5. Each new match is shown live on the Today page (a `new_match` WebSocket frame). The phone alert comes later, from the [shortlist](monitor.md#shortlist): only for a suitable job, with the title "New match" and no job name, employer or link.
 6. The source row records the outcome: `last_scraped_at`, `etag`, `fail_count`, `last_error`, `next_poll_at`. It is committed before step 4.
 
@@ -68,7 +68,7 @@ Each board is polled once. It is kept, as `JobSource(name="<ats>:<slug>", type="
 |---|---|
 | `GET /api/monitor/status` | `{"enabled": bool, "sources": [...]}`; per source `id`, `name`, `adapter`, `enabled`, `interval_s`, `last_scraped_at`, `next_poll_at`, `fail_count`, `last_error`, `jobs_seen`, `median_lag_s` |
 | `POST /api/monitor/sources` | Add a source: `{"adapter", "name", "config", "interval_s"?}`. `422` for an unknown adapter, `409` for a taken name |
-| `POST /api/monitor/refetch` | Forget every stored `ETag` and poll the enabled sources at the next tick, so incomplete stored descriptions are replaced and rescored. Also a button in Settings → Monitor |
+| `POST /api/monitor/refetch` | Forget every stored `ETag` and poll the enabled sources at the next tick, so incomplete stored descriptions are replaced and rescored. Also a button in Settings → Search → Monitor |
 | `POST /api/monitor/sources/{id}/pause` | Stop polling the source |
 | `POST /api/monitor/sources/{id}/resume` | Resume; clears the backoff, so it is polled at the next tick |
 

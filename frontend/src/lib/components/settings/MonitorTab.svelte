@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { apiFetch } from '$lib/api';
-	import BrowserLogins from '$lib/components/BrowserLogins.svelte';
 	import { Pause, Play, RefreshCw } from 'lucide-svelte';
 
 	interface MonitorSource {
@@ -92,28 +91,15 @@
 	onMount(load);
 </script>
 
-<style>
-	@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap');
-
-	.font-heading {
-		font-family: 'Outfit', sans-serif;
-	}
-</style>
-
-<div class="mb-6 p-4 bg-card/50 border border-border/30 rounded-xl">
-	<h2 class="text-base font-semibold font-heading mb-2">JobPilot browser</h2>
-	<BrowserLogins />
-</div>
-
 {#if loading}
 	<div class="space-y-3 animate-pulse">
-		<div class="h-64 bg-card/50 border border-border/30 rounded-xl"></div>
+		<div class="h-64 bg-card border border-border/30 rounded-xl"></div>
 	</div>
 {:else if status}
 	<div class="space-y-4">
 		<div class="flex items-start justify-between gap-4">
 			<div>
-				<h2 class="text-xl font-semibold font-heading mb-1">Monitor</h2>
+				<h2 class="text-xl font-semibold mb-1">Monitor</h2>
 				<p class="text-sm text-muted-foreground">
 					Sources polled on their own interval. Polling is
 					<span class="font-semibold {status.enabled ? 'text-green-500' : 'text-yellow-500'}">
@@ -148,11 +134,11 @@
 		{/if}
 
 		{#if status.sources.length === 0}
-			<p class="text-sm text-muted-foreground p-5 bg-card/30 border border-border/50 rounded-2xl">
+			<p class="text-sm text-muted-foreground p-5 bg-card border border-border/50 rounded-2xl">
 				No monitor source yet. Import a watchlist with <code>scripts/import_watchlist.py</code>.
 			</p>
 		{:else}
-			<div class="bg-card/30 border border-border/50 rounded-2xl overflow-x-auto shadow-sm">
+			<div class="bg-card border border-border/50 rounded-2xl overflow-x-auto shadow-sm">
 				<table class="w-full text-sm">
 					<thead class="text-xs uppercase tracking-wider text-muted-foreground text-left">
 						<tr class="border-b border-border/40">
@@ -168,7 +154,7 @@
 					</thead>
 					<tbody class="divide-y divide-border/40">
 						{#each status.sources as source (source.id)}
-							<tr class="hover:bg-muted/10 transition-colors {source.enabled ? '' : 'opacity-60'}">
+							<tr class="hover:bg-muted/10 transition-colors {source.enabled ? '' : 'opacity-90'}">
 								<td class="p-3">
 									<p class="font-medium text-foreground">{source.name}</p>
 									<p class="text-xs text-muted-foreground">{source.adapter}</p>

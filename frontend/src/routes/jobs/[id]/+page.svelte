@@ -279,9 +279,9 @@
 
 <!-- Breadcrumb -->
 <div class="flex items-center gap-2 text-xs text-muted-foreground mb-5">
-	<a href="/" class="flex items-center gap-1 hover:text-foreground transition-colors">
+	<a href="/queue" class="flex items-center gap-1 hover:text-foreground transition-colors">
 		<ArrowLeft size={13} />
-		Job Queue
+		Jobs
 	</a>
 	{#if job}
 		<span>/</span>
@@ -351,7 +351,7 @@
 	{/if}
 
 	<!-- Apply section -->
-	<p class="text-xs italic text-muted-foreground/60 mb-2 animate-fade-in-up">{applyQuote}</p>
+	<p class="text-xs italic text-muted-foreground mb-2">{applyQuote}</p>
 	<div class="flex items-center gap-2 mb-6 p-4 bg-card border border-border rounded-lg">
 		<span class="text-xs text-muted-foreground mr-2">Apply via:</span>
 
@@ -359,7 +359,7 @@
 		<button
 			onclick={() => applyWith('auto')}
 			disabled={!!applyLoading}
-			class="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-md bg-green-600 text-white hover:bg-green-700 transition-colors disabled:opacity-50"
+			class="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50"
 		>
 			<Zap size={12} />
 			{applyLoading === 'auto' ? 'Starting…' : 'Auto Apply'}
@@ -406,7 +406,7 @@
 		</button>
 		<button
 			onclick={() => (activeTab = 'score')}
-			class="flex items-center gap-1.5 text-xs px-4 py-2 border-b-2 transition-colors {activeTab === 'score'
+			class="flex items-center gap-1.5 text-xs px-2.5 sm:px-4 py-2 border-b-2 transition-colors {activeTab === 'score'
 				? 'border-primary text-foreground font-medium'
 				: 'border-transparent text-muted-foreground hover:text-foreground'}"
 		>
@@ -415,14 +415,14 @@
 		</button>
 		<button
 			onclick={() => (activeTab = 'diff')}
-			class="flex items-center gap-1.5 text-xs px-4 py-2 border-b-2 transition-colors {activeTab === 'diff'
+			class="flex items-center gap-1.5 text-xs px-2.5 sm:px-4 py-2 border-b-2 transition-colors {activeTab === 'diff'
 				? 'border-primary text-foreground font-medium'
 				: 'border-transparent text-muted-foreground hover:text-foreground'}"
 		>
 			<FileText size={12} />
 			CV Diff
 			{#if diff.length > 0}
-				<span class="ml-1 px-1.5 py-0.5 rounded-full bg-primary/20 text-primary text-xs">{diff.length}</span>
+				<span class="ml-1 px-1.5 py-0.5 rounded-full bg-primary/10 text-primary text-xs">{diff.length}</span>
 			{/if}
 		</button>
 		<button
@@ -432,14 +432,14 @@
 					loadEmails();
 				}
 			}}
-			class="flex items-center gap-1.5 text-xs px-4 py-2 border-b-2 transition-colors {activeTab === 'emails'
+			class="flex items-center gap-1.5 text-xs px-2.5 sm:px-4 py-2 border-b-2 transition-colors {activeTab === 'emails'
 				? 'border-primary text-foreground font-medium'
 				: 'border-transparent text-muted-foreground hover:text-foreground'}"
 		>
 			<Mail size={12} />
 			Linked Emails
 			{#if linkedMessages.length > 0}
-				<span class="ml-1 px-1.5 py-0.5 rounded-full bg-primary/20 text-primary text-xs">{linkedMessages.length}</span>
+				<span class="ml-1 px-1.5 py-0.5 rounded-full bg-primary/10 text-primary text-xs">{linkedMessages.length}</span>
 			{/if}
 		</button>
 	</div>
@@ -574,7 +574,7 @@
 		<div class="max-w-3xl">
 			{#if diff.length === 0}
 				<div class="flex flex-col items-center justify-center py-16 gap-3 bg-card border border-border rounded-lg">
-					<FileText size={32} class="text-muted-foreground/40" />
+					<FileText size={32} class="text-muted-foreground" />
 					<p class="text-sm text-muted-foreground font-medium">No CV changes yet</p>
 					<p class="text-xs text-muted-foreground">CV tailoring runs during the job scan. Check back after it completes.</p>
 				</div>
@@ -585,7 +585,7 @@
 							<div class="px-4 py-2 bg-muted/50 border-b border-border flex items-center gap-2">
 								<span class="text-xs font-medium text-muted-foreground">{entry.section}</span>
 								{#if entry.change_description}
-									<span class="text-xs text-muted-foreground/70">· {entry.change_description}</span>
+									<span class="text-xs text-muted-foreground">· {entry.change_description}</span>
 								{/if}
 							</div>
 							<div class="p-4 space-y-2">
@@ -625,7 +625,7 @@
 		<div class="max-w-3xl">
 			{#if applicationId === null}
 				<div class="flex flex-col items-center justify-center py-16 gap-3 bg-card border border-border rounded-lg">
-					<Mail size={32} class="text-muted-foreground/40" />
+					<Mail size={32} class="text-muted-foreground" />
 					<p class="text-sm text-muted-foreground font-medium">No application yet</p>
 					<p class="text-xs text-muted-foreground">
 						Apply to this job to start tracking linked emails.
@@ -634,7 +634,7 @@
 			{:else if emailsLoading}
 				<div class="space-y-2">
 					{#each Array(3) as _, i (i)}
-						<div class="h-20 bg-card/40 border border-border/30 rounded-lg animate-pulse"></div>
+						<div class="h-20 bg-card border border-border/30 rounded-lg animate-pulse"></div>
 					{/each}
 				</div>
 			{:else if emailsError}
@@ -645,7 +645,7 @@
 				</div>
 			{:else if linkedMessages.length === 0}
 				<div class="flex flex-col items-center justify-center py-16 gap-3 bg-card border border-border rounded-lg">
-					<Mail size={32} class="text-muted-foreground/40" />
+					<Mail size={32} class="text-muted-foreground" />
 					<p class="text-sm text-muted-foreground font-medium">No linked emails yet</p>
 					<p class="text-xs text-muted-foreground">
 						Visit the

@@ -55,7 +55,7 @@
 	});
 </script>
 
-<section class="mt-8 rounded-2xl border border-border/50 bg-card/40 p-4 sm:p-6 shadow-sm space-y-4">
+<section class="rounded-2xl border border-border/50 bg-card p-4 sm:p-6 shadow-sm space-y-4">
 	<h2 class="text-xl font-semibold">Your turn, from your phone</h2>
 	<p class="text-sm text-muted-foreground">
 		When a form waits for a CAPTCHA, a sign-in or a button that only you may press, JobPilot can make

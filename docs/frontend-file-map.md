@@ -10,14 +10,14 @@ Generated files (`.svelte-kit/`, `node_modules/`) and config files (`app.html`, 
 
 | File | Responsibility | Depends on (internal) | Uses |
 |------|---------------|----------------------|------|
-| `routes/+layout.svelte` | Root shell: sidebar nav, dark-mode toggle, WS status indicator, daily-limit pill, hotkey wire-up, global modals | `stores/websocket`, `stores/dailyLimit`, `components/StatusBar`, `components/LoginRequiredModal`, `components/HotkeyHelp`, `utils/hotkeys` | `GET /api/applications/limit-status` (via store); WS `/ws` |
-| `routes/+page.svelte` | Today page: blocked actions, new matches, week stats, source health; first-run redirect | `lib/api`, `stores/websocket`, `components/{NewMatchesFeed,BlockedActionsStrip,WeekStats,SourceHealthPills,ReadyStrip}`, `utils/onboarding` | `GET /api/today`, `GET /api/settings/status`; WS new-match messages |
-| `routes/queue/+page.svelte` | Job Queue page: card list, Auto/Manual/Skip mode selector, batch-scan trigger, keyboard navigation, auto-apply confirm modal | `lib/api`, `stores/websocket`, `components/CVReviewPanel`, `components/FloatingEmoji`, `components/BatchPipelineTracker`, `utils/easterEggs`, `utils/hotkeys` | `GET /api/queue`, `POST /api/queue/refresh`, `GET /api/queue/status`, `PATCH /api/queue/{id}/skip`, `PATCH /api/queue/{id}/status`; WS `apply_review` / `status` messages |
+| `routes/+layout.svelte` | Root shell: navigation (five screens and their tabs), dark-mode toggle, WS status indicator, daily-limit pill, hotkey wire-up, global modals | `stores/websocket`, `stores/dailyLimit`, `components/StatusBar`, `components/LoginRequiredModal`, `components/HotkeyHelp`, `utils/{hotkeys,screens}` | `GET /api/applications/limit-status` (via store); WS `/ws` |
+| `routes/+page.svelte` | Today page: the loop of the day, new matches, week stats, source health; first-run redirect | `lib/api`, `stores/websocket`, `components/{TodayLoop,NewMatchesFeed,WeekStats,SourceHealthPills,ReadyStrip}`, `utils/onboarding` | `GET /api/today`, `GET /api/settings/status`; WS new-match messages |
+| `routes/queue/+page.svelte` | Jobs page: card list, Auto/Manual/Skip mode selector, batch-scan trigger, keyboard navigation, auto-apply confirm modal | `lib/api`, `stores/websocket`, `components/CVReviewPanel`, `components/FloatingEmoji`, `components/BatchPipelineTracker`, `utils/easterEggs`, `utils/hotkeys` | `GET /api/queue`, `POST /api/queue/refresh`, `GET /api/queue/status`, `PATCH /api/queue/{id}/skip`, `PATCH /api/queue/{id}/status`; WS `apply_review` / `status` messages |
 | `routes/+error.svelte` | SvelteKit error boundary: displays HTTP status + playful error copy | `components/FloatingEmoji`, `utils/easterEggs` | — |
 | `routes/tracker/+page.svelte` | Application Tracker: tabbed Kanban (All / Needs follow-up), status drag-and-drop, event log, rejection milestone toasts, CSV export link | `lib/api`, `components/KanbanBoard`, `components/FloatingEmoji`, `components/EasterEggToast`, `utils/easterEggs` | `GET /api/applications`, `PATCH /api/applications/{id}`, `POST /api/applications/{id}/events` |
-| `routes/cv/+page.svelte` | CV Manager: drag-and-drop `.tex` upload, tailored CV history list with PDF/diff links | `lib/api`, `components/FloatingEmoji`, `utils/easterEggs` | `GET /api/settings/profile`, `POST /api/settings/profile/cv-upload`, `GET /api/documents` |
-| `routes/settings/+page.svelte` | Settings page with tabs: profile, search, criteria, form model, answers, sites, sources, monitor, integrations, system. The Sites tab says whether LinkedIn and Indeed may be used with your sign-in | the tab components below | `GET /api/browser/signed-in-sites`; each tab calls its own endpoints |
-| `routes/analytics/+page.svelte` | Analytics dashboard: summary stats, 30-day daily trend chart, setup wizard gate | `lib/api`, `components/SetupWizard` | `GET /api/analytics/summary`, `GET /api/analytics/trends`, `GET /api/settings/status` |
+| `routes/cv/+page.svelte` | CV page: drag-and-drop `.tex` upload, tailored CV history list with PDF/diff links | `lib/api`, `components/FloatingEmoji`, `utils/easterEggs` | `GET /api/settings/profile`, `POST /api/settings/profile/cv-upload`, `GET /api/documents` |
+| `routes/settings/+page.svelte` | Settings page with four groups of sections; `?tab=` opens one section. The Sites section says whether LinkedIn and Indeed may be used with your sign-in | the section components below, `utils/{screens,keepInView}` | `GET /api/browser/signed-in-sites`; each tab calls its own endpoints |
+| `routes/analytics/+page.svelte` | Statistics page: summary stats, 30-day daily trend chart, setup wizard gate | `lib/api`, `components/SetupWizard` | `GET /api/analytics/summary`, `GET /api/analytics/trends`, `GET /api/settings/status` |
 | `routes/jobs/[id]/+page.svelte` | Job detail view: full description, score indicator, apply controls, tailored-CV diff tab | `lib/api`, `components/ScoreIndicator`, `utils/easterEggs` | `GET /api/queue/{id}`, `POST /api/applications/{match_id}/apply`, `GET /api/documents/{id}/diff` |
 
 ---
@@ -39,11 +39,12 @@ Generated files (`.svelte-kit/`, `node_modules/`) and config files (`app.html`, 
 | `components/SetupWizard.svelte` | Setup wizard: AI and keys, CV template, keywords, criteria, form model, accounts | `components/settings/{CriteriaTab,FormModelTab}`, `components/BrowserLogins` | `/api/settings/*`, `/api/shortlist/criteria`, `/api/form-model` |
 | `components/BrowserLogins.svelte` | Sign-in state of the JobPilot Chrome, per site | `lib/api` | `GET /api/browser/status`, `POST /api/browser/open` |
 | `components/settings/SessionSites.svelte` | The three site switches and the job-site password | `lib/api` | `/api/browser/signed-in-sites`, `/api/settings/job-site-password` |
+| `components/TodayLoop.svelte` | Top of Today: new jobs, sent out of the limit, waiting for you, automation level | `lib/api`, `stores/dailyLimit`, `utils/{autopilot,prepare,todayLoop}` | `GET /api/queue`, `GET /api/queue/status`, `GET /api/applications`, `GET /api/prepare`, `GET /api/autopilot` |
 | `components/ReadyStrip.svelte` | What is ready or missing, on the Today page | `lib/api` | `/api/browser/status`, `/api/monitor/status`, `/api/settings/status` |
 | `components/settings/CriteriaTab.svelte` | Shortlist criteria and what is sent to sort jobs | `lib/api`, `types/assist`, `utils/formModel` | `GET/PUT /api/shortlist/criteria` |
 | `components/settings/FormModelTab.svelte` | Form model mode, server, what is sent, confirmation and test | `lib/api`, `types/assist`, `utils/formModel` | `GET/PUT /api/form-model`, `POST /api/form-model/test` |
 | `components/settings/AutopilotTab.svelte` | Autopilot switch, options, hours, pause, and the text the owner confirms | `lib/api`, `types/assist`, `utils/{autopilot,formModel}` | `GET/PUT /api/autopilot`, `POST /api/autopilot/pause` |
-| `components/AutopilotBar.svelte` | Line on the queue page while autopilot is on or paused | `lib/api`, `types/assist`, `utils/{autopilot,formModel}` | `GET /api/autopilot`, `POST /api/autopilot/pause` |
+| `components/AutopilotBar.svelte` | Line on the Jobs page while autopilot is on or paused | `lib/api`, `types/assist`, `utils/{autopilot,formModel}` | `GET /api/autopilot`, `POST /api/autopilot/pause` |
 | `components/settings/AnswersTab.svelte` | Stored answers and common questions | `lib/api`, `types/assist` | `/api/answers`, `/api/answers/starter` |
 
 ---
@@ -65,6 +66,9 @@ Generated files (`.svelte-kit/`, `node_modules/`) and config files (`app.html`, 
 | `utils/easterEggs.ts` | Pure string-lookup helpers for playful copy: rejection milestones, empty-state messages, loading quips, batch-completion toasts, CV toasts, profile status | — | — |
 | `utils/formModel.ts` | Error text and helpers of the form model screen (tests in `formModel.test.ts`) | `types/assist` | — |
 | `utils/autopilot.ts` | What a change newly allows, and its texts (tests in `autopilot.test.ts`) | `types/assist` | — |
+| `utils/screens.ts` | The five screens, their routes, and the groups of Settings (tests in `screens.test.ts`) | — | — |
+| `utils/keepInView.ts` | Scrolls to a section and keeps it in view while the page above it loads | — | — |
+| `utils/todayLoop.ts` | What is new and sent today, and what waits for the owner, counted once (tests in `todayLoop.test.ts`) | `types/{assist,today}` | — |
 | `utils/wordDiff.ts` | LCS-based word-level diff: `wordDiff(original, edited) → DiffSpan[]` | — | — |
 
 ---

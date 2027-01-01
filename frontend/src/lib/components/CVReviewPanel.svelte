@@ -225,7 +225,7 @@
 	</div>
 
 	<!-- Split pane -->
-	<div class="grid min-h-[500px] grid-cols-2 gap-4" style="height: calc(100vh - 220px)">
+	<div class="grid min-h-[500px] gap-4 md:h-[calc(100vh-220px)] md:grid-cols-2">
 		<!-- LEFT: Job details -->
 		<div class="border-border flex flex-col gap-3 overflow-y-auto rounded-lg border p-4">
 			<div class="flex items-start justify-between gap-2">
@@ -270,7 +270,7 @@
 			{#if current.job.description}
 				<div class="mt-4">
 					<h4 class="text-muted-foreground mb-2 text-xs font-semibold uppercase">Description</h4>
-					<div class="max-h-[400px] overflow-y-auto text-sm leading-relaxed text-zinc-300">
+					<div class="max-h-[400px] overflow-y-auto text-sm leading-relaxed text-foreground">
 						{current.job.description}
 					</div>
 				</div>
@@ -280,19 +280,19 @@
 		<!-- RIGHT: CV diff / PDF -->
 		<div class="border-border flex flex-col overflow-hidden rounded-lg border">
 			<!-- Tab bar -->
-			<div class="flex border-b border-zinc-700">
+			<div class="flex border-b border-border">
 				<button
 					class="px-4 py-2 text-sm font-medium {cvTab === 'diff'
-						? 'border-b-2 border-blue-500 text-blue-400'
-						: 'text-zinc-400 hover:text-zinc-200'}"
+						? 'border-b-2 border-primary text-primary'
+						: 'text-muted-foreground hover:text-foreground'}"
 					onclick={() => (cvTab = 'diff')}
 				>
 					Diff View
 				</button>
 				<button
 					class="px-4 py-2 text-sm font-medium {cvTab === 'pdf'
-						? 'border-b-2 border-blue-500 text-blue-400'
-						: 'text-zinc-400 hover:text-zinc-200'}"
+						? 'border-b-2 border-primary text-primary'
+						: 'text-muted-foreground hover:text-foreground'}"
 					onclick={() => (cvTab = 'pdf')}
 				>
 					PDF Preview
@@ -414,7 +414,7 @@
 			{/each}
 		</div>
 
-		<p class="text-xs text-muted-foreground italic text-center mb-4 animate-fade-in-up">
+		<p class="text-xs text-muted-foreground italic text-center mb-4">
 			{applyQuote}
 		</p>
 		<div class="flex gap-2">

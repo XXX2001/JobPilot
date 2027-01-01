@@ -988,7 +988,7 @@ async def save_credential(
     raise HTTPException(
         status_code=410,
         detail="Site passwords are no longer stored. Open the JobPilot browser "
-        "(Settings → Monitor) and log in there once.",
+        "(Settings → Search → Sites) and log in there once.",
     )
 
 

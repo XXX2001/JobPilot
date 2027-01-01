@@ -117,31 +117,23 @@
 	});
 </script>
 
-<style>
-	@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap');
-
-	.font-heading {
-		font-family: 'Outfit', sans-serif;
-	}
-</style>
-
 {#if searchLoading}
 	<div class="space-y-4 animate-pulse">
-		<div class="h-96 bg-card/50 border border-border/30 rounded-2xl"></div>
+		<div class="h-96 bg-card border border-border/30 rounded-2xl"></div>
 	</div>
 {:else}
 	<form onsubmit={(e) => { e.preventDefault(); saveSearch(); }} class="space-y-6">
 		<!-- Top Section -->
-		<div class="bg-card/40 border border-border/50 rounded-2xl p-6 shadow-sm space-y-6">
+		<div class="bg-card border border-border/50 rounded-2xl p-6 shadow-sm space-y-6">
 			<div class="space-y-1 mb-4">
-				<h2 class="text-xl font-semibold font-heading">Job Search Preferences</h2>
+				<h2 class="text-xl font-semibold">Job Search Preferences</h2>
 				<p class="text-xs text-muted-foreground">Configure the automated matching engine criteria.</p>
 			</div>
 			
 			<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
 				<!-- Keywords -->
 				<div class="space-y-2">
-					<label class="text-sm font-medium text-foreground/90" for="keywords-input">Keywords to include</label>
+					<label class="text-sm font-medium text-foreground" for="keywords-input">Keywords to include</label>
 					<div class="flex flex-wrap gap-2 p-2.5 bg-background/50 border border-border/60 rounded-lg min-h-[46px] focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary/50 transition-all shadow-sm">
 						{#each keywords as kw}
 							<span class="flex items-center gap-1.5 text-xs font-medium bg-primary/15 text-primary border border-primary/20 px-2.5 py-1 rounded-md transition-all hover:bg-primary/25">
@@ -153,13 +145,13 @@
 						{/each}
 						<input id="keywords-input" type="text" bind:value={keywordsInput} placeholder={keywords.length === 0 ? "Add keywords..." : ""}
 							onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addChip(keywordsInput, keywords, (v) => (keywordsInput = v), (v) => (keywords = v)); } }}
-							class="flex-1 min-w-[120px] bg-transparent text-sm px-1 focus:outline-none placeholder:text-muted-foreground/40" />
+							class="flex-1 min-w-[120px] bg-transparent text-sm px-1 focus:outline-none placeholder:text-muted-foreground" />
 					</div>
 				</div>
 
 				<!-- Locations -->
 				<div class="space-y-2">
-					<label class="text-sm font-medium text-foreground/90" for="locations-input">Locations</label>
+					<label class="text-sm font-medium text-foreground" for="locations-input">Locations</label>
 					<div class="flex flex-wrap gap-2 p-2.5 bg-background/50 border border-border/60 rounded-lg min-h-[46px] focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary/50 transition-all shadow-sm">
 						{#each locations as loc}
 							<span class="flex items-center gap-1.5 text-xs font-medium bg-accent/15 text-accent-foreground border border-accent/20 px-2.5 py-1 rounded-md transition-all hover:bg-accent/25">
@@ -171,13 +163,13 @@
 						{/each}
 						<input id="locations-input" type="text" bind:value={locationsInput} placeholder={locations.length === 0 ? "Add locations..." : ""}
 							onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addChip(locationsInput, locations, (v) => (locationsInput = v), (v) => (locations = v)); } }}
-							class="flex-1 min-w-[120px] bg-transparent text-sm px-1 focus:outline-none placeholder:text-muted-foreground/40" />
+							class="flex-1 min-w-[120px] bg-transparent text-sm px-1 focus:outline-none placeholder:text-muted-foreground" />
 					</div>
 				</div>
 
 				<!-- Excluded keywords -->
 				<div class="space-y-2">
-					<label class="text-sm font-medium text-foreground/90" for="excl-keywords-input">Excluded keywords</label>
+					<label class="text-sm font-medium text-foreground" for="excl-keywords-input">Excluded keywords</label>
 					<div class="flex flex-wrap gap-2 p-2.5 bg-background/50 border border-border/60 rounded-lg min-h-[46px] focus-within:ring-2 focus-within:ring-red-500/20 focus-within:border-red-500/50 transition-all shadow-sm">
 						{#each excludedKeywords as kw}
 							<span class="flex items-center gap-1.5 text-xs font-medium bg-red-500/15 text-red-400 border border-red-500/20 px-2.5 py-1 rounded-md transition-all hover:bg-red-500/25">
@@ -189,13 +181,13 @@
 						{/each}
 						<input id="excl-keywords-input" type="text" bind:value={excludedKeywordsInput} placeholder={excludedKeywords.length === 0 ? "Exclude keywords..." : ""}
 							onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addChip(excludedKeywordsInput, excludedKeywords, (v) => (excludedKeywordsInput = v), (v) => (excludedKeywords = v)); } }}
-							class="flex-1 min-w-[120px] bg-transparent text-sm px-1 focus:outline-none placeholder:text-muted-foreground/40" />
+							class="flex-1 min-w-[120px] bg-transparent text-sm px-1 focus:outline-none placeholder:text-muted-foreground" />
 					</div>
 				</div>
 
 				<!-- Excluded companies -->
 				<div class="space-y-2">
-					<label class="text-sm font-medium text-foreground/90" for="excl-companies-input">Excluded companies</label>
+					<label class="text-sm font-medium text-foreground" for="excl-companies-input">Excluded companies</label>
 					<div class="flex flex-wrap gap-2 p-2.5 bg-background/50 border border-border/60 rounded-lg min-h-[46px] focus-within:ring-2 focus-within:ring-red-500/20 focus-within:border-red-500/50 transition-all shadow-sm">
 						{#each excludedCompanies as co}
 							<span class="flex items-center gap-1.5 text-xs font-medium bg-red-500/15 text-red-400 border border-red-500/20 px-2.5 py-1 rounded-md transition-all hover:bg-red-500/25">
@@ -207,18 +199,18 @@
 						{/each}
 						<input id="excl-companies-input" type="text" bind:value={excludedCompaniesInput} placeholder={excludedCompanies.length === 0 ? "Exclude companies..." : ""}
 							onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addChip(excludedCompaniesInput, excludedCompanies, (v) => (excludedCompaniesInput = v), (v) => (excludedCompanies = v)); } }}
-							class="flex-1 min-w-[120px] bg-transparent text-sm px-1 focus:outline-none placeholder:text-muted-foreground/40" />
+							class="flex-1 min-w-[120px] bg-transparent text-sm px-1 focus:outline-none placeholder:text-muted-foreground" />
 					</div>
 				</div>
 			</div>
 		</div>
 
 		<!-- Bottom Section -->
-		<div class="bg-card/40 border border-border/50 rounded-2xl p-6 shadow-sm space-y-6">
+		<div class="bg-card border border-border/50 rounded-2xl p-6 shadow-sm space-y-6">
 			<div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
 				<!-- Salary min -->
 				<div class="space-y-1.5">
-					<label class="text-sm font-medium text-foreground/90" for="salary_min">Salaire minimum (€)</label>
+					<label class="text-sm font-medium text-foreground" for="salary_min">Lowest salary (€)</label>
 					<div class="relative">
 						<span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground">€</span>
 						<input id="salary_min" type="number" min="0" step="5000" bind:value={salaryMin} aria-describedby="salary_min_help"
@@ -229,22 +221,22 @@
 
 				<!-- Daily limit -->
 				<div class="space-y-1.5">
-					<label class="text-sm font-medium text-foreground/90" for="daily_limit">Daily apply limit</label>
+					<label class="text-sm font-medium text-foreground" for="daily_limit">Daily apply limit</label>
 					<input id="daily_limit" type="number" min="1" max="50" bind:value={dailyLimit}
 						class="w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all shadow-sm" />
 				</div>
 
 				<!-- Max results per source -->
 				<div class="space-y-1.5">
-					<label class="text-sm font-medium text-foreground/90" for="max_results">Max jobs per source</label>
+					<label class="text-sm font-medium text-foreground" for="max_results">Max jobs per source</label>
 					<input id="max_results" type="number" min="5" max="100" step="5" bind:value={maxResultsPerSource}
 						class="w-full text-sm px-3.5 py-2.5 bg-background/50 border border-border/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all shadow-sm" />
-					<p class="text-[10px] text-muted-foreground">Limits results fetched from each source. Lower = fewer AI calls.</p>
+					<p class="text-[11px] text-muted-foreground">Limits results fetched from each source. Lower = fewer AI calls.</p>
 				</div>
 
 				<!-- Max job age -->
 				<div class="space-y-1.5">
-					<label class="text-sm font-medium text-foreground/90" for="max_age">Only recent jobs (days)</label>
+					<label class="text-sm font-medium text-foreground" for="max_age">Only recent jobs (days)</label>
 					<select id="max_age"
 						value={maxJobAgeDays ?? ''}
 						onchange={(e) => {
@@ -259,7 +251,7 @@
 						<option value="14">Past 2 weeks</option>
 						<option value="30">Past month</option>
 					</select>
-					<p class="text-[10px] text-muted-foreground">Filters search results to recent postings only.</p>
+					<p class="text-[11px] text-muted-foreground">Filters search results to recent postings only.</p>
 				</div>
 			</div>
 
@@ -269,7 +261,7 @@
 				<!-- Min match score -->
 				<div class="space-y-3 flex-1 max-w-sm">
 					<div class="flex justify-between items-center">
-						<label class="text-sm font-medium text-foreground/90" for="min_score">Match confidence threshold</label>
+						<label class="text-sm font-medium text-foreground" for="min_score">Match confidence threshold</label>
 						<span class="text-sm font-bold bg-primary/10 text-primary px-2 py-0.5 rounded-md">{minMatchScore}%</span>
 					</div>
 					<input id="min_score" type="range" min="0" max="100" step="5" bind:value={minMatchScore}
@@ -279,8 +271,8 @@
 				<!-- Remote only -->
 				<div class="flex items-center gap-3 p-3 bg-background/50 border border-border/60 rounded-xl shadow-sm">
 					<div class="flex flex-col">
-						<label class="text-sm font-medium text-foreground/90 cursor-pointer" for="remote_only">Remote only</label>
-						<span class="text-[10px] text-muted-foreground">Filter out on-site roles</span>
+						<label class="text-sm font-medium text-foreground cursor-pointer" for="remote_only">Remote only</label>
+						<span class="text-[11px] text-muted-foreground">Filter out on-site roles</span>
 					</div>
 					<button
 						type="button" role="switch" id="remote_only" aria-checked={remoteOnly} aria-label="Toggle remote only"
@@ -297,7 +289,7 @@
 			<!-- AI CV Tailoring Toggle -->
 			<div class="flex items-center justify-between py-1">
 				<div class="space-y-0.5">
-					<label class="text-sm font-medium text-foreground/90" for="cv-tailoring-toggle">Adapt the CV to each job</label>
+					<label class="text-sm font-medium text-foreground" for="cv-tailoring-toggle">Adapt the CV to each job</label>
 					<p class="text-xs text-muted-foreground">
 						When on, JobPilot adapts your CV before it fills a form and attaches it if every check passed: the edits use only what your CV holds, the PDF compiles and keeps its number of pages. Otherwise it attaches your base CV and the request says why. Switch it off to always send your base CV as it is.
 					</p>
@@ -318,7 +310,7 @@
 			<!-- CV Modification Sensitivity (only visible when tailoring is enabled) -->
 			{#if cvTailoringEnabled}
 			<div class="space-y-2">
-				<label class="text-sm font-medium text-foreground/90" for="cv-sensitivity">CV Modification Sensitivity</label>
+				<label class="text-sm font-medium text-foreground" for="cv-sensitivity">CV Modification Sensitivity</label>
 				<select
 					id="cv-sensitivity"
 					bind:value={cvModificationSensitivity}

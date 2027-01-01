@@ -8,6 +8,9 @@
 
 	let { stats }: Props = $props();
 
+	/** The server sends a figure, or a dash with the reason in brackets. */
+	const [, rate, note] = $derived(stats.response_rate.match(/^(\S+)\s*\(?(.*?)\)?$/) ?? ['', stats.response_rate, '']);
+
 	function limitColor(used: number, total: number): string {
 		const ratio = total > 0 ? used / total : 0;
 		if (ratio >= 0.9) return 'text-red-500';
@@ -18,39 +21,40 @@
 
 <section>
 	<div class="mb-3">
-		<h2 class="font-display text-base font-semibold tracking-tight">This week</h2>
+		<h2 class="text-base font-semibold tracking-tight">This week</h2>
 	</div>
 
-	<div class="grid grid-cols-3 gap-3">
+	<div class="grid gap-3 sm:grid-cols-3">
 		<!-- Applications submitted -->
-		<div class="glass group rounded-xl p-4 flex flex-col gap-1 transition-shadow hover:shadow-aurora">
+		<div class="bg-card rounded-2xl p-4 flex flex-col gap-1">
 			<div class="flex items-center gap-1.5 text-xs text-muted-foreground">
 				<Send size={12} />
 				<span>Submitted</span>
 			</div>
-			<p class="font-mono-num text-aurora text-3xl font-bold leading-none">{stats.applications_submitted}</p>
+			<p class="tabular-nums text-3xl font-bold leading-none">{stats.applications_submitted}</p>
 			<p class="text-xs text-muted-foreground">last 7 days</p>
 		</div>
 
 		<!-- Daily limit -->
-		<div class="glass rounded-xl p-4 flex flex-col gap-1 transition-shadow hover:shadow-aurora">
+		<div class="bg-card rounded-2xl p-4 flex flex-col gap-1">
 			<div class="flex items-center gap-1.5 text-xs text-muted-foreground">
 				<BarChart2 size={12} />
 				<span>Today's quota</span>
 			</div>
-			<p class="font-mono-num text-3xl font-bold leading-none {limitColor(stats.daily_limit_used, stats.daily_limit_total)}">
+			<p class="tabular-nums text-3xl font-bold leading-none {limitColor(stats.daily_limit_used, stats.daily_limit_total)}">
 				{stats.daily_limit_used}<span class="text-base font-normal text-muted-foreground">/{stats.daily_limit_total}</span>
 			</p>
 			<p class="text-xs text-muted-foreground">resets at midnight UTC</p>
 		</div>
 
 		<!-- Response rate -->
-		<div class="glass rounded-xl p-4 flex flex-col gap-1 transition-shadow hover:shadow-aurora">
+		<div class="bg-card rounded-2xl p-4 flex flex-col gap-1">
 			<div class="flex items-center gap-1.5 text-xs text-muted-foreground">
 				<MessageSquare size={12} />
 				<span>Response rate</span>
 			</div>
-			<p class="font-mono-num text-foreground text-2xl font-semibold leading-tight">{stats.response_rate}</p>
+			<p class="tabular-nums text-3xl font-bold leading-none">{rate}</p>
+			{#if note}<p class="text-xs text-muted-foreground break-words">{note}</p>{/if}
 		</div>
 	</div>
 </section>

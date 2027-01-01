@@ -144,7 +144,7 @@ for Tailscale and the settings needed when using a private proxy.
 
 ## What it does
 
-- **Form filling** — choose a form model in **Settings, Form model**: off (default), automatic (your server first, then Claude), local only or Claude only. JobPilot fills the form in its own Chrome and leaves the tab open. Consent, signatures, sensitive questions, CAPTCHAs and unanswered questions are left to you. See [applying](docs/applying.md).
+- **Form filling** — choose a form model in **Settings, Automation, Form model**: off (default), automatic (your server first, then Claude), local only or Claude only. JobPilot fills the form in its own Chrome and leaves the tab open. Consent, signatures, sensitive questions, CAPTCHAs and unanswered questions are left to you. See [applying](docs/applying.md).
 - **Prepare queue** — pick several jobs; JobPilot fills them one at a time, with a pause between forms, at most 3 waiting tabs and your daily limit. You send each one and say **Sent** or **Not sent**.
 - **Shortlist** — with the monitor on, new postings are sorted into apply, maybe and skip against your criteria, with a reason and a quote.
 - **Stored answers** — answers you gave once are reused for the same question. Consent and sensitive answers are never stored.
@@ -157,10 +157,10 @@ for Tailscale and the settings needed when using a private proxy.
 - **AI cover letters** — marker-delimited paragraph editing, viewable and regenerable.
 - **On-demand batch runs** with a **dry-run preview** (scrape + match only, nothing written to the database).
 - **Apply modes** — **assisted** (fill, you send), **manual** (open the link) and **auto** (off by default; you approve before it sends), driven by an explicit application state machine.
-- **CV editor** (`/cv`) and **Letters view** (`/letters`) with one-click regeneration, plus a **template compile-test** button in Settings → Profile.
+- **CV editor** (`/cv`) and **Letters view** (`/letters`) with one-click regeneration, plus a **template compile-test** button in Settings → You → Profile.
 - **Application tracker** (`/tracker`) for following each application's status, with CSV export and follow-up reminders.
 - **Gmail integration** (optional) — connect a mailbox read-only to surface and classify application-related correspondence, with a phone alert for an interview invitation or offer.
-- **LinkedIn and Indeed automation** is a switch of yours, off by default (`./jobpilot start --sites` or Settings, Sites). Both sites prohibit automation. While a site is off, paste the employer's own application link.
+- **LinkedIn and Indeed automation** is a switch of yours, off by default (`./jobpilot start --sites` or Settings, Search, Sites). Both sites prohibit automation. While a site is off, paste the employer's own application link.
 - **Provider-agnostic AI** — generation and the browser agent each select a provider independently in `.env`; switch any role without touching code.
 
 Your database stays on your machine. Data leaves your computer for the AI and job-search services you configure, the form model you confirm, the career sites you apply to, Gmail if connected, and your ntfy server if set.
@@ -174,8 +174,8 @@ JobPilot is one FastAPI process. The browser talks to it over REST and a single 
 ```text
                           ┌──────────────────────────────────────────────┐
                           │           SvelteKit SPA (frontend/)            │
-                          │  Today · Queue · Tracker · Inbox · CV ·        │
-                          │  Letters · Settings · Analytics · Onboarding   │
+                          │  Today · Jobs · Applications · Documents ·     │
+                          │  Settings · Onboarding                         │
                           └───────────────┬───────────────┬──────────────┘
                                 REST (apiFetch)        /ws (WebSocket)
                           ┌───────────────┴───────────────┴──────────────┐
@@ -359,7 +359,7 @@ If PowerShell blocks the script, run `Set-ExecutionPolicy -Scope Process Bypass`
 1. Open the welcome page (`/onboarding`), complete **You**, and sign in to Google in JobPilot's Chrome (through the Chrome view in Docker).
 2. Upload your CV template (a `.tex` file)
 3. Set your job search preferences (location, keywords, etc.)
-4. Run your first job-discovery batch (**Scan for Jobs** on the Queue page)
+4. Run your first job-discovery batch (**Scan for Jobs** on the Jobs page)
 5. In Settings, give your shortlist criteria and choose a form model
 
 For a full walkthrough of every feature, see the [user guide](docs/user-guide.md).
@@ -373,7 +373,7 @@ JobPilot can find jobs in two ways:
 - **Batch mode** (the original way): you click **Scan for Jobs**, JobPilot scrapes the enabled boards once, partly with an AI model, and fills the queue.
 - **Monitor mode** (new, off by default): JobPilot polls its sources by itself, every minute for company boards and every few minutes for Indeed and LinkedIn searches. It uses plain web requests, logged out, with no AI model. Each new job is scored and shown live on the Today page. The shortlist then judges it, and a suitable one is announced on your phone through [ntfy](https://ntfy.sh).
 
-To turn the monitor on, set `MONITOR_ENABLED=true` (and `NTFY_URL` for phone pushes) in `.env` and restart. Then add sources: import a list of company boards with `scripts/import_watchlist.py`, or add a LinkedIn or Indeed search through the API. You can see and pause each source in **Settings → Monitor**.
+To turn the monitor on, set `MONITOR_ENABLED=true` (and `NTFY_URL` for phone pushes) in `.env` and restart. Then add sources: import a list of company boards with `scripts/import_watchlist.py`, or add a LinkedIn or Indeed search through the API. You can see and pause each source in **Settings → Search → Monitor**.
 
 LinkedIn searches are polled logged out and give job titles only. Reading the full LinkedIn job page in your own session is off by default: it needs `LINKEDIN_READER_ENABLED=true` and LinkedIn switched on.
 

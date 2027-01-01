@@ -95,24 +95,17 @@
 	onMount(load);
 </script>
 
-<style>
-	@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap');
-	.font-heading {
-		font-family: 'Outfit', sans-serif;
-	}
-</style>
-
 {#if loading}
-	<div class="space-y-4 animate-pulse"><div class="h-96 bg-card/50 border border-border/30 rounded-2xl"></div></div>
+	<div class="space-y-4 animate-pulse"><div class="h-96 bg-card border border-border/30 rounded-2xl"></div></div>
 {:else if loadError}
 	<div role="alert" class="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm">
 		<p>{loadError}</p><button type="button" onclick={load} class="mt-3 rounded-lg border border-border px-4 py-2 hover:bg-accent">Retry</button>
 	</div>
 {:else if status}
 	<form onsubmit={(e) => { e.preventDefault(); request('save'); }} class="space-y-6">
-		<div class="bg-card/40 border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm space-y-6">
+		<div class="bg-card border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm space-y-6">
 			<div class="space-y-2">
-				<h2 class="text-xl font-semibold font-heading">Form model</h2>
+				<h2 class="text-xl font-semibold">Form model</h2>
 				<p class="text-sm text-muted-foreground">The model that reads application forms and chooses each step. It never presses the employer's send button: you do, unless you switched on Autopilot.</p>
 				<p class="text-sm">{#if status.confirmed_at === null}Nothing chosen yet: the form model is off.{:else}Current mode: {modes.find(([value]) => value === status?.mode)?.[1]}. Chosen {date(status.confirmed_at)}.{/if}</p>
 				{#if problem}<p role="alert" class="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm">{problem}</p>{/if}
@@ -158,7 +151,7 @@
 			{/if}
 		</div>
 		<div class="space-y-3 text-sm">
-			<h3 class="font-heading font-semibold">What is sent</h3>
+			<h3 class="font-semibold">What is sent</h3>
 			{#if shown.length}<ul class="list-disc space-y-2 pl-5">{#each shown as text}<li>{text}</li>{/each}</ul>{:else}<p class="text-muted-foreground">{mode ? 'Nothing can be confirmed until JobPilot provides the text for the chosen mode.' : 'Choose a mode to see what is sent.'}</p>{/if}
 		</div>
 		{#if keepsHiddenUrl && (mode === 'auto' || mode === 'local')}<p class="text-sm rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">The data goes to the saved server address, which is not shown here. To check it, open JobPilot on its own computer, or type the address again above.</p>{/if}

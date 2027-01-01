@@ -56,7 +56,7 @@ and returns its last-message file. `LLM_CLI_MODEL` is separate from API model na
 
 ### Form model and prepare queue
 
-The mode (off, automatic, local only, Claude only), your server's address and the model name are set in **Settings, Form model** and stored in the database. See [applying.md](applying.md#form-model-modes) for what each mode sends.
+The mode (off, automatic, local only, Claude only), your server's address and the model name are set in **Settings, Automation, Form model** and stored in the database. See [applying.md](applying.md#form-model-modes) for what each mode sends.
 
 | Env var | Default | Effect |
 |---|---|---|
@@ -97,7 +97,7 @@ A local form model writes texts and CV edits with a token limit and low reasonin
 
 | Env var | Default | Effect |
 |---|---|---|
-| `SIGNED_IN_SITES` | empty | `linkedin`, `indeed`, `wttj`, comma separated: JobPilot may open these sites with your sign-in. Any other value stops startup. A choice made with `--sites` or in Settings, Sites replaces it. LinkedIn and Indeed prohibit automation and may restrict your account |
+| `SIGNED_IN_SITES` | empty | `linkedin`, `indeed`, `wttj`, comma separated: JobPilot may open these sites with your sign-in. Any other value stops startup. A choice made with `--sites` or in Settings, Search, Sites replaces it. LinkedIn and Indeed prohibit automation and may restrict your account |
 | `LINKEDIN_READER_ENABLED` | `false` | Read matched LinkedIn job pages in the JobPilot Chrome. Also needs `linkedin` in `SIGNED_IN_SITES` |
 
 ### Decision model (older setup)
@@ -177,7 +177,7 @@ fallback. If both are empty, email/password sign-up is disabled; Google sign-in
 remains available. The password endpoint accepts 8–128 characters, or an empty
 string to clear it, and returns only whether a password is set and its source.
 
-Settings → Sites → **Job-site accounts** lists accounts recorded by the harness,
+Settings → Search → Sites → **Job-site accounts** lists accounts recorded by the harness,
 including their sign-in method, email, status, creation time, last use, and login
 link. The registry stores encrypted email, with the shared password kept only on
 the profile. Existing legacy credentials stay unchanged and are excluded from

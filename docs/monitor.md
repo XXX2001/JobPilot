@@ -107,8 +107,8 @@ Filters come from `SearchSettings` through `_load_filters` (`backend/monitor/pol
 The `shortlist` job runs every `SHORTLIST_TICK_SECONDS` (120), with the monitor on or off, and does nothing until criteria are saved. It first runs the [title gate](architecture/matching-and-shortlist.md#the-title-gate), then takes 5 matches, newest first.
 
 1. It fetches the full text and open state for SmartRecruiters, Greenhouse, Ashby and Lever postings. A closed posting becomes `closed`. A text shorter than 80 characters becomes `title_only`.
-2. A model judges the rest against your criteria (**Settings, Criteria**) and profile: `apply`, `maybe` or `skip`, with a reason, a quote from the posting and what is missing. A quote that is not in the posting, or an `apply` with missing requirements, turns the verdict into `maybe`. `skip` needs a criterion or profile point you gave; an unstated salary gives `maybe`.
-3. The model is the one confirmed under **Settings, Form model**, or your writing model while that is off.
+2. A model judges the rest against your criteria (**Settings, You, Criteria**) and profile: `apply`, `maybe` or `skip`, with a reason, a quote from the posting and what is missing. A quote that is not in the posting, or an `apply` with missing requirements, turns the verdict into `maybe`. `skip` needs a criterion or profile point you gave; an unstated salary gives `maybe`.
+3. The model is the one confirmed under **Settings, Automation, Form model**, or your writing model while that is off.
 
 Changed criteria, and a changed or reposted posting, are judged again. Your own **want** or **reject** label is stored next to the verdict; `GET /api/shortlist/report` compares them.
 
@@ -127,7 +127,7 @@ With the [installed service](configuration.md#service), a separate check also te
 
 ## LinkedIn page reading
 
-Off by default: it needs `LINKEDIN_READER_ENABLED=true` and LinkedIn switched on in Settings, Sites.
+Off by default: it needs `LINKEDIN_READER_ENABLED=true` and LinkedIn switched on in Settings, Search, Sites.
 
 Only for `linkedin_guest`, only after the poll is committed, and not during the seeding poll. `_read_linkedin_pages` (`backend/monitor/poller.py#_read_linkedin_pages`). It also opens nothing while the site's signed-in reads are stopped after an objection. Then it:
 
@@ -190,7 +190,7 @@ The settings routes call it through `_rescore` (`backend/api/settings.py#_rescor
 
 `median_lag_s` (`backend/api/monitor.py#_job_stats`) is the median of `first_seen_at − posted_at` over the last 7 days. The seeding poll is left out; it is recognised as the source's earliest `first_seen_at`.
 
-The Settings → Monitor tab (`frontend/src/lib/components/settings/MonitorTab.svelte`) lists sources and calls pause and resume. Adding sources goes through the API or `scripts/import_watchlist.py`.
+The Settings → Search → Monitor tab (`frontend/src/lib/components/settings/MonitorTab.svelte`) lists sources and calls pause and resume. Adding sources goes through the API or `scripts/import_watchlist.py`.
 
 ## Configuration and tests
 

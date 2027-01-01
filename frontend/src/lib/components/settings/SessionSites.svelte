@@ -59,10 +59,10 @@
 	});
 </script>
 
-<section class="mt-8 rounded-2xl border border-border/50 bg-card/40 p-4 sm:p-6 shadow-sm space-y-4">
-	<h2 class="text-xl font-semibold font-heading">Job sites in your own session</h2>
+<section class="mt-8 rounded-2xl border border-border/50 bg-card p-4 sm:p-6 shadow-sm space-y-4">
+	<h2 class="text-xl font-semibold">Job sites in your own session</h2>
 	<p class="text-sm text-muted-foreground">When a site is on, JobPilot may open, read and click its pages in the JobPilot Chrome with your account. While a site is off, paste the employer's own link and JobPilot fills that form. A switch counts at once and replaces SIGNED_IN_SITES from .env.</p>
-	<p class="text-sm text-muted-foreground">The switches in Job Sources above are separate: they control the search without an account. The Monitor tab has its own list of sources.</p>
+	<p class="text-sm text-muted-foreground">The switches in Job Sources above are separate: they control the search without an account. Monitor below has its own list of sources.</p>
 	{#if error}<p role="alert" class="text-sm rounded-lg border border-destructive/30 bg-destructive/10 p-3">{error}</p>{/if}
 	{#each rows as site}
 		{@const enabled = sites?.[site.key] ?? null}
@@ -77,8 +77,8 @@
 	<button type="button" disabled={busy} onclick={load} class="text-sm font-medium px-4 py-2.5 rounded-lg border border-border/60 hover:bg-accent disabled:opacity-50">Check again</button>
 </section>
 
-<section class="mt-8 rounded-2xl border border-border/50 bg-card/40 p-4 sm:p-6 shadow-sm space-y-4">
-	<h2 class="text-xl font-semibold font-heading">Sign-ins and password for employer sites</h2>
+<section class="mt-8 rounded-2xl border border-border/50 bg-card p-4 sm:p-6 shadow-sm space-y-4">
+	<h2 class="text-xl font-semibold">Sign-ins and password for employer sites</h2>
 	{#if active}<BrowserLogins />{/if}
 	<p class="text-sm text-muted-foreground">Where an employer's site has no Google sign-in, JobPilot creates one account there with your email address and this password.</p>
 	<p class="text-sm text-muted-foreground">To finish a sign-up, JobPilot looks for the code or link among your unread Gmail messages. If the list does not show it, JobPilot opens the message from that site, and Gmail then marks it as read.</p>

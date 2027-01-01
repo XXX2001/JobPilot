@@ -89,7 +89,7 @@
 
 <!-- Header -->
 <div class="mb-6">
-	<h1 class="text-xl font-semibold tracking-tight">Cover Letters</h1>
+	<h1 class="text-3xl font-semibold tracking-tight">Letters</h1>
 	<p class="text-xs text-muted-foreground mt-0.5">Preview and regenerate tailored cover letters for your matches.</p>
 </div>
 
@@ -138,7 +138,7 @@
 			<div class="flex flex-col items-center justify-center py-12 gap-3 bg-card border border-border rounded-lg">
 				<FloatingEmoji emoji="✉️" size="sm" />
 				<p class="text-sm text-muted-foreground font-medium">No cover letters yet.</p>
-				<p class="text-xs text-muted-foreground">Write the first one with “Write cover letter” on a job's page.</p>
+				<p class="px-4 text-center text-xs text-muted-foreground">Write the first one with “Write cover letter” on a job's page.</p>
 			</div>
 		{:else}
 			<div class="space-y-2">
@@ -185,7 +185,7 @@
 				<iframe
 					src={`/api/documents/${selectedMatchId}/letter/pdf?t=${ts}`}
 					class="w-full border-0"
-					style="height: calc(100vh - 220px); min-height: 480px"
+					style="height: calc(100dvh - 290px); min-height: 480px"
 					title="Cover letter PDF preview"
 				></iframe>
 			</div>

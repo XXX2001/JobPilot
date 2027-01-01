@@ -107,7 +107,7 @@ FORM_MODEL_API_KEY=`;
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-	class="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4"
+	class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4"
 	onclick={onBackdropClick}
 >
 	<div
@@ -245,7 +245,7 @@ FORM_MODEL_API_KEY=`;
 								placeholder="ex. Ingénieur logiciel, Python…"
 								bind:value={keywordInput}
 								onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addKeyword(); } }}
-								class="flex-1 min-w-32 bg-transparent text-xs focus:outline-none placeholder:text-muted-foreground/60"
+								class="flex-1 min-w-32 bg-transparent text-xs focus:outline-none placeholder:text-muted-foreground"
 							/>
 						</div>
 						<p class="text-xs text-muted-foreground">Press Enter to add each keyword.</p>

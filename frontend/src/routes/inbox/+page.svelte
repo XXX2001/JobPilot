@@ -73,14 +73,14 @@
 	}
 </script>
 
-<div class="max-w-4xl mx-auto">
+<div class="max-w-4xl">
 	<header class="flex items-center justify-between gap-3 mb-6">
 		<div class="flex items-center gap-3">
 			<div class="w-10 h-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center flex-shrink-0">
 				<InboxIcon size={20} />
 			</div>
 			<div>
-				<h1 class="text-2xl font-semibold font-heading text-foreground tracking-tight">Inbox</h1>
+				<h1 class="text-3xl font-semibold text-foreground tracking-tight">Inbox</h1>
 				<p class="text-xs text-muted-foreground mt-0.5">
 					Unlinked, job-related Gmail messages. Attach them to applications to enrich your tracker.
 				</p>
@@ -107,11 +107,11 @@
 	{#if loading}
 		<div class="space-y-2">
 			{#each Array(3) as _, i (i)}
-				<div class="h-20 bg-card/40 border border-border/30 rounded-2xl animate-pulse"></div>
+				<div class="h-20 bg-card border border-border/30 rounded-2xl animate-pulse"></div>
 			{/each}
 		</div>
 	{:else if items.length === 0}
-		<div class="rounded-2xl border border-border/50 bg-card/40 p-10 text-center">
+		<div class="rounded-2xl border border-border/50 bg-card p-10 text-center">
 			<div class="w-12 h-12 rounded-xl bg-primary/10 text-primary flex items-center justify-center mx-auto mb-3">
 				<Mail size={22} />
 			</div>
@@ -123,7 +123,7 @@
 	{:else}
 		<ul class="space-y-2">
 			{#each items as msg (msg.id)}
-				<li class="rounded-2xl border border-border/50 bg-card/40 p-4 hover:bg-card/60 transition-colors">
+				<li class="rounded-2xl border border-border/50 bg-card p-4 hover:bg-card/60 transition-colors">
 					<div class="flex items-start justify-between gap-4">
 						<div class="min-w-0 flex-1 space-y-1.5">
 							<div class="flex items-center gap-2 text-xs flex-wrap">
@@ -135,7 +135,7 @@
 								<span class="text-muted-foreground truncate" title={msg.from_address}>
 									{msg.from_address}
 								</span>
-								<span class="text-muted-foreground/60">·</span>
+								<span class="text-muted-foreground">·</span>
 								<span class="text-muted-foreground">
 									{new Date(msg.received_at).toLocaleString()}
 								</span>

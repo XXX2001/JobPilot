@@ -7,7 +7,7 @@
 	import type { NewMatchMsg } from '$lib/types/ws';
 	import { RefreshCw, AlertCircle, Bell } from 'lucide-svelte';
 	import NewMatchesFeed from '$lib/components/NewMatchesFeed.svelte';
-	import BlockedActionsStrip from '$lib/components/BlockedActionsStrip.svelte';
+	import TodayLoop from '$lib/components/TodayLoop.svelte';
 	import WeekStats from '$lib/components/WeekStats.svelte';
 	import SourceHealthPills from '$lib/components/SourceHealthPills.svelte';
 	import ReadyStrip from '$lib/components/ReadyStrip.svelte';
@@ -16,6 +16,7 @@
 	import { ONBOARDING_DISMISSED_KEY, shouldAutoRedirect } from '$lib/utils/onboarding';
 
 	let data = $state<TodayResponse | null>(null);
+	let loop = $state<ReturnType<typeof TodayLoop> | null>(null);
 	let loading = $state(true);
 	let error = $state('');
 	let refreshing = $state(false);
@@ -69,6 +70,7 @@
 		if (refreshing) return;
 		refreshing = true;
 		error = '';
+		void loop?.load();
 		try {
 			data = await apiFetch<TodayResponse>('/api/today');
 		} catch (e: unknown) {
@@ -118,17 +120,11 @@
 
 <!-- Header -->
 <div class="mb-6 flex items-end justify-between">
-	<div class="animate-fade-in-up">
-		<h1 class="font-display text-3xl font-semibold tracking-tight">Today</h1>
+	<div>
+		<h1 class="text-3xl font-semibold tracking-tight">Today</h1>
 		<p class="text-muted-foreground mt-1 text-sm">Your job search, at a glance.</p>
 	</div>
 	<div class="flex items-center gap-2">
-		<a
-			href="/queue"
-			class="hover:bg-accent/60 flex items-center gap-2 rounded-lg border border-border/70 px-3 py-1.5 text-xs transition-colors"
-		>
-			Classic queue →
-		</a>
 		{#if notifyPermission === 'default'}
 			<button
 				onclick={enableNotifications}
@@ -141,17 +137,13 @@
 		<button
 			onclick={refresh}
 			disabled={refreshing || loading}
-			class="glass hover:shadow-aurora flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs transition-all disabled:opacity-50"
+			class="bg-card hover:bg-accent flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs transition-colors disabled:opacity-50"
 		>
 			<RefreshCw size={13} class={refreshing ? 'animate-spin' : ''} />
 			{refreshing ? 'Refreshing…' : 'Refresh'}
 		</button>
 	</div>
 </div>
-
-<ReadyStrip />
-
-<SourceHealthPills />
 
 {#if error}
 	<div
@@ -162,23 +154,20 @@
 	</div>
 {/if}
 
+<TodayLoop bind:this={loop} today={data} />
+
+<ReadyStrip />
+
+<SourceHealthPills />
+
 {#if loading}
-	<div class="flex flex-col items-center justify-center gap-4 py-24">
-		<div class="aurora-spinner"></div>
-		<p class="text-muted-foreground text-xs">Loading your flight deck…</p>
+	<div class="flex justify-center py-16">
+		<div aria-label="Loading" role="status" class="h-10 w-10 animate-spin rounded-full border-2 border-primary/20 border-t-primary"></div>
 	</div>
 {:else if data}
 	<div class="max-w-3xl space-y-8">
-		<!-- What needs attention -->
-		{#if data.blocked_actions.actions.length > 0}
-			<div class="animate-fade-in-up" style="animation-delay:60ms">
-				<BlockedActionsStrip actions={data.blocked_actions.actions} />
-			</div>
-			<hr class="border-border/60" />
-		{/if}
-
 		<!-- What's new since last visit -->
-		<div class="animate-fade-in-up" style="animation-delay:120ms">
+		<div>
 			<NewMatchesFeed
 				highConfidence={data.new_matches.high_confidence}
 				worthReviewing={data.new_matches.worth_reviewing}
@@ -191,31 +180,8 @@
 		<hr class="border-border/60" />
 
 		<!-- How am I doing this week -->
-		<div class="animate-fade-in-up" style="animation-delay:180ms">
+		<div>
 			<WeekStats stats={data.week_stats} />
 		</div>
 	</div>
 {/if}
-
-<style>
-	/* Aurora conic spinner — duotone ring masked into a thin stroke. */
-	.aurora-spinner {
-		width: 2.75rem;
-		height: 2.75rem;
-		border-radius: 9999px;
-		background: conic-gradient(
-			from 0deg,
-			hsl(var(--aurora-from)),
-			hsl(var(--aurora-to)),
-			hsl(var(--aurora-from))
-		);
-		-webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
-		mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
-		animation: spin 0.9s linear infinite;
-	}
-	@keyframes spin {
-		to {
-			transform: rotate(1turn);
-		}
-	}
-</style>

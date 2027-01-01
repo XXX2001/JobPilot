@@ -364,6 +364,10 @@ async def _end_picked(db: AsyncSession) -> None:
                 continue
         row.status, row.target_id = "failed", None
         row.reason = MAYBE_SENT if doubt else f"{NOT_SENT}the form was left open and not finished."
+        if not doubt:
+            await db.execute(update(JobMatch).where(
+                JobMatch.id == row.job_match_id, JobMatch.status == "applying",
+            ).values(status="new"))  # Else the job is never picked again.
         await db.commit()
         if not doubt and row.application_id is not None:
             await ApplicationRecorder().release_reserved_slot(

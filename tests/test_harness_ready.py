@@ -948,10 +948,10 @@ def refusing(**over):
 
 
 def test_refusal_of_tracking_needs_name_and_words_to_agree():
-    from backend.applier.harness.form_model import refuses_tracking
+    from backend.applier.harness.form_model import refuses
 
-    assert refuses_tracking(refusing())
-    assert not refuses_tracking(refusing(full_text="Accept all"))
+    assert refuses(refusing())
+    assert not refuses(refusing(full_text="Accept all"))
 
 
 async def test_declarations_under_one_legend_are_asked_one_by_one(page):

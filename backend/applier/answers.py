@@ -1,17 +1,19 @@
 """Keep reusable facts separate from decisions that belong to the owner."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import re
 from datetime import timedelta
 
 from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.applier.harness.form_model import Fact, _normal, owner_only, topics, yes_no
 from backend.applier.harness.snapshot import match_option
 from backend.models import AnswerWording, Job, JobMatch, OpenQuestion, StoredAnswer, UserProfile
 from backend.utils.time import naive_utc_now
-
 
 #: The source of an answer that no person gave.
 INFERRED = "inferred"
@@ -29,11 +31,11 @@ class QuestionNotOpen(ValueError):
     """Only an open question can be answered."""
 
 
-def question_norm(question):
+def question_norm(question: str):
     return _normal(question).rstrip(" *:")
 
 
-def options_hash(options):
+def options_hash(options: list[str]):
     texts = sorted(" ".join(option.split()) for option in options)
     return hashlib.sha256(json.dumps(texts, ensure_ascii=False).encode()).hexdigest()
 
@@ -55,7 +57,7 @@ def row_fact(row):
     return Fact(f"answer_{row.id}", meaning, row.value)
 
 
-def _scalar(value):
+def _scalar(value: str):
     if isinstance(value, bool):
         return "Yes" if value else "No"
     if isinstance(value, (str, int, float)):
@@ -63,7 +65,7 @@ def _scalar(value):
     return None
 
 
-async def _profile_facts(db) -> list[Fact]:
+async def _profile_facts(db: AsyncSession) -> list[Fact]:
     facts = []
     profile = await db.get(UserProfile, 1, populate_existing=True)
     if profile:
@@ -102,7 +104,7 @@ async def _profile_facts(db) -> list[Fact]:
     return facts
 
 
-async def load_facts(db, *, company: str) -> list[Fact]:
+async def load_facts(db: AsyncSession, *, company: str) -> list[Fact]:
     """The profile and the stored answers that may be used for this company today."""
     facts = {_normal(fact.meaning): fact for fact in await _profile_facts(db)}
     rows = list(await db.scalars(select(StoredAnswer).order_by(StoredAnswer.id)))
@@ -120,7 +122,7 @@ async def load_facts(db, *, company: str) -> list[Fact]:
     return list(facts.values())
 
 
-async def _fact_row(db, fact, *, create=False):
+async def _fact_row(db: AsyncSession, fact: Fact, *, create=False):
     if fact.id.startswith("answer_"):
         try:
             row_id = int(fact.id.removeprefix("answer_"))
@@ -145,7 +147,9 @@ async def _fact_row(db, fact, *, create=False):
     return None
 
 
-async def is_known(db, question, options, fact, option) -> bool:
+async def is_known(
+    db: AsyncSession, question: str, options: list[str], fact: Fact, option: str,
+) -> bool:
     """Whether the owner approved this choice for the same words, options and fact value."""
     if owner_only(question) or owner_only(fact.meaning):
         return False
@@ -166,7 +170,7 @@ async def is_known(db, question, options, fact, option) -> bool:
     )
 
 
-async def keep_inferred(db, question, value) -> Fact | None:
+async def keep_inferred(db: AsyncSession, question: str, value: str) -> Fact | None:
     """Store an answer about a named skill that JobPilot inferred; the owner can change it.
 
     The first answer stays until it expires, so that the same question gets the same answer. An
@@ -187,7 +191,7 @@ async def keep_inferred(db, question, value) -> Fact | None:
     return row_fact(row)
 
 
-async def remove(db, row) -> None:
+async def remove(db: AsyncSession, row) -> None:
     """Delete an answer. An inferred one leaves an empty mark, or it would come back."""
     if row.source == INFERRED:
         row.value, row.source = "", "owner"
@@ -196,7 +200,7 @@ async def remove(db, row) -> None:
     await db.commit()
 
 
-async def _approve(db, question, options, fact, option):
+async def _approve(db: AsyncSession, question: str, options: list[str], fact: Fact, option: str):
     """Remember a choice the owner has seen. A question only he may answer is never kept."""
     if owner_only(question) or owner_only(fact.meaning):
         return
@@ -219,12 +223,14 @@ async def _approve(db, question, options, fact, option):
     wording.approved_at = naive_utc_now()
 
 
-async def approve(db, question, options, fact, option) -> None:
+async def approve(
+    db: AsyncSession, question: str, options: list[str], fact: Fact, option: str,
+) -> None:
     await _approve(db, question, options, fact, option)
     await db.commit()
 
 
-async def save_open(db, match_id, questions) -> int:
+async def save_open(db: AsyncSession, match_id: int, questions) -> int:
     rows = await db.scalars(
         select(OpenQuestion).where(
             OpenQuestion.job_match_id == match_id, OpenQuestion.status == "open"
@@ -256,18 +262,18 @@ async def save_open(db, match_id, questions) -> int:
     return count
 
 
-def _scope(value):
+def _scope(value: str | None):
     return _normal(value or "")
 
 
 async def _save_answer(
-    db,
+    db: AsyncSession,
     *,
-    meaning,
-    value,
+    meaning: str,
+    value: str,
     answer_class="fact",
     language=None,
-    company=None,
+    company: str | None = None,
     row=None,
     source="owner",
 ):
@@ -314,7 +320,7 @@ async def _save_answer(
     return row
 
 
-async def save_answer(db, **values):
+async def save_answer(db: AsyncSession, **values):
     row = await _save_answer(db, **values)
     await db.commit()
     return row
@@ -352,12 +358,12 @@ _CHANGES = re.compile(
 )
 
 
-def _names(company, text):
+def _names(company: str | None, text: str):
     company = _scope(company)
     return bool(company and re.search(r"(?<!\w)" + re.escape(company) + r"(?!\w)", _normal(text)))
 
 
-def _guess_class(question, options, value, company):
+def _guess_class(question: str, options: list[str], value: str, company: str | None):
     text = _normal(question)
     if _names(company, question) or _names(company, value) or _COMPANY.search(text):
         return "company"
@@ -382,7 +388,7 @@ def _same_value(old, new):
     return before is not None and before == after
 
 
-def can_remember(row, value, *, remember, meaning, answer_class=None):
+def can_remember(row, value: str, *, remember: bool, meaning: str, answer_class=None):
     """Consent and private matters are never kept, even when only the typed text shows them.
 
     Naming the class is the owner's own decision to keep a text such as "medical robots".
@@ -399,7 +405,9 @@ def can_remember(row, value, *, remember, meaning, answer_class=None):
     )
 
 
-async def answer_open(db, question_id, value, *, remember, meaning, answer_class=None) -> None:
+async def answer_open(
+    db: AsyncSession, question_id, value: str, *, remember: bool, meaning: str, answer_class=None,
+) -> None:
     try:
         question = await db.get(OpenQuestion, question_id)
         if question is None:

@@ -151,7 +151,7 @@ _OTHER_PAY = re.compile(
 class _Persona:
     """One question to the stored answers; each method answers it, or returns None."""
 
-    def __init__(self, facts, found, countries, around):
+    def __init__(self, facts: list[Fact], found, countries, around):
         self.values: dict[str, str] = {}
         for fact in facts:
             self.values.setdefault(_normal(fact.meaning), fact.value.strip())

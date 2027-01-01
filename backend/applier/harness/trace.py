@@ -1,3 +1,4 @@
+# pyright: strict, reportPrivateUsage=false
 """One line for each step of a form, so that a run can be read afterwards.
 
 A line names the step and what it did. It never holds the value of a field: only its length.
@@ -21,7 +22,7 @@ _YES_NO = {"yes", "no", "oui", "non", "ja", "nein", "true", "false", "none"}
 
 def private_values(values: Iterable[str]) -> list[str]:
     """The owner's values that a label may repeat, longest first; too short to be told apart: none."""
-    found = set()
+    found: set[str] = set()
     for value in values:
         text = " ".join(str(value or "").split())
         if len(text) >= 2 and text.casefold() not in _YES_NO:
@@ -31,14 +32,14 @@ def private_values(values: Iterable[str]) -> list[str]:
 
 def _plain(text: str) -> str:
     """The text in small letters without accents, one character for each character."""
-    out = []
+    out: list[str] = []
     for char in text:
         base = [c for c in unicodedata.normalize("NFKD", char) if not unicodedata.combining(c)]
         out.append((base[0] if base else char).casefold()[:1] or char)
     return "".join(out)
 
 
-def safe_label(text, private: Iterable[str] = ()) -> str:
+def safe_label(text: str, private: Iterable[str] = ()) -> str:
     """The name of a control without anything the owner entered or stored."""
     text = _FILE.sub("[file]", " ".join(str(text or "").split()))
     for value in private:
@@ -60,15 +61,16 @@ class StepTrace:
 
     def __init__(
         self,
-        sink: Callable[[dict], Awaitable[None]],
+        sink: Callable[[dict[str, object]], Awaitable[None]],
         *,
         private: Iterable[str] = (),
         clean: Callable[[str], str] = lambda value: value,
     ):
-        self._sink, self._clean, self._held = sink, clean, None
+        self._sink, self._clean = sink, clean
+        self._held: dict[str, object] | None = None
         self._private = private_values(private)
 
-    async def add(self, kind: str, target: str = "", result: str = "ok", **more) -> None:
+    async def add(self, kind: str, target: str = "", result: str = "ok", **more: object) -> None:
         await self.flush()
         self._held = {
             "t": datetime.now(timezone.utc).isoformat(timespec="seconds"),

@@ -90,8 +90,7 @@
 	let batchLaunched = $state(false);
 
 	const envSnippet = `# .env file (project root). No AI key needed when Claude Code or Codex is installed.
-# Optional: a local decision model for applying (see docs/browser.md)
-DECISION_MODEL_URL=http://<your-gpu-box>:8009/v1/systemone`;
+# JobPilot fills forms with the form model that you choose in Settings.`;
 
 	const steps = [
 		{ n: 1, label: 'You' },

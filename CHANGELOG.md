@@ -4,6 +4,16 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## A simpler backend — 2027-01-01
+
+- **One path fills a form**, one path stores a found job, and one reader knows LinkedIn's job cards. Second
+  implementations are gone, and states that were strings or flags are types.
+- **Removed:** the older form fillers and the decision-model driver. Without a form model JobPilot fills nothing, keeps
+  the job and says so. Settings that nothing read are gone too, and addresses that no page called.
+- **Fixed:** a form that hides after its last value was typed, and a form that you sent in its tab during the review
+  and then cancelled, no longer count as "not sent".
+- **Lint rules for generated code**, strict types in most of the backend, and a check that every test checks something.
+
 ## Fewer stops — 2027-01-01
 
 - **An "Apply" button that only opens the form is pressed by JobPilot**, on sites where you have no account. Until the

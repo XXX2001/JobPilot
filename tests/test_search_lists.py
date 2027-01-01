@@ -230,7 +230,7 @@ async def test_next_is_not_pressed_over_a_field_that_stays_empty(page):
                        facts=FACTS)
     assert await page.evaluate("pressed") == 0
     assert result.stop == "needs_owner" and PHONE in result.report.missing
-    assert not result.clicked_submit and "may already have sent" not in _owner_message(result)
+    assert result.doubt.by != "press" and "may already have sent" not in _owner_message(result)
 
 
 async def test_a_required_date_that_nobody_was_offered_keeps_the_step(page):
@@ -242,7 +242,7 @@ async def test_a_required_date_that_nobody_was_offered_keeps_the_step(page):
     result = await run(page, models=[Model()], facts=FACTS, handoff_s=0.3)
     assert await page.evaluate("[window.pressed || 0, document.querySelector('#town').value]") == [
         0, "Lyon"]
-    assert not result.clicked_submit
+    assert result.doubt.by != "press"
 
 
 async def test_a_field_that_nobody_can_reach_does_not_keep_the_step(page):
@@ -284,7 +284,7 @@ async def test_a_second_refusal_goes_to_the_owner_by_the_name_of_the_field(page)
     assert await page.evaluate("[pressed, submitted]") == [2, 0]
     assert result.stop == "submit_point" and POSTAL in result.needs_you
     # Neither press sent anything: the page says so itself. The wait for the owner proves nothing.
-    assert not (result.maybe_sent or result.owner_pressed)
+    assert result.doubt.by == "press" and not result.owner_pressed
     assert "five digits" in result.press_why and POSTAL in _owner_message(result)
 
 
@@ -294,7 +294,7 @@ async def test_the_same_answer_is_not_sent_against_the_same_refusal(page):
     await page.evaluate(HIDDEN)
     result = await run(page, models=[Model()], facts=FACTS)
     assert await page.evaluate("pressed") == 1
-    assert result.stop == "needs_owner" and not result.clicked_submit
+    assert result.stop == "needs_owner" and result.doubt.by != "press"
     assert any(POSTAL in name for name in [*result.report.missing, *result.report.invalid])
 
 
@@ -305,7 +305,7 @@ async def test_a_refused_value_that_stays_is_not_sent_again(page):
     facts = [f for f in FACTS if f.id != "code"] + [Fact("code", "Postal code", "none")]
     result = await run(page, models=[Model({**ANSWERS, POSTAL: "code"})], facts=facts,
                        handoff_s=0.3)
-    assert await page.evaluate("pressed") == 1 and not result.clicked_submit
+    assert await page.evaluate("pressed") == 1 and result.doubt.by != "press"
     assert any(POSTAL in name for name in [*result.report.missing, *result.report.invalid])
 
 
@@ -320,7 +320,7 @@ async def test_in_doubt_the_press_may_have_sent_the_form(page, setup, change):
     if change:
         await page.evaluate(change)
     result = await run(page, models=[Model()], facts=FACTS, handoff_s=0.3)
-    assert await page.evaluate("pressed") == 1 and result.clicked_submit
+    assert await page.evaluate("pressed") == 1 and result.doubt.by == "press"
     assert result.owner_pressed or not setup
 
 
@@ -339,7 +339,7 @@ async def test_errors_without_a_following_step_are_no_proof(page, monkeypatch):
     await page.evaluate(HIDDEN)
     result = await run(page, models=[Model()], facts=FACTS, handoff_s=0.3)
     assert await page.evaluate("pressed") == 1
-    assert result.clicked_submit and result.owner_pressed
+    assert result.doubt.by == "press" and result.owner_pressed
 
 
 async def test_a_mark_from_before_the_press_does_not_prove_a_refusal(page):
@@ -350,7 +350,7 @@ async def test_a_mark_from_before_the_press_does_not_prove_a_refusal(page):
     result = await run(page, models=[Model({**ANSWERS, POSTAL: "code"}, hasty=[POSTAL])],
                        facts=facts, handoff_s=0.3)
     assert await page.evaluate("[pressed, submitted]") == [2, 0]
-    assert result.clicked_submit and result.owner_pressed
+    assert result.doubt.by == "press" and result.owner_pressed
 
 
 async def test_the_form_of_a_job_site_read_live_is_judged_as_before(page, monkeypatch):
@@ -364,7 +364,7 @@ async def test_the_form_of_a_job_site_read_live_is_judged_as_before(page, monkey
         <label>Hidden below* <input aria-required=true></label>""")
     result = await run(page, models=[Model()], facts=FACTS, handoff_s=0.3)
     assert await page.evaluate("pressed") == 1
-    assert result.clicked_submit and result.owner_pressed
+    assert result.doubt.by == "press" and result.owner_pressed
 
 
 # ── The country of the phone number ─────────────────────────────────────────

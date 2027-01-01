@@ -26,11 +26,11 @@ model {
     description "Claude CLI, Codex CLI, an OpenAI-compatible API or the Anthropic API, chosen in .env."
   }
   decisionModel = external "Decision model server" {
-    description "Small yes/no model. With CAPTCHA_MODEL_URL: rejects clearly wrong job titles and classifies captcha tiles. With DECISION_MODEL_URL: decides form steps, only when no form model is set."
+    description "Small yes/no model. With CAPTCHA_MODEL_URL: rejects clearly wrong job titles and classifies captcha tiles."
   }
 
   agentModel = external "Browser-agent model" {
-    description "Third model setting, BROWSER_LLM_* in .env. Used only by the older browser-use agents."
+    description "Third model setting, BROWSER_LLM_* in .env. Used only by the browser-use scraping agent."
   }
 
   jobpilot = system "JobPilot" {
@@ -195,15 +195,19 @@ model {
         }
         engine = component "Application engine" {
           #gate
-          description "Single entry of every attempt: one form at a time, daily slot, choice of strategy, outcome."
+          description "Single entry of every attempt: one form at a time, daily slot, review decisions, outcome. Without a form model it fills nothing and gives the link."
           technology "applier/engine.py"
           link ../../../backend/applier/engine.py
         }
-        strategies = component "Apply strategies" {
-          description "Manual, Assisted, Auto. Manual copies the documents and opens the posting. Assisted and Auto use the form harness when a form model or decision endpoint is set, else the older fillers."
-          technology "applier/auto_apply.py"
-          link ../../../backend/applier/auto_apply.py
-          link ../../../backend/applier/assisted_apply.py
+        review = component "Attempt and review" {
+          #gate
+          description "One running attempt: its cancel signal, the review the owner is asked about and his corrections. An unanswered review ends after 30 minutes."
+          technology "applier/review.py"
+          link ../../../backend/applier/review.py
+        }
+        manual = component "Manual apply" {
+          description "Copies the documents to Downloads and opens the posting. Fills nothing."
+          technology "applier/manual_apply.py"
           link ../../../backend/applier/manual_apply.py
         }
         tailor = component "CV chooser" {
@@ -242,12 +246,6 @@ model {
           description "Shows one waiting tab on the phone for 15 minutes and relays touches."
           technology "applier/handover.py"
           link ../../../backend/applier/handover.py
-        }
-        legacyFill = component "Older fillers (Tier 1 and 2)" {
-          #legacy #model
-          description "Tier 1: one model call maps the fields. Tier 2: a browser-use agent. What Apply runs while no form model or decision endpoint is set, without the harness's checks. Never unattended."
-          technology "applier/form_filler.py"
-          link ../../../backend/applier/form_filler.py
         }
         captcha = component "In-page captcha solver" {
           description "reCAPTCHA v2 only. With a form model, one try as the last step of a form that autopilot may send. Cloudflare, hCaptcha and forms the owner sends go to the owner. Needs CAPTCHA_MODEL_URL and captcha_solver_enabled (on by default)."

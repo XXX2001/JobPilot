@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from backend.applier.harness import agent
+from backend.applier.harness import outcome
 from backend.applier.verification import closed_posting
 from tests.test_harness_facts import (  # noqa: F401
     ScriptedModel,
@@ -81,7 +81,7 @@ async def test_a_job_that_the_employer_closed_ends_as_closed(page, kind, steps):
     """Seen live 2026-12-29: a portal led to the employer's page of a job that was gone, and
     the run ended as "the form model stopped … try again"."""
     await content(page, f"<h1>Emplois</h1><p>{GONE}</p>{OTHERS}")
-    with pytest.raises(agent.PostingClosed) as stopped:
+    with pytest.raises(outcome.PostingClosed) as stopped:
         await run(page, models=[Lost(steps, kind)])
     assert stopped.value.sentence == GONE
     assert stopped.value.result is not None and not stopped.value.result.typed
@@ -98,6 +98,6 @@ async def test_a_form_that_can_be_filled_is_not_closed_by_a_sentence_about_a_job
 @pytestmark_async
 async def test_a_page_without_a_form_and_without_the_sentence_stops_as_before(page):  # noqa: F811
     await content(page, f"<h1>Emplois</h1><p>Page introuvable</p>{OTHERS}")
-    with pytest.raises(agent.HarnessBlocked) as stopped:
+    with pytest.raises(outcome.HarnessBlocked) as stopped:
         await run(page, models=[Lost([], "error")])
-    assert not isinstance(stopped.value, agent.PostingClosed)
+    assert not isinstance(stopped.value, outcome.PostingClosed)

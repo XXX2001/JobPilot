@@ -120,7 +120,7 @@ def _check_configuration() -> None:
             "(scripts/setup.sh or scripts/setup.ps1) or edit .env — defaults and examples are in "
             ".env.example.")
     for problem in settings.validate_browser_llm_config():
-        logger.warning("%s — Tier 2 disabled", problem)
+        logger.warning("%s: no browser agent for the custom sites", problem)
 
 
 async def _prepare_database() -> None:

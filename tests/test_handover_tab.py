@@ -4,7 +4,6 @@ import asyncio
 import inspect
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
@@ -16,17 +15,15 @@ from playwright.async_api import async_playwright
 from backend.api import handover as routes
 from backend.api.access import AccessBoundary
 from backend.applier import handover
-from backend.applier.harness import agent
+from backend.applier.harness import agent, controls, outcome
 from backend.applier.harness.form_model import Fact, ModelChain
 from backend.browser import choices
-from tests.test_harness_agent import ScriptedClient, step
-from tests.test_harness_agent import run as decision_run
+from tests.form_driver import setup, worker
 from tests.test_harness_facts import ScriptedModel
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 PAGE = (Path(__file__).parent / "fixtures/harness/handover_captcha.html").as_uri()
 BOX = {"x": 74, "y": 134}  # the middle of the checkbox
-DECIDE = agent.decide  # the real one; the tests below forbid every other model call
 OWNER_PRESS = [["mousedown", True], ["focusin", True], ["mouseup", True], ["click", True],
                ["input", True], ["change", True]]
 
@@ -54,10 +51,6 @@ def phone_page_on(monkeypatch):
     choices.remember_phone_handover(True, "")
     monkeypatch.setattr(agent, "_POLL_SECONDS", 0.02)
     monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 0.5)
-    monkeypatch.setattr(agent, "check_and_handle_captcha", AsyncMock(
-        side_effect=AssertionError("no other CAPTCHA wait with a phone link")))
-    for name in ("decide", "pick_slot", "classify_page"):
-        monkeypatch.setattr(agent, name, AsyncMock(side_effect=AssertionError(name)))
     yield
     handover.end_all()
     handover._wrong.clear()
@@ -133,8 +126,7 @@ async def test_no_download_and_no_file_chooser(tab, browser):
     await found.frame()
     choosers, downloads = [], []
     tab.on("download", lambda download: downloads.append(download))
-    run = agent._Run(tab, "", {}, {"cv": Path(__file__)}, None, None, None, None, 60, None,
-                     agent.AccountFlow(password=None, email="", company=""))
+    run = worker(tab, documents={"cv": Path(__file__)}, max_actions=60, account_flow=agent.AccountFlow(password=None, email="", company=""))
     run.phone = found
     tab.on("filechooser", lambda chooser: (choosers.append(chooser), run.filechooser(chooser)))
     await press(found, {"x": 60, "y": 270})  # the download link
@@ -231,11 +223,7 @@ class Watch:
 
 
 async def drive(tab, model, **kwargs):
-    return await agent.run_harness(
-        tab, goal="Fill for review", slots={}, documents={}, writer=None, client=None,
-        job_id=None, chain=ModelChain([model], max_calls=40),
-        facts=[Fact("name", "Full name", "Robin Example")],
-        open_phone=lambda page, kind: handover.start(page, kind, request_id=3), **kwargs)
+    return await agent.run_harness(tab, setup(goal="Fill for review", chain=ModelChain([model], max_calls=40), facts=[Fact("name", "Full name", "Robin Example")], open_phone=lambda page, kind: handover.start(page, kind, request_id=3), **kwargs))
 
 
 async def test_no_model_call_and_no_own_action_between_the_link_and_done(tab, monkeypatch):
@@ -269,7 +257,7 @@ async def test_no_model_call_and_no_own_action_between_the_link_and_done(tab, mo
     # hand-over without a phone link; here JobPilot still waits for Done.
     await found.frame()
     await press(found)
-    assert await tab.locator("#box").is_checked() and not await agent.captcha_open(tab)
+    assert await tab.locator("#box").is_checked() and not await controls.captcha_open(tab)
     await asyncio.sleep(0.4)
     assert not run.done() and found.live
     assert watch.calls == calls and watch.reads == reads and watch.actions == 0
@@ -308,42 +296,6 @@ async def test_a_step_done_from_the_phone_without_done_is_read_when_the_link_end
     assert result.report.ready and not result.waiting_for and not found.done.is_set()
 
 
-@pytest.mark.parametrize("kind, link_kind", [("captcha", "captcha"), ("login_wall", "signin")])
-async def test_no_model_call_without_a_form_model_and_for_a_sign_in(
-    tab, monkeypatch, kind, link_kind
-):
-    """The older path asks a model whether the wait is over. With a link it must not."""
-    monkeypatch.setattr(agent, "decide", DECIDE)
-    client = ScriptedClient([step("DONE", page_kind=kind), step("DONE")])
-    told = []
-
-    async def notify(what, message):
-        told.append(handover.of(tab))
-
-    run = asyncio.create_task(decision_run(
-        tab, client, notify=notify,
-        open_phone=lambda page, what: handover.start(page, what, request_id=3)))
-    found = await until(lambda: told and told[0])
-    assert found.kind == link_kind
-    asked = len(client.requests)
-    await tab.evaluate("log.length = 0; changes = 0")
-    await asyncio.sleep(0.2)  # the link exists, nobody has opened it
-    found.attach()
-    await found.frame()
-    await press(found)
-    await asyncio.sleep(0.3)
-    assert not run.done() and len(client.requests) == asked
-    assert await tab.evaluate("[log, changes]") == [OWNER_PRESS, 0]
-    agent.classify_page.assert_not_awaited()
-    agent.check_and_handle_captcha.assert_not_awaited()
-    found.finish()
-    try:
-        await asyncio.wait_for(run, 10)
-    except (agent.HarnessBlocked, agent.HarnessStuck):
-        pass  # What the form does after Done is not this test's subject.
-    assert len(client.requests) > asked
-
-
 async def test_the_form_goes_on_when_the_owner_solves_it_at_the_computer(tab, monkeypatch):
     """Nobody opens the link: the wait ends as it did before, and the link ends with it."""
     model = ScriptedModel([("WAIT", "captcha")])
@@ -369,7 +321,7 @@ async def test_the_wait_lasts_as_long_as_the_link_and_ends_with_it(tab, monkeypa
         links[0].attach()
 
     started = asyncio.get_running_loop().time()
-    with pytest.raises(agent.HarnessBlocked) as error:
+    with pytest.raises(outcome.HarnessBlocked) as error:
         await drive(tab, model, notify=notify, handoff_s=0.1)
     waited = asyncio.get_running_loop().time() - started
     assert 1.0 < waited < 4 and error.value.result.waiting_for == "captcha"
@@ -384,7 +336,7 @@ async def test_without_the_setting_there_is_no_link_and_the_wait_is_the_old_one(
     async def notify(kind, message):
         links.append(handover.of(tab))
 
-    with pytest.raises(agent.HarnessBlocked):
+    with pytest.raises(outcome.HarnessBlocked):
         await drive(tab, model, notify=notify)
     assert links == [None]
 

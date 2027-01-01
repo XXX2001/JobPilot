@@ -6,7 +6,7 @@ This page says which model setting each task uses, how the clients behave and wh
 
 ## What it is
 
-JobPilot uses large language models (LLMs) in separate roles, each with its own setting. The folder `backend/llm/` holds the provider clients for the writing model and the factory for the writing and browser models. The form model, the decision endpoint and the image decision model are built elsewhere but reuse these clients or their own small one. Job scoring uses no model; it runs on a skill list in `backend/matching/`.
+JobPilot uses large language models (LLMs) in separate roles, each with its own setting. The folder `backend/llm/` holds the provider clients for the writing model and the factory for the writing and browser models. The form model and the image decision model are built elsewhere but reuse these clients or their own small one. Job scoring uses no model; it runs on a skill list in `backend/matching/`.
 
 ## What lives where
 
@@ -32,10 +32,9 @@ A protocol here is a typed list of methods; any class with those methods fits. `
 
 | Role | Chosen by | Built by | Used for |
 |---|---|---|---|
-| Writing | `LLM_PROVIDER` | `backend/llm/factory.py#make_llm_client` | CV and letter, CV import, job page extraction, description enrichment, older form filler, open form answers without a form model, shortlist while the form model is off, connection test |
-| Browser agent | `BROWSER_LLM_PROVIDER` | `backend/llm/factory.py#make_browser_llm` | The browser-use library: custom sites, the fallback for search sites, and the older apply fallback |
+| Writing | `LLM_PROVIDER` | `backend/llm/factory.py#make_llm_client` | CV and letter, CV import, job page extraction, description enrichment, shortlist while the form model is off, connection test |
+| Browser agent | `BROWSER_LLM_PROVIDER` | `backend/llm/factory.py#make_browser_llm` | The browser-use library: custom sites and the fallback for search sites |
 | Form model | Settings page, stored in the database | `backend/applier/harness/form_config.py#form_models` | Each step of the form driver, open answers on forms, the CV adapted for a form, the shortlist, the title gate, site maps |
-| Decision endpoint | `DECISION_MODEL_URL` | `backend/applier/harness/decide.py#SystemOneClient` | The older action-selection endpoint of the form driver |
 | Image decision model | `captcha_model_url` | `backend/applier/recaptcha_inpage/decisions.py#decide` | The in-page [CAPTCHA](captcha.md) solver, and the [title gate](matching-and-shortlist.md#the-title-gate), which rejects clear misfits with it |
 
 **Writing model.** `backend/config.py#Settings.resolve_llm_provider` turns `auto` into the first of: the `claude` program, the `codex` program, an OpenAI-compatible configuration, an Anthropic key, else `none`. With `none` the app still starts, and generation fails with "no writing model".
@@ -44,9 +43,7 @@ A protocol here is a typed list of methods; any class with those methods fits. `
 
 **Shortlist, title gate, site maps.** `backend/monitor/form_models.py#available` gives the confirmed form model to all three. With the form model `off`, it gives the writing model, through `backend/monitor/form_models.py#_WriterJSON` unless that is the Claude program.
 
-**Writing for a form.** With a form model, the open answers and the adapted CV of a form are written by the form models in their order (`backend/llm/chain.py#WritingChain`, `backend/applier/tailor.py#_writing_pipeline`). Without one, the writing model writes them.
-
-**Decision model.** The driver runs when the form mode is not `off` or `DECISION_MODEL_URL` is set (`backend/applier/harness/form_config.py#form_driver_enabled`). A configured form model takes the place of the endpoint.
+**Writing for a form.** The open answers and the adapted CV of a form are written by the form models in their order (`backend/llm/chain.py#WritingChain`, `backend/applier/tailor.py#_writing_pipeline`).
 
 ### One writing call
 
@@ -80,9 +77,7 @@ Claude is called with a short system prompt of JobPilot (`backend/llm/providers/
 | Calls per form | `FORM_MODEL_CALLS`, a few reserved for the end | `backend/applier/harness/form_model.py#ModelChain` |
 | Shortlist judgement | 90 s | `backend/monitor/judge.py#judge` |
 | Title gate and site map | 60 s for the brief, 120 s for a batch of titles or a site map | `backend/monitor/title_gate.py#run`, `backend/scraping/plan.py#_ask_for_map` |
-| Decision endpoint | 30 s; three tries on 429, 503, 529 | `backend/applier/harness/decide.py#SystemOneClient.post` |
 | Connection test in Settings | 45 s | `backend/api/settings.py#test_connection` |
-| Browser agent apply run | `APPLY_TIER2_TIMEOUT_SECONDS`, `APPLY_TIER2_MAX_STEPS` | the apply strategies |
 
 The form chain changes to the next model after a call failure, after two invalid answers, or after two steps without effect. A model that failed is not asked again for that form.
 
@@ -93,11 +88,10 @@ The form chain changes to the next model after a call failure, after two invalid
 | Letter, job analysis, CV edits | `backend/llm/prompts.py` |
 | CV import | `backend/latex/cv_import.py#_CONVERT_PROMPT` |
 | Form step question and schema | `backend/applier/harness/form_model.py#build_question` |
-| Open answer on a form | `backend/applier/harness/runner.py#_harness_apply` |
+| Open answer on a form | `backend/applier/harness/writing.py#writing_prompt` |
 | Shortlist judgement | `backend/monitor/judge.py#judge` |
 | Job page extraction and browser scraping | `backend/scraping/site_prompts.py` |
 | Description enrichment | `backend/api/queue.py#enrich_job_description` |
-| Older form filler and browser agent tasks | `backend/applier/form_filler.py`, `backend/applier/auto_apply.py`, `backend/applier/assisted_apply.py` |
 
 The prompts in `backend/llm/prompts.py` keep the fixed text first so that a provider can cache the prefix.
 
@@ -143,7 +137,6 @@ The Anthropic API adapter and the `codex` program do not record their calls.
 | `BROWSER_LLM_PROVIDER`, `BROWSER_LLM_MODEL`, `BROWSER_LLM_BASE_URL`, `BROWSER_LLM_API_KEY` | Browser agent model |
 | `FORM_MODEL_API_KEY` | Key of the local form server |
 | `FORM_MODEL_CALLS` | Call budget of one form |
-| `DECISION_MODEL_URL`, `DECISION_MODEL_API_KEY`, `DECISION_MODEL_NAME` | Decision endpoint |
 | `captcha_model_url`, `captcha_model_name`, `captcha_model_api_key` | Image decision model |
 
 The form model mode, address and name are in the database, not in the environment. Values and defaults: [config-vars.md](../reference/generated/config-vars.md). Setup guide: [llm-providers.md](../llm-providers.md).

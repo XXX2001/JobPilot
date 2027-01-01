@@ -485,7 +485,6 @@ LLM_TIMEOUT_SECONDS=180
 
 # Feature flags
 SCRAPLING_ENABLED=true
-APPLY_TIER1_ENABLED=true
 
 # Discovery monitor (off by default; see docs/getting-started-monitor.md)
 MONITOR_ENABLED=false

@@ -63,10 +63,7 @@ _DATA_SENT = [
 WHAT_IS_SENT = {
     "off": [
         "The form model receives nothing.",
-        "If you start an application, the older form filler sends the form and your details to "
-        "your writing model and, when that is not enough, to your browser model.",
-        "If DECISION_MODEL_URL is set, the form and your details go to that decision model "
-        "instead, and open questions go to your writing model with your CV as you stored it.",
+        "JobPilot fills no form: an application you start gives you the link to the site.",
         "The shortlist uses your writing model: it receives new postings, your criteria and the "
         "text of your CV, with contact details removed as far as they can be recognised.",
     ],

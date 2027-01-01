@@ -290,14 +290,15 @@ def test_the_driver_reads_the_choices_and_skips_a_field_under_another_question()
              full_label="If not, explain"),
         listed, box | dict(node=5, full_label="Yes"),
     ]
-    run = SimpleNamespace(facts=facts(Notice_period="2 mois"), job_countries=frozenset(),
+    stored = facts(Notice_period="2 mois")
+    run = SimpleNamespace(setup=SimpleNamespace(facts=stored, job_countries=frozenset()),
                           question_key=lambda snap, a: a.get("group") or a["node"])
-    before = len(run.facts)
+    before = len(stored)
     agent._Run.add_persona_facts(run, {"actions": actions})
-    assert [(f.meaning, f.value) for f in run.facts[before:]] == [
+    assert [(f.meaning, f.value) for f in stored[before:]] == [
         (asked.rstrip(), "No"), ("Notice period", "2 months")]
     agent._Run.add_persona_facts(run, {"actions": actions})
-    assert len(run.facts) == before + 2  # a second look adds nothing
+    assert len(stored) == before + 2  # a second look adds nothing
 
 
 # The choice stands last: the send check reads its legend as a heading over what follows.

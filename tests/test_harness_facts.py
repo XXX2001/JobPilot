@@ -9,11 +9,13 @@ import pytest_asyncio
 from PIL import Image
 from playwright.async_api import async_playwright
 
-from backend.applier.harness import agent
+from backend.applier.harness import agent, controls, outcome
 from backend.applier.harness.account_flow import AccountFlow
 from backend.applier.harness.form_model import Fact, ModelChain, Step, numbered, owner_only
 from backend.applier.harness.snapshot import observe
+from backend.applier.harness.writing import Text
 from backend.config import settings
+from tests.form_driver import Chain, setup, worker
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 FACTS = [Fact("work", "Authorised to work", "Yes"), Fact("visa", "Need a visa", "No"),
@@ -46,8 +48,6 @@ def short_handoffs(monkeypatch):
     monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 0.3)
     monkeypatch.setattr(agent, "_POLL_SECONDS", 0.01)
     monkeypatch.setattr(agent, "_ADVANCE_WAIT_S", 0.1)
-    for name in ("decide", "pick_slot", "classify_page"):
-        monkeypatch.setattr(agent, name, AsyncMock(side_effect=AssertionError(name)))
 
 
 async def content(page, body):
@@ -97,11 +97,8 @@ async def run(page, steps=(), *, models=None, facts=FACTS, **kwargs):
     chain = kwargs.pop("chain", None)
     if chain is None:
         chain = ModelChain(models or [ScriptedModel(steps)], max_calls=40)
-    result = await agent.run_harness(
-        page, goal="Fill the application for owner review", slots={}, documents=kwargs.pop(
-            "documents", {}), writer=kwargs.pop("writer", None), client=None, job_id=None,
-        chain=chain, facts=facts, **kwargs,
-    )
+    result = await agent.run_harness(page, setup(goal="Fill the application for owner review", documents=kwargs.pop(
+            "documents", {}), writer=kwargs.pop("writer", None), chain=chain, facts=facts, **kwargs))
     assert await page.evaluate("sent") == 0
     return result
 
@@ -136,7 +133,7 @@ async def test_unknown_question_is_left_and_form_continues(page):
 async def test_consent_is_never_ticked_even_if_model_asks(page, direct):
     await content(page, '<label><input type="checkbox">I agree to privacy terms</label>' + SEND)
 
-    class UnsafeChain:
+    class UnsafeChain(Chain):
         model = "unsafe"
         calls = 0
 
@@ -173,7 +170,7 @@ async def test_nothing_is_typed_on_unknown_host(page, tmp_path, kind):
     await page.route(url + '/**', lambda route: route.fulfill(body='<body></body>'))
     await page.goto(url)
     await content(page, body + SEND)
-    with pytest.raises(agent.HarnessBlocked, match=host):
+    with pytest.raises(outcome.HarnessBlocked, match=host):
         await run(page, steps, documents=documents, may_type=lambda url: False)
     assert await page.evaluate("sent") == 0
     assert await page.locator('input:checked').count() == 0
@@ -283,9 +280,7 @@ async def test_covered_field_is_not_complete(page):
     await content(page, '<label>Known<input></label><div style="position:fixed;inset:0"></div>')
     snap = await observe(page)
     assert snap['covered']
-    flow = AccountFlow(password=None, email='', company='')
-    worker = agent._Run(page, '', {}, {}, None, None, None, None, 10, None, flow)
-    assert not await worker.form_complete(snap)
+    assert not await worker(page).form_complete(snap)
 
 
 async def test_refused_text_becomes_open_question(page):
@@ -354,17 +349,13 @@ async def test_call_limit_reserve_at_send_button(page):
 
 async def test_written_answer_is_new(page):
     await content(page, '<label>Why this role?<textarea></textarea></label>' + SEND)
-    writer = AsyncMock(return_value='A written explanation for review.')
+    writer = AsyncMock(return_value=Text('A written explanation for review.', 'scripted'))
     result = await run(page, [("TYPE_TEXT", "Why this role?", "written_answer")], writer=writer)
     assert result.answers_used == [dict(question='Why this role?', options=[],
-                                        value=writer.return_value, fact_id=None, new=True)]
+                                        value='A written explanation for review.',
+                                        fact_id=None, new=True, model='scripted')]
     assert next(iter(result.typed.values()))['source'] == 'written'
-    assert writer.call_args.args[0]['label'] == 'Why this role?'
-
-
-def worker(page, *, chain=None, **kwargs):
-    return agent._Run(page, '', {}, {}, None, None, None, None, 20, None,
-                      AccountFlow(password=None, email='', company=''), chain=chain, **kwargs)
+    assert writer.call_args.args[0].question == 'Why this role?'
 
 
 async def test_upload_precedes_first_model_call(page, tmp_path):
@@ -412,7 +403,7 @@ async def test_loop_rejects_answer_without_known_fact(page, operation):
         if operation == 'SELECT' else choice('Known', 'known'))
     await content(page, body + SEND)
 
-    class UnsafeChain:
+    class UnsafeChain(Chain):
         model = 'unsafe'
         calls = 0
 
@@ -531,7 +522,7 @@ async def test_frame_permission_climbs_srcdoc_and_chooser_owner(page, tmp_path):
         return False
 
     current = worker(page, may_type=policy)
-    with pytest.raises(agent.HarnessBlocked, match='about:blank'):
+    with pytest.raises(outcome.HarnessBlocked, match='about:blank'):
         await current.answer_chooser(chooser, None)
     assert seen == [page.url]
     chooser.set_files.assert_not_awaited()
@@ -543,7 +534,7 @@ async def test_account_prepare_respects_permission(page, monkeypatch):
     flow = AccountFlow(password=None, email='', company='')
     prepare = AsyncMock(side_effect=AssertionError('prepare was allowed to write'))
     monkeypatch.setattr(flow, 'prepare', prepare)
-    with pytest.raises(agent.HarnessBlocked):
+    with pytest.raises(outcome.HarnessBlocked):
         await run(page, account_flow=flow, may_type=lambda url: False)
     prepare.assert_not_awaited()
 
@@ -551,7 +542,7 @@ async def test_account_prepare_respects_permission(page, monkeypatch):
 async def test_empty_written_answer_is_question(page):
     await content(page, '<label>Why this role?<textarea></textarea></label>' + SEND)
     result = await run(page, [("TYPE_TEXT", "Why this role?", "written_answer")],
-                       writer=AsyncMock(return_value=''))
+                       writer=AsyncMock(return_value=Text()))
     assert result.open_questions[0]['question'] == 'Why this role?'
     assert result.answers_used == []
 
@@ -567,20 +558,14 @@ async def test_select_that_sends_is_left_for_owner(page):
 async def test_call_limit_and_provider_errors_keep_result(page):
     await content(page, '<label>Known<input></label>')
     chain = ModelChain([ScriptedModel()], max_calls=10)
-    with pytest.raises(agent.HarnessStuck, match='call limit') as error:
+    with pytest.raises(outcome.HarnessStuck, match='call limit') as error:
         await run(page, chain=chain)
     assert error.value.result is not None
     chain = ModelChain([ScriptedModel([TimeoutError()], model='first'),
                         ScriptedModel([TimeoutError()], model='second')], max_calls=20)
-    with pytest.raises(agent.HarnessBlocked, match='first.*second') as error:
+    with pytest.raises(outcome.HarnessBlocked, match='first.*second') as error:
         await run(page, chain=chain)
     assert error.value.result is not None
-
-
-async def test_work_seconds_replaces_wall_clock(page):
-    await content(page, '<label>Known<input></label>' + SEND)
-    result = await run(page, [("TYPE_TEXT", "Known", "work")], wall_clock_s=0, work_seconds=10)
-    assert len(result.typed) == 1
 
 
 async def test_typed_combobox_can_still_open_suggestions(page):
@@ -636,7 +621,7 @@ async def test_unknown_click_error_preserves_answer(page, monkeypatch):
         raise RuntimeError('uncertain navigation')
 
     monkeypatch.setattr(agent, 'act', click)
-    with pytest.raises(agent.HarnessBlocked, match='uncertain navigation') as error:
+    with pytest.raises(outcome.HarnessBlocked, match='uncertain navigation') as error:
         await run(page, [("CLICK", "Yes", "work", "Authorised to work?")])
     assert error.value.result.answers_used[0]['value'] == 'Yes'
     assert error.value.result.chosen == ['Authorised to work?: Yes']
@@ -738,7 +723,7 @@ async def test_no_picture_on_sign_in_and_code_pages(page, monkeypatch, body):
     ("Yes", "", False),
 ])
 async def test_typed_value_may_be_formatted_not_replaced(value, shown, kept):
-    assert agent._kept(value, shown) is kept
+    assert controls.value_kept(value, shown) is kept
 
 
 async def test_replaced_answers_are_not_recorded(page):
@@ -795,22 +780,12 @@ async def test_field_that_sends_is_left_for_owner(page, body, operation):
     assert await page.locator("input,select").input_value() == ""
 
 
-@pytest.mark.parametrize("chain", [True, False])
-async def test_upload_that_sends_is_left_for_owner(page, tmp_path, monkeypatch, chain):
+async def test_upload_that_sends_is_left_for_owner(page, tmp_path):
     await content(page, '<label>CV<input type="file" onchange="this.form.requestSubmit()"></label>'
                   + SEND)
     path = tmp_path / "cv.pdf"
     path.write_bytes(b"%PDF-1.4 fixture")
-    if chain:
-        result = await run(page, documents={"cv": path})
-    else:
-        from backend.applier.harness.decide import Decision
-
-        monkeypatch.setattr(agent, "decide", AsyncMock(return_value=Decision(
-            "DONE", None, "application_form", 1.0, None, 0, 1.0, 1.0, 0)))
-        result = await agent.run_harness(
-            page, goal="", slots={}, documents={"cv": path}, writer=None,
-            client=AsyncMock(model="scripted"), job_id=None)
+    result = await run(page, documents={"cv": path})
     assert result.uploads == [] and result.needs_you == ["CV"] and not result.maybe_sent
     assert await page.locator("input").evaluate("e => e.files.length") == 0
 
@@ -818,9 +793,7 @@ async def test_upload_that_sends_is_left_for_owner(page, tmp_path, monkeypatch, 
 async def raw_run(page, steps, **kwargs):
     """Like run(), for pages that do send: the fixture's own check is reset here."""
     try:
-        return await agent.run_harness(
-            page, goal="", slots={}, documents=kwargs.pop("documents", {}), writer=None, client=None,
-            job_id=None, chain=ModelChain([ScriptedModel(steps)], max_calls=40), facts=FACTS, **kwargs)
+        return await agent.run_harness(page, setup(documents=kwargs.pop("documents", {}), chain=ModelChain([ScriptedModel(steps)], max_calls=40), facts=FACTS, **kwargs))
     finally:
         await page.evaluate("window.sent = 0")
 
@@ -860,11 +833,8 @@ async def test_script_that_sends_after_an_input_ends_the_run(page, tmp_path, kin
                 await page.wait_for_timeout(500)
             return await super().complete_json(*args, **kwargs)
 
-    with pytest.raises(agent.HarnessBlocked, match="may have sent") as error:
-        await agent.run_harness(
-            page, goal="", slots={}, documents=documents, writer=None, client=None, job_id=None,
-            chain=ModelChain([Slow([step, ("TYPE_TEXT", "Second", "known")])], max_calls=40),
-            facts=FACTS)
+    with pytest.raises(outcome.HarnessBlocked, match="may have sent") as error:
+        await agent.run_harness(page, setup(documents=documents, chain=ModelChain([Slow([step, ("TYPE_TEXT", "Second", "known")])], max_calls=40), facts=FACTS))
     await page.evaluate("window.sent = 0")
     assert error.value.result.maybe_sent
     second = page.get_by_label("Second")
@@ -875,7 +845,7 @@ async def test_confirmation_after_typing_ends_the_run(page):
     await content(page, FIELD.format("") + SEND)
     await page.locator("input").evaluate("""e => e.addEventListener('input', () => {
         document.body.append('Thank you for your application')})""")
-    with pytest.raises(agent.HarnessBlocked, match="may have sent") as error:
+    with pytest.raises(outcome.HarnessBlocked, match="may have sent") as error:
         await raw_run(page, [("TYPE_TEXT", "Known", "known")])
     assert error.value.result.maybe_sent
 
@@ -904,7 +874,7 @@ async def test_yes_that_sends_is_never_pressed(page, box, label):
     buttons = f'<button type="button" onclick="sent++">{label}</button><button type="button">No</button>'
     await content(page, FIELD.format("") + box.format(buttons) + SEND)
 
-    class Unsafe:
+    class Unsafe(Chain):
         model, calls = "unsafe", 0
 
         async def step(self, snap, *args, **kwargs):
@@ -977,7 +947,7 @@ async def test_links_and_mixed_notices_do_not_give_consent(page, notice, control
             document.body.innerHTML='<form><input aria-label=Known></form>'; }); }""")
     label = await page.locator("button,a").last.inner_text()
 
-    class Unsafe:
+    class Unsafe(Chain):
         model, calls = "unsafe", 0
 
         async def step(self, snap, *args, **kwargs):
@@ -1060,7 +1030,7 @@ async def test_choice_button_whose_click_sends_is_the_owners(page, label, extra)
                   f'onclick="this.form.requestSubmit()">{label}</button>'
                   '<button type="button" aria-pressed="false">No</button></div>' + SEND)
 
-    class Unsafe:
+    class Unsafe(Chain):
         model, calls = "unsafe", 0
 
         async def step(self, snap, *args, **kwargs):
@@ -1073,31 +1043,13 @@ async def test_choice_button_whose_click_sends_is_the_owners(page, label, extra)
     assert result.clicked == 0 and result.answers_used == []
 
 
-async def test_older_decision_path_ticks_no_consent(page, monkeypatch):
-    from backend.applier.harness.decide import Decision
-
-    await content(page, '<label><input type="checkbox">I agree to the privacy policy</label>' + SEND)
-
-    async def decide(client, snap, goal, history):
-        action = next((a for a in snap["actions"] if a.get("role") == "checkbox"), None)
-        operation = "CLICK" if action and len(history) == 0 else "DONE"
-        return Decision(operation, action if operation == "CLICK" else None,
-                        "application_form", 1.0, None, 0, 1.0, 1.0, 0)
-
-    monkeypatch.setattr(agent, "decide", decide)
-    result = await agent.run_harness(page, goal="", slots={}, documents={}, writer=None,
-                                     client=AsyncMock(model="scripted"), job_id=None)
-    assert not await page.locator("input").is_checked()
-    assert result.needs_you == ["I agree to the privacy policy"]
-
-
 async def test_mailbox_text_never_reaches_a_model(page):
     await page.route("https://outlook.live.com/**", lambda route: route.fulfill(
         content_type="text/html",
         body="<script>window.sent=0</script><p>Your code is 123456</p><button>Reply</button>"))
     await page.goto("https://outlook.live.com/mail/0/")
     model = ScriptedModel([("WAIT",)])
-    with pytest.raises(agent.HarnessBlocked, match="mailbox"):
+    with pytest.raises(outcome.HarnessBlocked, match="mailbox"):
         await run(page, models=[model])
     assert model.pages == []
 
@@ -1151,11 +1103,11 @@ async def test_a_field_the_page_rewrites_goes_to_the_owner_and_the_run_goes_on(
     assert [item["label"] for item in result.typed.values()] == ["Known"]
     assert await page.locator("#k").input_value() == "Yes"
     assert result.stop == "needs_owner" and not result.report.ready
-    assert agent.check_this_field("Skills") in result.report.missing
+    assert controls.check_this_field("Skills") in result.report.missing
     # The stored question says what was typed and what the page made of it, not only a name.
     [question] = [q for q in result.open_questions if q["kind"] == "fact"]
     shown = "Python, S" if pace else "Python, SL"
-    assert agent.saved_question(question) == (
+    assert controls.saved_question(question) == (
         f'Skills (JobPilot typed "Python, SQL", the page shows "{shown}": check this field)')
     # Nothing more went into the field after the page changed it, and nothing went elsewhere.
     assert await page.locator("#s").input_value() == ("Python, S" if pace else "Python, SL")
@@ -1170,7 +1122,7 @@ async def test_the_third_field_the_page_rewrites_stops_the_run(page, monkeypatch
     await content(page, f'<label>Skills<input {drop}></label><label>Known<input {drop}></label>'
                   f'<label>Available<input {drop}></label><label>Abroad<input id="last"></label>'
                   + SEND)
-    with pytest.raises(agent.HarnessStuck, match="check these fields") as stopped:
+    with pytest.raises(outcome.HarnessStuck, match="check these fields") as stopped:
         await run(page, [("TYPE_TEXT", "Skills", "skills"), ("TYPE_TEXT", "Known", "known"),
                          ("TYPE_TEXT", "Available", "available"),
                          ("TYPE_TEXT", "Abroad", "abroad")])
@@ -1190,9 +1142,9 @@ async def test_a_layer_that_takes_the_focus_and_stays_is_the_owners_turn(page, m
     monkeypatch.setattr(settings, "INPUT_PACE", pace)
     layer = LAYER % "" if pace else (LAYER % "").replace("++n !== 3", "++n !== 1")
     await content(page, REWRITES.replace("replace(/Q/g,'')", "valueOf()") + SEND + layer)
-    with pytest.raises(agent.HarnessBlocked, match='the field "Skills".*check this field') as stop:
+    with pytest.raises(outcome.HarnessBlocked, match='the field "Skills".*check this field') as stop:
         await run(page, TYPE_BOTH)
-    assert not isinstance(stop.value, agent.HarnessStuck)
+    assert not isinstance(stop.value, outcome.HarnessStuck)
     assert stop.value.result.interrupted == ["Skills"]
     assert await page.locator("#s").input_value() == ("Pyt" if pace else "Python, SQL")
     assert await page.locator("#k").input_value() == ""

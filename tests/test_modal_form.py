@@ -9,9 +9,10 @@ from types import SimpleNamespace
 import pytest
 
 from backend.applier import site_policy
-from backend.applier.harness import agent, execute
+from backend.applier.harness import controls, execute
 from backend.applier.harness import unattended as u
 from backend.applier.harness.snapshot import observe
+from tests.form_driver import worker
 from tests.test_harness_facts import browser, page  # noqa: F401
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -1072,7 +1073,7 @@ async def test_a_stored_file_chosen_out_of_sight_is_known_by_its_choice(page):  
     read = await u.read_page(page)
     assert read.unlisted == ["CV_Old.pdf"]
     [(frame, document, node, name)] = read.unlisted_files
-    files = await page.evaluate(agent._STORED_FILES)
+    files = await page.evaluate(controls.STORED_FILES)
     assert (frame, name) == (page.main_frame, "CV_Old.pdf")
     assert node == next(entry["node"] for entry in files if entry["checked"])
     assert document == await page.evaluate("performance.timeOrigin")
@@ -1338,8 +1339,7 @@ STEP = ("<h2>Apply to Example</h2><progress value='25' max='100'></progress>"
 
 
 def offered_buttons(snap) -> list[str]:
-    run = SimpleNamespace(excluded=set(), skipped_clicks=set(), chain=None)
-    return [a["label"] for a in agent._Run.offered(run, snap)["actions"] if a["kind"] == "click"]
+    return [a["label"] for a in worker(None).offered(snap)["actions"] if a["kind"] == "click"]
 
 
 @pytest.mark.parametrize("close", [

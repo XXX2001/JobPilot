@@ -1,19 +1,24 @@
+# pyright: strict, reportPrivateUsage=false
 """Open the application form that LinkedIn and Indeed keep behind a button of the posting.
 
 On any other site such a button stays the owner's, because it could send a stored profile.
 On these two it opens a form of several steps that ends with its own "Submit" button.
 """
 
+from __future__ import annotations
+
 import asyncio
 import re
+from collections.abc import Callable
 from contextlib import suppress
 
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Page
 
 from backend.applier.site_policy import BlockedSite, may_automate, refuse_blocked_site, site_of
 
 from . import pace
-from .agent import HarnessBlocked, HarnessResult
+from .outcome import Doubt, HarnessBlocked, HarnessResult
 
 # Fields of the page around the form, such as the job search, are not the application.
 _FIELD = (":is(input:not([type=hidden]), select, textarea, progress, [role=progressbar])"
@@ -40,13 +45,13 @@ _ELSEWHERE = r"company site|site de l['’]entreprise|unternehmens(?:web)?s(?:e)
 _OPEN_S = 10
 
 
-async def _form_open(page, address) -> bool:
+async def _form_open(page: Page, address: re.Pattern[str] | None) -> bool:
     """Whether the application form itself is shown, not only some form of the page."""
     own_page = address is not None and address.search(page.url.partition("?")[0])
     return bool(await page.locator(_FIELD if own_page else _DIALOG).locator("visible=true").count())
 
 
-async def site_button(page):
+async def site_button(page: Page):
     """The site's own apply button on this page, or None: visible, enabled, named as such."""
     site = site_of(page.url)
     if site not in _ENTRY:
@@ -66,7 +71,7 @@ async def site_button(page):
     return None
 
 
-async def open_site_form(page, arrived=None) -> bool:
+async def open_site_form(page: Page, arrived: Callable[[str], None] | None = None) -> bool:
     """Press the site's own apply button; False when there is none or a form is open already."""
     site = site_of(page.url)
     if site not in _ENTRY or not may_automate(page.url):
@@ -77,9 +82,10 @@ async def open_site_form(page, arrived=None) -> bool:
     button = await site_button(page)
     if button is None:
         return False
-    before, popups = page.url, []
+    before = page.url
+    popups: list[Page] = []
 
-    def opened(tab):
+    def opened(tab: Page) -> None:
         popups.append(tab)
 
     page.on("popup", opened)
@@ -119,5 +125,5 @@ async def open_site_form(page, arrived=None) -> bool:
 def _doubt() -> HarnessBlocked:
     return HarnessBlocked(
         "The site's apply button was pressed and no form opened",
-        result=HarnessResult("ready", None, {}, [], [], [], 0, maybe_sent=True),
+        result=HarnessResult("ready", None, {}, [], [], [], 0, doubt=Doubt("page")),
     )

@@ -7,9 +7,6 @@ Every field of the settings class (`backend/config.py#Settings`). Each one is re
 | Name | Type | Default | Comment |
 |---|---|---|---|
 | `ANTHROPIC_API_KEY` | `SecretStr` | secret, not shown |  |
-| `APPLY_TIER1_ENABLED` | `bool` | `True` | Feature flag: enable Tier 1 Playwright direct filler (mirrors SCRAPLING_ENABLED) |
-| `APPLY_TIER2_MAX_STEPS` | `int` | `25` | Tier 2 (browser agent) caps per agent run. Past either one the run fails closed: nothing is recorded as applied. |
-| `APPLY_TIER2_TIMEOUT_SECONDS` | `float` | `300.0` |  |
 | `ATTEMPTS_PER_DAY_MAX` | `int` | `30` | Forms started in one day, sent or not, after which autopilot starts no more of its own. |
 | `AUTOPILOT_TABS_MAX` | `int` | `6` | With autopilot on: more tabs may wait, because nobody looks at them for hours. |
 | `BOARD_BACKOFF_MAX_SECONDS` | `int` | `86400` |  |
@@ -24,9 +21,6 @@ Every field of the settings class (`backend/config.py#Settings`). Each one is re
 | `CHROME_READ_GAP_SECONDS` | `tuple[int, int]` | `(120, 300)` | Posting pages read in the signed-in JobPilot Chrome (backend/scraping/chrome_reader.py) Only for a site the owner allowed JobPilot to use with their sign-in, and only while that Chrome runs, is signed in and is not busy with a form. The wait between two reads is drawn between the two values, in seconds. At the first sign that the site objects (a sign-in or check page, HTTP 429 or 999) nothing is read there for 24 hours. |
 | `CHROME_SEARCH_SITES` | `tuple[Literal['linkedin'], ...]` | `()` | Boards whose results pages are opened in that Chrome too, instead of signed out, for the places whose code is known (chrome_reader.py#PLACE_CODES). Only "linkedin" works today. |
 | `CREDENTIAL_KEY` | `SecretStr` | secret, not shown | Fernet key for encrypting stored credentials |
-| `DECISION_MODEL_API_KEY` | `SecretStr` | secret, not shown |  |
-| `DECISION_MODEL_NAME` | `str` | `'jev-latest'` |  |
-| `DECISION_MODEL_URL` | `str` | `''` | System One browser harness (disabled until an endpoint is configured). |
 | `ENRICH_DAILY_MAX` | `int` | `50` | Descriptions read from posting pages per day, best title rank first. Reading also stops while three times the daily application limit of described jobs wait. |
 | `FORM_MODEL_API_KEY` | `SecretStr \| None` | secret, not shown | Form model selection and confirmation live in the app; the key never does. |
 | `FORM_MODEL_CALLS` | `int` | `90` |  |
@@ -83,8 +77,7 @@ Every field of the settings class (`backend/config.py#Settings`). Each one is re
 | `captcha_tile_threshold` | `float` | `0.5` | Click a tile when its deciding probability reaches this threshold. |
 | `jobpilot_allowed_hosts` | `str` | `''` | W07: extra Host names accepted besides loopback and the allowed origins' hosts (comma-separated). Needed only behind a local reverse proxy. |
 | `jobpilot_allowed_origins` | `str` | `'http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000'` | Comma-separated list of allowed CORS origins. Default = local dev hosts. |
-| `jobpilot_apply_headless` | `bool` | `False` | Tier-2 apply uses a *visible* browser by default so the user can watch and intervene (logins, captchas). Set true for native servers without a display. Docker apply runs always attach to the supervised Chrome on its Xvfb display. |
-| `jobpilot_auto_submit_enabled` | `bool` | `False` | W02 containment (F02/F03/F05): automatic FINAL submission is opt-in. Until destination verification and correction gating exist, `auto` apply is refused; assisted (prefill + you submit) and manual remain. |
+| `jobpilot_auto_submit_enabled` | `bool` | `False` | Tier-2 apply uses a *visible* browser by default so the user can watch and intervene (logins, captchas). Set true for native servers without a display. Docker apply runs always attach to the supervised Chrome on its Xvfb display. W02 containment (F02/F03/F05): automatic FINAL submission is opt-in. Until destination verification and correction gating exist, `auto` apply is refused; assisted (prefill + you submit) and manual remain. |
 | `jobpilot_autopilot` | `bool` | `False` | Autopilot for this run only, as if the owner had confirmed it in Settings (backend/applier/autopilot.py). A stored pause still wins. |
 | `jobpilot_data_dir` | `str` | `'./data'` |  |
 | `jobpilot_host` | `str` | `'127.0.0.1'` |  |

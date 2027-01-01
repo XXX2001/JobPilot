@@ -9,7 +9,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/__init__.py` | 10 |  |
-| `backend/config.py` | 366 | Settings from the environment and ``.env``, and the paths built from them. |
+| `backend/config.py` | 355 | Settings from the environment and ``.env``, and the paths built from them. |
 | `backend/database.py` | 136 | The database: its engine, its sessions, and the migrations at the start. |
 | `backend/defaults.py` | 27 | Shared default values and length limits. |
 | `backend/logging_config.py` | 56 | One JSON object per log line, on stderr and in ``<data>/logs/jobpilot.log``. |
@@ -32,7 +32,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/api/cv_upload.py` | 127 | The upload of the owner's base CV. |
 | `backend/api/deps.py` | 30 | Shared dependencies of the routes. |
 | `backend/api/documents.py` | 236 | Routes for tailored CVs, letters and CV templates. |
-| `backend/api/form_model.py` | 353 | Routes for choosing and testing the form model. |
+| `backend/api/form_model.py` | 350 | Routes for choosing and testing the form model. |
 | `backend/api/gmail.py` | 78 | Routes for the Gmail connection state and manual sync. |
 | `backend/api/gmail_auth.py` | 155 | Routes for connecting and disconnecting a Gmail account. |
 | `backend/api/handover.py` | 206 | The phone page: its setting, the link of a waiting tab, the page and its socket. |
@@ -54,25 +54,21 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/applier/__init__.py` | 194 | Applier package. |
-| `backend/applier/_strategy_common.py` | 146 | Shared building blocks for the two Tier-2 apply strategies (M1-T6). |
-| `backend/applier/answers.py` | 518 | Keep reusable facts separate from decisions that belong to the owner. |
-| `backend/applier/assisted_apply.py` | 374 | Assisted apply with the form driver, or the older tiers when it is off. |
-| `backend/applier/auto_apply.py` | 730 | Auto apply with the form driver, or the older two-tier flow when it is off. |
-| `backend/applier/autopilot.py` | 495 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
-| `backend/applier/captcha_handler.py` | 360 | CAPTCHA and Cloudflare block detection + manual-pause handler. |
+| `backend/applier/answers.py` | 526 | Keep reusable facts separate from decisions that belong to the owner. |
+| `backend/applier/autopilot.py` | 496 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
+| `backend/applier/captcha_handler.py` | 48 | The automated try at a CAPTCHA, and the browser profile of a site. |
 | `backend/applier/daily_limit.py` | 216 | Daily application limit enforcement. |
-| `backend/applier/engine.py` | 752 | Application engine — routes apply requests to the right strategy. |
+| `backend/applier/engine.py` | 322 | The application engine: one attempt from the request to its recorded outcome. |
 | `backend/applier/experience.py` | 98 | Answer "how many years with X" from one stored list of skills and years. |
 | `backend/applier/follow_up.py` | 111 | Follow-up reminder scanner. |
-| `backend/applier/form_filler.py` | 695 | Tier 1 apply: Playwright direct form filler + single LLM call. |
-| `backend/applier/handover.py` | 458 | The owner acts in one waiting tab from a phone: a link, the tab's picture, the owner's input. |
-| `backend/applier/manual_apply.py` | 87 | Manual apply strategy — just open the URL in the user's browser. |
+| `backend/applier/handover.py` | 461 | The owner acts in one waiting tab from a phone: a link, the tab's picture, the owner's input. |
+| `backend/applier/manual_apply.py` | 79 | The outcome of an attempt, and the manual way: JobPilot only opens the link. |
 | `backend/applier/persona.py` | 482 | Answer the usual form questions from the stored persona, however a form words them. |
-| `backend/applier/prepare.py` | 1150 | The prepare queue: which form may be filled next, and what becomes of each filled tab. |
-| `backend/applier/recorder.py` | 302 | ApplicationRecorder — extracted from engine._record_application. |
-| `backend/applier/site_policy.py` | 212 | Which sites may be opened and receive the owner's application details. |
-| `backend/applier/state.py` | 252 | Apply-flow finite state machine. |
-| `backend/applier/tailor.py` | 248 | Which CV goes with a form of the prepare queue: one adapted to the job, or the base CV. |
+| `backend/applier/prepare.py` | 1152 | The prepare queue: which form may be filled next, and what becomes of each filled tab. |
+| `backend/applier/recorder.py` | 316 | ApplicationRecorder — extracted from engine._record_application. |
+| `backend/applier/review.py` | 99 | One live attempt: the owner's signals and the filled form he is asked about. |
+| `backend/applier/site_policy.py` | 213 | Which sites may be opened and receive the owner's application details. |
+| `backend/applier/tailor.py` | 251 | Which CV goes with a form of the prepare queue: one adapted to the job, or the base CV. |
 | `backend/applier/verification.py` | 267 | Destination evidence for a submission (W06 / F02). |
 
 ## backend/applier/harness
@@ -80,42 +76,40 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/applier/harness/__init__.py` | 1 | Code-owned browser observations and actions for the OpenJev harness. |
-| `backend/applier/harness/account_flow.py` | 1174 | Code-owned account preparation; no secret enters the decision model. |
+| `backend/applier/harness/account_flow.py` | 1175 | Code-owned account preparation; no secret enters the decision model. |
 | `backend/applier/harness/accounts.py` | 204 | Encrypted job-site credentials and the password-free account registry. |
-| `backend/applier/harness/agent.py` | 5481 | Observe, choose, and execute bounded application steps up to owner review. |
-| `backend/applier/harness/decide.py` | 305 | System One requests and validated, code-owned browser decisions. |
-| `backend/applier/harness/entry_guard.py` | 118 | Lets nothing out of the browser between the press of an "Apply" button and the first value. |
-| `backend/applier/harness/execute.py` | 509 | Execute only observed DOM targets through async Playwright. |
-| `backend/applier/harness/form_config.py` | 139 | Load the owner's confirmed form model selection for each use. |
-| `backend/applier/harness/form_model.py` | 1081 | Keep form choices within observed controls and owner-supplied facts. |
-| `backend/applier/harness/infer.py` | 177 | Answer a question about one named skill from the applicant's CV. |
+| `backend/applier/harness/agent.py` | 3785 | Observe, choose, and execute bounded application steps up to owner review. |
+| `backend/applier/harness/controls.py` | 696 | What a control of a page is, judged by its words: a button, a field, a place for a file. |
+| `backend/applier/harness/entry_guard.py` | 140 | Lets nothing out of the browser between the press of an "Apply" button and the first value. |
+| `backend/applier/harness/execute.py` | 513 | Execute only observed DOM targets through async Playwright. |
+| `backend/applier/harness/form_config.py` | 138 | Load the owner's confirmed form model selection for each use. |
+| `backend/applier/harness/form_model.py` | 1143 | Keep form choices within observed controls and owner-supplied facts. |
+| `backend/applier/harness/infer.py` | 178 | Answer a question about one named skill from the applicant's CV. |
 | `backend/applier/harness/mailbox.py` | 685 | Read verification mail through the existing Chrome session, without clicking mail. |
-| `backend/applier/harness/marks.py` | 110 | Add shared control numbers without hiding the controls themselves. |
-| `backend/applier/harness/pace.py` | 121 | A person's pace for typing, the mouse, scrolling and reading. |
-| `backend/applier/harness/phone.py` | 402 | A phone number beside a dialling code that the page shows. |
-| `backend/applier/harness/picks.py` | 259 | Choose an entry in a list that is opened by a search box of the page. |
-| `backend/applier/harness/questions.py` | 45 | Instructions for the dynamic operation/element policy and the text helper. |
-| `backend/applier/harness/runner.py` | 1773 | Run the browser harness before the existing application tiers, with owner review. |
-| `backend/applier/harness/send_guard.py` | 567 | Visible step evidence and progress during an owner's advance click. |
-| `backend/applier/harness/site_entry.py` | 123 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
-| `backend/applier/harness/snapshot.py` | 351 | Frame-aware DOM snapshots and semantic freshness checks. |
-| `backend/applier/harness/trace.py` | 92 | One line for each step of a form, so that a run can be read afterwards. |
-| `backend/applier/harness/unattended.py` | 3205 | What autopilot may accept, leave out and send without the owner. |
-| `backend/applier/harness/writing.py` | 152 | The prompt for a text that JobPilot writes into a form: a letter or an open answer. |
+| `backend/applier/harness/marks.py` | 113 | Add shared control numbers without hiding the controls themselves. |
+| `backend/applier/harness/outcome.py` | 333 | What a run of the form driver gives back, and how it stops. |
+| `backend/applier/harness/pace.py` | 126 | A person's pace for typing, the mouse, scrolling and reading. |
+| `backend/applier/harness/page_types.py` | 303 | What the page reader (`snapshot.js`) says of a page. |
+| `backend/applier/harness/phone.py` | 408 | A phone number beside a dialling code that the page shows. |
+| `backend/applier/harness/picks.py` | 275 | Choose an entry in a list that is opened by a search box of the page. |
+| `backend/applier/harness/ready.py` | 486 | Whether the form is complete: every field read from the page again, before a send. |
+| `backend/applier/harness/runner.py` | 1729 | Run the form driver for one application, then review or send the filled form. |
+| `backend/applier/harness/send_guard.py` | 591 | Visible step evidence and progress during an owner's advance click. |
+| `backend/applier/harness/site_entry.py` | 129 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
+| `backend/applier/harness/snapshot.py` | 363 | Frame-aware DOM snapshots and semantic freshness checks. |
+| `backend/applier/harness/trace.py` | 94 | One line for each step of a form, so that a run can be read afterwards. |
+| `backend/applier/harness/unattended.py` | 3219 | What autopilot may accept, leave out and send without the owner. |
+| `backend/applier/harness/writing.py` | 168 | The prompt for a text that JobPilot writes into a form: a letter or an open answer. |
 
 ## backend/applier/recaptcha_inpage
 
 | File | Lines | Summary |
 |---|---|---|
-| `backend/applier/recaptcha_inpage/__init__.py` | 55 | In-page reCAPTCHA v2 solver. |
-| `backend/applier/recaptcha_inpage/crops.py` | 43 | Split a grid screenshot into per-tile crops (Python port of Captain's |
-| `backend/applier/recaptcha_inpage/decisions.py` | 409 | Decision-model client (Python port of Captain's ``core/model/decisions.ts``). |
-| `backend/applier/recaptcha_inpage/dom.py` | 490 | reCAPTCHA v2 widget DOM access (Python port of Captain's ``dom.ts`` plus the |
-| `backend/applier/recaptcha_inpage/humanize.py` | 81 | Humanised mouse input (Python port of the pointer parts of Captain's |
-| `backend/applier/recaptcha_inpage/solve_tiles.py` | 287 | Turn one challenge grid image into a per-tile click list (Python port of |
-| `backend/applier/recaptcha_inpage/solver.py` | 545 | In-page reCAPTCHA v2 solve loop (Python port of Captain's ``solve.ts`` + |
-| `backend/applier/recaptcha_inpage/tiles.py` | 254 | Pure tile helpers (Python port of the pure parts of Captain's ``tiles.ts``). |
-| `backend/applier/recaptcha_inpage/widget.py` | 259 | What the widget's own XHR responses and visible text say (Python port of |
+| `backend/applier/recaptcha_inpage/__init__.py` | 1 | One automated try at a reCAPTCHA v2, in the page that JobPilot already has open. |
+| `backend/applier/recaptcha_inpage/decisions.py` | 156 | The small decision model: one request with images and named questions, one answer for each. |
+| `backend/applier/recaptcha_inpage/solver.py` | 152 | Answer a reCAPTCHA v2 on an open page: tick the box, pick the tiles, verify, read the verdict. |
+| `backend/applier/recaptcha_inpage/tiles.py` | 137 | Which tiles of a challenge hold the object that it asks for. |
+| `backend/applier/recaptcha_inpage/widget.py` | 251 | The reCAPTCHA v2 widget on a page: what it shows, what its server says, and how to press it. |
 
 ## backend/browser
 
@@ -301,7 +295,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 
 | File | Lines | Summary |
 |---|---|---|
-| `scripts/diagnostics/form_acceptance.py` | 860 | Run the form driver on invented employer forms and judge it by what the server received. |
+| `scripts/diagnostics/form_acceptance.py` | 859 | Run the form driver on invented employer forms and judge it by what the server received. |
 | `scripts/diagnostics/score_report.py` | 152 | Score every job of a JobPilot database and print how the scores are distributed. |
 | `scripts/diagnostics/windows_playwright.py` | 258 | Windows Playwright / browser-use diagnostic suite. |
 
@@ -310,6 +304,6 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `scripts/launcher/check_alive.py` | 112 | Discovery watchdog, independent of the app and its credential-generating config. |
-| `scripts/launcher/main.py` | 762 | Native launcher controller. Kept separate from bash for safe process bookkeeping. |
+| `scripts/launcher/main.py` | 737 | Native launcher controller. Kept separate from bash for safe process bookkeeping. |
 | `scripts/launcher/processes.py` | 147 | Process identity checks for Linux and macOS; never signal a port's owner. |
 | `scripts/launcher/service.py` | 160 | Optional user units; no backend imports or settings side effects. |

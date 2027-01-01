@@ -55,7 +55,6 @@ class Settings(BaseSettings):
     # Tier-2 apply uses a *visible* browser by default so the user can watch and
     # intervene (logins, captchas). Set true for native servers without a display.
     # Docker apply runs always attach to the supervised Chrome on its Xvfb display.
-    jobpilot_apply_headless: bool = False
     # W02 containment (F02/F03/F05): automatic FINAL submission is opt-in.
     # Until destination verification and correction gating exist, `auto`
     # apply is refused; assisted (prefill + you submit) and manual remain.
@@ -96,10 +95,6 @@ class Settings(BaseSettings):
     BROWSER_LLM_MODEL: str = ""
     BROWSER_LLM_BASE_URL: str = ""
     BROWSER_LLM_API_KEY: SecretStr = SecretStr("")
-    # System One browser harness (disabled until an endpoint is configured).
-    DECISION_MODEL_URL: str = ""
-    DECISION_MODEL_API_KEY: SecretStr = SecretStr("")
-    DECISION_MODEL_NAME: str = "jev-latest"
     HARNESS_MAX_ACTIONS: int = 60
     # Form model selection and confirmation live in the app; the key never does.
     FORM_MODEL_API_KEY: SecretStr | None = None
@@ -158,12 +153,6 @@ class Settings(BaseSettings):
     CHROME_SEARCH_SITES: Annotated[
         tuple[Literal["linkedin"], ...], NoDecode, BeforeValidator(_names)
     ] = ()
-    # Feature flag: enable Tier 1 Playwright direct filler (mirrors SCRAPLING_ENABLED)
-    APPLY_TIER1_ENABLED: bool = True
-    # Tier 2 (browser agent) caps per agent run. Past either one the run fails
-    # closed: nothing is recorded as applied.
-    APPLY_TIER2_MAX_STEPS: int = 25
-    APPLY_TIER2_TIMEOUT_SECONDS: float = 300.0
 
     # Timeouts (seconds) — fail loudly instead of hanging forever.
     TECTONIC_TIMEOUT_SECONDS: float = 60.0

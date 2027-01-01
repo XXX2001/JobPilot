@@ -18,17 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 MAX_REPLACED = 10
 #: Older tests that break a rule. This list only gets shorter: a name that is clean fails too.
 NOT_YET: set[str] = {
-    "tests/test_apply_engine.py::test_assisted_apply_tier1_failure_falls_back",
-    "tests/test_apply_engine.py::test_engine_cancel_apply_returns_cancelled",
-    "tests/test_apply_engine.py::test_engine_signal_unknown_job_no_error",
-    "tests/test_apply_safety.py::test_harness_stop_does_not_start_older_filler",
-    "tests/test_apply_safety.py::test_tier1_empty_mapping_raises_and_never_clicks",
     "tests/test_autopilot_holds.py::test_a_history_that_cannot_be_written_does_not_change_the_outcome",
-    "tests/test_browser_attach.py::test_fill_only_failure_closes_the_tab_not_the_owners_session",
     "tests/test_docker_config.py::test_supervisor_starts_private_display_and_sandboxed_chrome",
-    "tests/test_review_fixes.py::"
-    "test_local_write_failure_of_a_form_that_was_not_sent_does_not_say_it_was",
-    "tests/test_site_policy.py::test_linkedin_and_indeed_open_no_browser",
 }
 _REPLACES = {"setattr", "setitem", "patch", "Mock", "MagicMock", "AsyncMock"}
 _CHECKS = {"raises", "warns", "fail", "expect"}

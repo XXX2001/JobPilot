@@ -1,254 +1,137 @@
-"""Pure tile helpers (Python port of the pure parts of Captain's ``tiles.ts``).
-
-No browser, no network. These back the four decision methods in
-``solve_tiles.py``:
-
-* ``category_from_target`` turns a reCAPTCHA prompt into a clean noun phrase.
-* ``positional_instructions`` / ``per_tile_instructions`` / ``negative_instructions``
-  are the question wordings for the positional, per-tile and ensemble methods.
-* ``tile_overlaps`` and ``boxes_decisions`` turn the model's regions into a
-  per-tile click decision for the boxes method.
-* ``ensemble_prob`` averages a tile's two opposite framings.
-
-``positional_questions`` and ``tiles_to_click`` are the simple whole-grid
-helpers used by the positional method and its tests.
-"""
+# pyright: strict
+"""Which tiles of a challenge hold the object that it asks for."""
 
 from __future__ import annotations
 
+import asyncio
+import io
 import re
-from typing import TypeGuard
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from typing import Literal, assert_never
 
-# Known reCAPTCHA v2 categories, mapped to the noun phrase used in the question.
-# A blind suffix-stripping heuristic is not used: it would mangle 'buses' ->
-# 'buse' and 'stairs' -> 'stair'. Anything not listed keeps its cleaned phrase.
-CATEGORY_SINGULARS: dict[str, str] = {
-    "traffic lights": "traffic light",
-    "buses": "bus",
-    "bicycles": "bicycle",
-    "motorcycles": "motorcycle",
-    "taxis": "taxi",
-    "cars": "car",
-    "bridges": "bridge",
-    "boats": "boat",
-    "mountains": "mountain",
-    "palm trees": "palm tree",
-    "stairs": "stairs",
-    "chimneys": "chimney",
-    "fire hydrants": "fire hydrant",
-    "parking meters": "parking meter",
-    "tractors": "tractor",
-    "trucks": "truck",
-    "trains": "train",
-    "stop signs": "stop sign",
-    "fire trucks": "fire truck",
-    "ambulances": "ambulance",
-    "school buses": "school bus",
-    "crosswalks": "crosswalk",
-}
+from PIL import Image
 
-_SELECT_ALL = re.compile(
-    r"^select\s+all\s+(?:images|squares|images\s+or\s+squares|squares\s+or\s+images)\s+"
-    r"(?:that\s+)?(?:with|containing|contain|have|having|showing|show|of)\s+",
-    re.IGNORECASE,
-)
-# The instruction tail the widget appends to the category. It belongs to the
-# sentence on screen, not to the object the model is asked about.
-_IF_NONE = re.compile(
-    r"\s*[-\u2013\u2014]?\s*if\s+there\s+are\s+none,?\s*click\s+skip\.?$", re.IGNORECASE
-)
-_VERIFY_NONE_TAIL = re.compile(
-    r"\s*[-\u2013\u2014]?\s*click\s+verify\s+once\s+there\s+are\s+none\s+left\.?$", re.IGNORECASE
-)
-_VERIFY_NONE_ONLY = re.compile(
-    r"^click\s+verify\s+once\s+there\s+are\s+none\s+left\.?$", re.IGNORECASE
-)
-_SELECT_ALL_ONLY = re.compile(r"^select\s+all\s+(?:images|squares)\s*\.?$", re.IGNORECASE)
-_CLICK_VERIFY_ONLY = re.compile(r"^click\s+verify\.?$", re.IGNORECASE)
-_TRAILING_PUNCT = re.compile(r"[.!?,;:]+\s*$")
-_LEADING_ARTICLE = re.compile(r"^(?:the|a|an)\s+", re.IGNORECASE)
+from backend.config import settings
+
+from .decisions import Box, Question, Reply
+
+type Method = Literal["perTile", "positional", "ensemble", "boxes"]
+type Ask = Callable[[Sequence[bytes], Mapping[str, Question]], Awaitable[Reply]]
+
+#: The plurals that do not lose their "s" alone. Every other word keeps its form.
+_SINGULAR = {"buses": "bus", "school buses": "school bus", "stairs": "stairs", "taxis": "taxi"}
+_KNOWN = re.compile(
+    r"(?:traffic light|bicycle|motorcycle|car|bridge|boat|mountain|palm tree|chimney|fire hydrant|"
+    r"parking meter|tractor|truck|train|stop sign|fire truck|ambulance|crosswalk)s", re.I)
+# What the widget says around the name of the object.
+_AROUND = re.compile(
+    r"^select\s+all\s+(?:images|squares)(?:\s+or\s+(?:images|squares))?"
+    r"(?:\s+(?:that\s+)?(?:with|containing|contain|have|having|showing|show|of)\s+|\s*\.?$)"
+    r"|\s*[-\u2013\u2014]?\s*if\s+there\s+are\s+none,?\s*click\s+skip\.?$"
+    r"|\s*[-\u2013\u2014]?\s*click\s+verify(?:\s+once\s+there\s+are\s+none\s+left)?\.?$", re.I)
 
 
-def _clean_target(target: str) -> str:
-    """Strip the prompt boilerplate, trailing punctuation and a leading article
-    (Captain's ``cleanTarget``)."""
-    text = (target or "").strip()
-    text = _SELECT_ALL.sub("", text)
-    text = _IF_NONE.sub("", text)
-    text = _VERIFY_NONE_TAIL.sub("", text)
-    text = _VERIFY_NONE_ONLY.sub("", text)
-    text = _SELECT_ALL_ONLY.sub("", text)
-    text = _CLICK_VERIFY_ONLY.sub("", text)
-    text = _TRAILING_PUNCT.sub("", text).strip()
-    text = _LEADING_ARTICLE.sub("", text).strip()
-    return text
+def category(prompt: str) -> str:
+    """ "Select all images with traffic lights" asks for a "traffic light"."""
+    said = _AROUND.sub("", prompt.strip())
+    said = re.sub(r"^(?:the|a|an)\s+", "", re.sub(r"[.!?,;:]+\s*$", "", said).strip(), flags=re.I)
+    known = said[:-1] if _KNOWN.fullmatch(said) else said
+    return _SINGULAR.get(said.lower(), known) or "the requested object"
 
 
-def category_from_target(prompt_text: str) -> str:
-    """Turn a reCAPTCHA prompt into a clean category noun phrase.
+def crop_tiles(image: bytes, dim: int) -> list[bytes]:
+    """The ``dim * dim`` tiles of the picture of a grid, row by row."""
+    grid = Image.open(io.BytesIO(image))
+    width, height = grid.size
+    tiles: list[bytes] = []
+    for tile in range(dim * dim):
+        row, col = divmod(tile, dim)
+        out = io.BytesIO()
+        grid.crop((
+            round(col * width / dim), round(row * height / dim),
+            round((col + 1) * width / dim), round((row + 1) * height / dim),
+        )).save(out, format="PNG")
+        tiles.append(out.getvalue())
+    return tiles
 
-    * 'Select all images with traffic lights' -> 'traffic light'
-    * 'Select all squares containing crosswalks' -> 'crosswalk'
-    * 'Select all images with buses' -> 'bus'
-    * 'Select all images with stairs' -> 'stairs'
-    * 'Click verify once there are none left' -> 'the requested object'
+
+def coverage(boxes: Sequence[Box], dim: int, pad: float = 0.0) -> list[float]:
+    """The largest share of each tile that one region covers.
+
+    *pad*: each region grows by this share of a tile, because the model draws it around the
+    middle of an object and misses the tiles at its edge.
     """
-    cleaned = _clean_target(prompt_text)
-    if cleaned == "":
-        return "the requested object"
-    return CATEGORY_SINGULARS.get(cleaned.lower(), cleaned)
+    def share(tile: int, box: Box) -> float:
+        row, col = divmod(tile, dim)
+        down = min(row + 1, max(box["top"], box["bottom"]) * dim + pad) - max(
+            row, min(box["top"], box["bottom"]) * dim - pad)
+        across = min(col + 1, max(box["left"], box["right"]) * dim + pad) - max(
+            col, min(box["left"], box["right"]) * dim - pad)
+        return max(0.0, down) * max(0.0, across)
+
+    return [max((share(tile, box) for box in boxes), default=0.0) for tile in range(dim * dim)]
 
 
-def default_criteria(category: str) -> dict[str, str]:
-    """The per-tile criteria pair (Captain's ``defaultCriteria``)."""
-    return {
-        "true": "A " + category + " is visible, even if only part of it",
-        "false": "No " + category + " is visible",
-    }
+async def choose(ask: Ask, image: bytes, dim: int, prompt: str, method: Method) -> list[int]:
+    """The tiles to click, counted row by row from 0. A tile without an answer is not clicked."""
+    thing, count = category(prompt), dim * dim
+    if method == "boxes":
+        answers = (await ask([image], {"boxes": {
+            "type": "box",
+            "instructions": f"The full extent of every {thing} in this image, from edge to edge.",
+        }}))["answers"]
+        covered = coverage(
+            answers.get("boxes", {}).get("boxes", []), dim, settings.captcha_box_pad)
+        return [t for t in range(count) if covered[t] >= settings.captcha_min_overlap]
+
+    crops, free = crop_tiles(image, dim), asyncio.Semaphore(settings.captcha_per_tile_concurrency)
+
+    async def alone(tile: int) -> float:
+        async with free:
+            answers = (await ask([crops[tile]], {"hit": {
+                "type": "noul", "instructions": f"Does this image contain a {thing}?",
+                "criteria": {"true": f"A {thing} is visible, even if only part of it",
+                             "false": f"No {thing} is visible"}}}))["answers"]
+        return answers.get("hit", {}).get("noul", 0.0)
+
+    match method:
+        case "perTile":
+            likely = await asyncio.gather(*(alone(tile) for tile in range(count)))
+            return [t for t in range(count) if likely[t] >= settings.captcha_tile_threshold]
+        case "positional" | "ensemble":
+            likely = await _in_the_grid(ask, image, dim, thing, both=method == "ensemble")
+        case _:
+            assert_never(method)
+    # A tile that the whole picture leaves open is asked about alone, and that answer decides.
+    low, high = settings.captcha_band_low, settings.captcha_band_high
+    again = [tile for tile in range(count) if low <= likely[tile] <= high]
+    sure = await asyncio.gather(*(alone(tile) for tile in again))
+    return sorted([tile for tile in range(count) if likely[tile] > high] + [
+        tile for tile, value in zip(again, sure, strict=True)
+        if value >= settings.captcha_tile_threshold])
 
 
-def tile_key(row: int, col: int) -> str:
-    """The question/answer key for a tile, 1-indexed (Captain's ``tile_R_C``)."""
-    return f"tile_{row}_{col}"
+async def _in_the_grid(
+    ask: Ask, image: bytes, dim: int, thing: str, *, both: bool
+) -> list[float]:
+    """One question about each tile of the whole picture; *both*: and its opposite."""
+    questions: dict[str, Question] = {}
+    for tile in range(dim * dim):
+        row, col = divmod(tile, dim)
+        questions[f"yes{tile}"] = {"type": "noul", "instructions": (
+            f"Does the tile in row {row + 1}, column {col + 1} of this {dim}x{dim} grid "
+            f"contain a {thing}?")}
+        if both:
+            questions[f"no{tile}"] = {"type": "noul", "instructions": (
+                f"Is there no {thing} in row {row + 1}, column {col + 1} of this {dim}x{dim} "
+                "grid?")}
+    answers = (await ask([image], questions))["answers"]
 
+    def likely(tile: int) -> float:
+        yes = answers.get(f"yes{tile}", {}).get("noul")
+        no = answers.get(f"no{tile}", {}).get("noul") if both else None
+        if yes is None or both and no is None:
+            return 0.0
+        return yes if no is None else (yes + 1 - no) / 2
 
-def positional_instructions(row: int, col: int, rows: int, cols: int, category: str) -> str:
-    """Captain's ``positionalInstructions`` (1-indexed row/col, NxN grid)."""
-    return (
-        f"Does the tile in row {row}, column {col} of this {rows}x{cols} grid contain a {category}?"
-    )
-
-
-def positional_questions(
-    category: str,
-    rows: int,
-    cols: int,
-    criteria: dict[str, str] | None = None,
-) -> dict[str, dict]:
-    """One ``noul`` question per tile, keyed ``tile_<row>_<col>`` (1-indexed).
-
-    Row/column run 1..rows and 1..cols. ``criteria`` defaults to
-    ``default_criteria(category)``.
-
-    NOTE (deviation from a strict TS read): Captain's whole-grid ``positional``
-    path sends the questions **without** criteria (``solveTiles`` passes
-    ``criteria=undefined``). The brief for this port asks for criteria that
-    describe the object, so they are included by default here. Pass
-    ``criteria={}`` to omit them and match the TS exactly.
-    """
-    crit = default_criteria(category) if criteria is None else criteria
-    questions: dict[str, dict] = {}
-    for row in range(1, rows + 1):
-        for col in range(1, cols + 1):
-            q: dict = {
-                "type": "noul",
-                "instructions": positional_instructions(row, col, rows, cols, category),
-            }
-            if crit:
-                q["criteria"] = crit
-            questions[tile_key(row, col)] = q
-    return questions
-
-
-def tiles_to_click(
-    answers: dict[str, dict],
-    rows: int,
-    cols: int,
-    threshold: float = 0.5,
-) -> list[tuple[int, int]]:
-    """The (row, col) tiles to click, 1-indexed, in row-major order.
-
-    A tile is clicked when its ``noul`` probability is >= ``threshold``. A tile
-    whose question was refused (dropped from ``answers``) or never answered is
-    left unclicked.
-    """
-    clicks: list[tuple[int, int]] = []
-    for row in range(1, rows + 1):
-        for col in range(1, cols + 1):
-            answer = answers.get(tile_key(row, col))
-            if not answer:
-                continue
-            p = answer.get("noul")
-            if isinstance(p, (int, float)) and not isinstance(p, bool) and float(p) >= threshold:
-                clicks.append((row, col))
-    return clicks
-
-
-def tile_index(row: int, col: int, cols: int) -> int:
-    """The 0-based row-major index of a 1-indexed (row, col). The solver uses it
-    to map a click back to a ``td.rc-imageselect-tile`` position."""
-    return (row - 1) * cols + (col - 1)
-
-
-# ── question wordings for the other methods ──────────────────────────────────
-def per_tile_instructions(category: str) -> str:
-    """The question for one cropped tile (Captain's ``perTileInstructions``)."""
-    return "Does this image contain a " + category + "?"
-
-
-def negative_instructions(row: int, col: int, rows: int, cols: int, category: str) -> str:
-    """The inverted framing of a tile, for the ensemble method (Captain's
-    ``negativeInstructions``). 1-indexed row/col."""
-    return f"Is there no {category} in row {row}, column {col} of this {rows}x{cols} grid?"
-
-
-def ensemble_prob(positive: float, negative: float) -> float:
-    """Average a tile's two framings. The negative asks the opposite question,
-    so its probability is inverted first (Captain: ``(pos + (1 - neg)) / 2``)."""
-    return (positive + (1.0 - negative)) / 2.0
-
-
-# ── boxes method: region coverage per tile ───────────────────────────────────
-def _finite(value: object) -> TypeGuard[float]:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and value == value  # not NaN
-        and value not in (float("inf"), float("-inf"))
-    )
-
-
-def tile_overlaps(boxes: list[dict], dim: int, pad_tiles: float = 0.0) -> list[float]:
-    """The share of each tile covered by a region, as a fraction of the tile's
-    own area (Captain's ``tileOverlaps``).
-
-    Boxes are fractions of the image (top-left origin). ``pad_tiles`` grows every
-    box by that share of a tile on each side before measuring, because the model
-    draws a region around the core of an object and misses its edge tiles. A
-    malformed or non-finite box contributes nothing.
-    """
-    size = 1.0 / dim
-    amount = max(0.0, pad_tiles) * size
-    out = [0.0] * (dim * dim)
-    for box in boxes:
-        top_raw, bottom_raw = box.get("top"), box.get("bottom")
-        left_raw, right_raw = box.get("left"), box.get("right")
-        if (
-            not _finite(top_raw)
-            or not _finite(bottom_raw)
-            or not _finite(left_raw)
-            or not _finite(right_raw)
-        ):
-            continue
-        top = max(0.0, min(top_raw, bottom_raw) - amount)
-        bottom = min(1.0, max(top_raw, bottom_raw) + amount)
-        left = max(0.0, min(left_raw, right_raw) - amount)
-        right = min(1.0, max(left_raw, right_raw) + amount)
-        for tile in range(dim * dim):
-            row = tile // dim
-            col = tile % dim
-            tile_left = col * size
-            tile_top = row * size
-            ix = max(0.0, min(right, tile_left + size) - max(left, tile_left))
-            iy = max(0.0, min(bottom, tile_top + size) - max(top, tile_top))
-            overlap = (ix * iy) / (size * size)
-            if overlap > out[tile]:
-                out[tile] = overlap
-    return out
-
-
-def boxes_decisions(overlaps: list[float], min_overlap: float) -> list[bool]:
-    """One click decision per tile: click when a region covers at least
-    ``min_overlap`` of it (Captain's ``boxesDecisions``). No band rule: an
-    overlap is a coverage share, not a probability."""
-    return [overlap >= min_overlap for overlap in overlaps]
+    return [likely(tile) for tile in range(dim * dim)]

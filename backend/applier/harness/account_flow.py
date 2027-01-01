@@ -20,6 +20,7 @@ from backend.scraping.site_prompts import SITE_CONFIGS
 
 from . import accounts, mailbox
 from .execute import enter_text
+from .page_types import Control, Snapshot, controls
 from .snapshot import StalePage
 
 logger = logging.getLogger(__name__)
@@ -690,7 +691,7 @@ async def tick_required_terms(page: Page) -> list[str]:
     return chosen
 
 
-async def opt_in_click(snap: dict, action: dict) -> bool:
+async def opt_in_click(snap: Snapshot, action: Control) -> bool:
     """An aria name must not hide an associated newsletter/marketing label."""
     frame = snap["_frame_refs"][action["frame"]]
     label = await frame.evaluate(
@@ -703,7 +704,7 @@ async def opt_in_click(snap: dict, action: dict) -> bool:
     )
 
 
-async def account_control(snap: dict, action: dict, *, code_only: bool = False) -> bool:
+async def account_control(snap: Snapshot, action: Control, *, code_only: bool = False) -> bool:
     """Validate the clicked control's actual form, including external form elements."""
     frame = snap["_frame_refs"][action["frame"]]
     return await frame.evaluate(
@@ -713,7 +714,7 @@ async def account_control(snap: dict, action: dict, *, code_only: bool = False) 
     )
 
 
-async def google_click(snap: dict, action: dict) -> bool:
+async def google_click(snap: Snapshot, action: Control) -> bool:
     """Recognize the same control after failure so the model cannot reopen OAuth."""
     frame = snap["_frame_refs"][action["frame"]]
     if frame.url.startswith("https://accounts.google.com/gsi/"):
@@ -961,7 +962,7 @@ class AccountFlow:
             )
         )
 
-    async def observe_application(self, snap: dict) -> None:
+    async def observe_application(self, snap: Snapshot) -> None:
         """Latch observed application fields, including restored values and hidden uploads.
 
         Called only after observing a page that did not qualify as an account page.
@@ -972,7 +973,7 @@ class AccountFlow:
         for index, frame in enumerate(snap["_frame_refs"]):
             nodes = [
                 action["node"]
-                for action in snap["actions"]
+                for action in controls(snap)
                 if action["kind"] in {"fill", "select"} and action["frame"] == index
             ]
             if await frame.evaluate(_APPLICATION_SEEN_JS, nodes):
@@ -1145,7 +1146,7 @@ class AccountFlow:
         terms = await tick_required_terms(page) if self.mode == "signup" else []
         return acct, self.clean(terms), False
 
-    async def before_click(self, page: Page, action: dict, acct: AccountPage) -> None:
+    async def before_click(self, page: Page, action: Control, acct: AccountPage) -> None:
         if action.get("role") not in {"button", "link"}:
             return
         labels = [action.get("full_label", "").strip(), action.get("full_text", "").strip()]

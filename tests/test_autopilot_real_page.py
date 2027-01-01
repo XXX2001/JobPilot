@@ -204,7 +204,7 @@ async def test_a_code_that_changes_as_its_step_is_left_is_not_sent(auto):  # noq
 
 
 async def test_a_code_that_changes_before_the_click_stops_the_send(auto, monkeypatch):  # noqa: F811
-    left = runner._left_to_owner
+    left = runner.check_send
 
     async def changed(*args):
         reasons = await left(*args)
@@ -212,7 +212,7 @@ async def test_a_code_that_changes_before_the_click_stops_the_send(auto, monkeyp
             "document.querySelector('.iti__selected-dial-code').textContent = '+33'")
         return reasons
 
-    monkeypatch.setattr(runner, "_left_to_owner", changed)
+    monkeypatch.setattr(runner, "check_send", changed)
     application, request = await auto.run(
         form(NAME, code_widget("gr")), TYPE_PHONE, facts=[("Phone", GREEK)])
     assert auto.clicks == 0 and application.status == "awaiting_submission"

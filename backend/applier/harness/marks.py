@@ -1,11 +1,14 @@
 """Add shared control numbers without hiding the controls themselves."""
 
+from __future__ import annotations
+
 import math
 from io import BytesIO
 
 from PIL import Image, ImageDraw, ImageFont
 
 from .form_model import numbered
+from .page_types import Control, Snapshot
 
 _COLOURS = ("#c02245", "#175da8", "#087a54", "#8242ad")
 
@@ -16,7 +19,7 @@ def _png(image):
     return output.getvalue()
 
 
-def _box(action, scale):
+def _box(action: Control, scale):
     box = action.get("box")
     if box is None and action.get("frame", 0) == 0 and action.get("rect"):
         rect = action["rect"]
@@ -40,7 +43,7 @@ def _ink(grey, tag):
     return sum(n for level, n in enumerate(counts) if abs(level - background) > 40)
 
 
-def draw_marks(png: bytes, snap: dict, *, scale: float) -> bytes:
+def draw_marks(png: bytes, snap: Snapshot, *, scale: float) -> bytes:
     image = Image.open(BytesIO(png)).convert("RGB")
     grey = image.convert("L")
     draw = ImageDraw.Draw(image)

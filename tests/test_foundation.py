@@ -38,7 +38,6 @@ async def test_form_driver_is_off_without_confirmation(monkeypatch):
 
     factory = Mock(wraps=database.AsyncSessionLocal)
     monkeypatch.setattr(database, "AsyncSessionLocal", factory)
-    monkeypatch.setattr(settings, "DECISION_MODEL_URL", "")
     assert (await load_form_config()).mode == "off"
     assert await form_driver_enabled() is False
     async with database.AsyncSessionLocal() as db:
@@ -61,9 +60,6 @@ async def test_form_driver_is_off_without_confirmation(monkeypatch):
         assert await form_driver_enabled() is True
         await db.delete(row)
         await db.commit()
-    monkeypatch.setattr(settings, "DECISION_MODEL_URL", "https://example.com/decision")
-    assert (await load_form_config()).mode == "off"
-    assert await form_driver_enabled() is True
     assert factory.call_count > 1
 
 

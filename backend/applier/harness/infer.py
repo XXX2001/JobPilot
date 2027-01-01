@@ -22,6 +22,7 @@ from pydantic import BaseModel
 
 from backend.applier import experience
 from backend.applier.harness.form_model import Fact, _normal, match_option, owner_only
+from backend.llm.base import LLMClient
 
 logger = logging.getLogger(__name__)
 _HAS = [re.compile(pattern) for pattern in (
@@ -156,7 +157,7 @@ def review_prompt(question: str, options: Sequence[str], answer: str, quote: str
     )
 
 
-async def infer(models, question: str, options: Sequence[str], *, cv_text: str,
+async def infer(models: LLMClient, question: str, options: Sequence[str], *, cv_text: str,
                 facts: Sequence[Fact], company: str = "") -> str | None:
     """The answer that both calls and the code agree on, or None: then the owner is asked."""
     asked = topic(question, company)

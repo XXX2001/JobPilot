@@ -29,7 +29,7 @@ The hand-over solves, reads and answers no CAPTCHA; the automated try is a separ
 
 1. The form driver meets a CAPTCHA and calls `backend/applier/harness/agent.py#_Run.handoff`. `backend/applier/harness/agent.py#_Run.phone_link` asks `backend/applier/handover.py#start` for a link. With the setting off it gets none, and the wait is the one described in [Form driver](form-driver.md#hand-overs).
 2. `backend/applier/handover.py#Handover` draws 32 random bytes, keeps their SHA-256 digest and the whole link in memory, and sets the end of the link 15 minutes ahead (`backend/applier/handover.py#LIFETIME_S`). The link is `<address>/handover#<secret>`.
-3. The runner's `notify` broadcasts the usual screen event, without the link. With `NTFY_URL` set, it adds the link to the alert text and as the address a tap opens (`backend/applier/harness/runner.py#_harness_apply`, `backend/monitor/notify.py#notify_text`).
+3. The runner's `notify` broadcasts the usual screen event, without the link. With `NTFY_URL` set, it adds the link to the alert text and as the address a tap opens (`backend/applier/harness/runner.py#Filling.notify`, `backend/monitor/notify.py#notify_text`).
 4. The list of forms shows that the form waits (`backend/api/prepare.py#HandoverOut`: kind and end time only). The screen asks for the link with `POST /api/handover/link` (`backend/api/handover.py#link`), which needs the local session like every command.
 5. The phone opens the link. `GET /handover` returns the same page for everyone (`backend/api/handover.py#page`). The part after `#` is never sent to a server. The page takes it out of the address bar, keeps it in the tab's session storage, and opens the socket `/handover/ws`.
 6. The first socket message carries the secret. `backend/applier/handover.py#claim` compares its digest with every live link in constant time. A wrong link, an old one and an ended one get the same answer: the socket closes with code 4401.
@@ -64,7 +64,7 @@ sequenceDiagram
 | Sign-in | `signin` | `backend/applier/harness/agent.py#_Run.handoff` | The same |
 | A button the owner must press | `press` | `backend/applier/harness/agent.py#_Run.owner_advance` | The step is read once: changed or confirmed goes on; unchanged ends as at the time limit |
 
-A filled form that waits in its tab after the run has ended gets no link: no run holds its tab then. The older CAPTCHA wait (`backend/applier/captcha_handler.py#check_and_handle_captcha`) is skipped when a link exists.
+A filled form that waits in its tab after the run has ended gets no link: no run holds its tab then.
 
 ### What the driver does during the wait
 
@@ -152,7 +152,7 @@ JobPilot does not change the address it listens on and configures nothing on the
 | Guesses are limited for the one who guesses | `backend/applier/handover.py#claim` | `tests/test_handover.py#test_guesses_are_limited_for_the_one_who_guesses` |
 | Another web page cannot open the socket | `backend/applier/handover.py#refusal` | `tests/test_handover.py#test_another_web_page_cannot_open_the_socket` |
 | Every forwarded address counts | `backend/api/access.py#_forwarded` | `tests/test_handover.py#test_every_forwarded_address_counts_also_from_a_second_header_line` |
-| No model call on the decision-model path and for a sign-in | `backend/applier/harness/agent.py#_Run.owner_handoff` | `tests/test_handover_tab.py#test_no_model_call_without_a_form_model_and_for_a_sign_in` |
+| No model call and no own action between the link and Done | `backend/applier/harness/agent.py#_Run.owner_handoff` | `tests/test_handover_tab.py#test_no_model_call_and_no_own_action_between_the_link_and_done` |
 | A step done without Done is read when the link ends | `backend/applier/harness/agent.py#_Run.owner_wait_s` | `tests/test_handover_tab.py#test_a_step_done_from_the_phone_without_done_is_read_when_the_link_ends` |
 | The link is in no log line | `backend/applier/handover.py#Handover` | `tests/test_handover.py#test_the_link_is_in_no_log_line` |
 | The secret leaves the address bar and is in no request | `backend/api/handover_page.html#history.replaceState` | `tests/test_handover_tab.py#test_the_owner_ticks_the_box_from_the_phone_page_and_presses_done` |

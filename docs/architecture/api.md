@@ -104,9 +104,9 @@ Server to client. Each message has a `type` field, which tells the models apart 
 | `type` | Model | Sent by |
 |---|---|---|
 | `status` | `backend/api/ws_models.py#Status` | `backend/scheduler/batch_runner.py#BatchRunner`, `backend/scraping/plan.py#PacedSearch`, `backend/browser/sessions.py#note_state`, `backend/applier/harness/account_flow.py#_tell` |
-| `apply_review` | `backend/api/ws_models.py#ApplyReview` | `backend/applier/auto_apply.py`, `backend/applier/form_filler.py` |
+| `apply_review` | `backend/api/ws_models.py#ApplyReview` | `backend/applier/review.py` |
 | `login_required` | `backend/api/ws_models.py#LoginRequired` | `backend/applier/harness/runner.py` |
-| `captcha_detected` | `backend/api/ws_models.py#CaptchaDetected` | `backend/applier/captcha_handler.py`, `backend/applier/harness/runner.py` |
+| `captcha_detected` | `backend/api/ws_models.py#CaptchaDetected` | `backend/applier/harness/runner.py` |
 | `captcha_resolved` | `backend/api/ws_models.py#CaptchaResolved` | `backend/applier/captcha_handler.py` |
 | `gmail_sync_status`, `gmail_message_received` | `backend/api/ws_models.py#GmailSyncStatus`, `backend/api/ws_models.py#GmailMessageReceived` | `backend/gmail/sync.py#sync_account` |
 | `new_match` | `backend/api/ws_models.py#NewMatch` | `backend/monitor/notify.py` |

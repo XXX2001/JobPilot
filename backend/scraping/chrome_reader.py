@@ -222,13 +222,17 @@ def _same_posting(asked: str, shown: str) -> bool:
     return blocks.path_of(asked) == blocks.path_of(shown)
 
 
-async def _arrive(context: BrowserContext, page: Page, url: str) -> Callable[[], bool]:
-    """Load ``url`` in ``page``. Returns what tells, now and later, whether the page led to
-    another site; that call and this one raise when the site objects."""
+async def _arrive(
+    context: BrowserContext, page: Page, url: str,
+    stays: Callable[[str, str], bool] = _authorized,
+) -> Callable[[], bool]:
+    """Load ``url`` in ``page``, and no page that is not where ``stays(url, page)``. Returns what
+    tells, now and later, whether the page led there; that call and this one raise when the site
+    objects."""
     kept_from: list[str] = []  # the pages that the tab asked for and did not get
 
     def refuse(address: str) -> bool:
-        if blocks.at(address) or not _authorized(url, address):
+        if blocks.at(address) or not stays(url, address):
             kept_from.append(address)
             return True
         return False

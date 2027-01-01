@@ -1,0 +1,130 @@
+# pyright: basic
+"""Read the RSS or Atom feed with which a site answers a search: one plain request, no page.
+
+The fields of a feed are a standard, so there is nothing to learn. A feed is used only when the
+results page itself names it (``named``) and when it brings the newest jobs first: a feed that
+is cut off at the old end would hide every new job.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
+from itertools import pairwise
+from urllib.parse import urljoin
+
+import httpx
+from lxml import etree  # pyright: ignore[reportAttributeAccessIssue] - lxml has no stubs
+
+from backend.matching.scorer import job_countries
+from backend.models.schemas import RawJob
+from backend.scraping import budget, plain_browser, site_map
+from backend.scraping.boards import _tree
+from backend.scraping.html_text import html_to_markdown
+from backend.scraping.json_utils import ITEM_ERRORS, parse_posted_date, skip_item
+from backend.scraping.scrapling_fetcher import SiteBlocked
+from backend.scraping.sources.base import SourceError, description, send_logged_out
+from backend.security.sanitizer import sanitize_for_prompt, sanitize_url
+
+_TYPES = ("application/rss+xml", "application/atom+xml")
+_MAX_BYTES = 5_000_000
+_LAST_BRACKET = re.compile(r"\s*\(([^()]*)\)\s*$")
+
+
+def named(page: str, url: str) -> str:
+    """The address of the first feed that this page names in its head, on the same host, or ""."""
+    tree = _tree(page)
+    for link in tree.xpath("//link[@rel='alternate'][@href]") if tree is not None else ():
+        address = sanitize_url(urljoin(url, link.get("href")))
+        if link.get("type", "").strip().lower() in _TYPES and (
+                address and site_map.host_of(address) == site_map.host_of(url)):
+            return address
+    return ""
+
+
+async def fetch(url: str, ticket: budget.Ticket | None = None) -> str:
+    """The feed, inside the budget of its site. ``ticket``: of a visit under way."""
+    async with httpx.AsyncClient(timeout=30) as client:
+        try:
+            answer = await send_logged_out(
+                client, "GET", url, ticket=ticket or await budget.reserve(url))
+        except SourceError as exc:
+            if exc.kind == "blocked":
+                raise SiteBlocked(f"the site answered with {exc.detail}") from None
+            raise
+    if answer.status_code != 200 or len(answer.content) > _MAX_BYTES:
+        raise plain_browser.NoAnswer(f"no feed (HTTP {answer.status_code})")
+    return answer.text
+
+
+@dataclass(frozen=True)
+class _Item:
+    title: str
+    link: str
+    posted: str
+    text: str
+
+
+def _items(xml: str) -> Iterator[_Item]:
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=True)
+    tree = etree.fromstring(xml.strip().encode(), parser)
+    for item in tree.iter("{*}item", "{*}entry") if tree is not None else ():
+        said: dict[str, str] = {}
+        for child in item:
+            if not isinstance(child.tag, str):
+                continue
+            name = etree.QName(child).localname
+            # Atom gives the link as an attribute, and can name several.
+            value = child.get("href", "") if name == "link" and child.get("href") else (
+                "".join(child.itertext()))
+            if child.get("rel", "alternate") == "alternate" and value.strip():
+                said.setdefault(name, value.strip())
+        yield _Item(
+            said.get("title", ""), said.get("link", ""),
+            said.get("pubDate") or said.get("published") or said.get("date")
+            or said.get("updated", ""),
+            said.get("encoded") or said.get("content") or said.get("description")
+            or said.get("summary", ""))
+
+
+def _date(text: str) -> object:
+    try:
+        return parsedate_to_datetime(text).isoformat()  # RSS
+    except (TypeError, ValueError):
+        return text
+
+
+def read(xml: str, url: str, source_name: str, company: str) -> list[RawJob]:
+    """The jobs of the feed, each once. Only items on the host of the feed: others are news."""
+    jobs: dict[str, RawJob] = {}
+    for item in _items(xml):
+        address = sanitize_url(urljoin(url, item.link))
+        ident = site_map.ident_of(address)
+        if not ident or not item.title or site_map.host_of(address) != site_map.host_of(url):
+            continue
+        title, place = item.title, ""
+        # "Technician (Lyon, FR, 69000)": of the brackets, only one that names a country.
+        if (found := _LAST_BRACKET.search(title)) and job_countries(found[1], ""):
+            title, place = title[:found.start()], found[1]
+        try:
+            jobs.setdefault(ident, RawJob(
+                external_id=f"{source_name}-{ident}",
+                title=sanitize_for_prompt(title, 300, "title"),
+                company=company,
+                location=sanitize_for_prompt(place, 200, "location"),
+                description=description(html_to_markdown(item.text)) if item.text else "",
+                url=address,
+                apply_url=address,
+                posted_at=parse_posted_date(_date(item.posted)),
+                source_name=source_name,
+            ))
+        except ITEM_ERRORS as exc:
+            skip_item(source_name, exc)
+    return list(jobs.values())
+
+
+def newest_first(jobs: list[RawJob]) -> bool:
+    dates = [job.posted_at for job in jobs if job.posted_at]
+    return len(dates) >= 2 and all(new >= old for new, old in pairwise(dates))

@@ -10,7 +10,8 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
   day are not reached, also in the wait between two forms. At night it may sleep. The screen stays on meanwhile, because
   a power saver that runs as root saw only that kind of hold.
 - **What a search round left over waits for the next day's jobs too.** Two searches of yesterday could run beside jobs
-  that were still to be applied to. "Scan for Jobs" starts them at once, and the status line says what they wait for.
+  that were still to be applied to. A round has one day, also one of "Scan for Jobs". The status line says what the
+  rest waits for.
 - **A form model that is silent for hours costs one form, not one each half hour.** JobPilot first asks it one small
   question, and the job keeps its try.
 - **After a sleep no form starts before the network is back** (Linux).

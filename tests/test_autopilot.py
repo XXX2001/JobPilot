@@ -594,6 +594,16 @@ async def test_the_computer_stays_awake_while_a_form_can_still_start_today(
         assert not await prepare._day_goes_on(db)
 
 
+async def test_a_tick_keeps_the_computer_awake_and_goes_on_when_that_fails(always, monkeypatch):
+    await switch(auto_pick=True)
+    hold, tick = AsyncMock(side_effect=RuntimeError("no desktop")), AsyncMock()
+    monkeypatch.setattr(prepare, "keep_awake", hold)
+    monkeypatch.setattr(prepare, "_tick", tick)
+    await prepare.prepare_tick()
+    hold.assert_awaited_once_with(True)
+    tick.assert_awaited_once()
+
+
 async def judged_and_sent():
     match = await judged(1, 90)
     async with AsyncSessionLocal() as db:

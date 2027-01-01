@@ -1,10 +1,13 @@
 """Keep the computer awake during active work, and during the active hours of automation."""
 
 import asyncio
+import logging
 import shutil
 from asyncio.subprocess import DEVNULL, PIPE, Process
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+
+logger = logging.getLogger(__name__)
 
 
 async def _hold(reason: str) -> Process | None:
@@ -56,7 +59,8 @@ async def keep_awake(wanted: bool) -> None:
     sleep in the wait between two forms. It ends with JobPilot, like :func:`stay_awake`."""
     global _kept
     if _kept is not None and _kept.returncode is not None:
-        _kept = None  # the desktop session ended it
+        logger.warning("The hold on sleep ended with %s; it is asked for again", _kept.returncode)
+        _kept = None
     if wanted and _kept is None:
         _kept = await _hold("JobPilot works during its active hours")
     elif not wanted and _kept is not None:

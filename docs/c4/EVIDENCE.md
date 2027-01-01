@@ -21,10 +21,10 @@ Relationships: 125, of which 0 tagged `assumed`.
 | Application engine | Recorder and daily limit | reserves a slot, writes the outcome |  | backend/applier/engine.py:224<br>backend/applier/engine.py:282 | OK<br>OK |
 | Application engine | Attempt and review | passes the owner's decision |  | backend/applier/engine.py:119 | OK |
 | Application engine | Runner | auto and assisted: fills the form |  | backend/applier/engine.py:259 | OK |
-| Prepare queue | Autopilot policy | picks jobs |  | backend/applier/prepare.py:1117 | OK |
-| Prepare queue | Chrome adapter and site policy | makes sure Chrome runs |  | backend/applier/prepare.py:1096 | OK |
-| Prepare queue | Application engine | starts one attempt |  | backend/applier/prepare.py:1286 | OK |
-| Prepare queue | CV chooser | chooses the CV |  | backend/applier/prepare.py:1268 | OK |
+| Prepare queue | Autopilot policy | picks jobs |  | backend/applier/prepare.py:1120 | OK |
+| Prepare queue | Chrome adapter and site policy | makes sure Chrome runs |  | backend/applier/prepare.py:1099 | OK |
+| Prepare queue | Application engine | starts one attempt |  | backend/applier/prepare.py:1287 | OK |
+| Prepare queue | CV chooser | chooses the CV |  | backend/applier/prepare.py:1269 | OK |
 | Recorder and daily limit | Database | applications and events | sql | backend/applier/recorder.py:132 | OK |
 | CV chooser | Form models | adapts the CV | llm | backend/applier/tailor.py:127 | OK |
 | CV chooser | Document pipelines | adapts the CV |  | backend/applier/tailor.py:194 | OK |
@@ -38,9 +38,9 @@ Relationships: 125, of which 0 tagged `assumed`.
 | Batch runner | Job store | stores new jobs |  | backend/scheduler/batch_runner.py:251 | OK |
 | Batch runner | Document pipelines | writes CVs in advance |  | backend/scheduler/batch_runner.py:236 | OK |
 | Site request budget | Database | keeps blocks across restarts | sql | backend/scraping/budget.py:255 | OK |
-| Signed-in page reader | Site request budget | asks, with a separate signed-in key |  | backend/scraping/chrome_reader.py:504 | OK |
-| Signed-in page reader | Site maps | reads a posting |  | backend/scraping/chrome_reader.py:453 | OK |
-| Signed-in page reader | JobPilot Chrome | opens a posting or a results page | cdp | backend/scraping/chrome_reader.py:252 | OK |
+| Signed-in page reader | Site request budget | asks, with a separate signed-in key |  | backend/scraping/chrome_reader.py:513 | OK |
+| Signed-in page reader | Site maps | reads a posting |  | backend/scraping/chrome_reader.py:462 | OK |
+| Signed-in page reader | JobPilot Chrome | opens a posting or a results page | cdp | backend/scraping/chrome_reader.py:261 | OK |
 | First visit | Application sites | opens pages, signed out | http | backend/scraping/first_visit.py:135 | OK |
 | First visit | Site request budget | takes one turn for the visit |  | backend/scraping/first_visit.py:115 | OK |
 | First visit | Site maps | has the maps written |  | backend/scraping/first_visit.py:205 | OK |
@@ -52,15 +52,15 @@ Relationships: 125, of which 0 tagged `assumed`.
 | Board page reader | Job boards | signed-out GET | http | backend/scraping/scrapling_fetcher.py:96 | OK |
 | Board page reader | Site request budget | asks for each request |  | backend/scraping/scrapling_fetcher.py:148 | OK |
 | Board page reader | Writing clients | extracts jobs when no parser exists | llm | backend/scraping/scrapling_fetcher.py:121 | OK |
-| Paced search plan | Application sites | reads learnt sites, signed out | http | backend/scraping/plan.py:474<br>backend/scraping/plan.py:472 | OK<br>OK |
-| Paced search plan | Autopilot policy | reads the level and the jobs left to pick |  | backend/scraping/plan.py:325<br>backend/scraping/readings.py:71 | OK<br>OK |
-| Paced search plan | Signed-in page reader | opens one results page (off by default) |  | backend/scraping/plan.py:520 | OK |
+| Paced search plan | Application sites | reads learnt sites, signed out | http | backend/scraping/plan.py:503<br>backend/scraping/plan.py:501 | OK<br>OK |
+| Paced search plan | Autopilot policy | reads the level and the jobs left to pick |  | backend/scraping/plan.py:336<br>backend/scraping/readings.py:71 | OK<br>OK |
+| Paced search plan | Signed-in page reader | opens one results page (off by default) |  | backend/scraping/plan.py:549 | OK |
 | Paced search plan | Signed-in page reader | reads one known posting |  | backend/scraping/readings.py:240 | OK |
-| Paced search plan | First visit | learns a site of the owner |  | backend/scraping/plan.py:643 | OK |
-| Paced search plan | Board page reader | fetches a search page or a posting |  | backend/scraping/plan.py:470<br>backend/scraping/readings.py:207 | OK<br>OK |
-| Paced search plan | Site maps | reads the cards of a signed-in results page (off by default) |  | backend/scraping/plan.py:538<br>backend/scraping/plan.py:547 | OK<br>OK |
-| Paced search plan | Job store | stores cards and descriptions |  | backend/scraping/plan.py:717 | OK |
-| Paced search plan | Database | stores the search list | sql | backend/scraping/plan.py:291 | OK |
+| Paced search plan | First visit | learns a site of the owner |  | backend/scraping/plan.py:672 | OK |
+| Paced search plan | Board page reader | fetches a search page or a posting |  | backend/scraping/plan.py:499<br>backend/scraping/readings.py:207 | OK<br>OK |
+| Paced search plan | Site maps | reads the cards of a signed-in results page (off by default) |  | backend/scraping/plan.py:567<br>backend/scraping/plan.py:576 | OK<br>OK |
+| Paced search plan | Job store | stores cards and descriptions |  | backend/scraping/plan.py:746 | OK |
+| Paced search plan | Database | stores the search list | sql | backend/scraping/plan.py:302 | OK |
 | Shortlist | Company job APIs | fetches missing descriptions | http | backend/monitor/shortlist.py:133 | OK |
 | Shortlist | Form models | apply, maybe or skip? | llm | backend/monitor/judge.py:120 | OK |
 | Shortlist | Autopilot policy | asleep at level Off? |  | backend/monitor/shortlist.py:351 | OK |
@@ -130,7 +130,7 @@ Relationships: 125, of which 0 tagged `assumed`.
 | Timers | Shortlist | shortlist_tick, 120 s | timer | backend/main.py:169 | OK |
 | Timers | Gmail API sync | gmail_poll | timer | backend/main.py:111 | OK |
 | Timers | Mailbox read in Chrome | mailbox_poll | timer | backend/main.py:167 | OK |
-| JobPilot Chrome | Job boards | signed-in posting pages | http | backend/scraping/chrome_reader.py:252 | OK |
+| JobPilot Chrome | Job boards | signed-in posting pages | http | backend/scraping/chrome_reader.py:261 | OK |
 | JobPilot Chrome | Application sites | shows and submits forms | http | backend/applier/harness/runner.py:1582 | OK |
 | Launcher | Backend | starts and waits for health | proc | scripts/launcher/main.py:510 | OK |
 | Launcher | JobPilot Chrome | opens the app in it | proc | scripts/launcher/main.py:352 | OK |

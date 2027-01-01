@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -1213,9 +1213,42 @@ async def test_what_a_round_left_over_waits_for_the_found_jobs_the_next_day(
     assert await _requests_of_the_next_day(paced, clock, board) == 0
     text = (await paced.status()).text
     assert "1 search waits" in text and "1 to apply to" in text and "within a minute" not in text
-    await paced.top_up()  # the owner asks for it himself
-    await paced.tick()
+    await paced.top_up()  # the owner asks himself: a whole new round
+    for _ in range(2):
+        await paced.tick()
+        clock.pass_time(421)
     assert [i.pending for i in await items()] == [False, False]
+
+
+async def test_a_left_over_round_goes_on_as_a_whole_once_the_jobs_are_done(
+    searches_only, clock, board, monkeypatch
+):
+    await setup(["x", "y", "z"])
+    await _work_by_itself(monkeypatch)
+    paced = await _searched_once(board)
+    await _add_described_matches(1, "apply", shortlist.criteria_hash({}))
+    assert await _requests_of_the_next_day(paced, clock, board) == 0
+    await _change(JobMatch, status="applied")
+    await paced.tick()
+    await _add_described_matches(1, "apply", shortlist.criteria_hash({}))  # the first one found it
+    for _ in range(3):
+        clock.pass_time(421)
+        await paced.tick()
+    assert not any(i.pending for i in await items()) and len(board.requests) == 1 + 3
+
+
+@pytest.mark.parametrize("asked, now, left_over", [
+    ("2026-06-01 21:00", "2026-06-02 19:59", False),  # after the hours: the next day is its day
+    ("2026-06-01 21:00", "2026-06-02 20:00", True),
+    ("2026-06-01 12:00", "2026-06-01 20:00", True),
+])
+def test_a_round_in_the_chrome_has_one_day_of_search_hours(monkeypatch, asked, now, left_over):
+    def stored(local: str) -> datetime:
+        return datetime.fromisoformat(local).astimezone(UTC).replace(tzinfo=None)
+
+    monkeypatch.setattr(plan, "naive_utc_now", lambda: stored(now))
+    item = SearchPlanItem(pending=True, requested_at=stored(asked))
+    assert plan.Search(item, JobSource(name="linkedin"), "", True).left_over is left_over
 
 
 async def test_an_unread_job_holds_the_searches_back_but_not_while_its_site_refuses(

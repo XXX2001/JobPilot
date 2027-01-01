@@ -1062,6 +1062,9 @@ async def prepare_tick() -> None:
         async with database.AsyncSessionLocal() as db:
             wanted = await _day_goes_on(db)
         await keep_awake(wanted)
+    except Exception as exc:  # noqa: BLE001 - a comfort: the forms go on without it
+        logger.warning("Prepare queue: could not keep the computer awake: %s", type(exc).__name__)
+    try:
         await _tick(app)
     except Exception as exc:  # noqa: BLE001 - the text could hold the owner's data
         logger.warning("Prepare queue: tick could not finish: %s", type(exc).__name__)
@@ -1229,9 +1232,7 @@ async def _models_silent(db: AsyncSession) -> Pause | None:
                 with usage.purpose("connection test"):
                     await ask(model, "Say that you are ready.", _Ready, timeout=45)
                 return None
-            except LLMJSONError:
-                return None  # an answer, if an odd one
-            except NO_REPLY:
+            except (LLMJSONError, *NO_REPLY):
                 continue
             finally:
                 if (client := getattr(model, "_client", None)) is not None:

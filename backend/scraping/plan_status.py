@@ -122,18 +122,11 @@ def _chrome_text(plan: PacedSearch, board: _Board, hold: Hold | None) -> list[st
     return texts
 
 
-def _too_late_today(search: Search) -> bool:
-    """Whether its hours in the Chrome are over, so that tomorrow it is left over."""
-    clock, name = chrome_reader.local_now(), search.source.name
-    return search.in_chrome and not chrome_reader.search_hours(name, clock) and (
-        clock >= chrome_reader.search_start(name, clock.date()))
-
-
 def _add(status: PlanStatus, board: _Board, search: Search, *, jobs_first: bool) -> None:
     item = search.item
     if item.pending:
         status.waiting += 1
-        if jobs_first and (search.left_over or _too_late_today(search)):
+        if jobs_first and search.left_over:
             board.held += 1
         elif search.in_chrome:
             board.in_chrome.append(search)

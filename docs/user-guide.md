@@ -4,7 +4,7 @@
 
 JobPilot finds job postings, sorts them, fills application forms in a Chrome window of its own and, if you allow it, sends them. It runs on your computer. Some text goes to the model providers and sites you set up ([what leaves the computer](architecture/security.md#which-service-receives-which-data)).
 
-LinkedIn and Indeed prohibit automation and may restrict or close your account. Their switches are off until you turn them on.
+LinkedIn and Indeed prohibit automation and may restrict or close your account. Their public pages are searched signed out. Use of your sign-in there is off until you turn it on.
 
 ## 1. Install, start, stop
 
@@ -29,7 +29,8 @@ The app is at `http://127.0.0.1:8000` (`JOBPILOT_PORT` changes the port). On Lin
 5. In **Settings, You, Answers**, add the answers that forms ask for again and again ([the persona](applying.md#the-persona-answers-to-usual-questions)).
 6. In **Settings, Automation, Form model**, choose who fills forms ([modes](architecture/matching-and-shortlist.md#which-model)). It is off at first, and autopilot sends nothing without it.
 7. To search and apply on LinkedIn, Indeed or Welcome to the Jungle with your account, switch the site on in **Settings, Search, Sites**.
-8. To add an employer's own site, give its address under **Settings, Search, Sources, Custom Websites**. A company's home page is enough. JobPilot visits it once, signed out, learns how to search and read its list of jobs, and keeps that ([custom sites](architecture/job-discovery.md#the-first-visit-to-a-site-of-the-owner)).
+8. Where an employer's site needs an account, JobPilot uses one job-site password. Set your own on the welcome page, or let JobPilot make one ([accounts](applying.md#new-accounts-and-lost-sign-ins)).
+9. To add an employer's own site, give its address under **Settings, Search, Sources, Custom Websites**. A company's home page is enough. JobPilot visits it once, signed out, learns how to search and read its list of jobs, and keeps that ([custom sites](architecture/job-discovery.md#the-first-visit-to-a-site-of-the-owner)).
 
 Some settings stand in the file `.env` ([configuration](configuration.md)). `CAPTCHA_MODEL_URL` (a small decision model) gives the free title rejection and the CAPTCHA try. `CHROME_SEARCH_SITES=linkedin` moves the LinkedIn search for France and Greece into the signed-in Chrome.
 
@@ -52,13 +53,13 @@ A sent application cannot be taken back.
 
 ## 4. A day at the level Send
 
-The default active hours are 08:30 to 20:30. To start in the morning, set **From** to 07:30 under **Settings, Automation**. Each day starts up to 45 minutes after that time.
+The default active hours are 08:30 to 20:30. To start earlier, for example at 07:30, set **From** under **Settings, Automation**. Each day starts up to 45 minutes after that time.
 
 The computer must be on, and JobPilot must be running.
 
 | When | What happens |
 | --- | --- |
-| All day, also outside the active hours | Searching, reading postings and sorting run in their own pace. Each job is sorted into **apply**, **maybe** or **skip** |
+| All day, also outside the active hours | Searching, reading postings and sorting run in their own pace (searches in the signed-in Chrome only by day). Each job is sorted into **apply**, **maybe** or **skip** |
 | From the start of the active hours | JobPilot picks jobs and fills one form at a time, with a pause between forms. It sends each form that passes [every check](architecture/prepare-queue-and-autopilot.md#when-a-form-is-sent-without-the-owner) |
 | End of the active hours | No form starts. A form that is ready later is not sent |
 
@@ -75,9 +76,9 @@ The computer must be on, and JobPilot must be running.
 
 30 started forms do not mean 10 sent ones: on many days fewer are sent.
 
-**Second tries.** A job whose form failed is tried once more, only when nothing can have been sent and nobody typed or clicked in its tab. A form that ended "Not sent" waits a day, or less when the code of the forms changed on your computer. Another failure waits an hour. A try that ended because no form model answered does not count; JobPilot then waits 30 minutes.
+**Second tries.** A job whose form failed is tried once more, only when nothing can have been sent and nobody typed or clicked in its tab. A form that ended "Not sent" waits a day, or less when the code of the forms changed on your computer. Another failure waits an hour. A try that ended because no form model answered does not count, up to 5 forms of one job; JobPilot then waits 30 minutes.
 
-**When the next search starts.** From the level Find on, each board searches again 24 hours after its last search (`SEARCH_REPEAT_HOURS` changes the time). Where JobPilot picks the jobs itself, it also waits until nothing is left to read, to sort or to apply to. **Scan for Jobs** searches at once.
+**When the next search starts.** From the level Find on, each board searches again 24 hours after its last search (`SEARCH_REPEAT_HOURS` changes the time). Where JobPilot picks the jobs itself, it also waits until nothing is left to read, to sort or to apply to. **Scan for Jobs** starts a search now; the boards are asked a few requests an hour.
 
 ## 5. How a form ends
 
@@ -100,7 +101,8 @@ A form that you started (you ticked the job, or pressed an apply button) keeps i
 | Check | Cause |
 | --- | --- |
 | The job's sorting and its reason on **Jobs** | It is in **skip**, closed, rejected by you, or a hard filter excludes it. Or it is not sorted yet |
-| The message on **Jobs** | The queue stands still: pause, outside the active hours, daily limit, 30 started forms, no form model, pace, a site that waits or needs your sign-in |
+| The message under "JobPilot fills these" on **Jobs**, shown while forms are queued | The queue stands still: pause, outside the active hours, daily limit, 30 started forms, no form model, pace, a site that waits or needs your sign-in |
+| **Sent today** on **Today**, and the time | With nothing queued there may be no message: the daily limit or the 30 started forms are used up, or the active hours are over |
 | **Settings, Search, Sites** | The job's site is switched off. Its jobs are not picked; paste the employer's own application link |
 | The level | Only at **Prepare** and **Send** does JobPilot pick jobs |
 | `./jobpilot logs` | Errors of the app |
@@ -112,7 +114,7 @@ Common reasons for **Not sent**: a required question that no stored answer, CV o
 | Screen | What you do there |
 | --- | --- |
 | **Today** | New jobs, sent today out of the limit, what waits for you and why, the level. Click a line to go there |
-| **Jobs** | The list, each job with apply, maybe or skip and the reason. Tick jobs and press **Prepare**. **Scan for Jobs** searches now. **Preview today's matches** looks at your custom sites without saving. Closed and refused jobs are behind their own button. **Waiting for you** lists filled forms and questions of forms that you started. "Ended without a confirmed application" lists the picked forms that were closed |
+| **Jobs** | The list, each job with apply, maybe or skip and the reason. Tick jobs and press **Prepare**. **Scan for Jobs** starts a search. **Preview today's matches** looks at your own sites that JobPilot has not learnt, and saves nothing. Closed and refused jobs are behind their own button. **Waiting for you** lists filled forms and questions of forms that you started. "Ended without a confirmed application" lists the picked forms that were closed |
 | **Job page** | The posting, "Why this score", the CV changes, and **Assisted Apply** (filled, you send), **Open & Apply** (you do everything) and **Auto Apply** (filled, you approve a review, JobPilot sends; only when sending is permitted) |
 | **Applications** | **Tracker** (**Sent**: what reached an employer, when, the proof and the reply; **Maybe sent**: say which it was. The board with status and notes is the next tab), **Inbox** (mail about applications), **Statistics** |
 | **Documents** | **CV** and **Letters**: view, compare with your base file, make again |
@@ -134,7 +136,7 @@ Only forms that you started wait, and at the levels Find and Prepare the forms t
 
 **Sent** records the application as yours. **Not sent** closes the tab and frees the job.
 
-At most 3 filled forms wait at a time (6 with autopilot on). The next one starts when you have dealt with one. A filled form that waits does not count in the daily limit. [What is always left to you](applying.md#what-is-always-left-to-you). The whole path of one job: [a day from start to end](architecture/README.md#a-day-from-start-to-end).
+At most 3 filled forms wait at a time (6 with autopilot on). Then no further form that would wait starts until you deal with one. At Send, the forms that JobPilot picked still start. A filled form that waits does not count in the daily limit. [What is always left to you](applying.md#what-is-always-left-to-you). The whole path of one job: [a day from start to end](architecture/README.md#a-day-from-start-to-end).
 
 ## 9. Optional
 

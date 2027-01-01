@@ -9,17 +9,18 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 The first release with a version number. The entries below tell how it was built.
 
 **What JobPilot does.** It searches job sites and the sites you add by their address, reads and sorts the postings,
-makes a CV for each job, and fills the application form in its own signed-in Chrome. At the level **Send** it sends
-the form itself and asks nothing: a form it picked ends sent, or not sent with a reason. The Tracker lists what was
-sent. The models are Claude Sonnet and a small decision model.
+adapts your CV to a job where that is needed and passes its checks, and fills the application form in its own Chrome.
+At the level **Send** it sends the form itself and asks nothing: a form it picked ends sent, not sent with a reason, or
+possibly sent (never tried again). The Tracker lists what was sent. You choose the models; the owner runs it with
+Claude Sonnet and a small decision model.
 
-**The daily routine.** Every search repeats once a day, and only when no found job is left to read, sort or apply to.
-Within the active hours JobPilot applies to the jobs in "Apply first", then "Maybe": by default at most 10 sent and
-30 forms started a day, and a second try for some failed forms.
+**The daily routine.** From the level Find on, each board is searched again once a day. Where JobPilot picks the jobs,
+it first finishes the jobs already found, and within the active hours applies to those in "Apply first", then "Maybe":
+by default at most 10 sent and 30 forms started a day, and a second try for some failed forms.
 
 **Limits.** It runs only while the computer is on and JobPilot runs. It never makes up an answer on your right to
-work, nationality, health, criminal record or pay. LinkedIn and Indeed prohibit automation and are off until you switch
-them on. A sent application cannot be recalled.
+work, nationality, health, criminal record or pay. LinkedIn and Indeed prohibit automation: their public pages are searched
+signed out, and use of your sign-in there is off until you switch it on. A sent application cannot be recalled.
 
 **Not proven.** Few real applications have been sent. Account creation, second tries, the newest rules for forms and
 the opening of a form behind an "Apply" button have not run on a live form. What was seen live is in

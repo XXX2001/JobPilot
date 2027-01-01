@@ -12,7 +12,7 @@ Newest first, in short. The exact words stay with the owner. Reasons and what is
 
 - 2 January: this state is version 1.0.0.
 - 1 January: nothing waits for the owner.
-- 1 January: JobPilot applies to all jobs that the decision model recommends, Maybe included.
+- 1 January: JobPilot applies to all jobs that the decision model recommends, Maybe included. In the code these are the shortlist's "apply" and "maybe".
 - 1 January: a search starts only when no job is left in the queue.
 - 1 January: the way into a new site is learnt at the first visit and remembered.
 - 1 January: JobPilot keeps track of the sent applications.

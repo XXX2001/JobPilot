@@ -16,7 +16,7 @@
 | Filling a form, the ready check, hand-overs | [form driver](architecture/form-driver.md) |
 | Usual questions answered from stored answers | [the persona](applying.md#the-persona-answers-to-usual-questions) |
 | Prepare queue; one level Off, Find, Prepare, Send; jobs in "Maybe" after "Apply first" | [autopilot](architecture/prepare-queue-and-autopilot.md#what-autopilot-adds) |
-| A form that JobPilot picked ends sent, or not sent with a reason; second tries | [nothing waits](architecture/prepare-queue-and-autopilot.md#nothing-waits-for-the-owner) |
+| A form that JobPilot picked ends sent, not sent with a reason, or possibly sent; second tries | [nothing waits](architecture/prepare-queue-and-autopilot.md#nothing-waits-for-the-owner) |
 | Answers that no stored answer gives, from the CV, stored answers and posting | [inferred answers](applying.md#inferred-answers) |
 | Notices about cookies refused, "apply manually" chosen, a form behind an "Apply" button opened | [form driver](architecture/form-driver.md#apply-on-a-page-without-fields) |
 | One stop for the LinkedIn account, for forms and reader | [pace rules](architecture/prepare-queue-and-autopilot.md#pace-rules) |

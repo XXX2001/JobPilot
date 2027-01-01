@@ -13,10 +13,18 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Literal
 
-from sqlalchemy import select
+from fastapi import FastAPI
+from pydantic import BaseModel
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.ws import manager
 from backend.api.ws_models import GmailMessageReceived
@@ -37,6 +45,9 @@ from backend.models.job import Job, JobMatch
 from backend.models.user import UserProfile
 from backend.monitor.notify import notify_text
 from backend.utils.time import naive_utc_now
+
+if TYPE_CHECKING:
+    from playwright.async_api import BrowserContext
 
 logger = logging.getLogger(__name__)
 
@@ -80,45 +91,17 @@ _MAIL_ONLY = {"greenhouse-mail.io": "greenhouse", "workablemail.com": "workable"
 # Anybody has an address there: the domain says nothing about an employer.
 _MAILBOX_PROVIDERS = frozenset(
     {
-        "gmail.com",
-        "googlemail.com",
-        "outlook.com",
-        "hotmail.com",
-        "hotmail.fr",
-        "live.com",
-        "live.fr",
-        "yahoo.com",
-        "yahoo.fr",
-        "icloud.com",
-        "proton.me",
-        "protonmail.com",
-        "orange.fr",
-        "wanadoo.fr",
-        "free.fr",
-        "sfr.fr",
-        "laposte.net",
-        "gmx.com",
-        "gmx.de",
-        "gmx.fr",
-        "web.de",
-        "aol.com",
-        "msn.com",
-        "me.com",
-        "mail.com",
+        "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "hotmail.fr", "live.com",
+        "live.fr", "yahoo.com", "yahoo.fr", "icloud.com", "proton.me", "protonmail.com",
+        "orange.fr", "wanadoo.fr", "free.fr", "sfr.fr", "laposte.net", "gmx.com", "gmx.de",
+        "gmx.fr", "web.de", "aol.com", "msn.com", "me.com", "mail.com",
     }
 )
 # A form can pass through a sign-in page of these: their other mail is not the employer's.
 _NOT_A_SITE = _MAILBOX_PROVIDERS | {
-    "google.com",
-    "microsoft.com",
-    "microsoftonline.com",
-    "apple.com",
-    "facebook.com",
-    "github.com",
-    "okta.com",
-    "auth0.com",
-    "franceconnect.gouv.fr",
-}
+        "google.com", "microsoft.com", "microsoftonline.com", "apple.com", "facebook.com",
+        "github.com", "okta.com", "auth0.com", "franceconnect.gouv.fr",
+    }
 _LEGAL_FORM = re.compile(
     r"[\s,]+(?:s\.?a\.?s\.?u?|s\.?a\.?r\.?l|s\.?a|gmbh|ag|se|inc|ltd|llc|corp|plc|b\.?v|n\.?v)"
     r"\.?$",
@@ -213,41 +196,56 @@ class Tracked:
         return len(title) >= 6 and title in re.sub(r"\s+", " ", text).casefold()
 
 
-def tracked(application_id: int, company: str, title: str, sent_at: datetime, hosts) -> Tracked:
-    domains, systems, boards = set(), set(), set()
-    for host in hosts:
-        domain = _registrable_domain(host or "")
-        if not domain:
-            continue
-        if system := _mail_system(domain):
-            systems.add(system)
-        elif board := _board(domain):
-            boards.add(board)
-        elif domain not in _NOT_A_SITE:
-            domains.add(domain)
+def tracked(
+    application_id: int, company: str, title: str, sent_at: datetime, hosts: Iterable[str]
+) -> Tracked:
+    domains = {domain for host in hosts if (domain := _registrable_domain(host or ""))}
+    systems = {domain: system for domain in domains if (system := _mail_system(domain))}
+    boards = {domain: board for domain in domains - systems.keys() if (board := _board(domain))}
     return Tracked(
-        application_id,
-        company,
-        title,
-        sent_at,
-        frozenset(domains),
-        frozenset(systems),
-        frozenset(boards),
+        application_id, company, title, sent_at,
+        domains=frozenset(domains - systems.keys() - boards.keys() - _NOT_A_SITE),
+        systems=frozenset(systems.values()), boards=frozenset(boards.values()),
     )
+
+
+#: What ties a mail to an application, strongest first, and how sure that is.
+#:
+#: - ``sender_domain``: sent from a domain the form was on, with the employer's name;
+#: - ``application_system``: sent by a known application system or the job board of the form,
+#:   with the employer's name;
+#: - ``related_domain``: sent from a domain named after the system of the form, with the
+#:   employer's name; ``employer_domain``: sent from a domain that is the employer's name. Both
+#:   can be registered by somebody else: shown as not proven, never an alert;
+#: - ``loose``: a name in the display name or before the "@", which anybody can write, or the
+#:   form's site or system without the employer's name. Kept for the owner to attach.
+Tie = Literal["sender_domain", "application_system", "related_domain", "employer_domain", "loose"]
+_SURE: dict[Tie, float] = {
+    "sender_domain": 0.9, "application_system": 0.8, "related_domain": 0.6,
+    "employer_domain": 0.6, "loose": 0.0,
+}
+
+
+@dataclass(frozen=True)
+class Link:
+    """The application that a mail goes to. *method*: a Tie, or ``thread`` for a later mail of
+    a conversation that is attached already."""
+
+    application_id: int
+    method: str
+    confidence: float
+    rings: bool = False  # the sender's domain stands for it, and it speaks of the application
 
 
 @dataclass(frozen=True)
 class Kept:
-    """A row that may belong to a sent application, and the application it goes to."""
+    """A row that may belong to a sent application."""
 
     row: Row
     category: str
     confidence: float
     vendor: str | None
-    application_id: int | None = None
-    method: str = ""
-    link_confidence: float = 0.0
-    rings: bool = False  # the sender's domain stands for it, and it speaks of the application
+    link: Link | None = None
 
     @property
     def from_address(self) -> str:
@@ -255,113 +253,81 @@ class Kept:
         return f"{name} <{self.row.sender_address}>" if name else self.row.sender_address
 
 
+def _tie(application: Tracked, row: Row, domain: str) -> Tie | None:
+    named = application.names(row.sender_name, row.sender_address, row.subject)
+    if domain in application.domains:
+        return "sender_domain" if named else "loose"
+    if system := _mail_system(domain):
+        if system in application.systems:
+            return "application_system" if named else "loose"
+    elif board := _board(domain):
+        # A board's other mail says nothing about this job: only with the name.
+        if named and board in application.boards:
+            return "application_system"
+    elif application.owns(domain):
+        return "employer_domain"
+    elif named and application.beside(domain):
+        return "related_domain"
+    return "loose" if named else None
+
+
+def _the_one(fitting: list[Tracked], row: Row, text: str) -> Tracked | None:
+    """Of several applications that fit, the one of the employer named, else of the job named.
+    None when neither tells: the owner chooses."""
+    for narrowed in (
+        fitting,
+        [a for a in fitting if a.names(row.sender_name, row.sender_address, text)],
+        [a for a in fitting if a.has_title(text)],
+    ):
+        if len(narrowed) == 1:
+            return narrowed[0]
+    return None
+
+
 def decide(
-    row: Row, applications: list[Tracked], threads: dict[str, int] | None = None
+    row: Row, applications: list[Tracked], threads: Mapping[str, int] = MappingProxyType({})
 ) -> Kept | None:
     """Keep a row, or drop it (None). Only a kept row is ever stored or shown.
 
     A row is kept when both hold, for an application that was sent before the mail came:
 
-    - its sender has to do with the application: the domain is one the form was on, or an
-      application system or job board the form went through, or the row names the
-      employer in the sender or the subject, or the domain is the employer's name;
+    - its sender has to do with the application (*Tie*);
     - it speaks of an application (about_an_application), names the job, or is worded as
       a rejection or an offer. An employer can also be the owner's bank or operator, and
       a form can pass through a page of a third party: their other mail is dropped.
 
     A job alert is dropped, and so is everything else.
-
-    Attached to the application:
-
-    - ``sender_domain``: sent from a domain the form was on, with the employer's name;
-    - ``application_system``: sent by a known application system or the job board of the
-      form, with the employer's name;
-    - ``related_domain``: sent from a domain named after the system of the form, with
-      the employer's name; ``employer_domain``: sent from a domain that is the employer's
-      name. Both can be registered by somebody else: shown as not proven, never an alert;
-    - ``thread``: a later mail of a conversation that is attached already (*threads*).
-
-    A name in the display name or before the "@" can be written by anybody: a row that
-    has only that is kept without an application, for the owner to attach. So is mail
-    from the form's site or system that does not name the employer.
     """
     domain = _registrable_domain(row.sender_address.rsplit("@", 1)[-1])
-    if not domain:
+    ties = {
+        application: tie for application in applications
+        if domain and row.received >= application.sent_at - _BEFORE_SENDING
+        and (tie := _tie(application, row, domain))
+    }
+    if not ties or job_advert(row.subject, row.snippet):
         return None
-    system, board = _mail_system(domain), _board(domain)
-    text = f"{row.subject} {row.snippet}"
-    # Lists of applications by what the sender's domain is to each, strongest first.
-    site: list[Tracked] = []
-    shared: list[Tracked] = []
-    related: list[Tracked] = []
-    employer: list[Tracked] = []
-    loose: list[Tracked] = []  # kept at most, never attached by itself
-    for application in applications:
-        if row.received < application.sent_at - _BEFORE_SENDING:
-            continue
-        named = application.names(row.sender_name, row.sender_address, row.subject)
-        if domain in application.domains:
-            (site if named else loose).append(application)
-        elif system:
-            if system in application.systems:
-                (shared if named else loose).append(application)
-            elif named:
-                loose.append(application)
-        elif board:
-            # A board's other mail says nothing about this job: only with the name.
-            if named:
-                (shared if board in application.boards else loose).append(application)
-        elif application.owns(domain):
-            employer.append(application)
-        elif named:
-            (related if application.beside(domain) else loose).append(application)
-    candidates = site + shared + related + employer + loose
-    if not candidates:
-        return None
-    from_address = f"{row.sender_name} <{row.sender_address}>"
-    if job_advert(row.subject, row.snippet):
-        return None
-    category, confidence, vendor = classify(from_address, row.subject, row.snippet)
+    sender = f"{row.sender_name} <{row.sender_address}>"
+    category, confidence, vendor = classify(sender, row.subject, row.snippet)
     if category == "noise":
         return None
-    followed = (threads or {}).get(row.thread_id)
-    if followed is not None and any(a.id == followed for a in candidates):
-        # A conversation that is on the application already: a short answer in it needs
-        # no word about an application. It proves no sender, so it rings nothing.
-        return Kept(row, category, confidence, vendor, followed, "thread", 0.7)
-    evidence = about_an_application(from_address, row.subject, row.snippet) or any(
-        a.has_title(text) for a in candidates
+    kept = Kept(row, category, confidence, vendor)
+    followed = threads.get(row.thread_id)
+    if followed is not None and any(application.id == followed for application in ties):
+        # A short answer in a conversation needs no word about an application. It proves no
+        # sender, so it rings nothing.
+        return replace(kept, link=Link(followed, "thread", 0.7))
+    text = f"{row.subject} {row.snippet}"
+    evidence = about_an_application(sender, row.subject, row.snippet) or any(
+        application.has_title(text) for application in ties
     )
     if not evidence and category not in {"rejection", "offer"}:
         return None
-    for proven, method, link_confidence in (
-        (site, "sender_domain", 0.9),
-        (shared, "application_system", 0.8),
-        (related, "related_domain", 0.6),
-        (employer, "employer_domain", 0.6),
-    ):
-        if len(proven) > 1:  # Several applications fit: the employer's name, then the job.
-            for narrower in (
-                [a for a in proven if a.names(row.sender_name, row.sender_address, text)],
-                [a for a in proven if a.has_title(text)],
-            ):
-                if len(narrower) == 1:
-                    proven = narrower
-                    break
-        if len(proven) == 1:
-            return Kept(
-                row,
-                category,
-                confidence,
-                vendor,
-                application_id=proven[0].id,
-                method=method,
-                link_confidence=link_confidence,
-                rings=method in _PROVING and evidence and category in ALERT_CATEGORIES,
-            )
-        if proven:
-            break  # It fits several applications and none better: the owner chooses.
-    return Kept(row, category, confidence, vendor)
+    strongest = max(ties.values(), key=lambda tie: _SURE[tie])
+    fitting = [application for application, tie in ties.items() if tie == strongest]
+    if strongest == "loose" or (application := _the_one(fitting, row, text)) is None:
+        return kept
+    rings = strongest in _PROVING and evidence and category in ALERT_CATEGORIES
+    return replace(kept, link=Link(application.id, strongest, _SURE[strongest], rings))
 
 
 # ── The applications and the store ────────────────────────────────────────────
@@ -376,45 +342,31 @@ def _host(url: str | None) -> str:
         return ""
 
 
-async def open_applications(db, now: datetime) -> list[Tracked]:
+async def open_applications(db: AsyncSession, now: datetime) -> list[Tracked]:
     """The sent applications that an employer may still answer, with where each form was."""
-    oldest = now - timedelta(days=settings.MAILBOX_LOOKBACK_DAYS)
-    rows = (
-        await db.execute(
-            select(Application, Job.company, Job.title, Job.url, Job.apply_url)
-            .join(JobMatch, JobMatch.id == Application.job_match_id)
-            .join(Job, Job.id == JobMatch.job_id)
-            .where(Application.status.in_(OPEN_STATUSES))
-        )
-    ).all()
-    rows = [row for row in rows if (row[0].applied_at or row[0].created_at) >= oldest]
-    hosts: dict[int, set[str]] = {}
-    forms = await db.execute(
-        select(
-            PrepareRequest.application_id,
-            PrepareRequest.host,
-            PrepareRequest.apply_url,
-            PrepareRequest.reached_hosts,
-        ).where(PrepareRequest.application_id.in_([row[0].id for row in rows]))
-    )
-    for application_id, host, apply_url, reached in forms:
-        found = hosts.setdefault(application_id, set())
-        found.update((host or "", _host(apply_url)))
-        found.update(item for item in reached or () if isinstance(item, str))
+    sent_at = func.coalesce(Application.applied_at, Application.created_at)
+    rows = (await db.execute(
+        select(Application.id, Job.company, Job.title, sent_at, Job.url, Job.apply_url)
+        .join(JobMatch, JobMatch.id == Application.job_match_id)
+        .join(Job, Job.id == JobMatch.job_id)
+        .where(Application.status.in_(OPEN_STATUSES),
+               sent_at >= now - timedelta(days=settings.MAILBOX_LOOKBACK_DAYS))
+    )).all()
+    hosts: defaultdict[int, set[str]] = defaultdict(set)
+    for form in await db.scalars(
+        select(PrepareRequest).where(PrepareRequest.application_id.in_([row[0] for row in rows]))
+    ):
+        reached = [host for host in form.reached_hosts or () if isinstance(host, str)]
+        hosts[form.application_id or 0].update((form.host or "", _host(form.apply_url), *reached))
     return [
-        tracked(
-            application.id,
-            company or "",
-            title or "",
-            application.applied_at or application.created_at,
-            # Without a form of JobPilot's own: where the posting says to apply.
-            hosts.get(application.id) or {_host(apply_url) or _host(url)},
-        )
-        for application, company, title, url, apply_url in rows
+        # Without a form of JobPilot's own: where the posting says to apply.
+        tracked(number, company or "", title or "", sent,
+                hosts.get(number) or {_host(apply_url) or _host(url)})
+        for number, company, title, sent, url, apply_url in rows
     ]
 
 
-async def followed_threads(db, applications: list[Tracked]) -> dict[str, int]:
+async def followed_threads(db: AsyncSession, applications: list[Tracked]) -> dict[str, int]:
     """The conversations that are on an open application already, and on which one.
     A link that the owner confirmed wins over one that JobPilot made."""
     rows = await db.execute(
@@ -431,7 +383,7 @@ async def followed_threads(db, applications: list[Tracked]) -> dict[str, int]:
 async def store(kept: Kept, account_email: str) -> GmailMessageReceived | None:
     """Save one kept row, and its link when it has an application. None when it was stored
     before; otherwise what the open pages are told."""
-    row = kept.row
+    row, link = kept.row, kept.link
     async with AsyncSessionLocal() as db:
         message = await store_mail(
             db,
@@ -449,32 +401,23 @@ async def store(kept: Kept, account_email: str) -> GmailMessageReceived | None:
         )
         if message is None:
             return None
-        application = await db.get(Application, kept.application_id or 0)
-        if application is not None:
-            db.add(
-                ApplicationCorrespondence(
-                    application_id=application.id,
-                    message_id=message.id,
-                    gmail_thread_id=row.thread_id,
-                    direction="inbound",
-                    link_confidence=kept.link_confidence,
-                    link_method=kept.method,
-                )
-            )
+        application = await db.get(Application, link.application_id) if link else None
+        if link and application:
+            db.add(ApplicationCorrespondence(
+                application_id=application.id, message_id=message.id,
+                gmail_thread_id=row.thread_id, direction="inbound",
+                link_confidence=link.confidence, link_method=link.method,
+            ))
             application.last_correspondence_at = max(
                 application.last_correspondence_at or row.received, row.received
             )
             # The category only: the words of the mail stay in the mail tables.
             what = _LABEL.get(kept.category)
-            db.add(
-                ApplicationEvent(
-                    application_id=application.id,
-                    event_type="mail",
-                    details=f"The employer's mail looks like {what}"
-                    if what
-                    else "A mail about this application arrived",
-                )
-            )
+            db.add(ApplicationEvent(
+                application_id=application.id, event_type="mail",
+                details=f"The employer's mail looks like {what}" if what
+                else "A mail about this application arrived",
+            ))
         await db.commit()
         return GmailMessageReceived(
             gmail_message_id=row.message_id,
@@ -483,78 +426,44 @@ async def store(kept: Kept, account_email: str) -> GmailMessageReceived | None:
             category=kept.category,
             category_confidence=kept.confidence,
             linked_application_id=application.id if application else None,
-            link_confidence=kept.link_confidence if application else None,
+            link_confidence=link.confidence if link and application else None,
         )
 
 
 # ── When a read may run ───────────────────────────────────────────────────────
-
-
 # Whether the Chrome is free for a read (``busy``, ``handed_over``) is decided in
 # ``backend/browser/quiet.py``, for this reader and for the posting reader alike.
 
-
-def _time(value) -> datetime | None:
-    try:
-        found = datetime.fromisoformat(value) if isinstance(value, str) else None
-    except ValueError:
-        return None
-    if found is not None and found.tzinfo is not None:
-        found = found.astimezone(UTC).replace(tzinfo=None)
-    return found
+#: What one look did. All but "read" and "not_readable" sent nothing to Gmail.
+Look = Literal["off", "wait", "busy", "api", "nothing", "chrome", "not_readable", "read"]
 
 
 def _gap() -> timedelta:
     return timedelta(minutes=max(5, settings.MAILBOX_POLL_INTERVAL_MINUTES))
 
 
-def _soon(now: datetime) -> str:
-    """The time of an attempt that makes the next one due in a few minutes: for a read
-    that did not happen for a reason that passes."""
-    return (now - _gap() + timedelta(minutes=_RETRY_MINUTES)).isoformat()
+def _try_soon(now: datetime) -> None:
+    """After a read that did not happen for a reason that passes: due in a few minutes."""
+    choices.remember_mailbox_tracking(
+        last_attempt=now - _gap() + timedelta(minutes=_RETRY_MINUTES))
 
 
-def due(state: dict, now: datetime) -> bool:
+def due(last_attempt: datetime | None, now: datetime) -> bool:
     """One attempt per interval, whether it worked or not: a signed-out mailbox is not
-    asked again before the next one."""
-    last = _time(state.get("last_attempt"))
-    return last is None or not (last <= now < last + _gap())
+    asked again before the next one. A time in the future is a clock that was wrong."""
+    return last_attempt is None or not (last_attempt <= now < last_attempt + _gap())
 
 
-async def api_connected(db) -> bool:
-    return (
-        await db.scalar(
-            select(GmailCredential.id).where(GmailCredential.enabled.is_(True)).limit(1)
-        )
-    ) is not None
+async def api_connected(db: AsyncSession) -> bool:
+    connected = select(GmailCredential.id).where(GmailCredential.enabled.is_(True)).limit(1)
+    return await db.scalar(connected) is not None
 
 
-class _FormStarted(Exception):
-    pass
+class _Stopped(Exception):
+    """The read was ended before it was complete."""
 
-
-class _SwitchedOff(Exception):
-    pass
-
-
-def _on() -> bool:
-    return choices.mailbox_tracking().get("on") is True
-
-
-async def _read_unless_busy(app, context, **arguments):
-    """Read the list, and give the Chrome back at once when a form starts meanwhile."""
-
-    def stop() -> BaseException | None:
-        if busy(app):
-            return _FormStarted()
-        if not _on():
-            return _SwitchedOff()  # The owner's word holds at once.
-        return None
-
-    # Its tab is closed before anybody else goes on.
-    return await until_stopped(
-        read_list(context, **arguments), stop, poll_s=_BUSY_POLL_S, expected=(NotReadable,)
-    )
+    def __init__(self, why: Literal["busy", "off"]) -> None:
+        self.why: Literal["busy", "off"] = why
 
 
 async def mailbox_tick() -> None:
@@ -567,13 +476,14 @@ async def mailbox_tick() -> None:
         logger.warning("Mailbox tracking: tick could not finish: %s", type(exc).__name__)
 
 
-async def tick(app, *, now: datetime | None = None, open_chrome=_chrome) -> str:
-    """One look. The answer says what happened, for the tests and the log."""
-    state = choices.mailbox_tracking()
-    now = now or naive_utc_now()
-    if state.get("on") is not True:
+async def tick(
+    app: FastAPI, *, now: datetime | None = None,
+    open_chrome: Callable[[], AbstractAsyncContextManager[BrowserContext | None]] = _chrome,
+) -> Look:
+    state, now = choices.mailbox_tracking(), now or naive_utc_now()
+    if not state.on:
         return "off"
-    if not due(state, now):
+    if not due(state.last_attempt, now):
         return "wait"
     if busy(app):
         return "busy"  # Asked again at the next look: no attempt was made.
@@ -583,47 +493,71 @@ async def tick(app, *, now: datetime | None = None, open_chrome=_chrome) -> str:
         if await handed_over(db, now):
             return "busy"
         applications = await open_applications(db, now)
-        threads = await followed_threads(db, applications) if applications else {}
+        if not applications:
+            return "nothing"  # No open application: no search, no tab.
+        threads = await followed_threads(db, applications)
         profile = await db.get(UserProfile, 1)
-    if not applications:
-        return "nothing"  # No open application: no search, no tab.
     email = (profile.email if profile else "") or ""
-    last_read = _time(state.get("last_read"))
-    since = (min(a.sent_at for a in applications) - timedelta(days=1)).date()
+    # Mail from before the last read is no news. The first read tells what was there already.
+    news_since = state.last_read and state.last_read - timedelta(hours=1)
+
+    def stop() -> _Stopped | None:
+        if busy(app):
+            return _Stopped("busy")
+        return None if choices.mailbox_tracking().on else _Stopped("off")
+
     async with open_chrome() as context:
-        if context is None:
-            # Not running, or it would not let JobPilot in: asked again in a few minutes.
-            choices.remember_mailbox_tracking(last_attempt=_soon(now))
+        if context is None:  # Not running, or it would not let JobPilot in.
+            _try_soon(now)
             return "chrome"
         if busy(app):
             return "busy"
-        choices.remember_mailbox_tracking(last_attempt=now.isoformat())
+        choices.remember_mailbox_tracking(last_attempt=now)
+        reading = read_list(
+            context, email=email,
+            since=(min(a.sent_at for a in applications) - timedelta(days=1)).date(),
+            keep=lambda row: decide(row, applications, threads), fresh_after=news_since,
+        )
         try:
-            read = await _read_unless_busy(
-                app,
-                context,
-                email=email,
-                since=since,
-                keep=lambda row: decide(row, applications, threads),
-                fresh_after=last_read - timedelta(hours=1) if last_read else None,
-            )
-        except _FormStarted:
-            # The form goes first, and the read is tried again soon after it.
-            choices.remember_mailbox_tracking(last_attempt=_soon(now))
-            return "busy"
-        except _SwitchedOff:
-            return "off"
+            # Its tab is closed before anybody else goes on.
+            read = await until_stopped(
+                reading, stop, poll_s=_BUSY_POLL_S, expected=(NotReadable,))
+        except _Stopped as stopped:
+            if stopped.why == "busy":  # The form goes first.
+                _try_soon(now)
+            return stopped.why
         except NotReadable as exc:
             choices.remember_mailbox_tracking(problem=NOT_READABLE)
             logger.warning("Mailbox tracking: %s (%s)", NOT_READABLE, exc.reason)
             return "not_readable"
-    if not _on():
+    if not choices.mailbox_tracking().on:
         return "off"  # Switched off during the read: nothing of it is kept.
-    stored = alert = failed = 0
+    stored, failed = await _store_all(read.kept, read.mailbox or email, news_since)
+    # After a row that failed, the next read looks at the same mail again. The addresses were
+    # compared in memory; None: Gmail did not name the mailbox.
+    choices.remember_mailbox_tracking(
+        problem="", other_mailbox=read.same_mailbox is False,
+        **({} if failed else {"last_read": now}),
+    )
+    logger.info(  # Counts only: no sender, no subject.
+        "Mailbox tracking: %d rows read on %d page(s), %d kept, %d new, %d failed%s",
+        read.rows, read.pages, len(read.kept), stored, failed,
+        "" if read.complete else "; older mail of the search was not read",
+    )
+    return "read"
+
+
+async def _store_all(
+    rows: list[Kept], account: str, news_since: datetime | None
+) -> tuple[int, int]:
+    """How many rows are new, and how many could not be stored. One alert for the whole read,
+    also when a later row fails."""
+    stored = failed = 0
+    alert = False
     try:
-        for kept in read.kept:
+        for kept in rows:
             try:
-                saved = await store(kept, read.mailbox or email)
+                saved = await store(kept, account)
             except Exception as exc:  # noqa: BLE001 - one row must not lose the others
                 failed += 1
                 logger.warning("Mailbox tracking: a row was not stored: %s", type(exc).__name__)
@@ -631,53 +565,35 @@ async def tick(app, *, now: datetime | None = None, open_chrome=_chrome) -> str:
             if saved is None:
                 continue
             stored += 1
-            # The first read tells what was there already, and a mail the owner has read
-            # needs no alert.
-            if (
-                kept.rings
-                and saved.linked_application_id is not None
-                and kept.row.unread
-                and last_read is not None
-                and kept.row.received >= last_read - timedelta(hours=1)
-            ):
-                alert += 1
+            news = news_since is not None and kept.row.unread and kept.row.received >= news_since
+            alert |= news and saved.linked_application_id is not None and (
+                kept.link is not None and kept.link.rings)
             await manager.broadcast(saved)
     finally:
-        if alert:  # One for the whole read, also when a later row failed.
+        if alert:
             try:
                 await notify_text("JobPilot", ALERT_TEXT)
             except Exception as exc:  # noqa: BLE001 - a lost alert must not undo the read
                 logger.warning("Mailbox alert failed: %s", type(exc).__name__)
-    # Compared in memory; only the answer is kept. None: Gmail did not name the mailbox.
-    # After a row that failed, the next read looks at the same mail again.
-    choices.remember_mailbox_tracking(
-        problem="",
-        other_mailbox=read.same_mailbox is False,
-        **({} if failed else {"last_read": now.isoformat()}),
-    )
-    # Counts only: no sender, no subject.
-    logger.info(
-        "Mailbox tracking: %d rows read on %d page(s), %d kept, %d new, %d failed%s",
-        read.rows,
-        read.pages,
-        len(read.kept),
-        stored,
-        failed,
-        "" if read.complete else "; older mail of the search was not read",
-    )
-    return "read"
+    return stored, failed
 
 
-async def status(db) -> dict:
+class Status(BaseModel):
     """For the Settings card."""
-    state = choices.mailbox_tracking()
-    minutes = max(5, settings.MAILBOX_POLL_INTERVAL_MINUTES)
-    return {
-        "on": state.get("on") is True,
-        "idle": await api_connected(db),  # The Gmail connection is used instead.
-        "problem": state.get("problem") or None,
-        "note": OTHER_MAILBOX if state.get("other_mailbox") is True else None,
-        "last_read_at": state.get("last_read") or None,
-        "interval_minutes": minutes,
-        "reads": READS.format(minutes=minutes, handed=HANDED_OVER_MINUTES),
-    }
+
+    on: bool
+    idle: bool  # the Gmail connection is used instead
+    problem: str | None
+    note: str | None
+    last_read_at: datetime | None
+    interval_minutes: int
+    reads: str
+
+
+async def status(db: AsyncSession) -> Status:
+    state, minutes = choices.mailbox_tracking(), int(_gap().total_seconds() // 60)
+    return Status(
+        on=state.on, idle=await api_connected(db), problem=state.problem or None,
+        note=OTHER_MAILBOX if state.other_mailbox else None, last_read_at=state.last_read,
+        interval_minutes=minutes, reads=READS.format(minutes=minutes, handed=HANDED_OVER_MINUTES),
+    )

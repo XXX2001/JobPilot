@@ -76,7 +76,7 @@ def acme(hosts=("careers.acme.com",), id=1, company="Acme", title="Robotics Engi
 
 def test_mail_from_the_site_of_the_form_is_kept_and_attached():
     kept = tracking.decide(row(), [acme()])
-    assert kept and (kept.application_id, kept.method, kept.category) == (
+    assert kept and (kept.link.application_id, kept.link.method, kept.category) == (
         1,
         "sender_domain",
         "ats_ack",
@@ -156,18 +156,18 @@ def test_a_look_alike_sender_is_kept_but_never_attached(name, address):
         [acme()],
     )
     assert kept is not None and kept.category == "interview_invite"
-    assert kept.application_id is None and kept.method == ""
+    assert kept.link is None
 
 
 def test_an_application_system_needs_the_employers_name_to_attach():
     used = acme(("acme.teamtailor.com", "www.linkedin.com"))
     named = tracking.decide(row(name="Acme", address="no-reply@teamtailor.com"), [used])
-    assert named and (named.application_id, named.method) == (1, "application_system")
+    assert named and (named.link.application_id, named.link.method) == (1, "application_system")
     unnamed = tracking.decide(
         row(name="Recruiting", address="no-reply@teamtailor.com", subject="Your application"),
         [used],
     )
-    assert unnamed is not None and unnamed.application_id is None
+    assert unnamed is not None and unnamed.link is None
     board = tracking.decide(
         row(
             name="LinkedIn",
@@ -176,7 +176,7 @@ def test_an_application_system_needs_the_employers_name_to_attach():
         ),
         [used],
     )
-    assert board and (board.application_id, board.method) == (1, "application_system")
+    assert board and (board.link.application_id, board.link.method) == (1, "application_system")
     assert (
         tracking.decide(
             row(
@@ -186,7 +186,7 @@ def test_an_application_system_needs_the_employers_name_to_attach():
                 snippet="Interview invitation",
             ),
             [used],
-        ).application_id
+        ).link
         is None
     )
 
@@ -194,20 +194,20 @@ def test_an_application_system_needs_the_employers_name_to_attach():
 def test_the_mail_domain_of_a_system_counts_as_that_system():
     used = acme(("boards.greenhouse.io",))
     kept = tracking.decide(row(name="Acme", address="no-reply@greenhouse-mail.io"), [used])
-    assert kept and kept.method == "application_system"
+    assert kept and kept.link.method == "application_system"
 
 
 def test_a_form_on_a_system_that_jobpilot_does_not_know():
     """A recruiting site reached from a job board, as "careers.example-ats.io"."""
     used = acme(("www.linkedin.com", "careers.example-ats.io"), company="Acme Robotics")
     site = tracking.decide(row(name="Acme Robotics", address="no-reply@example-ats.io"), [used])
-    assert site and site.method == "sender_domain"
+    assert site and site.link.method == "sender_domain"
     beside = tracking.decide(
         row(name="Acme Robotics", address="notify@example-ats-mail.com"), [used]
     )
     # A domain named after the system: anybody can register one, so it proves nothing.
-    assert beside and (beside.application_id, beside.method) == (1, "related_domain")
-    assert not beside.rings
+    assert beside and (beside.link.application_id, beside.link.method) == (1, "related_domain")
+    assert not beside.link.rings
     assert (
         tracking.decide(row(name="Recruiting", address="notify@example-ats-mail.com"), [used])
         is None
@@ -222,7 +222,7 @@ def test_a_form_on_a_system_that_jobpilot_does_not_know():
         ),
         [used],
     )
-    assert own and (own.application_id, own.method, own.link_confidence) == (
+    assert own and (own.link.application_id, own.link.method, own.link.confidence) == (
         1,
         "employer_domain",
         0.6,
@@ -262,9 +262,9 @@ def test_a_sign_in_page_on_the_way_is_not_the_site_of_the_form():
 def test_two_applications_at_one_site_are_told_apart_by_the_job_or_left_to_the_owner():
     both = [acme(id=1, title="Robotics Engineer"), acme(id=2, title="Controls Engineer")]
     titled = tracking.decide(row(subject="Your application: Controls Engineer"), both)
-    assert titled and titled.application_id == 2
+    assert titled and titled.link.application_id == 2
     unclear = tracking.decide(row(), both)
-    assert unclear is not None and unclear.application_id is None
+    assert unclear is not None and unclear.link is None
 
 
 def test_two_employers_on_one_unknown_system_are_told_apart_by_the_name():
@@ -273,7 +273,7 @@ def test_two_employers_on_one_unknown_system_are_told_apart_by_the_name():
         acme(("careers.example-ats.io",), id=2, company="Globex"),
     ]
     kept = tracking.decide(row(name="Globex Talent", address="no-reply@example-ats.io"), both)
-    assert kept and kept.application_id == 2
+    assert kept and kept.link.application_id == 2
 
 
 @pytest.mark.parametrize(
@@ -297,10 +297,10 @@ def test_a_domain_that_only_resembles_the_employer_is_never_attached(company, ad
     # The name is written where anybody can write it: kept for the owner to judge, attached
     # to nothing, no alert.
     kept = tracking.decide(row(name=company, address=address, **invitation), [used])
-    assert kept is not None and kept.application_id is None and not kept.rings
+    assert kept is not None and kept.link is None
     # The same when only the address carries it; with no name at all, the row is dropped.
     bare = tracking.decide(row(name="Recruiting", address=address, **invitation), [used])
-    assert bare is None or (bare.application_id is None and not bare.rings)
+    assert bare is None or (bare.link is None)
     nameless = address.replace(company.split()[0].casefold(), "zz")
     assert tracking.decide(row(name="Recruiting", address=nameless, **invitation), [used]) is None
 
@@ -332,7 +332,7 @@ def test_a_page_of_somebody_else_on_the_way_does_not_speak_for_the_employer():
         row(name="Globex Talent", address="no-reply@example-ats.io", subject="Your application"),
         [used],
     )
-    assert other is not None and other.application_id is None and not other.rings
+    assert other is not None and other.link is None
     # The same senders about anything else, also with the employer's name.
     for fields in (
         {"name": "Survey Tool", "subject": "Your results are ready", "snippet": "See them now."},
@@ -358,7 +358,7 @@ def test_a_common_word_as_company_name_attaches_no_private_message():
         snippet="Network Engineer",
     )
     kept = tracking.decide(sent, [used])
-    assert kept and (kept.application_id, kept.method) == (1, "application_system")
+    assert kept and (kept.link.application_id, kept.link.method) == (1, "application_system")
 
 
 def test_only_a_sender_of_the_form_itself_can_ring():
@@ -366,20 +366,20 @@ def test_only_a_sender_of_the_form_itself_can_ring():
         subject="Interview invitation for Robotics Engineer",
         snippet="We would like to invite you to an interview.",
     )
-    assert tracking.decide(row(**invitation), [acme()]).rings
+    assert tracking.decide(row(**invitation), [acme()]).link.rings
     system = tracking.decide(
         row(name="Acme", address="no-reply@teamtailor.com", **invitation),
         [acme(("acme.teamtailor.com",))],
     )
-    assert system.method == "application_system" and system.rings
+    assert system.link.method == "application_system" and system.link.rings
     # The employer's name as a domain that the form never touched: somebody else can own it.
     own = tracking.decide(
         row(name="Marie Dupont", address="marie@acme-group.com", **invitation),
         [acme(("jobs.example-ats.io",))],
     )
-    assert (own.application_id, own.method, own.rings) == (1, "employer_domain", False)
+    assert (own.link.application_id, own.link.method, own.link.rings) == (1, "employer_domain", False)
     # A confirmation and a rejection are shown, and ring nothing.
-    assert not tracking.decide(row(), [acme()]).rings
+    assert not tracking.decide(row(), [acme()]).link.rings
 
 
 # ── The store ─────────────────────────────────────────────────────────────────
@@ -503,7 +503,7 @@ async def test_a_later_mail_of_an_attached_conversation_follows_it():
     short = dict(look_alike, subject="Re: Tuesday", snippet="See you then.")
     assert tracking.decide(answer(**short), applications) is None
     later = tracking.decide(answer(**short), applications, threads)
-    assert (later.application_id, later.method, later.rings) == (application, "thread", False)
+    assert (later.link.application_id, later.link.method, later.link.rings) == (application, "thread", False)
     saved = await tracking.store(later, "ada@gmail.com")
     assert (saved.linked_application_id, saved.link_confidence) == (application, 0.7)
     # The number of a conversation lets nobody else in.
@@ -563,7 +563,7 @@ async def test_it_is_off_until_the_owner_switches_it_on(reads):
     assert await _tick() == "off"
     choices.remember_mailbox_tracking(on=False)
     assert await _tick() == "off"
-    assert reads.calls == [] and "last_attempt" not in choices.mailbox_tracking()
+    assert reads.calls == [] and choices.mailbox_tracking().last_attempt is None
 
 
 async def test_it_stays_idle_while_the_gmail_connection_exists(reads):
@@ -601,7 +601,7 @@ async def test_it_does_not_run_while_a_form_is_filled_or_in_the_owners_hands(
         monkeypatch.setattr(handover, "_live", {object(): SimpleNamespace(live=True)})
     assert await _tick(app=_app(busy=why == "form")) == "busy"
     # No attempt was made: the next look may read.
-    assert reads.calls == [] and "last_attempt" not in choices.mailbox_tracking()
+    assert reads.calls == [] and choices.mailbox_tracking().last_attempt is None
     monkeypatch.setattr(handover, "_live", {object(): SimpleNamespace(live=False)})
     assert await _tick() == "read"
 
@@ -623,16 +623,16 @@ async def test_a_form_that_starts_during_the_read_gets_the_chrome_back(monkeypat
     assert await asyncio.wait_for(_tick(app=app), 5) == "busy"
     assert closed.is_set() and await _rows(GmailMessage) == []
     state = choices.mailbox_tracking()
-    assert "last_read" not in state
+    assert state.last_read is None
     # The read is tried again soon after the form, not a whole interval later.
-    assert not tracking.due(state, NOW + timedelta(minutes=4))
-    assert tracking.due(state, NOW + timedelta(minutes=5))
+    assert not tracking.due(state.last_attempt, NOW + timedelta(minutes=4))
+    assert tracking.due(state.last_attempt, NOW + timedelta(minutes=5))
 
 
 @pytest.mark.parametrize("when", ["during", "at the end"])
 async def test_switching_it_off_during_a_read_keeps_nothing_of_it(monkeypatch, alerts, when):
     await _application()
-    choices.remember_mailbox_tracking(on=True, last_read=(NOW - timedelta(hours=1)).isoformat())
+    choices.remember_mailbox_tracking(on=True, last_read=NOW - timedelta(hours=1))
     closed = asyncio.Event()
 
     async def read_list(context, *, keep, **arguments):
@@ -650,7 +650,7 @@ async def test_switching_it_off_during_a_read_keeps_nothing_of_it(monkeypatch, a
     assert await asyncio.wait_for(_tick(), 5) == "off"
     assert closed.is_set() and await _rows(GmailMessage) == []
     alerts.assert_not_awaited()
-    assert choices.mailbox_tracking()["last_read"] == (NOW - timedelta(hours=1)).isoformat()
+    assert choices.mailbox_tracking().last_read == NOW - timedelta(hours=1)
 
 
 @pytest.mark.parametrize(("minutes_ago", "answer"), [(5, "busy"), (20, "read")])
@@ -677,7 +677,7 @@ async def test_a_mailbox_that_is_signed_out_is_recorded_and_not_asked_again_at_o
     choices.remember_mailbox_tracking(on=True)
     reads.error = NotReadable("signed_out")
     assert await _tick() == "not_readable"
-    assert choices.mailbox_tracking()["problem"] == (
+    assert choices.mailbox_tracking().problem == (
         "mailbox not readable: sign in again with ./jobpilot setup"
     )
     for minutes in (1, 5, 29):
@@ -686,7 +686,7 @@ async def test_a_mailbox_that_is_signed_out_is_recorded_and_not_asked_again_at_o
     assert await _tick(NOW + timedelta(minutes=30)) == "not_readable"
     reads.error = None
     assert await _tick(NOW + timedelta(minutes=61)) == "read"
-    assert choices.mailbox_tracking()["problem"] == "" and len(reads.calls) == 3
+    assert choices.mailbox_tracking().problem == "" and len(reads.calls) == 3
 
 
 async def test_the_search_starts_at_the_oldest_open_application(reads):
@@ -702,7 +702,7 @@ async def test_the_search_starts_at_the_oldest_open_application(reads):
 
 async def test_private_mail_is_not_stored_and_not_logged(reads, alerts, caplog):
     await _application()
-    choices.remember_mailbox_tracking(on=True, last_read=(NOW - timedelta(hours=1)).isoformat())
+    choices.remember_mailbox_tracking(on=True, last_read=NOW - timedelta(hours=1))
     reads.rows = [row(*PRIVATE, n=2), row(n=1)]
     with caplog.at_level(logging.DEBUG, logger="backend"):
         assert await _tick() == "read"
@@ -740,7 +740,7 @@ async def test_a_row_that_cannot_be_stored_loses_neither_the_others_nor_the_aler
     reads, alerts, monkeypatch
 ):
     await _application()
-    last = (NOW - timedelta(hours=1)).isoformat()
+    last = NOW - timedelta(hours=1)
     choices.remember_mailbox_tracking(on=True, last_read=last)
     reads.rows = [
         row(subject="Interview invitation", snippet="We invite you to an interview.", n=1),
@@ -759,7 +759,7 @@ async def test_a_row_that_cannot_be_stored_loses_neither_the_others_nor_the_aler
     alerts.assert_awaited_once_with("JobPilot", ALERT_TEXT)
     assert len(await _rows(GmailMessage)) == 2
     # The same mail is looked at again by the next read.
-    assert choices.mailbox_tracking()["last_read"] == last
+    assert choices.mailbox_tracking().last_read == last
 
 
 @pytest.mark.parametrize(
@@ -774,7 +774,7 @@ async def test_a_row_that_cannot_be_stored_loses_neither_the_others_nor_the_aler
 )
 async def test_what_does_not_ring_the_phone(reads, alerts, fields):
     await _application()
-    choices.remember_mailbox_tracking(on=True, last_read=(NOW - timedelta(hours=2)).isoformat())
+    choices.remember_mailbox_tracking(on=True, last_read=NOW - timedelta(hours=2))
     reads.rows = [
         row(
             **{
@@ -798,9 +798,9 @@ async def test_a_mailbox_of_another_address_is_read_and_said(reads, same, noted,
     with caplog.at_level(logging.DEBUG, logger="backend"):
         assert await _tick() == "read"
     assert len(await _rows(GmailMessage)) == 1
-    assert choices.mailbox_tracking()["other_mailbox"] is noted
+    assert choices.mailbox_tracking().other_mailbox is noted
     async with AsyncSessionLocal() as db:
-        note = (await tracking.status(db))["note"]
+        note = (await tracking.status(db)).note
     assert note == (
         "this mailbox is not the address on your applications: answers may arrive elsewhere"
         if noted
@@ -810,14 +810,18 @@ async def test_a_mailbox_of_another_address_is_read_and_said(reads, same, noted,
 
 
 def test_due_is_one_attempt_per_interval():
-    state = {"last_attempt": NOW.isoformat()}
-    assert not tracking.due(state, NOW + timedelta(minutes=29))
-    assert tracking.due(state, NOW + timedelta(minutes=30))
-    assert tracking.due({}, NOW) and tracking.due({"last_attempt": "broken"}, NOW)
-    assert tracking.due(state, NOW - timedelta(days=1))  # The clock was set back.
-    zoned = {"last_attempt": "2026-12-28T13:00:00+01:00"}  # NOW, written with a time zone
-    assert not tracking.due(zoned, NOW + timedelta(minutes=29))
-    assert tracking.due(zoned, NOW + timedelta(minutes=30))
+    assert tracking.due(None, NOW)
+    assert not tracking.due(NOW, NOW + timedelta(minutes=29))
+    assert tracking.due(NOW, NOW + timedelta(minutes=30))
+    assert tracking.due(NOW, NOW - timedelta(days=1))  # The clock was set back.
+
+
+def test_times_in_the_file_are_read_with_a_zone_and_a_broken_one_counts_as_none():
+    choices._write(mailbox_tracking={
+        "on": True, "last_attempt": "2026-12-28T13:00:00+01:00", "last_read": "broken",
+    })
+    state = choices.mailbox_tracking()
+    assert (state.on, state.last_attempt, state.last_read) == (True, NOW, None)
 
 
 # ── The switch ────────────────────────────────────────────────────────────────
@@ -830,7 +834,7 @@ def test_the_switch_in_settings(test_app):
     choices.remember_mailbox_tracking(problem=tracking.NOT_READABLE, other_mailbox=True)
     body = test_app.put("/api/gmail/mailbox", json={"on": True}).json()
     assert body["on"] is True and body["problem"] is None and body["note"] is None
-    assert choices.mailbox_tracking()["on"] is True
+    assert choices.mailbox_tracking().on is True
     asyncio.run(_seed_message())
     assert test_app.put("/api/gmail/mailbox", json={"on": False}).json()["on"] is False
     assert len(asyncio.run(_rows(GmailMessage))) == 1  # Switching off deletes nothing.

@@ -21,24 +21,24 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/api/__init__.py` | 1 | The HTTP routes, one module per area, and the WebSocket. |
 | `backend/api/access.py` | 188 | Local access boundary (W07 / F04, F11). |
-| `backend/api/analytics.py` | 124 | Counts and rates over applications and matches (/api/analytics). |
-| `backend/api/answers.py` | 185 | Routes for stored answers and open form questions. |
+| `backend/api/analytics.py` | 73 | Counts and rates over applications and matches (/api/analytics). |
+| `backend/api/answers.py` | 157 | Routes for stored answers and open form questions. |
 | `backend/api/applications.py` | 294 | Routes for the applications and their events. |
-| `backend/api/applications_export.py` | 157 | GET /api/applications/export — CSV export of all applications (qw-6). |
+| `backend/api/applications_export.py` | 56 | GET /api/applications/export: every application as one CSV file. |
 | `backend/api/apply.py` | 286 | Routes that start an application and decide on its review. |
 | `backend/api/autopilot.py` | 157 | Settings → Autopilot: the owner's confirmation, its options, the active hours and Pause. |
-| `backend/api/browser.py` | 224 | The JobPilot Chrome: the dedicated window the owner logs into once per site. |
-| `backend/api/correspondence.py` | 162 | Routes for the mail linked to applications. |
+| `backend/api/browser.py` | 217 | The JobPilot Chrome: the dedicated window the owner logs into once per site. |
+| `backend/api/correspondence.py` | 122 | Routes for the mail linked to applications. |
 | `backend/api/cv_upload.py` | 127 | The upload of the owner's base CV. |
 | `backend/api/deps.py` | 30 | Shared dependencies of the routes. |
 | `backend/api/documents.py` | 236 | Routes for tailored CVs, letters and CV templates. |
 | `backend/api/form_model.py` | 351 | Routes for choosing and testing the form model. |
-| `backend/api/gmail.py` | 90 | Routes for the Gmail connection state and manual sync. |
+| `backend/api/gmail.py` | 80 | Routes for the Gmail connection state and manual sync. |
 | `backend/api/gmail_auth.py` | 153 | Routes for connecting and disconnecting a Gmail account. |
 | `backend/api/handover.py` | 203 | The phone page: its setting, the link of a waiting tab, the page and its socket. |
 | `backend/api/job_site_accounts.py` | 76 | Routes for the password and the accounts that JobPilot uses on employers' sites. |
-| `backend/api/jobs.py` | 161 | Routes for stored jobs and scores. |
-| `backend/api/monitor.py` | 197 | Discovery monitor API: per-source poll status, pause/resume, add a source. |
+| `backend/api/jobs.py` | 34 | The score of a stored job, for its page. |
+| `backend/api/monitor.py` | 164 | Discovery monitor API: per-source poll status, pause/resume, add a source. |
 | `backend/api/prepare.py` | 276 | The prepare queue for the screens: pick jobs, see each form, check the filled tabs. |
 | `backend/api/queue.py` | 280 | Routes for the match queue and the batch search. |
 | `backend/api/settings.py` | 338 | Routes for the profile, the search settings, the skills and the writing model. |
@@ -124,7 +124,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/browser/__init__.py` | 0 |  |
 | `backend/browser/account.py` | 33 | Whether the profile e-mail is the mailbox that JobPilot reads. Addresses are never logged. |
 | `backend/browser/bookmarks.py` | 66 | The "JobPilot" bookmark of the JobPilot profile. Edit only while no Chrome uses the profile. |
-| `backend/browser/choices.py` | 211 | The owner's remembered choices: the Chrome profile, the sites JobPilot may use, the phone page. |
+| `backend/browser/choices.py` | 274 | The owner's remembered choices: the Chrome profile, the sites JobPilot may use, the phone page. |
 | `backend/browser/chrome.py` | 567 | One long-lived genuine Chrome on a dedicated profile, attached to over CDP. |
 | `backend/browser/quiet.py` | 173 | Use the JobPilot Chrome for a read of JobPilot's own, without getting in a form's way. |
 | `backend/browser/saved_sessions.py` | 18 | The sign-ins that older versions saved per site, and that a solved CAPTCHA still saves |
@@ -140,7 +140,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/gmail/classifier_heuristics.py` | 404 | Phase 1 heuristic classifier — zero-cost, deterministic. |
 | `backend/gmail/client.py` | 48 | The four Gmail calls that JobPilot makes. All of them only read. |
 | `backend/gmail/credentials.py` | 70 | Encrypted storage of the Gmail refresh token. |
-| `backend/gmail/mailbox_tracking.py` | 683 | Employers' replies, read from the mail list of the JobPilot Chrome. |
+| `backend/gmail/mailbox_tracking.py` | 599 | Employers' replies, read from the mail list of the JobPilot Chrome. |
 | `backend/gmail/sync.py` | 275 | Copies new Gmail messages into the database. |
 
 ## backend/latex

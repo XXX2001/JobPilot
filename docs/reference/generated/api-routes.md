@@ -10,7 +10,6 @@ Every HTTP and WebSocket (WS) route declared by a FastAPI decorator under `backe
 | GET | `/api/analytics/trends (not mounted)` | `backend/api/analytics.py#get_analytics_trends` | `backend.api.analytics` |
 | GET | `/api/answers (not mounted)` | `backend/api/answers.py#list_answers` | `backend.api.answers` |
 | POST | `/api/answers (not mounted)` | `backend/api/answers.py#create_answer` | `backend.api.answers` |
-| GET | `/api/answers/open (not mounted)` | `backend/api/answers.py#list_open` | `backend.api.answers` |
 | POST | `/api/answers/open/{question_id} (not mounted)` | `backend/api/answers.py#answer_question` | `backend.api.answers` |
 | GET | `/api/answers/starter (not mounted)` | `backend/api/answers.py#starter` | `backend.api.answers` |
 | DELETE | `/api/answers/{answer_id} (not mounted)` | `backend/api/answers.py#delete_answer` | `backend.api.answers` |
@@ -32,7 +31,6 @@ Every HTTP and WebSocket (WS) route declared by a FastAPI decorator under `backe
 | POST | `/api/autopilot/pause (not mounted)` | `backend/api/autopilot.py#pause_autopilot` | `backend.api.autopilot` |
 | GET | `/api/browser/mailbox (not mounted)` | `backend/api/browser.py#mailbox_of_forms` | `backend.api.browser` |
 | POST | `/api/browser/open (not mounted)` | `backend/api/browser.py#open_browser` | `backend.api.browser` |
-| POST | `/api/browser/show-app (not mounted)` | `backend/api/browser.py#show_app_here` | `backend.api.browser` |
 | GET | `/api/browser/signed-in-sites (not mounted)` | `backend/api/browser.py#signed_in_sites` | `backend.api.browser` |
 | PUT | `/api/browser/signed-in-sites (not mounted)` | `backend/api/browser.py#set_signed_in_sites` | `backend.api.browser` |
 | GET | `/api/browser/status (not mounted)` | `backend/api/browser.py#browser_status` | `backend.api.browser` |
@@ -63,13 +61,10 @@ Every HTTP and WebSocket (WS) route declared by a FastAPI decorator under `backe
 | PUT | `/api/handover (not mounted)` | `backend/api/handover.py#put_setting` | `backend.api.handover` |
 | POST | `/api/handover/link (not mounted)` | `backend/api/handover.py#link` | `backend.api.handover` |
 | GET | `/api/health` | `backend/main.py#health` | `backend.main` |
-| GET | `/api/jobs (not mounted)` | `backend/api/jobs.py#list_jobs` | `backend.api.jobs` |
-| GET | `/api/jobs/{job_id} (not mounted)` | `backend/api/jobs.py#get_job` | `backend.api.jobs` |
 | GET | `/api/jobs/{job_id}/score (not mounted)` | `backend/api/jobs.py#get_job_score` | `backend.api.jobs` |
 | POST | `/api/monitor/refetch (not mounted)` | `backend/api/monitor.py#refetch` | `backend.api.monitor` |
 | POST | `/api/monitor/sources (not mounted)` | `backend/api/monitor.py#create_source` | `backend.api.monitor` |
-| POST | `/api/monitor/sources/{source_id}/pause (not mounted)` | `backend/api/monitor.py#pause` | `backend.api.monitor` |
-| POST | `/api/monitor/sources/{source_id}/resume (not mounted)` | `backend/api/monitor.py#resume` | `backend.api.monitor` |
+| POST | `/api/monitor/sources/{source_id}/{action} (not mounted)` | `backend/api/monitor.py#switch` | `backend.api.monitor` |
 | GET | `/api/monitor/status (not mounted)` | `backend/api/monitor.py#status` | `backend.api.monitor` |
 | GET | `/api/prepare (not mounted)` | `backend/api/prepare.py#list_requests` | `backend.api.prepare` |
 | POST | `/api/prepare (not mounted)` | `backend/api/prepare.py#add_requests` | `backend.api.prepare` |

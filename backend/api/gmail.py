@@ -48,31 +48,21 @@ async def status(db: DBSession) -> GmailStatusOut:
     )
 
 
-class MailboxTrackingOut(BaseModel):
-    on: bool
-    idle: bool  # the Gmail connection exists, so the mailbox in the JobPilot Chrome is not read
-    problem: Optional[str]
-    note: Optional[str]  # the mailbox is another address than the applications use
-    last_read_at: Optional[str]
-    interval_minutes: int
-    reads: str  # what the owner agrees to, in full
-
-
 class MailboxTrackingIn(BaseModel):
     on: bool
 
 
-@router.get("/mailbox", response_model=MailboxTrackingOut)
-async def mailbox_tracking(db: DBSession) -> MailboxTrackingOut:
+@router.get("/mailbox")
+async def mailbox_tracking(db: DBSession) -> tracking.Status:
     """Whether replies are read in the JobPilot Chrome's mailbox, and how the last read went."""
-    return MailboxTrackingOut(**await tracking.status(db))
+    return await tracking.status(db)
 
 
-@router.put("/mailbox", response_model=MailboxTrackingOut)
-async def set_mailbox_tracking(body: MailboxTrackingIn, db: DBSession) -> MailboxTrackingOut:
+@router.put("/mailbox")
+async def set_mailbox_tracking(body: MailboxTrackingIn, db: DBSession) -> tracking.Status:
     """The owner's switch. Off also forgets the last problem; stored mail rows stay."""
     choices.remember_mailbox_tracking(on=body.on, problem="", other_mailbox=False)
-    return MailboxTrackingOut(**await tracking.status(db))
+    return await tracking.status(db)
 
 
 class SyncOut(BaseModel):

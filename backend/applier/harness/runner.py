@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict, assert_never
 from urllib.parse import urlsplit
@@ -66,9 +67,10 @@ from backend.monitor.awake import stay_awake
 from backend.monitor.judge import given
 from backend.scraping import budget
 from backend.scraping.chrome_reader import ONE_STOP, objection_on, objections
+from backend.security.sanitizer import sanitize_url
 from backend.utils.time import naive_utc_now
 
-from . import accounts, mailbox, pace
+from . import accounts, mailbox, pace, stranger
 from .account_flow import AccountFlow, account_page, site_host
 from .agent import (
     _MAY_HAVE_SENT,
@@ -234,13 +236,17 @@ def _is_linkedin(url: str) -> bool:
     return host == "linkedin.com" or host.endswith(".linkedin.com")
 
 
-async def _follow_offsite_apply(page: Page, arrived: Callable[[str], None] | None = None) -> None:
+async def _follow_offsite_apply(
+    page: Page, arrived: Callable[[str], None] | None = None,
+    public: Callable[[str], None] | None = None,
+) -> None:
     """From a job posting, open its application form before the harness starts.
 
     The harness never clicks a link that reads like "Apply", so without this it stops
     on the posting with nothing filled (live runs 2026-11-15: LinkedIn to contactrh.com,
     then FANUC's SuccessFactors posting to its apply page). Links are followed with a
     plain GET (page.goto), never a click, so no page script runs and nothing is sent.
+    *public* gets the employer's address as the posting names it, before any redirect.
     """
     refuse_blocked_site(page.url)
     if _is_linkedin(page.url):
@@ -276,6 +282,8 @@ async def _follow_offsite_apply(page: Page, arrived: Callable[[str], None] | Non
             raise HarnessBlocked("The employer's link leads back to LinkedIn, to another page")
         if arrived:
             arrived(page.url)
+        if public:
+            public(target)
     for _ in range(_MAX_POSTING_HOPS):
         if await page.evaluate(_HAS_APPLICATION_FIELDS) or await account_page(page):
             return  # a form is here
@@ -350,6 +358,18 @@ async def _job_context(job_id: int | None):
     except (OSError, UnicodeError):
         cv_text = ""
     return (job.title if job else "", job.company if job else "", cv_text)
+
+
+async def _found_by_search(db: AsyncSession, job_id: int | None, url: str) -> bool:
+    """Whether a search found this address: everybody gets it. One that the owner gave may be his
+    own, as the link of an invitation is."""
+    from sqlalchemy import select
+
+    from backend.models.job import Job, JobMatch
+
+    row = (await db.execute(select(Job.apply_url, Job.url).join(JobMatch).where(
+        JobMatch.id == job_id))).first()
+    return row is not None and url in {sanitize_url(link) for link in row if link}
 
 
 async def _posting(db: AsyncSession, job_id: int | None) -> tuple[frozenset[str], str, str]:
@@ -1387,6 +1407,7 @@ class Filling:
     held: list[str] = field(default_factory=list[str])  # what the send check found
     stop_reason: str = ""  # what ended the form driver early
     inferred: dict[int, str] = field(default_factory=dict[int, str])  # stored answers of JobPilot, with their question
+    public: str = ""  # the job page as the search or its posting named it, "" for the owner's own link
     chain: ModelChain = field(init=False)
     result: HarnessResult | None = None
 
@@ -1507,6 +1528,8 @@ class Filling:
         async with AsyncSessionLocal() as db:
             self.facts = await answers.load_facts(db, company=self.company)
             self.countries, self.posting, self.board = await _posting(db, self.match_id)
+            self.public = self.apply_url if await _found_by_search(
+                db, self.match_id, self.apply_url) else ""
             prefs = await load_prefs(db)
             self.looks_for = json.dumps(
                 {"places": prefs.filters.locations, "remote only": prefs.filters.remote_only,
@@ -1577,7 +1600,7 @@ class Filling:
     async def to_form(self, page: Page) -> bool:
         """From the posting to its form, where the page names one way; True after a press of the
         site's own apply button."""
-        await _follow_offsite_apply(page, self.arrived)
+        await _follow_offsite_apply(page, self.arrived, self.named)
         # LinkedIn and Indeed keep their form behind the posting's own apply button.
         try:
             pressed = await open_site_form(page, self.arrived)
@@ -1623,6 +1646,7 @@ class Filling:
             writer=self.write, writer_failed_seconds=lambda: self.writing.failed_seconds,
             letter_file=self.letter_file, known=self.known, infer=self.infer_answer,
             may_solve=self.may_solve if self.unattended else None,
+            stranger=partial(stranger.leads_to, self.public) if self.public else None,
             notify=self.notify, arrived=self.arrived, pause=human_pause, trace=self.trace,
             open_phone=None if self.alone else (
                 lambda tab, kind: handover.start(tab, kind, request_id=self.state.wanted)),
@@ -1632,6 +1656,9 @@ class Filling:
             unattended=self.unattended, alone=self.alone, accept_terms=auto.accept_terms,
             declare_notices=auto.declare_notices, verify_forms=auto.verify_forms,
         )
+
+    def named(self, url: str) -> None:
+        self.public = self.public and url
 
     def arrived(self, url: str) -> None:
         refuse_blocked_site(url)

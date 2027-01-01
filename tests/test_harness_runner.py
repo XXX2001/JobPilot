@@ -1539,3 +1539,14 @@ async def test_a_tab_that_disappears_during_the_look_counts_as_touched(tab, monk
     await tab.page.close()
     assert not await runner._untouched(tab.page, chain, result)
 
+
+@pytest.mark.parametrize("found", [True, False])
+async def test_only_a_job_that_a_search_found_is_handed_on(monkeypatch, tab, found):
+    asked = AsyncMock(return_value=ready())
+    monkeypatch.setattr(runner, "run_harness", asked)
+    monkeypatch.setattr(runner, "_found_by_search", AsyncMock(return_value=found))
+    monkeypatch.setattr(runner, "_follow_offsite_apply", AsyncMock(
+        side_effect=lambda page, arrived, public: public("https://jobs.example/o")))
+    await apply(tab)
+    ask = asked.await_args.args[1].stranger
+    assert ask.args == ("https://jobs.example/o",) if found else ask is None

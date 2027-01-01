@@ -4,6 +4,16 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## Forms behind a button that sends — 2027-01-01
+
+- **An "Apply" button that opens its form only by sending a request is pressed.** JobPilot still refuses that request in
+  your browser, where the site may know you. It presses the button once in a second browser that holds nothing of yours,
+  after a check that both show the same job, and opens the address where that led. Seen on France Travail and on a common French application system.
+- **Fixed:** "Add to my selection" beside a posting was taken for an empty required field, a job search that shares a form
+  with "Apply" for the application, and a cookie notice that speaks of recruitment was left open.
+- **An "Apply" button below the screen is brought into view** before a run ends without a form.
+- **Still yours:** an employer who only gives an e-mail address, and a form that the site shows under the same address.
+
 ## Forms on any site — 2027-01-01
 
 - **A notice about cookies or tracking is refused in many more words** ("Je refuse", "Non merci"). A notice that only

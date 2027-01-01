@@ -378,7 +378,7 @@ _TAB_JS = r"""handed => {
             let inside = null;
             try { inside = e.contentDocument && e.contentWindow; } catch {}
             if (inside) { pages.push(inside); walk(inside, inside.document); }
-            else if (!/captcha|challenges\.cloudflare/i.test(e.src)) hidden = true;
+            else if (!/captcha|^challenges\.cloudflare/i.test(URL.parse?.(e.src)?.host || '')) hidden = true;
         }
     };
     pages.push(window);
@@ -402,8 +402,8 @@ async def _left_tab(target: str) -> LeftTab:
     """What became of the tab of a form that JobPilot left open.
 
     "sent": a form was submitted, or words of a receipt stand there, also beside a job search or
-    similar jobs, or something was pressed that nobody can account for. "used": somebody typed or
-    pressed there, or opened another page, and then left it for a day.
+    similar jobs. "used": somebody typed or pressed there, or opened another page, or may have done
+    so before the first look, and then left it for a day.
     """
     try:
         tab = await find_tab(target)
@@ -419,9 +419,9 @@ async def _left_tab(target: str) -> LeftTab:
     if state["submitted"] or _A_RECEIPT.search(fold(state["text"])) or (
             classify_page(text=state["text"], invalid_count=0, url="").outcome == "confirmed"):
         return "sent"
-    if state["used"] or state["hidden"] or not state["same"]:
+    if state["used"] or state["hidden"] or not state["same"] or not state["known"]:
         return "used" if still >= THEIRS else "in use"
-    return "untouched" if state["known"] else "sent"
+    return "untouched"
 
 
 async def _end_picked(db: AsyncSession) -> None:

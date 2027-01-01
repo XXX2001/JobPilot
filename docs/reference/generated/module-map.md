@@ -84,7 +84,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/execute.py` | 513 | Execute only observed DOM targets through async Playwright. |
 | `backend/applier/harness/form_config.py` | 138 | Load the owner's confirmed form model selection for each use. |
 | `backend/applier/harness/form_model.py` | 1182 | Keep form choices within observed controls and owner-supplied facts. |
-| `backend/applier/harness/infer.py` | 984 | Answer a question that no stored answer covers from the papers, instead of asking the owner. |
+| `backend/applier/harness/infer.py` | 1079 | Answer a question that no stored answer covers from the papers, instead of asking the owner. |
 | `backend/applier/harness/mailbox.py` | 685 | Read verification mail through the existing Chrome session, without clicking mail. |
 | `backend/applier/harness/marks.py` | 113 | Add shared control numbers without hiding the controls themselves. |
 | `backend/applier/harness/outcome.py` | 378 | What a run of the form driver gives back, and how it stops. |

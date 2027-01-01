@@ -66,6 +66,7 @@ The mode (off, automatic, local only, Claude only), your server's address and th
 | `FORM_MODEL_CALLS` | `90` | Model calls for one form; 10 are kept for the end |
 | `HARNESS_MAX_ACTIONS` | `60` | Actions on one form |
 | `WAITING_TABS_MAX` | `3` | Filled forms that may wait for you |
+| `AUTOPILOT_TABS_MAX` | `6` | The same while autopilot is on; the larger of the two counts then |
 | `ATTEMPTS_PER_DAY_MAX` | `30` | Forms started in one day, sent or not, after which autopilot starts no more of its own picks. Forms you queue yourself still start |
 | `SAME_HOST_GAP_SECONDS` | `480,720` | Shortest and longest pause between two forms on one site |
 | `OTHER_HOST_GAP_SECONDS` | `90` | Pause between two forms on different sites |
@@ -78,8 +79,8 @@ Stored in the database, set in Settings, not in the environment:
 | Where in Settings | Stored as | Default | Effect |
 |---|---|---|---|
 | Search, "Adapt the CV to each job" | `search_settings.cv_tailoring_enabled` | on | Before a form is filled, JobPilot adapts the CV to the job and attaches it when every check passed; otherwise it attaches the base CV and the request says why. Off: always the base CV. See [Documents](architecture/documents.md#the-cv-of-a-prepared-form) |
-| Profile, "How written texts refer to you" | `user_profile.text_voice` | avoid gendered forms | `feminine`, `masculine` or `neutral`, for every text JobPilot writes into a form |
-| Profile, "Write in the posting's language even below B2" | `user_profile.write_below_b2` | off | Off: below B2 in the posting's language, a text is written in English when your level there is B2 or higher, else in the language of your CV, and kept simple. Your levels are read from the stored answer "Languages and levels" and from your CV. See [Written texts](architecture/form-driver.md#written-texts) |
+| You, Profile, "How written texts refer to you" | `user_profile.text_voice` | avoid gendered forms | `feminine`, `masculine` or `neutral`, for every text JobPilot writes into a form |
+| You, Profile, "Write in the posting's language even below B2" | `user_profile.write_below_b2` | off | Off: below B2 in the posting's language, a text is written in English when your level there is B2 or higher, else in the language of your CV, and kept simple. Your levels are read from the stored answer "Languages and levels" and from your CV. See [Written texts](architecture/form-driver.md#written-texts) |
 
 A local form model writes texts and CV edits with a token limit and low reasoning effort (`chat_template_kwargs.reasoning_effort=low`). These are sent only to the server of the form model, never to a hosted provider. `LLM_DISABLE_THINKING` stays a separate switch for the generation model.
 
@@ -91,7 +92,7 @@ A local form model writes texts and CV edits with a token limit and low reasonin
 | `CAPTCHA_MODEL_NAME` | `d1-2B` | Model name sent with each request |
 | `CAPTCHA_MODEL_API_KEY` | empty | Optional bearer key |
 
-`CAPTCHA_SOLVER_ENABLED` switches the solver only, not the title gate. A hosted endpoint receives what the gate sends: what you are looking for, and job titles, companies and places.
+`CAPTCHA_SOLVER_ENABLED` switches the solver only, not the title gate. The other `captcha_*` settings tune the solver; they are listed in [config-vars](reference/generated/config-vars.md). A hosted endpoint receives what the gate sends: what you are looking for, and job titles, companies and places.
 
 ### Sites in your own session
 
@@ -123,7 +124,7 @@ For hosted Jev, use `DECISION_MODEL_URL=https://api.typesafe.ai/v1/systemone` an
 
 | Env var | Field | Default | Required? |
 |---|---|---|---|
-| `BROWSER_LLM_PROVIDER` | `BROWSER_LLM_PROVIDER` | `openai` | `openai` only (anthropic only via OpenAI-compatible `base_url`) |
+| `BROWSER_LLM_PROVIDER` | `BROWSER_LLM_PROVIDER` | `openai` | `openai`, or `anthropic` with an OpenAI-compatible `BROWSER_LLM_BASE_URL` |
 | `BROWSER_LLM_MODEL` | `BROWSER_LLM_MODEL` | `""` | Optional |
 | `BROWSER_LLM_BASE_URL` | `BROWSER_LLM_BASE_URL` | `""` | OpenAI-compatible endpoint |
 | `BROWSER_LLM_API_KEY` | `BROWSER_LLM_API_KEY` (secret) | `""` | See validation rules |
@@ -153,7 +154,7 @@ LLM_MODEL=Qwen3.6-27B-MTP                  # must match the served model id
 |---|---|---|---|
 | `OPENAI_API_KEY` | `OPENAI_API_KEY` (secret) | `""` | Fallback key for `openai`-provider roles when the generic `*_API_KEY` is empty |
 | `ANTHROPIC_API_KEY` | `ANTHROPIC_API_KEY` (secret) | `""` | Required if generation provider is `anthropic` (or set `LLM_API_KEY`) |
-| `SERPAPI_KEY` | `SERPAPI_KEY` (secret) | `""` | Optional — Google-jobs search fallback; app runs fine without it |
+| `SERPAPI_KEY` | `SERPAPI_KEY` (secret) | `""` | Declared in the settings; no code reads it |
 | `CREDENTIAL_KEY` | `CREDENTIAL_KEY` (secret) | `""` → auto-generated | See below |
 
 `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` are per-provider keys used when the generic role key (`LLM_API_KEY` etc.) is empty.
@@ -255,7 +256,7 @@ A job board accepts few signed-out requests. These settings keep JobPilot inside
 | `BOARD_BACKOFF_MAX_SECONDS` | `BOARD_BACKOFF_MAX_SECONDS` | `86400` | Longest silence after repeated refusals |
 | `SEARCH_TICK_SECONDS` | `SEARCH_TICK_SECONDS` | `30` | How often the search plan looks for a request it may send. A tick sends at most one request per site, and most ticks send none |
 | `SEARCH_REPEAT_HOURS` | `SEARCH_REPEAT_HOURS` | `0` | Hours after which the finished searches of a board start again by themselves, from the automation level **Find** on. `0` means 24. At the level **Off**, a cycle starts only when you press "Scan for Jobs". While no level was ever saved, `0` means never |
-| `ENRICH_DAILY_MAX` | `ENRICH_DAILY_MAX` | `50` | Posting pages asked for signed out per day to read descriptions, best title first. Reading also stops while three times your daily application limit of jobs in "Apply first" wait |
+| `ENRICH_DAILY_MAX` | `ENRICH_DAILY_MAX` | `50` | Posting pages asked for signed out per day to read descriptions, best title first. Reading also stops while three times your daily application limit of jobs in "Apply first" wait, or ten times that limit of described jobs wait for a verdict |
 | `CHROME_READ_GAP_SECONDS` | `CHROME_READ_GAP_SECONDS` | `120,300` | Shortest and longest wait, in seconds, between two pages (postings or searches) opened in the signed-in JobPilot Chrome. Only for a site that you allowed JobPilot to use with your sign-in. Each wait is drawn at random between the two |
 | `CHROME_READ_DAILY` | `CHROME_READ_DAILY` | `150` | Pages opened in the signed-in JobPilot Chrome per site and day (UTC): postings, and searches where `CHROME_SEARCH_SITES` allows them. `0` switches that reader off: posting pages are then asked for signed out |
 | `CHROME_SEARCH_SITES` | `CHROME_SEARCH_SITES` | empty | Boards whose results pages are opened in the signed-in JobPilot Chrome instead of signed out. Only `linkedin` works, for France and Greece. It needs the site to be allowed in Settings |

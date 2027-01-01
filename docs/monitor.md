@@ -19,6 +19,7 @@ The monitor finds new postings within minutes, stores each once and scores it. T
 ```
 APScheduler "monitor_tick" (every MONITOR_TICK_SECONDS, max_instances=1, coalesce=True)
   monitor_tick                                         poller.py#monitor_tick
+    returns at once at the automation level Off
     due = enabled job_sources rows with config["adapter"] and next_poll_at NULL or past
     gather(poll_one(...)) under Semaphore(MONITOR_MAX_CONCURRENCY), one shared httpx client (20 s timeout)
       poll_source(db, source, client, notify_text)                     poller.py#poll_source
@@ -104,7 +105,7 @@ Filters come from `SearchSettings` through `_load_filters` (`backend/monitor/pol
 
 ## Shortlist
 
-The `shortlist` job runs every `SHORTLIST_TICK_SECONDS` (120), with the monitor on or off, and does nothing until criteria are saved. It first runs the [title gate](architecture/matching-and-shortlist.md#the-title-gate), then takes 5 matches, newest first.
+The `shortlist` job runs every `SHORTLIST_TICK_SECONDS` (120), with the monitor on or off, and does nothing until criteria are saved. At the automation level **Off** it only judges what a search that you asked for since then found (`backend/applier/autopilot.py#asleep`). It first runs the [title gate](architecture/matching-and-shortlist.md#the-title-gate), then takes 5 matches, newest posting first.
 
 1. It fetches the full text and open state for SmartRecruiters, Greenhouse, Ashby and Lever postings. A closed posting becomes `closed`. A text shorter than 80 characters becomes `title_only`.
 2. A model judges the rest against your criteria (**Settings, You, Criteria**) and profile: `apply`, `maybe` or `skip`, with a reason, a quote from the posting and what is missing. A quote that is not in the posting, or an `apply` with missing requirements, turns the verdict into `maybe`. `skip` needs a criterion or profile point you gave; an unstated salary gives `maybe`.

@@ -12,7 +12,7 @@ The data lives in one SQLite database, accessed with SQLAlchemy (a Python object
 
 | File | What it holds | Rule it must keep |
 |---|---|---|
-| `backend/models/job.py` | Job sources, jobs, matches | The constraint allows one match per job and batch day; the writers keep one match per job |
+| `backend/models/job.py` | Job sources, jobs, matches, the board search plan and the request budget of each site | The constraint allows one match per job and batch day; the writers keep one match per job |
 | `backend/models/application.py` | Applications and their events | A non-manual application has a match |
 | `backend/models/document.py` | Tailored documents | Type is `cv` or `letter` |
 | `backend/models/operation.py` | Document operations | One active operation per match |
@@ -30,6 +30,7 @@ The data lives in one SQLite database, accessed with SQLAlchemy (a Python object
 ```mermaid
 erDiagram
   JobSource ||--o{ Job : found
+  JobSource ||--o{ SearchPlanItem : searched
   Job ||--o{ JobMatch : scored
   JobMatch ||--o{ TailoredDocument : has
   JobMatch ||--o{ DocumentOperation : requests
@@ -44,7 +45,7 @@ erDiagram
   StoredAnswer ||--o{ AnswerWording : approved
 ```
 
-The other tables have no foreign keys: `UserProfile`, `SearchSettings`, `SiteCredential`, `BrowserSession`, `GmailCredential`, `FormModelSetting` and `AutopilotSetting`. The last two allow one row only.
+The other tables have no foreign keys: `UserProfile`, `SearchSettings`, `SiteCredential`, `BrowserSession`, `GmailCredential`, `FormModelSetting`, `AutopilotSetting` and `HostBudget`. `FormModelSetting` and `AutopilotSetting` allow one row only. `HostBudget` and `SearchPlanItem` belong to [job discovery](job-discovery.md#the-request-budget).
 
 Deleting a match removes its documents, operations, requests and questions, and empties the match link of its manual applications. The database refuses the delete when an automatic or assisted application points to the match, because such a row needs a match. Deleting an application removes its events and mail links.
 
@@ -141,6 +142,7 @@ Writers: `backend/applier/prepare.py#enqueue`, `backend/applier/prepare.py#begin
 | Open question | `open`, `answered`, `dropped`; kind `fact`, `consent`, `sensitive` | `backend/models/assist.py#OpenQuestion` |
 | Stored answer class | `fact`, `changes`, `company`, `written` | `backend/models/assist.py#StoredAnswer` |
 | Form model mode | `off`, `auto`, `local`, `claude` | `backend/models/assist.py#FormModelSetting` |
+| Automation level kept while sending is off | `off`, `find`, `prepare` (column `autopilot_settings.stage`) | `backend/models/assist.py#AutopilotSetting` |
 | Mail category | `noise`, `rejection`, `offer`, `interview_invite`, `ats_ack`, `unknown` | `backend/models/gmail.py#GmailMessage` |
 
 ### Migrations

@@ -54,7 +54,9 @@ All routes, with methods and paths, are in [api-routes.md](../reference/generate
 | `backend/api/answers.py` | Stored answers and open form questions |
 | `backend/api/form_model.py` | Choice and test of the form model |
 | `backend/api/prepare.py` | The queue of forms to fill |
-| `backend/api/autopilot.py` | Autopilot switch, options, active hours, pause |
+| `backend/api/autopilot.py` | Automation level, options, active hours, pause |
+| `backend/api/usage.py` | What the model calls of the last days used |
+| `backend/api/handover.py` | Phone hand-over: setting, link, and the phone page with its socket |
 | `backend/api/applications.py` | Application records, apply, review decision, sent or not sent |
 | `backend/api/applications_export.py` | CSV (comma-separated values) export |
 | `backend/api/documents.py` | CVs and letters: PDF files, differences, regeneration |
@@ -70,7 +72,7 @@ Two routes live in `backend/main.py`: `backend/main.py#health` and `backend/main
 ### Request and response models
 
 - Pydantic models are declared in the router module that uses them. There is no shared schema package.
-- Request models of the answers, prepare, autopilot, form-model, shortlist and browser routers reject unknown fields (`extra="forbid"`).
+- Request models of the answers, prepare, autopilot, form-model, shortlist, browser and handover routers reject unknown fields (`extra="forbid"`).
 - Some routes return plain dictionaries with no `response_model`, for example in `backend/api/answers.py` and `backend/api/monitor.py`. Their shape is only in the code.
 - The routers have `redirect_slashes=False` (the Gmail and correspondence routers do not set it; the application sets it too).
 
@@ -101,7 +103,7 @@ Server to client. Each message has a `type` field, which tells the models apart 
 
 | `type` | Model | Sent by |
 |---|---|---|
-| `status` | `backend/api/ws_models.py#Status` | `backend/scheduler/batch_runner.py#BatchRunner`, `backend/scraping/orchestrator.py#ScrapingOrchestrator`, `backend/browser/sessions.py#note_state`, `backend/applier/harness/account_flow.py#_tell` |
+| `status` | `backend/api/ws_models.py#Status` | `backend/scheduler/batch_runner.py#BatchRunner`, `backend/scraping/orchestrator.py#ScrapingOrchestrator`, `backend/scraping/plan.py#PacedSearch`, `backend/browser/sessions.py#note_state`, `backend/applier/harness/account_flow.py#_tell` |
 | `job_progress` | `backend/api/ws_models.py#JobAssessment` | The batch runner, through `backend/api/ws.py#broadcast_job_assessment` |
 | `apply_review` | `backend/api/ws_models.py#ApplyReview` | `backend/applier/auto_apply.py`, `backend/applier/form_filler.py` |
 | `login_required` | `backend/api/ws_models.py#LoginRequired` | `backend/scraping/session_manager.py#BrowserSessionManager`, `backend/applier/harness/runner.py` |
@@ -155,7 +157,7 @@ Loopback rules:
 - The WebSocket needs the session and a trusted origin. `tests/test_access_boundary.py#test_websocket_requires_session_and_trusted_origin`
 - WebSocket payloads are models (`backend/api/ws.py#ConnectionManager._encode`). `tests/test_ws_broadcaster.py#test_broadcast_encodes_pydantic_model_as_json`
 - A change in `backend/api/ws_models.py` needs the same change in `frontend/src/lib/types/ws.ts`, including `frontend/src/lib/types/ws.ts#asWSMessage`. No code generation exists and no test compares the two.
-- Validation errors of the answers, prepare, autopilot, form-model and job-site password routes do not repeat the submitted values. Other routes keep FastAPI's default 422 body, which can echo the input. `tests/test_answers.py#test_error_text_does_not_echo_submitted_value`, `tests/test_job_site_accounts.py#test_malformed_json_never_echoes_password`
+- Validation errors of the answers, prepare, autopilot, form-model, handover and job-site password routes do not repeat the submitted values. Other routes keep FastAPI's default 422 body, which can echo the input. `tests/test_answers.py#test_error_text_does_not_echo_submitted_value`, `tests/test_job_site_accounts.py#test_malformed_json_never_echoes_password`
 - A review approval names a review and a revision, and a retry with the same key returns the same answer. `tests/test_review_decision.py#test_stale_revision_is_rejected`, `tests/test_review_decision.py#test_duplicate_command_returns_the_saved_ack_once`
 - Exception text does not leave the health probe (`backend/main.py#health`).
 

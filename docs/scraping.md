@@ -1,9 +1,10 @@
 # Job scraping & sources
 
-JobPilot discovers postings on two paths:
+JobPilot discovers postings on three paths:
 
 - **The discovery monitor** (`backend/monitor/`, `backend/scraping/sources/`) — always on when enabled. Deterministic HTTP polls of job boards every minute or few, no LLM, no browser, logged out. Stores and scores; the shortlist then decides what to announce. See [The discovery monitor](#the-discovery-monitor).
-- **The batch scrape** (`ScrapingOrchestrator`) — on demand, started from `POST /api/queue/refresh`: an HTTP + single-LLM-call tier and a browser-use agent tier. The rest of this page from [Overview](#overview) on describes it.
+- **The paced board search** (`backend/scraping/plan.py`) — the job boards, a few requests per hour per site. Described in [job discovery](architecture/job-discovery.md#the-paced-board-search).
+- **The batch scrape** (`ScrapingOrchestrator`) — on demand, started from `POST /api/queue/refresh`: a browser-use agent over custom sites and `browser` sources that are not job boards. The rest of this page from [Overview](#overview) on describes it and the page fetcher.
 
 ## The discovery monitor
 
@@ -11,7 +12,7 @@ Off by default. Set `MONITOR_ENABLED=true` and restart: the app's APScheduler th
 
 ### What one tick does
 
-`monitor_tick` (`backend/monitor/poller.py`) selects the enabled `job_sources` rows that carry an adapter and are due (`next_poll_at` null or past), and polls them concurrently, at most `MONITOR_MAX_CONCURRENCY` at a time. For each source, `poll_source`:
+`monitor_tick` (`backend/monitor/poller.py`) selects the enabled `job_sources` rows that carry an adapter and are due (`next_poll_at` null or past), and polls them concurrently, at most `MONITOR_MAX_CONCURRENCY` at a time. It does nothing while the automation level is Off. For each source, `poll_source`:
 
 1. Calls the adapter with the stored `etag` and `last_scraped_at`. A `304 Not Modified` ends the poll there.
 2. `upsert_discovered` stores the jobs. Identity is `(source, external_id)`, with `dedup_hash` as the cross-source fallback; a job already stored is not inserted again.
@@ -94,7 +95,7 @@ Soak, 2026-11-14 16:00–18:00 UTC, 2 hours, same 30 sources, Saturday evening: 
 
 ## Overview
 
-The batch scrape lives in `backend/scraping/`. One `ScrapingOrchestrator` (`backend/scraping/orchestrator.py:76`) coordinates a single "batch" — one scan triggered by a user or the scheduler. It receives all collaborators by constructor injection (so the app can wire real ones and tests can mock them), runs two phases, then post-filters by date and deduplicates.
+The batch scrape lives in `backend/scraping/`. One `ScrapingOrchestrator` (`backend/scraping/orchestrator.py`) coordinates one run. It gets its collaborators by constructor injection, runs two phases, then filters by date and deduplicates.
 
 | File | Role |
 |------|------|
@@ -111,89 +112,74 @@ Every source produces `RawJob` objects (`backend/models/schemas.py`). The orches
 
 ## The orchestrator: two phases
 
-`ScrapingOrchestrator.scrape_batch()` (`orchestrator.py:106`) takes keywords, a list of `JobSource` ORM records, a `location` string, `max_results_per_source`, and `max_age_days`. It partitions sources by `source.type` and runs:
+`ScrapingOrchestrator.scrape_batch()` takes keywords, `JobSource` records, a `location` string, `max_results_per_source` and `max_age_days`. It splits the sources by `source.type`.
 
 ### Phase 1 — Browser sources (sequential, human-like delay)
 
-Sources with `type == "browser"` are processed one at a time (`orchestrator.py:205-364`) with randomized delays (`asyncio.sleep(random.uniform(1, 3))` between sites, 1-2 s between keyword searches) to avoid hammering servers. For each source:
+Sources with `type == "browser"` that are not job boards are processed one at a time, with randomized delays (`asyncio.sleep(random.uniform(1, 3))` between sites, 1-2 s between keyword searches) to avoid hammering servers. For each source:
 
 1. If the site `requires_login` (`SITE_CONFIGS`), a session manager is present and the site is not LinkedIn, Indeed or Welcome to the Jungle (their one session is in the JobPilot Chrome; the search reads them signed out), `session_mgr.get_or_create_session()` is invoked first. Without that, the search runs logged out.
 2. A prompt template is chosen: `source.prompt_template` if set, else `SITE_PROMPTS[source.name]`, else `SITE_PROMPTS["generic"]`.
-3. Keywords are searched **one at a time** (`orchestrator.py:245`) so combined queries don't over-narrow results; `per_kw_max` distributes the per-source budget across keywords (min 5 each).
+3. Keywords are searched **one at a time** so combined queries don't over-narrow results; `per_kw_max` distributes the per-source budget across keywords (min 5 each).
 4. The browser agent searches each keyword. A job board is not searched here: the [paced board search](architecture/job-discovery.md#the-paced-board-search) owns it, and reads `config.max_pages`.
 
 ### Phase 2 — Custom (lab) URL sources (parallel)
 
-Sources with `type == "lab_url"` need no login, so they run concurrently through `AdaptiveScraper` with the `SITE_PROMPTS["lab_website"]` template (`orchestrator.py:369-403`).
+Sources with `type == "lab_url"` need no login, so they run concurrently through `AdaptiveScraper`, with their own prompt template or `SITE_PROMPTS["lab_website"]`.
 
 ### Post-processing
 
 After all phases:
 
-- **Date filter** (`orchestrator.py:408-415`): if `max_age_days` is set, jobs older than the cutoff are dropped. Jobs with no `posted_at` are kept (can't be filtered) — a safety net for sources that lack URL-level date filtering.
-- **Dedup** (`orchestrator.py:420-424`): `JobDeduplicator.deduplicate()` collapses duplicates.
+- **Date filter**: if `max_age_days` is set, jobs older than the cutoff are dropped. Jobs with no `posted_at` are kept (can't be filtered) — a safety net for sources that lack URL-level date filtering.
+- **Dedup**: `JobDeduplicator.deduplicate()` collapses duplicates.
 
 Throughout, progress is streamed to the frontend via `broadcast_status(...)` (WebSocket), and every source attempt is recorded in `SourceHealthTracker`.
 
-## The tiered scraping strategy (Phase 1)
+## The page fetcher and the browser agent
 
-> **Changed:** the job boards (LinkedIn, Indeed, Google Jobs, Welcome to the Jungle, Glassdoor) are no longer searched by the batch run or by the browser agent. A search plan sends their requests one at a time inside a request budget per site, and reads LinkedIn pages in code. The current behaviour is in [job discovery](architecture/job-discovery.md#the-paced-board-search). The text below describes the fetcher's steps, which the plan still uses (URL, fetch, clean, extract, parse), and the browser agent; the cheap-first fallback from Tier 1 to Tier 2 no longer exists for the boards.
+The job boards are not searched by the batch run or by the browser agent. The [paced board search](architecture/job-discovery.md#the-paced-board-search) sends their requests, one at a time, inside a request budget per site. The orchestrator has no fallback from the fetcher to the agent.
 
-The orchestrator has no fallback from Tier 1 to Tier 2. It calls only the browser agent. The plan calls the fetcher.
+### `ScraplingFetcher`
 
-### Tier 1 — `ScraplingFetcher`
+`backend/scraping/scrapling_fetcher.py`. The paced search and the description reads use it.
 
-`scrapling_fetcher.py:41`. The point of Tier 1 is cost: it reduces "~20 LLM API calls per site/keyword to 1" and cuts wall-clock from 60-180 s to ~10-30 s. The flow of `scrape_job_listings()` (`scrapling_fetcher.py:56`):
+1. **Search URL** — `_build_search_url()` turns keywords, location, country, age and page into a search URL per site:
+   - LinkedIn — `?keywords=&location=&f_TPR=r{seconds}&sortBy=DD`, pagination `&start=`.
+   - Indeed — regional domain, `&fromage={days}`, pagination `&start=`.
+   - Google Jobs — `udm=8` results page. **Known gap:** it has no clean pagination, so `page` is ignored.
+   - Welcome to the Jungle — `&page={N}` and a country refinement.
+   - Glassdoor — `_IP{N}.htm` page suffix (brittle).
+   - Unknown site — `base_url` unchanged.
+2. **Fetch** — `fetch_page()` takes a grant from the [request budget](architecture/job-discovery.md#the-request-budget) and sends one plain request, without the saved sign-in and without retry. A refusal raises `SiteBlocked`.
+3. **Read** — `read_listing()` and `read_posting()` read a page in code when the board's structure is known (LinkedIn). Else the page is cleaned (`_clean_html()`) and the writing model extracts the text with one call.
 
-1. **Build a search URL** — `_build_search_url()` (`scrapling_fetcher.py:205`) turns keywords/location/country/age/page into a real per-site search URL. Each adapter is hand-written:
-   - LinkedIn — `?keywords=&location=&f_TPR=r{seconds}&sortBy=DD`, pagination `&start={(page-1)*25}`.
-   - Indeed — regional domain via `indeed_domain(cc)`, `&fromage={days}`, pagination `&start={(page-1)*10}`.
-   - Google Jobs — `udm=8` SERP via `google_domain(cc)`, `&chips=date_posted:...`. **Known gap:** the SERP exposes no clean pagination, so `page` is accepted but ignored.
-   - Welcome to the Jungle — Algolia `&page={N}` (1-indexed) + country refinement.
-   - Glassdoor — `_IP{N}.htm` page suffix (brittle); date filtering deferred to the post-scrape filter.
-   - Unknown site → returns `base_url` unchanged.
-2. **Fetch HTML** — `fetch_page()` (`scrapling_fetcher.py`) makes one plain `Fetcher` request, without the saved sign-in. A refusal (403, 429, a challenge or a sign-in page) raises `SiteBlocked`: the source shows as failed, and neither the browser agent nor the remaining keywords are tried.
-3. **Clean HTML** — `_clean_html()` (`scrapling_fetcher.py:303`) parses with lxml, optionally scopes to a `SITE_CONTENT_SELECTORS` container, strips noise tags (script/style/nav/footer/svg/iframe…), keeps only `href`/`class`/`data-job-id`/`data-entity-urn`, converts to markdown via `markdownify`, collapses whitespace, and truncates to `MAX_SCRAPLING_CONTENT_CHARS`. A repeated selector miss is counted per site (`_selector_miss_counts`) and falls back to the full page. For Google Jobs it promotes `data-share-url` to an `href` so the link survives markdown conversion.
-4. **Extract** — `_extract_jobs()` (`scrapling_fetcher.py:404`) formats the cleaned content into a site-specific (or `"default"`) template from `EXTRACTION_PROMPTS` and makes a **single** `self._llm.generate_text(prompt)` call.
-5. **Parse** — `extract_json_from_text` + `parse_jobs_from_json` turn the raw response into sanitized `RawJob`s.
-
-A refusal raises `SiteBlocked`, and a page that could not be fetched or read raises another error. An empty list means the page was read and holds no job. The plan treats an empty list from a page that does not say it has no result as an error ([job discovery](architecture/job-discovery.md#the-paced-board-search)).
+A page that could not be fetched or read raises an error. The plan treats an empty list from a page that does not say it has no result as an error.
 
 ### Tier 2 — `AdaptiveScraper`
 
-`adaptive_scraper.py:26`. A full [browser-use](https://github.com/browser-use/browser-use) `Agent` that navigates and extracts without hardcoded selectors — it works on any site, at the cost of many LLM calls. `scrape_job_listings()` (`adaptive_scraper.py:44`):
+`adaptive_scraper.py`. A full [browser-use](https://github.com/browser-use/browser-use) `Agent` that navigates and extracts without hardcoded selectors — it works on any site, at the cost of many LLM calls. `scrape_job_listings()`:
 
 - Builds the task prompt via `format_prompt(site, ...)` for known templates, or a best-effort `.format()` for custom user templates.
 - Launches a `Browser` with `headless=settings.jobpilot_scraper_headless`, optional `executable_path` from `get_chromium_executable()`, and an optional saved `storage_state` (login session; never for LinkedIn, Indeed and Welcome to the Jungle).
 - Runs the `Agent` with `max_steps=20` under a 180 s `asyncio.wait_for`, with **2 attempts** and exponential backoff. The browser is always `stop()`-ed in `finally`.
 - Parses the agent result through `_parse_agent_result()` (handles `final_result()`, `extracted_content`, or raw string) → `json_utils`.
 
-`scrape_job_details()` (`adaptive_scraper.py:151`) is a sibling that opens a single posting (`max_steps=8`, 90 s timeout) and returns a `JobDetails`. Both return `[]` / `None` if `browser_use` isn't installed. A search in which the agent fails or gives no answer raises `RuntimeError`.
+`scrape_job_details()` is a sibling that opens a single posting (`max_steps=8`, 90 s timeout) and returns a `JobDetails`. Both return `[]` / `None` if `browser_use` isn't installed. A search in which the agent fails or gives no answer raises `RuntimeError`.
 
-## Provider-agnostic LLM
+## Models
 
-Both tiers route their LLM calls through the LLM factory (`backend/llm/factory.py`), selected by config and applied on restart.
-
-- **Tier 1** gets an `LLMClient` injected at construction. `backend/main.py:141,153` builds it with `make_llm_client()` (driven by [`LLM_PROVIDER`](llm-providers.md)) and passes it to `ScraplingFetcher(llm_client=gen_client)`. The fetcher only calls `self._llm.generate_text(...)`, so it is agnostic to the underlying provider.
-- **Tier 2** builds its model lazily in `AdaptiveScraper._make_llm()` (`adaptive_scraper.py:34`), which calls `make_browser_llm()`. That factory returns a browser-use `Chat*` for `BROWSER_LLM_PROVIDER`: `ChatOpenAI` (with `BROWSER_LLM_BASE_URL`) for OpenAI / OpenAI-compatible endpoints (an OpenAI-compatible `base_url` also reaches other providers this way). Anthropic requires an OpenAI-compatible `base_url` because browser-use ships no `ChatAnthropic` (`factory.py:48-62`).
-
-If `browser_use` isn't importable, `_make_llm()` returns `None` and Tier 2 becomes a no-op.
+The page fetcher gets the writing model; the browser agent builds its own with `make_browser_llm()`. See [language models](architecture/llm.md). If `browser_use` cannot be imported, the agent does nothing.
 
 ## The `SCRAPLING_ENABLED` flag
 
-`SCRAPLING_ENABLED: bool = True` (`backend/config.py:67`) is the master switch for Tier 1. At startup `main.py:153` does:
-
-```python
-scrapling = ScraplingFetcher(llm_client=gen_client) if settings.SCRAPLING_ENABLED else None
-```
-
-When `False`, the job boards are not searched at all, because the browser agent keeps no request budget. Other browser sources go to the browser agent as before. (A sibling flag, `APPLY_TIER1_ENABLED`, mirrors this for the application/filler path.)
+`SCRAPLING_ENABLED` (default on) builds the page fetcher. When off, the job boards are not searched at all, because the browser agent keeps no request budget. Other `browser` sources go to the agent as before.
 
 ## Supporting components
 
 ### `BrowserSessionManager` (`session_manager.py`)
 
-Persists login state so a user logs in once per site. Storage state lives at `data/browser_profiles/{site}/state.json` (with backward-compat for the old flat `data/browser_sessions/{site}_state.json`). `get_or_create_session()` (`session_manager.py:58`):
+Persists login state so a user logs in once per site. Storage state lives at `data/browser_profiles/{site}/state.json` (with backward-compat for the old flat `data/browser_sessions/{site}_state.json`). `get_or_create_session()`:
 
 - If a saved state exists, returns immediately (the scrapers load `state.json` directly).
 - Otherwise the login is manual: JobPilot never types a stored password into a site. It opens a **headful** browser, broadcasts a `login_required` WebSocket message, navigates to the site's `login_url`, and waits up to 10 minutes for the frontend to call `confirm_login(site)` (or `cancel_login(site)`). On confirmation `browser.stop()` writes the storage state to disk.
@@ -217,21 +203,14 @@ Shared by both tiers. `extract_json_from_text()` tries four strategies (direct p
 Single source of truth for site metadata:
 
 - `INDEED_DOMAINS` / `GOOGLE_DOMAINS` + `indeed_domain()` / `google_domain()` — per-country domains used by **both** Tier 1's `_build_search_url` and Tier 2's `format_prompt`, so the two tiers can't drift.
-- `SITE_PROMPTS` — Tier 2 navigation prompts (e.g. LinkedIn's "DO NOT CLICK ANYTHING" guardrails), plus `generic` and `lab_website` fallbacks. `format_prompt(site, **kwargs)` (`site_prompts.py:516`) substitutes with safe defaults for every variable.
+- `SITE_PROMPTS` — Tier 2 navigation prompts (e.g. LinkedIn's "DO NOT CLICK ANYTHING" guardrails), plus `generic` and `lab_website` fallbacks. `format_prompt(site, **kwargs)` substitutes with safe defaults for every variable.
 - `EXTRACTION_PROMPTS` — Tier 1 parse-only prompts (`default` + per-site), each ending in `{cleaned_content}`.
 - `SITE_CONTENT_SELECTORS` — CSS selectors used to scope HTML before cleaning in Tier 1.
 - `SITE_CONFIGS` — per-site `requires_login`, `apply_method`, `country_codes`, `base_url`, `login_url`, etc.
 
-## Configuration reference
+## Settings
 
-| Setting | Default | Effect |
-|---------|---------|--------|
-| `SCRAPLING_ENABLED` | `True` | Master switch for Tier 1. |
-| `LLM_PROVIDER` | `openai` | Provider for Tier 1 generation (`openai`/`anthropic`). |
-| `BROWSER_LLM_PROVIDER` | `openai` | Provider for the Tier 2 browser agent. |
-| `BROWSER_LLM_BASE_URL` | `""` | Required when the browser provider is Anthropic / OpenAI-compatible. |
-| `JOBPILOT_SCRAPER_HEADLESS` | — | Browser visibility for both Scrapling and browser-use. |
-| `CREDENTIAL_KEY` | — | Fernet key for decrypting stored site credentials (auto-login). |
+See [configuration](configuration.md) and [config-vars](reference/generated/config-vars.md).
 
 ## Related
 

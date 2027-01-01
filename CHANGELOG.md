@@ -4,6 +4,19 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## A daily loop — 2027-01-01
+
+- **The search repeats every day by itself** (`SEARCH_REPEAT_HOURS`), and a form that stopped early is tried once
+  more when nobody used it.
+- **One level of automation:** Off, Find, Prepare or Send.
+- **Every job of a board search is kept.** A small decision model may reject a clearly wrong title, and the form
+  model judges the rest.
+- **LinkedIn can be searched in the signed-in Chrome**, for France and Greece (`CHROME_SEARCH_SITES`, off by
+  default). The way into a results page is saved after the first visit.
+- **One automated try at a reCAPTCHA** on a form that autopilot may send, when nothing else is missing. The page is
+  watched until the click, so that nothing is sent twice.
+- **Fixed:** the CAPTCHA solver could wait for ever and stop the whole app.
+
 ## Simpler screens — 2027-01-01
 
 - **Five screens in the menu instead of eight:** Today, Jobs, Applications (tracker, inbox, statistics),

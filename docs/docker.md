@@ -41,7 +41,7 @@ remote access, tunnel both published ports through SSH to the Docker host.
 
 On the welcome page (`/onboarding`), complete **You** with your name and email.
 Choose **Open the Chrome view**, enter the noVNC password, and sign in to **Google
-and LinkedIn in JobPilot's Chrome**, then refresh the login status in the app.
+in JobPilot's Chrome** (and to LinkedIn, if you switched it on), then refresh the login status in the app.
 The control also opens sign-in tabs for missing sessions. Chrome Sync stays off.
 
 The supervisor starts Xvfb, Chrome, x11vnc, noVNC and uvicorn in order and stops

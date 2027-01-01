@@ -6,7 +6,7 @@ This page describes `backend/scheduler/` and the jobs the app schedules. Read it
 
 ## What it is
 
-`backend/scheduler/` holds one class, `backend/scheduler/batch_runner.py#BatchRunner`. One run searches the owner's custom sites, scores the results, stores matches and prepares a CV (curriculum vitae) for the best ones. Despite the folder name, it is not on any timer: only a request starts it. It fills and sends no application form. The timers of the app are registered elsewhere, in `backend/main.py#lifespan`.
+`backend/scheduler/` holds one class, `backend/scheduler/batch_runner.py#BatchRunner`. One run searches the owner's custom sites, scores the results, stores matches and prepares a CV (curriculum vitae) for the best ones. Despite the folder name, it is not on any timer: only a request starts it. The paced board search does repeat by itself; it is not a run. It fills and sends no application form. The timers of the app are registered elsewhere, in `backend/main.py#lifespan`.
 
 The job boards are not searched by a run. The same request fills the search plan, and a timer works through it a few requests per hour ([job discovery](job-discovery.md#the-paced-board-search)).
 
@@ -76,7 +76,7 @@ flowchart LR
 
 - The batch run, the monitor and the paced board search are independent writers of the same tables. They share the dedup key and the write lock, so a job is one row. See [job discovery](job-discovery.md).
 - A match found by the board search gets no CV from a run. Its description arrives later, and the CV is produced when the owner or autopilot prepares the application.
-- The batch run does not enqueue any form. The owner picks matches on the queue screen, or autopilot, when it is on, inside its hours and set to pick, queues `apply` verdicts in the prepare tick (`backend/applier/autopilot.py#pick`). See [applying](../applying.md).
+- The batch run does not enqueue any form. The owner picks matches on the queue screen, or autopilot, at the Prepare level or set to pick at Send, inside its hours, queues `apply` verdicts in the prepare tick (`backend/applier/autopilot.py#pick`). See [applying](../applying.md).
 
 ### Scheduled jobs
 
@@ -85,12 +85,13 @@ An **APScheduler** `AsyncIOScheduler` (a timer library that runs functions on th
 | Job ID | Function | Period from | Registered when | What it does |
 |---|---|---|---|---|
 | `gmail_poll` | `backend/main.py#_run_gmail_poll` | `GMAIL_POLL_INTERVAL_MINUTES` | always | syncs each enabled Gmail account |
-| `monitor_tick` | `backend/monitor/poller.py#monitor_tick` | `MONITOR_TICK_SECONDS` | `MONITOR_ENABLED` | polls due sources |
-| `shortlist_tick` | `backend/monitor/shortlist.py#shortlist_tick` | `SHORTLIST_TICK_SECONDS` | always | judges new matches, only after criteria are saved |
-| `search_tick` | `backend/scraping/plan.py#PacedSearch.tick` | `SEARCH_TICK_SECONDS` | the page fetcher is on (`SCRAPLING_ENABLED`) | sends at most one request per job board when its budget allows one: a search or a description |
+| `mailbox_poll` | `backend/gmail/mailbox_tracking.py#mailbox_tick` | `backend/gmail/mailbox_tracking.py#TICK_SECONDS` | always | reads the mailbox only when a read is due ([Gmail](gmail.md)) |
+| `monitor_tick` | `backend/monitor/poller.py#monitor_tick` | `MONITOR_TICK_SECONDS` | `MONITOR_ENABLED` | polls due sources, not at the automation level Off |
+| `shortlist_tick` | `backend/monitor/shortlist.py#shortlist_tick` | `SHORTLIST_TICK_SECONDS` | always | judges new matches, only after criteria are saved. At the level Off, only what a search found that the owner asked for (`backend/applier/autopilot.py#asleep`) |
+| `search_tick` | `backend/scraping/plan.py#PacedSearch.tick` | `SEARCH_TICK_SECONDS` | the page fetcher is on (`SCRAPLING_ENABLED`) | works through the search plan inside each board's request budget, and repeats a finished search ([job discovery](job-discovery.md#the-paced-board-search)) |
 | `prepare_tick` | `backend/applier/prepare.py#prepare_tick` | `PREPARE_TICK_SECONDS` | always | fills one queued form if one may start |
 
-Each job runs at most one instance at a time and merges missed runs. The last four set this explicitly (`max_instances=1`, `coalesce=True`); `gmail_poll` keeps the library defaults, which are the same.
+Each job runs at most one instance at a time and merges missed runs. All are added with `max_instances=1` and `coalesce=True` (`backend/main.py#_add_periodic`). A job that cannot be added leaves the others.
 
 ### Startup tasks
 

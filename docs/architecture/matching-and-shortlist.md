@@ -101,7 +101,7 @@ The form models are those of the [shortlist](#which-model). Without a model noth
 
 ### The shortlist
 
-`backend/monitor/shortlist.py#shortlist_tick` runs on the scheduler, also when the monitor is off. It does nothing until the owner has saved criteria: no posting is fetched and no model is asked. It handles up to 5 matches per tick.
+`backend/monitor/shortlist.py#shortlist_tick` runs on the scheduler, also when the monitor is off. It does nothing until the owner has saved criteria: no posting is fetched and no model is asked. It also does nothing at the automation level Off, except after a search that the owner asked for since (`backend/applier/autopilot.py#asleep`). It judges up to 5 matches per tick.
 
 1. It picks `new` matches that have no verdict, were judged under other criteria, or were `title_only` and now have text. Newest first.
 2. It builds the profile text once (`backend/monitor/shortlist.py#_profile_text`).
@@ -213,6 +213,7 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 | `jobpilot_data_dir` | where the CV templates and skill files are |
 | `SHORTLIST_TICK_SECONDS` | how often the shortlist runs |
 | `FORM_MODEL_API_KEY` | key for the local model server |
+| `captcha_model_url` | the decision model of the [title gate](#the-title-gate); empty: the form model judges every title |
 | `LLM_PROVIDER` | the writing model used when the form model is off |
 
 ## Tests

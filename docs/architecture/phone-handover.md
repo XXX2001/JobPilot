@@ -8,7 +8,7 @@ This page tells how JobPilot makes a link for a tab that waits for the owner, wh
 
 When a form waits for the owner (a CAPTCHA, a sign-in, a button that only the owner may press), JobPilot can make a link. The link opens a small page that shows the picture of that one tab and passes the owner's presses, moves, scrolling and text on to it. The owner does the step and presses Done; the form driver then reads the page again and goes on as after any hand-over.
 
-Nothing solves, reads or answers a CAPTCHA. Between the link and Done no model is asked and JobPilot does nothing of its own in the tab. The feature is off until the owner switches it on.
+The hand-over solves, reads and answers no CAPTCHA; the automated try is a separate step ([captcha](captcha.md)). Between the link and Done no model is asked and JobPilot does nothing of its own in the tab. The feature is off until the owner switches it on.
 
 ## What lives where
 

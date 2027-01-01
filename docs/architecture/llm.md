@@ -6,7 +6,7 @@ This page says which model setting each task uses, how the clients behave and wh
 
 ## What it is
 
-JobPilot uses large language models (LLMs) in separate roles, each with its own setting. The folder `backend/llm/` holds the provider clients for the writing model and the factory for the writing and browser models. The form model and the decision model are built elsewhere but reuse these clients or their own small one. Job scoring uses no model; it runs on a skill list in `backend/matching/`.
+JobPilot uses large language models (LLMs) in separate roles, each with its own setting. The folder `backend/llm/` holds the provider clients for the writing model and the factory for the writing and browser models. The form model, the decision endpoint and the image decision model are built elsewhere but reuse these clients or their own small one. Job scoring uses no model; it runs on a skill list in `backend/matching/`.
 
 ## What lives where
 
@@ -14,6 +14,7 @@ JobPilot uses large language models (LLMs) in separate roles, each with its own 
 |---|---|---|
 | `backend/llm/base.py` | The client protocol and three error types | Adapters raise only the neutral errors |
 | `backend/llm/factory.py` | `make_llm_client`, `make_browser_llm` | Import an adapter only when it is chosen |
+| `backend/llm/chain.py` | `WritingChain`: several models as one writing client | The first that answers writes; a model that failed on this form is not asked again |
 | `backend/llm/providers/openai_compat.py` | Any OpenAI-compatible server | Form errors name no address and no data |
 | `backend/llm/providers/anthropic_client.py` | Anthropic Messages API | Text in, text out |
 | `backend/llm/providers/cli_agents.py` | The `claude` and `codex` programs | No tools for Claude, read-only for Codex, prompt on stdin |
@@ -33,14 +34,17 @@ A protocol here is a typed list of methods; any class with those methods fits. `
 |---|---|---|---|
 | Writing | `LLM_PROVIDER` | `backend/llm/factory.py#make_llm_client` | CV and letter, CV import, job page extraction, description enrichment, older form filler, open form answers without a form model, shortlist while the form model is off, connection test |
 | Browser agent | `BROWSER_LLM_PROVIDER` | `backend/llm/factory.py#make_browser_llm` | The browser-use library: custom sites, the fallback for search sites, and the older apply fallback |
-| Form model | Settings page, stored in the database | `backend/applier/harness/form_config.py#form_models` | Each step of the form driver, open answers on forms, the shortlist |
-| Decision model | `DECISION_MODEL_URL` | `backend/applier/harness/decide.py#SystemOneClient` | The older action-selection endpoint of the form driver |
+| Form model | Settings page, stored in the database | `backend/applier/harness/form_config.py#form_models` | Each step of the form driver, open answers on forms, the CV adapted for a form, the shortlist, the title gate, site maps |
+| Decision endpoint | `DECISION_MODEL_URL` | `backend/applier/harness/decide.py#SystemOneClient` | The older action-selection endpoint of the form driver |
+| Image decision model | `captcha_model_url` | `backend/applier/recaptcha_inpage/decisions.py#decide` | The in-page [CAPTCHA](captcha.md) solver, and the [title gate](matching-and-shortlist.md#the-title-gate), which rejects clear misfits with it |
 
 **Writing model.** `backend/config.py#Settings.resolve_llm_provider` turns `auto` into the first of: the `claude` program, the `codex` program, an OpenAI-compatible configuration, an Anthropic key, else `none`. With `none` the app still starts, and generation fails with "no writing model".
 
 **Form model.** It has four modes: `off`, `local`, `claude`, `auto`. A row without a confirmation time counts as `off` (`backend/applier/harness/form_config.py#load_form_config`). `auto` is the local server, then Claude. The local address must pass `backend/applier/harness/form_config.py#address_problem`, and redirects are not followed. The Claude entry is always the model `sonnet`. The behaviour of the driver is in [applying.md](../applying.md).
 
-**Shortlist.** `backend/monitor/shortlist.py#_models` uses the confirmed form model. With the form model `off`, it uses the writing model through `backend/monitor/shortlist.py#_WriterJSON`.
+**Shortlist, title gate, site maps.** `backend/monitor/shortlist.py#_models` gives the confirmed form model to all three. With the form model `off`, it gives the writing model, through `backend/monitor/shortlist.py#_WriterJSON` unless that is the Claude program.
+
+**Writing for a form.** With a form model, the open answers and the adapted CV of a form are written by the form models in their order (`backend/llm/chain.py#WritingChain`, `backend/applier/tailor.py#_writing_pipeline`). Without one, the writing model writes them.
 
 **Decision model.** The driver runs when the form mode is not `off` or `DECISION_MODEL_URL` is set (`backend/applier/harness/form_config.py#form_driver_enabled`). A configured form model takes the place of the endpoint.
 
@@ -58,7 +62,7 @@ The letter pipeline catches these errors and keeps the base paragraph ([document
 
 ### The adapters
 
-- `backend/llm/providers/openai_compat.py#OpenAICompatClient`: default model `gpt-4o-mini`. `generate_json` asks for a JSON object and, on a bad answer, asks once more without that flag. A missing key is replaced by a placeholder for local servers.
+- `backend/llm/providers/openai_compat.py#OpenAICompatClient`: default model `gpt-4o-mini`. `generate_json` sends the JSON schema as the answer format. A server that refuses that format is asked for a plain JSON object instead, and is not asked for a schema again. A bad answer is asked for once more without any format. A missing key is replaced by a placeholder for local servers.
 - `backend/llm/providers/anthropic_client.py#AnthropicClient`: default model `claude-haiku-4-5-20251001`, at most 4096 output tokens. It asks for JSON with a system instruction and does not retry a bad answer.
 - `backend/llm/providers/cli_agents.py#ClaudeCLIClient` and `backend/llm/providers/cli_agents.py#CodexCLIClient`: run the owner's signed-in command-line program as a subprocess. Claude runs with no tools, no setting sources and no session persistence. Its form and shortlist calls run in a temporary folder; its text calls run in the server's working folder. Codex runs read-only in a temporary folder, without the user's configuration and with browser features disabled. `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `LLM_API_KEY`, `BROWSER_LLM_API_KEY` and `PYTHONPATH` are removed from the child environment (`backend/llm/providers/cli_agents.py#_run_cli`).
 
@@ -72,9 +76,10 @@ Claude is called with a short system prompt of JobPilot (`backend/llm/providers/
 |---|---|---|
 | Writing call | `LLM_TIMEOUT_SECONDS`; SDK retries are not changed by the code | adapters |
 | Command-line program | Same value; the whole process group is killed | `backend/llm/providers/cli_agents.py#_run_cli` |
-| Form step | 45 s per request | `backend/applier/harness/form_model.py#ModelChain.step` |
+| Form step | 45 s per request; 120 s for the last model of the chain | `backend/applier/harness/form_model.py#ModelChain.step` |
 | Calls per form | `FORM_MODEL_CALLS`, a few reserved for the end | `backend/applier/harness/form_model.py#ModelChain` |
 | Shortlist judgement | 90 s | `backend/monitor/shortlist.py#JUDGE_TIMEOUT_S` |
+| Title gate and site map | 60 s for the brief, 120 s for a batch of titles or a site map | `backend/monitor/title_gate.py#run`, `backend/scraping/plan.py#_ask_for_map` |
 | Decision endpoint | 30 s; three tries on 429, 503, 529 | `backend/applier/harness/decide.py#SystemOneClient.post` |
 | Connection test in Settings | 45 s | `backend/api/settings.py#_probe_generation` |
 | Browser agent apply run | `APPLY_TIER2_TIMEOUT_SECONDS`, `APPLY_TIER2_MAX_STEPS` | the apply strategies |
@@ -100,7 +105,7 @@ The prompts in `backend/llm/prompts.py` keep the fixed text first so that a prov
 
 Each call to Claude or to an OpenAI-compatible server writes one line to `data/usage/calls-YYYY-MM.jsonl` when it ends, also when it failed or the caller gave up (`backend/llm/usage.py#record`). A line holds the time, the purpose, the provider, the model, the seconds, whether it succeeded and, when the provider reports them, the tokens read (new, written to the cache, read from the cache), the tokens written, the reasoning tokens, the turns and the list price. It never holds a prompt or an answer.
 
-The caller names the purpose with `backend/llm/usage.py#purpose`; the innermost name counts. The names in use are `form step`, `form text`, `cv edit`, `job context`, `letter edit`, `shortlist`, `search page`, `titles`, `posting text`, `cv import` and `connection test`; a call outside any of them is `other`.
+The caller names the purpose with `backend/llm/usage.py#purpose`; the innermost name counts. The names in use are `form step`, `form text`, `cv edit`, `job context`, `letter edit`, `shortlist`, `search page`, `site map`, `titles`, `posting text`, `cv import` and `connection test`; a call outside any of them is `other`.
 
 `backend/llm/usage.py#summary` adds the lines up for today, per purpose and per model today, and per day. A day is a UTC day. The list price is what Claude reports for the tokens of the call. It is not a bill: a Claude plan is not charged per call.
 
@@ -139,6 +144,7 @@ The Anthropic API adapter and the `codex` program do not record their calls.
 | `FORM_MODEL_API_KEY` | Key of the local form server |
 | `FORM_MODEL_CALLS` | Call budget of one form |
 | `DECISION_MODEL_URL`, `DECISION_MODEL_API_KEY`, `DECISION_MODEL_NAME` | Decision endpoint |
+| `captcha_model_url`, `captcha_model_name`, `captcha_model_api_key` | Image decision model |
 
 The form model mode, address and name are in the database, not in the environment. Values and defaults: [config-vars.md](../reference/generated/config-vars.md). Setup guide: [llm-providers.md](../llm-providers.md).
 

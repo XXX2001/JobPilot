@@ -23,5 +23,3 @@ CI must be green. Before a push, run `tools/check.sh`. [CONTRIBUTING.md](../CONT
 - [Configuration](configuration.md)
 - [Development / Contributing](../CONTRIBUTING.md)
 - [Docs index](index.md)
-</content>
-</invoke>

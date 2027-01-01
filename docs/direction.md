@@ -4,14 +4,18 @@
 
 It holds what the owner of the project decided, what is still open, and the fixed rules that hold a finished form. Nothing outside the first list is a decision of the owner. A decision record in `docs/decisions-*.md` tells why the code is as it is; when it names a rule that is not on this page, that rule was not necessarily asked for by the owner.
 
-State: 2026-12-31. Change this page only when the owner decides something, or when a rule in the code changes.
+State: 2027-01-01. Change this page only when the owner decides something, or when a rule in the code changes.
 
 ## What the owner has decided
 
-Newest first, in short. The exact words stay with the owner.
+Newest first, in short. The exact words stay with the owner. Reasons and what is built: [decisions of 2026-12-31 and 2027-01-01](decisions-2027-01-01.md#decided-by-the-owner).
 
+- 31 December to 1 January: search runs in the same signed-in Chrome as reading and forms. "Discovery is always logged out" is withdrawn.
+- 31 December to 1 January: one general search algorithm with saved site maps.
+- 31 December to 1 January: a stable loop of search and send, and one clear automation level.
+- 31 December to 1 January: the models are Claude Sonnet and the small decision model. Muse is for coding only. This replaces "Claude Sonnet is the substitute of the local model".
+- 31 December to 1 January: fewer automated tests and more live trials. Nothing that is already built is removed.
 - 31 December: JobPilot may send an inferred fact that the owner never confirmed, but only after another agent has criticized it. The decision is saved, so that later answers agree with it.
-- 31 December: one form model is not enough. Claude Sonnet is the substitute of the local model.
 - 31 December: fewer corrections and pull requests. Each fix is investigated for completeness and correctness first.
 - 31 December: the owner asked why the signed-in profile does not read the LinkedIn jobs itself, about every two days.
 - 30 December: nothing should need the owner. Full sends everything, if the form is about the job. A model checks that the form is normal.
@@ -23,12 +27,12 @@ This is what was asked for, not what is built. What is built is on the [architec
 
 Not decided. Do not record an answer as the owner's, and do not change the behaviour, until the owner gives one.
 
-- **Q1 (open).** At level Full, when the model says that a form is normal and a fixed rule holds it, which one wins? The rules are listed below.
-- **Q2 (open).** Are "Discovery is always logged out" (D7 in the [decisions of 2026-11-14](decisions-2026-11-14.md)) and "Nothing hides that the browser is automated" ([browser](browser.md)) withdrawn? Both were written by an AI. No message of the owner that makes either of them was found. Do not cite them as decisions of the owner.
+- **Q1 (open).** At the level Send with every option on (`Full`), when the model says that a form is normal and a fixed rule holds it, which one wins? The rules are listed below.
+- **Q2 (open).** Is "Nothing hides that the browser is automated" ([browser](browser.md)) withdrawn? An AI wrote it. No message of the owner that makes it was found. Do not cite it as a decision of the owner.
 
 ## The fixed rules at the send
 
-`backend/applier/harness/runner.py#_left_to_owner` has 17 reasons to hold a finished form. One is the [judgement of the form model](architecture/prepare-queue-and-autopilot.md#what-autopilot-adds). Two cannot fire at Full: the permission for the site's profile and the one for written texts are on there. The other 14 stand below in three groups. The grouping belongs to this page, not to the code.
+`backend/applier/harness/runner.py#_left_to_owner` has 18 reasons to hold a finished form. One is the [judgement of the form model](architecture/prepare-queue-and-autopilot.md#what-autopilot-adds). Two cannot fire at Full: the permission for the site's profile and the one for written texts are on there. The other 15 stand below in three groups. The grouping belongs to this page, not to the code.
 
 **A. Sending would bind the applicant**
 
@@ -52,6 +56,7 @@ Not decided. Do not record an answer as the owner's, and do not change the behav
 12. An earlier step could not be read.
 13. A picture has no text description.
 14. The form stands partly on a job site and partly elsewhere.
+15. You pressed a key or the mouse in the form while JobPilot filled it.
 
 Why they exist: until 28 December a person reviewed each form. Commit `437991a` let JobPilot send with no review, and these rules took the place of the review. A sent application cannot be recalled. Most later changes in `backend/applier/harness/unattended.py` came from a false hold seen live, or from a page that a critic built. They are recorded in the decision records of [28](decisions-2026-12-28.md), [29](decisions-2026-12-29.md) and [30 December](decisions-2026-12-30.md).
 

@@ -1,94 +1,8 @@
-# HTTP & WebSocket API
+# HTTP and WebSocket API reference
 
-JobPilot's backend is a FastAPI app (`backend/main.py`) that mounts a set of `APIRouter` modules under `/api/*` plus a single `/ws` WebSocket; this reference enumerates every route module, the WebSocket protocol, dependency injection, and the health schema.
-
-## Local access boundary (W07)
-
-`backend/api/access.py` wraps every request and WebSocket handshake:
-
-- **Host** must be `localhost`, `127.0.0.1`, `::1`, a host from `JOBPILOT_ALLOWED_ORIGINS`, or one listed in `JOBPILOT_ALLOWED_HOSTS` — otherwise **403** (DNS-rebinding defence; applies to reads too).
-- **Commands** (POST/PUT/PATCH/DELETE under `/api`) and every `/ws` handshake must carry the per-installation session secret — the `jobpilot_session` cookie, or an `X-JobPilot-Session` header for local scripts — else **401**; an `Origin` that is neither in `JOBPILOT_ALLOWED_ORIGINS` nor the request's own origin (same scheme + validated Host, so custom ports work) or `Sec-Fetch-Site: cross-site` is refused with **403** (WS: close code 1008).
-- `GET /api/session` sets the cookie (HttpOnly, SameSite=Strict). The bundled UI calls it before its first command and before opening the WebSocket. The secret is stored in `<JOBPILOT_DATA_DIR>/.session_secret` (mode 0600); it is never put in a URL or logged. A local script can read it from that file.
-
-This protects a single local user from hostile web pages. It is not remote-access authentication: keep the service on loopback.
-
-## How the app is assembled
-
-The app object is built in `backend/main.py`. Routers are imported and mounted in `backend/main.py`. A broken router stops the startup.
-
-```python
-app.include_router(jobs.router)
-app.include_router(queue.router)
-app.include_router(today.router)
-# Export router first so /export is not shadowed by /{id} on applications router
-app.include_router(applications_export.router)
-app.include_router(applications.router)
-...
-app.include_router(ws.router)
-```
-
-Note the order in `backend/main.py`: `applications_export.router` (which owns `GET /api/applications/export`) is mounted **before** `applications.router`, so the literal `/export` path is not captured by the `/{application_id}` path parameter.
-
-There is **no** `health.py` or `onboarding.py` module — the health probe is defined inline in `backend/main.py#health`, and onboarding/setup state is served by the settings router (`GET /api/settings/status`, `backend/api/settings.py`).
-
-### Router modules
-
-| Module | Prefix | Tag | File |
-|---|---|---|---|
-| jobs | `/api/jobs` | jobs | `backend/api/jobs.py` |
-| queue | `/api/queue` | queue | `backend/api/queue.py` |
-| today | `/api/today` | today | `backend/api/today.py` |
-| applications_export | `/api/applications` | applications | `backend/api/applications_export.py` |
-| applications | `/api/applications` | applications | `backend/api/applications.py` |
-| documents | `/api/documents` | documents | `backend/api/documents.py` |
-| browser | `/api/browser` | browser | `backend/api/browser.py` |
-| monitor | `/api/monitor` | monitor | `backend/api/monitor.py` |
-| shortlist | `/api/shortlist` | shortlist | `backend/api/shortlist.py` |
-| answers | `/api/answers` | answers | `backend/api/answers.py` |
-| form_model | `/api/form-model` | form-model | `backend/api/form_model.py` |
-| prepare | `/api/prepare` | prepare | `backend/api/prepare.py` |
-| autopilot | `/api/autopilot` | autopilot | `backend/api/autopilot.py` |
-| handover | `/api/handover`, and the phone page `/handover` | handover | `backend/api/handover.py` |
-| usage | `/api/usage` | usage | `backend/api/usage.py` |
-| settings | `/api/settings` | settings | `backend/api/settings.py` |
-| analytics | `/api/analytics` | analytics | `backend/api/analytics.py` |
-| gmail_auth | `/api/gmail` | gmail | `backend/api/gmail_auth.py` |
-| gmail | `/api/gmail` | gmail | `backend/api/gmail.py` |
-| correspondence | `/api/correspondence` | correspondence | `backend/api/correspondence.py` |
-| ws | _(none)_ | — | `backend/api/ws.py` |
-
-Most routers set `redirect_slashes=False`, so trailing-slash variants are not auto-redirected.
-
-## Dependency injection
-
-DI is intentionally minimal. `backend/api/deps.py` exposes a **single** public symbol:
-
-```python
-DBSession = Annotated[AsyncSession, Depends(get_db)]
-```
-
-`get_db` (`backend/database.py#get_db`) yields an `AsyncSession` from the shared `AsyncSessionLocal` pool. Route handlers take `db: DBSession` to get a request-scoped session.
-
-The older `get_session_manager` / `get_apply_engine` / `get_cv_pipeline` / `get_scraping_orchestrator` / `get_batch_runner` helpers were removed (see the note in `backend/api/deps.py`). Long-lived singletons are **not** injected via `Depends`; they are read directly off `request.app.state` inside each endpoint.
-
-### `app.state` singletons
-
-Wired during the lifespan startup (`backend/main.py#lifespan`):
-
-| Attribute | Purpose |
-|---|---|
-| `app.state.llm` | LLM generation client |
-| `app.state.cv_pipeline` | CV tailoring pipeline |
-| `app.state.letter_pipeline` | Cover-letter pipeline |
-| `app.state.adaptive_scraper` | Adaptive scraping engine |
-| `app.state.session_manager` | Browser session manager |
-| `app.state.scraping_orchestrator` | Scraping orchestrator |
-| `app.state.search_plan` | Paced board search |
-| `app.state.apply_engine` | Auto-apply engine |
-| `app.state.batch_runner` | Batch run-loop (holds `running` + `last_status`) |
-| `app.state.gmail_token_manager` | Gmail OAuth token manager |
-
-Endpoints reach these via `request: Request` + `getattr(request.app.state, "...", None)`, returning `503` when a singleton is missing (e.g. `backend/api/gmail.py`).
+Notes on single routes: bodies, refusals and answers. Every route with its method, path and handler is
+in the generated [route table](reference/generated/api-routes.md). The access boundary, the start of
+the application, the errors and the WebSocket are on [API](architecture/api.md).
 
 ---
 
@@ -102,12 +16,12 @@ Endpoints reach these via `request: Request` + `getattr(request.app.state, "..."
 
 ## Queue — `/api/queue`
 
-The queue holds tailored `Match` candidates awaiting review/apply.
+The queue holds the matched jobs that await you.
 
 | Method | Path | Response model | Purpose |
 |---|---|---|---|
 | GET | `/api/queue` | `QueueOut` | List queued matches |
-| GET | `/api/queue/status` | `BatchStatusOut` | Current batch-run status |
+| GET | `/api/queue/status` | `BatchStatusOut` | Batch run state, last progress message and the board search `plan` |
 | GET | `/api/queue/source-health` | _(dict)_ | Per-source scraper health (see `SourceHealthTracker`) |
 | POST | `/api/queue/refresh` | `RefreshResponse \| PreviewResponse` | Refresh queue; preview vs. commit |
 | GET | `/api/queue/{match_id}` | `QueueMatchOut` | One match |
@@ -115,7 +29,7 @@ The queue holds tailored `Match` candidates awaiting review/apply.
 | PATCH | `/api/queue/{match_id}/status` | `MatchStatusUpdateOut` | Update match status |
 | POST | `/api/queue/{match_id}/enrich-description` | `EnrichmentResponse` | Fetch/enrich full job description. **502** when the site refuses the page |
 
-A queue match also carries `triage` (`apply`, `maybe`, `skip`, `title_only`, `closed` or null), `triage_reason`, `triage_quote`, `triage_missing`, `triage_model` and `owner_label`. The Today page hides `closed` jobs and groups the others by the verdict.
+A queue match also carries `triage` (`apply`, `maybe`, `skip`, `title_only`, `closed` or null), `triage_reason`, `triage_quote`, `triage_missing`, `triage_model` and `owner_label`. The Jobs page groups the jobs by the verdict and puts closed ones behind a link.
 
 ## Today — `/api/today`
 
@@ -140,19 +54,21 @@ Split across two routers (`applications_export.py` mounted first).
 | GET | `/api/applications/{job_id}/review-state` | _(dict)_ | Review state for a job |
 | POST | `/api/applications/{application_id}/confirm-submitted` | `ApplicationOut` | **Sent**: you attest that an `awaiting_submission` or `needs_verification` application, or a `pending` one that is no longer running, was submitted → `applied` with `confirmation_source=user`; 409 otherwise |
 | POST | `/api/applications/{application_id}/not-sent` | `ApplicationOut` | **Not sent**: cancels the unresolved application, closes its tab and frees the job. **409** `{detail, can_confirm}` when the tab cannot be closed, seems to show a confirmation or is not known; with `can_confirm`, repeat with `?sure=true` |
-| POST | `/api/applications/{match_id}/apply` | `ApplicationResult` | Run the apply engine for a match (`method`: `manual`, `assisted`, `auto`). `auto` returns **409** unless `JOBPILOT_AUTO_SUBMIT_ENABLED=true` or autopilot is on. **409** too when the job, or another listing with the same application link, has an unresolved or sent application |
+| POST | `/api/applications/{match_id}/apply` | `ApplicationResult` | Run the apply engine for a match (`method`: `manual`, `assisted`, `auto`). `auto` returns **409** unless `JOBPILOT_AUTO_SUBMIT_ENABLED=true` or the automation level is **Send**. **409** too when the job, or another listing with the same application link, has an unresolved or sent application |
 
 **Document selection on apply (W04).** The apply body accepts `cv_document_id` (a reviewed tailored CV of this match) **or** `use_base_cv: true`, plus an optional `letter_document_id`. With an explicit selection the engine receives read-only, attempt-owned copies of exactly those PDFs (`<data>/attempts/<id>/`, verified against the stored hash) and no letter unless one is named; each is checked against the match, the document type, the file on disk and its recorded `pdf_sha256`, and any mismatch returns **409** before anything is uploaded. The base CV is compiled from its `.tex` source into `cvs/base/<source-hash>/cv.pdf` and reused while the source is unchanged. Without a selection (legacy callers), the newest *valid* tailored CV/letter is used, else the compiled base CV; a `.tex` source or an unrelated `templates/*.pdf` is never uploaded.
 
 A `PATCH` that gives up an unresolved application also closes its tab.
 
-## Autopilot — `/api/autopilot`
+## Automation level — `/api/autopilot`
 
 | Method | Path | Returns | Notes |
 |---|---|---|---|
-| GET | `/api/autopilot` | `AutopilotOut` | `on`, `source` (`off`, `settings`, `run`), `paused`, the options, the active hours, `daily_limit` and `confirmation` (the text for each part) |
-| PUT | `/api/autopilot` | `AutopilotOut` | `{enabled, accept_terms, auto_pick, send_written, site_profile, declare_notices, verify_forms, active_from, active_until, confirm}`. **422** when it allows something new without `confirm: true`. Switching off also stops a run started with `JOBPILOT_AUTOPILOT` |
+| GET | `/api/autopilot` | `AutopilotOut` | `stage` (`off`, `find`, `prepare`, `send`), `on` (it sends without a review now), `source` (`off`, `settings`, `run`), `chosen`, `paused`, the options, the active hours, `daily_limit`, `confirmation` (the text for each part), `apply_first`, `maybe`, `opens_at` |
+| PUT | `/api/autopilot` | `AutopilotOut` | `{enabled, stage, accept_terms, auto_pick, send_written, site_profile, declare_notices, verify_forms, active_from, active_until, confirm}`. `enabled` is the **Send** level; `stage` (`off`, `find`, `prepare`) applies while it is false. **422** when it allows something new without `confirm: true`, when the active hours are shorter than one hour, and for `find` or `prepare` in a run started with `--autopilot` |
 | POST | `/api/autopilot/pause` | `AutopilotOut` | `{paused}`. Holds before the next send |
+
+What each level does is on [applying](applying.md#autopilot).
 
 ## Prepare queue — `/api/prepare`
 
@@ -162,8 +78,9 @@ A `PATCH` that gives up an unresolved application also closes its tab.
 | GET | `/api/prepare` | `QueueOut` | `requests` that are not closed, `pause` (why no queued form starts now) and `enabled` |
 | POST | `/api/prepare/check` | `CheckOut` | Read each waiting tab once. Adds `checked`: `{id, outcome}` with `confirmed`, `open`, `closed` or `unreadable` |
 | POST | `/api/prepare/{request_id}/close` | `RequestOut` | Take a request off the list and close its tab. **409** if the tab cannot be closed |
+| GET | `/api/prepare/{request_id}/trace` | `TraceOut` | The steps of one form, without field values |
 
-A request has `id`, `job_match_id`, `title`, `company`, `apply_url`, `host`, `status` (`queued`, `filling`, `ready`, `needs_owner`, `failed`, `closed`), `waiting_for` (`signin`, `captcha`), `reason`, `model`, `steps`, `seconds`, `requested_at`, `started_at`, `finished_at`, `application_id`, `application_status`, `handover`, `cv_note`, `auto_picked`, `accepted_terms`, `questions` and `answers` (`question`, `value`, `new`, `written`). `pause.reason` is `filling`, `tabs`, `daily_limit`, `pace`, `site_blocked`, `form_model`, `chrome`, `autopilot`, `hours`, `signed_out` or `attempts`.
+A request has `id`, `job_match_id`, `title`, `company`, `apply_url`, `host`, `status` (`queued`, `filling`, `ready`, `needs_owner`, `failed`, `closed`), `waiting_for` (`signin`, `captcha`), `reason`, `model`, `steps`, `seconds`, `requested_at`, `started_at`, `finished_at`, `job_id`, `application_id`, `application_status`, `handover`, `cv_note`, `auto_picked`, `accepted_terms`, `questions` and `answers` (`question`, `value`, `new`, `written`). `pause.reason` is `filling`, `tabs`, `daily_limit`, `pace`, `site_blocked`, `form_model`, `chrome`, `autopilot`, `hours`, `signed_out` or `attempts`.
 
 ## Shortlist — `/api/shortlist`
 
@@ -200,7 +117,18 @@ A conflicting value gives 409. Invalid input gives 422 with only "Invalid reques
 
 ## Browser — `/api/browser`
 
-`GET /status`, `POST /open`, `POST /show-app`, `GET /signed-in-sites` and `PUT /signed-in-sites` (the switches), see [browser.md](browser.md#api-and-setup-wizard). The monitor routes are in [monitor.md](monitor.md#api).
+`GET /status`, `GET /mailbox`, `POST /open`, `POST /show-app`, `GET /signed-in-sites` and `PUT /signed-in-sites` (the switches), see [browser.md](browser.md#api-and-setup-wizard). The monitor routes are in [monitor.md](monitor.md#api).
+
+## Phone hand-over — `/api/handover`
+
+`GET` and `PUT /api/handover` read and save the setting (`{on, address}`). `POST /api/handover/link`
+gives the link of the form that waits (`{request_id}`; **404** when it does not wait). The phone page
+is described on [Phone hand-over](architecture/phone-handover.md).
+
+## Model use — `/api/usage`
+
+`GET /api/usage?days=&recent=` returns totals of the model calls: numbers and labels only
+(`backend/api/usage.py#read_usage`).
 
 ## Documents — `/api/documents`
 
@@ -286,6 +214,7 @@ If no base URL is configured for that role, `models` is `[]` and `error` explain
 |---|---|---|---|
 | GET | `/api/gmail/status` | `GmailStatusOut` | Connection state, account, last sync, message count |
 | POST | `/api/gmail/sync` | `SyncOut` | Force a sync pass (uses `app.state.gmail_token_manager`; `404` if no account, `503` if integration uninitialised) |
+| GET, PUT | `/api/gmail/mailbox` | | Read and switch the reading of replies in the JobPilot Chrome ([Gmail](architecture/gmail.md#the-switch)) |
 
 ## Correspondence — `/api/correspondence`
 
@@ -302,98 +231,10 @@ Links inbound Gmail threads to applications.
 
 ## Health — `GET /api/health`
 
-Defined inline at `backend/main.py#health`. It actively pings the DB (`SELECT 1` through `AsyncSessionLocal`), checks for a `tectonic` binary, and checks whether the LLM API key is configured. On DB failure it returns **HTTP 503** with `status="degraded"` so k8s/Docker probes can react; exception text is never leaked — only a short `db_error_code` is surfaced and the traceback is logged.
-
-`HealthOut` schema (`backend/main.py#HealthOut`):
-
-| Field | Type | Notes |
-|---|---|---|
-| `status` | `"ok" \| "degraded"` | `degraded` only when the DB ping fails |
-| `version` | `str` | currently `"0.1.0"` |
-| `timestamp` | `datetime` | UTC |
-| `db` | `"ok" \| "error"` | DB ping result |
-| `tectonic` | `bool` | LaTeX engine present |
-| `llm_key_set` | `bool` | LLM API key configured |
-| `tectonic_hint` | `str \| null` | install hint when tectonic missing |
-| `db_error_code` | `str \| null` | e.g. `"db_unreachable"` |
-| `monitor_enabled` | `bool` | `MONITOR_ENABLED` |
-| `last_poll_ok_at` | `datetime \| null` | Latest successful source poll |
-| `form_model_ok` | `bool \| null` | Null when the form model is off. Checks only that an address and model are set, or that `claude` is on PATH; it does not contact the server |
-| `form_model_error` | `str \| null` | `claude_not_found`, `local_model_not_set` or `settings_unreadable` |
-
-`tectonic` and `llm_key_set` are advisory only — their absence does **not** flip overall status.
-
-## Global error handlers
-
-Registered in `backend/main.py`. They normalize internal exceptions into JSON `{"error", "code"}` bodies:
-
-| Exception | Status | `code` |
-|---|---|---|
-| `LaTeXCompilationError` | 422 | `latex_compile_error` |
-| `LLMJSONError` (LLM JSON validation) | 500 | `llm_json_error` |
-| `LLMRateLimitError` | 429 | `rate_limit` |
-| any unhandled `Exception` | 500 | `internal_error` |
-
-The exception aliases map to provider-neutral `LLM*` exceptions (`backend/llm/base.py`), so the handlers cover any LLM provider. Non-API paths fall through to the SPA fallback (`backend/main.py#SPAStaticFiles`) which serves `index.html`.
-
----
+The answer is `backend/main.py#HealthOut`. What it checks and when it returns 503 is on
+[runtime](architecture/runtime.md#interfaces).
 
 ## WebSocket — `/ws`
 
-Endpoint `websocket_endpoint` (`backend/api/ws.py#websocket_endpoint`) plus the `ConnectionManager` (`backend/api/ws.py#ConnectionManager`) implement a JSON push channel for live batch-run narration. Message schemas live in `backend/api/ws_models.py`.
-
-### Connection lifecycle
-
-1. Client connects to `/ws`; `manager.connect()` assigns a `client_id`.
-2. **Resume replay**: if `app.state.batch_runner` is `running` and has a `last_status`, the server immediately sends it so reconnecting clients catch up (`backend/api/ws.py#websocket_endpoint`).
-3. Server loops on `receive_text()`; each frame is JSON-decoded and dispatched by its `type` field.
-4. On `WebSocketDisconnect` the loop breaks and `manager.disconnect(client_id)` runs in `finally`.
-
-### Dispatch & encoding
-
-`ConnectionManager` (`backend/api/ws.py#ConnectionManager`) holds the connection set and a `_message_handlers: Dict[str, handler]` registry populated via `register_handler(msg_type, handler)`. Outgoing messages are serialized by the static `_encode()` and pushed to all peers via `broadcast()`. Module-level helpers wrap broadcasts: `broadcast_status`, `broadcast_job_assessment`, `broadcast_gmail_sync_status`, `broadcast_gmail_message_received` (`backend/api/ws.py`).
-
-`type` is the discriminator on every message. Unknown inbound types are logged and ignored; `{"type":"ping"}` is answered with `Pong` directly in the loop (`backend/api/ws.py`).
-
-### Server → client messages (`backend/api/ws_models.py#WSMessage`)
-
-Discriminated union (Pydantic `Field(discriminator="type")`):
-
-| Class | `type` wire value | Key fields |
-|---|---|---|
-| `Status` | `status` | `message`, `progress` |
-| `JobAssessment` | `job_progress` (legacy discriminator kept) | `match_id`, `ats_score`, `gap_severity`, `decision`, `covered: list[str]`, `gaps: list[SkillGap]` |
-| `ApplyReview` | `apply_review` | `job_id`, `filled_fields: dict[str,str]`, `screenshot_base64?` |
-| `LoginRequired` | `login_required` | `site`, `browser_window_title` |
-| `CaptchaDetected` | `captcha_detected` | `site`, `job_id?`, `message` |
-| `CaptchaResolved` | `captcha_resolved` | `job_id?` |
-| `GmailSyncStatus` | `gmail_sync_status` | `last_history_id?`, `messages_synced`, `progress` |
-| `GmailMessageReceived` | `gmail_message_received` | `gmail_message_id`, `from_address`, `subject?`, `category?`, `category_confidence?`, `linked_application_id?`, `link_confidence?` |
-| `Pong` | `pong` | _(reply to `ping`)_ |
-
-`SkillGap` (`backend/api/ws_models.py#SkillGap`) is a nested payload inside `JobAssessment`: `{ skill: str, criticality: float }` — `criticality` is a float weight on the wire.
-
-### Client → server messages (`ClientMessage`, `ws_models.py`)
-
-Review approval and field corrections are **not** WebSocket messages: they are the acknowledged `POST /api/applications/{job_id}/review-decision` command (W07). The old `confirm_submit` / `patch_fields` messages are ignored.
-
-| Class | `type` | Key fields |
-|---|---|---|
-| `CancelApply` | `cancel_apply` | `job_id` |
-| `LoginDone` | `login_done` | `site` |
-| `LoginCancel` | `login_cancel` | `site` |
-
-Plus the bare `{"type":"ping"}` handled inline. Inbound types other than `ping` must have a handler registered via `register_handler`, or they are logged as unknown.
-
-> Compatibility note: `ws_models.py` defines a fallback `BaseModel`/`Field`/`confloat` shim (`ws_models.py`) so the module imports even if Pydantic is unavailable.
-
----
-
-## Related
-
-- [Architecture](architecture/README.md) — how the routers, `app.state` singletons, and pipelines fit together
-- [File Map](file-map.md) — backend file-by-file index
-- [Frontend File Map](frontend-file-map.md) — Svelte client that consumes this API + `/ws`
-- [User Guide](user-guide.md) — running the app end to end
-- [Custom Templates](custom-templates.md) — LaTeX templates used by the documents routes
-- [Docs index](index.md) · [README](../README.md)
+Messages and handlers are on [API](architecture/api.md#websocket). The message models are in
+`backend/api/ws_models.py`.

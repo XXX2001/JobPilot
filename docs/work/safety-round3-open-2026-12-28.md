@@ -37,9 +37,6 @@ The rate on real sites is not known.
 - The catch at pace 0, the text of the stored open question, the required mark by class and the second check of the active hours. Each has a test.
 - The Chrome, launcher and site-entry parts of d0151ce, and 3ac4ce7 outside the sentence, summary and account paths.
 
-## For the merge
+## Older browser agent
 
-- `docs/reference/generated/module-map.md` holds line counts and must be generated again (`tools/gen_reference.py`). Until then `tests/test_docs.py#test_generated_reference_is_current` fails.
-- The note about a model judgement that confirms a send, in the group "Documents, models and Gmail" of `code-notes-2026-12-28.md`, is fixed in `backend/applier/harness/runner.py#_submit`. Delete it there.
-- Notes marked "Needs:" in the two groups of this round name the files of other groups.
 - `disable_security=True` and `--no-sandbox` of the older browser agent are unchanged: no test here runs that agent.

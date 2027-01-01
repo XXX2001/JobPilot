@@ -6,7 +6,7 @@ This guide explains how to use your own LaTeX CV template with JobPilot and what
 
 1. Place your `.tex` file in `data/templates/`
 2. If your template uses a custom document class (`.cls`) or packages (`.sty`), place those files alongside it
-3. Go to **Settings > You > Profile** and set the **Base CV Path** to your file, or let JobPilot auto-detect it (it picks the first `.tex` file alphabetically)
+3. Or upload the file on **Documents → CV**; the upload makes it the base CV. Without an upload, JobPilot picks the first `.tex` file alphabetically
 
 ## How the Pipeline Works
 
@@ -32,6 +32,8 @@ When AI tailoring is enabled, JobPilot:
 - **A clear Profile/Summary section.** The AI primarily edits this section to align your pitch with the job. If you don't have one, edits will be limited to the Skills section.
 - **A Skills section with comma-separated or tabular skills.** The AI reorders skills to prioritize job-relevant ones and may add one missing skill if evidence exists in your experience.
 - **Plain text content (not hidden in macros).** Content inside custom macros like `\skill{Python}` is harder for the AI to locate and replace safely. Prefer plain text or standard LaTeX commands.
+
+A CV that the prepare queue attaches without your reading it is checked more strictly: an edit cannot add a word or a number that the CV does not hold. The checks are on [documents](architecture/documents.md#the-safety-gate-on-a-cv-edit).
 
 ### What the AI Will NOT Touch
 
@@ -88,7 +90,7 @@ JobPilot ships with a `resume.cls` document class at `scripts/defaults/templates
 
 ## Disabling AI Tailoring
 
-If you hit the daily AI call limit or prefer to always use your base CV unchanged, go to **Settings > Search > Preferences** and turn off the **Adapt the CV to each job** switch. Your CV will still be compiled to PDF for each job — it just won't be modified by the AI.
+If your model's usage limit is reached, or if you prefer to always use your base CV unchanged, go to **Settings > Search > Preferences** and turn off the **Adapt the CV to each job** switch. Your CV will still be compiled to PDF for each job — it just won't be modified by the AI.
 
 ## Supported File Types in the Template Directory
 
@@ -115,5 +117,5 @@ For a bundled font, load it by file name with `fontspec`:
 |---------|----------|
 | PDF not generated | Run `tectonic your_cv.tex` locally to check for compilation errors |
 | AI changes not applied | Check the diff view — changes may have been rejected by validation (low confidence or text not found) |
-| "No base CV path configured" | Place a `.tex` file in `data/templates/` or set the path in Settings > You > Profile |
+| "No base CV path configured" | Place a `.tex` file in `data/templates/` or upload one on Documents → CV |
 | Custom fonts not found | Place `.ttf` / `.otf` files next to the `.tex`, load them by file name with `fontspec`, and avoid `fonts/` paths; or use standard LaTeX fonts |

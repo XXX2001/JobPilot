@@ -6,7 +6,7 @@ This page tells what happens between an "Apply" request and the stored applicati
 
 ## What it is
 
-The engine takes one job match and one mode (`backend/applier/engine.py#ApplyMode`): `auto`, `assisted` or `manual`. It runs the matching strategy, keeps one form at a time, holds the pace and the daily limit, and records the outcome. It does not read or fill form fields itself when a form model is set up: the form driver does that (`backend/applier/harness/runner.py#harness_apply`; see [applying.md](../applying.md#form-driver)). It does not solve a CAPTCHA (a test that a person is at the browser): the owner does.
+The engine takes one job match and one mode (`backend/applier/engine.py#ApplyMode`): `auto`, `assisted` or `manual`. It runs the matching strategy, keeps one form at a time, holds the pace and the daily limit, and records the outcome. It does not read or fill form fields itself when a form model is set up: the form driver does that (`backend/applier/harness/runner.py#harness_apply`; see [applying.md](../applying.md#form-driver)). A CAPTCHA (a test that a person is at the browser) is the owner's, except for an automated try at a reCAPTCHA in the cases on [captcha and bot-block](captcha.md).
 
 ## What lives where
 
@@ -24,7 +24,7 @@ The engine takes one job match and one mode (`backend/applier/engine.py#ApplyMod
 | `backend/applier/_strategy_common.py` | Browser construction, agent limits, restricted agent actions | The agent gets no script action and no file read or write action |
 | `backend/applier/form_filler.py` | `PlaywrightFormFiller`, the older one-call filler, and the review wait | One click at most |
 | `backend/applier/site_policy.py` | Which sites may be opened and typed on | `auto` and `assisted` do not open a blocked site. `manual` does not ask this module |
-| `backend/applier/captcha_handler.py` | CAPTCHA and block-page detection, the wait, the browser-profile key | The owner solves it |
+| `backend/applier/captcha_handler.py` | CAPTCHA and block-page detection, the automated try, the wait, the browser-profile key | What the try does not solve goes to the owner |
 | `backend/applier/answers.py` | Stored answers, approved wordings, open questions | A private question is never remembered |
 | `backend/applier/follow_up.py` | Adds `follow_up_due` events | One event per application |
 
@@ -122,7 +122,7 @@ Tier 1 falls back to Tier 2 only for an error raised before the click, and not f
 
 ### CAPTCHA
 
-`backend/applier/captcha_handler.py#check_and_handle_captcha` looks for a CAPTCHA widget or a block page. It tells the screen and the phone, then polls until the page is free, the owner cancels, or 300 seconds pass. Tier 1 calls it in `auto`, not in `assisted`. The form driver calls it only without a form model; with one it has its own wait.
+`backend/applier/captcha_handler.py#check_and_handle_captcha` looks for a CAPTCHA widget or a block page. It may first try a reCAPTCHA by itself. Else it tells the screen and the phone, then polls until the page is free, the owner cancels, or 300 seconds pass. Tier 1 calls it in `auto`, not in `assisted`. The form driver calls it only without a form model; with one it has its own wait and its own try. Details: [captcha and bot-block](captcha.md).
 
 ### Sites
 

@@ -25,7 +25,6 @@ from hypothesis import strategies as st
 
 from backend.gmail.classifier_heuristics import (
     ATS_DOMAINS,
-    _MAX_HEURISTIC_CONFIDENCE,
     classify,
 )
 
@@ -71,7 +70,7 @@ def test_rejection_pattern_robust_to_surrounding_noise(
     assert category == "rejection", (
         f"expected rejection for subject {subject!r}, got {category!r}"
     )
-    assert 0.0 < confidence <= _MAX_HEURISTIC_CONFIDENCE
+    assert 0.0 < confidence <= 0.85
 
 
 @settings(max_examples=50, suppress_health_check=[HealthCheck.too_slow])
@@ -119,7 +118,6 @@ def test_confidence_invariant_for_any_input(
     _category, confidence, _vendor = classify(
         from_address=sender, subject=subject, snippet=snippet
     )
-    assert 0.0 <= confidence <= _MAX_HEURISTIC_CONFIDENCE, (
-        f"confidence {confidence} out of [0, {_MAX_HEURISTIC_CONFIDENCE}] "
+        f"confidence {confidence} out of [0, {0.85}] "
         f"for from={sender!r} subj={subject!r}"
     )

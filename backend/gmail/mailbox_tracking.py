@@ -36,7 +36,12 @@ from backend.browser.quiet import running_chrome as _chrome
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.gmail.chrome_list import NotReadable, Row, read_list
-from backend.gmail.classifier_heuristics import about_an_application, classify, job_advert
+from backend.gmail.classifier_heuristics import (
+    Category,
+    about_an_application,
+    classify,
+    job_advert,
+)
 from backend.gmail.sync import ALERT_TEXT, store_mail
 from backend.models.application import Application, ApplicationEvent
 from backend.models.assist import PrepareRequest
@@ -99,9 +104,9 @@ _MAILBOX_PROVIDERS = frozenset(
 )
 # A form can pass through a sign-in page of these: their other mail is not the employer's.
 _NOT_A_SITE = _MAILBOX_PROVIDERS | {
-        "google.com", "microsoft.com", "microsoftonline.com", "apple.com", "facebook.com",
-        "github.com", "okta.com", "auth0.com", "franceconnect.gouv.fr",
-    }
+    "google.com", "microsoft.com", "microsoftonline.com", "apple.com", "facebook.com",
+    "github.com", "okta.com", "auth0.com", "franceconnect.gouv.fr",
+}
 _LEGAL_FORM = re.compile(
     r"[\s,]+(?:s\.?a\.?s\.?u?|s\.?a\.?r\.?l|s\.?a|gmbh|ag|se|inc|ltd|llc|corp|plc|b\.?v|n\.?v)"
     r"\.?$",
@@ -242,7 +247,7 @@ class Kept:
     """A row that may belong to a sent application."""
 
     row: Row
-    category: str
+    category: Category
     confidence: float
     vendor: str | None
     link: Link | None = None

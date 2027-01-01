@@ -97,7 +97,7 @@ model {
         plan = component "Paced search plan" {
           #gate
           description "A stored list of keyword x place x page. A timer drains it, one request per site and tick. With a level other than Off it starts again by itself (24 h once a level is saved). It also picks which posting to read next, and stops reading while enough work already waits."
-          technology "scraping/plan.py"
+          technology "scraping/plan.py, readings.py"
           link ../../../backend/scraping/plan.py
         }
         budget = component "Site request budget" {
@@ -142,10 +142,10 @@ model {
           link ../../../backend/scheduler/batch_runner.py
         }
         agentScraper = component "Browser-agent scraping" {
-          #legacy #dormant #model
-          description "browser-use agent for custom sites, in a separate browser. Its path for boards is unreachable."
-          technology "scraping/adaptive_scraper.py"
-          link ../../../backend/scraping/adaptive_scraper.py
+          #model
+          description "browser-use agent for the sites the owner added, in a separate browser."
+          technology "scraping/custom_sites.py"
+          link ../../../backend/scraping/custom_sites.py
         }
         store = component "Job store" {
           description "Inserts jobs, removes duplicates, creates and rescores matches. A job from a board search gets a match whatever its score; the hard filters still apply."

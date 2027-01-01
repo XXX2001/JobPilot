@@ -197,7 +197,7 @@ def results_url(site: str, keyword: str, place: str, max_age_days: int | None, p
         "f_TPR": f"r{(max_age_days or RESULTS_AGE_DAYS) * 86400}", "sortBy": "DD",
     }
     if page > 1:
-        query["start"] = str((page - 1) * boards.BOARDS[site].page_size)
+        query["start"] = str((page - 1) * boards.PAGE_SIZES[site])
     return "https://www.linkedin.com/jobs/search-results/?" + urlencode(query)
 
 
@@ -339,7 +339,7 @@ async def read_results(
 
 
 async def read_page(
-    context: BrowserContext, url: str, site: str, seen: list[str] | None = None
+    context: BrowserContext, url: str, seen: list[str] | None = None
 ) -> MemberPosting | None:
     """Open ``url`` in a tab of its own, read the posting and close the tab.
 
@@ -351,7 +351,7 @@ async def read_page(
     """
     want = _Want(list(boards.MEMBER_TEXT_BOX_CSS), TEXT_WAIT_S, _POLL_S, _same_posting)
     html = await _in_own_tab(context, url, want, seen)
-    posting = boards.read_member_posting(site, html) if html is not None else None
+    posting = boards.read_member_posting(html) if html is not None else None
     return posting if posting is not None and posting.text else None
 
 
@@ -426,7 +426,7 @@ class ChromePostings:
         if address is None:
             return NotOpened()
         return await self._visit(
-            site, address, "enrich", lambda context, seen: read_page(context, address, site, seen))
+            site, address, "enrich", lambda context, seen: read_page(context, address, seen))
 
     async def search(self, url: str, site: str) -> str | Ended:
         """Open one results page (:func:`results_url`) under the same rules, pace and daily

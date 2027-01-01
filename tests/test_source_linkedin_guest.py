@@ -95,12 +95,11 @@ async def test_linkedin_url_has_no_tracking_parameters():
         job.url
         == job.apply_url
         == (
-            "https://fr.linkedin.com/jobs/view/"
-            "staff-software-engineer-ai-agents-python-at-qonto-4481950329"
+            "https://www.linkedin.com/jobs/view/4481950329/"
         )
     )
     assert all("?" not in j.url and "trackingId" not in j.url for j in res.jobs)
-    assert all(j.url.endswith(j.external_id.removeprefix("li-")) for j in res.jobs)
+    assert all(j.url.endswith(j.external_id.removeprefix("li-") + "/") for j in res.jobs)
 
 
 async def test_linkedin_posted_at_refined_by_relative_text():
@@ -236,7 +235,7 @@ async def test_server_and_network_errors_are_transient():
 
 async def test_linkedin_skips_cards_without_id_or_title():
     body = FIXTURE.read_text(encoding="utf-8")
-    body = body.replace("urn:li:jobPosting:4481950329", "urn:li:other:1")
+    body = body.replace("4481950329", "other")
     body = body.replace("Data Engineer", " ")
     async with client_for(recording([], body.encode())) as client:
         res = await poll(client, CFG, None, None)

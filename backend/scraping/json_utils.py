@@ -17,6 +17,14 @@ from backend.utils.time import naive_utc_now
 
 logger = logging.getLogger(__name__)
 
+# What one malformed item can raise while it is turned into a RawJob (pydantic's
+# ValidationError is a ValueError). A reader skips that item, never the whole page.
+ITEM_ERRORS = (AttributeError, TypeError, ValueError, OverflowError)
+
+
+def skip_item(source: str, exc: Exception) -> None:
+    logger.debug("%s: skipping malformed item: %s: %s", source, type(exc).__name__, exc)
+
 _OPENS = re.compile(r"[\[{]")
 _DECODER = json.JSONDecoder()
 _RELATIVE_UNITS = (

@@ -126,7 +126,7 @@ class ScraplingFetcher:
         jobs = boards.read_cards(site, html)
         if jobs is not None:
             return jobs
-        if site in boards.BOARDS:
+        if site in boards.PAGE_SIZES:
             # The reader's class names no longer match the site's page: say so, loudly.
             logger.warning("%s: the search page was not recognised by the code reader; the model "
                            "reads it instead (%d bytes)", site, len(html))

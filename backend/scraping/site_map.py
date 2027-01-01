@@ -27,7 +27,7 @@ from backend.config import settings
 from backend.models.schemas import RawJob
 from backend.scraping import boards
 from backend.scraping.boards import _tree
-from backend.scraping.sources.base import ITEM_ERRORS, skip_item
+from backend.scraping.json_utils import ITEM_ERRORS, skip_item
 from backend.security.sanitizer import sanitize_for_prompt
 from backend.utils.time import utc_now
 
@@ -220,7 +220,7 @@ def _judge(jobs: list[RawJob], visible: int, site_map: SiteMap, host: str, least
     if host_of(site_map.link) != host.lower().rstrip("."):
         return f"The link leads to another host than {host}."
     site = boards.site_of(site_map.link)
-    if site in boards.BOARDS and not all(_opens(job.url) for job in jobs):
+    if site is not None and not all(_opens(job.url) for job in jobs):
         return "The link or the id does not lead to a job of this site."
     if len(jobs) < least:
         return f"Only {len(jobs)} job cards were read."

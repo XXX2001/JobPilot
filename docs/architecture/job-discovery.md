@@ -201,7 +201,7 @@ Off by default. For a board in `CHROME_SEARCH_SITES` (LinkedIn only today), the 
 
 `backend/scraping/chrome_reader.py#ChromePostings` reads a posting page the way the owner would open it: in the JobPilot Chrome, where they are signed in to the site. It is used for a site only when all of this holds (`backend/scraping/chrome_reader.py#ChromePostings.hold`):
 
-1. The site has a reader for its signed-in page (`backend/scraping/boards.py#BOARDS`; LinkedIn only), the stored link holds a posting number, and `CHROME_READ_DAILY` is above 0.
+1. The site has a reader for its signed-in page (`backend/scraping/boards.py#READ_IN_CODE`; LinkedIn only), the stored link holds a posting number, and `CHROME_READ_DAILY` is above 0.
 2. The owner allowed JobPilot to use their sign-in on that site (`backend/browser/chrome.py#signed_in_site_enabled`: the choice in `./jobpilot` or in Settings, else `SIGNED_IN_SITES`). The autopilot option `site_profile` is not asked for: it lets a form go out with the owner's profile of the site, and a read sends nothing.
 3. The JobPilot Chrome runs. A read never starts it (`backend/browser/quiet.py#running_chrome`).
 4. The Chrome holds the site's session cookie (`backend/browser/sessions.py#session_state`). A signed-out session is noted for the owner the same way as for a form.
@@ -307,7 +307,7 @@ Routes are listed in [api-routes](../reference/generated/api-routes.md), columns
 
 - Adapter requests carry no cookie and no authorization header. `backend/scraping/sources/base.py#send_logged_out`, `tests/test_source_contract.py#test_request_carries_no_cookie_or_auth_header`
 - A challenge page is never parsed as jobs. `backend/scraping/sources/base.py#classify_response`
-- One malformed item never fails a poll. `backend/scraping/sources/base.py#ITEM_ERRORS`, `tests/test_source_contract.py#test_malformed_item_is_skipped_and_the_rest_kept`
+- One malformed item never fails a poll. `backend/scraping/json_utils.py#ITEM_ERRORS`, `tests/test_source_contract.py#test_malformed_item_is_skipped_and_the_rest_kept`
 - A failed poll rolls back as a whole and keeps stored jobs. `backend/monitor/poller.py#poll_source`, `tests/test_monitor_poller.py#test_db_error_mid_poll_rolls_back_then_recovers`
 - Polls fetch in parallel and write one at a time. `backend/monitor/poller.py#_write_lock`, `tests/test_monitor_poller.py#test_tick_polls_fetch_together_but_write_one_at_a_time`
 - The seeding poll marks nothing for an alert. `backend/monitor/poller.py#poll_source`, `tests/test_monitor_poller.py#test_first_poll_seeds_without_notifying`

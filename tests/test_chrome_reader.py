@@ -98,7 +98,7 @@ async def site(browser, monkeypatch):
 
 async def read(site, url: str = POSTING, seen: list[str] | None = None):
     try:
-        return await read_page(site.context, url, "linkedin", seen)
+        return await read_page(site.context, url, seen)
     finally:
         # Its own tab is closed, whatever happened; the owner's tab was not touched. The
         # page was only asked for: nothing was sent to it.
@@ -434,7 +434,7 @@ async def test_an_objection_found_just_before_a_form_starts_still_stops_the_read
 ):
     monkeypatch.setattr(chrome_reader.quiet, "BUSY_POLL_S", 0.05)
 
-    async def a_read_that_is_cut_while_its_tab_closes(context, url, site_name, seen):
+    async def a_read_that_is_cut_while_its_tab_closes(context, url, seen):
         seen.append("a check page")  # found; the tab is still closing when the form starts
         reader.app.state.apply_engine.busy = True
         await asyncio.sleep(5)

@@ -112,11 +112,10 @@ async def test_malformed_item_is_skipped_and_the_rest_kept(adapter, bad):
     assert res.jobs[0].external_id.endswith("k1")
 
 
-async def test_linkedin_bad_href_falls_back_to_the_canonical_url():
+async def test_linkedin_bad_href_does_not_matter_when_the_card_has_its_id():
     res = await poll("linkedin_guest", [{"href": BAD_URL}, {}])
     assert [j.external_id for j in res.jobs] == ["li-100", "li-101"]
-    assert res.jobs[0].url == "https://www.linkedin.com/jobs/view/100"
-    assert res.jobs[1].url == "https://fr.linkedin.com/jobs/view/x"
+    assert res.jobs[0].url == "https://www.linkedin.com/jobs/view/100/"
 
 
 @pytest.mark.parametrize("adapter", sorted(DATE_KEY))

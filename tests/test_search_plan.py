@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from dataclasses import replace
 from datetime import datetime, timedelta
 from itertools import pairwise
 from types import SimpleNamespace
@@ -67,7 +66,7 @@ def board(monkeypatch):
     server.sent_at = []
     # Posting links and their site point at the local server instead of the real board.
     monkeypatch.setattr(boards, "LINKEDIN_POSTING", server.url + "/jobs/view/{}/")
-    monkeypatch.setitem(boards._SITES, "127.0.0.1", "linkedin")
+    monkeypatch.setitem(boards.READ_IN_CODE, "127.0.0.1", "linkedin")
     monkeypatch.setattr(readings, "sanitize_url", lambda url: url)
     monkeypatch.setitem(plan.SEARCH_URLS, "linkedin", lambda q: (
         f"{server.url}/jobs/search/?keywords={quote_plus(q.keyword)}"
@@ -563,8 +562,7 @@ async def test_a_dropped_keyword_leaves_the_plan_and_a_disabled_board_is_not_ask
 
 
 async def test_further_pages_come_after_every_first_page(searches_only, clock, board, monkeypatch):
-    monkeypatch.setitem(
-        boards.BOARDS, "linkedin", replace(boards.BOARDS["linkedin"], page_size=2))
+    monkeypatch.setitem(boards.PAGE_SIZES, "linkedin", 2)
     await setup(["robotics engineer", "ros developer"], ("Paris",), max_pages=2)
 
     def page(query, path):
@@ -729,7 +727,7 @@ def chrome(monkeypatch, clock, board):
     monkeypatch.setattr(sessions, "session_state", AsyncMock(side_effect=lambda *_: state.session))
     monkeypatch.setattr(sessions, "note_state", AsyncMock())
 
-    async def read_page(context, url, site, seen=None):
+    async def read_page(context, url, seen=None):
         path = urlsplit(url).path
         state.opened.append(path)
         answer = state.pages.get(path, state.default)

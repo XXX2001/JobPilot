@@ -246,15 +246,15 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/scraping/__init__.py` | 3 | Job discovery from APIs and web pages for the batch search. |
-| `backend/scraping/boards.py` | 283 | Read the pages of job boards whose structure is regular, in code. |
+| `backend/scraping/boards.py` | 245 | Read the pages of job boards whose structure is regular, in code. |
 | `backend/scraping/budget.py` | 371 | One request budget per job site, for signed-out page requests. |
 | `backend/scraping/chrome_reader.py` | 541 | Read a posting or a results page in the signed-in JobPilot Chrome, as the owner opens it. |
 | `backend/scraping/custom_sites.py` | 100 | Search the owner's own sites: one run of the browser agent per site, all at once. |
 | `backend/scraping/deduplicator.py` | 71 | Recognises the same job found twice and keeps the better link. |
 | `backend/scraping/empty_page.py` | 46 | Does a results page itself say that there is no result? |
 | `backend/scraping/html_text.py` | 25 | Convert visible job-description HTML to Markdown. |
-| `backend/scraping/json_utils.py` | 129 | Jobs and dates out of the answer of a model. |
-| `backend/scraping/plan.py` | 525 | The paced search of the job boards. |
+| `backend/scraping/json_utils.py` | 137 | Jobs and dates out of the answer of a model. |
+| `backend/scraping/plan.py` | 524 | The paced search of the job boards. |
 | `backend/scraping/plan_status.py` | 195 | Where the paced search stands, in numbers and in one line of text per board. |
 | `backend/scraping/readings.py` | 246 | Which posting is read next, how it is read, and what becomes of its text. |
 | `backend/scraping/scrapling_fetcher.py` | 185 | Signed-out page reader for the job boards: one plain HTTP request, then code or a model. |
@@ -269,9 +269,9 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/scraping/sources/__init__.py` | 14 | Deterministic source adapters, by the name in ``JobSource.config["adapter"]``. |
 | `backend/scraping/sources/ats.py` | 396 | The public job boards of four application systems: a whole board, or one posting of it. |
-| `backend/scraping/sources/base.py` | 141 | Source contract: every adapter is one deterministic ``poll()`` — no LLM, no browser. |
+| `backend/scraping/sources/base.py` | 131 | Source contract: every adapter is one deterministic ``poll()`` — no LLM, no browser. |
 | `backend/scraping/sources/indeed.py` | 204 | Indeed mobile GraphQL API: one POST returns the jobs published in a time window. |
-| `backend/scraping/sources/linkedin_guest.py` | 158 | LinkedIn guest job search: a logged-out GET returns an HTML fragment of ten job cards. |
+| `backend/scraping/sources/linkedin_guest.py` | 95 | LinkedIn guest job search: a logged-out GET returns an HTML fragment of ten job cards. |
 
 ## backend/security
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -12,16 +11,11 @@ import httpx
 from pydantic import BaseModel, BeforeValidator, ConfigDict, model_validator
 
 from backend.models.schemas import RawJob
-from backend.scraping.json_utils import parse_posted_date
+from backend.scraping.json_utils import ITEM_ERRORS, parse_posted_date, skip_item
 from backend.security.sanitizer import sanitize_for_prompt, sanitize_url
-
-logger = logging.getLogger(__name__)
 
 ErrorKind = Literal["blocked", "auth", "transient"]
 
-# What one malformed item can raise while it is turned into a RawJob (pydantic's
-# ValidationError is a ValueError). Adapters skip that item, never the whole poll.
-ITEM_ERRORS = (AttributeError, TypeError, ValueError, OverflowError)
 
 
 @dataclass
@@ -117,10 +111,6 @@ def read_jobs(adapter: str, items: Iterable[Any], read: Callable[[Any], RawJob])
         if job.external_id and job.title:
             jobs.append(job)
     return jobs
-
-
-def skip_item(adapter: str, exc: Exception) -> None:
-    logger.debug("%s: skipping malformed item: %s: %s", adapter, type(exc).__name__, exc)
 
 
 def classify_response(r: httpx.Response) -> None:

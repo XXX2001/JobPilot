@@ -388,7 +388,7 @@ class PacedSearch:
         except Exception as exc:  # noqa: BLE001 - asking the site again would not read it
             return NotRead(f"the page could not be read ({type(exc).__name__})")
         # Without a job the page has to say so itself: to the reader of its board, or in words.
-        known = boards.read_cards(name, html) is not None if name in boards.BOARDS else (
+        known = boards.read_cards(name, html) is not None if name in boards.PAGE_SIZES else (
             says_empty(html))
         return jobs if jobs or known else NotRead("the page was not recognised")
 
@@ -440,8 +440,7 @@ class PacedSearch:
     async def _store(self, search: Search, jobs: list[RawJob]) -> Found:
         item, source = search.item, search.source
         count, new = await store_cards(source.id, jobs, _country(source, item.location))
-        board = boards.BOARDS.get(source.name)
-        full = count >= (board.page_size if board else boards.DEFAULT_PAGE_SIZE)
+        full = count >= boards.PAGE_SIZES.get(source.name, boards.DEFAULT_PAGE_SIZE)
         pages = min(int((source.config or {}).get("max_pages") or 1), MAX_PAGES)
         return Found(count, new, deeper=full and new > 0 and item.page < pages)
 

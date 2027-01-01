@@ -9,9 +9,9 @@ gives an empty list, and no model is asked.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 from lxml import html as lxml_html
@@ -21,8 +21,7 @@ from backend.models.job import JobSource
 from backend.models.schemas import RawJob
 from backend.scraping.budget import Kind, site_key
 from backend.scraping.html_text import html_to_markdown
-from backend.scraping.sources.base import ITEM_ERRORS, skip_item
-from backend.scraping.sources.linkedin_guest import URN_PREFIX, _posted_at, _text
+from backend.scraping.json_utils import ITEM_ERRORS, parse_posted_date, skip_item
 from backend.security.sanitizer import sanitize_for_prompt
 
 # Boards searched signed out, page by page, inside the request budget (plan.py).
@@ -40,11 +39,15 @@ def is_paced(source: JobSource) -> bool:
     return source.type == "browser" and source.name in PACED_SITES
 
 
-# The site of a posting link, by registrable domain.
-_SITES = {"linkedin.com": "linkedin"}
 # One address per posting, without the tracking query of the card's link.
 LINKEDIN_POSTING = "https://www.linkedin.com/jobs/view/{}/"
 _JOB_ID = re.compile(r"/jobs/view/(?:[^/?#]*-)?(\d+)(?:[/?#]|$)")
+_URN = "urn:li:jobPosting:"
+# The boards whose pages are read in code, by the domain of their posting links.
+READ_IN_CODE = {"linkedin.com": "linkedin"}
+# Cards on a full search page: a shorter page is the last one.
+PAGE_SIZES = {"linkedin": 25}
+DEFAULT_PAGE_SIZE = 10
 
 
 def _has_class(name: str) -> str:
@@ -58,63 +61,65 @@ def _tree(page: str) -> lxml_html.HtmlElement | None:
         return None
 
 
-def _linkedin_cards(page: str) -> list[RawJob] | None:
+def _text(element: lxml_html.HtmlElement, xpath: str) -> str:
+    return " ".join(element.xpath(f"string({xpath})").split())
+
+
+def _posted_at(card: lxml_html.HtmlElement) -> datetime | None:
+    """The ``datetime`` attribute is a bare day; '15 minutes ago' adds the time."""
+    day = parse_posted_date(next(iter(card.xpath(".//time/@datetime")), None))
+    relative = parse_posted_date(_text(card, ".//time"))
+    if relative and (day is None or abs(relative - day) < timedelta(days=2)):
+        return relative
+    return day  # no relative text, or one that contradicts the attribute
+
+
+def _job_id(card: lxml_html.HtmlElement) -> str:
+    """The number of the posting: the card's own mark, else the one in its link."""
+    number = (card.get("data-entity-urn") or "").removeprefix(_URN).strip()
+    if number.isdigit():
+        return number
+    hrefs = card.xpath("self::a/@href | .//a/@href")
+    return next((m[1] for href in hrefs if (m := _JOB_ID.search(href))), "")
+
+
+def linkedin_cards(page: str, source_name: str = "linkedin") -> list[RawJob] | None:
     """The cards of a signed-out LinkedIn search page, or of its "more jobs" fragment."""
     tree = _tree(page)
     if tree is None:
         return None
-    cards = tree.xpath(f"//*[{_has_class('base-search-card')} or {_has_class('job-search-card')}]")
+    cards = tree.xpath(
+        f"//*[{_has_class('base-search-card')} or {_has_class('job-search-card')}"
+        f" or starts-with(@data-entity-urn, '{_URN}')]")
     if not cards:
         # A search without a result still shows its list or says so.
         empty = tree.xpath(
-            f"//*[{_has_class('jobs-search__results-list')} or {_has_class('no-results')}]"
-        )
+            f"//*[{_has_class('jobs-search__results-list')} or {_has_class('no-results')}]")
         return [] if empty else None
-    jobs: list[RawJob] = []
-    seen: set[str] = set()
+    jobs: dict[str, RawJob] = {}
     for card in cards:
-        href = next(iter(card.xpath(f".//a[{_has_class('base-card__full-link')}]/@href")), "")
-        if not href and card.tag == "a":
-            href = card.get("href") or ""
-        urn = card.get("data-entity-urn") or ""
-        job_id = urn[len(URN_PREFIX) :].strip() if urn.startswith(URN_PREFIX) else ""
-        if not job_id.isdigit():
-            found = _JOB_ID.search(urlsplit(href).path + "/")
-            job_id = found.group(1) if found else ""
-        title = _text(card, f".//*[{_has_class('base-search-card__title')}]")
-        if not job_id or not title or job_id in seen:
+        job_id, title = _job_id(card), _text(card, ".//h3")
+        if not job_id or not title or job_id in jobs:
             continue
-        seen.add(job_id)
         url = LINKEDIN_POSTING.format(job_id)
+        place = _text(card, f".//*[{_has_class('job-search-card__location')}]")
         try:
-            jobs.append(
-                RawJob(
-                    external_id=f"li-{job_id}",
-                    title=sanitize_for_prompt(title, 300, "title"),
-                    company=sanitize_for_prompt(
-                        _text(card, f".//*[{_has_class('base-search-card__subtitle')}]"),
-                        200,
-                        "company",
-                    ),
-                    location=sanitize_for_prompt(
-                        _text(card, f".//*[{_has_class('job-search-card__location')}]"),
-                        200,
-                        "location",
-                    ),
-                    url=url,
-                    apply_url=url,
-                    posted_at=_posted_at(card),
-                    source_name="linkedin",
-                )
+            jobs[job_id] = RawJob(
+                external_id=f"li-{job_id}",
+                title=sanitize_for_prompt(title, 300, "title"),
+                company=sanitize_for_prompt(_text(card, ".//h4"), 200, "company"),
+                location=sanitize_for_prompt(place, 200, "location"),
+                url=url, apply_url=url, posted_at=_posted_at(card), source_name=source_name,
             )
         except ITEM_ERRORS as exc:
-            skip_item("linkedin", exc)
-    return jobs
+            skip_item(source_name, exc)
+    return list(jobs.values())
 
 
-def _linkedin_posting(page: str) -> str | None:
-    """The text of a signed-out LinkedIn posting page, with its criteria list."""
-    tree = _tree(page)
+def read_posting(site: str | None, page: str) -> str | None:
+    """The text of a signed-out posting page with its criteria list, or None when it cannot
+    be read in code."""
+    tree = _tree(page) if site == "linkedin" else None
     if tree is None:
         return None
     blocks = tree.xpath(f"//*[{_has_class('show-more-less-html__markup')}]")
@@ -159,15 +164,15 @@ def _leaves_linkedin(href: str) -> bool:
     """Is this a link of LinkedIn that leads to another site?"""
     try:
         parts = urlsplit(href)
-        if _SITES.get(site_key(href)) != "linkedin" or not parts.path.startswith(_LEAVES_LINKEDIN):
+        if site_of(href) != "linkedin" or not parts.path.startswith(_LEAVES_LINKEDIN):
             return False
         target = (parse_qs(parts.query).get("url") or [""])[0]
-        return bool(target) and _SITES.get(site_key(target)) != "linkedin"
+        return bool(target) and site_of(target) != "linkedin"
     except ValueError:
         return False
 
 
-def _linkedin_member_posting(page: str) -> MemberPosting | None:
+def read_member_posting(page: str) -> MemberPosting | None:
     """The description on a LinkedIn posting page as a signed-in member sees it.
 
     The description is the first text box that is not the company's text about itself. The
@@ -195,39 +200,10 @@ def _linkedin_member_posting(page: str) -> MemberPosting | None:
     return MemberPosting(text, "external" if external else "")
 
 
-def _linkedin_member_address(url: str) -> str | None:
-    found = _JOB_ID.search(urlsplit(url).path + "/")
-    return LINKEDIN_POSTING.format(found.group(1)) if found else None
-
-
-@dataclass(frozen=True)
-class _Board:
-    """What is known in code about the pages of one board."""
-
-    page_size: int  # cards on a full search page: a shorter page is the last one
-    cards: Callable[[str], list[RawJob] | None]
-    posting: Callable[[str], str | None]
-    member_posting: Callable[[str], MemberPosting | None]
-    member_address: Callable[[str], str | None]
-    # What a real page holds even when its class names have changed: a link to a posting on a
-    # search page, the structured-data type on a posting page.
-    search_hint: str
-    posting_hint: str
-
-
-BOARDS = {
-    "linkedin": _Board(
-        25, _linkedin_cards, _linkedin_posting, _linkedin_member_posting,
-        _linkedin_member_address, "/jobs/view/", "JobPosting",
-    ),
-}
-DEFAULT_PAGE_SIZE = 10
-
-
 def site_of(url: str) -> str | None:
     """The board a posting link belongs to, when its pages can be read in code."""
     try:
-        return _SITES.get(site_key(url))
+        return READ_IN_CODE.get(site_key(url))
     except ValueError:
         return None
 
@@ -239,29 +215,22 @@ def is_wall(site: str | None, kind: Kind, page: str) -> bool:
     """Is this page of a known board a sign-in wall served in place of the content?
 
     True only when all three hold: the page asks to sign in, the code reader does not find
-    what the page should hold, and the page shows no other sign of that content. A real page
-    can carry a sign-in form too, and a real page whose class names changed must still go
-    to the model, so the form alone and the reader alone prove nothing.
+    what the page should hold, and the page shows no other sign of that content (a link to a
+    posting, or the structured data of one). A real page can carry a sign-in form too, and a
+    real page whose class names changed must still go to the model, so the form alone and the
+    reader alone prove nothing.
     """
-    board = BOARDS.get(site or "")
-    if board is None or not _WALL.search(page):
+    if site not in PAGE_SIZES or not _WALL.search(page):
         return False
     if kind == "enrich":
-        return board.posting_hint not in page and board.posting(page) is None
-    return board.search_hint not in page and board.cards(page) is None
+        return "JobPosting" not in page and read_posting(site, page) is None
+    return "/jobs/view/" not in page and linkedin_cards(page) is None
 
 
 def read_cards(site: str, page: str) -> list[RawJob] | None:
     """The jobs of a search page, or None when ``site`` has no reader or the page is not
     the one the reader knows."""
-    board = BOARDS.get(site)
-    return board.cards(page) if board else None
-
-
-def read_posting(site: str | None, page: str) -> str | None:
-    """The text of a posting page, or None when it cannot be read in code."""
-    board = BOARDS.get(site or "")
-    return board.posting(page) if board else None
+    return linkedin_cards(page) if site == "linkedin" else None
 
 
 def member_posting_url(url: str) -> str | None:
@@ -272,12 +241,5 @@ def member_posting_url(url: str) -> str | None:
     number. The owner's session belongs to the main host, so the posting is opened there,
     by its number.
     """
-    board = BOARDS.get(site_of(url) or "")
-    return board.member_address(url) if board else None
-
-
-def read_member_posting(site: str, page: str) -> MemberPosting | None:
-    """The posting on a page of the signed-in JobPilot Chrome, or None when the page does
-    not show a description where the reader knows it."""
-    board = BOARDS.get(site)
-    return board.member_posting(page) if board else None
+    found = _JOB_ID.search(urlsplit(url).path + "/") if site_of(url) else None
+    return LINKEDIN_POSTING.format(found[1]) if found else None

@@ -33,12 +33,6 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 - **The sign-in box and the job search of a site are no longer taken for the form.** "Stay signed in" is not asked.
 - Picked forms that were left open before are closed, and their jobs get their second try.
 
-## One file for each upload field — 2027-01-01
-
-- **Fixed:** a site that puts a new, empty upload field in place of the old one after each file got the same CV again
-  and again, until the form stopped (57 times on one form). Each field now gets its document once, and once more only
-  when the page neither shows nor refuses it. An older file of the same name on the page no longer counts as the new one.
-
 ## Job sites as data — 2027-01-01
 
 - **A job board is now one entry of data:** how its search is written as an address, and how its pages are read. One
@@ -54,6 +48,12 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 - **Public job feeds take turns.** One request every 2 to 5 seconds per host, and a refusal stops every feed of that
   host for as long as it asks. They also wait until the jobs already found are done.
 - **Custom sites are visited one after the other**, and a site that refuses gets no second attempt.
+
+## One file for each upload field — 2027-01-01
+
+- **Fixed:** a site that puts a new, empty upload field in place of the old one after each file got the same CV again
+  and again, until the form stopped (57 times on one form). Each field now gets its document once, and once more only
+  when the page neither shows nor refuses it. An older file of the same name on the page no longer counts as the new one.
 
 ## What was sent — 2027-01-01
 

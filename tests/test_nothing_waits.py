@@ -22,8 +22,9 @@ from backend.applier.harness.infer import (
 )
 from backend.applier.harness.outcome import MAYBE_SENT, NOT_SENT
 from backend.database import AsyncSessionLocal
-from backend.models import Application, OpenQuestion, PrepareRequest
+from backend.models import Application, JobMatch, OpenQuestion, PrepareRequest
 from backend.models.assist import StoredAnswer
+from backend.monitor.shortlist import criteria_hash
 from backend.utils.time import naive_utc_now
 from tests.test_autopilot_send import (  # noqa: F401
     BY_SCRIPT,
@@ -262,6 +263,9 @@ async def left(reason: str, status: str, application: str, **values) -> int:
         from backend.models import AutopilotSetting
 
         db.add(AutopilotSetting(id=1, enabled=True, auto_pick=True))
+        row = await db.get(JobMatch, match)
+        row.status, row.triage = "applying", "apply"  # as the recorder leaves it
+        row.criteria_hash = criteria_hash({})
         row = Application(job_match_id=match, method="auto", status=application)
         db.add(row)
         await db.flush()
@@ -319,6 +323,7 @@ async def test_forms_that_waited_before_are_ended(
     monkeypatch.setattr(autopilot, "_forms_changed", lambda: naive_utc_now())
     async with AsyncSessionLocal() as db:
         assert bool(await autopilot._retryable(db)) is free
+        assert bool(await autopilot._untried(db)) is free  # and it is picked
 
 
 @pytest.mark.parametrize("hours, newer_code, again", [(3, False, False), (25, False, True),

@@ -3908,7 +3908,7 @@ class _Run:
             if (not self.account and on_form and await self.form_complete(snap)
                     and not await self.scroll_for_more(snap)):
                 await self.require_fresh(snap, action)
-                if action.get("role") != "button" or self.form_context(snap) or (
+                if action.get("role") != "button" or self.form_context(snap, around=True) or (
                         READ_MORE.fullmatch(action["label"])):
                     return await self.finish(snap)
                 # No form here: the button may open or send one.
@@ -3938,7 +3938,7 @@ class _Run:
         # Without a submit word, the stop is an advance button without proof; on a page without
         # a form, "Postuler" opens one or sends a stored profile.
         if matches_words(action, STRICT_SUBMIT) and not (
-                self.account is None and not self.form_context(snap)):
+                self.account is None and not self.form_context(snap, around=True)):
             return await self.finish(snap, "submit_point", action)
         if self.setup.alone:
             return self.result  # Nobody will press it.

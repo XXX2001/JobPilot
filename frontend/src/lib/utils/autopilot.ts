@@ -1,4 +1,4 @@
-import type { AutopilotInput, AutopilotLevel, AutopilotOption, AutopilotStatus } from '$lib/types/assist';
+import type { AutopilotInput, AutopilotOption, AutopilotStage, AutopilotStatus } from '$lib/types/assist';
 
 export const OPTIONS: [AutopilotOption, string][] = [
 	['accept_terms', 'Accept required privacy notices and terms'],
@@ -9,17 +9,19 @@ export const OPTIONS: [AutopilotOption, string][] = [
 	['verify_forms', 'Verify each form before sending and hold anything that is not a normal application']
 ];
 
-export const LEVELS: [Exclude<AutopilotLevel, 'custom'>, string, string][] = [
-	['off', 'Off', 'You send every form yourself.'],
-	['careful', 'Careful', 'Sends by itself. Holds any form that needs consent or terms, a written text, your profile on the site, or an answer you have not stored.'],
-	['full', 'Full', 'Turns on every option: picks jobs, accepts required terms, ticks required "I have read and accept" boxes, sends written texts and your site profile, and verifies each form before sending.']
+export const LEVELS: [AutopilotStage, string, string][] = [
+	['off', 'Off', 'Nothing starts by itself.'],
+	['find', 'Find', 'Searches the job sites every day. You choose what to do with the jobs.'],
+	['prepare', 'Prepare', 'Also picks the best jobs and fills their forms. You check each one and press Send.'],
+	['send', 'Send', 'Also accepts required terms, creates site accounts and sends the applications, up to your daily limit.']
 ];
 
 export type AutopilotForm = Omit<AutopilotInput, 'confirm'>;
 
 export const formOf = (status: AutopilotStatus): AutopilotForm => ({
 	// Started for one run: the stored switch is still off.
-	enabled: status.source === 'settings',
+	enabled: status.stage === 'send' && status.source === 'settings',
+	stage: status.stage === 'send' ? 'find' : status.stage,
 	accept_terms: status.accept_terms,
 	auto_pick: status.auto_pick,
 	send_written: status.send_written,
@@ -31,37 +33,44 @@ export const formOf = (status: AutopilotStatus): AutopilotForm => ({
 });
 
 /** What this form allows that is not allowed yet: each needs the owner's yes. */
-export function newlyAllowed(form: AutopilotForm, status: AutopilotStatus): ('enabled' | AutopilotOption)[] {
+export function newlyAllowed(form: AutopilotForm, status: AutopilotStatus): ('enabled' | 'prepare' | AutopilotOption)[] {
 	const saved = formOf(status);
 	// Switching autopilot on brings the stored options back into force: they are read again.
 	const starts = form.enabled && !saved.enabled;
-	return SWITCHES.filter((name) => form[name] && (starts || !saved[name]));
+	const result: ('enabled' | 'prepare' | AutopilotOption)[] = [];
+	if (!form.enabled && form.stage === 'prepare' && (status.stage === 'off' || status.stage === 'find')) result.push('prepare');
+	if (form.enabled && !saved.enabled) result.push('enabled');
+	for (const [name] of OPTIONS) {
+		if (!form[name]) continue;
+		// Stored options are re-read only while sending is on; a newly switched-on
+		// option needs the owner's yes even below the Send level.
+		if (form.enabled ? (starts || !saved[name]) : !saved[name]) result.push(name);
+	}
+	return result;
 }
 
-const SWITCHES = ['enabled' as const, ...OPTIONS.map(([name]) => name)];
+const SWITCHES = ['enabled' as const, 'stage' as const, ...OPTIONS.map(([name]) => name)];
 
-/** The form with a level chosen. Off keeps the stored options, so it allows nothing new. */
-export function withLevel(
-	form: AutopilotForm, level: Exclude<AutopilotLevel, 'custom'>, status: AutopilotStatus
-): AutopilotForm {
+/** The form with a level chosen. Options start from the saved ones; with none saved, Send takes all. */
+export function withLevel(form: AutopilotForm, level: AutopilotStage, status: AutopilotStatus): AutopilotForm {
 	const saved = formOf(status);
-	const next = { ...form, enabled: level !== 'off' };
-	for (const [name] of OPTIONS) next[name] = level === 'off' ? saved[name] : level === 'full';
+	const next: AutopilotForm = { ...form, enabled: level === 'send', stage: level === 'send' ? saved.stage : level };
+	const all = level === 'send' && status.stage !== 'send' && !OPTIONS.some(([name]) => saved[name]);
+	for (const [name] of OPTIONS) next[name] = all || saved[name];
 	return next;
 }
 
-/** The server's level while the switches are as stored, else the level the form would make. */
-export function shownLevel(form: AutopilotForm, status: AutopilotStatus): AutopilotLevel {
-	const saved = formOf(status);
-	if (SWITCHES.every((name) => form[name] === saved[name])) return status.level;
+/** The server's stage while the switches are as stored, else the stage the form would make. */
+export function shownLevel(form: AutopilotForm, status: AutopilotStatus): AutopilotStage {
+	if (form.enabled) return 'send';
 	// A run started with autopilot goes on while the stored switch is off.
-	if (!form.enabled && status.source !== 'run') return 'off';
-	if (OPTIONS.every(([name]) => form[name])) return 'full';
-	return OPTIONS.some(([name]) => form[name]) ? 'custom' : 'careful';
+	const saved = formOf(status);
+	if (status.source === 'run' && SWITCHES.every((name) => form[name] === saved[name])) return status.stage;
+	return form.stage;
 }
 
 /** The sentences the owner confirms. Without all of them nothing can be confirmed. */
-export function disclosure(names: ('enabled' | AutopilotOption)[], status: AutopilotStatus): string[] | null {
+export function disclosure(names: ('enabled' | 'prepare' | AutopilotOption)[], status: AutopilotStatus): string[] | null {
 	const texts = names.map((name) => status.confirmation[name] ?? []);
 	return texts.some((lines) => !lines.length) ? null : texts.flat();
 }
@@ -71,7 +80,8 @@ export function disclosure(names: ('enabled' | AutopilotOption)[], status: Autop
  * so the jobs in "Maybe" wait for the owner.
  */
 export function pickHint(status: AutopilotStatus): string {
-	if (!status.on || !status.auto_pick || (status.apply_first ?? 0) > 0) return '';
+	if (status.paused || (status.apply_first ?? 0) > 0) return '';
+	if (status.stage !== 'prepare' && (!status.on || !status.auto_pick)) return '';
 	const maybe = status.maybe ?? 0;
 	return maybe
 		? `0 jobs in Apply first, ${maybe} in Maybe: autopilot picks only from Apply first, so prepare the Maybe jobs you want yourself.`
@@ -84,10 +94,19 @@ export function localClock(utc: string): string {
 	return moment.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
-/** One line about what autopilot does now. */
+/** One line about what automation does now. */
 export function stateText(status: AutopilotStatus, clock: (utc: string) => string = localClock): string {
-	if (status.source === 'off') return 'Autopilot is off: you send every form yourself.';
+	if (status.stage === 'off') return status.chosen
+		? 'Automation is off: nothing starts by itself.'
+		: 'No level is chosen yet: JobPilot searches the job sites only when you ask.';
+	if (status.stage === 'find') return 'JobPilot searches every day. You prepare and send.';
 	const run = status.source === 'run' ? ' for this run' : '';
+	if (status.stage === 'prepare') {
+		if (status.paused) return `JobPilot is paused${run}: it fills no forms by itself.`;
+		// The start of a day is drawn up to 45 minutes after "active from", so the hour alone does not say it.
+		if (status.opens_at) return `JobPilot is on${run}, outside its active hours: it starts the next form at ${clock(status.opens_at)}.`;
+		return 'JobPilot fills forms by itself and never sends: you press Send.';
+	}
 	if (status.paused) return `Autopilot is paused${run}: JobPilot sends nothing by itself.`;
 	// The start of a day is drawn up to 45 minutes after "active from", so the hour alone does not say it.
 	if (status.opens_at) return `Autopilot is on${run}, outside its active hours: it starts the next form at ${clock(status.opens_at)}.`;

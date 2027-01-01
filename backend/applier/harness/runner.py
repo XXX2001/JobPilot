@@ -6,14 +6,12 @@ import json
 import logging
 import platform
 import re
-import time
 import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
 
-from backend.llm import usage
 from backend.applier import (
     RESULT_AWAITING_USER,
     RESULT_CANCELLED,
@@ -22,10 +20,10 @@ from backend.applier import (
     RESULT_NEEDS_VERIFICATION,
     answers,
     autopilot,
+    handover,
     persona,
     site_policy,
 )
-from backend.applier import handover
 from backend.applier.form_filler import (
     _MAX_REVIEW_ROUNDS,
     PlaywrightFormFiller,
@@ -49,6 +47,7 @@ from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.latex.artifacts import resolve_base_source, sha256_file
 from backend.latex.letter_file import make_letter_file
+from backend.llm import usage
 from backend.llm.chain import LETTER_TOKENS, TEXT_TOKENS, WritingChain
 from backend.llm.factory import make_llm_client
 from backend.models.assist import PrepareRequest
@@ -81,7 +80,6 @@ from .phone import wrong_under
 from .site_entry import open_site_form, site_button
 from .snapshot import StalePage, fresh, observe
 from .trace import StepTrace
-from .writing import TEXT_CHARS, clip, writing_prompt
 from .unattended import (
     accepted_by_sending,
     contradicts,
@@ -99,6 +97,7 @@ from .unattended import (
     unproven_countries,
     written,
 )
+from .writing import TEXT_CHARS, clip, writing_prompt
 
 logger = logging.getLogger(__name__)
 _NOT_SENT = object()
@@ -1274,8 +1273,9 @@ async def _harness_apply(
         # Only a form model names the fact behind each answer.
         unattended = unattended and auto.on and bool(models)
         # A new account accepts the terms of its site; without that permission the owner signs in.
+        # The permission belongs to the Send level: at Prepare the owner signs in.
         # Signing in to an account on record accepts nothing, so the password is always there.
-        new_accounts = not picked or auto.accept_terms
+        new_accounts = not picked or auto.on and auto.accept_terms
         password = await accounts.job_site_password()
         if host := urlsplit(apply_url).hostname:
             reached.add(host)
@@ -1652,9 +1652,10 @@ async def _harness_apply(
         reason = " ".join(account_flow.clean(_plain(exc)).split())[:300]
         logger.warning("Harness stopped before a possible submit: %s",
                        type(exc).__name__ if chain else reason)
-        # What is filled stays there for the owner. Unattended, a form that nobody touched is
-        # closed, so that it can be tried again.
-        keep_open = started and not (unattended and await _untouched(page, chain, partial))
+        # What is filled stays there for the owner. A form that JobPilot started by itself and
+        # that nobody touched is closed, so that it can be tried again.
+        keep_open = started and not (
+            (unattended or picked) and await _untouched(page, chain, partial))
         if started and page is not None and not page.is_closed() and _put_in(partial):
             return ApplicationResult(
                 status=RESULT_AWAITING_USER, method=mode,
@@ -1668,7 +1669,7 @@ async def _harness_apply(
             message=str(exc) if isinstance(exc, BlockedSite) else (
                 f"The form model stopped before anything was sent: {reason.rstrip('.')}. "
                 + _warning(partial)
-                + ("The tab stays open. " if keep_open and not page.is_closed() else "")
+                + ("The tab stays open. " if keep_open and page and not page.is_closed() else "")
                 + "Try again or complete the application at the link."
             ),
         )

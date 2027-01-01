@@ -259,6 +259,46 @@ async def test_an_empty_form_that_no_model_could_fill_is_closed_and_can_be_retri
         assert len(await autopilot._retryable(db)) == 1
 
 
+PREPARE = dict(enabled=False, stage="prepare")
+
+
+@pytest.fixture
+def by_itself(auto, monkeypatch):
+    """The job of the form is one that JobPilot picked."""
+    enqueue = prepare.enqueue
+    monkeypatch.setattr(prepare, "enqueue", lambda db, ids, links: enqueue(
+        db, ids, links, auto_picked=True))
+    monkeypatch.setattr(autopilot, "_wanted", AsyncMock(side_effect=lambda db: {auto.match: 1}))
+
+
+async def test_prepare_fills_a_picked_form_and_never_sends_it(auto, by_itself):
+    everything = dict.fromkeys(autopilot.OPTIONS, True)
+    application, request = await auto.run(form(NAME), **everything, **PREPARE)
+    assert (application.status, request.status) == ("awaiting_submission", "ready")
+    assert auto.clicks == 0 and await auto.tab.page.input_value("[name=first]") == "Ada"
+
+
+async def test_prepare_closes_a_picked_form_that_no_model_could_fill(auto, by_itself):
+    _, request = await auto.run(form(NAME), models=[silent()], **PREPARE)
+    assert (request.status, request.target_id) == ("failed", None), request.reason
+
+
+async def test_a_level_lowered_while_the_cv_is_made_opens_no_form(auto, by_itself, monkeypatch):
+    from backend.applier import tailor
+
+    real = tailor.choose_cv
+
+    async def choose_cv(*args):
+        await change(stage="off")
+        return await real(*args)
+
+    monkeypatch.setattr(tailor, "choose_cv", choose_cv)
+    with pytest.raises(AssertionError):  # No application: nothing was opened.
+        await auto.run(form(NAME), **PREPARE)
+    (request,) = await rows()
+    assert (request.status, request.application_id) == ("queued", None)
+
+
 @pytest.mark.parametrize("option", [dict(enabled=False), dict(paused=True)])
 async def test_off_or_paused_leaves_the_form_to_the_owner(auto, option):
     application, request = await auto.run(form(NAME), **option)
@@ -1085,11 +1125,12 @@ async def test_a_restart_during_the_send_does_not_send_again(auto, monkeypatch):
 # ── Accounts, waits, older setups ─────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("picked, terms, given", [
-    (True, False, False), (True, True, True), (False, False, True),
+@pytest.mark.parametrize("picked, terms, given, level", [
+    (True, False, False, {}), (True, True, True, {}), (False, False, True, {}),
+    (True, True, False, PREPARE),  # The permission belongs to the Send level.
 ])
 async def test_an_account_for_a_picked_job_needs_the_terms_permission(
-    auto, monkeypatch, picked, terms, given
+    auto, monkeypatch, picked, terms, given, level
 ):
     monkeypatch.setattr(runner.accounts, "job_site_password", AsyncMock(return_value="invented-1"))
     seen = []
@@ -1101,7 +1142,7 @@ async def test_an_account_for_a_picked_job_needs_the_terms_permission(
     monkeypatch.setattr(prepare, "enqueue", lambda db, ids, links: enqueue(
         db, ids, links, auto_picked=picked))
     monkeypatch.setattr(autopilot, "_wanted", AsyncMock(side_effect=lambda db: {auto.match: 1}))
-    await auto.run(form(NAME), accept_terms=terms, auto_pick=True)
+    await auto.run(form(NAME), accept_terms=terms, auto_pick=True, **level)
     # Without the permission no account is opened, by password or by Google. The password is
     # there all the same: signing in to an account on record accepts nothing.
     assert seen[-1] == ("invented-1", given, ["jobs.example.com"])

@@ -25,6 +25,7 @@ from lxml import html as lxml_html
 from sqlalchemy import and_, func, select
 
 from backend.api.ws_models import Status
+from backend.applier import autopilot
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.defaults import DAILY_LIMIT
@@ -199,13 +200,14 @@ class PacedSearch:
             page=item.page,
         )
 
-    async def top_up(self) -> PlanStatus:
+    async def top_up(self, only: set[int] | None = None) -> PlanStatus:
         """Start the plan, or add what is missing to a plan that is under way.
 
         Every keyword x place of the search settings gets a search on each enabled board.
         Searches of keywords, places or boards that are no longer wanted are removed. While
         searches still wait, the ones already fetched are not asked for again: a second
         request during a cycle adds no request to a site. Sends nothing itself.
+        *only*: the boards whose finished searches start again; None is all of them.
         """
         now = naive_utc_now()
         # One at a time: two refreshes at once must not both insert the same search.
@@ -226,10 +228,13 @@ class PacedSearch:
             items = list((await db.scalars(select(SearchPlanItem))).all())
             known = {(i.source_id, i.keyword, i.location): i for i in items if i.page == 1}
             under_way: set[int] = set()  # boards with searches that still wait
+            off_since = (await autopilot.load(db)).stopped_since
             for item in items:
                 if (item.source_id, item.keyword, item.location) not in wanted_keys:
                     await db.delete(item)
-                elif item.pending:
+                elif item.pending and (
+                    off_since is None or item.requested_at and item.requested_at > off_since
+                ):
                     under_way.add(item.source_id)
             for key in wanted:
                 item = known.get(key)
@@ -238,7 +243,7 @@ class PacedSearch:
                         source_id=key[0], keyword=key[1], location=key[2], page=1,
                         pending=True, requested_at=now,
                     ))
-                elif key[0] not in under_way:
+                elif key[0] not in under_way and (only is None or key[0] in only):
                     item.pending, item.requested_at, item.fail_count = True, now, 0
             await db.commit()
         status = await self.status()
@@ -246,24 +251,36 @@ class PacedSearch:
         return status
 
     async def _repeat_if_due(self) -> None:
-        hours = float(settings.SEARCH_REPEAT_HOURS or 0)
-        if hours <= 0:
-            return
         async with AsyncSessionLocal() as db:
+            if (hours := (await autopilot.load(db)).repeat_hours) <= 0:
+                return
             rows = (
                 await db.execute(
-                    select(SearchPlanItem.pending, SearchPlanItem.last_fetched_at, JobSource)
+                    select(SearchPlanItem.pending, func.max(
+                        # A search that failed was asked for too: it waits as long.
+                        func.coalesce(SearchPlanItem.last_fetched_at, SearchPlanItem.requested_at),
+                        func.coalesce(SearchPlanItem.requested_at, SearchPlanItem.last_fetched_at),
+                    ), JobSource)
                     .join(JobSource, JobSource.id == SearchPlanItem.source_id)
                     .where(JobSource.enabled)
                 )
             ).all()
-        # A search of a board that is switched off waits for nothing.
-        rows = [(pending, fetched) for pending, fetched, source in rows if is_paced(source)]
-        waiting = any(pending for pending, _fetched in rows)
-        last = max((fetched for _pending, fetched in rows if fetched is not None), default=None)
-        if not waiting and last is not None and naive_utc_now() - last >= timedelta(hours=hours):
-            logger.info("Search plan: starting again, %.1f h after the last search", hours)
-            await self.top_up()
+        # Each board by itself: one that keeps refusing must not hold the others back.
+        boards: dict[int, list] = {}
+        for pending, asked, source in rows:
+            if is_paced(source):
+                boards.setdefault(source.id, []).append((pending, asked))
+        now, due = naive_utc_now(), set()
+        for board, searches in boards.items():
+            last = max((asked for _pending, asked in searches if asked is not None), default=None)
+            if not any(pending for pending, _asked in searches) and (
+                last is None or now - last >= timedelta(hours=hours)
+            ):
+                due.add(board)
+        if due:
+            logger.info("Search plan: %d boards start again after %.1f h", len(due), hours)
+        if due or not boards:
+            await self.top_up(only=due)
 
     # ── One tick ──────────────────────────────────────────────────────────
 
@@ -274,6 +291,9 @@ class PacedSearch:
             return
         self._running = True
         try:
+            async with AsyncSessionLocal() as db:
+                if await autopilot.asleep(db):
+                    return
             await self._repeat_if_due()
             searches = await self._next_searches()
             budgets = {row.host: row for row in await budget.snapshot()}
@@ -460,7 +480,9 @@ class PacedSearch:
                         page=item.page + 1,
                     )
                     db.add(following)
-                following.pending, following.requested_at, following.fail_count = True, now, 0
+                # Part of the same request: after a switch to Off it is not a new one.
+                following.pending, following.fail_count = True, 0
+                following.requested_at = item.requested_at or now
             await db.commit()
 
     # ── Descriptions ──────────────────────────────────────────────────────
@@ -682,6 +704,7 @@ class PacedSearch:
                     reading_hosts.add(host)
                     status.to_read += 1
             throttled, actionable, undecided = await reading_is_throttled(db, row)
+            asleep = await autopilot.asleep(db)
             budgets = {r.host: r for r in (await db.scalars(select(HostBudget))).all()}
         today = [r for r in budgets.values() if r.day == now.date()]
         status.read_today = sum(r.day_enriched for r in today)
@@ -787,7 +810,7 @@ class PacedSearch:
                 status.done += 1
                 status.found += item.last_found or 0
                 status.new += item.last_new or 0
-        parts = []
+        parts = ["Automation is off"] if asleep else []
         signed_out_hosts: set[str] = set()  # sites whose posting pages are asked for signed out
         if not boards_seen:
             parts.append("No board search is planned: add a search keyword and enable a job board")

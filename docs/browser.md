@@ -274,7 +274,7 @@ The phone page controls a browser that is signed in to your accounts. It is off 
 
 ### Switch it on
 
-1. Open **Settings → Autopilot → Your turn, from your phone**.
+1. Open **Settings → Automation → Your turn, from your phone**.
 2. Tick "Make a link when a form waits for me".
 3. Choose how the phone reaches JobPilot, then save:
 

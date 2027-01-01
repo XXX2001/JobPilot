@@ -5,7 +5,7 @@
 	import { pickHint, stateText } from '$lib/utils/autopilot';
 	import { errorText } from '$lib/utils/formModel';
 
-	/** Says that JobPilot sends by itself, with the way to stop it. Hidden while it is off. */
+	/** Says that JobPilot works by itself, with the way to stop it. Shown at the Prepare and Send levels only. */
 	let status = $state<AutopilotStatus | null>(null);
 	let busy = $state(false);
 	let error = $state('');
@@ -27,9 +27,9 @@
 
 <svelte:window onfocus={load} />
 
-{#if error || (status && status.source !== 'off')}
+{#if error || (status && (status.stage === 'prepare' || status.stage === 'send'))}
 	<div class="border-border bg-card mb-4 max-w-3xl rounded-lg border px-4 py-3 text-xs">
-		{#if status && status.source !== 'off'}
+		{#if status && (status.stage === 'prepare' || status.stage === 'send')}
 			<div class="flex flex-wrap items-center gap-3">
 				<p role="status" class="min-w-0 flex-1 break-words">
 					{stateText(status)} <a href="/settings?tab=autopilot" class="text-primary hover:underline">Settings</a>

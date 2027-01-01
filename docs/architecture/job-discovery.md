@@ -168,7 +168,7 @@ A refused search stays in the plan and is asked again after the wait. A search w
 
 `backend/scraping/plan.py#PacedSearch.status` gives the state in numbers and in one sentence, for example "LinkedIn allows few requests: 5 of 24 searches done, next at 28 Dec 21:40". `GET /api/queue/status` returns it as `plan`, and the queue page shows it.
 
-**How long a cycle takes.** With 12 keywords and 2 places a cycle is 24 searches on one board. At the default gap that is about 4 hours when no description is read, and about 8 hours while a description is read between every two searches. A cycle runs once per refresh. `SEARCH_REPEAT_HOURS` above 0 starts it again by itself that many hours after the last search, once no enabled board has a search waiting.
+**How long a cycle takes.** With 12 keywords and 2 places a cycle is 24 searches on one board. At the default gap that is about 4 hours when no description is read, and about 8 hours while a description is read between every two searches. A cycle runs once per refresh. From the automation level Find on, each board starts again by itself `SEARCH_REPEAT_HOURS` after its last search (0 means 24 once a level is saved, and never before that), once none of its own searches waits (`backend/scraping/plan.py#PacedSearch._repeat_if_due`). A board that keeps refusing does not hold the others back. At the level Off, the plan sends nothing, also no reading of a posting, until the owner presses "Scan for Jobs" (`backend/applier/autopilot.py#asleep`).
 
 ### Reading descriptions
 
@@ -350,7 +350,7 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 | `BOARD_DAILY_REQUESTS` | requests to one site per day |
 | `BOARD_BACKOFF_SECONDS`, `BOARD_BACKOFF_MAX_SECONDS` | first and longest silence after a refusal |
 | `SEARCH_TICK_SECONDS` | how often the plan looks for a request it may send |
-| `SEARCH_REPEAT_HOURS` | starts a finished cycle again by itself; 0 means only on refresh |
+| `SEARCH_REPEAT_HOURS` | hours before a finished board starts again by itself, from the level Find on; 0 means 24 once a level is saved |
 | `ENRICH_DAILY_MAX` | posting pages asked for signed out per day |
 | `CHROME_READ_GAP_SECONDS` | shortest and longest wait between two posting pages read in the signed-in Chrome |
 | `CHROME_READ_DAILY` | posting pages read in the signed-in Chrome per site and day; 0 switches that reader off |
@@ -386,7 +386,6 @@ Values and defaults are in [config-vars](../reference/generated/config-vars.md).
 - A refusal on one posting page stops the whole site for the back-off time, searches included.
 - The daily counts follow the UTC day. A clock set forward by a day gives a second daily allowance.
 - The dry-run preview covers the custom sites only.
-- One board that keeps refusing stops the automatic repeat of all boards: its search stays pending, and `SEARCH_REPEAT_HOURS` waits for every enabled board (`backend/scraping/plan.py#PacedSearch._repeat_if_due`). A press on "Scan for Jobs" still starts the other boards.
 - The older LinkedIn reader of the monitor stops at a sign-in or check page for that poll only. It records no stop and takes no budget grant, so the next poll with new cards opens LinkedIn again (`backend/monitor/linkedin_detail.py#read_jobs`). Keep `LINKEDIN_READER_ENABLED` off to avoid this.
 - The monitor adapters are outside the site budget. A refusal backs off that source only, and does not stop the paced search or other sources on the same site, nor the other way round (`backend/monitor/poller.py#poll_source`).
 - A CAPTCHA or a refused page on a form pauses further forms on that host only. Searches and posting reads of the site go on (`backend/applier/prepare.py#note_blocked`).

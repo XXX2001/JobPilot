@@ -317,4 +317,4 @@ LinkedIn prohibits automation and may restrict your account. When it is on, JobP
 - **Applying**: see [applying](applying.md) and the [user guide](user-guide.md).
 - **Welcome to the Jungle** as a monitor source (it is still in batch mode).
 - **Teamtailor and Personio** company boards.
-- **Automatic sending** is off by default (`JOBPILOT_AUTO_SUBMIT_ENABLED=false`, and Settings → Autopilot).
+- **Automatic sending** is off by default (`JOBPILOT_AUTO_SUBMIT_ENABLED=false`, and Settings → Automation).

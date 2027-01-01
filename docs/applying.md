@@ -327,7 +327,7 @@ With `NTFY_URL` set, sign-ins, CAPTCHAs and a button you must press are announce
 
 ## Autopilot
 
-Off by default. Switched on in **Settings → Autopilot**, the prepare queue also sends (`autopilot.py`, `/api/autopilot`). The Settings page shows what you allow, and each part needs your confirmation.
+Off by default. At the **Send** level of **Settings → Automation**, the prepare queue also sends (`autopilot.py`, `/api/autopilot`). The Settings page shows what you allow, and each part needs your confirmation.
 
 **The rule.** JobPilot may send without you when autopilot is confirmed in Settings, or `JOBPILOT_AUTOPILOT=true` for this run, and it is not paused. Pause always wins. `JOBPILOT_AUTO_SUBMIT_ENABLED` is another permission: it lets JobPilot send a form that you review first. Only the prepare queue sends without you, and only with a form model. **Apply** always asks you.
 

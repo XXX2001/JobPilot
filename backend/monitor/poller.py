@@ -327,8 +327,12 @@ async def _safely(call: Awaitable[object], what: str, source_name: str) -> None:
 
 async def monitor_tick() -> None:
     """Poll every enabled adapter source that is due, a few at a time."""
+    from backend.applier import autopilot  # noqa: PLC0415 - import cycle
+
     now = naive_utc_now()
     async with AsyncSessionLocal() as db:
+        if (await autopilot.load(db)).stopped_since is not None:
+            return  # The owner chose Off.
         rows = (
             await db.execute(
                 select(JobSource.id, JobSource.config).where(

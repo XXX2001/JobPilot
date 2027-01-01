@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { apiFetch } from '$lib/api';
-	import type { AutopilotLevel, AutopilotStatus } from '$lib/types/assist';
+	import type { AutopilotStage, AutopilotStatus } from '$lib/types/assist';
 	import { LEVELS, OPTIONS, disclosure, formOf, newlyAllowed, shownLevel, stateText, withLevel, type AutopilotForm } from '$lib/utils/autopilot';
 	import { errorText } from '$lib/utils/formModel';
 
@@ -17,7 +17,7 @@
 	const more = $derived(form && status ? newlyAllowed(form, status) : []);
 	const asked = $derived(status && more.length ? disclosure(more, status) : []);
 	const level = $derived(form && status ? shownLevel(form, status) : null);
-	const changed = $derived(Boolean(form && status && JSON.stringify(form) !== JSON.stringify(formOf(status))));
+	const changed = $derived(Boolean(form && status && (!status.chosen && status.source !== 'run' || JSON.stringify(form) !== JSON.stringify(formOf(status)))));
 
 	function accept(value: AutopilotStatus) {
 		status = value;
@@ -26,7 +26,7 @@
 	}
 	/** Another choice is another text: the owner reads it again. */
 	function edited() { read = false; error = ''; success = ''; }
-	function choose(next: Exclude<AutopilotLevel, 'custom'>) {
+	function choose(next: AutopilotStage) {
 		if (!form || !status) return;
 		// A run started with autopilot has no stored switch to turn off: stop it at once.
 		if (next === 'off' && status.source === 'run') { stop(); return; }
@@ -43,9 +43,11 @@
 	}
 	const load = () => run(() => apiFetch<AutopilotStatus>('/api/autopilot'), '');
 	const put = (body: AutopilotForm, confirm: boolean) =>
-		apiFetch<AutopilotStatus>('/api/autopilot', { method: 'PUT', body: JSON.stringify({ ...body, confirm }) });
+		apiFetch<AutopilotStatus>('/api/autopilot', { method: 'PUT', body: JSON.stringify({ ...body, confirm,
+			// A run started with autopilot keeps its level: only its options and hours are saved.
+			stage: status?.source === 'run' && body.stage !== 'off' ? null : body.stage }) });
 	const save = () => form && run(() => put(form!, more.length > 0 && read), 'Saved.');
-	const stop = () => status && run(() => put({ ...formOf(status!), enabled: false }, false), 'Autopilot is off.');
+	const stop = () => status && run(() => put({ ...formOf(status!), enabled: false, stage: 'off' }, false), 'Automation is off.');
 	const pause = (paused: boolean) => run(
 		() => apiFetch<AutopilotStatus>('/api/autopilot/pause', { method: 'POST', body: JSON.stringify({ paused }) }),
 		paused ? 'Paused. A form that is being filled goes to you.' : 'Autopilot goes on.');
@@ -62,41 +64,39 @@
 	<form onsubmit={(e) => { e.preventDefault(); save(); }} class="space-y-6">
 		<div class="bg-card/40 border border-border/50 rounded-2xl p-4 sm:p-6 shadow-sm space-y-6">
 			<div class="space-y-3">
-				<h2 class="text-xl font-semibold">Autopilot</h2>
+				<h2 class="text-xl font-semibold">Automation</h2>
 				<p class="text-sm">{stateText(status)}</p>
-				{#if status.source !== 'off'}
+				{#if status.stage !== 'off'}
 					<div class="flex flex-wrap gap-3">
-						<button type="button" disabled={busy} onclick={() => pause(!status!.paused)} class={secondary}>{status.paused ? 'Resume' : 'Pause'}</button>
+						{#if status.stage === 'prepare' || status.stage === 'send'}
+							<button type="button" disabled={busy} onclick={() => pause(!status!.paused)} class={secondary}>{status.paused ? 'Resume' : 'Pause'}</button>
+						{/if}
 						<button type="button" disabled={busy} onclick={stop} class={secondary}>Switch off</button>
 					</div>
 				{/if}
 			</div>
 			<fieldset disabled={busy}>
 				<legend class="mb-2 text-sm font-medium">Level of automation</legend>
-				<div class="grid gap-3 sm:grid-cols-3">
+				<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
 					{#each LEVELS as [name, label, about]}
-						<button type="button" aria-pressed={level === name} onclick={() => choose(name)}
-							class="rounded-xl border p-3 text-left text-sm disabled:opacity-50 {level === name ? 'border-primary bg-primary/10' : 'border-border/60 bg-background/50 hover:bg-accent'}">
+						<button type="button" aria-pressed={level === name} disabled={busy || (status.source === 'run' && (name === 'find' || name === 'prepare'))} onclick={() => choose(name)}
+							class="flex flex-col rounded-xl border p-3 text-left text-sm disabled:opacity-50 {level === name ? 'border-primary bg-primary/10' : 'border-border/60 bg-background/50 hover:bg-accent'}">
 							<span class="block font-semibold">{label}</span>
 							<span class="mt-1 block text-xs text-muted-foreground">{about}</span>
 						</button>
 					{/each}
 				</div>
 				<p aria-live="polite" class="mt-2 text-sm">
-					{#if level === 'custom'}Custom: your own mix of the options under Advanced.{/if}
+					{#if level === 'send' && OPTIONS.some(([name]) => !form?.[name])}Some options under Advanced are off: those forms wait for you.{/if}
 					{#if more.length}Read "What you allow" below, then confirm and save.{/if}
 				</p>
 			</fieldset>
 			<details>
 				<summary class="cursor-pointer text-sm font-medium">Advanced</summary>
 				<fieldset disabled={busy} class="mt-3 space-y-3">
-					<legend class="mb-2 text-sm font-medium">What JobPilot may do without you</legend>
-					<label class={box}>
-						<input type="checkbox" bind:checked={form.enabled} onchange={edited} class="mt-1 accent-primary" />
-						<span>Send applications without my review</span>
-					</label>
+					<legend class="mb-2 text-sm font-medium">What JobPilot may do at the Send level</legend>
 					{#each OPTIONS as [name, label]}
-						<label class="{box} ml-6">
+						<label class={box}>
 							<input type="checkbox" bind:checked={form[name]} onchange={edited} class="mt-1 accent-primary" />
 							<span>{label}</span>
 						</label>

@@ -42,7 +42,8 @@ from backend.models.job import Job, JobMatch, JobSource
 from backend.models.schemas import RawJob
 from backend.models.user import UserProfile
 from backend.monitor.store import ALERT_PENDING, ingest, raw_to_details, write_lock
-from backend.scraping import custom_sites
+from backend.scraping import custom_sites, ways
+from backend.scraping.budget import BudgetWait
 from backend.scraping.deduplicator import dedup_key
 from backend.scraping.plan import PacedSearch
 from backend.scraping.source_health import SourceHealthTracker
@@ -114,12 +115,29 @@ class BatchRunner:
         async with AsyncSessionLocal() as db:
             sources = list(await db.scalars(select(JobSource).where(
                 JobSource.enabled, JobSource.type.in_(["lab_url", "custom"]), JobSource.url != "")))
+            # The search plan has the sites that JobPilot learnt. The browser agent keeps the rest.
+            sources = [source for source in sources if ways.way_of(source) is None]
         await self._tell("Searching for jobs…", progress=0.05)
         found = await custom_sites.search_all(sources, prefs, self._health)
         count = sum(len(jobs) for _, jobs in found)
         await self._tell(
             f"Found {_plural(count, 'job')} on the custom sites — ranking…", progress=0.35)
         return found
+
+    async def _visit_new_sites(self, plan: PacedSearch) -> None:
+        """A site that nobody visited yet gets its first visit: then the plan can search it."""
+        async with AsyncSessionLocal() as db:
+            new = [source.id for source in await db.scalars(select(JobSource).where(
+                JobSource.enabled, JobSource.type.in_(["lab_url", "custom"]), JobSource.url != ""))
+                if ways.visit_of(source.config) is None]
+        for source_id in new:
+            await self._tell("Visiting a new site for the first time…", progress=0.02)
+            try:
+                await plan.first_visit(source_id)
+            except BudgetWait:
+                continue  # another site of the same host was visited a moment ago
+            except Exception:  # one site does not stop the run
+                logger.exception("The first visit to site %s failed", source_id)
 
     async def _preview(self) -> list[PreviewMatch]:
         async with AsyncSessionLocal() as db:
@@ -143,6 +161,8 @@ class BatchRunner:
             logger.warning("Follow-up scan failed at batch start: %s", exc, exc_info=True)
         async with AsyncSessionLocal() as db:
             prefs = await load_prefs(db)
+        if self._plan is not None:
+            await self._visit_new_sites(self._plan)
         found = await self._search(prefs)
         new, ids = await _store(found, prefs)
         ready, failed = await self._make_cvs(ids, prefs)

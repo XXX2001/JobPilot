@@ -11,7 +11,6 @@ from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.matching.prefs import load_prefs
 from backend.scraping import budget, chrome_reader, jobs_left, readings
-from backend.scraping.site_prompts import display_name
 from backend.utils.time import naive_utc_now
 
 if TYPE_CHECKING:
@@ -54,6 +53,8 @@ class _Board:
     @property
     def counts(self) -> str:
         asked = self.done + self.failed + self.signed_out + len(self.in_chrome)
+        if not asked:
+            return "searched in the next round"
         text = f"{self.done} of {_count(asked, 'search', 'es')} done"
         return text + (f", {self.failed} failed (asked again at the next scan)" * bool(self.failed))
 
@@ -62,7 +63,7 @@ def _count(number: int, word: str, ending: str = "s") -> str:
     return f"{number} {word}{ending * (number != 1)}"
 
 
-def _local(when: datetime) -> str:
+def local_time(when: datetime) -> str:
     """A stored naive-UTC time in the computer's time zone."""
     local = when.replace(tzinfo=UTC).astimezone()
     today = datetime.now().astimezone().date()
@@ -76,13 +77,13 @@ def _signed_out_text(board: _Board, wait: budget.BudgetWait | None) -> str:
         case budget.BudgetWait(kind="refused"):
             said = wait.reason.replace("refused", "refused a request", 1)
             return (f"{board.name} {said}, nothing is sent to it before "
-                    f"{_local(wait.until)}: {board.counts}")
+                    f"{local_time(wait.until)}: {board.counts}")
         case budget.BudgetWait(kind="daily"):
             return (f"{board.name}: the day's {settings.BOARD_DAILY_REQUESTS} requests are used, "
-                    f"it continues after {_local(wait.until)}: {board.counts}")
+                    f"it continues after {local_time(wait.until)}: {board.counts}")
         case _:
             return (f"{board.name} allows few requests: {board.counts}, "
-                    f"next at {_local(wait.until)}")
+                    f"next at {local_time(wait.until)}")
 
 
 def _search_time(name: str) -> str:
@@ -101,7 +102,7 @@ def _chrome_text(plan: PacedSearch, board: _Board, hold: Hold | None) -> list[st
     """What the owner has to know about this board in the signed-in Chrome."""
     if hold is not None and hold.kind == "stopped" and hold.until:
         return [f"{board.name} {hold.why} in the JobPilot Chrome: nothing is opened there before "
-                f"{_local(hold.until)}"]
+                f"{local_time(hold.until)}"]
     searches = _count(len(board.in_chrome), "search", "es")
     if hold is not None and hold.kind == "away":
         waiting = [searches] * bool(board.in_chrome) + ["postings"] * bool(board.to_read)
@@ -115,7 +116,7 @@ def _chrome_text(plan: PacedSearch, board: _Board, hold: Hold | None) -> list[st
     if board.to_read:
         pace = ""
         if hold is not None and hold.until:
-            pace = f", {hold.why or 'next at ' + _local(hold.until)}"
+            pace = f", {hold.why or 'next at ' + local_time(hold.until)}"
         texts.append(f"{board.name} postings are read in the JobPilot Chrome{pace}")
     return texts
 
@@ -164,7 +165,7 @@ async def status(plan: PacedSearch) -> PlanStatus:
     found: dict[int, _Board] = {}
     for search in sorted(await plan.searches(), key=lambda s: s.item.id):
         board = found.setdefault(
-            search.source.id, _Board(display_name(search.source.name), search.site))
+            search.source.id, _Board(search.name, search.site))
         _add(out, board, search)
     async with AsyncSessionLocal() as db:
         prefs = await load_prefs(db)

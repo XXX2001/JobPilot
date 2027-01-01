@@ -55,7 +55,7 @@ def parse_posted_date(value: object) -> datetime | None:
     except ValueError:
         pass
     words = raw.lower()
-    for form in ("%d/%m/%Y", "%m/%d/%Y", "%B %d, %Y", "%d %B %Y"):
+    for form in ("%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%d.%m.%Y", "%B %d, %Y", "%d %B %Y"):
         try:
             return datetime.strptime(words, form)
         except ValueError:

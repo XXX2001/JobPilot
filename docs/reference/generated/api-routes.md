@@ -83,6 +83,7 @@ Every HTTP and WebSocket (WS) route declared by a FastAPI decorator under `backe
 | GET | `/api/settings/custom-sites (not mounted)` | `backend/api/sites.py#get_custom_sites` | `backend.api.sites` |
 | POST | `/api/settings/custom-sites (not mounted)` | `backend/api/sites.py#add_custom_site` | `backend.api.sites` |
 | DELETE | `/api/settings/custom-sites/{site_id} (not mounted)` | `backend/api/sites.py#delete_custom_site` | `backend.api.sites` |
+| POST | `/api/settings/custom-sites/{site_id}/visit (not mounted)` | `backend/api/sites.py#visit_custom_site` | `backend.api.sites` |
 | GET | `/api/settings/job-site-accounts (not mounted)` | `backend/api/job_site_accounts.py#get_job_site_accounts` | `backend.api.job_site_accounts` |
 | DELETE | `/api/settings/job-site-accounts/{key} (not mounted)` | `backend/api/job_site_accounts.py#delete_job_site_account` | `backend.api.job_site_accounts` |
 | GET | `/api/settings/job-site-password (not mounted)` | `backend/api/job_site_accounts.py#get_job_site_password_status` | `backend.api.job_site_accounts` |

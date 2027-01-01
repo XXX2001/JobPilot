@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from urllib.parse import quote_plus
+from urllib.parse import quote, quote_plus
 
 from backend.scraping.page_maps import CardMap, Numbered, PostingMap
 from backend.scraping.site_prompts import GOOGLE_DOMAINS, INDEED_DOMAINS
@@ -53,18 +53,23 @@ class Search:
         def value(found: re.Match[str]) -> str:
             nonlocal missing
             missing = missing or found[1] not in values
-            return values.get(found[1], "")
+            word = values.get(found[1], "")
+            if found[1] not in ("keyword", "place"):
+                return word
+            in_query = "?" in address[:found.start()]
+            return quote_plus(word) if in_query else quote(word, safe="")
 
-        address = _NAME.sub(value, _OPTIONAL.sub(part, self.template))
-        return "" if missing else address
+        address = _OPTIONAL.sub(part, self.template)
+        filled = _NAME.sub(value, address)
+        return "" if missing else filled
 
     def _values(self, query: Query) -> dict[str, str]:
         age = query.max_age_days or self.age_days
         further = query.page > 1
         host = self.hosts.get(query.country, self.other_host.format(country=query.country))
         known: dict[str, str | int | None] = {
-            "keyword": quote_plus(query.keyword.strip()),
-            "place": quote_plus(query.place.strip()),
+            "keyword": query.keyword.strip(),
+            "place": query.place.strip(),
             "code": self.codes.get(query.place.strip().lower()),
             "host": host,
             "COUNTRY": query.country.upper(),

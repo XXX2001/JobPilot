@@ -4,6 +4,17 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## A day without you — 2027-01-02
+
+- **The computer stays awake during the active hours** while JobPilot picks and sends by itself and the limits of the
+  day are not reached, also in the wait between two forms. At night it may sleep. The screen stays on meanwhile, because
+  a power saver that runs as root saw only that kind of hold.
+- **What a search round left over waits for the next day's jobs too.** Two searches of yesterday could run beside jobs
+  that were still to be applied to. "Scan for Jobs" starts them at once, and the status line says what they wait for.
+- **A form model that is silent for hours costs one form, not one each half hour.** JobPilot first asks it one small
+  question, and the job keeps its try.
+- **After a sleep no form starts before the network is back** (Linux).
+
 ## Forms behind a button that sends — 2027-01-01
 
 - **An "Apply" button that opens its form only by sending a request is pressed.** JobPilot still refuses that request in

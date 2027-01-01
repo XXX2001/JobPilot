@@ -64,7 +64,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/handover.py` | 461 | The owner acts in one waiting tab from a phone: a link, the tab's picture, the owner's input. |
 | `backend/applier/manual_apply.py` | 79 | The outcome of an attempt, and the manual way: JobPilot only opens the link. |
 | `backend/applier/persona.py` | 483 | Answer the usual form questions from the stored persona, however a form words them. |
-| `backend/applier/prepare.py` | 1346 | The prepare queue: which form may be filled next, and what becomes of each filled tab. |
+| `backend/applier/prepare.py` | 1431 | The prepare queue: which form may be filled next, and what becomes of each filled tab. |
 | `backend/applier/recorder.py` | 316 | ApplicationRecorder — extracted from engine._record_application. |
 | `backend/applier/review.py` | 99 | One live attempt: the owner's signals and the filled form he is asked about. |
 | `backend/applier/site_policy.py` | 213 | Which sites may be opened and receive the owner's application details. |
@@ -220,7 +220,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/monitor/__init__.py` | 1 | Always-on discovery monitor: store, match, poll, notify. |
-| `backend/monitor/awake.py` | 37 | Suspend inhibition scoped to active work. |
+| `backend/monitor/awake.py` | 64 | Keep the computer awake during active work, and during the active hours of automation. |
 | `backend/monitor/form_models.py` | 70 | The models that judge jobs: those of the owner's form settings, in order of preference. |
 | `backend/monitor/judge.py` | 131 | One posting against the owner's criteria and profile. The model has to quote the posting. |
 | `backend/monitor/linkedin_detail.py` | 122 | Read a LinkedIn job page in the owner's logged-in JobPilot Chrome. |
@@ -259,8 +259,8 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/scraping/page_maps.py` | 145 | The types of a site map: what fixed code follows to read a page of one site. |
 | `backend/scraping/places.py` | 54 | Did the site search the country that it was asked for? By the words of the cards themselves. |
 | `backend/scraping/plain_browser.py` | 264 | Open the pages of a site that the owner added: signed out, in a Chromium of JobPilot's own. |
-| `backend/scraping/plan.py` | 712 | The paced search of the job boards. |
-| `backend/scraping/plan_status.py` | 202 | Where the paced search stands, in numbers and in one line of text per board. |
+| `backend/scraping/plan.py` | 726 | The paced search of the job boards. |
+| `backend/scraping/plan_status.py` | 214 | Where the paced search stands, in numbers and in one line of text per board. |
 | `backend/scraping/public_net.py` | 104 | The way to the internet for pages of sites that the owner added, and to nowhere else. |
 | `backend/scraping/readings.py` | 288 | Which posting is read next, how it is read, and what becomes of its text. |
 | `backend/scraping/scrapling_fetcher.py` | 168 | Signed-out page reader for the job boards: one plain HTTP request, then code or a model. |

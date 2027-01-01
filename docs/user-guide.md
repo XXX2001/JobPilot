@@ -53,10 +53,10 @@ A sent application cannot be taken back.
 
 | Screen | What you do there |
 | --- | --- |
-| **Today** | New jobs, sent today out of the limit, what waits for you and why, the level. Click a line to go there |
-| **Jobs** | The list, each job with apply, maybe or skip and the reason. Tick jobs and press **Prepare**. **Scan for Jobs** searches now. **Preview today's matches** looks at your custom sites without saving. Closed and refused jobs are behind their own button. **Waiting for you** lists filled forms and questions |
+| **Today** | In one sentence: what was sent today out of the limit, and what was stopped. Then what comes next, the jobs behind those numbers with the reason, and the new jobs. **Automation** leads to the level |
+| **Jobs** | What is filled now or next, then the list in three groups: **Apply first**, **Worth a look**, **Probably not**. Press a job to see the reason and its buttons. Tick jobs and press **Prepare**. **Scan for Jobs** searches now. **Preview today's matches** (under the three dots) looks at your custom sites without saving. Closed and refused jobs are behind their own button. **Filled forms** holds forms with an open tab and their questions. **Not sent** says why a form was not sent. **Forms not confirmed** holds those that may have been sent |
 | **Job page** | The posting, "Why this score", the CV changes, and **Assisted Apply** (filled, you send), **Open & Apply** (you do everything) and **Auto Apply** (filled, you approve a review, JobPilot sends; only when sending is permitted) |
-| **Applications** | **Tracker** (**Sent**: what reached an employer, when, the proof and the reply; **Maybe sent**: say which it was. The board with status and notes is the next tab), **Inbox** (mail about applications), **Statistics** |
+| **Applications** | **Tracker** (**Sent**: what reached an employer, when, the proof and the reply; **Not confirmed**: prepared or tried, you can say **Sent** or **Not sent**. All applications by state, with notes, are the next tab), **Inbox** (mail about applications), **Statistics** |
 | **Documents** | **CV** and **Letters**: view, compare with your base file, make again |
 | **Settings** | **You** (profile, criteria, answers), **Search** (preferences, sites, sources, monitor), **Automation** (level, form model, phone page), **System** (integrations, status) |
 
@@ -69,7 +69,7 @@ A sent application cannot be taken back.
 | A form needs a step from you | A button, box, consent, signature or page that JobPilot leaves to you | Do it in the tab |
 | A form waits for a CAPTCHA | The automated try is only for a reCAPTCHA v2 that is the last thing missing | Solve it in the tab |
 | A form waits for you to sign in | The site asks for a login or a code | Sign in in the tab |
-| A form stopped: say if it was sent | The form stopped and it may have gone out | Look on the site, then **Sent** or **Not sent** |
+| A form stopped and may have been sent | The form stopped and it may have gone out | Look on the site, then **Sent** or **Not sent** |
 | A site login has expired | The site signed you out | **Settings, Search, Sites** |
 
 **Sent** records the application as yours. **Not sent** closes the tab and frees the job. A closed tab proves nothing; say which it was.

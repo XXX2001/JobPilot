@@ -4,6 +4,19 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## A calmer look — 2027-01-02
+
+- **Every screen has a new look:** larger text, cards without borders, one sentence on top that says what matters now,
+  and rows that open for their detail. Dark until you choose light. On a phone the five screens are tabs at the bottom.
+- **Today says what was sent, what was stopped and why, and what comes next.** What works is folded; what is broken shows.
+- **Three words for a form or an application, the same on every screen:** sent, not sent, not confirmed. A form that may
+  have been sent is never listed as not sent, and has **Sent** and **Not sent** to press.
+- **CVs and letters are listed by job title and employer**, no longer by a number.
+- **Errors are sentences**, and a list that could not be read no longer looks like an empty one.
+- **Moved:** the reason, the labels, Skip and the link of a job are in its opened row; "Preview today's matches" is under
+  the three dots on Jobs; long explanations and technical details are folded. Nothing that you could do is gone.
+- **Removed:** jokes, emoji, and figures that said the same thing twice.
+
 ## A day without you — 2027-01-02
 
 - **The computer stays awake during the active hours** while JobPilot picks and sends by itself and the limits of the

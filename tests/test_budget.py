@@ -201,9 +201,8 @@ async def test_daily_count_stops_the_site_until_tomorrow(clock, board, monkeypat
 async def test_a_request_without_answer_still_starts_the_gap(clock, board):
     port = board.url.rsplit(":", 1)[1]
     board.close()
-    with pytest.raises(Exception) as failure:  # noqa: PT011 - whatever the client raises
+    with pytest.raises(Exception, match="Failed to connect|Could not connect"):
         await fetcher().fetch_page(f"http://127.0.0.1:{port}/search")
-    assert not isinstance(failure.value, (budget.BudgetWait, SiteBlocked))
     with pytest.raises(budget.BudgetWait):
         await fetcher().fetch_page(f"http://127.0.0.1:{port}/search")
     assert (await row()).blocked_until is None  # no answer is not a refusal
@@ -216,9 +215,8 @@ async def test_a_request_without_answer_forgives_no_refusal(clock, board):
     clock.pass_time(3601)
     port = board.url.rsplit(":", 1)[1]
     board.close()  # the site now gives no answer at all
-    with pytest.raises(Exception) as failure:  # noqa: PT011 - whatever the client raises
+    with pytest.raises(Exception, match="Failed to connect|Could not connect"):
         await fetcher().fetch_page(f"http://127.0.0.1:{port}/search")
-    assert not isinstance(failure.value, (budget.BudgetWait, SiteBlocked))
     assert (await row()).block_count == 1
     clock.pass_time(841)  # the wait between two requests has doubled with the refusal
     ticket = await budget.reserve(f"http://127.0.0.1:{port}/search")

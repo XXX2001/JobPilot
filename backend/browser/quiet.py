@@ -12,11 +12,13 @@ import asyncio
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta
-from typing import Any, TypeVar
+from typing import Any
 
+from fastapi import FastAPI
 from playwright.async_api import BrowserContext, Page
 from playwright.async_api import Error as PlaywrightError
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.browser import chrome
 
@@ -25,25 +27,23 @@ from backend.browser import chrome
 HANDED_OVER_MINUTES = 15
 BUSY_POLL_S = 0.5
 
-T = TypeVar("T")
 
-
-def busy(app) -> bool:
+def busy(app: FastAPI) -> bool:
     """Whether a form is being filled, waits for its turn or is in the owner's hands now.
 
     The engine counts a form from its start to its end, the wait for the owner's sign-in,
     CAPTCHA or press included. A phone link is the owner acting in a tab.
     """
-    from backend.applier import handover  # noqa: PLC0415 - the applier imports this package
+    from backend.applier import handover
 
     engine = getattr(app.state, "apply_engine", None)
     return bool(engine is not None and engine.busy) or handover.any_live()
 
 
-async def handed_over(db, now: datetime) -> bool:
+async def handed_over(db: AsyncSession, now: datetime) -> bool:
     """Whether a form was left to the owner a moment ago: they are likely in that tab."""
-    from backend.applier.prepare import WAITING  # noqa: PLC0415 - the applier imports this package
-    from backend.models.assist import PrepareRequest  # noqa: PLC0415
+    from backend.applier.prepare import WAITING
+    from backend.models.assist import PrepareRequest
 
     since = now - timedelta(minutes=HANDED_OVER_MINUTES)
     return (
@@ -62,7 +62,7 @@ async def running_chrome() -> AsyncIterator[BrowserContext | None]:
     if endpoint is None:
         yield None
         return
-    from playwright.async_api import async_playwright  # noqa: PLC0415 - heavy, rarely needed
+    from playwright.async_api import async_playwright
 
     async with async_playwright() as playwright:
         try:
@@ -107,7 +107,7 @@ async def guard_documents(
     """
     session = await context.new_cdp_session(page)
     frame_tree = await session.send("Page.getFrameTree")
-    main_frame_id = frame_tree["frameTree"]["frame"]["id"]
+    main_frame_id = str(frame_tree["frameTree"]["frame"]["id"])
 
     async def judge(event: dict[str, Any]) -> None:
         refused = True  # a document that cannot be judged is not loaded
@@ -126,7 +126,7 @@ async def guard_documents(
     await session.send("Fetch.enable", {"patterns": [{"resourceType": "Document"}]})
 
 
-async def until_stopped(
+async def until_stopped[T](
     read: Coroutine[Any, Any, T],
     stop: Callable[[], BaseException | None],
     *,

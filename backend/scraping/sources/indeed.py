@@ -21,7 +21,6 @@ from pydantic import Field
 from backend.models.schemas import RawJob
 from backend.scraping.html_text import html_to_markdown
 from backend.scraping.sources.base import (
-    ADAPTERS,
     Config,
     EpochMs,
     Ident,
@@ -151,7 +150,7 @@ class _Result(Item):
     job: _Job
 
 
-def _read(result: Any, country: str) -> RawJob:
+def _read(result: object, country: str) -> RawJob:
     job = _Result.model_validate(result).job
     url = f"https://{SUBDOMAINS.get(country, country.lower())}.indeed.com/viewjob?jk={job.key}"
     external = job.recruit.url if _is_external(job.recruit.url) else ""
@@ -203,4 +202,3 @@ async def poll(
     return PollResult(jobs=jobs, truncated=len(results) >= LIMIT)
 
 
-ADAPTERS["indeed"] = poll

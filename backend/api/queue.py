@@ -173,7 +173,7 @@ async def get_batch_status(request: Request) -> BatchStatusOut:
     plan: PacedSearch = request.app.state.search_plan
     try:
         out = PlanOut.model_validate(await plan.status())
-    except Exception:
+    except Exception:  # noqa: BLE001 - the state of the batch run is shown without it
         logger.warning("Search plan status failed", exc_info=True)
         out = None
     # The plan goes on after the run.
@@ -209,7 +209,8 @@ async def refresh_queue(
     if dry_run:
         if runner.running:
             raise HTTPException(status_code=409, detail="A search is already in progress")
-        found = [PreviewMatchOut.model_validate(m) for m in await runner.run_batch(dry_run=True) or []]
+        found = [PreviewMatchOut.model_validate(match)
+                 for match in await runner.run_batch(dry_run=True) or []]
         return PreviewResponse(status="preview", matches=found, total=len(found), note=(
             "The preview covers the custom sites. The job boards are searched one request "
             "at a time by the search plan, which a preview does not start."))

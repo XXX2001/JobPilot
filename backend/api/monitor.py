@@ -72,7 +72,7 @@ class RefetchOut(BaseModel):
 
 def _adapter(source: JobSource) -> str | None:
     """None for a source that no adapter reads, such as a page the owner added."""
-    return (source.config or {}).get("adapter") or None
+    return str((source.config or {}).get("adapter") or "") or None
 
 
 async def _outputs(db: AsyncSession, *which: ColumnElement[bool]) -> list[SourceOut]:

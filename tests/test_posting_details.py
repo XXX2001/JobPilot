@@ -3,8 +3,8 @@
 import httpx
 import pytest
 
-from backend.scraping.sources.ats import Detail, fetch_detail, posting_ref
 from backend.scraping.sources import SourceError
+from backend.scraping.sources.ats import Detail, fetch_detail, posting_ref
 
 BODY = "Build useful robots with Python and ROS. " * 5
 UUID = "12345678-1234-1234-1234-123456789abc"
@@ -64,7 +64,7 @@ async def test_adapter_open_closed_and_no_cookie(adapter):
         assert "Level: Junior" in result.text and "Team: Robotics" in result.text
     for status in (404, 410):
         async with httpx.AsyncClient(transport=httpx.MockTransport(
-            lambda r: httpx.Response(status, json={})
+            lambda r, status=status: httpx.Response(status, json={})
         )) as client:
             if adapter == "ashby":  # only the board was asked for, so the board is missing
                 with pytest.raises(SourceError, match="board not found"):

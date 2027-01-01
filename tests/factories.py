@@ -20,7 +20,7 @@ logic, or returns randomised data is a test-debugging nightmare.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from itertools import count
 from typing import Any
 
@@ -33,13 +33,12 @@ from backend.models.gmail import (
 )
 from backend.models.job import Job, JobMatch, JobSource
 
-
 # ── Helpers ────────────────────────────────────────────────────────────────
 
 
 def _now() -> datetime:
     """Naive UTC, matching the models' ``_now()`` convention."""
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 # Process-wide counters used when ``unique=True`` is requested. Even though

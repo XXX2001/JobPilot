@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import asyncio
 
-from sqlalchemy import select
 from starlette.testclient import TestClient
 
 from backend.database import AsyncSessionLocal
 from backend.models.application import Application
-
 from tests.factories import (
     make_application,
     make_gmail_message,

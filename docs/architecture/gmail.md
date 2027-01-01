@@ -94,7 +94,7 @@ A scheduler job looks every minute (`backend/gmail/mailbox_tracking.py#mailbox_t
 
 - The tab may load `mail.google.com` only. Any other page, Google's sign-in included, is refused before the request leaves (`backend/applier/harness/mailbox.py#keep_on_gmail`), so there is no Google account page to type or click on. The reader holds no click and no typing at all.
 - It shows the search `after:<day> -in:sent -in:draft -in:chats`, where the day is one day before the oldest open application was sent (`backend/gmail/chrome_list.py#search_url`). Later pages of the search are loaded only while a page ends with mail newer than the last read, at most `backend/gmail/chrome_list.py#MAX_PAGES`.
-- From each row it reads the sender's name and address, the subject, the preview line, whether the row is unread, and the numbers of the conversation and of its newest mail (`backend/gmail/chrome_list.py#_READ`). The time of the mail is taken from that number. No mail is opened, so nothing is marked read. A row whose newest sender is the owner is skipped: its preview line is the owner's own words (`backend/gmail/chrome_list.py#parse_rows`).
+- From each row it reads the sender's name and address, the subject, the preview line, whether the row is unread, and the numbers of the conversation and of its newest mail (`backend/gmail/chrome_list.py#_READ`). The time of the mail is taken from that number. No mail is opened, so nothing is marked read. A row whose newest sender is the owner is skipped: its preview line is the owner's own words (`backend/gmail/chrome_list.py#_row`).
 - Before the search, the reader asks Gmail's unread feed of up to 6 signed-in accounts which one has the profile's address (`backend/applier/harness/mailbox.py#_find_account`, as the verification reader does). Only the title of each feed is used. One read loads at most 6 feeds and 3 pages of the search.
 - Each row goes at once through `backend/gmail/mailbox_tracking.py#decide`. A row that it does not keep leaves the reader nowhere: it is not stored, not logged and not sent anywhere. The log holds counts only.
 - The mailbox of the profile's e-mail address is read when this Chrome is signed in to it. Otherwise the first mailbox is read, and the Settings card says "this mailbox is not the address on your applications: answers may arrive elsewhere". The two addresses are compared in memory and neither is logged. When Gmail's page names no address, nothing is said.
@@ -187,7 +187,7 @@ Values and defaults: [config-vars.md](../reference/generated/config-vars.md). Go
 
 ## Tests
 
-`tests/test_gmail_auth.py`, `tests/test_gmail_classifier.py`, `tests/test_gmail_classifier_property.py`, `tests/test_gmail_credentials.py`, `tests/test_gmail_models.py`, `tests/test_gmail_oauth_routes.py`, `tests/test_gmail_scheduler.py`, `tests/test_gmail_smoke.py`, `tests/test_gmail_sync.py`. Google is faked.
+`tests/test_gmail_auth.py`, `tests/test_gmail_classifier.py`, `tests/test_gmail_credentials.py`, `tests/test_gmail_oauth_routes.py`, `tests/test_gmail_scheduler.py`, `tests/test_gmail_smoke.py`, `tests/test_gmail_sync.py`. Google is faked.
 
 For the reader: `tests/test_gmail_chrome_list.py` (local Chromium; every request is answered by a local copy of the list, `tests/fixtures/harness/mailbox_list.html`) and `tests/test_mailbox_tracking.py` (the list reader is replaced by rows).
 

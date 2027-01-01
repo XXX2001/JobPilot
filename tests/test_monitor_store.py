@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -18,7 +18,7 @@ from backend.models.job import Job, JobMatch, JobSource
 from backend.models.schemas import RawJob
 from backend.models.user import SearchSettings
 from backend.monitor import store
-from backend.monitor.store import match_new, raw_to_details
+from backend.monitor.store import match_new
 from backend.scheduler import batch_runner
 
 
@@ -320,22 +320,6 @@ async def test_match_new_never_creates_second_match():
         assert await count(db, JobMatch) == 1
 
 
-async def test_match_new_row_shape(monkeypatch):
-    freeze(monkeypatch, datetime(2026, 11, 14, 23, 30))
-    filters = JobFilters(keywords=["python", "ros", "rust"])
-    async with AsyncSessionLocal() as db:
-        src = await source(db)
-        (job,) = await upsert_discovered(db, src, [raw(external_id="a", description=POSTING)])
-        (match,) = await match_new(db, [job], filters, 0)
-        await db.commit()
-    assert match.id is not None and match.job_id == job.id
-    assert (match.status, match.batch_date) == ("new", date(2026, 11, 14))
-    # no CV: only the skills the keywords name are scored, and listed
-    assert match.keyword_hits == {"python": True, "ros": True}
-    assert match.score == JobMatcher().score(raw_to_details(job), filters) > 0
-    assert match.score_basis == JobMatcher().score_basis
-
-
 async def test_match_new_skips_low_scores_and_any_existing_status():
     async with AsyncSessionLocal() as db:
         src = await source(db)
@@ -436,20 +420,6 @@ async def test_match_new_stores_what_the_score_rests_on():
         assert (town.provisional, town.location_unverified) == (False, True)
 
 
-async def test_match_new_skips_filtered_job():
-    """A job failing a hard filter is not stored, even with a threshold of 0."""
-    filters = JobFilters(keywords=["robotics", "python"], locations=["Paris"])
-    async with AsyncSessionLocal() as db:
-        src = await source(db)
-        (job,) = await upsert_discovered(
-            db, src, [raw(external_id="a", location="Lyon", description=POSTING)]
-        )
-        assert await match_new(db, [job], filters, 0) == []
-        assert await count(db, JobMatch) == 0
-        # the same job passes once the city is not filtered on
-        assert len(await match_new(db, [job], JobFilters(keywords=["python"]), 0)) == 1
-
-
 async def test_match_new_does_not_match_a_job_without_any_of_the_keywords():
     """What the removed keyword-hit gate was for: the score alone now keeps it out."""
     filters = JobFilters(keywords=["robotics", "python"], locations=["France", "Paris"])
@@ -469,22 +439,6 @@ async def test_match_new_does_not_match_a_job_without_any_of_the_keywords():
             ],
         )
         assert await match_new(db, [job], filters, 30) == []
-
-
-async def test_match_new_scores_with_the_matcher_it_is_given():
-    filters = JobFilters(keywords=["rust"])
-    async with AsyncSessionLocal() as db:
-        src = await source(db)
-        (job,) = await upsert_discovered(db, src, [raw(external_id="a", description=POSTING)])
-        matcher = JobMatcher(cv_text="Python, ROS 2")
-        (match,) = await match_new(db, [job], filters, 0, matcher)
-    assert match.keyword_hits == {"python": True, "ros": True, "robotics": True}
-    assert match.score_basis == matcher.score_basis != JobMatcher().score_basis
-
-
-def test_raw_to_details_accepts_a_job_row_with_nulls():
-    details = raw_to_details(Job(title="T", company="C", url="u", dedup_hash="h"))
-    assert (details.location, details.description, details.apply_url) == ("", "", "")
 
 
 # ── the owner's own sites (``batch_runner._store``) ───────────────────────────

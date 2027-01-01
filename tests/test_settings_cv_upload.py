@@ -46,8 +46,8 @@ def test_cv_upload_pdf_converts_to_latex(test_app: TestClient, monkeypatch):
     """A .pdf is text-extracted + LLM-converted, then stored as a .tex CV."""
     from unittest.mock import AsyncMock
 
-    from backend.api import cv_upload
     import backend.latex.cv_import as cv_import
+    from backend.api import cv_upload
 
     monkeypatch.setattr(cv_import, "extract_text", lambda data, ext: "Jane Doe\nPython developer")
     tex = (

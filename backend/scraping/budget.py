@@ -25,7 +25,7 @@ import uuid
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Literal
@@ -184,7 +184,7 @@ def retry_after_seconds(
         except (TypeError, ValueError):
             return None
         if when.tzinfo is not None:
-            when = when.astimezone(timezone.utc).replace(tzinfo=None)
+            when = when.astimezone(UTC).replace(tzinfo=None)
         seconds = (when - (now or _now())).total_seconds()
     return min(seconds, MAX_RETRY_AFTER_S) if seconds >= 0 else 0.0
 

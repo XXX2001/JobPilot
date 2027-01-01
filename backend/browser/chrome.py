@@ -1,6 +1,6 @@
 """One long-lived genuine Chrome on a dedicated profile, attached to over CDP.
 
-ensure_chrome_running(data_dir) -> {"port", "ws", "pid"}, idempotent
+ensure_chrome_running(data_dir) -> {"port", "ws"}, idempotent
 close_chrome(ws): graceful CDP Browser.close, flushes cookies
 """
 
@@ -16,15 +16,18 @@ import socket
 import subprocess
 import time
 import urllib.request
-from contextlib import contextmanager
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
+from http.client import HTTPException
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict, cast
 from weakref import WeakKeyDictionary, WeakSet
 
 from backend.browser import bookmarks, choices
 
 if TYPE_CHECKING:
-    from playwright.async_api import Browser, Page
+    from playwright.async_api import Browser, BrowserContext, Dialog, Page, Playwright
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +52,7 @@ def find_chrome() -> str:
 
 
 CHROME = find_chrome()
+START_SECONDS = 20
 FLAGS = [
     "--remote-debugging-port={port}",  # 0 = Chrome picks a free port, written to DevToolsActivePort
     "--no-first-run",
@@ -61,11 +65,11 @@ class AttachBlocked(RuntimeError):
 
     def __init__(self, message: str = (
         "Chrome did not answer. Close the open dialog box in the JobPilot Chrome, then try again."
-    )):
+    )) -> None:
         super().__init__(message)
 
 
-async def attach(pw, endpoint: str, *, timeout_s: float = 10) -> Browser:
+async def attach(pw: Playwright, endpoint: str, *, timeout_s: float = 10) -> Browser:
     """Attach without changing the owner's downloads or answering their dialogs.
 
     Playwright offers no way to listen before it is connected, so a dialog that opens
@@ -81,7 +85,7 @@ async def attach(pw, endpoint: str, *, timeout_s: float = 10) -> Browser:
         browser = await asyncio.wait_for(connection, timeout=timeout_s + 2)
     except PlaywrightTimeoutError as exc:
         raise AttachBlocked() from exc
-    except asyncio.TimeoutError as exc:
+    except TimeoutError as exc:
         # Only our deadline cancels the task; other connection errors must propagate.
         if not connection.cancelled():
             raise
@@ -93,81 +97,89 @@ async def attach(pw, endpoint: str, *, timeout_s: float = 10) -> Browser:
     return browser
 
 
-_attached: WeakSet = WeakSet()  # contexts of a Chrome that the owner may be using now
+#: Contexts of a Chrome that the owner may be using now.
+_attached: WeakSet[BrowserContext] = WeakSet()
 
 
-def _leave_open(dialog):
+def _leave_open(dialog: Dialog) -> None:
     """Having a listener prevents Playwright from dismissing the owner's dialog."""
 
 
-# JobPilot's own tabs: what their dialogs said, whose turn it is (above 0: the owner's), and
-# the tab that opened a popup, which follows the same turn.
-_dialogs: WeakKeyDictionary = WeakKeyDictionary()
-_owner_turns: WeakKeyDictionary = WeakKeyDictionary()
-_openers: WeakKeyDictionary = WeakKeyDictionary()
-_owner_dialogs: WeakKeyDictionary = WeakKeyDictionary()  # tabs that showed one on their turn
+@dataclass
+class _Tab:
+    """One of JobPilot's own tabs, with the popups it opened."""
+
+    said: list[str] = field(default_factory=list)  # in dialogs that JobPilot closed
+    owner_turns: int = 0  # above 0: the owner uses it
+    owner_dialog: bool = False  # it showed a dialog on their turn
+
+
+_tabs: WeakKeyDictionary[Page, _Tab] = WeakKeyDictionary()
 DIALOG_OPEN = "Close the open dialog box in the JobPilot tab, then finish the application there."
 
 
-async def _on_dialog(dialog) -> None:
+async def _on_dialog(dialog: Dialog) -> None:
     """Refuse a dialog while JobPilot drives the tab: left open, it freezes the tab.
 
     "Leave this page?" is accepted, or JobPilot could not move on.
     """
-    page = dialog.page
-    tab = _openers.get(page, page)
-    if tab is None:
+    if dialog.page is None:
         return
-    if _owner_turns.get(tab):
-        _owner_dialogs[tab] = True
+    tab = _tab(dialog.page)
+    if tab.owner_turns:
+        tab.owner_dialog = True
         return
     if dialog.message:
-        _dialogs.setdefault(tab, []).append(dialog.message[:200])
+        tab.said.append(dialog.message[:200])
     try:
         await (dialog.accept() if dialog.type == "beforeunload" else dialog.dismiss())
     except Exception as exc:  # noqa: BLE001 - the tab or the dialog is already gone
         logger.debug("Could not close a page dialog: %s", exc)
 
 
-def dialog_note(page) -> str:
+def _tab(page: Page) -> _Tab:
+    return _tabs.setdefault(page, _Tab())
+
+
+def dialog_note(page: Page) -> str:
     """What the page said in dialogs that JobPilot closed; empty when there were none."""
-    messages = list(dict.fromkeys(_dialogs.get(page, ())))
+    messages = list(dict.fromkeys(_tab(page).said))
     return f"The page showed: {'; '.join(messages)}." if messages else ""
 
 
-def hand_over(page) -> None:
+def hand_over(page: Page) -> None:
     """The owner uses JobPilot's tab from now on: dialogs such as "Send?" are theirs."""
-    _owner_turns[page] = _owner_turns.get(page, 0) + 1
+    _tab(page).owner_turns += 1
 
 
-async def dialog_left_open(page) -> bool:
+async def dialog_left_open(page: Page) -> bool:
     """Whether a dialog from the owner's turn is still open: every read of the tab would wait.
 
     It is not closed here, because it can be the owner's own "Send?".
     """
-    if not _owner_dialogs.get(page) or page.is_closed():
+    if not _tab(page).owner_dialog or page.is_closed():
         return False
     try:
         await asyncio.wait_for(page.evaluate("1"), timeout=2)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return True
-    except Exception:  # noqa: BLE001 - a page that navigates does answer
-        pass
-    _owner_dialogs.pop(page, None)
+    except Exception as exc:  # noqa: BLE001 - a page that navigates does answer
+        logger.debug("The tab moves on: %s", type(exc).__name__)
+    _tab(page).owner_dialog = False
     return False
 
 
 @contextmanager
-def owner_answers(page):
+def owner_answers(page: Page) -> Iterator[None]:
     """The same as hand_over(), for the time that JobPilot waits for the owner."""
     hand_over(page)
     try:
         yield
     finally:
-        _owner_turns[page] -= 1
+        _tab(page).owner_turns -= 1
 
 
-async def new_tab(context) -> Page:
+async def new_tab(context: BrowserContext) -> Page:
     """Open JobPilot's own tab, usable while its window is covered or minimised.
 
     attach() leaves Chrome's defaults alone, so a hidden tab draws no frames and a click
@@ -180,20 +192,18 @@ async def new_tab(context) -> Page:
     return page
 
 
-async def _background_page(context) -> Page:
+async def _background_page(context: BrowserContext) -> Page:
     """A tab that opens behind the one the owner is looking at, and raises no window."""
-    opened: asyncio.Queue = asyncio.Queue()
-
-    def arrived(page):
-        opened.put_nowait(page)
-
-    context.on("page", arrived)
+    opened: asyncio.Queue[Page] = asyncio.Queue()
+    context.on("page", opened.put_nowait)
+    assert context.browser is not None  # an attached context has its Chrome
     session = await context.browser.new_browser_cdp_session()
-    target = page = None
+    target = ""
+    page = None
     try:
         async with asyncio.timeout(15):
-            target = (await session.send(
-                "Target.createTarget", {"url": "about:blank", "background": True}))["targetId"]
+            target = str((await session.send(
+                "Target.createTarget", {"url": "about:blank", "background": True}))["targetId"])
             while True:  # The owner can open a tab at the same moment.
                 candidate = await opened.get()
                 own = await context.new_cdp_session(candidate)
@@ -203,15 +213,15 @@ async def _background_page(context) -> Page:
                     page = candidate
                     return page
     finally:
-        context.remove_listener("page", arrived)
+        context.remove_listener("page", opened.put_nowait)
         if target and page is None:
             await session.send("Target.closeTarget", {"targetId": target})
         await session.detach()
 
 
-async def _drive(page) -> None:
-    async def drive_popup(popup):
-        _openers[popup] = _openers.get(page, page)
+async def _drive(page: Page) -> None:
+    async def drive_popup(popup: Page) -> None:
+        _tabs[popup] = _tab(page)
         await _drive(popup)
 
     page.on("dialog", _on_dialog)
@@ -229,15 +239,21 @@ def signed_in_site_enabled(site: str) -> bool:
     return site in choices.signed_in_sites()
 
 
-def _probe(port: int) -> dict | None:
+class Endpoint(TypedDict):
+    port: int
+    ws: str
+
+
+def _probe(port: int) -> dict[str, object] | None:
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=1) as response:
-            return json.load(response)
-    except Exception:
+            answer = json.load(response)
+    except (OSError, ValueError, HTTPException):
         return None
+    return cast(dict[str, object], answer) if isinstance(answer, dict) else None
 
 
-def _active(data_dir: Path) -> dict | None:
+def _active(data_dir: Path) -> Endpoint | None:
     """Endpoint recorded by *this profile's* Chrome, verified live.
 
     Safe against a stale file and a reused port.
@@ -247,49 +263,42 @@ def _active(data_dir: Path) -> dict | None:
         port = int(port_s)
     except (OSError, ValueError):
         return None
-    v = _probe(port)
-    if (
-        isinstance(v, dict)
-        and isinstance(v.get("webSocketDebuggerUrl"), str)
-        and v["webSocketDebuggerUrl"].endswith(ws_path)
-        and isinstance(v.get("Browser"), str)
-    ):
-        return {
-            "port": port,
-            "ws": v["webSocketDebuggerUrl"],
-            "version": v["Browser"],
-        }
-    return None
+    ws = (_probe(port) or {}).get("webSocketDebuggerUrl")
+    return {"port": port, "ws": ws} if isinstance(ws, str) and ws.endswith(ws_path) else None
 
 
-def ensure_chrome_running(data_dir, port: int = 0, extra_args=(), timeout: float = 20) -> dict:
+def ensure_chrome_running(
+    data_dir: Path, port: int = 0, extra_args: Sequence[str] = ()
+) -> Endpoint:
     from backend.config import settings
 
     # Includes callers such as show_app: the supervisor alone owns container Chrome.
     if settings.JOBPILOT_CHROME_VIEW_URL:
         if ep := running_endpoint():
-            return ep | {"reused": True}
+            return ep
         raise RuntimeError(CONTAINER_CHROME_UNAVAILABLE)
-    data_dir = Path(data_dir).resolve()
+    data_dir = data_dir.resolve()
     _check_profile(data_dir)  # Before the first file is written there or beside it.
     if ep := _active(data_dir):
-        return ep | {"reused": True}
+        return ep
     data_dir.parent.mkdir(parents=True, exist_ok=True)
     with _one_start(data_dir):  # A run, the launcher and the app can ask at the same moment.
         if ep := _active(data_dir):
-            return ep | {"reused": True}
+            return ep
         _check_profile(data_dir)
-        return _launch(data_dir, port, extra_args, timeout)
+        return _launch(data_dir, port, extra_args)
 
 
-def open_plain_window(data_dir, urls, bookmark: str = "") -> subprocess.Popen:
+def open_plain_window(
+    data_dir: Path, urls: Sequence[str], bookmark: str = ""
+) -> subprocess.Popen[bytes]:
     """The same profile in a Chrome with no remote-control port, for signing in by hand.
 
     Google refuses a sign-in in a Chrome that a program can control. Nothing is attached to
     this window and no automation flag is passed. It raises while another Chrome holds the
     profile. The caller waits for the window to close.
     """
-    data_dir = Path(data_dir).resolve()
+    data_dir = data_dir.resolve()
     _check_profile(data_dir)
     with _one_start(data_dir):
         if _active(data_dir) or my_chrome_pids(data_dir):
@@ -317,7 +326,7 @@ def _check_profile(data_dir: Path) -> None:
 
 
 @contextmanager
-def _one_start(data_dir: Path):
+def _one_start(data_dir: Path) -> Iterator[None]:
     try:
         import fcntl
     except ImportError:  # Windows
@@ -328,7 +337,7 @@ def _one_start(data_dir: Path):
         yield
 
 
-def _launch(data_dir: Path, port: int, extra_args, timeout: float) -> dict:
+def _launch(data_dir: Path, port: int, extra_args: Sequence[str]) -> Endpoint:
     _clear_stale_lock(data_dir)
     data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(data_dir, 0o700)
@@ -341,15 +350,15 @@ def _launch(data_dir: Path, port: int, extra_args, timeout: float) -> dict:
         *extra_args,
         "about:blank",
     ]
-    log = open(data_dir.parent / f"{data_dir.name}.chrome.log", "ab")
-    # own session: Chrome outlives the Python process that started it
-    proc = subprocess.Popen(
-        args, stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True
-    )
-    deadline = time.time() + timeout
+    with (data_dir.parent / f"{data_dir.name}.chrome.log").open("ab") as log:
+        # own session: Chrome outlives the Python process that started it
+        proc = subprocess.Popen(
+            args, stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True
+        )
+    deadline = time.time() + START_SECONDS
     while time.time() < deadline:
         if ep := _active(data_dir):
-            return ep | {"reused": False, "pid": proc.pid}
+            return ep
         if proc.poll() is not None:
             raise RuntimeError(f"Chrome exited with {proc.returncode}; see {log.name}")
         time.sleep(0.2)
@@ -361,14 +370,13 @@ def close_chrome(ws: str) -> None:
 
     SIGTERM may not.
     """
+    from websockets.exceptions import ConnectionClosed
     from websockets.sync.client import connect
 
     with connect(ws, max_size=None) as c:
         c.send(json.dumps({"id": 1, "method": "Browser.close"}))
-        try:
+        with suppress(TimeoutError, ConnectionClosed):
             c.recv(timeout=5)
-        except Exception:
-            pass
 
 
 def _clear_stale_lock(data_dir: Path) -> None:
@@ -411,7 +419,7 @@ def _alive(pid: int) -> bool:
     return state not in {"Z", "X"}
 
 
-def _uses(pid: int, data_dir: Path, *, main=False) -> bool:
+def _uses(pid: int, data_dir: Path, *, main: bool = False) -> bool:
     """Whether this process is a Chrome on this profile, also when started by its short path.
 
     A Chrome that crashed stays in /proc until its parent reads its end; it has no command.
@@ -437,9 +445,9 @@ def _uses(pid: int, data_dir: Path, *, main=False) -> bool:
     return (folder / named).resolve() == data_dir
 
 
-def my_chrome_pids(data_dir, *, main=False) -> list[int]:
+def my_chrome_pids(data_dir: Path, *, main: bool = False) -> list[int]:
     """Chrome processes on *this* data dir only (never the owner's); ``main``: no helpers."""
-    data_dir, proc = Path(data_dir).resolve(), Path("/proc")
+    data_dir, proc = data_dir.resolve(), Path("/proc")
     if not proc.is_dir():
         return _lock_holder(data_dir)
     return [int(p.name) for p in proc.iterdir()
@@ -458,7 +466,7 @@ def _lock_holder(data_dir: Path) -> list[int]:
     return [int(pid)]
 
 
-def wait_gone(data_dir, timeout=15) -> bool:
+def wait_gone(data_dir: Path, timeout: float = 15) -> bool:
     end = time.time() + timeout
     while time.time() < end:
         if not my_chrome_pids(data_dir):
@@ -479,7 +487,7 @@ def chrome_dir() -> Path:
     return Path(settings.jobpilot_data_dir).resolve() / "jobpilot-chrome"
 
 
-def running_endpoint() -> dict | None:
+def running_endpoint() -> Endpoint | None:
     """The JobPilot Chrome's CDP endpoint when it is running; never starts it."""
     from backend.config import settings
 
@@ -501,7 +509,9 @@ def running_endpoint() -> dict | None:
     return None
 
 
-async def open_context(pw, profile_dir: Path, args: list[str]):
+async def open_context(
+    pw: Playwright, profile_dir: Path, args: list[str]
+) -> tuple[BrowserContext, bool]:
     """(context, attached) for an apply run.
 
     The JobPilot Chrome, started when it is not running: ``attached`` is True and the
@@ -530,13 +540,13 @@ async def open_context(pw, profile_dir: Path, args: list[str]):
     return context, False
 
 
-def _start_for_run() -> dict:
+def _start_for_run() -> Endpoint:
     if not shutil.which(CHROME):
         raise RuntimeError("Google Chrome is not installed, so there is no JobPilot Chrome")
     return ensure_chrome_running(chrome_dir())
 
 
-async def _need_session(context, site: str) -> None:
+async def _need_session(context: BrowserContext, site: str) -> None:
     """Stop before a page is opened when the owner is signed out of this site."""
     from backend.applier.site_policy import BlockedSite
     from backend.browser import sessions

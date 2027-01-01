@@ -1,17 +1,14 @@
-"""Database utilities for JobPilot.
-
-Note: Some CI/LSP environments running inside this agent may not have
-SQLAlchemy installed. We keep runtime imports but add type ignores and
-silencing comments to reduce noisy diagnostics from the language server.
-"""
+"""The database: its engine, its sessions, and the migrations at the start."""
 
 import asyncio
 import logging
-from contextlib import asynccontextmanager
-from typing import AsyncIterator
+import sqlite3
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 
-from sqlalchemy import event  # type: ignore
-from sqlalchemy.ext.asyncio import (  # type: ignore
+from sqlalchemy import event
+from sqlalchemy.engine.interfaces import DBAPIConnection
+from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
@@ -31,22 +28,16 @@ engine = create_async_engine(
 
 
 @event.listens_for(engine.sync_engine, "connect")
-def _set_sqlite_pragmas(dbapi_conn, connection_record):
-    try:
-        dbapi_conn.execute("PRAGMA journal_mode=WAL")
-    except Exception:
-        # some environments may not allow changing journal mode here
-        logger.debug("Could not set WAL mode on connect; continuing")
-    try:
-        dbapi_conn.execute("PRAGMA foreign_keys=ON")
-    except Exception:
-        logger.debug("Could not enable foreign_keys on connect; continuing")
+def set_sqlite_pragmas(connection: DBAPIConnection, _record: object) -> None:
+    connection.execute("PRAGMA foreign_keys=ON")
+    with suppress(sqlite3.OperationalError):  # a file system without shared memory has no WAL
+        connection.execute("PRAGMA journal_mode=WAL")
 
 
 AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
 
-async def init_db():
+async def init_db() -> None:
     # Alembic is the single source of truth. Running upgrade head creates a
     # fresh schema from scratch AND brings an existing DB forward, replacing
     # the old create_all + _migrate_add_columns dual path.
@@ -74,10 +65,10 @@ def _alembic_upgrade_head() -> None:
 
     Any genuine migration failure propagates — the app lifespan fails fast.
     """
-    from alembic import command
     from alembic.config import Config
     from sqlalchemy import create_engine, inspect
 
+    from alembic import command
     from backend.config import PROJECT_ROOT
 
     db_path = f"{settings.jobpilot_data_dir}/jobpilot.db"
@@ -118,7 +109,7 @@ async def db_session() -> AsyncIterator[AsyncSession]:
             raise
 
 
-async def get_db():
+async def get_db() -> AsyncIterator[AsyncSession]:
     async with AsyncSessionLocal() as session:
         yield session
 
@@ -132,26 +123,14 @@ async def _seed_default_sources() -> None:
 
     try:
         async with AsyncSessionLocal() as session:
-            result = await session.execute(select(JobSource).limit(1))
-            if result.scalar_one_or_none() is not None:
-                logger.debug("Job sources already seeded — skipping")
-                return  # already seeded
-
-            count = 0
-            for key, cfg in SITE_CONFIGS.items():
-                if key == "lab_website":
-                    continue  # custom website template, not a real source
-                source = JobSource(
-                    name=key,
-                    type=cfg["type"],
-                    url=cfg.get("base_url", ""),
-                    config={},
-                    enabled=True,
-                )
-                session.add(source)
-                count += 1
-
+            if await session.scalar(select(JobSource.id).limit(1)) is not None:
+                return
+            session.add_all(
+                JobSource(name=key, type=cfg["type"], url=cfg.get("base_url", ""),
+                          config={}, enabled=True)
+                for key, cfg in SITE_CONFIGS.items()
+                if key != "lab_website"  # the template of a custom site, not a source
+            )
             await session.commit()
-            logger.info("Seeded %d default job sources", count)
     except Exception as exc:
         logger.error("Failed to seed default job sources: %s", exc, exc_info=True)

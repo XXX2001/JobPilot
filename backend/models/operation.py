@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
@@ -47,10 +46,10 @@ class DocumentOperation(Base):
     # Hash of the inputs (base CV source + job content). An unforced request
     # with an unchanged version reuses the last succeeded operation.
     input_version: Mapped[str] = mapped_column(String, nullable=False)
-    document_id: Mapped[Optional[int]] = mapped_column(
+    document_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("tailored_documents.id", ondelete="SET NULL"), nullable=True
     )
-    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=naive_utc_now)
     updated_at: Mapped[datetime] = mapped_column(

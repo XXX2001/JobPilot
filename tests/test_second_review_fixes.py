@@ -100,11 +100,15 @@ def test_approval_is_refused_when_the_new_day_is_full(test_app):
     """The route checks the quota before the engine releases the submit."""
     from backend.applier.engine import ApplicationEngine
     from backend.database import AsyncSessionLocal
+    from backend.models.user import SearchSettings
+    from backend.utils.time import naive_utc_now
 
     mid, *_ = asyncio.run(_seed_match(status="applying"))
 
     async def seed():
         async with AsyncSessionLocal() as db:
+            db.add(SearchSettings(id=1, keywords={}, daily_limit=1))
+            db.add(Application(method="manual", status="applied", quota_reserved_at=naive_utc_now()))
             db.add(
                 Application(
                     job_match_id=mid, method="auto", status="pending",
@@ -117,7 +121,7 @@ def test_approval_is_refused_when_the_new_day_is_full(test_app):
             )).first().id
 
     rid = asyncio.run(seed())
-    engine = ApplicationEngine(daily_limit=0)  # nothing left today
+    engine = ApplicationEngine()
     engine._confirm_events[mid], engine._cancel_events[mid] = asyncio.Event(), asyncio.Event()
     engine._reservations[mid] = rid
     snap = engine.record_pending_review(mid, filled_fields={"#a": "b"}, screenshot_b64=None)

@@ -97,7 +97,8 @@ def _custom(row: JobSource) -> CustomSiteOut:
 @router.get("/custom-sites")
 async def get_custom_sites(db: DBSession) -> list[CustomSiteOut]:
     return [
-        _custom(row) for row in await db.scalars(select(JobSource).where(JobSource.type.in_(_CUSTOM)))
+        _custom(row)
+        for row in await db.scalars(select(JobSource).where(JobSource.type.in_(_CUSTOM)))
     ]
 
 

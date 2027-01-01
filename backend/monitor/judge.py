@@ -7,7 +7,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict
 
@@ -67,7 +67,8 @@ def given(criteria: dict[str, object] | None) -> dict[str, object]:
 
 def criteria_hash(criteria: dict[str, object] | None) -> str:
     """Confirmation dates and list order do not change the owner's requirements."""
-    plain = {key: sorted({str(item) for item in value}) if isinstance(value, list) else value
+    plain = {key: sorted({str(item) for item in cast(list[object], value)})
+             if isinstance(value, list) else value
              for key, value in given(criteria).items()}
     return hashlib.sha256(json.dumps(plain, sort_keys=True).encode()).hexdigest()
 

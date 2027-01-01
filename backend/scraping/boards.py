@@ -1,3 +1,4 @@
+# pyright: basic
 """Read the pages of job boards whose structure is regular, in code.
 
 A reader returns ``None`` when it does not recognise the page: the caller may then ask the
@@ -50,7 +51,7 @@ def _has_class(name: str) -> str:
     return f"contains(concat(' ', normalize-space(@class), ' '), ' {name} ')"
 
 
-def _tree(page: str):
+def _tree(page: str) -> lxml_html.HtmlElement | None:
     try:
         return lxml_html.fromstring(page)
     except (ValueError, lxml_html.etree.ParserError):

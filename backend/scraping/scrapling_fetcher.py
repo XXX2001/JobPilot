@@ -1,3 +1,4 @@
+# pyright: basic
 """Signed-out page reader for the job boards: one plain HTTP request, then code or a model.
 
 Every request needs a grant of the site's request budget (``backend/scraping/budget.py``) and
@@ -58,7 +59,8 @@ CHALLENGE_TITLE = re.compile(
     r"[\s.!?…]*(?:$|[-|:–])",
     re.IGNORECASE,
 )
-SIGN_IN_PATHS = {"sorry", "authwall", "checkpoint", "login", "signin", "sign-in", "uas", "connexion"}
+SIGN_IN_PATHS = {
+    "sorry", "authwall", "checkpoint", "login", "signin", "sign-in", "uas", "connexion"}
 
 
 def _is_refusal(status: int, url: str, html: str) -> bool:
@@ -177,6 +179,7 @@ class ScraplingFetcher:
             note="a sign-in page" if wall else f"HTTP {status}",
         )
         if refused:
-            what = "answered with a sign-in page" if wall else f"refused the plain request (HTTP {status})"
+            what = ("answered with a sign-in page" if wall
+                    else f"refused the plain request (HTTP {status})")
             raise SiteBlocked(f"{urlsplit(final_url).hostname or urlsplit(url).hostname} {what}")
         return html

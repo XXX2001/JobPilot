@@ -36,13 +36,14 @@ Run the app locally with `uv run python start.py` (serves the built frontend at 
 tools/check.sh
 ```
 
-It takes about three minutes. It compares your files with `origin/main` and runs the changed test files, then the test files that name the changed modules. It starts no more tests after a minute and a half and prints how many it leaves to CI. It also runs the documentation checks, the pyright gate, and `ruff` on the changed Python files, where a file may not have more findings than before. Set `JOBPILOT_CHECK_HOST` to an ssh host that has `uv` to run it there with 8 workers instead of 2 here; the options are at the top of the script. Do not run the full suite by hand: CI does it.
+It takes about three minutes. It compares your files with `origin/main` and runs the changed test files, then the test files that name the changed modules. It starts no more tests after a minute and a half and prints how many it leaves to CI. It also runs the documentation checks, the pyright gate, `ruff` and `tools/check_tests.py`, which must find nothing in the whole repository. Set `JOBPILOT_CHECK_HOST` to an ssh host that has `uv` to run it there with 8 workers instead of 2 here; the options are at the top of the script. Do not run the full suite by hand: CI does it.
 
 CI (`.github/workflows/ci.yml`) runs once per change: on the pull request, and on `main` after a merge. A new push cancels the run before it. Every gate below must be green before a merge.
 
 | Gate | Command | Requirement |
 | --- | --- | --- |
 | Backend tests | `uv run pytest` | Green; CI splits it in shards |
+| Backend rules | `uv run ruff check . && uv run python tools/check_tests.py` | **0 findings** ([the rules](docs/development.md#linting-and-tooling)) |
 | Backend types | `bash tools/pyright_gate.sh` | At or below the baseline ceiling (see below) |
 | Frontend types/lint | `cd frontend && npm run check -- --fail-on-warnings` | **0 errors / 0 warnings** |
 | Frontend tests | `cd frontend && npm run test` | Green (vitest) |
@@ -53,7 +54,7 @@ Mark a test `@pytest.mark.serial` only when it depends on a delay of a fraction 
 
 ### Baselines to respect
 
-- **`pyright backend/`** carries pre-existing type debt. The documented ceiling is **19 errors / 8 warnings** (enforced by `tools/pyright_gate.sh`, in CI and in `tools/check.sh` — keep the numbers in sync). Pre-existing debt does not block you, but do **not** push the counts above this ceiling — new type errors must be fixed before merge. If you reduce the count, that's welcome; lowering the ceiling is its own change.
+- **`pyright backend/`** carries pre-existing type debt. The documented ceiling is **16 errors / 0 warnings**, all in `backend/applier` (enforced by `tools/pyright_gate.sh`, in CI and in `tools/check.sh` — keep the numbers in sync). Pre-existing debt does not block you, but do **not** push the counts above this ceiling — new type errors must be fixed before merge. If you reduce the count, that's welcome; lowering the ceiling is its own change.
 - **`svelte-check` (`npm run check`)** is held at **0 errors / 0 warnings**. The frontend has no slack here: any new error or warning fails the gate.
 
 ---

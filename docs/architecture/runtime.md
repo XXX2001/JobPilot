@@ -147,7 +147,7 @@ Offers `/api/health` (`backend/main.py#health`): database state, Tectonic, writi
 - The launcher never signals a process that only holds the port. `scripts/launcher/processes.py#owned`; `tests/test_launcher.py#test_foreign_listener_is_never_killed`, `tests/test_launcher.py#test_stop_refuses_unowned_or_reused_process`.
 - Two starts give one backend. `scripts/launcher/main.py#main`; `tests/test_launcher.py#test_concurrent_starts_create_one_backend`.
 - A failed or interrupted start leaves no PID file and no backend. `scripts/launcher/processes.py#cancel_launch`; `tests/test_launcher.py#test_interrupted_start_cancels_owned_launch_process`.
-- A migration or object-building failure stops the start. `backend/main.py#lifespan`; `tests/test_main_lifespan.py#test_zz_migration_failure_aborts_startup`, `tests/test_main_lifespan.py#test_zz_singleton_init_failure_aborts_startup`.
+- A migration or object-building failure stops the start. `backend/main.py#lifespan`; `tests/test_main_lifespan.py#test_a_failed_migration_stops_the_start`, `tests/test_main_lifespan.py#test_a_client_that_cannot_be_made_stops_the_start`.
 - The monitor jobs exist only when the monitor is on. `tests/test_main_lifespan.py#test_lifespan_registers_monitor_tick_only_when_enabled`.
 - `--autopilot` counts for one start. `tests/test_launcher.py#test_autopilot_is_for_one_start_only`.
 - Unit files hold no secret and no alert address. `scripts/launcher/service.py#unit_files`; `tests/test_launcher_service.py#test_units_contain_no_secret_or_address`.

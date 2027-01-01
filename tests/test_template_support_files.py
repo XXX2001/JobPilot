@@ -2,7 +2,6 @@
 import pytest
 
 
-
 def test_copy_support_files_skips_directories(tmp_path):
     from backend.latex.support_files import SUPPORT_EXTENSIONS, copy_support_files
 

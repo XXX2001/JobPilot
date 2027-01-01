@@ -19,7 +19,8 @@ logger = logging.getLogger(__name__)
 def make_llm_client() -> LLMClient:
     """The writing model of ``LLM_PROVIDER``. Each provider is imported when it is used."""
     limit = settings.LLM_TIMEOUT_SECONDS
-    match settings.resolve_llm_provider():
+    provider = settings.resolve_llm_provider()
+    match provider:
         case "claude":
             from backend.llm.providers.cli_agents import ClaudeCLIClient
 
@@ -38,8 +39,7 @@ def make_llm_client() -> LLMClient:
             return AnthropicClient()
         case "none":
             raise ValueError("no writing model")
-        case never:
-            assert_never(never)
+    assert_never(provider)
 
 
 class NoWriter:

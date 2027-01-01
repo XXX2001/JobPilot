@@ -1,56 +1,30 @@
-"""Resolve the local Chromium executable for browser-use / patchright."""
+"""The Chromium that browser-use starts."""
 
 from __future__ import annotations
 
 import logging
 import subprocess
 import sys
+from functools import cache
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-_cached_path: str | None = None
-_resolved = False
 
-
+@cache
 def get_chromium_executable() -> str | None:
-    """Return the path to an installed Chromium binary, or None.
-
-    Tries patchright first (patched for bot-detection avoidance), then falls
-    back to playwright's Chromium.  The result is cached after the first call.
-    """
-    global _cached_path, _resolved
-    if _resolved:
-        return _cached_path
-
-    _resolved = True
-
+    """Patchright's Chromium when it is installed, else Playwright's; None: neither is."""
     for module in ("patchright", "playwright"):
+        # In a process of its own: the sync API does not start inside a running event loop.
+        script = (f"from {module}.sync_api import sync_playwright as start\n"
+                  "with start() as p: print(p.chromium.executable_path)")
         try:
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    "-c",
-                    f"from {module}.sync_api import sync_playwright; "
-                    f"p = sync_playwright().start(); "
-                    f"print(p.chromium.executable_path); "
-                    f"p.stop()",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=15,
-            )
-            if result.returncode == 0:
-                path = result.stdout.strip()
-                if path and Path(path).exists():
-                    logger.debug("Resolved chromium via %s: %s", module, path)
-                    _cached_path = path
-                    return _cached_path
-        except Exception as exc:
-            logger.debug("Could not resolve chromium via %s: %s", module, exc)
-
-    logger.warning(
-        "No local Chromium binary found via patchright or playwright. "
-        "Browser-use will attempt its own install."
-    )
+            found = subprocess.run(
+                [sys.executable, "-c", script], capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            logger.debug("No Chromium of %s: %s", module, exc)
+            continue
+        if (path := found.stdout.strip()) and Path(path).exists():
+            return path
+    logger.warning("No local Chromium was found: browser-use will install its own.")
     return None

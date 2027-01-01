@@ -84,7 +84,7 @@ async def read_jobs(urls: list[str], *, today: date | None = None) -> dict[str, 
     budget = min(MAX_PER_POLL, MAX_PER_DAY - _opened.get(today, 0))
     if endpoint is None or budget <= 0 or not urls:
         return {}
-    from playwright.async_api import async_playwright  # noqa: PLC0415 - heavy, rarely needed
+    from playwright.async_api import async_playwright
 
     found: dict[str, Detail] = {}
     async with async_playwright() as p:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     JSON,
@@ -86,7 +87,8 @@ class OpenQuestion(Base):
         Integer, ForeignKey("job_matches.id", ondelete="CASCADE"), nullable=False, index=True
     )
     question: Mapped[str] = mapped_column(Text, nullable=False)
-    options: Mapped[list] = mapped_column(JSON, nullable=False, default=list, server_default="[]")
+    options: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list, server_default="[]")
     kind: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(
         String, nullable=False, default="open", server_default="open"
@@ -128,12 +130,12 @@ class PrepareRequest(Base):
     model: Mapped[str | None] = mapped_column(String, nullable=True)
     steps: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     seconds: Mapped[float] = mapped_column(Float, nullable=False, default=0, server_default="0")
-    new_answers: Mapped[list] = mapped_column(
+    new_answers: Mapped[list[dict[str, Any]]] = mapped_column(
         JSON, nullable=False, default=list, server_default="[]"
     )
     target_id: Mapped[str | None] = mapped_column(String, nullable=True)
     # The hosts the form went through: they tell which application system it used.
-    reached_hosts: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    reached_hosts: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # The folder under data/attempts that holds what was attached and the trace of the steps.
     attempt_id: Mapped[str | None] = mapped_column(String, nullable=True)
     # Which CV went along: the adapted one, or the base CV and why.

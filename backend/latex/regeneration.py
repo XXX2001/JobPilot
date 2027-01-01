@@ -112,7 +112,7 @@ async def run_operation(
     data_dir: Path,
 ) -> None:
     """Take a queued operation and run it to its end. A shutdown leaves it 'running'."""
-    from backend.monitor.store import raw_to_details  # noqa: PLC0415 - import cycle
+    from backend.monitor.store import raw_to_details
 
     async with session_factory() as db:
         operation = await db.scalar(

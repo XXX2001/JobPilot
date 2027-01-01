@@ -10,7 +10,7 @@ import asyncio
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import select
@@ -103,7 +103,7 @@ class BatchRunner:
         self.running, self.last_status = True, None
         try:
             return await (self._preview() if dry_run else self._run())
-        except Exception as exc:  # noqa: BLE001 - the owner reads it in the status line
+        except Exception as exc:
             logger.error("Batch failed: %s", exc, exc_info=True)
             await self._tell(f"Batch failed: {exc}", progress=-1.0)
             return None
@@ -252,7 +252,7 @@ async def _cv_source(db: AsyncSession) -> CVSource | None:
         profile.base_cv_path if profile else None, DATA_DIR, "*.tex")
     if path is None:
         return None
-    changed = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).replace(tzinfo=None)
+    changed = datetime.fromtimestamp(path.stat().st_mtime, UTC).replace(tzinfo=None)
     if profile is not None and profile.updated_at:  # another CV path or other notes
         changed = max(changed, profile.updated_at.replace(tzinfo=None))
     return CVSource(path, additional_context(profile), changed)

@@ -149,7 +149,7 @@ Writers: `backend/applier/prepare.py#enqueue`, `backend/applier/prepare.py#begin
 
 - Alembic is the only source of the schema. Every start runs the upgrade to the newest revision (`backend/database.py#init_db`); a failure stops the app (`backend/main.py#lifespan`).
 - A database made before Alembic is stamped at an old revision and then upgraded (`backend/database.py#_alembic_upgrade_head`).
-- A model change needs a new file in `alembic/versions/`. `tests/test_migrations.py#test_upgrade_head_is_clean_and_in_sync` fails when models and migrations differ.
+- A model change needs a new file in `alembic/versions/`. `tests/test_migrations.py#test_the_migrations_make_the_database_of_the_models` fails when models and migrations differ.
 - Status lists live in check constraints, so a new value needs a migration.
 - A rule for downgrades is not established.
 
@@ -159,10 +159,10 @@ Code gets a session from `backend/database.py#AsyncSessionLocal`, or from `backe
 
 ## Rules
 
-- Foreign keys are enforced. `backend/database.py#_set_sqlite_pragmas`; `tests/test_db_integrity.py#test_foreign_keys_pragma_is_on`.
-- An application status outside the list is refused. `backend/models/application.py#Application`; `tests/test_schema_checks.py#test_applications_status_rejects_out_of_vocab`.
-- An automatic or assisted application needs a match. `tests/test_schema_not_null.py#test_applications_auto_without_match_rejected`.
-- One match per job and batch day. `tests/test_schema_unique.py#test_job_matches_job_id_batch_date_rejects_duplicate`.
+- Foreign keys are enforced. `backend/database.py#set_sqlite_pragmas`; `tests/test_db_integrity.py#test_orphan_application_event_is_rejected`.
+- An application status outside the list is refused. `backend/models/application.py#Application`; `tests/test_migrations.py#test_the_migrations_make_the_database_of_the_models`.
+- An automatic or assisted application needs a match. `tests/test_migrations.py#test_the_migrations_make_the_database_of_the_models`.
+- One match per job and batch day. `tests/test_migrations.py#test_the_migrations_make_the_database_of_the_models`.
 - At most one active prepare request per match and one active operation per match, by partial unique indexes. `backend/models/assist.py#PrepareRequest`, `backend/models/operation.py#DocumentOperation`.
 
 ## Settings
@@ -176,7 +176,7 @@ Values and defaults: [config-vars.md](../reference/generated/config-vars.md).
 
 ## Tests
 
-`tests/test_migrations.py`, `tests/test_db_integrity.py`, `tests/test_schema_checks.py`, `tests/test_schema_indexes.py`, `tests/test_schema_not_null.py`, `tests/test_schema_unique.py`. They use a temporary SQLite database.
+`tests/test_migrations.py`, `tests/test_db_integrity.py`. They use a temporary SQLite database.
 
 ## Known limits
 

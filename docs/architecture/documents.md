@@ -52,7 +52,7 @@ flowchart TD
 
 The gate is code. The prompt rules are only instructions to the model.
 
-1. Only edits with confidence 0.7 or more count (`backend/llm/validators.py#CVReplacement.is_applicable`).
+1. Only edits with confidence 0.7 or more count (`backend/llm/validators.py#CVModifierOutput.top_three`).
 2. At most three edits, highest confidence first (`backend/llm/validators.py#CVModifierOutput.top_three`, `backend/latex/applicator.py#CVApplicator`).
 3. The original text must be found outside comments and before the end of the document. The body is searched first, then the preamble. An exact match wins over a match that ignores whitespace differences (`backend/latex/applicator.py#_locate`).
 4. Text under an Experience, Education, Formation or Certifications heading, or between the `JOBPILOT:EXPERIENCE` markers, is never matched (`backend/latex/applicator.py#_protected`). A heading that mixes one of these with another word, such as Skills and Experience, is protected too.

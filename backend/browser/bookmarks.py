@@ -8,19 +8,21 @@ import os
 import tempfile
 import time
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
 _EPOCH_1601_S = 11_644_473_600  # Chrome counts microseconds from 1601.
 
 
-def add_bookmark(data_dir, url: str, name: str = "JobPilot") -> bool:
+def add_bookmark(data_dir: Path, url: str, name: str = "JobPilot") -> bool:
     """Add *url* to the bookmarks bar when it is not there. True when the file was written.
 
     A file that cannot be understood is left exactly as it is.
     """
-    path = Path(data_dir) / "Default" / "Bookmarks"
+    path = data_dir / "Default" / "Bookmarks"
     if not path.parent.is_dir():
         return False
     temporary = None
@@ -52,13 +54,13 @@ def add_bookmark(data_dir, url: str, name: str = "JobPilot") -> bool:
         return False
 
 
-def _nodes(children):
+def _nodes(children: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
     for node in children:
         yield node
         yield from _nodes(node.get("children", []))
 
 
-def _empty() -> dict:
+def _empty() -> dict[str, Any]:
     names = {"bookmark_bar": "Bookmarks bar", "other": "Other bookmarks",
              "synced": "Mobile bookmarks"}
     return {"roots": {key: {"children": [], "id": str(number), "name": name, "type": "folder"}

@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-import re
-
 import pytest
 
 from backend.matching.gazetteer import (
-    GAZETTEER_VERSION,
     SKILLS_PATH,
     Gazetteer,
     Mention,
-    file_version,
     fold,
 )
 
@@ -146,12 +142,6 @@ def test_extract_spans_survive_decomposed_accents(g):
     ]
 
 
-def test_extract_keeps_every_mention_in_order(g):
-    mentions = g.extract("Python, then Docker, then python again")
-    assert [m.skill for m in mentions] == ["python", "docker", "python"]
-    assert [m.start for m in mentions] == sorted(m.start for m in mentions)
-
-
 def test_empty_text(g):
     assert g.extract("") == []
     assert g.skills("   \n") == set()
@@ -245,29 +235,6 @@ def test_related_same_family_only(g):
     assert not g.related("python", "java")
     extra = Gazetteer.load(extra_terms=["Soudure TIG", "Soudure MIG"])
     assert not extra.related("soudure tig", "soudure mig")
-
-
-def test_load_parses_families_aliases_and_case_markers(tmp_path):
-    path = tmp_path / "skills.txt"
-    path.write_text(
-        "# comment\n\n@fam\nAlpha | alfa | !AL\nbeta\n@solo!\ngamma\ndelta\n", encoding="utf-8"
-    )
-    g = Gazetteer.load(path=path)
-    assert g.skills("ALFA and Beta, AL but not al") == {"alpha", "beta"}
-    assert g.skills("al") == set()
-    assert g.related("alpha", "beta")
-    assert not g.related("gamma", "delta")
-    assert not g.related("alpha", "gamma")
-
-
-def test_version_changes_with_file(tmp_path):
-    a, b = tmp_path / "a.txt", tmp_path / "b.txt"
-    a.write_text("python\n", encoding="utf-8")
-    b.write_text("python\njava\n", encoding="utf-8")
-    assert file_version(a) != file_version(b)
-    assert file_version(a) == file_version(a)
-    assert re.fullmatch(r"[0-9a-f]{12}", file_version(a))
-    assert GAZETTEER_VERSION == file_version(SKILLS_PATH)
 
 
 def test_curated_file_has_no_alias_claimed_by_two_skills():

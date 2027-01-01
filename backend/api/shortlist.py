@@ -1,6 +1,6 @@
 """Expose criteria and owner labels so missed wanted jobs remain visible."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
@@ -30,7 +30,7 @@ class CriteriaIn(BaseModel):
 
 
 class CriteriaOut(BaseModel):
-    criteria: dict | None
+    criteria: dict[str, Any] | None
 
 
 class LabelIn(BaseModel):

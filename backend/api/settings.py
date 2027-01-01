@@ -287,7 +287,7 @@ class _Models(BaseModel):
 
 @router.get("/models")
 async def list_models(
-    role: Annotated[Literal["llm"], "the only role left"] = "llm",  # noqa: ARG001
+    role: Annotated[Literal["llm"], "the only role left"] = "llm",
 ) -> ModelListResponse:
     """The models that the configured server offers, to fill the setup page. Without
     ``LLM_BASE_URL``, the server of the form model is asked; its address is not returned."""
@@ -302,7 +302,8 @@ async def list_models(
     key = settings.LLM_API_KEY.get_secret_value() or settings.OPENAI_API_KEY.get_secret_value()
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            answer = await client.get(url, headers={"Authorization": f"Bearer {key}"} if key else {})
+            answer = await client.get(
+                url, headers={"Authorization": f"Bearer {key}"} if key else {})
         answer.raise_for_status()
         return ModelListResponse(
             base_url=base, models=_Models.model_validate_json(answer.content).names()

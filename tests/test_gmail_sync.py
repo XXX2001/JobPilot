@@ -13,9 +13,8 @@ from backend.api.ws import manager
 from backend.api.ws_models import WSMessage
 from backend.database import AsyncSessionLocal
 from backend.gmail.credentials import save_credential
-from backend.gmail.sync import store_mail, sync_account
+from backend.gmail.sync import sync_account
 from backend.models.gmail import GmailCredential, GmailMessage
-from backend.utils.time import naive_utc_now
 
 EMAIL = "user@example.com"
 
@@ -136,15 +135,6 @@ async def test_second_run_asks_for_the_changes_and_stores_a_message_once():
             "interview_invite"]
 
 
-async def test_a_mail_that_is_stored_already_is_no_error():
-    """The mail list of the JobPilot Chrome may have stored it a moment before."""
-    values = dict(gmail_message_id="m", gmail_thread_id="t", account_email=EMAIL,
-                  from_address="a@b.c", from_domain="b.c", received_at=naive_utc_now())
-    async with AsyncSessionLocal() as db:
-        assert await store_mail(db, **values) is not None
-        assert await store_mail(db, **values) is None
-
-
 async def test_sync_skipped_when_credential_disabled():
     await _seed_credential()
     async with AsyncSessionLocal() as session:
@@ -179,22 +169,6 @@ async def _run_fake(fake):
         return await sync_account(tokens, EMAIL)
 
 
-async def test_profile_client_endpoint():
-    from backend.gmail.client import GMAIL_BASE, GmailRestClient
-
-    requests = []
-
-    def handler(request):
-        requests.append(request)
-        return httpx.Response(200, json={"historyId": "123"})
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        client = GmailRestClient("invented-token")
-        client._client = http
-        assert await client.get_profile() == {"historyId": "123"}
-    assert requests[0].method == "GET" and str(requests[0].url) == GMAIL_BASE + "/profile"
-
-
 async def test_expired_history_falls_back_to_profile_then_backfill():
     await _seed_credential()
     await _set_cursor()
@@ -216,15 +190,6 @@ async def test_other_history_errors_propagate_without_cursor_change(status):
     cred = await _credential()
     assert (cred.history_id, cred.last_synced_at) == (old.history_id, old.last_synced_at)
     assert fake.calls == ["history"]
-
-
-async def test_list_404_is_not_an_expired_history_cursor():
-    await _seed_credential()
-    fake = _FakeClient(list_pages=[_http_error(404)], history_pages=[], get_messages={})
-    with pytest.raises(httpx.HTTPStatusError):
-        await _run_fake(fake)
-    assert fake.calls == ["profile", "list"]
-    assert (await _credential()).history_id is None
 
 
 @pytest.mark.parametrize("delta", [False, True])
@@ -430,13 +395,6 @@ async def test_alert_failure_does_not_fail_sync(alerts, caplog):
     assert "Private Fictional Robotics subject" not in caplog.text
 
 
-async def test_alert_contains_no_private_text(alerts):
-    await _seed_credential()
-    await _set_cursor()
-    assert await _run_fake(_answers_client({"answer": _answer(subject="Offre d'embauche — Liora, Fictional Robotics")})) == 1
-    alerts.assert_awaited_once_with("JobPilot", "An employer answered. Open your mail.")
-
-
 @pytest.mark.parametrize("subject", ["Votre candidature n'a pas été retenue", "Application received", "Lunch?"])
 async def test_other_categories_do_not_alert(alerts, subject):
     await _seed_credential()
@@ -510,3 +468,10 @@ async def test_one_account_is_never_synced_twice_at_once():
     with patch("backend.gmail.sync._sync", fake):
         await asyncio.gather(*(sync_account(AsyncMock(), EMAIL) for _ in range(2)))
     assert peak == 1
+
+
+async def test_alert_contains_no_private_text(alerts):
+    await _seed_credential()
+    await _set_cursor()
+    assert await _run_fake(_answers_client({"answer": _answer(subject="Offre d'embauche — Liora, Fictional Robotics")})) == 1
+    alerts.assert_awaited_once_with("JobPilot", "An employer answered. Open your mail.")

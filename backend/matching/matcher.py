@@ -7,6 +7,7 @@ import logging
 from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -67,7 +68,9 @@ class JobMatcher:
         claimed = keyword_skills(tuple(filters.keywords), self._gaz)
         return score_job(job, claimed, filters, self._gaz, claimed_only=True)
 
-    def title_rank(self, job: JobDetails, filters: JobFilters, criteria: dict | None) -> float:
+    def title_rank(
+        self, job: JobDetails, filters: JobFilters, criteria: dict[str, Any] | None
+    ) -> float:
         """Rank of a posting known by its title only (see ``prescore``); 0 to 100."""
         cv = self._cv if self._cv is not None else keyword_skills(
             tuple(filters.keywords), self._gaz

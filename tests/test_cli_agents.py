@@ -23,7 +23,6 @@ from backend.llm.providers.cli_agents import (
     CLAUDE_SYSTEM,
     ClaudeCLIClient,
     CodexCLIClient,
-    one_at_a_time,
 )
 
 both = pytest.mark.parametrize(
@@ -299,14 +298,6 @@ async def test_form_questions_to_claude_go_one_at_a_time_and_the_wait_costs_no_t
         ClaudeCLIClient().complete_json("x", {}, timeout=0.55) for _ in range(2)
     )) == [{"a": 1}] * 2
     assert monotonic() - started >= 0.6
-
-
-def test_a_lock_belongs_to_its_event_loop():
-    async def lock():
-        assert one_at_a_time("first") is one_at_a_time("first") is not one_at_a_time("second")
-        return one_at_a_time("first")
-
-    assert asyncio.run(lock()) is not asyncio.run(lock())
 
 
 @pytest.fixture

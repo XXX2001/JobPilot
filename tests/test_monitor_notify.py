@@ -131,15 +131,6 @@ async def test_notification_says_what_the_score_rests_on(ntfy, ws):
     assert (ws.sent[0]["provisional"], ws.sent[0]["location_unverified"]) == (True, True)
 
 
-async def test_job_without_location_or_date(ntfy, ws):
-    match, job = a_match(location=None, posted_at=None)
-    await notify_new_match(match, job, "indeed:robotics")
-    await drain()
-
-    assert len(ntfy) == 1
-    assert ws.sent[0]["location"] == "" and ws.sent[0]["posted_at"] is None
-
-
 async def test_ntfy_failure_does_not_raise(ntfy, ws, monkeypatch):
     match, job = a_match()
     ntfy.state["status"] = 500

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Iterable, Optional
+from collections.abc import Iterable
 
 from cryptography.fernet import Fernet
 from sqlalchemy import select
@@ -55,7 +55,7 @@ async def save_credential(
 
 async def load_credential(
     session: AsyncSession, email_address: str
-) -> Optional[GmailCredential]:
+) -> GmailCredential | None:
     result = await session.execute(
         select(GmailCredential).where(GmailCredential.email_address == email_address)
     )

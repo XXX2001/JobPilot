@@ -150,6 +150,7 @@ def test_a_record_that_cannot_be_written_does_not_fail_the_call(tmp_path, monkey
     blocked.write_text("")
     monkeypatch.setattr(usage, "_folder", lambda: blocked / "usage")
     usage.record(provider="claude", model="sonnet", seconds=1)
+    assert usage.summary(1).today.calls == 0
 
 
 async def test_claude_gets_a_short_system_prompt_and_no_prompt_cache(folder, tmp_path, monkeypatch):

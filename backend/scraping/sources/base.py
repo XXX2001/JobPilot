@@ -6,13 +6,13 @@ import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 import httpx
 from pydantic import BaseModel, BeforeValidator, ConfigDict, model_validator
 
 from backend.models.schemas import RawJob
-from backend.scraping.json_utils import _parse_posted_date
+from backend.scraping.json_utils import parse_posted_date
 from backend.security.sanitizer import sanitize_for_prompt, sanitize_url
 
 logger = logging.getLogger(__name__)
@@ -35,7 +35,7 @@ class PollResult:
 class SourceError(Exception):
     """A poll failed. ``kind`` tells the poller how to back off."""
 
-    def __init__(self, kind: ErrorKind, detail: str):
+    def __init__(self, kind: ErrorKind, detail: str) -> None:
         super().__init__(f"{kind}: {detail}")
         self.kind = kind
         self.detail = detail
@@ -45,19 +45,16 @@ Config = Mapping[str, Any]  # JobSource.config: {"adapter": ..., and what that a
 #                  client             cfg     etag        last_scraped_at
 PollFn = Callable[[httpx.AsyncClient, Config, str | None, datetime | None], Awaitable[PollResult]]
 
-# Keyed by JobSource.config["adapter"]; each adapter module registers itself.
-ADAPTERS: dict[str, PollFn] = {}
-
 
 async def send_logged_out(
-    client: httpx.AsyncClient, method: str, url: str, **kwargs: Any
+    client: httpx.AsyncClient, method: str, url: str, **parts: Any  # noqa: ANN401 - httpx's own
 ) -> httpx.Response:
     """Send one request with no cookie and no credentials, whatever the client holds.
 
     Every adapter goes through here (spec D7: logged out always). Redirects are
     not followed: httpx would add the cookie jar back on the next hop.
     """
-    request = client.build_request(method, url, **kwargs)
+    request = client.build_request(method, url, **parts)
     request.headers.pop("cookie", None)  # the shared client's cookie jar
     request.headers.pop("authorization", None)  # a default header on the client
     try:
@@ -86,7 +83,7 @@ Ident = Annotated[str, BeforeValidator(str)]
 Title = Annotated[str, _clean(300)]
 Short = Annotated[str, _clean(200)]
 Link = Annotated[str, BeforeValidator(lambda url: sanitize_url(str(url)))]
-Posted = Annotated[datetime | None, BeforeValidator(_parse_posted_date)]
+Posted = Annotated[datetime | None, BeforeValidator(parse_posted_date)]
 EpochMs = Annotated[datetime | None, BeforeValidator(from_epoch_ms)]
 
 
@@ -97,10 +94,11 @@ class Item(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _null_is_absent(cls, data: Any) -> Any:
+    def _null_is_absent(cls, data: object) -> object:
         if not isinstance(data, dict):
             return data
-        return {key: value for key, value in data.items() if value is not None}
+        fields = cast(dict[str, object], data)
+        return {key: value for key, value in fields.items() if value is not None}
 
 
 def description(text: str) -> str:
@@ -109,7 +107,7 @@ def description(text: str) -> str:
 
 def read_jobs(adapter: str, items: Iterable[Any], read: Callable[[Any], RawJob]) -> list[RawJob]:
     """Every item that *read* can turn into a job with a title."""
-    jobs = []
+    jobs: list[RawJob] = []
     for item in items:
         try:
             job = read(item)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel
@@ -37,7 +37,7 @@ class SourceHealthTracker:
         self, source: str, *, outcome: Outcome, job_count: int = 0, error: str = ""
     ) -> None:
         row = self._records.setdefault(source, SourceHealth(source=source))
-        row.last_outcome, row.last_attempt_at = outcome, datetime.now(timezone.utc)
+        row.last_outcome, row.last_attempt_at = outcome, datetime.now(UTC)
         row.last_job_count = job_count
         row.total_attempts += 1
         row.total_jobs += job_count

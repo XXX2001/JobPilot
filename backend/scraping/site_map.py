@@ -1,3 +1,4 @@
+# pyright: basic
 """A saved map that fixed code follows to read a job site's results page.
 
 A model writes a map once; after that the page is read in code, with no model

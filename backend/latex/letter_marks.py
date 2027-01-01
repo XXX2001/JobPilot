@@ -7,7 +7,8 @@ import re
 from backend.latex.escaping import escape_latex
 
 _PARAGRAPH = re.compile(
-    r"(% --- JOBPILOT:LETTER:PARA:START ---\n)(.*?)(\n% --- JOBPILOT:LETTER:PARA:END ---)", re.DOTALL
+    r"(% --- JOBPILOT:LETTER:PARA:START ---\n)(.*?)(\n% --- JOBPILOT:LETTER:PARA:END ---)",
+    re.DOTALL,
 )
 _MARK = re.compile(r"% --- JOBPILOT:(\w+(?::\w+)*):(START|END) ---")
 
@@ -30,6 +31,7 @@ def check(tex: str) -> tuple[bool, list[str]]:
     for name, side in _MARK.findall(tex):
         marks[side].add(name)
     return bool(marks["START"] & marks["END"]), [
-        *(f"Marker START without END: JOBPILOT:{name}" for name in sorted(marks["START"] - marks["END"])),
-        *(f"Marker END without START: JOBPILOT:{name}" for name in sorted(marks["END"] - marks["START"])),
+        f"Marker {side} without {other}: JOBPILOT:{name}"
+        for side, other in (("START", "END"), ("END", "START"))
+        for name in sorted(marks[side] - marks[other])
     ]

@@ -11,15 +11,15 @@ from backend.models.assist import (
 )
 from backend.models.base import Base
 from backend.models.document import TailoredDocument
+from backend.models.gmail import (
+    ApplicationCorrespondence,
+    GmailCredential,
+    GmailMessage,
+)
 from backend.models.job import HostBudget, Job, JobMatch, JobSource, SearchPlanItem
 from backend.models.operation import DocumentOperation
 from backend.models.session import BrowserSession
 from backend.models.user import SearchSettings, SiteCredential, UserProfile
-from backend.models.gmail import (
-    GmailCredential,
-    GmailMessage,
-    ApplicationCorrespondence,
-)
 
 __all__ = [
     "Base",

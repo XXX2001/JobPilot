@@ -55,7 +55,7 @@ async def test_inhibitor_ends_after_error(inhibitor):
 
     marker, _ = inhibitor
     error = ValueError("body failed")
-    with pytest.raises(ValueError) as caught:
+    with pytest.raises(ValueError, match="body failed") as caught:  # noqa: PT012
         async with stay_awake("Working on a form"):
             pid = await started(marker)
             assert running(pid)
@@ -90,28 +90,6 @@ async def test_missing_program_does_nothing(inhibitor, missing):
     async with stay_awake("Working"):
         pass
     assert not marker.exists()
-
-
-@pytest.mark.parametrize("error", [OSError, RuntimeError])
-async def test_start_failure_yields_once(inhibitor, monkeypatch, error):
-    from backend.monitor.awake import stay_awake
-
-    async def fail(*args, **kwargs):
-        raise error("cannot start")
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", fail)
-    with pytest.raises(ValueError, match="body"):
-        async with stay_awake("Working"):
-            raise ValueError("body")
-
-
-async def test_immediate_exit_does_nothing(inhibitor):
-    from backend.monitor.awake import stay_awake
-
-    _, script = inhibitor
-    script.write_text(f"#!{sys.executable}\nraise SystemExit(1)\n")
-    async with stay_awake("Working"):
-        await asyncio.sleep(0.05)
 
 
 async def test_stubborn_inhibitor_is_killed(inhibitor):

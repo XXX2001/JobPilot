@@ -6,6 +6,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta
+from itertools import pairwise
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import quote_plus, urlsplit
@@ -173,7 +174,7 @@ async def test_every_keyword_and_place_is_reached_one_request_per_gap(searches_o
         clock.pass_time(321)
     assert len(board.requests) == 6
     assert len(set(board.paths)) == 6  # each keyword x place exactly once
-    assert all((b - a).total_seconds() >= 240 for a, b in zip(times, times[1:]))
+    assert all((b - a).total_seconds() >= 240 for a, b in pairwise(times))
     assert not any(i.pending for i in await items())
     status = await paced.status()
     assert status.done == 6 and status.waiting == 0 and status.found == 12

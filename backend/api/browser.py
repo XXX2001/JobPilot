@@ -1,3 +1,4 @@
+# pyright: reportPrivateUsage=false
 """The JobPilot Chrome: the dedicated window the owner logs into once per site.
 
 The app only ever attaches to this profile (``$DATA/jobpilot-chrome`` unless the owner chose
@@ -46,7 +47,7 @@ LOGIN_PAGES = {
 }
 
 
-Sessions = dict[str, str]  # per site: see backend/browser/sessions.py#session_state
+Sessions = dict[str, sessions.State]
 MailboxState = Literal["same", "other", "unknown"]
 
 
@@ -111,7 +112,7 @@ def open_sign_in_pages(port: int, sites: set[str]) -> list[str]:
 
 @contextlib.asynccontextmanager
 async def _context(port: int) -> AsyncIterator[BrowserContext]:
-    from playwright.async_api import async_playwright  # noqa: PLC0415 - heavy, rarely needed
+    from playwright.async_api import async_playwright
 
     async with async_playwright() as p:
         yield (await attach(p, f"http://127.0.0.1:{port}")).contexts[0]
@@ -120,7 +121,8 @@ async def _context(port: int) -> AsyncIterator[BrowserContext]:
 async def _sessions(port: int) -> Sessions:
     try:
         async with _context(port) as context:
-            found = {site: await sessions.session_state(context, site) for site in sessions.NAMES}
+            found: Sessions = {
+                site: await sessions.session_state(context, site) for site in sessions.NAMES}
             for site in choices.SITES:  # A new sign-in ends a pause here too.
                 if found[site] == "signed_in":
                     await sessions.note_state(site, found[site])

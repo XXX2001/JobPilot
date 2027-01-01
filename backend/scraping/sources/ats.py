@@ -7,8 +7,7 @@ import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, replace
 from datetime import datetime
-from functools import partial
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 from urllib.parse import quote, unquote
 
 import httpx
@@ -18,7 +17,6 @@ from backend.matching.scorer import PROVISIONAL_MIN_CHARS
 from backend.models.schemas import RawJob
 from backend.scraping.html_text import html_to_markdown
 from backend.scraping.sources.base import (
-    ADAPTERS,
     Config,
     EpochMs,
     Ident,
@@ -326,17 +324,17 @@ def _address(board: _Board, cfg: Config, tail: str) -> str:
     return board.api.format(eu=region, slug=quote(str(cfg["slug"]), safe="")) + tail
 
 
-def _listed(board: _Board, body: Any) -> list[Any]:
+def _listed(board: _Board, body: Any) -> list[Any]:  # noqa: ANN401 - not read yet
     try:
         items = body[board.key] if board.key else body
     except (KeyError, TypeError) as exc:
         raise SourceError("transient", f"unexpected body: {type(exc).__name__}") from exc
     if not isinstance(items, list):
         raise SourceError("transient", "unexpected body: no list of postings")
-    return items
+    return cast(list[Any], items)
 
 
-def _json(response: httpx.Response) -> Any:
+def _json(response: httpx.Response) -> Any:  # noqa: ANN401 - not read yet
     classify_response(response)
     try:
         return response.json()
@@ -344,7 +342,7 @@ def _json(response: httpx.Response) -> Any:
         raise SourceError("transient", "unexpected body: no JSON") from exc
 
 
-async def _poll(
+async def poll(
     name: str, client: httpx.AsyncClient, cfg: Config, etag: str | None,
     last_scraped_at: datetime | None,
 ) -> PollResult:
@@ -396,4 +394,3 @@ async def fetch_detail(client: httpx.AsyncClient, cfg: Config, external_id: str)
         raise SourceError("transient", "unexpected posting shape") from exc
 
 
-ADAPTERS.update({name: partial(_poll, name) for name in ATS_BOARDS})

@@ -1,3 +1,4 @@
+# pyright: reportPrivateUsage=false
 """Rank a posting on its title alone, before its description is known.
 
 A search card carries a title, a company and a place. Its match score is then one of two flat
@@ -11,6 +12,7 @@ the score and never removes a match.
 from __future__ import annotations
 
 import re
+from typing import Any, cast
 
 from backend.matching.filters import JobFilters
 from backend.matching.gazetteer import Gazetteer, fold, plain_title
@@ -84,13 +86,13 @@ def _stated(patterns: dict[str, re.Pattern[str]], title: str, wanted: object) ->
     said = [name for name, pattern in patterns.items() if pattern.search(title)]
     if not said:
         return 0.0
-    asked = " ; ".join(fold(str(entry)) for entry in wanted)
+    asked = " ; ".join(fold(str(entry)) for entry in cast(list[object], wanted))
     if any(patterns[name].search(asked) for name in said):
         return STATED_POINTS
     return -NOT_STATED_POINTS
 
 
-def title_fails(title: str, criteria: dict | None) -> bool:
+def title_fails(title: str, criteria: dict[str, Any] | None) -> bool:
     """Does the title alone already break a criterion the owner gave?
 
     True for a technician title when the owner refused those, and for a title that names a
@@ -112,7 +114,7 @@ def title_rank(
     title: str,
     location: str,
     filters: JobFilters,
-    criteria: dict | None,
+    criteria: dict[str, Any] | None,
     cv: frozenset[str],
     gaz: Gazetteer,
 ) -> float:

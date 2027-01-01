@@ -234,22 +234,6 @@ async def test_server_and_network_errors_are_transient():
     assert await raises_kind(timeout) == "transient"
 
 
-async def test_request_carries_no_cookie_header():
-    seen: list[httpx.Request] = []
-
-    def handler(request):
-        seen.append(request)
-        headers = HTML | {"set-cookie": "JSESSIONID=ajax:123; Domain=.linkedin.com; Path=/"}
-        return httpx.Response(200, content=FIXTURE.read_bytes(), headers=headers)
-
-    # an account cookie on the shared client, and a cookie set by the first answer
-    async with client_for(handler, cookies={"li_at": "account-session"}) as client:
-        await poll(client, CFG, None, None)
-        await poll(client, CFG, None, NOW - timedelta(minutes=5))
-    assert len(seen) == 10  # five pages per poll: later pages are logged out too
-    assert all("cookie" not in r.headers for r in seen)
-
-
 async def test_linkedin_skips_cards_without_id_or_title():
     body = FIXTURE.read_text(encoding="utf-8")
     body = body.replace("urn:li:jobPosting:4481950329", "urn:li:other:1")

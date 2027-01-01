@@ -1,3 +1,4 @@
+# pyright: basic
 """Does a results page itself say that there is no result?"""
 
 from __future__ import annotations

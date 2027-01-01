@@ -6,12 +6,14 @@ import asyncio
 import json
 import logging
 import shutil
+from typing import cast
 
 from backend.applier.harness.form_config import load_form_config, usable_models
 from backend.config import settings
 from backend.llm.base import LLMClient, LLMJSONError, parse_json_response
 from backend.llm.factory import make_llm_client
 from backend.llm.providers.cli_agents import ClaudeCLIClient
+from backend.llm.providers.openai_compat import OpenAICompatClient
 from backend.llm.structured import JSONModel, Schema
 
 logger = logging.getLogger(__name__)
@@ -25,7 +27,8 @@ class _WriterJSON:
         self.model = str(getattr(client, "model", None) or getattr(client, "_model", "writer"))
 
     async def complete_json(self, text: str, schema: Schema, *, timeout: float) -> Schema:
-        prompt = f"{text}\nAnswer with one JSON object matching this JSON schema: {json.dumps(schema)}"
+        prompt = (f"{text}\nAnswer with one JSON object matching this JSON schema: "
+                  f"{json.dumps(schema)}")
         async with asyncio.timeout(timeout):
             raw = await self.client.generate_text(
                 prompt, response_mime_type="application/json", response_schema=schema)
@@ -54,7 +57,8 @@ async def available() -> list[JSONModel]:
         client = make_llm_client()
         return [client if isinstance(client, ClaudeCLIClient) else _WriterJSON(client)]
     try:
-        offered, refused = usable_models(config)
+        found, refused = usable_models(config)
+        offered = cast(list[OpenAICompatClient | ClaudeCLIClient], found)
     except ValueError as exc:  # its messages never repeat the address
         offered, refused = [], str(exc)
     if refused:

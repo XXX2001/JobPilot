@@ -1,3 +1,4 @@
+# pyright: reportPrivateUsage=false
 """Read the mail list of the signed-in JobPilot Chrome, without opening a mail.
 
 A tab of its own shows a Gmail search. Only the rows of the list are read: sender, subject,
@@ -15,13 +16,14 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable, Collection
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any, Generic, TypeVar
 from urllib.parse import quote_plus, unquote_plus, urlsplit
 
 from playwright.async_api import BrowserContext, Page
 from playwright.async_api import Error as PlaywrightError
+from pydantic import BaseModel
 
 from backend.applier.harness.mailbox import (
     SignInNeeded,
@@ -78,7 +80,7 @@ _READ = """() => {
 class NotReadable(RuntimeError):
     """The mailbox did not show what was expected. The text is a short code, never mail."""
 
-    def __init__(self, reason: str):
+    def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
 
@@ -97,11 +99,8 @@ class Row:
     unread: bool
 
 
-T = TypeVar("T")
-
-
 @dataclass
-class ListRead(Generic[T]):
+class ListRead[T]:
     kept: list[T]
     rows: int = 0  # rows that were read, kept or not
     pages: int = 0
@@ -111,13 +110,30 @@ class ListRead(Generic[T]):
     same_mailbox: bool | None = None
 
 
-def _clean(text: Any, limit: int) -> str:
-    return re.sub(r"\s+", " ", text if isinstance(text, str) else "").strip()[:limit]
+class _Sender(BaseModel):
+    address: str
+    name: str
 
 
-def _id(value: Any) -> str:
-    value = value.strip().lower() if isinstance(value, str) else ""
-    return value if _HEX_ID.fullmatch(value) else ""
+class _Seen(BaseModel):
+    """One row as the page shows it. ``subject`` is absent from a row that is no mail."""
+
+    thread: str
+    message: str
+    senders: list[_Sender]
+    subject: str | None
+    snippet: str
+    unread: bool
+
+
+class _List(BaseModel):
+    title: str
+    empty: bool
+    rows: list[_Seen]
+
+
+def _clean(text: str, limit: int) -> str:
+    return " ".join(text.split())[:limit]
 
 
 def _received(message_id: str, now: datetime) -> datetime | None:
@@ -128,41 +144,26 @@ def _received(message_id: str, now: datetime) -> datetime | None:
     return at if _FIRST_MAIL <= at <= now + timedelta(days=1) else None
 
 
-def parse_rows(found: Any, owners: Collection[str], now: datetime) -> list[Row]:
-    """The rows that hold everything a row must hold. *owners*: the owner's own addresses."""
-    rows: list[Row] = []
-    for item in found if isinstance(found, list) else []:
-        if not isinstance(item, dict) or not isinstance(item.get("subject"), str):
-            continue
-        thread, message = _id(item.get("thread")), _id(item.get("message"))
-        received = _received(message, now) if thread and message else None
-        if received is None:
-            continue
-        senders = [
-            (_clean(sender.get("name"), 200), sender["address"].strip())
-            for sender in item.get("senders") or []
-            if isinstance(sender, dict)
-            and isinstance(sender.get("address"), str)
-            and _ADDRESS.fullmatch(sender["address"].strip())
-        ]
-        if not senders or _address(senders[-1][1]) in owners:
-            # Nobody wrote, or the newest mail is the owner's own: the preview line would
-            # be their words, not an employer's.
-            continue
-        name, address = senders[-1]
-        rows.append(
-            Row(
-                message_id=message,
-                thread_id=thread,
-                sender_name=name,
-                sender_address=address.casefold(),
-                subject=_clean(item["subject"], 500),
-                snippet=_clean(item.get("snippet"), 500).lstrip("-–— \u00a0"),
-                received=received,
-                unread=item.get("unread") is True,
-            )
-        )
-    return rows
+def _row(seen: _Seen, owners: Collection[str], now: datetime) -> Row | None:
+    """A row that holds everything a mail must hold. *owners*: the owner's own addresses."""
+    thread, message = seen.thread.strip().lower(), seen.message.strip().lower()
+    senders = [one for one in seen.senders if _ADDRESS.fullmatch(one.address.strip())]
+    # When nobody wrote, or the newest mail is the owner's own, the preview line would be
+    # their words, not an employer's.
+    if (seen.subject is None or not _HEX_ID.fullmatch(thread) or not _HEX_ID.fullmatch(message)
+            or not senders or _address(senders[-1].address.strip()) in owners):
+        return None
+    received = _received(message, now)
+    return received and Row(
+        message_id=message,
+        thread_id=thread,
+        sender_name=_clean(senders[-1].name, 200),
+        sender_address=senders[-1].address.strip().casefold(),
+        subject=_clean(seen.subject, 500),
+        snippet=_clean(seen.snippet, 500).lstrip("-–— \u00a0"),
+        received=received,
+        unread=seen.unread,
+    )
 
 
 def search_url(account: int, since: date, page: int = 1) -> str:
@@ -192,7 +193,7 @@ async def _show(page: Page, url: str, signed_out: asyncio.Event, *, reload: bool
         raise NotReadable("other_page")
 
 
-async def _list(page: Page, signed_out: asyncio.Event) -> dict:
+async def _list(page: Page, signed_out: asyncio.Event) -> _List:
     """What the list shows, once Gmail has drawn it: rows, or its own "nothing found"."""
     loop = asyncio.get_running_loop()
     end = loop.time() + LIST_WAIT_S
@@ -205,14 +206,26 @@ async def _list(page: Page, signed_out: asyncio.Event) -> dict:
             found = await page.evaluate(_READ)
         except PlaywrightError:
             found = None  # The page is still loading, or it moved.
-        if isinstance(found, dict) and (found.get("rows") or found.get("empty") is True):
-            return found
+        if found is not None:
+            shown = _List.model_validate(found)
+            if shown.rows or shown.empty:
+                return shown
         if loop.time() >= end:
             raise NotReadable("no_list")
         await asyncio.sleep(_POLL_S)
 
 
-async def read_list(
+async def _account(page: Page, email: str, signed_out: asyncio.Event) -> int:
+    """The number of the applicant's mailbox in this Chrome, else the first one."""
+    found = None
+    if "@" in email:
+        with suppress(SignInNeeded):  # Signed in, with other addresses only.
+            found = await _find_account(page, email, signed_out)
+        signed_out.clear()
+    return found or 0
+
+
+async def read_list[T](
     context: BrowserContext,
     *,
     email: str,
@@ -231,7 +244,6 @@ async def read_list(
     one on the applications: the result says so (``same_mailbox``), and neither address
     is logged. NotReadable when Gmail is signed out or does not show the list as expected.
     """
-    applicant = _address(email) if "@" in email else ""
     # Without a session Gmail answers with a password box of Chrome, which blocks the tab.
     if not await google_session(context):
         raise NotReadable("signed_out")
@@ -242,44 +254,44 @@ async def read_list(
         # of time.
         async with asyncio.timeout(READ_TIMEOUT_S), own_tab(context) as owned:
             await keep_on_gmail(context, owned, signed_out)
-            account = None
-            if applicant:
-                try:
-                    account = await _find_account(owned, email, signed_out)
-                except SignInNeeded:
-                    account = None  # Signed in, with other addresses only.
-                signed_out.clear()
-            account = account or 0
+            account = await _account(owned, email, signed_out)
             for number in range(1, MAX_PAGES + 1):
                 url = search_url(account, since, number)
                 await _show(owned, url, signed_out, reload=number > 1)
                 found = await _list(owned, signed_out)
-                shown = unquote_plus(urlsplit(owned.url).fragment)
-                if shown != unquote_plus(urlsplit(url).fragment):
+                if unquote_plus(urlsplit(owned.url).fragment) != unquote_plus(
+                        urlsplit(url).fragment):
                     if number == 1:
                         raise NotReadable("other_list")  # Not the search that was asked for.
                     result.complete = False
                     break
-                shown_address = _ADDRESS.search(str(found.get("title", "")))
-                if number == 1 and shown_address:
-                    result.mailbox = shown_address[0]
-                    if applicant:
-                        result.same_mailbox = _address(shown_address[0]) == applicant
-                owners = {applicant, _address(result.mailbox) if result.mailbox else ""} - {""}
-                now = naive_utc_now()
-                rows = parse_rows(found.get("rows"), owners, now)
-                if found.get("rows") and not rows:
-                    raise NotReadable("no_list")  # Rows, but none in the known structure.
-                result.pages = number
-                result.rows += len(rows)
-                result.kept.extend(item for item in map(keep, rows) if item is not None)
-                oldest = min((row.received for row in rows), default=None)
-                if oldest is None or (fresh_after is not None and oldest <= fresh_after):
+                if not _take(found, email, keep, fresh_after, result):
                     break
-                if number == MAX_PAGES:
-                    result.complete = False
+            else:
+                result.complete = False
     except _SignedOut:
         raise NotReadable("signed_out") from None
     except (TimeoutError, PlaywrightError):
         raise NotReadable("no_answer") from None
     return result
+
+
+def _take[T](
+    found: _List, email: str, keep: Callable[[Row], T | None], fresh_after: datetime | None,
+    result: ListRead[T],
+) -> bool:
+    """Add one page to *result*. Whether an older page can hold mail that is new."""
+    applicant = _address(email) if "@" in email else ""
+    if not result.pages and (title := _ADDRESS.search(found.title)):
+        result.mailbox = title[0]
+        result.same_mailbox = _address(title[0]) == applicant if applicant else None
+    owners = {applicant, _address(result.mailbox) if result.mailbox else ""} - {""}
+    now = naive_utc_now()
+    rows = [row for seen in found.rows if (row := _row(seen, owners, now))]
+    if found.rows and not rows:
+        raise NotReadable("no_list")  # Rows, but none in the known structure.
+    result.pages += 1
+    result.rows += len(rows)
+    result.kept += [kept for row in rows if (kept := keep(row)) is not None]
+    return bool(rows) and (
+        fresh_after is None or min(row.received for row in rows) > fresh_after)

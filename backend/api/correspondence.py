@@ -29,7 +29,8 @@ class CorrespondenceItemOut(BaseModel):
     category: str | None
     category_confidence: float | None
     # How the mail came to its application: "manual" (the owner), or what the mailbox reader
-    # went by ("sender_domain", "application_system", "related_domain", "employer_domain", "thread").
+    # went by ("sender_domain", "application_system", "related_domain", "employer_domain",
+    # "thread").
     link_method: str | None = None
 
 

@@ -153,7 +153,7 @@ async def test_the_fit_of_each_posting_is_stored_and_decides_on_the_tailoring(ru
         "Gaps": "Requirements:\n- Java, Kubernetes and Terraform\n\n" + BODY,
         "No skill": BODY,
     })
-    fits = {job.title: match for match, job in zip(await rows(JobMatch), await rows(Job))}
+    fits = {job.title: match for match, job in zip(await rows(JobMatch), await rows(Job), strict=True)}
     assert fits["No skill"].fit_assessment_json is None
     assert fits["Fits"].ats_score > fits["Gaps"].ats_score
     assert {title: kind for kind, title, _, _ in run.pipeline.made} == {

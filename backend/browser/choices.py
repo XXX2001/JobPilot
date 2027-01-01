@@ -14,7 +14,7 @@ import tempfile
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from pydantic import (
     AfterValidator,
@@ -55,8 +55,8 @@ class _Kept(BaseModel):
     @field_validator("*", mode="wrap")
     @classmethod
     def _or_not_chosen(
-        cls, value: Any, read: ValidatorFunctionWrapHandler, info: ValidationInfo
-    ) -> Any:
+        cls, value: object, read: ValidatorFunctionWrapHandler, info: ValidationInfo
+    ) -> object:
         try:
             return read(value)
         except ValidationError:
@@ -88,8 +88,8 @@ class Mailbox(_Kept):
 
 
 class Choices(_Kept):
-    sites: list[Any] | None = None
-    paused: list[Any] = []
+    sites: list[object] | None = None
+    paused: list[object] = []
     failed_form_test: FormTest | None = None
     phone_handover: Phone = Phone()
     mailbox_tracking: Mailbox = Mailbox()
@@ -97,8 +97,8 @@ class Choices(_Kept):
 
     @field_validator("sites", mode="before")
     @classmethod
-    def _damaged_is_none(cls, value: Any) -> Any:
-        return value if value is None or isinstance(value, list) else []
+    def _damaged_is_none(cls, value: object) -> object:
+        return cast(object, value) if value is None or isinstance(value, list) else []
 
 
 def _file() -> Path:
@@ -113,7 +113,7 @@ def _read() -> dict[str, Any] | None:
         return {}
     except (OSError, ValueError):
         return None
-    return value if isinstance(value, dict) else None
+    return cast(dict[str, Any], value) if isinstance(value, dict) else None
 
 
 def _choices() -> Choices:
@@ -125,7 +125,7 @@ def _choices() -> Choices:
     return Choices.model_validate(remembered)
 
 
-def _write(**changes: Any) -> None:
+def _write(**changes: object) -> None:
     path = _file()
     path.parent.mkdir(parents=True, exist_ok=True)
     # Settings and the launcher can write at the same time: a file of its own for each.

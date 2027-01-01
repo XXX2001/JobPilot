@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import logging
 import time
+from typing import TYPE_CHECKING, Literal
 
 from backend.browser import choices
 
+if TYPE_CHECKING:
+    from playwright.async_api import BrowserContext
+
 logger = logging.getLogger(__name__)
 
+State = Literal["signed_in", "signed_out", "unknown"]
 NAMES = {"google": "Google", "linkedin": "LinkedIn", "indeed": "Indeed",
          "wttj": "Welcome to the Jungle"}
 # Session cookies, looked at by name and expiry only. Google's serves the account flow and the
@@ -22,15 +27,14 @@ SESSION_COOKIES = {
 _UNPROVEN = {"indeed"}
 
 
-async def has_cookie(context, site: str) -> bool:
+async def has_cookie(context: BrowserContext, site: str) -> bool:
     url, name = SESSION_COOKIES[site]
     now = time.time()
-    return any(c["name"] == name and not 0 <= c.get("expires", -1) <= now
+    return any(c.get("name") == name and not 0 <= c.get("expires", -1) <= now
                for c in await context.cookies(url))
 
 
-async def session_state(context, site: str) -> str:
-    """``signed_in``, ``signed_out`` or ``unknown``."""
+async def session_state(context: BrowserContext, site: str) -> State:
     if site not in SESSION_COOKIES:
         return "unknown"
     if await has_cookie(context, site):
@@ -43,7 +47,7 @@ def gone(site: str) -> str:
             "Run ./jobpilot setup and sign in there, then JobPilot goes on")
 
 
-async def note_state(site: str, state: str) -> None:
+async def note_state(site: str, state: State) -> None:
     """Tell the owner once when a session is gone; the site goes on when it is back."""
     paused = choices.paused_sites()
     if state == "signed_out" and site not in paused:

@@ -8,7 +8,7 @@ import os
 import signal
 import stat
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -202,7 +202,7 @@ def test_bad_existing_credential_key_is_not_replaced(runtime, tmp_path, monkeypa
     monkeypatch.delenv("CREDENTIAL_KEY", raising=False)
     path = tmp_path / "credential.key"
     path.write_text("broken-restored-key")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="key"):
         runtime.prepare_credential_key(tmp_path)
     assert path.read_text() == "broken-restored-key"
 
@@ -372,7 +372,7 @@ def chrome_age():
 def test_entrypoint_warns_only_for_chrome_builds_older_than_45_days(
     chrome_age, tmp_path, capsys, days, warns
 ):
-    now = datetime(2026, 11, 15, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 15, tzinfo=UTC)
     built = now - timedelta(days=days)
     path = tmp_path / "changelog.gz"
     with gzip.open(path, "wt") as stream:

@@ -1,13 +1,13 @@
-"""_parse_posted_date: naive UTC out, explicit unit words only."""
+"""parse_posted_date: naive UTC out, explicit unit words only."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from backend.scraping import json_utils
-from backend.scraping.json_utils import _parse_posted_date
+from backend.scraping.json_utils import parse_posted_date
 
 NOW = datetime(2026, 11, 14, 12, 0, 0)
 
@@ -38,42 +38,42 @@ def frozen_now(monkeypatch) -> datetime:
     ],
 )
 def test_relative_dates(text, expected_delta, frozen_now):
-    assert _parse_posted_date(text) == frozen_now - expected_delta
+    assert parse_posted_date(text) == frozen_now - expected_delta
 
 
 def test_relative_dates_are_naive(frozen_now):
-    assert _parse_posted_date("2 hours ago").tzinfo is None
+    assert parse_posted_date("2 hours ago").tzinfo is None
 
 
 def test_iso_with_z_and_offset_become_naive_utc():
-    assert _parse_posted_date("2026-11-13T10:00:00+02:00") == datetime(2026, 11, 13, 8, 0)
-    assert _parse_posted_date("2026-11-13T08:00:00Z") == datetime(2026, 11, 13, 8, 0)
-    assert _parse_posted_date("2026-11-13T08:00:00.123Z") == datetime(
+    assert parse_posted_date("2026-11-13T10:00:00+02:00") == datetime(2026, 11, 13, 8, 0)
+    assert parse_posted_date("2026-11-13T08:00:00Z") == datetime(2026, 11, 13, 8, 0)
+    assert parse_posted_date("2026-11-13T08:00:00.123Z") == datetime(
         2026, 11, 13, 8, 0, 0, 123000
     )
 
 
 def test_plain_dates_still_parse_and_are_naive():
-    assert _parse_posted_date("2026-11-13") == datetime(2026, 11, 13)
-    assert _parse_posted_date("2026-11-13T08:00:00") == datetime(2026, 11, 13, 8, 0)
-    assert _parse_posted_date("13/11/2026") == datetime(2026, 11, 13)
-    assert _parse_posted_date("November 13, 2026") == datetime(2026, 11, 13)
+    assert parse_posted_date("2026-11-13") == datetime(2026, 11, 13)
+    assert parse_posted_date("2026-11-13T08:00:00") == datetime(2026, 11, 13, 8, 0)
+    assert parse_posted_date("13/11/2026") == datetime(2026, 11, 13)
+    assert parse_posted_date("November 13, 2026") == datetime(2026, 11, 13)
 
 
 def test_12_dec_is_not_twelve_days_ago(frozen_now):
-    assert _parse_posted_date("12 Dec") != frozen_now - timedelta(days=12)
-    assert _parse_posted_date("12 Dec") is None
+    assert parse_posted_date("12 Dec") != frozen_now - timedelta(days=12)
+    assert parse_posted_date("12 Dec") is None
 
 
 def test_bare_letters_are_not_units(frozen_now):
-    assert _parse_posted_date("3 developers wanted") is None
-    assert _parse_posted_date("4 weeks of holiday") == frozen_now - timedelta(weeks=4)
-    assert _parse_posted_date("2 widgets") is None
+    assert parse_posted_date("3 developers wanted") is None
+    assert parse_posted_date("4 weeks of holiday") == frozen_now - timedelta(weeks=4)
+    assert parse_posted_date("2 widgets") is None
 
 
 @pytest.mark.parametrize("value", ["soon", "", None, "null", "none"])
 def test_garbage_is_none(value):
-    assert _parse_posted_date(value) is None
+    assert parse_posted_date(value) is None
 
 
 def test_age_limit_accepts_naive_posted_at():
@@ -83,8 +83,8 @@ def test_age_limit_accepts_naive_posted_at():
     from backend.utils.time import naive_utc_now
 
     dates = {
-        "new": _parse_posted_date("2 days ago"), "old": _parse_posted_date("3 weeks ago"),
-        "undated": None, "aware": naive_utc_now().replace(tzinfo=timezone.utc),
+        "new": parse_posted_date("2 days ago"), "old": parse_posted_date("3 weeks ago"),
+        "undated": None, "aware": naive_utc_now().replace(tzinfo=UTC),
     }
     jobs = [RawJob(title=title, company="ACME", url="https://x.test", posted_at=posted)
             for title, posted in dates.items()]
@@ -101,4 +101,4 @@ def test_age_limit_accepts_naive_posted_at():
     ],
 )
 def test_out_of_range_dates_return_none(value):
-    assert _parse_posted_date(value) is None
+    assert parse_posted_date(value) is None

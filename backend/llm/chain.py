@@ -9,22 +9,21 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
-from typing import Type, TypeVar
+from collections.abc import Awaitable, Callable, Iterable
+from typing import Any
 
 from pydantic import BaseModel
 
-from backend.llm.base import LLMCallFailed
+from backend.llm.base import LLMCallFailed, LLMClient
 
 logger = logging.getLogger(__name__)
-T = TypeVar("T", bound=BaseModel)
 
 TEXT_TOKENS = 700  # a text of 1,200 characters needs about 350
 LETTER_TOKENS = 1400  # a letter of 2,400 characters, sent as a file, needs about 700
 JSON_TOKENS = 3000  # a job context, or three CV edits that each quote the text they replace
 
 
-def model_name(model) -> str:
+def model_name(model: object) -> str:
     """The name to show for a model: without the folder of a local file."""
     return str(getattr(model, "model", "") or type(model).__name__).rsplit("/", 1)[-1]
 
@@ -40,7 +39,7 @@ class WritingChain:
 
     def __init__(
         self,
-        models,
+        models: Iterable[LLMClient],
         *,
         timeout: float = 45,
         clean: Callable[[str], str] = lambda value: value,
@@ -55,7 +54,9 @@ class WritingChain:
         self.failed_seconds = 0.0
         self.failures: list[str] = []
 
-    async def _ask(self, call, tokens: int):
+    async def _ask[R](
+        self, call: Callable[[LLMClient, dict[str, Any]], Awaitable[R]], tokens: int
+    ) -> R:
         for model in self._models[self._first():]:
             if not self._allow():
                 break
@@ -81,13 +82,13 @@ class WritingChain:
         raise LLMCallFailed("no model wrote: " + ("; ".join(self.failures) or "none was asked"))
 
     async def generate_text(
-        self, prompt: str, *, max_tokens: int = TEXT_TOKENS, **_ignored
+        self, prompt: str, *, max_tokens: int = TEXT_TOKENS, **_ignored: object
     ) -> str:
         text = self._clean(prompt)
         return await self._ask(lambda model, limits: model.generate_text(text, **limits),
                                max_tokens)
 
-    async def generate_json(self, prompt: str, schema: Type[T]) -> T:
+    async def generate_json[T: BaseModel](self, prompt: str, schema: type[T]) -> T:
         text = self._clean(prompt)
         return await self._ask(lambda model, limits: model.generate_json(text, schema, **limits),
                                JSON_TOKENS)

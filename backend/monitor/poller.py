@@ -21,10 +21,10 @@ from backend.browser.chrome import signed_in_site_enabled
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.matching.filters import JobFilters
-from backend.matching.matcher import load_matcher
+from backend.matching.matcher import JobMatcher, load_matcher
 from backend.matching.prefs import load_prefs
 from backend.models.job import Job, JobMatch, JobSource
-from backend.monitor.linkedin_detail import read_jobs
+from backend.monitor.linkedin_detail import Detail, read_jobs
 from backend.monitor.notify import notify_text
 from backend.monitor.store import (
     ALERT_PENDING,
@@ -38,6 +38,7 @@ from backend.monitor.store import (
 from backend.scraping import budget
 from backend.scraping.deduplicator import is_aggregator
 from backend.scraping.sources import ADAPTERS, SourceError
+from backend.scraping.sources.base import Config
 from backend.utils.time import naive_utc_now
 
 logger = logging.getLogger(__name__)
@@ -92,7 +93,7 @@ def _predates(posted_at: datetime | None, cutoff: datetime | None) -> bool:
 _write_lock = write_lock
 
 
-async def _load_filters(db: AsyncSession) -> JobFilters:
+async def _load_filters(db: AsyncSession) -> JobFilters:  # pyright: ignore[reportUnusedFunction]
     return (await load_prefs(db)).filters
 
 
@@ -146,7 +147,6 @@ async def poll_source(
     ``fail_count`` / ``last_error`` and the next poll is pushed back.
     """
     now = naive_utc_now()
-    name = source.name
     cfg = dict(source.config or {})
     adapter = str(cfg.get("adapter") or "")
     interval_s = source.poll_interval_s or DEFAULT_INTERVAL_S.get(adapter, FALLBACK_INTERVAL_S)
@@ -157,7 +157,6 @@ async def poll_source(
     # ... and a windowed source keeps returning postings older than its seed
     # (LinkedIn pages, Indeed overflow): those are stored and matched, not pushed.
     seeded_at = source.first_polled_at if adapter in WINDOWED_ADAPTERS else None
-    fail_count = source.fail_count or 0
 
     found = Ingested([], [])
     fresh: list[tuple[JobMatch, Job]] = []
@@ -179,16 +178,9 @@ async def poll_source(
                 for match, _job in fresh:
                     match.criteria_hash = ALERT_PENDING
                 source.etag = result.etag
-                if result.truncated and adapter == "indeed":
-                    # The window overflowed the page: ask for half as much next time.
-                    # ponytail: never widened back; the adapter already widens to cover
-                    # downtime. Grow it on quiet polls if a halved window proves too small.
-                    window = int(cfg.get("window_hours") or DEFAULT_WINDOW_HOURS)
-                    source.window_hours = max(1, window // 2)
-                elif result.truncated:
-                    logger.warning("monitor: source %s: result truncated, jobs may be missed", name)
-            source.fail_count = 0
-            source.last_error = None
+                if result.truncated:
+                    _narrow(source, cfg)
+            source.fail_count, source.last_error = 0, None
             source.last_scraped_at = now
             source.first_polled_at = source.first_polled_at or now
             source.next_poll_at = next_due(now, interval_s, 0, _rng)
@@ -196,21 +188,31 @@ async def poll_source(
     except Exception as exc:  # noqa: BLE001 - one source must never break the tick
         await db.rollback()
         await db.refresh(source)  # rollback expired it
-        if await _failed_poll(db, source, exc, now, interval_s, fail_count + 1):
+        if await _failed_poll(db, source, exc, now, interval_s):
             # Anyone with the ntfy topic reads this: a source name can name an employer,
             # and the detail can hold its address. Both are in the log.
             body = "A job source stopped after an authentication error. Open JobPilot."
-            await _safely(alert("Source disabled", body), "alert", name)
+            await _safely(alert("Source disabled", body), "alert", source.name)
         return 0
 
     if adapter == "linkedin_guest":
-        await _read_linkedin_pages(db, fresh, name)
+        await _read_linkedin_pages(db, fresh, source.name)
     return len(found.matches)
 
 
+def _narrow(source: JobSource, cfg: Config) -> None:
+    """The window held more than one page: Indeed is asked for half as much next time."""
+    if cfg["adapter"] == "indeed":
+        # ponytail: never widened back; the adapter already widens to cover
+        # downtime. Grow it on quiet polls if a halved window proves too small.
+        window = int(cfg.get("window_hours") or DEFAULT_WINDOW_HOURS)
+        source.window_hours = max(1, window // 2)
+    else:
+        logger.warning("monitor: source %s: result truncated, jobs may be missed", source.name)
+
+
 async def _failed_poll(
-    db: AsyncSession, source: JobSource, exc: Exception, now: datetime, interval_s: float,
-    fail_count: int,
+    db: AsyncSession, source: JobSource, exc: Exception, now: datetime, interval_s: float
 ) -> bool:
     """Store the failure. Returns whether the source is now switched off: its key was refused,
     retrying cannot help, the owner has to act."""
@@ -222,8 +224,8 @@ async def _failed_poll(
     if disabled:
         source.enabled = False
     else:
-        source.fail_count = fail_count
-        source.next_poll_at = next_due(now, interval_s, fail_count, _rng)
+        source.fail_count = (source.fail_count or 0) + 1
+        source.next_poll_at = next_due(now, interval_s, source.fail_count, _rng)
     await db.commit()
     logger.warning("monitor: source %s: %s", source.name, error)
     return disabled
@@ -248,45 +250,46 @@ async def _read_linkedin_pages(
     cards = [(m, j) for m, j in created if not (j.description or "").strip()]
     try:
         details = await read_jobs([j.url for _, j in cards])
-    except Exception:  # noqa: BLE001 - the poll is committed; the cards stay title-only
+    except Exception:
         logger.exception("monitor: reading LinkedIn pages failed for source %s", source_name)
-        return
-    if not details:
         return
     async with write_lock():
         matcher = await load_matcher(db)
         filters = (await load_prefs(db)).filters
         for match, job in cards:
-            detail = details.get(job.url)
-            if detail is None:
-                continue
-            # Another source may have updated the row while the pages were read.
-            await db.refresh(job)
-            if is_aggregator(job.apply_url) or job.apply_url == job.url:
-                job.apply_method = detail.apply_method
-            if len(detail.description or "") > len(job.description or ""):
-                job.description = detail.description
-            if job.description:
-                rescore_match(match, job, matcher, filters)
-            if detail.apply_method == "closed":
-                match.triage = "closed"
-                match.triage_reason = CLOSED_REASON
-            if detail.apply_method == "closed" or match.score < filters.min_score:
-                match.criteria_hash = None
+            if detail := details.get(job.url):
+                # Another source may have updated the row while the pages were read.
+                await db.refresh(job)
+                _add_detail(match, job, detail, matcher, filters)
         await db.commit()
+
+
+def _add_detail(
+    match: JobMatch, job: Job, detail: Detail, matcher: JobMatcher, filters: JobFilters
+) -> None:
+    if is_aggregator(job.apply_url) or job.apply_url == job.url:
+        job.apply_method = detail.apply_method
+    if len(detail.description or "") > len(job.description or ""):
+        job.description = detail.description
+    if job.description:
+        rescore_match(match, job, matcher, filters)
+    if detail.apply_method == "closed":
+        match.triage, match.triage_reason = "closed", CLOSED_REASON
+    if detail.apply_method == "closed" or match.score < filters.min_score:
+        match.criteria_hash = None
 
 
 async def _safely(call: Awaitable[object], what: str, source_name: str) -> None:
     """A source alert that fails must not undo a committed poll."""
     try:
         await call
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.exception("monitor: %s failed for source %s", what, source_name)
 
 
 async def monitor_tick() -> None:
     """Poll every enabled adapter source that is due, a few at a time."""
-    from backend.applier import autopilot  # noqa: PLC0415 - import cycle
+    from backend.applier import autopilot
 
     now = naive_utc_now()
     async with AsyncSessionLocal() as db:
@@ -314,7 +317,7 @@ async def monitor_tick() -> None:
                     source = await db.get(JobSource, source_id)
                     if source is not None:
                         await poll_source(db, source, client, notify_text)
-            except Exception:  # noqa: BLE001 - e.g. the failure itself could not be stored
+            except Exception:
                 logger.exception("monitor: tick failed for source %d", source_id)
 
     async with httpx.AsyncClient(timeout=20) as client:

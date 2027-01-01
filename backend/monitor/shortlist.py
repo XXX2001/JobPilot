@@ -98,7 +98,7 @@ async def _failed_tick() -> None:
         outage.alerted = await notify_text(
             "JobPilot", "New matches are waiting: no model has answered for an hour."
             + (f" {LOCAL_ONLY_HINT}" if local_only else ""), wait=True) is not False
-    except Exception:
+    except Exception:  # noqa: BLE001 - the judgements go on without the alert
         logger.warning("Shortlist: outage alert failed", exc_info=True)
 
 
@@ -273,7 +273,7 @@ async def _save_verdict(match_id: int, judged: _Judged, digest: str, read: Job) 
     if alert:
         try:
             await notify_new_match(match, job, source.name if source else "")
-        except Exception:
+        except Exception:  # noqa: BLE001 - the verdict is stored already
             logger.warning("Shortlist: new match alert failed", exc_info=True)
 
 

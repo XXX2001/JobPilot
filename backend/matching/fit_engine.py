@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from typing import Any
 
 from backend.defaults import (
     GAP_SEVERITY_THRESHOLD_AGGRESSIVE,
@@ -37,7 +38,7 @@ class FitAssessment:
     critical_gaps: list[SkillGap] = field(default_factory=list)
     preferred_gaps: list[SkillGap] = field(default_factory=list)  # nice-to-have only
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """Serialize for JSON storage in DB."""
         return asdict(self)
 

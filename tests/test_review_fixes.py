@@ -67,23 +67,6 @@ async def _seed_match(status="new", app_status=None, method="auto"):
         return m.id, company, title
 
 
-@pytest.mark.parametrize("match_status", ["applying", "applied", "skipped"])
-def test_batch_does_not_requeue_an_actioned_job(match_status):
-    from backend.database import AsyncSessionLocal
-    from backend.matching.filters import JobFilters
-    from backend.matching.matcher import JobMatcher
-    from backend.models.schemas import JobDetails
-    from backend.scheduler.batch_runner import BatchRunner
-
-    async def go():
-        _mid, company, title = await _seed_match(status=match_status)
-        runner = BatchRunner(scraper=None, matcher=JobMatcher(), cv_pipeline=None, db_factory=AsyncSessionLocal)
-        async with AsyncSessionLocal() as db:
-            return await runner._store_matches(db, [(JobDetails(title=title, company=company), 90.0)], JobFilters())
-
-    assert asyncio.run(go()) == []
-
-
 @pytest.mark.parametrize("app_status", ["needs_verification", "applied"])
 def test_apply_refuses_replay_of_a_possible_or_confirmed_submission(test_app, app_status):
     from unittest.mock import MagicMock

@@ -67,7 +67,7 @@ async def test_a_real_board_is_read(name, slug, file, url, ids, dates, job):
     assert "if-none-match" not in seen[0].headers
     assert result.etag == 'W/"fresh"' and not result.not_modified
     assert [found.external_id for found in result.jobs] == ids
-    assert all(found.posted_at == date for found, date in zip(result.jobs, dates) if date)
+    assert all(found.posted_at == date for found, date in zip(result.jobs, dates, strict=True) if date)
     assert {found.source_name for found in result.jobs} == {name}
     if job:
         last = result.jobs[2]

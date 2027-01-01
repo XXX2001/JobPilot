@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Any
 
 from sqlalchemy import Select, and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -89,7 +90,7 @@ def _approved(match: JobMatch) -> bool:
         "title:") not in ("", match.triage_model)
 
 
-def _unread() -> Select[tuple[JobMatch, Job, dict[str, object] | None]]:
+def _unread() -> Select[tuple[JobMatch, Job, dict[str, Any] | None]]:
     """New matches without a usable description that may be tried (again), the best first."""
     again = naive_utc_now() - RETRY_AFTER
     return (
@@ -215,7 +216,9 @@ class Readings:
         return ""
 
 
-async def save(match_id: int, text: str = "", *, tried: bool = True, apply_method: str = "") -> bool:
+async def save(
+    match_id: int, text: str = "", *, tried: bool = True, apply_method: str = ""
+) -> bool:
     """Count the attempt; store a text that is longer than the known one and score the match on
     it. Returns whether it was stored.
 

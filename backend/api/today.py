@@ -6,7 +6,7 @@ transaction that counts, so two quick calls do not both see the same "new" match
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Request
@@ -68,7 +68,7 @@ class TodayOut(BaseModel):
 
 
 def _iso(when: datetime) -> str:
-    return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).isoformat()
+    return (when if when.tzinfo else when.replace(tzinfo=UTC)).isoformat()
 
 
 Section = Literal["high_confidence", "worth_reviewing", "skipped"]

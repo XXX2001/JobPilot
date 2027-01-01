@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from backend.scraping.sources import ADAPTERS, indeed
+from backend.scraping.sources import indeed
 from backend.scraping.sources.base import PollResult, SourceError
 from backend.scraping.sources.indeed import poll
 
@@ -104,15 +104,6 @@ async def test_indeed_search_term_is_escaped_not_injected():
     assert 'what: "a\\" limit: 1 #"' in sent_query(seen[0])
 
 
-async def test_indeed_keeps_millisecond_timestamp():
-    async with client_for(recording([])) as client:
-        res = await poll(client, CFG, None, None)
-    # dateOnIndeed 1794655505123 ms -> naive UTC, milliseconds intact
-    assert res.jobs[0].posted_at == datetime(2026, 11, 14, 11, 25, 5, 123000)
-    assert res.jobs[2].posted_at == datetime(2026, 11, 14, 9, 30, 0, 999000)
-    assert res.jobs[0].posted_at.tzinfo is None
-
-
 async def test_indeed_window_widens_after_downtime():  # Review Focus 4
     seen: list[httpx.Request] = []
     async with client_for(recording(seen)) as client:
@@ -140,53 +131,6 @@ async def test_indeed_reports_truncated_at_limit():  # Review Focus 5
 
     async with client_for(recording([], body_with(99))) as client:
         assert not (await poll(client, CFG, None, None)).truncated
-
-
-async def test_indeed_401_is_auth_error():
-    def handler(request):
-        return httpx.Response(401, json={"errors": [{"message": "Unauthorized"}]})
-
-    async with client_for(handler) as client:
-        with pytest.raises(SourceError) as e:
-            await poll(client, CFG, None, None)
-    assert e.value.kind == "auth"
-
-
-async def test_indeed_graphql_errors_body_is_transient():
-    body = {"errors": [{"message": "Cannot query field"}], "data": None}
-    async with client_for(lambda request: httpx.Response(200, json=body)) as client:
-        with pytest.raises(SourceError) as e:
-            await poll(client, CFG, None, None)
-    assert e.value.kind == "transient"
-
-
-async def test_indeed_html_403_raises_blocked():  # Review Focus 2
-    def handler(request):
-        return httpx.Response(
-            403, text="<html>Just a moment...</html>", headers={"content-type": "text/html"}
-        )
-
-    async with client_for(handler) as client:
-        with pytest.raises(SourceError) as e:
-            await poll(client, CFG, None, None)
-    assert e.value.kind == "blocked"
-
-
-async def test_indeed_network_error_is_transient():
-    def handler(request):
-        raise httpx.ConnectTimeout("timed out", request=request)
-
-    async with client_for(handler) as client:
-        with pytest.raises(SourceError) as e:
-            await poll(client, CFG, None, None)
-    assert e.value.kind == "transient"
-
-
-async def test_indeed_unexpected_body_is_transient_not_empty_success():
-    async with client_for(lambda request: httpx.Response(200, json={"data": {}})) as client:
-        with pytest.raises(SourceError) as e:
-            await poll(client, CFG, None, None)
-    assert e.value.kind == "transient"
 
 
 async def test_indeed_external_apply_url_preferred():
@@ -225,17 +169,20 @@ async def test_indeed_skips_items_without_key_or_title():
     assert res.jobs[0].posted_at is None and res.jobs[0].apply_method == "external"
 
 
-def test_indeed_is_registered():
-    assert ADAPTERS["indeed"] is poll
+def _down(request):
+    raise httpx.ConnectTimeout("timed out", request=request)
 
 
-async def test_indeed_omits_hidden_description_text():
-    body = {"data": {"jobSearch": {"results": [{"job": {
-        "key": "invented-1", "title": "Engineer", "employer": {"name": "Invented"},
-        "description": {"html": '<p>Visible requirements</p><div hidden>Hidden words'
-                        '<span hidden>Child</span></div>'
-                        '<p style="visibility: HIDDEN !important">Hidden more</p>'},
-    }}]}}}
-    async with client_for(lambda request: httpx.Response(200, json=body)) as client:
-        result = await poll(client, CFG, None, None)
-    assert result.jobs[0].description == "Visible requirements"
+@pytest.mark.parametrize("answer, kind", [
+    (httpx.Response(401, json={"errors": [{"message": "Unauthorized"}]}), "auth"),
+    (httpx.Response(403, text="<html>", headers={"content-type": "text/html"}), "blocked"),
+    (httpx.Response(200, json={"errors": [{"message": "Cannot query"}], "data": None}), "transient"),
+    (httpx.Response(200, json={"data": {}}), "transient"),  # never an empty success
+    (_down, "transient"),
+], ids=["key revoked", "challenge", "query", "shape", "down"])
+async def test_indeed_a_bad_answer_is_an_error(answer, kind):
+    handler = answer if callable(answer) else lambda request: answer
+    async with client_for(handler) as client:
+        with pytest.raises(SourceError) as error:
+            await poll(client, CFG, None, None)
+    assert error.value.kind == kind

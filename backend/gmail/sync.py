@@ -8,7 +8,6 @@ from collections import defaultdict
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
-from typing import Any
 
 import httpx
 from pydantic import BaseModel, Field
@@ -90,7 +89,7 @@ class _Mail(BaseModel):
         )
 
 
-async def store_mail(db: AsyncSession, **values: Any) -> GmailMessage | None:
+async def store_mail(db: AsyncSession, **values: object) -> GmailMessage | None:
     """Add one mail; None when it was stored before. The caller commits."""
     row = insert(GmailMessage).values(**values, classified_by="heuristic")
     row = row.on_conflict_do_nothing(index_elements=["gmail_message_id"]).returning(GmailMessage)

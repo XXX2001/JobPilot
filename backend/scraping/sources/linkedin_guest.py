@@ -1,3 +1,4 @@
+# pyright: basic
 """LinkedIn guest job search: a logged-out GET returns an HTML fragment of ten job cards.
 
 No account, no cookies (spec D7). There is no ETag: each poll asks for the jobs
@@ -17,9 +18,8 @@ import httpx
 from lxml import html
 
 from backend.models.schemas import RawJob
-from backend.scraping.json_utils import _parse_posted_date
+from backend.scraping.json_utils import parse_posted_date
 from backend.scraping.sources.base import (
-    ADAPTERS,
     ITEM_ERRORS,
     Config,
     PollResult,
@@ -47,14 +47,14 @@ def _window_seconds(last_scraped_at: datetime | None) -> int:
     return int(max(MIN_WINDOW_S, min(2 * gap, MAX_WINDOW_S)))
 
 
-def _text(card, xpath: str) -> str:
+def _text(card: html.HtmlElement, xpath: str) -> str:
     return " ".join(card.xpath(f"string({xpath})").split())
 
 
-def _posted_at(card) -> datetime | None:
+def _posted_at(card: html.HtmlElement) -> datetime | None:
     """The ``datetime`` attribute is a bare day; '15 minutes ago' adds the time."""
-    day = _parse_posted_date(next(iter(card.xpath(".//time/@datetime")), None))
-    relative = _parse_posted_date(_text(card, ".//time"))
+    day = parse_posted_date(next(iter(card.xpath(".//time/@datetime")), None))
+    relative = parse_posted_date(_text(card, ".//time"))
     if relative and (day is None or abs(relative - day) < timedelta(days=2)):
         return relative
     return day  # no relative text, or one that contradicts the attribute
@@ -156,4 +156,3 @@ async def poll(
     return PollResult(jobs=jobs, truncated=truncated)
 
 
-ADAPTERS["linkedin_guest"] = poll

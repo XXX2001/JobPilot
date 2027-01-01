@@ -322,7 +322,8 @@ def _load_settings() -> Settings:
     try:
         return Settings()
     except ValidationError as exc:
-        problems = "".join(f"  {error['loc'][0]}: {error['msg']}\n" for error in exc.errors())
+        problems = "".join(
+            f"  {str(error['loc'][0]).upper()}: {error['msg']}\n" for error in exc.errors())
         sys.stderr.write(f"\nJobPilot configuration error, see .env.example:\n{problems}")
         sys.exit(1)
 
@@ -354,9 +355,8 @@ def _stored_or_new_credential_key(env_path: Path) -> str:
 settings = _load_settings()
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = Path(settings.jobpilot_data_dir)
-if not DATA_DIR.is_absolute():
-    DATA_DIR = (PROJECT_ROOT / DATA_DIR).resolve()
+_chosen = Path(settings.jobpilot_data_dir)
+DATA_DIR = _chosen if _chosen.is_absolute() else (PROJECT_ROOT / _chosen).resolve()
 # Modules that read the setting itself must mean the same folder, from any current folder.
 settings.jobpilot_data_dir = str(DATA_DIR)
 

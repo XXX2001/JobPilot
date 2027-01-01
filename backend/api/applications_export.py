@@ -28,7 +28,7 @@ _COLUMNS = (
 
 
 @router.get("/export", response_class=Response)
-async def export_applications(db: DBSession, format: Literal["csv"]) -> Response:  # noqa: ARG001
+async def export_applications(db: DBSession, format: Literal["csv"]) -> Response:
     newest_event = (
         select(ApplicationEvent.id)
         .where(ApplicationEvent.application_id == Application.id)

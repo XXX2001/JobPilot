@@ -1,3 +1,4 @@
+# pyright: reportPrivateUsage=false
 """Employers' replies, read from the mail list of the JobPilot Chrome.
 
 A second source of mail rows beside the Gmail connection (sync.py), for an owner who has
@@ -35,7 +36,7 @@ from backend.browser.quiet import HANDED_OVER_MINUTES, busy, handed_over, until_
 from backend.browser.quiet import running_chrome as _chrome
 from backend.config import settings
 from backend.database import AsyncSessionLocal
-from backend.gmail.chrome_list import NotReadable, Row, read_list
+from backend.gmail.chrome_list import ListRead, NotReadable, Row, read_list
 from backend.gmail.classifier_heuristics import (
     Category,
     about_an_application,
@@ -361,7 +362,7 @@ async def open_applications(db: AsyncSession, now: datetime) -> list[Tracked]:
     for form in await db.scalars(
         select(PrepareRequest).where(PrepareRequest.application_id.in_([row[0] for row in rows]))
     ):
-        reached = [host for host in form.reached_hosts or () if isinstance(host, str)]
+        reached = form.reached_hosts or []
         hosts[form.application_id or 0].update((form.host or "", _host(form.apply_url), *reached))
     return [
         # Without a form of JobPilot's own: where the posting says to apply.
@@ -481,11 +482,25 @@ async def mailbox_tick() -> None:
         logger.warning("Mailbox tracking: tick could not finish: %s", type(exc).__name__)
 
 
-async def tick(
-    app: FastAPI, *, now: datetime | None = None,
-    open_chrome: Callable[[], AbstractAsyncContextManager[BrowserContext | None]] = _chrome,
-) -> Look:
-    state, now = choices.mailbox_tracking(), now or naive_utc_now()
+def _stop(app: FastAPI) -> _Stopped | None:
+    if busy(app):
+        return _Stopped("busy")
+    return None if choices.mailbox_tracking().on else _Stopped("off")
+
+
+@dataclass(frozen=True)
+class _Search:
+    """What a read looks for: answers to these applications."""
+
+    email: str
+    applications: list[Tracked]
+    threads: dict[str, int]
+    #: Mail from before the last read is no news. The first read tells what was there already.
+    news_since: datetime | None
+
+
+async def _wanted(app: FastAPI, now: datetime) -> Look | _Search:
+    state = choices.mailbox_tracking()
     if not state.on:
         return "off"
     if not due(state.last_attempt, now):
@@ -500,17 +515,19 @@ async def tick(
         applications = await open_applications(db, now)
         if not applications:
             return "nothing"  # No open application: no search, no tab.
-        threads = await followed_threads(db, applications)
-        profile = await db.get(UserProfile, 1)
-    email = (profile.email if profile else "") or ""
-    # Mail from before the last read is no news. The first read tells what was there already.
-    news_since = state.last_read and state.last_read - timedelta(hours=1)
+        email = await db.scalar(select(UserProfile.email).where(UserProfile.id == 1))
+        return _Search(email or "", applications, await followed_threads(db, applications),
+                       state.last_read and state.last_read - timedelta(hours=1))
 
-    def stop() -> _Stopped | None:
-        if busy(app):
-            return _Stopped("busy")
-        return None if choices.mailbox_tracking().on else _Stopped("off")
 
+async def tick(
+    app: FastAPI, *, now: datetime | None = None,
+    open_chrome: Callable[[], AbstractAsyncContextManager[BrowserContext | None]] = _chrome,
+) -> Look:
+    now = now or naive_utc_now()
+    search = await _wanted(app, now)
+    if not isinstance(search, _Search):
+        return search
     async with open_chrome() as context:
         if context is None:  # Not running, or it would not let JobPilot in.
             _try_soon(now)
@@ -519,14 +536,15 @@ async def tick(
             return "busy"
         choices.remember_mailbox_tracking(last_attempt=now)
         reading = read_list(
-            context, email=email,
-            since=(min(a.sent_at for a in applications) - timedelta(days=1)).date(),
-            keep=lambda row: decide(row, applications, threads), fresh_after=news_since,
+            context, email=search.email,
+            since=(min(a.sent_at for a in search.applications) - timedelta(days=1)).date(),
+            keep=lambda row: decide(row, search.applications, search.threads),
+            fresh_after=search.news_since,
         )
         try:
             # Its tab is closed before anybody else goes on.
             read = await until_stopped(
-                reading, stop, poll_s=_BUSY_POLL_S, expected=(NotReadable,))
+                reading, lambda: _stop(app), poll_s=_BUSY_POLL_S, expected=(NotReadable,))
         except _Stopped as stopped:
             if stopped.why == "busy":  # The form goes first.
                 _try_soon(now)
@@ -537,7 +555,13 @@ async def tick(
             return "not_readable"
     if not choices.mailbox_tracking().on:
         return "off"  # Switched off during the read: nothing of it is kept.
-    stored, failed = await _store_all(read.kept, read.mailbox or email, news_since)
+    await _keep(read, search, now)
+    return "read"
+
+
+async def _keep(read: ListRead[Kept], search: _Search, now: datetime) -> None:
+    stored, failed = await _store_all(
+        read.kept, read.mailbox or search.email, search.news_since)
     # After a row that failed, the next read looks at the same mail again. The addresses were
     # compared in memory; None: Gmail did not name the mailbox.
     choices.remember_mailbox_tracking(
@@ -549,7 +573,6 @@ async def tick(
         read.rows, read.pages, len(read.kept), stored, failed,
         "" if read.complete else "; older mail of the search was not read",
     )
-    return "read"
 
 
 async def _store_all(

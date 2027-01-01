@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
+from typing import Any
 
 from sqlalchemy import (
     JSON,
@@ -38,9 +38,9 @@ class GmailCredential(Base):
     email_address: Mapped[str] = mapped_column(String, nullable=False, unique=True)
     encrypted_refresh_token: Mapped[str] = mapped_column(Text, nullable=False)
     scopes: Mapped[str] = mapped_column(String, nullable=False)
-    history_id: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    history_id: Mapped[str | None] = mapped_column(String, nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    last_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=naive_utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=naive_utc_now)
 
@@ -65,24 +65,24 @@ class GmailMessage(Base):
     account_email: Mapped[str] = mapped_column(String, nullable=False)
     from_address: Mapped[str] = mapped_column(String, nullable=False)
     from_domain: Mapped[str] = mapped_column(String, index=True, nullable=False)
-    to_address: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    subject: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    snippet: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    to_address: Mapped[str | None] = mapped_column(String, nullable=True)
+    subject: Mapped[str | None] = mapped_column(String, nullable=True)
+    snippet: Mapped[str | None] = mapped_column(Text, nullable=True)
     received_at: Mapped[datetime] = mapped_column(DateTime, index=True, nullable=False)
 
     # Phase 1 classification (heuristic-only)
-    category: Mapped[Optional[str]] = mapped_column(String, nullable=True, index=True)
-    category_confidence: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    classified_by: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    ats_vendor: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    category: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    category_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    classified_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    ats_vendor: Mapped[str | None] = mapped_column(String, nullable=True)
 
     # Phase 2 enrichment fields — declared now so we don't migrate twice;
     # all remain NULL in Phase 1.
-    extracted_company: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    extracted_role: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    extracted_interview_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
-    extracted_salary_text: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    extracted_questions_json: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    extracted_company: Mapped[str | None] = mapped_column(String, nullable=True)
+    extracted_role: Mapped[str | None] = mapped_column(String, nullable=True)
+    extracted_interview_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    extracted_salary_text: Mapped[str | None] = mapped_column(String, nullable=True)
+    extracted_questions_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=naive_utc_now)
 

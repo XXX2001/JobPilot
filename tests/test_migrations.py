@@ -1,17 +1,19 @@
 """T2a — Alembic is in sync with the models (no autogenerate diff)."""
 from __future__ import annotations
 
-import tempfile
+import sqlite3
+from contextlib import closing
 
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
-from sqlalchemy import create_engine, text
+from sqlalchemy import CheckConstraint, create_engine, inspect, text
 
 from alembic import command
 from backend.config import PROJECT_ROOT
 from backend.models import Base
+from backend.scraping.deduplicator import dedup_key
 
 
 def _alembic_config(db_url: str) -> Config:
@@ -21,21 +23,58 @@ def _alembic_config(db_url: str) -> Config:
     return cfg
 
 
-def test_upgrade_head_is_clean_and_in_sync():
-    with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
-        # ``alembic/env.py`` runs in async mode, so the upgrade needs an async
-        # driver URL. ``compare_metadata`` reflects via a plain sync engine on
-        # the same file.
-        command.upgrade(_alembic_config(f"sqlite+aiosqlite:///{tmp.name}"), "head")
+def _checks(constraints) -> dict[str, str]:
+    return {name: "".join(rule.split()) for name, rule in constraints if name}
 
-        sync_engine = create_engine(f"sqlite:///{tmp.name}")
-        with sync_engine.connect() as conn:
-            mc = MigrationContext.configure(conn)
-            diff = compare_metadata(mc, Base.metadata)
-        sync_engine.dispose()
 
-    # A non-empty diff means the models and the migration head disagree.
-    assert diff == [], f"models/migrations out of sync: {diff}"
+def test_the_migrations_make_the_database_of_the_models(tmp_path):
+    """Columns, NULL, keys, indexes and CHECK rules: a database that grew is a new one."""
+    command.upgrade(_alembic_config(f"sqlite+aiosqlite:///{tmp_path}/head.db"), "head")
+    engine = create_engine(f"sqlite:///{tmp_path}/head.db")
+    with engine.connect() as conn:
+        assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
+        # Alembic does not compare these.
+        for table in Base.metadata.sorted_tables:
+            stored = _checks((check["name"], check["sqltext"])
+                             for check in inspect(conn).get_check_constraints(table.name))
+            assert stored == _checks((rule.name, str(rule.sqltext)) for rule in table.constraints
+                                     if isinstance(rule, CheckConstraint)), table.name
+    engine.dispose()
+
+
+def test_rows_from_before_the_rules_are_repaired_and_kept(tmp_path):
+    """An old database can hold aliases, doubles and NULL that the rules of today refuse."""
+    cfg = _alembic_config(f"sqlite+aiosqlite:///{tmp_path}/old.db")
+    command.upgrade(cfg, "e5a65a3427cf")
+    with closing(sqlite3.connect(tmp_path / "old.db")) as conn:
+        conn.executescript("""
+            INSERT INTO job_sources (id, name, type, enabled, created_at)
+                VALUES (1, 'dup', 'rss', 1, '2026-05-01'), (2, 'dup', 'rss', 1, '2026-05-01');
+            INSERT INTO jobs (id, source_id, title, company, location, url, scraped_at, dedup_hash)
+                VALUES (1, 2, 'Engineer', 'Acme', 'Paris', 'https://a.test/1', '2026-05-01', NULL),
+                       (2, 1, 'Dev', 'Globex', NULL, 'https://a.test/2', '2026-05-01', NULL);
+            INSERT INTO job_matches (id, job_id, score, status, batch_date, matched_at)
+                VALUES (10, 1, 0.5, 'new', '2026-05-31', '2026-05-31'),
+                       (11, 1, 0.9, 'new', '2026-05-31', '2026-05-31');
+            INSERT INTO tailored_documents (id, job_match_id, doc_type, created_at)
+                VALUES (1, 10, 'cv', '2026-05-31'), (2, NULL, 'cv', '2026-05-31');
+            INSERT INTO applications (id, method, status, job_match_id, created_at)
+                VALUES (1, 'manual', 'manual', 10, '2026-05-31'),
+                       (2, 'auto', 'pending', NULL, '2026-05-31');
+        """)
+    command.upgrade(cfg, "head")
+    with closing(sqlite3.connect(tmp_path / "old.db")) as conn:
+        def rows(sql):
+            return conn.execute(sql).fetchall()
+
+        # One source and one match of each double stay, and what hung on the other moves over.
+        assert rows("SELECT id FROM job_sources WHERE name = 'dup'") == [(1,)]
+        assert rows("SELECT source_id, dedup_hash FROM jobs ORDER BY id") == [
+            (1, dedup_key("Acme", "Engineer", "Paris")), (1, dedup_key("Globex", "Dev", None))]
+        assert rows("SELECT id FROM job_matches") == [(11,)]
+        assert rows("SELECT id, job_match_id FROM tailored_documents") == [(1, 11)]
+        assert rows("SELECT method, status, job_match_id FROM applications ORDER BY id") == [
+            ("manual", "applied", 11), ("manual", "pending", None)]
 
 
 def test_w04_backfills_pdf_hash_for_existing_documents(tmp_path, monkeypatch):
@@ -272,7 +311,7 @@ def test_n01_preserves_filled_a01_upgrade_and_downgrade(tmp_path):
                     dict(row) for row in conn.execute(text(f"SELECT * FROM {table}")).mappings()
                 ]
                 assert len(current) == len(old_rows)
-                for old, new in zip(old_rows, current):
+                for old, new in zip(old_rows, current, strict=True):
                     assert {key: new[key] for key in old} == old
                     added = new_columns.get(table, set()) if revision == "head" else set()
                     assert set(new) - set(old) == added

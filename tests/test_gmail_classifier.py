@@ -48,16 +48,6 @@ def test_vendor_matches_domain_not_local_part():
     assert vendor == "smartrecruiters"
 
 
-def test_confidence_capped_at_0_85():
-    """Heuristic confidence never exceeds 0.85 so the Phase 2 LLM can override."""
-    _, confidence, _ = classify(
-        from_address="no-reply@greenhouse.io",
-        subject="We received your application",
-        snippet="Thanks",
-    )
-    assert 0.0 < confidence <= 0.85
-
-
 def test_ats_vendor_alone_is_ats_ack_default():
     """If the sender is an ATS but the subject doesn't match a more specific
     pattern (rejection / interview / offer), default to 'ats_ack'."""

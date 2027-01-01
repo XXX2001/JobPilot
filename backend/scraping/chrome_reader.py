@@ -1,3 +1,4 @@
+# pyright: reportPrivateUsage=false
 """Read a posting or a results page in the signed-in JobPilot Chrome, as the owner opens it.
 
 Only for a site that the owner allowed JobPilot to use with their sign-in, and only while
@@ -25,7 +26,7 @@ import random
 from collections.abc import Callable, Coroutine
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -210,7 +211,7 @@ def _same_search(asked: str, shown: str) -> bool:
 
 
 def local_now() -> datetime:
-    return budget._now().replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+    return budget._now().replace(tzinfo=UTC).astimezone().replace(tzinfo=None)
 
 
 def search_start(site: str, day: date) -> datetime:
@@ -256,18 +257,20 @@ async def _arrive(context: BrowserContext, page: Page, url: str) -> Callable[[],
         if not kept_from:
             raise
         response = None  # the page that it led to was refused
-    if turned_away():
-        return turned_away
-    status = response.status if response is not None else 200
+    if not turned_away():
+        _check_answer(response.status if response is not None else 200, page.url)
+    return turned_away
+
+
+def _check_answer(status: int, shown: str) -> None:
     if status in _OBJECTION_STATUS:
         raise Objection(f"HTTP {status}")
-    if wall := _wall(page.url):
+    if wall := _wall(shown):
         raise Objection(wall)
     if status in _GONE_STATUS:
         raise Gone(f"HTTP {status}")
     if status >= 400:
         raise NoAnswer(f"HTTP {status}")
-    return turned_away
 
 
 def _objects(signs: dict[str, Any]) -> None:
@@ -444,16 +447,9 @@ class ChromePostings:
             return _FormStarted() if quiet.busy(self.app) else None
 
         async with self.open_chrome() as context:
-            if context is None:
-                self._leave(site, AWAY_RETRY_S, "the JobPilot Chrome is not running")
+            if not await self._ready(context, name):
                 return NotOpened()
-            session = await sessions.session_state(context, name)
-            await sessions.note_state(name, session)  # the owner is told once
-            if session != "signed_in":
-                self._leave(site, AWAY_RETRY_S, "the JobPilot Chrome is not signed in there")
-                return NotOpened()
-            if await self._form_has_it():
-                return NotOpened()
+            assert context is not None
             ticket = await budget.reserve(address, kind, signed_in=True)
             try:
                 # The read's tab is closed before this goes on.
@@ -478,15 +474,34 @@ class ChromePostings:
                 return await self._silence(site, ticket, failed=failed)
         site.silent = 0
         if content is None:
-            site.unreadable += 1
-            if site.unreadable >= UNREADABLE_IN_A_ROW:
-                what = "pages without a description" if kind == "enrich" else "unknown pages"
-                return await self._stop(site, ticket, what, tried=True)
-            await budget.settle(ticket, refused=False, note="not the page that was asked for")
-            return Unread()
+            return await self._unreadable(site, ticket, kind)
         site.unreadable = 0
         await budget.settle(ticket, refused=False, note="read")
         return content
+
+    async def _ready(self, context: BrowserContext | None, name: str) -> bool:
+        """Whether this Chrome runs, is signed in to the site, and no form needs it."""
+        if context is None:
+            self._leave(self._sites[name], AWAY_RETRY_S, "the JobPilot Chrome is not running")
+            return False
+        session = await sessions.session_state(context, name)
+        await sessions.note_state(name, session)  # the owner is told once
+        if session != "signed_in":
+            self._leave(self._sites[name], AWAY_RETRY_S,
+                        "the JobPilot Chrome is not signed in there")
+            return False
+        return not await self._form_has_it()
+
+    async def _unreadable(
+        self, site: _Site, ticket: budget.Ticket, kind: budget.Kind
+    ) -> Unread | Stopped:
+        """A page that is not the one asked for. Several in a row count as an objection."""
+        site.unreadable += 1
+        if site.unreadable >= UNREADABLE_IN_A_ROW:
+            what = "pages without a description" if kind == "enrich" else "unknown pages"
+            return await self._stop(site, ticket, what, tried=True)
+        await budget.settle(ticket, refused=False, note="not the page that was asked for")
+        return Unread()
 
     async def _silence(self, site: _Site, ticket: budget.Ticket, *, failed: bool) -> Silent:
         """A read without an answer. Several in a row pause the reader."""

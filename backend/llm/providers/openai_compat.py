@@ -1,3 +1,4 @@
+# pyright: basic
 """Client for a server that speaks OpenAI's language: OpenAI, DeepSeek, or a local model."""
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ from typing import Any
 
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 from openai.types import CompletionUsage
-from openai.types.chat import ChatCompletion
+from openai.types.chat import ChatCompletion, ChatCompletionContentPartParam
 from pydantic import BaseModel
 
 from backend.config import settings
@@ -73,8 +74,8 @@ class OpenAICompatClient:
         return self._model
 
     async def _chat(
-        self, client: AsyncOpenAI, content: Any, *, timeout: float, image: bool = False,
-        **options: Any,
+        self, client: AsyncOpenAI, content: str | list[ChatCompletionContentPartParam], *,
+        timeout: float, image: bool = False, **options: Any,  # noqa: ANN401 - the SDK's own
     ) -> ChatCompletion:
         """One recorded request."""
         began, counts, failure = time.monotonic(), usage.Counts(), "cancelled"
@@ -89,7 +90,7 @@ class OpenAICompatClient:
                 )
             self.last_usage = counts.read_and_written
             failure = ""
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - raised again in our words
             failure = type(exc).__name__
             raise _error(exc, timeout) from None
         finally:
@@ -103,7 +104,7 @@ class OpenAICompatClient:
         self, text: str, schema: Schema, image: bytes | None = None, timeout: float = 45
     ) -> Schema:
         """Use one bounded request so the form owns retries and its call budget."""
-        content: list[dict[str, Any]] = [{"type": "text", "text": text}]
+        content: list[ChatCompletionContentPartParam] = [{"type": "text", "text": text}]
         if image is not None:
             data = base64.b64encode(image).decode("ascii")
             content.append(
@@ -116,9 +117,7 @@ class OpenAICompatClient:
                 response_format=_format(schema, strict=True),
             )
         choice = reply.choices[0] if reply.choices else None
-        if choice is None or choice.message is None:
-            raise LLMJSONError("Missing model answer")
-        if choice.finish_reason == "length" or not choice.message.content:
+        if choice is None or choice.finish_reason == "length" or not choice.message.content:
             raise LLMJSONError("Empty or incomplete model answer")
         return parse_json_response(choice.message.content)
 
@@ -127,7 +126,7 @@ class OpenAICompatClient:
         try:
             async with asyncio.timeout(10):
                 found = await self._client.with_options(max_retries=0, timeout=10).models.list()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - raised again in our words
             raise _error(exc, 10) from None
         return [model.id for model in found.data]
 

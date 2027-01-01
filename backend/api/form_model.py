@@ -1,3 +1,4 @@
+# pyright: basic
 """Routes for choosing and testing the form model."""
 
 from __future__ import annotations
@@ -62,10 +63,10 @@ _DATA_SENT = [
 WHAT_IS_SENT = {
     "off": [
         "The form model receives nothing.",
-        "If you start an application, the older form filler sends the form and your details to your "
-        "writing model and, when that is not enough, to your browser model.",
-        "If DECISION_MODEL_URL is set, the form and your details go to that decision model instead, "
-        "and open questions go to your writing model with your CV as you stored it.",
+        "If you start an application, the older form filler sends the form and your details to "
+        "your writing model and, when that is not enough, to your browser model.",
+        "If DECISION_MODEL_URL is set, the form and your details go to that decision model "
+        "instead, and open questions go to your writing model with your CV as you stored it.",
         "The shortlist uses your writing model: it receives new postings, your criteria and the "
         "text of your CV, with contact details removed as far as they can be recognised.",
     ],
@@ -344,7 +345,8 @@ async def test_form_model(body: FormInput | None = None) -> TestOut:
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     providers: list[Provider] = ["local", "claude"] if config.mode == "auto" else [config.mode]
-    results = [await _try(name, config, client) for name, client in zip(providers, clients, strict=True)]
+    results = [await _try(name, config, client)
+               for name, client in zip(providers, clients, strict=True)]
     # Only about the saved choice: a try of another one says nothing about it.
     if config.mode != "claude" and (config.url, config.model) == (saved.url, saved.model):
         choices.remember_form_test(config.url, config.model, results[0].error)

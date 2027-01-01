@@ -52,7 +52,7 @@ Jobs enter the database by three ways:
 
 ### One monitor poll
 
-An adapter is a function that polls one kind of feed. Each adapter module adds its function to the registry `backend/scraping/sources/base.py#ADAPTERS` under its name. A source row names its adapter in `config.adapter`.
+An adapter is a function that polls one kind of feed. The registry is `backend/scraping/sources/__init__.py#ADAPTERS`. A source row names its adapter in `config.adapter`.
 
 1. The scheduler calls `backend/monitor/poller.py#monitor_tick`. It does nothing while the automation level is Off. Else it selects enabled sources whose `next_poll_at` is empty or past, and skips rows without an adapter. It runs at most `MONITOR_MAX_CONCURRENCY` polls at once, each with its own database session.
 2. `backend/monitor/poller.py#poll_source` looks up the adapter and calls it. The fetch holds no lock.
@@ -314,7 +314,7 @@ Routes are listed in [api-routes](../reference/generated/api-routes.md), columns
 - One posting on two sources is one job. `backend/scraping/deduplicator.py#dedup_key`, `tests/test_monitor_store.py#test_same_job_from_two_sources_is_one_row`
 - One match per job. `backend/monitor/store.py#match_new`, `tests/test_monitor_store.py#test_match_new_never_creates_second_match`
 - A source that is failing closes none of its own postings. `backend/monitor/shortlist.py#_save_detail`, `tests/test_shortlist.py#test_failing_source_closes_nothing`
-- The LinkedIn reader is off unless both switches are on. `backend/monitor/poller.py#_read_linkedin_pages`, `tests/test_monitor_poller.py#test_linkedin_reader_also_needs_site_opt_in`
+- The LinkedIn reader is off unless both switches are on. `backend/monitor/poller.py#_read_linkedin_pages`, `tests/test_monitor_poller.py#test_linkedin_reader_needs_its_switch_and_the_site`
 - Two requests to one site are never closer than the gap, also after a restart, from two callers at once, and for a search page followed by a posting page. `backend/scraping/budget.py#reserve`, `tests/test_budget.py#test_the_gap_holds_after_a_restart`, `tests/test_budget.py#test_two_requests_at_once_send_one`, `tests/test_budget.py#test_search_pages_and_posting_pages_share_the_gap`
 - A refusal doubles the gap of the site, up to one hour, and accepted requests narrow it again step by step. `backend/scraping/budget.py#settle`, `tests/test_budget.py#test_a_refusal_doubles_the_gap_and_accepted_requests_narrow_it_again`, `tests/test_budget.py#test_the_widened_gap_is_at_most_an_hour_and_no_answer_changes_nothing`
 - Where the owner allowed the signed-in reader, the signed-out requests of the site are search pages only. `backend/scraping/plan.py#PacedSearch.tick`, `tests/test_search_plan.py#test_postings_are_read_in_the_chrome_and_signed_out_requests_are_searches_only`

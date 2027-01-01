@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 import httpx
 
@@ -12,6 +13,7 @@ from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.gmail.credentials import decrypt_refresh_token, load_credential
 
+logger = logging.getLogger(__name__)
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 _REFRESH_BUFFER_SECONDS = 60
@@ -87,9 +89,9 @@ def _oauth_error(resp: httpx.Response) -> str:
 
 
 async def revoke_refresh_token(refresh_token: str) -> None:
-    """Best-effort revoke; swallow errors so disconnect always succeeds locally."""
+    """Ask Google to forget the token. A failure does not stop the disconnect here."""
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             await client.post(REVOKE_URL, data={"token": refresh_token})
-    except Exception:
-        pass
+    except httpx.HTTPError as exc:
+        logger.info("Google was not told of the disconnect: %s", type(exc).__name__)

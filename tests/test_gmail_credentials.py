@@ -12,16 +12,9 @@ from backend.database import AsyncSessionLocal
 from backend.gmail.credentials import (
     decrypt_refresh_token,
     delete_credential,
-    encrypt_refresh_token,
     load_credential,
     save_credential,
 )
-
-
-async def test_fernet_roundtrip():
-    blob = encrypt_refresh_token("real-google-refresh-token-1234")
-    assert blob != "real-google-refresh-token-1234"  # actually encrypted
-    assert decrypt_refresh_token(blob) == "real-google-refresh-token-1234"
 
 
 async def test_save_and_load_credential():

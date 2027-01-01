@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlparse
 
@@ -37,7 +37,9 @@ def app_with_gmail(monkeypatch):
     # those tables before the smoke run so the smoke owns its world.
     async def _wipe():
         from sqlalchemy import delete
-        from backend.database import AsyncSessionLocal as _S, init_db as _init
+
+        from backend.database import AsyncSessionLocal as _S
+        from backend.database import init_db as _init
         from backend.models.gmail import (
             ApplicationCorrespondence,
             GmailCredential,
@@ -65,7 +67,7 @@ def test_phase_1_happy_path(app_with_gmail: TestClient):
         async with AsyncSessionLocal() as session:
             app = Application(
                 method="manual", status="applied",
-                applied_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                applied_at=datetime.now(UTC).replace(tzinfo=None),
             )
             session.add(app)
             await session.commit()

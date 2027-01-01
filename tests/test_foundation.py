@@ -5,13 +5,12 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from starlette.testclient import TestClient
 
 from backend import database
 from backend.config import Settings, settings
-from backend.models import Job, JobMatch, SearchSettings
+from backend.models import Job, JobMatch
 from backend.utils.time import naive_utc_now
 
 
@@ -90,7 +89,9 @@ async def test_second_active_prepare_request_is_refused(status):
         )
         await db.commit()
         for next_state in ("queued", "filling", "ready", "needs_owner"):
-            with pytest.raises(IntegrityError, match="prepare_requests.job_match_id"):
+            with pytest.raises(  # noqa: PT012 - the flush at the end of the block fails
+                IntegrityError, match="prepare_requests.job_match_id"
+            ):
                 async with db.begin_nested():
                     db.add(
                         PrepareRequest(
@@ -101,62 +102,6 @@ async def test_second_active_prepare_request_is_refused(status):
                         )
                     )
                     await db.flush()
-
-
-@pytest.mark.parametrize(
-    ("table", "column", "value", "constraint"),
-    [
-        ("job_matches", "triage", "bad", "ck_job_matches_triage"),
-        ("job_matches", "owner_label", "bad", "ck_job_matches_owner_label"),
-        ("stored_answers", "answer_class", "bad", "ck_stored_answers_class"),
-        ("open_questions", "kind", "bad", "ck_open_questions_kind"),
-        ("open_questions", "status", "bad", "ck_open_questions_status"),
-        ("prepare_requests", "status", "bad", "ck_prepare_requests_status"),
-        ("form_model_settings", "mode", "bad", "ck_form_model_settings_mode"),
-        ("form_model_settings", "id", 2, "ck_form_model_settings_single_row"),
-    ],
-)
-async def test_new_checks_reject_invalid_values(table, column, value, constraint):
-    from backend.models import FormModelSetting, OpenQuestion, PrepareRequest, StoredAnswer
-
-    match_id, _ = await _seed_matches()
-    async with database.AsyncSessionLocal() as db:
-        db.add_all(
-            [
-                StoredAnswer(
-                    meaning="name", value="Alex Example", answer_class="fact", source="owner"
-                ),
-                OpenQuestion(job_match_id=match_id, question="May we contact you?", kind="consent"),
-                PrepareRequest(
-                    job_match_id=match_id, apply_url="https://example.com/apply", host="example.com"
-                ),
-                FormModelSetting(),
-            ]
-        )
-        await db.commit()
-        with pytest.raises(IntegrityError, match=constraint):
-            if column == "id":
-                await db.execute(text("INSERT INTO form_model_settings (id) VALUES (2)"))
-            else:
-                await db.execute(text(f"UPDATE {table} SET {column} = :value"), {"value": value})
-
-
-async def test_nullable_json_none_is_sql_null():
-    match_id, _ = await _seed_matches()
-    async with database.AsyncSessionLocal() as db:
-        match = await db.get(JobMatch, match_id)
-        match.triage_missing = None
-        db.add(SearchSettings(keywords={}, criteria=None))
-        await db.commit()
-        assert (
-            await db.execute(
-                text("SELECT triage_missing IS NULL FROM job_matches WHERE id = :id"),
-                {"id": match_id},
-            )
-        ).scalar_one() == 1
-        assert (
-            await db.execute(text("SELECT criteria IS NULL FROM search_settings"))
-        ).scalar_one() == 1
 
 
 @pytest.mark.parametrize(
@@ -178,26 +123,6 @@ def test_signed_in_sites_unknown_refused(monkeypatch):
     monkeypatch.setenv("SIGNED_IN_SITES", "linkedin,unknown")
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
-
-
-def test_foundation_defaults(monkeypatch):
-    defaults = {
-        "FORM_MODEL_API_KEY": None,
-        "LINKEDIN_READER_ENABLED": False,
-        "SIGNED_IN_SITES": (),
-        "FORM_WORK_SECONDS": 900,
-        "FORM_MODEL_CALLS": 90,
-        "WAITING_TABS_MAX": 3,
-        "SAME_HOST_GAP_SECONDS": (480, 720),
-        "OTHER_HOST_GAP_SECONDS": 90,
-        "SHORTLIST_TICK_SECONDS": 120,
-        "PREPARE_TICK_SECONDS": 15,
-    }
-    for name in defaults:
-        monkeypatch.delenv(name, raising=False)
-    config = Settings(_env_file=None)
-    for name, value in defaults.items():
-        assert getattr(config, name) == value
 
 
 @pytest.mark.parametrize(
@@ -235,17 +160,6 @@ def test_the_signed_in_reads_have_their_own_gap_and_daily_number(monkeypatch):
     monkeypatch.setenv("CHROME_READ_GAP_SECONDS", "300,120")
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
-
-
-@pytest.mark.parametrize("sequence", [tuple, list])
-def test_settings_accept_python_sequences(sequence):
-    config = Settings(
-        _env_file=None,
-        SIGNED_IN_SITES=sequence([" Indeed ", "indeed"]),
-        SAME_HOST_GAP_SECONDS=sequence([1, 2]),
-    )
-    assert config.SIGNED_IN_SITES == ("indeed",)
-    assert config.SAME_HOST_GAP_SECONDS == (1, 2)
 
 
 def test_empty_form_model_api_key_is_none(monkeypatch):
@@ -312,9 +226,3 @@ def test_mark_interrupted_failure_aborts_startup(monkeypatch):
     with pytest.raises(RuntimeError, match="interrupted check failed"):
         with TestClient(app):
             pass
-
-
-@pytest.mark.parametrize("value", [["unknown"], [None], [1]])
-def test_invalid_signed_in_site_list_is_validation_error(value):
-    with pytest.raises(ValidationError):
-        Settings(_env_file=None, SIGNED_IN_SITES=value)

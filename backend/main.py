@@ -1,3 +1,4 @@
+# pyright: basic
 """The FastAPI application: startup, middleware, routers, health and static files."""
 
 from __future__ import annotations
@@ -8,7 +9,7 @@ import platform
 import shutil
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -186,7 +187,7 @@ def _start_scheduler(app: FastAPI) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    configure_logging(data_dir=DATA_DIR)
+    configure_logging(DATA_DIR, settings.jobpilot_log_level)
     for name in _DATA_FOLDERS:
         (DATA_DIR / name).mkdir(parents=True, exist_ok=True)
     await _prepare_database()
@@ -242,8 +243,8 @@ for _router in (
     jobs.router, queue.router, today.router, shortlist.router, answers.router, form_model.router,
     prepare_api.router, autopilot.router, usage.router, handover.router, handover.phone,
     applications_export.router,  # first, so that /export is not taken for an application ID
-    applications.router, apply.router, documents.router, api_settings.router, cv_upload.router, sites.router,
-    job_site_accounts.router, analytics.router,
+    applications.router, apply.router, documents.router, api_settings.router, cv_upload.router,
+    sites.router, job_site_accounts.router, analytics.router,
     gmail_auth.router, gmail.router, correspondence.router, monitor.router, browser.router,
     ws.router,
 ):
@@ -255,7 +256,7 @@ async def form_model_health() -> tuple[bool | None, str | None]:
     probe runs on a timer and must not wake another computer."""
     try:
         config = await form_config.load_form_config()
-    except Exception:
+    except Exception:  # noqa: BLE001 - a health answer must come
         logger.warning("Health-check form settings failed", exc_info=True)
         return False, "settings_unreadable"
     if config.mode == "off":
@@ -272,7 +273,7 @@ async def _last_poll_at() -> datetime | None:
         sources = await session.execute(select(JobSource.config, JobSource.last_scraped_at))
         polls = [polled for config, polled in sources if polled and "adapter" in (config or {})]
     last = max(polls, default=None)
-    return last.replace(tzinfo=timezone.utc) if last else None
+    return last.replace(tzinfo=UTC) if last else None
 
 
 @app.get("/api/health", response_model=HealthOut)
@@ -282,7 +283,7 @@ async def health(response: Response) -> HealthOut:
     name = "tectonic.exe" if platform.system() == "Windows" else "tectonic"
     tectonic = (PROJECT_ROOT / "bin" / name).exists() or shutil.which("tectonic") is not None
     out = HealthOut(
-        status="ok", db="ok", version="0.1.0", timestamp=datetime.now(timezone.utc),
+        status="ok", db="ok", version="0.1.0", timestamp=datetime.now(UTC),
         tectonic=tectonic, llm_key_set=settings.writing_model_available(),
         tectonic_hint=None if tectonic else (
             "Tectonic not found. Run: uv run python scripts/download_tectonic.py"),
@@ -290,7 +291,7 @@ async def health(response: Response) -> HealthOut:
     )
     try:
         out.last_poll_ok_at = await _last_poll_at()
-    except Exception:
+    except Exception:  # noqa: BLE001 - a health answer must come
         logger.warning("Health-check DB ping failed", exc_info=True)
         response.status_code = 503
         out.status, out.db, out.db_error_code = "degraded", "error", "db_unreachable"

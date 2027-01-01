@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from backend.applier import autopilot
@@ -64,7 +64,7 @@ def _count(number: int, word: str, ending: str = "s") -> str:
 
 def _local(when: datetime) -> str:
     """A stored naive-UTC time in the computer's time zone."""
-    local = when.replace(tzinfo=timezone.utc).astimezone()
+    local = when.replace(tzinfo=UTC).astimezone()
     today = datetime.now().astimezone().date()
     return local.strftime("%H:%M" if local.date() == today else "%d %b %H:%M")
 
@@ -74,11 +74,12 @@ def _signed_out_text(board: _Board, wait: budget.BudgetWait | None) -> str:
         case None:
             return f"{board.name} allows few requests: {board.counts}, next within a minute"
         case budget.BudgetWait(kind="refused"):
-            return (f"{board.name} {wait.reason.replace('refused', 'refused a request', 1)}, nothing "
-                    f"is sent to it before {_local(wait.until)}: {board.counts}")
+            said = wait.reason.replace("refused", "refused a request", 1)
+            return (f"{board.name} {said}, nothing is sent to it before "
+                    f"{_local(wait.until)}: {board.counts}")
         case budget.BudgetWait(kind="daily"):
-            return (f"{board.name}: the day's {settings.BOARD_DAILY_REQUESTS} requests are used, it "
-                    f"continues after {_local(wait.until)}: {board.counts}")
+            return (f"{board.name}: the day's {settings.BOARD_DAILY_REQUESTS} requests are used, "
+                    f"it continues after {_local(wait.until)}: {board.counts}")
         case _:
             return (f"{board.name} allows few requests: {board.counts}, "
                     f"next at {_local(wait.until)}")
@@ -137,6 +138,24 @@ def _add(status: PlanStatus, board: _Board, search: Search) -> None:
         status.new += item.last_new or 0
 
 
+async def _say(
+    plan: PacedSearch, board: _Board, *, may_read: bool
+) -> tuple[list[str], list[datetime]]:
+    """What is said about one board, and when it may be asked again."""
+    in_chrome = plan.chrome.allowed(f"https://{board.site}/")
+    texts, times = [f"{board.name}: {board.counts}"], list[datetime]()
+    if board.signed_out or (board.to_read and may_read and not in_chrome):
+        wait = await budget.waits(board.site)
+        texts = [_signed_out_text(board, wait)]
+        times += [wait.until] if wait else []
+    if in_chrome:
+        hold = await plan.chrome.hold(f"https://{board.site}/")
+        texts += _chrome_text(plan, board, hold)
+        if board.to_read and hold and hold.kind == "pace" and hold.until:
+            times.append(hold.until)
+    return texts, times
+
+
 async def status(plan: PacedSearch) -> PlanStatus:
     out = PlanStatus()
     found: dict[int, _Board] = {}
@@ -156,35 +175,21 @@ async def status(plan: PacedSearch) -> PlanStatus:
     used_up = await budget.enriched_today() >= settings.ENRICH_DAILY_MAX
     parts = ["Automation is off"] * asleep
     times: list[datetime] = []
-    signed_out_readings = 0
     for board in found.values():
         board.to_read = 0 if enough else to_read.get(board.site, 0)
-        in_chrome = plan.chrome.allowed(f"https://{board.site}/")
-        if board.signed_out or (board.to_read and not in_chrome and not used_up):
-            wait = await budget.waits(board.site)
-            parts.append(_signed_out_text(board, wait))
-            times += [wait.until] if wait else []
-        else:
-            parts.append(f"{board.name}: {board.counts}")
-        if in_chrome:
-            hold = await plan.chrome.hold(f"https://{board.site}/")
-            parts += _chrome_text(plan, board, hold)
-            times += [hold.until] if hold and hold.kind == "pace" and hold.until and (
-                board.to_read) else []
-        else:
-            signed_out_readings += board.to_read
+        texts, waits = await _say(plan, board, may_read=not used_up)
+        parts += texts
+        times += waits
     out.next_at = min(times, default=None)
-    if found:
-        parts.append(f"{_count(out.found, 'job')} found, {_count(out.new, 'new match', 'es')}")
-    else:
-        parts.append("No board search is planned: add a search keyword and enable a job board")
+    parts.append(
+        f"{_count(out.found, 'job')} found, {_count(out.new, 'new match', 'es')}" if found
+        else "No board search is planned: add a search keyword and enable a job board")
     if out.to_read or out.read_today:
-        text = (f"{_count(out.read_today, 'posting page')} asked for today, "
-                f"{_count(out.to_read, 'match', 'es')} without a description")
-        if enough and out.to_read:
-            text += f" (none is read while {enough})"
-        elif signed_out_readings and used_up:
-            text += " (the day's number is reached)"
-        parts.append(text)
+        signed_out = any(board.to_read for board in found.values()
+                         if not plan.chrome.allowed(f"https://{board.site}/"))
+        why = (f" (none is read while {enough})" if enough and out.to_read
+               else " (the day's number is reached)" if signed_out and used_up else "")
+        parts.append(f"{_count(out.read_today, 'posting page')} asked for today, "
+                     f"{_count(out.to_read, 'match', 'es')} without a description{why}")
     out.text = "; ".join(parts) + "."
     return out

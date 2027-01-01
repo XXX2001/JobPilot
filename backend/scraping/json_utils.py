@@ -32,7 +32,7 @@ _RELATIVE_RES = tuple(
 )
 
 
-def _parse_posted_date(value: Any) -> datetime | None:
+def parse_posted_date(value: object) -> datetime | None:
     """Best-effort parsing of a posted date into naive UTC.
 
     Handles ISO formats (with ``Z`` or an offset), a few plain date formats and
@@ -67,7 +67,7 @@ def _parse_posted_date(value: Any) -> datetime | None:
     return None
 
 
-def extract_json_from_text(text: str) -> Any:
+def extract_json_from_text(text: str) -> object:
     """The largest list or object in the answer of a model, or None: the answer may be fenced
     or have a sentence around it."""
     best, best_length, position = None, 0, 0
@@ -102,13 +102,15 @@ def _job(item: dict[str, Any], page_url: str, source_name: str) -> RawJob:
         url=url,
         apply_url=apply_url or url,
         apply_method=text("apply_method", 50),
-        posted_at=_parse_posted_date(item.get("posted_date") or item.get("posted_at")),
+        posted_at=parse_posted_date(item.get("posted_date") or item.get("posted_at")),
         source_name=source_name,
         raw_data=item,
     )
 
 
-def parse_jobs_from_json(parsed: Any, source_url: str = "", source_name: str = "") -> list[RawJob]:
+def parse_jobs_from_json(
+    parsed: object, source_url: str = "", source_name: str = ""
+) -> list[RawJob]:
     """The jobs of a model's answer: a list, an object that holds one, or a single job.
     What is not a job is left out."""
     if isinstance(parsed, dict):

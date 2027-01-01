@@ -6,8 +6,8 @@
 #
 # It runs the changed test files, then the ones that name the changed modules
 # (tools/pick_tests.py), and starts no more tests when the time is up; it says how many are
-# left to CI, which runs the full suite. It also runs the documentation checks, the pyright
-# gate, and ruff on the changed Python files, where only additional problems fail.
+# left to CI, which runs the full suite. It also runs the documentation checks, the rules of
+# ruff and tools/check_tests.py on every file, and the pyright gate.
 #
 # With JOBPILOT_CHECK_HOST set to an ssh host that has uv, the files git knows (tracked, or
 # new and not ignored) are copied there into a new directory, checked with 8 workers, and
@@ -54,28 +54,10 @@ run_others() {
   echo "== docs"
   { uv run python tools/check_docs.py && uv run python tools/gen_reference.py --check &&
     echo "ok"; } || failed=1
+  echo "== rules"
+  { uv run ruff check -q . && uv run python tools/check_tests.py; } || failed=1
   echo "== types"
   bash tools/pyright_gate.sh || failed=1
-  return $failed
-}
-
-# Ruff has old findings in many files: a changed file may not have more than it had.
-run_ruff() {
-  local path before after failed=0
-  echo "== ruff"
-  while IFS= read -r path; do
-    [ -n "$path" ] || continue
-    after="$(uv run ruff check -q --output-format concise "$path")"
-    if [ $? -gt 1 ]; then echo "ruff could not check $path"; failed=1; continue; fi
-    [ -n "$after" ] || continue
-    before="$(git show "$base:$path" 2>/dev/null |
-      uv run ruff check -q --output-format concise --stdin-filename "$path" -)"
-    if [ "$(grep -c . <<<"$after")" -gt "$(grep -c . <<<"$before")" ]; then
-      echo "$after"
-      failed=1
-    fi
-  done <<<"$1"
-  [ $failed -eq 0 ] && echo "ok"
   return $failed
 }
 
@@ -116,7 +98,6 @@ main() {
     echo "check: nothing changed since $(git rev-parse --short "$base"), nothing was checked"
     exit 1
   fi
-  present="$(while IFS= read -r path; do if [ -f "$path" ]; then echo "$path"; fi; done <<<"$changed")"
 
   host="${JOBPILOT_CHECK_HOST:-}"
   if [ -n "$host" ]; then workers=8; else workers=2; fi
@@ -128,9 +109,6 @@ main() {
     echo "note: frontend files changed, and this does not check them. Run in frontend/:"
     echo "      npm run check -- --fail-on-warnings && npm run test"
   fi
-
-  style=0
-  run_ruff "$(grep '\.py$' <<<"$present")" || style=1
 
   if [ -z "$host" ]; then
     run_checks "$workers" "$seconds" <<<"$lists"
@@ -149,8 +127,6 @@ main() {
         status=\$?; cd && rm -rf -- '$copy'; exit \$status" <<<"$lists"
     status=$?
   fi
-  [ $style -eq 0 ] || { echo "check: ruff found new problems, listed above"; status=1; }
-
   if [ $status -eq 0 ]; then echo "check: what ran passed, in ${SECONDS}s (tests left to CI are counted above)"
   else echo "check: FAILED in ${SECONDS}s"; fi
   exit $status

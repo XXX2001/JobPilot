@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_right
+from itertools import pairwise
 
 from backend.matching.gazetteer import Gazetteer, fold
 
@@ -132,7 +133,7 @@ def _segment_markers(clause: str) -> tuple[list[int], list[float | None]]:
     Kubernetes a plus"), or the previous one's after the last marker.
     """
     starts = [0] + [m.end() for m in _SEGMENT.finditer(clause)]
-    markers = [_marker(fold(clause[a:b])) for a, b in zip(starts, [*starts[1:], len(clause)])]
+    markers = [_marker(fold(clause[a:b])) for a, b in pairwise([*starts, len(clause)])]
     for i in range(len(markers) - 2, -1, -1):
         if markers[i] is None:
             markers[i] = markers[i + 1]

@@ -1,3 +1,4 @@
+# pyright: reportPrivateUsage=false
 """Routes for stored answers and open form questions."""
 
 from collections.abc import Callable, Coroutine

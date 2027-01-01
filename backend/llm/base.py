@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol, cast, runtime_checkable
 
 from pydantic import BaseModel, ValidationError
 
@@ -39,7 +39,7 @@ def parse_json_response(raw: str) -> Schema:
         raise LLMJSONError("The model's answer is not JSON") from None
     if not isinstance(found, dict):
         raise LLMJSONError("The model's answer is not an object")
-    return found
+    return cast(Schema, found)
 
 
 def parse_answer[T: BaseModel](raw: str, answer: type[T]) -> T:

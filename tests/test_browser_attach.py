@@ -671,4 +671,4 @@ def test_two_starts_at_once_give_one_chrome(tmp_path, monkeypatch):
     monkeypatch.setattr(chrome, "_active", lambda _: {"port": 5} if launched else None)
     with ThreadPoolExecutor(2) as pool:
         found = list(pool.map(chrome.ensure_chrome_running, [tmp_path / "p"] * 2))
-    assert len(launched) == 1 and sorted(f["reused"] for f in found) == [False, True]
+    assert len(launched) == 1 and found[0] == found[1]

@@ -31,12 +31,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from backend.latex.artifacts import resolve_base_source  # noqa: E402
-from backend.matching.filters import JobFilters  # noqa: E402
-from backend.matching.matcher import JobMatcher  # noqa: E402
-from backend.matching.prefs import json_list  # noqa: E402
-from backend.matching.scorer import ScoreResult  # noqa: E402
-from backend.models.schemas import JobDetails  # noqa: E402
+from backend.latex.artifacts import resolve_base_source
+from backend.matching.filters import JobFilters
+from backend.matching.matcher import JobMatcher
+from backend.matching.prefs import json_list
+from backend.matching.scorer import ScoreResult
+from backend.models.schemas import JobDetails
 
 MID_SAMPLE = 20
 

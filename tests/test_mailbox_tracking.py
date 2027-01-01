@@ -86,7 +86,7 @@ def test_mail_from_the_site_of_the_form_is_kept_and_attached():
 @pytest.mark.parametrize(
     "fields",
     [
-        dict(zip(("name", "address", "subject", "snippet"), PRIVATE)),
+        dict(zip(("name", "address", "subject", "snippet"), PRIVATE, strict=True)),
         # A name alone: the employer is also the owner's operator, bank or shop.
         {
             "name": "Acme",
@@ -509,7 +509,7 @@ async def test_a_later_mail_of_an_attached_conversation_follows_it():
     # The number of a conversation lets nobody else in.
     assert (
         tracking.decide(
-            answer(**dict(zip(("name", "address", "subject", "snippet"), PRIVATE))),
+            answer(**dict(zip(("name", "address", "subject", "snippet"), PRIVATE, strict=True))),
             applications,
             threads,
         )

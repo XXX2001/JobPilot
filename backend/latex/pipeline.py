@@ -101,7 +101,7 @@ class CVPipeline:
     ) -> None:
         self._compiler = compiler or LaTeXCompiler()
         self._analyzer = job_analyzer
-        self._modifier = cv_modifier
+        self._cv_modifier = cv_modifier
         self._applicator = cv_applicator
 
     async def compile_base_cv(self, base_cv_path: Path, output_dir: Path) -> Path:
@@ -154,9 +154,9 @@ class CVPipeline:
         self, tex: str, job: JobDetails, context: str, fit: FitAssessment | None
     ) -> CVModifierOutput:
         if fit is not None:
-            return await self._modifier.modify_from_assessment(tex, fit, context)
+            return await self._cv_modifier.modify_from_assessment(tex, fit, context)
         needs = await self._analyzer.analyze(job, cv_content=tex)
-        return await self._modifier.modify(job, tex, needs, context)
+        return await self._cv_modifier.modify(job, tex, needs, context)
 
 
 class LetterPipeline:
@@ -185,6 +185,6 @@ class LetterPipeline:
     async def _edit(self, job: JobDetails, paragraph: str) -> LetterEdit:
         try:
             return await self._editor.edit_letter(job, paragraph)
-        except Exception:
+        except Exception:  # noqa: BLE001 - any failure leaves the letter as it is
             logger.warning("Writing the letter failed: its own text is used", exc_info=True)
             return LetterEdit(edited_paragraph=paragraph, company_name=job.company)

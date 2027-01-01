@@ -37,7 +37,7 @@ All names and defaults: [config-vars.md](../reference/generated/config-vars.md).
 
 ### Database
 
-`backend/database.py#engine` opens the file jobpilot.db in the data folder through the async SQLite driver, with a 30 s wait for the write lock. Each connection turns on the write-ahead log (WAL) and foreign keys (`backend/database.py#_set_sqlite_pragmas`).
+`backend/database.py#engine` opens the file jobpilot.db in the data folder through the async SQLite driver, with a 30 s wait for the write lock. Each connection turns on the write-ahead log (WAL) and foreign keys (`backend/database.py#set_sqlite_pragmas`).
 
 Sessions: `backend/database.py#get_db` for request handlers, `backend/database.py#db_session` (commits or rolls back) and `backend/database.py#AsyncSessionLocal` for background work.
 
@@ -63,9 +63,9 @@ Offers `settings`, `DATA_DIR`, `PROJECT_ROOT` and database sessions to the whole
 
 - Importing the settings needs no credential. `backend/config.py#Settings`. A local model also passes the provider check without a cloud key: `tests/test_config.py#test_only_what_the_chosen_writer_needs_is_required`.
 - Unknown `.env` keys do not stop the start. `tests/test_config.py#test_names_of_an_older_version_do_not_stop_the_app`.
-- The migrations and the models agree. `tests/test_migrations.py#test_upgrade_head_is_clean_and_in_sync`.
-- A migration failure stops the start. `backend/database.py#_alembic_upgrade_head`; `tests/test_main_lifespan.py#test_zz_migration_failure_aborts_startup`.
-- Foreign keys are on. `tests/test_db_integrity.py#test_foreign_keys_pragma_is_on`.
+- The migrations and the models agree. `tests/test_migrations.py#test_the_migrations_make_the_database_of_the_models`.
+- A migration failure stops the start. `backend/database.py#_alembic_upgrade_head`; `tests/test_main_lifespan.py#test_a_failed_migration_stops_the_start`.
+- Foreign keys are on. `tests/test_db_integrity.py#test_orphan_application_event_is_rejected`.
 - Store times as naive UTC in database columns. `backend/utils/time.py#naive_utc_now`; use `backend/utils/time.py#utc_now` for aware times.
 
 ## Settings

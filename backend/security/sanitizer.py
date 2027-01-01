@@ -42,8 +42,6 @@ def sanitize_for_prompt(text: str, max_len: int, field_name: str = "") -> str:
     field, suspicious-line count and first 100 characters of the first match.
     Truncate last so removed characters do not consume the length budget.
     """
-    if not isinstance(text, str):
-        text = str(text)
     text = _CONTROL_CHAR_RE.sub("", text)
     text = _INVISIBLE_RE.sub("", text)
     text = _EXCESSIVE_WHITESPACE_RE.sub(" ", text)
@@ -72,8 +70,6 @@ def sanitize_url(url: str, max_len: int = MAX_LEN_APPLY_URL) -> str:
     - Newlines and control characters are stripped.
     - Truncated to *max_len* (returns empty string if too long).
     """
-    if not isinstance(url, str):
-        return ""
     # Strip newlines and control chars
     url = _CONTROL_CHAR_RE.sub("", url).replace("\n", "").replace("\r", "")
     url = url.strip()

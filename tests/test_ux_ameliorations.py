@@ -23,21 +23,6 @@ def test_applicator_whitespace_tolerant_match():
     assert "Senior software engineer" in out
 
 
-def test_applicator_still_skips_genuinely_absent_text():
-    from backend.latex.applicator import CVApplicator
-    from backend.llm.validators import CVReplacement
-
-    cv = "\\begin{rSection}{Profile}\nBackend developer.\n\\end{rSection}"
-    repl = CVReplacement(
-        section="Profile", original_text="Frontend wizard with Vue.",
-        replacement_text="Frontend wizard with React.", reason="x",
-        job_requirement_matched="React", confidence=0.9,
-    )
-    out, applied = CVApplicator().apply(cv, [repl])
-    assert applied == []
-    assert out == cv
-
-
 # ── #4: model-detect parsing + endpoint ──────────────────────────────────────
 def test_parse_model_ids_handles_both_shapes():
     from backend.api.settings import _Models

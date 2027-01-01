@@ -120,13 +120,17 @@ def purpose(name: str) -> Iterator[None]:
         _PURPOSE.reset(token)
 
 
+def current_purpose() -> str:
+    return _PURPOSE.get()
+
+
 def record(
     *, provider: str, model: str, seconds: float, counts: Counts | None = None,
     error: str = "", image: bool = False,
 ) -> None:
     """Append one call. A record that cannot be written never fails the call."""
     call = Call(
-        t=datetime.now(UTC).replace(microsecond=0), purpose=_PURPOSE.get(), provider=provider,
+        t=datetime.now(UTC).replace(microsecond=0), purpose=current_purpose(), provider=provider,
         model=model.rsplit("/", 1)[-1], ok=not error, seconds=round(seconds, 2),
         error=error[:60] or None, image=image or None,
         **(counts or Counts()).model_dump(),

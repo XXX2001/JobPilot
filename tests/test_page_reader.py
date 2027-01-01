@@ -91,7 +91,7 @@ async def test_other_pages_are_no_refusal(monkeypatch, status, html):
 async def test_a_network_error_reaches_the_caller_after_one_request(monkeypatch):
     get = MagicMock(side_effect=OSError("connection failed"))
     monkeypatch.setattr(Fetcher, "get", get)
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match="connection failed"):
         await ScraplingFetcher(MagicMock()).fetch_page("https://example.com/jobs")
     get.assert_called_once()
 

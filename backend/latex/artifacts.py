@@ -17,8 +17,9 @@ import re
 import shutil
 import unicodedata
 import uuid
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Awaitable, Callable
+from typing import TYPE_CHECKING
 
 from pypdf import PdfReader
 
@@ -224,7 +225,9 @@ def pin_for_attempt(
             shutil.rmtree(dest_dir, ignore_errors=True)
         else:
             dest.unlink(missing_ok=True)
-        raise ArtifactError("The selected document changed while the application was being prepared; review it again.")
+        raise ArtifactError(
+            "The selected document changed while the application was being prepared; "
+            "review it again.")
     dest.chmod(0o444)
     return dest
 

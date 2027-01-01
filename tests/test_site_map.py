@@ -165,7 +165,7 @@ def test_the_page_for_the_model_keeps_the_words_and_what_is_hidden():
     r"(\d{5})(?:a|a)*b", r"(?:\w{1,}){1,}!(\d+)", r"(.+)x", r"job-(\d+|a)",
 ])
 def test_an_id_pattern_that_could_search_for_long_is_refused(pattern):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="id"):
         sm.SiteMap.model_validate(_LINKEDIN | {"id": pattern})
 
 

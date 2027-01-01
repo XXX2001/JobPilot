@@ -1,3 +1,4 @@
+# pyright: basic
 """Text generation through the owner's logged-in Claude Code and Codex CLIs."""
 
 from __future__ import annotations
@@ -232,7 +233,7 @@ class ClaudeCLIClient(SchemaWriter):
         return result.result
 
 
-def _strict_codex_schema(value: Any) -> Any:
+def _strict_codex_schema(value: Any) -> Any:  # noqa: ANN401 - any JSON
     """Copy a schema into Codex's strict form, including referenced definitions."""
     if isinstance(value, list):
         return [_strict_codex_schema(item) for item in value]

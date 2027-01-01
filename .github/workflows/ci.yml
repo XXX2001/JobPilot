@@ -67,7 +67,7 @@ jobs:
         run: uv run pytest -q --durations=15
 
   types:
-    name: Backend types (pyright)
+    name: Backend rules and types (ruff, pyright)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -85,6 +85,9 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --frozen
+
+      - name: Rules
+        run: uv run ruff check . && uv run python tools/check_tests.py
 
       - name: Type-check (pyright threshold gate)
         run: bash tools/pyright_gate.sh

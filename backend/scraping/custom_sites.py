@@ -25,7 +25,6 @@ from backend.utils.time import naive_utc_now
 
 logger = logging.getLogger(__name__)
 
-TRIES = 2
 RETRY_AFTER_S = 2.0
 RUN_TIMEOUT_S = 180
 MAX_STEPS = 20
@@ -61,15 +60,12 @@ async def _ask_agent(prompt: str) -> str:
 async def search_site(source: JobSource, prefs: SearchPrefs) -> list[RawJob]:
     """The jobs on one site. Raises when the agent failed twice or gave no answer."""
     prompt = _prompt(source, prefs)
-    for left in reversed(range(TRIES)):
-        try:
-            answer = await _ask_agent(prompt)
-            break
-        except Exception as exc:  # noqa: BLE001 - the agent raises anything; the last one is kept
-            if not left:
-                raise
-            logger.warning("Browser agent failed for %s, tried again: %s", source.name, exc)
-            await asyncio.sleep(RETRY_AFTER_S)
+    try:
+        answer = await _ask_agent(prompt)
+    except Exception as exc:  # noqa: BLE001 - a second failure is raised
+        logger.warning("Browser agent failed for %s, tried again: %s", source.name, exc)
+        await asyncio.sleep(RETRY_AFTER_S)
+        answer = await _ask_agent(prompt)
     if not answer:
         # browser-use records its own errors and returns no answer: not retried.
         raise RuntimeError(f"The browser agent gave no answer for {source.url}")

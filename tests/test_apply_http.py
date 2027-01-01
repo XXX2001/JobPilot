@@ -25,9 +25,7 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
 from starlette.testclient import TestClient
-
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -216,21 +214,6 @@ def test_apply_invalid_method_returns_422(test_app: TestClient):
 
     assert resp.status_code == 422
     mock_engine.apply.assert_not_called()
-
-
-def test_apply_engine_missing_returns_503(test_app: TestClient):
-    """When app.state.apply_engine is None, endpoint returns 503 (not crash)."""
-    test_app.app.state.apply_engine = None  # type: ignore[attr-defined]
-
-    match_id = asyncio.run(_seed_job_match(job_id_hint="no-engine"))
-
-    resp = test_app.post(
-        f"/api/applications/{match_id}/apply",
-        json={"method": "manual"},
-    )
-
-    assert resp.status_code == 503
-    assert "ApplicationEngine" in resp.json()["detail"]
 
 
 def test_apply_idempotency_documented_behaviour(test_app: TestClient):

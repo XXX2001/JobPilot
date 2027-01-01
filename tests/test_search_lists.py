@@ -123,7 +123,7 @@ async def at_press(tab):
 
 
 @pytest.mark.parametrize("roles", [False, True])
-async def test_the_whole_step_is_answered_and_left_once(page, roles):  # noqa: F811
+async def test_the_whole_step_is_answered_and_left_once(page, roles):
     await shown(page, roles=roles)
     result = await run(page, models=[Model()], facts=FACTS)
     assert await at_press(page) == {
@@ -135,7 +135,7 @@ async def test_the_whole_step_is_answered_and_left_once(page, roles):  # noqa: F
     assert await page.evaluate("window.keys || []") == []  # no key was pressed in a list
 
 
-async def test_the_reader_tells_a_chosen_entry_from_typed_text(page):  # noqa: F811
+async def test_the_reader_tells_a_chosen_entry_from_typed_text(page):
     await shown(page)
     await page.evaluate("document.querySelector('#source').value = 'Job Board'")
     snap = await observe(page)
@@ -146,7 +146,7 @@ async def test_the_reader_tells_a_chosen_entry_from_typed_text(page):  # noqa: F
     assert not any("press delete" in a["label"] for a in snap["actions"])
 
 
-async def test_the_entries_are_offered_when_none_equals_the_stored_value(page):  # noqa: F811
+async def test_the_entries_are_offered_when_none_equals_the_stored_value(page):
     await shown(page)
     facts = [Fact("source", "How did you hear about us", "On the web"), *FACTS[1:]]
     model = Model(entries={SOURCE: ["Company Website"]})
@@ -159,7 +159,7 @@ async def test_the_entries_are_offered_when_none_equals_the_stored_value(page): 
         (a["question"], a["value"]) for a in result.answers_used]
 
 
-async def test_an_entry_that_opens_a_further_list_is_no_answer(page):  # noqa: F811
+async def test_an_entry_that_opens_a_further_list_is_no_answer(page):
     await shown(page, source=["Agency", "Online"], nested={"Online": ["Forum", "Job Board"]})
     facts = [Fact("source", "How did you hear about us", "On the web"), *FACTS[1:]]
     result = await run(page, models=[Model(entries={SOURCE: ["Online", "Job Board"]})], facts=facts)
@@ -167,14 +167,14 @@ async def test_an_entry_that_opens_a_further_list_is_no_answer(page):  # noqa: F
     assert [a["value"] for a in result.answers_used if a["question"] == SOURCE] == ["Job Board"]
 
 
-async def test_two_entries_of_the_stored_name_are_not_chosen_by_code(page):  # noqa: F811
+async def test_two_entries_of_the_stored_name_are_not_chosen_by_code(page):
     await shown(page, source=["Job Board", *(f"Source {n}" for n in range(60)), "Job Board"])
     result = await run(page, models=[Model()], facts=FACTS, handoff_s=0.3)
     assert await page.evaluate("[pressed, source.chosen]") == [0, ""]
     assert any(SOURCE in q["question"] for q in result.open_questions)
 
 
-async def test_a_choice_that_the_box_does_not_show_is_the_owners(page):  # noqa: F811
+async def test_a_choice_that_the_box_does_not_show_is_the_owners(page):
     await shown(page, keeps=False)
     result = await run(page, models=[Model()], facts=FACTS, handoff_s=0.3)
     assert await page.evaluate("pressed") == 0 and not result.report
@@ -182,7 +182,7 @@ async def test_a_choice_that_the_box_does_not_show_is_the_owners(page):  # noqa:
     assert not any(a["question"] == SOURCE for a in result.answers_used)
 
 
-async def test_a_list_that_is_filtered_by_what_is_typed(page):  # noqa: F811
+async def test_a_list_that_is_filtered_by_what_is_typed(page):
     await page.set_content(small("Source*", ["Agency", "Fair"], found=["Job Board"]))
     result = await run(page, models=[Model({"Source*": "source"})], facts=FACTS, handoff_s=0.3)
     assert await page.evaluate(SAID) == "Job Board" and "Source*: Job Board" in result.chosen
@@ -191,7 +191,7 @@ async def test_a_list_that_is_filtered_by_what_is_typed(page):  # noqa: F811
 @pytest.mark.parametrize("label, value, names", [
     ("Source*", "source", ["Agency", "Job Board"]),
     ("Phone Country Code*", "phone", ["France (+33)", "Greece (+30)"])])
-async def test_an_entry_that_would_send_the_form_is_not_pressed(page, label, value, names):  # noqa: F811
+async def test_an_entry_that_would_send_the_form_is_not_pressed(page, label, value, names):
     """A button without a type is a send button of the form that it stands in."""
     await page.set_content(small(
         label, names, tag="button", after="<label>Phone* <input aria-required=true></label>"))
@@ -201,7 +201,7 @@ async def test_an_entry_that_would_send_the_form_is_not_pressed(page, label, val
     assert result.open_questions
 
 
-async def test_without_a_form_model_the_page_is_read_as_before(page):  # noqa: F811
+async def test_without_a_form_model_the_page_is_read_as_before(page):
     await shown(page)
     await page.evaluate("document.querySelector('#source').value = 'Job'")
     snap = await observe(page, lists=False)
@@ -213,7 +213,7 @@ async def test_without_a_form_model_the_page_is_read_as_before(page):  # noqa: F
 
 
 @pytest.mark.parametrize("last", ["Next", None])
-async def test_a_required_field_out_of_view_is_answered_before_next(page, last):  # noqa: F811
+async def test_a_required_field_out_of_view_is_answered_before_next(page, last):
     """The model presses "Next", or says DONE, with fields below and above the visible part."""
     await shown(page)
     await page.evaluate("document.querySelector('#next').style.cssText = 'position:fixed;"
@@ -222,7 +222,7 @@ async def test_a_required_field_out_of_view_is_answered_before_next(page, last):
     assert await page.evaluate("[pressed, submitted]") == [1, 1], result
 
 
-async def test_next_is_not_pressed_over_a_field_that_stays_empty(page):  # noqa: F811
+async def test_next_is_not_pressed_over_a_field_that_stays_empty(page):
     await shown(page)
     await page.evaluate("document.querySelector('#next').style.cssText = 'position:fixed;"
                         "left:0;bottom:0'")
@@ -233,7 +233,7 @@ async def test_next_is_not_pressed_over_a_field_that_stays_empty(page):  # noqa:
     assert not result.clicked_submit and "may already have sent" not in _owner_message(result)
 
 
-async def test_a_required_date_that_nobody_was_offered_keeps_the_step(page):  # noqa: F811
+async def test_a_required_date_that_nobody_was_offered_keeps_the_step(page):
     """The page reader lists no date field, so neither the model nor the check knew of it."""
     await page.set_content("""<script>window.sent = 0</script><ol><li>completed step 1 of 6</li><li>current step 2 of 6</li>
         <li>step 3 of 6</li></ol><label>Town* <input id=town aria-required=true></label>
@@ -245,7 +245,7 @@ async def test_a_required_date_that_nobody_was_offered_keeps_the_step(page):  # 
     assert not result.clicked_submit
 
 
-async def test_a_field_that_nobody_can_reach_does_not_keep_the_step(page):  # noqa: F811
+async def test_a_field_that_nobody_can_reach_does_not_keep_the_step(page):
     """A trap for programs, parked beside the page."""
     await page.set_content(f"""<script>window.sent = window.pressed = 0</script>{BAR}
         <label>Town* <input aria-required=true></label><label style="position:absolute;
@@ -263,7 +263,7 @@ HIDDEN = "document.querySelector('#code').removeAttribute('aria-required'); " \
 POSTAL = "Postal Code"
 
 
-async def test_what_the_page_refuses_is_answered_once_more(page):  # noqa: F811
+async def test_what_the_page_refuses_is_answered_once_more(page):
     """Nothing marked the field as required before the press; then the page says so."""
     await shown(page)
     await page.evaluate(HIDDEN)
@@ -275,7 +275,7 @@ async def test_what_the_page_refuses_is_answered_once_more(page):  # noqa: F811
     assert not result.open_questions
 
 
-async def test_a_second_refusal_goes_to_the_owner_by_the_name_of_the_field(page):  # noqa: F811
+async def test_a_second_refusal_goes_to_the_owner_by_the_name_of_the_field(page):
     await shown(page)
     await page.evaluate(HIDDEN)
     facts = [f for f in FACTS if f.id != "code"] + [Fact("code", "Postal code", "none")]
@@ -288,7 +288,7 @@ async def test_a_second_refusal_goes_to_the_owner_by_the_name_of_the_field(page)
     assert "five digits" in result.press_why and POSTAL in _owner_message(result)
 
 
-async def test_the_same_answer_is_not_sent_against_the_same_refusal(page):  # noqa: F811
+async def test_the_same_answer_is_not_sent_against_the_same_refusal(page):
     """Without another value, "Next" is not pressed a second time."""
     await shown(page)
     await page.evaluate(HIDDEN)
@@ -298,7 +298,7 @@ async def test_the_same_answer_is_not_sent_against_the_same_refusal(page):  # no
     assert any(POSTAL in name for name in [*result.report.missing, *result.report.invalid])
 
 
-async def test_a_refused_value_that_stays_is_not_sent_again(page):  # noqa: F811
+async def test_a_refused_value_that_stays_is_not_sent_again(page):
     """The field is filled, the page refuses the value, and the model has no other."""
     await shown(page)
     await page.evaluate(HIDDEN)
@@ -315,7 +315,7 @@ async def test_a_refused_value_that_stays_is_not_sent_again(page):  # noqa: F811
     ({}, HIDDEN + "; document.querySelector('#next').addEventListener('click', () => "
      "document.querySelector('#bar').remove())"),
 ], ids=["no error", "step bar gone"])
-async def test_in_doubt_the_press_may_have_sent_the_form(page, setup, change):  # noqa: F811
+async def test_in_doubt_the_press_may_have_sent_the_form(page, setup, change):
     await shown(page, **setup)
     if change:
         await page.evaluate(change)
@@ -324,7 +324,7 @@ async def test_in_doubt_the_press_may_have_sent_the_form(page, setup, change):  
     assert result.owner_pressed or not setup
 
 
-async def test_errors_without_a_following_step_are_no_proof(page, monkeypatch):  # noqa: F811
+async def test_errors_without_a_following_step_are_no_proof(page, monkeypatch):
     """After the press the page shows its errors, and no longer proves that a step follows."""
     evidence, follows, pressed = agent.step_evidence, agent.another_step_follows, []
 
@@ -342,7 +342,7 @@ async def test_errors_without_a_following_step_are_no_proof(page, monkeypatch): 
     assert result.clicked_submit and result.owner_pressed
 
 
-async def test_a_mark_from_before_the_press_does_not_prove_a_refusal(page):  # noqa: F811
+async def test_a_mark_from_before_the_press_does_not_prove_a_refusal(page):
     """The field stays marked while it is corrected; what the second press did is not known."""
     await shown(page, stale=True)
     await page.evaluate(HIDDEN)
@@ -353,7 +353,7 @@ async def test_a_mark_from_before_the_press_does_not_prove_a_refusal(page):  # n
     assert result.clicked_submit and result.owner_pressed
 
 
-async def test_the_form_of_a_job_site_read_live_is_judged_as_before(page, monkeypatch):  # noqa: F811
+async def test_the_form_of_a_job_site_read_live_is_judged_as_before(page, monkeypatch):
     """LinkedIn's own form: no search boxes, no look out of view, no second press."""
     monkeypatch.setattr(site_policy, "dialog_form", lambda url: True)
     await page.set_content(f"""<script>window.sent = window.pressed = 0</script>{BAR}
@@ -371,7 +371,7 @@ async def test_the_form_of_a_job_site_read_live_is_judged_as_before(page, monkey
 
 
 @pytest.mark.parametrize("preset", ["France (+33)", ""])
-async def test_the_country_is_chosen_from_the_stored_number(page, preset):  # noqa: F811
+async def test_the_country_is_chosen_from_the_stored_number(page, preset):
     await shown(page, preset=preset)
     result = await run(page, models=[Model()], facts=FACTS)
     assert (await at_press(page))["country"] == "Greece (+30)"
@@ -379,7 +379,7 @@ async def test_the_country_is_chosen_from_the_stored_number(page, preset):  # no
     assert not any(COUNTRY in value for value in result.site_filled)
 
 
-async def test_the_model_cannot_put_another_country(page):  # noqa: F811
+async def test_the_model_cannot_put_another_country(page):
     """Live: the model typed the applicant's town into the list of country codes."""
     await shown(page, preset="")
     result = await run(page, models=[Model({**ANSWERS, COUNTRY: "town"})], facts=FACTS)
@@ -387,7 +387,7 @@ async def test_the_model_cannot_put_another_country(page):  # noqa: F811
 
 
 @pytest.mark.parametrize("preset", ["France (+33)", ""])
-async def test_a_country_that_is_not_in_the_list_is_the_owners(page, preset):  # noqa: F811
+async def test_a_country_that_is_not_in_the_list_is_the_owners(page, preset):
     await shown(page, preset=preset, without=["Greece (+30)"])
     result = await run(page, models=[Model()], facts=FACTS, handoff_s=0.3)
     assert await page.evaluate("[pressed, document.querySelector('#phone').value]") == [0, ""]
@@ -397,7 +397,7 @@ async def test_a_country_that_is_not_in_the_list_is_the_owners(page, preset):  #
         "the country code +33" if preset else "no chosen country code") in question["note"]
 
 
-async def test_a_country_that_changes_out_of_view_keeps_the_step(page):  # noqa: F811
+async def test_a_country_that_changes_out_of_view_keeps_the_step(page):
     """The number stands scrolled away when "Next" is pressed, under another country again."""
     await shown(page)
     await page.evaluate("document.querySelector('#next').style.cssText = 'position:fixed;"
@@ -438,7 +438,7 @@ def test_which_box_asks_for_the_country_of_a_phone(name, asks):
     assert asks_country(name) is asks
 
 
-async def test_a_question_about_a_country_is_not_the_phones(page):  # noqa: F811
+async def test_a_question_about_a_country_is_not_the_phones(page):
     label = "In which country would you like to be mobile?*"
     await page.set_content(small(label, ["France (+33)", "Greece (+30)"]))
     await run(page, models=[Model({label: "town"})], facts=FACTS, handoff_s=0.3)

@@ -9,7 +9,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.answers import PrivateValidationRoute
 from backend.api.deps import DBSession
@@ -139,7 +140,7 @@ def _handover(request_id: int) -> HandoverOut | None:
     return found and HandoverOut(kind=found.kind, expires_at=found.expires_at)  # type: ignore[arg-type]
 
 
-async def _output(db, *conditions) -> list[RequestOut]:
+async def _output(db: AsyncSession, *conditions: ColumnElement[bool]) -> list[RequestOut]:
     rows = (await db.execute(
         select(PrepareRequest, Job.id, Job.title, Job.company, Application.status,
                Application.accepted_terms)
@@ -159,10 +160,8 @@ async def _output(db, *conditions) -> list[RequestOut]:
         )
         .order_by(OpenQuestion.id)
     ):
-        questions.setdefault(question.job_match_id, []).append(QuestionOut(
-            id=question.id, question=question.question, options=question.options,
-            kind=question.kind,
-        ))
+        questions.setdefault(question.job_match_id, []).append(
+            QuestionOut.model_validate(question, from_attributes=True))
     return [
         RequestOut(
             **{key: getattr(row, key) for key in (
@@ -194,21 +193,21 @@ async def _output(db, *conditions) -> list[RequestOut]:
     ]
 
 
-async def _queue(db) -> dict:
+async def _queue(db: AsyncSession) -> QueueOut:
     from backend.applier.harness.form_config import form_driver_enabled
 
     pause = await prepare.pause_now(db)
-    return {
-        "requests": await _output(db, PrepareRequest.status != "closed"),
-        "pause": pause and PauseOut(
+    return QueueOut(
+        requests=await _output(db, PrepareRequest.status != "closed"),
+        pause=pause and PauseOut(
             reason=pause.reason, message=pause.message, until=pause.until  # type: ignore[arg-type]
         ),
-        "enabled": await form_driver_enabled(),
-    }
+        enabled=await form_driver_enabled(),
+    )
 
 
 @router.post("", response_model=QueueOut)
-async def add_requests(body: PrepareInput, db: DBSession):
+async def add_requests(body: PrepareInput, db: DBSession) -> QueueOut | JSONResponse:
     """Queue the picked jobs. All of them or, with 409, none."""
     from backend.applier.harness.form_config import form_driver_enabled
 
@@ -228,13 +227,13 @@ async def add_requests(body: PrepareInput, db: DBSession):
     return await _queue(db)
 
 
-@router.get("", response_model=QueueOut)
-async def list_requests(db: DBSession):
+@router.get("")
+async def list_requests(db: DBSession) -> QueueOut:
     return await _queue(db)
 
 
-@router.get("/{request_id}/trace", response_model=TraceOut)
-async def trace(request_id: int, db: DBSession):
+@router.get("/{request_id}/trace")
+async def trace(request_id: int, db: DBSession) -> TraceOut:
     """What the form driver did for this request, step by step. Empty before the first step."""
     row = await db.get(PrepareRequest, request_id)
     if row is None:
@@ -255,15 +254,16 @@ async def trace(request_id: int, db: DBSession):
     return TraceOut(steps=steps)
 
 
-@router.post("/check", response_model=CheckOut)
-async def check(db: DBSession):
+@router.post("/check")
+async def check(db: DBSession) -> CheckOut:
     """Read each waiting tab once. Only a confirmation there changes a state."""
     checked = await prepare.check_waiting(db)
-    return {**await _queue(db), "checked": checked}
+    queue = await _queue(db)
+    return CheckOut(**dict(queue), checked=[CheckedOut.model_validate(one) for one in checked])
 
 
-@router.post("/{request_id}/close", response_model=RequestOut)
-async def close_request(request_id: int, db: DBSession, request: Request):
+@router.post("/{request_id}/close")
+async def close_request(request_id: int, db: DBSession, request: Request) -> RequestOut:
     """Take a request off the list and close its tab. A running form stops shortly after."""
     row = await db.get(PrepareRequest, request_id)
     if row is None:

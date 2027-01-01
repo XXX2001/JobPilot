@@ -19,7 +19,7 @@ import logging
 from collections.abc import Coroutine
 from contextlib import suppress
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, assert_never
 
 from sqlalchemy import select
@@ -119,13 +119,13 @@ Missed = Refused | Failed | NotRead
 
 def _local_day(when: datetime) -> date:
     """The owner's calendar day of a stored UTC time."""
-    return when.replace(tzinfo=timezone.utc).astimezone().date()
+    return when.replace(tzinfo=UTC).astimezone().date()
 
 
 async def _ask_for_map(prompt: str) -> str:
     """Ask the owner's form model for a site map (``backend/scraping/site_map.py``)."""
-    from backend.llm import usage  # noqa: PLC0415 - only when a map has to be written
-    from backend.monitor import form_models  # noqa: PLC0415 - cycle
+    from backend.llm import usage
+    from backend.monitor import form_models
 
     schema = {
         "type": "object", "additionalProperties": False,
@@ -185,7 +185,8 @@ class PacedSearch:
                 .order_by(
                     SearchPlanItem.page, SearchPlanItem.last_fetched_at.is_not(None),
                     SearchPlanItem.last_fetched_at, SearchPlanItem.id))
-            return [self._search(item, source, max_age) for item, source in rows if is_paced(source)]
+            return [self._search(item, source, max_age)
+                    for item, source in rows if is_paced(source)]
 
     async def top_up(self, only: set[Group] | None = None) -> PlanStatus:
         """Start the plan, or add what is missing to a plan that is under way.
@@ -285,7 +286,7 @@ class PacedSearch:
                     return
             await self._repeat_if_due()
             await self._one_request_per_site()
-        except Exception:  # the scheduler must keep ticking
+        except Exception:  # noqa: BLE001 - the scheduler must keep ticking
             logger.warning("Search plan: the tick could not finish", exc_info=True)
         finally:
             self._running = False
@@ -320,11 +321,10 @@ class PacedSearch:
 
     @staticmethod
     async def _guarded(site: str, work: Coroutine[Any, Any, None]) -> None:
-        """One site must not stop the others."""
         try:
             with suppress(budget.BudgetWait):  # another caller was first: nothing was sent
                 await work
-        except Exception:
+        except Exception:  # noqa: BLE001 - one site must not stop the others
             logger.warning("Search plan: %s failed", site, exc_info=True)
 
     async def _kept_for_searches(self) -> dict[str, int]:
@@ -494,7 +494,7 @@ class PacedSearch:
             message = f"{status.text} Last: {event}."
             self.last_status = Status(message=message, progress=status.progress)
             await broadcast_status(message, progress=status.progress)
-        except Exception:  # a status that fails changes nothing
+        except Exception:  # noqa: BLE001 - a status that fails changes nothing
             logger.warning("Search plan: status not sent", exc_info=True)
 
 

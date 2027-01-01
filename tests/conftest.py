@@ -174,11 +174,7 @@ async def _wipe_all_tables() -> None:
         # with enforcement disabled for the rest of the session.
         await conn.execute(text("PRAGMA defer_foreign_keys = ON"))
         for table in _WIPE_ORDER:
-            try:
-                await conn.execute(text(f"DELETE FROM {table}"))
-            except Exception:
-                # Table not present in this engine — fine, skip.
-                continue
+            await conn.execute(text(f"DELETE FROM {table}"))
 
 
 @pytest.fixture(autouse=True)

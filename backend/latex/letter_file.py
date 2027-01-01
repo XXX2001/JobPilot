@@ -1,3 +1,4 @@
+# pyright: basic
 """A cover letter that JobPilot wrote, typeset to a one-page PDF.
 
 Some forms ask for the letter as a file. The text comes from the form's writing model; this

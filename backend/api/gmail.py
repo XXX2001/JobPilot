@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Optional
-
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import func, select
@@ -19,9 +17,9 @@ router = APIRouter(prefix="/api/gmail", tags=["gmail"])
 
 class GmailStatusOut(BaseModel):
     connected: bool
-    email_address: Optional[str]
-    last_synced_at: Optional[str]
-    history_id: Optional[str]
+    email_address: str | None
+    last_synced_at: str | None
+    history_id: str | None
     message_count: int
     enabled: bool
 

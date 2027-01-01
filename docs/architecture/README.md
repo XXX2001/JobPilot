@@ -6,7 +6,7 @@ This page says what JobPilot is, what runs, how the modules call each other and 
 
 ## What it is
 
-JobPilot is a local app for one person. It finds job postings, scores them, prepares a CV (curriculum vitae) and cover letter, and fills application forms in a Chrome window of its own. The owner checks each form before it is sent, unless the owner permits sending without review. It has no user accounts and is not built for remote access ([security](security.md)).
+JobPilot is a local app for one person. It finds job postings, scores them, prepares a CV (curriculum vitae) and cover letter, and fills application forms in a Chrome window of its own. The owner checks each form before it is sent, unless the level is Send. It has no user accounts and is not built for remote access ([security](security.md)).
 
 ## What runs
 
@@ -25,6 +25,10 @@ JobPilot is a local app for one person. It finds job postings, scores them, prep
 flowchart LR
   UI[frontend] -->|HTTP and WebSocket| API[API]
   SCHED[scheduler] --> MON[discovery monitor]
+  SCHED --> PLAN[paced board search]
+  API --> PLAN
+  PLAN --> MATCH
+  PLAN --> CHR
   SCHED --> SL[shortlist]
   SCHED --> PQ[prepare queue]
   SCHED --> GM[Gmail sync]
@@ -52,20 +56,76 @@ flowchart LR
 
 The diagram shows the main calls, not every import. Each file is listed in the [module map](../reference/generated/module-map.md).
 
-## The path of a job
+## A day, from start to end
 
-| Step | What happens | Owner page |
-|---|---|---|
-| 1. Discover | the monitor polls public feeds, or the owner starts a batch search | [job discovery](job-discovery.md), [batch search and scheduler](batch-scheduler.md) |
-| 2. Score | code scores the posting against the CV and the search filters | [matching and shortlist](matching-and-shortlist.md#the-score) |
-| 3. Shortlist | models first judge the titles from a board's own search, then answer apply, maybe or skip from the posting | [matching and shortlist](matching-and-shortlist.md#the-shortlist), [title gate](matching-and-shortlist.md#the-title-gate) |
-| 4. Pick | the owner picks matches, or autopilot picks them | [prepare queue and autopilot](prepare-queue-and-autopilot.md) |
-| 5. Documents | a batch run or a regeneration tailors the CV; the upload takes the chosen or newest valid file, else the base CV | [documents](documents.md) |
-| 6. Start | the engine holds the pace and the daily limit and reserves the attempt | [apply engine](apply-engine.md) |
-| 7. Fill | the form driver fills the form in a tab of the JobPilot Chrome; with no form model and no decision model set, the older fillers do | [form driver](form-driver.md), [accounts and mailbox](accounts-and-mailbox.md) |
-| 8. Send | the owner sends, approves a review, or autopilot sends after its checks | [apply engine](apply-engine.md#the-review-before-a-send), [when a form is sent without the owner](prepare-queue-and-autopilot.md#when-a-form-is-sent-without-the-owner) |
-| 9. Record | the application row gets its status and an event | [apply engine](apply-engine.md#outcomes), [data model](data-model.md) |
-| 10. Replies | Gmail sync classifies mail; the owner links it to an application | [Gmail](gmail.md) |
+This follows one job from the search to the follow-up, at the level **Send**. At **Prepare** JobPilot stops after step 9 and you press Send. At **Find** it stops after step 4. At **Off** nothing starts by itself (`backend/applier/autopilot.py#asleep`). The owner's own search and picked jobs still run.
+
+### What runs all day
+
+Interval jobs in the backend (`backend/main.py#lifespan`): the search plan, the shortlist, the prepare queue, mail reading (only when connected or switched on), and the monitor when it is on. Their intervals are in [scheduled jobs](batch-scheduler.md#scheduled-jobs).
+
+### 1. Search
+
+- From the level Find on, each board searches again about a day after its last search (`backend/scraping/plan.py#PacedSearch._repeat_if_due`, `backend/applier/autopilot.py#Autopilot.repeat_hours`).
+- One request or page at a time, inside a budget per site (`backend/scraping/plan.py#PacedSearch.tick`, `backend/scraping/budget.py#reserve`). Signed out, or in the signed-in Chrome when `CHROME_SEARCH_SITES` names the board (`backend/scraping/plan.py#PacedSearch._search_in_chrome`, `backend/scraping/site_map.py#read`).
+- Cards are stored (`backend/scraping/plan.py#store_cards`). The monitor stores public feeds beside this (`backend/monitor/poller.py#monitor_tick`).
+
+Owner pages: [job discovery](job-discovery.md).
+
+### 2. Hard filters, score, title rejection
+
+- A card that passes the hard filters gets a match, whatever its score (`backend/monitor/store.py#match_new`).
+- At the start of each shortlist tick the decision model rejects clear misfits by their title, and the form model judges the rest (`backend/monitor/title_gate.py#run`).
+- An approved posting is read next (`backend/scraping/plan.py#PacedSearch._next_readings`) and scored on its text (`backend/monitor/poller.py#rescore_match`).
+
+Owner pages: [title gate](matching-and-shortlist.md#the-title-gate), [score](matching-and-shortlist.md#the-score).
+
+### 3. Shortlist
+
+A model answers apply, maybe or skip, with a reason and a quote from the posting (`backend/monitor/shortlist.py#shortlist_tick`, `backend/monitor/shortlist.py#judge`). Code checks the quote. [Shortlist](matching-and-shortlist.md#the-shortlist).
+
+### 4. Alert
+
+A fresh "apply" sends a phone push that names no job, when `NTFY_URL` is set (`backend/monitor/notify.py#notify_new_match`).
+
+### 5. Pick and queue
+
+- At Prepare, and at Send with the option to pick jobs, autopilot takes jobs from "Apply first" inside the active hours, best first (`backend/applier/autopilot.py#pick`, `backend/applier/autopilot.py#candidates`). You can also tick jobs and press Prepare (`backend/applier/prepare.py#enqueue`).
+- The queue starts one form at a time when pace, tabs, daily limit and site blocks allow it (`backend/applier/prepare.py#plan_next`, `backend/applier/prepare.py#prepare_tick`).
+
+Owner page: [prepare queue and autopilot](prepare-queue-and-autopilot.md).
+
+### 6. Documents
+
+The queue chooses which CV goes along before the form opens (`backend/applier/tailor.py#choose_cv`). [Documents](documents.md#the-cv-of-a-prepared-form).
+
+### 7. Form
+
+The engine reserves a place in the daily limit (`backend/applier/engine.py#ApplicationEngine.apply`). The form driver opens a tab in the JobPilot Chrome and fills the form step by step (`backend/applier/harness/runner.py#_harness_apply`, `backend/applier/harness/form_model.py#ModelChain.step`). Stored answers and the profile are the only facts (`backend/applier/answers.py#load_facts`). It ends with a ready report (`backend/applier/harness/agent.py#check_ready`). [Form driver](form-driver.md).
+
+### 8. Checks before the send
+
+1. Every reason to leave the form to you must be absent (`backend/applier/harness/runner.py#_left_to_owner`), also the form model's concern about the form.
+2. If an open reCAPTCHA v2 is the one thing missing, one automated try (`backend/applier/harness/agent.py#_Run.solve_captcha`). The page is watched from then until the click, so that nothing is sent twice (`backend/applier/harness/agent.py#SendWatch`).
+3. The page is read again and must be as before (`backend/applier/harness/runner.py#_review`).
+4. The database is read again: pause, level, limit, hours, filters, permissions (`backend/applier/autopilot.py#before_click`).
+
+The whole list: [when a form is sent without the owner](prepare-queue-and-autopilot.md#when-a-form-is-sent-without-the-owner).
+
+### 9. Send
+
+One click on the send button (`backend/applier/harness/runner.py#_submit`). The click is written to the history (`backend/applier/autopilot.py#note_pressed`). A form that fails a check waits for you in its tab instead.
+
+### 10. Result
+
+Only a confirmation on the page makes the application `applied` (`backend/applier/verification.py#classify_page`). Without one it is `needs_verification`, and nothing sends it again. The row and its events are written by `backend/applier/recorder.py#ApplicationRecorder.record`. [Outcomes](apply-engine.md#outcomes).
+
+### 11. Follow-up
+
+- You say **Sent** or **Not sent** for a form you handled or an unclear one (`backend/api/applications.py#confirm_submitted`, `backend/api/applications.py#not_sent`).
+- A failed form that nobody used is tried once more ([one retry](prepare-queue-and-autopilot.md#one-retry)).
+- An application with no news for 7 days gets a follow-up reminder, at startup and at a batch run (`backend/applier/follow_up.py#scan_overdue`).
+- Replies by mail can be read and linked to an application (`backend/gmail/mailbox_tracking.py#mailbox_tick`, [Gmail](gmail.md)). A mail changes no status.
 
 ## Architecture map
 

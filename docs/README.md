@@ -10,10 +10,11 @@
 |---|---|
 | Use the app | [user guide](user-guide.md), [monitor set-up](getting-started-monitor.md), [applying](applying.md), [deployment](deployment.md), [Docker](docker.md) |
 | Set up one part of the app | [configuration](configuration.md), [model providers](llm-providers.md), [browser](browser.md), [custom templates](custom-templates.md), [monitor](monitor.md) |
+| Follow a day from start to end | [a day from start to end](architecture/README.md#a-day-from-start-to-end) |
 | Understand the system | [system overview](architecture/README.md) |
 | Change the code | [development](development.md), [code review](code-review.md), [documentation rules](CLAUDE.md) |
 | Look up exact details | [reference](reference/README.md) |
-| Know why it is so | decisions: [2026-11-14](decisions-2026-11-14.md), [2026-12-27](decisions-2026-12-27.md), [2026-12-28](decisions-2026-12-28.md), [2026-12-28, sites](decisions-2026-12-28-sites.md), [2026-12-29](decisions-2026-12-29.md), [2026-12-29, captcha](decisions-2026-12-29-captcha.md), [2026-12-30](decisions-2026-12-30.md), [2026-12-31](decisions-2026-12-31.md) |
+| Know why it is so | decisions: [2026-11-14](decisions-2026-11-14.md), [2026-12-27](decisions-2026-12-27.md), [2026-12-28](decisions-2026-12-28.md), [2026-12-28, sites](decisions-2026-12-28-sites.md), [2026-12-29](decisions-2026-12-29.md), [2026-12-29, captcha](decisions-2026-12-29-captcha.md), [2026-12-30](decisions-2026-12-30.md), [2026-12-31](decisions-2026-12-31.md), [2026-12-31 to 2027-01-01](decisions-2027-01-01.md) |
 | Know what works, what was seen live and what is open | [status](status.md) |
 | See open problems and proposals | [work](work/README.md) |
 | Read history | [archive](archive/README.md) |
@@ -44,6 +45,5 @@ When two sources differ, the one higher in this list wins.
 Older pages that cover the same subjects as the architecture pages are still in `docs/`:
 [API reference](api-reference.md), [data model](data-model.md),
 [documents](documents.md), [Gmail](gmail.md), [matching](matching.md), [scraping](scraping.md),
-[frontend](frontend.md), [file map](file-map.md), [frontend file map](frontend-file-map.md) and the
-[earlier index](index.md). They were not checked against the code; the architecture pages come
-first.
+[frontend](frontend.md), [file map](file-map.md) and [frontend file map](frontend-file-map.md).
+The architecture pages come first.

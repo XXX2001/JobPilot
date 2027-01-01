@@ -238,7 +238,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/scraping/adaptive_scraper.py` | 307 | Adaptive browser-use scraper that works on any website. |
 | `backend/scraping/boards.py` | 303 | Read the pages of job boards whose structure is regular, in code. |
 | `backend/scraping/budget.py` | 501 | One request budget per job site, for signed-out page requests. |
-| `backend/scraping/chrome_reader.py` | 620 | Read a posting or a results page in the signed-in JobPilot Chrome, as the owner opens it. |
+| `backend/scraping/chrome_reader.py` | 621 | Read a posting or a results page in the signed-in JobPilot Chrome, as the owner opens it. |
 | `backend/scraping/deduplicator.py` | 101 | Recognises the same job found twice and keeps the better link. |
 | `backend/scraping/details.py` | 185 | Read public posting evidence without borrowing the owner's site credentials. |
 | `backend/scraping/html_text.py` | 25 | Convert visible job-description HTML to Markdown. |

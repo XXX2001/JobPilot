@@ -1,0 +1,28 @@
+deployment {
+  machine computer "The user's computer" {
+    description "The usual install: ./jobpilot start. A systemd user service and a container are optional and not drawn."
+    proc uvicorn "uvicorn on 127.0.0.1:8000" { instanceOf jobpilot.backend }
+    proc browser "Google Chrome, profile data/jobpilot-chrome" {
+      instanceOf jobpilot.chrome
+      instanceOf jobpilot.spa
+    }
+    instanceOf jobpilot.db
+    instanceOf jobpilot.files
+    instanceOf jobpilot.tectonic
+  }
+  machine localModel "Local form model host (optional)" {
+    description "An OpenAI-compatible server for the form model, in the modes local and automatic. Its address is a setting."
+  }
+  machine decisionHost "Decision model host (optional)" {
+    description "Where CAPTCHA_MODEL_URL points."
+    instanceOf decisionModel
+  }
+  cloud internet "Internet" {
+    instanceOf boards
+    instanceOf employer
+    instanceOf ats
+    instanceOf google
+    instanceOf formModels
+    instanceOf writerModels
+  }
+}

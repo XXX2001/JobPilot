@@ -4,6 +4,10 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## An architecture model in the repository — 2027-01-01
+
+- **`docs/c4/` holds a LikeC4 model** of the system, with the code line behind each arrow and a check of those lines.
+
 ## A daily loop — 2027-01-01
 
 - **The search repeats every day by itself** (`SEARCH_REPEAT_HOURS`), and a form that stopped early is tried once

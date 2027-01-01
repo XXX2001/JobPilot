@@ -1,0 +1,91 @@
+// Inside backend/applier/harness. The large files agent.py and unattended.py are split by responsibility.
+model {
+  extend jobpilot.backend.harness {
+    runner = component "Runner" {
+      description "Opens the tab, loads the facts, runs the loop, then decides between send and leaving the tab to the owner."
+      technology "harness/runner.py"
+      link ../../../backend/applier/harness/runner.py
+    }
+    loop = component "Form loop" {
+      #gate
+      description "Observe, decide, execute, until the form is ready or a limit is reached: 60 actions, 90 model calls, 900 s. The worst concern of any step is kept for the whole form. Real key and mouse presses by the owner are counted."
+      technology "harness/agent.py"
+      link ../../../backend/applier/harness/agent.py
+    }
+    reader = component "Page reader" {
+      description "Numbers every control of every frame and takes a fingerprint of the page, through injected JavaScript. Gives the model up to 40,000 characters of screen text."
+      technology "harness/snapshot.py, snapshot.js"
+      link ../../../backend/applier/harness/snapshot.py
+    }
+    chain = component "Form model chain" {
+      #model
+      description "Shows the model the controls that code offers and gets back: page kind, operation, target, value source, concern. A missing concern is read as unsure. The model names a fact; it never supplies a stored value and never sends."
+      technology "harness/form_model.py"
+      link ../../../backend/applier/harness/form_model.py
+    }
+    decide = component "Older decision client" {
+      #legacy #model
+      description "The decision-endpoint path. Used only when there is no form model."
+      technology "harness/decide.py, questions.py"
+      link ../../../backend/applier/harness/decide.py
+    }
+    clickPolicy = component "Click policy" {
+      #gate
+      description "Code judges each click the model chose: allow, skip or hold for the owner."
+      technology "harness/agent.py"
+      link ../../../backend/applier/harness/agent.py
+    }
+    stepGuard = component "Step guard" {
+      #gate
+      description "Reads progress bars: does another step follow, or does this button send?"
+      technology "harness/send_guard.py"
+      link ../../../backend/applier/harness/send_guard.py
+    }
+    worker = component "Field and upload worker" {
+      #model
+      description "Types the value of the chosen fact or a text the model writes, attaches documents, reads back what the page kept."
+      technology "harness/agent.py"
+      link ../../../backend/applier/harness/agent.py
+    }
+    executor = component "Executor" {
+      description "Checks that the page has not changed, then moves the mouse, types or selects at a human pace."
+      technology "harness/execute.py"
+      link ../../../backend/applier/harness/execute.py
+    }
+    consent = component "Consent and page judge" {
+      #gate
+      description "Word and structure rules in English, French and German: which boxes may be ticked, which sentences bind the owner. When no step so far raised a concern, a held consent box may still be ticked, above a fixed floor."
+      technology "harness/unattended.py"
+      link ../../../backend/applier/harness/unattended.py
+    }
+    provenance = component "Answer provenance" {
+      #gate
+      description "For each answer: does a stored fact prove it? A new factual answer without proof holds the form. Texts written from the CV are exempt: they have their own permission."
+      technology "harness/unattended.py"
+      link ../../../backend/applier/harness/unattended.py
+    }
+    sendGate = component "Send gate" {
+      #gate
+      description "Reasons to hold a finished form (_left_to_owner: 18 kinds, one from the model, the rest code), then checks again (_review) and makes the only click that sends a filled form."
+      technology "harness/runner.py"
+      link ../../../backend/applier/harness/runner.py
+    }
+    sendWatch = component "Send watch" {
+      #gate
+      description "From an automated CAPTCHA try until the click: a press, a submit or a request that carries the CAPTCHA answer counts as a send, and the form is not sent a second time. While the owner solves one, it only marks that the owner may have used the form."
+      technology "harness/agent.py"
+      link ../../../backend/applier/harness/agent.py
+    }
+    handoff = component "Owner hand-off" {
+      #gate
+      description "Waits for the owner: sign-in, captcha, or a button the code will not press."
+      technology "harness/agent.py"
+      link ../../../backend/applier/harness/agent.py
+    }
+    account = component "Accounts and codes" {
+      description "Signs in or signs up on an employer site and reads the emailed code in the Gmail tab. For a job that JobPilot picked, it opens a new account only with autopilot on and the permission to accept terms."
+      technology "harness/account_flow.py, mailbox.py"
+      link ../../../backend/applier/harness/account_flow.py
+    }
+  }
+}

@@ -1,0 +1,32 @@
+// Vocabulary of the model.
+specification {
+  element actor { notation "Person" style { shape person; color green } }
+  element system { notation "Software system" }
+  element external { notation "Outside JobPilot" style { color gray } }
+  element container { notation "Runs or is stored separately" }
+  element webapp { notation "Code that runs in the browser page" style { shape browser } }
+  element store { notation "Data store" style { shape storage; color muted } }
+  element area { notation "Area of the backend (a Python package or a group of modules)" style { color indigo } }
+  element component { notation "Code module" style { color sky } }
+
+  relationship http { technology "HTTP" }
+  relationship cdp { technology "Chrome DevTools Protocol"; color amber }
+  relationship sql { technology "SQLAlchemy" }
+  relationship llm { technology "model call"; color indigo }
+  relationship proc { technology "subprocess"; line dotted }
+  relationship timer { technology "APScheduler"; line dashed; color green }
+  // Older mechanism kept beside its replacement.
+  tag legacy
+  // Present in the code, does nothing until it is switched on or set up.
+  tag dormant
+  // Can stop a job from being found, prepared or sent.
+  tag gate
+  // Asks a model.
+  tag model
+  // Inferred, not read in the code.
+  tag assumed
+
+  deploymentNode machine { notation "Computer" }
+  deploymentNode proc { notation "Process" }
+  deploymentNode cloud { notation "Remote service" }
+}

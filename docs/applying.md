@@ -264,10 +264,22 @@ One answer holds the list, as `names: whole number` entries separated by ";". Se
 Excel / Microsoft Excel: 1; laboratory analysis: 2; anything else: 0
 ```
 
-- The subject of the question must be one of the names: "Excel VBA" is not "Excel". A skill that is not listed gets the number of `anything else`, also a variant such as "advanced Excel", and autopilot may send it. List the variants, or leave `anything else` out; then an unlisted skill gets no answer from the list.
+- The subject of the question must be one of the names: "Excel VBA" is not "Excel". Words in brackets are left out: "C (programming language)" is "C". A skill that is not listed gets the number of `anything else` when that number is 0 or the CV names the skill; otherwise the list says nothing and the answer is [inferred](#inferred-answers).
 - One entry that does not have this form makes the whole list unused.
 - It fills typed fields only, not a drop-down list or a set of choices. It knows English and French wordings (`backend/applier/experience.py#answer`).
 - A question on two subjects or on a level gets no answer from the list.
+- The list itself is never shown to a model (`backend/applier/experience.py#is_list`). On 2027-01-01 a model typed the whole list into one field; the form was not sent.
+
+#### Inferred answers
+
+A required question without a stored answer is first put to your papers: the CV and the answers you gave before (`backend/applier/harness/infer.py#infer`).
+
+1. The form model proposes a short answer and quotes the line that proves it.
+2. Code checks the quote (`backend/applier/harness/infer.py#accepted`). What the papers do not mention can only be denied, "0" or "No", and only for a skill or experience.
+3. A second call, which sees the papers and the answer but not the first reasoning, tries to refute it. In doubt the question stays yours.
+4. The answer is stored and used again (`backend/applier/answers.py#keep_inferred`). Settings shows it as written by JobPilot; **Still correct** or **Edit** makes it yours. It never replaces an answer of yours.
+
+Consent, private questions, salary, availability, permits and motivation are never inferred (`backend/applier/harness/infer.py#may_infer`).
 
 #### Places
 
@@ -392,7 +404,7 @@ Some harmless pages always wait for you: those with a running clock, and those w
 | --- | --- |
 | Active hours | 08:30 to 20:30 local time. Each day starts up to 45 minutes later, drawn from the date |
 | Pause between two sites, at Prepare or Send | `OTHER_HOST_GAP_SECONDS` plus up to half of it, drawn from the number of the last form |
-| Filled tabs waiting for you | `AUTOPILOT_TABS_MAX`, 6. When they are full, the tab that waited longest, at least 3 hours, is closed; its application stays unresolved until you say Sent or Not sent. JobPilot cannot tell whether you are typing in that tab |
+| Filled tabs waiting for you | `AUTOPILOT_TABS_MAX`, 6. When they are full, the tab that waited longest, at least 1 hour, is closed; its application stays unresolved until you say Sent or Not sent. JobPilot cannot tell whether you are typing in that tab |
 
 The other limits of the [pace](#pace) stay the same. At Prepare or Send, not paused and inside the active hours, JobPilot opens the JobPilot Chrome again when it was closed. At Send the hours hold back the start of every queued form; at Prepare only of the jobs JobPilot picked. At Send, a form that is ready after them waits for you. Autopilot does not hide that the browser is automated.
 

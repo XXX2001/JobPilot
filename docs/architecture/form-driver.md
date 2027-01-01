@@ -342,6 +342,18 @@ Not pressed: a name with a word of a stored profile, a site where JobPilot has a
 
 The same holds for a `<button>` that stands in no form and names, in its own `href`, another http(s) address of the same origin (`addressOf` in `backend/applier/harness/snapshot.js`): the button is not pressed, its address is opened.
 
+### One file for each upload field
+
+Common upload libraries throw their file input away after each file and put an empty one in its place, sometimes without its name or label. So an upload is remembered by what its field is for, not by the element (`backend/applier/harness/page_types.py#UploadSlot`: frame, document, name, accessible name, accepted types, place among equals).
+
+`backend/applier/harness/agent.py#_Run.redrawn` decides whether an empty field already got its file:
+
+- **The same field, or a new one in the place of one that is gone** with nothing pressed in between (`backend/applier/harness/agent.py#_Run.replaced_by`): JobPilot waits 2 s. When the page names the file or refuses it, the field is done. When the page says neither, the file goes in once more, and then no more.
+- **Another field of the same page**, or one of a later step: it gets the file too, unless the file is named beside it.
+- **The limit:** one page address gets the same document 4 times at most, also when the page loads itself again after each file.
+
+The ready check counts the document as present when the page shows its name (`backend/applier/harness/agent.py#_Run.upload_shown`).
+
 ### A document through the page's upload button
 
 Some forms hold no file input: a button opens the file chooser, and the step lists the files that the site stores (seen on the CV step of a job board's own form). `backend/applier/harness/agent.py#_Run.upload_by_button` presses that button by code, as `upload_documents` fills a file input by code. All of these must hold: the page is a form by its fields; the document (CV or letter) is at hand and not attached yet; exactly one button names it, with a short name that starts with an upload word and without a word of the other document; the button does not send. It is pressed once. The file chooser is answered by `backend/applier/harness/agent.py#_Run.answer_chooser`, as for a press of the form model. A chooser counts its input as work on that part of the page. There is one exception: after this press, in a dialog of a job site read live, an input that stands directly under the page body, in no form and not visible, is the tool of the button and is not counted. When no chooser comes in time, JobPilot presses no other upload button in this run, and a chooser that opens late gets the same document. After a chooser, JobPilot waits up to 8 s for the page to show the file: on the own page of a job site that was read live by a new entry of the list of stored files, elsewhere by the file's name shown once more.

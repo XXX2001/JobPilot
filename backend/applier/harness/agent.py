@@ -13,6 +13,7 @@ import random
 import re
 import sys
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass, field, replace
@@ -183,11 +184,13 @@ from .page_types import (
     Snapshot,
     Target,
     Upload,
+    UploadSlot,
     UploadTarget,
     as_click,
     controls,
     frame_state,
     identity_of,
+    slot_of,
     with_actions,
 )
 from .phone import (
@@ -205,7 +208,7 @@ from .phone import (
     wrong_country,
     wrong_under,
 )
-from .ready import LIST_VALUE, check_ready, on_show
+from .ready import LIST_VALUE, UPLOAD_WAIT_S, check_ready, on_show
 from .send_guard import (
     StepPlace,
     another_step_follows,
@@ -259,6 +262,7 @@ _ADVANCE_WAIT_S = 10
 _ADVANCE_POLL_S = 0.1
 #: How long the page gets to show a file that went in through its upload button.
 _UPLOAD_SHOWN_S = 8.0
+_SAME_FILE_MAX = 4  # how often one page gets the same document, whatever it does with its inputs
 MAX_UNFOLDS = 3
 _UNFOLD_WAIT_S = 0.3  # for a request that a script sends a moment after the press
 # How long a form may take to appear after the press of its button: 16 looks, half a second each.
@@ -349,6 +353,24 @@ class Setup:
     verify_forms: bool = False
 
 
+def page_path(frame: Frame) -> str:
+    """The address of a page without what may change each time it loads."""
+    return frame.url.split("#")[0].split("?")[0]
+
+
+@dataclass(frozen=True)
+class Attached:
+    """What an input for files got, kept under what the input is for."""
+
+    identity: Identity  # the element that stands there now
+    kind: str = ""  # "" for one that JobPilot leaves alone: it sends the form with the file
+    file: str = ""
+    before: tuple[str, ...] = ()  # what the page said beside it before the file went in
+    repeated: bool = False
+    clicked: int = 0  # the presses of JobPilot until then
+    inputs: frozenset[Identity] = frozenset()  # all inputs for files that stood there then
+
+
 @dataclass
 class _Run:
     page: Page
@@ -365,8 +387,9 @@ class _Run:
     skipped_clicks: set[Identity] = field(default_factory=set[Identity])
     unfolded: set[Identity] = field(default_factory=set[Identity])  # "Read more" pressed on a page without a form
     completion_scrolls: int = 0
-    attached: set[Identity] = field(default_factory=set[Identity])
-    attached_names: dict[Identity, str] = field(default_factory=dict[Identity, str])
+    attached: dict[UploadSlot, Attached] = field(default_factory=dict[UploadSlot, Attached])
+    #: How often a page got a document, by its address: a page may load itself again after each.
+    given_files: Counter[tuple[str, str]] = field(default_factory=Counter[tuple[str, str]])
     choosers: list[asyncio.Task[None]] = field(default_factory=list[asyncio.Task[None]])
     #: Upload buttons that JobPilot pressed itself, and the names of the files that went in.
     late_chooser: bool = False  # an upload button was pressed and no chooser came in time
@@ -430,7 +453,6 @@ class _Run:
     asked_empty: set[Key] = field(default_factory=set[Key])  # questions whose field was empty when asked
     passed: set[Identity] = field(default_factory=set[Identity])  # values given on a step that is behind us
     last_problems: frozenset[Identity] | None = None
-    upload_lines: dict[Identity, list[str]] = field(default_factory=dict[Identity, list[str]])  # what the page said before the upload
     tried_buttons: set[Identity] = field(default_factory=set[Identity])
     statements: set[Key] = field(default_factory=set[Key])  # groups of boxes that are separate questions
     going_on: bool = False  # this part is done: press its button instead of asking the model
@@ -1279,24 +1301,28 @@ class _Run:
                     not await self.unanswered(snap, action)):
                 entry["settled"] = True
 
+    def attached_at(self, identity: Identity) -> Attached | None:
+        return next((a for a in self.attached.values() if a.identity == identity), None)
+
     async def upload_failed(self, identity: Identity, emptied: bool = False):
         """What the page has written beside the input since the file went in, if it refuses it.
 
         ``emptied``: the page took the file out of the input. Then only its name in a list of
         files shows that it was kept, and a name inside a sentence may be part of an error.
         """
-        if identity not in self.upload_lines:
+        upload = self.attached_at(identity)
+        if upload is None or not upload.file:
             return ""
-        name = self.attached_names.get(identity, "")
+        name = upload.file
         lines = await identity[0].evaluate(
             f"([node,name]) => {{ const e=window.__jobpilotHarness.nodes.get(node); "
             f"return [...({UPLOAD_LINES})(e), ...document.body.innerText.split('\\n')"
-            f".filter(s=>name && s.includes(name))]; }}", [identity[2], name])
+            f".filter(s=>s.includes(name))]; }}", [identity[2], name])
         for line in lines:
-            said = line.replace(name, " ") if name else line
-            if line not in self.upload_lines[identity] and (
+            said = line.replace(name, " ")
+            if line not in upload.before and (
                 UPLOAD_FAILED.search(said) and (emptied or not AUTOFILL.search(said))
-                or emptied and name and name in line
+                or emptied and name in line
                 and len(re.findall(r"[^\W\d_]+", FILE_LIST.sub(" ", said))) > 2
                 and (NOT.search(said) or not TOOK_FILE.search(said))
             ):
@@ -1375,7 +1401,8 @@ class _Run:
 
     async def upload_shown(self, identity: Identity):
         """Many sites empty the file input after an upload and show the name of the file."""
-        name = self.attached_names.get(identity)
+        upload = self.attached_at(identity)
+        name = upload.file if upload else ""
         return bool(name) and await identity[0].evaluate("""([name,stem]) => {
             const text=document.body.innerText;
             return text.includes(name) || stem.length>7 && text.includes(stem);
@@ -1685,7 +1712,8 @@ class _Run:
     async def pending_uploads(self, snap: Snapshot):
         pending: list[tuple[Upload, str]] = []
         for upload in snap["uploads"]:
-            if upload["filled"] or identity_of(snap, upload) in self.attached:
+            identity, slot = identity_of(snap, upload), slot_of(snap, upload)
+            if upload["filled"] or self.attached_at(identity):
                 continue
             frame = snap["_frame_refs"][upload["frame"]]
             # Snapshot upload labels may include a shared parent's text. Read the
@@ -1698,15 +1726,60 @@ class _Run:
             if target is None:
                 raise StalePage("Upload changed since observation")
             if target["submits"]:
-                self.attached.add(identity_of(snap, upload))
+                self.attached[slot] = Attached(identity)
                 append_once(self.result.needs_you, upload["label"])
                 continue
             kind = self.document_for(target, single_upload=len(snap["uploads"]) == 1)
             if kind is None and self.writes_letter(target):
                 kind = "letter"
-            if kind:
+            if kind and not await self.redrawn(slot, identity, kind):
                 pending.append((upload, kind))
         return pending
+
+    async def redrawn(self, slot: UploadSlot, identity: Identity, kind: str) -> bool:
+        """Whether an empty input only stands in the place of one that JobPilot gave this file.
+
+        Many pages draw the input anew after each upload (live 2027-01-01: the CV went in 57
+        times). The file goes in once more only when the page neither names it nor refuses it.
+        """
+        full = self.given_files[page_path(identity[0]), kind] >= _SAME_FILE_MAX
+        same = [a for a in self.attached.values() if a.kind == kind
+                and a.identity[:2] == identity[:2]]
+        if not same:
+            return full
+        beside = await identity[0].evaluate(
+            f"node => ({UPLOAD_LINES})(window.__jobpilotHarness.nodes.get(node))", identity[2])
+        given = self.attached.get(slot) or await self.replaced_by(slot, identity, kind)
+        if given is None or given.kind != kind:
+            # Another name, as "Replace CV" after "Upload CV", with the file named beside it.
+            if not full and not any(same[-1].file in line for line in beside):
+                return False
+            self.attached[slot] = replace(same[-1], identity=identity)
+            return True
+        await asyncio.sleep(max(0, self.uploaded_at + UPLOAD_WAIT_S - time.monotonic()))
+        self.attached[slot] = replace(given, identity=identity)
+        # After a press it may be a later step that asks for the document again.
+        again = given.repeated and given.clicked == self.result.clicked
+        if full or again or await self.upload_shown(identity) or await self.upload_failed(
+                identity, emptied=True):
+            return True
+        self.attached[slot] = given
+        return False
+
+    async def replaced_by(self, slot: UploadSlot, identity: Identity, kind: str) -> Attached | None:
+        """The upload whose input this one took the place of, also without its name or label.
+
+        Its input is gone from the same document, this one is new, and nothing was pressed
+        since: a later step that asks for the document again comes after a press.
+        """
+        for old, given in self.attached.items():
+            if (given.kind == kind and old[:2] == slot[:2] and old.accept == slot.accept
+                    and identity not in given.inputs and given.clicked == self.result.clicked and not await given.identity[0].evaluate(
+                        "node => !!window.__jobpilotHarness.nodes.get(node)?.isConnected",
+                        given.identity[2])):
+                del self.attached[old]
+                return given
+        return None
 
     def document_for(self, target: UploadTarget, *, default: str | bool | None = False,
                      single_upload: bool = False):
@@ -1782,14 +1855,18 @@ class _Run:
             if self.result.doubt.upload is None:
                 self.result.doubt = replace(self.result.doubt, upload=await self.page_before(
                     place=await step_place(self.page.main_frame)))
-            self.upload_lines[identity_of(snap, candidate)] = await (
-                snap["_frame_refs"][candidate["frame"]].evaluate(
-                    f"node => ({UPLOAD_LINES})(window.__jobpilotHarness.nodes.get(node))",
-                    candidate["node"]))
+            slot = slot_of(snap, candidate)
+            before = await snap["_frame_refs"][candidate["frame"]].evaluate(
+                f"node => ({UPLOAD_LINES})(window.__jobpilotHarness.nodes.get(node))",
+                candidate["node"])
             await attach(self.page, snap, candidate, self.setup.documents[kind])
             self.uploaded_at = time.monotonic()
-            self.attached.add(identity_of(snap, candidate))
-            self.attached_names[identity_of(snap, candidate)] = self.setup.documents[kind].name
+            self.given_files[page_path(snap["_frame_refs"][candidate["frame"]]), kind] += 1
+            self.attached[slot] = Attached(
+                identity_of(snap, candidate), kind, self.setup.documents[kind].name,
+                tuple(before), repeated=slot in self.attached and self.attached[slot].kind == kind,
+                clicked=self.result.clicked,
+                inputs=frozenset(identity_of(snap, other) for other in snap["uploads"]))
             append_once(self.result.uploads, kind)
             await self.stop_if_sent()
             self.took_step("upload", candidate["label"], changed=True)
@@ -2192,7 +2269,7 @@ class _Run:
                 len(line) <= 120 and line not in (old or "") and FINISHED.search(line)
                 and (APPLICATION.search(line) or not re.search(r"\bcv\b|résumé|resume|lebenslauf|"
                                                                 r"files?\b|fichier|datei", line, re.I))
-                and not any(name in line for name in self.attached_names.values())
+                and not any(a.file and a.file in line for a in self.attached.values())
                 for line in text.splitlines())
         if sent:
             self.suspect("page", page=before, upload=None)
@@ -2234,7 +2311,7 @@ class _Run:
 
     def own_fields(self) -> list[Reading]:
         """The fields of the application form that the last ready check still found."""
-        answered = {*self.read_back, *self.attached, *self.answer_nodes.values(), *(
+        answered = {*self.read_back, *(a.identity for a in self.attached.values()), *self.answer_nodes.values(), *(
             identity_of(snap, action) for snap, action, _ in self.questions.values())}
         own = [a for identity, (_, a, _) in self.ready_fields.items() if identity in answered]
         if len(own) == 1 and re.search(r"mail|newsletter", name_of(own[0]), re.I):

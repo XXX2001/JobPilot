@@ -52,7 +52,7 @@ from .phone import (
 if TYPE_CHECKING:
     from .agent import _Run
 
-_UPLOAD_WAIT_S = 2.0
+UPLOAD_WAIT_S = 2.0
 # What a searchable list of a common library shows as chosen while its input stays empty.
 LIST_VALUE = r"""e => {
     for (let p=e.parentElement; p && !p.matches('body,html'); p=p.parentElement) {
@@ -177,7 +177,7 @@ async def _check_ready(run: _Run) -> ReadyReport:
     omitted: dict[Identity, str] = {}
     # A page that sends the form with the file may need a moment to say so.
     if run.result.doubt.upload is not None:
-        await asyncio.sleep(max(0, run.uploaded_at + _UPLOAD_WAIT_S - time.monotonic()))
+        await asyncio.sleep(max(0, run.uploaded_at + UPLOAD_WAIT_S - time.monotonic()))
         await run.stop_if_sent()
     # Leaving the last field hides its hints and makes the page check what was typed.
     for frame in run.page.frames:

@@ -113,7 +113,7 @@ class TraceOut(BaseModel):
 class PauseOut(BaseModel):
     reason: Literal[
         "filling", "tabs", "daily_limit", "pace", "site_blocked", "form_model", "chrome",
-        "autopilot", "hours", "signed_out",
+        "autopilot", "hours", "signed_out", "attempts",
     ]
     message: str
     until: datetime | None

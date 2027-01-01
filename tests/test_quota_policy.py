@@ -189,6 +189,42 @@ def test_recorder_releases_prepared_and_keeps_possible_submissions():
     assert asyncio.run(go("confirmed")) is not None
 
 
+def test_release_reserved_slot_records_the_reason(factory):
+    from backend.applier.recorder import ApplicationRecorder
+    from backend.models.application import ApplicationEvent
+
+    async def go():
+        async with factory() as db:
+            app = Application(
+                job_match_id=1,
+                method="auto",
+                status="pending",
+                quota_reserved_at=naive_utc_now(),
+            )
+            db.add(app)
+            await db.commit()
+            await ApplicationRecorder().release_reserved_slot(
+                db, app.id, reason="The page did not open"
+            )
+        async with factory() as db:
+            released = await db.get(Application, app.id)
+            events = (
+                await db.execute(
+                    select(ApplicationEvent).where(
+                        ApplicationEvent.application_id == app.id
+                    )
+                )
+            ).scalars().all()
+            return released.status, released.notes, [
+                (event.event_type, event.details) for event in events
+            ]
+
+    status, notes, events = asyncio.run(go())
+    assert status == "cancelled"
+    assert notes == "The page did not open"
+    assert events == [("attempt_failed", "The page did not open")]
+
+
 def test_limit_status_endpoint_agrees_with_the_guard(test_app):
     from backend.database import AsyncSessionLocal
 

@@ -466,6 +466,9 @@ The tests use local Chromium, invented pages and scripted model answers. None co
 
 ## Known limits
 
+- The send check reads the main document only (`backend/applier/harness/runner.py#_submit`). A form in a frame that answers inside its frame is recorded `needs_verification`.
+- When JobPilot pressed a button to go on, you did not press, and the last read of the page fails, the owner message can ask you to press it without the warning that the form may already be sent (`backend/applier/harness/agent.py#_Run.owner_advance`, `backend/applier/harness/runner.py#_owner_message`). Look for a confirmation before you press.
+- A form that you cancel after a press that may have sent it, while the form is still shown, is recorded `cancelled` (`backend/applier/harness/runner.py#_harness_apply`). The job can then be applied to again. Look on the job site first.
 - The guards read wording. The word lists cover English, French and German, with a few words of other languages for send buttons.
 - The tests run on invented pages. How well the driver does on real employer sites is not established.
 - A required mark that exists only as a CSS class is seen when a class token of the field, of its label or of a box that holds this field alone is `required`, `mandatory`, `obligatoire` or `pflicht(feld)`. Other class names, and a mark drawn by a rule on some other attribute, are not seen.

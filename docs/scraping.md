@@ -15,8 +15,8 @@ Off by default. Set `MONITOR_ENABLED=true` and restart: the app's APScheduler th
 
 1. Calls the adapter with the stored `etag` and `last_scraped_at`. A `304 Not Modified` ends the poll there.
 2. `upsert_discovered` stores the jobs. Identity is `(source, external_id)`, with `dedup_hash` as the cross-source fallback; a job already stored is not inserted again.
-3. `match_new` scores each new job with the owner's CV (or `my_skills.txt`) and search settings ([Matching](matching.md)) and creates one `new` match per job at or above `min_match_score`. A job has one match, ever.
-4. LinkedIn guest only, and only when LinkedIn reading is switched on (`LINKEDIN_READER_ENABLED` and the switch in Settings, Sites; off by default): up to 5 matched cards are opened in your signed-in JobPilot Chrome, when it is running, to read the description and apply method, and are rescored ([browser.md](browser.md#reading-linkedin-job-pages)). A closed posting, or one that now scores under the threshold, stays in the queue but is not announced.
+3. `match_new` scores each new job with the owner's CV (or `my_skills.txt`) and search settings ([Matching](matching.md)) and creates one `new` match per job at or above `min_match_score` that passes the hard filters. A job of a board's own search (a `browser` source) is matched whatever its score. A job has one match, ever.
+4. LinkedIn guest only, and only when LinkedIn reading is switched on (`LINKEDIN_READER_ENABLED` and the switch in Settings, Sites; off by default): up to 5 matched cards are opened in your signed-in JobPilot Chrome, when it is running, to read the description and apply method, and are rescored ([browser.md](browser.md#reading-linkedin-job-pages)). A closed posting is marked `closed` and hidden. One that now scores under the threshold stays in the queue but is not announced.
 5. Each new match is shown live on the Today page (a `new_match` WebSocket frame). The phone alert comes later, from the [shortlist](monitor.md#shortlist): only for a suitable job, with the title "New match" and no job name, employer or link.
 6. The source row records the outcome: `last_scraped_at`, `etag`, `fail_count`, `last_error`, `next_poll_at`. It is committed before step 4.
 
@@ -98,11 +98,11 @@ The batch scrape lives in `backend/scraping/`. One `ScrapingOrchestrator` (`back
 
 | File | Role |
 |------|------|
-| `orchestrator.py` | Coordinates all sources for one batch; owns the 2-phase pipeline and tier selection. |
+| `orchestrator.py` | Coordinates all sources for one batch; owns the 2-phase pipeline. |
 | `scrapling_fetcher.py` | Tier 1 — HTTP fetch + single LLM extraction call (`ScraplingFetcher`). |
 | `adaptive_scraper.py` | Tier 2 — browser-use agent that works on any site (`AdaptiveScraper`). |
 | `session_manager.py` | Persists per-site login storage state across runs (`BrowserSessionManager`). |
-| `deduplicator.py` | Collapses duplicate jobs by normalized (company, title, location) hash. |
+| `deduplicator.py` | Collapses duplicate jobs by normalized (company, title, city) hash. |
 | `source_health.py` | In-memory per-source health tracker feeding the UI status pills. |
 | `site_prompts.py` | Per-site prompts, content selectors, domain maps, and `SITE_CONFIGS`. |
 | `json_utils.py` | Robust JSON extraction + `RawJob` parsing/sanitization, shared by both tiers. |
@@ -120,9 +120,7 @@ Sources with `type == "browser"` are processed one at a time (`orchestrator.py:2
 1. If the site `requires_login` (`SITE_CONFIGS`), a session manager is present and the site is not LinkedIn, Indeed or Welcome to the Jungle (their one session is in the JobPilot Chrome; the search reads them signed out), `session_mgr.get_or_create_session()` is invoked first. Without that, the search runs logged out.
 2. A prompt template is chosen: `source.prompt_template` if set, else `SITE_PROMPTS[source.name]`, else `SITE_PROMPTS["generic"]`.
 3. Keywords are searched **one at a time** (`orchestrator.py:245`) so combined queries don't over-narrow results; `per_kw_max` distributes the per-source budget across keywords (min 5 each).
-4. A pagination budget `max_pages` is read from `source.config` and hard-capped to 1-5 (`orchestrator.py:242-243`).
-
-This phase is where the **tiered strategy** lives (see below).
+4. The browser agent searches each keyword. A job board is not searched here: the [paced board search](architecture/job-discovery.md#the-paced-board-search) owns it, and reads `config.max_pages`.
 
 ### Phase 2 — Custom (lab) URL sources (parallel)
 
@@ -141,23 +139,7 @@ Throughout, progress is streamed to the frontend via `broadcast_status(...)` (We
 
 > **Changed:** the job boards (LinkedIn, Indeed, Google Jobs, Welcome to the Jungle, Glassdoor) are no longer searched by the batch run or by the browser agent. A search plan sends their requests one at a time inside a request budget per site, and reads LinkedIn pages in code. The current behaviour is in [job discovery](architecture/job-discovery.md#the-paced-board-search). The text below describes the fetcher's steps, which the plan still uses (URL, fetch, clean, extract, parse), and the browser agent; the cheap-first fallback from Tier 1 to Tier 2 no longer exists for the boards.
 
-For each `(source, keyword)` pair the orchestrator used to try cheap-first:
-
-```
-Tier 1 (ScraplingFetcher)  →  if 0 jobs / error  →  Tier 2 (AdaptiveScraper)
-```
-
-Tier 1 is only attempted for sites in `TIER1_SITES` (`orchestrator.py:84`):
-
-```python
-TIER1_SITES = frozenset({"linkedin", "indeed", "google_jobs", "welcome_to_the_jungle", "glassdoor"})
-```
-
-The fallback logic (`orchestrator.py:251-315`):
-
-- If `scrapling_fetcher` exists and the site is in `TIER1_SITES`, Tier 1 runs page-by-page up to `max_pages`, stopping early when a page returns `< per_kw_max` jobs (avoids spending LLM calls on dead pages).
-- If Tier 1 returned no jobs (empty or raised), and `adaptive_scraper` exists, **Tier 2 runs as fallback**. For non-Tier-1 sites, Tier 2 is the primary path.
-- Any job missing a `country` is back-filled with the source's resolved country code.
+The orchestrator has no fallback from Tier 1 to Tier 2. It calls only the browser agent. The plan calls the fetcher.
 
 ### Tier 1 — `ScraplingFetcher`
 
@@ -175,7 +157,7 @@ The fallback logic (`orchestrator.py:251-315`):
 4. **Extract** — `_extract_jobs()` (`scrapling_fetcher.py:404`) formats the cleaned content into a site-specific (or `"default"`) template from `EXTRACTION_PROMPTS` and makes a **single** `self._llm.generate_text(prompt)` call.
 5. **Parse** — `extract_json_from_text` + `parse_jobs_from_json` turn the raw response into sanitized `RawJob`s.
 
-Any failure at any step returns `[]`, signaling the orchestrator to fall back to Tier 2.
+A refusal raises `SiteBlocked`, and a page that could not be fetched or read raises another error. An empty list means the page was read and holds no job. The plan treats an empty list from a page that does not say it has no result as an error ([job discovery](architecture/job-discovery.md#the-paced-board-search)).
 
 ### Tier 2 — `AdaptiveScraper`
 
@@ -186,7 +168,7 @@ Any failure at any step returns `[]`, signaling the orchestrator to fall back to
 - Runs the `Agent` with `max_steps=20` under a 180 s `asyncio.wait_for`, with **2 attempts** and exponential backoff. The browser is always `stop()`-ed in `finally`.
 - Parses the agent result through `_parse_agent_result()` (handles `final_result()`, `extracted_content`, or raw string) → `json_utils`.
 
-`scrape_job_details()` (`adaptive_scraper.py:151`) is a sibling that opens a single posting (`max_steps=8`, 90 s timeout) and returns a `JobDetails`. Both methods degrade gracefully — returning `[]` / `None` if `browser_use` isn't installed or the agent fails.
+`scrape_job_details()` (`adaptive_scraper.py:151`) is a sibling that opens a single posting (`max_steps=8`, 90 s timeout) and returns a `JobDetails`. Both return `[]` / `None` if `browser_use` isn't installed. A search in which the agent fails or gives no answer raises `RuntimeError`.
 
 ## Provider-agnostic LLM
 
@@ -205,7 +187,7 @@ If `browser_use` isn't importable, `_make_llm()` returns `None` and Tier 2 becom
 scrapling = ScraplingFetcher(llm_client=gen_client) if settings.SCRAPLING_ENABLED else None
 ```
 
-When `False`, the orchestrator receives `scrapling_fetcher=None`, so Phase 1 skips Tier 1 entirely and every browser source goes straight to the more expensive Tier 2 `AdaptiveScraper`. (A sibling flag, `APPLY_TIER1_ENABLED`, mirrors this for the application/filler path.)
+When `False`, the job boards are not searched at all, because the browser agent keeps no request budget. Other browser sources go to the browser agent as before. (A sibling flag, `APPLY_TIER1_ENABLED`, mirrors this for the application/filler path.)
 
 ## Supporting components
 
@@ -220,7 +202,7 @@ Persists login state so a user logs in once per site. Storage state lives at `da
 
 ### `JobDeduplicator` (`deduplicator.py`)
 
-Keys each job on `md5(normalized "company|title|location")`. On collision it keeps the job with the **longer description**.
+Keys each job on `md5(normalized "company|title|city")`, where the city is the location text before the first comma. On collision it keeps the job with the **longer description**.
 
 ### `SourceHealthTracker` (`source_health.py`)
 

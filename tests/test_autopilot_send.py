@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -17,6 +18,7 @@ from backend.applier.recorder import sweep_stale_pending
 from backend.browser import chrome
 from backend.config import settings
 from backend.database import AsyncSessionLocal
+from backend.llm.base import LLMRateLimitError
 from backend.models import (
     Application,
     ApplicationEvent,
@@ -135,6 +137,126 @@ async def test_a_ready_form_is_sent_once_and_needs_the_confirmation(auto):
     assert (application.status, application.confirmation_source) == ("applied", "destination")
     assert application.method == "auto" and request.status == "closed" and auto.clicks == 1
     assert autopilot.PRESSED in await events()
+
+
+def silent(steps=(), first=None):
+    """A model that takes *steps*, then never answers; *first* happens while it is asked."""
+    model = ScriptedModel([*steps, *[LLMRateLimitError("limit reached")] * 9])
+    answer, left = model.complete_json, [len(steps)]
+
+    async def complete_json(*args, **kwargs):
+        left[0] -= 1
+        if left[0] == -1 and first is not None:
+            await first()
+        return await answer(*args, **kwargs)
+
+    model.complete_json = complete_json
+    return model
+
+
+RESETS = """<form onsubmit="event.preventDefault(); send(this)">""" + NAME + """
+<button id=submit>Send application</button></form><script>
+function send(form) { window.sends = (window.sends || 0) + 1; form.reset(); }</script>"""
+BY_SCRIPT = RESETS.replace("<button id=submit>", "<button id=submit type=button onclick='send(this.form)'>")
+
+
+@pytest.mark.parametrize("html", [form(NAME), RESETS, BY_SCRIPT], ids=["thanks", "resets", "script"])
+@pytest.mark.parametrize("steps", [[], [("WAIT",)]], ids=["silent", "answered"])
+async def test_a_form_the_owner_sent_himself_is_never_retried(auto, html, steps):
+    """Sent during a silent call, or during one that is answered: the next look sees the end."""
+    page, calls = auto.tab.page, []
+
+    async def owner():
+        await page.fill("[name=first]", "Ada")
+        await page.click("#submit")
+
+    model = silent(steps, first=None if steps else owner)
+    if steps:
+        answer = model.complete_json
+
+        async def complete_json(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 1:
+                await owner()
+            return await answer(*args, **kwargs)
+
+        model.complete_json = complete_json
+    _, request = await auto.run(html, models=[model])
+    async with AsyncSessionLocal() as db:
+        (await db.get(PrepareRequest, request.id)).finished_at -= timedelta(hours=2)
+        await db.commit()
+        assert request.target_id and await autopilot._retryable(db) == set(), request.reason
+
+
+@pytest.mark.parametrize("html", [RESETS, BY_SCRIPT], ids=["resets", "script"])
+async def test_a_form_the_owner_sent_himself_is_not_sent_again(auto, html):
+    page, asked_before = auto.tab.page, []
+    model = ScriptedModel([("WAIT",), *FILL])
+    answer = model.complete_json
+
+    async def complete_json(*args, **kwargs):
+        if not asked_before:
+            await page.fill("[name=first]", "Ada")
+            await page.click("#submit")
+        asked_before.append(1)
+        return await answer(*args, **kwargs)
+
+    model.complete_json = complete_json
+    application, request = await auto.run(html, models=[model])
+    assert await page.evaluate("window.sends") == 1, request.reason
+    assert application.status == "awaiting_submission" and "you used this form" in request.reason
+
+
+async def test_a_request_closed_just_before_the_click_is_not_sent(auto, monkeypatch):
+    real, closed = runner.pace.move_mouse, []
+
+    async def move_mouse(page, x, y):
+        async with AsyncSessionLocal() as db:
+            row = (await db.scalars(select(PrepareRequest))).one()
+            if not closed and row.status == "filling" and row.application_id:
+                closed.append(1)
+                await prepare.close(db, row, auto.engine)
+        return await real(page, x, y)
+
+    monkeypatch.setattr(runner.pace, "move_mouse", move_mouse)
+    application, _ = await auto.run(form(NAME))
+    assert closed and auto.clicks == 0 and application.status == "cancelled"
+
+
+@pytest.mark.parametrize("act", ["types", "sends", "sends and closes", "closes"])
+async def test_a_tab_the_owner_used_while_the_model_was_silent_is_never_retried(auto, act):
+    """The last two leave no page to read: only a tab that JobPilot closed itself is safe."""
+    page = auto.tab.page
+
+    async def owner():
+        if act != "closes":
+            await page.fill("[name=first]", "Ada")
+        if "sends" in act:
+            await page.click("#submit")
+        if "closes" in act:
+            await page.close()
+
+    application, request = await auto.run(form(NAME), models=[silent(first=owner)])
+    assert page.is_closed() is ("closes" in act)
+    if act == "types":
+        assert await page.input_value("[name=first]") == "Ada"
+    async with AsyncSessionLocal() as db:
+        for row in await db.scalars(select(PrepareRequest)):
+            row.finished_at -= timedelta(hours=2)
+        await db.commit()
+        assert await autopilot._retryable(db) == set(), request.reason
+
+
+async def test_an_empty_form_that_no_model_could_fill_is_closed_and_can_be_retried(auto):
+    application, request = await auto.run(form(NAME), models=[silent()])
+    assert (application.status, request.status) == ("cancelled", "failed"), request.reason
+    assert prepare.NO_ANSWER in request.reason and "tab stays open" not in request.reason
+    assert request.target_id is None and request.finished_at is not None and auto.clicks == 0
+    assert (await events())[-1] == "attempt_failed"
+    async with AsyncSessionLocal() as db:
+        (await db.get(PrepareRequest, request.id)).finished_at -= timedelta(hours=2)
+        await db.commit()
+        assert len(await autopilot._retryable(db)) == 1
 
 
 @pytest.mark.parametrize("option", [dict(enabled=False), dict(paused=True)])
@@ -1027,6 +1149,28 @@ async def test_the_limit_of_a_new_day_is_checked_before_the_click():
     assert await events() == []
     async with AsyncSessionLocal() as db:
         assert list(await db.scalars(select(OpenQuestion))) == []
+
+
+async def test_a_todays_reservation_does_not_hide_another_application_today(monkeypatch):
+    from backend.models import SearchSettings
+
+    monkeypatch.setattr(autopilot, "opens_at", lambda state, now: None)
+    first, second = await seed(URL, URL + "/2")
+    async with AsyncSessionLocal() as db:
+        db.add(AutopilotSetting(id=1, enabled=True))
+        db.add(SearchSettings(id=1, keywords={}, daily_limit=1))
+        application = Application(job_match_id=first, method="auto", status="pending",
+                                  quota_reserved_at=naive_utc_now())
+        db.add(application)
+        db.add(Application(job_match_id=second, method="auto", status="applied",
+                           applied_at=naive_utc_now(), quota_reserved_at=naive_utc_now()))
+        await db.flush()
+        request = PrepareRequest(job_match_id=first, application_id=application.id, apply_url=URL,
+                                 host="jobs.example.com", status="filling")
+        db.add(request)
+        await db.commit()
+    assert await autopilot.before_click(request.id, accepted=[], written=False) == \
+        "today's limit of applications is reached"
 
 
 # ── Several steps, buttons and choices ────────────────────────────────────────

@@ -130,7 +130,7 @@ Values: [config-vars.md](../reference/generated/config-vars.md).
 
 - Read requests need no session, and `/api/session` gives the cookie to any caller that passes the host check. Any local process that can reach the port can read and command the app.
 - The Chrome debug port has no authentication (see [browser-profile.md](browser-profile.md)).
-- There is no remote access with authentication. Do not publish the port.
+- There is no remote access with authentication. Do not publish the port, and keep `JOBPILOT_HOST` on a loopback address.
 - The uvicorn access log is not disabled by the launcher, so request paths with their query, such as the Gmail sign-in callback, are probably written to the launcher log (inferred from uvicorn defaults, not tested).
 - The link check does not resolve host names, so a name that points to a private address passes.
 - The Gmail callback puts its `error` query value unescaped into the redirect address (`backend/api/gmail_auth.py#oauth_callback`).

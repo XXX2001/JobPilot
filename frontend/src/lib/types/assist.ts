@@ -192,7 +192,7 @@ export interface TraceStep {
 	value_len?: number | null;
 }
 export interface PreparePause {
-	reason: 'filling' | 'tabs' | 'daily_limit' | 'pace' | 'site_blocked' | 'form_model' | 'chrome' | 'autopilot' | 'hours' | 'signed_out';
+	reason: 'filling' | 'tabs' | 'daily_limit' | 'pace' | 'site_blocked' | 'form_model' | 'chrome' | 'autopilot' | 'hours' | 'signed_out' | 'attempts';
 	message: string;
 	/** Naive UTC: read it with `localTime`. */
 	until: string | null;

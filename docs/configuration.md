@@ -2,7 +2,9 @@
 
 Every JobPilot setting, where it lives, whether it is required, and the startup validation rules that decide which credentials you actually need.
 
-All settings are defined as fields on the `Settings` class in `backend/config.py:11` and loaded from environment variables or a `.env` file (`backend/config.py:14`, `env_file=".env"`, `case_sensitive=False`). A template lives at `.env.example`. Because matching is case-insensitive, the lowercase field `jobpilot_host` reads the env var `JOBPILOT_HOST`, and so on.
+All settings are defined as fields of `backend/config.py#Settings` and loaded from environment variables or a `.env` file (`env_file=".env"`, `case_sensitive=False`). A template lives at `.env.example`.
+
+A setting that you give only in the environment of one launch holds for that run. The next start, the installed service or a start from another shell does not have it, and the default applies again. The service passes only `JOBPILOT_PORT`. Put a setting that must stay into `.env`. Because matching is case-insensitive, the lowercase field `jobpilot_host` reads the env var `JOBPILOT_HOST`, and so on.
 
 Almost nothing is *required at the type level* — every credential field defaults to an empty string. The app can boot with a logged-in CLI, a local model, or no writing model. Explicit generation-provider requirements are enforced at startup by `Settings.validate_runtime_config()`, called from the FastAPI lifespan. Browser-model problems only produce warnings and disable Tier 2.
 
@@ -16,9 +18,9 @@ env vars   ─┼─►  Settings()  ─►  _load_settings()  ─►  validate_
 defaults   ─┘    (config.py)     (friendly errors)     (provider-aware, fail-fast)
 ```
 
-- `_load_settings()` (`backend/config.py:166`) instantiates `Settings`. On a pydantic `ValidationError` it prints a concise "missing X" banner pointing at `.env.example` and exits non-zero (so the launcher / Docker healthcheck detects it).
-- After load, a `CREDENTIAL_KEY` is auto-generated if empty (`backend/config.py:202`; see below).
-- `DATA_DIR` is resolved from `JOBPILOT_DATA_DIR` relative to the project root if not absolute (`backend/config.py:222`).
+- `_load_settings()` (`backend/config.py#_load_settings`) instantiates `Settings`. On a pydantic `ValidationError` it prints a concise "missing X" banner pointing at `.env.example` and exits non-zero (so the launcher / Docker healthcheck detects it).
+- After load, a `CREDENTIAL_KEY` is auto-generated if empty (`backend/config.py#_stored_or_new_credential_key`; see below).
+- `DATA_DIR` is resolved from `JOBPILOT_DATA_DIR` relative to the project root if not absolute (`backend/config.py`).
 
 ---
 
@@ -37,7 +39,7 @@ The form filler has its own [form model](#form-model-and-prepare-queue), chosen 
 | `LLM_API_KEY` | `LLM_API_KEY` (secret) | `""` | See validation rules |
 | `LLM_DISABLE_THINKING` | `LLM_DISABLE_THINKING` | `false` | For local reasoning models (Qwen3, DeepSeek-R1): when true, asks the server to skip chain-of-thought via `chat_template_kwargs.enable_thinking=false` — typically a large latency win (measured ~124s → ~16s on a CV-tailoring call). Ignored by servers that don't support the flag |
 
-`config.py:49-52`. Provider-default and base-URL details are wired through `backend/llm/factory.py` (`make_llm_client`, used at `backend/main.py:141`).
+Fields of `backend/config.py#Settings`. Provider-default and base-URL details are wired through `backend/llm/factory.py` (`make_llm_client`, used in `backend/main.py#lifespan`).
 
 With `LLM_PROVIDER=auto`, JobPilot chooses `claude` on PATH, then `codex`, then OpenAI
 when `LLM_BASE_URL`, `LLM_API_KEY`, or `OPENAI_API_KEY` is configured, then Anthropic
@@ -64,6 +66,7 @@ The mode (off, automatic, local only, Claude only), your server's address and th
 | `FORM_MODEL_CALLS` | `90` | Model calls for one form; 10 are kept for the end |
 | `HARNESS_MAX_ACTIONS` | `60` | Actions on one form |
 | `WAITING_TABS_MAX` | `3` | Filled forms that may wait for you |
+| `ATTEMPTS_PER_DAY_MAX` | `30` | Forms started in one day, sent or not, after which autopilot starts no more of its own picks. Forms you queue yourself still start |
 | `SAME_HOST_GAP_SECONDS` | `480,720` | Shortest and longest pause between two forms on one site |
 | `OTHER_HOST_GAP_SECONDS` | `90` | Pause between two forms on different sites |
 | `PREPARE_TICK_SECONDS` | `15` | How often the prepare queue looks for its next form |
@@ -79,6 +82,16 @@ Stored in the database, set in Settings, not in the environment:
 | Profile, "Write in the posting's language even below B2" | `user_profile.write_below_b2` | off | Off: below B2 in the posting's language, a text is written in English when your level there is B2 or higher, else in the language of your CV, and kept simple. Your levels are read from the stored answer "Languages and levels" and from your CV. See [Written texts](architecture/form-driver.md#written-texts) |
 
 A local form model writes texts and CV edits with a token limit and low reasoning effort (`chat_template_kwargs.reasoning_effort=low`). These are sent only to the server of the form model, never to a hosted provider. `LLM_DISABLE_THINKING` stays a separate switch for the generation model.
+
+### Small decision model (`CAPTCHA_MODEL_*`)
+
+| Env var | Default | Effect |
+|---|---|---|
+| `CAPTCHA_MODEL_URL` | empty | A System One endpoint. The CAPTCHA solver of the older paths uses it, and the [title gate](architecture/matching-and-shortlist.md#the-title-gate) rejects clear misfits with it. Empty: neither uses it |
+| `CAPTCHA_MODEL_NAME` | `d1-2B` | Model name sent with each request |
+| `CAPTCHA_MODEL_API_KEY` | empty | Optional bearer key |
+
+`CAPTCHA_SOLVER_ENABLED` switches the solver only, not the title gate. A hosted endpoint receives what the gate sends: what you are looking for, and job titles, companies and places.
 
 ### Sites in your own session
 
@@ -115,8 +128,6 @@ For hosted Jev, use `DECISION_MODEL_URL=https://api.typesafe.ai/v1/systemone` an
 | `BROWSER_LLM_BASE_URL` | `BROWSER_LLM_BASE_URL` | `""` | OpenAI-compatible endpoint |
 | `BROWSER_LLM_API_KEY` | `BROWSER_LLM_API_KEY` (secret) | `""` | See validation rules |
 
-`config.py:58-62`.
-
 CLI providers supply text generation only. Tier 2 still needs a configured browser
 endpoint or API key; otherwise it logs a warning and returns the application URL
 for manual completion without starting the browser agent.
@@ -145,14 +156,14 @@ LLM_MODEL=Qwen3.6-27B-MTP                  # must match the served model id
 | `SERPAPI_KEY` | `SERPAPI_KEY` (secret) | `""` | Optional — Google-jobs search fallback; app runs fine without it |
 | `CREDENTIAL_KEY` | `CREDENTIAL_KEY` (secret) | `""` → auto-generated | See below |
 
-`config.py:21-27, 64-65`. `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` are per-provider keys used when the generic role key (`LLM_API_KEY` etc.) is empty.
+`OPENAI_API_KEY` and `ANTHROPIC_API_KEY` are per-provider keys used when the generic role key (`LLM_API_KEY` etc.) is empty.
 
 ### `CREDENTIAL_KEY` — generation, persistence, and the Docker caveat
 
 `CREDENTIAL_KEY` is a Fernet key that **encrypts every stored credential** — `SiteCredential` rows, Gmail OAuth tokens, and OAuth-state HMACs in `jobpilot.db`.
 
-- **Auto-generation**: if empty after load, `backend/config.py:202-218` generates a new Fernet key (`Fernet.generate_key()`) and **writes it back into `.env`** at the project root (replacing an existing `CREDENTIAL_KEY=` line, or appending one, or creating the file). This runs once on first launch — no installer needed.
-- **Docker caveat**: inside a container the generated key **cannot be persisted** — `.env` is typically not writable / not mounted back, so a fresh key is minted on every restart and all previously encrypted data becomes undecryptable. The lifespan warns about exactly this (`backend/main.py:114-119`). **Set `CREDENTIAL_KEY` explicitly in `.env`** (the setup script does this) before running in Docker so stored credentials survive restarts.
+- **Auto-generation**: if empty after load, `backend/config.py#_stored_or_new_credential_key` generates a new Fernet key (`Fernet.generate_key()`) and **writes it back into `.env`** at the project root (replacing an existing `CREDENTIAL_KEY=` line, or appending one, or creating the file). This runs once on first launch — no installer needed.
+- **Docker**: the container keeps the key in the data folder (`credential.key`, mode 0600) and reuses it at each start (`docker/supervisor.py`). A `CREDENTIAL_KEY` in the environment wins.
 - **No recovery**: losing the key means re-entering every site credential and re-running the Gmail OAuth flow. Back the generated value up to a password manager before editing `.env` again (`.env.example:13-21`). See [the encryption key](architecture/security.md#the-encryption-key).
 
 ---
@@ -184,7 +195,7 @@ boundaries account for daylight-saving changes; stored timestamps remain UTC.
 
 | Env var | Field | Default | Notes |
 |---|---|---|---|
-| `JOBPILOT_HOST` | `jobpilot_host` | `127.0.0.1` | Bind host |
+| `JOBPILOT_HOST` | `jobpilot_host` | `127.0.0.1` | Bind host. Keep it on a loopback address: there is no authentication for remote access |
 | `JOBPILOT_PORT` | `jobpilot_port` | `8000` | Bind port |
 | `JOBPILOT_LOG_LEVEL` | `jobpilot_log_level` | `info` | Log level |
 | `JOBPILOT_SCRAPER_HEADLESS` | `jobpilot_scraper_headless` | `true` | Run the browser scraper headless |
@@ -192,10 +203,10 @@ boundaries account for daylight-saving changes; stored timestamps remain UTC.
 | `JOBPILOT_AUTO_SUBMIT_ENABLED` | `jobpilot_auto_submit_enabled` | `false` | Allows the `auto` apply method (JobPilot clicks the final submit). Off by default; enabling it still requires owner review and destination verification. [Autopilot](applying.md#autopilot) gives the same permission, and sends from the queue without a review. With both off, `POST /api/applications/{id}/apply` rejects `auto` with 409 and the UI hides Auto. Assisted and manual apply are unaffected. |
 | `JOBPILOT_AUTOPILOT` | `jobpilot_autopilot` | `false` | Switches on [autopilot](applying.md#autopilot) for this run, as if you had confirmed it in Settings. Its options stay as saved, and a saved pause still holds |
 | `JOBPILOT_ALLOWED_HOSTS` | `jobpilot_allowed_hosts` | `""` | Extra `Host` header names (comma-separated) accepted besides loopback and the hosts of `JOBPILOT_ALLOWED_ORIGINS`. Only needed behind a local reverse proxy; any other Host gets 403 (DNS-rebinding defence). |
-| `JOBPILOT_DATA_DIR` | `jobpilot_data_dir` | `./data` | Resolved to absolute path under project root if relative (`config.py:222`) |
+| `JOBPILOT_DATA_DIR` | `jobpilot_data_dir` | `./data` | Resolved to absolute path under project root if relative |
 | `JOBPILOT_ALLOWED_ORIGINS` | `jobpilot_allowed_origins` | `http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000` | Comma-separated CORS origins |
 
-`config.py:33-41`. `JOBPILOT_ALLOWED_ORIGINS` is split on commas and trimmed into the CORS allow-list at `backend/main.py:292`. Set it if you serve the frontend behind a reverse proxy or a non-default host.
+`JOBPILOT_ALLOWED_ORIGINS` is split on commas and trimmed into the CORS allow-list in `backend/main.py`. Set it if you serve the frontend behind a reverse proxy or a non-default host.
 
 ---
 
@@ -213,8 +224,6 @@ Model names are configured via `LLM_MODEL` for API generation, `LLM_CLI_MODEL` f
 | `APPLY_TIER1_ENABLED` | `APPLY_TIER1_ENABLED` | `true` | Enables the Tier 1 Playwright direct filler (mirrors `SCRAPLING_ENABLED`) |
 | `APPLY_TIER2_MAX_STEPS` | `APPLY_TIER2_MAX_STEPS` | `25` | Step cap for one run of the browser agent; past it the run stops without submitting |
 | `APPLY_TIER2_TIMEOUT_SECONDS` | `APPLY_TIER2_TIMEOUT_SECONDS` | `300` | Time cap for one run of the browser agent |
-
-`config.py:66-69`.
 
 ---
 
@@ -246,7 +255,7 @@ A job board accepts few signed-out requests. These settings keep JobPilot inside
 | `BOARD_BACKOFF_MAX_SECONDS` | `BOARD_BACKOFF_MAX_SECONDS` | `86400` | Longest silence after repeated refusals |
 | `SEARCH_TICK_SECONDS` | `SEARCH_TICK_SECONDS` | `30` | How often the search plan looks for a request it may send. A tick sends at most one request per site, and most ticks send none |
 | `SEARCH_REPEAT_HOURS` | `SEARCH_REPEAT_HOURS` | `0` | Starts a finished search cycle again by itself after this many hours. `0`: a cycle starts only when you press "Scan for Jobs" |
-| `ENRICH_DAILY_MAX` | `ENRICH_DAILY_MAX` | `50` | Posting pages asked for signed out per day to read descriptions, best title first. Reading also stops while three times your daily application limit of described jobs wait for you |
+| `ENRICH_DAILY_MAX` | `ENRICH_DAILY_MAX` | `50` | Posting pages asked for signed out per day to read descriptions, best title first. Reading also stops while three times your daily application limit of jobs in "Apply first" wait |
 | `CHROME_READ_GAP_SECONDS` | `CHROME_READ_GAP_SECONDS` | `120,300` | Shortest and longest wait, in seconds, between two posting pages read in the signed-in JobPilot Chrome. Only for a site that you allowed JobPilot to use with your sign-in. Each wait is drawn at random between the two |
 | `CHROME_READ_DAILY` | `CHROME_READ_DAILY` | `150` | Posting pages read in the signed-in JobPilot Chrome per site and day (UTC). `0` switches that reader off: posting pages are then asked for signed out |
 
@@ -283,8 +292,6 @@ Some behaviour is set by files in the data directory (`JOBPILOT_DATA_DIR`, defau
 | `TECTONIC_TIMEOUT_SECONDS` | `TECTONIC_TIMEOUT_SECONDS` | `60.0` | LaTeX (Tectonic) compile timeout — fail loudly instead of hanging |
 | `LLM_TIMEOUT_SECONDS` | `LLM_TIMEOUT_SECONDS` | `180.0` | LLM request timeout. Defaults to 180 because local reasoning models can take 100s+ on a single CV-tailoring call |
 
-`config.py:73-74`.
-
 ---
 
 ## Gmail integration
@@ -301,15 +308,13 @@ All optional — leave empty to disable. Obtain client credentials at `console.c
 | `MAILBOX_POLL_INTERVAL_MINUTES` | `MAILBOX_POLL_INTERVAL_MINUTES` | `30` | Least time between two reads of the mail list in the JobPilot Chrome (at least 5). Used only when the owner switched reply tracking on in Settings and no Gmail connection exists |
 | `MAILBOX_LOOKBACK_DAYS` | `MAILBOX_LOOKBACK_DAYS` | `60` | How long after it was sent an application is still watched for replies in that mailbox |
 
-`config.py:77-81`.
-
 ---
 
 ## Startup validation rules (`validate_runtime_config`)
 
 `Settings.validate_runtime_config()` returns a list of human-readable generation-provider problems; the lifespan **refuses to start** if non-empty. `auto` with no available writer is allowed and logs a warning. `Settings.validate_browser_llm_config()` checks the browser role separately; its problems warn and disable Tier 2.
 
-The credential helper `is_configured()` (`backend/config.py:83`) treats `""` and the literal `"placeholder"` as not-configured, and transparently unwraps `SecretStr`.
+The credential helper `is_configured()` (`backend/config.py#Settings.is_configured`) treats `""` and the literal `"placeholder"` as not-configured, and transparently unwraps `SecretStr`.
 
 ### Generation (`LLM_PROVIDER`)
 
@@ -329,7 +334,7 @@ The credential helper `is_configured()` (`backend/config.py:83`) treats `""` and
 | `openai` | `BROWSER_LLM_BASE_URL` **or** `BROWSER_LLM_API_KEY` **or** a provider API key |
 | `anthropic` | `BROWSER_LLM_BASE_URL` is required; browser-use uses the OpenAI-compatible endpoint |
 
-For `openai`-type roles, a configured `*_BASE_URL` (a local/self-hosted server, where the key is usually ignored) satisfies the requirement on its own; otherwise a hosted-OpenAI key is required (`_openai_compatible_ok`, `backend/config.py:117`).
+For `openai`-type roles, a configured `*_BASE_URL` (a local/self-hosted server, where the key is usually ignored) satisfies the requirement on its own; otherwise a hosted-OpenAI key is required (`_openai_compatible_ok`, `backend/config.py#Settings`).
 
 On a generation configuration error the lifespan raises `RuntimeError` pointing you at the setup scripts (`scripts/setup.sh` / `scripts/setup.ps1`) or `.env.example`. Browser configuration errors never prevent startup.
 

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from backend.applier import LEGACY_APPLIED_ALIASES, POSSIBLY_SUBMITTED_STATUSES, prepare
 from backend.applier.engine import ApplicantInfo, ApplicationEngine, ApplyMode
@@ -19,6 +19,7 @@ from backend.database import AsyncSessionLocal
 from backend.models import (
     Application,
     ApplicationEvent,
+    AutopilotSetting,
     Job,
     JobMatch,
     OpenQuestion,
@@ -106,6 +107,7 @@ def queue(monkeypatch):
                         AsyncMock(return_value=(ApplicantInfo(), None, None)))
     monkeypatch.setattr(prepare, "_stopped", None)
     monkeypatch.setattr(prepare, "_alert_after", 0.0)
+    monkeypatch.setattr(prepare, "_chrome_try_after", 0.0)
     prepare._handed_over.clear()
     app = SimpleNamespace(state=SimpleNamespace(apply_engine=engine))
     state.tick = lambda: prepare._tick(app)
@@ -214,16 +216,57 @@ async def test_tab_of_an_interrupted_form_still_counts(queue):
     assert (await next_at())[1].reason == "tabs"
 
 
-async def test_daily_limit_counts_filled_forms(queue):
+async def test_daily_limit_counts_sent_and_possibly_sent(queue):
     async with AsyncSessionLocal() as db:
         db.add(SearchSettings(id=1, keywords={}, remote_only=False, daily_limit=2,
                               min_match_score=0, cv_modification_sensitivity="balanced"))
         await db.commit()
     await ended("a.example", seconds_ago=1, application="applied")
-    await ended("b.example", seconds_ago=1, status="ready", application="awaiting_submission")
+    await ended("b.example", seconds_ago=1, status="ready", application="needs_verification")
     await enqueue(await seed(link(1)))
     row, pause = await next_at(naive_utc_now() + timedelta(hours=1))
     assert row is None and pause.reason == "daily_limit" and pause.until > naive_utc_now()
+
+
+async def test_used_today_ignores_a_form_waiting_for_the_owner(queue):
+    await ended("a.example", seconds_ago=1, status="ready", application="awaiting_submission")
+    await ended("b.example", seconds_ago=1, application="applied")
+    await ended("c.example", seconds_ago=1, application="needs_verification")
+    async with AsyncSessionLocal() as db:
+        assert await prepare._used_today(db) == 2
+
+
+async def test_attempts_cap_stops_autopilots_picks_but_not_the_owners(queue, monkeypatch):
+    monkeypatch.setattr(settings, "ATTEMPTS_PER_DAY_MAX", 1)
+    async with AsyncSessionLocal() as db:
+        db.add(AutopilotSetting(id=1, enabled=True, auto_pick=True))
+        await db.commit()
+    monkeypatch.setattr(prepare.autopilot, "opens_at", lambda state, now: None)
+    await ended("a.example", seconds_ago=1)
+    await enqueue(await seed(link(1)))
+    async with AsyncSessionLocal() as db:
+        await db.execute(update(PrepareRequest).values(auto_picked=True))
+        await db.commit()
+    later = naive_utc_now() + timedelta(hours=1)
+    row, pause = await next_at(later)
+    assert row is None and pause.reason == "attempts" and pause.until > naive_utc_now()
+    async with AsyncSessionLocal() as db:
+        await db.execute(update(PrepareRequest).values(auto_picked=False))
+        await db.commit()
+    assert (await next_at(later))[0] is not None
+
+
+async def test_autopilot_reopens_its_chrome_but_not_beside_one_open_by_hand(queue, monkeypatch):
+    monkeypatch.setattr(settings, "JOBPILOT_CHROME_VIEW_URL", "")
+    monkeypatch.setattr(chrome, "running_endpoint", lambda: None)
+    monkeypatch.setattr(chrome, "my_chrome_pids", lambda *_: [1])
+    await prepare._reopen_chrome()
+    chrome.ensure_chrome_running.assert_not_called()
+    monkeypatch.setattr(prepare, "_chrome_try_after", 0.0)
+    monkeypatch.setattr(chrome, "my_chrome_pids", lambda *_: [])
+    await prepare._reopen_chrome()
+    await prepare._reopen_chrome()  # Not again within ten minutes.
+    chrome.ensure_chrome_running.assert_called_once()
 
 
 # ── Pace ──────────────────────────────────────────────────────────────────────
@@ -328,6 +371,31 @@ async def test_queued_requests_survive_a_restart(queue):
         assert await prepare.mark_interrupted(db) == 0
     await queue.tick()
     assert queue.filled == [link(1)]
+
+
+async def test_mark_interrupted_requeues_a_claimed_row_that_never_started(queue):
+    await enqueue(await seed(link(1), link(2)))
+    async with AsyncSessionLocal() as db:
+        first, second = list(await db.scalars(select(PrepareRequest).order_by(PrepareRequest.id)))
+        first.status = "filling"  # claimed, started_at still None
+        second.status, second.started_at = "filling", naive_utc_now()
+        await db.commit()
+        assert await prepare.mark_interrupted(db) == 1
+    first, second = await rows()
+    assert (first.status, first.reason) == ("queued", None)
+    assert (second.status, second.reason) == ("failed", "interrupted")
+
+
+async def test_a_site_switched_off_fails_once_and_the_next_job_starts(queue, monkeypatch):
+    await enqueue(await seed(link(1), link(2)))
+    monkeypatch.setattr(prepare, "may_automate", lambda url: "site1.example" not in url)
+    await queue.tick()
+    assert queue.filled == []
+    first, second = await rows()
+    assert first.status == "failed" and "does not open" in (first.reason or "")
+    assert second.status == "queued"
+    await queue.tick()
+    assert queue.filled == [link(2)]
 
 
 # ── A second attempt ──────────────────────────────────────────────────────────

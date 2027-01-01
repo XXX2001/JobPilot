@@ -106,6 +106,8 @@ class Settings(BaseSettings):
     WAITING_TABS_MAX: int = 3
     # With autopilot on: more tabs may wait, because nobody looks at them for hours.
     AUTOPILOT_TABS_MAX: int = 6
+    # Forms started in one day, sent or not, after which autopilot starts no more of its own.
+    ATTEMPTS_PER_DAY_MAX: int = 30
     SAME_HOST_GAP_SECONDS: Annotated[tuple[int, int], NoDecode] = (480, 720)
     OTHER_HOST_GAP_SECONDS: int = 90
     SHORTLIST_TICK_SECONDS: int = 120

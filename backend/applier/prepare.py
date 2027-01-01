@@ -22,7 +22,7 @@ from types import SimpleNamespace
 from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 
 from backend import database
 from backend.applier import (
@@ -34,10 +34,12 @@ from backend.applier import (
     RESULT_FAILED,
     RESULT_NEEDS_VERIFICATION,
     STATUS_NEEDS_VERIFICATION,
+    STATUS_PENDING,
     UNRESOLVED_STATUSES,
     autopilot,
 )
 from backend.applier.daily_limit import quota_day_start, resolve_daily_limit
+from backend.applier.harness.form_model import NO_ANSWER
 from backend.applier.recorder import mark_submitted
 from backend.applier.site_policy import may_automate, owner_message, site_of
 from backend.applier.verification import PROBE_JS, classify_page
@@ -103,6 +105,8 @@ PARKED_UNSURE = (
 )
 #: A filled tab keeps its place at least this long before autopilot may close it.
 PARK_AFTER = timedelta(hours=3)
+# After a form that no model answered for, autopilot's picks wait: each would fail the same way.
+MODEL_PAUSE = timedelta(minutes=30)
 TAB_OPEN = "JobPilot could not close the filled tab. Close it in the JobPilot Chrome, then try again."
 
 # The page text of each tab when JobPilot handed it over. A confirmation counts only when it
@@ -111,6 +115,7 @@ _handed_over: dict[str, str] = {}
 # Why the last tick could not begin although a request was due; the requests keep their place.
 _stopped: "Pause | None" = None
 _alert_after = 0.0
+_chrome_try_after = 0.0
 
 
 class Refused(Exception):
@@ -325,16 +330,30 @@ def _tabs_message(limit: int) -> str:
     )
 
 
-async def _used_today(db) -> int:
-    """Applications of today: sent, possibly sent, or filled and waiting to be sent."""
+async def _used_today(db, but: int | None = None) -> int:
+    """Applications of today: sent, possibly sent, or still pending from a click today."""
     day = quota_day_start()
+    conditions = [
+        Application.method != "manual",
+        or_(
+            and_(
+                Application.status.in_(POSSIBLY_SUBMITTED_STATUSES),
+                or_(Application.created_at >= day, Application.applied_at >= day,
+                    Application.quota_reserved_at >= day),
+            ),
+            and_(Application.status == STATUS_PENDING, Application.quota_reserved_at >= day),
+        ),
+    ]
+    if but is not None:
+        conditions.append(Application.id != but)
+    return await db.scalar(select(func.count(Application.id)).where(*conditions)) or 0
+
+
+async def _attempts_today(db) -> int:
+    """Forms started today, sent or not."""
     return await db.scalar(
-        select(func.count(Application.id)).where(
-            Application.method != "manual",
-            Application.status.in_(BLOCKS_NEW_ATTEMPT),
-            or_(Application.created_at >= day, Application.applied_at >= day,
-                Application.quota_reserved_at >= day),
-        )
+        select(func.count(PrepareRequest.id)).where(
+            PrepareRequest.started_at >= quota_day_start())
     ) or 0
 
 
@@ -388,6 +407,23 @@ async def plan_next(db, now: datetime) -> tuple[PrepareRequest | None, Pause | N
             "daily_limit", f"Today's limit of {limit} applications is reached.",
             quota_day_start() + timedelta(days=1),
         )
+    if (attempts := await _attempts_today(db)) >= settings.ATTEMPTS_PER_DAY_MAX and not (
+        queued := [row for row in queued if not row.auto_picked]  # The owner's own still start.
+    ):
+        return None, Pause(
+            "attempts", f"JobPilot started {attempts} forms today, its limit.",
+            quota_day_start() + timedelta(days=1),
+        )
+    last = await db.scalar(
+        select(PrepareRequest).where(PrepareRequest.finished_at.is_not(None))
+        .order_by(PrepareRequest.finished_at.desc(), PrepareRequest.id.desc()).limit(1)
+    )
+    if (last is not None and last.finished_at is not None
+            and NO_ANSWER in (last.reason or "") and last.finished_at + MODEL_PAUSE > now):
+        if not (queued := [row for row in queued if not row.auto_picked]):
+            return None, Pause(
+                "form_model", "No form model answers. JobPilot tries again by itself.",
+                last.finished_at + MODEL_PAUSE)
     # A site whose sign-in is gone keeps its jobs in the queue until the owner signs in again.
     paused = choices.paused_sites()
     if paused and not (queued := [row for row in queued if site_of(row.apply_url) not in paused]):
@@ -466,7 +502,9 @@ async def _enqueue(db, match_ids, links, auto_picked):
         elif (application := await blocking_application(db, match_id, url)) is not None:
             refused.setdefault(blocked_message(application), []).append(match_id)
         else:
-            await _drop_failed(db, job.id)
+            if not auto_picked:
+                # begin() closes it when the retry starts. Taken back before, it stays pickable.
+                await _drop_failed(db, job.id)
             row = PrepareRequest(job_match_id=match_id, apply_url=url, host=host_of(url),
                                  auto_picked=auto_picked)
             db.add(row)
@@ -493,6 +531,7 @@ async def close(db, row: PrepareRequest, engine) -> None:
     changes = update(PrepareRequest).where(
         PrepareRequest.id == row.id, PrepareRequest.status == row.status
     )
+    failed = row.status == "failed"  # Read now: the update below changes it.
     if row.status == "filling":
         # A form that has started stops at its next step and ends its own row.
         engine.signal_cancel(row.job_match_id)
@@ -503,6 +542,12 @@ async def close(db, row: PrepareRequest, engine) -> None:
         if not await close_tab(row.target_id):
             raise Refused(TAB_OPEN)
     await db.execute(changes.values(status="closed"))
+    if failed:  # Its retry goes too: the owner is done with this job.
+        job = select(JobMatch.job_id).where(JobMatch.id == row.job_match_id).scalar_subquery()
+        await db.execute(delete(PrepareRequest).where(
+            PrepareRequest.status == "queued", PrepareRequest.auto_picked,
+            PrepareRequest.job_match_id.in_(select(JobMatch.id).where(JobMatch.job_id == job)),
+        ))
     await db.commit()
 
 
@@ -820,6 +865,24 @@ async def prepare_tick() -> None:
         logger.warning("Prepare queue: tick could not finish: %s", type(exc).__name__)
 
 
+async def _reopen_chrome() -> None:
+    """Open the JobPilot Chrome for reading postings, when it is not running."""
+    global _chrome_try_after
+    if time.monotonic() < _chrome_try_after:
+        return
+    if settings.JOBPILOT_CHROME_VIEW_URL:
+        return
+    if await asyncio.to_thread(chrome.running_endpoint) is not None:
+        return
+    _chrome_try_after = time.monotonic() + 600
+    if chrome.my_chrome_pids(chrome.chrome_dir()):
+        return
+    try:
+        await asyncio.to_thread(chrome.ensure_chrome_running, chrome.chrome_dir())
+    except Exception as exc:  # noqa: BLE001 - the text holds a path
+        logger.warning("Prepare queue: could not reopen Chrome: %s", type(exc).__name__)
+
+
 async def _tick(app) -> None:
     global _stopped
     engine = getattr(app.state, "apply_engine", None)
@@ -833,6 +896,7 @@ async def _tick(app) -> None:
         await autopilot.withdraw(db)
         auto = await autopilot.load(db)
         if auto.on and autopilot.opens_at(auto, naive_utc_now()) is None:
+            await _reopen_chrome()
             await _park(db)
             if auto.picks:
                 await autopilot.pick(db, await _room(db))
@@ -856,12 +920,15 @@ async def _tick(app) -> None:
 
 
 async def _room(db) -> int:
-    """How many more jobs today's limit lets autopilot queue."""
+    """How many more jobs autopilot may queue today, by the daily limit and the attempts cap."""
     # What waits for the owner's sign-in does not start, so it takes no room.
     paused = choices.paused_sites()
     queued = sum(site_of(url) not in paused for url in await db.scalars(
         select(PrepareRequest.apply_url).where(PrepareRequest.status == "queued")))
-    return await resolve_daily_limit(db) - await _used_today(db) - queued
+    return min(
+        await resolve_daily_limit(db) - await _used_today(db) - queued,
+        settings.ATTEMPTS_PER_DAY_MAX - await _attempts_today(db) - queued,
+    )
 
 
 async def _obstacle() -> Pause | None:
@@ -913,8 +980,9 @@ async def _fill(db, app, engine, request_id, match_id, apply_url) -> None:
 
     end, reason = "failed", ""
     try:
-        application = await blocking_application(db, match_id, apply_url)
-        if application is not None:
+        if not may_automate(apply_url):
+            reason = owner_message(apply_url)
+        elif (application := await blocking_application(db, match_id, apply_url)) is not None:
             reason = blocked_message(application)
         else:
             # The older decision endpoint has no check of where an answer comes from.
@@ -954,7 +1022,8 @@ async def _fill(db, app, engine, request_id, match_id, apply_url) -> None:
         update(PrepareRequest)
         .where(PrepareRequest.id == request_id, PrepareRequest.status == "filling",
                PrepareRequest.started_at.is_(None))
-        .values(status=end, reason=reason if end == "failed" else None)
+        .values(status=end, reason=reason if end == "failed" else None,
+                **({"finished_at": naive_utc_now()} if end == "failed" else {}))
     )
     await db.commit()
 
@@ -1039,10 +1108,16 @@ async def _daily_alert(db) -> None:
 
 
 async def mark_interrupted(db) -> int:
-    """Requests left "filling" by a restart become "failed". Commits; releases no application.
+    """Requests left "filling" by a restart: claimed but unstarted go back to "queued";
+    the others become "failed". Commits; releases no application.
 
-    Nothing starts them again: the owner decides, after a look at the job site.
+    Nothing starts the failed ones again: the owner decides, after a look at the job site.
     """
+    await db.execute(
+        update(PrepareRequest).where(
+            PrepareRequest.status == "filling", PrepareRequest.started_at.is_(None))
+        .values(status="queued", reason=None)
+    )
     changed = await db.execute(
         update(PrepareRequest).where(PrepareRequest.status == "filling")
         .values(status="failed", reason="interrupted", finished_at=naive_utc_now())

@@ -19,6 +19,7 @@ from backend.applier.engine import ApplicantInfo, ApplicationEngine, ApplyMode
 from backend.applier.harness import agent, form_config, runner
 from backend.applier.harness.agent import HarnessBlocked, HarnessResult
 from backend.applier.harness.decide import Decision, DecisionError
+from backend.applier.harness.snapshot import observe
 from backend.applier.manual_apply import ApplicationResult
 from backend.config import settings
 from backend.database import AsyncSessionLocal
@@ -1996,3 +1997,18 @@ async def test_an_employers_link_that_leads_back_to_linkedin_ends_the_run(browse
     with pytest.raises(runner.HarnessBlocked, match="back to LinkedIn"):
         await runner._follow_offsite_apply(page)
     await context.close()
+
+
+async def test_a_tab_that_disappears_during_the_look_counts_as_touched(tab, monkeypatch):
+    await tab.page.set_content("<form><input aria-label=Name></form>")
+    seen = await observe(tab.page)
+    chain = SimpleNamespace(seen=seen, documents=[seen["frames"][0]["marker"][0]])
+    result = SimpleNamespace(typed={}, chosen=[], uploads=[], open_questions=[],
+                             interrupted=False, clicked=0, site_filled=[])
+    assert await runner._untouched(tab.page, chain, result)
+    result.clicked = 1
+    assert not await runner._untouched(tab.page, chain, result)
+    result.clicked = 0
+    monkeypatch.setattr(runner, "fresh", AsyncMock(return_value=True))
+    await tab.page.close()
+    assert not await runner._untouched(tab.page, chain, result)

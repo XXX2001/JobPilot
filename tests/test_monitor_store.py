@@ -369,6 +369,29 @@ async def test_match_new_matches_a_repost_under_another_company_once():
         assert await match_new(db, [again], filters, 0) == []
 
 
+async def test_match_new_browser_source_keeps_a_zero_score_but_hard_filters_still_apply():
+    filters = JobFilters(keywords=["python"])
+    async with AsyncSessionLocal() as db:
+        browser = await source(db, "board", "browser")
+        monitor = await source(db, "watch", "monitor")
+        kept = (await upsert_discovered(
+            db, browser, [raw(external_id="a", title="Chef de rayon", company="Bistro")]
+        ))[0]
+        other = (await upsert_discovered(
+            db, monitor, [raw(external_id="b", title="Chef de rayon", company="MonitorCo")]
+        ))[0]
+        excluded = (await upsert_discovered(
+            db, browser, [raw(external_id="c", title="Chef de rayon", company="ACME")]
+        ))[0]
+        (match,) = await match_new(db, [kept], filters, 30)
+        assert match.score == 0
+        assert await match_new(db, [other], filters, 30) == []
+        assert await match_new(
+            db, [excluded], JobFilters(keywords=["python"], excluded_companies=["ACME"]), 30
+        ) == []
+        assert await count(db, JobMatch) == 1
+
+
 async def test_match_new_scores_description_less_card_provisionally():
     """LinkedIn and SmartRecruiters cards have no description: the title is scored."""
     filters = JobFilters(keywords=["robotics", "software engineer", "python"])
@@ -634,3 +657,21 @@ async def test_rescore_all_limits_ids_and_preserves_other_statuses():
         assert await store.rescore_all(db, spy, JobFilters(), force=True, job_ids={jobs[0].id, jobs[1].id}) == 1
         assert spy.explain.call_count == 1
         assert matches[1].score == matches[2].score == 7
+
+
+async def test_store_cards_matches_a_job_stored_first_by_a_monitor_source():
+    from backend.scraping.plan import store_cards
+
+    async with AsyncSessionLocal() as db:
+        db.add(SearchSettings(keywords={"include": ["robotics"]}, min_match_score=90.0))
+        monitor = await source(db, "monitor", "monitor")
+        board = await source(db, "board", "browser")
+        await upsert_discovered(db, monitor, [raw(external_id="mon-1")])
+        await db.commit()
+        assert await count(db, JobMatch) == 0
+    posting = raw(external_id="board-1", url="https://example.com/board")
+    assert await store_cards(board.id, [posting]) == (1, 1)
+    assert await store_cards(board.id, [posting]) == (1, 0)
+    async with AsyncSessionLocal() as db:
+        assert await count(db, JobMatch) == 1
+        assert (await db.execute(select(JobMatch))).scalar_one().triage_model == "title:"

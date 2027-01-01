@@ -144,6 +144,9 @@ reachability timeouts, the round cap and the input pace, the 3×3 and 4×4 metho
 (`captcha_method`, `captcha_method_4x4`), the uncertainty band, the click
 threshold, the box overlap and pad, and the per-tile request concurrency.
 
+The [title gate](matching-and-shortlist.md#the-title-gate) uses the same address, name and key,
+also when `captcha_solver_enabled` is off.
+
 ## Limits
 
 - **The solve rate is bounded by the decision model.** All four methods, the

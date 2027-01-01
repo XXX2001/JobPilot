@@ -58,7 +58,7 @@ The diagram shows the main calls, not every import. Each file is listed in the [
 |---|---|---|
 | 1. Discover | the monitor polls public feeds, or the owner starts a batch search | [job discovery](job-discovery.md), [batch search and scheduler](batch-scheduler.md) |
 | 2. Score | code scores the posting against the CV and the search filters | [matching and shortlist](matching-and-shortlist.md#the-score) |
-| 3. Shortlist | a model answers apply, maybe or skip | [matching and shortlist](matching-and-shortlist.md#the-shortlist) |
+| 3. Shortlist | models first judge the titles from a board's own search, then answer apply, maybe or skip from the posting | [matching and shortlist](matching-and-shortlist.md#the-shortlist), [title gate](matching-and-shortlist.md#the-title-gate) |
 | 4. Pick | the owner picks matches, or autopilot picks them | [prepare queue and autopilot](prepare-queue-and-autopilot.md) |
 | 5. Documents | a batch run or a regeneration tailors the CV; the upload takes the chosen or newest valid file, else the base CV | [documents](documents.md) |
 | 6. Start | the engine holds the pace and the daily limit and reserves the attempt | [apply engine](apply-engine.md) |

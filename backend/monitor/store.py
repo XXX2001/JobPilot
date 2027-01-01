@@ -68,12 +68,16 @@ def raw_to_details(raw: Any) -> JobDetails:
 
 
 async def upsert_discovered(
-    db: AsyncSession, source: JobSource, jobs: list[RawJob], *, changed: list[Job] | None = None
+    db: AsyncSession, source: JobSource, jobs: list[RawJob], *, changed: list[Job] | None = None,
+    seen: list[Job] | None = None,
 ) -> list[Job]:
     """Store unseen jobs; return only the rows inserted by this call.
 
     ``changed`` collects pre-existing rows whose description, title or location
     changed, once each, so the caller can update their scores.
+
+    ``seen`` collects every pre-existing row this call met, changed or not,
+    once each, so the caller can match rows another source stored first.
 
     Identity is ``(source.id, external_id)`` first, then ``dedup_hash`` — so the
     same posting seen on a second source refreshes the first row instead of
@@ -101,6 +105,7 @@ async def upsert_discovered(
     inserted: list[Job] = []
     inserted_ids: set[int] = set()
     changed_ids = {job.id for job in changed} if changed is not None else set()
+    seen_ids = {job.id for job in seen} if seen is not None else set()
     for raw in jobs:
         scoring_changed = False
         existing = None
@@ -143,6 +148,18 @@ async def upsert_discovered(
             existing.location, existing.dedup_hash = raw.location, dedup_hash
             scoring_changed = True
             await _judge_again(db, existing)
+        if (
+            seen is not None and existing is not None
+            and existing.id not in inserted_ids and existing.id not in seen_ids
+        ):
+            seen.append(existing)
+            seen_ids.add(existing.id)
+        if (
+            seen is not None and by_hash is not None and by_hash is not existing
+            and by_hash.id not in inserted_ids and by_hash.id not in seen_ids
+        ):
+            seen.append(by_hash)
+            seen_ids.add(by_hash.id)
 
         if existing is None:
             job = await db.scalar(
@@ -178,6 +195,9 @@ async def upsert_discovered(
             existing = (
                 await db.execute(select(Job).where(Job.dedup_hash == dedup_hash))
             ).scalar_one()
+            if seen is not None and existing.id not in seen_ids:
+                seen.append(existing)
+                seen_ids.add(existing.id)
 
         if (
             own_details and existing.source_id == source.id
@@ -216,13 +236,15 @@ async def match_new(
     min_score: float,
     matcher: JobMatcher | None = None,
 ) -> list[JobMatch]:
-    """Create one ``new`` match per job scoring ``>= min_score`` that has no match at all.
+    """Create one ``new`` match per job scoring ``>= min_score`` (``0`` for a browser source)
+    that has no match at all.
 
     A job a hard filter rejects is never matched, whatever the threshold. ``matcher``
     defaults to the owner's (:func:`load_matcher`).
     """
     if not jobs:
         return []
+    trusted = set(await db.scalars(select(JobSource.id).where(JobSource.type == "browser")))
     matcher = matcher or await load_matcher(db)
     matched_ids = set(
         (
@@ -234,9 +256,9 @@ async def match_new(
     # A company's tracking boards carry the same posting under other company names
     # ("LinkedIn Job Wrapping"), which the dedup hash cannot merge: one match per repost.
     # ponytail: exact description equality; compare a normalised text if reposts differ.
-    described = {j.description for j in jobs if _repost_key(j)}
+    described = {j.description for j in jobs if repost_key(j)}
     reposted = {
-        _repost_key(j)
+        repost_key(j)
         for j in (
             await db.execute(
                 select(Job)
@@ -248,11 +270,12 @@ async def match_new(
     today = naive_utc_now().date()
     created: list[JobMatch] = []
     for job in jobs:
-        key = _repost_key(job)
+        key = repost_key(job)
         if job.id in matched_ids or (key and key in reposted):
             continue
         result = matcher.explain(raw_to_details(job), filters)
-        if not result.passed_filters or result.score < min_score:
+        floor = 0.0 if job.source_id in trusted else min_score
+        if not result.passed_filters or result.score < floor:
             continue
         matched_ids.add(job.id)
         reposted.add(key)
@@ -272,7 +295,7 @@ async def match_new(
     return created
 
 
-def _repost_key(job: Job) -> tuple[str, str, str] | None:
+def repost_key(job: Job) -> tuple[str, str, str] | None:
     """Same title, city and description = the same posting. None for a bare card."""
     description = job.description or ""
     if len(description) < PROVISIONAL_MIN_CHARS:

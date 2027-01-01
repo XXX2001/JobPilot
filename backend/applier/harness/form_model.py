@@ -9,8 +9,13 @@ from dataclasses import asdict, dataclass, replace
 from backend.llm import usage
 from backend.llm.base import LLMCallFailed, LLMJSONError, LLMRateLimitError
 
-from .decide import _PAGE_KINDS, PAGE_TEXT_CHARS, _action_space
-from .snapshot import ADVANCE_PATTERN, MAX_SELECT_OPTIONS, match_option
+from .decide import _PAGE_KINDS, _action_space
+from .snapshot import ADVANCE_PATTERN, MAX_SELECT_OPTIONS, PAGE_TEXT_LIMIT, match_option
+
+# The whole text of nearly every form page. The decision model keeps the shorter PAGE_TEXT_CHARS.
+FORM_TEXT_CHARS = PAGE_TEXT_LIMIT
+# How the message begins when every model was silent: no quota, no server, no time.
+NO_ANSWER = "No form model answered."
 
 
 @dataclass(frozen=True)
@@ -851,7 +856,7 @@ def build_question(snap, goal, facts, history, skipped, *, clean=lambda v: v):
         {
             "url": snap.get("url", ""),
             "title": snap.get("title", ""),
-            "text": clean(snap.get("text", ""))[:PAGE_TEXT_CHARS],  # cleaned whole, then cut
+            "text": clean(snap.get("text", ""))[:FORM_TEXT_CHARS],  # cleaned whole, then cut
             "elements": elements,
             "recent_actions": [
                 {k: h.get(k) for k in ("action", "kind", "text", "page_changed")}
@@ -940,6 +945,9 @@ class ModelChain:
         self._index = self._calls = self._invalid = self._ineffective = 0
         self._has_step = self._notified = False
         self._failures = []
+        self._silent = True  # until one fails for another reason than not answering
+        self.seen: dict | None = None  # the page of the latest question
+        self.documents: list | None = None  # which documents the first question was about
 
     @property
     def calls(self):
@@ -965,7 +973,8 @@ class ModelChain:
     def model(self):
         return self._models[min(self._index, len(self._models) - 1)].model.rsplit("/", 1)[-1]
 
-    def _change(self, reason):
+    def _change(self, reason, *, silent=False):
+        self._silent = self._silent and silent
         # Clean before cutting: half a password is no longer recognised.
         reason = _ADDRESS.sub("[address]", " ".join(self._clean(reason).split()))
         self._failures.append(f"{self.model}: {reason[:200]}")
@@ -989,6 +998,9 @@ class ModelChain:
             snap, goal, facts, history, skipped, clean=self._clean
         )
         rejection = None
+        self.seen = snap
+        if self.documents is None:  # A marker begins with the start time of its document.
+            self.documents = [state and state["marker"][0] for state in snap.get("frames", ())]
         self.raised = raised = []
         while self._index < len(self._models):
             limit = self._max_calls if final else self._max_calls - self._reserve
@@ -1022,7 +1034,7 @@ class ModelChain:
                 reason = str(exc) or (
                     "timed out" if isinstance(exc, TimeoutError) else type(exc).__name__
                 )
-                self._change(reason)
+                self._change(reason, silent=True)
                 rejection = None
                 continue
             except LLMJSONError:
@@ -1049,6 +1061,12 @@ class ModelChain:
                     worst = worst_concern(*raised)
                     if worst in CONCERNS:
                         result = replace(result, concern=worst)
+                    # The model never saw the rest of the page, so it cannot say "none".
+                    if result.concern != NOT_LOADED and (
+                        len(self._clean(snap.get("text", ""))) > FORM_TEXT_CHARS
+                        or snap.get("text_cut")
+                    ):
+                        result = replace(result, concern=worst_concern(result.concern, "unsure"))
                     used = getattr(self._models[self._index], "last_usage", None)
                     if used:
                         result = replace(result, prompt_tokens=used[0], answer_tokens=used[1])
@@ -1058,5 +1076,6 @@ class ModelChain:
                 self._change("two invalid answers")
                 rejection = None
         raise FormModelError(
-            self._clean("No form model could go on. " + ". ".join(self._failures) + ".")
+            self._clean((NO_ANSWER if self._silent else "No form model could go on.")
+                        + " " + ". ".join(self._failures) + ".")
         )

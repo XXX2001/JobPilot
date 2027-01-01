@@ -114,6 +114,7 @@ jobpilot-chrome.chrome.log, .jobpilot-chrome.start
 cvs/  letters/  templates/     documents
 attempts/                      frozen copies of documents used in applications
 my_skills.txt, skills.txt      optional, you write them
+title_brief.json               the title gate's brief of your search
 browser_profiles/  browser_sessions/   per-site browser state of the older fillers
 chrome-view.password, credential.key, desktop.lock   container only
 ```

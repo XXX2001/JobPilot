@@ -76,7 +76,7 @@ stateDiagram-v2
 
 A match is created by `backend/monitor/store.py#match_new` or `backend/scheduler/batch_runner.py`. The batch reuses a job's existing match and does not queue a job that was applied, skipped, rejected or is being applied to.
 
-**`triage`** (the shortlist verdict): empty, `apply`, `maybe`, `skip`, `title_only`, `closed`. The shortlist sets the verdict (`backend/monitor/shortlist.py#_save_verdict`). A changed posting clears the verdict of a `new` match (`backend/monitor/store.py#_judge_again`), and a change of criteria makes it judged again. `closed` means the employer closed the posting. `owner_label` (`want`, `reject`) is the owner's own answer.
+**`triage`** (the shortlist verdict): empty, `apply`, `maybe`, `skip`, `title_only`, `closed`. The shortlist sets the verdict (`backend/monitor/shortlist.py#_save_verdict`). The [title gate](matching-and-shortlist.md#the-title-gate) also writes `title_only` and `skip`, with a `triage_model` that starts with `title:`; its `skip` also sets the status `skipped`. A changed posting clears the verdict of a `new` match (`backend/monitor/store.py#_judge_again`), and a change of criteria makes it judged again. `closed` means the employer closed the posting. `owner_label` (`want`, `reject`) is the owner's own answer.
 
 #### Application and its events
 
@@ -124,14 +124,14 @@ stateDiagram-v2
   filling --> ready : filled, owner reviews
   filling --> needs_owner : sign-in, CAPTCHA or question
   filling --> failed
-  filling --> queued : not its turn
+  filling --> queued : not its turn, or restart before it started
   ready --> closed : sent or removed
   needs_owner --> closed
   failed --> closed
   queued --> closed : removed
 ```
 
-Writers: `backend/applier/prepare.py#enqueue`, `backend/applier/prepare.py#begin`, `backend/applier/prepare.py#finish`, `backend/applier/harness/runner.py#_save_request`. A restart turns `filling` into `failed` (`backend/applier/prepare.py#mark_interrupted`). Autopilot deletes its own queued picks that are no longer wanted (`backend/applier/autopilot.py#withdraw`). The behaviour of the queue is in [applying.md](../applying.md).
+Writers: `backend/applier/prepare.py#enqueue`, `backend/applier/prepare.py#begin`, `backend/applier/prepare.py#finish`, `backend/applier/harness/runner.py#_save_request`. A restart turns a started `filling` row into `failed`, and one without a start time back into `queued` (`backend/applier/prepare.py#mark_interrupted`). Autopilot deletes its own queued picks that are no longer wanted (`backend/applier/autopilot.py#withdraw`). The behaviour of the queue is in [applying.md](../applying.md).
 
 #### Other statuses
 
@@ -180,6 +180,7 @@ Values and defaults: [config-vars.md](../reference/generated/config-vars.md).
 
 - The document columns for the model prompt and answer are not written by any code found. The browser sessions table has no reader or writer found outside the model.
 - Status changes by the update routes are not checked against the previous status. Marking an application `applied` there also marks its match; other status changes do not change the match.
+- So the tracker can move an unresolved or sent application to a status such as `cancelled`, without a question (`backend/api/applications.py#update_application`). The job can then be applied to again, and the daily count drops. Use **Sent** or **Not sent** for an open application.
 - No code found deletes old jobs or matches.
 
 ## Related

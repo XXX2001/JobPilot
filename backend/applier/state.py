@@ -184,10 +184,13 @@ class Statechart:
             if t.on_enter is not None:
                 try:
                     await t.on_enter(ctx)
-                except Exception:
+                except Exception as exc:
                     logger.exception(
                         "on_enter raised in state %s — transitioning to FAILED",
                         self._state,
+                    )
+                    ctx.outcome_message = (
+                        ctx.outcome_message or f"JobPilot stopped: {type(exc).__name__}"
                     )
                     self._state = State.FAILED
                     break
@@ -201,10 +204,13 @@ class Statechart:
 
             try:
                 next_state = await t.next(ctx)
-            except Exception:
+            except Exception as exc:
                 logger.exception(
                     "next() raised in state %s — transitioning to FAILED",
                     self._state,
+                )
+                ctx.outcome_message = (
+                    ctx.outcome_message or f"JobPilot stopped: {type(exc).__name__}"
                 )
                 # on_exit is NOT called when next() raises — we jump straight to FAILED.
                 self._state = State.FAILED

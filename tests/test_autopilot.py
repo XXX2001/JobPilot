@@ -6,12 +6,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import delete, select
 
 from backend.applier import autopilot, prepare
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.models import (
     Application,
+    ApplicationEvent,
     AutopilotSetting,
     Job,
     JobMatch,
@@ -208,10 +210,11 @@ async def test_apply_first_is_queued_best_first_up_to_the_limit(queue, always): 
     await switch(auto_pick=True, enabled=True)
     queue.engine._form_lock = asyncio.Lock()
     await queue.tick()
-    await queue.tick()
     found = await rows()
     assert [row.job_match_id for row in found] == [best, middle]
     assert all(row.auto_picked for row in found) and queue.filled == [link(2)]
+    await queue.tick()  # The filled form waits for the owner: it uses nothing of the limit.
+    assert [row.job_match_id for row in await rows()] == [best, middle, low]
 
 
 @pytest.mark.parametrize("option", [
@@ -252,6 +255,156 @@ async def test_only_open_jobs_of_apply_first_that_nobody_touched_are_picked(alwa
     assert [row.job_match_id for row in await rows() if row.status == "queued"] == [good]
 
 
+@pytest.mark.parametrize("extra, app_status, hours_ago, offered, event, target_id", [
+    (False, "cancelled", 2, True, "attempt_failed", None),
+    (False, "needs_verification", 2, False, "attempt_failed", None),
+    (True, "cancelled", 2, False, "attempt_failed", None),
+    (False, "cancelled", 5 / 60, False, "attempt_failed", None),
+    (False, "cancelled", 2, False, "cancelled", None),
+    (False, "cancelled", 2, False, "attempt_failed", "T"),
+])
+async def test_a_failed_form_is_offered_once_after_an_hour(
+    extra, app_status, hours_ago, offered, event, target_id
+):
+    match = await judged(1, 90)
+    async with AsyncSessionLocal() as db:
+        finished = naive_utc_now() - timedelta(hours=hours_ago)
+        db.add(PrepareRequest(job_match_id=match, apply_url=link(1), host="x",
+                              status="failed", finished_at=finished, target_id=target_id))
+        if extra:  # A second, closed request: the retry already happened.
+            db.add(PrepareRequest(job_match_id=match, apply_url=link(1), host="x",
+                                  status="closed", finished_at=finished))
+        application = Application(job_match_id=match, method="manual", status=app_status)
+        db.add(application)
+        await db.flush()
+        db.add(ApplicationEvent(application_id=application.id, event_type=event))
+        await db.commit()
+    async with AsyncSessionLocal() as db:
+        assert (match in await autopilot.candidates(db)) is offered
+
+
+async def test_a_job_that_the_filters_reject_now_is_not_a_candidate():
+    async with AsyncSessionLocal() as db:  # A job without a match: job and match ids differ.
+        db.add(make_job(url=link(9), company="Unmatched"))
+        await db.commit()
+    kept, excluded = await judged(1, 90), await judged(2, 80)
+    async with AsyncSessionLocal() as db:
+        row = await db.get(JobMatch, excluded)
+        (await db.get(Job, row.job_id)).company = "Excluded"
+        assert row.job_id != excluded
+        db.add(SearchSettings(id=1, keywords={}, excluded_companies={"items": ["Excluded"]}))
+        await db.commit()
+        assert await autopilot.candidates(db) == [kept]
+
+
+async def test_a_queued_picked_job_excluded_by_a_filter_is_withdrawn():
+    match = await judged(1, 90)
+    async with AsyncSessionLocal() as db:
+        assert await autopilot.pick(db, 1) == 1
+        row = await db.get(JobMatch, match)
+        (await db.get(Job, row.job_id)).company = "Excluded"
+        db.add(SearchSettings(id=1, keywords={}, excluded_companies={"items": ["Excluded"]}))
+        await db.commit()
+    async with AsyncSessionLocal() as db:
+        assert await autopilot.candidates(db) == []
+        assert (await autopilot.left_to_pick(db))[0] == 0
+        await autopilot.withdraw(db)
+    assert await rows() == []
+
+
+async def test_a_pressed_form_is_not_offered_even_when_the_newest_event_is_a_failure():
+    match = await judged(1, 90)
+    async with AsyncSessionLocal() as db:
+        finished = naive_utc_now() - timedelta(hours=2)
+        db.add(PrepareRequest(job_match_id=match, apply_url=link(1), host="x",
+                              status="failed", finished_at=finished, target_id=None))
+        application = Application(job_match_id=match, method="manual", status="cancelled")
+        db.add(application)
+        await db.flush()
+        db.add(ApplicationEvent(application_id=application.id, event_type=autopilot.PRESSED,
+                                event_date=finished))
+        db.add(ApplicationEvent(application_id=application.id, event_type="attempt_failed",
+                                event_date=naive_utc_now() - timedelta(hours=1)))
+        await db.commit()
+    async with AsyncSessionLocal() as db:
+        assert match not in await autopilot.candidates(db)
+
+
+async def test_a_withdrawn_retry_is_offered_again_when_the_match_returns_to_apply():
+    match = await judged(1, 90)
+    async with AsyncSessionLocal() as db:
+        finished = naive_utc_now() - timedelta(hours=2)
+        db.add(PrepareRequest(job_match_id=match, apply_url=link(1), host="x",
+                              status="failed", finished_at=finished, target_id=None))
+        application = Application(job_match_id=match, method="manual", status="cancelled")
+        db.add(application)
+        await db.flush()
+        db.add(ApplicationEvent(application_id=application.id, event_type="attempt_failed"))
+        await db.commit()
+    async with AsyncSessionLocal() as db:
+        assert await autopilot.pick(db, 1) == 1
+    assert any(row.status == "queued" for row in await rows())
+    async with AsyncSessionLocal() as db:
+        (await db.get(JobMatch, match)).triage = "maybe"
+        await db.commit()
+        await autopilot.withdraw(db)
+    assert not any(row.status == "queued" for row in await rows())
+    async with AsyncSessionLocal() as db:
+        (await db.get(JobMatch, match)).triage = "apply"
+        await db.commit()
+        assert match in await autopilot.candidates(db)
+
+
+async def test_a_try_without_a_form_model_does_not_count_as_the_retry():
+    match = await judged(1, 90)
+    finished = naive_utc_now() - timedelta(hours=2)
+
+    async def tried(*reasons):
+        async with AsyncSessionLocal() as db:
+            await db.execute(delete(PrepareRequest))
+            for reason in reasons:
+                db.add(PrepareRequest(job_match_id=match, apply_url=link(1), host="x",
+                                      status="closed", finished_at=finished, reason=reason))
+                await db.flush()
+            (await db.scalars(select(PrepareRequest).order_by(
+                PrepareRequest.id.desc()))).first().status = "failed"
+            await db.commit()
+            return match in await autopilot.candidates(db)
+
+    silent = f"Stopped: {prepare.NO_ANSWER} first: limit reached."
+    assert await tried(silent, silent, "broken page")
+    assert await tried("broken page", silent)
+    assert not await tried("broken page", silent, "broken page")
+    assert not await tried(*[silent] * autopilot.MODEL_TRIES)
+
+
+async def test_one_posting_under_two_company_names_is_picked_once():
+    first, second = await judged(1, 90), await judged(2, 80)
+    async with AsyncSessionLocal() as db:
+        for number, match in enumerate((first, second)):
+            job = await db.get(Job, (await db.get(JobMatch, match)).job_id)
+            job.title, job.location, job.company = "Analyst", "Paris, France", f"Company {number}"
+            job.description = "The same long text of one posting. " * 5
+        await db.commit()
+        assert await autopilot.candidates(db) == [first]
+        db.add(Application(job_match_id=first, method="auto", status="applied"))
+        await db.commit()
+        assert await autopilot.candidates(db) == []
+
+
+async def test_closing_the_failed_form_takes_its_queued_retry_away():
+    match = await judged(1, 90)
+    async with AsyncSessionLocal() as db:
+        db.add(PrepareRequest(job_match_id=match, apply_url=link(1), host="x", status="failed",
+                              finished_at=naive_utc_now() - timedelta(hours=2)))
+        await db.commit()
+        assert await autopilot.pick(db, 1) == 1
+        old = await db.scalar(select(PrepareRequest).where(PrepareRequest.status == "failed"))
+        await prepare.close(db, old, None)
+        assert await autopilot.candidates(db) == []
+    assert [row.status for row in await rows()] == ["closed"]
+
+
 async def test_picked_jobs_wait_while_picking_is_off_and_the_owners_go_first(always):
     picked, own = await judged(1, 90), await judged(2, 50)
     async with AsyncSessionLocal() as db:
@@ -266,6 +419,37 @@ async def test_picked_jobs_wait_while_picking_is_off_and_the_owners_go_first(alw
     # The owner asks for the picked one himself: from now on it is his.
     await enqueue([picked])
     assert not any(row.auto_picked for row in await rows())
+
+
+async def test_no_form_model_pauses_autopilot_picks_but_not_the_owners(always):
+    (past,) = await seed("https://past.example/past")
+    finished = naive_utc_now() - timedelta(minutes=5)
+    async with AsyncSessionLocal() as db:
+        request = PrepareRequest(
+            job_match_id=past, apply_url="https://past.example/past", host="past.example",
+            status="failed", reason=prepare.NO_ANSWER, started_at=finished, finished_at=finished)
+        db.add(request)
+        await db.flush()
+        finished_id = request.id
+        await db.commit()
+    picked, own = await judged(1, 90), await judged(2, 50)
+    await switch(auto_pick=True)
+    async with AsyncSessionLocal() as db:
+        await prepare.enqueue(db, [picked], {}, auto_picked=True)
+    row, pause = await next_at()
+    assert row is None and pause.reason == "form_model"
+    assert pause.until > naive_utc_now() + timedelta(minutes=20)
+    await enqueue([own])
+    row, pause = await next_at()
+    assert pause is None and row is not None and row.job_match_id == own
+    own_row = next(r for r in await rows() if r.job_match_id == own)
+    async with AsyncSessionLocal() as db:
+        (await db.get(PrepareRequest, finished_id)).finished_at = (
+            naive_utc_now() - timedelta(minutes=31))
+        await db.delete(await db.get(PrepareRequest, own_row.id))
+        await db.commit()
+    row, pause = await next_at()
+    assert pause is None and row is not None and row.job_match_id == picked
 
 
 # ── Tabs ──────────────────────────────────────────────────────────────────────

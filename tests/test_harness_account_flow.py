@@ -16,6 +16,7 @@ from playwright.async_api import Error as PlaywrightError
 
 from backend.applier.harness import account_flow, accounts, agent, mailbox
 from backend.applier.harness.account_flow import AccountFlow, account_page, fill_passwords
+from backend.applier.harness.snapshot import PAGE_TEXT_LIMIT
 from backend.config import settings
 from backend.scraping.site_prompts import SITE_CONFIGS
 from tests.test_harness_agent import FIXTURES, PROFILE, ScriptedClient, run, step
@@ -2605,17 +2606,18 @@ async def test_critic6_hidden_application_payload_first_page_never_submits(page,
     assert not result.clicked_submit and not await page.evaluate("!!window.submitted")
 
 
-@pytest.mark.parametrize("pad", [5970, 5980, 5990])
-async def test_critic6_snapshot_truncation_does_not_leak_password_prefix(page, services, pad):
+@pytest.mark.parametrize("room", [30, 20, 10])  # characters left before the cut
+async def test_critic6_snapshot_truncation_does_not_leak_password_prefix(page, services, room):
     await page.goto(URL + "/signin")
-    filler = ("ab " * 3000)[:pad]
+    filler = ("ab " * PAGE_TEXT_LIMIT)[: PAGE_TEXT_LIMIT - room]
     await page.set_content(
         f'<p style="font-size:2px;line-height:2px">{filler}</p><p>Your password: {SECRET}</p>'
         '<label>Password<input type=password></label><button>Log in</button>'
     )
     snap = await agent.observe(page)
-    if pad < 5990:
-        assert snap["text"].endswith(SECRET[: 6000 - len(filler.strip()) - 16])
+    assert snap["text_cut"]
+    if room > 10:
+        assert snap["text"].endswith(SECRET[: PAGE_TEXT_LIMIT - len(filler.strip()) - 16])
     client = ScriptedClient([step("DONE"), step("DONE"), step("DONE")])
     with pytest.raises(agent.HarnessBlocked, match="Owner hand-off timed out"):
         await run(page, client, account_flow=flow(services))

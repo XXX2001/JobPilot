@@ -15,11 +15,14 @@ budget of its own. The signed-out requests to that site are then search pages on
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select
+from lxml import etree
+from lxml import html as lxml_html
+from sqlalchemy import and_, func, select
 
 from backend.api.ws_models import Status
 from backend.config import settings
@@ -87,6 +90,55 @@ def _local(when: datetime) -> str:
     local = when.replace(tzinfo=timezone.utc).astimezone()
     today = datetime.now().astimezone().date()
     return local.strftime("%H:%M" if local.date() == today else "%d %b %H:%M")
+
+
+_EMPTY_PAGE_RE = re.compile(
+    r"\baucun(?:e)?\s+(?:offre|résultat|resultat|emploi|poste|annonce)s?\b"
+    r"|\bpas de\s+(?:résultat|resultat)s?\b"
+    r"|\bn'avons\s+(?:pas|rien)\s+trouvé\b"
+    r"|(?<![\d(])0\s+(?:offre|résultat|resultat|emploi|job|result)s?\b"
+    r"|\bno\s+(?:matching\s+)?(?:jobs?|results?|openings?|positions?|vacanc(?:y|ies))\b"
+    r"|\bdid not match any\b"
+    r"|\bcouldn't find any\b"
+    r"|δεν βρέθηκαν"
+    r"|κανένα αποτέλεσμα"
+)
+
+
+def _says_empty(html: str) -> bool:
+    """Whether the page itself says there is no result, in French, English or Greek."""
+    if not html.strip():
+        return False
+    try:
+        tree = lxml_html.fromstring(
+            html.encode("utf-8", "replace"),
+            parser=lxml_html.HTMLParser(encoding="utf-8"),
+        )
+    except (etree.ParserError, ValueError):
+        return False
+    if tree is None:
+        return False
+    for element in list(tree.iter()):
+        if not isinstance(element.tag, str):
+            continue
+        style = "".join((element.get("style") or "").split()).lower()
+        classes = (element.get("class") or "").split()
+        if (
+            element.tag in ("script", "style", "template", "noscript", "head",
+                            "label", "option", "select", "button")
+            or "hidden" in element.attrib
+            or element.get("aria-hidden") == "true"
+            or "display:none" in style
+            or "visibility:hidden" in style
+            or any(cls in ("hidden", "sr-only", "visually-hidden", "d-none") for cls in classes)
+        ):
+            if element is tree:
+                return False
+            if element.getparent() is None:
+                continue  # Already dropped with an ancestor.
+            element.drop_tree()
+    text = " ".join(tree.xpath("//text()")).casefold().replace("’", "'")
+    return bool(_EMPTY_PAGE_RE.search(" ".join(text.split())))
 
 
 def _keywords(row: SearchSettings | None) -> list[str]:
@@ -342,6 +394,14 @@ class PacedSearch:
             self._health(source.name, "error", error=error)
             await self._say(f"{what}: the page was not recognised.")
             return
+        if not jobs and not boards.has_card_reader(source.name) and not _says_empty(html):
+            # No reader for this board and the page does not say there is no result:
+            # a page that was not read, not a search without result.
+            error = "No job was read and the page does not say that there is none"
+            await self._mark(item_id, error=error)
+            self._health(source.name, "error", error=error)
+            await self._say(f"{what}: the page was not recognised.")
+            return
         code, known = _country(source, item.location)
         found, new = await store_cards(source.id, jobs, code if known else "", max_age)
         size = boards.PAGE_SIZE.get(source.name, 10)
@@ -431,7 +491,8 @@ class PacedSearch:
 
     async def _next_readings(self, signed_out: bool = True) -> dict[str, tuple[int, str]]:
         """Per site whose posting pages can be read now, the match whose description is
-        read next (the best title rank, then the newest) and how it is read.
+        read next (approved titles first, then the best title rank, then the newest) and
+        how it is read.
 
         Nothing is read while enough work already waits for the owner (``reading_is_throttled``:
         the actionable demand is met, or the undecided backlog is at its cap), and never for a
@@ -458,7 +519,12 @@ class PacedSearch:
                 filters = await poller._load_filters(db)
                 for match, job in pairs:
                     match.pre_score = matcher.title_rank(raw_to_details(job), filters, criteria)
-                top = max(pairs, key=lambda pair: (pair[0].pre_score or 0.0, pair[0].id))
+                top = max(pairs, key=lambda pair: (
+                    pair[0].triage == "title_only"
+                    and (pair[0].triage_model or "").startswith("title:")
+                    and len(pair[0].triage_model or "") > len("title:"),
+                    pair[0].pre_score or 0.0, pair[0].id,
+                ))
                 best[host] = (top[0].id, path)
             if best:
                 async with poller._write_lock():
@@ -811,12 +877,18 @@ def _reading_candidates():
         .outerjoin(JobSource, JobSource.id == Job.source_id)
         .where(
             JobMatch.status == "new",
-            func.coalesce(JobMatch.triage, "") != "closed",
+            func.coalesce(JobMatch.triage, "").not_in(["closed", "skip"]),
             func.length(func.trim(func.coalesce(Job.description, ""))) < PROVISIONAL_MIN_CHARS,
             JobMatch.enrich_tries < ENRICH_TRIES,
             (JobMatch.enriched_at.is_(None)) | (JobMatch.enriched_at < again),
         )
-        .order_by(JobMatch.pre_score.is_(None), JobMatch.pre_score.desc(), JobMatch.id.desc())
+        .order_by(
+            and_(
+                JobMatch.triage == "title_only",
+                func.coalesce(JobMatch.triage_model, "").like("title:_%"),
+            ).desc(),
+            JobMatch.pre_score.is_(None), JobMatch.pre_score.desc(), JobMatch.id.desc(),
+        )
     )
 
 
@@ -837,7 +909,7 @@ def _reading_host(job: Job, config: dict | None, criteria: dict | None = None) -
         return None
 
 
-# The undecided (``maybe``/unjudged) described backlog may grow to this many days of
+# The undecided (unjudged) described backlog may grow to this many days of
 # applications before it, too, throttles reading: large enough that an ordinary backlog never
 # does, bounded so that reading cannot run away storing jobs nobody will act on.
 UNDECIDED_CAP_DAYS = 10
@@ -869,12 +941,12 @@ async def actionable_waiting(db) -> int:
 
 
 async def undecided_waiting(db) -> int:
-    """New described matches the shortlist has not resolved into apply or skip: ``maybe``,
-    ``title_only`` with a text now, or not judged yet. Bounded by ``undecided_cap``."""
+    """New described matches not yet resolved: ``title_only`` with a text now, or not
+    judged yet. ``maybe`` counts as decided. Bounded by ``undecided_cap``."""
     return int(await db.scalar(
         select(func.count()).select_from(JobMatch).join(Job, Job.id == JobMatch.job_id).where(
             JobMatch.status == "new",
-            func.coalesce(JobMatch.triage, "").not_in(["apply", "skip", "closed"]),
+            func.coalesce(JobMatch.triage, "").not_in(["apply", "skip", "closed", "maybe"]),
             func.length(func.trim(func.coalesce(Job.description, ""))) >= PROVISIONAL_MIN_CHARS,
         )
     ) or 0)
@@ -884,7 +956,7 @@ async def reading_is_throttled(db, row: SearchSettings | None) -> tuple[bool, in
     """Whether no posting page should be read now because enough work already waits, with the
     two counts behind the decision: the actionable demand and the undecided backlog. Reading
     stops when the actionable demand is met (so discovery keeps the prepare queue fed, not a
-    pile of ``maybe`` matches) or when the undecided backlog reaches its cap (so it cannot run
+    pile of undecided matches) or when the undecided backlog reaches its cap (so it cannot run
     away)."""
     actionable = await actionable_waiting(db)
     undecided = await undecided_waiting(db)
@@ -915,18 +987,24 @@ async def store_cards(
         if source is None:
             return 0, 0
         changed: list[Job] = []
-        inserted = await upsert_discovered(db, source, jobs, changed=changed)
+        seen: list[Job] = []
+        inserted = await upsert_discovered(db, source, jobs, changed=changed, seen=seen)
         filters = await poller._load_filters(db)
         matcher = await load_matcher(db)
-        matches = await match_new(db, inserted, filters, filters.min_score, matcher)
+        matches = await match_new(db, inserted, filters, 0.0, matcher)
         if changed:
             await rescore_all(db, matcher, filters, force=True, job_ids={j.id for j in changed})
-            matches += await match_new(db, changed, filters, filters.min_score, matcher)
+            matches += await match_new(db, changed, filters, 0.0, matcher)
+        matches += await match_new(db, seen, filters, 0.0, matcher)
         row = (await db.scalars(select(SearchSettings).limit(1))).first()
         criteria = (row.criteria if row else None) or {}
-        by_id = {job.id: job for job in [*inserted, *changed]}
+        by_id = {job.id: job for job in [*inserted, *changed, *seen]}
         for match in matches:
             match.criteria_hash = ALERT_PENDING
+            if match.triage_model is None:
+                # Found by a board's own search, whichever source stored it first: the title
+                # gate judges it.
+                match.triage_model = "title:"
             if match.provisional:
                 match.pre_score = matcher.title_rank(
                     raw_to_details(by_id[match.job_id]), filters, criteria

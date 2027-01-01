@@ -17,8 +17,8 @@ from typing import Literal, cast
 from sqlalchemy import func, or_, select
 
 from backend import database
-from backend.applier import STATUS_PENDING
-from backend.applier.daily_limit import DailyLimitExceeded, DailyLimitGuard
+from backend.applier import BLOCKS_NEW_ATTEMPT, STATUS_CANCELLED, STATUS_FAILED, STATUS_PENDING
+from backend.applier.daily_limit import DailyLimitExceeded, DailyLimitGuard, resolve_daily_limit
 from backend.applier.site_policy import site_of
 from backend.browser import choices
 from backend.config import settings
@@ -38,6 +38,8 @@ PRESSED = "autopilot_pressed"
 logger = logging.getLogger(__name__)
 START_SPREAD_MINUTES = 45
 SITE_GAP_SPREAD = 0.5  # up to half of the gap more
+RETRY_AFTER = timedelta(hours=1)  # Wait after a failed form before its one retry.
+MODEL_TRIES = 5  # Forms of one job at most, when no form model answered for them.
 
 CONFIRMATION = {
     "enabled": [
@@ -218,6 +220,10 @@ async def before_click(
             await (await DailyLimitGuard.from_settings(db)).renew_for_today(row.application_id)
         except DailyLimitExceeded:
             return "today's limit of applications is reached"
+        from backend.applier import prepare  # noqa: PLC0415 - import cycle
+
+        if await prepare._used_today(db, but=row.application_id) >= await resolve_daily_limit(db):
+            return "today's limit of applications is reached"
         state = await load(db)
         if not state.on:
             return "autopilot was paused or switched off"
@@ -225,7 +231,7 @@ async def before_click(
         if opens_at(state, naive_utc_now()) is not None:
             return "the active hours are over"
         if row.auto_picked and row.job_match_id not in await _wanted(db):
-            return "this job is not in \"Apply first\" any more"
+            return "this job is not in \"Apply first\" any more, or a filter excludes it now"
         if accepted and not (state.accept_terms or state.declare_notices):
             return "you no longer let JobPilot accept terms"
         if written and not state.send_written:
@@ -285,7 +291,7 @@ async def _wanted(db, triage: str = "apply") -> dict[int, int]:
         JobMatch.status.in_(("skipped", "rejected", "applying", "applied")),
     ))
     rows = await db.execute(
-        select(JobMatch.id, JobMatch.job_id)
+        select(JobMatch.id, Job)
         .join(Job, Job.id == JobMatch.job_id)
         .where(
             JobMatch.triage == triage, JobMatch.criteria_hash == digest,
@@ -294,7 +300,74 @@ async def _wanted(db, triage: str = "apply") -> dict[int, int]:
         )
         .order_by(JobMatch.score.desc(), JobMatch.id)
     )
-    return {match_id: job_id for match_id, job_id in rows}
+    rows = list(rows)
+    if not rows:
+        return {}
+    from backend.matching.scorer import passes_filters  # noqa: PLC0415 - import cycle
+    from backend.monitor import poller  # noqa: PLC0415 - import cycle
+    from backend.monitor.store import raw_to_details  # noqa: PLC0415 - import cycle
+
+    filters = await poller._load_filters(db)
+    jobs = {job.id: job for _, job in rows}
+    passed = {job_id for job_id, job in jobs.items()
+              if passes_filters(raw_to_details(job), filters)}
+    return {match_id: job.id for match_id, job in rows if job.id in passed}
+
+
+async def _retryable(db) -> set[int]:
+    """Jobs whose last form failed, tried once, with nothing that may have been sent.
+
+    A try for which no form model answered does not count, up to ``MODEL_TRIES`` in all.
+    """
+    from backend.applier import prepare  # noqa: PLC0415 - import cycle
+
+    requests: dict[int, list[PrepareRequest]] = {}
+    for job_id, request in await db.execute(
+        select(JobMatch.job_id, PrepareRequest)
+        .join(PrepareRequest, PrepareRequest.job_match_id == JobMatch.id)
+        .order_by(PrepareRequest.id)
+    ):
+        requests.setdefault(job_id, []).append(request)
+    cutoff = naive_utc_now() - RETRY_AFTER
+    ready = set()
+    for job_id, tries in requests.items():
+        last = tries[-1]
+        counted = sum(prepare.NO_ANSWER not in (request.reason or "") for request in tries)
+        if (last.status == "failed" and last.finished_at is not None
+                and last.finished_at <= cutoff and last.target_id is None
+                and last.reason not in (prepare.PARKED, prepare.PARKED_UNSURE)
+                and counted <= 1 and len(tries) < MODEL_TRIES):
+            ready.add(job_id)
+    if not ready:
+        return set()
+    applications = await db.execute(
+        select(Application, JobMatch.job_id)
+        .join(Application, Application.job_match_id == JobMatch.id)
+        .where(JobMatch.job_id.in_(ready))
+    )
+    pairs = list(applications)
+    safe = {STATUS_CANCELLED, STATUS_FAILED}
+    blocked = {
+        job_id for application, job_id in pairs
+        if application.status in BLOCKS_NEW_ATTEMPT or application.status not in safe
+    }
+    if pairs:
+        newest = {}
+        pressed = set()
+        for event in await db.scalars(
+            select(ApplicationEvent)
+            .where(ApplicationEvent.application_id.in_([app.id for app, _ in pairs]))
+            .order_by(ApplicationEvent.event_date.desc(), ApplicationEvent.id.desc())
+        ):
+            newest.setdefault(event.application_id, event.event_type)
+            if event.event_type == PRESSED:
+                pressed.add(event.application_id)
+        blocked |= {
+            job_id for application, job_id in pairs
+            if newest.get(application.id) not in ("attempt_failed", "failed")
+        }
+        blocked |= {job_id for application, job_id in pairs if application.id in pressed}
+    return ready - blocked
 
 
 async def _untried(db, triage: str) -> dict[int, int]:
@@ -304,12 +377,22 @@ async def _untried(db, triage: str) -> dict[int, int]:
         JobMatch.id.in_(select(Application.job_match_id)
                         .where(Application.job_match_id.is_not(None))),
     ))))
-    best: dict[int, int] = {}
+    tried -= await _retryable(db)
     wanted = await _wanted(db) if triage == "apply" else await _wanted(db, triage)
+    from backend.monitor.store import repost_key  # noqa: PLC0415 - import cycle
+
+    # Two cards of one posting under two company names become the same only once both are read.
+    postings = {job.id: repost_key(job) for job in await db.scalars(
+        select(Job).where(Job.id.in_({*tried, *wanted.values()})))}
+    taken = {postings.get(job_id) for job_id in tried} - {None}
+    best: dict[int, int] = {}
     for match_id, job_id in wanted.items():
-        if job_id in tried:
+        posting = postings.get(job_id)
+        if job_id in tried or job_id in best or posting in taken:
             continue
-        best.setdefault(job_id, match_id)
+        best[job_id] = match_id
+        if posting:
+            taken.add(posting)
     return best
 
 
@@ -343,7 +426,7 @@ async def withdraw(db) -> None:
 
 async def pick(db, room: int) -> int:
     """Queue up to *room* of them; a job that cannot be queued is passed over."""
-    from backend.applier import prepare
+    from backend.applier import prepare  # noqa: PLC0415 - import cycle
 
     queued = 0
     for match_id in await candidates(db) if room > 0 else []:

@@ -611,6 +611,8 @@ class HarnessResult:
     passed: list[str] = field(default_factory=list)
     # Fields where the page changed or stopped what JobPilot typed: such a form is never ready.
     interrupted: list[str] = field(default_factory=list)
+    # The owner pressed a key or the mouse in the form while a model was asked: maybe he sent it.
+    owner_used: bool = False
     # The steps in a row that changed nothing when the run was stopped for that; 0 otherwise.
     no_progress: int = 0
     # With `verify_forms`, the worst judgement of the form at any step so far, and the step that
@@ -2642,6 +2644,8 @@ class _Run:
                                              skipped=frozenset(self.skipped), final=final)
             changed = provider != getattr(self.chain, "position", None)
             self.charge(step.latency_ms / 1000 if changed else time.monotonic() - started)
+            if not self.result.owner_used:
+                self.result.owner_used = await self.pressed_since(snap)
         except CallLimit as exc:
             raise HarnessStuck(str(exc)) from exc
         except FormModelError as exc:
@@ -2668,6 +2672,19 @@ class _Run:
             operation = "ASK_OWNER"
         return Decision(operation, action, step.page_kind, 1.0, None, 0, 1.0, 1.0,
                         step.latency_ms), step
+
+    async def pressed_since(self, snap) -> bool:
+        """Whether a key or the mouse was pressed in the page since *snap*. JobPilot itself
+        presses nothing while a model is asked."""
+        try:
+            for frame, state in zip(snap["_frame_refs"], snap["frames"]):
+                if state and state["presses"] < await frame.evaluate(
+                    "window.__jobpilotHarness?.presses ?? 0"
+                ):
+                    return True
+        except PlaywrightError:
+            pass  # The page went on by itself, or was closed: it is read again.
+        return False
 
     def handoff_key(self, snap):
         return (snap["url"], tuple(s["page_key"][0] if s else None for s in snap["frames"]),

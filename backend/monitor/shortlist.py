@@ -20,7 +20,6 @@ from urllib.parse import urlsplit
 import httpx
 from sqlalchemy import and_, func, or_, select
 
-from backend.llm import usage
 from backend.applier.harness.form_config import (
     LOCAL_ONLY_HINT,
     load_form_config,
@@ -29,6 +28,7 @@ from backend.applier.harness.form_config import (
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.latex.artifacts import resolve_base_source
+from backend.llm import usage
 from backend.llm.base import LLMCallFailed, LLMJSONError, LLMRateLimitError, parse_json_response
 from backend.llm.factory import make_llm_client
 from backend.llm.providers.cli_agents import ClaudeCLIClient
@@ -37,7 +37,7 @@ from backend.matching.matcher import load_matcher
 from backend.matching.scorer import PROVISIONAL_MIN_CHARS
 from backend.models.job import Job, JobMatch, JobSource
 from backend.models.user import SearchSettings, UserProfile
-from backend.monitor import poller
+from backend.monitor import poller, title_gate
 from backend.monitor.awake import stay_awake
 from backend.monitor.notify import notify_new_match, notify_text
 from backend.monitor.poller import ALERT_PENDING, CLOSED_REASON
@@ -361,8 +361,11 @@ async def _save_detail(
             await db.commit()
             return None
         if short:
-            match.triage = "title_only"
-            match.triage_reason = "Only the title is known. Open the posting to read it."
+            if match.triage != "title_only" or not (match.triage_model or "").startswith(
+                title_gate.MARK
+            ):
+                match.triage = "title_only"
+                match.triage_reason = "Only the title is known. Open the posting to read it."
             _backoff.pop(match_id, None)
             await db.commit()
             return None
@@ -398,6 +401,19 @@ async def _save_verdict(
             await notify_new_match(match, job, name)
         except Exception:
             logger.warning("Shortlist: new match alert failed")
+
+
+async def _search_text() -> str:
+    """What the owner looks for, for the judgement of titles."""
+    async with AsyncSessionLocal() as db:
+        row = (await db.scalars(select(SearchSettings).limit(1))).first()
+        owner = (await db.scalars(select(UserProfile).limit(1))).first()
+        keywords = _extract_json_list(row.keywords, "include") if row else []
+        criteria = row.criteria or {} if row else {}
+        filters = await poller._load_filters(db)
+    wanted = ("Criteria: " + json.dumps(_given(criteria), ensure_ascii=False)
+              + "\nWanted places: " + ", ".join(filters.locations))
+    return wanted + "\nProfile: " + _profile_text(owner, keywords)
 
 
 async def _tick(limit: int) -> None:
@@ -514,6 +530,10 @@ async def shortlist_tick(limit: int = 5) -> None:
             row = (await db.scalars(select(SearchSettings).limit(1))).first()
         if not (row and row.criteria):
             return
+        try:
+            await title_gate.run(_models, _search_text)
+        except Exception as exc:  # noqa: BLE001 - the text could hold the owner's data
+            logger.warning("Shortlist: title gate failed: %s", type(exc).__name__)
         await _tick(limit)
     except Exception as exc:  # noqa: BLE001 - the text could hold the owner's data
         logger.warning("Shortlist: tick could not finish: %s", type(exc).__name__)

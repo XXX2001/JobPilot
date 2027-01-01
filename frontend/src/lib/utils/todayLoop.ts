@@ -1,13 +1,34 @@
+import type { Application, QueueMatch } from '$lib/types/api';
 import type { PrepareRequest } from '$lib/types/assist';
 import type { BlockedAction } from '$lib/types/today';
-import { groupRequests } from '$lib/utils/prepare';
-import { needsUserAction } from '$lib/utils/trackerColumns';
+import { groupRequests, serverDate } from '$lib/utils/prepare';
+import { columnFor, needsUserAction } from '$lib/utils/trackerColumns';
 
 export interface Waiting {
 	count: number;
 	/** Why it waits, in words that follow the count. */
 	text: string;
 	href: string;
+}
+
+/** Jobs that joined the list since midnight here. An older posting can join after a new scoring. */
+export const newToday = (matches: QueueMatch[], now = new Date()): number =>
+	matches.filter((match) => serverDate(match.matched_at).toDateString() === now.toDateString()).length;
+
+/**
+ * Applications that reached an employer in the day of the limit, which ends at *resetsAt*. One that
+ * the owner logged by hand is not JobPilot's. The limit's own counter says something else: it
+ * counts a form that is being filled, and not one that the owner sent from its tab.
+ */
+export function sentToday(applications: Application[], resetsAt: string): number {
+	const start = serverDate(resetsAt).getTime() - 24 * 3600 * 1000;
+	return applications.filter(
+		(row) =>
+			row.method !== 'manual' &&
+			!['to_submit', 'not_submitted'].includes(columnFor(row.status)) &&
+			row.applied_at &&
+			serverDate(row.applied_at).getTime() >= start
+	).length;
 }
 
 const say = (count: number, one: string, more: string, href: string): Waiting[] =>
@@ -28,10 +49,10 @@ export function waitingForOwner(requests: PrepareRequest[], actions: BlockedActi
 		...say(signin.length - captcha, 'form waits for you to sign in', 'forms wait for you to sign in', '/queue'),
 		...say(unclear.length, 'form stopped: say if it was sent', 'forms stopped: say if they were sent', '/queue')
 	];
-	// The same application is counted once: a form above has its row in the tracker too.
+	// The same application is counted once. The server's count leaves out `pending` rows.
 	const shown = new Set(
 		[...ready, ...questions, ...signin, ...unclear]
-			.filter((row) => needsUserAction(row.application_status ?? ''))
+			.filter((row) => ['awaiting_submission', 'needs_verification'].includes(row.application_status ?? ''))
 			.map((row) => row.application_id)
 	);
 	const rest = actions.flatMap((action): Waiting[] => {

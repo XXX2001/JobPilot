@@ -406,7 +406,7 @@
 		</button>
 		<button
 			onclick={() => (activeTab = 'score')}
-			class="flex items-center gap-1.5 text-xs px-4 py-2 border-b-2 transition-colors {activeTab === 'score'
+			class="flex items-center gap-1.5 text-xs px-2.5 sm:px-4 py-2 border-b-2 transition-colors {activeTab === 'score'
 				? 'border-primary text-foreground font-medium'
 				: 'border-transparent text-muted-foreground hover:text-foreground'}"
 		>
@@ -415,14 +415,14 @@
 		</button>
 		<button
 			onclick={() => (activeTab = 'diff')}
-			class="flex items-center gap-1.5 text-xs px-4 py-2 border-b-2 transition-colors {activeTab === 'diff'
+			class="flex items-center gap-1.5 text-xs px-2.5 sm:px-4 py-2 border-b-2 transition-colors {activeTab === 'diff'
 				? 'border-primary text-foreground font-medium'
 				: 'border-transparent text-muted-foreground hover:text-foreground'}"
 		>
 			<FileText size={12} />
 			CV Diff
 			{#if diff.length > 0}
-				<span class="ml-1 px-1.5 py-0.5 rounded-full bg-primary/20 text-primary text-xs">{diff.length}</span>
+				<span class="ml-1 px-1.5 py-0.5 rounded-full bg-primary/10 text-primary text-xs">{diff.length}</span>
 			{/if}
 		</button>
 		<button
@@ -432,14 +432,14 @@
 					loadEmails();
 				}
 			}}
-			class="flex items-center gap-1.5 text-xs px-4 py-2 border-b-2 transition-colors {activeTab === 'emails'
+			class="flex items-center gap-1.5 text-xs px-2.5 sm:px-4 py-2 border-b-2 transition-colors {activeTab === 'emails'
 				? 'border-primary text-foreground font-medium'
 				: 'border-transparent text-muted-foreground hover:text-foreground'}"
 		>
 			<Mail size={12} />
 			Linked Emails
 			{#if linkedMessages.length > 0}
-				<span class="ml-1 px-1.5 py-0.5 rounded-full bg-primary/20 text-primary text-xs">{linkedMessages.length}</span>
+				<span class="ml-1 px-1.5 py-0.5 rounded-full bg-primary/10 text-primary text-xs">{linkedMessages.length}</span>
 			{/if}
 		</button>
 	</div>

@@ -47,17 +47,19 @@
 </script>
 
 <!-- Header -->
-<div id="settings-top" class="mb-6 scroll-mt-4 md:scroll-mt-6">
+<div id="settings-top" class="mb-3 scroll-mt-4 md:scroll-mt-6">
 	<h1 class="text-3xl font-semibold tracking-tight">Settings</h1>
 </div>
 
-<!-- Groups, and the sections of the open one -->
-<nav aria-label="Settings" class="mb-3 flex w-fit max-w-full gap-1 rounded-xl bg-card p-1">
+<!-- Groups, the sections of the open one and the messages: in view also far down the page -->
+<div class="sticky -top-4 z-20 -mx-4 mb-3 bg-background px-4 py-3 md:-top-6 md:-mx-6 md:px-6">
+<nav aria-label="Settings" class="mb-2 flex w-fit max-w-full gap-1 rounded-xl bg-card p-1">
 	{#each SETTINGS as group (group.id)}
 		<a
 			href="/settings?tab={group.sections[0].id}"
 			data-sveltekit-replacestate
 			data-sveltekit-noscroll
+			data-sveltekit-keepfocus
 			aria-current={open === group.id ? 'page' : undefined}
 			onclick={() => press(group, group.sections[0].id)}
 			class="rounded-lg px-3 py-2 text-sm transition-colors sm:px-4 {open === group.id
@@ -68,12 +70,13 @@
 		</a>
 	{/each}
 </nav>
-<nav aria-label="{place.group.label}: sections" class="mb-6 flex flex-wrap gap-x-1 px-1">
+<nav aria-label="{place.group.label}: sections" class="flex flex-wrap gap-x-1 px-1">
 	{#each place.group.sections as section (section.id)}
 		<a
 			href="/settings?tab={section.id}"
 			data-sveltekit-replacestate
 			data-sveltekit-noscroll
+			data-sveltekit-keepfocus
 			onclick={() => press(place.group, section.id)}
 			class="rounded-lg px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
 		>
@@ -82,22 +85,22 @@
 	{/each}
 </nav>
 
-<!-- Messages: in view also when Save was pressed far down the page -->
-<div class="sticky top-0 z-20 max-w-4xl">
+<div class="max-w-4xl">
 	{#if error}
-		<div role="alert" class="flex items-center gap-3 text-sm text-red-400 bg-popover border border-red-500/40 rounded-xl px-4 py-3 mb-4 shadow-lg animate-in fade-in zoom-in-95 duration-200">
+		<div role="alert" class="flex items-center gap-3 text-sm text-red-400 bg-popover border border-red-500/40 rounded-xl px-4 py-3 mt-3 shadow-lg animate-in fade-in zoom-in-95 duration-200">
 			<AlertCircle size={18} class="flex-shrink-0" />
 			<span class="flex-1 font-medium">{error}</span>
 			<button onclick={() => (error = '')} aria-label="Dismiss" class="p-1.5 hover:bg-red-500/20 rounded-md transition-colors"><X size={14} /></button>
 		</div>
 	{/if}
 	{#if successMsg}
-		<div role="status" class="flex items-center gap-3 text-sm text-green-400 bg-popover border border-green-500/40 rounded-xl px-4 py-3 mb-4 shadow-lg animate-in fade-in zoom-in-95 duration-200">
+		<div role="status" class="flex items-center gap-3 text-sm text-green-400 bg-popover border border-green-500/40 rounded-xl px-4 py-3 mt-3 shadow-lg animate-in fade-in zoom-in-95 duration-200">
 			<CheckCircle2 size={18} class="flex-shrink-0" />
 			<span class="flex-1 font-medium">{successMsg}</span>
 			<button onclick={() => (successMsg = '')} aria-label="Dismiss" class="p-1.5 hover:bg-green-500/20 rounded-md transition-colors"><X size={14} /></button>
 		</div>
 	{/if}
+</div>
 </div>
 
 <!--
@@ -108,26 +111,26 @@
 -->
 <div bind:this={content} class="max-w-4xl pb-16">
 	<div hidden={open !== 'you'} class="space-y-12">
-		<section class="scroll-mt-4 md:scroll-mt-6" id="section-profile"><ProfileTab bind:error bind:successMsg /></section>
-		<section class="scroll-mt-4 md:scroll-mt-6" id="section-criteria"><CriteriaTab /></section>
-		<section class="scroll-mt-4 md:scroll-mt-6" id="section-answers"><AnswersTab /></section>
+		<section class="scroll-mt-32" id="section-profile"><ProfileTab bind:error bind:successMsg /></section>
+		<section class="scroll-mt-32" id="section-criteria"><CriteriaTab /></section>
+		<section class="scroll-mt-32" id="section-answers"><AnswersTab /></section>
 	</div>
 	<div hidden={open !== 'search'} class="space-y-12">
-		<section class="scroll-mt-4 md:scroll-mt-6" id="section-search"><SearchTab bind:error bind:successMsg /></section>
-		<section class="scroll-mt-4 md:scroll-mt-6" id="section-sites">
+		<section class="scroll-mt-32" id="section-search"><SearchTab bind:error bind:successMsg /></section>
+		<section class="scroll-mt-32" id="section-sites">
 			<SitesTab bind:error refreshKey={sitesRefreshKey} />
 			<SessionSites active={open === 'search'} />
 		</section>
-		<section class="scroll-mt-4 md:scroll-mt-6" id="section-sources"><SourcesTab bind:error /></section>
-		<section class="scroll-mt-4 md:scroll-mt-6" id="section-monitor"><MonitorTab bind:error /></section>
+		<section class="scroll-mt-32" id="section-sources"><SourcesTab bind:error /></section>
+		<section class="scroll-mt-32" id="section-monitor"><MonitorTab bind:error /></section>
 	</div>
 	<div hidden={open !== 'automation'} class="space-y-12">
-		<section class="scroll-mt-4 md:scroll-mt-6" id="section-autopilot"><AutopilotTab /></section>
-		<section class="scroll-mt-4 md:scroll-mt-6" id="section-form-model"><FormModelTab /></section>
-		<section class="scroll-mt-4 md:scroll-mt-6" id="section-phone"><PhonePage active={open === 'automation'} /></section>
+		<section class="scroll-mt-32" id="section-autopilot"><AutopilotTab /></section>
+		<section class="scroll-mt-32" id="section-form-model"><FormModelTab /></section>
+		<section class="scroll-mt-32" id="section-phone"><PhonePage active={open === 'automation'} /></section>
 	</div>
 	<div hidden={open !== 'system'} class="space-y-12">
-		<section class="scroll-mt-4 md:scroll-mt-6" id="section-integrations"><IntegrationsTab /></section>
-		<section class="scroll-mt-4 md:scroll-mt-6" id="section-system"><SystemTab /></section>
+		<section class="scroll-mt-32" id="section-integrations"><IntegrationsTab /></section>
+		<section class="scroll-mt-32" id="section-system"><SystemTab /></section>
 	</div>
 </div>

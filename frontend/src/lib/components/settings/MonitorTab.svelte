@@ -154,7 +154,7 @@
 					</thead>
 					<tbody class="divide-y divide-border/40">
 						{#each status.sources as source (source.id)}
-							<tr class="hover:bg-muted/10 transition-colors {source.enabled ? '' : 'opacity-80'}">
+							<tr class="hover:bg-muted/10 transition-colors {source.enabled ? '' : 'opacity-90'}">
 								<td class="p-3">
 									<p class="font-medium text-foreground">{source.name}</p>
 									<p class="text-xs text-muted-foreground">{source.adapter}</p>

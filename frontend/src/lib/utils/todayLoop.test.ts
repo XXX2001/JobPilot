@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { Application, QueueMatch } from '$lib/types/api';
 import type { PrepareRequest } from '$lib/types/assist';
-import { waitingForOwner } from './todayLoop';
+import { newToday, sentToday, waitingForOwner } from './todayLoop';
 
 let next = 1;
 const form = (over: Partial<PrepareRequest>) =>
@@ -37,6 +38,8 @@ describe('waitingForOwner', () => {
 
 	it('counts an application once, and keeps what only the tracker knows', () => {
 		expect(lines([form({})], [pending(1)])).toEqual(['1 form is filled: check it and send it /queue']);
+		const unrecorded = form({ status: 'failed', application_status: 'pending' });
+		expect(lines([unrecorded], [pending(1)])[1]).toBe('1 application: say if you sent it /tracker');
 		expect(lines([form({})], [pending(3)])[1]).toBe('2 applications: say if you sent them /tracker');
 		expect(lines([], [pending(1)])).toEqual(['1 application: say if you sent it /tracker']);
 	});
@@ -46,5 +49,22 @@ describe('waitingForOwner', () => {
 			.toEqual(['1 site login has expired /settings?tab=sites']);
 		expect(lines([], [{ kind: 'new', count: 2, label: '2 other things', href: '/x' }])).toEqual(['2 other things /x']);
 		expect(lines([], [])).toEqual([]);
+	});
+});
+
+describe('the figures of the day', () => {
+	it('counts the jobs added since midnight here', () => {
+		const now = new Date(2027, 0, 2, 9);
+		const at = (date: Date) => ({ matched_at: date.toISOString().replace('Z', '') }) as QueueMatch;
+		expect(newToday([at(new Date(2027, 0, 2, 0, 5)), at(new Date(2027, 0, 1, 23, 55))], now)).toBe(1);
+	});
+
+	it('counts what was sent in the day of the limit, whoever pressed send', () => {
+		const row = (over: Partial<Application>) =>
+			({ method: 'auto', status: 'applied', applied_at: '2027-01-01T10:00:00', ...over }) as Application;
+		const count = (...rows: Application[]) => sentToday(rows, '2027-01-02T00:00:00+00:00');
+		expect(count(row({}), row({ method: 'assisted' }), row({ status: 'interview' }))).toBe(3);
+		expect(count(row({ applied_at: '2026-12-31T23:59:00' }), row({ applied_at: null }))).toBe(0);
+		expect(count(row({ status: 'pending' }), row({ status: 'cancelled' }), row({ method: 'manual' }))).toBe(0);
 	});
 });

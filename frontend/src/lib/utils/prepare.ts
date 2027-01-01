@@ -234,9 +234,13 @@ export function shortlist(
 
 // ── Words ────────────────────────────────────────────────────────────────────
 
+/** A time of the server. Without an offset it is UTC. */
+export const serverDate = (iso: string): Date =>
+	new Date(/(?:Z|[+-]\d{2}:\d{2})$/i.test(iso) ? iso : `${iso}Z`);
+
 /** A time of the API, which is UTC and may lack its zone, on the owner's clock. */
 export function localTime(iso: string, now = new Date()): string {
-	const date = new Date(/(?:Z|[+-]\d{2}:\d{2})$/i.test(iso) ? iso : `${iso}Z`);
+	const date = serverDate(iso);
 	const clock = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 	if (date.toDateString() === now.toDateString()) return clock;
 	return `${date.toLocaleDateString([], { weekday: 'long' })} ${clock}`;

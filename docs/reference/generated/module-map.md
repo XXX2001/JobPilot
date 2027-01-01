@@ -233,7 +233,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | File | Lines | Summary |
 |---|---|---|
 | `backend/scheduler/__init__.py` | 3 | The batch search run. |
-| `backend/scheduler/batch_runner.py` | 322 | One search run on request: the owner's own sites, then a CV for the best new matches. |
+| `backend/scheduler/batch_runner.py` | 325 | One search run on request: the owner's own sites, then a CV for the best new matches. |
 
 ## backend/scraping
 

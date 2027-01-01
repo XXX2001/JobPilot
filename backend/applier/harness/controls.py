@@ -63,23 +63,26 @@ NAMED_HERE = (
     "name => document.body.innerText.split(name).length - 1 + [...document."
     "querySelectorAll('[aria-label]')].filter(e => e.ariaLabel === name).length")
 
-# Of an upload, also where a page shortens the name, writes it in capitals, or shows it in a text box or a
-# component of its own. While the file is under way it is not there yet.
-_NAMED = r"""start => { const texts=[document.body.innerText];
+# The lines of a page that name a file, also where it shortens the name ("robin_m..."), writes it
+# in capitals, or shows it in a text box or a component of its own.
+_NAMED = r"""([name,stem]) => { const texts=[document.body.innerText];
     const walk=root=>{ for (const e of root.querySelectorAll('*')) {
         if (e.matches('input:read-only') && !['file','hidden'].includes(e.type)) texts.push(e.value);
         if (e.ariaLabel) texts.push(e.ariaLabel);
         if (e.shadowRoot) { texts.push(...[...e.shadowRoot.children].map(c=>c.innerText||'')); walk(e.shadowRoot); }
     } };
-    walk(document); const busy=/\b(?:uploading|en cours|wird hochgeladen|\d+ ?%)/i;
-    return texts.join('\n').split('\n').filter(line=>!busy.test(line)).join('\n')
-        .toLowerCase().split(start.toLowerCase()).length-1; }"""
+    walk(document);
+    const starts=[name]; for (let n=stem.length; n>5; n--) starts.push(stem.slice(0,n)+'\u2026',stem.slice(0,n)+'...');
+    return texts.join('\n').split('\n').map(s=>s.trim()).filter(s=>
+        starts.some(start=>s.toLowerCase().includes(start.toLowerCase()))); }"""
+# A file that is still on its way.
+UNDER_WAY = re.compile(
+    r"\b(?:uploading|en cours|wird (?:hochgeladen|geladen)|téléversement de|envoi de|chargement|"
+    r"\d{1,2} ?%)", re.I)
 
 
-async def times_named(frame: Frame, name: str) -> int:
-    """How often a page names a file, also by the start of its name."""
-    stem = name.rpartition(".")[0]
-    return await frame.evaluate(_NAMED, stem[:8] if len(stem) > 7 else name)
+async def lines_naming(frame: Frame, name: str) -> list[str]:
+    return await frame.evaluate(_NAMED, [name, name.rpartition(".")[0]])
 
 
 class StoredFile(TypedDict):

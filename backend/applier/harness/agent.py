@@ -97,7 +97,8 @@ from .controls import (
     UPLOAD_BUTTON,
     UPLOAD_FAILED,
     UPLOAD_LINES,
-    times_named,
+    UNDER_WAY,
+    lines_naming,
     UPLOAD_TARGET,
     WRONG_VALUE,
     about_cookies,
@@ -359,24 +360,30 @@ class Attached:
     kind: str = ""  # "" for one that JobPilot leaves alone: it sends the form with the file
     file: str = ""
     lines: tuple[str, ...] = ()  # what the page said beside it before the file went in
-    named: int = 0  # how often the page named the file before
+    named: tuple[str, ...] = ()  # the lines that named the file before
 
 
 @dataclass
 class Asked:
-    """How many fields asked for one document since the last press, and how many got it.
+    """How many fields of a step asked for one document, and how many got it.
 
     A page may draw its inputs anew after each file, or load itself again: the inputs are
     others then, the number of fields is the same.
     """
 
-    clicked: int  # the presses of JobPilot until then
+    step: int
     fields: int
     last: Attached
     given: int = 0
     repeated: bool = False
     inputs: set[Identity] = field(default_factory=set[Identity])
     names: set[str] = field(default_factory=set[str])
+    served: set[str] = field(default_factory=set[str])  # the names of those that got it
+
+
+def field_name(upload: Upload) -> str:
+    """Its own name, without what a page counts in it: "CV (1 of 20 files)"."""
+    return re.sub(r"\d+", "#", upload["own"])
 
 
 @dataclass
@@ -397,6 +404,7 @@ class _Run:
     completion_scrolls: int = 0
     attached: dict[Identity, Attached] = field(default_factory=dict[Identity, Attached])
     asked: dict[str, Asked] = field(default_factory=dict[str, Asked])  # by document
+    form_step: int = 0  # how many steps of the form are behind us
     given_files: Counter[str] = field(default_factory=Counter[str])  # how often each went in
     choosers: list[asyncio.Task[None]] = field(default_factory=list[asyncio.Task[None]])
     #: Upload buttons that JobPilot pressed itself, and the names of the files that went in.
@@ -1319,15 +1327,12 @@ class _Run:
         if upload is None or not upload.file:
             return ""
         name = upload.file
-        lines = await identity[0].evaluate(
-            f"([node,name]) => {{ const e=window.__jobpilotHarness.nodes.get(node); "
-            f"return [...({UPLOAD_LINES})(e), ...document.body.innerText.split('\\n')"
-            f".filter(s=>s.includes(name))]; }}", [identity[2], name])
+        lines = [*await self.lines_beside(identity), *await lines_naming(identity[0], name)]
         for line in lines:
-            said = line.replace(name, " ")
-            if line not in upload.lines and (
+            said = re.sub(re.escape(name), " ", line, flags=re.I)
+            if line not in upload.lines and line not in upload.named and (
                 UPLOAD_FAILED.search(said) and (emptied or not AUTOFILL.search(said))
-                or emptied and name in line
+                or emptied and said != line
                 and len(re.findall(r"[^\W\d_]+", FILE_LIST.sub(" ", said))) > 2
                 and (NOT.search(said) or not TOOK_FILE.search(said))
             ):
@@ -1410,8 +1415,10 @@ class _Run:
         A name that stood there before the upload, of an older file, shows nothing.
         """
         upload = self.attached.get(identity)
-        return upload is not None and bool(upload.file) and (
-            await times_named(identity[0], upload.file) > upload.named)
+        if upload is None or not upload.file:
+            return False
+        new = Counter(await lines_naming(identity[0], upload.file)) - Counter(upload.named)
+        return any(not UNDER_WAY.search(line) for line in new)
 
     async def required_questions(self) -> list[OpenQuestion]:
         pending: list[OpenQuestion] = []
@@ -1718,7 +1725,13 @@ class _Run:
         empty: dict[str, list[Upload]] = {}
         for upload in snap["uploads"]:
             identity = identity_of(snap, upload)
-            if upload["filled"] or identity in self.attached:
+            if identity in self.attached:
+                continue
+            if upload["filled"]:
+                for asked in self.asked.values():
+                    if identity in asked.inputs:  # The site copied the file into this field.
+                        asked.fields -= 1
+                        self.attached[identity] = asked.last
                 continue
             frame = snap["_frame_refs"][upload["frame"]]
             # Snapshot upload labels may include a shared parent's text. Read the
@@ -1756,17 +1769,18 @@ class _Run:
             identity = identity_of(snap, upload)
             if any(file in line for line in await self.lines_beside(identity)):
                 beside.add(identity)
-        if asked.clicked != self.result.clicked:
+        if asked.step != self.form_step:
             # A later step asks again, unless it shows the file in the field.
             waiting = [u for u in empty if identity_of(snap, u) not in beside]
         else:
             # "Replace CV" after "CV" names the file beside it, another field does not.
-            new = {u["own"] for u in empty if u["own"] and identity_of(snap, u) not in beside}
+            new = {field_name(u) for u in empty if u["own"] and identity_of(snap, u) not in beside}
             asked.fields += len(new - asked.names)
             asked.names |= new
             waiting = sorted(empty, key=lambda u: (
-                identity_of(snap, u) in beside, identity_of(snap, u) not in asked.inputs,
-            ))[:asked.fields - asked.given]
+                identity_of(snap, u) in beside, field_name(u) in asked.served,
+                identity_of(snap, u) not in asked.inputs,
+            ))[:max(0, asked.fields - asked.given)]
             if not waiting and not await self.upload_settled(
                     [identity_of(snap, u) for u in empty], asked.last) and not asked.repeated:
                 asked.repeated = True
@@ -1791,7 +1805,10 @@ class _Run:
                 if await self.upload_shown(identity) or await self.upload_failed(
                         identity, emptied=True):
                     return True
-            if time.monotonic() > self.uploaded_at + _UPLOAD_SHOWN_S:
+            waited = time.monotonic() - self.uploaded_at
+            busy = [line for line in await lines_naming(inputs[0][0], last.file)
+                    if UNDER_WAY.search(line)]
+            if waited > _UPLOAD_SHOWN_S * (4 if busy else 1):
                 return False
             await asyncio.sleep(0.25)
 
@@ -1876,19 +1893,21 @@ class _Run:
                     place=await step_place(self.page.main_frame)))
             identity, file = identity_of(snap, candidate), self.setup.documents[kind].name
             record = Attached(kind, file, tuple(await self.lines_beside(identity)),
-                              await times_named(identity[0], file))
+                              tuple(await lines_naming(identity[0], file)))
             await attach(self.page, snap, candidate, self.setup.documents[kind])
             self.uploaded_at = time.monotonic()
             self.given_files[kind] += 1
             self.attached[identity] = record
             asked = self.asked.get(kind)
-            if asked is None or asked.clicked != self.result.clicked:
+            if asked is None or asked.step != self.form_step:
                 fields = [upload for upload, document in pending if document == kind]
                 asked = self.asked[kind] = Asked(
-                    self.result.clicked, len(fields), record,
+                    self.form_step, len(fields), record,
                     inputs={identity_of(snap, upload) for upload in fields},
-                    names={upload["own"] for upload in fields})
+                    names={field_name(upload) for upload in fields})
             asked.last, asked.given = record, asked.given + 1
+            if candidate["own"]:
+                asked.served.add(field_name(candidate))
             append_once(self.result.uploads, kind)
             await self.stop_if_sent()
             self.took_step("upload", candidate["label"], changed=True)
@@ -2658,6 +2677,7 @@ class _Run:
     def pass_step(self):
         """The values given so far are behind us; their fields may be gone."""
         self.passed.update(self.read_back)
+        self.form_step += 1
         self.corrected = False
         self.refused.clear()
         self.result.passed = list(self.result.typed)

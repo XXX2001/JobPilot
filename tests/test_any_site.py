@@ -9,6 +9,7 @@ from backend.applier.harness import agent
 from backend.applier.harness.form_model import Fact
 from tests.test_harness_facts import (  # noqa: F401
     browser,
+    choice,
     page,
     pytestmark,
     run,
@@ -167,14 +168,46 @@ async def test_five_real_fields_each_get_the_file(page, cv):  # noqa: F811
 
 
 @pytest.mark.parametrize("before, said, times, ready", [
-    ("Last application: robin-cv.pdf", "''", 2, False),  # an old file proves nothing
+    ("Last: robin-cv.pdf", "'Last: robin-cv.pdf'", 2, False),  # an old file proves nothing
+    ("Current file: robin-cv.pdf (2024)", "'Current file: robin-cv.pdf (today)'", 1, True),
     ("", "'Uploading robin-cv.pdf'", 2, False),
+    ("", "'robin-cv.pdf 100%'", 1, True),
     ("", "'ROBIN-CV.PDF'", 1, True),
-    ("", "'robin-cv\u2026'", 1, True),
+    ("", "'robin-c\u2026'", 1, True),
+    ("", "'robin-c\u2026 is too large'", 1, False),
+    ("", "'Robin: no file yet'", 2, False),
 ])
 async def test_only_a_new_name_shows_that_the_file_arrived(  # noqa: F811
         page, cv, before, said, times, ready):
-    await page.set_content(f"<p>{before}</p>" + redrawing(said))
+    await page.set_content(redrawing(said).replace("<p id=said>", f"<p id=said>{before}"))
     result = await run(page, [], facts=FACTS, documents={"cv": cv})
     assert await page.evaluate("files") == times
     assert result.report.ready is ready, result.report
+
+
+async def test_a_press_on_the_same_step_asks_for_nothing_again(page, cv):  # noqa: F811
+    """Each choice draws the input anew, and its name counts the files."""
+    await page.set_content(f"""<form onsubmit="return false"><ul id=list></ul><div id=box></div>{NAME}
+        {choice("Work permit?", "a")}{choice("Remote?", "b")}{SEND}</form><script>
+        window.sent = 0; window.files = 0;
+        function draw() {{ box.innerHTML = '<label>CV (' + files + ' of 20 files)<input type=file></label>';
+          box.querySelector('input').onchange = e => {{ files++;
+            list.innerHTML += '<li>' + e.target.files[0].name + '</li>'; setTimeout(draw, 20); }}; }}
+        draw(); document.querySelectorAll('[type=radio]').forEach(r => r.onchange = draw);</script>""")
+    result = await run(
+        page, [("CLICK", "Yes", "a", "Work permit?"), ("CLICK", "Yes", "b", "Remote?")],
+        facts=[*FACTS, Fact("a", "Work permit", "Yes"), Fact("b", "Remote", "Yes")],
+        documents={"cv": cv})
+    assert await page.evaluate("files") == 1 and result.report.ready, result.report
+
+
+async def test_two_fields_drawn_anew_together_get_one_file_each(page, cv):  # noqa: F811
+    await page.set_content(f"""<form onsubmit="return false">{NAME}<div id=box></div><ul id=list></ul>
+        {SEND}</form><script>window.sent = 0; window.files = [];
+        function draw() {{ box.innerHTML = ['CV', 'CV in English'].map(name =>
+            '<div><label>' + name + '<input type=file></label></div>').join('');
+          box.querySelectorAll('input').forEach((e, i) => e.onchange = () => {{ files.push(i);
+            list.innerHTML += '<li>' + e.files[0].name + '</li>'; setTimeout(draw, 20); }}); }}
+        draw();</script>""")
+    await run(page, [], facts=FACTS, documents={"cv": cv})
+    assert await page.evaluate("files") == [0, 1]

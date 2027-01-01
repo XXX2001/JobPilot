@@ -344,15 +344,15 @@ The same holds for a `<button>` that stands in no form and names, in its own `hr
 
 ### One file for each upload field
 
-Common upload libraries throw their file input away after each file and put an empty one in its place, sometimes without its name or label. Other pages load themselves again. So JobPilot does not try to recognise an input: it counts (`backend/applier/harness/agent.py#Asked`). As many fields as asked for the document at the first look since the last press, so many files go in (`backend/applier/harness/agent.py#_Run.still_asking`):
+Common upload libraries throw their file input away after each file and put an empty one in its place, sometimes without its name or label. Other pages load themselves again. So JobPilot does not try to recognise an input: it counts (`backend/applier/harness/agent.py#Asked`). As many fields as asked for the document at the first look at a step of the form, so many files go in (`backend/applier/harness/agent.py#_Run.still_asking`):
 
-- **Which input:** one that was there before the upload and has no file named beside it comes first.
-- **One more field** counts when it has another name of its own and the file is not named beside it. "Replace CV" with the file beside it is the same field.
-- **After a press** the count starts again: a later step that asks again gets the file, unless it is named beside the field.
-- **When all have their file** and an input is still empty, the page gets 8 s to name the file or to refuse it. When it does neither, the file goes in once more, and then no more.
+- **Which input:** first one without the file named beside it, then one whose name had no file yet, then one that stood there before the upload.
+- **One more field** counts when it has another name of its own (numbers left out) and the file is not named beside it. "Replace CV" with the file beside it is the same field. A field that the site filled by itself counts no more.
+- **On the next step** the count starts again: a field there gets the file, unless it is named beside it.
+- **When all have their file** and an input is still empty, the page gets 8 s to name the file or to refuse it, and 32 s while it says that the file is under way. When it does neither, the file goes in once more, and then no more.
 - **The limit:** a form gets the same document 10 times at most.
 
-The ready check counts the document as present when the page names it more often than before the upload (`backend/applier/harness/agent.py#_Run.upload_shown`). A shortened name, one in capitals, in a text box or inside a component counts too; "Uploading ..." does not.
+The ready check counts the document as present when a line of the page names it that did not stand there before the upload (`backend/applier/harness/agent.py#_Run.upload_shown`, `backend/applier/harness/controls.py#lines_naming`). A shortened name ("robin_m..."), one in capitals, in a text box or inside a component counts too; "Uploading ..." does not. The same lines are read for a refusal.
 
 ### A document through the page's upload button
 

@@ -1147,13 +1147,8 @@ async def test_an_account_for_a_picked_job_needs_the_terms_permission(
     assert seen[-1] == ("invented-1", given, ["jobs.example.com"])
 
 
-async def test_without_a_form_model_the_owner_sends(auto, monkeypatch):
-    seen = []
-
-    async def apply(**kwargs):
-        seen.append((kwargs["mode"].value, kwargs["unattended"]))
-        return SimpleNamespace(status="cancelled", message="")
-
+async def test_without_a_form_model_the_form_keeps_its_place(auto, monkeypatch):
+    apply = AsyncMock()
     monkeypatch.setattr(auto.engine, "apply", apply)
     (match,) = await seed(URL)
     async with AsyncSessionLocal() as db:
@@ -1161,7 +1156,9 @@ async def test_without_a_form_model_the_owner_sends(auto, monkeypatch):
         await db.commit()
         await prepare.enqueue(db, [match], {})
     await auto.tick()
-    assert seen == [("assisted", False)]
+    (request,) = await rows()
+    apply.assert_not_awaited()
+    assert request.status == "queued" and prepare._stopped.reason == "form_model"
 
 
 async def test_the_limit_of_a_new_day_is_checked_before_the_click():

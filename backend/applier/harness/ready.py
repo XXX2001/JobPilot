@@ -431,9 +431,9 @@ async def _check_ready(run: _Run) -> ReadyReport:
                     break
         elif kind == 'fill':
             # A number beside a dialling code is the number only under its own code.
-            shown, kept = kept, run.kept(value, kept)
-            if kept and isinstance(shown, str):
-                wrong = await wrong_under(frame, node, value, shown)
+            held, kept = kept, run.kept(value, kept)
+            if kept and isinstance(held, str):
+                wrong = await wrong_under(frame, node, value, held)
                 kept = not wrong
         if not kept:
             append_once(not_read_back, f'{label} ({wrong})' if wrong else label)

@@ -10,9 +10,7 @@ from backend.latex.letter_file import LETTER_ASKED
 from backend.llm import language
 from backend.security.sanitizer import sanitize_for_prompt, wrap_untrusted
 
-VOICES = ("neutral", "feminine", "masculine")
 TEXT_CHARS = 1200  # what the form driver types at most
-
 
 
 @dataclass(frozen=True)

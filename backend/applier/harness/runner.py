@@ -78,7 +78,14 @@ from .execute import act
 from .form_config import LOCAL_ONLY_HINT, FormModelConfig, load_form_config, usable_models
 from .form_model import CONCERNS, Fact, ModelChain
 from .infer import infer
-from .outcome import Doubt, HarnessBlocked, HarnessResult, PostingClosed
+from .outcome import (
+    Doubt,
+    HarnessBlocked,
+    HarnessResult,
+    PostingClosed,
+    was_pressed,
+    watch_press,
+)
 from .page_types import Control, Identity, Snapshot, controls, identity_of
 from .phone import wrong_under
 from .site_entry import open_site_form, site_button
@@ -107,6 +114,8 @@ if TYPE_CHECKING:
     from backend.applier.engine import ApplicantInfo
 
 logger = logging.getLogger(__name__)
+MAYBE_BY_OWNER = (
+    "The form may have been sent in the tab meanwhile. Look on the job site before applying again.")
 MAY_BE_SENT = "The page may have sent the application after the CAPTCHA was answered."
 PAGE_CHANGED = (
     "The page changed after the last check, so JobPilot did not send the form. "
@@ -873,15 +882,21 @@ class _Review:
 
     async def with_owner(self) -> _Ended:
         note = ""
+        assert self.submit is not None and self.result.submit_action is not None
+        await watch_press(self.page, self.result.submit_action)
         for _ in range(MAX_REVIEW_ROUNDS):
             reviewed = await observe(self.page)
             await self.show(self.fields, note)
             try:
                 with owner_answers(self.page):
-                    if not await self.attempt.approved():
-                        return _Ended(RESULT_CANCELLED, "Cancelled by user.")
+                    approved, why = await self.attempt.approved(), "Cancelled by user."
             except ReviewTimedOut as exc:
-                return _Ended(RESULT_CANCELLED, str(exc))
+                approved, why = False, str(exc)
+            if not approved:
+                # He may have pressed the button in the tab himself.
+                if await was_pressed(self.page, self.submit[0]):
+                    return _Ended(RESULT_NEEDS_VERIFICATION, MAYBE_BY_OWNER)
+                return _Ended(RESULT_CANCELLED, why)
             if await dialog_left_open(self.page):
                 return _Ended(RESULT_AWAITING_USER, DIALOG_OPEN)
             if patches := self.attempt.corrections:
@@ -1207,23 +1222,23 @@ async def harness_apply(
     unattended: bool = False,
 ) -> ApplicationResult | None:
     """Fill one form and say what became of it; None when no form model is chosen."""
-    config = await load_form_config()
-    if config.mode == 'off':
-        return None
     state, models = RequestState(request_id), []
     async with stay_awake('JobPilot is filling a form'):
         try:
             try:
+                config = await load_form_config()
+                if config.mode == 'off':
+                    return None
                 models, note = await _ready_models(config)
-            except ValueError as exc:
-                outcome = ApplicationResult(
-                    status=RESULT_FAILED, method=mode, message=str(exc))
-            else:
-                outcome = await Filling(
-                    mode=mode, apply_url=apply_url, match_id=job_id, applicant=applicant,
-                    cv_pdf=cv_pdf, letter_pdf=letter_pdf, attempt=attempt, models=models,
-                    state=state, unattended=unattended).run()
-                outcome.message = note + outcome.message
+            except Exception as exc:  # Nothing is open yet.
+                return ApplicationResult(status=RESULT_FAILED, method=mode, message=(
+                    str(exc) if isinstance(exc, ValueError) else
+                    f"JobPilot could not start: {type(exc).__name__}. Nothing was opened."))
+            outcome = await Filling(
+                mode=mode, apply_url=apply_url, match_id=job_id, applicant=applicant,
+                cv_pdf=cv_pdf, letter_pdf=letter_pdf, attempt=attempt, models=models,
+                state=state, unattended=unattended).run()
+            outcome.message = note + outcome.message
             await _save_request(outcome, state)
             return outcome
         except asyncio.CancelledError:
@@ -1300,7 +1315,9 @@ class Filling:
         return ApplicationResult(
             status=status, method=self.mode, message=self.flow.clean(message).strip(),
             evidence=self.flow.clean(evidence),
-            next_action_url=self.flow.clean(tab.url) if tab is not None and keep else url,
+            # The address of a tab that the owner closed is still known.
+            next_action_url=self.flow.clean(
+                self.page.url if self.page is not None else self.apply_url) if keep else url,
             maybe_sent=maybe_sent,
         )
 

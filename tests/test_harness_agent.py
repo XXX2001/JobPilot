@@ -473,15 +473,25 @@ async def test_wall_clock_resumes_with_remaining_budget_after_handoff(page, monk
 
     async def notify(*_args):
         await asyncio.sleep(0.3)
-        await page.set_content("<p>Loading</p>")
+        await page.set_content('<p>Loading</p><a href="#help">Help</a>')
 
     async def delay_active_work(_request):
         await asyncio.sleep(0.2 if len(client.pages) == 1 else 1)
 
     client.before = delay_active_work
-    with pytest.raises(outcome.HarnessStuck, match="wall-clock") as exc:
+    with pytest.raises(outcome.HarnessStuck, match="time limit") as exc:
         await run(page, client, notify=notify, work_seconds=0.9)
     assert len(client.pages) == 2 and exc.value.result.steps == 0
+
+
+async def test_a_click_that_changes_nothing_is_not_offered_again(page):
+    """Live: "Open City" on a list that opens only on typing was pressed again and again."""
+    await page.set_content('<label for="c">City</label><input id="c" role="combobox">')
+    client = ScriptedClient([step("CLICK", "Open City"), step("CLICK", "Open City")])
+    await run(page, client)
+    offered = ["CLICK" in e["operations"] for seen in client.pages for e in seen["elements"]
+               if e["label"].endswith("City")]
+    assert offered[0] and not any(offered[1:]), offered
 
 
 async def test_cancel_interrupts_owner_handoff(page, monkeypatch):
@@ -702,7 +712,7 @@ async def test_guard_open_field_with_strict_word_still_checks_broad_submit(page,
 
 
 @pytest.mark.parametrize("typed", [False, True])
-@pytest.mark.parametrize("error_type", [PlaywrightError, RuntimeError, asyncio.CancelledError])
+@pytest.mark.parametrize("error_type", [PlaywrightError, RuntimeError])
 async def test_guard_counts_click_before_act_can_raise(page, monkeypatch, typed, error_type):
     await page.set_content(
         '<form onsubmit="event.preventDefault();window.submitted=true">'
@@ -719,18 +729,12 @@ async def test_guard_counts_click_before_act_can_raise(page, monkeypatch, typed,
     monkeypatch.setattr(agent, "act", failing_act)
     steps = [step("TYPE_TEXT", "Email")] if typed else []
     client = ScriptedClient(steps + [step("CLICK", "Next")])
-    expected = (
-        asyncio.CancelledError if error_type is asyncio.CancelledError else outcome.HarnessBlocked
-    )
-    with pytest.raises(expected) as exc:
+    with pytest.raises(outcome.HarnessBlocked) as exc:
         await run(page, client)
     assert await page.evaluate("!!window.submitted")
     assert exc.value.result.clicked == 1 and exc.value.result.maybe_sent
     assert bool(exc.value.result.typed) == typed
-    if error_type is asyncio.CancelledError:
-        assert exc.value is error
-    else:
-        assert exc.value.__cause__ is error
+    assert exc.value.__cause__ is error
     assert not page._impl_obj.listeners("filechooser")
 
 

@@ -510,15 +510,25 @@ async def test_field_drawn_again_without_its_value_is_named(page):
     assert result.report.not_read_back == ["Full name"] and result.stop == "needs_owner"
 
 
-@pytest.mark.parametrize("shown,ready", [("Remote", True), ("Choose", False)])
-async def test_list_built_from_a_button_is_read(page, shown, ready):
+@pytest.mark.parametrize("shown,complete", [("Remote", True), ("Choose", False)])
+async def test_list_built_from_a_button_is_read(page, shown, complete):
     await page.set_content(f'''<label>Name<input value="Robin Example"></label>
         <b id="q">Work location *</b><button type="button" aria-haspopup="listbox"
         aria-labelledby="q">{shown}</button>''')
     current = worker(page, facts=FACTS)
     report = await ready.check_ready(current)
-    assert report.ready is ready and report.missing == ([] if ready else ["Work location *"])
-    assert ("Work location *: Remote" in current.result.site_filled) is ready
+    assert report.ready is complete and report.missing == ([] if complete else ["Work location *"])
+    assert ("Work location *: Remote" in current.result.site_filled) is complete
+
+
+async def test_a_form_that_is_hidden_after_the_last_value_is_not_ready(page):
+    """The page may have sent it: telling the owner to submit would invite a second send."""
+    await page.set_content("""<form><label>Name<input onchange="setTimeout(() => {
+        document.forms[0].style.display = 'none'; said.textContent = 'Thank you'; }, 50)"></label>
+        <button>Send application</button></form><p id="said"></p>""")
+    result = await run(page, [("TYPE_TEXT", "Name", "name")])
+    assert result.stop == "needs_owner" and not result.report.ready
+    assert "The form is no longer shown" in result.report.missing
 
 
 async def test_picked_option_of_a_button_list_is_ready(page):

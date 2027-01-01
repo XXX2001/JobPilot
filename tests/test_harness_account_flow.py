@@ -781,30 +781,32 @@ async def test_optin_accessible_name_cannot_hide_its_visible_label(page, service
     assert not any(checked) and "Choice" not in result.chosen
 
 
-async def test_captcha_handoff_resumes_account_path_after_owner_solves_it(
+async def test_a_captcha_on_a_signin_page_waits_until_the_owner_is_past_that_page(
     page, services, monkeypatch
 ):
+    """He may be signing in himself: JobPilot presses nothing beside him."""
     services[0].find_account.return_value = object()
     await page.goto(URL + "/signin")
     await page.locator("input[type=email]").evaluate("e => e.remove()")
     monkeypatch.setattr(agent, "_POLL_SECONDS", 0)
-    monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 3)
-    client = ScriptedClient(
-        [
-            step("DONE", page_kind="captcha"),
-            step("CLICK", "Connexion", page_kind="login_wall"),
-            step("CLICK", "Postuler"),
-        ],
-    )
+    monkeypatch.setattr(agent, "HANDOFF_TIMEOUT_S", 5)
+    client = ScriptedClient([step("DONE", page_kind="captcha"), step("CLICK", "Postuler")])
+    asked = []
 
-    async def solve(*_):
+    async def solve(kind, _message):
         await page.evaluate("document.body.append(document.createElement('button'))")
+        asked.append(kind)
 
-    notify = AsyncMock(side_effect=solve)
-    result = await run(page, client, account_flow=flow(services), notify=notify)
-    assert result.stop == "submit_point"
-    assert notify.await_args.args[0] == "captcha"
-    assert services[0].record_account.await_args.kwargs["status"] == "signed_in"
+        async def sign_in():
+            await asyncio.sleep(0.5)
+            asked.append(len(client.pages))
+            await page.get_by_role("button", name="Connexion").click()
+
+        asked.append(asyncio.create_task(sign_in()))
+
+    result = await run(page, client, account_flow=flow(services), notify=solve)
+    assert result.stop == "submit_point" and result.clicked == 0
+    assert asked[0] == "captcha" and asked[2] == 1  # no step while he was on that page
 
 
 @pytest.mark.parametrize(
@@ -858,7 +860,7 @@ async def test_critic_google_alone_does_not_hand_off(page, services, google):
         notify=notify,
     )
     assert result.stop in {"ready", "needs_owner", "submit_point"}
-    notify.assert_not_awaited()
+    assert "login" not in [call.args[0] for call in notify.await_args_list]
     services[0].find_account.assert_not_awaited()
 
 
@@ -1294,6 +1296,9 @@ async def test_google_is_preferred_and_records_only_google_before_application(
     start = URL + "/google?password&mode=" + mode
     await page.goto(start)
     client = ScriptedClient([step("CLICK", "Postuler")])
+    # As the registry does: an account that was recorded is found.
+    services[0].find_account.side_effect = lambda key: (
+        SimpleNamespace(key=key, status="active") if services[0].record_account.await_count else None)
     result = await run(page, client, account_flow=flow(services, password))
     assert result.stop == "submit_point" and result.doubt.by != "press"
     assert len(client.pages) == 1

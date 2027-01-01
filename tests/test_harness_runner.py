@@ -25,7 +25,8 @@ from backend.applier.harness.outcome import (
 )
 from backend.applier.harness.snapshot import observe
 from backend.applier.harness.writing import TextWanted
-from backend.applier.review import Attempt
+from backend.applier.review import Attempt, ReviewTimedOut
+from backend.browser.chrome import AttachBlocked
 from backend.config import settings
 from backend.database import AsyncSessionLocal
 from backend.models.job import Job, JobMatch
@@ -250,9 +251,49 @@ async def test_a_correction_is_typed_and_shown_again(monkeypatch, tab):
     assert len(owner.shown) == 2 and "corrected@example.com" in owner.shown[-1].values()
 
 
+@pytest.mark.parametrize("ended", ["cancelled", "timed out", "tab closed"])
+async def test_a_press_of_the_owner_during_the_review_is_not_forgotten(monkeypatch, tab, ended):
+    """He sent it in the tab and then closed the review: the job must not be free again."""
+    script(monkeypatch)
+
+    async def presses(fields):
+        await tab.page.locator("#submit").click()
+        if ended == "tab closed":
+            await tab.page.close()
+        if ended == "timed out":
+            raise ReviewTimedOut("Confirmation timed out after 30 minutes")
+
+    outcome = await apply(tab, mode="auto", job_id=42, attempt=Owner(presses))
+    assert outcome.status == "needs_verification" and outcome.maybe_sent
+
+
+async def test_a_review_that_ends_without_a_press_frees_the_job(monkeypatch, tab):
+    script(monkeypatch)
+
+    async def looks(fields):
+        await tab.page.locator("#email").click()
+
+    outcome = await apply(tab, mode="auto", job_id=42, attempt=Owner(looks))
+    assert outcome.status == "cancelled" and not outcome.maybe_sent
+
+
+@pytest.mark.parametrize("fault, words", [
+    ("settings", "Nothing was opened"), ("dialog", "Close the open dialog box")])
+async def test_what_fails_before_a_page_is_open_is_no_doubt(monkeypatch, tab, fault, words):
+    script(monkeypatch)
+    if fault == "settings":
+        monkeypatch.setattr(runner, "load_form_config", AsyncMock(side_effect=OSError("locked")))
+    else:
+        monkeypatch.setattr("backend.browser.chrome.open_context",
+                            AsyncMock(side_effect=AttachBlocked()))
+    outcome = await apply(tab, mode="auto", job_id=42)
+    assert outcome.status == "failed" and words in outcome.message and not outcome.maybe_sent
+
+
 @pytest.mark.parametrize("change", [
     "email.value='changed@example.com'", "replaceFirstName()",
-    "submit.replaceWith(submit.cloneNode(true))", "email.value='invalid'", "the CV"])
+    "submit.replaceWith(submit.cloneNode(true))", "email.value='invalid'", "the CV",
+    "location.hash='#another-step'"])
 async def test_a_form_that_changed_since_the_review_is_not_sent(
         monkeypatch, tab, change):
     script(monkeypatch, step("WAIT"), *FILLED)

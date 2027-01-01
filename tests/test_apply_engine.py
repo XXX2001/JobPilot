@@ -304,3 +304,21 @@ async def test_an_old_approval_does_not_answer_a_new_review(monkeypatch):
     assert attempt.corrections == {}
     with pytest.raises(ReviewTimedOut):
         await attempt.approved()
+
+
+async def test_the_owner_can_cancel_the_attempt_that_runs(driver):
+    """The Cancel button of the screen arrives as a signal for the job."""
+    engine = ApplicationEngine(10)
+    (match_id,) = await seed_job()
+
+    async def runs(*, attempt, **_kwargs):
+        engine.signal_cancel(match_id + 1)
+        other = attempt.cancel.is_set()
+        engine.signal_cancel(match_id)
+        assert not other and attempt.cancel.is_set()
+        return ApplicationResult(status="cancelled", method="auto")
+
+    driver.side_effect = runs
+    assert (await apply(engine, match_id)).status == "cancelled"
+    (app,), _ = await rows_of(match_id)
+    assert app.status == "cancelled" and app.quota_reserved_at is None

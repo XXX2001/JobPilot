@@ -987,7 +987,6 @@ async def _fill(db: AsyncSession, app, engine, request_id: int, match_id: int, a
     from backend.api.applications import ApplyRequest, application_inputs
     from backend.applier import tailor
     from backend.applier.engine import ApplyMode
-    from backend.applier.harness.form_config import load_form_config
     from backend.latex.artifacts import ArtifactError
 
     end, reason = "failed", ""
@@ -997,8 +996,7 @@ async def _fill(db: AsyncSession, app, engine, request_id: int, match_id: int, a
         elif (application := await blocking_application(db, match_id, apply_url)) is not None:
             reason = blocked_message(application)
         else:
-            # The older decision endpoint has no check of where an answer comes from.
-            unattended = (await autopilot.load(db)).on and (await load_form_config()).mode != "off"
+            unattended = (await autopilot.load(db)).on
             mode = ApplyMode.AUTO if unattended else ApplyMode.ASSISTED
             # The CV adapted to this job when it passed every check, else the base CV.
             choice = await tailor.choose_cv(db, app, match_id, request_id, applications.DATA_DIR)

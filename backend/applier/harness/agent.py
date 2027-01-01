@@ -166,7 +166,10 @@ from .outcome import (
     PostingClosed,
     ReadyReport,
     SendWatch,
+    Stop,
     open_question,
+    was_pressed,
+    watch_press,
 )
 from .page_types import (
     Action,
@@ -2125,7 +2128,7 @@ class _Run:
                             return
                         if phone is not None and phone.opened and phone.live:
                             continue  # The owner is in the tab: nothing is read until Done.
-                        if google_host(self.page.url) or kind == "login_wall" and (
+                        if google_host(self.page.url) or (
                                 await self.setup.account_flow.detect(self.page) is not None):
                             continue
                         snap = await self.observation()
@@ -2490,7 +2493,7 @@ class _Run:
                         if outcome == "unchanged":
                             # JobPilot's own press counts too: it may have sent the form.
                             self.result.owner_pressed = (
-                                baseline is not None or await self.was_pressed())
+                                baseline is not None or await was_pressed(self.page))
                             current = await self.observation()
                             self.result.submit_action = next(
                                 (a for a in controls(current) if a["kind"] == "click"
@@ -2509,7 +2512,7 @@ class _Run:
                     initialized = True
                     if not doubted:
                         self.suspect("press", page=await self.page_before(before, watch[2]))
-                    await self.watch_press(action)
+                    await watch_press(self.page, action)
                     async with self.phone_link("press") as phone:
                         if phone is not None:
                             timeout.reschedule(
@@ -2553,39 +2556,12 @@ class _Run:
                     return "unreadable"
                 return await last_read()
 
-    async def watch_press(self, action: Control):
-        """Note a press of this button (or a form sent), for a page that shows no reaction."""
-        for frame in self.page.frames:
-            try:
-                await frame.evaluate("""labels => {
-                    window.__jobpilotPressed = false;
-                    const clean = t => String(t||'').replace(/\\s+/g,' ').trim();
-                    addEventListener('submit', () => { window.__jobpilotPressed = true; }, true);
-                    addEventListener('click', event => {
-                        const e = event.composedPath().find(x => x.matches &&
-                            x.matches('button,a,input,[role="button"]'));
-                        if (e && labels.includes(clean(e.innerText || e.value || e.ariaLabel)))
-                            window.__jobpilotPressed = true;
-                    }, true);
-                }""", [action["label"], action["full_label"]])
-            except PlaywrightError:
-                continue
-
     def pass_step(self):
         """The values given so far are behind us; their fields may be gone."""
         self.passed.update(self.read_back)
         self.corrected = False
         self.refused.clear()
         self.result.passed = list(self.result.typed)
-
-    async def was_pressed(self):
-        for frame in self.page.frames:
-            try:
-                if await frame.evaluate("window.__jobpilotPressed === true"):
-                    return True
-            except PlaywrightError:
-                return True  # Unreadable: nobody can say that it was not pressed.
-        return False
 
     async def left_page(self, snap: Snapshot, action: Control):
         if self.page.url != snap["url"]:
@@ -2923,7 +2899,7 @@ class _Run:
         ))
 
     async def finish(
-        self, snap: Snapshot, stop: str = "ready", action: Control | None = None,
+        self, snap: Snapshot, stop: Stop = "ready", action: Control | None = None,
         last: bool = False,
     ) -> HarnessResult | None:
         """The result for the owner, or None when the run goes on.

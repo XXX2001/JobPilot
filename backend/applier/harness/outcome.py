@@ -160,6 +160,36 @@ class SendWatch:
             self.page.remove_listener("request", self.note)
 
 
+async def watch_press(page: Page, action: Control) -> None:
+    """Note a press of this button (or a form sent), for a page that shows no reaction."""
+    for frame in page.frames:
+        with suppress(PlaywrightError):
+            await frame.evaluate("""labels => {
+                window.__jobpilotPressed = false;
+                const clean = t => String(t||'').replace(/\\s+/g,' ').trim();
+                addEventListener('submit', () => { window.__jobpilotPressed = true; }, true);
+                addEventListener('click', event => {
+                    const e = event.composedPath().find(x => x.matches &&
+                        x.matches('button,a,input,[role="button"]'));
+                    if (e && labels.includes(clean(e.innerText || e.value || e.ariaLabel)))
+                        window.__jobpilotPressed = true;
+                }, true);
+            }""", [action["label"], action["full_label"]])
+
+
+async def was_pressed(page: Page, form: Frame | None = None) -> bool:
+    """Whether the watched button was pressed. A new document in the frame *form* counts too:
+    it may be what follows the press."""
+    for frame in {*page.frames, *([form] if form else [])}:
+        try:
+            pressed = await frame.evaluate("window.__jobpilotPressed ?? null")
+        except PlaywrightError:
+            return True  # Unreadable: nobody can say that it was not pressed.
+        if pressed or pressed is None and frame is form:
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class PageBefore:
     """The page before something that may have sent the application."""
@@ -182,9 +212,14 @@ class Doubt:
     upload: PageBefore | None = None  # the page before the first file of this step
 
 
+#: How a run ended: the button that sends is left to the owner (``submit_point``), the site
+#: already has the application, the owner is needed, or the form is ready.
+type Stop = Literal["ready", "needs_owner", "submit_point", "already_received"]
+
+
 @dataclass
 class HarnessResult:
-    stop: str
+    stop: Stop
     submit_action: Control | None
     typed: dict[str, Typed]
     needs_you: list[str]
@@ -207,7 +242,7 @@ class HarnessResult:
     model: str = ""
     report: ReadyReport | None = None
     site_filled: list[str] = field(default_factory=list[str])
-    waiting_for: str = ""
+    waiting_for: Literal["", "captcha", "permission"] = ""
     work_seconds: float = 0
     # Without the owner: the notices ticked for him, and the offers left empty.
     accepted_terms: list[str] = field(default_factory=list[str])

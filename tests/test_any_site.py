@@ -293,3 +293,68 @@ async def test_the_way_of_a_partner_is_never_taken(page):  # noqa: F811
     with suppress(HarnessBlocked):
         await run(page, [("CLICK", "Upload your CV from LinkedIn", "none")], facts=FACTS)
     assert await page.evaluate("got") == []
+
+
+@pytest.mark.parametrize("said, names", [
+    ("Interview on 5 January at 10:00 with the team.", ("Decline interview", "OK")),
+    ("Le poste demande de travailler la nuit.", ("Je refuse", "OK")),
+    ("Votre disponibilit\u00e9 : 1er f\u00e9vrier", ("Refuser", "Modifier")),
+    ("We process your personal data as described in our privacy policy.", ("Decline", "Accept")),
+    ("May we keep your CV for two years?", ("Decline", "Accept")),
+    ("We use cookies.", ("Refuser et s'abonner pour 2 \u20ac", "Accepter")),
+    ("We use cookies.", ("Refuse and delete my entries", "Accept")),
+])
+async def test_a_question_over_the_page_is_not_refused(page, said, names):  # noqa: F811
+    """Only cookies, tracking and offers of the site are refused. The rest asks the applicant."""
+    await page.set_content(over(FORM, *((name, GONE) for name in names), said=said))
+    with suppress(HarnessBlocked):
+        await run(page, [("CLICK", names[0], "none")], facts=FACTS)
+    assert await page.evaluate("pressed") == []
+
+
+@pytest.mark.parametrize("refusal", ["Deny", "Non merci", "Nein, danke", "Tout rejeter", "Nur notwendige Cookies"])
+async def test_the_refusal_is_taken_when_the_model_would_accept(page, refusal):  # noqa: F811
+    await page.set_content(over(FORM, ("Accept all", GONE), (refusal, GONE), said="Cookies help us."))
+    result = await run(page, [("CLICK", "Accept all", "none")], facts=FACTS)
+    assert await page.evaluate("pressed") == [refusal]
+    assert result.report.ready
+
+
+async def test_a_required_box_of_a_form_in_a_fixed_container_stays_a_question(page):  # noqa: F811
+    await page.set_content(f"""<script>window.sent = 0</script><div style="position:fixed;inset:0">
+        <label><input type=checkbox required>I have read the privacy policy</label>
+        <a href=#>Cookies</a>{SEND}</div>""")
+    with suppress(HarnessBlocked):
+        result = await run(page, [], facts=FACTS)
+        assert not result.report.ready and (result.open_questions or result.needs_you or result.report.missing)
+
+
+UPLOAD = "<input type=file name=upload required>"
+
+
+@pytest.mark.parametrize("field, files", [
+    (f"<h3>Your documents</h3><div><label>Upload file{UPLOAD}</label></div>", 1),
+    (f"<div>{UPLOAD}</div>", 1),
+    (f"<h3>Identity card</h3><div><label>Upload file{UPLOAD}</label></div>", 0),
+    (f"<h3>Dipl\u00f4me</h3><div><div>{UPLOAD}</div></div>", 0),
+    (f"<h3>Work samples</h3><div><label>File{UPLOAD}</label></div>", 0),
+    (f"<table><tr><td>Zeugnisse</td><td>{UPLOAD}</td></tr></table>", 0),
+    ("<p id=why>Your identity card, both sides</p><input type=file required aria-describedby=why>", 0),
+    (f"<div>{UPLOAD}</div><p>Copy of your residence permit</p>", 0),
+    (f"<h2>Step 3: Photo of yourself</h2><div>{UPLOAD}</div>", 0),
+])
+async def test_an_upload_without_a_name_gets_the_cv_only_when_nothing_names_it(  # noqa: F811
+        page, cv, field, files):
+    await page.set_content(f"<script>window.sent = 0</script><form>{NAME}{field}{SEND}</form>")
+    with suppress(HarnessBlocked):
+        await run(page, [], facts=FACTS, documents={"cv": cv})
+    assert await page.evaluate("document.querySelector('[type=file]').files.length") == files
+
+
+@pytest.mark.parametrize("name", ["Add LinkedIn CV", "CV aus Ihrem XING-Profil importieren", "Upload CV via Dropbox"])
+async def test_a_partner_on_an_upload_button_is_never_taken(page, cv, name):  # noqa: F811
+    await page.set_content(f"""<script>window.sent = 0; window.got = []</script><form>{NAME}
+        <button type=button onclick="got.push(1)">{name}</button>{SEND}</form>""")
+    with suppress(HarnessBlocked):
+        await run(page, [("CLICK", name, "none")], facts=FACTS, documents={"cv": cv})
+    assert await page.evaluate("got") == []

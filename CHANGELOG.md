@@ -6,11 +6,11 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ## Forms on any site — 2027-01-01
 
-- **A notice over the page is refused whatever its words** ("Je refuse", "Continue without accepting"). A notice that
+- **A notice about cookies, tracking or a newsletter is refused in many more words** ("Je refuse", "Non merci"). A notice that
   only offers "Accept" and "Manage" is left alone, and its switches are no questions.
 - **A page that asks how you want to apply:** JobPilot takes "Apply manually", else your CV from the device. It never
   takes the way of LinkedIn, Indeed, Google and alike on an employer's site.
-- **A form with one required upload field without a name** gets the CV.
+- **A form with one required upload field without a name** gets the CV, unless anything near it names another document.
 
 ## Nothing waits for you — 2027-01-01
 

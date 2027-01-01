@@ -349,7 +349,7 @@ A header, menu, search area or footer outside a form, a sign-in box (a form with
 
 ### What the site lays over the form
 
-The page reader marks a control `layer` when it stands in a dialog, or in a box fixed over the page, that holds no text field, list, radio or file input (`backend/applier/harness/snapshot.js`). In such a box the form model may press a refusal in any wording, also "Je refuse" or "Continuer sans accepter" (`backend/applier/harness/form_model.py#refuses`). All of this must hold: the accessible name and the visible words both begin with a refusal and accept nothing after it, the same box also offers to accept or to choose, the button sends nothing and opens no page, and the text does not speak of the application. One button is pressed twice at most; a notice that stays is left alone.
+The page reader marks a control `layer` when it stands in a dialog, or in a box fixed over the page, that holds no text field, list, radio or file input (`backend/applier/harness/snapshot.js`). In such a box the form model may press a refusal in many wordings, also "Je refuse", "Non merci" or "Continuer sans accepter" (`backend/applier/harness/form_model.py#refuses`). All of this must hold: the text, without the names of its buttons, is about cookies, tracking or an offer of the site such as a newsletter; the accessible name and the visible words refuse and say nothing else ("Refuse and subscribe" is another act); the same box also offers to accept or to choose; and the button sends nothing and opens no page. "We work at night." with "I refuse" and "OK" is a question to the applicant, and is left to the usual rules. One button is pressed twice at most; a notice that stays is left alone.
 
 ### Several ways into a form
 
@@ -357,7 +357,11 @@ Some sites first ask how to apply: sign in, a CV from the device, the profile of
 
 - **By hand** goes first, when the page has a sign-in box, no other field, and exactly one way that says "apply" and "by hand" or "as a guest" (`backend/applier/harness/agent.py#_Run.by_hand`). It is pressed behind the entry guard.
 - **A CV from the device** is given by the normal upload code where there is no way by hand.
-- **The way of a partner** (LinkedIn, Indeed, Xing, Google, Facebook, Apple) is never pressed on an employer's page or an application system, neither by the form model nor as an upload button (`backend/applier/harness/agent.py#_Run.partners_way`).
+- **The way of a partner** (LinkedIn, Indeed, Xing, Google, Facebook, Apple) is never pressed on an employer's page or an application system, neither by the form model nor as an upload button; on a button that takes a file, a partner's name alone is enough (`backend/applier/harness/agent.py#_Run.partners_way`).
+
+### A file field without a name
+
+A required file input that says only "Upload file" gets the CV when it is the only one of the page, no step before took the CV, and nothing near it says what it is for: its heading, description, table row, the text beside it and the title of the page (`backend/applier/harness/controls.py#_names_no_document`).
 
 ### One file for each upload field
 

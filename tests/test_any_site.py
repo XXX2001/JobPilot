@@ -237,6 +237,22 @@ async def test_a_notice_over_the_page_is_refused_whatever_its_words(page, refusa
     assert result.report.ready and not result.open_questions
 
 
+@pytest.mark.parametrize("more", [
+    "Pour en savoir plus, consultez notre politique de confidentialité",
+    "Nos recettes sont faites maison.",  # Not a pure notice: the words of the button decide.
+])
+async def test_going_on_without_accepting_is_no_step_of_the_form(page, more):  # noqa: F811
+    """Live 2027-01-02: the banner hid the fields, and its refusal was held as "Next"."""
+    said = f"Notre site utilise des cookies afin de mesurer l'audience.</p><p>{more}"
+    await page.set_content(over(FORM.replace(" value=Robin", ""), (
+        "Continuer sans accepter", GONE), ("Tout accepter", GONE), said=said).replace(
+            "inset:0", "left:0;bottom:0;width:480px;height:95vh"))
+    result = await run(page, [("CLICK", "Continuer sans accepter", "none"),
+                              ("TYPE_TEXT", "First name", "first")], facts=FACTS)
+    assert await page.evaluate("pressed") == ["Continuer sans accepter"]
+    assert result.report.ready and not result.open_questions
+
+
 @pytest.mark.parametrize("name, said", [
     ("Refuse and accept the terms", "We use cookies."),
     ("Accept all", "We use cookies."),

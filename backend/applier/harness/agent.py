@@ -3083,6 +3083,10 @@ class _Run:
         return True
 
     def advances(self, action: Control):
+        if about_cookies(action) and refusal_rank(action.get("full_label", "")) is not None:
+            # "Continuer sans accepter" (live 2027-01-02): held as the next step of a form that
+            # was still empty, the banner stayed in front of the fields.
+            return False
         return self.account is None and not refuses(action) and (
             any(ADVANCE_PATTERN.fullmatch(label) for label in click_labels(action))
             or action.get("role") not in CHOICE_ROLES | {"option", "menuitemradio", "combobox"}

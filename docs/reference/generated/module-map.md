@@ -101,7 +101,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/snapshot.py` | 369 | Frame-aware DOM snapshots and semantic freshness checks. |
 | `backend/applier/harness/stranger.py` | 207 | Where the "Apply" button of a job page leads a visitor who is signed in nowhere. |
 | `backend/applier/harness/trace.py` | 94 | One line for each step of a form, so that a run can be read afterwards. |
-| `backend/applier/harness/unattended.py` | 3441 | What autopilot may accept, leave out and send without the owner. |
+| `backend/applier/harness/unattended.py` | 3450 | What autopilot may accept, leave out and send without the owner. |
 | `backend/applier/harness/writing.py` | 168 | The prompt for a text that JobPilot writes into a form: a letter or an open answer. |
 
 ## backend/applier/recaptcha_inpage

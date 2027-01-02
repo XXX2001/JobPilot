@@ -19,8 +19,9 @@ Three forms of the first day ended "not sent" although the forms themselves were
   papers name it nowhere. "NAME Logistics" is another company, and a name that is an ordinary word gets no answer.
 - **An upload that only says "No file selected, Choose File" is named by the words around it**, when those are "Resume"
   or "CV" and nothing else.
-- **One form can no longer stop the whole program.** The text of one page kept JobPilot busy for half an hour, and no
-  other form, search or page was served. Work that holds the program for more than 30 seconds is now ended where it
+- **A page with thousands of empty lines is read at once.** A list of countries made of web components leaves them in
+  the text, and one pattern of JobPilot needed half an hour for it. Nothing else was served meanwhile.
+- **One form can no longer stop the whole program.** Work that holds the program for more than 30 seconds is now ended where it
   stands, the log names the place, and only that form ends.
 - **A box "I accept" that stays open tells what the page says beside it**, so that the reason can be read.
 

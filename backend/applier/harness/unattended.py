@@ -1376,9 +1376,18 @@ _RUNS_ON = re.compile(
 )
 
 
+def _short_gap(gap: re.Match[str]) -> str:
+    """A run of blanks as one or two line ends, or as the one blank that it amounts to."""
+    return "\n" * min(gap[0].count("\n"), 2) or next(
+        (c for c in gap[0] if len(f"a{c}a".splitlines()) > 1), " ")
+
+
 def _lines(text: str) -> list[str]:
     # A soft hyphen or a joiner inside a word shows nothing and would hide the word.
     text = "".join(c for c in text if unicodedata.category(c) != "Cf")
+    # The time of _RUNS_ON grows with the cube of a run of blanks. A list whose entries are web
+    # components leaves thousands of empty lines (live 2027-01-02: half an hour for one page).
+    text = re.sub(r"\s+", _short_gap, text)
     return [" ".join(line.split()) for line in _RUNS_ON.sub(" ", text).splitlines()]
 
 

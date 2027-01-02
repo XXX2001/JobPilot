@@ -1,5 +1,9 @@
 """The false holds of the first day: the real forms of 2 January 2027, with invented names."""
 
+import random
+import re
+import time
+
 import pytest
 
 from backend.applier.harness import denials, runner
@@ -8,6 +12,7 @@ from backend.applier.harness.controls import document_for
 from backend.applier.harness.form_model import Fact
 from backend.applier.harness.infer import Papers, Proposal, allowed
 from backend.applier.harness.outcome import HarnessResult, open_question
+from backend.applier.harness.snapshot import observe
 from tests.test_autopilot_holds import (  # noqa: F401
     BOTH,
     LINKEDIN,
@@ -219,3 +224,56 @@ def test_the_document_of_a_pressed_button_is_not_changed_by_the_words_around_the
     both = {"cv": "cv.pdf", "letter": "letter.pdf"}
     assert document_for(target, both, default="letter") == "letter"
     assert document_for(target, both) == "cv"
+
+
+# ── A page that is mostly empty lines ─────────────────────────────────────────
+
+def old_lines(text):
+    return [" ".join(line.split()) for line in u._RUNS_ON.sub(" ", text).splitlines()]
+
+
+@pytest.mark.parametrize("gap", ["\n", " \n", "\n      \n", "\r\n", "\xa0\n", " "])
+def test_thousands_of_empty_lines_cost_no_time(gap):
+    began = time.monotonic()
+    lines = u._lines("Country*" + gap * 20_000 + "Albania")
+    assert time.monotonic() - began < 2
+    assert " ".join(filter(None, lines)) == "Country* Albania"
+
+
+def test_a_short_gap_reads_as_before():
+    draw = random.Random(1)
+    for _ in range(3000):
+        text = "".join(draw.choice(
+            ["\n", " ", "\n\n", "\t", "\u2028", "\r\n", "the", "Terms", "of", ",", ":", "and", "(", "We", "é"])
+            for _ in range(12))
+        assert list(filter(None, u._lines(text))) == list(filter(None, old_lines(text))), repr(text)
+
+
+LIST = """<div id="list"></div><script>
+customElements.define('x-entry', class extends HTMLElement { connectedCallback() {
+  this.attachShadow({mode: 'open'}).innerHTML = `
+      <div>
+
+        <span>
+          <slot></slot>
+        </span>
+      </div>
+`; }});
+document.getElementById('list').innerHTML = Array.from({length: 240}, (_, i) => `
+  <x-entry role="option">
+
+    Land ${i}
+
+  </x-entry>
+`).join('');</script>"""
+
+
+async def test_a_list_of_web_components_is_read_at_once(tab):  # noqa: F811
+    await tab.page.set_content(f"<h1>Apply</h1><label>Name<input></label>{LIST}")
+    await observe(tab.page)
+    began = time.monotonic()
+    read = await u.read_page(tab.page)
+    assert max(len(gap) for gap in re.findall(r"\s+", "\n".join(read.words))) > 500
+    u.step_lines(read, False)
+    assert u.accepted_by_sending(read.words) == []
+    assert time.monotonic() - began < 5

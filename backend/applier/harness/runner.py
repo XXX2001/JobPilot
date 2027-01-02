@@ -815,7 +815,8 @@ async def check_send(
         # Of a line that is partly the notice first what is not of it: that is why it holds.
         said = [beside_the_notice(line, site) if noticed else [] for line in kept]
         reasons.append("the site sends a document or profile it holds: " + "; ".join(
-            f'"{". ".join(other)}" in: {line}' if other else line
+            f'"{". ".join(other)}" in: {line}' if other and other != beside_the_notice(line, "")
+            else line
             for other, line in zip(said, kept, strict=True))[:300])
     if more:
         reasons.append("after the notice of the site stands: " + "; ".join(more)[:300])

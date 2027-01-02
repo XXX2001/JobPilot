@@ -13,7 +13,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/database.py` | 136 | The database: its engine, its sessions, and the migrations at the start. |
 | `backend/defaults.py` | 27 | Shared default values and length limits. |
 | `backend/logging_config.py` | 62 | One JSON object per log line, on stderr and in ``<data>/logs/jobpilot.log``. |
-| `backend/main.py` | 369 | The FastAPI application: startup, middleware, routers, health and static files. |
+| `backend/main.py` | 371 | The FastAPI application: startup, middleware, routers, health and static files. |
 
 ## backend/api
 
@@ -95,7 +95,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/phone.py` | 415 | A phone number beside a dialling code that the page shows. |
 | `backend/applier/harness/picks.py` | 275 | Choose an entry in a list that is opened by a search box of the page. |
 | `backend/applier/harness/ready.py` | 488 | Whether the form is complete: every field read from the page again, before a send. |
-| `backend/applier/harness/runner.py` | 2016 | Run the form driver for one application, then review or send the filled form. |
+| `backend/applier/harness/runner.py` | 2017 | Run the form driver for one application, then review or send the filled form. |
 | `backend/applier/harness/send_guard.py` | 591 | Visible step evidence and progress during an owner's advance click. |
 | `backend/applier/harness/site_entry.py` | 129 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
 | `backend/applier/harness/snapshot.py` | 369 | Frame-aware DOM snapshots and semantic freshness checks. |
@@ -292,6 +292,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/utils/__init__.py` | 3 | Small helpers shared across the backend. |
 | `backend/utils/browser_path.py` | 30 | The Chromium that browser-use starts. |
+| `backend/utils/loop_guard.py` | 75 | Nothing that runs on the event loop may stop the whole program. |
 | `backend/utils/time.py` | 25 | Centralized UTC time helpers. |
 
 ## scripts

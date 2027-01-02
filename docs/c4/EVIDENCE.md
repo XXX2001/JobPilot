@@ -97,24 +97,24 @@ Relationships: 125, of which 0 tagged `assumed`.
 | Form loop | Press by a stranger | where does this button lead? |  | backend/applier/harness/agent.py:3041 -> now line 3047 | MOVED |
 | Form loop | Field and upload worker | 5. types or attaches |  | backend/applier/harness/agent.py:3543 -> now line 3549 | MOVED |
 | Page reader | JobPilot Chrome | reads every frame | cdp | backend/applier/harness/snapshot.py:233 | OK |
-| Runner | Answers and persona | loads the stored facts |  | backend/applier/harness/runner.py:1529 -> now line 1555 | MOVED |
-| Runner | Chrome adapter and site policy | opens a tab |  | backend/applier/harness/runner.py:1571 -> now line 1597 | MOVED |
-| Runner | Phone hand-over | offers the tab to the phone |  | backend/applier/harness/runner.py:1652 -> now line 1678 | MOVED |
-| Runner | Form loop | fills the form |  | backend/applier/harness/runner.py:1427 -> now line 1453 | MOVED |
-| Runner | Send gate | may it be sent? |  | backend/applier/harness/runner.py:1867 -> now line 1893<br>backend/applier/harness/runner.py:1789 -> now line 1815<br>backend/applier/harness/runner.py:1884 -> now line 1910 | MOVED<br>MOVED<br>MOVED |
-| Send gate | Autopilot policy | last permission before the click |  | backend/applier/harness/runner.py:1795 -> now line 1821 | MOVED |
-| Send gate | Attempt and review | shows the filled form and waits |  | backend/applier/harness/runner.py:909 -> now line 932<br>backend/applier/harness/runner.py:928 -> now line 951 | MOVED<br>MOVED |
+| Runner | Answers and persona | loads the stored facts |  | backend/applier/harness/runner.py:1529 -> now line 1556 | MOVED |
+| Runner | Chrome adapter and site policy | opens a tab |  | backend/applier/harness/runner.py:1571 -> now line 1598 | MOVED |
+| Runner | Phone hand-over | offers the tab to the phone |  | backend/applier/harness/runner.py:1652 -> now line 1679 | MOVED |
+| Runner | Form loop | fills the form |  | backend/applier/harness/runner.py:1427 -> now line 1454 | MOVED |
+| Runner | Send gate | may it be sent? |  | backend/applier/harness/runner.py:1867 -> now line 1894<br>backend/applier/harness/runner.py:1789 -> now line 1816<br>backend/applier/harness/runner.py:1884 -> now line 1911 | MOVED<br>MOVED<br>MOVED |
+| Send gate | Autopilot policy | last permission before the click |  | backend/applier/harness/runner.py:1795 -> now line 1822 | MOVED |
+| Send gate | Attempt and review | shows the filled form and waits |  | backend/applier/harness/runner.py:909 -> now line 933<br>backend/applier/harness/runner.py:928 -> now line 952 | MOVED<br>MOVED |
 | Send gate | Submission check | was it sent? |  | backend/applier/harness/runner.py:596 -> now line 600 | MOVED |
 | Send gate | Consent and page judge | what does sending accept? |  | backend/applier/harness/runner.py:715 -> now line 717 | MOVED |
 | Send gate | Executor | the click that sends |  | backend/applier/harness/runner.py:599 -> now line 603 | MOVED |
 | Send gate | Answer provenance | is every answer proven? |  | backend/applier/harness/runner.py:700 -> now line 749 | MOVED |
-| Send gate | Send watch | sent meanwhile? |  | backend/applier/harness/runner.py:1032 -> now line 1055 | MOVED |
+| Send gate | Send watch | sent meanwhile? |  | backend/applier/harness/runner.py:1032 -> now line 1056 | MOVED |
 | Press by a stranger | Application sites | presses Apply, signed out | http | backend/applier/harness/stranger.py:182<br>backend/applier/harness/stranger.py:184 | OK<br>OK |
-| Field and upload worker | Form models | writes open answers and letters | llm | backend/applier/harness/runner.py:1525 -> now line 1551 | MOVED |
+| Field and upload worker | Form models | writes open answers and letters | llm | backend/applier/harness/runner.py:1525 -> now line 1552 | MOVED |
 | Field and upload worker | Executor | fills |  | backend/applier/harness/agent.py:3543 -> now line 3549<br>backend/applier/harness/agent.py:2170 -> now line 2176 | MOVED<br>MOVED |
 | Gmail API sync | Gmail and Google sign-in | Gmail API, read only | http | backend/gmail/client.py:9 | OK |
 | Mailbox read in Chrome | JobPilot Chrome | reads the Gmail page | cdp | backend/gmail/chrome_list.py:171 | OK |
-| Access boundary | REST routers | admits commands with a session |  | backend/main.py:225 | OK |
+| Access boundary | REST routers | admits commands with a session |  | backend/main.py:225 -> now line 56 | MOVED |
 | REST routers | Autopilot policy | reads and sets permissions |  | backend/api/autopilot.py:88 | OK |
 | REST routers | Application engine | apply now, review decision |  | backend/api/apply.py:225<br>backend/api/apply.py:280 | OK<br>OK |
 | REST routers | Phone hand-over | claims the phone link |  | backend/api/handover.py:143 | OK |
@@ -124,14 +124,14 @@ Relationships: 125, of which 0 tagged `assumed`.
 | REST routers | Paced search plan | asks for a first visit |  | backend/api/sites.py:149 | OK |
 | REST routers | Paced search plan | search button fills the plan |  | backend/api/queue.py:217 | OK |
 | REST routers | Document pipelines | letters and regeneration |  | backend/api/documents.py:226 | OK |
-| Timers | Prepare queue | prepare_tick, 15 s | timer | backend/main.py:175 | OK |
-| Timers | Discovery monitor | monitor_tick, 30 s | timer | backend/main.py:179 | OK |
-| Timers | Paced search plan | search_tick, 30 s | timer | backend/main.py:182 | OK |
-| Timers | Shortlist | shortlist_tick, 120 s | timer | backend/main.py:174 | OK |
-| Timers | Gmail API sync | gmail_poll | timer | backend/main.py:116 | OK |
-| Timers | Mailbox read in Chrome | mailbox_poll | timer | backend/main.py:172 | OK |
+| Timers | Prepare queue | prepare_tick, 15 s | timer | backend/main.py:175 -> now line 176 | MOVED |
+| Timers | Discovery monitor | monitor_tick, 30 s | timer | backend/main.py:179 -> now line 180 | MOVED |
+| Timers | Paced search plan | search_tick, 30 s | timer | backend/main.py:182 -> now line 183 | MOVED |
+| Timers | Shortlist | shortlist_tick, 120 s | timer | backend/main.py:174 -> now line 175 | MOVED |
+| Timers | Gmail API sync | gmail_poll | timer | backend/main.py:116 -> now line 117 | MOVED |
+| Timers | Mailbox read in Chrome | mailbox_poll | timer | backend/main.py:172 -> now line 173 | MOVED |
 | JobPilot Chrome | Job boards | signed-in posting pages | http | backend/scraping/chrome_reader.py:261 | OK |
-| JobPilot Chrome | Application sites | shows and submits forms | http | backend/applier/harness/runner.py:1582 -> now line 1608 | MOVED |
+| JobPilot Chrome | Application sites | shows and submits forms | http | backend/applier/harness/runner.py:1582 -> now line 1609 | MOVED |
 | Launcher | Backend | starts and waits for health | proc | scripts/launcher/main.py:510 | OK |
 | Launcher | JobPilot Chrome | opens the app in it | proc | scripts/launcher/main.py:352 | OK |
 | Web interface | Access boundary | REST and live events | http | frontend/src/lib/api.ts:57<br>frontend/src/lib/stores/websocket.ts:66 | OK<br>OK |

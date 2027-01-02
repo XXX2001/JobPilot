@@ -81,6 +81,7 @@ from backend.scraping.chrome_reader import ChromePostings
 from backend.scraping.plan import PacedSearch
 from backend.scraping.scrapling_fetcher import ScraplingFetcher
 from backend.scraping.source_health import SourceHealthTracker
+from backend.utils.loop_guard import loop_guard
 
 logger = logging.getLogger("jobpilot")
 
@@ -206,7 +207,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception:
         logger.exception("The follow-up scan failed at startup (non-fatal)")
     _start_scheduler(app)
-    yield
+    async with loop_guard():
+        yield
     app.state.scheduler.shutdown(wait=False)
     await regeneration.cancel_all(app)  # they stay 'running' and are resumed at the next start
 

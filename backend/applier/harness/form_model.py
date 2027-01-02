@@ -836,6 +836,7 @@ _IDENTITY = {
 
 def plain_identity(question: str, fact: Fact) -> bool:
     """Name, e-mail and the like in the field that asks for just that: nothing to check anew."""
+    question = re.sub(r"\bgiven name\(s\)", "given name", question, flags=re.I)
     label = re.sub(r"[*:()]|\b(?:required|obligatoire|erforderlich|pflichtfeld)\b", " ", _normal(question))
     label = re.sub(r"^(?:your|votre|ihre?)\s+", "", " ".join(label.split()))
     meaning = _normal(fact.meaning)

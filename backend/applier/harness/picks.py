@@ -1,5 +1,5 @@
 # pyright: strict, reportPrivateUsage=false
-"""Choose an entry in a list that is opened by a search box of the page.
+"""Choose an entry in a list opened by a search box or button.
 
 Some systems draw a question as a text field that searches a list: the list opens elsewhere in
 the page, holds a part of its entries at a time, and what is typed is no answer. The page reader
@@ -38,12 +38,12 @@ _SCROLLER = r"""list => { const moves = e => e.scrollHeight > e.clientHeight + 2
 # Each entry with its place in the whole list, so that the same entry is counted once while
 # the list draws other parts.
 _ROWS = r"""([list, box]) => { const clean = s => (s || '').replace(/\s+/g, ' ').trim();
-    const top = box ? box.getBoundingClientRect().top - box.scrollTop : 0;
+    const top = box ? box.getBoundingClientRect().top - box.scrollTop : list.getBoundingClientRect().top;
     return {end: !box || box.scrollTop + box.clientHeight >= box.scrollHeight - 2,
         rows: window.__jobpilotHarness.rows(list).map(r => [clean(r.innerText),
             Math.round(r.getBoundingClientRect().top - top)])}; }"""
 _ROW = r"""([list, box, text, at]) => { const clean = s => (s || '').replace(/\s+/g, ' ').trim();
-    const top = box ? box.getBoundingClientRect().top - box.scrollTop : 0;
+    const top = box ? box.getBoundingClientRect().top - box.scrollTop : list.getBoundingClientRect().top;
     const same = window.__jobpilotHarness.rows(list).filter(r => clean(r.innerText) === text &&
         Math.abs(r.getBoundingClientRect().top - top - at) <= 4);
     return same.length === 1 ? same[0] : null; }"""
@@ -67,7 +67,8 @@ async def node_handle(frame: Frame, node: int) -> ElementHandle | None:
 async def chosen(control: ElementHandle) -> list[str]:
     """The entries that the box shows as chosen."""
     return await control.evaluate(
-        "e => e.isConnected && window.__jobpilotHarness?.picker?.(e)?.chosen || []")
+        """e => !e.isConnected ? [] : e.matches('button[aria-haspopup=listbox]') ?
+            [e.innerText.trim()] : window.__jobpilotHarness?.picker?.(e)?.chosen || []""")
 
 
 async def _opened(control: ElementHandle, wait: float = _LIST_WAIT_S) -> ElementHandle | None:
@@ -115,6 +116,39 @@ async def _entries(
     return None
 
 
+@dataclass
+class ButtonList:
+    """One level of an open list, including entries outside the viewport."""
+
+    owner: ElementHandle
+    popup: ElementHandle
+    entries: list[tuple[str, int]]
+    box: ElementHandle | None
+
+    async def choose(self, page: Page, frame: Frame, value: str) -> bool:
+        place = match_option([text for text, _ in self.entries], value)
+        if place is None:
+            return False
+        entry = self.entries[place]
+        if self.box:
+            await self.box.evaluate(
+                "(e, at) => e.scrollTo({top: at - e.clientHeight / 2, behavior: 'instant'})",
+                entry[1])
+            await asyncio.sleep(_LOOK_S)
+        if not await self.owner.evaluate(
+                "(e,l) => window.__jobpilotHarness.openList(e)===l", self.popup):
+            raise StalePage("The list changed before the choice")
+        return await _press_entry(page, frame, self.popup, self.box, entry)
+
+
+async def button_list(page: Page, frame: Frame, owner: ElementHandle) -> ButtonList | None:
+    found = await _opened(owner)
+    if found is None or await found.evaluate("l => l.getAttribute('aria-multiselectable')==='true'"):
+        return None
+    read = await _entries(page, frame, found)
+    return ButtonList(owner, found, *read) if read else None
+
+
 async def pick(page: Page, frame: Frame, control: ElementHandle, select: Choose, *, text: str | None = None) -> Pick:
     """Open the list of the search box *control* and choose the one entry that *select* names.
 
@@ -126,7 +160,19 @@ async def pick(page: Page, frame: Frame, control: ElementHandle, select: Choose,
     await note_work(page, control)
     found = await _opened(control, _LOOK_S * 2)
     if found is None:
-        await press(page, control)
+        try:
+            await press(page, control)
+        except StalePage:
+            # Only the input obscured by its own selection. Focus can open the
+            # list by itself, otherwise send the click to that input alone.
+            if frame.parent_frame or not await control.evaluate("""e => {
+                const c=window.__jobpilotHarness;
+                if (!e.isConnected || !c?.underSelection(e)) return false;
+                e.focus();
+                if (e.matches(':focus') && !c.openList(e) && c.underSelection(e)) e.click();
+                return true;
+            }"""):
+                raise
         found = await _opened(control)
     if found is None and text:
         await enter_text(page, control, text)
@@ -187,7 +233,9 @@ async def _press_entry(page: Page, frame: Frame, found: ElementHandle, box: Elem
         for settled in (False, True):
             entry = (await frame.evaluate_handle(_ROW, [found, box, *wanted])).as_element()
             if entry is None or await entry.evaluate(
-                    "e => window.__jobpilotHarness.entrySubmits(e)"):
+                    """e => !e.isConnected || window.__jobpilotHarness.entrySubmits(e) ||
+                        !!e.closest('a[href],:disabled,[aria-disabled=true]') ||
+                        !!e.querySelector('a[href],button,input')"""):
                 return False
             if not settled:
                 await entry.evaluate(
@@ -221,6 +269,15 @@ async def is_open(control: ElementHandle) -> bool:
 async def close(page: Page, control: ElementHandle) -> None:
     """Close a list that stays open. Never by a key inside a dialog: it would close the form."""
     try:
+        # Toggle only the same open, non-submitting button. The popup may
+        # cover it, in which case Escape is still available outside dialogs.
+        if await control.evaluate("""e => e.matches('button[type=button][aria-expanded=true]') &&
+                window.__jobpilotHarness?.openList?.(e) && !window.__jobpilotHarness.entrySubmits(e)"""):
+            try:
+                await press(page, control)
+                await asyncio.sleep(_LOOK_S)
+            except StalePage:
+                pass
         if await control.evaluate(
                 "e => !!window.__jobpilotHarness?.openList?.(e) && "
                 "!e.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')"):
@@ -253,9 +310,9 @@ _CODE = re.compile(r"(?<![\w+])\+ ?(\d{1,3})(?![\s-]?\d)")
 def country_of(number: phonenumbers.PhoneNumber) -> Choose:
     """Chooses the one entry that shows the dialling code and the country of *number*."""
     region = phonenumbers.region_code_for_number(number) or ""
-    names = [*_ALSO.get(region, ()), *filter(None, (
+    names = [region, *_ALSO.get(region, ()), *filter(None, (
         geocoder.country_name_for_number(number, language)
-        for language in ("en", "fr", "de", "es", "it", "pt", "nl")))]
+        for language in ("en", "fr", "de", "es", "it", "pt", "nl", "el")))]
     alone = len(phonenumbers.COUNTRY_CODE_TO_REGION_CODE.get(number.country_code or 0, ())) == 1
 
     def select(entries: Sequence[str]) -> int | None:
@@ -265,11 +322,12 @@ def country_of(number: phonenumbers.PhoneNumber) -> Choose:
             same(re.sub(r"[()\[\]]", " ", _CODE.sub(" ", entries[i])).strip(" :-–,"), name)
             for name in names)]
         # Countries can share a code: then only the name tells which one it is.
-        found = named or (coded if alone else [])
+        bare = [i for i in coded if not re.search(r"\w", _CODE.sub("", entries[i]))]
+        found = named or (bare if alone else [])
         return found[0] if region and len(found) == 1 else None
 
     return select
 
 
-__all__ = ["Pick", "chosen", "close", "country_of", "entry_of", "is_open", "node_handle", "pick",
+__all__ = ["ButtonList", "button_list", "Pick", "chosen", "close", "country_of", "entry_of", "is_open", "node_handle", "pick",
            "same", "taken"]

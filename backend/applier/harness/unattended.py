@@ -1207,6 +1207,13 @@ _COUNT = re.compile(
     r"benachrichtigung(?:en)?|nachricht(?:en)?)(?: total)?")
 
 
+# A past employment question names the companies the question covers. Remove
+# only that reference. Any wording about sharing, terms or money still counts.
+_FORMER_GROUP = re.compile(
+    r"^(have you (?:ever |previously )?worked for [\w &'’-]{1,100})"
+    r" or (?:any |one )?of (?:its|it's|their) (?:subsidiaries|affiliates)(?= as |$)")
+
+
 def _binds(sentence: str, measured: bool = False) -> bool:
     """Whether a sentence among the words of a page may bind, cost or enrol the owner.
 
@@ -1217,6 +1224,7 @@ def _binds(sentence: str, measured: bool = False) -> bool:
     if (_SHARE_ON.fullmatch(_dashes(sentence)) or _STAY.fullmatch(sentence)
             or measured and _COUNT.fullmatch(sentence)):
         return False
+    sentence = _FORMER_GROUP.sub(r"\1", sentence)
     for own in _OWN_SHARING:
         found = own.search(sentence)
         if found and (_INVITES.match(sentence) or _NO_MORE.fullmatch(sentence[:found.start()])):
@@ -3029,7 +3037,7 @@ _ABOVE = r"""([node, person, byDialog]) => {
     const c = window.__jobpilotHarness, found = {inside: [], outside: [], sentence: []};
     const plain = t => t.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const text = e => (e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim();
-    const field = 'input:not([type=hidden]),select,textarea';
+    const field = 'input:not([type=hidden]),select,textarea,button[type=button][aria-haspopup=listbox]';
     const titles = 'h1,h2,h3,h4,h5,h6,[role=heading],legend,[class*=title i],[class*=heading i],' +
         '[class*=header i],[class*=legend i],[id*=title i],[id*=heading i],b,strong,dt';
     const level = e => /^H\d$/.test(e.tagName) ? +e.tagName[1] :

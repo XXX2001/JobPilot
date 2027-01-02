@@ -97,6 +97,9 @@ def may_deny(question: str, company: str, *, applied: bool | None = None) -> boo
     asked = _normal(question)
     if _A_PAPER.fullmatch(asked) or _CERTIFIED.fullmatch(asked):
         return True
+    # Do not turn a country into the employer pronoun during case folding.
+    if re.search(r"\bUS\b", question) or re.search(r"\bin (?:the )?us\b", asked):
+        return False
     asked = _named_us(question, company)
     words = set(re.findall(r"[^\W_]+", asked))
     if not _THEM.search(asked):

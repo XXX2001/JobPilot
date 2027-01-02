@@ -375,6 +375,10 @@ Model: `backend/models/assist.py#PrepareRequest`
 | `seconds` | `Float` | no |  |
 | `new_answers` | `JSON` | no |  |
 | `target_id` | `String` | yes |  |
+| `receipt_baseline` | `JSON(none_as_null=True)` | yes |  |
+| `form_complete` | `Boolean` | yes |  |
+| `driver_revision` | `Integer` | yes |  |
+| `retry_priority` | `Integer` | yes |  |
 | `reached_hosts` | `JSON(none_as_null=True)` | yes |  |
 | `attempt_id` | `String` | yes |  |
 | `cv_note` | `Text` | yes |  |
@@ -563,3 +567,4 @@ In the order they apply.
 | 29 | `v03_signed_in_stop` | `v02_verify_forms` | `alembic/versions/v03_signed_in_stop.py` | Request budget: a durable site-level stop that a successful request cannot clear. |
 | 30 | `x01_automation_stage` | `v03_signed_in_stop` | `alembic/versions/x01_automation_stage.py` | Automation level: what happens while sending is off. |
 | 31 | `x02_city_without_brackets` | `x01_automation_stage` | `alembic/versions/x02_city_without_brackets.py` | The identity of a job: a work mode in brackets after the city is no part of it. |
+| 32 | `x03_form_outcomes` | `x02_city_without_brackets` | `alembic/versions/x03_form_outcomes.py` | Form receipt comparison and retry order. Older attempts have no baseline. |

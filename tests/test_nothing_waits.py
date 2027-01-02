@@ -253,12 +253,13 @@ async def test_what_one_posting_says_is_not_kept_for_another(auto, by_itself, pa
     assert await stored() == []
 
 
-async def test_a_form_the_owner_started_keeps_its_tab_and_its_question(auto, papers):  # noqa: F811
+async def test_a_form_the_owner_queued_ends_without_questions(auto, papers):  # noqa: F811
     asked = "Do you have a criminal record?"
     _, request = await auto.run(
         form(NAME, radios(asked, "Yes", "No")),
         [*FILL, ("ASK_OWNER", "Yes", "needs_owner", asked)], **ALL)
-    assert request.status == "needs_owner" and len(await rows(OpenQuestion)) == 1
+    assert request.status == "failed" and not await rows(OpenQuestion)
+    assert request.target_id is None and asked in request.reason
 
 
 # ── The queue ─────────────────────────────────────────────────────────────────
@@ -312,12 +313,12 @@ THANKS = "Thank you for applying! Similar jobs: Engineer. Apply now"
 
 
 @pytest.mark.parametrize("reason, status, application, tab_, steps, free", [
-    (prepare.PARKED, "failed", "awaiting_submission", None, STEPS, True),
+    (prepare.PARKED, "failed", "awaiting_submission", None, STEPS, False),
     (prepare.PARKED, "failed", "awaiting_submission", None, SENT_STEPS, False),
     (prepare.PARKED, "failed", "awaiting_submission", None, [], False),
     ("Questions.", "needs_owner", "awaiting_submission", Tab("First name"), STEPS, True),
     ("Questions.", "needs_owner", "awaiting_submission", Tab("First name"), SENT_STEPS, False),
-    ("Questions.", "needs_owner", "awaiting_submission", None, STEPS, True),  # Chrome was closed
+    ("Questions.", "needs_owner", "awaiting_submission", None, STEPS, False),  # Chrome was closed
     ("Questions.", "needs_owner", "awaiting_submission", None, SENT_STEPS, False),
     # A page that thanks also has a job search and a button for the next job.
     ("Questions.", "needs_owner", "awaiting_submission", Tab(THANKS), STEPS, False),
@@ -342,12 +343,11 @@ async def test_forms_that_waited_before_are_ended(
     (request,), (row,), (question,) = await rows(), await rows(Application), await rows(OpenQuestion)
     assert (request.status, request.target_id, question.status) == ("failed", None, "dropped")
     assert request.reason.startswith(NOT_SENT if free else MAYBE_SENT)
-    assert row.status == ("cancelled" if free else application)
+    assert row.status == ("cancelled" if free else "needs_verification")
     assert tab_ is None or not tab_.open
-    monkeypatch.setattr(autopilot, "_forms_changed", lambda: naive_utc_now())
     async with AsyncSessionLocal() as db:
-        assert bool(await autopilot._retryable(db)) is free
-        assert bool(await autopilot._untried(db)) is free  # and it is picked
+        assert not await autopilot._retryable(db)  # No identified repair.
+        assert not await autopilot._untried(db)
 
 
 @pytest.mark.parametrize("state, closed", [
@@ -364,7 +364,8 @@ async def test_a_tab_that_somebody_used_stays_a_day_and_is_never_tried_again(
     async with AsyncSessionLocal() as db:
         await prepare._end_picked(db)
     (request,) = await rows()
-    assert tab_.open is not closed and (request.reason == MAYBE_SENT) is closed
+    assert tab_.open is not closed
+    assert request.reason.startswith(MAYBE_SENT) and request.status == "failed"
 
 
 @pytest.mark.parametrize("target, after, free", [
@@ -422,17 +423,16 @@ async def test_the_mark_in_the_page_sees_what_somebody_does(tab):  # noqa: F811
     assert "Thank you for applying!" in (await look())["text"]
 
 
-@pytest.mark.parametrize("hours, newer_code, again", [(3, False, False), (25, False, True),
+@pytest.mark.parametrize("hours, newer_code, again", [(3, False, False), (25, False, False),
                                                       (3, True, True)])
-async def test_an_unsent_form_gets_one_more_try_after_a_day_or_a_version(
-        monkeypatch, hours, newer_code, again):
+async def test_a_relevant_fix_unlocks_a_second_attempt_but_age_does_not(hours, newer_code, again):
     now = naive_utc_now()
-    monkeypatch.setattr(
-        autopilot, "_forms_changed", lambda: now if newer_code else now - timedelta(days=30))
-    await left(prepare.PARKED, "failed", "awaiting_submission")
+    await left(f"{NOT_SENT}Phone number", "failed", "cancelled")
     async with AsyncSessionLocal() as db:
-        await prepare._end_picked(db)
         (request,) = list(await db.scalars(select(PrepareRequest)))
+        from backend.models import ApplicationEvent
+        db.add(ApplicationEvent(application_id=request.application_id, event_type="attempt_failed"))
+        request.driver_revision = 0 if newer_code else autopilot.DRIVER_REVISION
         request.finished_at = now - timedelta(hours=hours)
         await db.commit()
         assert bool(await autopilot._retryable(db)) is again
@@ -468,10 +468,9 @@ async def test_a_model_that_stops_answering_is_no_fault_of_the_form(
         # The job keeps both tries, and the next form waits half an hour for the model.
         again = PrepareRequest(
             job_match_id=request.job_match_id, host=request.host, apply_url=request.apply_url,
-            status="failed", reason=f"{NOT_SENT}x", finished_at=naive_utc_now(), auto_picked=True)
+            status="failed", reason=f"{NOT_SENT}Phone number", finished_at=naive_utc_now(), auto_picked=True)
         db.add(again)
         await db.commit()
-        monkeypatch.setattr(autopilot, "_may_try_again", lambda last, now: True)
         assert await autopilot._retryable(db)
         await db.delete(again)
         await db.commit()
@@ -479,13 +478,19 @@ async def test_a_model_that_stops_answering_is_no_fault_of_the_form(
         assert (await prepare.plan_next(db, naive_utc_now()))[1].reason == "form_model"
 
 
-async def test_jobs_without_a_form_go_before_second_tries_and_these_are_few(monkeypatch):
+async def test_complete_then_repaired_then_untried_with_a_bound(monkeypatch):
+    from tests.test_autopilot import judged
+
     monkeypatch.setattr(autopilot, "RETRIES_A_DAY", 2)
-    monkeypatch.setattr(autopilot, "_retryable", AsyncMock(return_value={1, 2, 3}))
-    monkeypatch.setattr(autopilot, "_untried", AsyncMock(
-        return_value={1: 11, 2: 12, 4: 14, 3: 13, 5: 15}))
+    jobs = [await judged(i, 95 - i) for i in range(5)]
     async with AsyncSessionLocal() as db:
-        assert await autopilot.candidates(db) == [14, 15, 11, 12]
+        for index in (1, 2, 4):
+            db.add(PrepareRequest(
+                job_match_id=jobs[index], host="a.example.com", apply_url="https://a.example.com/1",
+                status="failed", auto_picked=True, finished_at=naive_utc_now(),
+                form_complete=index == 4, reason=f"{NOT_SENT}Phone number"))
+        await db.commit()
+        assert await autopilot.candidates(db) == [jobs[4], jobs[1], jobs[0], jobs[3]]
 
 
 async def test_second_forms_of_today_are_counted():
@@ -530,12 +535,13 @@ async def test_a_waiting_form_of_the_owner_stops_no_picked_one(monkeypatch):
     first, second = await seed("https://a.example.com/1", "https://b.example.com/2")
     async with AsyncSessionLocal() as db:
         await prepare.enqueue(db, [first], {})
-        assert (await prepare.plan_next(db, naive_utc_now()))[1].reason == "tabs"
+        assert (await prepare.plan_next(db, naive_utc_now()))[0].job_match_id == first
         await prepare.enqueue(db, [second], {}, auto_picked=True)
         row, _ = await prepare.plan_next(db, naive_utc_now())
-        assert row.job_match_id == second
-        await prepare._end_picked(db)  # the owner's own form keeps its tab
-        assert (await db.scalar(select(PrepareRequest).order_by(PrepareRequest.id))).target_id == "t"
+        assert row.job_match_id == first
+        monkeypatch.setattr(prepare, "find_tab", AsyncMock(return_value=None))
+        await prepare._end_picked(db)
+        assert (await db.scalar(select(PrepareRequest).order_by(PrepareRequest.id))).reason.startswith(MAYBE_SENT)
 
 
 CONSENT = "I consent to the processing of my personal data for recruitment purposes."

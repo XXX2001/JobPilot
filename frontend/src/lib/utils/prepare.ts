@@ -4,7 +4,7 @@ import { ApiError } from '$lib/api';
 import type { QueueMatch } from '$lib/types/api';
 import type { PrepareAnswer, PrepareRequest, SignedInSites, TraceStep } from '$lib/types/assist';
 import { clock, serverDate } from './dates';
-import { needsUserAction } from './trackerColumns';
+import { givenUp, needsUserAction } from './trackerColumns';
 
 // ── The forms ────────────────────────────────────────────────────────────────
 
@@ -16,7 +16,7 @@ export interface RequestGroups {
 	working: PrepareRequest[];
 	/** A form of the owner that stopped. */
 	failed: PrepareRequest[];
-	/** A form that JobPilot picked and ended without sending it: nothing is asked about it. */
+	/** An automatic attempt that ended without confirmation. */
 	ended: PrepareRequest[];
 }
 
@@ -28,12 +28,12 @@ export function groupRequests(requests: PrepareRequest[]): RequestGroups {
 		else if (request.status === 'needs_owner') groups.questions.push(request);
 		else if (request.status === 'filling') groups.working.unshift(request);
 		else if (request.status === 'queued') groups.working.push(request);
-		else if (request.status === 'failed') groups[request.auto_picked ? 'ended' : 'failed'].push(request);
+		else if (request.status === 'failed') groups[endedAutomatically(request) ? 'ended' : 'failed'].push(request);
 	}
 	return groups;
 }
 
-/** Nobody but the owner can know whether this form was sent. */
+/** A possible submission keeps the job blocked. */
 export const notConfirmed = (request: PrepareRequest): boolean =>
 	request.application_id !== null && needsUserAction(request.application_status ?? '');
 
@@ -151,9 +151,9 @@ export function briefReason(request: PrepareRequest): string {
 	return brief.length > 70 ? `${brief.slice(0, 68).trimEnd()}…` : brief;
 }
 
-/** A form that JobPilot picked and did not send gets one more try; a closed job or a form of the owner does not. */
-export const triedAgain = (request: PrepareRequest): boolean =>
-	request.auto_picked && /^Not sent\b/.test(request.reason ?? '');
+export const endedAutomatically = (request: PrepareRequest): boolean =>
+	request.status === 'failed' &&
+	(request.auto_picked || !!request.unattended || givenUp(request.reason) || /^Not sent: /.test(request.reason ?? ''));
 
 /** Whether another application link is the way on, so that its field is open at once. */
 export const linkFailed = (request: PrepareRequest): boolean =>

@@ -138,9 +138,7 @@ PAGE_CHANGED = (
     "The page changed after the last check, so JobPilot did not send the form. "
     "Review and submit in the open tab."
 )
-#: Unattended, a page that waits for the owner goes to him after this time, and the queue goes on.
-UNATTENDED_WAIT_S = 60
-#: The same where nobody comes: a check page often passes by itself after some seconds.
+#: A check page can pass by itself after a few seconds.
 ALONE_WAIT_S = 20
 #: How long the page is read again for its confirmation after a send, and how often.
 CONFIRMATION_WAIT_S = 20.0
@@ -1140,6 +1138,12 @@ _TOLD = (
     ("; check the open tab", ""), ("JobPilot did not send this form: ", ""),
     ("The page changed after your review — check it again.", "The page changed."),
     (" — fix them before approving", ""),
+    (": check this field", ""),
+    (": choose the country of the number and check the field", ""),
+    (": fill this field, and store the number with its country code", ""),
+    (", check the field and its country", ""),
+    (" Check the open tab before applying again.", ""),
+    (" Look on the job site before applying again.", ""),
 )
 
 
@@ -1206,7 +1210,7 @@ def why_unsent(result: HarnessResult | None, held: Sequence[str]) -> str:
         reasons.append(f'"{result.submit_action["label"]}": {result.press_why}')
     if result.no_progress and not reasons:
         reasons.append(f"{NO_PROGRESS}: {MAX_IDLE_STEPS} steps in a row changed nothing")
-    return "; ".join(dict.fromkeys(reasons))
+    return _told("; ".join(dict.fromkeys(reasons)))
 
 
 def _put_in(result: HarnessResult) -> bool:
@@ -1272,6 +1276,22 @@ class RequestState:
     alone: bool = False  # nothing of it waits for the owner
 
 
+async def _keep_receipt(state: RequestState, evidence: str) -> None:
+    """The tab closes before the engine records the result. Bridge that crash window."""
+    if state.wanted is None or not evidence:
+        return
+    try:
+        async with AsyncSessionLocal() as db:
+            row = await db.get(PrepareRequest, state.wanted)
+            if row and row.status == "filling" and row.application_id:
+                row.receipt_baseline = {**(row.receipt_baseline or {}),
+                                        "application": row.application_id, "observed": evidence[:300]}
+                await db.commit()
+    except Exception as exc:
+        # The ordinary recorder still has the result.
+        logger.warning("Could not checkpoint the receipt: %s", type(exc).__name__)
+
+
 async def _save_request(outcome: ApplicationResult, state: RequestState) -> None:
     if state.wanted is None:
         return
@@ -1293,6 +1313,7 @@ async def _save_request(outcome: ApplicationResult, state: RequestState) -> None
             row = await db.get(PrepareRequest, state.wanted)
             if row is not None:
                 row.status, row.reason = status, outcome.message
+                row.form_complete = bool(result and result.report and result.report.ready)
                 row.model = result.model if result else None
                 row.steps = result.steps if result else 0
                 row.seconds = result.work_seconds if result else 0
@@ -1484,8 +1505,8 @@ class Filling:
 
     @property
     def alone(self) -> bool:
-        """JobPilot chose the job and sends by itself: nothing of it is left to the owner."""
-        return self.unattended and self.picked
+        """Every queued Send run finishes here, whoever selected the job."""
+        return self.unattended
 
     async def without_owner(self, ended: ApplicationResult) -> ApplicationResult:
         """A form that nobody will finish ends here, sent or not sent, and its tab is closed.
@@ -1507,8 +1528,11 @@ class Filling:
                     text=text, invalid_count=0, url=page.url).outcome == "confirmed"
             except Exception:  # noqa: BLE001 - a page that cannot be read proves nothing
                 doubt = True
-        why = self.flow.clean(why_unsent(result, self.held) or self.stop_reason or _told(
-            ended.evidence) or "the form could not be finished")
+        # A ready report describes the form before the final gate. If that
+        # gate subsequently refused the click, its evidence is the actual cause.
+        refused = _told(ended.evidence) if result and result.report and result.report.ready else ""
+        why = self.flow.clean(refused or why_unsent(result, self.held) or self.stop_reason
+                              or _told(ended.evidence) or "the form could not be finished")
         if NO_ANSWER in (self.stop_reason or "") and NO_ANSWER not in why:
             # No fault of the form: the queue waits for the model, and the job keeps its try.
             why = f"{NO_ANSWER} {why}"
@@ -1516,11 +1540,11 @@ class Filling:
         if doubt:
             return ApplicationResult(
                 status=RESULT_NEEDS_VERIFICATION, method=self.mode, next_action_url=self.apply_url,
-                message=f"{MAYBE_SENT} {ended.evidence or why}".strip()[:600],
+                message=f"{MAYBE_SENT} {_told(ended.evidence) or why}".strip()[:600],
                 evidence=ended.evidence or "a step of this form may have sent it")
         return ApplicationResult(
             status=RESULT_FAILED, method=self.mode, next_action_url=self.apply_url,
-            message=f"{NOT_SENT}{why.rstrip(' .')}."[:900])
+            message=f"{NOT_SENT}{why.rstrip(' .')}."[:2400])
 
     def outcome(
         self, status: ResultStatus, message: str, *, evidence: str = "", keep: bool, url: str = "",
@@ -1554,7 +1578,8 @@ class Filling:
                 row = await db.get(PrepareRequest, self.state.wanted)
                 if row is not None:
                     self.picked, cv_note = bool(row.auto_picked), row.cv_note or ""
-        self.unattended = self.unattended and self.auto.on
+        if self.unattended and not self.auto.on:
+            raise HarnessBlocked("Autopilot was paused or switched off before the form opened.")
         self.state.alone = self.alone
         if host := urlsplit(self.apply_url).hostname:
             self.state.reached.add(host)
@@ -1564,7 +1589,7 @@ class Filling:
             email=self.applicant.email, company=self.company, registry=accounts, mailbox=mailbox,
             # A new account accepts the terms of its site. That permission belongs to the Send
             # level: at Prepare the owner signs in.
-            new_accounts=not self.picked or self.auto.on and self.auto.accept_terms,
+            new_accounts=not (self.picked or self.unattended) or self.auto.on and self.auto.accept_terms,
             hosts=self.state.reached,
         )
         self.chain = ModelChain(
@@ -1701,7 +1726,7 @@ class Filling:
                 lambda tab, kind: handover.start(tab, kind, request_id=self.state.wanted)),
             cancel_event=self.attempt.cancel, max_actions=settings.HARNESS_MAX_ACTIONS,
             work_seconds=settings.FORM_WORK_SECONDS,
-            handoff_s=ALONE_WAIT_S if self.alone else UNATTENDED_WAIT_S if self.unattended else None,
+            handoff_s=ALONE_WAIT_S if self.alone else None,
             unattended=self.unattended, alone=self.alone, accept_terms=auto.accept_terms,
             declare_notices=auto.declare_notices, verify_forms=auto.verify_forms,
         )
@@ -1847,8 +1872,17 @@ class Filling:
 
     async def permitted(self, result: HarnessResult, check: SendCheck, *, record: bool) -> str:
         """The owner's permissions and the limits of today, read at this moment."""
+        baseline = None
+        if record and self.page is not None and self.state.target_id:
+            from backend.applier.prepare import host_of
+            from backend.applier.verification import receipt_baseline
+
+            text = await page_text(self.page)
+            if text is None:
+                return "the page could not be read before sending"
+            baseline = receipt_baseline(self.state.target_id, host_of(self.page.url), text)
         return await autopilot.before_click(
-            self.state.wanted, written=bool(written(result)), site_profile=bool(self.site),
+            self.state.wanted, baseline=baseline, written=bool(written(result)), site_profile=bool(self.site),
             # The site's notice is accepted too: withdrawn permission holds the click.
             accepted=[*result.accepted_terms, *check.accepted, *check.notices],
             verified=self.auto.verify_forms, record=record)
@@ -1922,7 +1956,7 @@ class Filling:
             self.mode == "assisted" or result.waiting_for or result.submit_action is None
             or result.maybe_sent or not (result.report and result.report.ready)
             or result.interrupted  # The page changed a value: JobPilot does not send it.
-            or result.no_progress)  # The model never said the form was done: the owner looks.
+            or result.no_progress and not self.unattended)  # At Send the full ready and send checks decide.
         if not for_owner and not self.unattended:
             async with AsyncSessionLocal() as db:
                 for_owner = not await autopilot.may_press_send(db)
@@ -1950,6 +1984,8 @@ class Filling:
             pressed=pressed if self.unattended else None)
         if status == RESULT_AWAITING_USER and await _sent_meanwhile(result):
             return self.sent_result()
+        if status == RESULT_CONFIRMED and self.unattended:
+            await _keep_receipt(self.state, self.flow.clean(evidence))
         evidence = f"{evidence} {dialog_note(page)}".rstrip()
         return self.outcome(
             status, keep=status in {RESULT_AWAITING_USER, RESULT_NEEDS_VERIFICATION},
@@ -1965,7 +2001,7 @@ class Filling:
         reason = " ".join(self.flow.clean(_plain(exc)).split())[:300].rstrip('.')
         self.stop_reason = reason
         open_tab = "The tab stays open. " if page is not None else ""
-        if self.started if partial is None else partial.maybe_sent:
+        if (self.started and (partial is None or page is None)) or (partial and partial.maybe_sent):
             waiting = _owner_message(partial) if partial is not None and partial.waiting_for else ""
             return self.outcome(
                 RESULT_NEEDS_VERIFICATION, keep=True,
@@ -1999,6 +2035,14 @@ class Filling:
         keep = self.started and not (
             (self.unattended or self.picked) and page is not None
             and await _untouched(page, self.chain, partial))
+        if self.alone:
+            if keep and NO_ANSWER in reason:
+                return self.outcome(
+                    RESULT_NEEDS_VERIFICATION, keep=False,
+                    evidence="the unattended form changed while the model was unavailable",
+                    message=reason)
+            return self.outcome(RESULT_FAILED, keep=keep,
+                                message=str(exc) if isinstance(exc, BlockedSite) else reason)
         outcome = self.outcome(
             RESULT_FAILED, keep=keep,
             message=str(exc) if isinstance(exc, BlockedSite) else

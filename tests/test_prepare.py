@@ -110,7 +110,6 @@ def queue(monkeypatch):
     monkeypatch.setattr(prepare, "_stopped", None)
     monkeypatch.setattr(prepare, "_alert_after", 0.0)
     monkeypatch.setattr(prepare, "_chrome_try_after", 0.0)
-    prepare._handed_over.clear()
     app = SimpleNamespace(state=SimpleNamespace(apply_engine=engine))
     state.tick = lambda: prepare._tick(app)
     return state
@@ -417,6 +416,24 @@ async def test_mark_interrupted_requeues_a_claimed_row_that_never_started(queue)
     assert (second.status, second.reason) == ("failed", "interrupted")
 
 
+async def test_send_owns_a_hand_pick_even_when_the_site_was_disabled_before_start(queue, monkeypatch):
+    from backend.api.prepare import _output
+    from backend.applier import autopilot
+
+    await enqueue(await seed(link(1)))
+    async with AsyncSessionLocal() as db:
+        db.add(AutopilotSetting(id=1, enabled=True, auto_pick=False))
+        await db.commit()
+    monkeypatch.setattr(autopilot, "opens_at", lambda *_: None)
+    monkeypatch.setattr(prepare, "may_automate", lambda _: False)
+    await queue.tick()
+    async with AsyncSessionLocal() as db:
+        (request,) = await _output(db)
+        assert request.unattended and not request.auto_picked and request.status == "failed"
+        assert request.reason.startswith("Not sent: JobPilot does not open") and "Paste" not in request.reason
+        assert not await autopilot._retryable(db)
+
+
 async def test_a_site_switched_off_fails_once_and_the_next_job_starts(queue, monkeypatch):
     await enqueue(await seed(link(1), link(2)))
     monkeypatch.setattr(prepare, "may_automate", lambda url: "site1.example" not in url)
@@ -625,6 +642,17 @@ async def test_apply_never_opens_linkedin(queue):
     assert "does not open LinkedIn" in result.message and await rows() == []
 
 
+async def test_job_title_and_tracking_cannot_hide_a_duplicate_posting(queue):
+    link = "https://www.linkedin.com/jobs/view/45678/"
+    other = "https://www.linkedin.com/jobs/view/technician-45678?trackingId=z"
+    first, twin = await seed(link, other)
+    async with AsyncSessionLocal() as db:
+        db.add(Application(job_match_id=first, method="auto", status="needs_verification"))
+        await db.commit()
+        assert await prepare.blocking_application(db, twin, other)
+        assert not await prepare.blocking_application(db, twin, other.replace("45678", "45679"))
+
+
 def test_greenhouse_addresses_of_one_posting():
     assert len({prepare.posting_key(url) for url in (
         "https://boards.greenhouse.io/acme/jobs/123",
@@ -726,10 +754,13 @@ async def test_words_shown_before_the_owner_sent_prove_nothing(queue, tab):
     assert await check() == ["open"]
     tab.form, tab.text = True, "Thank you for applying!"  # A form is still there.
     assert await check() == ["open"]
-    prepare._handed_over.clear()  # After a restart nothing is known about the page before.
+    # A new DB session sees the persisted comparison even with no Python cache.
+    (request,) = await rows()
+    assert "Your details" not in str(request.receipt_baseline)
+    assert "application has been received" in request.receipt_baseline["phrases"]
     tab.form = False
-    assert await check() == ["open"]
-    assert (await rows(Application))[0].status == "awaiting_submission"
+    assert await check() == ["confirmed"]
+    assert (await rows(Application))[0].status == "applied"
 
 
 async def test_closed_tab_is_not_not_sent(queue, tab):
@@ -769,7 +800,6 @@ async def test_not_sent_closes_the_tab_and_allows_a_new_attempt(queue, tab):
 
 async def test_not_sent_asks_again_when_the_tab_shows_a_confirmation(queue, tab):
     _, app_id = await filled(queue)
-    prepare._handed_over.clear()  # Also after a restart.
     tab.form, tab.text = False, "Thank you for applying!"
     async with AsyncSessionLocal() as db:
         app = await db.get(Application, app_id)
@@ -911,8 +941,9 @@ def test_request_shape_and_private_fields(client):
     assert set(item) == {
         "id", "job_match_id", "job_id", "title", "company", "apply_url", "host", "status", "waiting_for",
         "handover", "reason", "model", "steps", "seconds", "requested_at", "started_at", "finished_at",
-        "application_id", "application_status", "auto_picked", "accepted_terms", "questions",
+        "application_id", "application_status", "auto_picked", "unattended", "accepted_terms", "questions",
         "answers", "cv_note"}
+    assert not item["unattended"]
     assert item["waiting_for"] == "signin"
     assert item["handover"] is None  # no phone link is open; a link never shows its secret here
     assert item["application_status"] == "awaiting_submission"

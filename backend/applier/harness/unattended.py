@@ -687,12 +687,12 @@ def required_terms(
         return (accept and notice_only(text, company, names)) or (
             declare and declares_notice(text, company, names))
 
-    # A bare "J'accepte" beside its statement (live 2026-12-30 and 2027-01-02: Eurofins on
+    # A bare "J'accepte" beside its statement (live 2026-12-30 and 2027-01-02 on
     # LinkedIn). What stands near may be about anything: it authorises only when the whole of it
     # is the declaration, and `hides_more` still judges all that the page shows at the box.
     beside = ""
     if not _only_yes(action) and only_affirms(action.get("full_label") or action.get("label", "")):
-        if _question(action) or not (declare and declares_notice(around, company, names)):
+        if not _box(action) or _question(action) or not (declare and declares_notice(around, company, names)):
             return None
         # Without the heading above it: as the line stands on the page, so it is recognised there.
         spoken = around.split()

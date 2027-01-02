@@ -134,6 +134,10 @@ class PrepareRequest(Base):
         JSON, nullable=False, default=list, server_default="[]"
     )
     target_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    receipt_baseline: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    form_complete: Mapped[bool | None] = mapped_column(Boolean)
+    driver_revision: Mapped[int | None] = mapped_column(Integer)
+    retry_priority: Mapped[int | None] = mapped_column(Integer)
     # The hosts the form went through: they tell which application system it used.
     reached_hosts: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # The folder under data/attempts that holds what was attached and the trace of the steps.

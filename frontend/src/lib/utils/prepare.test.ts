@@ -20,7 +20,7 @@ import {
 	refreshDelay,
 	shortlist,
 	traceLine,
-	triedAgain
+	endedAutomatically
 } from './prepare';
 
 function request(over: Partial<PrepareRequest> = {}): PrepareRequest {
@@ -285,10 +285,11 @@ describe('forms that are not in line', () => {
 		expect(briefReason(request())).toBe('');
 	});
 
-	it('promises another try only to a picked form that was not sent', () => {
-		expect(triedAgain(request({ auto_picked: true, reason: 'Not sent: no answer.' }))).toBe(true);
-		expect(triedAgain(request({ auto_picked: true, reason: 'This job is no longer open.' }))).toBe(false);
-		expect(triedAgain(request({ reason: 'Not sent: no answer.' }))).toBe(false);
+	it('keeps automatic outcomes in history for both kinds of pick', () => {
+		expect(endedAutomatically(request({ status: 'failed', auto_picked: true }))).toBe(true);
+		expect(endedAutomatically(request({ status: 'failed', unattended: true, reason: 'Chrome was unavailable.' }))).toBe(true);
+		expect(endedAutomatically(request({ status: 'failed', reason: 'Not sent: no answer.' }))).toBe(true);
+		expect(endedAutomatically(request({ status: 'failed', reason: 'A problem with Chrome.' }))).toBe(false);
 	});
 });
 

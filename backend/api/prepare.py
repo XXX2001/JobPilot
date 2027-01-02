@@ -81,6 +81,7 @@ class RequestOut(BaseModel):
     application_id: int | None
     application_status: str | None
     auto_picked: bool  # by autopilot, not by the owner
+    unattended: bool  # the queue started it at Send, regardless of who picked it
     accepted_terms: list[str]  # ticked for the owner, in the words of the page
     questions: list[QuestionOut]
     answers: list[AnswerOut]
@@ -173,6 +174,7 @@ async def _output(db: AsyncSession, *conditions: ColumnElement[bool]) -> list[Re
             title=title,
             company=company,
             application_status=application_status,
+            unattended=row.driver_revision is not None,
             accepted_terms=accepted_terms or [],
             waiting_for=prepare.waiting_for(row),
             handover=_handover(row.id),

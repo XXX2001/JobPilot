@@ -46,3 +46,19 @@ async def test_review_distinguishes_the_letter_from_a_receipt(
             assert MAYBE_SENT.strip() in request.reason, request.reason
         if "talent pool" in extra:
             assert "talent pool" in request.reason.lower(), request.reason
+
+
+@pytest.mark.parametrize("change, sends", [
+    ("", True),
+    ("window.__jobpilotHarness.submitted = 1", False),
+    ("fetch('/submit', {method:'POST'}).catch(()=>{})", False),
+    ("document.querySelector('h3').textContent='Thank you for applying!'", False),
+])
+async def test_review_can_replace_a_missing_step_counter(auto, by_itself, papers, change, sends):
+    html = reviewed("on = true").replace("at.innerText = 'Step 3 of 3';", f"at.remove(); {change};")
+    application, request = await auto.run(
+        html, [*FILL, ("WAIT",), ("CLICK", "Review", "none")], **ALL)
+    assert auto.clicks == int(sends), request.reason
+    assert (application.status == "applied") is sends
+    if not sends:
+        assert request.reason.startswith(MAYBE_SENT), request.reason

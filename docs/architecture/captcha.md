@@ -81,12 +81,7 @@ because the model was measured at that size.
 
 ## The owner
 
-After a failed attempt, with a phone link, or on a form the owner sends, the
-hand-over (`backend/applier/harness/agent.py#_Run.owner_handoff`) tells the
-owner, reads the page every few seconds and goes on when the page changes or the
-challenge is gone. It waits 600 seconds, or 60 when no owner is expected
-(`backend/applier/harness/runner.py#UNATTENDED_WAIT_S`); with a phone link, as
-long as the link works. After that the form stays open for the owner. A form that JobPilot picked waits 20 seconds, gets no link and is closed.
+Assisted review can use a phone link and wait for the owner. Every queued Send run waits up to 20 seconds for the page to clear by itself (`backend/applier/harness/runner.py#ALONE_WAIT_S`). An unresolved challenge closes the attempt with a reason.
 
 The hand-over is described on [form driver](form-driver.md#hand-overs), the
 owner's part on [phone hand-over](phone-handover.md).

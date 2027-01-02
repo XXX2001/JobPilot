@@ -10,13 +10,12 @@ from __future__ import annotations
 
 import logging
 import random
+import re
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
-from functools import cache
-from pathlib import Path
 from typing import Literal, cast
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -29,7 +28,8 @@ from backend.applier.daily_limit import (
     resolve_daily_limit,
 )
 from backend.applier.harness.form_model import NO_ANSWER
-from backend.applier.harness.outcome import NOT_SENT
+from backend.applier.harness.outcome import MAYBE_SENT, NOT_SENT
+from backend.applier.manual_apply import SENT_PERHAPS
 from backend.applier.site_policy import site_of
 from backend.browser import choices
 from backend.config import settings
@@ -42,6 +42,7 @@ from backend.models import (
     PrepareRequest,
     SearchPlanItem,
     SearchSettings,
+    StoredAnswer,
 )
 from backend.scraping import chrome_reader
 from backend.utils.time import naive_utc_now
@@ -52,9 +53,6 @@ logger = logging.getLogger(__name__)
 START_SPREAD_MINUTES = 45
 SITE_GAP_SPREAD = 0.5  # up to half of the gap more
 RETRY_AFTER = timedelta(hours=1)  # Wait after a failed form before its one retry.
-#: The same after a form that ended not sent for a reason: what it met is hardly gone in an hour.
-#: A later version of the form code may do better at once.
-NOT_SENT_RETRY_AFTER = timedelta(days=1)
 RETRIES_A_DAY = 10  # Second forms of a job at most, so that they do not take a whole day.
 MODEL_TRIES = 5  # Forms of one job at most, when no form model answered for them.
 
@@ -80,9 +78,8 @@ CONFIRMATION = {
         "to refute each answer. You find them under Settings, Answers, and can change them there.",
         "It never makes up an answer on your right to work, nationality, health, criminal record, "
         "pay or a private matter. It chooses \"prefer not to say\" where the form offers it.",
-        "No form that JobPilot picked waits for you. One that it cannot finish is closed without "
-        "being sent, with the reason, and may be tried once more after a day or an update. One "
-        "that may have been sent is never tried again. A form that you started keeps its tab.",
+        "This includes jobs you queue yourself. JobPilot closes unfinished forms and records "
+        "the reason. It may retry once when the problem is fixed. A possible send is never retried.",
         "It attaches the newest CV that JobPilot made for the job, or your own CV, even when you "
         "have not looked at it.",
         "A sent application cannot be taken back. Pause stops JobPilot before the next one.",
@@ -275,7 +272,7 @@ def site_gap(request_id: int) -> float:
 
 async def before_click(
     request_id: int | None, *, accepted: list[str], written: bool, site_profile: bool = False,
-    verified: bool = False, record: bool = True,
+    verified: bool = False, record: bool = True, baseline: dict[str, str] | None = None,
 ) -> str:
     """Why this form may not be sent now, or "".
 
@@ -304,6 +301,9 @@ async def before_click(
             return "the active hours are over"
         if row.auto_picked and row.job_match_id not in await _wanted(db):
             return "this job is rejected or closed now, or a filter excludes it"
+        if row.retry_priority and not row.auto_picked and await db.scalar(
+                select(JobMatch.id).where(JobMatch.id == row.job_match_id, JobMatch.job_id.in_(_unwanted()))):
+            return "this job is rejected, closed or already in progress"
         if accepted and not (state.accept_terms or state.declare_notices):
             return "you no longer let JobPilot accept terms"
         if written and not state.send_written:
@@ -315,7 +315,12 @@ async def before_click(
         application = await db.get(Application, row.application_id, populate_existing=True)
         if application is None or application.status != STATUS_PENDING:
             return "this application has changed"
+        if await prepare.blocking_application(
+                db, row.job_match_id, row.apply_url, exclude=application.id):
+            return "another application for this posting may have been sent"
         if record:
+            if baseline is not None:
+                row.receipt_baseline = baseline
             application.accepted_terms = list(accepted) or None
             await db.commit()
     return ""
@@ -349,6 +354,14 @@ async def note_accepted(request_id: int | None, accepted: list[str]) -> None:
 # ── Which jobs ────────────────────────────────────────────────────────────────
 
 
+def _unwanted():
+    # One job can have several matches: an answer to any of them holds for the job.
+    return select(JobMatch.job_id).where(or_(
+        JobMatch.owner_label == "reject", JobMatch.triage == "closed",
+        JobMatch.status.in_(("skipped", "rejected", "applying", "applied")),
+    ))
+
+
 async def _wanted(db: AsyncSession, *verdicts: str) -> dict[int, int]:
     """The matches that JobPilot may apply to now, each with its job: "Apply first", then "Maybe",
     the best first. *verdicts*: only these.
@@ -359,17 +372,12 @@ async def _wanted(db: AsyncSession, *verdicts: str) -> dict[int, int]:
 
     search = (await db.scalars(select(SearchSettings).limit(1))).first()
     digest = criteria_hash(search.criteria or {} if search else {})
-    # One job can have several matches: an answer to any of them holds for the job.
-    unwanted = select(JobMatch.job_id).where(or_(
-        JobMatch.owner_label == "reject", JobMatch.triage == "closed",
-        JobMatch.status.in_(("skipped", "rejected", "applying", "applied")),
-    ))
     rows = await db.execute(
         select(JobMatch.id, Job)
         .join(Job, Job.id == JobMatch.job_id)
         .where(
             JobMatch.triage.in_(verdicts or ("apply", "maybe")), JobMatch.criteria_hash == digest,
-            JobMatch.job_id.not_in(unwanted),
+            JobMatch.job_id.not_in(_unwanted()),
             func.coalesce(Job.apply_url, Job.url, "") != "",
         )
         .order_by(JobMatch.triage, JobMatch.score.desc(), JobMatch.id)
@@ -388,47 +396,96 @@ async def _wanted(db: AsyncSession, *verdicts: str) -> dict[int, int]:
     return {match_id: job.id for match_id, job in rows if job.id in passed}
 
 
-@cache
-def _forms_changed() -> datetime:
-    """When the code that fills forms last changed on this computer (naive UTC)."""
-    newest = max(path.stat().st_mtime for path in Path(__file__).parent.rglob("*.py"))
-    return datetime.fromtimestamp(newest, timezone.utc).replace(tzinfo=None)
+# Append the symptoms addressed by each driver revision. A fresh install, a restart,
+# an unrelated change or another day passing is not evidence that a form was repaired.
+_REPAIRS = (
+    re.compile(
+        r"phone number|telephone|dial(?:ling)? code|how did you hear|subsidiar|filiale|"
+        r"no file selected|cv could not be attached|j.accept[eé]|reject all|cookies settings|"
+        r"decrivez votre sexe|application powered by|the page says:.*(?:€|approvisionnement)|"
+        r"\bville\b"),
+    re.compile(r"dial(?:ling)? code|country (?:phone )?code|selected city|no unique city|no file selected"),
+)
+DRIVER_REVISION = len(_REPAIRS)
 
 
-def _may_try_again(last: PrepareRequest, now: datetime) -> bool:
-    """Whether enough has changed since this failed form for its one retry."""
+@dataclass(frozen=True)
+class Retry:
+    last: PrepareRequest
+    priority: int  # complete, repaired, or a transient failure behind first attempts
+
+    @property
+    def manual(self) -> bool:
+        return not self.last.auto_picked and (
+            self.last.driver_revision is not None or (self.last.reason or "").startswith(NOT_SENT))
+
+
+def _priority(last: PrepareRequest, now: datetime, company: str, answers: list[StoredAnswer]) -> int:
+    from backend.applier.answers import question_norm
+
     if last.status != "failed" or last.finished_at is None or last.target_id is not None:
-        return False
-    if (last.reason or "").startswith(NOT_SENT) and NO_ANSWER not in (last.reason or ""):
-        return last.finished_at <= max(now - NOT_SENT_RETRY_AFTER, _forms_changed())
-    return last.finished_at <= now - RETRY_AFTER
+        return 0
+    reason = last.reason or ""
+    if (reason.startswith(MAYBE_SENT) or SENT_PERHAPS in reason or reason == "interrupted"
+            or "may have been submitted" in reason):
+        return 0
+    if reason.startswith(NOT_SENT) and NO_ANSWER not in reason and "all requests were blocked" not in reason:
+        normalized = question_norm(reason)
+        revision = last.driver_revision or 0
+        repaired = any(fix.search(normalized) for fix in _REPAIRS[revision:])
+        answered = any(
+            answer.confirmed_at > last.finished_at
+            and (not answer.company or question_norm(answer.company) == question_norm(company))
+            and (name := question_norm(answer.meaning))
+            and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", normalized)
+            for answer in answers)
+        if last.form_complete and (repaired or answered or revision == 0):
+            return 3
+        if repaired or answered:
+            return 2
+        return 0
+    # Failed starts and model outages have their own bounded, delayed retry.
+    return -1 if last.finished_at <= now - RETRY_AFTER else 0
 
 
-async def _retryable(db: AsyncSession) -> set[int]:
-    """Jobs whose last form failed, tried once, with nothing that may have been sent.
-
-    A try for which no form model answered does not count, up to ``MODEL_TRIES`` in all.
-    """
+async def _retry_plan(db: AsyncSession) -> dict[int, Retry]:
+    """One second attempt per job across matches. A silent model does not spend
+    that attempt. Never release a possible send, even after a later failure."""
+    from backend.applier import answers
 
     requests: dict[int, list[PrepareRequest]] = {}
-    for job_id, request in await db.execute(
-        select(JobMatch.job_id, PrepareRequest)
-        .join(PrepareRequest, PrepareRequest.job_match_id == JobMatch.id)
+    companies: dict[int, str] = {}
+    for job_id, company, request in await db.execute(
+        select(JobMatch.job_id, Job.company, PrepareRequest)
+        .join(JobMatch, PrepareRequest.job_match_id == JobMatch.id)
+        .join(Job, Job.id == JobMatch.job_id)
         .order_by(PrepareRequest.id)
     ):
         requests.setdefault(job_id, []).append(request)
-    now, ready = naive_utc_now(), set()
+        companies[job_id] = company or ""
+    fixed = [answer for answer in await db.scalars(select(StoredAnswer))
+             if not answers.expired(answer) and answer.value.strip() and not answers.is_mirror(answer)]
+    now, ready = naive_utc_now(), {}
     for job_id, tries in requests.items():
         last = tries[-1]
         counted = sum(NO_ANSWER not in (request.reason or "") for request in tries)
-        if _may_try_again(last, now) and counted <= 1 and len(tries) < MODEL_TRIES:
-            ready.add(job_id)
+        # A previous version already spent a second try on the same broken
+        # widget. Allow one migration attempt only for that specific new repair.
+        migrated = (len(tries) == 2 and all(t.driver_revision is None and
+                    (t.reason or "").startswith(NOT_SENT) for t in tries)
+                    and _REPAIRS[1].search(answers.question_norm(last.reason or "")))
+        if any(t.status not in {"failed", "closed"} or (t.reason or "").startswith(MAYBE_SENT)
+               or SENT_PERHAPS in (t.reason or "") or t.reason == "interrupted" for t in tries):
+            continue
+        if (counted <= 1 or migrated) and len(tries) < MODEL_TRIES and (
+                priority := _priority(last, now, companies[job_id], fixed)):
+            ready[job_id] = Retry(last, priority)
     if not ready:
-        return set()
+        return {}
     applications = await db.execute(
         select(Application, JobMatch.job_id)
         .join(Application, Application.job_match_id == JobMatch.id)
-        .where(JobMatch.job_id.in_(ready))
+        .where(JobMatch.job_id.in_(list(ready)))
     )
     pairs = list(applications)
     safe = {STATUS_CANCELLED, STATUS_FAILED}
@@ -452,17 +509,23 @@ async def _retryable(db: AsyncSession) -> set[int]:
             if newest.get(application.id) not in ("attempt_failed", "failed")
         }
         blocked |= {job_id for application, job_id in pairs if application.id in pressed}
-    return ready - blocked
+    return {job: retry for job, retry in ready.items() if job not in blocked}
 
 
-async def _untried(db: AsyncSession, *verdicts: str) -> dict[int, int]:
+async def _retryable(db: AsyncSession) -> set[int]:
+    return set(await _retry_plan(db))
+
+
+async def _untried(
+    db: AsyncSession, *verdicts: str, retries: dict[int, Retry] | None = None,
+) -> dict[int, int]:
     """Each job of :func:`_wanted` which nobody has queued or applied to, with its best match."""
     tried = set(await db.scalars(select(JobMatch.job_id).where(or_(
         JobMatch.id.in_(select(PrepareRequest.job_match_id)),
         JobMatch.id.in_(select(Application.job_match_id)
                         .where(Application.job_match_id.is_not(None))),
     ))))
-    tried -= await _retryable(db)
+    tried -= set(retries) if retries is not None else await _retryable(db)
     wanted = await _wanted(db, *verdicts)
     from backend.monitor.store import repost_key  # noqa: PLC0415 - import cycle
 
@@ -491,7 +554,7 @@ async def _retries_today(db: AsyncSession) -> int:
     earlier, its_match = aliased(PrepareRequest), aliased(JobMatch)
     return await db.scalar(select(func.count(PrepareRequest.id)).join(
         JobMatch, JobMatch.id == PrepareRequest.job_match_id).where(
-        PrepareRequest.auto_picked,
+        or_(PrepareRequest.auto_picked, PrepareRequest.retry_priority.is_not(None)),
         or_(PrepareRequest.status == "queued", PrepareRequest.started_at >= quota_day_start()),
         # A job can have a second match, with another CV: it is the same job.
         select(earlier.id).join(its_match, its_match.id == earlier.job_match_id).where(
@@ -499,21 +562,37 @@ async def _retries_today(db: AsyncSession) -> int:
             earlier.id < PrepareRequest.id).exists())) or 0
 
 
-async def candidates(db: AsyncSession) -> list[int]:
-    """The best match of each wanted job that nobody has queued or applied to."""
-    best = await _untried(db)
+async def _candidates(
+    db: AsyncSession, *, only_manual: bool = False, retry_forms: bool = True,
+) -> list[tuple[int, Retry | None]]:
+    retries = await _retry_plan(db) if retry_forms else {}
+    best = {} if only_manual else await _untried(db, retries=retries)
+    # A hand pick needs no shortlist verdict. Preserve its match and custom link.
+    manual = {job: retry.last.job_match_id for job, retry in retries.items()
+              if retry.manual}
+    if manual:
+        excluded = set(await db.scalars(_unwanted().where(JobMatch.job_id.in_(list(manual)))))
+        best.update((job, match) for job, match in manual.items() if job not in excluded)
     if paused := choices.paused_sites() | set(await chrome_reader.objections()):
-        # They take no room in the queue, so all of them would be queued while the owner is away.
         links = {match_id: link for match_id, link in await db.execute(
             select(JobMatch.id, func.coalesce(Job.apply_url, Job.url))
             .join(Job, Job.id == JobMatch.job_id).where(JobMatch.id.in_(best.values())))}
-        best = {job_id: match_id for job_id, match_id in best.items()
-                if site_of(links[match_id]) not in paused}
-    # A job that had its first form waits for those that had none, and takes its share of a day.
-    tried = await _retryable(db)
-    again = [match_id for job_id, match_id in best.items() if job_id in tried]
-    room = max(0, RETRIES_A_DAY - await _retries_today(db)) if again else 0
-    return [match_id for job_id, match_id in best.items() if job_id not in tried] + again[:room]
+        best = {job: match for job, match in best.items() if site_of(
+            retries[job].last.apply_url if job in manual else links[match]) not in paused}
+    room = max(0, RETRIES_A_DAY - await _retries_today(db)) if retries else 0
+    ordered: list[tuple[int, Retry | None]] = []
+    for job in sorted(best, key=lambda job: -retries[job].priority if job in retries else 0):
+        retry = retries.get(job)
+        if retry:
+            if not room:
+                continue
+            room -= 1
+        ordered.append((best[job], retry))
+    return ordered
+
+
+async def candidates(db: AsyncSession) -> list[int]:
+    return [match for match, _ in await _candidates(db)]
 
 
 async def withdraw(db: AsyncSession) -> None:
@@ -524,22 +603,35 @@ async def withdraw(db: AsyncSession) -> None:
     for row in rows:
         if row.job_match_id not in wanted:
             await db.delete(row)
+    # A hand pick may never have had a shortlist verdict. A later rejection
+    # or closure still cancels an automatic retry of that pick.
+    await db.execute(delete(PrepareRequest).where(
+        PrepareRequest.status == "queued", ~PrepareRequest.auto_picked,
+        PrepareRequest.retry_priority.is_not(None),
+        PrepareRequest.job_match_id.in_(select(JobMatch.id).where(JobMatch.job_id.in_(_unwanted()))),
+    ))
     await db.commit()
 
 
-async def pick(db: AsyncSession, room: int) -> int:
-    """Queue up to *room* of them; a job that cannot be queued is passed over."""
+async def pick(db: AsyncSession, room: int, *, only_manual: bool = False,
+               retry_forms: bool = True) -> int:
+    """Priority retries can move ahead of an already full day of queued first tries.
+    The start and send limits still apply. Leave the displaced jobs in line."""
     from backend.applier import prepare  # noqa: PLC0415 - import cycle
 
     queued = 0
-    for match_id in await candidates(db) if room > 0 else []:
-        if queued >= room:
+    for match_id, retry in await _candidates(
+            db, only_manual=only_manual, retry_forms=retry_forms):
+        if queued >= room and (not retry or retry.priority < 1):
             break
+        manual = bool(retry and retry.manual)
+        links = {match_id: retry.last.apply_url} if manual and retry else {}
         try:
-            await prepare.enqueue(db, [match_id], {}, auto_picked=True)
+            await prepare.enqueue(db, [match_id], links, auto_picked=not manual,
+                                  retry_priority=retry.priority if retry else None)
             queued += 1
         except (prepare.Refused, ValueError, LookupError):
-            continue  # no usable link, a site JobPilot does not use, or a form already sent
+            continue
     return queued
 
 

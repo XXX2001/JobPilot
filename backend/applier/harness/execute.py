@@ -176,7 +176,7 @@ async def _reach(page: Page, snap: Snapshot, element: ElementHandle, action: Con
     return await _point(element, action["kind"], action["value"])
 
 
-async def press(page: Page, element: ElementHandle) -> None:
+async def press(page: Page, element: ElementHandle, *, prompt_for: ElementHandle | None = None) -> None:
     """One press on an element that code found itself, the way every step presses.
 
     The element is brought into view at once and pressed where a hit test finds it. Nothing
@@ -185,19 +185,20 @@ async def press(page: Page, element: ElementHandle) -> None:
     """
     await element.evaluate(
         "e => e.scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'})")
-    x, y = await _point(element, "click")
+    x, y = await _point(element, "click", prompt_for=prompt_for)
     if pace.paced(page):
         await pace.move_mouse(page, x, y)
-        x, y = await _point(element, "click")
+        x, y = await _point(element, "click", prompt_for=prompt_for)
     await page.mouse.click(x, y, delay=pace.press_ms(page))
 
 
-async def _point(element: ElementHandle, kind: str, value: str = "") -> tuple[float, float]:
+async def _point(element: ElementHandle, kind: str, value: str = "", *,
+                 prompt_for: ElementHandle | None = None) -> tuple[float, float]:
     point = await element.evaluate(
         """(e, action) => {
           const c=window.__jobpilotHarness;
           if (!e.isConnected || ['password','hidden','file'].includes(e.type) ||
-              e.matches(':disabled') || !c?.usable(e) ||
+              e.matches(':disabled') || (action.owner ? c?.promptIcon(action.owner)!==e : !c?.usable(e)) ||
               c.closest(e,'[aria-disabled="true"],[inert]')) return null;
           if (action.kind==='fill' && (e.readOnly || e.getAttribute('aria-readonly')==='true'))
             return null;
@@ -207,7 +208,7 @@ async def _point(element: ElementHandle, kind: str, value: str = "") -> tuple[fl
           const point=c.clickPoint(e), r=c.anchor(e).getBoundingClientRect();
           return point && {...point,cx:r.x+r.width/2,cy:r.y+r.height/2};
         }""",
-        {"kind": kind, "value": value},
+        {"kind": kind, "value": value, "owner": prompt_for},
     )
     if not point:
         raise StalePage("Target changed or is covered. Observe again.")

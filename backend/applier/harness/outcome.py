@@ -30,8 +30,7 @@ from .send_guard import (
 #: send. The queue reads it: such a job may be tried once more.
 NOT_SENT = "Not sent: "
 #: The same where a send cannot be excluded. Such a job is never tried again.
-MAYBE_SENT = ("This form may have been sent, so JobPilot does not try it again. "
-              "An answer of the employer by e-mail settles it.")
+MAYBE_SENT = "This form may have been sent, so JobPilot does not try it again."
 
 
 class HarnessBlocked(RuntimeError):

@@ -5,7 +5,7 @@
 	import { unsentWord, webLink } from '$lib/utils/sentList';
 	import type { Application } from '$lib/types/api';
 	import SentButtons from './SentButtons.svelte';
-	import { columnFor, needsUserAction, stateOf, statusForColumn } from '$lib/utils/trackerColumns';
+	import { columnFor, givenUp, needsUserAction, stateOf, statusForColumn } from '$lib/utils/trackerColumns';
 
 	/** In the order of the page. The two folded ones hold what did not go out. */
 	const COLUMNS: { id: string; label: string; heading?: string; folded?: boolean }[] = [
@@ -106,7 +106,7 @@
 					{#if app.status === 'needs_verification' && app.confirmation_evidence}
 						<p class="max-w-[72ch] text-sm [overflow-wrap:anywhere]">{app.confirmation_evidence}</p>
 					{/if}
-					{#if needsUserAction(app.status)}
+					{#if needsUserAction(app.status) && !givenUp(app.notes)}
 						<div class="[&_button]:min-h-11 [&_button]:text-sm">
 							<SentButtons
 								applicationId={app.id}

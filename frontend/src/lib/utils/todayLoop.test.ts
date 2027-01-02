@@ -44,10 +44,11 @@ describe('waitingForOwner', () => {
 		expect(lines([], [pending(1)])).toEqual(['1 application is not confirmed as sent /tracker']);
 	});
 
-	it('counts a picked form that may have been sent beside the count of the server, which leaves it out', () => {
+	it('does not ask for action on automatic attempts', () => {
 		const picked = form({ status: 'failed', auto_picked: true, application_status: 'needs_verification' });
-		expect(lines([picked, form({ status: 'failed', auto_picked: true, application_status: 'cancelled' })], [pending(2)])).toEqual([
-			'1 form stopped and may have been sent /queue',
+		const hand = form({ status: 'failed', application_status: 'needs_verification',
+			reason: 'This form may have been sent, so JobPilot does not try it again.' });
+		expect(lines([picked, hand], [pending(2)])).toEqual([
 			'2 applications are not confirmed as sent /tracker'
 		]);
 	});

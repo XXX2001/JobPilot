@@ -1,0 +1,53 @@
+<h2>My Information</h2>
+<div data-automation-id="formField-countryPhoneCode">
+  <label for="phoneNumber--countryPhoneCode">Country Phone Code<abbr aria-hidden="true">*</abbr></label>
+  <div data-automation-id="multiSelectContainer" id="codes" style="position:relative;width:344px;height:40px">
+    <div style="height:0">
+      <input id="phoneNumber--countryPhoneCode" placeholder="Search" aria-required="true"
+        data-uxi-multiselect-id="codes" style="width:308px;height:32px">
+    </div>
+    <ul role="listbox" data-automation-id="selectedItemList" aria-label="items selected"
+      style="position:absolute;background:white;margin:0;padding:0;width:316px;height:40px">
+      <li role="presentation" style="height:40px">
+        <div role="option" data-automation-id="selectedItem" style="display:flex">
+          <div aria-hidden="true" data-automation-id="DELETE_charm" onclick="sent++"><svg width="20" height="20"></svg></div>
+          <p id="chosenCode" style="margin:0">France (+33)</p>
+        </div>
+      </li>
+    </ul>
+    <span data-automation-id="promptIcon" data-uxi-multiselect-id="codes" aria-hidden="true"
+      style="position:absolute;right:0;width:24px;height:24px" onclick="toggleCodes()">▼</span>
+  </div>
+</div>
+<div data-automation-id="formField-phoneNumber">
+  <label for="phone">Phone Number*</label>
+  <input type="text" aria-required="true" id="phone">
+</div>
+<script>
+  function toggleCodes() {
+    if (document.querySelector('#detached')) return document.querySelector('#detached').remove()
+    const menu=document.createElement('div')
+    menu.id='detached'
+    menu.setAttribute('data-associated-widget','codes')
+    menu.innerHTML='<div role="listbox" style="height:186px;width:340px;overflow:auto"><div style="position:relative;height:7968px"></div></div>'
+    document.body.append(menu)
+    const box=menu.firstChild
+    box.onscroll=()=>{
+      box.firstChild.replaceChildren()
+      const start=Math.floor(box.scrollTop/32)
+      for (let i=start;i<Math.min(249,start+8);i++) {
+        const name=i===89?'Greece (+30)':'Other '+i+' (+93)'
+        box.firstChild.insertAdjacentHTML('beforeend',`
+          <div role="option" aria-posinset="${i+1}" aria-setsize="249" aria-label="${name} not checked"
+            data-automation-id="menuItem" style="position:absolute;top:${i*32}px;width:325px;height:32px">
+            <div data-automation-id="promptLeafNode">
+              <input type="radio" data-automation-id="radioBtn" aria-checked="false" tabindex="-1">
+              <span data-automation-id="promptOption">${name}</span>
+            </div>
+          </div>`)
+        box.firstChild.lastElementChild.onclick=()=>{chosenCode.textContent=name;menu.remove()}
+      }
+    }
+    box.onscroll()
+  }
+</script>

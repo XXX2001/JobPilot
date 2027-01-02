@@ -7,7 +7,7 @@
 #   Saint-Martin-d'Hères). A name after "New" (New Mexico, New England) is never a country.
 # The French overseas departments count as France.
 
-fr fra | France | Guadeloupe | Martinique | Guyane | French Guiana | La Réunion | Mayotte
+fr fra | France | Frankreich | Γαλλία | Guadeloupe | Martinique | Guyane | French Guiana | La Réunion | Mayotte
 ad and | Andorra | Andorre
 ae are | United Arab Emirates | Émirats arabes unis | UAE
 af afg | Afghanistan
@@ -93,7 +93,7 @@ gl grl | Greenland | Groenland
 gm gmb | Gambia | Gambie
 gn gin | Guinea | Guinée
 gq gnq | Equatorial Guinea | Guinée équatoriale
-gr grc | Greece | Grèce
+gr grc | Greece | Grèce | Griechenland | Ελλάδα | Ελλάς
 gs sgs | South Georgia and the South Sandwich Islands
 gt gtm | Guatemala
 gu gum | Guam

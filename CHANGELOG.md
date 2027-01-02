@@ -4,6 +4,13 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## 1.0.4 — 2027-01-02
+
+- **The country of a phone number can be chosen where each row of the list holds a radio button.** 1.0.2 refused to press
+  such a row. Checked on a live page: the old code could not change the country, the new one did, both ways.
+
+---
+
 ## 1.0.3 — 2027-01-02
 
 - **The text of the posting is no longer read as an agreement.** Salary, duties and deadlines that stood on the page

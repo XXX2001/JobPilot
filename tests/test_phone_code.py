@@ -86,6 +86,8 @@ def workday(country="fr", *, entries=COUNTRIES, chosen=None, option_in_pill=True
     options = "".join(
         f'<li role="option" id="promptOption-{iso}" aria-selected="false" '
         f'data-automation-id="promptOption" data-automation-label="{label} (+{dial})">'
+        # Each row holds a radio button of its own, also on the live page (2027-01-02).
+        f'<input type="radio" data-automation-id="radioBtn" tabindex="-1">'
         f"<div>{label} (+{dial})</div></li>"
         for iso, label, dial in entries)
     opts_js = options.replace("\\", "\\\\").replace("'", "\\'")

@@ -189,7 +189,7 @@ async def test_a_required_empty_field_is_never_ready(page, tmp_path):
     # Asked of the owner, a required field stays an open question.
     await page.set_content(FIXTURE.read_text(encoding="utf-8"))
     model = Filler(letter=False)
-    model.ask = ["Ajouter une lettre de motivation"]
+    model.ask = ["Lettre de motivation *"]
     result, _ = await run(page, model, tmp_path)
     assert result.stop == "needs_owner" and not result.report.ready
     assert len(result.open_questions) == 1 and not result.open_questions[0]["settled"]

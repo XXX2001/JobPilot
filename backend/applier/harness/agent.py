@@ -974,7 +974,7 @@ class _Run:
                 return True  # Still open: the owner's.
             # Before anything else can fail: this was accepted in his name.
             append_once(result.accepted_terms, kept_words(action, words))
-            for text in page_texts(action):
+            for text in (*page_texts(action), words):
                 append_once(result.accepted_shown, text)
             self.remember(snap, action, _option_text(action))
             entry["settled"] = True

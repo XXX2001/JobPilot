@@ -96,12 +96,12 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/picks.py` | 333 | Choose an entry in a list opened by a search box or button. |
 | `backend/applier/harness/ready.py` | 498 | Whether the form is complete: every field read from the page again, before a send. |
 | `backend/applier/harness/runner.py` | 2053 | Run the form driver for one application, then review or send the filled form. |
-| `backend/applier/harness/send_guard.py` | 591 | Visible step evidence and progress during an owner's advance click. |
+| `backend/applier/harness/send_guard.py` | 593 | Visible step evidence and progress during an owner's advance click. |
 | `backend/applier/harness/site_entry.py` | 129 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
 | `backend/applier/harness/snapshot.py` | 369 | Frame-aware DOM snapshots and semantic freshness checks. |
 | `backend/applier/harness/stranger.py` | 207 | Where the "Apply" button of a job page leads a visitor who is signed in nowhere. |
 | `backend/applier/harness/trace.py` | 94 | One line for each step of a form, so that a run can be read afterwards. |
-| `backend/applier/harness/unattended.py` | 3511 | What autopilot may accept, leave out and send without the owner. |
+| `backend/applier/harness/unattended.py` | 3522 | What autopilot may accept, leave out and send without the owner. |
 | `backend/applier/harness/writing.py` | 168 | The prompt for a text that JobPilot writes into a form: a letter or an open answer. |
 
 ## backend/applier/recaptcha_inpage

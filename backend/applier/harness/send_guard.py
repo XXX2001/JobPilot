@@ -275,8 +275,10 @@ _READ = r"""({node, mode}) => {
             (e.tagName!=='IMG' || e.getBoundingClientRect().height>=200)) ?
             all.filter(line=>!pageOnly.test(line)) : all;
     };
+    // A drawn checkbox or radio hides its input; the label is what a person sees and presses.
+    const drawn=e=>['checkbox','radio'].includes(e.type) && [...(e.labels||[])].some(visible);
     const fields=root=>query(root,'input:not([type="hidden"]),textarea,select,[contenteditable]')
-        .filter(visible);
+        .filter(e=>visible(e) || drawn(e));
     // Re-rendered fields keep their names; reused nodes get new ones.
     const fieldKeys=root=>fields(root).map(e=>JSON.stringify([e.type||'',
         e.name || e.id || (e.isContentEditable ? '' : cache?.guard(e)?.[2]) || '']));

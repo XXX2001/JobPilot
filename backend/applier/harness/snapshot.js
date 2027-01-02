@@ -134,6 +134,21 @@
   const anchor = e => shown(e) ? e : labelAnchor(e)||e;
   const children = e => e.tagName==='SLOT' ? e.assignedNodes({flatten:true}) :
     (e.shadowRoot||e).childNodes;
+  // A label that is tied to nothing names the one field of its row, which it stands before (live
+  // 2027-01-02: "First name", "Resume"). With two fields or two such labels nobody can tell.
+  const answerable='input:not([type=hidden],[type=button],[type=submit],[type=reset],[type=image]),' +
+    'textarea,select,[contenteditable=true],[role=combobox],[role=textbox]';
+  const rowLabel = e => {
+    if (!e.matches('input,textarea,select') || !e.matches(answerable) ||
+        ['radio','checkbox'].includes(e.type)) return null;
+    for (let row=e.parentElement, up=0; row && up<5 && !row.matches('form,body'); row=row.parentElement, up++) {
+      if (row.querySelectorAll(answerable).length!==1) return null;
+      const loose=[...row.querySelectorAll('label:not([for])')].filter(l=>shown(l) && !l.control);
+      if (loose.length) return loose.length===1 &&
+        loose[0].compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING ? loose[0] : null;
+    }
+    return null;
+  };
   const name = (e,seen=new Set(),inside=false) => {
     if (!e || seen.has(e)) return '';
     seen.add(e);
@@ -151,6 +166,7 @@
       .filter(Boolean).join(' ');
     return referenced || e.getAttribute('aria-label') ||
       [...(e.labels||[])].map(l=>name(l,seen)).filter(Boolean).join(' ') ||
+      name(rowLabel(e),seen) ||
       (['button','submit','reset'].includes(e.type) ? e.value : '') || e.getAttribute('alt') ||
       shownText || content() ||
       e.getAttribute('title') || e.getAttribute('placeholder') || '';

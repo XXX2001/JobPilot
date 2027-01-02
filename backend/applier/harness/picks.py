@@ -235,7 +235,7 @@ async def _press_entry(page: Page, frame: Frame, found: ElementHandle, box: Elem
             if entry is None or await entry.evaluate(
                     """e => !e.isConnected || window.__jobpilotHarness.entrySubmits(e) ||
                         !!e.closest('a[href],:disabled,[aria-disabled=true]') ||
-                        !!e.querySelector('a[href],button,input')"""):
+                        !!e.querySelector('a[href],button,input:not([type=radio],[type=checkbox])')"""):
                 return False
             if not settled:
                 await entry.evaluate(

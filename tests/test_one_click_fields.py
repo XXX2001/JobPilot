@@ -260,6 +260,24 @@ async def test_job_duties_before_opening_do_not_excuse_any_condition_on_the_form
         assert application.status == "applied"
 
 
+ICON = "<ul><li><span class=moneyIcon><svg width=12 height=12></svg></span><p>28650€</p></li></ul>"
+
+
+@pytest.mark.parametrize("extra, sent", [
+    ("", True), ("<p>Frais de dossier</p><p>28650€</p>", False), ("<p>28650€</p>", False),
+    ("<p>En postulant, vous acceptez nos offres commerciales</p>", False),
+])
+async def test_a_page_that_draws_its_posting_anew_keeps_what_it_said(auto, extra, sent):
+    """Live 2027-01-02: the button stands above the text, and opening the form redraws it all."""
+    button = '<button onclick="page.innerHTML=t.innerHTML">Postuler</button>'
+    duties = POSTING.partition("</p><h3>")[2] or POSTING.partition("<h3>")[2]
+    html = (f"<div id=page><h1>Technicien</h1>{button}{ICON}<h3>{duties}{button}</div>"
+            f"<template id=t><h1>Technicien</h1>{ICON}{form(NAME, extra)}</template>")
+    application, request = await auto.run(html, [("CLICK", "Postuler", "none"), *FILL])
+    assert auto.clicks == int(sent), request.reason
+    assert (application.status == "applied") is sent
+
+
 DISCLOSE = "Êtes-vous d'accord pour nous dire comment vous décrivez votre sexe ?*"
 
 

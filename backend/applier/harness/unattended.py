@@ -1160,10 +1160,11 @@ def _pay_range(line: str, measured: bool = False) -> bool:
 
 
 # Beside a pay line: what is owed or paid back, and any word to the applicant.
-_NOT_BESIDE_PAY = re.compile(
+_MONEY_MOVES = re.compile(
     _OWED.pattern + r"|\b(?:vers(?:e[rz]?|ement\w*)|retenu\w*|retenue|prelev\w*|rembours\w*|"
-    r"repa(?:y|id)\w*|refund\w*|withdraw\w*|deduct\w*|taken|training|formation|"
-    r"you|your|vous|votre|vos|sie|ihre?[nmrs]?|je|i|my|mon|ma|mes|ich|mein\w*)\b")
+    r"repa(?:y|id)\w*|refund\w*|withdraw\w*|deduct\w*|taken|training|formation)\b")
+_NOT_BESIDE_PAY = re.compile(
+    _MONEY_MOVES.pattern + r"|\b(?:you|your|vous|votre|vos|sie|ihre?[nmrs]?|je|i|my|mon|ma|mes|ich|mein\w*)\b")
 
 
 # "Prise en charge employeur 60 %": the employer pays, although "charge" is in it.
@@ -1774,7 +1775,7 @@ READ_PAGE = r"""({whole, behind: allBehind, notice: noticeOfSite, powered, found
         [...document.querySelectorAll('button,[role=button]')].find(e =>
             /^(postuler|apply(?: now)?)$/i.test(e.innerText?.trim()) &&
             e.checkVisibility() && !e.closest('form,dialog,[role=dialog]'));
-    if (postingButton && !c.posting) c.posting = new WeakMap();
+    if (postingButton && !c.posting) { c.posting = new WeakMap(); c.postingLines = new Map(); }
     // The number of an element, as the page reader gives it.
     const number = e => { if (!c.ids.has(e)) c.ids.set(e, c.next++);
         const n = c.ids.get(e); c.nodes.set(n, e); return n; };
@@ -2130,9 +2131,20 @@ READ_PAGE = r"""({whole, behind: allBehind, notice: noticeOfSite, powered, found
                     const pay = !!e.closest('[itemprop=baseSalary],[class*=salary i],' +
                         '[class*=salaire i],[class*=remuneration i]') ||
                         /^(salaire|rémunération|salary)\s*:?$/i.test(
-                            e.previousElementSibling?.innerText?.trim());
-                    if (postingButton && !c.posting.has(e)) c.posting.set(e, {text, pay});
-                    const old = c.posting.get(e);
+                            e.previousElementSibling?.innerText?.trim()) ||
+                        // Live 2027-01-02: the pay stands beside an icon, without a word.
+                        !e.previousElementSibling?.innerText?.trim() &&
+                        /money|salary|salaire|remuneration/i.test(
+                            e.previousElementSibling?.getAttribute('class') || '');
+                    if (postingButton && !c.posting.has(e)) {
+                        c.posting.set(e, {text, pay});
+                        c.postingLines.set(text, {text, pay, from: new WeakRef(e)});
+                    }
+                    // A page that draws itself anew when its form opens shows the same line in
+                    // another element. Only then: beside the line of the posting it is another.
+                    const drawnAnew = c.postingLines.get(text);
+                    const old = c.posting.get(e) ||
+                        (drawnAnew && !drawnAnew.from.deref()?.isConnected ? drawnAnew : null);
                     if (old?.text === text)
                         posting.push([text, old.pay && pay, e.getBoundingClientRect()]);
                 }
@@ -2437,9 +2449,8 @@ READ_PAGE = r"""({whole, behind: allBehind, notice: noticeOfSite, powered, found
     // A banner with no field after it is not the head of a form, and one that is drawn on
     // the form or under it is not in the head of the page.
     pictures.push(...above.filter(([, box]) => !clear(box)));
-    if (postingButton && !filled.length) filled.push(postingButton.getBoundingClientRect());
-    return {posting: posting.filter(([, , r]) => r.height && clear(r) &&
-                filled.every(f => r.bottom <= f.top)).map(([text, pay]) => [text, pay]),
+    return {posting: posting.filter(([, , r]) => r.height && (postingButton ||
+                clear(r) && filled.every(f => r.bottom <= f.top))).map(([text, pay]) => [text, pay]),
             words: words.join('\n'), values, hidden, state, behind: behind.join('\n'),
             listed: stored.join('\n'), ticked, tickedBehind: tickedBack, shown, narrowed,
             chosenBehind: chosenBack, said: spoken, hiddenBehind: hiddenBack, tickedAlso,
@@ -2531,8 +2542,11 @@ class PageRead:
                 continue
             plain = _normal(line)
             if known[line] and re.fullmatch(r"[1-9]\d{4,5} ?(?:€|eur)", plain):
-                beside = " ".join(lines[max(0, at - 3):at] + lines[at + 1:at + 4])
-                if _NOT_BESIDE_PAY.search(_normal(beside)) or _ORDERS.search(_normal(beside)):
+                # Below it the form can begin: "Déposez votre CV" says nothing about the pay.
+                before, after = (_normal(" ".join(part)) for part in (
+                    lines[max(0, at - 3):at], lines[at + 1:at + 4]))
+                if _NOT_BESIDE_PAY.search(before) or _MONEY_MOVES.search(after) or (
+                        _ORDERS.search(f"{before} {after}")):
                     continue
                 replacement = "—"
             elif _DUTY.search(line):

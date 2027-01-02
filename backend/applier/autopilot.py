@@ -405,6 +405,7 @@ _REPAIRS = (
         r"decrivez votre sexe|application powered by|the page says:.*(?:€|approvisionnement)|"
         r"\bville\b"),
     re.compile(r"dial(?:ling)? code|country (?:phone )?code|selected city|no unique city|no file selected"),
+    re.compile(r"the page says:.*(?:€|approvisionnement)"),  # a posting drawn anew with its form
 )
 DRIVER_REVISION = len(_REPAIRS)
 

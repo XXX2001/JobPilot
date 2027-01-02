@@ -55,7 +55,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/applier/__init__.py` | 194 | Applier package. |
 | `backend/applier/answers.py` | 569 | Keep reusable facts separate from decisions that belong to the owner. |
-| `backend/applier/autopilot.py` | 642 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
+| `backend/applier/autopilot.py` | 644 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
 | `backend/applier/captcha_handler.py` | 48 | The automated try at a CAPTCHA, and the browser profile of a site. |
 | `backend/applier/daily_limit.py` | 216 | Daily application limit enforcement. |
 | `backend/applier/engine.py` | 322 | The application engine: one attempt from the request to its recorded outcome. |
@@ -102,7 +102,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/snapshot.py` | 369 | Frame-aware DOM snapshots and semantic freshness checks. |
 | `backend/applier/harness/stranger.py` | 207 | Where the "Apply" button of a job page leads a visitor who is signed in nowhere. |
 | `backend/applier/harness/trace.py` | 94 | One line for each step of a form, so that a run can be read afterwards. |
-| `backend/applier/harness/unattended.py` | 3541 | What autopilot may accept, leave out and send without the owner. |
+| `backend/applier/harness/unattended.py` | 3547 | What autopilot may accept, leave out and send without the owner. |
 | `backend/applier/harness/writing.py` | 168 | The prompt for a text that JobPilot writes into a form: a letter or an open answer. |
 
 ## backend/applier/recaptcha_inpage

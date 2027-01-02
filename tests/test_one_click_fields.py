@@ -260,6 +260,29 @@ async def test_job_duties_before_opening_do_not_excuse_any_condition_on_the_form
         assert application.status == "applied"
 
 
+LINES = ("<strong>Contrôles :</strong><br>· Réaliser les analyses, <br>· Participer aux essais pour garantir "
+         "l'exactitude des résultats<br><br><b>Logistique :</b><br>· Suivre l'approvisionnement des consommables"
+         "<br><b>Démarche qualité :</b><br>· Préparer les instruments")
+
+
+@pytest.mark.parametrize("extra, sent", [
+    ("", True), ("<p>Démarche qualité : vous acceptez nos offres commerciales</p>", False),
+    ("<p>Je suis d'accord<br>Garantir l'exactitude des résultats</p>", False),
+    ("<p>· Participer aux essais pour garantir l'exactitude des résultats</p>", False),
+])
+@pytest.mark.parametrize("tag", ["p", "div", "li"])
+@pytest.mark.parametrize("anew", [False, True])
+async def test_duties_in_one_text_with_line_breaks(auto, tag, extra, sent, anew):
+    """Live 2027-01-02: all duties of a posting stood in one text, with a break after each."""
+    top = f"<h1>Technicien</h1><{tag}>{LINES}</{tag}>"
+    press = "page.innerHTML=t.innerHTML" if anew else "this.replaceWith(t.content.cloneNode(true))"
+    html = (f"<div id=page>{top}<button onclick=\"{press}\">Postuler</button></div>"
+            f"<template id=t>{top if anew else ''}<h2>Candidature</h2>{form(NAME, extra)}</template>")
+    application, request = await auto.run(html, [("CLICK", "Postuler", "none"), *FILL])
+    assert auto.clicks == int(sent), request.reason
+    assert (application.status == "applied") is sent
+
+
 ICON = "<ul><li><span class=moneyIcon><svg width=12 height=12></svg></span><p>28650€</p></li></ul>"
 
 

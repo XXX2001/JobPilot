@@ -406,6 +406,8 @@ _REPAIRS = (
         r"\bville\b"),
     re.compile(r"dial(?:ling)? code|country (?:phone )?code|selected city|no unique city|no file selected"),
     re.compile(r"the page says:.*(?:€|approvisionnement)"),  # a posting drawn anew with its form
+    # duties in one text with line breaks; a declaration of having read the conditions
+    re.compile(r"the page says:.*(?:approvisionnement|conditions de votre candidature)"),
 )
 DRIVER_REVISION = len(_REPAIRS)
 

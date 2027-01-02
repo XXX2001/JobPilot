@@ -237,8 +237,9 @@ async def mark_submitted(
     from sqlalchemy import select, update
 
     from backend.applier import STATUS_APPLIED, UNRESOLVED_STATUSES
+    from backend.applier.harness.outcome import MAYBE_SENT
     from backend.models.application import Application, ApplicationEvent
-    from backend.models.assist import PrepareRequest
+    from backend.models.assist import OpenQuestion, PrepareRequest
     from backend.models.job import JobMatch
 
     values = {"status": STATUS_APPLIED, "applied_at": utc_now(), "confirmation_source": source}
@@ -251,6 +252,10 @@ async def mark_submitted(
     )
     if not changed.rowcount:  # type: ignore[attr-defined]
         return False
+    # Remove the obsolete automatic warning, preserving any tracker notes.
+    await db.execute(update(Application).where(
+        Application.id == application_id, Application.notes.like(f"{MAYBE_SENT}%")
+    ).values(notes=None))
     db.add(ApplicationEvent(
         application_id=application_id, event_type="applied",
         details=evidence or "Confirmed submitted by the user",
@@ -263,7 +268,14 @@ async def mark_submitted(
     )
     await db.execute(
         update(PrepareRequest).where(PrepareRequest.application_id == application_id)
-        .values(status="closed")
+        .values(status="closed", reason=evidence)
+    )
+    await db.execute(
+        update(OpenQuestion).where(
+            OpenQuestion.status == "open",
+            OpenQuestion.job_match_id == select(Application.job_match_id)
+            .where(Application.id == application_id).scalar_subquery(),
+        ).values(status="dropped")
     )
     return True
 

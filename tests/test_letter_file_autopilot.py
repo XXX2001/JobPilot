@@ -79,21 +79,21 @@ def attempt(request) -> Path:
 
 async def test_a_written_letter_file_waits_without_the_permission(auto, letters):  # noqa: F811
     application, request = await auto.run(form(NAME, LETTER))
-    assert auto.clicks == 0 and application.status == "awaiting_submission"
-    assert request.status == "ready", request.reason
+    assert auto.clicks == 0 and application.status == "cancelled"
+    assert request.status == "failed" and request.form_complete, request.reason
     # The one reason: a text that JobPilot wrote. Nothing about a document the site holds.
-    assert "JobPilot did not send it by itself: read the texts JobPilot wrote: " in request.reason
+    assert "JobPilot may not send texts that it wrote: " in request.reason
     assert f"Lettre de motivation* (file {FILE})" in request.reason
     assert "the site sends a document" not in request.reason
     assert "the page shows another answer" not in request.reason
     # The owner reads the whole text.
     (answer,) = [a for a in request.new_answers if a.get("fact_id") is None]
     assert answer["value"] == SIGNED and answer["new"] is True and answer["file"] == FILE
-    assert SIGNED in request.reason
+    assert SIGNED not in request.reason
     # The file is in the attempt's folder, beside the trace, and in the form.
     folder = attempt(request)
     assert sorted(path.name for path in folder.iterdir()) == [FILE, "steps.jsonl"]
-    assert await auto.tab.page.locator("#chosen").inner_text() == FILE
+    assert auto.final["chosen"] == FILE
     assert len(PdfReader(folder / FILE).pages) == 1
     if letters == "tectonic":
         shown = PdfReader(folder / FILE).pages[0].extract_text()
@@ -121,13 +121,13 @@ async def test_a_written_letter_file_is_sent_with_the_permission(auto, letters):
 async def test_no_letter_from_the_writer_is_never_sent(auto, letters, monkeypatch):  # noqa: F811
     monkeypatch.setattr(WritingChain, "generate_text", AsyncMock(return_value="NONE"))
     application, request = await auto.run(form(NAME, LETTER), send_written=True)
-    assert auto.clicks == 0 and application.status == "awaiting_submission"
-    assert request.status == "needs_owner"
-    assert "still open: Lettre de motivation* (JobPilot attached no letter of its own: " in (
+    assert auto.clicks == 0 and application.status == "cancelled"
+    assert request.status == "failed"
+    assert "empty: Lettre de motivation* (JobPilot attached no letter of its own: " in (
         request.reason
     )
     assert sorted(path.name for path in attempt(request).iterdir()) == ["steps.jsonl"]
-    assert await auto.tab.page.locator("#chosen").inner_text() == ""
+    assert auto.final["chosen"] == ""
 
 
 async def test_an_optional_letter_file_changes_nothing_for_autopilot(auto, letters):  # noqa: F811

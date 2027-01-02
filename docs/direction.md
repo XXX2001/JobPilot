@@ -10,7 +10,7 @@ State: 2027-01-02. Change this page only when the owner decides something, or wh
 
 Newest first, in short. The exact words stay with the owner. Reasons and what is built: [decisions of 2026-12-31 and 2027-01-01](decisions-2027-01-01.md#decided-by-the-owner).
 
-- 2 January: this state is version 1.0.0.
+- 2 January — At Send every queued form ends automatically, including hand picks and older open forms. A possible submission stays blocked unless a receipt confirms it. Completed and repaired forms take priority.
 - 1 January: nothing waits for the owner.
 - 1 January: JobPilot applies to all jobs that the decision model recommends, Maybe included. In the code these are the shortlist's "apply" and "maybe".
 - 1 January: a search starts only when no job is left in the queue.

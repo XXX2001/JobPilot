@@ -21,6 +21,7 @@ check. At the first sign that the site objects (a sign-in page, a check page, HT
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import random
 import re
@@ -81,6 +82,32 @@ _SIGNS = """(path) => {
     title: document.title || '',
     password: !!document.querySelector('input[type="password"]'),
   };
+}"""
+
+
+# Read only visible application cards. A saved job, "Mark as applied", an
+# outbound click or a suggested job elsewhere on this page is not a receipt.
+_APPLIED_URL = "https://www.linkedin.com/my-items/saved-jobs/?cardType=APPLIED"
+_APPLIED_CARDS = r"""() => {
+    const ids = new Set();
+    const status = new RegExp(
+        '^(?:application (?:submitted|sent|viewed)|applied on linkedin|' +
+        'candidature (?:envoyée|transmise|consultée)|postulé sur linkedin)' +
+        '(?: [·•] .+| [0-9]+ (?:minutes?|hours?|days?) ago)?$', 'i');
+    for (const card of document.querySelectorAll('main li,main article,main [role=listitem]')) {
+        if (!card.checkVisibility({opacityProperty:true,visibilityProperty:true}) ||
+            !card.getClientRects().length) continue;
+        const links = [...card.querySelectorAll('a[href]')]
+            .filter(a => a.origin === location.origin && a.getClientRects().length)
+            .map(a => a.pathname.match(/^\/jobs\/view\/(?:[^/]+-)?([0-9]+)\/?$/)?.[1])
+            .filter(Boolean);
+        if (new Set(links).size !== 1) continue;
+        if ([...card.querySelectorAll('span,time,p,[role=status]')].some(e =>
+            !e.closest('a,button,[role=button]') && e.getClientRects().length &&
+            e.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
+            status.test(e.innerText.trim()))) ids.add(links[0]);
+    }
+    return JSON.stringify([...ids]);
 }"""
 
 
@@ -315,6 +342,7 @@ class _Want:
     wait_s: float
     still_s: float  # the text stays the same this long
     is_it: Callable[[str, str], bool]  # (address asked for, address shown)
+    extract: str = ""
 
 
 async def _read_tab(context: BrowserContext, page: Page, url: str, want: _Want) -> str | None:
@@ -336,6 +364,8 @@ async def _read_tab(context: BrowserContext, page: Page, url: str, want: _Want) 
             if want.path is None or not size:
                 _objects(page.url, signs)
             there = want.is_it(url, page.url) and (size or want.path)
+            if there and want.extract:
+                return str(await page.evaluate(want.extract))
             return await page.content() if there else None
         await asyncio.sleep(_POLL_S)
     return None
@@ -477,6 +507,25 @@ class ChromePostings:
             case str():
                 self._sites[site].unreadable = 0
                 return await posting(answer.page) or answer
+
+    async def applied_jobs(self) -> set[str] | None:
+        """A single read under the posting reader's opt-in, budget and stop rules."""
+        url = _APPLIED_URL
+        if not self.allowed(url) or await self.hold(url):
+            return None
+
+        def same_list(asked: str, shown: str) -> bool:
+            return (_authorized(asked, shown) and urlsplit(shown).path == urlsplit(asked).path
+                    and parse_qs(urlsplit(shown).query).get("cardType") == ["APPLIED"])
+
+        async def take(raw: str) -> set[str]:
+            return set(json.loads(raw))
+
+        want = _Want(None, RESULTS_WAIT_S, RESULTS_STILL_S, same_list, _APPLIED_CARDS)
+        result = await self._visit(
+            "linkedin", url, "enrich",
+            lambda context, seen: _in_own_tab(context, url, want, seen), take)
+        return result if isinstance(result, set) else set()
 
     async def search(self, url: str, site: str) -> str | Ended:
         """Open one results page under the same rules, pace and daily number as a posting, and

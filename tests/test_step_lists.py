@@ -389,3 +389,70 @@ async def test_a_posting_can_identify_a_former_employer_as_a_subsidiary(posting)
     proposal = Proposal(answer="No", basis="absent", about="Invented Robotics")
     assert allowed(WORKED, ["Yes", "No"], proposal, papers) is None
     assert not still_allowed(WORKED, "No", papers.company)
+
+
+PROMPT = Path(__file__).with_name("fixtures").joinpath("harness/phone_prompt.html").read_text()
+
+
+async def test_a_covered_search_opens_its_detached_virtual_radio_list(page):
+    await content(page, PROMPT + SEND)
+    result = await run(page, models=[Model()], facts=list(FACTS), unattended=True)
+    assert await page.inner_text("#chosenCode") == "Greece (+30)", result
+    assert await page.input_value("#phone") == "6905550199", result
+    assert result.report.ready, result
+
+
+@pytest.mark.parametrize("correct", [True, False])
+async def test_only_a_proven_correction_releases_the_blocked_number(page, monkeypatch, correct):
+    from backend.applier.harness import agent
+
+    await content(page, PROMPT + SEND)
+    attempt = AsyncMock(return_value=(False, None))
+    monkeypatch.setattr(agent, "choose_country", attempt)
+
+    class Late(Model):
+        turns = 0
+
+        async def complete_json(self, *args, **kwargs):
+            self.turns += 1
+            if self.turns == 2:
+                await page.evaluate("value => chosenCode.textContent=value",
+                                    "Greece (+30)" if correct else "Belgium (+32)")
+            return await super().complete_json(*args, **kwargs)
+
+    result = await run(page, models=[Late()], facts=list(FACTS), unattended=True)
+    attempt.assert_awaited_once()
+    assert await page.input_value("#phone") == ("6905550199" if correct else ""), result
+    assert bool(result.interrupted) is not correct
+    assert bool(result.field_issues) is not correct
+    assert result.report.ready is correct
+
+
+async def test_prefilled_home_country_checked_even_when_the_model_ignores_it(page):
+    await content(page, """<h2>My Information</h2><label for="country">Country*</label>
+        <button id="country" type="button" aria-label="Country France Required" aria-haspopup="listbox"
+            onclick="menu.hidden=false">France</button><input type=text style="display:none">
+        <div role="listbox" id="menu" hidden><div role="option" onclick="country.textContent='Greece';
+            country.setAttribute('aria-label','Country Greece Required');menu.hidden=true">Greece</div>
+            <div role="option">France</div></div><label>Name<input required></label>""" + SEND)
+    result = await run(page, [("TYPE_TEXT", "Name", "first")], facts=list(FACTS),
+                       infer=papers(ANSWERS), unattended=True)
+    assert await page.inner_text("#country") == "Greece", result
+    assert result.report.ready, result
+
+
+async def test_manual_queue_sends_only_under_the_confirmed_code(auto, monkeypatch):
+    from backend.applier import answers
+    from tests.test_autopilot_send import form
+
+    profile = answers._profile_facts
+
+    async def facts(db):
+        return [*await profile(db), Fact("profile_phone", "phone", GREEK)]
+
+    monkeypatch.setattr(answers, "_profile_facts", facts)
+    html = form(PROMPT).replace("event.preventDefault();", """event.preventDefault();
+        if (chosenCode.textContent !== 'Greece (+30)' || phone.value !== '6905550199') return;""")
+    application, request = await auto.run(html, [("TYPE_TEXT", "Phone Number*", "profile_phone")] * 2)
+    assert auto.clicks == 1 and application.status == "applied", request.reason
+    assert not request.auto_picked and request.status == "closed"

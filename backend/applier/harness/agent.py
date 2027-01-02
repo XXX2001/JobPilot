@@ -136,6 +136,7 @@ from .execute import (
     StalePage,
     act,
     attach,
+    enter_text,
     kept_in_front,
     note_work,
 )
@@ -496,6 +497,9 @@ class _Run:
     skipped: set[str] = field(default_factory=set[str])
     # The phone fields whose country JobPilot chose once: a page that puts its own back is
     # not asked again.
+    pending_codes: dict[Identity, tuple[Number, str, OpenQuestion]] = field(
+        default_factory=dict[Identity, tuple[Number, str, OpenQuestion]])
+    reviewing: tuple[PageBefore, float] | None = None
     countries_chosen: set[str] = field(default_factory=set[str])
     #: Search boxes whose list JobPilot opened once: the second time they are the owner's.
     searched: set[Identity] = field(default_factory=set[Identity])
@@ -2544,6 +2548,38 @@ class _Run:
         if sent:
             self.suspect("page", page=before, upload=None)
 
+    def review_activity(self, request: Request):
+        if request.method not in {"GET", "HEAD", "OPTIONS"} or request.is_navigation_request():
+            self.reviewing = None
+
+    async def final_review(self, snap: Snapshot, press: PageBefore) -> bool:
+        """A missing step bar can be replaced by a *new* named review in the same
+        dialog. Only after a guarded Review click with no intervening write.
+        """
+        if (not self.reviewing or self.reviewing[0] is not press or self.result.owner_used
+                or self.result.owner_pressed or self.result.doubt.by != "press"):
+            return False
+        frame = self.page.main_frame
+        before_url, text = press.texts.get(frame, ("", None))
+        if (not text or before_url != frame.url or re.search(
+                r"review your application|récapitulatif de votre candidature|bewerbung überprüfen",
+                text, re.I)):
+            return False
+        buttons = [a for a in controls(snap) if a["kind"] == "click" and self.sends(a)]
+        if len(buttons) != 1 or buttons[0]["frame"] != 0:
+            return False
+        shown = await on_node(identity_of(snap, buttons[0]), r"""
+            const dialog=e.closest('dialog,[role=dialog],[aria-modal=true]');
+            const label=(e.innerText || e.getAttribute('aria-label') || '').trim();
+            return performance.timeOrigin===arg && !c.submitted && dialog && c.usable(e) &&
+              !e.matches(':disabled,[aria-disabled=true]') &&
+              /^(?:submit application|envoyer (?:ma |la )?candidature|bewerbung absenden)$/i.test(label) &&
+              [...dialog.querySelectorAll('h1,h2,h3,h4,[role=heading]')].some(h=>
+                c.usable(h) && /^(?:review your application|récapitulatif de votre candidature|bewerbung überprüfen)$/i
+                  .test(h.innerText.trim()));
+        """, self.reviewing[1])
+        return bool(shown and self.reviewing)
+
     async def settle_press(self, snap: Snapshot):
         """Drop the doubt when the page shows that the last press sent nothing.
 
@@ -2553,7 +2589,7 @@ class _Run:
         that names the application is such a sign too: nobody sends it twice.
         """
         press = self.result.doubt.page
-        if press is None or self.account is not None:
+        if press is None or self.account is not None or self.result.doubt.reason == "new possible confirmation text":
             return
         for frame in self.page.frames:
             url, text = press.texts.get(frame, (snap["url"], None))
@@ -2566,8 +2602,10 @@ class _Run:
             # closing thanks. Never suppress the verifier above, a fragment,
             # a second copy, or anything on another page or in another frame.
             if (press.proven and press.place and frame in press.texts and frame.url == url
-                    and any(a["kind"] == "click" and self.sends(a)
-                            and snap["_frame_refs"][a["frame"]] == frame for a in controls(snap))):
+                    and (re.search(r"review your application|récapitulatif de votre candidature|bewerbung überprüfen",
+                                   after, re.I) or any(
+                        a["kind"] == "click" and self.sends(a)
+                        and snap["_frame_refs"][a["frame"]] == frame for a in controls(snap)))):
                 for key in self.result.passed:
                     field = self.result.typed.get(key)
                     if not field or field["source"] != "written" or not key.startswith(
@@ -2592,6 +2630,9 @@ class _Run:
             # On a last step without a button that sends, there is nothing left to send.
             settled = (sends or not any(place.last() for place in places)) and more + moved + bool(
                 sends and (press.proven or any(map(APPLICATION.search, sends)))) >= 2
+            if not settled and sends and await self.final_review(snap, press):
+                await self.note("check", "Review", "new review and final button after navigation within the form")
+                settled = True
             if not settled:
                 reason = f"step changed={moved}, new field={more}, send button={bool(sends)}"
                 self.result.doubt = replace(self.result.doubt, reason=reason)
@@ -3451,6 +3492,8 @@ class _Run:
         sending = [a for a in controls(snap) if self.sends_form(a)]
         submit = action or (sending[0] if len(sending) == 1 else None)
         identity = submit and identity_of(snap, submit)
+        if submit and result.doubt.page and result.doubt.page.proven:
+            await self.settle_press(snap)  # The final button may only now have scrolled into view.
         result.report = None
         report = await check_ready(self)
         current = await self.observation()
@@ -3533,6 +3576,43 @@ class _Run:
                         "could not verify the selected dial code before typing")
         return chosen
 
+    async def recheck_codes(self, snap: Snapshot):
+        """A delayed selection can repair a mismatch *before* typing. Never clear a
+        failed read-back, accept a number typed elsewhere or transfer proof to a new field.
+        """
+        for action in controls(snap):
+            identity = frame, _, node = identity_of(snap, action)
+            if action["kind"] != "fill" or identity not in self.pending_codes:
+                continue
+            number, reason, hold = self.pending_codes[identity]
+            name = name_of(action)
+            if self.result.field_issues.get(name) != reason:
+                continue
+            if action.get("picker"):
+                selected = await on_node(identity, "return c.picker(e)?.chosen")
+                if not selected or len(selected) != 1 or picks.country_of(number)(selected) != 0:
+                    continue
+                self.read_back[identity] = "option", selected[0], name
+                self.site_values.pop(identity, None)
+            else:
+                beside = await code_beside(frame, node)
+                if (not beside or not beside[1] or not fits(beside[0], number)
+                        or not await selected_country(frame, node, number)
+                        or await self.shown(snap, action) != ""):
+                    continue
+                self.excluded.discard(identity)
+            del self.pending_codes[identity], self.result.field_issues[name]
+            self.result.interrupted.remove(name)
+            hold["settled"] = True
+            key = self.question_key(snap, action)
+            self.skipped.discard(control_key(snap, action))
+            if key in self.questions:
+                entry = self.questions[key][2]
+                entry["settled"] = True
+                if entry["question"] in self.result.needs_you:
+                    self.result.needs_you.remove(entry["question"])
+            await self.note("check", name, "selected dial code verified")
+
     async def recheck_lists(self):
         """Do not leave a step on which a script reset or replaced a list."""
         for identity, (kind, value, name) in list(self.read_back.items()):
@@ -3584,7 +3664,7 @@ class _Run:
     async def check_field(
         self, snap: Snapshot, action: Control, interrupted: InputInterrupted | None = None,
         typed: str | None = None,
-        note: str | None = None,
+        note: str | None = None, *, waiting_for: Number | None = None,
     ):
         """The page changed or stopped what JobPilot typed here: the owner looks at this field.
 
@@ -3621,6 +3701,8 @@ class _Run:
         if note:
             self.result.field_issues[name] = note
         self.to_check.append(open_question(check_this_field(name, note)))
+        if waiting_for and note:
+            self.pending_codes[identity] = waiting_for, note, self.to_check[-1]
         if interrupted is not None:
             await self.stop_if_sent()
         if len(self.result.interrupted) >= MAX_INTERRUPTED_FIELDS:
@@ -3672,7 +3754,8 @@ class _Run:
             if not fits(beside[0], number):
                 if await self.country_chosen(snap, action, number):
                     raise StalePage("The country of the phone number was chosen")
-                return await self.check_field(snap, action, note=wrong_country(beside[0], value))
+                return await self.check_field(snap, action, note=wrong_country(beside[0], value),
+                                              waiting_for=number)
             text = national(number)
         executed = action.get("current_value", action.get("value", "")) != text
         if executed or city:
@@ -3739,6 +3822,15 @@ class _Run:
             return None
         try:
             menu = await picks.button_list(self.page, frame, control)
+            if (not menu and not self.result.owner_used
+                    and (alternate := persona.alternate_city_query(location, self.setup.facts))
+                    and await control.evaluate("""(e,text) => e.isConnected && e.value===text &&
+                        e.matches(':focus') && !window.__jobpilotHarness.openList(e)""",
+                                               location.partition(",")[0].strip())):
+                await self.stop_if_sent()
+                await enter_text(self.page, control, alternate)
+                await self.stop_if_sent()
+                menu = await picks.button_list(self.page, frame, control)
             options = [name for name, _ in menu.entries] if menu else []
             value = persona.city_suggestion(options, location, self.setup.facts)
             if value and menu and not await menu.choose(self.page, frame, value):
@@ -3750,7 +3842,7 @@ class _Run:
             await asyncio.sleep(0.15)
             return value if await control.evaluate("""(e,text) => e.isConnected && e.value===text &&
                 !window.__jobpilotHarness.openList(e)""", value) else None
-        except (StalePage, PlaywrightError):
+        except (StalePage, PlaywrightError, InputInterrupted):
             return None
         finally:
             await control.dispose()
@@ -3789,7 +3881,7 @@ class _Run:
             if not chosen:
                 beside = " ".join(await picks.chosen(control))
                 code = next(iter(re.findall(r"\+ ?(\d{1,3})\b", beside)), UNCHOSEN)
-                return await self.check_field(snap, action, note=wrong_country(code, text))
+                return await self.check_field(snap, action, note=wrong_country(code, text), waiting_for=number)
             # As for the list beside a number (`country_chosen`): it is no answer of its own.
             self.site_values.pop(identity, None)
             return value, True
@@ -3963,6 +4055,8 @@ class _Run:
         await self.settle_press(snap)
         if self.account is None:
             await flow.observe_application(snap)
+            if self.pending_codes and not self.result.owner_used:
+                await self.recheck_codes(snap)
         self.excluded.update(
             identity_of(snap, a) for a in controls(snap) if a["kind"] == "fill" and (
                 a.get("role") == "searchbox" and not a.get("picker")
@@ -3992,6 +4086,19 @@ class _Run:
                 if not await self.upload_by_button(snap):
                     break
                 snap = await self.observation()
+        # Country is often filled with the posting's country. A model looking for
+        # empty fields skips it. Use the same guarded click and facts as any list.
+        if (setup.unattended and setup.infer and not self.account
+                and self.form_context(snap, self.page_kind) and not site_policy.dialog_form(self.page.url)):
+            for candidate in controls(self.offered(snap)):
+                question = candidate.get("list_question", "")
+                if (candidate["kind"] == "click" and candidate.get("prefilled")
+                        and persona.asks_home(question) and not candidate.get("submits")
+                        and identity_of(snap, candidate) not in self.answers
+                        and persona.home_context(question, await self.titles(
+                            snap["_frame_refs"][candidate["frame"]], candidate["node"]))):
+                    self.skipped_clicks.add(identity_of(snap, candidate))
+                    return await self.click(snap, candidate, None)
         step, offered = None, self.offered(snap)
         if (self.going_on or self.halted) and self.account is None and self.page_kind:
             operation, action, kind = "DONE", None, self.page_kind
@@ -4389,6 +4496,10 @@ class _Run:
             result.doubt = replace(result.doubt, page=await self.page_before(
                 place=result.doubt.advance if advancing else None, proven=True,
                 link_from=self.page.url if blind and action.get("opens_page") else ""))
+        if (advancing and not submits and not doubted and result.doubt.page and result.doubt.advance
+                and self.setup.unattended and frame == self.page.main_frame
+                and re.fullmatch(r"review|vérifier|überprüfen", action["label"].strip(), re.I)):
+            self.reviewing = result.doubt.page, await frame.evaluate("performance.timeOrigin")
         self.entered = None
         question = action.get("list_question", "")
         listing = (question and self.setup.infer is not None
@@ -4516,6 +4627,7 @@ async def run_harness(page: Page, setup: Setup) -> HarnessResult:
 
     try:
         page.on("filechooser", run.filechooser)
+        page.on("request", run.review_activity)
         try:
             tasks.append(asyncio.create_task(bounded_run()))
             if cancel is not None:
@@ -4528,6 +4640,7 @@ async def run_harness(page: Page, setup: Setup) -> HarnessResult:
             return run.result
         finally:
             page.remove_listener("filechooser", run.filechooser)
+            page.remove_listener("request", run.review_activity)
             if run.guard is not None:
                 run.open_guard()
                 await run.guard.stop()

@@ -2,8 +2,7 @@
 
 Every form JobPilot fills has a ``prepare_requests`` row, also one started with "Apply".
 The pace, the waiting tabs and the blocked sites are read from these rows, so a restart
-forgets none of them. A form is handed to the owner, who sends it. Only with autopilot on
-(``backend/applier/autopilot.py``) does the queue pick jobs or let the form driver send one.
+forgets none of them. At Send the queue settles every form, whoever selected the job.
 """
 
 from __future__ import annotations
@@ -24,7 +23,7 @@ from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from pydantic import BaseModel
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import and_, delete, false, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import database
@@ -36,6 +35,7 @@ from backend.applier import (
     RESULT_CONFIRMED,
     RESULT_FAILED,
     RESULT_NEEDS_VERIFICATION,
+    STATUS_AWAITING_SUBMISSION,
     STATUS_NEEDS_VERIFICATION,
     STATUS_PENDING,
     UNRESOLVED_STATUSES,
@@ -45,9 +45,9 @@ from backend.applier.daily_limit import quota_day_start, resolve_daily_limit
 from backend.applier.harness.form_model import NO_ANSWER
 from backend.applier.harness.outcome import MAYBE_SENT, NOT_SENT
 from backend.applier.manual_apply import SENT_PERHAPS
-from backend.applier.recorder import ApplicationRecorder, mark_submitted
+from backend.applier.recorder import mark_submitted
 from backend.applier.site_policy import may_automate, owner_message, site_of
-from backend.applier.verification import PROBE_JS, classify_page
+from backend.applier.verification import PROBE_JS, classify_page, receipt_baseline
 from backend.browser import choices, chrome, sessions
 from backend.config import settings
 from backend.llm import usage
@@ -118,16 +118,11 @@ _UNANSWERED = or_(
     and_(PrepareRequest.status == "failed", Application.status.in_(UNRESOLVED_STATUSES)),
 )
 _HAS_A_TAB = or_(PrepareRequest.status.in_(WAITING), PrepareRequest.target_id.is_not(None))
-#: A picked form from before autopilot was on: the owner may be at work in its tab.
-LEFT_OPEN = timedelta(hours=1)
 # After a form that no model answered for, autopilot's picks wait: each would fail the same way.
 MODEL_PAUSE = timedelta(minutes=30)
 MODELS_SILENT = "No form model answers. JobPilot tries again by itself."
 TAB_OPEN = "JobPilot could not close the filled tab. Close it in the JobPilot Chrome, then try again."
 
-# The page text of each tab when JobPilot handed it over. A confirmation counts only when it
-# was not there before. After a restart there is no such text, and the owner is asked instead.
-_handed_over: dict[str, str] = {}
 # Why the last tick could not begin although a request was due; the requests keep their place.
 _stopped: "Pause | None" = None
 _models_asked_after = 0.0
@@ -170,6 +165,11 @@ def posting_key(url: str) -> str:
         parts = urlsplit(url)
     except ValueError:  # A broken link in the database is only equal to itself.
         return url
+    if (parts.hostname or "").lower() in {"www.linkedin.com", "linkedin.com"}:
+        from backend.applier.receipts import linkedin_id
+
+        if posting := linkedin_id(url):
+            return f"linkedin:{posting}"
     # One Greenhouse posting has several addresses, also on the employer's own site.
     number = dict(parse_qsl(parts.query)).get("gh_jid")
     if not number and host_of(url).endswith("greenhouse.io"):
@@ -187,7 +187,7 @@ def posting_key(url: str) -> str:
 
 
 async def blocking_application(
-    db: AsyncSession, match_id: int, apply_url: str = "",
+    db: AsyncSession, match_id: int, apply_url: str = "", *, exclude: int | None = None,
 ) -> Application | None:
     """An application to this job, or to the same link, that was or could still be sent."""
     job_id = await db.scalar(select(JobMatch.job_id).where(JobMatch.id == match_id))
@@ -197,7 +197,7 @@ async def blocking_application(
         .join(JobMatch, JobMatch.id == Application.job_match_id)
         .join(Job, Job.id == JobMatch.job_id)
         .outerjoin(PrepareRequest, PrepareRequest.application_id == Application.id)
-        .where(Application.status.in_(BLOCKS_NEW_ATTEMPT))
+        .where(Application.status.in_(BLOCKS_NEW_ATTEMPT), Application.id != (exclude or 0))
         .order_by(Application.id.desc())
     )
     for application, other_job, job_link, posting, used in rows:
@@ -209,6 +209,8 @@ async def blocking_application(
 
 def blocked_message(application: Application) -> str:
     if application.status in UNRESOLVED_STATUSES:
+        if (application.notes or "").startswith(MAYBE_SENT):
+            return MAYBE_SENT
         return (
             "An earlier application to this job is still open. Look on the job site, then say in "
             "JobPilot whether it was sent before applying again."
@@ -302,8 +304,8 @@ async def note_blocked(request_id: int, url: str) -> None:
 
 
 def _for_owner(auto: autopilot.Autopilot):
-    """The forms that may wait for the owner: with autopilot on, only the ones they started."""
-    return and_(_UNANSWERED, PrepareRequest.auto_picked.is_(False)) if auto.on else _UNANSWERED
+    """The queue leaves tabs for review only below Send."""
+    return false() if auto.on else _UNANSWERED
 
 
 async def waiting_tabs(db: AsyncSession) -> int:
@@ -341,19 +343,33 @@ _A_RECEIPT = re.compile(
     r".{0,80}\b(?:application|applied|applying|candidature|postule|bewerbung|unterlagen|dossier|beworben)\b")
 
 
-def _never_sent_by_jobpilot(attempt_id: str | None) -> bool:
-    """Whether the steps of an attempt are all there, and none pressed a button that can send.
-
-    Two presses on such words are a way in: "Apply manually", and "Apply" when the next step
-    notes that it opened the form in another tab. Both only before anything was put in.
-    """
+def _completed_steps(attempt_id: str | None) -> list[dict]:
+    """Only a complete local trace can stand in for missing queue metadata."""
     if not re.fullmatch(r"[0-9a-f]{12}", attempt_id or ""):
-        return False
+        return []
     path = Path(settings.jobpilot_data_dir) / "attempts" / str(attempt_id) / "steps.jsonl"
     try:
         steps = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-        if not steps or steps[-1]["kind"] != "end":
-            return False
+        if (steps and all(isinstance(step, dict) and isinstance(step.get("kind"), str) for step in steps)
+                and steps[-1]["kind"] == "end"):
+            return steps
+    except (OSError, ValueError):
+        pass
+    return []
+
+
+def _was_ready(attempt_id: str | None) -> bool:
+    steps = _completed_steps(attempt_id)
+    return next((step.get("result") == "ready" for step in reversed(steps)
+                 if step["kind"] == "check" and step.get("target") == "Ready check"), False)
+
+
+def _never_sent_by_jobpilot(attempt_id: str | None) -> bool:
+    """Only a known entry click before filling can safely name the application."""
+    steps = _completed_steps(attempt_id)
+    if not steps or "possible send" in str(steps[-1].get("result", "")):
+        return False
+    try:
         filled = False
         for step, after in pairwise(steps):
             filled = filled or step["kind"] in _FILLS
@@ -433,63 +449,118 @@ async def _left_tab(target: str) -> LeftTab:
 
 
 async def _end_picked(db: AsyncSession) -> None:
-    """With autopilot on, end the picked forms that an earlier version or level left open.
+    """Retire old hand-offs at Send, including hand picks and interrupted runs.
 
-    A form that JobPilot picks now ends by itself, sent or not sent. What is left here is closed
-    the same way, and nobody is asked. The job is free again only where the steps prove that
-    JobPilot pressed no button that can send, and the tab, if it is still open, is the page that
-    JobPilot read and shows no confirmation. Otherwise it is never tried again. A tab in which
-    somebody works is left alone.
+    No tab is pressed. A closed tab cannot exclude a human send. Release a slot only
+    for an untouched, observed form with a complete trace and no doubt or click.
     """
     if not (await autopilot.load(db)).on:
         return
     now = naive_utc_now()
-    rows = list(await db.execute(
-        select(PrepareRequest, Application.status)
-        .outerjoin(Application, Application.id == PrepareRequest.application_id)
-        .where(_UNANSWERED, PrepareRequest.auto_picked,
-               func.coalesce(PrepareRequest.reason, "").not_like(f"{MAYBE_SENT}%"),
-               PrepareRequest.finished_at <= now - LEFT_OPEN)
+    rows = list(await db.scalars(
+        select(PrepareRequest).outerjoin(Application, Application.id == PrepareRequest.application_id)
+        .where(or_(
+            PrepareRequest.status.in_(WAITING),
+            and_(PrepareRequest.status.in_(("failed", "closed")), or_(
+                Application.status.in_((STATUS_AWAITING_SUBMISSION, STATUS_PENDING)),
+                and_(Application.status == STATUS_NEEDS_VERIFICATION, or_(
+                    PrepareRequest.target_id.is_not(None),
+                    func.coalesce(PrepareRequest.reason, "").not_like(f"{MAYBE_SENT}%"))),
+            )),
+        ))
     ))
-    for row, application in rows:
-        # The message of a form that was prepared for the owner can carry the doubt alone.
-        doubt = (SENT_PERHAPS in (row.reason or "") or application == STATUS_NEEDS_VERIFICATION
-                 or not await asyncio.to_thread(_never_sent_by_jobpilot, row.attempt_id))
-        if row.target_id:
-            if await _confirmed(db, row) == "confirmed":
-                await _settle(db)
-                await db.commit()
-                continue
-            await db.refresh(row)
-            tab = await _left_tab(row.target_id or "")
-            if tab == "in use" or tab == "unreadable" and (
-                    row.finished_at is None or row.finished_at > now - THEIRS):
-                continue
-            doubt = doubt or tab in {"unreadable", "used", "sent"}
-        if not await close_tab(row.target_id):
-                continue
-        row.status, row.target_id = "failed", None
-        row.reason = MAYBE_SENT if doubt else f"{NOT_SENT}the form was left open and not finished."
-        if not doubt:
-            await db.execute(update(JobMatch).where(
-                JobMatch.id == row.job_match_id, JobMatch.status == "applying",
-            ).values(status="new"))  # Else the job is never picked again.
+    for row in rows:
+        target = row.target_id
+        if await _confirmed(db, row) == "confirmed":
+            if target:
+                await close_tab(target)
+            continue
+        tab = await _left_tab(target) if target else "gone"
+        # Leave an active tab alone. The outcome still becomes final when the
+        # evidence is insufficient, even if Chrome cannot close the tab.
+        reason = row.reason or ""
+        safe = (tab == "untouched" and row.status in WAITING
+                and SENT_PERHAPS not in reason and not reason.startswith(MAYBE_SENT)
+                and await asyncio.to_thread(_never_sent_by_jobpilot, row.attempt_id))
+        if safe and target:
+            # The trace read can take time. A disappeared tab during that read
+            # is not one that we ourselves closed.
+            tab = await _left_tab(target)
+            safe = tab == "untouched"
+        closed = tab == "gone" or (tab not in ("in use", "unreadable") and await close_tab(target))
+        # Read again under the write lock. In particular a receipt or a tracker
+        # update during the Chrome read must never be replaced with a failure.
+        await _settle(db)
+        await db.refresh(row)
+        app = await db.get(Application, row.application_id or 0, populate_existing=True)
+        if app and app.status not in UNRESOLVED_STATUSES:
+            await db.commit()
+            continue
+        pressed = await db.scalar(select(ApplicationEvent.id).where(
+            ApplicationEvent.application_id == row.application_id,
+            ApplicationEvent.event_type == autopilot.PRESSED))
+        safe = bool(safe and closed and app and app.status == STATUS_AWAITING_SUBMISSION
+                    and not pressed and row.status in WAITING and row.target_id == target)
+        row.form_complete = bool(row.form_complete or row.status == "ready"
+                                 or await asyncio.to_thread(_was_ready, row.attempt_id))
+        row.status = "failed"
+        row.finished_at = row.finished_at or now
+        if closed:
+            row.target_id = None
+        if safe:
+            # Some old hand-offs only named the missing fact in OpenQuestion.
+            # Preserve the question for answer matching before retiring it.
+            cause = reason.partition("Filled:")[0].strip().removeprefix(
+                "Finish the form in the open tab: ").replace("questions for you:", "no answer for:")
+            if "open tab" in cause.lower() or not cause:
+                cause = "complete form left before sending" if row.form_complete else "form left unfinished"
+            questions = await db.scalars(select(OpenQuestion.question).where(
+                OpenQuestion.status == "open", OpenQuestion.job_match_id == row.job_match_id))
+            if missing := [q for q in questions if q not in cause]:
+                cause = "no answer for: " + ", ".join(missing) + ". " + cause
+            row.reason = f"{NOT_SENT}{cause}"[:900]
+        elif not reason.startswith(MAYBE_SENT):
+            cause = ("the send button was pressed" if pressed else
+                     "the run was interrupted" if reason == "interrupted" else
+                     "possible earlier submission" if SENT_PERHAPS in reason else
+                     f"no proof of non-submission (tab {tab})")
+            row.reason = f"{MAYBE_SENT} {cause}."
+        if app and (app.status != STATUS_NEEDS_VERIFICATION or app.notes != row.reason):
+            app.status = "cancelled" if safe else STATUS_NEEDS_VERIFICATION
+            app.notes = row.reason
+            if safe:
+                app.applied_at = app.quota_reserved_at = None
+                await db.execute(update(JobMatch).where(
+                    JobMatch.id == row.job_match_id, JobMatch.status == "applying",
+                ).values(status="new"))
+            db.add(ApplicationEvent(
+                application_id=app.id, event_type="attempt_failed" if safe else app.status,
+                details=row.reason))
+        await db.execute(update(OpenQuestion).where(
+            OpenQuestion.status == "open", OpenQuestion.job_match_id == row.job_match_id
+        ).values(status="dropped"))
         await db.commit()
-        if not doubt and row.application_id is not None:
-            await ApplicationRecorder().release_reserved_slot(
-                db, row.application_id, reason=row.reason)
-    if rows:
-        picked = select(PrepareRequest.job_match_id).where(PrepareRequest.auto_picked)
-        waiting = (
-            select(PrepareRequest.job_match_id)
-            .outerjoin(Application, Application.id == PrepareRequest.application_id)
-            .where(_UNANSWERED, _HAS_A_TAB))
-        await db.execute(
-            update(OpenQuestion)
-            .where(OpenQuestion.status == "open", OpenQuestion.job_match_id.in_(picked),
-                   OpenQuestion.job_match_id.not_in(waiting))
-            .values(status="dropped"))
-        await db.commit()
+
+    # Import the last check once for old failures, including those with no surviving tab.
+    legacy = list(await db.scalars(select(PrepareRequest).where(
+        PrepareRequest.status == "failed", PrepareRequest.form_complete.is_(None),
+        PrepareRequest.reason.like(f"{NOT_SENT}%"))))
+    for previous in legacy:
+        previous.form_complete = await asyncio.to_thread(_was_ready, previous.attempt_id)
+
+    # Pre-queue versions could leave an application without a recoverable tab.
+    orphaned = await db.scalars(select(Application).where(
+        Application.status == STATUS_AWAITING_SUBMISSION, Application.method != "manual",
+        ~select(PrepareRequest.id).where(PrepareRequest.application_id == Application.id).exists()))
+    for app in orphaned:
+        app.status = STATUS_NEEDS_VERIFICATION
+        app.notes = f"{MAYBE_SENT} No record of the form survived."
+        if app.job_match_id:
+            await db.execute(update(OpenQuestion).where(
+                OpenQuestion.status == "open", OpenQuestion.job_match_id == app.job_match_id
+            ).values(status="dropped"))
+        db.add(ApplicationEvent(application_id=app.id, event_type=app.status, details=app.notes))
+    await db.commit()
 
 
 def _tabs_message(limit: int) -> str:
@@ -555,25 +626,27 @@ async def plan_next(db: AsyncSession, now: datetime) -> tuple[PrepareRequest | N
     """The request whose form may start now, or why none does. (None, None): nothing queued."""
     queued = list(await db.scalars(
         select(PrepareRequest).where(PrepareRequest.status == "queued")
-        # What the owner picked himself goes first.
-        .order_by(PrepareRequest.auto_picked, PrepareRequest.requested_at, PrepareRequest.id)
+        .order_by(func.coalesce(PrepareRequest.retry_priority, 0).desc(),
+                  PrepareRequest.auto_picked, PrepareRequest.requested_at, PrepareRequest.id)
     ))
     if not queued:
         return None, None
     auto = await autopilot.load(db)
     if await db.scalar(select(PrepareRequest.id).where(PrepareRequest.status == "filling")):
         return None, Pause("filling", "JobPilot is filling a form.")
+    if not auto.on:
+        queued = [row for row in queued if row.retry_priority is None]
     if not auto.picks and not (queued := [row for row in queued if not row.auto_picked]):
         return None, Pause(
             "autopilot", "The jobs that JobPilot picked wait until it may pick jobs again.")
+    if not queued:
+        return None, Pause("autopilot", "Retries wait for Send.")
     if (opens := autopilot.opens_at(auto, now)) is not None:
         # At the Prepare level the owner is there for his own picks: they start at any hour.
         own = [] if auto.on else [row for row in queued if not row.auto_picked]
         if auto.works and not (queued := own):
             return None, Pause("hours", "Autopilot works during its active hours.", opens)
-    if await waiting_tabs(db) >= (most := await tabs_max(db)) and not (
-            # A form that JobPilot picked leaves no tab.
-            queued := [row for row in queued if auto.on and row.auto_picked]):
+    if not auto.on and await waiting_tabs(db) >= (most := await tabs_max(db)):
         return None, Pause("tabs", _tabs_message(most))
     limit = await resolve_daily_limit(db)
     if await _used_today(db) >= limit:
@@ -582,7 +655,8 @@ async def plan_next(db: AsyncSession, now: datetime) -> tuple[PrepareRequest | N
             quota_day_start() + timedelta(days=1),
         )
     if (attempts := await _attempts_today(db)) >= settings.ATTEMPTS_PER_DAY_MAX and not (
-        queued := [row for row in queued if not row.auto_picked]  # The owner's own still start.
+        queued := [row for row in queued if not row.auto_picked and row.retry_priority is None]
+        # The owner's own still start.
     ):
         return None, Pause(
             "attempts", f"JobPilot started {attempts} forms today, its limit.",
@@ -590,7 +664,7 @@ async def plan_next(db: AsyncSession, now: datetime) -> tuple[PrepareRequest | N
         )
     silent = await _silent_since(db)
     if silent is not None and silent + MODEL_PAUSE > now:
-        if not (queued := [row for row in queued if not row.auto_picked]):
+        if not (queued := [row for row in queued if not row.auto_picked and row.retry_priority is None]):
             return None, Pause("form_model", MODELS_SILENT, silent + MODEL_PAUSE)
     # A site whose sign-in is gone keeps its jobs in the queue until the owner signs in again.
     paused = choices.paused_sites()
@@ -636,18 +710,19 @@ async def next_request(db: AsyncSession, now: datetime) -> PrepareRequest | None
 
 
 async def enqueue(
-    db: AsyncSession, match_ids: list[int], links: dict[int, str], *, auto_picked: bool = False
+    db: AsyncSession, match_ids: list[int], links: dict[int, str], *, auto_picked: bool = False,
+    retry_priority: int | None = None,
 ) -> list[PrepareRequest]:
     """Queue the picked jobs: all of them, or none and a :class:`Refused`."""
     await _settle(db)
     try:
-        return await _enqueue(db, list(dict.fromkeys(match_ids)), links, auto_picked)
+        return await _enqueue(db, list(dict.fromkeys(match_ids)), links, auto_picked, retry_priority)
     except BaseException:
         await db.rollback()
         raise
 
 
-async def _enqueue(db: AsyncSession, match_ids, links, auto_picked):
+async def _enqueue(db: AsyncSession, match_ids, links, auto_picked, retry_priority=None):
     active_rows = await db.execute(
         select(PrepareRequest, JobMatch.job_id)
         .join(JobMatch, JobMatch.id == PrepareRequest.job_match_id)
@@ -686,11 +761,11 @@ async def _enqueue(db: AsyncSession, match_ids, links, auto_picked):
         elif (application := await blocking_application(db, match_id, url)) is not None:
             refused.setdefault(blocked_message(application), []).append(match_id)
         else:
-            if not auto_picked:
+            if not auto_picked and retry_priority is None:
                 # begin() closes it when the retry starts. Taken back before, it stays pickable.
                 await _drop_failed(db, job.id)
             row = PrepareRequest(job_match_id=match_id, apply_url=url, host=host_of(url),
-                                 auto_picked=auto_picked)
+                                 auto_picked=auto_picked, retry_priority=retry_priority)
             db.add(row)
             active.append((row, job.id))
             result.append(row)
@@ -729,7 +804,8 @@ async def close(db: AsyncSession, row: PrepareRequest, engine) -> None:
     if failed:  # Its retry goes too: the owner is done with this job.
         job = select(JobMatch.job_id).where(JobMatch.id == row.job_match_id).scalar_subquery()
         await db.execute(delete(PrepareRequest).where(
-            PrepareRequest.status == "queued", PrepareRequest.auto_picked,
+            PrepareRequest.status == "queued",
+            or_(PrepareRequest.auto_picked, PrepareRequest.retry_priority.is_not(None)),
             PrepareRequest.job_match_id.in_(select(JobMatch.id).where(JobMatch.job_id == job)),
         ))
     await db.commit()
@@ -844,7 +920,6 @@ async def close_tab(target_id: str | None) -> bool:
             await tab.close()
         for _ in range(10):
             if await find_tab(target_id) is None:
-                _handed_over.pop(target_id or "", None)
                 return True
             await asyncio.sleep(0.2)
     except Exception as exc:  # noqa: BLE001 - an unknown tab counts as open
@@ -881,6 +956,16 @@ async def close_tabs_of(db: AsyncSession, application_id: int) -> None:
 async def _confirmed(db: AsyncSession, row: PrepareRequest) -> str:
     """Read the tab once: confirmed, open, closed or unreadable. Only the first changes a state."""
     target = row.target_id
+    saved = row.receipt_baseline or {}
+    if (row.application_id and saved.get("application") == row.application_id
+            and isinstance(saved.get("observed"), str) and saved["observed"]):
+        if await mark_submitted(db, row.application_id, source="destination", evidence=saved["observed"]):
+            await db.commit()
+            return "confirmed"
+        # A concurrent resolution changed no row here. Rolling back would
+        # expire every other request in the recovery loop.
+        await db.commit()
+        return "open"
     if not target:
         return "unreadable"
     try:
@@ -890,19 +975,34 @@ async def _confirmed(db: AsyncSession, row: PrepareRequest) -> str:
         page = await _probe(tab)
     except Exception:  # noqa: BLE001 - an open dialog, or a page that is loading
         return "unreadable"
-    before = _handed_over.get(target)
-    if before is None or page.get("form") or page.get("invalid"):
+    if page.get("form") or page.get("invalid") or row.application_id is None:
         return "open"
-    check = classify_page(
-        text=str(page.get("text", "")), invalid_count=0, url=str(page.get("url", "")),
-        before_text=before,
-    )
-    if check.outcome != "confirmed" or row.application_id is None:
-        return "open"
+    baseline = row.receipt_baseline
+    url, text = str(page.get("url", "")), str(page.get("text", ""))
+    if baseline is None:
+        from backend.applier.receipts import named_receipt
+
+        company = await db.scalar(select(Job.company).join(
+            JobMatch, JobMatch.job_id == Job.id).where(JobMatch.id == row.job_match_id))
+        if not named_receipt(url, row.apply_url, company or "", text):
+            return "open"
+        evidence = "The posting shows a receipt naming this employer."
+    else:
+        if (baseline.get("target") != target or not baseline.get("host")
+                or baseline["host"] != host_of(url) or "phrases" not in baseline):
+            return "open"
+        from backend.applier.receipts import linkedin_id
+
+        if (posting := linkedin_id(row.apply_url)) and linkedin_id(url) not in ("", posting):
+            return "open"
+        check = classify_page(text=text, invalid_count=0, url=url, before_text=baseline["phrases"])
+        if check.outcome != "confirmed":
+            return "open"
+        evidence = check.evidence
     if not await mark_submitted(
-        db, row.application_id, source="destination", evidence=check.evidence
+        db, row.application_id, source="destination", evidence=evidence
     ):
-        await db.rollback()
+        await db.commit()
         return "open"
     await db.commit()
     return "confirmed"
@@ -939,11 +1039,7 @@ async def check_start(match_id: int, apply_url: str, *, fills: bool = True) -> N
             raise Refused(owner_message(apply_url))
         if fills and (stop := (await chrome_reader.objections()).get(site := site_of(apply_url))):
             raise Refused(sessions.objected(site, stop.note) + ".")
-        leaves_no_tab = (await autopilot.load(db)).on and await db.scalar(
-            select(PrepareRequest.id).where(
-                PrepareRequest.job_match_id == match_id, PrepareRequest.status == "filling",
-                PrepareRequest.auto_picked).limit(1)) is not None
-        if fills and not leaves_no_tab and await waiting_tabs(db) >= (most := await tabs_max(db)):
+        if fills and not (await autopilot.load(db)).on and await waiting_tabs(db) >= (most := await tabs_max(db)):
             raise Refused(_tabs_message(most))
 
 
@@ -983,7 +1079,7 @@ async def begin(
         ]
         row.job_match_id, row.apply_url, row.host = match_id, apply_url, host_of(apply_url)
         row.status, row.started_at, row.finished_at = "filling", naive_utc_now(), None
-        row.reason = row.target_id = None
+        row.reason = row.target_id = row.receipt_baseline = None
         row.application_id = application_id
         await _drop_failed(db, job_id)
         # The questions of an earlier attempt do not belong to this one.
@@ -1021,7 +1117,7 @@ async def finish(request_id: int, status: str, message: str) -> None:
             return
         if row.status == "filling" and status in {
                 RESULT_AWAITING_USER, RESULT_NEEDS_VERIFICATION} and (
-                row.auto_picked and (await autopilot.load(db)).on):
+                (await autopilot.load(db)).on):
             # Its own end was not saved, and nobody is asked: what is not known counts as sent.
             row.status, row.reason, row.finished_at = "failed", MAYBE_SENT, naive_utc_now()
             await db.commit()
@@ -1044,7 +1140,13 @@ async def finish(request_id: int, status: str, message: str) -> None:
             tab = await find_tab(target_id)
             page = await _probe(tab) if tab is not None else {}
             if page.get("form"):
-                _handed_over[target_id] = str(page.get("text", ""))
+                async with database.AsyncSessionLocal() as db:
+                    await db.execute(update(PrepareRequest).where(
+                        PrepareRequest.id == request_id, PrepareRequest.target_id == target_id,
+                        PrepareRequest.status.in_(WAITING), PrepareRequest.receipt_baseline.is_(None)
+                    ).values(receipt_baseline=receipt_baseline(
+                        target_id, host_of(page["url"]), page["text"])))
+                    await db.commit()
             if tab is not None:
                 await tab.evaluate(_HANDED_JS)
         except Exception as exc:  # noqa: BLE001 - the owner is asked instead
@@ -1113,15 +1215,23 @@ async def _tick(app) -> None:
         await db.commit()
         await autopilot.withdraw(db)
         auto = await autopilot.load(db)
+        if auto.on:
+            from backend.applier.receipts import reconcile
+
+            await _end_picked(db)
+            try:
+                await reconcile(db, app, active=autopilot.opens_at(auto, naive_utc_now()) is None)
+            except Exception as exc:  # noqa: BLE001 - unrelated forms must still run
+                await db.rollback()
+                logger.warning("Receipt check failed: %s", type(exc).__name__)
         if auto.works and autopilot.opens_at(auto, naive_utc_now()) is None:
             await _reopen_chrome()
-            await _end_picked(db)
-            if auto.picks:
-                await autopilot.pick(db, await _room(db))
+            if auto.picks or auto.on:
+                await autopilot.pick(db, await _room(db), only_manual=not auto.picks, retry_forms=auto.on)
         row, pause = await plan_next(db, naive_utc_now())
         if row is not None:
             pause = _stopped = await _obstacle() or (
-                await _models_silent(db) if row.auto_picked else None)
+                await _models_silent(db) if row.auto_picked or row.retry_priority else None)
         if row is None or pause is not None:
             if pause is None or pause.reason != "pace":
                 await _daily_alert(db)
@@ -1130,7 +1240,10 @@ async def _tick(app) -> None:
         claimed = await db.execute(
             update(PrepareRequest)
             .where(PrepareRequest.id == row.id, PrepareRequest.status == "queued")
-            .values(status="filling", started_at=None)
+            # Record an automatic attempt even when it fails before opening
+            # Chrome. A hand pick still keeps its original application link.
+            .values(status="filling", started_at=None,
+                    driver_revision=autopilot.DRIVER_REVISION if auto.on else None)
         )
         await db.commit()
         if claimed.rowcount:  # type: ignore[attr-defined]
@@ -1258,12 +1371,15 @@ async def _fill(db: AsyncSession, app, engine, request_id: int, match_id: int, a
 
     end, reason = "failed", ""
     try:
+        unattended = (await autopilot.load(db)).on
         if not may_automate(apply_url):
             reason = owner_message(apply_url)
+            if unattended:
+                reason = NOT_SENT + reason.partition(". ")[0] + "."
         elif (application := await blocking_application(db, match_id, apply_url)) is not None:
-            reason = blocked_message(application)
+            reason = (MAYBE_SENT if unattended and application.status in UNRESOLVED_STATUSES
+                      else blocked_message(application))
         else:
-            unattended = (await autopilot.load(db)).on
             mode = ApplyMode.AUTO if unattended else ApplyMode.ASSISTED
             # The CV adapted to this job when it passed every check, else the base CV.
             choice = await tailor.choose_cv(db, app, match_id, request_id, applications.DATA_DIR)
@@ -1301,7 +1417,7 @@ async def _fill(db: AsyncSession, app, engine, request_id: int, match_id: int, a
         reason = str(exc)
     except Exception as exc:  # noqa: BLE001 - the text could hold the owner's data
         logger.warning("Prepare queue: a form could not start: %s", type(exc).__name__)
-        reason = "JobPilot could not start this form. Try again."
+        reason = "JobPilot could not start this form."
     # Only a form that never started is still "filling" without a start time.
     await db.rollback()
     await db.execute(
@@ -1357,9 +1473,12 @@ def _count(number: int, one: str, many: str) -> list[str]:
 async def _daily_alert(db: AsyncSession) -> None:
     """One summary a day, in the daytime, and only when something new waits. Counts, no names.
 
-    With autopilot on only a form that the owner started themselves can wait for them.
+    At Send there is no hand-off.
     """
     from backend.monitor.notify import notify_text
+
+    if (await autopilot.load(db)).on:
+        return
 
     global _alert_after
     local = datetime.now().astimezone()
@@ -1374,8 +1493,7 @@ async def _daily_alert(db: AsyncSession) -> None:
         return
     waiting = list(await db.scalars(
         select(PrepareRequest)
-        .where(PrepareRequest.status.in_(WAITING), PrepareRequest.application_id.is_not(None),
-               *([PrepareRequest.auto_picked.is_(False)] if (await autopilot.load(db)).on else []))
+        .where(PrepareRequest.status.in_(WAITING), PrepareRequest.application_id.is_not(None))
         .order_by(PrepareRequest.finished_at.desc())
     ))
     newest = waiting[0].finished_at if waiting else None
@@ -1409,7 +1527,7 @@ async def mark_interrupted(db: AsyncSession) -> int:
     """Requests left "filling" by a restart: claimed but unstarted go back to "queued";
     the others become "failed". Commits; releases no application.
 
-    Nothing starts the failed ones again: the owner decides, after a look at the job site.
+    A possible submission keeps blocking the job, including after a restart.
     """
     await db.execute(
         update(PrepareRequest).where(

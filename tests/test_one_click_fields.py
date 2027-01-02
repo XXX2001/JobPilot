@@ -255,7 +255,7 @@ async def test_job_duties_before_opening_do_not_excuse_any_condition_on_the_form
     application, request = await auto.run(html, [("CLICK", "Postuler", "none"), *FILL])
     assert auto.clicks == int(not extra), request.reason
     if extra:
-        assert "read this on the page" in request.reason, request.reason
+        assert "the page says" in request.reason, request.reason
     else:
         assert application.status == "applied"
 
@@ -298,3 +298,40 @@ async def test_no_default_no_for_a_fact_or_a_consent(page, question):
     await content(page, radios(question, "Yes", "No", required=required) + SEND)
     await run(page, facts=[], unattended=True)
     assert not await page.locator("input:checked").count()
+
+
+@pytest.mark.parametrize("home, suggestion", [
+    ("Athens, Greece", "Athènes, Attique, Grèce"),
+    ("Αθήνα, Ελλάδα", "Athen, Griechenland"),
+    ("Athen, Griechenland", "Αθήνα, Ελλάδα"),
+    ("Thessaloniki, Greece", "Thessalonique, Grèce"),
+    ("Munich, Allemagne", "München, Deutschland"),
+])
+async def test_translated_city_is_selected_and_read_back(page, home, suggestion):
+    html = CITY.replace("Paris, Île-de-France, France", suggestion).replace(
+        "!== 'Paris'", f"!== '{home.split(',')[0]}'")
+    await content(page, html + SEND)
+    result = await run(page, CITY_STEP, facts=[Fact(LOCATION.id, "location", home)], unattended=True)
+    assert result.report.ready, result.report
+    assert await page.evaluate("window.picked") == suggestion
+
+
+@pytest.mark.parametrize("options", [
+    ["Athens, Georgia, United States"], ["Athènes-Nord, Grèce"], ["Thessalonique, Grèce"],
+    ["Athens, Greece", "Athènes, Attique, Grèce"], ["Athènes"],
+])
+async def test_translated_city_still_requires_a_unique_exact_match(options):
+    from backend.applier.persona import city_suggestion
+
+    assert city_suggestion(options, "Athens, Greece", []) is None
+
+
+@pytest.mark.parametrize("name", ["Athens", "Αθήνα", "Athen"])
+async def test_french_city_search_that_only_returns_results_in_french(page, name):
+    html = CITY.replace("Paris, Île-de-France, France", "Athènes, Grèce").replace(
+        "!== 'Paris'", "!== 'Athènes'")
+    await content(page, html + SEND)
+    result = await run(page, CITY_STEP, facts=[Fact(LOCATION.id, "location", name + ", Greece")],
+                       unattended=True)
+    assert result.report.ready, result.report
+    assert await page.evaluate("window.picked") == "Athènes, Grèce"

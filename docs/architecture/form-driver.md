@@ -195,7 +195,7 @@ A step that the model chose and that leaves this mark as it was is an idle step.
 - it scrolls on while fields can be below, without the form model as long as the screen holds only text, buttons and links, and no button that sends, opens a list or answers a question (`backend/applier/harness/agent.py#_Run.scroll_for_more`);
 - it presses nothing, also no "Next" of a form in several steps;
 - then the ready check runs. A form that is not ready goes to the owner at once, without another try at its open fields (`last` in `backend/applier/harness/agent.py#_Run.finish`);
-- the result carries `no_progress`, and `backend/applier/harness/runner.py#Filling.finished` gives such a form to the owner also when it is ready: autopilot does not send a form whose model never said it was done. The message begins with "JobPilot stopped: no progress".
+- The result records `no_progress`. At Send a complete form can still pass the full ready and send checks when the model spent its last turns scrolling.
 
 A page that is no application form, or a second halt before any step of the model changed something, ends the run as stuck.
 
@@ -287,7 +287,7 @@ A written answer comes from the same model chain. The prompt holds the question,
 
 ### Did something send the form?
 
-A review can repeat a cover letter with a closing thank-you line. When the same frame and address show a send button after a proven advance, the short-message check discounts one complete verbatim copy of a longer text the driver wrote on an earlier step. The confirmation verifier still sees the whole page. A separate message can still hold the application. An unresolved press keeps the application out of automatic retries even if all other send checks pass.
+A review may repeat a complete cover letter. After a proven advance within the same frame and address, the driver can recognise one exact copy of the written letter on a named review or beside a send button. It still checks for a receipt first. A fragment or second copy of the closing thanks keeps the doubt.
 
 A script can send a form from any input. `backend/applier/harness/outcome.py#HarnessResult` keeps one value for the doubt, `doubt` (`backend/applier/harness/outcome.py#Doubt`): by nothing, by a button press, or by the page itself after an input. `maybe_sent` is read from it. `backend/applier/harness/agent.py#_Run.suspect` records a possible send: after a submit event, navigation after input, confirmation text, or a field set that vanishes after an upload (`backend/applier/harness/agent.py#_Run.sent_by_upload`). A page never hides an earlier press. `backend/applier/harness/agent.py#_Run.settle_press` drops the doubt only when a later page shows that the step moved on. A beacon that a page sends while it is being left passes the entry guard's route, so it counts as a possible send (`backend/applier/harness/entry_guard.py#EntryGuard._heard`).
 
@@ -298,7 +298,7 @@ The page also counts real presses of a key or the mouse. A press while a model i
 - **Sign-in or CAPTCHA** (`backend/applier/harness/agent.py#_Run.handoff`, `backend/applier/harness/agent.py#_Run.owner_handoff`): the owner is notified, and the loop polls every 5 seconds. It goes on when the page changes, or gives up after 600 seconds (60 unattended, 20 for a form that JobPilot picked, for which the owner is not notified). A form that autopilot may send gets one automated try at a CAPTCHA at the very end. How that is decided: [captcha and bot-block](captcha.md).
 - **Advance button** (`backend/applier/harness/agent.py#_Run.owner_advance`): the owner presses it in the tab, and the loop goes on when the step changes. Why the press is the owner's is kept in `backend/applier/harness/outcome.py#HarnessResult.press_why`; the trace line and the owner's message say it.
 - **From a phone**: when the owner switched it on, each of the two waits above gets a link to a page that shows the tab and passes the owner's input on. The wait then lasts as long as the link and ends with the owner's Done. A form that JobPilot picked gets no link. Owner: [Phone hand-over](phone-handover.md).
-- **Questions**: `ASK_OWNER` does not wait. The question is collected, the rest of the form is filled, and open questions are stored for Settings (`backend/applier/answers.py#save_open`). The questions of a picked form are not stored.
+- **Questions**: `ASK_OWNER` does not wait. The question is collected, the rest of the form is filled, and open questions are stored for Settings (`backend/applier/answers.py#save_open`). The questions of a queued Send form are not stored.
 
 ### Review and the send click
 
@@ -326,7 +326,7 @@ The loop can also end with `waiting_for` set to `captcha` or `permission`, with 
 
 `backend/applier/harness/runner.py#Filling.finished` and `backend/applier/harness/runner.py#Filling.stopped` check in this order. The first row that matches wins. The status values are defined in `backend/applier/__init__.py#RESULT_CONFIRMED` and its neighbours.
 
-The table is for forms that may wait for the owner. A form that JobPilot picked does not wait: `backend/applier/harness/runner.py#Filling.without_owner` closes its tab and ends it as `failed` with a reason that begins with "Not sent", or as `needs_verification` when it may have been sent.
+The table covers assisted forms. At Send all queued forms go through `backend/applier/harness/runner.py#Filling.without_owner`. See [queue outcomes](prepare-queue-and-autopilot.md#nothing-waits-for-the-owner).
 
 | Ending | Result status | Tab stays open |
 | --- | --- | --- |
@@ -583,3 +583,12 @@ The tests use local Chromium, invented pages and scripted model answers. None co
 - [Auto, assisted and manual apply](../applying.md)
 - [The JobPilot Chrome](../browser.md)
 - Decisions: [2026-12-27](../decisions-2026-12-27.md), [2026-12-28](../decisions-2026-12-28.md), [sites](../decisions-2026-12-28-sites.md)
+
+
+### Reading labels and choices
+
+A visible label without an associated field can name the only field in its row when it precedes the field. Explicit accessible names take precedence. This also identifies a resume upload when the widget only says “Choose File”.
+
+A search field covered by its selected item can open its own prompt icon. The popup may be detached from the field. Its widget ID ties it to the input. The driver scrolls through virtual rows, finds the chosen row again and can press an option with one embedded radio or checkbox. The chosen value must appear on the field. A late dial-code correction can release a blocked, still empty number on the same field. An interrupted write stays blocked.
+
+City aliases are scoped by the explicit country. A search with no results can try one alternative spelling. Only a unique suggestion matching the city, country and any supplied region can be selected. The selected label is read back in full.

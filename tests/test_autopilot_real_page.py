@@ -88,41 +88,41 @@ async def test_the_real_page_is_sent(auto):  # noqa: F811
 
 @pytest.mark.parametrize("html, reason", [
     # The country is not that of the number.
-    (real(widget("`GR`")), "check what the page filled in: Phone number country"),
+    (real(widget("`GR`")), "the page filled in what no stored answer proves: Phone number country"),
     # The list says something else than a country of the phone.
-    (real(widget(name="Country of the newsletter")), "check what the page filled in"),
+    (real(widget(name="Country of the newsletter")), "the page filled in what no stored answer proves"),
     # More than the two of them in the box.
-    (real(widget(more="<button type=button>Call me</button>")), "check what the page filled in"),
+    (real(widget(more="<button type=button>Call me</button>")), "the page filled in what no stored answer proves"),
     # A banner where the form stands, or one that is a link.
     (form(NAME, BANNER, widget()), "a picture on the page has no text description"),
     (real(widget(), banner=f'<a href="/terms">{BANNER}</a>'), "a picture on the page has no text"),
     (real(widget(), banner=f'<img width=512 height=381 src="{GIF}">'), "a picture on the page"),
     # A share that gives something away, an amount alone, and a fee as a range.
     (real(widget(), head="<p>Share on:</p><p>the sites of our partners</p>"),
-     "read this on the page"),
-    (real(widget(), head=f"<ul><li>{ICON}<p>25000€</p></li></ul>"), "read this on the page"),
-    (real(widget(), head=f"<ul><li>{ICON}<p>25€ - 35€</p></li></ul>"), "read this on the page"),
+     "the page says"),
+    (real(widget(), head=f"<ul><li>{ICON}<p>25000€</p></li></ul>"), "the page says"),
+    (real(widget(), head=f"<ul><li>{ICON}<p>25€ - 35€</p></li></ul>"), "the page says"),
     (real(widget(), LETTER.replace("partager", "partager avec nos partenaires")),
-     "read this on the page"),
+     "the page says"),
     # The words that a critic got sent.
-    (real(widget(), "<p>Share on: your application with our clients</p>"), "read this on the page"),
-    (real(widget(), "<p>Partager sur : tous les sites du groupe</p>"), "read this on the page"),
+    (real(widget(), "<p>Share on: your application with our clients</p>"), "the page says"),
+    (real(widget(), "<p>Partager sur : tous les sites du groupe</p>"), "the page says"),
     (real(widget(), "<p>Our clients receive the information you wish to share.</p>"),
-     "read this on the page"),
+     "the page says"),
     (real(widget(), "<p>Everyone can see the information you want to share.</p>"),
-     "read this on the page"),
-    (real(widget(), "<p>Penalty</p><p>1000€ - 3000€</p>"), "read this on the page"),
-    (real(widget(), "<dl><dt>Caution</dt><dd>2000 € - 3000 €</dd></dl>"), "read this on the page"),
-    (real(widget(), "<p>Vous devez</p><p>1000€ - 2000€</p>"), "read this on the page"),
+     "the page says"),
+    (real(widget(), "<p>Penalty</p><p>1000€ - 3000€</p>"), "the page says"),
+    (real(widget(), "<dl><dt>Caution</dt><dd>2000 € - 3000 €</dd></dl>"), "the page says"),
+    (real(widget(), "<p>Vous devez</p><p>1000€ - 2000€</p>"), "the page says"),
     (real(widget(), "<input type=hidden name=share_on value=linkedin>"),
-     "check what the page filled in"),
+     "the page filled in what no stored answer proves"),
     # And a banner after a field that is hidden.
     (real(widget(), banner="<div style='display:none'><label>Old <input></label></div>" + BANNER),
      "a picture on the page has no text description"),
 ])
 async def test_what_looks_like_it_still_goes_to_the_owner(auto, html, reason):  # noqa: F811
     application, request = await auto.run(html, TYPE_PHONE, facts=[("Phone", PHONE)])
-    assert auto.clicks == 0 and application.status == "awaiting_submission"
+    assert auto.clicks == 0 and application.status == "cancelled"
     assert reason in request.reason
 
 
@@ -130,7 +130,7 @@ async def test_a_number_without_its_country_proves_no_country(auto):  # noqa: F8
     _, request = await auto.run(
         real(widget("`DE`")), TYPE_PHONE, facts=[("Phone", "030 23125 123")])
     assert auto.clicks == 0
-    assert "check what the page filled in: Phone number country" in request.reason
+    assert "the page filled in what no stored answer proves: Phone number country" in request.reason
 
 
 @pytest.mark.parametrize("chosen, sent", [(BY_NUMBER, 1), ("`GR`", 0)])
@@ -141,7 +141,7 @@ async def test_the_country_of_a_step_that_is_gone_is_judged_as_last_seen(auto, c
         html, steps, facts=[("Phone", PHONE), ("Notice period", "2 months")])
     assert auto.clicks == sent, request.reason
     if not sent:
-        assert "check what the page filled in: Phone number country" in request.reason
+        assert "the page filled in what no stored answer proves: Phone number country" in request.reason
 
 
 # ── A phone field beside a dialling code ──────────────────────────────────────
@@ -160,7 +160,7 @@ async def test_a_number_under_another_code_is_never_sent(auto):  # noqa: F811
     listed = [entry for entry in COUNTRIES_BY_CODE if entry[0] != "gr"]
     application, request = await auto.run(
         form(NAME, code_widget("fr", entries=listed)), TYPE_PHONE, facts=[("Phone", GREEK)])
-    assert auto.clicks == 0 and application.status == "awaiting_submission"
+    assert auto.clicks == 0 and application.status == "cancelled"
     assert "the page shows the country code +33 beside this field" in request.reason
     assert f"the stored number is {GREEK}" in request.reason
 
@@ -179,7 +179,7 @@ async def test_digits_that_are_not_proven_to_be_the_number_are_never_sent(
         auto, field, stored):  # noqa: F811
     application, request = await auto.run(
         form(NAME, field), TYPE_PHONE, facts=[("Phone", stored)])
-    assert auto.clicks == 0 and application.status == "awaiting_submission"
+    assert auto.clicks == 0 and application.status == "cancelled"
     assert 'the field "Phone"' in request.reason
 
 
@@ -215,7 +215,7 @@ async def test_a_code_that_changes_before_the_click_stops_the_send(auto, monkeyp
     monkeypatch.setattr(runner, "check_send", changed)
     application, request = await auto.run(
         form(NAME, code_widget("gr")), TYPE_PHONE, facts=[("Phone", GREEK)])
-    assert auto.clicks == 0 and application.status == "awaiting_submission"
+    assert auto.clicks == 0 and application.status == "cancelled"
     assert 'Check the field "Phone": the page shows the country code +33' in request.reason
 
 

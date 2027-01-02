@@ -275,8 +275,9 @@ async def test_apply_first_is_queued_best_first_up_to_the_limit(queue, always): 
     found = await rows()
     assert [row.job_match_id for row in found] == [best, middle]
     assert all(row.auto_picked for row in found) and queue.filled == [link(2)]
-    await queue.tick()  # The filled form waits for the owner: it uses nothing of the limit.
-    assert [row.job_match_id for row in await rows()] == [best, middle, low]
+    await queue.tick()  # A driver that left a tab without an outcome consumes a slot.
+    assert [row.job_match_id for row in await rows()] == [best, middle]
+    assert low not in [row.job_match_id for row in await rows()]
 
 
 @pytest.mark.parametrize("option", [
@@ -620,14 +621,14 @@ async def waiting(count, hours, status="awaiting_submission"):
                         status="needs_owner", application=status) for n in range(count)]
 
 
-async def test_autopilot_goes_on_with_more_waiting_tabs_but_not_without_end(always):
+async def test_old_waiting_tabs_do_not_stop_send(always):
     await waiting(5, 1)
     await enqueue(await seed(link(1)))
     assert (await next_at())[1].reason == "tabs"
     await switch()
     assert (await next_at())[0] is not None
     await waiting(1, 1)
-    assert (await next_at())[1].reason == "tabs"
+    assert (await next_at())[0] is not None
 
 
 async def test_interrupted_forms_do_not_stop_autopilot_for_ever(
@@ -662,7 +663,7 @@ async def test_a_picked_job_that_is_not_wanted_any_more_is_taken_back(
     assert queue.filled == [] and await rows() == []
 
 
-async def test_young_tabs_and_open_tabs_that_do_not_close_are_not_ended(
+async def test_gone_tabs_are_no_longer_work_for_the_owner(
     queue, always, monkeypatch  # noqa: F811
 ):
     await waiting(2, 1)
@@ -670,16 +671,12 @@ async def test_young_tabs_and_open_tabs_that_do_not_close_are_not_ended(
         await db.execute(update(PrepareRequest).values(auto_picked=True))
         await db.commit()
     await switch()
-    monkeypatch.setattr(prepare, "LEFT_OPEN", timedelta(hours=3))
     await queue.tick()
-    assert {row.status for row in await rows()} == {"needs_owner"}
-    monkeypatch.setattr(prepare, "LEFT_OPEN", timedelta(0))
-    monkeypatch.setattr(prepare, "close_tab", AsyncMock(return_value=False))
-    await queue.tick()
-    assert {row.status for row in await rows()} == {"needs_owner"}
+    assert {row.status for row in await rows()} == {"failed"}
+    assert {row.status for row in await rows(Application)} == {"needs_verification"}
 
 
-async def test_alerts_hold_counts_only(queue, always, monkeypatch):  # noqa: F811
+async def test_no_finish_alerts_at_send(queue, always, monkeypatch):  # noqa: F811
     sent = AsyncMock(return_value=True)
     monkeypatch.setattr("backend.monitor.notify.notify_text", sent)
     monkeypatch.setattr(settings, "NTFY_URL", "https://ntfy.invalid/x")
@@ -693,5 +690,4 @@ async def test_alerts_hold_counts_only(queue, always, monkeypatch):  # noqa: F81
     await waiting(2, 1)
     await switch(auto_pick=True)
     await queue.tick()
-    sent.assert_awaited_once()
-    assert sent.await_args.args == ("JobPilot", "2 forms to finish")
+    sent.assert_not_awaited()

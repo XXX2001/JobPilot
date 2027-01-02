@@ -149,6 +149,14 @@ async def button_list(page: Page, frame: Frame, owner: ElementHandle) -> ButtonL
     return ButtonList(owner, found, *read) if read else None
 
 
+async def _toggle(page: Page, control: ElementHandle) -> None:
+    icon = (await control.evaluate_handle("e => window.__jobpilotHarness.promptIcon(e)")).as_element()
+    if icon:
+        await press(page, icon, prompt_for=control)
+    else:
+        await press(page, control)
+
+
 async def pick(page: Page, frame: Frame, control: ElementHandle, select: Choose, *, text: str | None = None) -> Pick:
     """Open the list of the search box *control* and choose the one entry that *select* names.
 
@@ -161,7 +169,7 @@ async def pick(page: Page, frame: Frame, control: ElementHandle, select: Choose,
     found = await _opened(control, _LOOK_S * 2)
     if found is None:
         try:
-            await press(page, control)
+            await _toggle(page, control)
         except StalePage:
             # Only the input obscured by its own selection. Focus can open the
             # list by itself, otherwise send the click to that input alone.
@@ -209,6 +217,8 @@ async def pick(page: Page, frame: Frame, control: ElementHandle, select: Choose,
         await asyncio.sleep(_LOOK_S)
     if place is None or found is None:
         return Pick(opened=True)
+    if not await control.evaluate("(e,l) => window.__jobpilotHarness.openList(e)===l", found):
+        raise StalePage("The list changed before the choice")
     if not await _press_entry(page, frame, found, box, entries[place]):
         return Pick(opened=True)
     return Pick(await taken(control, [entries[place][0]]))
@@ -235,7 +245,11 @@ async def _press_entry(page: Page, frame: Frame, found: ElementHandle, box: Elem
             if entry is None or await entry.evaluate(
                     """e => !e.isConnected || window.__jobpilotHarness.entrySubmits(e) ||
                         !!e.closest('a[href],:disabled,[aria-disabled=true]') ||
-                        !!e.querySelector('a[href],button,input:not([type=radio],[type=checkbox])')"""):
+                        !!e.querySelector('a[href],button,textarea,select,label,[role=button],[role=link]') ||
+                        (e.querySelector('input') && !(e.matches('[role=option]') &&
+                            e.querySelectorAll('input').length===1 &&
+                            e.querySelector('input:is([type=radio],[type=checkbox]):not(:disabled,[aria-disabled=true],'
+                                + '[name],[form],[onclick],[onchange],[oninput])')))"""):
                 return False
             if not settled:
                 await entry.evaluate(
@@ -271,10 +285,11 @@ async def close(page: Page, control: ElementHandle) -> None:
     try:
         # Toggle only the same open, non-submitting button. The popup may
         # cover it, in which case Escape is still available outside dialogs.
-        if await control.evaluate("""e => e.matches('button[type=button][aria-expanded=true]') &&
+        if await control.evaluate("""e => (e.matches('button[type=button][aria-expanded=true]') ||
+                window.__jobpilotHarness?.promptIcon(e)) &&
                 window.__jobpilotHarness?.openList?.(e) && !window.__jobpilotHarness.entrySubmits(e)"""):
             try:
-                await press(page, control)
+                await _toggle(page, control)
                 await asyncio.sleep(_LOOK_S)
             except StalePage:
                 pass

@@ -2,6 +2,7 @@
 	import { ChevronRight } from 'lucide-svelte';
 	import type { Application } from '$lib/types/api';
 	import { Button, Card, Chip, Empty, Fold, Row, Rows } from '$lib/components/ui';
+	import { givenUp } from '$lib/utils/trackerColumns';
 	import SentButtons from './SentButtons.svelte';
 	import StepTrace from './StepTrace.svelte';
 	import {
@@ -151,13 +152,15 @@
 									It may have arrived, so JobPilot does not apply to this job again.
 								</p>
 							{/if}
-							<div class="[&_button]:min-h-11 [&_button]:text-sm">
-								<SentButtons
-									applicationId={app.id}
-									job={app.job_title ?? 'this application'}
-									onresolved={(_, application) => onresolved(application)}
-								/>
-							</div>
+							{#if !givenUp(app.notes)}
+								<div class="[&_button]:min-h-11 [&_button]:text-sm">
+									<SentButtons
+										applicationId={app.id}
+										job={app.job_title ?? 'this application'}
+										onresolved={(_, application) => onresolved(application)}
+									/>
+								</div>
+							{/if}
 							<div class="flex flex-col items-start">
 								{@render posting(app)}
 								{@render details(app, false)}

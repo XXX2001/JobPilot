@@ -265,7 +265,7 @@ A closed tab proves nothing. After a restart in the middle of a form, the form i
 
 ### Alerts
 
-With `NTFY_URL` set, sign-ins, CAPTCHAs and a button you must press are announced at once, except for a form that JobPilot picked at the level Send. With the phone page switched on, that alert carries a link that shows the waiting tab on your phone: see [From your phone](browser.md#from-your-phone). Once a day, between 8:00 and 21:00, one summary counts the waiting forms and questions, at Send only of forms that you started. Alerts about jobs, forms, mail and sources name no job, employer, site or source.
+With `NTFY_URL` set, sign-ins, CAPTCHAs and a button you must press are announced at once, except for queued forms at Send. With the phone page switched on, that alert carries a link that shows the waiting tab on your phone: see [From your phone](browser.md#from-your-phone). Once a day, between 8:00 and 21:00, one summary counts the waiting forms and questions, at Send only of forms that you started. Alerts about jobs, forms, mail and sources name no job, employer, site or source.
 
 ## Autopilot
 
@@ -273,14 +273,14 @@ Off by default. At the **Send** level of **Settings → Automation**, the prepar
 
 **Settings → Automation → Level** has four levels: **Off**, **Find** (searches every day), **Prepare** (also picks the best jobs and fills their forms; you press Send) and **Send**. What each level starts: [the automation level](architecture/prepare-queue-and-autopilot.md#the-automation-level).
 
-**Nothing waits for you.** At Send, a form that JobPilot picked ends sent, or not sent with a reason, and its tab is closed: [nothing waits](architecture/prepare-queue-and-autopilot.md#nothing-waits-for-the-owner). Where this page says that a form waits for you, it speaks of a form that you started.
+**Every job in the Send queue finishes automatically**, including jobs you added yourself. JobPilot records a confirmation, a failure with its cause, or a possible send that it will never try again. A complete form or one with a relevant fix or new answer gets priority over fresh jobs. See [queue outcomes](architecture/prepare-queue-and-autopilot.md#nothing-waits-for-the-owner).
 
 **The rule.** JobPilot may send without you when autopilot is confirmed in Settings, or `JOBPILOT_AUTOPILOT=true` for this run, and it is not paused. Pause always wins. `JOBPILOT_AUTO_SUBMIT_ENABLED` is another permission: it lets JobPilot send a form that you review first. Only the prepare queue sends without you, and only with a form model. **Apply** always asks you.
 
 | Option, off by default | What it adds |
 | --- | --- |
 | Accept required privacy notices and terms | The required boxes are ticked, and forms that say "by sending you accept" are sent. A required question with one answer, "Yes", is such a box ("Do you agree to the Terms and the Privacy Policy of X?"). So is a required box for the use of your data for this application only ("I agree that my data is used by the company to process my application"). The words are kept with the application (`accepted_terms`), with the addresses of the pages they link to |
-| Pick jobs by itself | The jobs in "Apply first", then those in "Maybe", are queued best first up to the daily limit left. Never a rejected job, a job you applied to or refused, a closed one, one that a hard filter now rejects, or one without a usable link. A form that failed with nothing filled in and nothing sent is picked [once more](architecture/prepare-queue-and-autopilot.md#one-retry) after an hour, one that ended "Not sent" after a day or an update |
+| Pick jobs by itself | The jobs in "Apply first", then those in "Maybe", are queued best first up to the daily limit left. Never a rejected job, a job you applied to or refused, a closed one, one that a hard filter now rejects, or one without a usable link. A form that failed with nothing filled in and nothing sent is picked [once more](architecture/prepare-queue-and-autopilot.md#one-retry) after an hour. Complete forms and those with a relevant repair or new answer take priority over new jobs |
 | Send texts the form model wrote | Open questions such as a motivation, and a cover letter that JobPilot wrote because the form asks for it as a file. Without it these forms wait for you |
 | Send on LinkedIn, Indeed and Welcome to the Jungle | The profile you keep on that site goes with the application, as it is there. JobPilot does not check it. Without it, forms on these sites are filled and wait for you |
 | Verify each form before sending | At each step the form model says whether this is a genuine application for the job. One finding on any page holds the form: it asks for money, sells your data, looks like a scam, is about something else, or cannot be judged. It also permits one thing: with the first option or the one for declarations, a required notice box with unknown words beside it is ticked when the model found nothing wrong. See [the form verifier](architecture/prepare-queue-and-autopilot.md#what-autopilot-adds) |
@@ -310,7 +310,7 @@ On a job site, the form model is not offered the stored files to choose from. Wi
 
 **Offers that come ticked.** A box that comes ticked is unticked only when every word of it belongs to a short list (a verb such as follow, subscribe, send me, receive; newsletter, job alerts, page, talent pool; small words) or to the employer's name: "Follow Example to stay up to date with their page", "Subscribe to the newsletter", "Send me job alerts". Any other word leaves the box as the site set it, and it is yours: less of something or another rhythm ("weekly instead of daily"), news of this application, of one job ("news about this job"), from the employer ("news from the employer", "company updates", "follow up with me") or of an offer ("your job offers", "offers from this employer"), an undertaking ("Follow the instructions on this page"), a list that keeps mail away, another name than the employer's. A box that the page ticks again after JobPilot unticked it is yours as well: the form waits, and when a later look sees the tick, the box is taken off "Left unticked" ([known limit](status.md#known-limits)). The send check reads the boxes in the page itself, by every name they have: those that are scrolled out of sight, those that another element names, and those behind a dialog.
 
-Otherwise a form that JobPilot picked is closed as not sent, a form that you started keeps its tab for you, and the queue goes on with other jobs. After the click, only a confirmation on the page makes it "sent". Anything else is `needs_verification` and is never tried again by itself. The history gets "Autopilot pressed the button that sends" after the click, never before. A restart during the send has the same result.
+A failed check ends the attempt with the reason. After a possible send, JobPilot looks for confirmation on the page, in matching receipt mail and, when available, on the site's own application list. Missing evidence keeps the job blocked.
 
 ### New accounts and lost sign-ins
 
@@ -328,7 +328,7 @@ When a site has signed you out, its jobs stay in the queue, also the one that fo
 - A value that a script changes after its field has left the page, if no later step shows it. A change made as the step leaves is seen.
 - A wrong value in a summary that does not show the value right after the words of the question.
 
-Some harmless pages always wait for you: those with a running clock, and those whose site fills a hidden document field after the upload.
+A running clock or a hidden document field that changes after upload can prevent sending.
 
 ### Pace of autopilot
 
@@ -336,13 +336,13 @@ Some harmless pages always wait for you: those with a running clock, and those w
 | --- | --- |
 | Active hours | 08:30 to 20:30 local time. Each day starts up to 45 minutes later, drawn from the date |
 | Pause between two sites, at Prepare or Send | `OTHER_HOST_GAP_SECONDS` plus up to half of it, drawn from the number of the last form |
-| Filled tabs waiting for you | Only of forms that you started: `AUTOPILOT_TABS_MAX`, 6. They hold back no job that JobPilot picks |
+| Waiting tabs | Send does not wait for you to finish earlier forms |
 
 The other limits of the [pace](#pace) stay the same. At Prepare or Send, not paused and inside the active hours, JobPilot opens the JobPilot Chrome again when it was closed. At Send the hours hold back the start of every queued form; at Prepare only of the jobs JobPilot picked. At Send, a form that is ready after them is not sent. Autopilot does not hide that the browser is automated.
 
 ## CAPTCHA handling
 
-The form driver hands a CAPTCHA to you and waits. Only on a form that autopilot may send, and only when nothing else is missing, it tries [once by itself](architecture/captcha.md) (`backend/applier/captcha_handler.py#try_solver`). A CAPTCHA or a refused page pauses that site in the queue ([pace](#pace)).
+At Send the driver can try [once by itself](architecture/captcha.md) when a CAPTCHA is the only remaining obstacle. An unresolved challenge ends the attempt. Assisted forms can still wait for you.
 
 The folder of a site under `data/browser_profiles/` is named by `backend/applier/captcha_handler.py#site_profile_key` (the host in lower case, without `www.`, dots as underscores). It is used only where no Google Chrome is found.
 

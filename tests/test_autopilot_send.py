@@ -71,7 +71,23 @@ async def auto(tab, monkeypatch):  # noqa: F811
     """The real queue, engine, strategy and form driver on a page of the test."""
     monkeypatch.setattr(settings, "jobpilot_auto_submit_enabled", False)
     monkeypatch.setattr(chrome, "ensure_chrome_running", MagicMock())
-    monkeypatch.setattr(runner, "UNATTENDED_WAIT_S", 0.2)
+    monkeypatch.setattr(runner, "ALONE_WAIT_S", 0.2)
+    # Inspect the actual fields just before the runner closes the tab.
+    close = tab.page.close
+
+    async def inspect_then_close(*args, **kwargs):
+        if not tab.page.is_closed():
+            state.final = await tab.page.evaluate("""() => ({
+                checks: Object.fromEntries([...document.querySelectorAll('input[type=checkbox]')]
+                    .map(e => [e.id, e.checked])),
+                radio: [...document.querySelectorAll('input[type=radio]')].map(e => e.checked),
+                fields: Object.fromEntries([...document.querySelectorAll('input')].map(e => [e.name, e.value])),
+                chosen: document.querySelector('#chosen')?.innerText, sends: window.sends || 0,
+                resume: typeof window.picked === 'function' ? window.picked() : null
+            })""")
+        await close(*args, **kwargs)
+
+    monkeypatch.setattr(tab.page, "close", inspect_then_close)
     monkeypatch.setattr(agent, "_POLL_SECONDS", 0.05)
     monkeypatch.setattr(autopilot, "opens_at", lambda state, now: None)
     monkeypatch.setattr(prepare, "_stopped", None)
@@ -184,7 +200,7 @@ async def test_a_form_the_owner_sent_himself_is_never_retried(auto, html, steps)
     async with AsyncSessionLocal() as db:
         (await db.get(PrepareRequest, request.id)).finished_at -= timedelta(hours=2)
         await db.commit()
-        assert request.target_id and await autopilot._retryable(db) == set(), request.reason
+        assert request.target_id is None and await autopilot._retryable(db) == set(), request.reason
 
 
 @pytest.mark.parametrize("html", [RESETS, BY_SCRIPT], ids=["resets", "script"])
@@ -202,8 +218,8 @@ async def test_a_form_the_owner_sent_himself_is_not_sent_again(auto, html):
 
     model.complete_json = complete_json
     application, request = await auto.run(html, models=[model])
-    assert await page.evaluate("window.sends") == 1, request.reason
-    assert application.status == "awaiting_submission" and "you used this form" in request.reason
+    assert auto.final["sends"] == 1, request.reason
+    assert application.status == "needs_verification" and "may have been sent" in request.reason
 
 
 async def test_a_request_closed_just_before_the_click_is_not_sent(auto, monkeypatch):
@@ -236,9 +252,9 @@ async def test_a_tab_the_owner_used_while_the_model_was_silent_is_never_retried(
             await page.close()
 
     application, request = await auto.run(form(NAME), models=[silent(first=owner)])
-    assert page.is_closed() is ("closes" in act)
+    assert page.is_closed() and application.status == "needs_verification"
     if act == "types":
-        assert await page.input_value("[name=first]") == "Ada"
+        assert auto.final["fields"]["first"] == "Ada"
     async with AsyncSessionLocal() as db:
         for row in await db.scalars(select(PrepareRequest)):
             row.finished_at -= timedelta(hours=2)
@@ -313,10 +329,10 @@ async def test_the_run_switch_sends_like_the_stored_confirmation(auto, monkeypat
 
 async def test_no_confirmation_on_the_page_is_never_sent_again(auto):
     application, request = await auto.run(form(NAME, after="Please wait"))
-    assert application.status == "needs_verification" and request.status == "needs_owner"
+    assert application.status == "needs_verification" and request.status == "failed"
     async with AsyncSessionLocal() as db:
-        (same,) = await prepare.enqueue(db, [auto.match], {})
-    assert same.id == request.id and same.status == "needs_owner"
+        with pytest.raises(prepare.Refused):
+            await prepare.enqueue(db, [auto.match], {})
     await auto.tick()
     assert (await auto.outcome())[0].status == "needs_verification" and auto.clicks == 1
 
@@ -324,7 +340,7 @@ async def test_no_confirmation_on_the_page_is_never_sent_again(auto):
 async def test_a_form_that_is_not_ready_is_not_sent(auto):
     html = form(NAME, "<label>Shoe size <input required></label>")
     application, request = await auto.run(html, [*FILL, ("ASK_OWNER", "Shoe size", "needs_owner")])
-    assert application.status == "awaiting_submission" and request.status == "needs_owner"
+    assert application.status == "cancelled" and request.status == "failed"
     assert auto.clicks == 0 and autopilot.PRESSED not in await events()
 
 
@@ -337,26 +353,26 @@ async def test_a_field_the_page_rewrites_holds_the_form_and_the_rest_is_filled(
             'oninput="this.value=this.value.replace(/x/g,\'\')"></label>')
     application, request = await auto.run(
         form(last, NAME), [("TYPE_TEXT", "Last name", "profile_last_name"), *FILL])
-    assert application.status == "awaiting_submission" and request.status == "needs_owner"
+    assert application.status == "cancelled" and request.status == "failed"
     assert auto.clicks == 0 and autopilot.PRESSED not in await events()
-    assert 'the field "Last name"' in request.reason and "check this field" in request.reason
-    assert await auto.tab.page.locator("[name=first]").input_value() == "Ada"
-    assert await auto.tab.page.locator("[name=last]").input_value() == ("E" if pace else "Eample")
+    assert 'the field "Last name"' in request.reason and "check this field" not in request.reason
+    assert auto.final["fields"]["first"] == "Ada"
+    assert auto.final["fields"]["last"] == ("E" if pace else "Eample")
 
 
 async def test_an_answer_the_owner_did_not_word_so_is_not_sent(auto):
     html = form(NAME, "<label>Salary per day <input required></label>")
     monkey = [("TYPE_TEXT", "Salary per day", "answer_1")]
     application, request = await auto.run(html, [*FILL, *monkey], facts=[("Salary", "40000")])
-    assert auto.clicks == 0 and application.status == "awaiting_submission"
-    assert "check these answers: Salary per day" in request.reason
+    assert auto.clicks == 0 and application.status == "cancelled"
+    assert "no stored answer proves the answer to: Salary per day" in request.reason
 
 
 async def test_a_text_by_the_model_needs_its_own_permission(auto):
     html = form(NAME, "<label>Why do you want this job? <textarea required></textarea></label>")
     steps = [*FILL, ("TYPE_TEXT", "Why do you want this job?", "written_answer")]
     application, request = await auto.run(html, steps)
-    assert auto.clicks == 0 and "read the texts JobPilot wrote" in request.reason
+    assert auto.clicks == 0 and "JobPilot may not send texts that it wrote" in request.reason
 
 
 async def test_a_permitted_text_is_sent_and_stays_readable(auto):
@@ -548,7 +564,7 @@ async def test_an_offer_that_the_page_ticks_again_is_never_sent_ticked(auto, del
         assert "Left unticked: Follow Invented Robotics" not in request.reason
     assert delay == 1500 or not boxes  # only a tick after the send is too late to be seen
     if delay == 0:  # seen by the form driver at its next look
-        assert "questions for you: Follow Invented Robotics" in request.reason
+        assert "no answer for: Follow Invented Robotics" in request.reason
 
 
 @pytest.mark.serial  # the page ticks a box a moment after another event
@@ -593,7 +609,7 @@ async def test_a_ticked_box_that_takes_nothing_on_stays_ticked(auto, words):
     boxes = await sent_with(auto, "follow")
     kept = f'<label><input type="checkbox" id="follow" checked> {words}</label>'
     _, request = await auto.run(form(NAME, kept))
-    assert boxes == [True] or await auto.tab.page.locator("#follow").is_checked()
+    assert boxes == [True] or auto.final["checks"]["follow"]
     assert "unticked" not in (request.reason or "").lower()
 
 
@@ -608,13 +624,13 @@ async def test_a_press_of_the_model_on_an_offer_is_not_carried_out(auto):
 async def test_a_ticked_box_that_is_no_offer_stays_as_the_site_set_it(auto):
     kept = '<label><input type="checkbox" id="follow" checked> Keep my CV for two years</label>'
     await auto.run(form(NAME, kept))
-    assert await auto.tab.page.locator("#follow").is_checked()
+    assert auto.final["checks"]["follow"]
 
 
 async def test_without_permission_the_notice_is_the_owners(auto):
     application, _ = await auto.run(form(NAME, NOTICE))
     assert auto.clicks == 0 and application.accepted_terms is None
-    assert not await auto.tab.page.locator("#notice").is_checked()
+    assert not auto.final["checks"]["notice"]
 
 
 @pytest.mark.parametrize("box", [
@@ -625,15 +641,15 @@ async def test_without_permission_the_notice_is_the_owners(auto):
 ])
 async def test_other_boxes_are_never_ticked(auto, box):
     application, _ = await auto.run(form(NAME, box), accept_terms=True)
-    assert auto.clicks == 0 and application.status == "awaiting_submission"
-    assert not await auto.tab.page.locator("#x").is_checked()
+    assert auto.clicks == 0 and application.status == "cancelled"
+    assert not auto.final["checks"]["x"]
 
 
 async def test_a_notice_in_a_shadow_root_is_read_too(auto):
     text = ("<div id=host></div><script>host.attachShadow({mode: 'open'}).innerHTML = "
             "'<p>By sending this form you agree to receive job offers.</p>'</script>")
     _, request = await auto.run(form(NAME, more=text), accept_terms=True)
-    assert auto.clicks == 0 and "read this on the page" in request.reason
+    assert auto.clicks == 0 and "the page says" in request.reason
 
 
 @pytest.mark.parametrize("allowed", [False, True])
@@ -644,7 +660,7 @@ async def test_a_notice_accepted_by_sending_needs_the_permission(auto, allowed):
     if allowed:
         assert "privacy policy" in application.accepted_terms[0]
     else:
-        assert "read this on the page" in request.reason
+        assert "the page says" in request.reason
         assert application.accepted_terms is None
 
 
@@ -652,11 +668,6 @@ async def test_a_notice_accepted_by_sending_needs_the_permission(auto, allowed):
 
 FR_TERMS = "https://example.com/fr/terms"
 FR_PRIVACY = "https://example.com/fr/privacy-policy"
-
-
-async def checked(page):
-    return await page.locator("input[type=radio]").evaluate_all(
-        "all => all.map(e => e.checked)")
 
 
 @pytest.mark.parametrize("wait, status", [(5.0, "applied"), (0.2, "needs_verification")])
@@ -766,7 +777,7 @@ async def test_a_question_drawn_again_without_its_answer_is_the_owners(auto):
     # Pressed once: a box that the page unticks again is not pressed a second time.
     assert len(accepted_in_trace()) == 1
     await asyncio.sleep(0.6)
-    assert await checked(auto.tab.page) == [False]
+    assert auto.final["radio"] == [False]
 
 
 async def test_a_question_drawn_again_with_another_link_is_the_owners(auto):
@@ -822,10 +833,9 @@ async def test_the_one_yes_is_given_where_the_page_says_no_more(auto, markup):
 async def test_without_permission_the_question_is_the_owners_and_reads_like_the_page(auto):
     application, _ = await auto.run(form(NAME, asked(TERMS, "Oui")))
     assert auto.clicks == 0 and application.accepted_terms is None
-    assert await checked(auto.tab.page) == [False]
-    (question,) = await rows(OpenQuestion)
-    assert (question.question, question.options, question.kind) == (
-        TERMS_WORDS, ["Oui"], "consent")
+    assert auto.final["radio"] == [False]
+    assert await rows(OpenQuestion) == []
+    assert TERMS_WORDS in application.notes
 
 
 PARTNERS = ("Êtes-vous d'accord avec les " + linked("CGU", FR_TERMS)
@@ -910,9 +920,9 @@ def renamed(markup):
 ])
 async def test_any_other_question_with_a_yes_stays_the_owners(auto, markup):
     application, request = await auto.run(form(NAME, markup), accept_terms=True)
-    assert auto.clicks == 0 and application.status == "awaiting_submission", request.reason
+    assert auto.clicks == 0 and application.status == "cancelled", request.reason
     assert application.accepted_terms is None
-    assert not any(await checked(auto.tab.page))
+    assert not any(auto.final["radio"])
 
 
 async def test_a_box_names_who_runs_its_linked_pages_and_keeps_where_they_lead(auto):
@@ -968,13 +978,13 @@ async def test_the_box_for_the_data_under_a_heading_and_with_a_hint_is_ticked(au
 async def test_a_box_for_more_than_this_application_is_the_owners(auto, words):
     application, _ = await auto.run(form(NAME, required_box(words)), accept_terms=True)
     assert auto.clicks == 0 and application.accepted_terms is None
-    assert not await auto.tab.page.locator("#x").is_checked()
+    assert not auto.final["checks"]["x"]
 
 
 async def test_without_permission_the_box_for_the_data_is_the_owners(auto):
     application, _ = await auto.run(form(NAME, required_box(USED + ".")))
     assert auto.clicks == 0 and application.accepted_terms is None
-    assert not await auto.tab.page.locator("#x").is_checked()
+    assert not auto.final["checks"]["x"]
 
 
 @pytest.mark.parametrize("link", [
@@ -994,7 +1004,7 @@ async def test_a_box_whose_link_says_more_or_leads_elsewhere_is_the_owners(auto,
     box = f'<label><input type="checkbox" id="x" required> I accept the {link}</label>'
     application, _ = await auto.run(form(NAME, box), accept_terms=True)
     assert auto.clicks == 0 and application.accepted_terms is None
-    assert not await auto.tab.page.locator("#x").is_checked()
+    assert not auto.final["checks"]["x"]
 
 
 @pytest.mark.parametrize("link", [
@@ -1037,7 +1047,7 @@ async def test_a_declaration_without_the_full_level_stays_the_owners(auto):
     # accept_terms alone does not tick a declaration: it is the Full level's own permission.
     application, _ = await auto.run(form(NAME, declare_box(DECLARE)), accept_terms=True)
     assert auto.clicks == 0 and application.accepted_terms is None
-    assert not await auto.tab.page.locator("#x").is_checked()
+    assert not auto.final["checks"]["x"]
 
 
 @pytest.mark.parametrize("statement", [
@@ -1050,7 +1060,7 @@ async def test_a_declaration_without_the_full_level_stays_the_owners(auto):
 async def test_a_declaration_of_a_fact_or_of_more_is_the_owners_at_the_full_level(auto, statement):
     application, _ = await auto.run(form(NAME, declare_box(statement)), declare_notices=True)
     assert auto.clicks == 0 and application.accepted_terms is None
-    assert not await auto.tab.page.locator("#x").is_checked()
+    assert not auto.final["checks"]["x"]
 
 
 # ── Between the last check and the click ──────────────────────────────────────
@@ -1069,7 +1079,7 @@ async def test_pause_between_filling_and_the_click_stops_it(auto, monkeypatch, v
 
     monkeypatch.setattr(runner, "check_send", then_paused)
     application, request = await auto.run(form(NAME))
-    assert auto.clicks == 0 and application.status == "awaiting_submission"
+    assert auto.clicks == 0 and application.status == "cancelled"
     assert words in request.reason and autopilot.PRESSED not in await events()
 
 
@@ -1100,7 +1110,7 @@ async def test_a_page_that_changes_before_the_click_is_not_sent(auto, monkeypatc
 
     monkeypatch.setattr(autopilot, "before_click", meanwhile)
     application, request = await auto.run(form(NAME))
-    assert auto.clicks == 0 and application.status == "awaiting_submission"
+    assert auto.clicks == 0 and application.status == "cancelled"
     assert "changed after the last check" in request.reason
 
 
@@ -1230,7 +1240,7 @@ async def test_a_value_of_the_site_that_nobody_stored_goes_to_the_owner(auto):
     html = form(NAME, "<label>Country <select><option>Spain</option><option>Italy</option>"
                       "</select></label>".replace("<option>S", "<option selected>S"))
     _, request = await auto.run(html)
-    assert auto.clicks == 0 and "check these answers: Country" in request.reason
+    assert auto.clicks == 0 and "no stored answer proves the answer to: Country" in request.reason
 
 
 @pytest.mark.parametrize("label", ["Accept and send", "Save", "Finish"])
@@ -1242,7 +1252,7 @@ async def test_a_button_that_is_not_plainly_a_send_button_is_the_owners(auto, la
 async def test_a_captcha_goes_to_the_owner_and_blocks_the_site(auto):
     html = form(NAME, more="<div class='g-recaptcha' style='width:300px;height:70px'>robot</div>")
     application, request = await auto.run(html)
-    assert auto.clicks == 0 and application.status == "awaiting_submission"
+    assert auto.clicks == 0 and application.status == "cancelled"
     assert "CAPTCHA" in request.reason
 
 
@@ -1282,21 +1292,23 @@ async def test_the_statistics_of_a_page_during_the_try_are_not_a_send(auto, monk
 async def test_a_form_that_the_owner_sent_with_its_captcha_is_not_sent_again(
     auto, monkeypatch, presses
 ):
-    monkeypatch.setattr(runner, "UNATTENDED_WAIT_S", 6)
+    monkeypatch.setattr(runner, "ALONE_WAIT_S", 2)
     done = []
 
-    async def owner(frame):
-        if getattr(frame, "type", "") == "captcha_detected" and not done:
+    async def owner(page, _job_id=None):
+        if not done:
             done.append(True)
             await auto.tab.page.evaluate("() => {" + ANSWER + "}")
             if presses:
                 await auto.tab.page.click("#submit")
 
-    monkeypatch.setattr("backend.api.ws.manager.broadcast", owner)
+        return "answer"
+
+    monkeypatch.setattr(agent, "try_solver", owner)
     quiet = ("<form onsubmit='event.preventDefault(); window.sends=(window.sends||0)+1'>"
              + NAME + ROBOT + SEND + "</form>")
-    await auto.run(quiet, [*FILL, ("WAIT", "captcha")])
-    assert done and await auto.tab.page.evaluate("window.sends") == 1
+    _, request = await auto.run(quiet)
+    assert done and auto.final["sends"] == 1, request.reason
 
 
 async def test_a_form_that_is_sent_between_the_captcha_and_the_click_is_not_sent_again(
@@ -1315,7 +1327,7 @@ async def test_a_form_that_is_sent_between_the_captcha_and_the_click_is_not_sent
     quiet = ("<form onsubmit='event.preventDefault(); window.sends=(window.sends||0)+1'>"
              + NAME + ROBOT + SEND + "</form>")
     _application, request = await auto.run(quiet)
-    assert await auto.tab.page.evaluate("window.sends") == 1 and auto.clicks == 0
+    assert auto.final["sends"] == 1 and auto.clicks == 0
     assert "may have sent" in request.reason
 
 
@@ -1375,7 +1387,7 @@ async def test_a_form_that_is_sent_during_the_try_is_not_sent_again(auto, monkey
             "two.hidden=false\">Next</button></div><div id=two hidden>"
             "<p>Please review your application.</p>" + ROBOT + SEND + "</div></form>")
     _application, request = await auto.run(page, [*FILL, ("CLICK", "Next", "none")])
-    assert (await auto.tab.page.evaluate("window.sends || 0")) <= 1 and auto.clicks == 0
+    assert auto.final["sends"] <= 1 and auto.clicks == 0
     assert "may have sent" in request.reason
 
 
@@ -1409,7 +1421,7 @@ async def test_a_form_that_is_sent_during_the_try_is_not_sent_again(auto, monkey
 ])
 async def test_what_the_page_adds_goes_to_the_owner(auto, html, option):
     application, _ = await auto.run(html, **option)
-    assert auto.clicks == 0 and application.status == "awaiting_submission"
+    assert auto.clicks == 0 and application.status == "cancelled"
     assert application.accepted_terms is None
 
 
@@ -1459,6 +1471,25 @@ async def test_a_form_that_is_ready_after_the_active_hours_is_not_sent(auto, mon
 
     monkeypatch.setattr(runner, "check_send", then_closed)
     application, request = await auto.run(form(NAME))
-    assert auto.clicks == 0 and application.status == "awaiting_submission"
+    assert auto.clicks == 0 and application.status == "cancelled"
     assert "active hours are over" in request.reason
     assert autopilot.PRESSED not in await events()
+
+
+@pytest.mark.parametrize("extra, sent", [("", True), (NEWS, True),
+                                          ("<p>By applying you join our talent pool.</p>", False)])
+async def test_an_idle_model_does_not_veto_a_verified_complete_form(auto, monkeypatch, extra, sent):
+    original = runner.run_harness
+
+    async def idle(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        assert result.report.ready
+        result.no_progress = agent.MAX_IDLE_STEPS
+        return result
+
+    monkeypatch.setattr(runner, "run_harness", idle)
+    application, request = await auto.run(form(NAME, extra))
+    assert auto.clicks == int(sent), request.reason
+    assert (application.status == "applied") is sent
+    if not sent:
+        assert "talent pool" in request.reason

@@ -33,7 +33,7 @@
 		notConfirmed,
 		reasonText,
 		refreshDelay,
-		triedAgain
+		endedAutomatically
 	} from '$lib/utils/prepare';
 	import { needsUserAction } from '$lib/utils/trackerColumns';
 
@@ -364,6 +364,7 @@
 	{@const [label, tone] = badge(row)}
 	{@const stopped = row.status === 'failed'}
 	{@const unsure = notConfirmed(row)}
+	{@const automatic = endedAutomatically(row)}
 	{@const reason = reasonText(row)}
 	<Row
 		title={row.title}
@@ -376,8 +377,8 @@
 		<div class="space-y-3">
 			<span id="request-{row.id}" class="sr-only">{row.title}</span>
 			{#if reason.text}<p class="max-w-[72ch] break-words text-sm">{reason.text}</p>{/if}
-			{#if stopped && !unsure && triedAgain(row)}
-				<p class="text-sm text-muted-foreground">JobPilot may try it once more after a day or an update.</p>
+			{#if automatic && !unsure && row.reason?.startsWith('Not sent: ')}
+				<p class="text-sm text-muted-foreground">JobPilot can retry after a relevant fix or a new answer.</p>
 			{/if}
 			<p class="break-words text-xs text-muted-foreground">{stopped ? 'Site' : 'Tab'}: {row.host}</p>
 			{#if row.accepted_terms?.length}
@@ -393,12 +394,12 @@
 				</p>
 			{/if}
 
-			<!-- Nothing is asked about a form that JobPilot picked. -->
-			{#if !row.auto_picked || !stopped}<OpenQuestions questions={row.questions} {drafts} onanswered={load} />{/if}
+			<!-- Automatic outcomes are history. -->
+			{#if !automatic}<OpenQuestions questions={row.questions} {drafts} onanswered={load} />{/if}
 			{@render answers(row)}
 			<StepTrace requestId={row.id} steps={row.steps} />
 
-			{#if unsure}
+			{#if unsure && !automatic}
 				{#if outcomes[row.id] === 'closed'}
 					<p class="text-sm text-amber-600 dark:text-amber-400">Its tab is closed. Did you send it?</p>
 				{:else if outcomes[row.id] === 'unreadable'}
@@ -406,13 +407,13 @@
 				{/if}
 			{/if}
 			<div class="flex flex-wrap items-start gap-2">
-				{#if unsure && row.application_id !== null}
+				{#if !automatic && unsure && row.application_id !== null}
 					<SentButtons
 						applicationId={row.application_id}
 						job={row.title}
 						onresolved={(outcome) => resolved(row, outcome)}
 					/>
-				{:else if stopped && !row.auto_picked}
+				{:else if stopped && !automatic}
 					{@render retry(row, 'Try again')}
 				{/if}
 				<Button
@@ -420,14 +421,14 @@
 					disabled={busy !== null}
 					onclick={() => close(row)}
 					aria-describedby="request-{row.id}"
-					title={unsure
+					title={automatic && unsure ? 'Hide this attempt. The job stays blocked.' : unsure
 						? 'Takes it off this list. The application stays in the tracker, where you can still say Sent or Not sent'
 						: row.auto_picked
 							? 'Takes it off this list, and its next try too'
 							: 'Takes it off this list'}
 					class="whitespace-normal"
 				>
-					{unsure && !row.auto_picked ? 'Close its tab, decide later' : 'Close'}
+					{unsure && !automatic ? 'Close its tab, decide later' : 'Close'}
 				</Button>
 			</div>
 			{@render error(row.id)}

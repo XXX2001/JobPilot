@@ -4,6 +4,20 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## 1.0.6 — 2027-01-02
+
+- **No form waits for the owner at the Send level**, also not a job that they queued themselves. Each form ends as sent,
+  not sent with its reason, or possibly sent. Older open forms are settled the same way.
+- **A complete form that a repaired fault held is tried again first**, then repaired and answered ones, new jobs, and
+  passing failures. A job whose form may have been sent is never tried again.
+- **A doubt is settled by proof only:** a new confirmation on the page, LinkedIn's own list of applications, or the
+  employer's e-mail. A missing entry proves nothing.
+- The country of an address that the site took from the job is set to the applicant's own. City names are found in other
+  languages ("Athènes"). A phone country that is chosen late clears the earlier finding.
+- New columns on `prepare_requests` (migration `x03_form_outcomes`).
+
+---
+
 ## 1.0.5 — 2027-01-02
 
 - **A label that is tied to no field names the one field of its row.** Simple forms showed JobPilot only their example

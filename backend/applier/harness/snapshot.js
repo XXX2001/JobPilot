@@ -306,6 +306,21 @@
     e.matches('button[type=button][aria-haspopup=listbox]') && !cache.ofSite(e);
   cache.rememberLists=()=>{cache.standing=new Map(shownLists().map(l=>[l,l.textContent]));};
   cache.cityBox = e => e?.matches('input') && closest(e,'spl-autocomplete');
+  // A selected chip may cover the whole input. Its own prompt icon opens the list
+  // without deleting the selection. Both the icon and the detached popup name this widget.
+  const widget = e => {
+    const box=e.closest('[data-automation-id=multiSelectContainer]');
+    return box?.id && box.id===e.getAttribute('data-uxi-multiselect-id') ? box : null;
+  };
+  cache.promptIcon = e => {
+    const box=widget(e);
+    if (!box || !picker(e) || !cache.usable(e) || e.readOnly || e.matches(':disabled,[aria-disabled=true]'))
+      return null;
+    const icons=query(box,'span[data-automation-id=promptIcon]').filter(i=>widget(i)===box);
+    const i=icons[0], control='input,select,textarea,button,a,label,[role=button],[role=link],[role=option]';
+    return icons.length===1 && !i.closest(control) && !i.querySelector(control) &&
+      !cache.entrySubmits(i) && i.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) ? i : null;
+  };
   cache.openList = (owner=cache.lastPicker) => {
     // The suggestions belong to this component even across an open shadow root.
     const host=cache.cityBox(owner);
@@ -315,12 +330,18 @@
     }
     if (!owner?.isConnected || !(picker(owner) || listButton(owner))) return null;
     const lists=shownLists(), named=['aria-controls','aria-owns'].flatMap(a=>references(owner,a));
+    const binding=l=>l.closest('[data-associated-widget]')?.getAttribute('data-associated-widget');
+    const box=widget(owner);
+    if (box) {
+      const bound=lists.filter(l=>binding(l)===box.id);
+      return bound.length===1 ? bound[0] : null;
+    }
     const own=lists.filter(l=>named.some(n=>n===l || n.contains(l)));
     if (own.length) return own.length===1 ? own[0] : null;
     if (listButton(owner) && (owner.matches('[aria-controls],[aria-owns]') ||
         owner.getAttribute('aria-expanded')==='false' || query(document,'[aria-expanded=true]').some(
         e=>e!==owner && e.matches('[aria-haspopup=listbox],[role=combobox]')))) return null;
-    const free=lists.filter(l=>cache.standing.get(l)!==l.textContent &&
+    const free=lists.filter(l=>!binding(l) && cache.standing.get(l)!==l.textContent &&
       !query(document,'[aria-controls],[aria-owns]').some(c=>c!==owner &&
         ['aria-controls','aria-owns'].some(a=>references(c,a).some(n=>n===l || n.contains(l)))));
     return free.length===1 ? free[0] : null;

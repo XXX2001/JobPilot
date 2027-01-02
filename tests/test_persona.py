@@ -322,7 +322,7 @@ async def test_autopilot_sends_only_what_the_persona_settles(auto, place, sent):
     assert (request.status in {"submitted", "closed"}) is sent, request.reason
     assert auto.clicks == sent
     if not sent:
-        assert f"check these answers: {work}. " in request.reason
+        assert f"no stored answer proves the answer to: {work}" in request.reason
 
 
 GREEK = [Fact("answer_1", "Nationality", "Greek")]

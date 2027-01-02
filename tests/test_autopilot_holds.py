@@ -223,26 +223,26 @@ OTHER = [*FILL, ("TYPE_TEXT", "Full name", "profile_full_name"),
 
 @pytest.mark.parametrize("html, reason", [
     # What the page says, wherever it stands.
-    (form(NAME, "<p>Total due today: 25.00 EUR.</p>"), "read this on the page"),
-    (form(NAME, more="<p>We add you to our talent community.</p>"), "read this on the page"),
-    (form(NAME, "<span>newsletter</span>"), "read this on the page"),
+    (form(NAME, "<p>Total due today: 25.00 EUR.</p>"), "the page says"),
+    (form(NAME, more="<p>We add you to our talent community.</p>"), "the page says"),
+    (form(NAME, "<span>newsletter</span>"), "the page says"),
     (form(NAME, f'<img alt="By sending {MARKETING}" width=300 height=40 '
-                'src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">'), "read this on the page"),
-    (form(NAME, f'<input disabled placeholder="By sending {MARKETING}">'), "read this on the page"),
+                'src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">'), "the page says"),
+    (form(NAME, f'<input disabled placeholder="By sending {MARKETING}">'), "the page says"),
     (form(NAME, f"<svg width=600 height=30><text y=20>By sending {MARKETING}</text></svg>"),
-     "read this on the page"),
+     "the page says"),
     (form(NAME).replace('id="submit"', f'id="submit" data-tooltip="By sending {MARKETING}"'),
-     "read this on the page"),
+     "the page says"),
     (form(NAME, f"<p id=d hidden>By sending {MARKETING}</p>").replace(
-        'id="submit"', 'id="submit" aria-describedby="d"'), "read this on the page"),
+        'id="submit"', 'id="submit" aria-describedby="d"'), "the page says"),
     (form(NAME, '<p><a href="/terms">Terms of the paid placement service</a></p>'),
-     "read this on the page"),
-    (form(NAME, '<input disabled value="Application fee: 25 EUR">'), "read this on the page"),
+     "the page says"),
+    (form(NAME, '<input disabled value="Application fee: 25 EUR">'), "the page says"),
     (form(NAME, "<style>#c::before{counter-increment:a;content:counter(a) ' By sending you agree'}"
-                "</style><p id=c></p>"), "read this on the page"),
+                "</style><p id=c></p>"), "the page says"),
     (form(NAME, "<style>li{list-style-type:'By sending you agree'}</style><ul><li>x</ul>"),
-     "read this on the page"),
-    (form(NAME, "<div contenteditable>Dear Example, I am Bob.</div>"), "what the page filled in"),
+     "the page says"),
+    (form(NAME, "<div contenteditable>Dear Example, I am Bob.</div>"), "the page filled in what no stored answer proves"),
     (form(NAME, "<p>First name: Bob</p>"), "the page shows another answer: First name: Bob"),
     (form(NAME, "<input type=hidden name=resume_id value=8841>"), "resume_id"),
     # A box to leave empty, whose label says more, or that means the opposite when it is empty.
@@ -257,9 +257,9 @@ OTHER = [*FILL, ("TYPE_TEXT", "Full name", "profile_full_name"),
     # What it holds and does not show.
     (form(NAME, '<input type=hidden name=newsletter_optin value=1>'), "newsletter_optin"),
     (form(NAME, '<label style="position:absolute;left:-9999px">Salary <input value=1></label>'),
-     "check what the page filled in: Salary"),
+     "the page filled in what no stored answer proves: Salary"),
     (form(NAME, '<label style="display:none">Salary <input value=1></label>'),
-     "check what the page filled in"),
+     "the page filled in what no stored answer proves"),
     (form(NAME, more=shadow(f"<p>By sending {MARKETING}</p>")), "could not be read"),
     (form(NAME, more=shadow("<label><input type=checkbox checked> Newsletter</label>")),
      "could not be read"),
@@ -273,7 +273,7 @@ OTHER = [*FILL, ("TYPE_TEXT", "Full name", "profile_full_name"),
 ])
 async def test_the_page_goes_to_the_owner(auto, html, reason):  # noqa: F811
     application, request = await auto.run(html)
-    assert auto.clicks == 0 and application.status == "awaiting_submission"
+    assert auto.clicks == 0 and application.status == "cancelled"
     assert reason in request.reason
 
 
@@ -285,7 +285,7 @@ async def test_the_page_goes_to_the_owner(auto, html, reason):  # noqa: F811
 async def test_the_owners_own_name_is_not_sent_for_another_person(auto, title):  # noqa: F811
     _, request = await auto.run(form(NAME, under(title)), OTHER)
     assert auto.clicks == 0
-    assert "check these answers: Full name, E-mail" in request.reason
+    assert "no stored answer proves the answer to: Full name, E-mail" in request.reason
 
 
 GIF = "data:image/gif;base64,R0lGODlhAQABAAAAACw="
@@ -313,7 +313,7 @@ async def test_a_picture_that_may_hold_words_goes_to_the_owner(auto, picture, in
     """Conditions drawn in a picture are words that nobody read."""
     html = form(NAME, picture) if inside else form(NAME, more=picture)
     application, request = await auto.run(html)
-    assert auto.clicks == 0 and application.status == "awaiting_submission"
+    assert auto.clicks == 0 and application.status == "cancelled"
     assert "a picture on the page has no text description" in request.reason
 
 
@@ -356,7 +356,7 @@ async def test_a_sentence_about_someone_without_a_role_holds_the_fields_under_it
     """No list of roles is complete: a sentence that no stored fact answers is the owner's."""
     _, request = await auto.run(form(NAME, under(sentence)), OTHER)
     assert auto.clicks == 0
-    assert "check these answers: Full name, E-mail" in request.reason
+    assert "no stored answer proves the answer to: Full name, E-mail" in request.reason
 
 
 WHOM = "Whom should we call if something happens to you?"
@@ -373,12 +373,12 @@ WHOM = "Whom should we call if something happens to you?"
 ])
 async def test_the_sentence_holds_wherever_it_stands_by_the_field(auto, html):  # noqa: F811
     _, request = await auto.run(html, OTHER)
-    assert auto.clicks == 0 and "check these answers: Full name" in request.reason
+    assert auto.clicks == 0 and "no stored answer proves the answer to: Full name" in request.reason
 
 
 async def test_the_sentence_holds_above_the_form_too(auto):  # noqa: F811
     _, request = await auto.run(f"<p>{WHOM}</p>" + form(under("")), OTHER[1:])
-    assert auto.clicks == 0 and "check these answers: Full name, E-mail" in request.reason
+    assert auto.clicks == 0 and "no stored answer proves the answer to: Full name, E-mail" in request.reason
 
 
 async def test_such_a_sentence_holds_without_a_form_element_too(auto):  # noqa: F811
@@ -386,7 +386,7 @@ async def test_such_a_sentence_holds_without_a_form_element_too(auto):  # noqa: 
             + '<button id="submit" type="button" onclick="document.body.innerHTML=`<p>Thank you '
               'for applying!</p>`">Send application</button></div>')
     _, request = await auto.run(html, OTHER)
-    assert auto.clicks == 0 and "check these answers" in request.reason
+    assert auto.clicks == 0 and "no stored answer proves the answer to" in request.reason
 
 
 @pytest.mark.parametrize("sentence", [
@@ -411,7 +411,7 @@ async def test_a_hint_that_is_a_sentence_holds_the_field(auto):  # noqa: F811
     html = form(NAME, '<label>Full name <input required placeholder="The one we call if you '
                       'do not answer"></label>')
     _, request = await auto.run(html, OTHER[:2])
-    assert auto.clicks == 0 and "check these answers: Full name" in request.reason
+    assert auto.clicks == 0 and "no stored answer proves the answer to: Full name" in request.reason
 
 
 LEAVES = """<form onsubmit="event.preventDefault(); STEP"><p id=bar>Step 1 of 3</p><div id=one>
@@ -455,7 +455,7 @@ async def test_a_value_changed_as_its_step_left_the_page_is_not_sent(  # noqa: F
     application, request = await auto.run(html, TWO, facts=[("Notice period", "2 months")])
     assert auto.clicks == (0 if held else 1), request.reason
     if held:
-        assert application.status == "awaiting_submission"
+        assert application.status == "cancelled"
 
 
 async def test_a_hint_about_another_person_holds_the_field(auto):  # noqa: F811
@@ -473,7 +473,7 @@ async def test_a_private_fact_with_the_same_words_waits_for_the_owner(auto):  # 
     html = form(NAME, "<label>Date of birth <input required></label>")
     _, request = await auto.run(html, [*FILL, ("TYPE_TEXT", "Date of birth", "answer_1")],
                                 facts=[("Date of birth", "1990-01-01")])
-    assert auto.clicks == 0 and "check these answers: Date of birth" in request.reason
+    assert auto.clicks == 0 and "no stored answer proves the answer to: Date of birth" in request.reason
 
 
 async def test_a_stored_salary_is_sent(auto):  # noqa: F811
@@ -655,7 +655,7 @@ async def test_linkedin_is_sent_only_with_the_permission_for_its_profile(site, a
         assert autopilot.PRESSED in await events()
     else:
         assert "Submit application" not in site.pressed
-        assert application.status == "awaiting_submission"
+        assert application.status == "cancelled"
         assert "your LinkedIn profile goes with this application" in request.reason
 
 
@@ -779,7 +779,7 @@ class PicksAnOldFile(Exact):
         return super()._step(page, operations)
 
 
-async def test_the_form_model_cannot_choose_an_old_stored_file(site):
+async def test_the_form_model_cannot_choose_an_old_stored_file(site, auto):  # noqa: F811
     """Live 2026-12-30: the CV of the job was in and chosen, and the model chose an old one.
     A file of the same name was stored already, so the list was not settled: that still holds
     the form, but the CV of the job stays the chosen one."""
@@ -788,7 +788,7 @@ async def test_the_form_model_cannot_choose_an_old_stored_file(site):
         ("window.data = data;", "window.data = data; window.picked = () => chosen;"))
     request, _ = await site.run(LINKEDIN, PicksAnOldFile, site_profile=True, accept_terms=True)
     assert "Submit application" not in site.pressed
-    assert "Chosen: Are you authorised" in request.reason, request.reason
+    assert auto.final["resume"] == CV, request.reason
 
 
 @pytest.mark.parametrize("text, other", [
@@ -969,7 +969,7 @@ async def test_the_notice_on_an_earlier_step_as_well_is_still_the_notice(site):
      "marketing"),
     # Behind the dialog, a sentence that speaks of applying counts wherever it stands.
     (("<footer>", "<footer><p>By applying you agree to receive marketing e-mails.</p>"),
-     "read this on the page: by applying you agree to receive marketing e-mails"),
+     "the page says: by applying you agree to receive marketing e-mails"),
     (("<footer>", "<footer><p>When you apply, your CV is shared with our partners.</p>"),
      "when you apply, your cv is shared with our partners"),
     (("<footer>", "<footer><p>Applying costs 20 EUR.</p>"), "applying costs 20 eur"),
@@ -1304,7 +1304,7 @@ async def test_an_easy_apply_that_opens_no_form_is_never_sent_again(site, auto, 
         "onclick = () => show(0);", "onclick = () => { document.querySelector('main').innerHTML = "
         "'<h2>Application sent</h2>'; };"))
     request, application = await site.run(LINKEDIN, Exact, site_profile=allowed)
-    assert application.status == "needs_verification" and request.status == "needs_owner"
+    assert application.status == "needs_verification" and request.status == "failed"
     await auto.tick()
     assert site.pressed == ["Easy Apply"] and autopilot.PRESSED not in await events()
 
@@ -1354,7 +1354,7 @@ class SignUp(Applicant):
 
 @pytest.mark.parametrize("picked, terms, created, sent", [
     (False, True, True, True), (True, True, True, True),
-    (False, False, True, False), (True, False, False, False),
+    (False, False, False, False), (True, False, False, False),
 ])
 async def test_an_account_and_then_the_form(
     site, auto, monkeypatch, picked, terms, created, sent  # noqa: F811
@@ -1376,8 +1376,8 @@ async def test_an_account_and_then_the_form(
     assert (application.status == "applied") is sent, request.reason
     if sent:
         assert application.accepted_terms == ["J'accepte les conditions et la confidentialité"]
-    elif created:
-        assert "the new account accepted terms" in request.reason
+    else:
+        assert "Create account" not in site.pressed
 
 
 @pytest.mark.parametrize("more, said", [
@@ -1492,7 +1492,7 @@ async def test_a_check_page_after_the_press_stops_the_site_and_stays_a_possible_
         "Easy Apply</button>")
     site.pages["www.linkedin.com", "/checkpoint/challenge/1"] = "<h1>Quick check</h1>"
     request, application = await site.run(LINKEDIN, Exact, site_profile=True)
-    assert (request.status, application.status) == ("needs_owner", "needs_verification")
+    assert (request.status, application.status) == ("failed", "needs_verification")
     assert (await chrome_reader.objections())["linkedin"].note == "a check page"
 
 
@@ -1502,7 +1502,7 @@ async def test_a_sign_in_box_behind_the_apply_button_stays_a_possible_send(site)
         "<dialog id=box role=dialog aria-label='Sign in to apply'><h2>Sign in to apply</h2>"
         "<label>E-mail<input></label><label>Password<input type=password></label></dialog>")
     request, application = await site.run(LINKEDIN, Exact, site_profile=True)
-    assert (request.status, application.status) == ("needs_owner", "needs_verification")
+    assert (request.status, application.status) == ("failed", "needs_verification")
     assert (await chrome_reader.objections())["linkedin"].note == "a sign-in page"
 
 

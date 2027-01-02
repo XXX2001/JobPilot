@@ -11,11 +11,12 @@ from typing import Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from backend.api.deps import DBSession
 from backend.applier import STATUS_AWAITING_SUBMISSION, STATUS_NEEDS_VERIFICATION, SUCCESS_STATUSES
 from backend.applier.daily_limit import DailyLimitGuard
+from backend.applier.harness.outcome import MAYBE_SENT
 from backend.browser import saved_sessions
 from backend.models.application import Application
 from backend.models.assist import PrepareRequest
@@ -114,13 +115,14 @@ async def _blocked(db: DBSession) -> list[BlockedAction]:
     logins = await db.scalars(
         select(SiteCredential.site_name).where(SiteCredential.method.is_(None)))
     expired = sum(not saved_sessions.has_session(site) for site in set(logins))
-    # Prepared or possibly sent applications that the owner has to finish or check. A form that
-    # JobPilot picked and ended by itself asks nothing of them.
+    # Direct and assisted hand-offs only. An unresolved automatic send stays
+    # visible in history without becoming an action for the owner.
     ended = select(PrepareRequest.application_id).where(
-        PrepareRequest.auto_picked, PrepareRequest.status == "failed",
+        PrepareRequest.auto_picked, PrepareRequest.status.in_(("failed", "closed")),
         PrepareRequest.application_id.is_not(None))
     waiting = await db.scalar(select(func.count(Application.id)).where(
         Application.status.in_([STATUS_AWAITING_SUBMISSION, STATUS_NEEDS_VERIFICATION]),
+        or_(Application.notes.is_(None), Application.notes.not_like(f"{MAYBE_SENT}%")),
         Application.id.not_in(ended))) or 0
     actions = [
         BlockedAction(kind="broken_session", count=expired, href="/settings",

@@ -42,3 +42,8 @@ export function statusForColumn(column: string): string {
 	if (column === 'not_submitted') return 'cancelled';
 	return column;
 }
+
+
+/** The send attempt ended without proof. Only destination evidence changes it automatically. */
+export const givenUp = (notes?: string | null): boolean =>
+	notes?.startsWith('This form may have been sent, so JobPilot does not try it again.') ?? false;

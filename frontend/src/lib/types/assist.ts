@@ -169,6 +169,7 @@ export interface PrepareRequest {
 	application_status: string | null;
 	/** Queued by autopilot, not by the owner. */
 	auto_picked: boolean;
+	unattended?: boolean;
 	/** Notices ticked for the owner, in the words of the page. */
 	accepted_terms: string[];
 	questions: PrepareQuestion[];

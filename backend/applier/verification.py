@@ -166,6 +166,13 @@ class SubmissionCheck:
     evidence: str
 
 
+def receipt_baseline(target: str, host: str, text: str) -> dict[str, str]:
+    """Only keep the finite vocabulary compared by classify_page, never the filled page."""
+    phrases = {" ".join(m.group().lower().replace("’", "'").split())
+               for pattern in (_CONFIRMED, _CONFIRMED_STRICT) for m in pattern.finditer(text)}
+    return {"target": target, "host": host, "phrases": "\n".join(sorted(phrases))}
+
+
 def classify_page(
     *,
     text: str,
@@ -184,6 +191,9 @@ def classify_page(
     it was not already on the page before the click (*before_text*)."""
     matches = list(_CONFIRMED.finditer(text))
     for m in matches:
+        lead = re.split(r"[.!?;\n]", text[:m.start()])[-1]
+        if _STRICT_CONDITION.search(lead) or _QUOTED.search(lead):
+            return SubmissionCheck("unknown", f"conditional or quoted confirmation text @ {url}")
         window = text[max(0, m.start() - _CONFLICT_WINDOW) : m.end() + _CONFLICT_WINDOW]
         if f := _FAILURE.search(window):
             snippet = " ".join(window.split())

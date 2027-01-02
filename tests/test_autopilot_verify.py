@@ -65,7 +65,7 @@ async def test_a_clean_form_is_sent_when_the_verifier_sees_no_concern(auto):
 async def test_a_concern_holds_the_form_at_full(auto, concern):
     """Any concern but "none" at Full holds the form, with the concern named in the reason."""
     application, request = await auto.run(form(NAME), concern=concern, **FULL)
-    assert application.status == "awaiting_submission" and auto.clicks == 0, request.reason
+    assert application.status == "cancelled" and auto.clicks == 0, request.reason
     assert concern in (request.reason or ""), request.reason
     assert "may not be a normal application" in (request.reason or "")
 
@@ -83,7 +83,7 @@ async def test_a_fee_page_still_holds_with_concern_none_the_verifier_is_additive
     """The invariant: a page the deterministic money gate holds stays held even when the model
     returns concern="none" and verify_forms is on. The verifier only adds holds, never sends."""
     application, request = await auto.run(form(NAME, FEE), concern="none", **FULL)
-    assert application.status == "awaiting_submission" and auto.clicks == 0, request.reason
+    assert application.status == "cancelled" and auto.clicks == 0, request.reason
     # Held by the deterministic gate (it reads the fee), not by the verifier.
     assert "may not be a normal application" not in (request.reason or ""), request.reason
     assert "EUR" in (request.reason or "") or "fee" in (request.reason or "").lower(), request.reason
@@ -92,7 +92,7 @@ async def test_a_fee_page_still_holds_with_concern_none_the_verifier_is_additive
 async def test_a_fee_page_with_a_concern_is_still_held(auto):
     """Belt and suspenders: a fee page with a concern is held too (either reason is a hold)."""
     application, request = await auto.run(form(NAME, FEE), concern="scam", **FULL)
-    assert application.status == "awaiting_submission" and auto.clicks == 0, request.reason
+    assert application.status == "cancelled" and auto.clicks == 0, request.reason
 
 
 # ── The concern belongs to the form, not to the step ──────────────────────────
@@ -105,7 +105,7 @@ async def test_a_concern_on_any_step_holds_the_form_whatever_later_steps_say(aut
     application, request = await auto.run(
         STEPS, TWO_PAGES, facts=NOTICE_PERIOD, concern=said, **FULL)
     assert auto.model.judged[step] == concern and len(auto.model.judged) >= 4
-    assert application.status == "awaiting_submission" and auto.clicks == 0, request.reason
+    assert application.status == "cancelled" and auto.clicks == 0, request.reason
     assert HELD in request.reason and f"{concern}, seen at step {step + 1}" in request.reason
 
 
@@ -248,7 +248,7 @@ async def test_no_box_is_ticked_after_a_concern_on_an_earlier_step(auto, concern
     application, request = await auto.run(
         second, TWO_PAGES, facts=NOTICE_PERIOD, concern=[concern, "none"], **FULL)
     assert auto.clicks == 0 and HELD in request.reason
-    assert not await auto.tab.page.locator("#x").is_checked() and not application.accepted_terms
+    assert not auto.final["checks"]["x"] and not application.accepted_terms
 
 
 # ── Mode "auto": Claude takes over from the local server ──────────────────────

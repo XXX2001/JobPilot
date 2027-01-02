@@ -456,3 +456,16 @@ async def test_manual_queue_sends_only_under_the_confirmed_code(auto, monkeypatc
     application, request = await auto.run(html, [("TYPE_TEXT", "Phone Number*", "profile_phone")] * 2)
     assert auto.clicks == 1 and application.status == "applied", request.reason
     assert not request.auto_picked and request.status == "closed"
+
+
+@pytest.mark.parametrize("wait_ms", [2500, 4000])
+async def test_a_list_that_comes_late_from_the_server_is_answered(page, wait_ms):
+    """Live 2027-01-02: the entries came after JobPilot had given the question up."""
+    await shown(page, source=SOURCES)
+    await page.evaluate("""ms => {for (const id of ['source', 'device', 'codes']) {
+        const press = $(id).onclick; $(id).onclick = () => setTimeout(press, ms);}}""", wait_ms)
+    result = await run(page, models=[Model()], facts=list(FACTS), infer=papers(ANSWERS), unattended=True)
+    state = await at_press(page)
+    assert (state["source"], state["device"], state["code"]) == (
+        "Job Board", "Mobile", "Greece (+30)"), result.report
+    assert not [q["question"] for q in result.open_questions if not q.get("settled")]

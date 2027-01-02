@@ -4,6 +4,14 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## 1.0.8 — 2027-01-02
+
+- **Pay and duties of the posting no longer hold a complete form on a page that draws itself anew.** 1.0.3 knew them only
+  above the "Apply" button, and only in the same element. One live page has the button at the top, redraws everything
+  when the form opens, and shows the pay beside an icon. Checked there. The same line on the form still holds.
+
+---
+
 ## 1.0.7 — 2027-01-02
 
 - **A chat window that opens over a posting is closed.** It covered the "Apply" link, so JobPilot scrolled for six

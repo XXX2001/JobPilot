@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -143,6 +144,15 @@ async def test_an_edit_that_passes_every_check_is_attached_and_said(job):
     # The second form of the same job reuses it.
     again = await choose(job, app_with(Client()))
     assert again.cv_document_id == choice.cv_document_id and "made earlier" in again.note
+    # A change of the base CV, such as another address, reaches the next form.
+    written = job.source.stat().st_mtime
+    os.utime(job.source, (written + 3600, written + 3600))
+    fresh = await choose(job, app_with(Client((SKILLS, REORDERED))))
+    assert fresh.cv_document_id != choice.cv_document_id and "made earlier" not in fresh.note
+    async with AsyncSessionLocal() as db:
+        await db.delete(await db.get(TailoredDocument, fresh.cv_document_id))
+        await db.commit()
+    os.utime(job.source, (written, written))
     # An earlier CV whose edit adds what the CV does not hold is not used again.
     async with AsyncSessionLocal() as db:
         doc = await db.get(TailoredDocument, choice.cv_document_id)

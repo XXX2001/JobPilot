@@ -55,7 +55,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/applier/__init__.py` | 194 | Applier package. |
 | `backend/applier/answers.py` | 569 | Keep reusable facts separate from decisions that belong to the owner. |
-| `backend/applier/autopilot.py` | 646 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
+| `backend/applier/autopilot.py` | 653 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
 | `backend/applier/captcha_handler.py` | 48 | The automated try at a CAPTCHA, and the browser profile of a site. |
 | `backend/applier/daily_limit.py` | 216 | Daily application limit enforcement. |
 | `backend/applier/engine.py` | 322 | The application engine: one attempt from the request to its recorded outcome. |
@@ -69,7 +69,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/recorder.py` | 328 | ApplicationRecorder — extracted from engine._record_application. |
 | `backend/applier/review.py` | 99 | One live attempt: the owner's signals and the filled form he is asked about. |
 | `backend/applier/site_policy.py` | 213 | Which sites may be opened and receive the owner's application details. |
-| `backend/applier/tailor.py` | 251 | Which CV goes with a form of the prepare queue: one adapted to the job, or the base CV. |
+| `backend/applier/tailor.py` | 253 | Which CV goes with a form of the prepare queue: one adapted to the job, or the base CV. |
 | `backend/applier/verification.py` | 277 | Destination evidence for a submission (W06 / F02). |
 
 ## backend/applier/harness
@@ -79,7 +79,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/__init__.py` | 1 | Code-owned browser observations and actions for the OpenJev harness. |
 | `backend/applier/harness/account_flow.py` | 1327 | Code-owned account preparation; no secret enters the decision model. |
 | `backend/applier/harness/accounts.py` | 204 | Encrypted job-site credentials and the password-free account registry. |
-| `backend/applier/harness/agent.py` | 4724 | Observe, choose, and execute bounded application steps up to owner review. |
+| `backend/applier/harness/agent.py` | 4731 | Observe, choose, and execute bounded application steps up to owner review. |
 | `backend/applier/harness/controls.py` | 768 | What a control of a page is, judged by its words: a button, a field, a place for a file. |
 | `backend/applier/harness/denials.py` | 193 | The few questions to which the silence of the papers is a "no". |
 | `backend/applier/harness/entry_guard.py` | 241 | Lets nothing out of the browser between the press of an "Apply" button and the first value. |
@@ -96,13 +96,14 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/phone.py` | 471 | A phone number beside a dialling code that the page shows. |
 | `backend/applier/harness/picks.py` | 350 | Choose an entry in a list opened by a search box or button. |
 | `backend/applier/harness/ready.py` | 498 | Whether the form is complete: every field read from the page again, before a send. |
-| `backend/applier/harness/runner.py` | 2097 | Run the form driver for one application, then review or send the filled form. |
+| `backend/applier/harness/runner.py` | 2158 | Run the form driver for one application, then review or send the filled form. |
+| `backend/applier/harness/second_look.py` | 110 | A second look at what the word lists found on a form that is ready to be sent. |
 | `backend/applier/harness/send_guard.py` | 593 | Visible step evidence and progress during an owner's advance click. |
 | `backend/applier/harness/site_entry.py` | 129 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
 | `backend/applier/harness/snapshot.py` | 369 | Frame-aware DOM snapshots and semantic freshness checks. |
 | `backend/applier/harness/stranger.py` | 207 | Where the "Apply" button of a job page leads a visitor who is signed in nowhere. |
 | `backend/applier/harness/trace.py` | 94 | One line for each step of a form, so that a run can be read afterwards. |
-| `backend/applier/harness/unattended.py` | 3547 | What autopilot may accept, leave out and send without the owner. |
+| `backend/applier/harness/unattended.py` | 3686 | What autopilot may accept, leave out and send without the owner. |
 | `backend/applier/harness/writing.py` | 168 | The prompt for a text that JobPilot writes into a form: a letter or an open answer. |
 
 ## backend/applier/recaptcha_inpage

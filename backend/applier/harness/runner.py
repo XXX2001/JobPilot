@@ -102,6 +102,7 @@ from .outcome import (
 from .page_types import Control, Identity, Snapshot, controls, identity_of
 from .entry_guard import watch_entry
 from .phone import device_type, wrong_under
+from .second_look import Marked, harmless
 from .site_entry import open_site_form, site_button
 from .snapshot import StalePage, fresh, observe
 from .trace import StepTrace
@@ -390,7 +391,7 @@ async def _posting(db: AsyncSession, job_id: int | None) -> tuple[frozenset[str]
     row = (await db.execute(select(Job.location, Job.description, Job.url).join(JobMatch).where(
         JobMatch.id == job_id))).first()
     return persona.job_countries(row.location if row else None), (
-        row.description or "" if row else ""), NAMES.get(site_of(row.url or "") if row else "", "")
+        f"{row.description or ''}\n\n{row.location or ''}" if row else ""), NAMES.get(site_of(row.url or "") if row else "", "")
 
 
 class _WritingContext(TypedDict):
@@ -677,6 +678,9 @@ class SendCheck:
     notices: list[str] = field(default_factory=list[str])  # of the job site, on what it keeps
     ticked_again: list[str] = field(default_factory=list[str])
     account: list[str] = field(default_factory=list[str])  # the addresses that the site put in
+    #: What holds the form only by its words: each reason of that kind, with what to judge.
+    doubts: dict[str, list[Marked]] = field(default_factory=dict[str, list[Marked]])
+    words: str = ""  # what the page says
 
     def note(self, result: HarnessResult) -> None:
         result.page_signature = self.signature
@@ -692,16 +696,23 @@ _WHO = [Fact("", meaning, "") for meaning in ("email", "full name", "first name"
 async def check_send(
     page: Page, result: HarnessResult, facts: list[Fact], state: Autopilot,
     company: str, title: str = "", site: str = "", files: Sequence[str] = (),
+    harmless: Collection[Marked] = (),
 ) -> SendCheck:
     """Why autopilot may not send a form that is ready, and what sending it accepts.
 
     *site*: the job site whose stored profile goes with the application, if it is one.
     *files*: the names of the documents JobPilot attached.
+    *harmless*: what a second look found to bind nobody (`second_look`).
     """
     reasons: list[str] = []
+    doubts: dict[str, list[Marked]] = {}
     if result.owner_used:
         reasons.append("you used this form while JobPilot filled it: look whether it was sent")
-    reasons.extend(_doubts(result, state))
+    whole = Marked("the page as a whole: is it the usual application form of an employer for one job?")
+    if not (result.concern == "unsure" and whole in harmless):
+        reasons.extend(held := _doubts(result, state))
+        if held and result.concern == "unsure":
+            doubts[held[0]] = [whole]
     if site and not state.site_profile:
         reasons.append(f"your {NAMES[site]} profile goes with this application")
     if result.account_terms and not (
@@ -718,7 +729,10 @@ async def check_send(
     assert submit is not None
     label = f"{submit.get('full_label', '')} {submit.get('full_text', '')}"
     if not CLEAR_SEND.search(label) or not only_sends(label):
-        reasons.append(f'look at the button "{submit["label"]}"')
+        button = Marked(f'the button that sends the form says: "{submit["label"]}"')
+        if button not in harmless:
+            reasons.append(f'look at the button "{submit["label"]}"')
+            doubts[reasons[-1]] = [button]
     try:
         read = await read_page(page, facts)
     except Exception:  # noqa: BLE001 - an unread page may hold any condition
@@ -752,10 +766,21 @@ async def check_send(
     name = next((f.value for f in facts if f.id == "profile_full_name"), "") if (
         site_policy.dialog_form(page.url) and not result.other_site) else ""
     beside: list[str] = []
-    if questions := unproven(
-            result, [*facts, *account], f"{title} {company}", name=name, why=beside):
+    questions = unproven(result, [*facts, *account], f"{title} {company}", name=name, why=beside)
+    # Where each answer is proven but for a heading over the field: what does that heading say?
+    over = [Marked(f'over the field "{question}" stands: {said}')
+            for question in questions for said in beside]
+    if over and not unproven(
+            _without_headings(result), [*facts, *account], f"{title} {company}", name=name):
+        if all(doubt in harmless for doubt in over):
+            questions = []
+    else:
+        over = []
+    if questions:
         reasons.append("check these answers: " + ", ".join(questions) + (
             ' (the page says beside them: "' + '", "'.join(beside)[:300] + '")' if beside else ""))
+        if over:
+            doubts[reasons[-1]] = over
     if result.unread:
         reasons.append("a step of this form could not be read, on " + ", ".join(result.unread))
     if not measured and (result.site_rules or read.narrowed):
@@ -771,15 +796,23 @@ async def check_send(
     def own(name: str, where: set[Identity] | None) -> bool:
         return bool(name in mine and where and where <= result.own_entries)
 
-    if hidden := list(dict.fromkeys([
+    def preset(name: str) -> Marked:
+        return Marked(f'a value that the page set by itself, out of sight, in: "{name}"')
+
+    if hidden := [name for name in dict.fromkeys([
         *(name for name in result.unlisted if not own(name, result.unlisted_at.get(name))),
         *(name for name in read.unlisted if not own(name, at_end.get(name))), *countries,
-    ])):
+    ]) if preset(name) not in harmless]:
         reasons.append("check what the page filled in: " + ", ".join(hidden)[:300])
+        # A country or a stored file is a fact to prove. Of any other value the name is judged.
+        if not {*countries, *result.unlisted_at, *at_end} & {*hidden}:
+            doubts[reasons[-1]] = [preset(name) for name in hidden]
     # Words in a picture are words that nobody read: code cannot say what they ask.
-    if pictures := list(dict.fromkeys([*result.pictures, *read.pictures])):
+    if pictures := [name for name in dict.fromkeys([*result.pictures, *read.pictures])
+                    if Marked(f"a picture: {name}", name) not in harmless]:
         reasons.append(
             "a picture on the page has no text description, read it: " + ", ".join(pictures)[:300])
+        doubts[reasons[-1]] = [Marked(f"a picture: {name}", name) for name in pictures]
     # Also what an earlier step said.
     boxes = [*result.accepted_terms, *result.accepted_shown,
              *(a["question"] for a in result.answers_used if withheld(a)
@@ -819,13 +852,14 @@ async def check_send(
         shown if shown is not None else ["the notice of the site, which is not shown as a text"]
     )])) if notice else []
     notice = [] if more else notice
-    if kept := [line for line in kept if line not in notice]:
+    if kept := [line for line in kept if line not in notice and Marked(line) not in harmless]:
         # Of a line that is partly the notice first what is not of it: that is why it holds.
         said = [beside_the_notice(line, site) if noticed else [] for line in kept]
         reasons.append("the site sends a document or profile it holds: " + "; ".join(
             f'"{". ".join(other)}" in: {line}' if other and other != beside_the_notice(line, "")
             else line
             for other, line in zip(said, kept, strict=True))[:300])
+        doubts[reasons[-1]] = [Marked(line) for line in kept]
     if more:
         reasons.append("after the notice of the site stands: " + "; ".join(more)[:300])
     # Where the site put the address of the account in, the page may show that one.
@@ -837,14 +871,24 @@ async def check_send(
     accepted = list(dict.fromkeys([
         *accepted_by_sending(texts, boxes, measured=measured),
         *accepted_by_sending(strict, boxes)]))
+    accepted = [said for said in accepted if Marked(said) not in harmless]
     if accepted and not (
         state.accept_terms and all(notice_only(sentence, company) for sentence in accepted)
     ):
         # Only the words beside a permitted notice: the owner looks for these.
-        reasons.append("read this on the page: " + "; ".join(
-            s for s in accepted if not (state.accept_terms and notice_only(s, company)))[:500])
+        held = [s for s in accepted if not (state.accept_terms and notice_only(s, company))]
+        reasons.append("read this on the page: " + "; ".join(held)[:500])
+        doubts[reasons[-1]] = [Marked(said) for said in held]
     return SendCheck(reasons, read.signature, [] if reasons else accepted, notice, again,
-                     [] if reasons else [fact.value for fact in account])
+                     [] if reasons else [fact.value for fact in account], doubts,
+                     "\n".join(read.words) if doubts else "")
+
+
+def _without_headings(result: HarnessResult) -> HarnessResult:
+    """The same form as if no title stood over its fields."""
+    bare = replace(result, answers_used=[
+        {**entry, "above": {}} for entry in result.answers_used])
+    return bare
 
 
 async def _sent_meanwhile(result: HarnessResult) -> bool:
@@ -1592,6 +1636,9 @@ class Filling:
             new_accounts=not (self.picked or self.unattended) or self.auto.on and self.auto.accept_terms,
             hosts=self.state.reached,
         )
+        #: What the last check found by its words, and what of it a second look let pass.
+        self.looked: set[Marked] = set()
+        self.harmless: set[Marked] = set()
         self.chain = ModelChain(
             self.models, max_calls=settings.FORM_MODEL_CALLS, clean=self.flow.clean)
         # The same models as the form, in the same order: the local one first, then Claude.
@@ -1713,7 +1760,7 @@ class Filling:
             chain=self.chain, account_flow=self.flow, facts=self.facts, documents=self.documents,
             goal=build_goal(self.title, self.company, about.full_name, about.email, about.phone,
                             about.location, about.linkedin_url),
-            job_id=self.match_id, company=self.company, cv_text=self.cv_text,
+            job_id=self.match_id, company=self.company, cv_text=self.cv_text, ad=self.posting,
             job_countries=self.countries,
             may_type=lambda url: may_type_here(
                 url, apply_url=self.apply_url, reached=self.state.reached),
@@ -1865,10 +1912,24 @@ class Filling:
                      if s in SITES), "")
 
     async def check(self, draft: HarnessResult) -> SendCheck:
-        assert self.page is not None
-        return await check_send(
-            self.page, draft, self.facts, self.auto, self.company, self.title, self.site,
-            [path.name for path in self.documents.values()])
+        page = self.page
+        assert page is not None
+
+        async def look() -> SendCheck:
+            return await check_send(
+                page, draft, self.facts, self.auto, self.company, self.title, self.site,
+                [path.name for path in self.documents.values()], self.harmless)
+
+        found = await look()
+        # Once per line, and only where nothing else holds the form.
+        new = [doubt for held in found.doubts.values() for doubt in held if doubt not in self.looked]
+        if not self.unattended or not new or any(
+                reason not in found.doubts for reason in found.reasons):
+            return found
+        self.looked.update(new)
+        self.harmless |= await harmless(
+            page, new, found.words, self.models, self.chain.count_call)
+        return await look()
 
     async def permitted(self, result: HarnessResult, check: SendCheck, *, record: bool) -> str:
         """The owner's permissions and the limits of today, read at this moment."""

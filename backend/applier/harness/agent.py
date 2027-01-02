@@ -241,6 +241,7 @@ from .snapshot import ADVANCE_PATTERN, SUBMIT_PATTERN, fresh, match_option, obse
 from .stranger import MARK, PRESSABLE, Here, here
 from .trace import StepTrace
 from .unattended import (
+    ADS,
     account_asks_more,
     comes_with_applying,
     dialog_open,
@@ -256,6 +257,7 @@ from .unattended import (
     read_step,
     required_terms,
     same_value,
+    stands_in_the_ad,
     step_lines,
     ticked_offer,
     titles_above,
@@ -364,6 +366,7 @@ class Setup:
     job_id: int | None = None
     company: str = ""
     cv_text: str = ""
+    ad: str = ""  # the text of the posting
     job_countries: frozenset[str] = frozenset()
     #: Grows during the run: the send check proves an answer by the same facts.
     facts: list[Fact] = field(default_factory=list[Fact])
@@ -595,7 +598,10 @@ class _Run:
         """Keep the titles above an answer that nobody will review."""
         if self.setup.unattended:
             try:
-                entry["above"] = await self.titles(frame, node)
+                # A duty of the job that stands over the first field names nobody.
+                above = await self.titles(frame, node)
+                entry["above"] = {where: [line for line in lines if not stands_in_the_ad(
+                    line, self.setup.ad)] for where, lines in above.items()}
             except PlaywrightError:
                 # The choice opened another page: what stood above it is not known.
                 entry["above"] = {"inside": ["unknown"]}
@@ -630,6 +636,7 @@ class _Run:
                 self.setup.facts.append(fact)
 
     async def observation(self):
+        ADS[self.page] = self.setup.ad
         snap = await observe(self.page, values=[f.value for f in self.setup.facts],
                              lists=self.account is None)
         await self.note_site()

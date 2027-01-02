@@ -4,6 +4,23 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## 1.0.11 — 2027-01-02
+
+- **A complete form is no longer held by the job's own advertisement.** Where the posting stands on the page of the form,
+  its duties, benefits and company history are recognised as the advertisement that JobPilot already has. What an
+  advertisement takes from the applicant (a fee, a subscription, passing on the CV, a talent pool) still holds the form.
+- **Names of links in the site's menu and footer no longer hold a form.**
+- **A second look.** When a form is complete and only the words of the page hold it (a line, a heading over a field, a
+  logo without a description), Claude Sonnet reads these items and says whether sending binds the applicant to anything.
+  The same holds for an unusual name of the send button, a hidden value and a form of which the model was unsure.
+  Only a clear "harmless" lets an item pass. Answers without proof, unread pages and CAPTCHAs never get a second look.
+- The hidden key of a form and the words "No file selected" are no longer taken for an answer or a stored document.
+- **A form that failed by a fault that is repaired since is tried again once per repair**, not once in all.
+- Among equally good jobs, those with the job site's own form are picked first.
+- An adapted CV that is older than the base CV is made anew.
+
+---
+
 ## 1.0.10 — 2027-01-02
 
 - **The duties of a job no longer hold its form when they stand in one text with line breaks.** The posting is now

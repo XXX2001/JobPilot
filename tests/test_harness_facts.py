@@ -15,6 +15,7 @@ from backend.applier.harness.form_model import Fact, ModelChain, Step, numbered,
 from backend.applier.harness.snapshot import observe
 from backend.applier.harness.writing import Text
 from backend.config import settings
+from backend.llm.base import LLMCallFailed
 from tests.form_driver import Chain, setup, worker
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -72,7 +73,14 @@ class ScriptedModel:
         self.pages = []
         self.images = []
 
+    #: What a second look at the doubts of the last check says (`second_look`). None: no answer.
+    second_look = None
+
     async def complete_json(self, text, schema, image=None, timeout=45):
+        if "<items>" in text:
+            if self.second_look is None:
+                raise LLMCallFailed("no second look in this test")
+            return self.second_look(text, image)
         page = json.loads(text.split('<page_data>', 1)[1].split('</page_data>', 1)[0])
         self.pages.append(page)
         self.images.append(image)

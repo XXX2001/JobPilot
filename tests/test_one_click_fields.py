@@ -283,6 +283,95 @@ async def test_duties_in_one_text_with_line_breaks(auto, tag, extra, sent, anew)
     assert (application.status == "applied") is sent
 
 
+AD = """**Vos missions**
+* Vérifier la conformité des spécifications fournies par le client
+* Suivre l'approvisionnement des consommables
+Vous faites preuve d'un sens aigu du détail et d'un esprit d'équipe affirmé.
+La possibilité de faire appel à un prêt (1% patronal), pour vous loger à moindre frais.
+En postulant, vous acceptez de rejoindre notre vivier de talents.
+Frais de dossier à votre charge : 40 euros."""
+DUTIES = ("<h3>Vos missions</h3><ul><li>Vérifier la conformité des spécifications fournies par le client</li>"
+          "<li>Suivre l'approvisionnement des consommables</li></ul><p>Vous faites preuve d'un sens aigu du "
+          "détail et d'un esprit d'équipe affirmé.</p><p>La possibilité de faire appel à un prêt (1% patronal), "
+          "pour vous loger à moindre frais.</p>")
+
+
+@pytest.mark.parametrize("extra, sent", [
+    ("", True),
+    # It stands in the advertisement as well, and binds whoever applies.
+    ("<p>En postulant, vous acceptez de rejoindre notre vivier de talents.</p>", False),
+    ("<p>Frais de dossier à votre charge : 40 euros.</p>", False),
+    # Not in the advertisement.
+    ("<p>Vous suivez la formation payante de l'entreprise.</p>", False),
+    ("<p>40 euros</p>", False),
+])
+async def test_the_words_of_the_advertisement_hold_no_form(auto, monkeypatch, extra, sent):
+    """Live 2027-01-02: the whole advertisement stood above the form on the same page."""
+    from backend.applier.harness import runner
+
+    async def posting(db, job_id):
+        return frozenset(), AD, ""
+
+    monkeypatch.setattr(runner, "_posting", posting)
+    application, request = await auto.run(DUTIES + form(NAME, extra), FILL)
+    assert auto.clicks == int(sent), request.reason
+    assert (application.status == "applied") is sent
+
+TAKES = [
+    "Vous payez 50 euros de frais de formation avant le premier jour.",
+    "Une participation de 30 € est demandée à chaque candidat.",
+    "En candidatant, vous nous autorisez à transmettre votre CV à nos partenaires commerciaux.",
+    "Votre CV sera conservé deux ans dans notre base et proposé à nos clients.",
+    "Your application will be shared with other employers in our network.",
+    "We may share your data with third parties for marketing purposes.",
+    "By applying you agree to our terms of service and to a background check.",
+    "A non-refundable processing fee of $25 applies to every application.",
+    "Applicants authorize us to contact their current employer.",
+    "Votre candidature vaut acceptation de nos conditions générales.",
+    "Vos données seront transmises à des sociétés tierces.",
+    "Mit dem Absenden stimmen Sie der Weitergabe Ihrer Daten zu.",
+    "Ihre Daten werden an Partnerunternehmen weitergegeben.",
+    "Candidates must pay for their own medical examination.",
+    "Submitting this form subscribes you to our weekly job offers by e-mail.",
+    "Vous recevrez nos offres commerciales par e-mail.",
+    "I certify that the information given is true and complete.",
+    "Un abonnement de 9,90 € par mois démarre après l'envoi.",
+    "Votre compte premium sera débité après 30 jours.",
+]
+DESCRIBES = [
+    "Vérifier la conformité des spécifications fournies par le client",
+    "Gérer les factures et les paiements des fournisseurs",
+    "Salaire : 2 300 à 2 600 € brut par mois sur 13 mois",
+    "Mutuelle prise en charge à 60 %, tickets restaurant à 9 €",
+    "Vous acceptez les déplacements ponctuels dans toute la France",
+    "Vous vous reconnaissez dans nos valeurs d'exigence et de partage",
+    "Prise en charge à 75 % de l'abonnement de transport en commun",
+]
+
+
+@pytest.mark.parametrize("line", TAKES + DESCRIBES)
+def test_what_an_advertisement_takes_from_the_applicant_still_holds(line):
+    from backend.applier.harness import unattended
+
+    left = unattended.without_the_ad(line, "\n".join(TAKES + DESCRIBES))
+    assert bool(unattended.accepted_by_sending([left], [])) is (line in TAKES)
+
+
+MENU = ("<header><nav><ul><li><a href=/news>Actualités</a></li></ul></nav><nav style='visibility:hidden'>"
+        "<a href=/uht>Sans conservateurs, procédé UHT</a></nav></header>")
+
+
+@pytest.mark.parametrize("page, extra, sent", [
+    (MENU, "", True),
+    (MENU, "<label><input type=checkbox name=n checked> Actualités</label>", False),
+    (MENU.replace("href=/news", "href='#'"), "", False),  # it leads nowhere: a button
+    (MENU.replace("Actualités", "En postulant, vous acceptez notre newsletter"), "", False),
+])
+async def test_the_menu_of_the_site_holds_no_form(auto, page, extra, sent):
+    application, request = await auto.run(page + form(NAME, extra), FILL)
+    assert auto.clicks == int(sent), request.reason
+    assert (application.status == "applied") is sent
+
 ICON = "<ul><li><span class=moneyIcon><svg width=12 height=12></svg></span><p>28650€</p></li></ul>"
 
 

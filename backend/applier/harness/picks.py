@@ -29,6 +29,12 @@ _FILTER_WAIT_S = 0.6  # for a list to react to typed text
 _MOST_LOOKS = 150  # parts of a long list
 
 _OPEN = "e => window.__jobpilotHarness?.openList?.(e) || null"
+# A search box that lies whole below its chosen entry: no point of it can be pressed. It is opened
+# as the keyboard reaches it. True when that was done; nothing else is ever opened this way.
+_OPEN_COVERED = """e => { const c = window.__jobpilotHarness;
+    if (!e.isConnected || !c?.picker?.(e)?.chosen.length || !c.usable(e) || c.clickPoint(e) ||
+        e.matches(':disabled') || e.readOnly) return false;
+    e.focus(); e.click(); return true; }"""
 _SCROLLER = r"""list => { const moves = e => e.scrollHeight > e.clientHeight + 2 &&
     /auto|scroll/.test(getComputedStyle(e).overflowY);
     for (const e of [list, ...list.querySelectorAll('*')]) if (moves(e)) return e;
@@ -65,9 +71,20 @@ async def node_handle(frame: Frame, node: int) -> ElementHandle | None:
 
 
 async def chosen(control: ElementHandle) -> list[str]:
-    """The entries that the box shows as chosen."""
+    """The entries that the box shows as chosen; for a button that opens a list, its words."""
     return await control.evaluate(
-        "e => e.isConnected && window.__jobpilotHarness?.picker?.(e)?.chosen || []")
+        "e => !e.isConnected ? [] : window.__jobpilotHarness?.picker?.(e)?.chosen || "
+        "(e.tagName !== 'INPUT' && e.innerText?.trim() ? [e.innerText.trim()] : [])")
+
+
+async def entries_of(page: Page, frame: Frame, control: ElementHandle) -> list[str] | None:
+    """All entries of the list that *control* has opened, read to its end.
+
+    None when no list is open; an empty one when its end was not reached."""
+    if (found := await _opened(control, 3 * _LOOK_S)) is None:
+        return None
+    read = await _entries(page, frame, found)
+    return [entry for entry, _ in read[0]] if read else []
 
 
 async def _opened(control: ElementHandle, wait: float = _LIST_WAIT_S) -> ElementHandle | None:
@@ -126,7 +143,11 @@ async def pick(page: Page, frame: Frame, control: ElementHandle, select: Choose,
     await note_work(page, control)
     found = await _opened(control, _LOOK_S * 2)
     if found is None:
-        await press(page, control)
+        try:
+            await press(page, control)
+        except StalePage:
+            if not await control.evaluate(_OPEN_COVERED):
+                raise
         found = await _opened(control)
     if found is None and text:
         await enter_text(page, control, text)
@@ -222,6 +243,10 @@ async def close(page: Page, control: ElementHandle) -> None:
     """Close a list that stays open. Never by a key inside a dialog: it would close the form."""
     try:
         if await control.evaluate(
+                "e => e.tagName !== 'INPUT' && !!window.__jobpilotHarness?.openList?.(e)"):
+            await press(page, control)  # The button that opened it closes it.
+            await asyncio.sleep(_LOOK_S)
+        if await control.evaluate(
                 "e => !!window.__jobpilotHarness?.openList?.(e) && "
                 "!e.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')"):
             await page.keyboard.press("Escape")
@@ -271,5 +296,5 @@ def country_of(number: phonenumbers.PhoneNumber) -> Choose:
     return select
 
 
-__all__ = ["Pick", "chosen", "close", "country_of", "entry_of", "is_open", "node_handle", "pick",
+__all__ = ["Pick", "chosen", "close", "country_of", "entries_of", "entry_of", "is_open", "node_handle", "pick",
            "same", "taken"]

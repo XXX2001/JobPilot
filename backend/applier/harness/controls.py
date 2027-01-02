@@ -566,6 +566,27 @@ def name_of(action: Reading) -> str:
     return label
 
 
+_REQUIRED_WORD = re.compile(
+    r"\s+(?:required|mandatory|obligatoire|erforderlich|pflichtfeld)\W*$", re.I)
+_PROMPT = re.compile(
+    r"\s+(?:(?:please )?(?:select|choose)(?: (?:one|an?(?: \w+)?|from (?:the )?list))?|"
+    r"(?:veuillez )?(?:sélectionne[rz]|choisi(?:r|ssez))(?: une? \w+)?|"
+    r"(?:bitte )?(?:aus)?wählen)\W*$", re.I)
+
+
+def asked_by_list(name: str, shown: str = "") -> str:
+    """What a button that opens a list asks, without what it shows and "Required" after that.
+
+    Live 2027-01-02: "How Did You Hear About Us? Select One Required", "Country France Required".
+    """
+    text = _REQUIRED_WORD.sub("", name.strip())
+    shown = shown.strip()
+    if shown and len(text) > len(shown) and text.casefold().endswith(" " + shown.casefold()):
+        return text[:-len(shown)].rstrip()
+    found = _PROMPT.search(text)
+    return text[:found.start()] if found and found.start() else name
+
+
 def check_this_field(name: str, why: str | None = None) -> str:
     """What the owner reads about a field where the page changed or stopped what was typed.
 
@@ -730,7 +751,9 @@ OPTION_SHOWN = r"""(e, value) => {
     const clean=s=>(s||'').replace(/\s+/g,' ').trim().toLowerCase(), wanted=clean(value);
     const taken=o=>o.getAttribute('aria-selected')==='true' || o.getAttribute('aria-checked')==='true';
     const option='[role=option],[role=menuitem],[role=menuitemradio]';
-    if (e.matches(option) ? taken(e) : clean(e.value || e.innerText)===wanted) return true;
+    // The value of a button is the site's own code for the entry that the button shows.
+    if (e.matches(option) ? taken(e) : clean(e.value || e.innerText)===wanted ||
+        e.tagName==='BUTTON' && clean(e.innerText)===wanted) return true;
     const names=(e.getAttribute('aria-labelledby')||'').split(/\s+/).filter(Boolean)
         .map(id=>e.getRootNode().getElementById?.(id)).filter(Boolean);
     const other=n=>n.closest('[role=listbox],[role=menu],[aria-live],label,legend,'+option) ||

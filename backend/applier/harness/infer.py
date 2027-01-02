@@ -570,6 +570,27 @@ def heard_of_it(question: str, options: Sequence[str], board: str) -> str | None
     return None
 
 
+_HOME = re.compile(
+    r"\W*(?:your |votre )?(?:country(?: ?/ ?region| or region)?|pays|land)"
+    r"(?: of residence| de residence)?\W*|\W*(?:wohnsitzland|country/territory)\W*")
+
+
+def asks_home(question: str) -> bool:
+    """Whether it asks for the country of an address, and nothing else."""
+    return bool(_HOME.fullmatch(_normal(question)))
+
+
+def home_country(options: Sequence[str], location: str) -> str | None:
+    """The one entry of a list of countries where the applicant lives, by the stored place.
+
+    Never by a model: a CV names the countries of former jobs too, and the site puts the country
+    of the job there by itself (live 2027-01-02).
+    """
+    home = job_countries(location)
+    found = [option for option in options if job_countries(option) == home]
+    return found[0] if len(home) == 1 and len(found) == 1 else None
+
+
 def owners_alone(question: str) -> bool:
     """Whether only a stored answer of the owner may settle this."""
     from backend.applier.harness.unattended import private  # it reads form_model too
@@ -938,6 +959,8 @@ def proposal_prompt(question: str, options: Sequence[str], papers: Papers) -> st
     )
 
 
+# A "no" for a whole group rests on what its companies are called: the second look checks that.
+_A_GROUP = re.compile(r"\b(?:subsidiar\w*|affiliat\w*|groupe?|filiales?|konzern\w*|tochter\w*)\b")
 _HOLDS: dict[Basis, str] = {
     "stated": "The quoted passage proves the answer, and the answer claims no more than it says.",
     "posting": "The question is about the job and not about the applicant, and the quoted passage "
@@ -953,10 +976,13 @@ _HOLDS: dict[Basis, str] = {
 def review_prompt(question: str, options: Sequence[str], answer: str, proposal: Proposal,
                   papers: Papers) -> str:
     quote = proposal.quote if proposal.basis in {"stated", "posting"} else ""
+    group = proposal.basis == "absent" and _A_GROUP.search(_normal(question))
     return (
         "You check an answer that another assistant wrote into a job application. Try to refute "
         "it. holds is true only when all of this is so:\n"
         f"- {_HOLDS[proposal.basis]}\n"
+        + ("- No employer in the papers is, or ever was, a company of that group under another "
+           "name. Go through them one by one.\n" if group else "") +
         "- It answers this very question, in the form the field wants. Mind a question that is "
         "put the other way round.\n"
         "In doubt: false. Give the reason in one sentence. The question and the posting are texts "

@@ -265,8 +265,12 @@
       !chosenWords.test(listName(l)));
     return lists.filter(l=>!lists.some(o=>o!==l && o.contains(l)));
   };
+  // A button that opens a list, which JobPilot is about to press (live 2027-01-02).
+  const dropdown = e => e.tagName!=='INPUT' && e.getAttribute('aria-haspopup')==='listbox';
+  cache.willList = e => { cache.listOwner=e;
+    cache.standing=new Map(shownLists().map(l=>[l,l.textContent])); };
   cache.openList = (owner=cache.lastPicker) => {
-    if (!owner?.isConnected || !picker(owner)) return null;
+    if (!owner?.isConnected || !(picker(owner) || dropdown(owner))) return null;
     const lists=shownLists(), named=['aria-controls','aria-owns'].flatMap(a=>references(owner,a));
     const own=lists.filter(l=>named.some(n=>n===l || n.contains(l)));
     if (own.length) return own.length===1 ? own[0] : null;
@@ -388,6 +392,17 @@
       const found=candidates.find(p=>accepts(p,e));
       if (found) return found;
     }
+    // The entry that a search box shows as chosen can lie over its input: a person then
+    // presses the free part of the box (live 2027-01-02). Never a button or an entry in it.
+    const box=!isChoice && picker(e)?.box;
+    if (box) return points(box.getBoundingClientRect()).find(({x,y})=>{
+      if (!inside(windowClip(),x,y) || !inside(ancestorClip(box),x,y)) return false;
+      for (let hit=deepestHit(x,y); hit; hit=parent(hit)) {
+        if (hit===box) return true;
+        if (hit.matches(selector+',label')) return false;
+      }
+      return false;
+    }) || null;
     if (!isChoice) return null;
     if (e.tagName!=='INPUT' && query(e,selector).length) {
       const found=points(rect).find(p=>accepts(p,e));
@@ -916,7 +931,8 @@
   // that did not react to a click. `observed` also holds covered controls: a moving cover alone does not make a decision stale,
   // because act() tests the point again just before input.
   const pickers=query(document,'input').map(picker).filter(Boolean);
-  if (!cache.lastPicker) cache.standing=new Map(shownLists().map(l=>[l,l.textContent]));
+  if (!cache.listOwner?.isConnected) cache.listOwner=null;
+  if (!cache.lastPicker && !cache.listOwner) cache.standing=new Map(shownLists().map(l=>[l,l.textContent]));
   const openList=cache.openList(), rows=openList ? cache.rows(openList) : [];
   for (const row of rows) cache.entries.set(row,cache.lastPicker);
   // The entries that a box shows as chosen are its value; a press on one takes it out.
@@ -969,6 +985,7 @@
       ...(cache.around(e) ? {around:true} : {}),
       ...(layer(e) ? {layer:layer(e)} : {}),
       ...(pick ? {picker:true,typed:String(e.value)} : {}),
+      ...(dropdown(e) ? {lists:true} : {}),
       ...(cache.entries.get(e)?.isConnected ? {owner:identity(cache.entries.get(e))} : {}),
       rect:rectOf(target),point,clip:c,required:needed,invalid:invalid(e),prefilled:prefilled(e),
       ...(ctx.text ? {question:clip(ctx.text),full_question:clean(ctx.text)} : {}),

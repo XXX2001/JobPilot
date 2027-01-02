@@ -30,6 +30,7 @@ _COMMON = """a an the of our us here this company group organisation organizatio
     bereits schon einmal fruher jemals zuvor derzeit aktuell unternehmen firma konzern hier tochtergesellschaft tochtergesellschaften"""
 _WORKED = frozenset((_COMMON + """ worked work working employed employee employees intern interned internship contractor
     consultant former ex previous staff member freelancer temp as trainee apprentice completed done
+    their temporary permanent seasonal student agency worker workers
     travaille travailler salarie salariee employe employee employees collaborateur collaboratrice ancien ancienne stagiaire stage alternant
     alternance effectue interimaire prestataire membre personnel
     gearbeitet beschaftigt angestellt tatig gewesen mitarbeiter mitarbeiterin ehemaliger ehemalige ehemaliges praktikum praktikant
@@ -98,6 +99,7 @@ def may_deny(question: str, company: str, *, applied: bool | None = None) -> boo
     if _A_PAPER.fullmatch(asked) or _CERTIFIED.fullmatch(asked):
         return True
     asked = _named_us(question, company)
+    asked = re.sub(r"\bit['’]s\b", "its", asked)  # a common slip, as in "any of it's subsidiaries"
     words = set(re.findall(r"[^\W_]+", asked))
     if not _THEM.search(asked):
         return False

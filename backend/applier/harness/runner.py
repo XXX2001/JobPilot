@@ -86,7 +86,7 @@ from .execute import act
 from .form_config import LOCAL_ONLY_HINT, FormModelConfig, load_form_config, usable_models
 from .form_model import CONCERNS, NO_ANSWER, Fact, ModelChain, _normal, plain_identity
 from .denials import asks_application
-from .infer import WITH_THEM, Papers, company_names, heard_of_it, infer
+from .infer import WITH_THEM, Papers, asks_home, company_names, heard_of_it, home_country, infer
 from .outcome import (
     MAYBE_SENT,
     NOT_SENT,
@@ -1172,7 +1172,9 @@ def why_unsent(result: HarnessResult | None, held: Sequence[str]) -> str:
         if beside := [words for q in result.open_questions if not q.get("settled")
                       and q["question"] in left and (words := q.get("beside"))]:
             reasons.append('beside the box the page says: "' + '", "'.join(beside)[:400] + '"')
-    reasons += [check_this_field(name) for name in result.interrupted]
+    # The report says what is wrong with such a field, when something else is than the typing.
+    reasons += [check_this_field(name) for name in result.interrupted if report is None or not any(
+        missing.startswith(f'the field "{name}" (') for missing in report.missing)]
     if report is not None:
         for said, names in (("empty", report.missing), ("not valid", report.invalid),
                             ("the page changed", report.not_read_back)):
@@ -1713,6 +1715,9 @@ class Filling:
                     question.strip().rstrip(" *:"), "", by_jobpilot=True)
         if like is None and (place := heard_of_it(question, options, self.board)):
             return replace(once, value=place)
+        if options and like is None and asks_home(question):
+            home = home_country(options, self.applicant.location or "")
+            return replace(once, value=home) if home else None
         found = await infer(self.writing, question, options, Papers(
             self.cv_text, self.facts, self.posting, self.company, self.looks_for,
             await self.applied_before() if asks_application(question) else None))

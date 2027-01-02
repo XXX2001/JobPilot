@@ -118,7 +118,7 @@ The button that closes a dialog box is not in the offered list when the box hold
 - **Advance buttons.** Next, Continue and similar are pressed only when the step bar or counter shows that another step follows (`backend/applier/harness/send_guard.py#another_step_follows`). A bar that writes a counter on every step ("current step 1 of 6", "step 2 of 6") is read as one counter only when it is whole: steps 1 to N once each and in order, exactly one current, no completed one after it, and no other counter beside it (`backend/applier/harness/send_guard.py#_numbered_bar`). A page text that says that pressing gives an agreement makes the button the owner's (`backend/applier/harness/form_model.py#declares_by_pressing`).
 - **The foot of a dialog.** A `footer` of a dialog that holds the form is part of the form, unless it has fields of its own: a send button that stands there is not taken for one beside the form (`_PAGE_STATE` in `backend/applier/harness/agent.py`).
 - **Ticked offers.** An offer that came ticked and stands out of sight is brought into view once, so that the next look unticks it. This runs after the ready check, unattended and outside account pages (`backend/applier/harness/agent.py#_Run.show_ticked_offer`). Which boxes count: [applying](../applying.md#when-a-form-is-sent).
-- **Search boxes of a list.** See [Lists behind a search box](#lists-behind-a-search-box).
+- **Lists.** See [Lists behind a search box](#lists-behind-a-search-box) and [Lists behind a button](#lists-behind-a-button).
 - **Before a step is left.** An advance button is not pressed while a required field is empty, also when the field is out of view (`beyond` in `backend/applier/harness/snapshot.py`, `backend/applier/harness/agent.py#_Run.gaps`). Such a field is brought into view once (`backend/applier/harness/agent.py#_Run.reveal`) and answered, or left to the owner. If it stays empty, the ready check runs and names it.
 - **After a step was refused.** See [A step that the page refuses](#a-step-that-the-page-refuses).
 - **Cookie banners.** The refusing control of the banner replaces an accepting one (`backend/applier/harness/agent.py#_Run.cookie_refusal`). When the banner has none, the accepting control can be pressed (`backend/applier/harness/agent.py#_Run.click_stop`), unless a button for the choices stands beside it ("Manage cookies"): such a notice is left alone. The switches of a cookie notice are never pressed and never asked about.
@@ -138,7 +138,20 @@ Some systems draw a question as a text field that searches a list. The field has
 - When the box does not show the chosen entry, or its list was opened once before, the field goes to the owner.
 - A box that asks for the country of a phone number is answered by code alone, from the stored number (`backend/applier/harness/picks.py#country_of`). Its name must hold only words of that subject (`backend/applier/harness/phone.py#asks_country`). The entry must show the dialling code. When countries share the code, the entry must also carry the name of the country. The phone field is then judged as beside any other code (`backend/applier/harness/phone.py#code_beside`), and a box without a choice fits no number.
 
+- The chosen entry can lie over the text field. The press then goes to a free part of the box, never to a button or an entry in it (`cache.clickPoint` in `backend/applier/harness/snapshot.js`). Without a free part, the field counts as covered.
+
 LinkedIn's own form and account pages have none of this: there the reader knows no such box.
+
+### Lists behind a button
+
+Other systems draw a question as a button (`aria-haspopup="listbox"`) whose list is laid over the page. The model opens it and chooses an entry as an answer. It sees only the entries in view, so code helps in two ways:
+
+- **The whole list.** When the model turns away from an open list without a choice, `backend/applier/harness/agent.py#_Run.settle_list` reads the list to its end, asks the papers about all entries once and chooses the one that they give. An entry can open a further part of the list, at most three parts deep. The answer counts only when the button then shows exactly that entry.
+- **No list stays open.** Without an answer the list is closed: by its button, else by Escape, and never by Escape inside a dialog. The field is then left empty or left to the owner, like any other without a fact. An open list lay over the radio buttons and fields below it, and they were reported as covered (live 2027-01-02).
+
+The name of such a button also holds what it shows: "Country France Required". The question is the name without that part (`backend/applier/harness/controls.py#asked_by_list`). The `value` of such a button is a code of the site, so a choice is read from its words too (`OPTION_SHOWN` in `backend/applier/harness/controls.py`).
+
+A list that came with an entry and for which the papers have no answer stays as it is. Its value is the site's, and the send check holds the form unless a stored fact says the same. LinkedIn's own form and account pages have none of this.
 
 ### A step that the page refuses
 

@@ -99,6 +99,7 @@ class _Element(Target):
     around: NotRequired[bool]  # of the site: its header, sign-in box, job search or footer
     layer: NotRequired[Layer]
     picker: NotRequired[bool]  # a search box of a list
+    lists: NotRequired[bool]  # a button that opens a list
     typed: NotRequired[str]
     owner: NotRequired[int]
     question: NotRequired[str]

@@ -111,6 +111,7 @@ from .controls import (
     advance_only,
     append_once,
     as_button,
+    asked_by_list,
     captcha_open,
     check_this_field,
     click_labels,
@@ -264,6 +265,7 @@ MAX_COMPLETION_SCROLLS = 20
 MAX_INTERRUPTED_FIELDS = 3
 #: Steps in a row that change neither the page nor what JobPilot holds, before the owner gets it.
 MAX_IDLE_STEPS = 4
+_LIST_LEVELS = 3  # an entry of a list can open a further part of it
 _ACCOUNT_GOAL = (
     "Complete this isolated account form to {}. Password and verification inputs are handled by "
     "code. Fill the other profile fields, then click the sign-in, create-account or verify-code "
@@ -539,6 +541,9 @@ class _Run:
     mark: tuple[object, ...] | None = None  # the page and the run as the last step left them
     acted: bool = False  # a step was chosen since the mark was taken
     wrote_letter: bool = False  # the letter document is one that JobPilot wrote on this form
+    #: The button whose list JobPilot opened, until an entry is chosen or the list is settled.
+    open_list: tuple[Snapshot, Control] | None = None
+    lists_read: set[Key] = field(default_factory=set[Key])  # their questions went to the papers
     letter_refused: str = ""  # why JobPilot wrote no letter file; it is tried once on a form
     last_step: Step | None = None  # the model's answer behind the step being noted
     pause_seconds: float = 0  # pauses of a person's pace since the last noted step
@@ -1024,6 +1029,11 @@ class _Run:
                 a.get("full_label") or a["label"]
                 for a in self.members(snap, self.question_key(snap, action))
                 if a.get("role") == action.get("role")))
+        # The button of a list is named with what it shows: no part of the question.
+        buttons = [action] if action.get("lists") else [
+            a for a in controls(snap) if a.get("lists") and a["full_label"] == question]
+        if len(buttons) == 1:
+            question = asked_by_list(question, buttons[0].get("value", ""))
         return question, options
 
     async def leave_question(self, snap: Snapshot, action: Control):
@@ -1443,7 +1453,7 @@ class _Run:
         if kind == 'click':
             kind = ('option' if action.get('role') in {'option', 'menuitem', 'menuitemradio'}
                     else 'choice')
-        if action.get('picker'):
+        if action.get('picker') or action.get('lists'):
             kind = 'option'  # The box shows its chosen entry; its own text is a search.
         if kind == 'option' and isinstance(key[2], int):
             identity = cast(Identity, key)
@@ -3645,6 +3655,63 @@ class _Run:
             return None, False
         return value, True
 
+    async def settle_list(self) -> bool:
+        """A list that JobPilot opened, and from which the model chose nothing: answered or closed.
+
+        The model sees only the entries in view. So code reads the list to its end and asks the
+        papers about all of them. Without an answer the field is settled as one without a fact.
+        An open list does not stay: it lies over the fields below (live 2027-01-02).
+        """
+        opened, self.open_list = self.open_list, None
+        if opened is None or self.setup.infer is None or self.account is not None:
+            return False
+        snap, action = opened
+        identity = frame, _, node = identity_of(snap, action)
+        control = await picks.node_handle(frame, node) if frame in self.page.frames else None
+        entries = control and await picks.entries_of(self.page, frame, control)
+        if control is None or entries is None:
+            return False  # It is closed already.
+        key, name = self.question_key(snap, action), name_of(action)
+        question, _ = await self.question_data(snap, action)
+        chosen = ""
+        mine = not (_owner_control(action) or action.get("submits") or key in self.questions
+                    or key in self.answers or key in self.lists_read)
+        self.lists_read.add(key)
+        for _ in range(_LIST_LEVELS if mine else 0):
+            options = [e for e in dict.fromkeys(entries or ()) if not PLACEHOLDER.search(e)]
+            if not options:
+                break
+            with self.off_clock():
+                fact = await self.setup.infer(question, options, None)
+            await self.note("infer", question, "answered from the papers, with the whole list"
+                            if fact else "no answer that holds: it is the owner's")
+            if fact is None:
+                break
+            self.setup.facts[:] = [f for f in self.setup.facts if f.id != fact.id] + [fact]
+            await self.start_list(snap, action)
+            got = await picks.pick(self.page, frame, control, picks.entry_of(fact.value))
+            await self.stop_if_sent()
+            if chosen := got.chosen:
+                step = Step(self.page_kind, "SELECT", action, None, fact.id, False, "", 0)
+                await self.record_answer(snap, action, step, chosen, (question, options))
+                break
+            # The entry can open a further part of the list.
+            before, entries = entries, await picks.entries_of(self.page, frame, control)
+            if entries == before:
+                break
+        await picks.close(self.page, control)
+        await on_node(identity, "c.listOwner=null; return 1")
+        await self.stop_if_sent()
+        await self.note("click", name, "ok" if chosen else "list closed: no entry chosen",
+                        value=chosen or None)
+        self.took_step("click", f"{'Chosen in' if chosen else 'No entry fits, closed'}: {name}",
+                       skipped=not chosen)
+        if not chosen and mine:
+            self.skipped_clicks.add(identity)
+            if not action.get("prefilled"):
+                await self.give_up(snap, action)
+        return True
+
     async def start_list(self, snap: Snapshot, action: Control):
         """What precedes any input, for a list that code opens and answers by itself."""
         await self.may_enter(snap["_frame_refs"][action["frame"]])
@@ -3746,6 +3813,9 @@ class _Run:
             if await self.accept_terms(snap, verified=True):
                 return None
         await self.stop_if_sent()  # A delayed script had the time of the model's answer.
+        if operation != "WAIT" and (operation == "ASK_OWNER" or action is None or action.get(
+                "role") not in {"option", "menuitem", "menuitemradio"}) and await self.settle_list():
+            return None
         # For a question only this control matters: nothing is typed.
         await self.require_fresh(
             snap, as_click(action) if action and operation == "ASK_OWNER" else action)
@@ -4126,6 +4196,10 @@ class _Run:
         self.entered = None
         if answers or uploads:
             await self.note_input(snap, action)
+        self.open_list = (snap, action) if (
+            action.get("lists") and not answers and self.account is None
+            and not site_policy.dialog_form(self.page.url)) else None
+        await on_node(identity, "return c.willList(e)" if self.open_list else "c.listOwner=null; return 1")
         requests: list[Request] = []
         tabs = len(self.page.context.pages)
 

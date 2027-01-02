@@ -4,6 +4,23 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## 1.0.2 — 2027-01-02
+
+A form of a widely used job system was reached without an account and then got lost on its first step. What was wrong there:
+
+- **A list that a button opens is read to its end.** When the entries in view do not answer the question, all of them go to
+  your papers, also where one entry opens a further list.
+- **An opened list is closed again.** It stayed open over the fields below, which then counted as covered.
+- **The question of such a list is read without what the button shows.** "How Did You Hear About Us? Select One Required" is now
+  answered as "How Did You Hear About Us?".
+- **A chosen entry is recognised when the site keeps a code of its own behind it.** "Mobile" had counted as changed.
+- **The country of a phone number is chosen also when the chosen country lies over the search field**, and the number then goes in without the country code.
+- **"Have you worked for NAME or any of its subsidiaries as an employee, temporary, student worker or contractor?"** gets its
+  "no" when your papers name no such employer. The second look checks each of your employers against that group.
+- **The reason names a field once**, with what is wrong there.
+
+---
+
 ## 1.0.1 — 2027-01-02
 
 Three forms of the first day ended "not sent" although the forms themselves were in order. What held them falsely:

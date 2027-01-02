@@ -4,6 +4,13 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## 1.0.5 — 2027-01-02
+
+- **A label that is tied to no field names the one field of its row.** Simple forms showed JobPilot only their example
+  texts ("John") and "No file selected", so the CV was not attached. Checked on a live page.
+
+---
+
 ## 1.0.4 — 2027-01-02
 
 - **The country of a phone number can be chosen where each row of the list holds a radio button.** 1.0.2 refused to press

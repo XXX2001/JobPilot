@@ -164,7 +164,9 @@
     const referenced=(e.getAttribute('aria-labelledby')||'').split(/\s+/)
       .map(id=>name(e.getRootNode().getElementById?.(id)||document.getElementById(id),seen))
       .filter(Boolean).join(' ');
-    return referenced || e.getAttribute('aria-label') ||
+    // Live 2027-01-02: 'Salary ?<a style="color: red;">*</a>' as the name, markup and all.
+    const own=(e.getAttribute('aria-label')||'').replace(/<\/?[a-z][a-z0-9]*(?:\s[^<>]*)?>/gi,' ');
+    return referenced || own.trim() ||
       [...(e.labels||[])].map(l=>name(l,seen)).filter(Boolean).join(' ') ||
       name(rowLabel(e),seen) ||
       (['button','submit','reset'].includes(e.type) ? e.value : '') || e.getAttribute('alt') ||

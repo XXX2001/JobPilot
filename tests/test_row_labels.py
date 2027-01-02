@@ -46,3 +46,11 @@ async def test_a_name_of_its_own_comes_first(page):  # noqa: F811
     await content(page, "<form>" + ROW.format(
         label="Contact", field='<input aria-label="Phone" placeholder="John">') + "</form>")
     assert (await names(page))[0] == ["Phone"]
+
+
+async def test_markup_in_a_name_hides_neither_the_words_nor_the_star(page):  # noqa: F811
+    await content(page, """<form><input aria-label='Salary ?<a style="color: #B74743;">*</a>'>
+        <input aria-label="Age <18 or >65"></form>""")
+    first, second = [a for a in (await observe(page))["actions"] if a["kind"] == "fill"]
+    assert (first["label"], first["required"]) == ("Salary ? *", True)
+    assert second["label"] == "Age <18 or >65"

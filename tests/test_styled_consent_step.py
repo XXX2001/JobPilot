@@ -25,6 +25,10 @@ onclick="document.body.innerHTML='<p>Thank you for applying!</p>'">Submit applic
 @pytest.mark.parametrize("words, sent", [
     ("Vous déclarez avoir lu et accepté l'avis de confidentialité de Invented Robotics.*", True),
     ("Vous déclarez avoir lu et accepté l'avis de confidentialité de Another Firm.*", False),
+    ("En cochant la case ci-dessous, vous attestez avoir pris connaissance des données nécessaires "
+     "et conditions de votre candidature.", True),
+    ("Vous attestez remplir les conditions de votre candidature.", False),
+    ("Vous attestez avoir pris connaissance des conditions de votre candidature et accepter nos offres.", False),
     ("Vous déclarez être titulaire du permis B.*", False),
     ("Vous déclarez avoir lu et accepté l'avis de confidentialité et recevoir nos offres.*", False),
 ])
@@ -36,6 +40,7 @@ async def test_a_drawn_consent_box_on_the_next_step(auto, words, sent):  # noqa:
     assert (application.status == "applied") is sent, request.reason
     assert auto.clicks == 0 or sent
     if sent:
-        assert application.accepted_terms == [words]
+        # Without the lead-in that only names the box ("En cochant la case ci-dessous,").
+        assert application.accepted_terms == [words[words.lower().index("vous "):]]
     else:
         assert not application.accepted_terms

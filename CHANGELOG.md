@@ -4,6 +4,15 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## 1.0.9 — 2027-01-02
+
+- **A declaration of having read "the conditions of your application" is ticked** when the settings allow such boxes. Any
+  other condition, fact or offer in the same text still holds the form.
+- **Markup inside a field's name is removed.** One site names its salary field with raw HTML. This hid the star and the
+  question, so the stored answer was not given. "... pour ce poste" is known as the same question.
+
+---
+
 ## 1.0.8 — 2027-01-02
 
 - **Pay and duties of the posting no longer hold a complete form on a page that draws itself anew.** 1.0.3 knew them only

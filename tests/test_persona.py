@@ -77,6 +77,7 @@ ANSWERED = [
     ("Salary expectations", "41000"),
     ("Desired salary (EUR)", "41000"),
     ("Quelles sont vos prétentions salariales ?", "41000"),
+    ("Quelles sont vos prétentions salariales pour ce poste ? *", "41000"),
     ("Salaire annuel brut souhaité", "41000"),
     ("Gehaltsvorstellung (brutto/Jahr)", "41000"),
     ("Are you open to relocation?", "Yes"),

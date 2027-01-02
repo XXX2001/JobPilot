@@ -84,7 +84,7 @@ from .agent import (
 from .controls import CLEAR_SEND, check_this_field, markers, saved_question
 from .execute import act
 from .form_config import LOCAL_ONLY_HINT, FormModelConfig, load_form_config, usable_models
-from .form_model import CONCERNS, NO_ANSWER, Fact, ModelChain, _normal
+from .form_model import CONCERNS, NO_ANSWER, Fact, ModelChain, _normal, plain_identity
 from .denials import asks_application
 from .infer import WITH_THEM, Papers, company_names, heard_of_it, infer
 from .outcome import (
@@ -106,6 +106,8 @@ from .snapshot import StalePage, fresh, observe
 from .trace import StepTrace
 from .unattended import (
     accepted_by_sending,
+    account_address,
+    beside_the_notice,
     contradicts,
     kept_by_the_site,
     lines_apart,
@@ -480,6 +482,8 @@ def _summary(result: HarnessResult):
             ("Chosen", result.chosen),
             ("Left for you", [q for q in result.needs_you if q not in answered]),
             ("Filled by the site", result.site_filled),
+            *([("Address of the account on the site, sent with the form", result.account_sent)]
+              if result.account_sent else []),
             *([("Accepted for you", accepted)] if accepted else []),
             *([("Left unticked", result.left_unticked)] if result.left_unticked else []),
             *([("Notice of the site, accepted", result.kept_by_site)]
@@ -666,12 +670,17 @@ class SendCheck:
     accepted: list[str] = field(default_factory=list[str])  # sentences that the send itself accepts
     notices: list[str] = field(default_factory=list[str])  # of the job site, on what it keeps
     ticked_again: list[str] = field(default_factory=list[str])
+    account: list[str] = field(default_factory=list[str])  # the addresses that the site put in
 
     def note(self, result: HarnessResult) -> None:
         result.page_signature = self.signature
         result.accepted_by_sending, result.kept_by_site = self.accepted, self.notices
+        result.account_sent = self.account
         for words in self.ticked_again:
             result.left_unticked.remove(words)
+
+
+_WHO = [Fact("", meaning, "") for meaning in ("email", "full name", "first name", "last name")]
 
 
 async def check_send(
@@ -693,13 +702,6 @@ async def check_send(
         state.accept_terms and all(notice_only(term, company) for term in result.account_terms)
     ):
         reasons.append("the new account accepted terms: " + ", ".join(result.account_terms)[:300])
-    # Whose card stands above the first fields: only on the form of a job site read live.
-    name = next((f.value for f in facts if f.id == "profile_full_name"), "") if (
-        site_policy.dialog_form(page.url) and not result.other_site) else ""
-    beside: list[str] = []
-    if questions := unproven(result, facts, f"{title} {company}", name=name, why=beside):
-        reasons.append("check these answers: " + ", ".join(questions) + (
-            ' (the page says beside them: "' + '", "'.join(beside)[:300] + '")' if beside else ""))
     texts = written(result)
     if texts and not state.send_written:
         reasons.append("read the texts JobPilot wrote: " + ", ".join(texts))
@@ -734,6 +736,20 @@ async def check_send(
     # the job site already had its effect cannot be judged again: it goes to the owner.
     measured = (site_policy.dialog_form(page.url) and not read.mixed
                 and not result.other_site and not site_policy.stood_elsewhere(page))
+    # The addresses of the signed-in account that the site itself put into its own form. Not
+    # where JobPilot answered who the applicant is: then the form holds its own answer.
+    account = [Fact("site_account_email", "email", address) for address in dict.fromkeys(
+        address for address, over in (read.addresses or result.account_addresses).items()
+        if account_address(over, title, company))] if measured and site and not any(
+            plain_identity(a["question"], who) for a in result.answers_used for who in _WHO) else []
+    # Whose card stands above the first fields: only on the form of a job site read live.
+    name = next((f.value for f in facts if f.id == "profile_full_name"), "") if (
+        site_policy.dialog_form(page.url) and not result.other_site) else ""
+    beside: list[str] = []
+    if questions := unproven(
+            result, [*facts, *account], f"{title} {company}", name=name, why=beside):
+        reasons.append("check these answers: " + ", ".join(questions) + (
+            ' (the page says beside them: "' + '", "'.join(beside)[:300] + '")' if beside else ""))
     if result.unread:
         reasons.append("a step of this form could not be read, on " + ", ".join(result.unread))
     if not measured and (result.site_rules or read.narrowed):
@@ -796,11 +812,18 @@ async def check_send(
     )])) if notice else []
     notice = [] if more else notice
     if kept := [line for line in kept if line not in notice]:
-        reasons.append("the site sends a document or profile it holds: " + "; ".join(kept)[:300])
+        # Of a line that is partly the notice first what is not of it: that is why it holds.
+        said = [beside_the_notice(line, site) if noticed else [] for line in kept]
+        reasons.append("the site sends a document or profile it holds: " + "; ".join(
+            f'"{". ".join(other)}" in: {line}' if other and other != beside_the_notice(line, "")
+            else line
+            for other, line in zip(said, kept, strict=True))[:300])
     if more:
         reasons.append("after the notice of the site stands: " + "; ".join(more)[:300])
+    # Where the site put the address of the account in, the page may show that one.
     if other := contradicts(
-        read.words, [(a["question"], a["value"]) for a in result.answers_used], facts, read.rows
+        read.words, [(a["question"], a["value"]) for a in result.answers_used],
+        [*facts, *account], read.rows, measured=measured
     ):
         reasons.append("the page shows another answer: " + "; ".join(other)[:300])
     accepted = list(dict.fromkeys([
@@ -812,7 +835,8 @@ async def check_send(
         # Only the words beside a permitted notice: the owner looks for these.
         reasons.append("read this on the page: " + "; ".join(
             s for s in accepted if not (state.accept_terms and notice_only(s, company)))[:500])
-    return SendCheck(reasons, read.signature, [] if reasons else accepted, notice, again)
+    return SendCheck(reasons, read.signature, [] if reasons else accepted, notice, again,
+                     [] if reasons else [fact.value for fact in account])
 
 
 async def _sent_meanwhile(result: HarnessResult) -> bool:
@@ -1145,6 +1169,9 @@ def why_unsent(result: HarnessResult | None, held: Sequence[str]) -> str:
     asked = [q["question"] for q in result.open_questions if not q.get("settled")]
     if left := [name for name in asked if not any(name in reason for reason in reasons)]:
         reasons.append("no answer for: " + ", ".join(left))
+        if beside := [words for q in result.open_questions if not q.get("settled")
+                      and q["question"] in left and (words := q.get("beside"))]:
+            reasons.append('beside the box the page says: "' + '", "'.join(beside)[:400] + '"')
     reasons += [check_this_field(name) for name in result.interrupted]
     if report is not None:
         for said, names in (("empty", report.missing), ("not valid", report.invalid),

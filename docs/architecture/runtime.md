@@ -149,6 +149,7 @@ Offers `/api/health` (`backend/main.py#health`): database state, Tectonic, writi
 - A failed or interrupted start leaves no PID file and no backend. `scripts/launcher/processes.py#cancel_launch`; `tests/test_launcher.py#test_interrupted_start_cancels_owned_launch_process`.
 - A migration or object-building failure stops the start. `backend/main.py#lifespan`; `tests/test_main_lifespan.py#test_a_failed_migration_stops_the_start`, `tests/test_main_lifespan.py#test_a_client_that_cannot_be_made_stops_the_start`.
 - The monitor jobs exist only when the monitor is on. `tests/test_main_lifespan.py#test_lifespan_registers_monitor_tick_only_when_enabled`.
+- Work that holds the event loop for 30 seconds is ended with an exception where it stands, and the log names the place without any text of the page. The time limits of a form cannot do that: they run on the same loop. Linux and macOS only. `backend/utils/loop_guard.py#loop_guard`; `tests/test_loop_guard.py#test_endless_work_is_ended_and_the_others_go_on`.
 - `--autopilot` counts for one start. `tests/test_launcher.py#test_autopilot_is_for_one_start_only`.
 - Unit files hold no secret and no alert address. `scripts/launcher/service.py#unit_files`; `tests/test_launcher_service.py#test_units_contain_no_secret_or_address`.
 

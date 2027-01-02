@@ -1135,7 +1135,9 @@ async def test_a_restart_during_the_send_does_not_send_again(auto, monkeypatch):
 
 
 @pytest.mark.parametrize("picked, terms, given, level", [
-    (True, False, False, {}), (True, True, True, {}), (False, False, True, {}),
+    (True, False, False, {}), (True, True, True, {}),
+    (False, False, False, {}),  # At Send nobody is there either, whoever picked the job.
+    (False, True, True, {}),
     (True, True, False, PREPARE),  # The permission belongs to the Send level.
 ])
 async def test_an_account_for_a_picked_job_needs_the_terms_permission(

@@ -19,7 +19,7 @@ import socket
 import subprocess
 import time
 import urllib.request
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from http.client import HTTPException
@@ -30,7 +30,7 @@ from weakref import WeakKeyDictionary, WeakSet
 from backend.browser import bookmarks, choices
 
 if TYPE_CHECKING:
-    from playwright.async_api import Browser, BrowserContext, Dialog, Page, Playwright
+    from playwright.async_api import Browser, BrowserContext, CDPSession, Dialog, Page, Playwright
 
 logger = logging.getLogger(__name__)
 
@@ -235,6 +235,14 @@ async def _drive(page: Page) -> None:
         await session.send("Emulation.setFocusEmulationEnabled", {"enabled": True})
     except Exception as exc:  # noqa: BLE001 - the tab still works while it is visible
         logger.warning("The JobPilot tab must stay visible: %s", exc)
+
+
+async def watch_shared_workers(session: CDPSession, found: Callable[[object], None]) -> None:
+    """Report existing and new shared workers, which Playwright's Page.workers omits."""
+    session.on("Target.targetCreated", found)
+    await session.send("Target.setDiscoverTargets", {
+        "discover": True, "filter": [{"type": "shared_worker"}, {"exclude": True}],
+    })
 
 
 def signed_in_site_enabled(site: str) -> bool:

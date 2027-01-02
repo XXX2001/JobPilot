@@ -34,6 +34,14 @@ _WORKED = frozenset((_COMMON + """ worked work working employed employee employe
     alternance effectue interimaire prestataire membre personnel
     gearbeitet beschaftigt angestellt tatig gewesen mitarbeiter mitarbeiterin ehemaliger ehemalige ehemaliges praktikum praktikant
     werkstudent absolviert""").split())
+# An enumeration of jobs qualifies "worked for". It does not make "student"
+# a safe word elsewhere (a separate question about current enrolment).
+_ROLE = (r"(?:(?:an? )?(?:employee|temporary(?: employee| worker)?|student worker|"
+         r"contractor|intern|consultant|apprentice))")
+_WORKED_AS = re.compile(
+    r"have you (?:(?:ever|previously) )?worked (?:for|at) us"
+    r"(?: or (?:any |one )?of (?:its|it's|our) subsidiaries)?"
+    rf" as {_ROLE}(?:(?:, (?:or )?| or ){_ROLE})+[?. *]*")
 _BEFORE = re.compile(
     r"\b(?:worked|been|former|ex|previous(?:ly)?|before|ever|past|completed|done|travaille|ete|ancien\w*|deja|auparavant|effectue|"
     r"gearbeitet|waren|war|gewesen|ehemalig\w*|fruher|bereits|absolviert)\b")
@@ -101,6 +109,8 @@ def may_deny(question: str, company: str, *, applied: bool | None = None) -> boo
     if re.search(r"\bUS\b", question) or re.search(r"\bin (?:the )?us\b", asked):
         return False
     asked = _named_us(question, company)
+    if company.strip() and _WORKED_AS.fullmatch(asked):
+        return True
     words = set(re.findall(r"[^\W_]+", asked))
     if not _THEM.search(asked):
         return False

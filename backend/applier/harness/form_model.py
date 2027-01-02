@@ -410,6 +410,23 @@ def withholds(option: str) -> bool:
     return bool(_WITHHOLDS.fullmatch(_normal(option)))
 
 
+# Only an invitation to describe oneself. No assertion about a characteristic,
+# consent to processing, or second question may follow it.
+_DISCLOSURE = re.compile(
+    r"(?:etes-vous d'accord pour |souhaitez-vous |voulez-vous )"
+    r"(?:nous dire comment vous decrivez|(?:nous )?(?:indiquer|communiquer|preciser)) "
+    r"votre (?:sexe|genre|orientation sexuelle|origine ethnique)|"
+    r"(?:would you like|do you (?:wish|want)|are you willing) to "
+    r"(?:(?:disclose|share|specify)|tell us how you describe) "
+    r"your (?:sex|gender(?: identity)?|race|ethnicity|sexual orientation|veteran status)")
+
+
+def declines_disclosure(question: str, option: str) -> bool:
+    """A plain negative withholds an answer only to this complete question."""
+    return _normal(option) in {"no", "non"} and bool(
+        _DISCLOSURE.fullmatch(_normal(question).strip(" *?:")))
+
+
 def sends_by_assent(action: Control) -> bool:
     """A "Yes" or "OK" that answers "Send your application?" sends it."""
     texts = (_question(action), action.get("full_nearby", ""), action.get("surround", ""))
@@ -518,6 +535,7 @@ _PLAIN_REFUSAL = re.compile(
 # The site says that it uses cookies, or that it and its partners follow the visitor. "This bakery
 # makes cookies" and "You travel to our partners" say neither.
 _SITE_USES = re.compile(
+    r"\b(?:stor(?:age|ing)|placement) of cookies on your (?:device|browser)\b|"
     r"\b(?:we|our|this (?:web)?site|the (?:web)?site|nous|notre|nos|ce site|le site|wir|unser\w*|diese (?:web)?seite)\b[^.!?]*"
     r"\b(?:us(?:e|es|ing)|utilis\w*|verwend\w*|nutz\w*|setz\w*|stor\w*|plac\w*|depos\w*)\b[^.!?]*\b(?:cookies?|traceurs?)\b|"
     r"\b(?:use|utilisation|verwendung|nutzung) (?:of|des?|von) (?:\w+ )?(?:cookies|traceurs)\b|"
@@ -549,7 +567,7 @@ _SAYS_NO = re.compile(
 _AGREES_TO_LAYER = re.compile(r"\b(?:ok|okay|agree|allow\w*|autoriser|got\s+it|compris)\b")
 # The whole name of the button that opens the choices of a notice.
 _LAYER_SETTINGS = re.compile(
-    r"\W*(?:modify|manage|customi[sz]e|change|adjust|set|cookie\s+(?:settings|preferences)|"
+    r"\W*(?:modify|manage|customi[sz]e|change|adjust|set|cookies?\s+(?:settings|preferences)|"
     r"personnaliser|gerer|parametrer|configurer|modifier|parametres|anpassen|verwalten|"
     r"einstellungen|(?:cookie\W+)?(?:settings|einstellungen|preferences|options|optionen)|"
     r"(?:more|plus d'|mehr|weitere)\s*(?:options|optionen)|show purposes|preferences)\b(?:\s+(?:my|your|the|mes|vos|les|cookies?|preferences|settings|choices|"
@@ -584,6 +602,24 @@ def _layer_text(action: Control) -> str:
 
 def in_cookie_layer(action: Control) -> bool:
     return bool(_layer_text(action))
+
+
+# A dismissed banner can leave its conditional sentence and buttons in the
+# history of a step. Only the cookie choice itself is settled by refusing it.
+_COOKIE_CHOICE = re.compile(
+    r"(?:cookies? settings|reject all(?: cookies)?|accept all cookies)(?: (?:cookies? settings|"
+    r"reject all(?: cookies)?|accept all cookies))*|"
+    r"by clicking [“\"']?accept all cookies[”\"']?,? you agree to the stor(?:age|ing) of cookies "
+    r"on your (?:device|browser)(?: to enhance site navigation,? (?:and )?analy[sz]e site usage"
+    r"(?:,? and assist in our marketing efforts)?)?\.?")
+
+
+def refused_lines(action: Control) -> set[str]:
+    layer = action.get("layer")
+    if not layer or not refuses(action) or not in_cookie_layer(action):
+        return set()
+    return {text for line in [*layer["text"].splitlines(), *layer["names"]]
+            if _COOKIE_CHOICE.fullmatch(text := _normal(line))}
 
 
 def refusal_rank(name: str) -> int | None:
@@ -826,7 +862,8 @@ _IDENTITY = {
     "last name": r"(?:last|family) name|surname|nom(?: de famille)?|nachname|familienname",
     "full name": r"(?:full |complete )?name|nom (?:et prenoms?|complet)|prenoms? et nom|"
     r"vor-? und nachname|vollstandiger name",
-    "email": r"e-?mail(?: address| ?-?adresse)?|adresse (?:e-?mail|electronique)|courriel|mail",
+    "email": r"e-?mail(?: address| ?-?adresse)?|adresse (?:e-?mail|electronique)|courriel|mail|"
+    r"confirm (?:your )?e-?mail(?: address)?|confirmez votre (?:adresse )?e-?mail",
     "phone": r"(?:mobile |cell )?(?:tele)?phone(?: number)?|mobile(?: number)?|"
     r"(?:numero de )?(?:telephone|portable)(?: (?:portable|mobile))?|telefon(?:nummer)?|handynummer",
     "location": r"(?:current )?(?:city|location)|ville(?: de residence)?|(?:wohn)?ort|stadt",

@@ -153,12 +153,14 @@ from .form_model import (
     _question,
     control_key,
     declares_by_pressing,
+    declines_disclosure,
     guesses_title,
     leaves_a_choice,
     owner_only,
     in_cookie_layer,
     plain_identity,
     refusal_rank,
+    refused_lines,
     refuses,
     sends_by_assent,
     statement,
@@ -213,6 +215,7 @@ from .phone import (
     choose_country,
     choose_in_box,
     code_beside,
+    component,
     fits,
     is_number,
     national,
@@ -294,13 +297,15 @@ _CARRIES = r"""const f=e.form;
 # A press on this button sends its form with a POST.
 _POSTS = """return !!e.form && e.type==='submit' &&
     (e.getAttribute('formmethod') || e.form.method).toLowerCase()==='post';"""
-# The visible buttons that send a form with a POST, not below a heading such as "Similar jobs":
+# Visible POST buttons and, after refusing a banner, ordinary Apply links and buttons.
 # place, name, and whether it is below the screen. Another job has a link of its own.
-_ENTRIES = r"""all => {
+_ENTRIES = r"""(all, afterBanner) => {
     const other=/similar|similaire|\bautres? (?:offre|poste|emploi|job)|\bother (?:job|position|opening|role)|related|recomm[ae]nd|ähnlich|weitere (?:stellen|jobs)/i;
     const heading=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading]')].find(
         h=>h.checkVisibility() && other.test(h.textContent));
-    return all.flatMap((e,i)=>!e.checkVisibility() || !(e=>{""" + _POSTS + r"""})(e) ||
+    return all.flatMap((e,i)=>!e.checkVisibility() || e.matches(':disabled') ||
+        !(e=>{""" + _POSTS + r"""})(e) && !(afterBanner && /^(?:apply|postuler|bewerben|candidater)\b/i.test(
+            (e.innerText || e.value || e.getAttribute('aria-label') || '').trim())) ||
         heading && heading.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING ? [] :
         [[i, (e.innerText || e.value || e.getAttribute('aria-label') || '').trim(), e.getBoundingClientRect().bottom > innerHeight]]);
 }"""
@@ -462,6 +467,7 @@ class _Run:
     strangers: set[tuple[str, str]] = field(default_factory=set[tuple[str, str]])  # pressed in another browser
     led: str = ""  # the page that such a press led to
     guard: EntryGuard | None = None  # refuses what such a press would send
+    after_banner: tuple[str, object] | None = None
     choice_beside: bool = False  # the cookie notice just read offers more than to accept it
     refusals: list[Identity] = field(default_factory=list[Identity])  # pressed on notices over the page
     own_files: set[str] = field(default_factory=set[str])
@@ -505,6 +511,7 @@ class _Run:
     models: list[str] = field(default_factory=list[str])
     inferred: set[Key] = field(default_factory=set[Key])  # questions that were given to it once
     entered: tuple[Snapshot, Control | Upload, str, str | None] | None = None  # the page just before the last value JobPilot gave
+    cities: set[Identity] = field(default_factory=set[Identity])
     read_back: dict[Identity, tuple[str, str, str]] = field(default_factory=dict[Identity, tuple[str, str, str]])
     filled_fields: set[Key] = field(default_factory=set[Key])
     answer_nodes: dict[Key, Identity] = field(default_factory=dict[Key, Identity])
@@ -1107,7 +1114,17 @@ class _Run:
     async def withhold(self, snap: Snapshot, members: list[Control]) -> bool:
         """Choose "I prefer not to say", where a private question offers it."""
         found = [a for a in members if withholds(_option_text(a))]
-        if len(found) != 1 or not any(_owner_control(a) == "sensitive" for a in members):
+        if not any(_owner_control(a) == "sensitive" for a in members):
+            return False
+        if not found and any(a.get("required") for a in members):
+            for choice in members:
+                if (choice["kind"] == "select" or choice.get("role") == "radio") and (
+                        _normal(_option_text(choice)) in {"no", "non"}):
+                    asked, options = await self.question_data(snap, choice)
+                    if declines_disclosure(asked, _option_text(choice)) and any(
+                            _normal(o) in {"yes", "oui"} for o in options):
+                        found.append(choice)
+        if len(found) != 1:
             return False
         action = found[0]
         question, _ = await self.question_data(snap, action)
@@ -1868,7 +1885,8 @@ class _Run:
     async def cookie_refusal(self, snap: Snapshot, action: Control):
         """The control of the same banner that refuses, or only closes, instead of accepting."""
         self.choice_beside = False
-        if not about_cookies(action) or not COOKIE_ACCEPT.search(action["full_label"]):
+        settings = bool(re.fullmatch(r"cookies? settings", _normal(action["full_label"])))
+        if not about_cookies(action) or not (settings or COOKIE_ACCEPT.search(action["full_label"])):
             return None
         found = await snap['_frame_refs'][action['frame']].evaluate(r"""node => {
             const c=window.__jobpilotHarness, e=c.nodes.get(node), found=new Map();
@@ -1895,7 +1913,8 @@ class _Run:
         self.choice_beside = leaves_a_choice(action, [name for _, name in found])
         return next((a for a in snap['actions'] if a['kind'] == 'click' and a.get('node') == node
                      and a['frame'] == action['frame'] and not a.get('submits')
-                     and not matches_words(a, SUBMIT_PATTERN)), None)
+                     and not matches_words(a, SUBMIT_PATTERN)
+                     and (not settings or refuses(a) and action.get("layer") == a.get("layer"))), None)
 
     def filechooser(self, chooser: FileChooser):
         if self.phone is not None:
@@ -3043,7 +3062,7 @@ class _Run:
         """
         address = action.get("link_to")
         if not (
-            self.account is None and address and address not in self.followed
+            self.account is None and address and not action.get("opens_menu") and address not in self.followed
             and not action.get("submit_type") and not self.form_context(snap, around=True)
             and matches_words(action, APPLY) and not matches_words(action, STORED_PROFILE)
             and not about_cookies(action)
@@ -3126,6 +3145,13 @@ class _Run:
             return False
         if await on_node(identity, _CARRIES):
             return False
+        # Only the automatic run may discard its tab. Preserve the signed-out
+        # route when it has not yet been tried.
+        discardable = (self.setup.alone and self.setup.unattended and not beside_files
+                       and not self.entries and not guard.cut and not flow.key and not self.site_values
+                       and not self.result.owner_used and not self.result.open_questions
+                       and (not self.setup.stranger or (start, label) in self.strangers)
+                       and await guard.bare_posting())
         before = self.fields_of(snap)
         self.arrival_host, opened = site_host(start), False
         try:
@@ -3143,7 +3169,23 @@ class _Run:
                     if fields > before or beside_files and fields and self.page.url != start:
                         opened = True
                         break
+            if opened and self.setup.alone and self.setup.unattended and guard.held():
+                # Even a hidden file input can look like a new form. Opening the
+                # guard to fill it would release a delayed retry of the blocked
+                # send. This run cannot send safely. Keep the possible-send hold.
+                await guard.retire()
+                self.took_step("click", action["label"], changed=True)
+                self.held("a field appeared while sending was blocked, the page was discarded")
+                await self.note("entry", action["label"], self.result.press_why, changed=True)
+                return True
             if not opened and guard.cut:
+                if (discardable and guard.held() > 1 and self.page.url == start
+                        and not self.form_started() and not self.result.maybe_sent
+                        and await guard.discard()):
+                    self.took_step("click", action["label"], changed=False)
+                    self.held("no form opened, all requests were blocked and the page was discarded")
+                    await self.note("entry", action["label"], self.result.press_why, changed=False)
+                    return True
                 # The page may thank for what never left, or try again: the job page comes back.
                 await self.load_again(start)
                 if guard.held() and await self.as_stranger(action["label"], tab, mark):
@@ -3184,7 +3226,30 @@ class _Run:
             len(ways) == 1 and snap["private_boxes"] and self.fields_of(snap) == len(snap["uploads"])
             and await self.press_entry(snap, ways[0], beside_files=True))
 
-    async def show_entry(self) -> bool:
+    async def after_refusal(self, url: str, document: object) -> None:
+        """A banner can dismiss, navigate or reload before the posting renders.
+        Look again before asking for a decision. Never replay the press.
+        """
+        state = "no entry seen yet"
+        for _ in range(12):
+            if self.page.is_closed():
+                break
+            with suppress(PlaywrightError):  # Navigation can destroy the execution context.
+                if await self.page.locator("input[type=email]:visible, input[type=file], "
+                                           "input[type=password]:visible, textarea:visible").count():
+                    state = "fields appeared"
+                    break
+                if await self.show_entry(after_banner=True):
+                    state = "apply control found"
+                    break
+            await asyncio.sleep(0.2)
+        change = "address changed" if self.page.url != url else "same address"
+        with suppress(PlaywrightError):
+            if self.page.url == url and await self.page.evaluate("performance.timeOrigin") != document:
+                change = "page reloaded"
+        await self.note("entry", "After cookie refusal", f"{change}, {state}")
+
+    async def show_entry(self, *, after_banner: bool = False) -> bool:
         """Bring an "Apply" button into view that stands outside the screen, once.
 
         The form model sees the screen only, and says that it is done above the button.
@@ -3192,13 +3257,14 @@ class _Run:
         if (self.account is not None or self.form_started() or self.result.maybe_sent
                 or self.page.url in self.shown_entries):
             return False
-        names: list[tuple[int, str, bool]] = await self.page.locator(PRESSABLE).evaluate_all(_ENTRIES)
+        names: list[tuple[int, str, bool]] = await self.page.locator(PRESSABLE).evaluate_all(_ENTRIES, after_banner)
         ways = [(place, name, below) for place, name, below in names
                 if APPLY.search(name) and not STORED_PROFILE.search(name)]
         # One above and one below the text belong to this job, more are a list of jobs.
-        if not 0 < len(ways) <= 2 or len({name for _, name, _ in ways}) > 1 or not all(
-                below for _, _, below in ways):
+        if not 0 < len(ways) <= (1 if after_banner else 2) or len({name for _, name, _ in ways}) > 1:
             return False
+        if not all(below for _, _, below in ways):
+            return after_banner  # Already visible. The model still decides what to do.
         place, name, _ = ways[0]
         self.shown_entries.add(self.page.url)
         try:
@@ -3214,9 +3280,10 @@ class _Run:
         """Drop what the page holds back, and show it as it was."""
         with suppress(PlaywrightError):
             await self.page.goto("about:blank")
+            held = self.guard.held() if self.guard else 0
             await self.page.goto(url, wait_until="domcontentloaded")
             if self.guard is not None:
-                self.guard.renewed = True
+                self.guard.renewed = self.guard.held() == held
 
     def form_started(self):
         return bool(self.result.typed or self.result.uploads or self.chose_field)
@@ -3469,7 +3536,11 @@ class _Run:
     async def recheck_lists(self):
         """Do not leave a step on which a script reset or replaced a list."""
         for identity, (kind, value, name) in list(self.read_back.items()):
-            if kind == "button" and identity not in self.passed and not await on_node(
+            if identity in self.passed:
+                continue
+            if identity in self.cities and await on_node(identity, HELD) != value:
+                self.changed_field(identity, name, "the selected city has changed")
+            elif kind == "button" and not await on_node(
                     identity, "return c.buttonShows(e,...arg)", [name, value]):
                 self.changed_field(identity, name, "the list no longer shows the chosen answer")
 
@@ -3500,8 +3571,11 @@ class _Run:
                 if shown is not None and (wrong := await wrong_under(frame, node, value, shown)):
                     self.changed_field(identity, name, wrong)
                 continue
-            await frame.evaluate("() => { const e=document.activeElement; "
-                                 "if (e?.matches('input,textarea')) e.blur(); }")
+            await frame.evaluate("""() => {
+                let e=document.activeElement;
+                while (e?.shadowRoot?.activeElement) e=e.shadowRoot.activeElement;
+                if (e?.matches('input,textarea')) e.blur();
+            }""")
             await asyncio.sleep(0.1)
             shown = await self.shown(snap, action) or ""
             if wrong := await wrong_under(frame, node, value, shown):
@@ -3578,7 +3652,17 @@ class _Run:
                 return await self.fill_list(snap, action, step, value)
         frame, text = snap["_frame_refs"][action["frame"]], value
         number = abroad(value)
-        beside = await code_beside(frame, action["node"]) if is_number(value) else None
+        city = (fact is not None and fact.id == "profile_location" and self.account is None
+                and plain_identity((await self.question_data(snap, action))[0], fact)
+                and await on_node(identity_of(snap, action), "return !!c.cityBox(e)"))
+        if city:
+            text = value.partition(",")[0].strip()
+        widget = is_number(value) and await component(frame, action["node"]) is not None
+        if widget:
+            if number is None:
+                return await self.check_field(snap, action, note=no_country(UNCHOSEN, value))
+            text = f"+{number.country_code}{national(number)}"
+        beside = await code_beside(frame, action["node"]) if not widget and is_number(value) else None
         if beside and number is None:
             # Nothing says that the number is one of the country that the page shows.
             return await self.check_field(snap, action, note=no_country(beside[0], value))
@@ -3591,13 +3675,25 @@ class _Run:
                 return await self.check_field(snap, action, note=wrong_country(beside[0], value))
             text = national(number)
         executed = action.get("current_value", action.get("value", "")) != text
-        if executed:
+        if executed or city:
             await self.may_enter(frame)
             await self.note_input(snap, action)
             try:
-                await act(self.page, snap, action, text)
+                await act(self.page, snap, action, text,
+                          national_digits=national(number) if widget and number else "")
             except InputInterrupted as exc:
                 return await self.check_field(snap, action, exc, typed=value)
+        stored = value
+        if city:
+            await self.stop_if_sent()
+            chosen = await self.choose_city(frame, action["node"], value)
+            await self.stop_if_sent()
+            if chosen == "" and await self.do_without(snap, action):
+                self.excluded.add(identity_of(snap, action))
+                return None, False
+            if not chosen:
+                return await self.check_field(snap, action, note="no unique city and country was confirmed")
+            value = chosen
         typed = f"{action['frame']}:{action['node']}"
         if typed in self.result.passed:
             self.result.passed.remove(typed)
@@ -3627,11 +3723,37 @@ class _Run:
             self.read_back[code_key] = "option", country, f"Country of {name_of(action)}"
             self.site_values.pop(code_key, None)
             self.excluded.add(code_key)
-        await self.record_answer(snap, action, step, value)
+        await self.record_answer(snap, action, step, stored)
+        if city:
+            self.cities.add(identity_of(snap, action))
+            # The fact proves the city/country. Read back the entire selected label, region included.
+            self.remember(snap, action, value)
         if step.written:
             append_once(self.result.written, action["label"])
         self.excluded.add(identity_of(snap, action))
         return value, executed
+
+    async def choose_city(self, frame: Frame, node: int, location: str) -> str | None:
+        control = await picks.node_handle(frame, node)
+        if control is None:
+            return None
+        try:
+            menu = await picks.button_list(self.page, frame, control)
+            options = [name for name, _ in menu.entries] if menu else []
+            value = persona.city_suggestion(options, location, self.setup.facts)
+            if value and menu and not await menu.choose(self.page, frame, value):
+                return None  # An attempted choice must be proved, even on an optional field.
+            # A search with no choice may be left out only if the page itself
+            # clears the search and closes the list, and the field is optional.
+            value = value or ""
+            await control.evaluate("e => e.blur()")
+            await asyncio.sleep(0.15)
+            return value if await control.evaluate("""(e,text) => e.isConnected && e.value===text &&
+                !window.__jobpilotHarness.openList(e)""", value) else None
+        except (StalePage, PlaywrightError):
+            return None
+        finally:
+            await control.dispose()
 
     async def fill_list(self, snap: Snapshot, action: Control, step: Step, value: str):
         """Answer a field that searches a list: only an entry that the page shows as chosen counts.
@@ -3830,6 +3952,9 @@ class _Run:
         setup, flow = self.setup, self.setup.account_flow
         await self.before_read()
         await self.stop_if_sent()  # Some scripts send a moment after the input.
+        if self.after_banner is not None:
+            before, self.after_banner = self.after_banner, None
+            await self.after_refusal(*before)
         if await self.by_hand() or await self.account_step():
             self.previous = None
             return None
@@ -4091,7 +4216,8 @@ class _Run:
             return ""
         last = next((step["action"] for step in reversed(self.history)
                      if step["kind"] in {"click", "select"}), "")
-        return f"no application form was reached on {site_host(self.page.url)}" + (
+        host = self.guard.host if self.guard and self.guard.retired else site_host(self.page.url)
+        return f"no application form was reached on {host}" + (
             f' (last seen: "{last[:80]}")' if last else "")
 
     async def acted_on(
@@ -4147,6 +4273,9 @@ class _Run:
             stop = await self.click_stop(snap, action)
         if (stop == "submit_point" or stop == "ready" and not self.form_context(snap)) and (
                 await self.follow_link(snap, action) or await self.press_entry(snap, action)):
+            if self.guard and self.guard.retired:
+                self.result.stop, self.result.submit_action = "submit_point", action
+                return self.result
             return None
         if self.account is None and action.get("submits") and not moves and _answers(action):
             stop = "submit_point"  # The choice itself would send the form.
@@ -4308,6 +4437,13 @@ class _Run:
             self.chooser_document = "cv"
             if unfold:
                 self.page.context.remove_listener("request", heard)
+        if (refuses(action) and not self.account and not self.form_context(snap)
+                and not result.maybe_sent and not self.entries):
+            self.after_banner = snap["url"], frame_state(snap, 0)["page_key"][0]
+        if dismissed := refused_lines(action):
+            # Only past steps. Read everything that remains on the page again.
+            for history in (result.step_words, result.strict_words, result.left_words):
+                history[:] = [line for line in history if _normal(line) not in dismissed]
         if listing:
             await self.stop_if_sent()
             await self.answer_list(snap, action, question)
@@ -4425,6 +4561,8 @@ async def run_harness(page: Page, setup: Setup) -> HarnessResult:
             if failure is not None and ended == "stopped":
                 ended = "stopped: " + (
                     str(failure) if isinstance(failure, HarnessStuck) else type(failure).__name__)
+                if type(failure) is HarnessBlocked and failure.__cause__ is not None:
+                    ended += " (" + type(failure.__cause__).__name__ + ")"
             try:
                 detail = " (possible send: " + result.doubt.reason + ")" if (
                     result.maybe_sent and result.doubt.reason) else ""

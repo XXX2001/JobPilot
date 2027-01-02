@@ -11,13 +11,14 @@ from backend.applier.engine import ApplicantInfo
 from backend.applier.harness import runner
 from backend.applier.harness.denials import may_deny
 from backend.applier.harness.form_model import Fact
-from backend.applier.harness.infer import heard_of_it
+from backend.applier.harness.infer import Papers, Proposal, Review, heard_of_it, infer
 from backend.applier.harness.outcome import HarnessResult, ReadyReport
 from backend.applier.harness.phone import device_type
 from backend.applier.harness.runner import why_unsent
 from backend.applier.harness.snapshot import observe
 from backend.applier.harness.unattended import accepted_by_sending, unproven
 from backend.applier.persona import home_country
+from backend.models import StoredAnswer
 from tests.test_autopilot_send import auto, by_itself, judging  # noqa: F401
 from tests.test_harness_facts import (  # noqa: F401
     SEND,
@@ -29,6 +30,7 @@ from tests.test_harness_facts import (  # noqa: F401
     short_handoffs,
 )
 from tests.test_harness_runner import offline, tab  # noqa: F401
+from tests.test_prepare import rows
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 FIXTURE = (Path(__file__).parent / "fixtures" / "harness" / "step_lists.html").read_text()
@@ -200,9 +202,14 @@ async def test_phone_type_is_only_read_from_an_unambiguous_number():
     assert device_type(["Home", "Work"], GREEK) is None
 
 
-async def test_the_queue_can_send_the_reconstructed_step_once(auto, by_itself, monkeypatch):
-    # The only model decisions here are which field to act on, and an explicit
-    # stored answer to the employment question. No live site or model.
+@pytest.mark.parametrize("stored", [True, False])
+async def test_the_queue_can_send_the_reconstructed_step_once(auto, by_itself, monkeypatch, stored):
+    # Exercise both a stored answer and the real inference and persistence path.
+    monkeypatch.setattr(runner, "_job_context", AsyncMock(return_value=(
+        "Technician", "Invented Robotics", "Technician at Sample Labs")))
+    review = AsyncMock(side_effect=[
+        Proposal(answer="No", basis="absent", about="Invented Robotics"), Review(holds=True)])
+    monkeypatch.setattr(runner.WritingChain, "generate_json", review)
     monkeypatch.setattr(runner, "_posting", AsyncMock(return_value=(frozenset({"fr"}), "", "LinkedIn")))
     profile = ApplicantInfo(full_name="Ada Example", email="ada@example.com", phone=GREEK,
                             location="Athens, Greece")
@@ -225,6 +232,8 @@ async def test_the_queue_can_send_the_reconstructed_step_once(auto, by_itself, m
         def choose(self, elements):
             if any(e["label"] == "No" and e.get("checked") != "true" and "CLICK" in e["operations"]
                    for e in elements):
+                if not stored and "for: No" not in self.opened:
+                    return "ASK_OWNER", "No", "needs_owner"
                 return "CLICK", "No", "answer_2"
             step = super().choose(elements)
             if step[0] == "TYPE_TEXT":
@@ -233,10 +242,14 @@ async def test_the_queue_can_send_the_reconstructed_step_once(auto, by_itself, m
 
     model = Stored()
     application, request = await auto.run(
-        html, facts=[("Phone", GREEK), (WORKED, "No")], models=[judging(model, "none")],
+        html, facts=[("Phone", GREEK), (WORKED, "No")][:2 if stored else 1], models=[judging(model, "none")],
         **dict.fromkeys(autopilot.OPTIONS, True))
     assert application.status == "applied", request.reason
     assert auto.clicks == 1 and request.status == "closed"
+    assert review.await_count == (0 if stored else 2)
+    if not stored:
+        inferred, = [r for r in await rows(StoredAnswer) if r.meaning == WORKED]
+        assert inferred.company == "Invented Robotics" and inferred.value == "No"
 
 
 async def test_employment_history_is_neither_a_consent_nor_a_reason_to_guess():
@@ -244,7 +257,10 @@ async def test_employment_history_is_neither_a_consent_nor_a_reason_to_guess():
     for notice in ("We may share your personal data with our subsidiaries.",
                    "By applying you join our talent pool.", "You agree to pay a fee."):
         assert accepted_by_sending([WORKED + " " + notice])
-    for question in (WORKED, "Are you currently a student or have you ever worked for us?",
+    assert may_deny(WORKED, "Invented Robotics")
+    assert not may_deny(WORKED, "Different Company")
+    for question in (WORKED.replace("student worker", "student"), WORKED.replace("contractor", "customer"),
+                     WORKED.replace("subsidiaries", "clients"), "Are you currently a student or have you ever worked for us?",
                      "Have you worked in the US?", "Have you worked for US?"):
         assert not may_deny(question, "Invented Robotics")
 
@@ -342,3 +358,34 @@ async def test_country_under_education_is_not_an_address(page):
               unattended=True, handoff_s=0.3)
     assert not await page.evaluate("sets.some(([name])=>name==='home')")
     assert all(question != "Country" for question, _ in asked)
+
+
+@pytest.mark.parametrize("owns,holds,allowed", [
+    ("Analyst at Example Labs", True, True),
+    ("Analyst at Example Labs", False, False),
+    ("Intern at Invented France", True, False),
+    ("Technician at a subsidiary", True, False),
+])
+async def test_group_employment_needs_silent_papers_and_an_independent_review(owns, holds, allowed):
+    models = AsyncMock()
+    models.generate_json.side_effect = [
+        Proposal(answer="No", basis="absent", about="Invented Robotics"), Review(holds=holds)]
+    papers = Papers("Lab training", [Fact("employer", "Past employer", owns)], company="Invented Robotics")
+    answer = await infer(models, WORKED, ["Yes", "No"], papers)
+    assert bool(answer) == allowed
+    if allowed:
+        assert answer.value == "No" and models.generate_json.await_count == 2
+        assert all(owns in call.args[0] and "group links" in call.args[0]
+                   for call in models.generate_json.await_args_list)
+
+
+@pytest.mark.parametrize("posting", ["Sunflower is one of our subsidiaries.",
+                                     "Sunflower is part of our group.",
+                                     "Sunflower a été rachetée par Invented Robotics."])
+async def test_a_posting_can_identify_a_former_employer_as_a_subsidiary(posting):
+    from backend.applier.harness.infer import allowed, still_allowed
+
+    papers = Papers("Lab training at Sunflower", company="Invented Robotics", posting=posting)
+    proposal = Proposal(answer="No", basis="absent", about="Invented Robotics")
+    assert allowed(WORKED, ["Yes", "No"], proposal, papers) is None
+    assert not still_allowed(WORKED, "No", papers.company)

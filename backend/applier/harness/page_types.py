@@ -109,6 +109,7 @@ class _Element(Target):
     surround_fields: NotRequired[bool]
     surround_links: NotRequired[str]
     opens_page: NotRequired[bool]
+    opens_menu: NotRequired[bool]
     link_to: NotRequired[str]
     group: NotRequired[int]
     group_size: NotRequired[int]

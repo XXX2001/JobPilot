@@ -86,7 +86,7 @@ from .execute import act
 from .form_config import LOCAL_ONLY_HINT, FormModelConfig, load_form_config, usable_models
 from .form_model import CONCERNS, NO_ANSWER, Fact, ModelChain, _normal, plain_identity
 from .denials import asks_application
-from .infer import WITH_THEM, Papers, company_names, heard_of_it, infer
+from .infer import WITH_THEM, Papers, company_names, group_employment, heard_of_it, infer
 from .outcome import (
     MAYBE_SENT,
     NOT_SENT,
@@ -100,6 +100,7 @@ from .outcome import (
     used_since,
 )
 from .page_types import Control, Identity, Snapshot, controls, identity_of
+from .entry_guard import watch_entry
 from .phone import device_type, wrong_under
 from .site_entry import open_site_form, site_button
 from .snapshot import StalePage, fresh, observe
@@ -121,6 +122,7 @@ from .unattended import (
     ticked_again,
     unproven,
     unproven_countries,
+    withheld,
     written,
 )
 from .writing import TEXT_CHARS, Text, TextWanted, clip, writing_prompt
@@ -205,10 +207,15 @@ _POSTING_APPLY_LINK = """() => {
         String.raw`postuler( maintenant| en ligne| à cette offre| à ce poste)?|` +
         String.raw`je suis intéressé(?:e|\\(e\\))?|i(?:['’]m| am) interested|` +
         String.raw`je postule|candidater|(jetzt )?bewerben)\\W*$`, 'i');
-    const a = [...document.querySelectorAll('a[href]')].find(e =>
+    // A menu can request its choices by POST. Leave it to the guarded entry path.
+    const links = [...document.querySelectorAll('a[href]')];
+    if (links.some(e => e.matches('[aria-haspopup=true][aria-expanded],[aria-haspopup=menu]') &&
+        e.getClientRects().length && /^(?:apply|postuler|bewerben|candidater)\\b/i.test(e.innerText.trim())))
+        return null;
+    const a = links.find(e =>
         /^https?:/.test(e.href) && e.href.split('#')[0] !== location.href.split('#')[0] &&
         e.getClientRects().length && verb.test(e.innerText.trim()));
-    if (!a) return null;
+    if (!a || a.matches('[aria-haspopup=true][aria-expanded],[aria-haspopup=menu]')) return null;
     // Such a link can send a stored profile at once: it is the owner's.
     if (/\\b(saved|stored|enregistrée?|gespeichert\\w*)\\s+(profile?|resume|cv|lebenslauf)|\\b(one|1|un)[ -]?cli(ck|c)\\b|\\b(quick|easy) apply\\b|candidature (rapide|simplifiée)/i
         .test(document.body.innerText)) return null;
@@ -247,7 +254,8 @@ async def _follow_offsite_apply(
     The harness never clicks a link that reads like "Apply", so without this it stops
     on the posting with nothing filled (live runs 2026-11-15: LinkedIn to contactrh.com,
     then FANUC's SuccessFactors posting to its apply page). Links are followed with a
-    plain GET (page.goto), never a click, so no page script runs and nothing is sent.
+    a GET from LinkedIn. On an employer posting a link can run a script, so the
+    press counts as a possible send until its effect is known.
     *public* gets the employer's address as the posting names it, before any redirect.
     """
     refuse_blocked_site(page.url)
@@ -776,11 +784,13 @@ async def check_send(
             "a picture on the page has no text description, read it: " + ", ".join(pictures)[:300])
     # Also what an earlier step said.
     boxes = [*result.accepted_terms, *result.accepted_shown,
+             *(a["question"] for a in result.answers_used if withheld(a)
+               and a["value"].casefold() in {"non", "no"}),
              *(words for words in result.left_unticked if words not in again)]
     with_profile = bool(site and state.site_profile)
     # Behind a modal dialog, what speaks of applying is judged as the form's own words are.
     beyond = read.beyond
-    texts = [*result.step_words, *read.words, *beyond]
+    texts = [*result.step_words, *read.consent_words(), *beyond]
     # Judged by the rule of any page: what a step said on another kind of page than the
     # page of the send, and what a frame of another site says on a page of the job site.
     other = lines_apart(result.strict_words, result.left_words, measured)
@@ -1053,6 +1063,10 @@ class _Review:
                 or not await fresh(self.page, snap, action)
                 or await _read_back(self.bindings) != current):
             return _Ended(RESULT_AWAITING_USER, PAGE_CHANGED)
+        # A widget can change the dial code without changing the input text.
+        if wrong := await self.wrong_number({key: item["value"] for key, item in self.result.typed.items()
+                                            if key not in self.result.passed}):
+            return wrong
         if await _sent_meanwhile(self.result):
             return _Ended(RESULT_NEEDS_VERIFICATION, MAY_BE_SENT)
         return None
@@ -1606,6 +1620,7 @@ class Filling:
             "--no-first-run",
             "--disable-gpu" if platform.system() == "Windows" else "--disable-dev-shm-usage"])
         page = self.page = await new_tab(self.context)
+        watch_entry(page)
         site_policy.watch(page)  # before the first address: every page of this tab counts
         await _note_tab(page, self.state)
         if (site := site_of(self.apply_url)) in ONE_STOP:
@@ -1733,7 +1748,7 @@ class Filling:
             return None
         if found.basis == "posting":
             return replace(once, value=found.value)
-        theirs = WITH_THEM.search(_normal(question)) or answers.of_one_employer(
+        theirs = group_employment(question) or WITH_THEM.search(_normal(question)) or answers.of_one_employer(
             question, options, found.value, self.company)
         async with AsyncSessionLocal() as db:
             kept = await answers.keep_inferred(

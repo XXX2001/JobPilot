@@ -439,7 +439,7 @@ _ASKED = [(answers, language, re.compile(pattern)) for answers, language, patter
 
     ("salary", "en", rf"{_WHAT}{_PAY}(?:expected|desired) {_PAY}salary{_PER}"),
     ("salary", "en", rf"{_WHAT}{_PAY}salary expectations?{_PER}"),
-    ("salary", "fr", rf"{_QUEL}pretentions? salariales?{_PER}"),
+    ("salary", "fr", rf"{_QUEL}pretentions? salariales?(?: pour (?:ce|le) poste)?{_PER}"),
     ("salary", "fr", rf"{_QUEL}salaire (?:(?:annuel|brut) )*(?:souhaite|attendu|desire){_PER}"),
     ("salary", "fr", rf"{_QUEL}remuneration (?:annuelle brute|brute annuelle) "
         rf"(?:souhaitee|attendue){_PER}"),

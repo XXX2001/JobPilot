@@ -151,7 +151,7 @@ _WORDS = frozenset(
     protection traitement traitees traiter rgpd mentions legales charte candidature
     candidatures candidat candidats recrutement cadre finalites fins conformement relative
     relatives concernant obligatoire requis societe entreprise service envoyant soumettant
-    postulant validant cliquant transmettant deposant bouton formulaire ich wir sie haben habe
+    postulant validant cliquant transmettant deposant bouton formulaire cochant case ci dessous ich wir sie haben habe
     hat bin wird werden der die das den dem des ein eine einer eines und oder zu zur zum im in
     mit fur von uber gemass damit hiermit dass meine meiner meinen ihre ihrer unsere unserer
     unseren gelesen akzeptiere akzeptieren stimme stimmen verstanden kenntnis genommen nehme
@@ -642,7 +642,10 @@ def _residual_is_clean(beside, after, around, label: str, company: str, names, d
 # words are not a notice's, so it still waits for the owner.
 _DECLARE = re.compile(
     r"\b(?:i|we|you)\s+(?:hereby\s+)?declare[ds]?\b|\bje\s+declare\b|"
-    r"\bnous\s+declarons\b|\bvous\s+declare[rz]\b|\bich\s+erklare\b"
+    r"\bnous\s+declarons\b|\bvous\s+declare[rz]\b|\bich\s+erklare\b|"
+    # "Vous attestez avoir pris connaissance des ... conditions de votre candidature" (live
+    # 2027-01-02). Of a fact ("j'atteste être majeur") the words that follow still hold it.
+    r"\bj'atteste\b|\bvous\s+attestez\b"
 )
 _HAVING = re.compile(
     r"\b(?:avoir|d'avoir|that\s+i\s+have|to\s+have|que\s+j'ai|dass\s+ich|i\s+have|you\s+have)\b"
@@ -656,6 +659,8 @@ def declares_notice(text: str, company: str = "", names: Sequence[str] = ()) -> 
         return False
     stripped = _HAVING.sub(" ", _DECLARE.sub(" ", stripped))
     stripped = re.sub(r"\b(?:avis|hinweis)\b", "notice", stripped)
+    stripped = re.sub(r"\bconnaissance des (?:donnees necessaires et )?conditions de "
+                      r"(?:votre|ma|la|cette) candidature\b", "connaissance des conditions generales", stripped)
     return notice_only("i accept " + stripped, company, names)
 
 

@@ -63,7 +63,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/follow_up.py` | 111 | Follow-up reminder scanner. |
 | `backend/applier/handover.py` | 461 | The owner acts in one waiting tab from a phone: a link, the tab's picture, the owner's input. |
 | `backend/applier/manual_apply.py` | 79 | The outcome of an attempt, and the manual way: JobPilot only opens the link. |
-| `backend/applier/persona.py` | 519 | Answer the usual form questions from the stored persona, however a form words them. |
+| `backend/applier/persona.py` | 536 | Answer the usual form questions from the stored persona, however a form words them. |
 | `backend/applier/prepare.py` | 1432 | The prepare queue: which form may be filled next, and what becomes of each filled tab. |
 | `backend/applier/recorder.py` | 316 | ApplicationRecorder — extracted from engine._record_application. |
 | `backend/applier/review.py` | 99 | One live attempt: the owner's signals and the filled form he is asked about. |
@@ -78,30 +78,30 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/__init__.py` | 1 | Code-owned browser observations and actions for the OpenJev harness. |
 | `backend/applier/harness/account_flow.py` | 1327 | Code-owned account preparation; no secret enters the decision model. |
 | `backend/applier/harness/accounts.py` | 204 | Encrypted job-site credentials and the password-free account registry. |
-| `backend/applier/harness/agent.py` | 4442 | Observe, choose, and execute bounded application steps up to owner review. |
+| `backend/applier/harness/agent.py` | 4580 | Observe, choose, and execute bounded application steps up to owner review. |
 | `backend/applier/harness/controls.py` | 761 | What a control of a page is, judged by its words: a button, a field, a place for a file. |
-| `backend/applier/harness/denials.py` | 183 | The few questions to which the silence of the papers is a "no". |
-| `backend/applier/harness/entry_guard.py` | 153 | Lets nothing out of the browser between the press of an "Apply" button and the first value. |
-| `backend/applier/harness/execute.py` | 513 | Execute only observed DOM targets through async Playwright. |
+| `backend/applier/harness/denials.py` | 193 | The few questions to which the silence of the papers is a "no". |
+| `backend/applier/harness/entry_guard.py` | 241 | Lets nothing out of the browser between the press of an "Apply" button and the first value. |
+| `backend/applier/harness/execute.py` | 519 | Execute only observed DOM targets through async Playwright. |
 | `backend/applier/harness/form_config.py` | 138 | Load the owner's confirmed form model selection for each use. |
-| `backend/applier/harness/form_model.py` | 1325 | Keep form choices within observed controls and owner-supplied facts. |
-| `backend/applier/harness/infer.py` | 1008 | Answer a question that no stored answer covers from the papers, instead of asking the owner. |
+| `backend/applier/harness/form_model.py` | 1362 | Keep form choices within observed controls and owner-supplied facts. |
+| `backend/applier/harness/infer.py` | 1039 | Answer a question that no stored answer covers from the papers, instead of asking the owner. |
 | `backend/applier/harness/languages.py` | 296 | What the papers prove about the languages a person speaks. |
 | `backend/applier/harness/mailbox.py` | 685 | Read verification mail through the existing Chrome session, without clicking mail. |
 | `backend/applier/harness/marks.py` | 113 | Add shared control numbers without hiding the controls themselves. |
 | `backend/applier/harness/outcome.py` | 385 | What a run of the form driver gives back, and how it stops. |
 | `backend/applier/harness/pace.py` | 126 | A person's pace for typing, the mouse, scrolling and reading. |
-| `backend/applier/harness/page_types.py` | 314 | What the page reader (`snapshot.js`) says of a page. |
-| `backend/applier/harness/phone.py` | 447 | A phone number beside a dialling code that the page shows. |
+| `backend/applier/harness/page_types.py` | 315 | What the page reader (`snapshot.js`) says of a page. |
+| `backend/applier/harness/phone.py` | 471 | A phone number beside a dialling code that the page shows. |
 | `backend/applier/harness/picks.py` | 333 | Choose an entry in a list opened by a search box or button. |
 | `backend/applier/harness/ready.py` | 498 | Whether the form is complete: every field read from the page again, before a send. |
-| `backend/applier/harness/runner.py` | 2038 | Run the form driver for one application, then review or send the filled form. |
+| `backend/applier/harness/runner.py` | 2053 | Run the form driver for one application, then review or send the filled form. |
 | `backend/applier/harness/send_guard.py` | 591 | Visible step evidence and progress during an owner's advance click. |
 | `backend/applier/harness/site_entry.py` | 129 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
 | `backend/applier/harness/snapshot.py` | 369 | Frame-aware DOM snapshots and semantic freshness checks. |
 | `backend/applier/harness/stranger.py` | 207 | Where the "Apply" button of a job page leads a visitor who is signed in nowhere. |
 | `backend/applier/harness/trace.py` | 94 | One line for each step of a form, so that a run can be read afterwards. |
-| `backend/applier/harness/unattended.py` | 3458 | What autopilot may accept, leave out and send without the owner. |
+| `backend/applier/harness/unattended.py` | 3511 | What autopilot may accept, leave out and send without the owner. |
 | `backend/applier/harness/writing.py` | 168 | The prompt for a text that JobPilot writes into a form: a letter or an open answer. |
 
 ## backend/applier/recaptcha_inpage
@@ -122,7 +122,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/browser/account.py` | 33 | Whether the profile e-mail is the mailbox that JobPilot reads. Addresses are never logged. |
 | `backend/browser/bookmarks.py` | 68 | The "JobPilot" bookmark of the JobPilot profile. Edit only while no Chrome uses the profile. |
 | `backend/browser/choices.py` | 274 | The owner's remembered choices: the Chrome profile, the sites JobPilot may use, the phone page. |
-| `backend/browser/chrome.py` | 580 | One long-lived genuine Chrome on a dedicated profile, attached to over CDP. |
+| `backend/browser/chrome.py` | 588 | One long-lived genuine Chrome on a dedicated profile, attached to over CDP. |
 | `backend/browser/quiet.py` | 178 | Use the JobPilot Chrome for a read of JobPilot's own, without getting in a form's way. |
 | `backend/browser/saved_sessions.py` | 17 | The sign-ins that older versions saved per site. Sites of the JobPilot Chrome have none here. |
 | `backend/browser/sessions.py` | 71 | Whether the JobPilot Chrome holds a session for a site. Cookie values are never kept. |

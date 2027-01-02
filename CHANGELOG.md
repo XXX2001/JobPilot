@@ -4,6 +4,20 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## 1.0.3 — 2027-01-02
+
+- **The text of the posting is no longer read as an agreement.** Salary, duties and deadlines that stood on the page
+  before the form opened do not hold a complete form. The same words beside the send button still do.
+- **One-page forms:** the phone number with its country, the city with suggestions, and a cookie banner that covers
+  the fields.
+- **"Do you agree to tell us ...?" about something personal is declined.** The personal question itself stays empty.
+- **"Have you worked for this group?"** is answered with no when the CV shows no such employer and a second look agrees.
+- **A required "I accept" box** is ticked only when the page says what it accepts and your settings allow it.
+- After a cookie banner is refused, JobPilot looks for the "Apply" button again.
+- A first press with sending cut off no longer counts as a possible send when every request is proven stopped.
+
+---
+
 ## 1.0.2 — 2027-01-02
 
 What still stopped complete or nearly complete forms on the first day:

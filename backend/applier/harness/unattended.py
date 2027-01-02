@@ -14,7 +14,7 @@ import unicodedata
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import phonenumbers
 from playwright.async_api import Error as PlaywrightError
@@ -35,6 +35,7 @@ from .form_model import (
     _normal,
     _owner_control,
     _question,
+    declines_disclosure,
     owner_only,
     plain_identity,
     statement,
@@ -470,13 +471,15 @@ _BESIDE = """([node, yes]) => {
     const heading = title && title.nodeType === 1 && !holds(title) ? title : null;
     const before = heading ? heading.innerText || '' :
         title && title.nodeType === 3 ? title.data : '';
-    const parts = [box, ...named, ...(e.labels || []), ...(heading ? [heading] : [])]
+    const parts = [box, ...named, ...refs(e, 'aria-describedby'), ...(e.labels || []), ...(heading ? [heading] : [])]
         .flatMap(n => [n, ...n.querySelectorAll('*')]);
     const drawn = parts.flatMap(n => ['::before', '::after'].map(
         side => getComputedStyle(n, side).content))
-        .filter(text => !['none', 'normal'].includes(text) && /\\p{L}{2}/u.test(text));
+        .filter(text => !['none', 'normal'].includes(text) && /\\p{L}{2}|[0-9€$£]/u.test(text));
     // A link is judged with its address: see the links of the action.
-    const tips = parts.filter(n => !n.matches('a[href]')).map(n => n.title || '');
+    const tips = parts.filter(n => !n.matches('a[href]')).flatMap(n => [
+        n.title || '', n.getAttribute('aria-label') || '', n.getAttribute('aria-description') || '',
+        n.getAttribute('alt') || '']);
     const described = refs(e, 'aria-describedby').map(n => n.textContent);
     const others = [...(group || box.parentElement || box).querySelectorAll(
         group ? control : 'input[type=radio],input[type=checkbox],[role=radio],[role=checkbox],' +
@@ -564,15 +567,7 @@ async def hides_more(
     if following and any(
             word not in _JOINS for word in re.findall(r"\w+", _normal(following["between"]))):
         following = None  # It has a question of its own.
-    # A bare "I accept" / "J'accepte" whose statement is its description, not a line beside it
-    # (live 2026-12-30: Eurofins). required_terms already judged that description; the only text
-    # the page shows at the box is the affirmation, so nothing is hidden.
     around = action.get("full_nearby") or action.get("nearby", "")
-    only_affirm = all(not _normal(t).strip() or _AFFIRMS.fullmatch(_normal(t).strip(" .!*"))
-                      for t in beside["labels"])
-    if (not _question(action) and bool(_AFFIRMS.fullmatch(_normal(label)))
-            and only_affirm and not re.search(r"\w", after) and around and _clear(around)):
-        return False
     held = bool(
         any(more(text) for text in beside["labels"])
         or OPT_IN_WORDS.search(after)
@@ -683,15 +678,13 @@ def required_terms(
         # the question: the answer is no part of it.
         label = action.get("full_label") or action.get("label", "")
         judged = [_question(action), f"{_named(_question(action), names)} {label}"]
-    words_out = _words(action)
-    # A bare "I accept" / "J'accepte" box with the statement beside it, not in its own label
-    # (seen live 2026-12-30: Eurofins). The statement is what is accepted, and what is kept.
-    bare = (
-        _box(action) and not _question(action) and bool(around)
-        and bool(_AFFIRMS.fullmatch(_normal(action.get("full_label") or action.get("label", ""))))
-    )
-    if bare:
-        judged.append(_named(around, names))
+        for _, target in _links(action):
+            path = re.sub(r"[\W_]+", " ", _normal(unquote(urlsplit(target).path)))
+            if not target or OPT_IN_WORDS.search(path) or _COSTS.search(path):
+                return None  # A link can contradict its title.
+    # "Nearby" may rule out a notice. Only the box's own statement can authorise one.
+    elif only_affirms(action.get("full_label") or action.get("label", "")):
+        return None
 
     def _ok(text: str) -> bool:
         return (accept and notice_only(text, company, names)) or (
@@ -700,12 +693,6 @@ def required_terms(
     # The "declare" verb trips _MORE_ASKED on the statement; that is the accepted declaration.
     more_around = bool(_MORE_ASKED.search(_normal(around))) and not (
         declare and declares_notice(around, company, names))
-    if bare and any(_ok(text) for text in judged if text is around or text == _named(around, names)):
-        seen: list[str] = []
-        for part in re.split(r"(?<=[.!?])\s+", " ".join(around.split())):
-            if part and part not in seen:
-                seen.append(part)
-        words_out = " ".join(seen)
     if (
         action.get("required")
         and any(_ok(text) for text in judged)
@@ -716,7 +703,7 @@ def required_terms(
         # What stands around the box may ask for more than its label says.
         and not OPT_IN_WORDS.search(around) and not more_around
     ):
-        return words_out
+        return _words(action)
     return None
 
 
@@ -762,7 +749,8 @@ def for_the_site(action: Control) -> bool:
 
 def withheld(entry: Answer) -> bool:
     """A private question that got the site's own "I prefer not to say"."""
-    return (entry.get("fact_id") or "").startswith("withheld_") and withholds(entry["value"])
+    return (entry.get("fact_id") or "").startswith("withheld_") and (
+        withholds(entry["value"]) or declines_disclosure(entry["question"], entry["value"]))
 
 
 def _only_offers(words: str) -> bool:
@@ -1413,7 +1401,9 @@ def _without(lines: list[str], boxes: Iterable[str]) -> list[str]:
         if not (question.strip() and answer.strip()):
             continue
         asked = re.compile(_as_shown(question) + r"[\s*:]*")
-        given = re.compile(_as_shown(answer) + r"[\s.]*")
+        # An inline submit button may run directly into the label. Require the
+        # whole remaining line, and keep requiring this answer's own question.
+        given = re.compile(_as_shown(answer) + r"[\s.]*(?:Send application|Submit application|Envoyer ma candidature)?")
         both = re.compile(asked.pattern + given.pattern)
         above = ""
         for at, line in enumerate(lines):
@@ -1765,7 +1755,15 @@ READ_PAGE = r"""({whole, behind: allBehind, notice: noticeOfSite, powered, found
     const pictures = [], rows = [], letters = t => /\p{L}{2}/u.test(t || '');
     const countries = [], above = [], filled = [], stored = [], ticked = [], done = new Set();
     const tickedBack = [], chosenBack = [], hiddenBack = [], tickedAlso = [], fileValues = [];
-    const given = [];
+    const given = [], posting = [];
+    // A posting with an Apply button and no fields. Keep a reference
+    // to the very same visible text nodes. A new document loses this evidence.
+    const postingButton = !allBehind && whole && window === top && c &&
+        !document.querySelector('input:not([type=hidden]),textarea,select,iframe,[contenteditable]') &&
+        [...document.querySelectorAll('button,[role=button]')].find(e =>
+            /^(postuler|apply(?: now)?)$/i.test(e.innerText?.trim()) &&
+            e.checkVisibility() && !e.closest('form,dialog,[role=dialog]'));
+    if (postingButton && !c.posting) c.posting = new WeakMap();
     // The number of an element, as the page reader gives it.
     const number = e => { if (!c.ids.has(e)) c.ids.set(e, c.next++);
         const n = c.ids.get(e); c.nodes.set(n, e); return n; };
@@ -2114,6 +2112,19 @@ READ_PAGE = r"""({whole, behind: allBehind, notice: noticeOfSite, powered, found
             if (!e.checkVisibility()) continue;
             if (!back) {
                 if (field(e)) filled.push(e.getBoundingClientRect());
+                if (c?.posting && !e.childElementCount &&
+                    e.matches('p,li,div,span,dd,h1,h2,h3,h4,h5,h6') && e.innerText?.trim() &&
+                    decoration(e)) {
+                    const text = e.innerText.trim();
+                    const pay = !!e.closest('[itemprop=baseSalary],[class*=salary i],' +
+                        '[class*=salaire i],[class*=remuneration i]') ||
+                        /^(salaire|rémunération|salary)\s*:?$/i.test(
+                            e.previousElementSibling?.innerText?.trim());
+                    if (postingButton && !c.posting.has(e)) c.posting.set(e, {text, pay});
+                    const old = c.posting.get(e);
+                    if (old?.text === text)
+                        posting.push([text, old.pay && pay, e.getBoundingClientRect()]);
+                }
                 picture(e);
                 pair(e);
             }
@@ -2415,7 +2426,10 @@ READ_PAGE = r"""({whole, behind: allBehind, notice: noticeOfSite, powered, found
     // A banner with no field after it is not the head of a form, and one that is drawn on
     // the form or under it is not in the head of the page.
     pictures.push(...above.filter(([, box]) => !clear(box)));
-    return {words: words.join('\n'), values, hidden, state, behind: behind.join('\n'),
+    if (postingButton && !filled.length) filled.push(postingButton.getBoundingClientRect());
+    return {posting: posting.filter(([, , r]) => r.height && clear(r) &&
+                filled.every(f => r.bottom <= f.top)).map(([text, pay]) => [text, pay]),
+            words: words.join('\n'), values, hidden, state, behind: behind.join('\n'),
             listed: stored.join('\n'), ticked, tickedBehind: tickedBack, shown, narrowed,
             chosenBehind: chosenBack, said: spoken, hiddenBehind: hiddenBack, tickedAlso,
             fileValues, given, document: performance.timeOrigin, afterNotice, pieces,
@@ -2429,6 +2443,13 @@ _CLOSED = r"""function () {
          [...n.childNodes].some(shows));
     return !!this.host?.checkVisibility() && [...this.childNodes].some(shows);
 }"""
+
+
+# French descriptions of work. "Approvisionnement" is not "approval",
+# "démarche qualité" is not solicitation. Leave every surrounding word intact.
+_DUTY = re.compile(
+    r"\b(?:approvisionnements?|d[ée]marche (?:qualit[ée]|qh?se)|"
+    r"garantir l['’]exactitude des (?:mesures|analyses|r[ée]sultats))\b", re.I)
 
 
 @dataclass
@@ -2481,6 +2502,35 @@ class PageRead:
     # bears the applicant's name, each with the texts that stand over its field.
     addresses: dict[str, list[str]] = field(default_factory=dict[str, list[str]])
     signature: str = ""
+    posting: list[tuple[str, bool]] = field(default_factory=list[tuple[str, bool]])
+
+    def consent_words(self) -> list[str]:
+        """Resolve ambiguous words only in the same posting above the newly opened form.
+
+        Both the browser and the block reader must show the exact same standalone
+        line once each. A copy in a field, attribute or condition is still judged.
+        """
+        if not self.posting or len(self.words) != 1:
+            return self.words
+        lines = [line for line in self.words[0].split("\n") if line.strip()]
+        known = {line: pay for line, pay in self.posting if "\n" not in line}
+        for at, raw in enumerate(lines):
+            line = raw.strip()
+            if line not in known:
+                continue
+            plain = _normal(line)
+            if known[line] and re.fullmatch(r"[1-9]\d{4,5} ?(?:€|eur)", plain):
+                beside = " ".join(lines[max(0, at - 3):at] + lines[at + 1:at + 4])
+                if _NOT_BESIDE_PAY.search(_normal(beside)) or _ORDERS.search(_normal(beside)):
+                    continue
+                replacement = "—"
+            elif _DUTY.search(line):
+                replacement = _DUTY.sub("—", line)
+            else:
+                continue
+            if self.words[0].count(line) == 2:
+                lines[at] = replacement
+        return ["\n".join(lines)]
 
     @property
     def apart(self) -> list[str]:
@@ -2516,7 +2566,7 @@ def step_lines(read: PageRead, measured: bool) -> tuple[list[str], list[str], li
     which count when the send is elsewhere. A rule of the job site excuses a line only
     where the step and the send both stand on that site, in a frame that the site writes.
     """
-    said = [*read.words, *read.beyond]
+    said = [*read.consent_words(), *read.beyond]
     strict = conditions(said)
     if not measured:
         return strict, strict, []
@@ -2544,8 +2594,8 @@ def _closed_roots(node: dict):
             stack.append(inner)
 
 
-async def _shows_closed(page: Page) -> bool:
-    """Whether a closed shadow root shows something, in any frame."""
+async def _shows_closed(page: Page, *, any_root: bool = False) -> bool:
+    """Whether a closed shadow root shows something, or exists at all for the entry guard."""
     for frame in page.frames:
         try:
             session = await page.context.new_cdp_session(
@@ -2557,6 +2607,8 @@ async def _shows_closed(page: Page) -> bool:
         try:
             tree = await session.send("DOM.getDocument", {"depth": -1, "pierce": True})
             for node in _closed_roots(tree["root"]):
+                if any_root:
+                    return True
                 found = await session.send("DOM.resolveNode", {"backendNodeId": node})
                 said = await session.send("Runtime.callFunctionOn", {
                     "functionDeclaration": _CLOSED, "returnByValue": True,
@@ -2989,6 +3041,7 @@ async def _read(page: Page, facts: list[Fact] | tuple[()] = ()) -> PageRead:
         beside_notice=_beside_notice(frames, own_page(page.url)),
         ticked_also=[name for _, _, f in read for name in f["tickedAlso"]],
         addresses=addresses,
+        posting=frames[0]["posting"] if len(read) == len(frames) == 1 else [],
         unlisted_files=[(frame, f["document"], node, name) for frame, back, f in read
                         if not back for name, node in f["fileValues"]],
         # What stands behind the dialog may change as it likes, a frame there as well: its

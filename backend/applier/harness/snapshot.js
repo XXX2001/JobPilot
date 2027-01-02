@@ -55,6 +55,25 @@
     }
     return null;
   };
+  // query traverses the shadow roots of the descendants. A component can
+  // also put the input and options in its own root or assign them to slots.
+  const insideComponent = (host,selector) => host.shadowRoot ?
+    [...query(host,selector),...query(host.shadowRoot,selector)] : query(host,selector);
+  // A phone component takes the whole international number and displays its
+  // national part. Its select options are not prefixes of the current number.
+  cache.phoneHost = e => e?.matches('input[type=tel]') && closest(e,'spl-phone-field');
+  cache.phoneData = e => {
+    const host=cache.phoneHost(e);
+    if (!host) return null;
+    const codes=[host,...insideComponent(host,'*')].filter(n=>!closest(n,'spl-select-option,[role=option],option,[role=listbox]') &&
+      n.checkVisibility({checkVisibilityCSS:true,checkOpacity:true})).flatMap(n=>
+        [...n.childNodes].filter(t=>t.nodeType===3).flatMap(t=>
+          [...t.data.matchAll(/(?:^|[\s(])\+(\d{1,4})(?=$|[\s)])/g)].map(m=>m[1])));
+    try {
+      const data=JSON.parse(host.getAttribute('value'));
+      return [data.country,data.value,data.internationalFormat,[...new Set(codes)]];
+    } catch { return []; }
+  };
   const safe = e => !['password','file','hidden'].includes(e.type);
   // Whether a button stands in a dialog box that holds an application form: the button that
   // closes such a box takes the form away with it.
@@ -270,7 +289,14 @@
   const listButton = e => !limits.byDialog && cache.readsPickers &&
     e.matches('button[type=button][aria-haspopup=listbox]') && !cache.ofSite(e);
   cache.rememberLists=()=>{cache.standing=new Map(shownLists().map(l=>[l,l.textContent]));};
+  cache.cityBox = e => e?.matches('input') && closest(e,'spl-autocomplete');
   cache.openList = (owner=cache.lastPicker) => {
+    // The suggestions belong to this component even across an open shadow root.
+    const host=cache.cityBox(owner);
+    if (owner?.isConnected && host && insideComponent(host,'input').length===1) {
+      const options=insideComponent(host,'spl-select-option').filter(shown);
+      return options.length ? host : null;
+    }
     if (!owner?.isConnected || !(picker(owner) || listButton(owner))) return null;
     const lists=shownLists(), named=['aria-controls','aria-owns'].flatMap(a=>references(owner,a));
     const own=lists.filter(l=>named.some(n=>n===l || n.contains(l)));
@@ -284,6 +310,7 @@
     return free.length===1 ? free[0] : null;
   };
   cache.rows = list => {
+    if (list.matches('spl-autocomplete')) return insideComponent(list,'spl-select-option').filter(shown);
     const named=query(list,'[role="option"]').filter(shown);
     if (named.length) return named;
     const texts=query(list,'*').filter(e=>!e.matches('script,style') && shown(e) &&
@@ -353,7 +380,8 @@
       e.getAttribute('href'),scope?.innerText?.slice(0,6000)||'',submits(e),files(e),
       e.tagName==='SELECT' ? [...e.options].map(o=>[o.value,o.label,o.disabled,
         !!o.closest('optgroup[disabled]')]) : null, e.innerText||'',
-      field(e)||yesNo(e) ? context(e).text : '', picker(e)?.chosen ?? null];
+      field(e)||yesNo(e) ? context(e).text : '', picker(e)?.chosen ?? null,
+      affirmation(e) ? linksOf(e,context(e)) : null];
   };
   cache.visible=visible;
   cache.usable=usable;
@@ -574,6 +602,31 @@
         !allControls.some(e=>c.contains(e)));
     return {text:header ? name(header) : '',sources:header ? [header] : []};
   };
+  // A bare affirmation needs a statement of its own. An explicit description
+  // or a single title and checkbox in one block can supply it. Do not search
+  // the form for a privacy link, or skip intervening controls.
+  const affirmation = e => ['checkbox','switch'].includes(role(e)) &&
+    /^\s*(?:j['’]accepte|i agree|ich stimme zu)[\s*.!]*$/i.test(clean(name(e)));
+  const statementOf = e => {
+    const ids=(e.getAttribute('aria-describedby')||'').trim().split(/\s+/).filter(Boolean);
+    let sources=references(e,'aria-describedby');
+    if (ids.length!==sources.length) return null;
+    if (!ids.length) {
+      const row=e.closest('label') || e, box=row.parentElement;
+      if (!box || box.matches('body,form,footer,nav,aside') ||
+          query(box,selector).some(n=>n!==e && !n.matches('a[href]'))) return null;
+      const label=e.labels?.length===1 && e.labels[0]===row.nextElementSibling ? e.labels[0] : null;
+      const title=row.previousElementSibling;
+      if (!title?.matches('p,div,span,strong,h1,h2,h3,h4,h5,h6,a[href],[role=heading]') ||
+          [...box.childNodes].some(n=>n!==row && n!==title && n!==label &&
+            (n.nodeType===1 && rendered(n) || n.nodeType===3 && clean(n.data)))) return null;
+      sources=[title];
+    }
+    if (sources.some(n=>!shown(n) || n.contains(e) || closest(n,'footer,nav,aside,[aria-hidden=true]') ||
+        query(n,selector).some(c=>!c.matches('a[href]')))) return null;
+    const text=clean(sources.map(n=>n.innerText).join(' '));
+    return text && text.length<=2000 ? {text,sources} : null;
+  };
   const context = e => {
     const owner=cache.entries.get(e);
     if (owner?.isConnected) return {text:name(owner) || context(owner).text,sources:[],skipped:[]};
@@ -613,6 +666,10 @@
       } else if (p.matches('tr,[role="row"]') && (isChoice || !name(e))) candidate=rowName(p);
       if (candidate?.text) return {...candidate,skipped};
     }
+    if (affirmation(e)) {
+      const own=statementOf(e);
+      return {...(own || {text:'',sources:[]}),skipped};
+    }
     if (role(e)==='radio' || yesNo(e)) {
       const first=runHead(e);
       let root=parent(within(first.getRootNode(),first));
@@ -644,7 +701,7 @@
   const linksOf = (e,ctx) => {
     const links=[...new Set([e,...(e.labels||[]),...references(e,'aria-labelledby'),
       ...ctx.sources,...(option(e)?.box ? [option(e).box] : []),
-      ...(ctx.mark && option(e)?.asked ? [titleNode(e)] : [])].flatMap(n=>query(n,'a[href]')))]
+      ...(ctx.mark && option(e)?.asked ? [titleNode(e)] : [])].flatMap(n=>n.matches('a[href]') ? [n] : query(n,'a[href]')))]
       .map(a=>({text:clean(a.textContent),href:a.href,
         said:[a.getAttribute('aria-label')||'',a.getAttribute('title')||'',
           ...references(a,'aria-describedby').map(n=>n.textContent)].map(clean).filter(Boolean)}));
@@ -914,7 +971,8 @@
     return to && /^https?:$/.test(to.protocol) && to.origin===location.origin &&
       to.href.split('#')[0]!==location.href.split('#')[0] ? to.href : '';
   };
-  const opens = e => leads(e) &&
+  const menuLink = e => leads(e) && e.matches('[aria-haspopup=true][aria-expanded],[aria-haspopup=menu]');
+  const opens = e => leads(e) && !menuLink(e) &&
     !e.onclick && !e.onmousedown && !e.onmouseup && !e.onpointerdown;
   const placeholder=new RegExp('^(?:(?:please )?(?:select|choose)|(?:veuillez )?(?:s[ée]lectionne|choisi)|'+
     '(?:bitte )?(?:aus)?w[äa]hlen)|^[-–—]+$|(?:\\.\\.\\.|…)$','i');
@@ -1011,6 +1069,7 @@
       ...(['link','tab'].includes(rname) || rname==='button' && e.tagName==='A'
         ? {opens_page:opens(e)} : {}),
       // Where a link leads, also when a script of the page runs on its press.
+      ...(menuLink(e) ? {opens_menu:true} : {}),
       ...(addressOf(e) ? {link_to:addressOf(e)} : {})};
     if (isChoice) {
       // Every answer to one question shares the group, with or without a question text.

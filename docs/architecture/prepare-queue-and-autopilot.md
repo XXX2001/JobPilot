@@ -199,6 +199,10 @@ One setting with four values (`backend/applier/autopilot.py#Autopilot`, field `s
 - At Prepare, picked forms wait for the owner's Send, and the owner's own picks start outside the active hours too.
 - A run started with `--autopilot` is at Send. It can be switched off, but not to Find or Prepare.
 
+### Earlier work for a group
+
+The prior employment question can list employment types, including temporary work, student jobs and contracts. For subsidiaries the proposal and independent review must consider all employers, assignments, aliases and group links in the papers and posting. A match with the employer or evidence of a possible link prevents inferring a negative answer. The inference is saved for that employer and reviewed again on a later application, since a different posting may name a subsidiary (`backend/applier/harness/infer.py#group_employment`). JobPilot has no independent register of corporate ownership.
+
 ### One retry
 
 A job that was tried can be picked once more (`backend/applier/autopilot.py#_retryable`). All of these must hold:
@@ -241,6 +245,8 @@ All of these must hold. If one fails before the click, a form that the owner sta
 | A CAPTCHA that is all the form lacks gets one automated try, after every check before a send has passed ([captcha](captcha.md)) | `backend/applier/harness/agent.py#_Run.solve_captcha` |
 | A CAPTCHA, a sign-in or a press by the owner is waited for 60 seconds, not longer. With a [phone link](phone-handover.md) the wait lasts as long as the link | `backend/applier/harness/runner.py#UNATTENDED_WAIT_S`, `backend/applier/harness/agent.py#_Run.owner_wait_s` |
 
+A separate question may ask whether the applicant wants to disclose a sensitive detail. For a required radio group or select with an affirmative option, JobPilot can choose a plain “No” or “Non” only when the entire question matches a known invitation to disclose (`backend/applier/harness/form_model.py#declines_disclosure`). It records the refusal for this application. It leaves the detail itself private. Questions about work authorisation or data processing do not qualify.
+
 **What counts as a required notice** (`backend/applier/harness/unattended.py#required_terms`). All of these must hold:
 
 - The control is required and empty. It is a box of its own, or the one answer of a question when that answer is a plain yes: "Oui", "Yes", "Ja", "J'accepte", "I agree" or "Ich stimme zu" (`backend/applier/harness/unattended.py#_AFFIRMS`). The words of such a question are the question itself. A question with two answers ("Oui" and "Non"), or with one answer that is not a plain yes, stays the owner's.
@@ -254,9 +260,13 @@ The application keeps the words, the answer and the address of each linked page,
 
 Before the send, the accepted words are taken out of the sentences of the page. An answer such as "I agree" is taken out only right under its own question, or right after it on its line (`backend/applier/harness/unattended.py#page_texts`). The same words anywhere else hold the form.
 
+A bare affirmation such as “J’accepte” needs a statement tied to that control. A group question, a visible description it names or the single title directly above it in its own block can supply that statement. Nearby words may veto an acceptance. A general privacy link elsewhere cannot authorise it. The driver records the accepted words and link targets.
+
 With `declare_notices`, a box that only *declares* having read and accepted a notice is also ticked: the thing declared is the reading and accepting of a notice or terms, the same act as ticking the notice (`backend/applier/harness/unattended.py#declares_notice`). The declaration may be the box's own label or stand beside a bare "J'accepte" as its description. A declaration of a fact ("my answers are true", "I have no criminal record"), or one that also accepts marketing or data sharing, is not this and still waits for the owner. A sentence the owner accepts by ticking its box is not counted again at the button as accepted by sending (`backend/applier/harness/unattended.py#accepted_by_sending`).
 
 #### 3. After filling
+
+A posting can stay visible when the form opens on the same page. For the check of agreements, `backend/applier/harness/unattended.py#PageRead.consent_words` distinguishes a labelled salary and a few French descriptions of work from a charge or declaration. It needs the same text on the same element before and after the form opens, above and outside the form. A second occurrence, including a copy beside the send button, still counts. The check of changes before sending uses the full text.
 
 The run ends without a send when a dialog is open, a sign-in is needed, a confirmation is already shown, the form is gone after a step that may have sent it, a press of the owner changed nothing, or the form was cancelled. It goes to the owner when it waits for a CAPTCHA or a permission, when the ready report is not complete, or when there is no button that sends (`backend/applier/harness/runner.py#Filling.finished`). A ready report needs: something filled, nothing missing, invalid or not read back, no further step, the CV attached where asked, and nothing in doubt (`backend/applier/harness/ready.py#check_ready`).
 

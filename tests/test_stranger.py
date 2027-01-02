@@ -134,7 +134,7 @@ async def test_a_press_that_leads_to_no_form_stays_refused(site):
     '<p>Identifiez-vous</p><a href="/form">Se connecter</a><a href="/help">Aide</a>'])
 async def test_a_button_that_asks_for_the_way_leads_to_it(site, way):
     site.offer, site.way = ASKS, way
-    result = await apply(site, PRESS, PRESS, FILL)
+    result = await apply(site, PRESS, FILL)
     assert site.page.url.endswith("/form") and len(result.typed) == 1, result
     assert [cookie for _, cookie, _ in site.posts] == [None] and not result.maybe_sent
 
@@ -375,3 +375,39 @@ async def test_the_posting_names_the_public_address(browser, monkeypatch, postin
     await runner._follow_offsite_apply(page, None, named.append)
     assert page.url.endswith("visit=ada") and named == ["https://jobs.example/o?id=7"]
     await context.close()
+
+
+async def test_the_first_path_to_a_menu_never_uses_the_applicant_session(site):
+    site.offer = ASKS.replace('Ajouter à ma sélection', '<span>Ajouter cette offre à ma sélection</span>'
+                              '<span>Offre ajoutée à ma sélection</span>')
+    site.way = '<a href="/form">Aller sur le site du partenaire pour postuler</a>'
+    await site.page.goto(site.address + "/offer")
+    await runner._follow_offsite_apply(site.page)
+    assert site.posts == [] and site.page.url.endswith("/offer")
+    result = await run(site.page, models=[Posting([PRESS, FILL])],
+                       stranger=partial(stranger.leads_to, site.page.url))
+    assert len(result.typed) == 1 and site.page.url.endswith("/form"), result
+    assert [cookie for _, cookie, _ in site.posts] == [None] and not result.maybe_sent
+
+
+@pytest.mark.parametrize("navigate", [False, True])
+async def test_a_job_can_load_after_refusing_cookies(site, navigate):
+    from tests.test_one_click_fields import BANNER
+
+    late = """<h1>Technicien</h1><p style="height:1400px">Description</p>
+        <script>setTimeout(()=>document.body.insertAdjacentHTML('beforeend',
+            '<a href="/form">Postuler</a>'), 800)</script>"""
+    site.pages["/next"] = late
+    after = "location.href='/next'" if navigate else "banner.remove()"
+    site.offer = ("<h1>Technicien</h1>" if navigate else late) + BANNER.replace("banner.remove()", after)
+
+    class PostingUntilForm(Posting):
+        async def complete_json(self, *args, **kwargs):
+            answer = await super().complete_json(*args, **kwargs)
+            if len(self.pages) == 2:
+                assert any(e["label"] == "Postuler" for e in self.pages[-1]["elements"])
+                return {**answer, "page_kind": "job_description"}
+            return answer
+
+    result = await apply(site, ("CLICK", "Reject All", "none"), PRESS, FILL, model=PostingUntilForm)
+    assert len(result.typed) == 1 and not result.maybe_sent and not site.posts

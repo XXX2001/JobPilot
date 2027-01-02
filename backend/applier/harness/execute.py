@@ -64,7 +64,7 @@ async def _focused(element: ElementHandle):
 # Checks the focus and inserts in one step of the page, so nothing can take the focus between.
 # No key is pressed: a button, a box or a list ignores inserted text, and here it cannot even
 # reach another field. A page may set its own separators, case and length limit, nothing else.
-_INSERT = """async (e, [before, piece, first]) => {
+_INSERT = """async (e, [before, piece, first, national]) => {
     const input = 'value' in e, root = e.getRootNode();
     const plain = s => s.replace(/\\s+/g, ' ').trim();
     const marks = s => s.replace(/[^\\p{L}\\p{N}]/gu, '').toLocaleLowerCase();
@@ -73,6 +73,8 @@ _INSERT = """async (e, [before, piece, first]) => {
         if (e.type === 'number' && !e.value) return true;  // The browser refuses it: read later.
         const shown = input ? e.value : e.innerText;
         const full = shown.length >= limit;
+        if (national && window.__jobpilotHarness.phoneHost(e) && marks(shown) === national)
+            return true;  // The caller verifies the component's country and full number too.
         return [plain, marks].some(f => f(shown) === f(text.slice(0, limit)) ||
             full && f(shown) && f(text).startsWith(f(shown)));
     };
@@ -108,7 +110,8 @@ def _interrupted(label: str, focus_taken: bool):
     return interrupted
 
 
-async def enter_text(page: Page, element: ElementHandle, text: str, label: str = "") -> bool:
+async def enter_text(page: Page, element: ElementHandle, text: str, label: str = "",
+                     *, national_digits: str = "") -> bool:
     """Replace the text of the focused field, piece by piece, and stop at the first deviation.
 
     The last piece is checked like the others, so a text that goes in at once and a text that
@@ -119,9 +122,10 @@ async def enter_text(page: Page, element: ElementHandle, text: str, label: str =
     passes the focus on by itself does the same, so the caller looks what stands in front.
     """
     done = ""
-    for piece in pace.pieces(page, text):
+    # A phone widget can consume the dial code before the next character arrives.
+    for piece in [text] if national_digits else pace.pieces(page, text):
         state = "focus" if not await _focused(element) else await element.evaluate(
-            _INSERT, [done, piece, not done])
+            _INSERT, [done, piece, not done, national_digits])
         if state == "full":
             break  # Nothing is left to enter here; the caller compares what the field holds.
         if state != "ok":
@@ -436,6 +440,7 @@ def worked_outside(page: Page) -> bool:
 
 async def act(
     page: Page, snap: Snapshot, action: Action, text: str | None = None, *, answer: bool = False,
+    national_digits: str = "",
 ) -> bool | None:
     if action not in snap["actions"]:
         raise StalePage("Page changed since this decision. Observe again.")
@@ -465,7 +470,8 @@ async def act(
             else:
                 await page.mouse.click(x, y, delay=pace.press_ms(page))
                 if action["kind"] == "fill" and text is not None and await enter_text(
-                        page, element, text, action.get("label", "")) and await kept_in_front(
+                        page, element, text, action.get("label", ""), national_digits=national_digits
+                ) and await kept_in_front(
                         snap, action):
                     # Something took the focus and stands over the field: the owner's turn,
                     # as when it comes in the middle of a text that goes in letter by letter.

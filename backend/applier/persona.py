@@ -70,6 +70,23 @@ def home_country(options: Sequence[str], location: str, facts: Sequence[Fact] = 
     return matches[0] if len(matches) == 1 else None
 
 
+def city_suggestion(options: Sequence[str], location: str, facts: Sequence[Fact]) -> str | None:
+    """Match the whole city and the explicit home country, never a prefix or the first hit."""
+    home = [part.strip() for part in location.split(",")]
+    if len(home) not in (2, 3) or not home_country([home[-1]], location, facts):
+        return None
+    matches = []
+    for option in options:
+        parts = [part.strip() for part in option.split(",")]
+        if (len(parts) in (2, 3) and _normal(parts[0]) == _normal(home[0])
+                and (len(home) == 2 or len(parts) == 3 and _normal(parts[1]) == _normal(home[1]))
+                and home_country([parts[-1]], location, facts)
+                and all(re.fullmatch(r"[^\W\d_]+(?:[ .'-]+[^\W\d_]+)*", part)
+                        for part in parts)):
+            matches.append(option)
+    return matches[0] if len(matches) == 1 else None
+
+
 def _everywhere(place: str | None, countries: frozenset[str]) -> bool | None:
     """True: the question is on the whole EU. False: on a part of it. None: not known, or more.
 

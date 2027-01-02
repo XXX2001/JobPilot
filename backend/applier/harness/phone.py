@@ -254,6 +254,27 @@ _NODE = """k => { for (const [node, e] of window.__jobpilotHarness.nodes) if (e 
     return null; }"""
 
 
+async def component(frame: Frame, node: int) -> list[object] | None:
+    """The structured number of a phone component, [] if it cannot be read."""
+    return await frame.evaluate("""node => {
+        const c = window.__jobpilotHarness;
+        return c?.phoneData?.(c.nodes.get(node)) ?? null;
+    }""", node)
+
+
+def _matches_component(parts: list[object], stored: str, shown: str) -> bool:
+    number = abroad(stored)
+    if not number or len(parts) != 4:
+        return False
+    country, local, full, codes = parts
+    code = str(number.country_code)
+    return bool(isinstance(country, str) and country.upper() == phonenumbers.region_code_for_number(number)
+                and isinstance(full, str) and full.startswith("+") and abroad(full) == number
+                and isinstance(local, str) and under_code(code, local, stored)
+                and under_code(code, shown, stored, seen=bool(codes))
+                and codes in ([], [code]))
+
+
 async def code_beside(frame: Frame, node: int) -> tuple[str, bool] | None:
     """The dialling code that the page shows beside a field, and whether it stands there as text.
 
@@ -328,6 +349,9 @@ async def wrong_under(frame: Frame, node: int, value: str, shown: str) -> str | 
     if not is_number(value):
         return None
     try:
+        if (parts := await component(frame, node)) is not None:
+            return None if _matches_component(parts, value, shown) else (
+                "the phone widget does not confirm the stored country and number")
         beside = await code_beside(frame, node)
     except PlaywrightError:
         return "the page could not be read beside this field: check the field"
@@ -443,5 +467,5 @@ async def _close(page: Page, control: ElementHandle) -> None:
         await page.keyboard.press("Escape")
 
 
-__all__ = ["abroad", "asks_country", "choose_country", "choose_in_box", "code_beside",
+__all__ = ["abroad", "asks_country", "choose_country", "choose_in_box", "code_beside", "component",
            "device_type", "fits", "is_number", "national", "no_country", "selected_country", "under_code", "wrong_country", "wrong_under"]

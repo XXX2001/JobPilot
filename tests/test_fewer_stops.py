@@ -16,7 +16,7 @@ from backend.applier.harness.form_model import Fact
 from backend.applier.harness.infer import Papers, Proposal, Review
 from backend.database import AsyncSessionLocal
 from backend.models.assist import StoredAnswer
-from tests.test_autopilot_send import FILL, NAME, auto, form  # noqa: F401
+from tests.test_autopilot_send import FILL, NAME, auto, by_itself, form, judging  # noqa: F401
 from tests.test_harness_facts import page, run, short_handoffs  # noqa: F401
 from tests.test_harness_one_tab import Posting
 from tests.test_harness_runner import browser, offline, tab  # noqa: F401
@@ -133,9 +133,14 @@ async def test_the_next_page_that_sends_by_itself_reaches_nobody(page, monkeypat
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_a_beacon_of_a_page_that_is_left_counts_as_a_possible_send(browser):  # noqa: F811
-    """Seen 2027-01-01 with a real server: such a request passes the route of the browser."""
+@pytest.mark.parametrize("discard", [False, True])
+async def test_a_beacon_of_a_page_that_is_left_counts_as_a_possible_send(browser, monkeypatch, discard):  # noqa: F811
+    """A pagehide beacon may pass the route even when replacing a blocked posting."""
+    from backend.applier.harness.entry_guard import watch_entry
+
     got = []
+    action = f"{POST};{POST}" if discard else "location.href = '/form'"
+    monkeypatch.setattr(agent, "_ENTRY_LOOKS", 3)
 
     class Employer(BaseHTTPRequestHandler):
         def answer(self, body: str) -> None:
@@ -146,10 +151,9 @@ async def test_a_beacon_of_a_page_that_is_left_counts_as_a_possible_send(browser
 
         def do_GET(self):
             self.answer({"/form": "<label>Known<input></label><label>Other<input></label>"}.get(
-                self.path, """<button>Postuler</button><script>
+                self.path, """<link rel="icon" href="data:,"><button>Postuler</button><script>
                     addEventListener('pagehide', () => navigator.sendBeacon('/apply', 'profile'));
-                    document.querySelector('button').onclick = () => location.href = '/form'
-                </script>"""))
+                    document.querySelector('button').onclick = () => {""" + action + "}</script>"))
 
         def do_POST(self):
             got.append(self.path)
@@ -162,10 +166,21 @@ async def test_a_beacon_of_a_page_that_is_left_counts_as_a_possible_send(browser
     Thread(target=server.serve_forever, daemon=True).start()
     context = await browser.new_context()
     page = await context.new_page()
+    watch_entry(page)
     await page.goto(f"http://127.0.0.1:{server.server_port}/offer")
-    result = await run(page, models=[Posting(STEPS)])
-    await context.close()
-    server.shutdown()
+    try:
+        if discard:
+            from backend.applier.harness.form_model import ModelChain
+            from tests.form_driver import setup
+
+            chain = ModelChain([Posting([STEPS[0]] * 3)], max_calls=5)
+            result = await agent.run_harness(page, setup(
+                goal="Apply", chain=chain, facts=[], documents={}, unattended=True, alone=True))
+        else:
+            result = await run(page, models=[Posting(STEPS)])
+    finally:
+        await context.close()
+        server.shutdown()
     assert result.maybe_sent, got
 
 
@@ -515,3 +530,76 @@ async def test_an_inferred_answer_is_stable_and_gives_way_to_the_owner(auto):  #
         await db.delete(other)
         again = await answers.save_answer(db, meaning=sap, value="Yes")
         assert (again.id, again.source, again.value) == (mine.id, "owner", "Yes")
+
+
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("extra,script,doubt", [
+    ("", "", False),
+    ("<input type=email hidden>", "", True),
+    ("<div id=host></div><script>host.attachShadow({mode:'closed'}).innerHTML='<input>'</script>", "", True),
+    ("", "document.body.insertAdjacentHTML('beforeend','<input type=file hidden>')", True),
+    ("", "fetch('/read')", True),
+    ("", "window.open('about:blank')", True),
+    ("", "window.worker=new SharedWorker(URL.createObjectURL(new Blob(['onconnect=e=>{}'],"
+         "{type:'text/javascript'})))", True),
+])
+async def test_only_a_discarded_posting_with_every_request_aborted_is_safe(
+        page, monkeypatch, extra, script, doubt):
+    from backend.applier.harness.entry_guard import watch_entry
+    from backend.applier.harness.form_model import ModelChain
+    from tests.form_driver import setup
+
+    watch_entry(page)
+    sent = []
+    monkeypatch.setattr(agent, "_ENTRY_LOOKS", 2)
+    monkeypatch.setattr(agent, "_ENTRY_WAIT_S", 0.1)
+
+    async def serve(route):
+        if route.request.method != "GET":
+            sent.append(route.request.url)
+        await route.fulfill(content_type="text/html", body=f"""
+            <button type=button>Postuler</button>{extra}
+            <script>document.querySelector('button').onclick=()=>{{
+                {POST};{POST};setTimeout(()=>{POST},500);{script}
+            }}</script>""")
+
+    await page.unroute("**/*")
+    await page.context.route("**/*", serve)
+    await page.goto("https://employer.invalid/offre")
+    chain = ModelChain([Posting([STEPS[0]] * 3)], max_calls=5)
+    result = await agent.run_harness(page, setup(
+        goal="Apply", chain=chain, facts=[], documents={}, unattended=True, alone=True))
+    assert result.maybe_sent is doubt, result
+    if "type=file" in script:
+        assert page.url == "about:blank"  # No timer can outlive the guard.
+    if not doubt:
+        assert page.url == "about:blank"
+        assert "all requests were blocked" in runner.why_unsent(result, [])
+    await page.wait_for_timeout(550)
+    assert not sent
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_proven_failed_entry_keeps_the_normal_one_retry(auto, by_itself, monkeypatch):
+    from datetime import timedelta
+    from unittest.mock import AsyncMock
+
+    from backend.applier import autopilot
+    from backend.models import PrepareRequest
+    from backend.utils.time import naive_utc_now
+
+    monkeypatch.setattr(agent, "_ENTRY_LOOKS", 2)
+    monkeypatch.setattr(agent, "_ENTRY_WAIT_S", 0.1)
+    probe = AsyncMock(return_value="")
+    monkeypatch.setattr(runner, "_found_by_search", AsyncMock(return_value=True))
+    monkeypatch.setattr(runner.stranger, "leads_to", probe)
+    html = f"""<h1>Technicien</h1><form method=post onsubmit="event.preventDefault();{POST};{POST}">
+        <button>Postuler</button></form>"""
+    application, request = await auto.run(html, models=[judging(Posting([STEPS[0]] * 3), "none")], **dict.fromkeys(autopilot.OPTIONS, True))
+    assert request.status == "failed" and application.status == "cancelled", request.reason
+    assert "all requests were blocked" in request.reason and auto.clicks == 0
+    assert probe.await_count == 1
+    async with AsyncSessionLocal() as db:
+        (await db.get(PrepareRequest, request.id)).finished_at = naive_utc_now() - timedelta(days=1)
+        await db.commit()
+        assert len(await autopilot._retryable(db)) == 1

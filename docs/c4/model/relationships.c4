@@ -105,8 +105,8 @@ model {
   jobpilot.backend.harness.worker -> jobpilot.backend.harness.executor "fills" { metadata { evidence ['backend/applier/harness/agent.py:3543 | await act(self.page, snap, action, text)', 'backend/applier/harness/agent.py:2170 | await act(self.page, snap, action, answer=True)'] } }
   jobpilot.backend.harness.executor -[cdp]-> jobpilot.chrome "moves the mouse, types" { metadata { evidence 'backend/applier/harness/execute.py:466 | await page.mouse.click(x, y' } }
   jobpilot.backend.harness.reader -[cdp]-> jobpilot.chrome "reads every frame" { metadata { evidence 'backend/applier/harness/snapshot.py:233 | _READ_STATE, _limits(frame_refs[0], lists)' } }
-  jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.provenance "is every answer proven?" { metadata { evidence 'backend/applier/harness/runner.py:762 | questions = unproven(' } }
-  jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.chain "second look: do these words bind anybody?" { metadata { evidence 'backend/applier/harness/runner.py:1917 | self.harmless |= await harmless(' } }
+  jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.provenance "is every answer proven?" { metadata { evidence 'backend/applier/harness/runner.py:769 | questions = unproven(' } }
+  jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.chain "second look: do these words bind anybody?" { metadata { evidence 'backend/applier/harness/runner.py:1930 | self.harmless |= await harmless(' } }
   jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.consent "what does sending accept?" { metadata { evidence 'backend/applier/harness/runner.py:715 | read = await read_page(page, facts)' } }
   jobpilot.backend.harness.sendGate -> jobpilot.backend.apply.autopilot "last permission before the click" { metadata { evidence 'backend/applier/harness/runner.py:1795 | return await autopilot.before_click(' } }
   jobpilot.backend.harness.sendGate -> jobpilot.backend.harness.executor "the click that sends" { metadata { evidence 'backend/applier/harness/runner.py:599 | await act(page, snap, action)' } }

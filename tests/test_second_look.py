@@ -61,10 +61,32 @@ async def test_a_logo_is_shown_to_the_model(auto, monkeypatch):  # noqa: F811
 
 
 async def test_no_second_look_where_something_else_holds_the_form(auto, monkeypatch):  # noqa: F811
-    """An answer that nothing proves is no question of meaning."""
+    """A part that nobody can read is no question of meaning."""
     asked = says(monkeypatch, "harmless")
-    await auto.run(MENU + form(NAME, "<input type=hidden name=share_on value=linkedin>"), FILL)
-    assert auto.clicks == 0 and not asked
+    closed = ("<div id=shut></div><script>shut.attachShadow({mode:'closed'}).innerHTML='<p>Words</p>'"
+              "</script>")
+    _, request = await auto.run(MENU + form(NAME, closed), FILL)
+    assert auto.clicks == 0 and not asked, request.reason
+
+
+@pytest.mark.parametrize("verdict, sent", [("harmless", True), ("binds", False)])
+@pytest.mark.parametrize("page", [
+    form(NAME, "<input type=hidden name=partner_source value=linkedin>"),
+    form(NAME).replace("Send application", "Validate and send application"),
+])
+async def test_a_hidden_value_and_a_button_are_judged(auto, monkeypatch, page, verdict, sent):  # noqa: F811
+    asked = says(monkeypatch, verdict)
+    fill = [*FILL[:-1], FILL[-1]]
+    _, request = await auto.run(page, fill)
+    assert auto.clicks == int(sent), request.reason
+    assert len(asked) == 1
+
+
+@pytest.mark.parametrize("concern, sent", [("unsure", True), ("scam", False)])
+async def test_only_an_unsure_judgement_is_looked_at_again(auto, monkeypatch, concern, sent):  # noqa: F811
+    says(monkeypatch, "harmless")
+    _, request = await auto.run(form(NAME), FILL, concern=concern, verify_forms=True)
+    assert auto.clicks == int(sent), request.reason
 
 
 def test_the_place_and_the_department_over_a_form_are_of_the_job():

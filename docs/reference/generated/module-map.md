@@ -55,7 +55,7 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 |---|---|---|
 | `backend/applier/__init__.py` | 194 | Applier package. |
 | `backend/applier/answers.py` | 569 | Keep reusable facts separate from decisions that belong to the owner. |
-| `backend/applier/autopilot.py` | 652 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
+| `backend/applier/autopilot.py` | 653 | Autopilot: whether JobPilot may send without a review, when, and which jobs it picks. |
 | `backend/applier/captcha_handler.py` | 48 | The automated try at a CAPTCHA, and the browser profile of a site. |
 | `backend/applier/daily_limit.py` | 216 | Daily application limit enforcement. |
 | `backend/applier/engine.py` | 322 | The application engine: one attempt from the request to its recorded outcome. |
@@ -96,8 +96,8 @@ Every Python file under `backend/` and `scripts/`, grouped by directory, with it
 | `backend/applier/harness/phone.py` | 471 | A phone number beside a dialling code that the page shows. |
 | `backend/applier/harness/picks.py` | 350 | Choose an entry in a list opened by a search box or button. |
 | `backend/applier/harness/ready.py` | 498 | Whether the form is complete: every field read from the page again, before a send. |
-| `backend/applier/harness/runner.py` | 2145 | Run the form driver for one application, then review or send the filled form. |
-| `backend/applier/harness/second_look.py` | 108 | A second look at what the word lists found on a form that is ready to be sent. |
+| `backend/applier/harness/runner.py` | 2158 | Run the form driver for one application, then review or send the filled form. |
+| `backend/applier/harness/second_look.py` | 110 | A second look at what the word lists found on a form that is ready to be sent. |
 | `backend/applier/harness/send_guard.py` | 593 | Visible step evidence and progress during an owner's advance click. |
 | `backend/applier/harness/site_entry.py` | 129 | Open the application form that LinkedIn and Indeed keep behind a button of the posting. |
 | `backend/applier/harness/snapshot.py` | 369 | Frame-aware DOM snapshots and semantic freshness checks. |

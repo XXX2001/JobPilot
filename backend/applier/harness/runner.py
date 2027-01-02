@@ -708,7 +708,11 @@ async def check_send(
     doubts: dict[str, list[Marked]] = {}
     if result.owner_used:
         reasons.append("you used this form while JobPilot filled it: look whether it was sent")
-    reasons.extend(_doubts(result, state))
+    whole = Marked("the page as a whole: is it the usual application form of an employer for one job?")
+    if not (result.concern == "unsure" and whole in harmless):
+        reasons.extend(held := _doubts(result, state))
+        if held and result.concern == "unsure":
+            doubts[held[0]] = [whole]
     if site and not state.site_profile:
         reasons.append(f"your {NAMES[site]} profile goes with this application")
     if result.account_terms and not (
@@ -725,7 +729,10 @@ async def check_send(
     assert submit is not None
     label = f"{submit.get('full_label', '')} {submit.get('full_text', '')}"
     if not CLEAR_SEND.search(label) or not only_sends(label):
-        reasons.append(f'look at the button "{submit["label"]}"')
+        button = Marked(f'the button that sends the form says: "{submit["label"]}"')
+        if button not in harmless:
+            reasons.append(f'look at the button "{submit["label"]}"')
+            doubts[reasons[-1]] = [button]
     try:
         read = await read_page(page, facts)
     except Exception:  # noqa: BLE001 - an unread page may hold any condition
@@ -789,11 +796,17 @@ async def check_send(
     def own(name: str, where: set[Identity] | None) -> bool:
         return bool(name in mine and where and where <= result.own_entries)
 
-    if hidden := list(dict.fromkeys([
+    def preset(name: str) -> Marked:
+        return Marked(f'a value that the page set by itself, out of sight, in: "{name}"')
+
+    if hidden := [name for name in dict.fromkeys([
         *(name for name in result.unlisted if not own(name, result.unlisted_at.get(name))),
         *(name for name in read.unlisted if not own(name, at_end.get(name))), *countries,
-    ])):
+    ]) if preset(name) not in harmless]:
         reasons.append("check what the page filled in: " + ", ".join(hidden)[:300])
+        # A country or a stored file is a fact to prove. Of any other value the name is judged.
+        if not {*countries, *result.unlisted_at, *at_end} & {*hidden}:
+            doubts[reasons[-1]] = [preset(name) for name in hidden]
     # Words in a picture are words that nobody read: code cannot say what they ask.
     if pictures := [name for name in dict.fromkeys([*result.pictures, *read.pictures])
                     if Marked(f"a picture: {name}", name) not in harmless]:

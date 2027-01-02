@@ -381,7 +381,8 @@ async def _wanted(db: AsyncSession, *verdicts: str) -> dict[int, int]:
             JobMatch.job_id.not_in(_unwanted()),
             func.coalesce(Job.apply_url, Job.url, "") != "",
         )
-        .order_by(JobMatch.triage, JobMatch.score.desc(), JobMatch.id)
+        # Among equals first the forms of the job site itself: they are short and well known.
+        .order_by(JobMatch.triage, Job.apply_method == "external", JobMatch.score.desc(), JobMatch.id)
     )
     rows = list(rows)
     if not rows:

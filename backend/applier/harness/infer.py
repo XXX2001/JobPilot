@@ -42,7 +42,13 @@ from backend.applier.harness.form_model import (
     topics,
     withholds,
 )
-from backend.applier.harness.denials import asks_application, may_deny, may_lack
+from backend.applier.harness.denials import (
+    GENERIC,
+    ORDINARY,
+    asks_application,
+    may_deny,
+    may_lack,
+)
 from backend.applier.harness.languages import about_languages, proves_language
 from backend.applier.persona import EU, job_countries
 from backend.llm.base import LLMClient
@@ -433,25 +439,7 @@ _ABOUT_THE_APPLICANT = re.compile(
     r"\b(?:your|yours|votre|vos|ihre?[mnrs]?|current\w*|actuel\w*|aktuell\w*|recent|previous|last|dernier\w*|"
     r"letzte\w*|preferred|desired|expected|souhait\w*|wunsch\w*|gewunscht\w*|years?|ann?ees?|ans|jahre\w*|"
     r"erfahrung\w*|education|studies|etudes|langu\w*|sprach\w*|qualif\w*|requirements?|hold|have)\b")
-# Words of a question that do not say what it is about.
-_GENERIC = frozenset("""
-    have has had been being ever never already currently previously before valid number numero nummer
-    registration licence license licensed certificate certification certified certificat diploma
-    diplome degree card carte professional professionnel professionnelle hold possess possedez
-    titulaire avez vous etes your votre vos ihre with avec the and les des une any company group
-    groupe societe entreprise gmbh sas sarl inc ltd llc plc former ancien ancienne employee
-    employed worked work working job salarie travaille deja member membre experience
-""".split())
 _LEGAL_FORMS = frozenset("gmbh ag se kg sa sas sarl inc ltd llc plc co bv nv spa srl".split())
-# Words of company names that a CV also holds for other reasons.
-_ORDINARY = frozenset("""
-    engineering electric electronics energies energy technologies technology tech systems system
-    solutions services service consulting industries industrie industry international global universal
-    robots robotics robotik france deutschland germany europe laboratories laboratoires labs research
-    institute institut university universite health medical foods digital software data automation
-    automotive aerospace space defence defense digital partners holding general national united first
-    design control mobility motion power the and und der die das les des pour for
-""".split())
 # The words of such a question that name the employer without its name.
 _THEMSELVES = frozenset("for our with chez pour bei uns nous notre here this cette dans beschaftigt gearbeitet "
                         "angestellt relatives relative family famille proche proches verwandte familie intern "
@@ -596,7 +584,7 @@ def _topics(question: str) -> frozenset[str]:
 
 def _words(text: str) -> list[str]:
     return [word for word in re.findall(r"[^\W_]+", _normal(text))
-            if (len(word) > 2 or word.isdigit()) and word not in _GENERIC]
+            if (len(word) > 2 or word.isdigit()) and word not in GENERIC]
 
 
 def _shown(word: str, text: str, *, closely: bool) -> bool:
@@ -624,7 +612,7 @@ def company_names(company: str) -> list[re.Pattern[str]]:
     """What a CV would write for an employer: each name of its own, or all of it when it is made
     of ordinary words ("Universal Robots")."""
     words = [word for word in re.findall(r"[^\W_]+", _normal(company)) if word not in _LEGAL_FORMS]
-    own = [word for word in words if len(word) > 2 and word not in _ORDINARY and word not in _GENERIC]
+    own = [word for word in words if len(word) > 2 and word not in ORDINARY and word not in GENERIC]
     return [re.compile(rf"(?<!\w){re.escape(name)}(?!\w)")
             for name in own or ([" ".join(words)] if words else [])]
 

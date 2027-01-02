@@ -97,7 +97,7 @@ def may_deny(question: str, company: str, *, applied: bool | None = None) -> boo
     asked = _normal(question)
     if _A_PAPER.fullmatch(asked) or _CERTIFIED.fullmatch(asked):
         return True
-    asked = _named_us(asked, company)
+    asked = _named_us(question, company)
     words = set(re.findall(r"[^\W_]+", asked))
     if not _THEM.search(asked):
         return False
@@ -118,10 +118,63 @@ def asks_application(question: str) -> bool:
     return bool(_AN_APPLICATION.search(_normal(question)))
 
 
-def _named_us(asked: str, company: str) -> str:
+# Words of a question that do not say what it is about.
+GENERIC = frozenset("""
+    have has had been being ever never already currently previously before valid number numero nummer
+    registration licence license licensed certificate certification certified certificat diploma
+    diplome degree card carte professional professionnel professionnelle hold possess possedez
+    titulaire avez vous etes your votre vos ihre with avec the and les des une any company group
+    groupe societe entreprise gmbh sas sarl inc ltd llc plc former ancien ancienne employee
+    employed worked work working job salarie travaille deja member membre experience
+""".split())
+# Words of company names that a CV also holds for other reasons.
+ORDINARY = frozenset("""
+    engineering electric electronics energies energy technologies technology tech systems system
+    solutions services service consulting industries industrie industry international global universal
+    robots robotics robotik france deutschland germany europe laboratories laboratoires labs research
+    institute institut university universite health medical foods digital software data automation
+    automotive aerospace space defence defense digital partners holding general national united first
+    design control mobility motion power the and und der die das les des pour for
+""".split())
+# More first words of company names that are no name of their own: what it is, or a place.
+_KIND = GENERIC | ORDINARY | frozenset("""
+    the le la les l ste ets etablissements company compagnie laboratoire laboratory laboratories
+    labo lab centre center hopital hospital clinique clinic universitat ecole school fondation
+    foundation association agence agency cabinet bureau office banque bank caisse mutuelle union
+    federation nationale internationale generale european europeen europeenne federal regional
+    french paris lyon german deutsche deutschland swiss suisse british american greek greece
+    hellenic new air water food sante pharma bio energie conseil ingenierie interim recrutement
+    recruitment personnel staff government gouvernement ministry ministere public police army
+    armee children enfants kids people retail education training media sport sports travel security
+    insurance assurance finance construction transport logistics logistique marketing nature
+""".split())
+_A_NAME = re.compile(r"[^\W\d_][^\W_]{2,}")
+
+
+def short_names(company: str) -> tuple[str, ...]:
+    """What an employer with a name of several words is called for short: the first of them.
+
+    Live 2027-01-02: the posting gave the whole name, and its form asked about the first word.
+    A first word that says what the company is, or where, or that a CV holds for other reasons,
+    is no name of its own. So each short name is also one that the papers are searched for.
+    """
+    words = _LEGAL_FORMS.sub(" ", _normal(company)).split()
+    return (words[0],) if len(words) > 1 and words[0] not in _KIND and _A_NAME.fullmatch(words[0]) else ()
+
+
+def _named_us(question: str, company: str) -> str:
     """The question with "us" in place of the employer's name."""
+    asked = _normal(question)
     name = " ".join(_normal(company).split())
     for known in (name, " ".join(_LEGAL_FORMS.sub(" ", name).split())):
         if len(known) > 1:
             asked = re.sub(rf"(?<!\w){re.escape(known)}(?!\w)", "us", asked)
+    # The short name only as a name: right after "for", and it alone begins with a capital
+    # letter. "Worked for a bank" is none, and a question in capitals does not tell.
+    for short in () if asked != _normal(question) else short_names(company):
+        found = re.search(
+            rf"(?<!\w)(?:for|pour|chez|bei|fur|für)\s+({re.escape(short)})(?!\w)", question, re.I)
+        if found and found[1][0].isupper() and not re.search(
+                r"\s[^\W\d_]*[A-ZÀ-Þ]", question[:found.start(1)].rstrip()):
+            asked = _normal(f"{question[:found.start(1)]}us{question[found.end(1):]}")
     return asked

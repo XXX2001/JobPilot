@@ -242,6 +242,7 @@ from .unattended import (
     kept_words,
     names_outside_lists,
     of_two_sites,
+    only_affirms,
     optional_offer,
     page_texts,
     proven,
@@ -832,6 +833,8 @@ class _Run:
         # The notice of a job site is the last thing that a step says, on every step.
         for piece in read.beside_notice or ():
             append_once(self.result.beside_notice, piece)
+        if read.addresses:
+            self.result.account_addresses = read.addresses
         # A widget sets its country when the number is typed: the last look at it counts.
         self.result.countries.update(read.countries)
         for name in read.pictures:
@@ -1041,6 +1044,9 @@ class _Run:
             question, options = await self.question_data(snap, action)
             entry = open_question(question, options=options, kind=_owner_control(action) or "fact",
                                   required=bool(action.get("required")))
+            if only_affirms(question):
+                entry["beside"] = " ".join(
+                    (action.get("full_nearby") or action.get("nearby", "")).split())[:300]
             self.questions[key] = (snap, action, entry)
             if identity_of(snap, action) in self.accepted:
                 # Drawn again after it was accepted, and now listed under its own words (live

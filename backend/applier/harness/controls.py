@@ -169,6 +169,11 @@ _DROP_WORDS = _FILE_WORDS | set(
     "fichiers parcourir choisir sélectionner sélectionnez taille maximale dateien hier ablegen "
     "ziehen auswählen hochladen oder ihre or and to of in max mb kb pdf doc txt rtf odt ou et un une "
     "le la les ici de und eine die der".split())
+# What a field says while it holds no file (live 2027-01-02: "No file selected Choose File").
+_HOLDS_NONE = re.compile(
+    r"\bno files? (?:selected|chosen)\b|\baucun fichier (?:choisi|sélectionné)\b|"
+    r"\bkeine datei(?:en)? ausgewählt\b(?: durchsuchen\b)?", re.I)
+_CV_ALONE = frozenset("resume résumé cv curriculum vitae lebenslauf".split())
 LATER = re.compile(r"\b(?:later|draft|plus tard|brouillon|später|entwurf)\b", re.I)
 # A page can ask for the CV without a file input: it is made by the button or the drop area.
 ASKS_FILE = re.compile(
@@ -376,8 +381,17 @@ def _says_only_file(text: str):
     return not CV.search(text) and not LETTER.search(text) and set(words) <= _DROP_WORDS
 
 
-def _upload_hint(target: UploadTarget) -> str:
-    """The words that say which document an upload wants: its own, else those beside it."""
+def _cv_alone(text: str) -> bool:
+    """Whether a text names the CV and says nothing else: "not in your CV" names no document."""
+    words = set(re.findall(r"[^\W\d_]+", text.casefold())) - _SAYS_NOTHING - _DROP_WORDS
+    return bool(words) and words <= _CV_ALONE and ("curriculum" in words) <= ("vitae" in words)
+
+
+def _upload_hint(target: UploadTarget, *, known: bool = False) -> str:
+    """The words that say which document an upload wants: its own, else those beside it.
+
+    *known*: a button that was pressed has said it already.
+    """
     named = " ".join(target.get(key, "") for key in ("full_label", "label")).strip()
     own = " ".join((named, target.get("name", ""), target.get("input_id", ""))).strip()
     around = target.get("nearby_text", "").strip()
@@ -389,12 +403,18 @@ def _upload_hint(target: UploadTarget) -> str:
     if hint and _says_only_file(hint):
         # "Drop file here": the nearest box that says more names the document.
         hint = next((text for text in target.get("around", ()) if not _says_only_file(text)), hint)
+    elif hint and not known and _says_only_file(_HOLDS_NONE.sub(" ", hint)):
+        # The field only says that it is empty: the nearest box that says more names the
+        # document, when it is the CV and that box says nothing else.
+        said = next((text for text in (_HOLDS_NONE.sub(" ", t) for t in target.get("around", ()))
+                     if not _says_only_file(text)), "")
+        hint = said if _cv_alone(said) else hint
     return hint
 
 
 def document_for(target: UploadTarget, documents: Mapping[str, object], *,
                  default: str | bool | None = False, single_upload: bool = False) -> str | None:
-    hint = _upload_hint(target)
+    hint = _upload_hint(target, known=bool(default))
     letter, cv = bool(LETTER.search(hint)), bool(CV.search(hint))
     if letter and cv:
         return None  # Shared nearby text does not identify either input.

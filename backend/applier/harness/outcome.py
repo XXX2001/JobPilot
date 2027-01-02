@@ -125,6 +125,7 @@ class OpenQuestion(TypedDict):
     required: bool
     settled: bool
     note: NotRequired[str]
+    beside: NotRequired[str]  # what the page says beside a box that only says "I accept"
 
 
 class Answer(TypedDict):
@@ -313,6 +314,10 @@ class HarnessResult:
     # A step whose words could not be read, and not because the page was leaving.
     unread: list[str] = field(default_factory=list[str])
     unlisted: list[str] = field(default_factory=list[str])  # values that the page reader does not list
+    # The addresses of the applicant's account that a job site put into its own form, as the
+    # last step with such a field showed them, each with the texts over its field.
+    account_addresses: dict[str, list[str]] = field(default_factory=dict[str, list[str]])
+    account_sent: list[str] = field(default_factory=list[str])  # such an address, let through
     # What a step said beside the notice of its job site.
     beside_notice: list[str] = field(default_factory=list[str])
     stored_files: list[str] = field(default_factory=list[str])  # of the lists that are settled

@@ -4,6 +4,25 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## 1.0.1 — 2027-01-02
+
+Three forms of the first day ended "not sent" although the forms themselves were in order. What held them falsely:
+
+- **LinkedIn's notice may name the system behind the form.** "Application powered by" and one word, then the notice
+  word for word. Anything more still holds the form.
+- **The e-mail address of your LinkedIn account may go with a form of LinkedIn itself**, when it is the only one that
+  LinkedIn offers there, your name stands in that form, and nothing over the field speaks of somebody else. The application says which address was sent. Any other address holds the form.
+- **"Your title: Laboratory Technician" on LinkedIn's form is a job, not "Ms".** Another form of address still holds it.
+- **LinkedIn's counter of notifications under the "Next" button** is no longer read together with the e-mail field above
+  that button.
+- **"Have you worked for NAME?" gets its "no" when the posting calls the employer "NAME ANIMAL HEALTH"**, if your
+  papers name it nowhere. "NAME Logistics" is another company, and a name that is an ordinary word gets no answer.
+- **An upload that only says "No file selected, Choose File" is named by the words around it**, when those are "Resume"
+  or "CV" and nothing else.
+- **A box "I accept" that stays open tells what the page says beside it**, so that the reason can be read.
+
+---
+
 ## 1.0.0 — 2027-01-02
 
 The first release with a version number. The entries below tell how it was built.

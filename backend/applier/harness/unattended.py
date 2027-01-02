@@ -273,6 +273,11 @@ def _box(action: Control, roles: frozenset[str] = frozenset({"checkbox", "switch
 _AFFIRMS = re.compile(r"\W*(?:oui|yes|ja|j'accepte|i agree|ich stimme zu)\W*")
 
 
+def only_affirms(text: str) -> bool:
+    """Whether a text says "I accept" and not what."""
+    return bool(_AFFIRMS.fullmatch(_normal(text)))
+
+
 def _only_yes(action: Control) -> bool:
     """A question with one answer, a plain yes: a box whose words are the question."""
     label = action.get("full_label") or action.get("label", "")
@@ -1434,7 +1439,8 @@ def accepted_by_sending(
                 found.append(sentence)
             # Under a line that ends in ordering or buying stands what is ordered; and a
             # sentence in which the applicant orders or buys says so itself.
-            elif _ORDERS.search(_normal(above)) or _given(sentence, above, before):
+            elif _ORDERS.search(_normal(above)) or _given(
+                    sentence, above, before, measured=measured):
                 found.append(f"{_normal(above)}: {sentence}")
             elif _YOU_ORDER.search(sentence):
                 found.append(sentence)
@@ -1461,8 +1467,28 @@ _YOU_GET = re.compile(
     r"samstags?|sonntags?)\b")
 
 
-def _given(sentence: str, *above: str) -> bool:
-    """Whether a count stands under a line, or two, that gives it to the applicant."""
+# The button of a step: what stands under it is no more of the step.
+_STEP_BUTTON = re.compile(
+    r"\W*(?:next|continue|review|back|suivant|continuer|verifier|retour|weiter|uberprufen|"
+    r"zuruck)\W*")
+
+
+# The label of the field for an e-mail address: alone on its line, or with the mark of a
+# required field (the labels of several fields can stand on one line).
+_MAIL_FIELD = re.compile(
+    r"^\W*(?:your |votre )?(?:e-?mail(?: address)?|adresse e-?mail)\W*$|"
+    r"\b(?:e-?mail(?: address)?|adresse e-?mail) ?\*")
+
+
+def _given(sentence: str, *above: str, measured: bool = False) -> bool:
+    """Whether a count stands under a line, or two, that gives it to the applicant.
+
+    *measured*: the page is the own page of a job site that was read live. There the site's
+    counter stands under the button of the step (live 2027-01-02: "Email address", "Next",
+    "0 notifications"), and the field for the e-mail address above that button gives nothing.
+    """
+    if measured and above and "notification" in sentence.casefold() and (_STEP_BUTTON.fullmatch(_normal(above[0])) or only_sends(above[0])):
+        above = tuple(_MAIL_FIELD.sub(" ", _normal(line)) for line in above)
     return bool(_COUNT.fullmatch(sentence) and any(
         _YOU_GET.search(_normal(line)) for line in above))
 
@@ -1635,10 +1661,30 @@ SITE_NOTICES = {
 }
 
 
+# The first sentence of such a notice names the system that takes the form: the job site's, or
+# the employer's (live 2027-01-02: "Application powered by Workable."). Only one word passes, and
+# then the end of the sentence: two words can already say something.
+# The page reader looks for it as well, so the pattern is one that a script of a page can read.
+_POWERED = r"(Application powered by )([A-Za-z0-9]{2,20}(?:\.[a-z]{2,4})?)(?=\s*(?:\.(?!\w)|$))"
+
+
+def _without_system(line: str, site: str) -> str:
+    """The line with the name of the notice itself where another system is named."""
+    own = re.search(_POWERED, SITE_NOTICES.get(site, ""))
+    return line if own is None else re.sub(
+        "^" + _POWERED, lambda found: found[0] if _says_more(_normal(found[2]))
+        else found[1] + own[2], line.strip())
+
+
+def beside_the_notice(line: str, site: str) -> list[str]:
+    """The sentences of a line that are not of the notice of this job site on its own form."""
+    allowed = set(_sentences(SITE_NOTICES.get(site, "")))
+    return [said for said in _sentences(_without_system(line, site)) if said not in allowed]
+
+
 def site_notice(line: str, site: str) -> bool:
     """Whether a line is the notice of this job site on its own form, and nothing else."""
-    allowed, sentences = set(_sentences(SITE_NOTICES.get(site, ""))), _sentences(line)
-    return bool(sentences) and all(sentence in allowed for sentence in sentences)
+    return bool(_sentences(line)) and not beside_the_notice(line, site)
 
 
 def _notice_letters(url: str) -> str:
@@ -1678,7 +1724,7 @@ def conditions(texts: list[str], *, measured: bool = False) -> list[str]:
     for line in _read_lines(texts, measured=measured):
         # What stands under a line that ends in ordering is what is ordered.
         ordered = bool(above and (_ORDERS.search(_normal(above)) or any(
-            _given(sentence, above, before) for sentence in _sentences(line))))
+            _given(sentence, above, before, measured=measured) for sentence in _sentences(line))))
         if ordered or any(_binds(sentence, measured) or _YOU_ORDER.search(sentence)
                           for sentence in _sentences(line, measured)
                           ) or _kept_there(line, (), False):
@@ -1697,11 +1743,12 @@ def conditions(texts: list[str], *, measured: bool = False) -> list[str]:
 
 # All the words of a frame, not only those on the screen; the values nobody was shown; and the
 # state of every control, to see a late change.
-READ_PAGE = r"""({whole, behind: allBehind, notice, found}) => {
+READ_PAGE = r"""({whole, behind: allBehind, notice: noticeOfSite, powered, found}) => {
     const c = window.__jobpilotHarness, words = [], values = [], hidden = [], state = [];
     const pictures = [], rows = [], letters = t => /\p{L}{2}/u.test(t || '');
     const countries = [], above = [], filled = [], stored = [], ticked = [], done = new Set();
     const tickedBack = [], chosenBack = [], hiddenBack = [], tickedAlso = [], fileValues = [];
+    const given = [];
     // The number of an element, as the page reader gives it.
     const number = e => { if (!c.ids.has(e)) c.ids.set(e, c.next++);
         const n = c.ids.get(e); c.nodes.set(n, e); return n; };
@@ -1922,6 +1969,23 @@ READ_PAGE = r"""({whole, behind: allBehind, notice, found}) => {
                 whole && c.touched.has(phone) && !phone.matches(':disabled') &&
                     !phone.readOnly && listed(phone)];
     };
+    // The names and addresses that the site itself put into its form, each with the label of
+    // its field: a text that JobPilot did not type, and the chosen entry of a list that
+    // holds addresses and, before them, at most one entry that asks to choose. Last all the
+    // addresses of that list: a text field has none, its value can be from anywhere.
+    const MAIL = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
+    const fromSite = e => {
+        if (!c || back || !e.checkVisibility() || c.touched.has(e)) return;
+        let value = '', list = [];
+        if (e.tagName === 'SELECT' && !e.multiple) {
+            const all = [...e.options].map(o => o.label.trim());
+            const mails = MAIL.test(all[0] || '') ? all : all.slice(1);
+            if (mails.length && mails.every(o => MAIL.test(o)))
+                [value, list] = [e.selectedOptions[0]?.label.trim() || '', mails];
+        } else if (e.tagName === 'INPUT' && ['text', 'email'].includes(e.type))
+            value = e.value.trim();
+        if (value) given.push([ownLabel(e), value.slice(0, 200), number(e), list]);
+    };
     // What a control holds, for the last look before the click.
     const mark = e => {
         const choice = ['checkbox', 'radio'].includes(e.type);
@@ -1957,6 +2021,7 @@ READ_PAGE = r"""({whole, behind: allBehind, notice, found}) => {
                 chosenBack.push(under(e, named(e) + ': ' + e.value.slice(0, 200)));
         }
         if (back) return;  // behind a dialog only its state counts beyond that
+        fromSite(e);
         if (!choice && !secret && e.type !== 'hidden' && e.checkVisibility() &&
             (e.matches(':disabled') || e.readOnly)) say(String(e.value));
         if (e.matches(':disabled') || ['submit', 'button', 'reset', 'image', 'file', 'password']
@@ -2065,15 +2130,14 @@ READ_PAGE = r"""({whole, behind: allBehind, notice, found}) => {
     const plain = t => (t || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
         .replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim();
     const places = new RegExp('^(?:' + found + ')$');
-    const asks_place = e => {
-        if (e.tagName !== 'SELECT' || e.multiple || e.size > 1) return false;
-        const own = [...(e.labels || [])].map(l => {
-            const copy = l.cloneNode(true);
-            for (const n of copy.querySelectorAll('select,script,style')) n.remove();
-            return copy.textContent;
-        }).join(' ') || labelled(e) || e.getAttribute('aria-label');
-        return places.test(plain(own));
-    };
+    // The label of a field by its own words, without those of the entries of a list in it.
+    const ownLabel = e => [...(e.labels || [])].map(l => {
+        const copy = l.cloneNode(true);
+        for (const n of copy.querySelectorAll('select,script,style')) n.remove();
+        return copy.textContent;
+    }).join(' ') || labelled(e) || e.getAttribute('aria-label') || '';
+    const asks_place = e => e.tagName === 'SELECT' && !e.multiple && e.size <= 1 &&
+        places.test(plain(ownLabel(e)));
     const MORE = /[.,;:!?]|(?:^| )(?:and|or|et|ou|und|oder|i|you|your|je|vous|votre|vos|ich|sie|ihre?|no|not|never|ne|pas|nicht|kein\w*) /;
     const kept_entries = e => [...e.querySelectorAll('optgroup')].map(g => g.label).concat(
         [...e.options].filter(o => o.selected || MORE.test(plain(o.text) + ' ')).map(o => o.text))
@@ -2215,9 +2279,14 @@ READ_PAGE = r"""({whole, behind: allBehind, notice, found}) => {
     // one on that are a part of it. What follows that run is beside it, and so is what
     // stands before it in the code and is drawn beside it or under it.
     const beside = roots => {
-        if (!notice) return [null, []];
+        if (!noticeOfSite) return [null, []];
         const plain = t => (t || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
             .replace(/[^\p{L}\p{N}]+/gu, '');
+        // The notice names the system that takes the form: the name that this page gives.
+        const name = new RegExp(powered, 'm').exec(
+            roots.map(r => (r.innerText || '').replace(/[^\S\n]+/g, ' ')).join('\n'));
+        const notice = name ? noticeOfSite.replace(/^(applicationpoweredby)linkedin/,
+                                               (_, lead) => lead + plain(name[2])) : noticeOfSite;
         const pieces = [];
         const drawn = (n, side) => [...getComputedStyle(n, side).content
             .matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(m => m[1]).join(' ');
@@ -2332,7 +2401,7 @@ READ_PAGE = r"""({whole, behind: allBehind, notice, found}) => {
     return {words: words.join('\n'), values, hidden, state, behind: behind.join('\n'),
             listed: stored.join('\n'), ticked, tickedBehind: tickedBack, shown, narrowed,
             chosenBehind: chosenBack, said: spoken, hiddenBehind: hiddenBack, tickedAlso,
-            fileValues, document: performance.timeOrigin, afterNotice, pieces,
+            fileValues, given, document: performance.timeOrigin, afterNotice, pieces,
             pictures: pictures.map(([name]) => name), rows, countries};
 }"""
 # What a closed shadow root shows. The page keeps it from its own scripts; the browser does not.
@@ -2391,6 +2460,9 @@ class PageRead:
     # as the page reader gives it, name.
     unlisted_files: list[tuple[Frame, object, int, str]] = field(
         default_factory=list[tuple[Frame, object, int, str]])
+    # The e-mail addresses that the job site itself put into its own form, for an account that
+    # bears the applicant's name, each with the texts that stand over its field.
+    addresses: dict[str, list[str]] = field(default_factory=dict[str, list[str]])
     signature: str = ""
 
     @property
@@ -2568,9 +2640,17 @@ async def account_asks_more(page: Page) -> list[str]:
     ]))
 
 
+# A word by which somebody is addressed, or a degree or gender in place of one. A job has none.
+_HONORIFIC = re.compile(
+    r"\b(?:mr|mrs|ms|miss|mx|mister|sir|madam|madame|mme|mlle|mademoiselle|monsieur|m|frau|herr|"
+    r"hr|fr|herrn|pr|sr|sra|senor|senora|lord|lady|mag|mgr|dott|sig|non-binary|manner|"
+    r"dr|doctor|docteur|doktor|prof|professor|professeur|phd|ing|maitre|rev|"
+    r"female|male|woman|man|femme|homme|weiblich|mannlich|divers|other|autre)\b")
+
+
 def contradicts(
     texts: list[str], answers: list[tuple[str, str]], facts: list[Fact],
-    rows: Sequence[tuple[str, ...]] = (),
+    rows: Sequence[tuple[str, ...]] = (), measured: bool = False,
 ) -> list[str]:
     """The lines "Question: value" of a summary that show another value than the owner's.
 
@@ -2596,9 +2676,16 @@ def contradicts(
     for line, asked, shown in shown_as:
         if not shown.strip() or len(asked) > 100:
             continue
-        # "Location: Nantes" is mostly the place of the job.
+        # "Location: Nantes" is mostly the place of the job. And "Your title: Engineer" is a
+        # job, of which a stored "Title: Ms" says nothing, on the own page of a job site that
+        # was read live (2027-01-02: the work experience that it adds from its profile).
         wanted = [fact.value for fact in facts if plain_identity(asked, fact)
-                  and _normal(fact.meaning) not in {"location", "linkedin url"}]
+                  and _normal(fact.meaning) not in {"location", "linkedin url"}
+                  and (_normal(fact.meaning) not in {"title", "titre", "titel"}
+                       or not measured or _normal(asked).strip() not in {"your title", "votre titre"}
+                       or _HONORIFIC.search(_normal(shown)) or len(shown.strip()) < 4
+                       or shown.strip().endswith(".")
+                       or not _HONORIFIC.search(_normal(fact.value)))]
         wanted += [given[key] for key in [" ".join(re.findall(r"\w+", _normal(asked)))]
                    if key in given]
         if wanted and not any(same_value(value, shown) for value in wanted):
@@ -2761,6 +2848,67 @@ async def of_two_sites(page: Page) -> bool:
     return False
 
 
+# A line under a name that is no headline of a card, but speaks of an address or of somebody.
+_NO_HEADLINE = re.compile(
+    r"\b(?:we|us|please|write|send|contact|e-?mails?|copy|employer|person|notify|company|firm|hr|"
+    r"nous|veuillez|ecrire|envoyer|prevenir|personne|entreprise|societe|benachrichtigen|firma|"
+    r"employeur|wir|bitte|senden|arbeitgeber)\b")
+
+
+async def _account_addresses(
+    frame: Frame, words: str, given: Sequence[tuple[str, str, int, list[str]]],
+    facts: Iterable[Fact],
+) -> dict[str, list[str]]:
+    """The applicant's e-mail addresses that a job site chose by itself in its own form.
+
+    They are those of the signed-in account (live 2027-01-02: the account was older than the
+    address in the profile). Only from a list, which a browser does not fill in, and with no
+    other address in it: between two the applicant chooses. And only for an account that bears
+    the applicant's name, on the card above the fields or in the fields for it.
+    With each address the texts over its field: see :func:`account_address`.
+    """
+    known = {_normal(fact.meaning): fact for fact in facts if fact.value}
+    found = [(value, node) for label, value, node, listed in given
+             if listed == [value] and plain_identity(label, Fact("", "email", ""))]
+    if not found:
+        return {}
+    full = known.get("full name")
+    card = full is not None and any(
+        _normal(line).strip() == _normal(full.value).strip() for line in words.splitlines())
+    parts = [known.get("first name"), known.get("last name")]
+    if not card and not all(part is not None and any(
+            plain_identity(label, part) and _normal(value) == _normal(part.value)
+            for label, value, *_ in given) for part in parts):
+        return {}
+    own: dict[str, list[str]] = {}
+    for value, node in found:
+        titles = cast("Titles", await titles_above(frame, node))
+        kept = _without_name_card(titles, full.value if full else "")
+        over = [title for said in kept.values() for title in said]
+        # What was taken for the headline and the place of the card, and is none.
+        over += [line for line in titles.get("sentence", ()) if line not in over
+                 and _NO_HEADLINE.search(_normal(line))]
+        own.setdefault(value, []).extend(over)
+    return own
+
+
+def account_address(over: Iterable[str], *own: str) -> bool:
+    """Whether the texts over the field of an address all leave it the applicant's: they hold
+    nothing but neutral words, a bare count and the whole title or company of the job (*own*).
+    "Your manager" is another person, also above the form for a "Project manager"."""
+    names = [name for name in (" ".join(_normal(name).split()) for name in own) if name and (
+        " " in name or not re.search(_PERSON, name))]
+
+    def _left(text: str) -> str:
+        for name in names:
+            text = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", " ", text)
+        return text
+
+    left = [_left(" ".join(_normal(text).split())) for text in over]
+    return all(_COUNT.fullmatch(text) or _content(text) <= _OWN_TITLES and not re.search(
+        _PERSON, text) for text in left)
+
+
 async def _read(page: Page, facts: list[Fact] | tuple[()] = ()) -> PageRead:
     # "The dialog, and what stands behind it" only on the own form of a job site where that
     # was read live, and not on a tab where JobPilot worked outside every modal dialog.
@@ -2774,11 +2922,17 @@ async def _read(page: Page, facts: list[Fact] | tuple[()] = ()) -> PageRead:
         behind = not worked and await _behind_a_dialog(frame)
         read.append((frame, behind, await frame.evaluate(
             READ_PAGE, {"whole": whole, "behind": behind, "notice": notice,
-                        "found": _FOUND_JOB.pattern})))
+                        "powered": _POWERED, "found": _FOUND_JOB.pattern})))
     frames = [f for _, behind, f in read if not behind]
     # Each frame that was read and each one that came since.
     mixed = any([await _shown_frame(frame) for frame in dict.fromkeys([*own, *page.frames])
                  if not site_policy.by_dialog(frame)])
+    addresses: dict[str, list[str]] = {}
+    for frame, back, f in read:
+        if own[frame] and not back:
+            for address, over in (await _account_addresses(
+                    frame, f["words"], f["given"], facts)).items():
+                addresses.setdefault(address, []).extend(over)
     marked = [label for _, _, f in read for label in f["tickedBehind"]]
     chosen = [label for _, _, f in read for label in f["chosenBehind"] if label]
     return PageRead(
@@ -2817,13 +2971,14 @@ async def _read(page: Page, facts: list[Fact] | tuple[()] = ()) -> PageRead:
         said=[f["said"] for f in frames if f["said"].strip()],
         beside_notice=_beside_notice(frames, own_page(page.url)),
         ticked_also=[name for _, _, f in read for name in f["tickedAlso"]],
+        addresses=addresses,
         unlisted_files=[(frame, f["document"], node, name) for frame, back, f in read
                         if not back for name, node in f["fileValues"]],
         # What stands behind the dialog may change as it likes, a frame there as well: its
         # menus and counters do. What it says that the owner would have to read may not, nor
         # may its fields or what is ticked there.
         signature=hashlib.sha256(json.dumps([
-            *([frame.url, {**f, "behind": "", "shown": ""}] for frame, back, f in read if not back),
+            *([frame.url, {**f, "behind": "", "shown": "", "given": ""}] for frame, back, f in read if not back),
             # A frame behind the dialog: its fields, and what is hidden or chosen in it.
             *([frame.url, f["state"], f["hiddenBehind"], f["chosenBehind"]]
               for frame, back, f in read if back),

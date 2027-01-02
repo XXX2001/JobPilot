@@ -141,17 +141,19 @@ async def _left(frame: Frame, node: int, kind: str, value: str) -> str | bool | 
     return await frame.evaluate("""([node,kind,value]) => {
         const left=window.__jobpilotHarness?.left?.get(node);
         if(!left || kind==='option') return null;
+        if(kind==='button') return left.button===value;
         if(kind==='choice') return left.checked;
         if(kind==='select') return left.selected===value;
         return left.value;
     }""", [node, kind, value])
 
 
-async def _shows(frame: Frame, node: int, kind: str, value: str) -> str | bool:
+async def _shows(frame: Frame, node: int, kind: str, value: str, label: str) -> str | bool:
     """What a field that JobPilot filled holds now: its text, or whether the choice is still made."""
-    return await frame.evaluate(f"""([node,kind,value]) => {{
+    return await frame.evaluate(f"""([node,kind,value,label]) => {{
         const e=window.__jobpilotHarness?.nodes.get(node);
         if(!e?.isConnected) return 'gone';
+        if(kind==='button') return window.__jobpilotHarness.buttonShows(e,label,value);
         const box=window.__jobpilotHarness.picker?.(e);
         // A search box of a list holds an answer only as its one chosen entry.
         if(kind==='option' && box) return box.chosen.length===1 && box.chosen[0]===value;
@@ -161,7 +163,7 @@ async def _shows(frame: Frame, node: int, kind: str, value: str) -> str | bool:
             e.getAttribute('aria-pressed')==='true';
         if(kind==='select') return [...e.selectedOptions].map(o=>o.label).join(', ')===value;
         return e.value || e.innerText || '';
-    }}""", [node, kind, value])
+    }}""", [node, kind, value, label])
 
 
 async def check_ready(run: _Run) -> ReadyReport:
@@ -277,6 +279,11 @@ async def _check_ready(run: _Run) -> ReadyReport:
                 named.add(identity)
             continue
         if covered:
+            # An input under its own selected item is still readable. Only a
+            # selection bound to this exact node is checked again below.
+            binding = run.read_back.get(identity)
+            if binding and binding[0] == 'option' and action.get('value') == binding[1]:
+                continue
             if action.get('required'):
                 append_once(missing, label + ' (covered)')
                 named.add(identity)
@@ -404,8 +411,11 @@ async def _check_ready(run: _Run) -> ReadyReport:
         frame, document, node = identity
         if documents.get(frame) != document:
             continue
-        kept, wrong = await _shows(frame, node, kind, value), None
+        kept, wrong = await _shows(frame, node, kind, value, label), None
         if kept == 'gone':
+            if kind == 'button' and identity not in run.passed:
+                append_once(not_read_back, label)
+                continue
             # An earlier step, or the site drew the field again: then the new one must agree.
             again = [] if identity in run.passed else [
                 i[2] for i, (_, a, _) in readings.items() if i[:2] == identity[:2]
@@ -421,7 +431,7 @@ async def _check_ready(run: _Run) -> ReadyReport:
                         run.kept(value, left) if kind == 'fill' else left is True):
                     append_once(not_read_back, label)
                 continue
-            states = [(other, await _shows(frame, other, kind, value)) for other in again]
+            states = [(other, await _shows(frame, other, kind, value, label)) for other in again]
             kept = False
             for other, state in states:
                 if kind != 'fill':
@@ -446,7 +456,7 @@ async def _check_ready(run: _Run) -> ReadyReport:
         if not question.get('settled'):
             append_once(missing, question['question'])
     for name in run.result.interrupted:
-        append_once(missing, check_this_field(name, run.why.get(name)))
+        append_once(missing, check_this_field(name, run.result.field_issues.get(name)))
     if await captcha_open(run.page):
         append_once(missing, 'CAPTCHA')
     if not shown:

@@ -548,3 +548,35 @@ def test_what_the_owner_reads_names_the_code_and_the_number():
         f"stored number is {GREEK}: choose the country of the number and check the field)")
     assert "several country codes" in phone.wrong_country("", GREEK)
     assert "has no country code" in phone.no_country("33", "01 99 00 12 34")
+
+
+@pytest.mark.parametrize("country", ["fr", "gr"])
+async def test_selected_country_over_the_input_is_read_without_pressing_delete(page, country):
+    # Reuse the previously captured markup. Only the overlap is simulated.
+    await content(page, workday(country) + SEND)
+    await page.add_style_tag(content="""
+        #cc {position:relative;height:45px}
+        #cc input, #sel {position:absolute;left:0;top:0;width:220px;height:30px}
+        #sel {display:flex;background:white}
+        #sel button {flex:1}
+        #dd {top:38px}
+    """)
+    await page.evaluate("""() => {
+        window.removals=0;
+        document.querySelector('#sel').onclick=()=>removals++;
+    }""")
+    result = await run(page, models=[Patient()], facts=FACTS, unattended=True)
+    assert await page.evaluate("removals") == 0
+    assert await wd_state(page) == ["6005550199", "1 item selected, Greece (+30)"]
+    assert result.report.ready, result.report
+
+
+async def test_an_unrelated_cover_is_not_bypassed_to_open_a_phone_list(page):
+    await content(page, workday() + SEND)
+    await page.add_style_tag(content="""
+        #cc {position:relative}
+        #cc:after {content:"";position:absolute;inset:0;background:white}
+    """)
+    result = await run(page, TYPE, facts=FACTS)
+    assert await page.locator("#dd").count() == 0
+    assert (await wd_state(page))[0] == "" and not result.report.ready

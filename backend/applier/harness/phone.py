@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections.abc import Sequence
 
 import phonenumbers
 from playwright.async_api import ElementHandle, Frame, Page
@@ -61,6 +62,19 @@ def abroad(text: str):
         return phonenumbers.parse(text, None)
     except phonenumbers.NumberParseException:
         return None
+
+
+def device_type(options: Sequence[str], stored: str) -> str | None:
+    """Only unambiguous numbering plans distinguish mobile from fixed lines."""
+    number = abroad(stored)
+    if not number:
+        return None
+    names = {
+        phonenumbers.PhoneNumberType.MOBILE: {"mobile", "mobile phone", "cell", "cell phone", "portable"},
+        phonenumbers.PhoneNumberType.FIXED_LINE: {"landline", "fixed line", "fixe"},
+    }.get(phonenumbers.number_type(number), set())
+    matches = [o for o in options if o.strip().casefold() in names]
+    return matches[0] if len(matches) == 1 else None
 
 
 def _whole(number: Number) -> str:
@@ -330,6 +344,24 @@ async def wrong_under(frame: Frame, node: int, value: str, shown: str) -> str | 
         beside[0], value)
 
 
+async def selected_country(frame: Frame, node: int, number: Number) -> tuple[int, str] | None:
+    """Bind the selected item to this phone, even when it covers its search input."""
+    control = (await frame.evaluate_handle(_CONTROL, node)).as_element()
+    if control is None:
+        return None
+    try:
+        if not await control.evaluate("e => !!window.__jobpilotHarness.picker?.(e)"):
+            return None
+        shown = await picks.chosen(control)
+        if len(shown) == 1 and picks.country_of(number)(shown) == 0:
+            listed = await control.evaluate(_NODE)
+            if listed is not None:
+                return listed, shown[0]
+    finally:
+        await control.dispose()
+    return None
+
+
 async def choose_country(page: Page, frame: Frame, node: int, number: Number) -> tuple[bool, int | None]:
     """Choose the country of *number* in the list that stands with a phone field.
 
@@ -412,4 +444,4 @@ async def _close(page: Page, control: ElementHandle) -> None:
 
 
 __all__ = ["abroad", "asks_country", "choose_country", "choose_in_box", "code_beside",
-           "fits", "is_number", "national", "no_country", "under_code", "wrong_country", "wrong_under"]
+           "device_type", "fits", "is_number", "national", "no_country", "selected_country", "under_code", "wrong_country", "wrong_under"]

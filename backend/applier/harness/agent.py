@@ -155,6 +155,7 @@ from .form_model import (
     declares_by_pressing,
     guesses_title,
     leaves_a_choice,
+    owner_only,
     in_cookie_layer,
     plain_identity,
     refusal_rank,
@@ -216,6 +217,7 @@ from .phone import (
     is_number,
     national,
     no_country,
+    selected_country,
     wrong_country,
     wrong_under,
 )
@@ -486,8 +488,6 @@ class _Run:
     upload_press: bool = False  # the open chooser is the answer to `upload_by_button`'s press
     timeout: asyncio.Timeout | None = None
     skipped: set[str] = field(default_factory=set[str])
-    # Why a field is left to the owner, by its name, when the page did not interfere there.
-    why: dict[str, str] = field(default_factory=dict[str, str])
     # The phone fields whose country JobPilot chose once: a page that puts its own back is
     # not asked again.
     countries_chosen: set[str] = field(default_factory=set[str])
@@ -1024,7 +1024,7 @@ class _Run:
                 a.get("full_label") or a["label"]
                 for a in self.members(snap, self.question_key(snap, action))
                 if a.get("role") == action.get("role")))
-        return question, options
+        return action.get("list_question") or question, options
 
     async def leave_question(self, snap: Snapshot, action: Control):
         if statement(action) and _group(action) is not None:
@@ -1236,6 +1236,9 @@ class _Run:
             return False
         self.inferred.add(key)
         question, options = await self.question_data(snap, action)
+        if persona.asks_home(question) and not persona.home_context(
+                question, await self.titles(snap["_frame_refs"][action["frame"]], action["node"])):
+            return False
         with self.off_clock():
             fact = await self.setup.infer(question, options, like)
         await self.note("infer", question, "answered from the CV, after a second look"
@@ -1443,7 +1446,9 @@ class _Run:
         if kind == 'click':
             kind = ('option' if action.get('role') in {'option', 'menuitem', 'menuitemradio'}
                     else 'choice')
-        if action.get('picker'):
+        if action.get('list_question'):
+            kind = 'button'
+        elif action.get('picker'):
             kind = 'option'  # The box shows its chosen entry; its own text is a search.
         if kind == 'option' and isinstance(key[2], int):
             identity = cast(Identity, key)
@@ -1451,7 +1456,7 @@ class _Run:
         if old is not None:
             self.read_back.pop(old, None)
         self.answer_nodes[key] = identity
-        self.read_back[identity] = kind, value, name_of(action)
+        self.read_back[identity] = kind, value, action.get("list_question") or name_of(action)
         self.filled_fields.add(key)
         self.site_values.pop(identity, None)
         for member in controls(snap):
@@ -1635,6 +1640,14 @@ class _Run:
                                 or entry["name"] not in self.own_files)
 
     def offered(self, snap: Snapshot):
+        # On review the model still sees the answers. Going back to edit
+        # them is not one of its operations. All fields are still checked.
+        if self.setup.unattended and self.form_step and re.search(
+                r"review your application|récapitulatif de votre candidature|bewerbung überprüfen",
+                snap.get("text", ""), re.I):
+            snap = with_actions(snap, (a for a in snap["actions"] if not (
+                a["kind"] == "click" and a.get("role") == "button" and not _answers(a)
+                and re.match(r"(?:edit|modifier|bearbeiten)\b", a["label"], re.I))))
         if self.setup.documents.get("cv") and (
                 self.own_files or site_policy.dialog_form(self.page.url)):
             snap = with_actions(snap, (
@@ -2527,10 +2540,26 @@ class _Run:
             url, text = press.texts.get(frame, (snap["url"], None))
             check = await verification.verify_page(frame, before_url=url, before_text=text)
             if check.outcome == "confirmed":
-                self.suspect("page", page=None)
+                self.result.doubt = replace(self.result.doubt, page=None, reason="confirmation seen")
                 return
+            after = await verification.page_text(frame) or ""
+            # A review may repeat the applicant's entire letter, including its
+            # closing thanks. Never suppress the verifier above, a fragment,
+            # a second copy, or anything on another page or in another frame.
+            if (press.proven and press.place and frame in press.texts and frame.url == url
+                    and any(a["kind"] == "click" and self.sends(a)
+                            and snap["_frame_refs"][a["frame"]] == frame for a in controls(snap))):
+                for key in self.result.passed:
+                    field = self.result.typed.get(key)
+                    if not field or field["source"] != "written" or not key.startswith(
+                            f"{snap['_frame_refs'].index(frame)}:"):
+                        continue
+                    value = field["value"].strip()
+                    if len(value) >= 60 and FINISHED.search(value):
+                        after = ("\n" + after + "\n").replace(f"\n{value}\n", "\n", 1)
             if any(len(line) <= 120 and line not in (text or "") and FINISHED.search(line)
-                   for line in (await verification.page_text(frame) or "").splitlines()):
+                   for line in after.splitlines()):
+                self.result.doubt = replace(self.result.doubt, reason="new possible confirmation text")
                 return
         more = bool(await field_keys(self.page) - press.fields)
         if press.place is None:
@@ -2544,8 +2573,11 @@ class _Run:
             # On a last step without a button that sends, there is nothing left to send.
             settled = (sends or not any(place.last() for place in places)) and more + moved + bool(
                 sends and (press.proven or any(map(APPLICATION.search, sends)))) >= 2
+            if not settled:
+                reason = f"step changed={moved}, new field={more}, send button={bool(sends)}"
+                self.result.doubt = replace(self.result.doubt, reason=reason)
         if settled:
-            self.result.doubt = replace(self.result.doubt, by="", page=None)
+            self.result.doubt = replace(self.result.doubt, by="", page=None, reason="")
 
     def own_fields(self) -> list[Reading]:
         """The fields of the application form that the last ready check still found."""
@@ -2874,6 +2906,8 @@ class _Run:
     def pass_step(self):
         """The values given so far are behind us; their fields may be gone."""
         self.passed.update(self.read_back)
+        # A long earlier step may have scrolled further than this whole step.
+        self.deepest.clear()
         self.form_step += 1
         self.corrected = False
         self.refused.clear()
@@ -3125,8 +3159,10 @@ class _Run:
         if site_host(self.page.url) == self.arrival_host:
             self.arrival_host = None
         self.took_step("click", action["label"], changed=opened)
-        await self.note("entry", action["label"], "opened the form, with sending cut off"
-                        if opened else "opened no form, with sending cut off", changed=opened)
+        outcome = "opened the form" if opened else "opened no form"
+        await self.note("entry", action["label"],
+                        f"{outcome}, with sending cut off ({guard.held()} non-statistics requests blocked)",
+                        changed=opened)
         return True
 
     async def by_hand(self) -> bool:
@@ -3189,6 +3225,7 @@ class _Run:
         """The form is being filled in, it is the owner's turn, or the run ends."""
         if self.guard is not None and self.guard.shut and self.guard.open():
             self.suspect("page")
+            self.result.doubt = replace(self.result.doubt, reason=self.guard.reason())
 
     @staticmethod
     def fields_of(snap: Snapshot):
@@ -3378,7 +3415,10 @@ class _Run:
                 f"{len(labels)} {word}" for word, labels in open_now))
             return None
         result.stop = "needs_owner" if stop == "ready" and not report.ready else stop
-        await self.note("check", "Ready check", "ready" if report.ready else "not ready")
+        status = "ready" if report.ready else "not ready"
+        if result.maybe_sent and result.doubt.reason:
+            status += " (possible send: " + result.doubt.reason + ")"
+        await self.note("check", "Ready check", status)
         return result
 
     async def written_text(self, snap: Snapshot, action: Control | Upload, *, file: bool = False) -> str:
@@ -3417,14 +3457,27 @@ class _Run:
             await self.note_input(snap, action)  # A script behind the list can send the form.
         chosen, control = await choose_country(self.page, frame, action["node"], number)
         await self.stop_if_sent()
-        if control is not None:
+        if chosen and control is not None:
             # The list is JobPilot's from here on: no value of the site, nothing for the model.
             identity = frame, identity_of(snap, action)[1], control
             self.site_values.pop(identity, None)
             self.excluded.add(identity)
-        if chosen:
-            await self.note("click", f"Country of {name}")
+        await self.note("click", f"Country of {name}", "ok" if chosen else
+                        "could not verify the selected dial code before typing")
         return chosen
+
+    async def recheck_lists(self):
+        """Do not leave a step on which a script reset or replaced a list."""
+        for identity, (kind, value, name) in list(self.read_back.items()):
+            if kind == "button" and identity not in self.passed and not await on_node(
+                    identity, "return c.buttonShows(e,...arg)", [name, value]):
+                self.changed_field(identity, name, "the list no longer shows the chosen answer")
+
+    def changed_field(self, identity: Identity, name: str, reason: str):
+        self.read_back.pop(identity)
+        self.result.field_issues[name] = reason
+        append_once(self.result.interrupted, name)
+        self.to_check.append(open_question(check_this_field(name, reason)))
 
     async def recheck_phones(self, snap: Snapshot):
         """Before a step is left: each phone number still stands under the code of its country.
@@ -3445,11 +3498,7 @@ class _Run:
                     continue
                 shown = await on_node(identity, HELD)
                 if shown is not None and (wrong := await wrong_under(frame, node, value, shown)):
-                    self.read_back.pop(identity)
-                    self.why[name] = wrong
-                    append_once(self.result.interrupted, name)
-                    self.to_check.append(
-                        open_question(check_this_field(name, wrong)))
+                    self.changed_field(identity, name, wrong)
                 continue
             await frame.evaluate("() => { const e=document.activeElement; "
                                  "if (e?.matches('input,textarea')) e.blur(); }")
@@ -3496,7 +3545,7 @@ class _Run:
             return None, False  # The page drew the field again: it is the same field.
         self.result.interrupted.append(name)
         if note:
-            self.why[name] = note
+            self.result.field_issues[name] = note
         self.to_check.append(open_question(check_this_field(name, note)))
         if interrupted is not None:
             await self.stop_if_sent()
@@ -3572,6 +3621,12 @@ class _Run:
             wrong = await wrong_under(frame, action["node"], value, accepted)
         if wrong or not self.kept(value, accepted):
             return await self.check_field(snap, action, typed=value, note=wrong)
+        if number and beside and (item := await selected_country(frame, action["node"], number)):
+            code_node, country = item
+            code_key = frame, identity_of(snap, action)[1], code_node
+            self.read_back[code_key] = "option", country, f"Country of {name_of(action)}"
+            self.site_values.pop(code_key, None)
+            self.excluded.add(code_key)
         await self.record_answer(snap, action, step, value)
         if step.written:
             append_once(self.result.written, action["label"])
@@ -3644,6 +3699,87 @@ class _Run:
             await self.give_up(snap, action)
             return None, False
         return value, True
+
+    async def list_fact(self, question: str, options: list[str]) -> Fact | None:
+        """Prefer an exact stored answer. Otherwise use the usual evidence and review."""
+        asked = _normal(question).rstrip(" *:")
+        matches = [f for f in self.setup.facts
+                   if asked == _normal(f.meaning).rstrip(" *:") and proven(question, f.value, f)
+                   and match_option(options, f.value) is not None]
+        if matches:
+            return matches[0] if len({f.value for f in matches}) == 1 else None
+        if not options or self.setup.infer is None:
+            return None
+        with self.off_clock():
+            fact = await self.setup.infer(question, options, None)
+        await self.note("infer", question, "answered from the whole list" if fact
+                        else "no supported answer in the list")
+        return fact
+
+    async def answer_list(self, snap: Snapshot, action: Control, question: str):
+        """Finish a button list in the opening turn, before another action can abandon it."""
+        identity = frame, _, node = identity_of(snap, action)
+        control = await picks.node_handle(frame, node)
+        if control is None:
+            raise StalePage("The list button disappeared")
+        self.skipped_clicks.add(identity)
+        pressed = False
+        previous: list[str] = []
+        try:
+            for _ in range(3):  # A category can open another list.
+                menu = await picks.button_list(self.page, frame, control)
+                if menu is None:
+                    break
+                options = [text for text, _ in menu.entries if not PLACEHOLDER.search(text)]
+                if not options or options == previous:
+                    break
+                previous = options
+                guard = await on_node(identity, "return [c.guard(e),c.presses,c.listQuestion(e)]")
+                if not guard or not guard[0] or guard[2] != question:
+                    break
+                if persona.asks_home(question) and not persona.home_context(
+                        question, await self.titles(frame, node)):
+                    break
+                fact = await self.list_fact(question, options)
+                await self.stop_if_sent()
+                self.check_limits()
+                current = await on_node(identity, "return [c.guard(e),c.presses,c.listQuestion(e)]")
+                if current != guard:
+                    self.result.owner_used |= bool(current and current[1] != guard[1])
+                    break
+                if fact is None or (place := match_option(options, fact.value)) is None:
+                    break
+                value = options[place]
+                if (owner_only(value) or guesses_title(value, fact)
+                        or not proven(question, value, fact)):
+                    break
+                await self.start_list(snap, action)
+                if not await menu.choose(self.page, frame, value):
+                    break
+                pressed = True
+                await self.stop_if_sent()
+                if await picks.taken(control, [value]) and await on_node(
+                        identity, "return c.buttonShows(e,...arg)", [question, value]):
+                    self.setup.facts[:] = [f for f in self.setup.facts if f.id != fact.id] + [fact]
+                    step = Step(self.page_kind, "SELECT", action, value, fact.id, False, "", 0)
+                    await self.record_answer(snap, action, step, value, (question, options))
+                    await self.note("select", question, "selection verified", value=value)
+                    return
+                if await picks.chosen(control) != [action["value"]]:
+                    break  # The button shows a different answer, no further click.
+        except StalePage:
+            # The button was already opened. Do not retry an abandoned
+            # question as a fresh action, even when its popup disappeared.
+            pass
+        finally:
+            if not self.result.owner_used and await on_node(identity, "return c.listQuestion(e)") == question:
+                await picks.close(self.page, control)
+            await control.dispose()
+            await self.stop_if_sent()
+        if pressed:
+            await self.check_field(snap, action, note="the list did not show the chosen answer")
+        elif not action.get("prefilled"):
+            await self.give_up(snap, action)
 
     async def start_list(self, snap: Snapshot, action: Control):
         """What precedes any input, for a list that code opens and answers by itself."""
@@ -4022,6 +4158,7 @@ class _Run:
             if gaps := await self.gaps(snap):
                 return None if await self.reveal(snap, gaps) else await self.finish(snap)
             await self.recheck_phones(snap)
+            await self.recheck_lists()
             # A field the page changed keeps its step for the owner, like a question.
             self.blocking = [e for e in self.to_check if not e["settled"]] + (
                 await self.required_questions())
@@ -4124,7 +4261,15 @@ class _Run:
                 place=result.doubt.advance if advancing else None, proven=True,
                 link_from=self.page.url if blind and action.get("opens_page") else ""))
         self.entered = None
-        if answers or uploads:
+        question = action.get("list_question", "")
+        listing = (question and self.setup.infer is not None
+                   and self.setup.unattended and not self.account and on_form
+                   and not (answers or uploads or advancing or submits or action.get("submits"))
+                   and not owner_only(question) and identity not in self.answers
+                   and identity not in self.questions and not site_policy.dialog_form(self.page.url))
+        if listing:
+            await on_node(identity, "c.rememberLists(); return true")
+        if answers or uploads or listing:
             await self.note_input(snap, action)
         requests: list[Request] = []
         tabs = len(self.page.context.pages)
@@ -4163,6 +4308,9 @@ class _Run:
             self.chooser_document = "cv"
             if unfold:
                 self.page.context.remove_listener("request", heard)
+        if listing:
+            await self.stop_if_sent()
+            await self.answer_list(snap, action, question)
         if answers:
             answer = _option_text(action) if action.get("owner") is None else (
                 await self.entry_taken(snap, action))
@@ -4278,7 +4426,9 @@ async def run_harness(page: Page, setup: Setup) -> HarnessResult:
                 ended = "stopped: " + (
                     str(failure) if isinstance(failure, HarnessStuck) else type(failure).__name__)
             try:
-                await asyncio.shield(run.note("end", "", ended))
+                detail = " (possible send: " + result.doubt.reason + ")" if (
+                    result.maybe_sent and result.doubt.reason) else ""
+                await asyncio.shield(run.note("end", "", ended + detail))
                 await asyncio.shield(setup.trace.flush())
             except Exception:  # noqa: BLE001 - the end of the trace stops nothing
                 pass

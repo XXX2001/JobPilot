@@ -126,6 +126,12 @@ The button that closes a dialog box is not in the offered list when the box hold
 - **A choice drawn again.** A page made of components can replace a question after a choice. The new control is the old one when the old one is gone and exactly one control of the same document has its role, name and words and shows the choice; a box that was accepted must also keep its links and have no new words around it (`backend/applier/harness/agent.py#_Run.keep_redrawn`). Otherwise it is a new question. The same holds for a notice that JobPilot accepted: when the page was read between the press and the new drawing and the box was empty then, a second question may stand for the same box. It is settled with the first one, so an accepted consent is not open again on the last page.
 - **Ready.** Code decides it. See below.
 
+### Lists behind a button
+
+When the model opens a form button with `aria-haspopup=listbox` in unattended mode, `backend/applier/harness/agent.py#_Run.answer_list` tries to finish that field in the same turn. It reads the associated popup or a single newly opened list, scrolls through the entries, and can follow a category into a more specific list. It checks the question again after inference. Only one supported entry can be chosen. The displayed answer must agree immediately, before leaving the step and at the final check. The button's internal value can be an unrelated ID. A press without a verified answer holds the form for review.
+
+The posting supplies the source. A bare country field needs an address or personal information heading and an explicit home country. The phone numbering plan can establish a device type only where it distinguishes landlines and mobile phones. Neither sign-in pages nor the job board's own dialog use this list handler.
+
 ### Lists behind a search box
 
 Some systems draw a question as a text field that searches a list. The field has no role, its list opens elsewhere in the page, and what is typed is no answer. The page reader takes a text field for such a box (`cache.picker` in `backend/applier/harness/snapshot.js`) when the field says that it searches and the box around it, which holds no other field, shows its chosen entries ("items selected") or their number ("0 items selected"). The words are read in English, French and German.
@@ -137,6 +143,8 @@ Some systems draw a question as a text field that searches a list. The field has
 - When code chooses nothing, the list stays open and its entries are offered to the model as options. An entry that opens a further list is no answer yet (`backend/applier/harness/agent.py#_Run.entry_taken`).
 - When the box does not show the chosen entry, or its list was opened once before, the field goes to the owner.
 - A box that asks for the country of a phone number is answered by code alone, from the stored number (`backend/applier/harness/picks.py#country_of`). Its name must hold only words of that subject (`backend/applier/harness/phone.py#asks_country`). The entry must show the dialling code. When countries share the code, the entry must also carry the name of the country. The phone field is then judged as beside any other code (`backend/applier/harness/phone.py#code_beside`), and a box without a choice fits no number.
+
+A search input may lie underneath its selected item. The driver looks for an exposed part of the actual input. When the input is entirely covered by its own selection in the main frame, the driver can focus the input directly. It avoids clicking the item or its removal button. The readback of a covered phone picker requires the same field and the exact verified selection.
 
 LinkedIn's own form and account pages have none of this: there the reader knows no such box.
 
@@ -169,6 +177,8 @@ In any doubt the press counts as a possible send, as before. A wait for the owne
 Optional empty fields do not stop it. They are listed for the owner. The report is `backend/applier/harness/outcome.py#ReadyReport`.
 
 ### The no-progress stop
+
+Each successful step advance resets the furthest scroll position. Scrolling down a new review can reveal fields even when an earlier step was longer.
 
 A model that scrolls down, then up, then down again changes what is on the screen each time. The older counter of unchanged steps compares the screen, so it never counted such steps, and a complete form went on until the action limit.
 
@@ -270,6 +280,8 @@ Password, hidden and file inputs never receive text this way. Passwords are fill
 A written answer comes from the same model chain. The prompt holds the question, page context, the CV source and the facts. It has at most 1,200 characters in the answer and 45 seconds per form model. The answer `NONE` or a refusal leaves the field to the owner.
 
 ### Did something send the form?
+
+A review can repeat a cover letter with a closing thank-you line. When the same frame and address show a send button after a proven advance, the short-message check discounts one complete verbatim copy of a longer text the driver wrote on an earlier step. The confirmation verifier still sees the whole page. A separate message can still hold the application. An unresolved press keeps the application out of automatic retries even if all other send checks pass.
 
 A script can send a form from any input. `backend/applier/harness/outcome.py#HarnessResult` keeps one value for the doubt, `doubt` (`backend/applier/harness/outcome.py#Doubt`): by nothing, by a button press, or by the page itself after an input. `maybe_sent` is read from it. `backend/applier/harness/agent.py#_Run.suspect` records a possible send: after a submit event, navigation after input, confirmation text, or a field set that vanishes after an upload (`backend/applier/harness/agent.py#_Run.sent_by_upload`). A page never hides an earlier press. `backend/applier/harness/agent.py#_Run.settle_press` drops the doubt only when a later page shows that the step moved on. A beacon that a page sends while it is being left passes the entry guard's route, so it counts as a possible send (`backend/applier/harness/entry_guard.py#EntryGuard._heard`).
 

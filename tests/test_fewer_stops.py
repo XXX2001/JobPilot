@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from backend.applier import answers, experience
-from backend.applier.harness import agent
+from backend.applier.harness import agent, runner
 from backend.applier.harness import infer as inference
 from backend.applier.harness.form_model import Fact
 from backend.applier.harness.infer import Papers, Proposal, Review
@@ -86,6 +86,16 @@ async def test_a_button_that_sends_reaches_nobody_and_is_left_to_the_owner(
     assert "submitted" not in await page.locator("body").inner_text()
 
 
+@pytest.mark.asyncio(loop_scope="module")
+async def test_blocked_entry_explains_the_press_and_any_remaining_doubt(page, monkeypatch):
+    monkeypatch.setattr(agent, "_ENTRY_LOOKS", 4)
+    sent = await posting(page, f"{POST};{POST}")
+    result = await run(page, models=[Posting([STEPS[0]] * 3)], unattended=True, alone=True)
+    assert not sent and result.maybe_sent
+    assert "blocked request was repeated" in runner.why_unsent(result, [])
+    assert 'press "Postuler"' not in runner._owner_message(result)
+
+
 def again(address, wait):
     return (";const go=()=>{const d=new FormData();d.append('a','profile');fetch('" + address
             + "',{method:'POST',body:d}).catch(()=>setTimeout(go," + str(wait) + "))};go()")
@@ -107,6 +117,8 @@ async def test_a_page_that_tries_again_beside_its_form_is_never_sent_by_jobpilot
     await posting(page, SHOW + script)
     result = await run(page, models=[Posting(STEPS)])
     assert len(result.typed) == 1 and result.maybe_sent is doubt
+    if doubt:
+        assert "retry" in result.doubt.reason or "retried" in result.doubt.reason
 
 
 @pytest.mark.asyncio(loop_scope="module")

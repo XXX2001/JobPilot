@@ -100,7 +100,7 @@ from .outcome import (
     used_since,
 )
 from .page_types import Control, Identity, Snapshot, controls, identity_of
-from .phone import wrong_under
+from .phone import device_type, wrong_under
 from .site_entry import open_site_form, site_button
 from .snapshot import StalePage, fresh, observe
 from .trace import StepTrace
@@ -1073,15 +1073,18 @@ def _owner_message(result: HarnessResult) -> str:
     report = result.report
     empty = ('Left empty (optional): ' + ', '.join(report.left_empty) + '. '
              if report is not None and report.left_empty else '')
-    if report is not None and report.ready:
+    if report is not None and report.ready and not result.maybe_sent:
         return 'Review the open tab and submit manually when ready. ' + empty + _summary(result)
     reasons: list[str] = []
-    if report is not None and result.maybe_sent:
+    uncertain = result.maybe_sent and (report is not None or bool(result.doubt.reason))
+    if uncertain:
         reasons.append(('a button pressed earlier' if result.doubt.by == 'press' else 'the page')
-                       + f' {SENT_PERHAPS}: look for a confirmation or an e-mail before you send it')
+                       + f' {SENT_PERHAPS}')
+        if result.doubt.reason:
+            reasons.append(result.doubt.reason)
     questions = [q['question'] for q in result.open_questions if not q.get('settled')]
     # Named here, not only by the report: it may be older than the field the page changed.
-    checks = [check_this_field(name) for name in result.interrupted]
+    checks = [check_this_field(name, result.field_issues.get(name)) for name in result.interrupted]
     if report is not None:
         if not report.filled:
             reasons.append(result.no_form or 'nothing was filled')
@@ -1099,11 +1102,13 @@ def _owner_message(result: HarnessResult) -> str:
     reasons.extend(checks)
     if questions:
         reasons.append('questions for you: ' + ', '.join(questions))
-    if result.submit_action and (report is None or result.form_gone):
+    if result.submit_action and not uncertain and (report is None or result.form_gone):
         reasons.append(f'press "{result.submit_action["label"]}"' + (
             f" ({result.press_why})"
             if result.press_why and result.stop == "submit_point" else ""))
     detail = '; '.join(reasons or ['check the remaining fields'])
+    if uncertain:
+        return 'Check the open tab and your e-mail before doing anything else. ' + detail + '. ' + _summary(result)
     return 'Finish the form in the open tab: ' + detail + '. ' + empty + _summary(result)
 
 
@@ -1160,8 +1165,10 @@ def why_unsent(result: HarnessResult | None, held: Sequence[str]) -> str:
     if result.no_form and not held and not _finding(result):
         button = result.submit_action and f'"{result.submit_action["label"]}"'
         return result.no_form + (
-            f"; {button} was not pressed: {result.press_why}" if button and result.press_why else "")
+            f"; {button}: {result.press_why}" if button and result.press_why else "")
     reasons: list[str] = []
+    if result.maybe_sent and result.doubt.reason:
+        reasons.append(result.doubt.reason)
     reasons += map(_told, held)
     if found := _finding(result):
         reasons.append(found)
@@ -1172,7 +1179,7 @@ def why_unsent(result: HarnessResult | None, held: Sequence[str]) -> str:
         if beside := [words for q in result.open_questions if not q.get("settled")
                       and q["question"] in left and (words := q.get("beside"))]:
             reasons.append('beside the box the page says: "' + '", "'.join(beside)[:400] + '"')
-    reasons += [check_this_field(name) for name in result.interrupted]
+    reasons += [check_this_field(name, result.field_issues.get(name)) for name in result.interrupted]
     if report is not None:
         for said, names in (("empty", report.missing), ("not valid", report.invalid),
                             ("the page changed", report.not_read_back)):
@@ -1182,7 +1189,7 @@ def why_unsent(result: HarnessResult | None, held: Sequence[str]) -> str:
         if report.cv is False:
             reasons.append("the CV could not be attached")
     if not reasons and result.press_why and result.submit_action:
-        reasons.append(f'"{result.submit_action["label"]}" was not pressed: {result.press_why}')
+        reasons.append(f'"{result.submit_action["label"]}": {result.press_why}')
     if result.no_progress and not reasons:
         reasons.append(f"{NO_PROGRESS}: {MAX_IDLE_STEPS} steps in a row changed nothing")
     return "; ".join(dict.fromkeys(reasons))
@@ -1713,6 +1720,12 @@ class Filling:
                     question.strip().rstrip(" *:"), "", by_jobpilot=True)
         if like is None and (place := heard_of_it(question, options, self.board)):
             return replace(once, value=place)
+        if options and like is None and persona.asks_home(question):
+            home = persona.home_country(options, self.applicant.location or "", self.facts)
+            return replace(once, value=home) if home else None
+        if options and like is None and _normal(question).rstrip(" *:") == "phone device type":
+            device = device_type(options, self.applicant.phone or "")
+            return replace(once, value=device) if device else None
         found = await infer(self.writing, question, options, Papers(
             self.cv_text, self.facts, self.posting, self.company, self.looks_for,
             await self.applied_before() if asks_application(question) else None))
@@ -1869,12 +1882,21 @@ class Filling:
                 evidence="page shows a confirmation after a preparation click" if result.clicked
                 else "page shows a confirmation after your click" if result.maybe_sent
                 else "page already shows a confirmation")
+        check = SendCheck()
         cancelled = self.attempt.cancel.is_set()
+        if (self.unattended and result.maybe_sent and result.submit_action is not None
+                and result.report and result.report.filled and not result.report.next_step
+                and not (cancelled or result.owner_pressed or result.owner_used)):
+            # An unresolved press stays held. Report additional obstacles while
+            # the review is still on screen, without authorising a send.
+            check = await self.check(result)
+            self.held = check.reasons
         if result.owner_pressed or result.maybe_sent and (result.form_gone or cancelled):
             return self.outcome(
                 RESULT_NEEDS_VERIFICATION, keep=True,
                 evidence="the button was pressed and the page did not change"
-                if result.owner_pressed else "a step of this form may have sent it",
+                if result.owner_pressed else why_unsent(result, check.reasons)
+                or "a step of this form may have sent it",
                 message=_warning(result)
                 + "Submission cannot be ruled out. Look at the open tab before applying again.")
         if cancelled:
@@ -1883,13 +1905,12 @@ class Filling:
             return self.sent_result()
         for_owner = (
             self.mode == "assisted" or result.waiting_for or result.submit_action is None
-            or not (result.report and result.report.ready)
+            or result.maybe_sent or not (result.report and result.report.ready)
             or result.interrupted  # The page changed a value: JobPilot does not send it.
             or result.no_progress)  # The model never said the form was done: the owner looks.
         if not for_owner and not self.unattended:
             async with AsyncSessionLocal() as db:
                 for_owner = not await autopilot.may_press_send(db)
-        check = SendCheck()
         if not for_owner and self.unattended:
             check = await self.check(result)
             check.note(result)

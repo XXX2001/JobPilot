@@ -1,0 +1,85 @@
+<!doctype html>
+<!-- One step of a longer form, as a widely used job system draws it: buttons that open a list
+     drawn over the page, hidden radio buttons, and a phone with the country of its code in a
+     search box whose chosen entry lies over the input. All names are invented. -->
+<html lang="en"><head><meta charset="utf-8"><title>Apply</title><style>
+body{font:16px sans-serif;margin:0} main{width:640px;margin:20px auto 400px}
+.field{margin:0 0 30px} label,legend,.label{display:block} fieldset{border:0;padding:0}
+button.list{width:300px;height:36px;text-align:left}
+.pop{position:absolute;width:300px;max-height:170px;overflow:auto;background:#fff;
+ border:1px solid #333;margin:0;padding:0;list-style:none;z-index:5} .pop li{height:32px}
+.radio{position:relative;height:30px} .radio input{opacity:0;position:absolute;width:24px;height:24px}
+.radio i{position:absolute;width:24px;height:24px;border:1px solid;border-radius:50%}
+.radio label{position:absolute;left:36px}
+.box{position:relative;border:1px solid #777;height:40px;width:420px}
+.box input{position:absolute;left:4px;top:6px;width:200px;height:26px}
+.box ul{position:absolute;left:4px;top:4px;width:220px;height:30px;margin:0;padding:0;
+ background:#eee;list-style:none} #gap{height:500px}</style></head><body>
+<main><h2>My Information</h2><p>Step 2 of 6</p><form onsubmit="return false">
+<div class="field"><div class="label">How Did You Hear About Us?*</div>
+ <button type="button" class="list" id="source" data-name="How Did You Hear About Us?"></button></div>
+<fieldset class="field"><legend>Have you worked for Invented Robotics or any of it's subsidiaries as an employee,
+ temporary, student worker or contractor?*</legend>
+ <div class="radio"><input type="radio" name="before" id="yes" value="true" required><i></i><label for="yes">Yes</label></div>
+ <div class="radio"><input type="radio" name="before" id="no" value="false" required><i></i><label for="no">No</label></div>
+</fieldset>
+<div class="field"><div class="label">Country*</div>
+ <button type="button" class="list" id="home" data-name="Country"></button></div>
+<div class="field"><label for="first">Given Name(s)*</label><input id="first" required></div>
+<div id="gap"></div>
+<div class="field"><div class="label">Phone Device Type*</div>
+ <button type="button" class="list" id="device" data-name="Phone Device Type"></button></div>
+<div class="field"><label for="code">Country Phone Code*</label><div class="box" id="codes">
+ <input id="code" type="text" enterkeyhint="search" placeholder="Search" aria-required="true" autocomplete="off">
+ <ul role="listbox" aria-label="items selected"><li><div role="option" id="chosen">France (+33)</div></li></ul>
+ </div></div>
+<div class="field"><label for="phone">Phone Number*</label><input id="phone" type="text" required></div>
+</form><button type="button" id="next">Next</button></main>
+<script>
+const $ = id => document.getElementById(id);
+const setup = Object.assign({source: [], nested: {}, shut: true}, window.setup);
+const LANDS = ['France', 'Germany', 'Greece', 'Italy', 'Spain',
+  ...Array.from({length: 60}, (_, i) => `Land ${String(i).padStart(2, '0')}`)].sort();
+const held = {source: '', home: 'France', device: ''};
+const lists = {source: setup.source, home: LANDS, device: ['Landline', 'Mobile']};
+window.sent = 0; window.pressed = 0; window.sets = [];
+const shut = () => document.querySelectorAll('.pop').forEach(p => p.remove());
+function show(id) {
+  const b = $(id), said = held[id] || 'Select One';
+  b.textContent = said; b.value = held[id] ? 'c0de' + id : '';  // the site's own code
+  b.setAttribute('aria-haspopup', 'listbox');
+  b.setAttribute('aria-label', `${b.dataset.name} ${said} Required`);
+  b.setAttribute('aria-expanded', 'false');
+}
+function open(owner, names, role, choose) {
+  shut();
+  const pop = document.createElement('ul'), r = owner.getBoundingClientRect();
+  pop.className = 'pop'; pop.setAttribute('role', 'listbox');
+  pop.style.left = r.left + 'px'; pop.style.top = r.bottom + scrollY + 'px';
+  for (const name of names) {
+    const row = document.createElement('li'); row.textContent = name;
+    row.setAttribute('role', role);
+    row.onclick = () => setup.nested[name] ? open(owner, setup.nested[name], role, choose)
+      : (shut(), choose(name));
+    pop.append(row);
+  }
+  document.body.append(pop);
+}
+for (const id of Object.keys(held)) {
+  show(id);
+  $(id).onclick = () => {
+    if ($(id).getAttribute('aria-expanded') === 'true' && document.querySelector('.pop')) {
+      shut(); return show(id); }
+    Object.keys(held).forEach(show);
+    open($(id), ['Select One', ...lists[id]], 'option', name => {
+      held[id] = name === 'Select One' ? '' : name; sets.push([id, held[id]]); show(id); });
+    $(id).setAttribute('aria-expanded', 'true');
+  };
+}
+$('codes').onclick = () => open($('codes'), LANDS.map((n, i) => `${n} (+${
+  {France: 33, Germany: 49, Greece: 30, Italy: 39, Spain: 34}[n] || 900 + i})`), 'option',
+  name => { $('chosen').textContent = name; });
+$('next').onclick = () => { pressed++; window.at = {...held, code: $('chosen').textContent,
+  phone: $('phone').value, first: $('first').value,
+  before: document.querySelector('[name=before]:checked')?.value ?? ''}; };
+</script></body></html>

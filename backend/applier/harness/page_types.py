@@ -98,6 +98,7 @@ class _Element(Target):
     form_box: NotRequired[bool]
     around: NotRequired[bool]  # of the site: its header, sign-in box, job search or footer
     layer: NotRequired[Layer]
+    list_question: NotRequired[str]  # a button list, without its displayed selection
     picker: NotRequired[bool]  # a search box of a list
     typed: NotRequired[str]
     owner: NotRequired[int]

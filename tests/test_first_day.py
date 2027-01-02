@@ -277,3 +277,32 @@ async def test_a_list_of_web_components_is_read_at_once(tab):  # noqa: F811
     u.step_lines(read, False)
     assert u.accepted_by_sending(read.words) == []
     assert time.monotonic() - began < 5
+
+
+async def test_long_review_with_the_letter_and_a_follow_box(site, monkeypatch):
+    """The recorded modal layout with the longer review and written text from the retry."""
+    from unittest.mock import AsyncMock
+
+    from backend.applier.harness.writing import Text
+    from tests.test_site_forms import fa
+    letter = "I enjoy working in a laboratory.\nThank you for considering my application."
+    monkeypatch.setattr(runner.Filling, "write", AsyncMock(return_value=Text(letter, "scripted")))
+    site.pages["www.linkedin.com"] = real_form(
+        ("const STEP3 = ''", """const STEP3 = '<div><label>Cover letter<textarea required id="letter"></textarea></label></div>'"""),
+        ("form.querySelectorAll('input,select')", "form.querySelectorAll('input,select,textarea')"),
+        ("<h4>Contact info</h4>", """<h4>Contact info</h4><button type="button">Edit Contact info</button>
+        <h4>Cover letter</h4><p style="white-space:pre-line;min-height:1100px">${data.letter}</p>"""))
+
+    class Review(Exact):
+        async def complete_json(self, prompt, schema, **kwargs):
+            for e in fa._page_of(prompt)["elements"]:
+                if e["label"] == "Cover letter" and not e.get("value") and "TYPE_TEXT" in e["operations"]:
+                    return dict(page_kind="application_form", operation="TYPE_TEXT",
+                                target=e["index"], value_source="written_answer")
+            return await super().complete_json(prompt, schema, **kwargs)
+
+    request, application = await site.run(LINKEDIN, Review, send_written=True, **BOTH)
+    assert "Edit Contact info" not in site.pressed
+    assert site.pressed.count("Submit application") == 1, request.reason
+    assert site.pressed[-1].endswith("follow=false")
+    assert application.status in {"applied", "needs_verification"}

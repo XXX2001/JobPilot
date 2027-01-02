@@ -4,6 +4,20 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## 1.0.2 — 2027-01-02
+
+What still stopped complete or nearly complete forms on the first day:
+
+- **Your own "Thank you for your consideration" is no longer taken for a receipt.** A review page repeats the cover
+  letter, and its last line looked like the confirmation of an application that was already sent.
+- **A list behind a button is one field.** JobPilot opens it, reads all its entries, chooses, and checks what the page
+  shows, in one turn. Before, the open list hid the fields below it.
+- **The country code and the phone number belong together**, also where the chosen country lies over its search field.
+- **The country of your address comes from your profile**, not from the job, and only under a heading of an address.
+- On a review page JobPilot no longer goes back through an "Edit" button, and it says more exactly why it holds a form.
+
+---
+
 ## 1.0.1 — 2027-01-02
 
 Three forms of the first day ended "not sent" although the forms themselves were in order. What held them falsely:

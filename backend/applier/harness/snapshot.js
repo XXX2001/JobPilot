@@ -26,10 +26,12 @@
   };
   // What a field that JobPilot filled held when it left the page: a script can change it as
   // its step goes, and the field is then no longer there to be read.
+  const clean = text => text.replace(/\s+/g,' ').trim();
   cache.left ||= new Map();
   for (const [id,e] of cache.nodes) if (!e.isConnected) {
     if (cache.touched.has(e)) cache.left.set(id,{
       value:'value' in e ? String(e.value) : e.textContent||'',
+      button:e.matches('button[aria-haspopup=listbox]') ? clean(e.textContent||'') : null,
       checked:e.checked===true || ['aria-checked','aria-pressed'].some(a=>e.getAttribute(a)==='true'),
       selected:e.tagName==='SELECT' ? [...e.selectedOptions].map(o=>o.label).join(', ') : null});
     cache.nodes.delete(id);
@@ -251,7 +253,7 @@
       clean(o.getAttribute('aria-label')||'').replace(/,\s*(?:press|appuyez|drücken)\b.*$/i,''));
     // A number without the entries: something is chosen, and nobody can tell what.
     if (!chosen.length && said && Number(said.match(/^\d+/)[0])>0) chosen.push(said);
-    return {chosen,box};
+    return {chosen,box,lists};
   };
   cache.picker=picker;
   cache.nameOf=e=>clean(name(e)) || clean(context(e).text);
@@ -265,11 +267,17 @@
       !chosenWords.test(listName(l)));
     return lists.filter(l=>!lists.some(o=>o!==l && o.contains(l)));
   };
+  const listButton = e => !limits.byDialog && cache.readsPickers &&
+    e.matches('button[type=button][aria-haspopup=listbox]') && !cache.ofSite(e);
+  cache.rememberLists=()=>{cache.standing=new Map(shownLists().map(l=>[l,l.textContent]));};
   cache.openList = (owner=cache.lastPicker) => {
-    if (!owner?.isConnected || !picker(owner)) return null;
+    if (!owner?.isConnected || !(picker(owner) || listButton(owner))) return null;
     const lists=shownLists(), named=['aria-controls','aria-owns'].flatMap(a=>references(owner,a));
     const own=lists.filter(l=>named.some(n=>n===l || n.contains(l)));
     if (own.length) return own.length===1 ? own[0] : null;
+    if (listButton(owner) && (owner.matches('[aria-controls],[aria-owns]') ||
+        owner.getAttribute('aria-expanded')==='false' || query(document,'[aria-expanded=true]').some(
+        e=>e!==owner && e.matches('[aria-haspopup=listbox],[role=combobox]')))) return null;
     const free=lists.filter(l=>cache.standing.get(l)!==l.textContent &&
       !query(document,'[aria-controls],[aria-owns]').some(c=>c!==owner &&
         ['aria-controls','aria-owns'].some(a=>references(c,a).some(n=>n===l || n.contains(l)))));
@@ -371,6 +379,15 @@
   };
   const choice = e => ['radio','checkbox','switch'].includes(role(e));
   const centre = r => ({x:r.left+r.width/2,y:r.top+r.height/2});
+  // The chosen entry sometimes sits directly on its search input. Never press the
+  // entry or its delete icon. The input itself can still receive focus.
+  cache.underSelection=e=>{
+    const pick=picker(e);
+    if (pick?.chosen.length!==1 || !shown(e) || e.readOnly || e.matches(':disabled') ||
+        closest(e,'[aria-disabled=true],[aria-readonly=true]') || submits(e)) return false;
+    const {x,y}=centre(e.getBoundingClientRect());
+    return inside(ancestorClip(e),x,y) && pick.lists.some(l=>l.contains(deepestHit(x,y)));
+  };
   cache.clickPoint=e=>{
     const labels=ownLabels(e), isChoice=choice(e);
     const accepts = ({x,y}, target) => {
@@ -388,7 +405,8 @@
       const found=candidates.find(p=>accepts(p,e));
       if (found) return found;
     }
-    if (!isChoice) return null;
+    if (!isChoice) return picker(e) ?
+      points(rect).find(({x,y})=>inside(ancestorClip(e),x,y) && deepestHit(x,y)===e) || null : null;
     if (e.tagName!=='INPUT' && query(e,selector).length) {
       const found=points(rect).find(p=>accepts(p,e));
       if (found) return found;
@@ -483,7 +501,6 @@
     const box=closest(e,'label')?.contains(e) ? closest(e,'label') : option(e)?.box;
     return box && root.contains(box) ? box : e;
   };
-  const clean = text => text.replace(/\s+/g,' ').trim();
   const pseudo = (e,kind) => {
     // The text after a slash is the alternative one: "*" / "".
     const text=getComputedStyle(e,kind).content.replace(/\s+\/\s+(["']).*\1$/,'');
@@ -901,6 +918,19 @@
     !e.onclick && !e.onmousedown && !e.onmouseup && !e.onpointerdown;
   const placeholder=new RegExp('^(?:(?:please )?(?:select|choose)|(?:veuillez )?(?:s[ée]lectionne|choisi)|'+
     '(?:bitte )?(?:aus)?w[äa]hlen)|^[-–—]+$|(?:\\.\\.\\.|…)$','i');
+  // Accessible names such as "Country France Required" include the displayed
+  // value. Only remove that suffix when it really is on the button.
+  cache.listQuestion = e => {
+    const label=clean(name(e)), value=clean(visibleText(e));
+    const text=label.replace(/\s+(?:required|mandatory|obligatoire|erforderlich|pflichtfeld)\W*$/i,'');
+    if (value && text.endsWith(' '+value)) return text.slice(0,-value.length).trim();
+    if (text!==value && !placeholder.test(text)) return text;
+    const box=parent(e);
+    return box && !box.matches('form,body,html') && fields.filter(f=>box.contains(f)).length===1 ?
+      clean(before(box,e)) : '';
+  };
+  cache.buttonShows = (e,question,value) => e.matches('button[type=button][aria-haspopup=listbox]') &&
+    cache.listQuestion(e)===question && clean(e.innerText)===value && !invalid(e);
   const prefilled = e => field(e) && !radioSet(e).some(c=>cache.touched.has(c)) &&
     (picker(e) ? picker(e).chosen.length>0 : e.tagName==='SELECT' ? !!e.value && (e.selectedIndex>0 ||
       e.options[0].defaultSelected && !placeholder.test(clean(e.options[0].label))) :
@@ -916,7 +946,7 @@
   // that did not react to a click. `observed` also holds covered controls: a moving cover alone does not make a decision stale,
   // because act() tests the point again just before input.
   const pickers=query(document,'input').map(picker).filter(Boolean);
-  if (!cache.lastPicker) cache.standing=new Map(shownLists().map(l=>[l,l.textContent]));
+  if (!cache.lastPicker) cache.rememberLists();
   const openList=cache.openList(), rows=openList ? cache.rows(openList) : [];
   for (const row of rows) cache.entries.set(row,cache.lastPicker);
   // The entries that a box shows as chosen are its value; a press on one takes it out.
@@ -960,7 +990,8 @@
       const {x,y}=centre(r);
       out=!inside(windowClip(),x,y) || !inside(c,x,y);
       if (out && !away) continue;
-      if (!out && field(e)) covered.push({node:identity(e),label:clip(label),required:needed});
+      if (!out && field(e)) covered.push({node:identity(e),label:clip(label),required:needed,
+        ...(pick && !invalid(e) && !e.value && cache.underSelection(e) ? {value:pick.chosen[0]} : {})});
     }
     const base={node:identity(e),role:rname,label:clip(label),full_label,
       submits:cache.entries.has(e) ? cache.entrySubmits(e) : submits(e),
@@ -969,6 +1000,7 @@
       ...(cache.around(e) ? {around:true} : {}),
       ...(layer(e) ? {layer:layer(e)} : {}),
       ...(pick ? {picker:true,typed:String(e.value)} : {}),
+      ...(listButton(e) && !cache.around(e) ? {list_question:cache.listQuestion(e)} : {}),
       ...(cache.entries.get(e)?.isConnected ? {owner:identity(cache.entries.get(e))} : {}),
       rect:rectOf(target),point,clip:c,required:needed,invalid:invalid(e),prefilled:prefilled(e),
       ...(ctx.text ? {question:clip(ctx.text),full_question:clean(ctx.text)} : {}),

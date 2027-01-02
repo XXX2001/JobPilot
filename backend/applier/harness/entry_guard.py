@@ -79,10 +79,19 @@ class EntryGuard:
         return sum(count for address, count in self.cut.items() if not _counts(address))
 
     def doubt(self) -> bool:
-        return self.unknown or not all(
-            _counts(request.url) for request in self.heard - self.judged) or any(
-            count > 1 or not self.renewed
-            for address, count in self.cut.items() if not _counts(address))
+        return bool(self.reason())
+
+    def reason(self) -> str:
+        """Only what the guard knows. No addresses, request contents or guesses."""
+        if self.unknown:
+            return "a connection could not be checked"
+        if any(not _counts(request.url) for request in self.heard - self.judged):
+            return "a request bypassed the entry guard"
+        if any(count > 1 for address, count in self.cut.items() if not _counts(address)):
+            return "a blocked request was repeated and may be retried"
+        if not self.renewed and self.held():
+            return "the page can still retry a blocked request"
+        return ""
 
     async def stop(self) -> None:
         with suppress(PlaywrightError):

@@ -34,6 +34,42 @@ def job_countries(location: str | None) -> frozenset[str]:
     return frozenset(_named(location or "", ""))
 
 
+_HOME = re.compile(
+    r"(?:your |votre )?(?:country(?:\s*/\s*(?:region|territory)| or region| of residence)?|"
+    r"pays(?: de residence)?|land|wohnsitzland)\W*")
+
+
+def asks_home(question: str) -> bool:
+    return bool(_HOME.fullmatch(_normal(question)))
+
+
+_ADDRESS = re.compile(
+    r"(?:(?:my|your) )?(?:(?:personal|contact|basic) (?:information|details|info)|information|"
+    r"(?:home |mailing |residential |current )?address|coordonnees|informations personnelles|"
+    r"adresse|personliche daten|kontakt(?:daten)?|anschrift)\W*")
+
+
+def home_context(question: str, titles: dict[str, list[str]]) -> bool:
+    """A bare 'Country' under education, an earlier job or a relative is not our address."""
+    if re.search(r"residence|wohnsitzland", _normal(question)):
+        return True
+    headings = titles.get("inside") or titles.get("outside")
+    return bool(headings and _ADDRESS.fullmatch(_normal(headings[0])))
+
+
+def home_country(options: Sequence[str], location: str, facts: Sequence[Fact] = ()) -> str | None:
+    """Require an explicit country in the profile. A job location or a city alone is ambiguous."""
+    places = [location, *(f.value for f in facts if _normal(f.meaning) == "current city and country")]
+    countries = {country for place in places for country in job_countries(place)}
+    if len(countries) != 1:
+        return None
+    country, = countries
+    if not any(_COUNTRY_NAMES.get(_place(place.rsplit(",", 1)[-1])) == country for place in places):
+        return None
+    matches = [o for o in options if _COUNTRY_NAMES.get(_place(o)) == country]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _everywhere(place: str | None, countries: frozenset[str]) -> bool | None:
     """True: the question is on the whole EU. False: on a part of it. None: not known, or more.
 

@@ -253,6 +253,7 @@ class Doubt:
     page: PageBefore | None = None  # while a later page can still settle the doubt
     advance: StepPlace | None = None  # where the step bar stood at JobPilot's last advance
     upload: PageBefore | None = None  # the page before the first file of this step
+    reason: str = ""  # what prevented an advance from being verified, without any page text
 
 
 #: How a run ended: the button that sends is left to the owner (``submit_point``), the site
@@ -338,6 +339,7 @@ class HarnessResult:
     passed: list[str] = field(default_factory=list[str])
     # Fields where the page changed or stopped what JobPilot typed: such a form is never ready.
     interrupted: list[str] = field(default_factory=list[str])
+    field_issues: dict[str, str] = field(default_factory=dict[str, str])
     # The owner pressed a key or the mouse in the form while a model was asked: maybe he sent it.
     owner_used: bool = False
     # At the ready check; JobPilot presses nothing after it. Page data, so never in a message.

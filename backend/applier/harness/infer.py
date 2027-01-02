@@ -543,8 +543,6 @@ _HEARD = re.compile(
 _OWN_PAST = re.compile(r"\b(?:your|ton|tes|votre|vos|ihre?\w*|last|previous|dernier\w*|ancien\w*|letzte\w*|yourself)\b")
 
 
-_BY_PERSON = re.compile(r"\b(?:referr\w*|recommend\w*|coopt\w*|cooptation|empfehl\w*|friend|amis?|"
-                        r"employee|salarie\w*|collegue|tv|television|radio)\b")
 # The entries that say it, from the exact one to the widest.
 _BOARD_KINDS = tuple(re.compile(words) for words in (
     r"\b(?:job ?(?:boards?|sites?|portals?)|sites? (?:d'emploi|emploi|de recrutement)|jobborsen?|"
@@ -562,10 +560,10 @@ def heard_of_it(question: str, options: Sequence[str], board: str) -> str | None
         return None
     if not options:
         return board
-    for words in (re.compile(rf"\b{re.escape(_normal(board))}\b"), *_BOARD_KINDS):
-        # The shortest says the least beside it: "LinkedIn", not "LinkedIn employee referral".
-        if found := [option for option in options if words.search(_normal(option))
-                     and not _BY_PERSON.search(_normal(option))]:
+    # Extra words can reverse the meaning ("All job boards except ...") or
+    # claim a referral, a paid campaign or a recommendation.
+    for words in (re.compile(rf"{re.escape(_normal(board))}(?: jobs)?"), *_BOARD_KINDS):
+        if found := [option for option in options if words.fullmatch(_normal(option).strip())]:
             return min(found, key=len)
     return None
 

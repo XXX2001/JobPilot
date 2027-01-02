@@ -730,6 +730,9 @@ OPTION_SHOWN = r"""(e, value) => {
     const clean=s=>(s||'').replace(/\s+/g,' ').trim().toLowerCase(), wanted=clean(value);
     const taken=o=>o.getAttribute('aria-selected')==='true' || o.getAttribute('aria-checked')==='true';
     const option='[role=option],[role=menuitem],[role=menuitemradio]';
+    // A list button's value is often a database ID. Its visible selection
+    // must agree even if the ID or a neighbouring field still says otherwise.
+    if (e.matches('button[aria-haspopup=listbox]')) return clean(e.innerText)===wanted;
     if (e.matches(option) ? taken(e) : clean(e.value || e.innerText)===wanted) return true;
     const names=(e.getAttribute('aria-labelledby')||'').split(/\s+/).filter(Boolean)
         .map(id=>e.getRootNode().getElementById?.(id)).filter(Boolean);

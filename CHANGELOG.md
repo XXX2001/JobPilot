@@ -4,6 +4,16 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## 1.0.10 — 2027-01-02
+
+- **The duties of a job no longer hold its form when they stand in one text with line breaks.** The posting is now
+  remembered line by line. The same words inside the form still hold it.
+- **A list whose entries come late from the server is answered.** JobPilot waited 1.5 seconds after the press and then
+  gave the question up. It now waits up to 6 seconds.
+- Forms that were held by these, or by the declaration repaired in 1.0.9, are tried again first.
+
+---
+
 ## 1.0.9 — 2027-01-02
 
 - **A declaration of having read "the conditions of your application" is ticked** when the settings allow such boxes. Any

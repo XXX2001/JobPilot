@@ -24,6 +24,7 @@ from .execute import StalePage, enter_text, note_work, press
 from .snapshot import match_option
 
 _LIST_WAIT_S = 1.5  # for the list to open, and for the box to show what was chosen
+_SERVER_WAIT_S = 6  # after a press, for entries that come from the server (live 2027-01-02)
 _LOOK_S = 0.1
 _FILTER_WAIT_S = 0.6  # for a list to react to typed text
 _MOST_LOOKS = 150  # parts of a long list
@@ -142,7 +143,8 @@ class ButtonList:
 
 
 async def button_list(page: Page, frame: Frame, owner: ElementHandle) -> ButtonList | None:
-    found = await _opened(owner)
+    is_button = await owner.evaluate("e => e.matches('button')")
+    found = await _opened(owner, _SERVER_WAIT_S if is_button else _LIST_WAIT_S)
     if found is None or await found.evaluate("l => l.getAttribute('aria-multiselectable')==='true'"):
         return None
     read = await _entries(page, frame, found)
@@ -181,7 +183,7 @@ async def pick(page: Page, frame: Frame, control: ElementHandle, select: Choose,
                 return true;
             }"""):
                 raise
-        found = await _opened(control)
+        found = await _opened(control, _SERVER_WAIT_S)
     if found is None and text:
         await enter_text(page, control, text)
         found = await _opened(control)

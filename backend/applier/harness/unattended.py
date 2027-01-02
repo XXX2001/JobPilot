@@ -2129,7 +2129,9 @@ READ_PAGE = r"""({whole, behind: allBehind, notice: noticeOfSite, powered, found
             if (!e.checkVisibility()) continue;
             if (!back) {
                 if (field(e)) filled.push(e.getBoundingClientRect());
-                if (c?.posting && !e.childElementCount &&
+                // A text with line breaks or bold words in it is remembered line by line.
+                if (c?.posting && ![...e.querySelectorAll('*')].some(x =>
+                        !/^(?:BR|B|STRONG|I|EM|U|SPAN|SMALL)$/.test(x.tagName)) &&
                     e.matches('p,li,div,span,dd,h1,h2,h3,h4,h5,h6') && e.innerText?.trim() &&
                     decoration(e)) {
                     const text = e.innerText.trim();
@@ -2141,17 +2143,21 @@ READ_PAGE = r"""({whole, behind: allBehind, notice: noticeOfSite, powered, found
                         !e.previousElementSibling?.innerText?.trim() &&
                         /money|salary|salaire|remuneration/i.test(
                             e.previousElementSibling?.getAttribute('class') || '');
+                    const lines = text.split('\n').map(line => line.trim()).filter(Boolean);
                     if (postingButton && !c.posting.has(e)) {
                         c.posting.set(e, {text, pay});
-                        c.postingLines.set(text, {text, pay, from: new WeakRef(e)});
+                        for (const line of lines)
+                            c.postingLines.set(line, {pay, from: new WeakRef(e)});
                     }
                     // A page that draws itself anew when its form opens shows the same line in
                     // another element. Only then: beside the line of the posting it is another.
-                    const drawnAnew = c.postingLines.get(text);
-                    const old = c.posting.get(e) ||
-                        (drawnAnew && !drawnAnew.from.deref()?.isConnected ? drawnAnew : null);
-                    if (old?.text === text)
-                        posting.push([text, old.pay && pay, e.getBoundingClientRect()]);
+                    const own = c.posting.get(e), box = e.getBoundingClientRect();
+                    for (const line of lines) {
+                        const first = c.postingLines.get(line);
+                        const old = own?.text === text ? own :
+                            first && !first.from.deref()?.isConnected ? first : null;
+                        if (old) posting.push([line, old.pay && pay, box]);
+                    }
                 }
                 picture(e);
                 pair(e);

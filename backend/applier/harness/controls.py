@@ -272,6 +272,13 @@ CLOSE = re.compile(r"^(?:got it|close|dismiss|fermer|schließen)$", re.I)
 # model: live, the model pressed it first on every LinkedIn form, and the site then asked
 # whether to discard the application (2026-12-30).
 CLOSE_BOX = re.compile(r"^(?:close|dismiss|fermer|schließen|[x×✕])$", re.I)
+# A chat window opens by itself over the page. Live 2027-01-02 it covered the "Apply" link of a
+# posting, and its text box looked like a form.
+CLOSE_CHAT = re.compile(
+    r"(?:close|minimi[sz]e|hide|dismiss) (?:the |this )?(?:live )?chat ?(?:bot)?(?: (?:window|widget|box))?|"
+    r"(?:fermer|réduire|masquer) (?:la |le )?(?:fenêtre (?:de |du )?)?(?:chat ?(?:bot)?|tchat)|"
+    r"chat ?(?:bot)?(?:[- ]?fenster)? (?:schließen|minimieren|ausblenden)", re.I
+)
 APPLY = re.compile(r"\b(?:apply|postule[rz]?|bewerben|candidate[rz]?)\b", re.I)
 # On a page without a form, one press of such a control can send a stored profile.
 INTEREST = re.compile(r"\b(?:interested|intéressée?|interessiert)\b", re.I)

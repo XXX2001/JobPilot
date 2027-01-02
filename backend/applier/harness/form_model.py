@@ -546,7 +546,7 @@ _SITE_USES = re.compile(
     r"utilis\w*|anzeig\w*|mess\w*)\b")
 # What every other sentence of such a notice is about, or the box asks the applicant something.
 _OF_A_NOTICE = re.compile(
-    r"\b(?:cookies?|traceurs?|tracking|privacy|vie privee|privatsphare|datenschutz\w*|(?:personal|your) data|"
+    r"\b(?:cookies?|traceurs?|tracking|privacy|vie privee|politique de confidentialite|privatsphare|datenschutz\w*|(?:personal|your) data|"
     r"(?:vos|des) donnees|donnees personnelles|(?:ihre|personenbezogene\w*) daten|consent|consentement|einwilligung\w*|preferences|"
     r"settings|your choices?|(?:vos|votre) choix|ihre auswahl|einstellungen|parametres|audience|advertising|publicites?|"
     r"werbung|website|webseite|your browser|(?:votre|la) navigation|third part(?:y|ies)|statisti\w*|analytics)\b|"

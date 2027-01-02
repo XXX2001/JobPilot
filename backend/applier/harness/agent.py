@@ -64,6 +64,7 @@ from .controls import (
     CLEAR_SEND,
     CLOSE,
     CLOSE_BOX,
+    CLOSE_CHAT,
     CONSENT,
     COOKIE_ACCEPT,
     COUNTER,
@@ -483,6 +484,7 @@ class _Run:
     # Where a stored file was seen chosen out of sight: by name, the choices that showed it.
     unlisted_at: dict[str, set[Identity]] = field(default_factory=dict[str, set[Identity]])
     clicked_toggles: set[Identity] = field(default_factory=set[Identity])
+    chats_closed: set[str] = field(default_factory=set[str])  # addresses, see `close_chat`
     unticked: set[Identity] = field(default_factory=set[Identity])  # the offers that came ticked and were unticked
     shown_offers: set[Identity] = field(default_factory=set[Identity])  # brought into view to be unticked
     accepted: dict[Identity, tuple[object, ...]] = field(default_factory=dict[Identity, tuple[object, ...]])  # what an accepted box said, see `box_says`
@@ -911,6 +913,31 @@ class _Run:
             await self.note("leave", words, "unticked: it came ticked")
             await self.stop_if_sent()
             self.took_step("click", action["label"])
+            return True
+        return False
+
+    async def close_chat(self, snap: Snapshot) -> bool:
+        """Close a chat window that lies over the page, once for an address.
+
+        Live 2027-01-02: it covered the "Apply" link of a posting. The run scrolled around it for
+        six minutes and never saw the link. Only a button that names the chat, and sends nothing.
+        """
+        if self.account is not None or self.page.url in self.chats_closed:
+            return False
+        for action in controls(snap):
+            labels = [label.strip() for label in click_labels(action) if label.strip()]
+            if (action["kind"] != "click" or action.get("role") != "button" or action.get("submits")
+                    or not any(CLOSE_CHAT.fullmatch(label) for label in labels)
+                    or not all(CLOSE_CHAT.fullmatch(label) or CLOSE_BOX.fullmatch(label)
+                               for label in labels)):
+                continue
+            self.chats_closed.add(self.page.url)
+            await self.require_fresh(snap, action)
+            self.check_limits()
+            await act(self.page, snap, action)
+            await self.stop_if_sent()
+            self.took_step("click", action["label"])
+            await self.note("click", action["label"], "ok")
             return True
         return False
 
@@ -3056,6 +3083,10 @@ class _Run:
         return True
 
     def advances(self, action: Control):
+        if about_cookies(action) and refusal_rank(action.get("full_label", "")) is not None:
+            # "Continuer sans accepter" (live 2027-01-02): held as the next step of a form that
+            # was still empty, the banner stayed in front of the fields.
+            return False
         return self.account is None and not refuses(action) and (
             any(ADVANCE_PATTERN.fullmatch(label) for label in click_labels(action))
             or action.get("role") not in CHOICE_ROLES | {"option", "menuitemradio", "combobox"}
@@ -4070,7 +4101,7 @@ class _Run:
                 return await self.finish(snap)
             if self.unchanged >= 3:
                 raise HarnessStuck(self.no_form() or "Three unchanged steps made no progress")
-        if await self.accept_terms(snap) or await self.untick_offers(snap) or (
+        if await self.close_chat(snap) or await self.accept_terms(snap) or await self.untick_offers(snap) or (
                 await self.spare_owner(snap)):
             return None
         await self.count_idle(snap)

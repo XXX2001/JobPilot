@@ -4,6 +4,16 @@ All notable changes to JobPilot are documented here. Format loosely follows [Kee
 
 ---
 
+## 1.0.7 — 2027-01-02
+
+- **A chat window that opens over a posting is closed.** It covered the "Apply" link, so JobPilot scrolled for six
+  minutes and never reached the form. Only a button that names the chat is pressed, once for a page. Checked on a live
+  page: with the chat closed, the link is read and its form opens.
+- **"Continuer sans accepter" on a cookie banner is pressed also when the fields are still empty.** JobPilot took
+  "Continuer" for the next step of the form and held it. The banner stayed in front of the fields, and nothing was filled.
+
+---
+
 ## 1.0.6 — 2027-01-02
 
 - **No form waits for the owner at the Send level**, also not a job that they queued themselves. Each form ends as sent,
